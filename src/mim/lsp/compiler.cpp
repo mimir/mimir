@@ -40,8 +40,8 @@ lsp::DocumentUri uri(const fs::path& path) {
 
 namespace {
 
-/// fe's `rowcol` is 1-based and counts code points; LSP wants 0-based UTF-16 (or UTF-8) code units.
-/// Out-of-range positions, for which `rowcol` yields `{0, 0}`, collapse to the default Position.
+/// Source positions are 1-based and count code points; LSP wants 0-based UTF-16 (or UTF-8) code units.
+/// Out-of-range positions collapse to the default position.
 lsp::Position position(const fe::Src& src, fe::Pos pos, lsp::PositionEncodingKind encoding) {
     assert(src.contains(pos));
     auto [row, col] = src.rowcol(pos);
@@ -50,10 +50,8 @@ lsp::Position position(const fe::Src& src, fe::Pos pos, lsp::PositionEncodingKin
 
     auto byte_col  = size_t(0);
     auto utf16_col = uint32_t(0);
-    for (auto remaining = col - 1; remaining != 0 && byte_col < line.size(); --remaining) {
-        auto point = fe::utf8::decode(line, byte_col);
-        utf16_col += point != fe::utf8::Invalid && point > 0xffff ? 2 : 1;
-    }
+    for (auto remaining = col - 1; remaining != 0 && byte_col < line.size(); --remaining)
+        utf16_col += utf16_cost(fe::utf8::decode(line, byte_col));
 
     auto character = utf16_col;
     switch (encoding) {
@@ -73,7 +71,6 @@ lsp::Location location(Loc loc, const lsp::DocumentUri& fallback, lsp::PositionE
     return {.uri = fallback, .range = {}};
 }
 
-// Collects diagnostics as LSP Diagnostics instead of rendering them for a terminal.
 class DiagnosticSink : public Diag {
 public:
     DiagnosticSink(const Driver& driver,
@@ -115,9 +112,8 @@ private:
     mutable lsp::DocumentUri current_uri_;
 };
 
-/// Redirects stdout to stderr for the object's lifetime.
-/// The LSP protocol owns stdout; `dup2` catches writers to fd 1, like plugins' `printf`.
-/// The streambuf swap catches `std::cout`.
+/// The LSP protocol owns stdout; the descriptor redirect catches writers to fd 1, like plugins' printf.
+/// The streambuf swap catches buffered C++ output.
 class RedirectOutput {
 public:
     RedirectOutput() {
@@ -215,7 +211,7 @@ Diagnostics compile(const Options& options, lsp::PositionEncodingKind encoding, 
             driver.move_to_library(world);
         driver.error().ack();
     } catch (const Error::Bail&) {
-        // DiagnosticSink already turned the diagnostics into LSP diagnostics.
+        // The diagnostics are already collected.
     } catch (const std::exception& error) { report_error(error.what()); } catch (...) {
         report_error("unknown compiler exception");
     }

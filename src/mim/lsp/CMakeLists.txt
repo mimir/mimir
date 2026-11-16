@@ -30,4 +30,12 @@ if(BUILD_TESTING)
     target_compile_definitions(mim-test PRIVATE MIM_LSP_PATH="$<TARGET_FILE:mim-lsp>")
     add_dependencies(mim-test mim-lsp)
     add_dependencies(test-all mim-lsp)
+
+    add_executable(mim-lsp-bench bench.cpp)
+    target_link_libraries(mim-lsp-bench PRIVATE fe::fe lsp)
+    target_compile_definitions(mim-lsp-bench PRIVATE
+        MIM_LSP_PATH="$<TARGET_FILE:mim-lsp>"
+        MIM_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+    )
+    add_dependencies(mim-lsp-bench mim-lsp)
 endif()
