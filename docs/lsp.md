@@ -18,7 +18,7 @@ The executable is `build/bin/mim-lsp`. If CMake did not create the target, confi
 
 Configure your editor's language-server client to start `mim-lsp` and use standard input/output (stdio) for communication. Attach it to `.mim` files. The exact settings depend on your editor.
 
-The server needs an entry-point file to compile and, ideally, a `mim.toml` manifest for the search paths and plugins that the entry point needs. If you open the project folder as the editor workspace, the server picks up its `mim.toml` automatically and uses the first `.mim` file you open as the entry point. If your editor cannot pass a workspace folder, or you want to pin the entry point or manifest yourself, pass them on the command line:
+The server handles one project per process; it does not support multi-root workspaces. Start a separate `mim-lsp` process for each project. Each process needs an entry-point file to compile and, ideally, a `mim.toml` manifest for its search paths and plugins. It picks up `mim.toml` from the project root and, unless pinned on the command line, uses the first `.mim` file opened as its entry point. To pin the entry point or manifest, pass them on the command line:
 
 ```sh
 # pin the entry-point file

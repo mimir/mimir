@@ -56,7 +56,7 @@ target_compile_features(libmim PUBLIC cxx_std_23)
 # Binding those calls locally enables inlining and const-propagation across the whole library.
 target_compile_options(libmim
     PRIVATE
-        $<$<CXX_COMPILER_ID:GNU,Clang>:-fno-semantic-interposition>
+        $<$<AND:$<CXX_COMPILER_ID:GNU,Clang>,$<PLATFORM_ID:Linux>>:-fno-semantic-interposition>
         # A switch over MutNode without a `default` must handle every mutable node.
         $<$<CXX_COMPILER_ID:GNU,Clang>:-Werror=switch>
 )
@@ -106,5 +106,8 @@ configure_file(
 )
 set(mim_DIR "${CMAKE_BINARY_DIR}")
 add_subdirectory(plug)
+if(MIM_BUILD_LSP)
+    add_subdirectory(lsp)
+endif()
 
 add_dependencies(mim_all libmim)

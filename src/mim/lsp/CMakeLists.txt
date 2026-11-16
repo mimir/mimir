@@ -1,4 +1,4 @@
-add_executable(mim-lsp main.cpp)
+add_executable(mim-lsp main.cpp compiler.cpp)
 target_compile_definitions(mim-lsp PRIVATE MIM_LSP_VERSION="0.1.0")
 target_link_libraries(mim-lsp PRIVATE libmim lsp)
 if(MIM_STATIC_PLUGINS)
@@ -25,10 +25,9 @@ endif()
 add_dependencies(mim_all mim-lsp)
 
 if(BUILD_TESTING)
-    find_package(Python REQUIRED COMPONENTS Interpreter)
-    add_test(NAME mim-lsp
-        COMMAND ${Python_EXECUTABLE} "${PROJECT_SOURCE_DIR}/test/lsp.py" $<TARGET_FILE:mim-lsp>
-    )
-    set_tests_properties(mim-lsp PROPERTIES TIMEOUT 60)
+    target_sources(mim-test PRIVATE "${PROJECT_SOURCE_DIR}/test/lsp.cpp")
+    target_link_libraries(mim-test PRIVATE lsp)
+    target_compile_definitions(mim-test PRIVATE MIM_LSP_PATH="$<TARGET_FILE:mim-lsp>")
+    add_dependencies(mim-test mim-lsp)
     add_dependencies(test-all mim-lsp)
 endif()
