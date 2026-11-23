@@ -106,7 +106,15 @@ public:
 
         auto& scope = top();
         if (rebind) {
-            scope[dbg.sym()] = Bind{decl, vis};
+            auto [i, ins] = scope.try_emplace(dbg.sym(), Bind{decl, vis});
+            if (!ins) {
+                // An annex is registered by name, so it must not shadow another one.
+                if (!quiet && decl->is_anx() && i->second.decl->is_anx())
+                    error()
+                        .e(dbg.loc(), "redeclaration of `{}`", dbg)
+                        .n(i->second.decl->dbg().loc(), "previous declaration here");
+                i->second = Bind{decl, vis};
+            }
         } else if (auto [i, ins] = scope.try_emplace(dbg.sym(), Bind{decl, vis}); !ins) {
             auto prev = i->second.decl;
             if (!quiet && !prev->isa<DummyDecl>()) // if prev stems from an error - don't complain
@@ -229,11 +237,19 @@ void Path::bind(Scopes& s, bool quiet) const {
 // clang-format off
 void PathExpr   ::bind(Scopes& s) const { path()->bind(s); }
 void TypeExpr   ::bind(Scopes& s) const { level()->bind(s); }
-void RuleExpr   ::bind(Scopes& s) const { dom()->bind(s); }
 void ErrorExpr  ::bind(Scopes&) const {}
 void HoleExpr   ::bind(Scopes&) const {}
 void PrimaryExpr::bind(Scopes&) const {}
 // clang-format on
+
+void RuleExpr::bind(Scopes& s) const {
+    s.push();
+    if (meta()) meta()->bind(s, true, false);
+    lhs()->bind(s);
+    guard()->bind(s);
+    rhs()->bind(s);
+    s.pop();
+}
 
 void LitExpr::bind(Scopes& s) const {
     if (type()) {
@@ -640,16 +656,6 @@ void UseDecl::bind(Scopes& s) const {
             if (auto use = prev->isa<UseDecl>(); use && use->file() == file()) return;
 
     scope_ = mod;
-    s.bind(dbg(), this);
-}
-
-void RuleDecl::bind(Scopes& s) const {
-    s.push();
-    var()->bind(s, true, false);
-    lhs()->bind(s);
-    rhs()->bind(s);
-    guard()->bind(s);
-    s.pop();
     s.bind(dbg(), this);
 }
 

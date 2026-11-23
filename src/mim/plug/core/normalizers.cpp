@@ -1,3 +1,4 @@
+#include <bit>
 #include <type_traits>
 
 #include <mim/plug/math/math.h>
@@ -916,6 +917,8 @@ const Def* normalize_rem(const Def* type, const Def* callee, const Def* x) {
     if (x->isa<Bot>()) return world.bot(type);
     if (auto l = Lit::isa(x)) return world.lit(type, *l % *d);
     if (auto s = Idx::isa_lit(type); s && *s != 0 && *s <= *d) return x;
+    // x % 2^k keeps the low k bits.
+    if (std::has_single_bit(*d)) return world.call(bit2::and_, Mode::none, Defs{x, world.lit(type, *d - 1)});
     return {};
 }
 
@@ -976,8 +979,8 @@ const Def* normalize_trait(const Def*, const Def*, const Def* type) {
         return world.lit_nat(id == trait::size ? 0 : 1); // the ll backend drops it
     } else if (Axm::isa<Ptr>(type) || type->isa<Nat>() || type->isa<Pi>()) {
         return world.lit_nat(8); // a Pi gets lowered to a function pointer
-    } else if (auto size = Idx::isa(type)) {
-        if (auto w = Idx::size2bitwidth(size)) return world.lit_nat(std::max(1_n, std::bit_ceil(*w) / 8_n));
+    } else if (auto size = Idx::isa_lit(type)) {
+        return world.lit_nat(std::max(1_n, std::bit_ceil(Idx::size2bitwidth(*size)) / 8_n));
     } else if (auto w = math::isa_f(type)) {
         switch (*w) {
             case 16: return world.lit_nat(2);
@@ -990,19 +993,10 @@ const Def* normalize_trait(const Def*, const Def*, const Def* type) {
         if (!n) return {};
         auto projs = u ? u->arg()->projs(*n) : DefVec();
 
-        u64 size  = 0;
-        u64 align = 1;
-        for (auto t : u ? Defs(projs) : type->ops()) {
-            auto a = Lit::isa(core::op(trait::align, t));
-            auto s = Lit::isa(core::op(trait::size, t));
-            if (!a || !s) return {};
-
-            align = std::max(align, *a);
-            // A Sigma places its members one after another, a Union all at the same offset.
-            size = u ? std::max(size, *s) : fe::pad(size, *a) + *s;
-        }
-
-        return world.lit_nat(id == trait::align ? align : fe::pad(size, align));
+        // A Sigma places its members one after another, a Union all at the same offset.
+        auto l = layout(u ? Defs(projs) : type->ops(), u);
+        if (!l) return {};
+        return world.lit_nat(id == trait::align ? l->align : fe::pad(l->size, l->align));
     } else if (auto arr = type->isa_imm<Arr>()) {
         // One axis at a time, so a fused Arr multiplies in every extent: `«a, b; T»` is `a * size «b; T»`.
         auto elem = arr->elem();
