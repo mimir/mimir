@@ -22,11 +22,11 @@ const Def* normalize_ptradd(const Def* type, const Def* callee, const Def* arg) 
     return {};
 }
 
-const Def* normalize_load(const Def* type, const Def*, const Def* arg) {
+const Def* normalize_load(const Def* type, const Def* callee, const Def* arg) {
+    if (auto res = normalize_load_rules(type, callee, arg)) return res;
+
     auto& world     = type->world();
     auto [mem, ptr] = arg->projs<2>();
-
-    if (ptr->isa<Bot>()) return world.tuple({mem, world.bot(type->as<Sigma>()->op(1))});
 
     // loading an empty tuple can only result in an empty tuple
     // TODO use common singleton magic here
@@ -36,10 +36,10 @@ const Def* normalize_load(const Def* type, const Def*, const Def* arg) {
     return {};
 }
 
-const Def* normalize_store(const Def*, const Def*, const Def* arg) {
-    auto [mem, ptr, val] = arg->projs<3>();
+const Def* normalize_store(const Def* type, const Def* callee, const Def* arg) {
+    if (auto res = normalize_store_rules(type, callee, arg)) return res;
 
-    if (ptr->isa<Bot>() || val->isa<Bot>()) return mem;
+    auto [mem, ptr, val] = arg->projs<3>();
     if (auto pack = val->isa<Pack>(); pack && pack->body()->isa<Bot>()) return mem;
     if (auto tuple = val->isa<Tuple>()) {
         if (std::ranges::all_of(tuple->ops(), [](const Def* op) { return op->isa<Bot>(); })) return mem;

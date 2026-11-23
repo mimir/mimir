@@ -295,6 +295,7 @@ tail   ::= ("," I)? ("," L ("," L)?)?
 - `norm I m: l when g => r` is the normalizing variant of `rule`: it must not change the type, and it has no family.
   It is a plain `let I = rl m: l when g => r`, no annex, and its type may depend on its meta variables.
   Bootstrapping a plugin turns all `norm` rules named `I` into the C++ normalizer `I`.
+  If no axiom names `I` as its normalizer, `I` is a helper that the axiom's hand-written C++ normalizer calls, e.g. `normalize_load_rules` in `mem`.
 
 #### Modifiers
 

@@ -34,11 +34,12 @@ public:
 
     /// Each rule becomes its own function, so a failed match can just `return nullptr` and the next rule is tried.
     /// A rule that mentions a nominal type gets an erased twin, which keeps it firing after NomErasure.
-    /// A @p family's normalizer is a template over its sub-tags that only tries the rules headed by that sub-tag.
-    void emit(std::ostream& os, Sym name, const std::vector<const LetDecl*>& rules, const AnnexInfo* family) {
-        auto norm  = cpp_id(name);
-        auto heads = std::vector<std::pair<const AnnexInfo*, sub_t>>();
-        auto fn    = [&]() { return std::format("{}_{}", norm, heads.size()); };
+    /// Rules headed by the sub-tags of one family form a template over its sub-tags that only tries the matching rules.
+    void emit(std::ostream& os, Sym name, const std::vector<const LetDecl*>& rules, bool registered) {
+        registered_ = registered;
+        auto norm   = cpp_id(name);
+        auto heads  = std::vector<std::pair<const AnnexInfo*, sub_t>>();
+        auto fn     = [&]() { return std::format("{}_{}", norm, heads.size()); };
         for (auto decl : rules) {
             // AST::bootstrap emitted the rule's File, so LetDecl::emit stored the Rule in Decl::def.
             auto rule = decl->def()->as<Rule>();
@@ -48,6 +49,9 @@ public:
                 heads.emplace_back(emit(os, fn(), name, decl, rule, true));
         }
 
+        auto family = heads.front().first;
+        if (family && (family->subs.empty() || std::ranges::any_of(heads, [&](auto h) { return h.first != family; })))
+            family = nullptr;
         if (family) std::println(os, "template<{} id>", tag_name(*family));
         std::println(os,
                      "inline const Def* {}([[maybe_unused]] const Def* type, [[maybe_unused]] const Def* callee, "
@@ -83,7 +87,11 @@ private:
         auto lhs  = rule->lhs()->zonk();
         auto head = std::pair<const AnnexInfo*, sub_t>{nullptr, 0};
         if (auto [axm, curry, _] = Axm::get(lhs); axm && curry == 0) head = annex(axm);
-        if (!head.first || head.first->normalizer.sym() != name) {
+        if (!head.first) {
+            ast_.error().e(expr->lhs()->loc(), "the left-hand side of a `norm` rule must apply an axiom");
+            return {nullptr, 0};
+        }
+        if (registered_ && head.first->normalizer.sym() != name) {
             ast_.error().e(expr->lhs()->loc(),
                            "the left-hand side of a `norm` rule must apply an axiom normalized by `{}`", name);
             return {nullptr, 0};
@@ -367,7 +375,8 @@ private:
 
     AST& ast_;
     std::set<std::string>& plugins_;
-    const Var* var_ = nullptr;
+    const Var* var_  = nullptr;
+    bool registered_ = false;
     DefMap<std::string> names_;
     std::set<std::string> used_;
     DefSet bound_;
@@ -382,8 +391,8 @@ void emit_norm(std::ostream& os,
                std::set<std::string>& plugins,
                Sym name,
                const std::vector<const LetDecl*>& rules,
-               const AnnexInfo* family) {
-    NormGen(ast, plugins).emit(os, name, rules, family);
+               bool registered) {
+    NormGen(ast, plugins).emit(os, name, rules, registered);
 }
 
 } // namespace mim::ast

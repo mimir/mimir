@@ -79,10 +79,9 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
         i->second.emplace_back(rule);
     }
     // TODO a normalizer shared by several families would need one template per family
-    auto family = [&](Sym norm) -> const AnnexInfo* {
-        for (const auto& [_, annex] : plugin2annexes(plugin))
-            if (annex.sym.plugin == plugin && !annex.subs.empty() && annex.normalizer.sym() == norm) return &annex;
-        return nullptr;
+    auto registered = [&](Sym norm) {
+        return std::ranges::any_of(plugin2annexes(plugin) | std::views::values,
+                                   [&](const AnnexInfo& annex) { return annex.normalizer.sym() == norm; });
     };
     // Bootstrap skips File::compile, so emit just the Files with rules, and all of each, since a rule uses its axioms.
     // LetDecl::emit then leaves each Rule in the LetDecl's Decl::def, where emit_norm reads it.
@@ -93,7 +92,7 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
 
     auto norms_os = std::ostringstream();
     for (const auto& [name, rules] : rule_norms)
-        emit_norm(norms_os, *this, targets, name, rules, family(name));
+        emit_norm(norms_os, *this, targets, name, rules, registered(name));
     auto is_rule_norm = [&](Dbg norm) {
         return std::ranges::contains(rule_norms, norm.sym(), [](const auto& p) { return p.first; });
     };
