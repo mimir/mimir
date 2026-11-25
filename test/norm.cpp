@@ -95,6 +95,7 @@ TEST_CASE("norm: generated normalizers agree with Rule::fire") {
     SUBCASE("mem") {
         differential("mem", R"(
             extern lam yes_load (m: mem.M 0): [mem.M 0, Nat] = mem.load (m, ⊥:(mem.Ptr0 Nat));
+            extern lam yes_load_token (m: mem.M 0): [mem.M 0, mem.M 0] = mem.load (m, ⊥:(mem.Ptr0 (mem.M 0)));
             extern lam no_load (m: mem.M 0, p: mem.Ptr0 Nat): [mem.M 0, Nat] = mem.load (m, p);
             extern lam no_load_unit (m: mem.M 0, p: mem.Ptr0 []): [mem.M 0, []] = mem.load (m, p);
             extern lam yes_store_ptr (m: mem.M 0, v: Nat): mem.M 0 = mem.store (m, ⊥:(mem.Ptr0 Nat), v);

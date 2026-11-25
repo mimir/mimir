@@ -77,6 +77,7 @@ private:
         body_.str("");
         num_tmps_ = 0;
 
+        erase_      = erase;
         auto eraser = std::optional<RuleEraser>();
         if (erase) rule = this->erase(eraser.emplace(rule->world(), "nom_erasure"), rule);
         auto expr = decl->value()->as<RuleExpr>();
@@ -98,8 +99,8 @@ private:
         }
 
         auto app = lhs->as<App>();
-        match(app->callee(), "callee");
         match(app->arg(), "arg");
+        match(app->callee(), "callee");
         line("// the type of the whole application: {}", show(lhs->type()));
         match(lhs->type(), "type");
         if (auto guard = rule->guard()->zonk(); guard != guard->world().lit_tt())
@@ -224,6 +225,12 @@ private:
         if (!mentions_meta(pat))
             return line("if ({} != {}) return nullptr; // exactly `{}`", def, build(pat), show(pat));
 
+        // Like Matcher: once its meta variables are bound, the pattern is built, so normalization may reshape it.
+        // A retyped Axm is no World::annex, though, so the erased twin only builds patterns without Axm%s.
+        if (!erase_ || !RWPhase::mentions(pat, [](const Def* d) { return d->isa<Axm>(); }))
+            if (auto inst = try_build(pat))
+                return line("if ({} != {}) return nullptr; // `{}`, built from what is bound", def, *inst, show(pat));
+
         auto tmp = std::format("d{}", num_tmps_++);
         line("auto {} = {}; // match `{}`", tmp, def, show(pat));
 
@@ -251,10 +258,16 @@ private:
         if (pat->isa<Nom>()) what = std::format("the nominal type `{}`", show(pat));
         line("if ({}->node() != Node::{} || {}->flags() != {} || {}->num_ops() != {}) return nullptr; // {}", tmp,
              pat->node_name(), tmp, flags, tmp, pat->num_ops(), what);
+        // Like Matcher: an App's arg before its callee, and the ops before the type.
+        if (auto app = pat->isa<App>()) {
+            match(app->arg(), tmp + "->as<App>()->arg()");
+            match(app->callee(), tmp + "->as<App>()->callee()");
+        } else {
+            for (size_t i = 0, e = pat->num_ops(); i != e; ++i)
+                match(pat->op(i), std::format("{}->op({})", tmp, i));
+        }
         // The type of an App or Extract follows from its ops, and a dependent Axm type cannot be built.
         if (!pat->isa<App>() && !pat->isa<Extract>()) match_type(pat, tmp);
-        for (size_t i = 0, e = pat->num_ops(); i != e; ++i)
-            match(pat->op(i), std::format("{}->op({})", tmp, i));
     }
 
     /// Matches the type of @p pat, whose C++ expression is @p def.
@@ -279,7 +292,7 @@ private:
                 auto elems = DefVec(*n, [&](size_t i) { return def->proj(*n, i); });
                 return std::format("w.tuple({{{}}})", build(elems));
             }
-            ast_.error().e(def->loc(), "meta variable `{}` is not bound by the left-hand side", def);
+            if (!quiet()) ast_.error().e(def->loc(), "meta variable `{}` is not bound by the left-hand side", def);
             return "nullptr";
         }
 
@@ -320,8 +333,24 @@ private:
         }
 
         // TODO the remaining nodes: mutables, Insert, Inj, Match, ...
-        ast_.error().e(def->loc(), "`{}` ({}) not yet supported in a `norm` rule", def, def->node_name());
+        if (!quiet()) ast_.error().e(def->loc(), "`{}` ({}) not yet supported in a `norm` rule", def, def->node_name());
         return "nullptr";
+    }
+
+    /// Like build, but `std::nullopt` instead of an error.
+    std::optional<std::string> try_build(const Def* def) {
+        auto quiet = std::exchange(quiet_, true);
+        failed_    = false;
+        auto res   = build(def);
+        quiet_     = quiet;
+        if (failed_) return {};
+        return res;
+    }
+
+    /// Whether try_build is running, which a failure only aborts.
+    bool quiet() {
+        failed_ = true;
+        return quiet_;
     }
 
     std::string build(Defs defs) {
@@ -354,8 +383,9 @@ private:
                     return std::format("{}{}->flags()", ax, path);
                 }
         }
-        ast_.error().e(nom->loc(), "a generated normalizer only recognizes the nominal type `{}` if it is an annex",
-                       nom);
+        if (!quiet())
+            ast_.error().e(nom->loc(), "a generated normalizer only recognizes the nominal type `{}` if it is an annex",
+                           nom);
         return "0";
     }
 
@@ -377,6 +407,9 @@ private:
     std::set<std::string>& plugins_;
     const Var* var_  = nullptr;
     bool registered_ = false;
+    bool erase_      = false;
+    bool quiet_      = false;
+    bool failed_     = false;
     DefMap<std::string> names_;
     std::set<std::string> used_;
     DefSet bound_;

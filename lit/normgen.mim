@@ -17,15 +17,13 @@ norm normalize_snd (a b: Nat): snd (b, a) => a;
 
 // CHECK:       /// `norm normalize_fam (T: *, x: T): fam.a x => x`
 // CHECK-NEXT:  inline const Def* normalize_fam_0(
-// CHECK:       auto d0 = callee; // match `normgen.fam.a @ T`
-// CHECK-NEXT:  if (d0->node() != Node::App || d0->flags() != 0x0_u64 || d0->num_ops() != 2) return nullptr;
-// CHECK-NEXT:  if (auto axm = d0->op(0)->isa<Axm>(); !axm || axm->flags() != w.annex(plug::normgen::fam::a)->flags()) return nullptr;
-// CHECK-NEXT:  {{\[\[maybe_unused\]\]}} auto T_ = d0->op(1);
+// The arg binds `x` and through its type `T`, so the callee is built rather than taken apart.
+// CHECK:       {{\[\[maybe_unused\]\]}} auto x_ = arg; // binds `x`
+// CHECK-NEXT:  // the type of `x`: T
+// CHECK-NEXT:  {{\[\[maybe_unused\]\]}} auto T_ = x_->type(); // binds `T`
 // CHECK-NEXT:  // the type of `T`:
 // CHECK-NEXT:  if (T_->type() != w.type<0>()) return nullptr;
-// CHECK-NEXT:  {{\[\[maybe_unused\]\]}} auto x_ = arg;
-// CHECK-NEXT:  // the type of `x`:
-// CHECK-NEXT:  if (x_->type() != T_) return nullptr;
+// CHECK-NEXT:  if (callee != w.app(w.annex(plug::normgen::fam::a), T_)) return nullptr; // `normgen.fam.a @ T`, built from what is bound
 // CHECK-NEXT:  // the type of the whole application: T
 // CHECK-NEXT:  if (type != T_) return nullptr;
 // CHECK-NEXT:  return x_; // the right-hand side: `x`
@@ -45,17 +43,19 @@ norm normalize_snd (a b: Nat): snd (b, a) => a;
 // CHECK-LABEL: inline const Def* normalize_unwrap_0(
 // CHECK:       auto d0 = arg; // match `x inj normgen.Meter`
 // CHECK-NEXT:  if (d0->node() != Node::Name || d0->flags() != 0x0_u64 || d0->num_ops() != 1) return nullptr;
+// CHECK-NEXT:  {{\[\[maybe_unused\]\]}} auto x_ = d0->op(0);
+// CHECK-NEXT:  // the type of `x`:
+// CHECK-NEXT:  if (x_->type() != w.type_nat()) return nullptr;
 // CHECK-NEXT:  // the type of `x inj normgen.Meter`: normgen.Meter
 // CHECK-NEXT:  if (d0->type() != w.nom(w.annex<plug::normgen::Meter>()->flags(), w.type_nat())) return nullptr;
-// CHECK-NEXT:  {{\[\[maybe_unused\]\]}} auto x_ = d0->op(0);
 
 // Its erased twin matches the bare value.
 // CHECK:       /// with nominal types erased, for after NomErasure
 // CHECK-NEXT:  inline const Def* normalize_unwrap_1(
-// CHECK:       if (auto axm = callee->isa<Axm>(); !axm || axm->flags() != w.annex<plug::normgen::unwrap>()->flags()) return nullptr;
-// CHECK-NEXT:  {{\[\[maybe_unused\]\]}} auto x_ = arg;
+// CHECK:       {{\[\[maybe_unused\]\]}} auto x_ = arg;
 // CHECK-NEXT:  // the type of `x`:
 // CHECK-NEXT:  if (x_->type() != w.type_nat()) return nullptr;
+// CHECK-NEXT:  if (auto axm = callee->isa<Axm>(); !axm || axm->flags() != w.annex<plug::normgen::unwrap>()->flags()) return nullptr;
 
 // CHECK-LABEL: inline const Def* normalize_unwrap(
 // CHECK-SAME:  // generated from the `norm` rules `normalize_unwrap` in normgen.mim
