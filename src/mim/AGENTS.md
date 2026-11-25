@@ -25,6 +25,7 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - Meta variables never occur in a `Rho`, so the type of `r ▷ x` does not depend on the match; the frontend rejects a rule whose type mentions one, which importing it would otherwise recurse on.
 - Patterns are normalized like any term (`a + a` becomes `2 * a`), which is also how they match normalized programs.
 - A tuple pattern matches a non-tuple term by its projections, since a tuple of metas is often η-collapsed in the term (`core.wrap.add m x` for a Var `x`).
+- A sub-pattern whose meta variables are all bound is instantiated and compared by pointer, since it may normalize to another shape (`[T, U]` to `«2; Nat»`); the matcher binds through ops before types and an App's arg before its callee to get there early.
 - The Rule of `rule I …` carries the sym `I`, so every instance of the family keeps that name.
 
 ## Analysis and RWPhase (`phase.cpp`)

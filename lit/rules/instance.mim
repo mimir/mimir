@@ -1,0 +1,14 @@
+// RUN: %mim %s -o - | %FileCheck %s
+
+axm size: {T: *} → T → Nat;
+
+// Once `T` and `U` are bound, the implicit argument `[T, U]` is `«2; Nat»` for two `Nat`s.
+rule pair (T U: *, x: T, y: U): size (x, y) => 0;
+
+extern lam hetero (a: Nat, b: Bool): Nat = pair ▷ size (a, b);
+extern lam homo (a b: Nat): Nat = pair ▷ size (a, b);
+
+// CHECK-LABEL: extern lam hetero ({{.*}}): Nat =
+// CHECK-NEXT:  0;
+// CHECK-LABEL: extern lam homo ({{.*}}): Nat =
+// CHECK-NEXT:  0;
