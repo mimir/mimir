@@ -119,7 +119,7 @@ void Emitter::parallel(Moves moves, fe::Vector<std::pair<size_t, size_t>> slot_m
         mov_imm(dst, s.imm);
 }
 
-std::pair<Moves, Emitter::SlotMoves> Emitter::copies(Lam* target, const Def* arg) {
+void Emitter::copy(Lam* target, const Def* arg) {
     auto moves      = Moves();
     auto slot_moves = SlotMoves();
     auto n          = target->num_vars();
@@ -133,11 +133,6 @@ std::pair<Moves, Emitter::SlotMoves> Emitter::copies(Lam* target, const Def* arg
             if (auto src = source(a); src.imm || src.reg != Reg{*r, cls}) moves.emplace_back(Reg{*r, cls}, src);
         }
     }
-    return {std::move(moves), std::move(slot_moves)};
-}
-
-void Emitter::copy(Lam* target, const Def* arg) {
-    auto [moves, slot_moves] = copies(target, arg);
     parallel(std::move(moves), std::move(slot_moves));
 }
 

@@ -113,7 +113,7 @@ void Liveness::values(Block& block) {
     auto term = block.lam->body()->as<App>();
     auto ex   = term->callee()->isa<Extract>();
     if (auto cc = ex ? target_->isa_sched_cc(ex->index()) : nullptr)
-        block.term_uses = run(cc->arg(), ex->tuple(), term->arg());
+        block.term_uses = run(cc->arg());
     else
         block.term_uses = run(term);
 }

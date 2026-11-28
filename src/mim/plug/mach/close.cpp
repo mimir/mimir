@@ -124,14 +124,15 @@ void Close::visit(Lam* fun) {
         if (auto k = call_cont(live, fun, b); k && !nested.emplace(k->lam).second)
             k->lam->blame("{} backend: return continuation `{}` of several calls", t.name(), k->lam).bail();
         if (auto dispatch = Dispatch(b.lam->body())) {
+            // mem.sink_args and mem.add_mem leave nothing but the memory.
+            if (dispatch.num_args() != 1 || !t.is_mem(dispatch.arg()))
+                b.lam->blame("{} backend: `{}` passes more than its memory to a branch", t.name(), b.lam).bail();
             for (size_t i = 0, e = dispatch.num_targets(); i != e; ++i) {
                 auto bb = Lam::isa_mut_basicblock(dispatch.target(i));
                 if (!bb || !live.block(bb))
                     b.lam->blame("{} backend: `{}` branches to something other than blocks", t.name(), b.lam).bail();
                 if (live.block(bb)->preds.size() != 1 || !nested.emplace(bb).second)
                     bb->blame("{} backend: branch target `{}` has several predecessors", t.name(), bb).bail();
-                if (!std::ranges::all_of(bb->vars(), [&](const Def* x) { return t.is_mem(x); }))
-                    bb->blame("{} backend: branch target `{}` takes more than memory", t.name(), bb).bail();
             }
         }
     }

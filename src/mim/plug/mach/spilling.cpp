@@ -78,11 +78,9 @@ private:
     Term kind(size_t b) const;
     /// The argument that @p p passes for the @p i-th parameter of @p b, or `nullptr` for a return continuation.
     const Def* arg(size_t p, size_t b, size_t i) const;
-    /// The blocks that @p b jumps or branches to.
-    fe::Vector<size_t> targets(size_t b) const;
-    /// The condition of the branch at the end of @p b if it is a value of this class.
-    const Def* cond(size_t b) const;
-    /// The arguments of the jump or branch @p t to the rebuilt @p s.
+    /// The join that @p b jumps to.
+    size_t target(size_t b) const { return index(Lam::isa_mut_basicblock(term(b)->callee())); }
+    /// The arguments of the jump @p t to the rebuilt @p s.
     DefVec args(const App* t, size_t s, Def2Def& cur);
 
     void cfg();
@@ -139,25 +137,6 @@ const Def* Spiller::arg(size_t p, size_t b, size_t i) const {
     if (ret_cont_[b]) return nullptr;
     auto lam = block(b).lam;
     return term(p)->arg(lam->num_vars(), i);
-}
-
-fe::Vector<size_t> Spiller::targets(size_t b) const {
-    auto res = fe::Vector<size_t>();
-    auto add = [&](const Def* d) {
-        if (auto lam = Lam::isa_mut_basicblock(d); lam && live_.block(lam)) res.emplace_back(index(lam));
-    };
-    if (auto kd = kind(b); kd == Term::Jump)
-        add(term(b)->callee());
-    else if (kd == Term::Branch)
-        for (auto t : term(b)->callee()->as<Extract>()->tuple()->projs())
-            add(t);
-    return res;
-}
-
-const Def* Spiller::cond(size_t b) const {
-    if (kind(b) != Term::Branch) return nullptr;
-    auto c = term(b)->callee()->as<Extract>()->index();
-    return member(c) && !target_.isa_sched_cc(c) ? c : nullptr;
 }
 
 void Spiller::cfg() {
@@ -248,10 +227,10 @@ void Spiller::next_uses() {
         for (size_t i = 0; i != size(b); ++i)
             for (auto v : members(live_.uses(block(b).insns[i])))
                 uses_[b][v].emplace_back(i);
-        // An argument of a jump or branch is used where its parameter is.
-        auto passed = !targets(b).empty();
-        for (auto v : members(live_.term_uses(block(b))))
-            if (!passed || v == cond(b)) uses_[b][v].emplace_back(size(b));
+        // An argument of a jump is used where its parameter is.
+        if (kind(b) != Term::Jump)
+            for (auto v : members(live_.term_uses(block(b))))
+                uses_[b][v].emplace_back(size(b));
     }
 
     for (bool todo = true; todo;) {
@@ -267,7 +246,8 @@ void Spiller::next_uses() {
                 if (member(v))
                     for (auto s : block(b).succs)
                         if (block(s).live_in.contains(v)) upd(v, s, next_use(s, v, 0));
-            for (auto s : targets(b)) {
+            if (kind(b) == Term::Jump) {
+                auto s   = target(b);
                 auto lam = block(s).lam;
                 auto n   = lam->num_vars();
                 for (size_t i = 0; i != n; ++i)
@@ -408,41 +388,27 @@ void Spiller::walk(size_t b) {
     }
 
     auto t = kind(b);
-    if (t == Term::Branch) {
-        if (auto c = cond(b)) use({c}, n, 0, term(b));
-    } else if (t != Term::Jump) {
-        use(members(live_.term_uses(block(b))), n, 0, term(b));
-    }
+    if (t != Term::Jump) use(members(live_.term_uses(block(b))), n, 0, term(b));
     if (t == Term::Call) limit(b, w, k_ > caller_saved() ? k_ - caller_saved() : 0, n + 1);
     w_exit_[b] = std::move(w);
     done_[b]   = true;
 }
 
+// A block with a single predecessor starts with a subset of what is in a register at its end, so only a jump couples.
 void Spiller::couple() {
-    for (size_t b = 0; b != n_; ++b) {
+    for (size_t p = 0; p != n_; ++p) {
+        if (kind(p) != Term::Jump) continue;
+        auto b   = target(p);
         auto lam = block(b).lam;
         auto n   = lam->num_vars();
-        for (auto p : block(b).preds) {
-            auto end  = size(p);
-            auto need = [&](const Def* v) {
-                if (w_exit_[p].contains(v)) return;
-                if (block(p).succs.size() != 1)
-                    lam->blame("{} backend: critical edge from `{}` to `{}`", target_.name(), block(p).lam, lam).bail();
-                reload(p, end, v);
-            };
-
-            for (auto v : w_entry_[b])
-                if (block(b).live_in.contains(v)) need(v);
-
-            for (size_t i = 0; i != n; ++i) {
-                auto x = lam->var(n, i);
-                auto a = arg(p, b, i);
-                if (!a || !member(x) || Lit::isa(a)) continue;
-                if (mphi_.contains(x)) {
-                    if (!mphi_.contains(a)) spill_.emplace(a);
-                } else if (w_entry_[b].contains(x) && next_use(b, x, 0) != Inf) {
-                    need(a);
-                }
+        for (size_t i = 0; i != n; ++i) {
+            auto x = lam->var(n, i);
+            auto a = term(p)->arg(n, i);
+            if (!member(x) || Lit::isa(a)) continue;
+            if (mphi_.contains(x)) {
+                if (!mphi_.contains(a)) spill_.emplace(a);
+            } else if (w_entry_[b].contains(x) && next_use(b, x, 0) != Inf && !w_exit_[p].contains(a)) {
+                reload(p, size(p), a);
             }
         }
     }
@@ -559,18 +525,10 @@ void Spiller::build(size_t b) {
     auto t    = term(b);
     auto kd   = kind(b);
     auto body = static_cast<const Def*>(nullptr);
-    if (kd == Term::Jump) {
-        body = world_.app(subst(t->callee()), world_.tuple(args(t, targets(b).front(), cur)));
-    } else if (auto ts = targets(b); kd == Term::Branch && !ts.empty()) {
-        auto ex  = t->callee()->as<Extract>();
-        auto tgt = DefVec();
-        for (auto d : ex->tuple()->projs())
-            tgt.emplace_back(subst(d));
-        body
-            = world_.app(world_.extract(world_.tuple(tgt), subst(ex->index())), world_.tuple(args(t, ts.front(), cur)));
-    } else {
+    if (kd == Term::Jump)
+        body = world_.app(subst(t->callee()), world_.tuple(args(t, target(b), cur)));
+    else
         body = Subst(target_, world_, cur, m_, &new_lams_).rewrite_jump(t);
-    }
 
     auto filter = old->filter();
     if (new_lam == old)
