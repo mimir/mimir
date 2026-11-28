@@ -91,12 +91,12 @@ Done (on `feature/x86`):
   So do `cmp`/`test` and `cc`, since flags are no register value: each consumer recomputes them right before itself, so at most one flags value is live and nothing clobbers it before its consumer.
   Instructions that `Scheduler::smart` hoists into a block are appended after that block's own ones, i.e., after the condition of its branch; so `chain()` appends a fresh `cmp`/`cc` for the branch at the very end.
   A continuation without a `mem.M`, a direct-style function with one, and a continuation whose body is no jump are errors.
-- `mach.close` (`mach::Close`, `src/mim/plug/mach/close.cpp`) runs right after `mach.schedule`: every block except the entry and the return continuations takes the values it uses but does not define as parameters, and every jump passes them.
-  The two targets of a branch share one parameter list (the union of their values), so the branch's argument serves both; a return continuation stays nested in the one block that calls with it.
-  The parameters of a closed block are sorted by class, `mem.M` first; the signatures of the entry, externs, and return continuations stay as they are.
+- `mach.close` (`mach::Close`, `src/mim/plug/mach/close.cpp`) runs right after `mach.schedule`: every join, i.e., every block a jump passes control to, takes the values it uses but does not define as parameters, and every jump passes them.
+  A branch target or a return continuation has a single predecessor (EtaConv removed critical edges) and stays nested in it, as in Appel's CPS; since `mem.sink_args`, a branch target takes nothing but memory, and `mach.close` rejects anything else.
+  The parameters of a join are sorted by class, `mem.M` first; the signatures of the entry, externs, and return continuations stay as they are.
   It is the only place that iterates liveness to a fixed point.
 - `Liveness` (`mach::Liveness`, `src/mim/plug/mach/liveness.cpp`) is a side table over one scheduled function: blocks with their chains, predecessors and successors, live-in and live-out sets by one backward pass in reverse discovery order, and MaxLive per register class (general-purpose, floating-point, flags; spill slots are class `Stack` and unbounded).
-  After `mach.close`, only a block with a single predecessor (a return continuation, a `mach.constrain` segment) has live-in values; a live-in that the pass cannot see is an error (`is not closed over`).
+  After `mach.close`, only a block with a single predecessor (a branch target, a return continuation, a `mach.constrain` segment) has live-in values; a live-in that the pass cannot see is an error (`is not closed over`).
   A value's class comes from its type: `math.F pe` is `Fpr`, `mach.Spill T` is `Stack`, `mach.Flags` is `Flags` (`mach::Target::cls`), everything else `Gpr`.
   A value is a non-memory result of a chain instruction or a non-memory parameter; a parameter is defined at block entry and a jump uses its arguments, so a parameter is never live-in.
   A branch on an `x86.cc` uses its flags; the `Bool` is a value only if something else uses it.
@@ -106,13 +106,11 @@ Done (on `feature/x86`):
   - `W_entry`: at a block whose predecessors are all processed, the candidates in a register at the end of all predecessors first, then those of some, by next use; otherwise (loop header) the candidates used in the loop first, then live-through ones only as far as the loop's MaxLive leaves room.
   - Per instruction: reload missing operands, `limit(W, k − extra)` (`div`/`idiv` need `rdx`), `limit(W, k − #defs)` after it; a call keeps at most `k − 9` general-purpose values across it (five callee-saved registers at `k = 14`) and no floating-point one, since every XMM register is caller-saved.
   - A parameter of the entry or a return continuation is always in a register, a dead one needs none; any other parameter outside `W_entry` becomes a memory φ of type `mach.Spill T`.
-  - The two targets of a branch decide their parameters together, since they share the argument; a parameter dead in one target follows the other.
-    If the condition is a `Bool` in a register, the targets keep at most `k − 1` parameters in registers.
   - Next-use distances flow from a jump's argument to the target's parameter.
   - A value is spilled right after its definition (or at its block's entry), and only if it is reloaded or flows into a memory φ; a literal flowing into a memory φ is spilled at the end of the predecessor.
   - A closed instruction is recomputed instead of reloaded.
-  - Coupling reloads go to the end of the predecessor, before its jump or branch; a branch's argument serves both targets alike.
-  - A reload is a new version within its block, and a jump passes the current one, so no SSA repair is needed; a return continuation starts from the versions at the end of its caller.
+  - Coupling reloads go to the end of the predecessor, before its jump; a block with a single predecessor starts with a subset of what is in a register at its end, so it needs none.
+  - A reload is a new version within its block, and a jump passes the current one, so no SSA repair is needed; a nested block starts from the versions at the end of its predecessor.
     Each block whose signature changes is rebuilt as a new Lam exactly once with its memory φs.
   - `mach.spill`/`mach.reload` are pure instructions on the chain via `sched` for either class; `mach::Emitter` coalesces a memory φ with its argument into one stack slot unless their groups interfere, and has `x86.emit` turn them into stores and loads.
 - `mach.constrain` (`mach::Constrain`, `src/mim/plug/mach/constrain.cpp`) runs after `mach.spilling`: right before an instruction with a fixed operand (`div`'s dividend in `rax`, a shift count in `rcx`) or a two-address operand that stays live, the block jumps to a fresh continuation that takes these operands; the fixed copies are wrapped in `mach.in`.
@@ -141,7 +139,7 @@ Done (on `feature/x86`):
     Isel only produces `e` and `une` of these: `x86_isel` turns `l`/`le`/`ug`/`uge` into the converse `g`/`ge`/`ul`/`ule` of the swapped operands.
   - `fsel` tests the condition and branches around a `movaps`.
   - `i2f`/`f2i` are `cvtsi2ss`/`cvttss2si` at the operand's size; `u2f` from `i32` converts signed to `f64` and adds 2^32 after a `testl`/`jns`, then rounds once to `f32` if need be, `f2u` to `i32` converts to `i64` and truncates; `f2f` is `cvtss2sd`/`cvtsd2ss`.
-  - Blocks are laid out by chasing each block's last jump (a jump's target, a call's return continuation, a branch's else target or its trampoline's target) and fall through to the next block where possible.
+  - Blocks are laid out by chasing each block's last jump (a jump's target, a call's return continuation, a branch's else target) and fall through to the next block where possible.
   - A non-power-of-two `trunc` is a `div` with `rax`, `rcx`, and `rdx` saved around it by `push`/`pop`, as nothing reserves them.
   - A non-external callee is emitted as a local function `<name>_<gid>`; an external declaration is called by its symbol.
 - `x86.cmovcc.l (f, x, y)` yields `y` if `l` holds, like `(x, y)#cond`.
@@ -215,7 +213,7 @@ Spilling:
 - Calls are modeled only as "at most `k − 9` values live across"; all arguments must be in registers at the call, and nothing reloads an argument directly into its argument register.
 - A call keeps no floating-point value in a register, since every XMM register is caller-saved: a float alive across a call costs a slot even at `k = 16`.
 - More register arguments or operands than `k` at a function entry, a return continuation, a call, or an instruction is an error, not a fallback: at `k < 6`, a function or call with six arguments fails, and at `k = 2` a `div` (three registers) fails; three allowlist programs hit the latter.
-- A dead parameter takes no register (if its argument is not in a register, the jump passes a literal `0`); `mach.close` passes a literal `0` for a value of the branch partner that a jump target does not use.
+- A dead parameter takes no register (if its argument is not in a register, the jump passes a literal `0`).
 - A literal flowing into a memory φ is spilled as an immediate store; a 64-bit literal beyond `i32` needs a `mov` first, which nothing inserts, so `emit` rejects it.
 - Loop exits are detected by comparing loop depths, so an edge between two sibling loops of equal depth gets no penalty.
 - An irreducible block is initialized like a loop header without a loop body, so it admits live-through values up to `k`.
@@ -236,8 +234,7 @@ Coloring:
 Emission:
 
 - Memory φs are coalesced greedily in block order, but slots are not colored: two groups that never interfere still get two slots.
-- Block layout greedily chains each block's last jump; a branch whose then edge needs copies goes through a trampoline and always jumps to its else target.
-  PBQP does not know that a copy on a then edge also costs a jump, so a simple loop can gain a trampoline (`lit/x86/for_1acc.mim`).
+- Block layout greedily chains each block's last jump; a branch always falls through to its else target, even if its then target would be the better one.
 - Every function sets up `rbp`, even a leaf without slots, and every call sets `eax` to the number of XMM arguments, even for a non-variadic callee.
 - `x86.emit` handles neither switches with more than two targets, indirect calls, more than six arguments, nor `movsx`/`trunc` to non-power-of-two `Idx` sizes; it does not prefix symbols for Mach-O.
 
@@ -441,7 +438,7 @@ Parallel copies are jumps:
 - A jump `k (m, a, b)` to a block `k (m, a', b')` is the parallel copy `reg(a) → reg(a')`, `reg(b) → reg(b')`, as a call already does when it passes its arguments and receives its result in the return continuation's parameter.
 - So there is no copy instruction: every live-range split is a fresh continuation whose parameters are the copies; in a `mach.constrain` segment, live-through values stay free (it has a single predecessor) and keep their registers.
 - SSA destruction needs no graph rewrite; `emit` sequentializes each jump's moves.
-- Branch targets share one argument tuple; `emit` performs each target's copies on its own edge, the then target's in a trampoline if it has any.
+- A branch moves nothing, since its targets take nothing but memory; a shuffle goes at the end of a block that jumps to a join.
 - A split continuation has one predecessor and follows it directly, so `emit` falls through to it.
 
 Example (SysV: `a` in rdi, `b` in rsi, the result in rax):

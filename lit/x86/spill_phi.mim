@@ -6,8 +6,7 @@ plugin mem;
 plugin mach;
 plugin x86;
 
-/// `e` and `t` take `c`, `a`, `b`, and `d`, but the branch needs a register for its condition `c`, so `c`, which is used last, becomes a memory φ.
-/// `join` receives `c` from memory as well and reloads it right before its use.
+/// At the entry of `join`, `a`, `b`, `d`, and `c` are used before `y`, so `y` becomes a memory φ.
 extern con f (m: mem.M 0, c: Bool, a b d: I32, return: Cn [mem.M 0, I32]) =
     con join (m: mem.M 0, y: I32) =
         return (m, x86.add (x86.add (x86.add (x86.add (a, b), d), x86.movzx i32 c), y));
@@ -17,10 +16,9 @@ extern con f (m: mem.M 0, c: Bool, a b d: I32, return: Cn [mem.M 0, I32]) =
 
 extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.close, mach.spilling, mach.live);
 
-// CHECK-DAG: con join (m{{[_0-9]*}}: core.M 0, y: I32, c{{[_0-9]*}}: mach.Spill Bool, a{{[_0-9]*}}: I32, b{{[_0-9]*}}: I32, d{{[_0-9]*}}: I32)
-// CHECK-DAG: (mach.reload @ Bool) {{.*}} c{{[_0-9]*}};
-// CHECK-DAG: con e (m{{[_0-9]*}}: core.M 0, c{{[_0-9]*}}: mach.Spill Bool, a{{[_0-9]*}}: I32, b{{[_0-9]*}}: I32, d{{[_0-9]*}}: I32)
-// CHECK-DAG: [[S:_[0-9]+]] = mach.sched @ (Bool, mach.Spill Bool) (mach.spill @ Bool) m c;
-// CHECK-DAG: (e, t)#c ([[S]]#ff, [[S]]#tt, a, b, d);
+// CHECK-DAG: con join (m{{[_0-9]*}}: core.M 0, y: mach.Spill I32, c{{[_0-9]*}}: Bool, a{{[_0-9]*}}: I32, b{{[_0-9]*}}: I32, d{{[_0-9]*}}: I32)
+// CHECK-DAG: (mach.reload @ I32) {{.*}} y;
+// CHECK-DAG: (mach.spill @ I32) m{{[_0-9]*}} 7I32;
+// CHECK-DAG: (mach.spill @ I32) m{{[_0-9]*}} 1I32;
 // LIVE:      fun f
 // LIVE-NOT:  max {{([5-9]|[1-9][0-9]+)}} flags

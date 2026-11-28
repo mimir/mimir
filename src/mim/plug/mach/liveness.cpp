@@ -166,7 +166,7 @@ void Liveness::sweep(Block& block) {
 namespace {
 
 /// The block that @p block should fall through to; @p ret is the return continuation of its function.
-Lam* fall_through(const Liveness::Block& block, const Def* ret, const std::function<bool(Lam*, const Def*)>& to_then) {
+Lam* fall_through(const Liveness::Block& block, const Def* ret) {
     auto term   = block.lam->body()->as<App>();
     auto callee = term->callee();
     if (callee == ret) return nullptr;
@@ -176,16 +176,14 @@ Lam* fall_through(const Liveness::Block& block, const Def* ret, const std::funct
     }
     if (auto ex = callee->isa<Extract>()) {
         if (ex->tuple()->num_projs() != 2) return nullptr;
-        auto [e, t] = ex->tuple()->projs<2>([](const Def* d) { return Lam::isa_mut_basicblock(d); });
-        if (!e || !t) return nullptr;
-        return to_then(t, term->arg()) ? t : e;
+        return Lam::isa_mut_basicblock(ex->tuple()->proj(2, 0));
     }
     return Lam::isa_mut_basicblock(callee);
 }
 
 } // namespace
 
-fe::Vector<const Liveness::Block*> layout(const Liveness& live, const std::function<bool(Lam*, const Def*)>& to_then) {
+fe::Vector<const Liveness::Block*> layout(const Liveness& live) {
     auto ret    = live.blocks().front().lam->ret_var();
     auto order  = fe::Vector<const Liveness::Block*>();
     auto placed = LamSet();
@@ -195,7 +193,7 @@ fe::Vector<const Liveness::Block*> layout(const Liveness& live, const std::funct
             order.emplace_back(b);
             for (auto s : b->succs)
                 queue.emplace_back(live.blocks()[s].lam);
-            lam = fall_through(*b, ret, to_then);
+            lam = fall_through(*b, ret);
             if (lam && !live.block(lam)) lam = nullptr;
         }
     }

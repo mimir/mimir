@@ -10,6 +10,6 @@
   It needs a real memory, which only `mem.add_mem` threads; `mach.schedule` maps a token to its chain end only in the Lam that defines it, so a placeholder or the enclosing Lam's `M` leaves a stale one in later continuations.
 - `Legalize` is a `mim::DS2CPS`: `mem.malloc`/`mem.free` become CPS calls of bodyless `Cn`s named `malloc`/`free`, which the emitters call by symbol.
 - After `legalize`, no `core.Ptr` is left: pointers are `I64` and memory goes through `load`/`store`, which isel must replace (`Target::is_lowered`).
-- After `mach.close`, every block except the entry and the return continuations is closed over its values, so liveness is one sweep per block; don't build analyses that propagate values across jumps.
+- After `mach.close`, every join is closed over its values, and every other block has a single predecessor and is nested in it, so liveness is one sweep over each tree of nested blocks; don't build analyses that propagate values across jumps.
   `mach.close` is the one place that computes liveness to a fixed point; a later phase that adds blocks must keep them closed or give them a single predecessor.
 - Inside a class derived from `Emitter` or `FunPhase`, a bare `target()` is the base's accessor; pass `Target::of(driver)` to the base constructor explicitly.

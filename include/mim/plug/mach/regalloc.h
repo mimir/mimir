@@ -22,8 +22,8 @@ private:
 /// A value is spilled right after its definition, and only if it is reloaded somewhere or flows into a memory φ.
 /// A parameter that is not in a register at the entry of its block becomes a memory φ of the type Target::spill_type.
 /// Expects the output of Close: a reload is a new version within its block, and a jump passes the current one.
-/// The two targets of a branch share their argument, so they decide their parameters together and coupling code goes
-/// before the branch. `k` is `-X <backend>:k=<n>` or the number of allocatable registers of a class.
+/// A block with a single predecessor starts from the versions at the end of it.
+/// `k` is `-X <backend>:k=<n>` or the number of allocatable registers of a class.
 class Spilling : public FunPhase {
 public:
     Spilling(World& world, flags_t annex, const Target& target);

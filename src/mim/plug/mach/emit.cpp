@@ -215,27 +215,16 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
             lam->blame("{} backend: only two-way branches are supported yet", backend()).bail();
         auto [e, t] = targets->projs<2>([](const Def* d) { return Lam::isa_mut_basicblock(d); });
         if (!e || !t) lam->blame("{} backend: `{}` branches to something other than blocks", backend(), lam).bail();
-        auto c                       = ex->index();
-        auto [t_moves, t_slot_moves] = copies(t, arg);
-        auto trampoline              = !t_moves.empty() || !t_slot_moves.empty();
-        auto t_lbl                   = trampoline ? label(lam) + ".t" : label(t);
+        auto c = ex->index();
         if (auto app = target_.isa_sched_cc(c)) {
             use_flags(app->arg());
-            branch_cc(std::get<0>(Axm::get(Target::sched_insn(app)))->sub(), t_lbl);
+            branch_cc(std::get<0>(Axm::get(Target::sched_insn(app)))->sub(), label(t));
         } else if (Lit::isa(c)) {
             c->blame("{} backend: a branch on the literal `{}`", backend(), c).bail();
         } else {
-            branch_if(use_reg(c), t_lbl);
+            branch_if(use_reg(c), label(t));
         }
-        copy(e, arg);
-        if (trampoline) {
-            jmp(label(e));
-            label_here(t_lbl);
-            copy(t, arg);
-            jump(t);
-        } else {
-            jump(e);
-        }
+        jump(e);
     } else if (auto bb = Lam::isa_mut_basicblock(callee)) {
         copy(bb, arg);
         jump(bb);
@@ -274,11 +263,7 @@ void Emitter::run(bool global) {
             if (used[c][r] && !target_.caller_saved(cls, r) && !target_.reserved(cls, r)) saved_[c].emplace_back(r);
     }
 
-    // A then-target that needs copies is reached by a trampoline, which had better be followed by it.
-    auto order = layout(live, [&](Lam* t, const Def* arg) {
-        auto [moves, slot_moves] = copies(t, arg);
-        return !moves.empty() || !slot_moves.empty();
-    });
+    auto order = layout(live);
 
     auto n     = fun_->num_vars();
     auto moves = Moves();

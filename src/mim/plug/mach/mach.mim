@@ -155,9 +155,9 @@ axm schedule: compile.Phase;
 ///
 /// ### close
 ///
-/// Closes every block of a scheduled function over its values (see mim::plug::mach::Close): the values it uses but does not define become parameters, which every jump passes.
-/// The two targets of a branch share their parameters, and a return continuation stays nested in the block that calls with it.
-/// The parameters of a closed block are sorted by register class, the `mem.M 0` first.
+/// Closes every join of a scheduled function over its values (see mim::plug::mach::Close): the values it uses but does not define become parameters, which every jump passes.
+/// A branch target or a return continuation has a single predecessor and stays nested in it.
+/// The parameters of a join are sorted by register class, the `mem.M 0` first.
 ///
 axm close: compile.Phase;
 ///

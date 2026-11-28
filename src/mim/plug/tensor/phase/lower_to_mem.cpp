@@ -217,9 +217,9 @@ const Def* LowerToMem::rewrite_mut_Lam(Lam* lam) {
     return shape_poly_.contains(lam) ? uncurry(lam) : DS2CPS::rewrite_mut_Lam(lam);
 }
 
-std::pair<const Def*, const Def*> LowerToMem::rewrite_ops(Lam* old_lam, Lam* new_lam) {
+std::array<const Def*, 2> LowerToMem::rewrite_filter_body(Lam* old_lam, Lam* new_lam) {
     auto _ = fe::Restore(fresh_memo_, {});
-    return DS2CPS::rewrite_ops(old_lam, new_lam);
+    return DS2CPS::rewrite_filter_body(old_lam, new_lam);
 }
 
 const Def* LowerToMem::uncurry(Lam* lam) {
@@ -267,7 +267,7 @@ const Def* LowerToMem::uncurry(Lam* lam) {
         args.emplace_back(arg);
     adapter->app(true, new_lam, w.tuple(args));
     auto ___ = enter(lam);
-    fill(inner, new_lam);
+    new_lam->set(rewrite_filter_body(inner, new_lam));
     return seal(lam, new_lam);
 }
 

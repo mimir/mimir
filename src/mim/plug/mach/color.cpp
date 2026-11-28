@@ -14,8 +14,6 @@ namespace mim::plug::mach {
 namespace {
 
 constexpr pbqp::Cost Move = 4;
-// A copy on the then-edge of a branch also costs the jump of a trampoline.
-constexpr pbqp::Cost Then_Move = 2 * 4;
 // A callee-saved register costs a save and a restore once per function, not per value.
 constexpr pbqp::Cost Callee_Saved = 1;
 
@@ -90,7 +88,6 @@ public:
         , interfere_(n_, n_, [](size_t i, size_t j) { return i == j ? pbqp::Cost::inf() : 0; })
         , tie_(n_, n_, [](size_t i, size_t j) { return i == j ? 0 : pbqp::Cost::inf(); })
         , move_(n_, n_, [](size_t i, size_t j) { return i == j ? 0 : Move; })
-        , then_move_(n_, n_, [](size_t i, size_t j) { return i == j ? 0 : Then_Move; })
         , base_(n_, [&](size_t r) {
             if (target.reserved(cls, r)) return pbqp::Cost::inf();
             return target.caller_saved(cls, r) ? pbqp::Cost(0) : Callee_Saved;
@@ -140,10 +137,10 @@ private:
         if (auto i = fe::lookup(ids_, a))
             if (auto j = fe::lookup(ids_, b)) graph_.add_edge_costs(*i, *j, m);
     }
-    void jump(Lam* target, const Def* arg, pbqp::MatrixView m) {
+    void jump(Lam* target, const Def* arg) {
         auto n = target->num_vars();
         for (size_t i = 0; i != n; ++i)
-            link(arg->proj(n, i), target->var(n, i), m);
+            link(arg->proj(n, i), target->var(n, i), move_);
     }
 
     const Target& target_;
@@ -156,7 +153,7 @@ private:
     DefMap<pbqp::NodeId> ids_;
     DefVec values_;
     fe::Vector<pbqp::Costs> costs_;
-    const pbqp::Matrix interfere_, tie_, move_, then_move_;
+    const pbqp::Matrix interfere_, tie_, move_;
     const pbqp::Costs base_;
     DefMap<size_t> regs_;
 };
@@ -216,13 +213,8 @@ void Colorer::copies() {
         if (callee == fun_->ret_var()) {
             for (auto a : term->args())
                 if (is_value(a)) prefer(a, target_.ret_reg(cls_));
-        } else if (auto ex = callee->isa<Extract>()) {
-            auto n = ex->tuple()->num_projs();
-            for (size_t i = 0; i != n; ++i)
-                if (auto bb = Lam::isa_mut_basicblock(ex->tuple()->proj(n, i)); bb && live_.block(bb))
-                    jump(bb, term->arg(), n == 2 && i == 1 ? then_move_ : move_);
         } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_.block(bb)) {
-            jump(bb, term->arg(), move_);
+            jump(bb, term->arg());
         } else if (Lam::isa_mut_returning(callee)) {
             auto m = term->num_args();
             for (size_t i = 0, a = 0; i + 1 < m; ++i)

@@ -75,12 +75,12 @@ const Def* LowerFor::rewrite_imm_App(const App* app) {
         {
             auto _ = scoped(Vars(old_body_lam->has_var()));
             map(old_body_lam->var(), {new_iter, acc_for(new_body), new_yield});
-            fill(old_body_lam, new_body);
+            new_body->set(rewrite_filter_body(old_body_lam, new_body));
         }
         {
             auto _ = scoped(Vars(old_exit_lam->has_var()));
             map(old_exit_lam->var(), acc_for(new_exit));
-            fill(old_exit_lam, new_exit);
+            new_exit->set(rewrite_filter_body(old_exit_lam, new_exit));
         }
 
         return new_world().app(new_head_lam, merge(true, new_begin, new_init, new_mem));

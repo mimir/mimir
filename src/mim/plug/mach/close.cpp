@@ -11,7 +11,7 @@ namespace mim::plug::mach {
 
 namespace {
 
-/// Rewrites a block and the return continuations nested in it, in place or into its closed version.
+/// Rewrites a block and the blocks nested in it, in place or into its closed version.
 class Closer : public Rewriter {
 public:
     Closer(const Liveness& live, Lam* fun, const LamMap<DefVec>& sigs, const LamMap<Lam*>& lams)
@@ -26,10 +26,12 @@ public:
 
 private:
     const Def* rewrite(const Def*) final;
+
     void tree(Lam* old_lam, Lam* new_lam);
-    const Def* jump(const App* term);
-    /// The arguments of @p term for the closed @p bb; a value that @p bb does not use is dead unless @p shared.
-    DefVec args(Lam* bb, const App* term, bool shared);
+    /// The rewritten @p term; the blocks nested in its block go to @p nested.
+    const Def* jump(const App* term, fe::Vector<Lam*>& nested);
+    /// The arguments of @p term for the closed @p bb; a value that @p bb does not use is dead.
+    DefVec args(Lam* bb, const App* term);
     Lam* closed(Lam* lam) const {
         auto new_lam = fe::lookup(lams_, lam);
         return new_lam ? new_lam : lam;
@@ -53,21 +55,23 @@ void Closer::run(Lam* lam) {
         if (auto n = lam->num_vars(); n > 1)
             map(lam->var(), world().tuple(DefVec(n, [&](size_t i) { return lookup(lam->var(n, i)); })));
     }
-    for (auto b = live_.block(lam); b; b = call_cont(live_, fun_, *b))
-        owned_.insert(b->insns.begin(), b->insns.end());
     tree(lam, new_lam);
 }
 
 void Closer::tree(Lam* old_lam, Lam* new_lam) {
-    auto k    = call_cont(live_, fun_, *live_.block(old_lam));
-    auto body = jump(old_lam->body()->as<App>());
+    auto b = live_.block(old_lam);
+    owned_.insert(b->insns.begin(), b->insns.end());
+    auto nested = fe::Vector<Lam*>();
+    auto body   = jump(old_lam->body()->as<App>(), nested);
     if (new_lam != old_lam) {
         new_lam->set(world().lit_ff(), body);
     } else {
         auto filter = rewrite(old_lam->filter());
         old_lam->unset()->set(filter, body);
     }
-    if (k) tree(k->lam, k->lam);
+    if (auto k = call_cont(live_, fun_, *b)) nested.emplace_back(k->lam);
+    for (auto bb : nested)
+        tree(bb, bb);
 }
 
 const Def* Closer::rewrite(const Def* def) {
@@ -78,29 +82,16 @@ const Def* Closer::rewrite(const Def* def) {
     return Rewriter::rewrite(def);
 }
 
-const Def* Closer::jump(const App* term) {
-    auto& w     = world();
-    auto callee = term->callee();
-    if (auto bb = Lam::isa_mut_basicblock(callee); bb && sigs_.contains(bb))
-        return w.app(closed(bb), w.tuple(args(bb, term, false)));
-
-    if (auto ex = callee->isa<Extract>()) {
-        auto n       = ex->tuple()->num_projs();
-        auto targets = DefVec(n);
-        Lam* first   = nullptr;
-        for (size_t i = 0; i != n; ++i) {
-            auto bb = Lam::isa_mut_basicblock(ex->tuple()->proj(n, i));
-            if (!bb || !sigs_.contains(bb)) return rewrite(term);
-            targets[i] = closed(bb);
-            if (!first) first = bb;
-        }
-        return w.app(w.extract(w.tuple(targets), rewrite(ex->index())), w.tuple(args(first, term, true)));
-    }
-
+const Def* Closer::jump(const App* term, fe::Vector<Lam*>& nested) {
+    if (auto bb = Lam::isa_mut_basicblock(term->callee()); bb && sigs_.contains(bb))
+        return world().app(closed(bb), world().tuple(args(bb, term)));
+    if (auto dispatch = Dispatch(term))
+        for (size_t i = 0, n = dispatch.num_targets(); i != n; ++i)
+            nested.emplace_back(dispatch.target(i)->as_mut<Lam>());
     return rewrite(term);
 }
 
-DefVec Closer::args(Lam* bb, const App* term, bool shared) {
+DefVec Closer::args(Lam* bb, const App* term) {
     auto n    = bb->num_vars();
     auto res  = DefVec();
     auto used = live_.block(bb)->live_in;
@@ -110,7 +101,7 @@ DefVec Closer::args(Lam* bb, const App* term, bool shared) {
             ++i;
         if (i != n)
             res.emplace_back(rewrite(term->arg(n, i)));
-        else if (shared || used.contains(e))
+        else if (used.contains(e))
             res.emplace_back(rewrite(e));
         else
             res.emplace_back(world().lit(e->type(), 0));
@@ -128,27 +119,26 @@ void Close::visit(Lam* fun) {
     auto live          = Liveness(t, fun, true);
     const auto& blocks = live.blocks();
 
-    auto conts = LamSet();
-    for (const auto& b : blocks)
-        if (auto k = call_cont(live, fun, b); k && !conts.emplace(k->lam).second)
+    auto nested = LamSet();
+    for (const auto& b : blocks) {
+        if (auto k = call_cont(live, fun, b); k && !nested.emplace(k->lam).second)
             k->lam->blame("{} backend: return continuation `{}` of several calls", t.name(), k->lam).bail();
+        if (auto dispatch = Dispatch(b.lam->body())) {
+            for (size_t i = 0, e = dispatch.num_targets(); i != e; ++i) {
+                auto bb = Lam::isa_mut_basicblock(dispatch.target(i));
+                if (!bb || !live.block(bb))
+                    b.lam->blame("{} backend: `{}` branches to something other than blocks", t.name(), b.lam).bail();
+                if (live.block(bb)->preds.size() != 1 || !nested.emplace(bb).second)
+                    bb->blame("{} backend: branch target `{}` has several predecessors", t.name(), bb).bail();
+                if (!std::ranges::all_of(bb->vars(), [&](const Def* x) { return t.is_mem(x); }))
+                    bb->blame("{} backend: branch target `{}` takes more than memory", t.name(), bb).bail();
+            }
+        }
+    }
 
     auto lifted = LamMap<DefSet>();
     for (const auto& b : blocks | std::views::drop(1))
-        if (!conts.contains(b.lam)) lifted[b.lam] = b.live_in;
-    for (const auto& b : blocks) {
-        if (auto ex = b.lam->body()->as<App>()->callee()->isa<Extract>()) {
-            auto shared = fe::Vector<DefSet*>();
-            for (auto target : ex->tuple()->projs())
-                if (auto bb = Lam::isa_mut_basicblock(target))
-                    if (auto vs = fe::lookup(lifted, bb)) shared.emplace_back(vs);
-            auto all = DefSet();
-            for (auto vs : shared)
-                all.insert(vs->begin(), vs->end());
-            for (auto vs : shared)
-                *vs = all;
-        }
-    }
+        if (!nested.contains(b.lam)) lifted[b.lam] = b.live_in;
 
     auto rank = [&](const Def* x) -> size_t {
         if (t.is_mem(x)) return 0;
@@ -186,7 +176,7 @@ void Close::visit(Lam* fun) {
     }
 
     for (const auto& b : blocks)
-        if (!conts.contains(b.lam)) Closer(live, fun, sigs, lams).run(b.lam);
+        if (!nested.contains(b.lam)) Closer(live, fun, sigs, lams).run(b.lam);
 }
 
 } // namespace mim::plug::mach

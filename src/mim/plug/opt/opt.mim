@@ -26,6 +26,7 @@ extern lam _default_compile (): compile.Phase =
             compile.phases tt (
                 compile.beta_red,
                 compile.eta_conv,
+                mem.sink_args,
             ),
             mem.heap2stack,
             mem.seo,
@@ -97,7 +98,8 @@ extern lam _default_compile (): compile.Phase =
         // prepare codegen
         optimize,
         compile.dispatch_normalize,
-        compile.ret_wrap,
+        compile.cond "ll" compile.ret_wrap,
+        compile.cond "nvptx" compile.ret_wrap,
         mem.free_locals,
         mem.alloc2malloc_repl,
         compile.named "refly.remove_dbg_repl",

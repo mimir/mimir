@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <functional>
 #include <ranges>
 
 #include <mim/def.h>
@@ -90,8 +89,7 @@ inline bool is_value(const Def* value, Liveness::Class cls, const Target& target
 }
 
 /// The blocks of @p live in emission order: each block is followed by the one it falls through to, where possible.
-/// A branch falls through to its then-target if @p to_then holds for it and the argument of the branch.
-fe::Vector<const Liveness::Block*> layout(const Liveness& live, const std::function<bool(Lam*, const Def*)>& to_then);
+fe::Vector<const Liveness::Block*> layout(const Liveness& live);
 
 /// Calls @p f for each use of a value in @p live.
 void for_each_use(const Liveness& live, auto f) {

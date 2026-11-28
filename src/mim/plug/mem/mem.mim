@@ -146,6 +146,12 @@ axm heap2stack: compile.Phase;
 ///
 axm seo: compile.Phase;
 ///
+/// ### sink_args
+///
+/// Lets every dispatch pass nothing but memory: each target becomes a wrapper that takes the memory and jumps to it with the other arguments (see mim::plug::mem::phase::SinkArgs).
+///
+axm sink_args: compile.Phase;
+///
 /// ### alloc2malloc_repl
 ///
 /// Rewrites `mem.alloc` / `mem.slot` into `mem.malloc` / `mem.mslot`.

@@ -119,7 +119,7 @@ Lam* Clos2SJLJ::get_lpad(Lam* lam, const Def* rb) {
     return lpad;
 }
 
-std::pair<const Def*, const Def*> Clos2SJLJ::convert(Lam* lam, const Def* filter, const Def* body) {
+std::array<const Def*, 2> Clos2SJLJ::convert(Lam* lam, const Def* filter, const Def* body) {
     auto& w = new_world();
     if (!Lam::isa_cn(lam)) return {filter, body};
     get_exn_closures(body);
@@ -191,8 +191,8 @@ const Def* Clos2SJLJ::subst_exn_closures(const Def* def) {
     return rewrite_imm(def)->set(def->dbg_key());
 }
 
-std::pair<const Def*, const Def*> Clos2SJLJ::rewrite_ops(Lam* old_lam, Lam* new_lam) {
-    auto [filter, body] = RWPhase::rewrite_ops(old_lam, new_lam);
+std::array<const Def*, 2> Clos2SJLJ::rewrite_filter_body(Lam* old_lam, Lam* new_lam) {
+    auto [filter, body] = RWPhase::rewrite_filter_body(old_lam, new_lam);
     return convert(new_lam, filter, body);
 }
 

@@ -78,7 +78,7 @@ private:
     Term kind(size_t b) const;
     /// The argument that @p p passes for the @p i-th parameter of @p b, or `nullptr` for a return continuation.
     const Def* arg(size_t p, size_t b, size_t i) const;
-    /// The blocks that @p b jumps or branches to; they share the argument.
+    /// The blocks that @p b jumps or branches to.
     fe::Vector<size_t> targets(size_t b) const;
     /// The condition of the branch at the end of @p b if it is a value of this class.
     const Def* cond(size_t b) const;
@@ -113,7 +113,6 @@ private:
     fe::Vector<size_t> rpo_, rpo_pos_, idom_, depth_;
     fe::Vector<fe::Vector<size_t>> loop_; ///< The body of each loop header; empty otherwise.
     fe::Vector<bool> ret_cont_, done_;
-    fe::Vector<size_t> partner_; ///< The other target of the branch to a block, which decides its parameters.
     fe::Vector<DefMap<fe::Vector<size_t>>> uses_;
     fe::Vector<DefMap<size_t>> nu_out_;
 
@@ -167,7 +166,6 @@ void Spiller::cfg() {
     depth_.resize(n_, 0);
     loop_.resize(n_);
     ret_cont_.resize(n_, false);
-    partner_.resize(n_, Inf);
     done_.resize(n_, false);
 
     auto post  = fe::Vector<size_t>();
@@ -237,14 +235,10 @@ void Spiller::cfg() {
         for (auto x : body)
             ++depth_[x];
 
-    for (size_t b = 0; b != n_; ++b) {
-        auto kd = kind(b);
-        if (kd == Term::Call)
+    for (size_t b = 0; b != n_; ++b)
+        if (kind(b) == Term::Call)
             for (auto a : term(b)->args())
                 if (auto lam = Lam::isa_mut_basicblock(a); lam && live_.block(lam)) ret_cont_[index(lam)] = true;
-        if (auto ts = targets(b); kd == Term::Branch && ts.size() == 2 && ts[0] != ts[1])
-            partner_[ts[0]] = ts[1], partner_[ts[1]] = ts[0];
-    }
 }
 
 void Spiller::next_uses() {
@@ -315,31 +309,10 @@ void Spiller::entry(size_t b) {
     auto lam = block(b).lam;
     auto n   = lam->num_vars();
 
-    // The partner that comes second mirrors the decision of the first, since both receive the same argument.
-    if (auto q = partner_[b]; q != Inf && done_[q]) {
-        auto other = block(q).lam;
-        for (size_t i = 0; i != n; ++i) {
-            auto x = lam->var(n, i), y = other->var(n, i);
-            if (mphi_.contains(y)) mphi_.emplace(x);
-            if (w_entry_[q].contains(y) && next_use(b, x, 0) != Inf) w_entry_[b].emplace(x);
-        }
-        return;
-    }
-
-    // The distance to the next use of the i-th parameter in either target of the branch.
-    auto dist = [&](size_t i) {
-        auto d = next_use(b, lam->var(n, i), 0);
-        if (auto q = partner_[b]; q != Inf) d = std::min(d, next_use(q, block(q).lam->var(n, i), 0));
-        return d;
-    };
     auto params = DefVec();
-    auto pdist  = DefMap<size_t>();
     for (size_t i = 0; i != n; ++i)
-        if (auto x = lam->var(n, i); member(x)) params.emplace_back(x), pdist[x] = dist(i);
-    auto next = [&](const Def* v) {
-        if (auto d = fe::lookup(pdist, v)) return *d;
-        return next_use(b, v, 0);
-    };
+        if (auto x = lam->var(n, i); member(x)) params.emplace_back(x);
+    auto next = [&](const Def* v) { return next_use(b, v, 0); };
 
     auto take = DefVec();
     auto by_use
@@ -377,10 +350,8 @@ void Spiller::entry(size_t b) {
         auto all = DefVec(), some = DefVec();
         for (auto v : cands)
             if (auto i = avail.find(v); i != avail.end()) (i->second == preds.size() ? all : some).emplace_back(v);
-        // A condition in a register is live at the branch along with the arguments.
-        auto cap = partner_[b] != Inf && preds.size() == 1 && cond(preds.front()) ? k_ - 1 : k_;
-        fill(all, cap);
-        fill(some, cap);
+        fill(all, k_);
+        fill(some, k_);
     } else {
         auto in_loop = DefVec(), through = DefVec();
         for (auto v : cands)
@@ -393,9 +364,8 @@ void Spiller::entry(size_t b) {
         fill(through, std::min(k_, take.size() + (k_ > busy ? k_ - busy : 0)));
     }
 
-    // A parameter that is dead in this target may still be live in its partner.
-    for (size_t i = 0; i != n; ++i)
-        if (auto x = lam->var(n, i); member(x) && !std::ranges::contains(take, x) && pdist[x] != Inf) mphi_.emplace(x);
+    for (auto x : params)
+        if (!std::ranges::contains(take, x)) mphi_.emplace(x);
     w_entry_[b] = DefSet(take.begin(), take.end());
 }
 
@@ -453,17 +423,16 @@ void Spiller::couple() {
         auto lam = block(b).lam;
         auto n   = lam->num_vars();
         for (auto p : block(b).preds) {
-            auto end = size(p);
-            // An argument goes to both targets of a branch alike, so only a value that flows freely needs its own edge.
-            auto need = [&](const Def* v, bool shared) {
+            auto end  = size(p);
+            auto need = [&](const Def* v) {
                 if (w_exit_[p].contains(v)) return;
-                if (!shared && block(p).succs.size() != 1)
+                if (block(p).succs.size() != 1)
                     lam->blame("{} backend: critical edge from `{}` to `{}`", target_.name(), block(p).lam, lam).bail();
                 reload(p, end, v);
             };
 
             for (auto v : w_entry_[b])
-                if (block(b).live_in.contains(v)) need(v, false);
+                if (block(b).live_in.contains(v)) need(v);
 
             for (size_t i = 0; i != n; ++i) {
                 auto x = lam->var(n, i);
@@ -472,7 +441,7 @@ void Spiller::couple() {
                 if (mphi_.contains(x)) {
                     if (!mphi_.contains(a)) spill_.emplace(a);
                 } else if (w_entry_[b].contains(x) && next_use(b, x, 0) != Inf) {
-                    need(a, true);
+                    need(a);
                 }
             }
         }
