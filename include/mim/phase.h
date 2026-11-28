@@ -587,9 +587,9 @@ private:
     M* root_;
 };
 
-/// Like ClosedMutPhase but computes a Nest for each NestPhase::visit.
+/// Like ClosedMutPhase but computes a Nest with placement @p P for each NestPhase::visit.
 /// @see @ref phases_nest_phase
-template<class M = Def>
+template<class M = Def, Nest::Place P = Nest::Place::Early>
 class NestPhase : public ClosedMutPhase<M> {
 public:
     NestPhase(World& world, std::string name, bool elide_empty, bool schedule = false)
@@ -602,7 +602,7 @@ public:
 
 private:
     void visit(M* mut) final {
-        Nest nest(mut);
+        Nest nest(mut, P);
         nest_ = &nest;
         visit(nest);
     }

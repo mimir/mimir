@@ -123,7 +123,7 @@ const Def* AddMem::rewrite_mut_Lam(Lam* old_lam) {
     push();
     bind_new(new_lam->has_var());
 
-    auto nest      = Nest(old_lam);
+    auto nest      = Nest(old_lam, Nest::Place::Late);
     auto scheduler = Scheduler(nest);
     auto outer     = std::exchange(scheduler_, &scheduler);
     thread(old_lam, new_lam);

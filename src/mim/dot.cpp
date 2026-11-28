@@ -317,10 +317,6 @@ void Nest::Node::dot(fe::Tab tab, std::ostream& os) const {
         std::println(os, "{}\"{}\" -> \"{}\" [splines=false]", tab, name(), child->name());
         child->dot(tab, os);
     }
-
-    // Overlay domination between siblings and their parent
-    if (idom())
-        std::println(os, "{}\"{}\" -> \"{}\" [color=red,style=bold,constraint=false]", tab, idom()->name(), name());
 }
 
 } // namespace mim

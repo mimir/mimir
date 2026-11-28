@@ -12,7 +12,9 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   Only a ground `Def` (`Def::is_ground()`) may be rejected early.
 - `Zonker::lookup` hits iff `new == old || new->isa_mut() || !new->needs_zonk()`; dropping the `new == old` clause made `hlo` 3.7× slower.
 - `Nest` computes everything eagerly in its ctor; don't reintroduce lazy or `mutable` caches.
-  Dominance is slated for removal, not for being made lazy.
+- `Nest::Place::Late` sinks each mutable to the least common ancestor of its users already in `populate`; the late tree is the dominator tree of the reference graph, so `Nest::lca` is a plain tree walk and there is no separate dominance.
+  Its `loop_depth` counts the natural loops (or sibling SCCs) that contain a Node, so a loop exit below its header is not inside the loop; the early `loop_depth` only counts recursive ancestors.
+  `Scheduler` asserts a late Nest; `--output-late-nest` dumps one.
 - `GIDHash`/`SeaHash` are measured to be good and marked `is_avalanching`; never swap in a bare multiply mix (low bits become a permutation of the gid's).
 - `World::inhabitant` is about 0.13% of `vgg16`; caching singleton-ness in a `Def` bit measured as a net loss.
 - The one-argument `proj(i)`/`var(i)`/`arg(i)` are deleted on purpose (a collapsed Pack makes `proj(0)` silently wrong); the `t`-variants keep theirs, since peeling a 1-tuple is the calling convention.

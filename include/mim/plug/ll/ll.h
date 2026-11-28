@@ -123,9 +123,9 @@ MIM_EXPORT void mim_ll_emit_epilogue(Emitter&, Lam*);
 MIM_EXPORT void mim_ll_emit_bb(Emitter&, BB&, const Def*, std::string& res);
 }
 
-class Emitter : public NestPhase<Lam> {
+class Emitter : public NestPhase<Lam, Nest::Place::Late> {
 public:
-    using Super = NestPhase<Lam>;
+    using Super = NestPhase<Lam, Nest::Place::Late>;
 
     Emitter(World& world, std::string name, std::ostream& ostream)
         : Super(world, std::move(name), false)

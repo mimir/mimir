@@ -218,7 +218,7 @@ Spilling:
 - Loop exits are detected by comparing loop depths, so an edge between two sibling loops of equal depth gets no penalty.
 - An irreducible block is initialized like a loop header without a loop body, so it admits live-through values up to `k`.
 - Admitting live-through values at a loop header uses the loop's MaxLive before spilling, which can still force a reload at the end of the latch.
-- The spiller still computes its own RPO, dominators, and natural loops for `W_entry` and the loop-exit penalty; `Nest::loop_depth` would replace them, but it merges nested loops among sibling blocks into one depth.
+- The spiller still computes its own RPO, dominators, and natural loops for `W_entry` and the loop-exit penalty; a late `Nest` (`Nest::Place::Late`) provides the same tree and loop depths, but after `mach.close` the joins are closed and thus not part of a function's Nest.
 - Efficiency: one `Rewriter` per instruction, a linear scan per eviction, and loop bodies as vectors with linear membership tests.
 - Re-running `mach.spilling` on its own output is untested.
 - A float alive across a call can be reloaded where no spill slot has been recorded for it yet (`has no spill slot`): `lit/tensor/attn_exec.mim`, `fc_exec.mim`, `free_temps.mim`, and `lit/nvptx/map_reduce_kernels.mim`, which reach the spiller since their `math` operations became calls.

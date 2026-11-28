@@ -2,7 +2,6 @@
 
 #include <map>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <stack>
 
@@ -20,10 +19,13 @@ struct NullSafeDefGIDLt {
 } // namespace detail
 
 /// Builds a nesting tree for all mutables/binders.
-/// The constructor also computes sibling dependencies, SCCs, loop depths, and dominance.
-/// A Nest is immutable afterwards.
+/// Nest::Place::Early puts each mutable directly below the innermost binder of its free variables.
+/// Nest::Place::Late puts it at the least common ancestor of its users, so a mutable sinks into the only one that uses
+/// it. The constructor also computes sibling dependencies, SCCs, and loop depths. A Nest is immutable afterwards.
 class Nest {
 public:
+    enum class Place : bool { Early, Late };
+
     class Node {
     public:
         /// @name Getters
@@ -31,9 +33,6 @@ public:
         std::string name() const { return mut() ? mut()->unique_name() : std::string("virtual"); }
         const Nest& nest() const { return nest_; }
         const Node* inest() const { return inest_; } ///< Immediate nester/parent of this Node.
-        /// [Immediate Dominator](https://en.wikipedia.org/wiki/Dominator_(graph_theory)) for children in connected
-        /// components; used for late code placement in [Nest::lca].
-        const Node* idom() const { return idom_; }
         bool is_root() const { return inest_ == nullptr; }
         /// The *mutable* capsulated in this Node or `nullptr`, if it's a *virtual root* comprising several Node%s.
         Def* mut() const {
@@ -163,11 +162,7 @@ public:
         SiblDeps sibl_rev_deps_;
         Children children_;
         std::deque<std::unique_ptr<SCC>> topo_;
-        const SCC* scc_   = nullptr;
-        const Node* idom_ = nullptr;
-        // Nodes higher up in dominator tree within same sibling layer have higher postorder numbers.
-        // This property is used to efficiently find the correct node for late code placement via [Nest::lca].
-        std::optional<size_t> postorder_number_ = std::nullopt;
+        const SCC* scc_ = nullptr;
 
         // Tarjan's bookkeeping.
         static constexpr uint32_t Unvisited = uint32_t(-1);
@@ -180,10 +175,10 @@ public:
 
     /// @name Constructors
     ///@{
-    Nest(Def* root);
+    Nest(Def* root, Place = Place::Early);
     /// *Virtual root* with @p muts as children; @p transitive also adds the closed mutables they reach.
-    Nest(World&, fe::View<Def*> muts, bool transitive = false);
-    Nest(World&); ///< *Virtual root* with all World::externals as children.
+    Nest(World&, fe::View<Def*> muts, bool transitive = false, Place = Place::Early);
+    Nest(World&, Place = Place::Early); ///< *Virtual root* with all World::externals as children.
     Nest(const Nest&)     = delete;
     Nest(Nest&&)          = delete;
     Nest& operator=(Nest) = delete;
@@ -192,6 +187,7 @@ public:
     /// @name Getters
     ///@{
     World& world() const { return world_; }
+    Place place() const { return place_; }
     const Node* root() const { return root_; }
     Vars vars() const { return vars_; } ///< All Var%s occurring in this Nest.
     bool contains(const Def* def) const { return def->has_free_vars_in(vars()); }
@@ -235,16 +231,19 @@ private:
 
     Node* innermost(const Def*) const;
     Node* innermost(Node*, Vars) const;
-    void analyze();
-    void populate(bool transitive);
+    using Users = GIDMap<Node*, fe::Vector<Node*>>;
+
+    void analyze(const Users&);
+    Users populate(bool transitive);
+    Users sink(fe::View<Node*> entries);
+    void post_order(Node*, GIDSet<Node*>& done, fe::Vector<Node*>& post, Users&);
     Node* make_node(Def*, Node* inest = nullptr);
     void calc_sibl_deps(Node*, fe::Vector<Node*>& path);
     void calc_SCCs(Node*);
-    void number(Node*, size_t&);
-    void calc_dominance(Node*);
-    void sibl_post_order(Node*, ankerl::unordered_dense::set<const Node*>&, fe::Vector<Node*>&);
+    void calc_loops(const Users&);
 
     World& world_;
+    Place place_;
     std::map<Def*, std::unique_ptr<Node>, detail::NullSafeDefGIDLt> mut2node_;
     Vars vars_;
     Node* root_;
