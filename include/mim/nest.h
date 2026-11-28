@@ -41,6 +41,11 @@ public:
         }
         uint32_t level() const { return level_; }
         uint32_t loop_depth() const { return loop_depth_; }
+        /// The header of the innermost loop around this Node, i.e., itself if it is a header; Nest::Place::Late only.
+        /// An irreducible loop has several headers, which are siblings in one SCC; this picks one of them.
+        const Node* loop() const { return loop_; }
+        /// Is this Node inside the loop that @p header heads? Nest::Place::Late only.
+        bool in_loop(const Node* header) const;
         /// Stable id for deterministic hashing/ordering: the underlying mut's gid, or `0` for the (unique) virtual
         /// root.
         uint32_t gid() const { return mut_ ? mut_->gid() : 0; }
@@ -164,7 +169,8 @@ public:
         SiblDeps sibl_rev_deps_;
         Children children_;
         std::deque<std::unique_ptr<SCC>> topo_;
-        const SCC* scc_ = nullptr;
+        const SCC* scc_   = nullptr;
+        const Node* loop_ = nullptr;
 
         // Tarjan's bookkeeping.
         static constexpr uint32_t Unvisited = uint32_t(-1);

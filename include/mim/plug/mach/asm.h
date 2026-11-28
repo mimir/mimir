@@ -28,7 +28,8 @@ public:
         auto out = Out(path);
         auto& os = *out.os();
 
-        auto order = mach::units(world());
+        auto nest  = Nest(world(), funs(world()), true, Nest::Place::Late);
+        auto order = mach::units(nest);
         units_     = LamSet(order.begin(), order.end());
 
         auto muts = world().externals().mutate();

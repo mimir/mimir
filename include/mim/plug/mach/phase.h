@@ -20,16 +20,20 @@ void hook(Flags2Phases& phases) {
     });
 }
 
-/// The units of compilation of @p world, each before the units that call or jump to it.
-/// A unit is a closed function or a closed `Cn` without a return continuation that several units jump to.
-/// Any other closed `Cn` sinks into the only unit that jumps to it in the Nest::Place::Late Nest and is part of it.
-inline fe::Vector<Lam*> units(World& world) {
-    auto funs = fe::Vector<Def*>();
+/// The closed functions of @p world; with all they reach, they span its units().
+inline fe::Vector<Def*> funs(World& world) {
+    auto res = fe::Vector<Def*>();
     world.for_each<Lam>(true, [&](Lam* lam) {
-        if (Lam::isa_mut_returning(lam)) funs.emplace_back(lam);
+        if (Lam::isa_mut_returning(lam)) res.emplace_back(lam);
     });
-    auto nest = Nest(world, funs, true, Nest::Place::Late);
-    auto res  = fe::Vector<Lam*>();
+    return res;
+}
+
+/// The units of compilation in the Nest::Place::Late @p nest of all funs(), each before the units that call or jump to
+/// it. A unit is a closed function or a closed `Cn` without a return continuation that several units jump to. Any other
+/// closed `Cn` sinks into the only unit that jumps to it and is part of it.
+inline fe::Vector<Lam*> units(const Nest& nest) {
+    auto res = fe::Vector<Lam*>();
     for (const auto& scc : nest.root()->topo() | std::views::reverse) {
         auto lams = fe::Vector<Lam*>();
         for (auto node : *scc)
@@ -52,20 +56,26 @@ public:
     const fe::Vector<std::string>& target_args() { return driver().args(target_.name()); }
     /// The entries of all units; a jump to one of them leaves the current unit.
     const LamSet& units() const { return units_; }
+    /// The Nest whose root children are the units; a visited unit is still as it was at the start.
+    const Nest& nest() const { return *nest_; }
 
 protected:
     virtual void visit(Lam*) = 0;
 
 private:
     void start() final {
-        auto order = mach::units(world());
+        auto nest  = Nest(world(), funs(world()), true, Nest::Place::Late);
+        auto order = mach::units(nest);
+        nest_      = &nest;
         units_     = LamSet(order.begin(), order.end());
         for (auto lam : order)
             visit(lam);
+        nest_ = nullptr;
     }
 
     const Target& target_;
     LamSet units_;
+    const Nest* nest_ = nullptr;
 };
 
 } // namespace mim::plug::mach

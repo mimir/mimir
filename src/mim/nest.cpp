@@ -258,9 +258,17 @@ void Nest::calc_loops(const Users& users) {
                     if (user != root_ && inside(user) && loop.emplace(user).second) todo.emplace_back(user);
         }
 
-        for (auto n : loop)
+        for (auto n : loop) {
             ++n->loop_depth_;
+            if (!n->loop_ || n->loop_->level() < level) n->loop_ = header.get();
+        }
     }
+}
+
+bool Nest::Node::in_loop(const Node* header) const {
+    for (auto h = loop_; h; h = h->inest_->loop_)
+        if (h == header || h->scc().contains(header)) return true;
+    return false;
 }
 
 const Nest::Node* Nest::lca(const Node* n, const Node* m) {

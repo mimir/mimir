@@ -39,27 +39,43 @@ bool is_remat(const Def* value) {
 
 class Spiller {
 public:
-    Spiller(const Target& target, Lam* fun, const LamSet& units, Liveness::Class cls, size_t k)
+    /// @p renamed maps a block in @p nest to the Lam that replaced it.
+    Spiller(const Target& target,
+            Lam* fun,
+            const LamSet& units,
+            const Nest& nest,
+            const LamMap<Lam*>& renamed,
+            Liveness::Class cls,
+            size_t k)
         : target_(target)
         , world_(fun->world())
         , fun_(fun)
         , live_(target, fun, units)
         , cls_(cls)
         , k_(k)
-        , n_(live_.blocks().size()) {}
+        , n_(live_.blocks().size()) {
+        node_.resize(n_);
+        preds_.resize(n_);
+        ret_cont_.resize(n_, false);
+        order(nest[fun], renamed);
+        assert(order_.size() == n_);
+        for (size_t p = 0; p != n_; ++p)
+            if (auto k = call_cont(live_, fun_, block(p))) ret_cont_[index(k->lam)] = true;
+    }
 
     void run() {
         w_entry_.resize(n_);
         w_exit_.resize(n_);
         for (size_t b = 0; b != n_; ++b)
             reloads_.emplace_back(size(b) + 1);
-        cfg();
         next_uses();
-        for (auto b : rpo_)
+        for (auto b : order_)
             walk(b);
         couple();
         build();
     }
+
+    const LamMap<Lam*>& new_lams() const { return new_lams_; }
 
 private:
     enum class Term { Ret, Call, Branch, Jump };
@@ -83,7 +99,8 @@ private:
     /// The arguments of the jump @p t to the rebuilt @p s.
     DefVec args(const App* t, size_t s, Def2Def& cur);
 
-    void cfg();
+    void order(const Nest::Node*, const LamMap<Lam*>& renamed);
+    fe::Vector<size_t> succs(size_t b) const;
     void next_uses();
     size_t next_use(size_t b, const Def* v, size_t pos) const;
     void entry(size_t b);
@@ -108,9 +125,10 @@ private:
     size_t k_;
     size_t n_;
 
-    fe::Vector<size_t> rpo_, rpo_pos_, idom_, depth_;
-    fe::Vector<fe::Vector<size_t>> loop_; ///< The body of each loop header; empty otherwise.
-    fe::Vector<bool> ret_cont_, done_;
+    fe::Vector<size_t> order_;
+    fe::Vector<const Nest::Node*> node_;
+    fe::Vector<fe::Vector<size_t>> preds_; ///< Recorded as walk() passes them.
+    fe::Vector<bool> ret_cont_;
     fe::Vector<DefMap<fe::Vector<size_t>>> uses_;
     fe::Vector<DefMap<size_t>> nu_out_;
 
@@ -139,85 +157,31 @@ const Def* Spiller::arg(size_t p, size_t b, size_t i) const {
     return term(p)->arg(lam->num_vars(), i);
 }
 
-void Spiller::cfg() {
-    rpo_pos_.resize(n_, Inf);
-    idom_.resize(n_, Inf);
-    depth_.resize(n_, 0);
-    loop_.resize(n_);
-    ret_cont_.resize(n_, false);
-    done_.resize(n_, false);
-
-    auto post  = fe::Vector<size_t>();
-    auto seen  = fe::Vector<bool>(n_, false);
-    auto stack = fe::Vector<std::pair<size_t, size_t>>{{0, 0}};
-    seen[0]    = true;
-    while (!stack.empty()) {
-        auto& [b, i] = stack.back();
-        if (i < block(b).succs.size()) {
-            auto s = block(b).succs[i++];
-            if (!seen[s]) seen[s] = true, stack.emplace_back(s, 0);
-        } else {
-            post.emplace_back(b);
-            stack.pop_back();
+/// Blocks in pre-order of the late Nest with siblings in topological order, so a block comes after all blocks that jump
+/// to it but its loop.
+void Spiller::order(const Nest::Node* node, const LamMap<Lam*>& renamed) {
+    if (auto lam = node->mut()->isa<Lam>()) {
+        auto now = fe::lookup(renamed, lam);
+        if (auto block = live_.block(now ? now : lam)) {
+            auto b   = size_t(block - live_.blocks().data());
+            node_[b] = node;
+            order_.emplace_back(b);
         }
     }
-    rpo_.assign(post.rbegin(), post.rend());
-    for (size_t i = 0; i != rpo_.size(); ++i)
-        rpo_pos_[rpo_[i]] = i;
-
-    // Cooper, Harvey, Kennedy: A Simple, Fast Dominance Algorithm.
-    auto intersect = [&](size_t a, size_t b) {
-        while (a != b) {
-            while (rpo_pos_[a] > rpo_pos_[b])
-                a = idom_[a];
-            while (rpo_pos_[b] > rpo_pos_[a])
-                b = idom_[b];
-        }
-        return a;
-    };
-    idom_[0] = 0;
-    for (bool todo = true; todo;) {
-        todo = false;
-        for (auto b : rpo_ | std::views::drop(1)) {
-            auto dom = Inf;
-            for (auto p : block(b).preds)
-                if (idom_[p] != Inf) dom = dom == Inf ? p : intersect(p, dom);
-            if (idom_[b] != dom) idom_[b] = dom, todo = true;
-        }
+    for (const auto& scc : node->topo()) {
+        auto nodes = fe::Vector<const Nest::Node*>(scc->begin(), scc->end());
+        std::ranges::sort(nodes, {}, &Nest::Node::gid);
+        for (auto n : nodes)
+            order(n, renamed);
     }
+}
 
-    auto dominates = [&](size_t a, size_t b) {
-        for (;; b = idom_[b]) {
-            if (a == b) return true;
-            if (b == 0) return false;
-        }
-    };
-    auto header = fe::Vector<size_t>(n_, Inf);
-    for (size_t b = 0; b != n_; ++b) {
-        for (auto h : block(b).succs) {
-            if (!dominates(h, b)) continue;
-            auto& body = loop_[h];
-            auto in    = [&](size_t x) { return header[x] == h; };
-            if (!in(h)) header[h] = h, body.emplace_back(h);
-            for (auto todo = fe::Vector<size_t>{b}; !todo.empty();) {
-                auto x = todo.back();
-                todo.pop_back();
-                if (in(x)) continue;
-                header[x] = h;
-                body.emplace_back(x);
-                for (auto p : block(x).preds)
-                    todo.emplace_back(p);
-            }
-        }
-    }
-    for (const auto& body : loop_)
-        for (auto x : body)
-            ++depth_[x];
-
-    for (size_t b = 0; b != n_; ++b)
-        if (kind(b) == Term::Call)
-            for (auto a : term(b)->args())
-                if (auto lam = Lam::isa_mut_basicblock(a); lam && live_.block(lam)) ret_cont_[index(lam)] = true;
+fe::Vector<size_t> Spiller::succs(size_t b) const {
+    auto res = fe::Vector<size_t>();
+    for_each_succ(term(b), [&](Lam* s) {
+        if (live_.block(s)) res.emplace_back(index(s));
+    });
+    return res;
 }
 
 void Spiller::next_uses() {
@@ -233,18 +197,19 @@ void Spiller::next_uses() {
                 uses_[b][v].emplace_back(size(b));
     }
 
+    auto succs = fe::Vector<fe::Vector<size_t>>(n_, [&](size_t b) { return this->succs(b); });
     for (bool todo = true; todo;) {
         todo = false;
-        for (auto b : rpo_ | std::views::reverse) {
+        for (auto b : order_ | std::views::reverse) {
             auto d   = DefMap<size_t>();
             auto upd = [&](const Def* v, size_t s, size_t dist) {
-                auto x        = add(dist, depth_[s] < depth_[b] ? Loop_Exit : 0);
+                auto x        = add(dist, node_[s]->loop_depth() < node_[b]->loop_depth() ? Loop_Exit : 0);
                 auto [i, ins] = d.emplace(v, x);
                 if (!ins) i->second = std::min(i->second, x);
             };
             for (auto v : block(b).live_out)
                 if (member(v))
-                    for (auto s : block(b).succs)
+                    for (auto s : succs[b])
                         if (block(s).live_in.contains(v)) upd(v, s, next_use(s, v, 0));
             if (kind(b) == Term::Jump) {
                 auto s   = target(b);
@@ -317,8 +282,8 @@ void Spiller::entry(size_t b) {
     std::erase_if(params, [&](const Def* x) { return std::ranges::contains(take, x) || next(x) == Inf; });
     std::ranges::copy(params, std::back_inserter(cands));
 
-    const auto& preds = block(b).preds;
-    if (std::ranges::all_of(preds, [&](size_t p) { return done_[p]; })) {
+    // Only a loop header is entered by a jump that walk() has not passed yet.
+    if (const auto& preds = preds_[b]; !node_[b]->is_recursive()) {
         auto avail = DefMap<size_t>();
         for (auto p : preds) {
             for (auto v : cands) {
@@ -338,8 +303,8 @@ void Spiller::entry(size_t b) {
             (next(v) < Loop_Exit ? in_loop : through).emplace_back(v);
         fill(in_loop, k_);
         auto pressure = size_t(0);
-        for (auto x : loop_[b])
-            pressure = std::max(pressure, block(x).max_live[cls_]);
+        for (size_t x = 0; x != n_; ++x)
+            if (node_[x]->in_loop(node_[b])) pressure = std::max(pressure, block(x).max_live[cls_]);
         auto busy = pressure > through.size() ? pressure - through.size() : 0;
         fill(through, std::min(k_, take.size() + (k_ > busy ? k_ - busy : 0)));
     }
@@ -391,7 +356,8 @@ void Spiller::walk(size_t b) {
     if (t != Term::Jump) use(members(live_.term_uses(block(b))), n, 0, term(b));
     if (t == Term::Call) limit(b, w, k_ > caller_saved() ? k_ - caller_saved() : 0, n + 1);
     w_exit_[b] = std::move(w);
-    done_[b]   = true;
+    for (auto s : succs(b))
+        preds_[s].emplace_back(b);
 }
 
 // A block with a single predecessor starts with a subset of what is in a register at its end, so only a jump couples.
@@ -444,7 +410,7 @@ void Spiller::build() {
         new_lams_[lam] = new_lam;
     }
 
-    for (auto b : rpo_)
+    for (auto b : order_)
         build(b);
 }
 
@@ -492,7 +458,7 @@ void Spiller::build(size_t b) {
     }
     // Only a block with a single predecessor has live-in values, which come from the end of that predecessor.
     if (const auto& in = block(b).live_in; !in.empty()) {
-        const auto& from = exit_[block(b).preds.front()];
+        const auto& from = exit_[preds_[b].front()];
         for (auto v : in)
             if (auto nv = fe::lookup(from, v)) cur[v] = nv;
     }
@@ -550,9 +516,11 @@ Spilling::Spilling(World& world, flags_t annex, const Target& target)
 
 void Spilling::visit(Lam* fun) {
     const auto& t = target();
-    Spiller(t, fun, units(), Liveness::Gpr, k_.value_or(t.num_allocatable(Liveness::Gpr))).run();
+    auto gpr      = Spiller(t, fun, units(), nest(), {}, Liveness::Gpr, k_.value_or(t.num_allocatable(Liveness::Gpr)));
+    gpr.run();
     if (t.num_regs(Liveness::Fpr) != 0)
-        Spiller(t, fun, units(), Liveness::Fpr, k_.value_or(t.num_allocatable(Liveness::Fpr))).run();
+        Spiller(t, fun, units(), nest(), gpr.new_lams(), Liveness::Fpr, k_.value_or(t.num_allocatable(Liveness::Fpr)))
+            .run();
 }
 
 } // namespace mim::plug::mach

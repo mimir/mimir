@@ -216,9 +216,10 @@ Spilling:
 - A dead parameter takes no register (if its argument is not in a register, the jump passes a literal `0`).
 - A literal flowing into a memory φ is spilled as an immediate store; a 64-bit literal beyond `i32` needs a `mov` first, which nothing inserts, so `emit` rejects it.
 - Loop exits are detected by comparing loop depths, so an edge between two sibling loops of equal depth gets no penalty.
-- An irreducible block is initialized like a loop header without a loop body, so it admits live-through values up to `k`.
+- An irreducible loop takes the MaxLive of all its blocks, as its headers form one SCC of siblings in the late `Nest`.
 - Admitting live-through values at a loop header uses the loop's MaxLive before spilling, which can still force a reload at the end of the latch.
-- The spiller still computes its own RPO, dominators, and natural loops for `W_entry` and the loop-exit penalty; the late `Nest` of `units()` provides the same tree and loop depths for a whole unit, including its closed joins.
+- The spiller computes no CFG: it walks the unit's subtree of `FunPhase::nest` in pre-order with siblings in `Nest::Node::topo` order, takes loop headers, depths, and membership from the Nest, and records the predecessors as it walks.
+  Its Fpr pass maps the blocks that the Gpr pass rebuilt back to their Nest nodes.
 - A unit of its own (a closed `Cn` that several units jump to) still takes its parameters in the call ABI's argument registers and builds its own frame, like an internal function; custom conventions for both come with IPRA.
 - Efficiency: one `Rewriter` per instruction, a linear scan per eviction, and loop bodies as vectors with linear membership tests.
 - Re-running `mach.spilling` on its own output is untested.
