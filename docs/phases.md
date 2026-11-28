@@ -567,7 +567,7 @@ visit(const Nest&)
 ```
 
 This is convenient for analyses that reason about nesting, dominance-like structure, or hierarchical regions.
-Its second template parameter picks the placement: [`Nest::Place::Early`](@ref mim::Nest::Place) nests each mutable directly below the binders of its free variables, while `Nest::Place::Late` sinks it as deep as its users allow.
+Its first template parameter picks the placement, and there is no default: `Nest::Place::Late` sinks each mutable as deep as its users allow, while [`Nest::Place::Early`](@ref mim::Nest::Place) nests it directly below the binders of its free variables.
 A [`Scheduler`](@ref mim::Scheduler) needs the late Nest, since its least common ancestors are then the right place for code.
 
 ## Example: SCCP {#phases_sccp}

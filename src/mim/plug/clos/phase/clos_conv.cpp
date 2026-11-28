@@ -77,7 +77,7 @@ std::pair<FreeDefAna::Node*, bool> FreeDefAna::build_node(Def* mut, NodeQueue& w
     p->second         = std::make_unique<Node>(mut);
     auto node         = p->second.get();
     bool spawned_pred = false;
-    for (auto fd : free_defs(Nest(mut)))
+    for (auto fd : free_defs(Nest(mut, Nest::Place::Early)))
         classify(node, fd, spawned_pred, worklist);
 
     // A node with no fresh predecessors is ready to be settled right away.

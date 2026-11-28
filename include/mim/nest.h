@@ -183,10 +183,10 @@ public:
 
     /// @name Constructors
     ///@{
-    Nest(Def* root, Place = Place::Early);
+    Nest(Def* root, Place);
     /// *Virtual root* with @p muts as children; @p transitive also adds the closed mutables they reach.
-    Nest(World&, fe::View<Def*> muts, bool transitive = false, Place = Place::Early);
-    Nest(World&, Place = Place::Early); ///< *Virtual root* with all World::externals as children.
+    Nest(World&, fe::View<Def*> muts, bool transitive, Place);
+    Nest(World&, Place); ///< *Virtual root* with all World::externals as children.
     Nest(const Nest&)     = delete;
     Nest(Nest&&)          = delete;
     Nest& operator=(Nest) = delete;

@@ -589,7 +589,7 @@ private:
 
 /// Like ClosedMutPhase but computes a Nest with placement @p P for each NestPhase::visit.
 /// @see @ref phases_nest_phase
-template<class M = Def, Nest::Place P = Nest::Place::Early>
+template<Nest::Place P, class M = Def>
 class NestPhase : public ClosedMutPhase<M> {
 public:
     NestPhase(World& world, std::string name, bool elide_empty, bool schedule = false)
