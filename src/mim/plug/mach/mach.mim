@@ -153,6 +153,14 @@ axm legalize: compile.Phase;
 ///
 axm schedule: compile.Phase;
 ///
+/// ### close
+///
+/// Closes every block of a scheduled function over its values (see mim::plug::mach::Close): the values it uses but does not define become parameters, which every jump passes.
+/// The two targets of a branch share their parameters, and a return continuation stays nested in the block that calls with it.
+/// The parameters of a closed block are sorted by register class, the `mem.M 0` first.
+///
+axm close: compile.Phase;
+///
 /// ### spilling
 ///
 /// Spills and reloads until at most `k` values of each register class are live at every point (Braun & Hack, CC 2009).
@@ -180,7 +188,7 @@ axm color: compile.Phase;
 ///
 /// ### live
 ///
-/// Prints the liveness of every scheduled function to stdout, or to `-X <backend>:live=<file>`: per block the live-in and live-out values and the maximum number of live values per register class.
+/// Prints the liveness of every scheduled function to stdout, or to `-X <backend>:live=<file>`: per block its parameters, the live-in and live-out values, and the maximum number of live values per register class.
 /// It is not part of the default pipeline.
 ///
 axm live: compile.Phase;

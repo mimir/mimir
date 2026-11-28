@@ -12,7 +12,7 @@ extern con f (m: mem.M 0, a b c: I64, return: Cn [mem.M 0, I64]) =
     let x  = x86.add (b, c);
     return (m, x86.add (x86.add (x86.add (qr#0_2, qr#1_2), s), x86.add (x, b)));
 
-extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.spilling, mach.constrain);
+extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.close, mach.spilling, mach.constrain);
 
 // The quotient and the remainder leave `rax` and `rdx` through a jump right after the `div`.
 // CHECK:      con [[POST:[_a-z0-9]+]] ({{_[0-9]+}}: core.M 0, {{_[0-9]+}}: I64, {{_[0-9]+}}: I64)

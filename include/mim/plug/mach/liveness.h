@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <ranges>
 
 #include <mim/def.h>
@@ -29,6 +30,7 @@ inline void for_each_succ(const App* term, auto f) {
 /// A *value* is a non-memory result of an instruction on a `mem.M 0` chain or a non-memory parameter.
 /// A parameter is defined at the entry of its block and a jump uses its arguments, so a parameter is never live-in.
 /// A branch on a condition code uses its flags; the `Bool` is a value only if something else uses it.
+/// After `mach.close`, only a block with a single predecessor, such as a return continuation, has live-in values.
 class Liveness {
 public:
     using Class = Target::Class;
@@ -45,7 +47,8 @@ public:
         Pressure max_live = {}; ///< Maximum over all program points, per Class; Stack is unbounded.
     };
 
-    Liveness(const Target& target, Lam* fun);
+    /// Bails unless the blocks of @p fun are closed; with @p solve, it iterates to the fixed point instead.
+    Liveness(const Target& target, Lam* fun, bool solve = false);
 
     /// The entry comes first; the others follow in order of discovery.
     const auto& blocks() const { return blocks_; }
@@ -62,7 +65,6 @@ public:
     const DefVec& uses(const App* insn) const { return at(insn, &Block::uses); }
     /// The values the jump at the end reads.
     const DefVec& term_uses(const Block& block) const { return block.term_uses; }
-    const Block& def_block(const Def* value) const;
 
 private:
     size_t add(Lam*);
@@ -73,7 +75,7 @@ private:
         auto [b, i] = insn2block_.find(insn)->second;
         return (blocks_[b].*vecs)[i];
     }
-    void live_in(size_t, const Def*);
+    bool flow(Block&);
     void sweep(Block&);
 
     const Target* target_;
@@ -87,11 +89,9 @@ inline bool is_value(const Def* value, Liveness::Class cls, const Target& target
     return !target.is_mem(value) && !value->type()->isa<Pi>() && target.cls(value) == cls;
 }
 
-/// Does a jump to @p lam pass values, which a branch cannot do on its own?
-bool takes_values(Lam* lam);
-
 /// The blocks of @p live in emission order: each block is followed by the one it falls through to, where possible.
-fe::Vector<const Liveness::Block*> layout(const Liveness& live);
+/// A branch falls through to its then-target if @p to_then holds for it and the argument of the branch.
+fe::Vector<const Liveness::Block*> layout(const Liveness& live, const std::function<bool(Lam*, const Def*)>& to_then);
 
 /// Calls @p f for each use of a value in @p live.
 void for_each_use(const Liveness& live, auto f) {

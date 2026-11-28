@@ -13,9 +13,9 @@ extern con f (m: mem.M 0, a b: I32, return: Cn [mem.M 0, I32]) =
         return (m, x86.add (q, r));
     g (m, x86.add (a, b), k);
 
-extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.live);
+extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.close, mach.live);
 
-// `b` survives the call, and `div` yields two values.
+// `b` survives the call in the nested return continuation, and `div` yields two values.
 // CHECK:      fun f
-// CHECK-NEXT: f: in {} out {b{{[_0-9]*}}} max 2 fpr 0 flags 0
-// CHECK-NEXT: k{{[_0-9]*}}: in {b{{[_0-9]*}}} out {} max 2 fpr 0 flags 0
+// CHECK-NEXT: f: params {a{{[_0-9]*}}, b{{[_0-9]*}}} in {} out {b{{[_0-9]*}}} max 2 fpr 0 flags 0
+// CHECK-NEXT: k{{[_0-9]*}}: params {x{{[_0-9]*}}} in {b{{[_0-9]*}}} out {} max 2 fpr 0 flags 0

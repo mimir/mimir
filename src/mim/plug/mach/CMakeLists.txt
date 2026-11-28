@@ -1,5 +1,6 @@
 add_mim_plugin(mach
     SOURCES
+        close.cpp
         color.cpp
         constrain.cpp
         emit.cpp

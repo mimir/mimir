@@ -168,7 +168,11 @@ private:
     void insn(const App*);
     void collect(const Def*, DefSet&);
     void block(Lam* lam, const fe::Vector<const App*>& insns);
-    void parallel(Moves moves, fe::Vector<std::pair<size_t, size_t>> slot_moves);
+    using SlotMoves = fe::Vector<std::pair<size_t, size_t>>;
+
+    void parallel(Moves moves, SlotMoves slot_moves);
+    /// The moves and slot moves of a jump to @p target with @p arg, without those that move nothing.
+    std::pair<Moves, SlotMoves> copies(Lam* target, const Def* arg);
     void copy(Lam* target, const Def* arg);
     void jump(Lam* target);
     void call(Lam* callee, const Def* arg);

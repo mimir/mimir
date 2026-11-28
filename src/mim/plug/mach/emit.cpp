@@ -6,6 +6,64 @@
 
 namespace mim::plug::mach {
 
+namespace {
+
+/// Groups the spilled values that may share a slot: a memory φ joins its argument unless their groups interfere.
+fe::Vector<DefVec> slot_groups(const Target& target, const Liveness& live) {
+    auto keep      = [&](const Def* v) { return target.cls(v) == Target::Stack; };
+    auto interfere = DefMap<DefSet>();
+    for (const auto& block : live.blocks())
+        interferences(live, block, keep, [&](const Def* a, const Def* b) {
+            interfere[a].emplace(b);
+            interfere[b].emplace(a);
+        });
+
+    auto root    = Def2Def();
+    auto members = DefMap<DefVec>();
+    auto order   = DefVec();
+    auto find    = [&](const Def* v) {
+        auto [i, ins] = root.emplace(v, v);
+        if (ins) members[v] = {v}, order.emplace_back(v);
+        while (root[v] != v)
+            v = root[v];
+        return v;
+    };
+    auto unite = [&](const Def* a, const Def* b) {
+        a = find(a), b = find(b);
+        if (a == b) return;
+        for (auto x : members[a])
+            if (auto is = fe::lookup(interfere, x))
+                for (auto y : members[b])
+                    if (is->contains(y)) return;
+        root[b]  = a;
+        auto& ms = members[a];
+        ms.insert(ms.end(), members[b].begin(), members[b].end());
+        members.erase(b);
+    };
+
+    for (const auto& block : live.blocks()) {
+        for (auto insn : block.insns)
+            for (auto d : live.defs(insn))
+                if (keep(d)) find(d);
+        for (auto x : block.params)
+            if (keep(x)) find(x);
+        auto term = block.lam->body()->as<App>();
+        for_each_succ(term, [&](Lam* s) {
+            auto n = s->num_vars();
+            if (term->num_args() != n) return;
+            for (size_t i = 0; i != n; ++i)
+                if (auto x = s->var(n, i), a = term->arg(n, i); keep(x) && live.local(a) && keep(a)) unite(x, a);
+        });
+    }
+
+    auto res = fe::Vector<DefVec>();
+    for (auto v : order)
+        if (auto ms = fe::lookup(members, v)) res.emplace_back(std::move(*ms));
+    return res;
+}
+
+} // namespace
+
 void Emitter::collect(const Def* def, DefSet& done) {
     if (def->isa_mut() || def->is_closed() || Target::is_mem(def) || !done.emplace(def).second) return;
     if (Target::is_in(def)) {
@@ -61,19 +119,25 @@ void Emitter::parallel(Moves moves, fe::Vector<std::pair<size_t, size_t>> slot_m
         mov_imm(dst, s.imm);
 }
 
-void Emitter::copy(Lam* target, const Def* arg) {
+std::pair<Moves, Emitter::SlotMoves> Emitter::copies(Lam* target, const Def* arg) {
     auto moves      = Moves();
-    auto slot_moves = fe::Vector<std::pair<size_t, size_t>>();
+    auto slot_moves = SlotMoves();
     auto n          = target->num_vars();
     for (size_t i = 0; i != n; ++i) {
         auto x = target->var(n, i);
         auto a = arg->proj(n, i);
         if (Target::is_mem(x)) continue;
-        if (auto cls = target_.cls(x); cls == Target::Stack)
-            slot_moves.emplace_back(spill_slot(x), spill_slot(a));
-        else if (auto r = fe::lookup(regs_, x))
-            moves.emplace_back(Reg{*r, cls}, source(a));
+        if (auto cls = target_.cls(x); cls == Target::Stack) {
+            if (auto from = spill_slot(a), to = spill_slot(x); from != to) slot_moves.emplace_back(to, from);
+        } else if (auto r = fe::lookup(regs_, x)) {
+            if (auto src = source(a); src.imm || src.reg != Reg{*r, cls}) moves.emplace_back(Reg{*r, cls}, src);
+        }
     }
+    return {std::move(moves), std::move(slot_moves)};
+}
+
+void Emitter::copy(Lam* target, const Def* arg) {
+    auto [moves, slot_moves] = copies(target, arg);
     parallel(std::move(moves), std::move(slot_moves));
 }
 
@@ -151,9 +215,10 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
             lam->blame("{} backend: only two-way branches are supported yet", backend()).bail();
         auto [e, t] = targets->projs<2>([](const Def* d) { return Lam::isa_mut_basicblock(d); });
         if (!e || !t) lam->blame("{} backend: `{}` branches to something other than blocks", backend(), lam).bail();
-        auto c          = ex->index();
-        auto trampoline = takes_values(t);
-        auto t_lbl      = trampoline ? label(lam) + ".t" : label(t);
+        auto c                       = ex->index();
+        auto [t_moves, t_slot_moves] = copies(t, arg);
+        auto trampoline              = !t_moves.empty() || !t_slot_moves.empty();
+        auto t_lbl                   = trampoline ? label(lam) + ".t" : label(t);
         if (auto app = target_.isa_sched_cc(c)) {
             use_flags(app->arg());
             branch_cc(std::get<0>(Axm::get(Target::sched_insn(app)))->sub(), t_lbl);
@@ -181,6 +246,11 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
 
 void Emitter::run(bool global) {
     auto live = Liveness(target_, fun_);
+    for (const auto& group : slot_groups(target_, live)) {
+        for (auto v : group)
+            slots_[v] = num_slots_;
+        ++num_slots_;
+    }
     if (!ret_) fun_->blame("{} backend: `{}` does not end in a return continuation", backend(), fun_).bail();
 
     auto done = DefSet();
@@ -204,7 +274,11 @@ void Emitter::run(bool global) {
             if (used[c][r] && !target_.caller_saved(cls, r) && !target_.reserved(cls, r)) saved_[c].emplace_back(r);
     }
 
-    auto order = layout(live);
+    // A then-target that needs copies is reached by a trampoline, which had better be followed by it.
+    auto order = layout(live, [&](Lam* t, const Def* arg) {
+        auto [moves, slot_moves] = copies(t, arg);
+        return !moves.empty() || !slot_moves.empty();
+    });
 
     auto n     = fun_->num_vars();
     auto moves = Moves();

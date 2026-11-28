@@ -7,7 +7,7 @@
 
 namespace mim::plug::mach {
 
-Liveness::Liveness(const Target& target, Lam* fun)
+Liveness::Liveness(const Target& target, Lam* fun, bool solve)
     : target_(&target) {
     add(fun);
     for (size_t i = 0; i != blocks_.size(); ++i)
@@ -15,15 +15,20 @@ Liveness::Liveness(const Target& target, Lam* fun)
     for (auto& block : blocks_)
         values(block);
 
-    for (size_t i = 0, e = blocks_.size(); i != e; ++i) {
-        auto gen = [&](const DefVec& used) {
-            for (auto value : used)
-                if (&def_block(value) != &blocks_[i]) live_in(i, value);
-        };
-        gen(blocks_[i].term_uses);
-        for (const auto& used : blocks_[i].uses)
-            gen(used);
+    // Blocks come in order of discovery, so one backward pass over a forest of single-predecessor blocks is exact.
+    for (bool todo = true; todo; todo &= solve) {
+        todo = false;
+        for (size_t i = blocks_.size(); i-- != 0;)
+            todo |= flow(blocks_[i]);
     }
+    if (!solve)
+        for (const auto& block : blocks_)
+            for (auto s : block.succs)
+                for (auto v : blocks_[s].live_in)
+                    if (!block.live_out.contains(v))
+                        blocks_[s]
+                            .lam->blame("{} backend: `{}` is not closed over `{}`", target.name(), blocks_[s].lam, v)
+                            .bail();
 
     for (auto& block : blocks_)
         sweep(block);
@@ -113,24 +118,22 @@ void Liveness::values(Block& block) {
         block.term_uses = run(term);
 }
 
-const Liveness::Block& Liveness::def_block(const Def* value) const {
-    auto root = value;
-    while (auto ex = root->isa<Extract>())
-        root = ex->tuple();
-    if (auto var = root->isa<Var>()) return blocks_[lam2block_.find(var->binder()->as<Lam>())->second];
-    return blocks_[insn2block_.find(root)->second.first];
-}
-
-void Liveness::live_in(size_t b, const Def* value) {
-    auto def   = size_t(&def_block(value) - blocks_.data());
-    auto stack = fe::Vector<size_t>{b};
-    while (!stack.empty()) {
-        auto i = stack.back();
-        stack.pop_back();
-        if (!blocks_[i].live_in.emplace(value).second) continue;
-        for (auto p : blocks_[i].preds)
-            if (blocks_[p].live_out.emplace(value).second && p != def) stack.emplace_back(p);
+bool Liveness::flow(Block& block) {
+    auto live = DefSet();
+    for (auto s : block.succs)
+        live.insert(blocks_[s].live_in.begin(), blocks_[s].live_in.end());
+    block.live_out = live;
+    live.insert(block.term_uses.begin(), block.term_uses.end());
+    for (size_t i = block.insns.size(); i-- != 0;) {
+        for (auto d : block.defs[i])
+            live.erase(d);
+        live.insert(block.uses[i].begin(), block.uses[i].end());
     }
+    for (auto x : block.params)
+        live.erase(x);
+    if (live.size() == block.live_in.size()) return false;
+    block.live_in = std::move(live);
+    return true;
 }
 
 void Liveness::sweep(Block& block) {
@@ -158,13 +161,12 @@ void Liveness::sweep(Block& block) {
         kill(ds);
         gen(block.uses[i]);
     }
-    gen(block.params);
 }
 
 namespace {
 
 /// The block that @p block should fall through to; @p ret is the return continuation of its function.
-Lam* fall_through(const Liveness::Block& block, const Def* ret) {
+Lam* fall_through(const Liveness::Block& block, const Def* ret, const std::function<bool(Lam*, const Def*)>& to_then) {
     auto term   = block.lam->body()->as<App>();
     auto callee = term->callee();
     if (callee == ret) return nullptr;
@@ -176,18 +178,14 @@ Lam* fall_through(const Liveness::Block& block, const Def* ret) {
         if (ex->tuple()->num_projs() != 2) return nullptr;
         auto [e, t] = ex->tuple()->projs<2>([](const Def* d) { return Lam::isa_mut_basicblock(d); });
         if (!e || !t) return nullptr;
-        return takes_values(t) ? t : e;
+        return to_then(t, term->arg()) ? t : e;
     }
     return Lam::isa_mut_basicblock(callee);
 }
 
 } // namespace
 
-bool takes_values(Lam* lam) {
-    return std::ranges::any_of(lam->vars(), [](const Def* x) { return !Target::is_mem(x); });
-}
-
-fe::Vector<const Liveness::Block*> layout(const Liveness& live) {
+fe::Vector<const Liveness::Block*> layout(const Liveness& live, const std::function<bool(Lam*, const Def*)>& to_then) {
     auto ret    = live.blocks().front().lam->ret_var();
     auto order  = fe::Vector<const Liveness::Block*>();
     auto placed = LamSet();
@@ -197,7 +195,7 @@ fe::Vector<const Liveness::Block*> layout(const Liveness& live) {
             order.emplace_back(b);
             for (auto s : b->succs)
                 queue.emplace_back(live.blocks()[s].lam);
-            lam = fall_through(*b, ret);
+            lam = fall_through(*b, ret, to_then);
             if (lam && !live.block(lam)) lam = nullptr;
         }
     }

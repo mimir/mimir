@@ -58,18 +58,11 @@ public:
         for (auto b : rpo_)
             walk(b);
         couple();
-        versions();
-        phis();
         build();
     }
 
 private:
     enum class Term { Ret, Call, Branch, Jump };
-
-    struct Reload {
-        const Def* value;
-        size_t ver;
-    };
 
     const Liveness::Block& block(size_t b) const { return live_.blocks()[b]; }
     size_t size(size_t b) const { return block(b).insns.size(); }
@@ -85,6 +78,12 @@ private:
     Term kind(size_t b) const;
     /// The argument that @p p passes for the @p i-th parameter of @p b, or `nullptr` for a return continuation.
     const Def* arg(size_t p, size_t b, size_t i) const;
+    /// The blocks that @p b jumps or branches to; they share the argument.
+    fe::Vector<size_t> targets(size_t b) const;
+    /// The condition of the branch at the end of @p b if it is a value of this class.
+    const Def* cond(size_t b) const;
+    /// The arguments of the jump or branch @p t to the rebuilt @p s.
+    DefVec args(const App* t, size_t s, Def2Def& cur);
 
     void cfg();
     void next_uses();
@@ -94,13 +93,6 @@ private:
     void limit(size_t b, DefSet& w, size_t m, size_t pos) const;
     void reload(size_t b, size_t pos, const Def* v);
     void couple();
-    void versions();
-    void phis();
-    size_t new_ver() { return parent_.emplace_back(parent_.size()), phi_.emplace_back(), parent_.size() - 1; }
-    size_t find(size_t ver);
-    size_t read_entry(const Def* v, size_t b);
-    size_t read_exit(const Def* v, size_t b);
-    size_t try_remove(size_t phi);
     void build();
     void build(size_t b);
     const Def* sched(const Def* f, const Def* x);
@@ -120,30 +112,19 @@ private:
 
     fe::Vector<size_t> rpo_, rpo_pos_, idom_, depth_;
     fe::Vector<fe::Vector<size_t>> loop_; ///< The body of each loop header; empty otherwise.
-    fe::Vector<bool> ret_cont_, branch_target_, done_;
+    fe::Vector<bool> ret_cont_, done_;
+    fe::Vector<size_t> partner_; ///< The other target of the branch to a block, which decides its parameters.
     fe::Vector<DefMap<fe::Vector<size_t>>> uses_;
     fe::Vector<DefMap<size_t>> nu_out_;
 
     fe::Vector<DefSet> w_entry_, w_exit_;
-    fe::Vector<fe::Vector<fe::Vector<Reload>>> reloads_; ///< Per block and position; the terminator is at `size(b)`.
-    DefSet spill_;                                       ///< Spilled right after their definition.
-    DefSet mphi_;                                        ///< Parameters that become memory φs.
-
-    fe::Vector<size_t> parent_;
-    struct Phi {
-        size_t b = Inf;
-        const Def* value;
-        fe::Vector<size_t> ops, users;
-    };
-    fe::Vector<Phi> phi_;
-    DefMap<size_t> def_ver_;
-    fe::Vector<DefMap<size_t>> last_, entry_;
-    fe::Vector<fe::Vector<size_t>> phis_; ///< The non-trivial φs of each block.
+    fe::Vector<fe::Vector<DefVec>> reloads_; ///< Per block and position; the terminator is at `size(b)`.
+    DefSet spill_;                           ///< Spilled right after their definition.
+    DefSet mphi_;                            ///< Parameters that become memory φs.
 
     LamMap<Lam*> new_lams_;
-    fe::Vector<const Def*> vers_;
     DefMap<const Def*> stack_; ///< The spill slot of a value.
-    Def2Def new_defs_;         ///< Values of already rebuilt blocks.
+    fe::Vector<Def2Def> exit_; ///< The current version of each value at the end of a rebuilt block.
     const Def* m_ = nullptr;
 };
 
@@ -161,13 +142,32 @@ const Def* Spiller::arg(size_t p, size_t b, size_t i) const {
     return term(p)->arg(lam->num_vars(), i);
 }
 
+fe::Vector<size_t> Spiller::targets(size_t b) const {
+    auto res = fe::Vector<size_t>();
+    auto add = [&](const Def* d) {
+        if (auto lam = Lam::isa_mut_basicblock(d); lam && live_.block(lam)) res.emplace_back(index(lam));
+    };
+    if (auto kd = kind(b); kd == Term::Jump)
+        add(term(b)->callee());
+    else if (kd == Term::Branch)
+        for (auto t : term(b)->callee()->as<Extract>()->tuple()->projs())
+            add(t);
+    return res;
+}
+
+const Def* Spiller::cond(size_t b) const {
+    if (kind(b) != Term::Branch) return nullptr;
+    auto c = term(b)->callee()->as<Extract>()->index();
+    return member(c) && !target_.isa_sched_cc(c) ? c : nullptr;
+}
+
 void Spiller::cfg() {
     rpo_pos_.resize(n_, Inf);
     idom_.resize(n_, Inf);
     depth_.resize(n_, 0);
     loop_.resize(n_);
     ret_cont_.resize(n_, false);
-    branch_target_.resize(n_, false);
+    partner_.resize(n_, Inf);
     done_.resize(n_, false);
 
     auto post  = fe::Vector<size_t>();
@@ -242,9 +242,8 @@ void Spiller::cfg() {
         if (kd == Term::Call)
             for (auto a : term(b)->args())
                 if (auto lam = Lam::isa_mut_basicblock(a); lam && live_.block(lam)) ret_cont_[index(lam)] = true;
-        if (kd == Term::Branch)
-            for (auto s : block(b).succs)
-                branch_target_[s] = true;
+        if (auto ts = targets(b); kd == Term::Branch && ts.size() == 2 && ts[0] != ts[1])
+            partner_[ts[0]] = ts[1], partner_[ts[1]] = ts[0];
     }
 }
 
@@ -255,22 +254,36 @@ void Spiller::next_uses() {
         for (size_t i = 0; i != size(b); ++i)
             for (auto v : members(live_.uses(block(b).insns[i])))
                 uses_[b][v].emplace_back(i);
+        // An argument of a jump or branch is used where its parameter is.
+        auto passed = !targets(b).empty();
         for (auto v : members(live_.term_uses(block(b))))
-            uses_[b][v].emplace_back(size(b));
+            if (!passed || v == cond(b)) uses_[b][v].emplace_back(size(b));
     }
 
     for (bool todo = true; todo;) {
         todo = false;
         for (auto b : rpo_ | std::views::reverse) {
-            for (auto v : block(b).live_out) {
-                if (!member(v)) continue;
-                auto d = Inf;
-                for (auto s : block(b).succs)
-                    if (block(s).live_in.contains(v))
-                        d = std::min(d, add(next_use(s, v, 0), depth_[s] < depth_[b] ? Loop_Exit : 0));
-                auto [i, ins] = nu_out_[b].emplace(v, d);
-                if (!ins && d < i->second) i->second = d, todo = true;
-                if (ins && d != Inf) todo = true;
+            auto d   = DefMap<size_t>();
+            auto upd = [&](const Def* v, size_t s, size_t dist) {
+                auto x        = add(dist, depth_[s] < depth_[b] ? Loop_Exit : 0);
+                auto [i, ins] = d.emplace(v, x);
+                if (!ins) i->second = std::min(i->second, x);
+            };
+            for (auto v : block(b).live_out)
+                if (member(v))
+                    for (auto s : block(b).succs)
+                        if (block(s).live_in.contains(v)) upd(v, s, next_use(s, v, 0));
+            for (auto s : targets(b)) {
+                auto lam = block(s).lam;
+                auto n   = lam->num_vars();
+                for (size_t i = 0; i != n; ++i)
+                    if (auto a = term(b)->arg(n, i); member(a) && !Lit::isa(a))
+                        upd(a, s, next_use(s, lam->var(n, i), 0));
+            }
+            for (auto [v, x] : d) {
+                auto [i, ins] = nu_out_[b].emplace(v, x);
+                if (!ins && x < i->second) i->second = x, todo = true;
+                if (ins && x != Inf) todo = true;
             }
         }
     }
@@ -293,26 +306,48 @@ void Spiller::limit(size_t b, DefSet& w, size_t m, size_t pos) const {
 
 void Spiller::reload(size_t b, size_t pos, const Def* v) {
     auto& rs = reloads_[b][pos];
-    if (std::ranges::contains(rs, v, &Reload::value)) return;
-    rs.emplace_back(Reload{v, Inf});
+    if (std::ranges::contains(rs, v)) return;
+    rs.emplace_back(v);
     if (!mphi_.contains(v) && !is_remat(v)) spill_.emplace(v);
 }
 
 void Spiller::entry(size_t b) {
-    auto lam    = block(b).lam;
-    auto n      = lam->num_vars();
-    auto params = DefVec();
-    for (size_t i = 0; i != n; ++i)
-        if (auto x = lam->var(n, i); member(x)) params.emplace_back(x);
+    auto lam = block(b).lam;
+    auto n   = lam->num_vars();
 
-    auto take   = DefVec();
-    auto by_use = [&](DefVec& vs) {
-        std::ranges::sort(vs, {}, [&](const Def* v) { return std::pair(next_use(b, v, 0), v->gid()); });
+    // The partner that comes second mirrors the decision of the first, since both receive the same argument.
+    if (auto q = partner_[b]; q != Inf && done_[q]) {
+        auto other = block(q).lam;
+        for (size_t i = 0; i != n; ++i) {
+            auto x = lam->var(n, i), y = other->var(n, i);
+            if (mphi_.contains(y)) mphi_.emplace(x);
+            if (w_entry_[q].contains(y) && next_use(b, x, 0) != Inf) w_entry_[b].emplace(x);
+        }
+        return;
+    }
+
+    // The distance to the next use of the i-th parameter in either target of the branch.
+    auto dist = [&](size_t i) {
+        auto d = next_use(b, lam->var(n, i), 0);
+        if (auto q = partner_[b]; q != Inf) d = std::min(d, next_use(q, block(q).lam->var(n, i), 0));
+        return d;
     };
+    auto params = DefVec();
+    auto pdist  = DefMap<size_t>();
+    for (size_t i = 0; i != n; ++i)
+        if (auto x = lam->var(n, i); member(x)) params.emplace_back(x), pdist[x] = dist(i);
+    auto next = [&](const Def* v) {
+        if (auto d = fe::lookup(pdist, v)) return *d;
+        return next_use(b, v, 0);
+    };
+
+    auto take = DefVec();
+    auto by_use
+        = [&](DefVec& vs) { std::ranges::sort(vs, {}, [&](const Def* v) { return std::pair(next(v), v->gid()); }); };
     auto fill = [&](DefVec vs, size_t cap) {
         by_use(vs);
         for (auto v : vs)
-            if (take.size() < cap && next_use(b, v, 0) != Inf && !std::ranges::contains(take, v)) take.emplace_back(v);
+            if (take.size() < cap && next(v) != Inf && !std::ranges::contains(take, v)) take.emplace_back(v);
     };
 
     auto vars  = lam->vars();
@@ -320,13 +355,13 @@ void Spiller::entry(size_t b) {
     for (auto v : block(b).live_in)
         if (member(v)) cands.emplace_back(v);
 
-    // These parameters cannot become memory φs; a dead one leaves its register right away.
-    auto fixed = b == 0 || ret_cont_[b] || branch_target_[b];
+    // These parameters cannot become memory φs; a dead one needs no register at all.
+    auto fixed = b == 0 || ret_cont_[b];
     for (auto x : params)
-        if (fixed || next_use(b, x, 0) == Inf) take.emplace_back(x);
+        if (fixed) take.emplace_back(x);
     if (take.size() > k_)
         lam->blame("{} backend: `{}` takes more than {} register arguments", target_.name(), lam, k_).bail();
-    std::erase_if(params, [&](const Def* x) { return std::ranges::contains(take, x); });
+    std::erase_if(params, [&](const Def* x) { return std::ranges::contains(take, x) || next(x) == Inf; });
     std::ranges::copy(params, std::back_inserter(cands));
 
     const auto& preds = block(b).preds;
@@ -342,12 +377,14 @@ void Spiller::entry(size_t b) {
         auto all = DefVec(), some = DefVec();
         for (auto v : cands)
             if (auto i = avail.find(v); i != avail.end()) (i->second == preds.size() ? all : some).emplace_back(v);
-        fill(all, k_);
-        fill(some, k_);
+        // A condition in a register is live at the branch along with the arguments.
+        auto cap = partner_[b] != Inf && preds.size() == 1 && cond(preds.front()) ? k_ - 1 : k_;
+        fill(all, cap);
+        fill(some, cap);
     } else {
         auto in_loop = DefVec(), through = DefVec();
         for (auto v : cands)
-            (next_use(b, v, 0) < Loop_Exit ? in_loop : through).emplace_back(v);
+            (next(v) < Loop_Exit ? in_loop : through).emplace_back(v);
         fill(in_loop, k_);
         auto pressure = size_t(0);
         for (auto x : loop_[b])
@@ -356,9 +393,10 @@ void Spiller::entry(size_t b) {
         fill(through, std::min(k_, take.size() + (k_ > busy ? k_ - busy : 0)));
     }
 
+    // A parameter that is dead in this target may still be live in its partner.
+    for (size_t i = 0; i != n; ++i)
+        if (auto x = lam->var(n, i); member(x) && !std::ranges::contains(take, x) && pdist[x] != Inf) mphi_.emplace(x);
     w_entry_[b] = DefSet(take.begin(), take.end());
-    for (auto x : params)
-        if (!w_entry_[b].contains(x)) mphi_.emplace(x);
 }
 
 void Spiller::walk(size_t b) {
@@ -400,7 +438,11 @@ void Spiller::walk(size_t b) {
     }
 
     auto t = kind(b);
-    if (t != Term::Jump) use(members(live_.term_uses(block(b))), n, 0, term(b));
+    if (t == Term::Branch) {
+        if (auto c = cond(b)) use({c}, n, 0, term(b));
+    } else if (t != Term::Jump) {
+        use(members(live_.term_uses(block(b))), n, 0, term(b));
+    }
     if (t == Term::Call) limit(b, w, k_ > caller_saved() ? k_ - caller_saved() : 0, n + 1);
     w_exit_[b] = std::move(w);
     done_[b]   = true;
@@ -411,106 +453,30 @@ void Spiller::couple() {
         auto lam = block(b).lam;
         auto n   = lam->num_vars();
         for (auto p : block(b).preds) {
-            auto end  = size(p);
-            auto need = [&](const Def* v) {
+            auto end = size(p);
+            // An argument goes to both targets of a branch alike, so only a value that flows freely needs its own edge.
+            auto need = [&](const Def* v, bool shared) {
                 if (w_exit_[p].contains(v)) return;
-                if (block(p).succs.size() != 1)
+                if (!shared && block(p).succs.size() != 1)
                     lam->blame("{} backend: critical edge from `{}` to `{}`", target_.name(), block(p).lam, lam).bail();
                 reload(p, end, v);
             };
 
             for (auto v : w_entry_[b])
-                if (block(b).live_in.contains(v)) need(v);
+                if (block(b).live_in.contains(v)) need(v, false);
 
             for (size_t i = 0; i != n; ++i) {
                 auto x = lam->var(n, i);
                 auto a = arg(p, b, i);
                 if (!a || !member(x) || Lit::isa(a)) continue;
-                if (!w_entry_[b].contains(x)) {
+                if (mphi_.contains(x)) {
                     if (!mphi_.contains(a)) spill_.emplace(a);
-                } else if (next_use(b, x, 0) != Inf) {
-                    need(a);
+                } else if (w_entry_[b].contains(x) && next_use(b, x, 0) != Inf) {
+                    need(a, true);
                 }
             }
         }
     }
-}
-
-void Spiller::versions() {
-    last_.resize(n_);
-    for (auto b : rpo_) {
-        auto lam = block(b).lam;
-        for (auto x : lam->vars())
-            if (w_entry_[b].contains(x)) def_ver_[x] = new_ver();
-        auto n = size(b);
-        for (size_t i = 0; i <= n; ++i) {
-            for (auto& r : reloads_[b][i])
-                last_[b][r.value] = r.ver = new_ver();
-            if (i == n) break;
-            for (auto d : members(live_.defs(block(b).insns[i])))
-                last_[b][d] = def_ver_[d] = new_ver();
-        }
-    }
-}
-
-size_t Spiller::find(size_t ver) {
-    while (parent_[ver] != ver)
-        ver = parent_[ver] = parent_[parent_[ver]];
-    return ver;
-}
-
-size_t Spiller::read_exit(const Def* v, size_t b) {
-    if (auto ver = fe::lookup(last_[b], v)) return *ver;
-    return read_entry(v, b);
-}
-
-size_t Spiller::read_entry(const Def* v, size_t b) {
-    if (auto ver = fe::lookup(entry_[b], v)) return *ver;
-    if (auto ver = fe::lookup(def_ver_, v); ver && &live_.def_block(v) == &block(b)) return *ver;
-
-    const auto& preds = block(b).preds;
-    if (preds.empty()) v->blame("{} backend: `{}` is not in a register at the entry", target_.name(), v).bail();
-    if (preds.size() == 1) return entry_[b][v] = read_exit(v, preds.front());
-
-    // Braun et al., Simple and Efficient Construction of Static Single Assignment Form, CC 2013.
-    auto phi        = new_ver();
-    phi_[phi].b     = b;
-    phi_[phi].value = v;
-    entry_[b][v]    = phi;
-    for (auto p : preds) {
-        auto op = read_exit(v, p);
-        phi_[phi].ops.emplace_back(op);
-        phi_[op].users.emplace_back(phi);
-    }
-    return entry_[b][v] = try_remove(phi);
-}
-
-size_t Spiller::try_remove(size_t phi) {
-    auto same = Inf;
-    for (auto op : phi_[phi].ops) {
-        op = find(op);
-        if (op == same || op == phi) continue;
-        if (same != Inf) return phi;
-        same = op;
-    }
-    assert(same != Inf);
-    parent_[phi] = same;
-    auto users   = std::move(phi_[phi].users);
-    for (auto u : users)
-        phi_[same].users.emplace_back(u);
-    for (auto u : users)
-        if (u != phi && find(u) == u) try_remove(u);
-    return same;
-}
-
-void Spiller::phis() {
-    entry_.resize(n_);
-    phis_.resize(n_);
-    for (auto b : rpo_)
-        for (auto v : w_entry_[b])
-            if (block(b).live_in.contains(v)) read_entry(v, b);
-    for (size_t ver = 0; ver != phi_.size(); ++ver)
-        if (phi_[ver].b != Inf && find(ver) == ver) phis_[phi_[ver].b].emplace_back(ver);
 }
 
 const Def* Spiller::sched(const Def* f, const Def* x) {
@@ -522,12 +488,12 @@ const Def* Spiller::sched(const Def* f, const Def* x) {
 const Def* Spiller::spill(const Def* x) { return sched(Target::spill(x->type()), x); }
 
 void Spiller::build() {
-    vers_.resize(parent_.size());
+    exit_.resize(n_);
     for (size_t b = 1; b != n_; ++b) {
         auto lam  = block(b).lam;
         auto n    = lam->num_vars();
         auto mems = std::ranges::count_if(lam->vars(), [&](const Def* x) { return mphi_.contains(x); });
-        if (mems == 0 && phis_[b].empty()) continue;
+        if (mems == 0) continue;
         if (ret_cont_[b])
             lam->blame("{} backend: return continuation `{}` would need new parameters", target_.name(), lam).bail();
 
@@ -536,20 +502,39 @@ void Spiller::build() {
             auto x = lam->var(n, i);
             dom.emplace_back(mphi_.contains(x) ? Target::spill_type(x->type()) : x->type());
         }
-        for (auto phi : phis_[b])
-            dom.emplace_back(phi_[phi].value->type());
         auto new_lam = world_.mut_con(dom);
         new_lam->set(lam->dbg());
-        auto m = dom.size();
         for (size_t i = 0; i != n; ++i)
-            new_lam->var(m, i)->set(lam->var(n, i)->sym());
-        for (size_t j = 0; j != phis_[b].size(); ++j)
-            new_lam->var(m, n + j)->set(phi_[phis_[b][j]].value->sym());
+            new_lam->var(n, i)->set(lam->var(n, i)->sym());
         new_lams_[lam] = new_lam;
     }
 
     for (auto b : rpo_)
         build(b);
+}
+
+DefVec Spiller::args(const App* t, size_t s, Def2Def& cur) {
+    auto subst  = [&](const Def* def) { return Subst(target_, world_, cur, m_, &new_lams_).rewrite(def); };
+    auto target = block(s).lam;
+    auto k      = target->num_vars();
+    auto res    = DefVec();
+    for (size_t i = 0; i != k; ++i) {
+        auto x = target->var(k, i);
+        auto a = t->arg(k, i);
+        if (!mphi_.contains(x)) {
+            // A value this block does not define belongs to a dead parameter, which may receive anything.
+            auto dead = member(a) && !Lit::isa(a) && !cur.contains(a);
+            res.emplace_back(dead ? world_.lit(x->type(), 0) : subst(a));
+        } else if (Lit::isa(a)) {
+            res.emplace_back(spill(a));
+        } else {
+            res.emplace_back(slot(a));
+        }
+    }
+    // m_ may have moved on through the spills of literals.
+    for (auto& a : res)
+        if (target_.is_mem(a)) a = m_;
+    return res;
 }
 
 void Spiller::build(size_t b) {
@@ -569,77 +554,52 @@ void Spiller::build(size_t b) {
             stack_[x] = y;
         else
             cur[x] = y;
-        if (auto ver = fe::lookup(def_ver_, x)) vers_[*ver] = y;
     }
-    for (size_t j = 0; j != phis_[b].size(); ++j)
-        vers_[phis_[b][j]] = new_lam->var(m, n + j);
-    for (const auto& [v, ver] : entry_[b])
-        cur[v] = vers_[find(ver)];
-    // Another class' live-in was already rebuilt together with its own block.
-    for (auto v : block(b).live_in)
-        if (target_.cls(v) != cls_)
-            if (auto nv = fe::lookup(new_defs_, v)) cur[v] = nv;
+    // Only a block with a single predecessor has live-in values, which come from the end of that predecessor.
+    if (const auto& in = block(b).live_in; !in.empty()) {
+        const auto& from = exit_[block(b).preds.front()];
+        for (auto v : in)
+            if (auto nv = fe::lookup(from, v)) cur[v] = nv;
+    }
     for (auto x : old->vars())
         if (spill_.contains(x)) stack_[x] = spill(cur[x]);
 
     auto subst   = [&](const Def* def) { return Subst(target_, world_, cur, m_, &new_lams_).rewrite(def); };
     auto reloads = [&](size_t pos) {
-        for (auto [v, ver] : reloads_[b][pos]) {
+        for (auto v : reloads_[b][pos]) {
             auto app = root(v);
-            cur[v] = vers_[ver] = is_remat(v) ? reroot(v, app->proj(2, 1), sched(Target::sched_insn(app), app->arg()))
-                                              : sched(Target::reload(v->type()), slot(v));
+            cur[v]   = is_remat(v) ? reroot(v, app->proj(2, 1), sched(Target::sched_insn(app), app->arg()))
+                                   : sched(Target::reload(v->type()), slot(v));
         }
     };
 
     for (size_t i = 0, e = size(b); i != e; ++i) {
         reloads(i);
-        auto insn       = block(b).insns[i];
-        auto new_app    = Subst(target_, world_, cur, m_, &new_lams_).Rewriter::rewrite(insn);
-        m_              = target_.is_mem(new_app) ? new_app : new_app->proj(2, 0);
-        cur[insn]       = new_app;
-        new_defs_[insn] = new_app;
+        auto insn    = block(b).insns[i];
+        auto new_app = Subst(target_, world_, cur, m_, &new_lams_).Rewriter::rewrite(insn);
+        m_           = target_.is_mem(new_app) ? new_app : new_app->proj(2, 0);
+        cur[insn]    = new_app;
         for (auto d : live_.defs(insn)) {
-            cur[d]       = reroot(d, insn, new_app);
-            new_defs_[d] = cur[d];
-            if (auto ver = fe::lookup(def_ver_, d)) vers_[*ver] = cur[d];
+            cur[d] = reroot(d, insn, new_app);
             if (spill_.contains(d)) stack_[d] = spill(cur[d]);
         }
     }
     reloads(size(b));
+    exit_[b] = cur;
 
     auto t    = term(b);
     auto kd   = kind(b);
     auto body = static_cast<const Def*>(nullptr);
     if (kd == Term::Jump) {
-        auto target = t->callee()->as_mut<Lam>();
-        auto s      = index(target);
-        auto k      = target->num_vars();
-        auto args   = DefVec();
-        for (size_t i = 0; i != k; ++i) {
-            auto x = target->var(k, i);
-            auto a = t->arg(k, i);
-            if (!mphi_.contains(x)) {
-                // A value this block does not define belongs to a dead parameter, which may receive anything.
-                auto dead = member(a) && !Lit::isa(a) && !cur.contains(a);
-                args.emplace_back(dead ? world_.lit(x->type(), 0) : subst(a));
-            } else if (Lit::isa(a)) {
-                args.emplace_back(spill(a));
-            } else {
-                args.emplace_back(slot(a));
-            }
-        }
-        auto p = size_t(std::ranges::find(block(s).preds, b) - block(s).preds.begin());
-        for (auto phi : phis_[s])
-            args.emplace_back(vers_[find(phi_[phi].ops[p])]);
-        // m_ may have moved on through the spills of literals.
-        for (auto& a : args)
-            if (target_.is_mem(a)) a = m_;
-        body = world_.app(subst(target), world_.tuple(args));
+        body = world_.app(subst(t->callee()), world_.tuple(args(t, targets(b).front(), cur)));
+    } else if (auto ts = targets(b); kd == Term::Branch && !ts.empty()) {
+        auto ex  = t->callee()->as<Extract>();
+        auto tgt = DefVec();
+        for (auto d : ex->tuple()->projs())
+            tgt.emplace_back(subst(d));
+        body
+            = world_.app(world_.extract(world_.tuple(tgt), subst(ex->index())), world_.tuple(args(t, ts.front(), cur)));
     } else {
-        if (kd == Term::Branch)
-            for (auto target : t->callee()->as<Extract>()->tuple()->projs())
-                if (auto lam = target->isa_mut<Lam>(); lam && new_lams_.contains(lam))
-                    lam->blame("{} backend: branch target `{}` would need new parameters", target_.name(), lam).bail();
         body = Subst(target_, world_, cur, m_, &new_lams_).rewrite_jump(t);
     }
 

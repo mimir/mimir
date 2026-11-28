@@ -3,6 +3,7 @@
 #include <mim/phase.h>
 #include <mim/plugin.h>
 
+#include "mim/plug/mach/close.h"
 #include "mim/plug/mach/emit.h"
 #include "mim/plug/mach/gen.h"
 #include "mim/plug/mach/isel.h"
@@ -18,6 +19,7 @@ static void reg_phases(Flags2Phases& phases) {
     Phase::hook<legalize, Legalize>(phases);
     Phase::hook<libm, Libm>(phases);
     hook<schedule, Schedule>(phases);
+    hook<close, Close>(phases);
     hook<spilling, Spilling>(phases);
     hook<constrain, Constrain>(phases);
     hook<color, Color>(phases);
