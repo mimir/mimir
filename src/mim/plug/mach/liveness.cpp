@@ -7,11 +7,11 @@
 
 namespace mim::plug::mach {
 
-Liveness::Liveness(const Target& target, Lam* fun, bool solve)
+Liveness::Liveness(const Target& target, Lam* fun, const LamSet& units, bool solve)
     : target_(&target) {
     add(fun);
     for (size_t i = 0; i != blocks_.size(); ++i)
-        chain(i);
+        chain(i, fun, units);
     for (auto& block : blocks_)
         values(block);
 
@@ -40,7 +40,7 @@ size_t Liveness::add(Lam* lam) {
     return i->second;
 }
 
-void Liveness::chain(size_t b) {
+void Liveness::chain(size_t b, Lam* fun, const LamSet& units) {
     auto lam  = blocks_[b].lam;
     auto term = lam->body()->isa<App>();
     if (!term) lam->blame("{} backend: `{}` does not end in a jump", target_->name(), lam).bail();
@@ -65,6 +65,7 @@ void Liveness::chain(size_t b) {
     blocks_[b].insns = std::move(insns);
 
     for_each_succ(term, [&](Lam* bb) {
+        if (bb != fun && units.contains(bb)) return;
         auto s = add(bb);
         blocks_[b].succs.emplace_back(s);
         blocks_[s].preds.emplace_back(b);

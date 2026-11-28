@@ -36,8 +36,8 @@ private:
     const DefSet& dead_;
 };
 
-void prune(const Target& target, Lam* fun) {
-    auto live = Liveness(target, fun);
+void prune(const Target& target, Lam* fun, const LamSet& units) {
+    auto live = Liveness(target, fun, units);
     // Rewriting a jump in place must not inline its target, e.g., once pruning made both targets of a branch equal.
     for (const auto& block : live.blocks()) {
         if (auto lam = block.lam; lam->filter() != fun->world().lit_ff()) {
@@ -78,10 +78,10 @@ void prune(const Target& target, Lam* fun) {
 
 class Colorer {
 public:
-    Colorer(const Target& target, Lam* fun, Liveness::Class cls, std::ostream* dot = nullptr)
+    Colorer(const Target& target, Lam* fun, const LamSet& units, Liveness::Class cls, std::ostream* dot = nullptr)
         : target_(target)
         , fun_(fun)
-        , live_(target, fun)
+        , live_(target, fun, units)
         , cls_(cls)
         , dot_(dot)
         , n_(target.num_regs(cls))
@@ -203,9 +203,11 @@ void Colorer::constraints() {
 
 void Colorer::copies() {
     auto num_args = target_.num_arg_regs(cls_);
-    auto n        = fun_->num_vars();
-    for (size_t i = 0, a = 0; i + 1 < n; ++i)
-        if (auto x = fun_->var(n, i); is_value(x) && a < num_args) prefer(x, target_.arg_reg(cls_, a++));
+    auto args     = [&](const Def* arg, size_t n, size_t num) {
+        for (size_t i = 0, a = 0; i != num; ++i)
+            if (auto x = arg->proj(n, i); is_value(x) && a < num_args) prefer(x, target_.arg_reg(cls_, a++));
+    };
+    args(fun_->var(), fun_->num_vars(), num_params(fun_));
 
     for (const auto& block : live_.blocks()) {
         auto term   = block.lam->body()->as<App>();
@@ -215,10 +217,10 @@ void Colorer::copies() {
                 if (is_value(a)) prefer(a, target_.ret_reg(cls_));
         } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_.block(bb)) {
             jump(bb, term->arg());
+        } else if (Lam::isa_mut_basicblock(callee)) {
+            args(term->arg(), term->num_args(), term->num_args());
         } else if (Lam::isa_mut_returning(callee)) {
-            auto m = term->num_args();
-            for (size_t i = 0, a = 0; i + 1 < m; ++i)
-                if (auto x = term->arg(m, i); is_value(x) && a < num_args) prefer(x, target_.arg_reg(cls_, a++));
+            args(term->arg(), term->num_args(), term->num_args() - 1);
             if (auto k = call_cont(live_, fun_, block)) {
                 for (auto v : k->live_in)
                     if (auto cs = costs(v))
@@ -258,10 +260,10 @@ void Colorer::solve() {
 /// Checks the invariants of an assignment over a fresh Liveness of @p fun.
 class Checker {
 public:
-    Checker(const Target& target, Lam* fun, Liveness::Class cls)
+    Checker(const Target& target, Lam* fun, const LamSet& units, Liveness::Class cls)
         : target_(target)
         , fun_(fun)
-        , live_(target, fun)
+        , live_(target, fun, units)
         , cls_(cls) {}
 
     void run();
@@ -360,14 +362,12 @@ void Checker::run() {
 } // namespace
 
 void Color::visit(Lam* fun) {
-    if (!Lam::isa_mut_returning(fun)) return;
-
     const auto& t = target();
-    prune(t, fun);
+    prune(t, fun, units());
     for (auto cls : {Liveness::Gpr, Liveness::Fpr})
-        if (t.num_regs(cls) != 0) Colorer(t, fun, cls, dot()).run();
+        if (t.num_regs(cls) != 0) Colorer(t, fun, units(), cls, dot()).run();
     for (auto cls : {Liveness::Gpr, Liveness::Fpr})
-        if (t.num_regs(cls) != 0) Checker(t, fun, cls).run();
+        if (t.num_regs(cls) != 0) Checker(t, fun, units(), cls).run();
 }
 
 std::ostream* Color::dot() {

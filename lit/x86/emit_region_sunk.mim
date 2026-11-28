@@ -1,0 +1,31 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim %s -p x86 -X x86:o=%t.s
+// RUN: %FileCheck %s < %t.s
+// RUN: clang %t.s -o %t
+// RUN: %t ; test $? -eq 42
+// RUN: %t a ; test $? -eq 43
+
+plugin core;
+plugin mem;
+plugin x86;
+
+use core.ops.u.w;
+
+extern con exit [mem.M 0, I32];
+
+// Only `main` jumps to the closed `fail`, so it sinks into `main` and shares its frame.
+con fail (m: mem.M 0, code: I32) = exit (m, code);
+
+extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let n = argc + 41I32;
+    con bad () = fail (m, n);
+    con good () = return (m, n);
+    (good, bad)#(core.icmp.e (argc, 1I32)) ();
+
+// CHECK-LABEL: main:
+// CHECK-NOT: fail_{{[0-9]+}}:
+// CHECK: leave
+// CHECK-NEXT: ret
+// CHECK: leave
+// CHECK-NEXT: jmp exit
+// CHECK-NOT: fail_{{[0-9]+}}:

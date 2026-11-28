@@ -101,7 +101,7 @@ private:
     void reload(Reg dst, const Def*, size_t i) final { line("ldr {}{}, {}", wide(dst.cls), dst.num, slot(i)); }
     void slot_addr(size_t dst, size_t first, size_t) final;
     void prologue(std::ostream& os) final;
-    void epilogue() final;
+    void leave() final;
     std::string_view function_type() const final { return "%function"; }
 
     size_t pushed_ = 0;
@@ -292,13 +292,12 @@ void Emitter::prologue(std::ostream& os) {
         std::println(os, "\tstr {}{}, {}", wide(regs[i].cls), regs[i].num, at(8 * i));
 }
 
-void Emitter::epilogue() {
+void Emitter::leave() {
     auto regs = saved_regs();
     for (size_t i = 0; i != regs.size(); ++i)
         line("ldr {}{}, {}", wide(regs[i].cls), regs[i].num, at(8 * i));
     line("mov sp, x29");
     line("ldp x29, x30, [sp], #16");
-    line("ret");
 }
 
 } // namespace

@@ -112,11 +112,9 @@ DefVec Closer::args(Lam* bb, const App* term) {
 } // namespace
 
 void Close::visit(Lam* fun) {
-    if (!Lam::isa_mut_returning(fun)) return;
-
     const auto& t      = target();
     auto& w            = world();
-    auto live          = Liveness(t, fun, true);
+    auto live          = Liveness(t, fun, units(), true);
     const auto& blocks = live.blocks();
 
     auto nested = LamSet();

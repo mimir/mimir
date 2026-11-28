@@ -39,11 +39,11 @@ bool is_remat(const Def* value) {
 
 class Spiller {
 public:
-    Spiller(const Target& target, Lam* fun, Liveness::Class cls, size_t k)
+    Spiller(const Target& target, Lam* fun, const LamSet& units, Liveness::Class cls, size_t k)
         : target_(target)
         , world_(fun->world())
         , fun_(fun)
-        , live_(target, fun)
+        , live_(target, fun, units)
         , cls_(cls)
         , k_(k)
         , n_(live_.blocks().size()) {}
@@ -549,11 +549,10 @@ Spilling::Spilling(World& world, flags_t annex, const Target& target)
 }
 
 void Spilling::visit(Lam* fun) {
-    if (!Lam::isa_mut_returning(fun)) return;
     const auto& t = target();
-    Spiller(t, fun, Liveness::Gpr, k_.value_or(t.num_allocatable(Liveness::Gpr))).run();
+    Spiller(t, fun, units(), Liveness::Gpr, k_.value_or(t.num_allocatable(Liveness::Gpr))).run();
     if (t.num_regs(Liveness::Fpr) != 0)
-        Spiller(t, fun, Liveness::Fpr, k_.value_or(t.num_allocatable(Liveness::Fpr))).run();
+        Spiller(t, fun, units(), Liveness::Fpr, k_.value_or(t.num_allocatable(Liveness::Fpr))).run();
 }
 
 } // namespace mim::plug::mach

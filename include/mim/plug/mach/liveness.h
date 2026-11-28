@@ -47,7 +47,8 @@ public:
     };
 
     /// Bails unless the blocks of @p fun are closed; with @p solve, it iterates to the fixed point instead.
-    Liveness(const Target& target, Lam* fun, bool solve = false);
+    /// A jump to one of the @p units leaves @p fun's unit (see units()).
+    Liveness(const Target& target, Lam* fun, const LamSet& units, bool solve = false);
 
     /// The entry comes first; the others follow in order of discovery.
     const auto& blocks() const { return blocks_; }
@@ -67,7 +68,7 @@ public:
 
 private:
     size_t add(Lam*);
-    void chain(size_t);
+    void chain(size_t, Lam* fun, const LamSet& units);
     void values(const Def*, DefVec&, DefSet&) const;
     void values(Block&);
     const DefVec& at(const App* insn, fe::Vector<DefVec> Block::* vecs) const {
@@ -124,6 +125,9 @@ private:
     const Liveness& live_;
     const DefMap<size_t>& regs_;
 };
+
+/// The parameters of @p lam without its return continuation.
+inline size_t num_params(Lam* lam) { return lam->num_vars() - (lam->ret_pi() ? 1 : 0); }
 
 /// The block that a call at the end of @p block returns to, if any.
 inline const Liveness::Block* call_cont(const Liveness& live, Lam* fun, const Liveness::Block& block) {

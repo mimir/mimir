@@ -15,6 +15,7 @@
 namespace mim::plug::mach {
 
 class Emitter;
+class Liveness;
 
 /// Emitter::emit, compiled once into `libmim_mach`; Emitter reaches it via `GET_FUN_PTR`.
 extern "C" MIM_EXPORT void mim_mach_emit(Emitter&, bool global);
@@ -79,7 +80,8 @@ protected:
     virtual void call_insn(std::string_view sym, const std::array<size_t, Target::Num_Classes>& num_args) = 0;
     /// The code between the function's label and its body; slots() and saved() are final by then.
     virtual void prologue(std::ostream& os) = 0;
-    virtual void epilogue()                 = 0;
+    /// Tears down the frame that prologue() built.
+    virtual void leave() = 0;
     /// The argument of `.type`, e.g. `@function`.
     virtual std::string_view function_type() const { return "@function"; }
     ///@}
@@ -173,13 +175,20 @@ private:
     void parallel(Moves moves, SlotMoves slot_moves);
     void copy(Lam* target, const Def* arg);
     void jump(Lam* target);
+    /// Moves the first @p num_args of the @p n arguments in @p arg to the argument registers.
+    std::array<size_t, Target::Num_Classes> pass(const Def* arg, size_t n, size_t num_args);
     void call(Lam* callee, const Def* arg);
+    void epilogue() {
+        leave();
+        line("ret");
+    }
 
     const Target& target_;
     std::ostream& os_;
     AsmEmit& emit_;
     Lam* fun_;
     const Def* ret_;
+    const Liveness* live_ = nullptr;
     std::ostringstream body_;
     DefMap<size_t> regs_;
     DefMap<size_t> slots_;

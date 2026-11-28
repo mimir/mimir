@@ -140,11 +140,10 @@ void Emitter::jump(Lam* target) {
     if (target != next_) jmp(label(target));
 }
 
-void Emitter::call(Lam* callee, const Def* arg) {
-    auto n     = arg->num_projs();
+std::array<size_t, Target::Num_Classes> Emitter::pass(const Def* arg, size_t n, size_t num_args) {
     auto moves = Moves();
     auto num   = std::array<size_t, Target::Num_Classes>{};
-    for (size_t i = 0; i + 1 < n; ++i) {
+    for (size_t i = 0; i != num_args; ++i) {
         if (auto x = arg->proj(n, i); !Target::is_mem(x)) {
             auto cls = target_.cls(Target::strip(x));
             auto& c  = num[cls];
@@ -154,6 +153,12 @@ void Emitter::call(Lam* callee, const Def* arg) {
         }
     }
     parallel(std::move(moves), {});
+    return num;
+}
+
+void Emitter::call(Lam* callee, const Def* arg) {
+    auto n   = arg->num_projs();
+    auto num = pass(arg, n, n - 1);
     call_insn(symbol(callee), num);
 
     auto ret = arg->proj(n, n - 1);
@@ -220,22 +225,28 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
             branch_if(use_reg(c), label(t));
         }
         jump(e);
-    } else if (auto bb = Lam::isa_mut_basicblock(callee)) {
+    } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_->block(bb)) {
         copy(bb, arg);
         jump(bb);
+    } else if (bb) {
+        // Another unit or a function that never returns; this unit's frame is dead from here on.
+        auto n = term->num_args();
+        pass(arg, n, n);
+        leave();
+        jmp(symbol(bb));
     } else {
         lam->blame("{} backend: cannot emit the jump to `{}`", backend(), callee).bail();
     }
 }
 
 void Emitter::run(bool global) {
-    auto live = Liveness(target_, fun_);
+    auto live = Liveness(target_, fun_, emit_.units());
+    live_     = &live;
     for (const auto& group : slot_groups(target_, live)) {
         for (auto v : group)
             slots_[v] = num_slots_;
         ++num_slots_;
     }
-    if (!ret_) fun_->blame("{} backend: `{}` does not end in a return continuation", backend(), fun_).bail();
 
     auto done = DefSet();
     for (const auto& b : live.blocks()) {
@@ -263,7 +274,7 @@ void Emitter::run(bool global) {
     auto n     = fun_->num_vars();
     auto moves = Moves();
     auto num   = std::array<size_t, Target::Num_Classes>{};
-    for (size_t i = 0; i + 1 < n; ++i) {
+    for (size_t i = 0, e = num_params(fun_); i != e; ++i) {
         if (auto x = fun_->var(n, i); !Target::is_mem(x)) {
             auto cls = target_.cls(x);
             auto& c  = num[cls];

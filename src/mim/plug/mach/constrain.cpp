@@ -39,10 +39,8 @@ Splits splits(const Liveness& live, const Liveness::Block& block) {
 } // namespace
 
 void Constrain::visit(Lam* fun) {
-    if (!Lam::isa_mut_returning(fun)) return;
-
     const auto& t = target();
-    auto live     = Liveness(t, fun);
+    auto live     = Liveness(t, fun, units());
     auto all      = fe::Vector<Splits>();
     for (const auto& block : live.blocks())
         all.emplace_back(splits(live, block));

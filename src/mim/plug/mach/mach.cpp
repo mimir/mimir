@@ -19,7 +19,7 @@ static void reg_phases(Flags2Phases& phases) {
     Phase::hook<legalize, Legalize>(phases);
     Phase::hook<libm, Libm>(phases);
     hook<schedule, Schedule>(phases);
-    hook<close, Close>(phases);
+    hook<plug::mach::close, Close>(phases);
     hook<spilling, Spilling>(phases);
     hook<constrain, Constrain>(phases);
     hook<color, Color>(phases);

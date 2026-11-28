@@ -145,7 +145,7 @@ private:
         line("call {}", sym);
     }
     void prologue(std::ostream& os) final;
-    void epilogue() final;
+    void leave() final;
 
     Emit& emit_;
     size_t sel_ = 0;
@@ -486,7 +486,7 @@ void Emitter::reload(Reg dst, const Def* type, size_t i) {
         line("movq {}, {}", slot(i), name(dst.num, 64));
 }
 
-void Emitter::epilogue() {
+void Emitter::leave() {
     if (saved(Target::Gpr).empty()) {
         line("leave");
     } else {
@@ -495,7 +495,6 @@ void Emitter::epilogue() {
             line("popq {}", name(r, 64));
         line("popq %rbp");
     }
-    line("ret");
 }
 
 void Emitter::prologue(std::ostream& os) {

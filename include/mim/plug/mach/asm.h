@@ -10,6 +10,7 @@
 #include <mim/plugin.h>
 #include <mim/world.h>
 
+#include "mim/plug/mach/phase.h"
 #include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
@@ -26,6 +27,9 @@ public:
         if (path.empty()) path = (world().name() ? world().name().str() : std::string("a")) + ".s";
         auto out = Out(path);
         auto& os = *out.os();
+
+        auto order = mach::units(world());
+        units_     = LamSet(order.begin(), order.end());
 
         auto muts = world().externals().mutate();
         std::ranges::sort(muts, {}, [](Def* mut) { return mut->sym().str(); });
@@ -45,6 +49,9 @@ public:
         if (Target::is_elf()) std::println(os, "\t.section .note.GNU-stack,\"\",@progbits");
     }
 
+    /// The entries of all units; a jump to one of them leaves the current unit.
+    const LamSet& units() const { return units_; }
+
     /// The assembler symbol of @p lam; queues an internal function for emission.
     std::string symbol(Lam* lam) {
         if (lam->is_external() || !lam->is_set()) return std::format("{}{}", Target::global_prefix(), lam->sym());
@@ -60,6 +67,7 @@ protected:
 private:
     std::deque<Lam*> todo_;
     LamSet seen_;
+    LamSet units_;
 };
 
 } // namespace mim::plug::mach

@@ -135,6 +135,8 @@ public:
             assert(!is_root());
             return *scc_;
         }
+        /// The SCCs of the children() in topological order: an SCC comes before the ones it depends on.
+        const auto& topo() const { return topo_; }
         ///@}
 
     private:
