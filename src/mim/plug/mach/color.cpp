@@ -218,17 +218,10 @@ void Colorer::constraints() {
 }
 
 void Colorer::copies() {
-    auto num_args = target_.num_arg_regs(cls_);
-    auto args     = [&](const Def* arg, size_t n, size_t num, const Conv* conv) {
-        for (size_t i = 0, a = 0; i != num; ++i) {
-            auto x = arg->proj(n, i);
-            if (!is_value(x)) continue;
-            if (!conv) {
-                if (a < num_args) prefer(x, target_.arg_reg(cls_, a++));
-            } else if (auto r = conv->params[i]) {
-                prefer(x, *r);
-            }
-        }
+    auto args = [&](const Def* arg, size_t n, size_t num, const Conv* conv) {
+        auto locs = arg_locs(target_, arg, n, num, conv ? &conv->params : nullptr);
+        for (size_t i = 0; i != num; ++i)
+            if (auto x = arg->proj(n, i); is_value(x) && locs[i].reg) prefer(x, *locs[i].reg);
     };
     if (!known_) args(fun_->var(), fun_->num_vars(), num_params(fun_), nullptr);
 
@@ -263,8 +256,9 @@ void Colorer::solve() {
 
     // RN decides an earlier definition first, as the PEO demands, and the most constrained of a point first.
     auto order = fe::Vector<size_t>(values_.size(), [](size_t i) { return i; });
-    auto fixed = [&](size_t i) { return std::ranges::count(costs_[i], pbqp::Cost::inf()); };
-    std::ranges::sort(order, {}, [&](size_t i) { return std::tuple(points_[i], -fixed(i), i); });
+    auto fixed = fe::Vector<std::ptrdiff_t>(values_.size(),
+                                            [&](size_t i) { return std::ranges::count(costs_[i], pbqp::Cost::inf()); });
+    std::ranges::sort(order, {}, [&](size_t i) { return std::tuple(points_[i], -fixed[i], i); });
     auto priority = fe::Vector<size_t>(values_.size());
     for (size_t r = 0; r != order.size(); ++r)
         priority[order[r]] = order.size() - 1 - r;
@@ -428,15 +422,10 @@ Conv convention(const Target& target,
 
 } // namespace
 
-void color_unit(const UnitPhase& phase,
-                Lam* fun,
-                const Rebuilt& rebuilt,
-                Liveness live,
-                LamMap<Conv>& convs,
-                std::ostream* dot) {
+void color_unit(const UnitPhase& phase, Lam* fun, Liveness live, LamMap<Conv>& convs, std::ostream* dot) {
     const auto& t = phase.target();
     auto known    = phase.known().contains(fun);
-    if (prune(t, fun, live)) live = Liveness(phase, fun, rebuilt);
+    if (prune(t, fun, live)) live = Liveness(phase, fun);
     auto regs = DefMap<size_t>();
     for (auto cls : {Liveness::Gpr, Liveness::Fpr}) {
         if (t.num_regs(cls) == 0) continue;
@@ -447,18 +436,17 @@ void color_unit(const UnitPhase& phase,
     auto assign = Assign(fun->world(), live, regs);
     rewrite_blocks(live, assign);
 
-    live = Liveness(phase, fun, rebuilt);
+    live = Liveness(phase, fun);
     for (auto cls : {Liveness::Gpr, Liveness::Fpr})
         if (t.num_regs(cls) != 0) Checker(t, fun, live, convs, cls).run();
     if (known) convs[fun] = convention(t, fun, live, convs, regs);
 }
 
 void RegAlloc::visit(Lam* fun) {
-    auto rebuilt = Rebuilt();
-    spill_unit(*this, fun, convs_, k_, rebuilt);
-    auto live = Liveness(*this, fun, rebuilt);
-    if (constrain_unit(live, rebuilt)) live = Liveness(*this, fun, rebuilt);
-    color_unit(*this, fun, rebuilt, std::move(live), convs_, dot());
+    spill_unit(*this, fun, convs_, k_);
+    auto live = Liveness(*this, fun);
+    if (constrain_unit(live)) live = Liveness(*this, fun);
+    color_unit(*this, fun, std::move(live), convs_, dot());
 }
 
 std::ostream* RegAlloc::dot() {

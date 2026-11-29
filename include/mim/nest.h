@@ -18,10 +18,14 @@ struct NullSafeDefGIDLt {
 };
 } // namespace detail
 
+class Lam;
+class Units;
+
 /// Builds a nesting tree for all mutables/binders.
 /// Nest::Place::Early puts each mutable directly below the innermost binder of its free variables.
-/// Nest::Place::Late puts it at the least common ancestor of its users, so a mutable sinks into the only one that uses
-/// it. The constructor also computes sibling dependencies, SCCs, and loop depths. A Nest is immutable afterwards.
+/// Nest::Place::Late puts it at the least common ancestor of its users, so a mutable sinks into its only user.
+/// The constructor also computes sibling dependencies, SCCs, and loop depths.
+/// A Nest is immutable afterwards.
 class Nest {
 public:
     enum class Place : bool { Early, Late };
@@ -41,9 +45,6 @@ public:
         }
         uint32_t level() const { return level_; }
         uint32_t loop_depth() const { return loop_depth_; }
-        /// The header of the innermost loop around this Node, i.e., itself if it is a header; Nest::Place::Late only.
-        /// An irreducible loop has several headers, which are siblings in one SCC; this picks one of them.
-        const Node* loop() const { return loop_; }
         /// Is this Node inside the loop that @p header heads? Nest::Place::Late only.
         bool in_loop(const Node* header) const;
         /// Stable id for deterministic hashing/ordering: the underlying mut's gid, or `0` for the (unique) virtual
@@ -170,7 +171,7 @@ public:
         Children children_;
         std::deque<std::unique_ptr<SCC>> topo_;
         const SCC* scc_   = nullptr;
-        const Node* loop_ = nullptr;
+        const Node* loop_ = nullptr; ///< Header of the innermost loop; one of an irreducible loop's sibling headers.
 
         // Tarjan's bookkeeping.
         static constexpr uint32_t Unvisited = uint32_t(-1);
@@ -186,6 +187,8 @@ public:
     Nest(Def* root, Place);
     /// *Virtual root* with @p muts as children; @p transitive also adds the closed mutables they reach.
     Nest(World&, fe::View<Def*> muts, bool transitive, Place);
+    /// *Virtual root* with the unit @p unit of @p units as its child, in Nest::Place::Late as it is now.
+    Nest(const Units& units, Def* unit);
     Nest(World&, Place); ///< *Virtual root* with all World::externals as children.
     Nest(const Nest&)     = delete;
     Nest(Nest&&)          = delete;
@@ -242,7 +245,7 @@ private:
     using Users = GIDMap<Node*, fe::Vector<Node*>>;
 
     void analyze(const Users&);
-    Users populate(bool transitive);
+    Users populate(bool transitive, const Units* units);
     Users sink(fe::View<Node*> entries);
     void post_order(Node*, GIDSet<Node*>& done, fe::Vector<Node*>& post, Users&);
     Node* make_node(Def*, Node* inest = nullptr);
@@ -255,6 +258,26 @@ private:
     std::map<Def*, std::unique_ptr<Node>, detail::NullSafeDefGIDLt> mut2node_;
     Vars vars_;
     Node* root_;
+};
+
+/// The units of a World: each closed function with the closed continuations only it reaches.
+/// They are the root children of the Nest::Place::Late Nest of all closed functions.
+/// So a closed continuation that several units jump to is a unit of its own.
+/// The partition stays valid as long as each unit only changes within itself.
+class Units {
+public:
+    explicit Units(World&);
+
+    /// The Nest::Place::Late Nest of the whole World as it was at construction.
+    const Nest& nest() const { return *nest_; }
+    /// The entries of all units, each before the units that call or jump to it.
+    fe::View<Lam*> order() const { return order_; }
+    bool contains(Def* mut) const { return entries_.contains(mut); }
+
+private:
+    std::unique_ptr<Nest> nest_;
+    fe::Vector<Lam*> order_;
+    MutSet entries_;
 };
 
 } // namespace mim

@@ -3,14 +3,16 @@
 #include <deque>
 #include <ranges>
 
+#include <mim/tuple.h>
 #include <mim/world.h>
 
 namespace mim::plug::mach {
 
-Liveness::Liveness(const UnitPhase& phase, Lam* fun, const Rebuilt& rebuilt, bool solve)
+Liveness::Liveness(const UnitPhase& phase, Lam* fun, bool solve)
     : target_(&phase.target()) {
     const auto& units = phase.units();
-    auto reach        = LamSet{fun};
+    if (!units.contains(fun)) fun->blame("{} backend: `{}` is no unit of compilation", target_->name(), fun).bail();
+    auto reach = LamSet{fun};
     for (auto todo = fe::Vector<Lam*>{fun}; !todo.empty();) {
         auto lam  = todo.back();
         auto term = lam->body()->isa<App>();
@@ -20,9 +22,8 @@ Liveness::Liveness(const UnitPhase& phase, Lam* fun, const Rebuilt& rebuilt, boo
             if ((bb == fun || !units.contains(bb)) && reach.emplace(bb).second) todo.emplace_back(bb);
         });
     }
-    auto root = phase.nest()[fun];
-    if (!root) fun->blame("{} backend: `{}` is no unit of compilation", target_->name(), fun).bail();
-    order(root, rebuilt, reach, npos);
+    nest_ = std::make_unique<Nest>(units, fun);
+    order(nest()[fun], reach, npos);
     assert(blocks_.size() == reach.size());
     for (size_t i = 0; i != blocks_.size(); ++i)
         chain(i, fun, units);
@@ -48,25 +49,19 @@ Liveness::Liveness(const UnitPhase& phase, Lam* fun, const Rebuilt& rebuilt, boo
         sweep(block);
 }
 
-void Liveness::order(const Nest::Node* node, const Rebuilt& rebuilt, const LamSet& reach, size_t parent) {
-    if (auto lam = node->mut()->isa<Lam>()) {
-        if (auto now = fe::lookup(rebuilt.renamed, lam)) lam = now;
-        for (; lam && reach.contains(lam); lam = fe::lookup(rebuilt.next, lam)) {
-            lam2block_.emplace(lam, blocks_.size());
-            auto& block  = blocks_.emplace_back(lam);
-            block.node   = node;
-            block.parent = std::exchange(parent, blocks_.size() - 1);
-        }
+void Liveness::order(const Nest::Node* node, const LamSet& reach, size_t parent) {
+    if (auto lam = node->mut()->isa<Lam>(); lam && reach.contains(lam)) {
+        lam2block_.emplace(lam, blocks_.size());
+        auto& block  = blocks_.emplace_back(lam);
+        block.node   = node;
+        block.parent = std::exchange(parent, blocks_.size() - 1);
     }
-    for (const auto& scc : node->topo()) {
-        auto nodes = fe::Vector<const Nest::Node*>(scc->begin(), scc->end());
-        std::ranges::sort(nodes, {}, &Nest::Node::gid);
-        for (auto n : nodes)
-            order(n, rebuilt, reach, parent);
-    }
+    for (const auto& scc : node->topo())
+        for (auto n : sorted(*scc))
+            order(n, reach, parent);
 }
 
-void Liveness::chain(size_t b, Lam* fun, const LamSet& units) {
+void Liveness::chain(size_t b, Lam* fun, const Units& units) {
     auto lam  = blocks_[b].lam;
     auto term = lam->body()->as<App>();
 
@@ -197,10 +192,7 @@ Lam* fall_through(const Liveness::Block& block, const Def* ret) {
         auto k = term->arg(term->num_args(), term->num_args() - 1);
         return k == ret ? nullptr : Lam::isa_mut_basicblock(k);
     }
-    if (auto ex = callee->isa<Extract>()) {
-        if (ex->tuple()->num_projs() != 2) return nullptr;
-        return Lam::isa_mut_basicblock(ex->tuple()->proj(2, 0));
-    }
+    if (auto select = Select(callee)) return Lam::isa_mut_basicblock(select.ff());
     return Lam::isa_mut_basicblock(callee);
 }
 
@@ -221,6 +213,23 @@ fe::Vector<const Liveness::Block*> layout(const Liveness& live) {
         }
     }
     return order;
+}
+
+fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamRegs* conv) {
+    auto res   = fe::Vector<ArgLoc>(num);
+    auto regs  = std::array<size_t, Target::Num_Classes>{};
+    auto stack = size_t(0);
+    for (size_t i = 0; i != num; ++i) {
+        auto x = Target::strip(arg->proj(n, i));
+        if (target.is_mem(x)) continue;
+        if (conv)
+            res[i].reg = (*conv)[i];
+        else if (auto cls = target.cls(x); regs[cls] != target.num_arg_regs(cls))
+            res[i].reg = target.arg_reg(cls, regs[cls]++);
+        else
+            res[i].stack = stack++;
+    }
+    return res;
 }
 
 ParamRegs param_regs(const Target& target, Lam* unit, const DefMap<size_t>& regs) {

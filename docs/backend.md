@@ -224,11 +224,11 @@ e.g. `let (m, x) = mach.sched x86.add m (a, b)`.
 
 ### Units of Compilation
 
-The backend phases do not work per function but per *unit*: a root child of the late [`Nest`](@ref mim::Nest) (`Nest::Place::Late`) of all functions.
+The backend phases do not work per function but per *unit* ([`mim::Units`](@ref mim::Units)): a root child of the late [`Nest`](@ref mim::Nest) (`Nest::Place::Late`) of all functions.
 
 - Each closed function is a unit; a closed `Cn` without a return continuation sinks into the only unit that jumps to it, or is a unit of its own if several units do.
-- `mach::UnitPhase` computes this Nest, the units, and the known units once per phase.
-  Its subclass `mach::FunPhase` visits the units bottom-up, each before the units that call or jump to it; `mach::AsmEmit` emits them as their symbols are first used.
+- `mach::UnitPhase` computes the units and the known units once per phase; the partition stays valid while each unit only changes within itself.
+  Its subclass `mach::FunPhase` visits the units bottom-up, each before the units that call or jump to it; `mach::AsmEmit` emits them in the same order.
 - A jump to another unit or to a bodyless `Cn` passes its arguments like a call, drops the frame, and jumps to the symbol.
 - A unit that is neither external nor recursive and is only ever called or jumped to is *known*: it has no ABI but a convention of its own (`mach::Conv`).
   Its parameters arrive where it computes on them, in caller-saved registers, and a call of it clobbers only the registers it actually writes (interprocedural register allocation).
@@ -242,7 +242,7 @@ Allocation is SSA-based: spill until the register pressure fits, then assign reg
 `mach.regalloc` runs three steps for one unit after the other, bottom-up: spilling, constraints, and coloring.
 So when it reaches a caller, every known callee is already colored, and both the spiller and the colorer of the caller see the callee's actual clobber set.
 The conventions of the known units are a table within this one phase.
-The steps change the unit's blocks while the phase's Nest stays as it was at the start, so they pass on a `mach::Rebuilt`: which blocks the spiller replaced and which segments the constraint step split off.
+The steps replace and add blocks within the unit, and each `mach::Liveness` orders them by the unit's own late Nest as it is now, `Nest(units, unit)`.
 `mach.spilling` and `mach.constrain` run a single step on their own, with the ABI at every call, which is useful to inspect a step in a test.
 
 ### Liveness

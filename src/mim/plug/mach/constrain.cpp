@@ -38,7 +38,7 @@ Splits splits(const Liveness& live, const Liveness::Block& block) {
 
 } // namespace
 
-bool constrain_unit(const Liveness& live, Rebuilt& rebuilt) {
+bool constrain_unit(const Liveness& live) {
     const auto& t = live.target();
     auto all      = fe::Vector<Splits>();
     for (const auto& block : live.blocks())
@@ -80,7 +80,6 @@ bool constrain_unit(const Liveness& live, Rebuilt& rebuilt) {
                 }
                 auto pre = w.mut_con(dom)->set(lam->dbg());
                 finish(w.app(pre, w.tuple(args)));
-                rebuilt.next[seg] = pre;
 
                 auto n = dom.size();
                 seg    = pre;
@@ -106,7 +105,6 @@ bool constrain_unit(const Liveness& live, Rebuilt& rebuilt) {
                 }
                 auto next = w.mut_con(dom)->set(lam->dbg());
                 finish(w.app(next, w.tuple(args)));
-                rebuilt.next[seg] = next;
 
                 auto n = dom.size();
                 seg    = next;
@@ -120,9 +118,6 @@ bool constrain_unit(const Liveness& live, Rebuilt& rebuilt) {
     return true;
 }
 
-void Constrain::visit(Lam* fun) {
-    auto rebuilt = Rebuilt();
-    constrain_unit(Liveness(*this, fun), rebuilt);
-}
+void Constrain::visit(Lam* fun) { constrain_unit(Liveness(*this, fun)); }
 
 } // namespace mim::plug::mach

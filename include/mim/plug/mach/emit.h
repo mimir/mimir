@@ -171,17 +171,16 @@ private:
 
     void run(bool global);
     void insn(const App*);
-    void collect(const Def*, DefSet&);
     void block(Lam* lam, const fe::Vector<const App*>& insns);
     using SlotMoves = fe::Vector<std::pair<size_t, size_t>>;
 
     void parallel(Moves moves, SlotMoves slot_moves);
     void copy(Lam* target, const Def* arg);
     void jump(Lam* target);
-    /// Moves the first @p num_args of the @p n arguments in @p arg to the registers @p conv or the argument registers.
-    std::array<size_t, Target::Num_Classes> pass(const Def* arg, size_t n, size_t num_args, const ParamRegs* conv);
+    /// Moves the first @p num_args arguments in @p arg to the registers @p conv or the argument registers.
+    std::array<size_t, Target::Num_Classes> pass(const Def* arg, size_t num_args, const ParamRegs* conv);
     /// The param_regs() of @p lam if it is a known() unit.
-    std::optional<ParamRegs> params(Lam* lam);
+    const ParamRegs* params(Lam* lam);
     void call(Lam* callee, const Def* arg);
     void epilogue() {
         leave();

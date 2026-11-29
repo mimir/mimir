@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <deque>
 #include <ostream>
 #include <print>
 #include <string>
@@ -21,14 +20,13 @@ class AsmEmit : public UnitPhase {
 public:
     using UnitPhase::UnitPhase;
 
-    /// The assembler symbol of @p lam; queues an internal function for emission.
-    std::string symbol(Lam* lam) {
+    /// The assembler symbol of @p lam.
+    static std::string symbol(Lam* lam) {
         if (lam->is_external() || !lam->is_set()) return std::format("{}{}", Target::global_prefix(), lam->sym());
-        if (seen_.emplace(lam).second) todo_.emplace_back(lam);
         return lam->unique_name();
     }
 
-    /// The param_regs() of the known() units that Emitter has looked up so far.
+    /// The param_regs() of the known() units emitted so far.
     LamMap<ParamRegs>& params() { return params_; }
 
 protected:
@@ -37,33 +35,23 @@ protected:
     virtual void finish(std::ostream&) {}
 
 private:
-    /// Emits the units as their symbols are first used, starting from the externals.
-    void compile(fe::View<Lam*>) final {
+    /// Emits the units callees first, so a caller finds the params() of a known callee.
+    void compile(fe::View<Lam*> order) final {
         auto path = std::string(arg_value(args(), "o", "output").value_or(""));
         if (path.empty()) path = (world().name() ? world().name().str() : std::string("a")) + ".s";
         auto out = Out(path);
         auto& os = *out.os();
 
-        auto muts = world().externals().mutate();
-        std::ranges::sort(muts, {}, [](Def* mut) { return mut->sym().str(); });
+        for (auto mut : world().externals().muts())
+            if (!mut->isa<Lam>()) mut->blame("{} backend: cannot emit `{}`", target().name(), mut).bail();
 
         std::println(os, "\t.text");
-        for (auto mut : muts) {
-            auto lam = mut->isa<Lam>();
-            if (!lam) mut->blame("{} backend: cannot emit `{}`", target().name(), mut).bail();
-            if (lam->is_set() && seen_.emplace(lam).second) emit(os, lam, true);
-        }
-        while (!todo_.empty()) {
-            auto lam = todo_.front();
-            todo_.pop_front();
-            emit(os, lam, false);
-        }
+        for (auto lam : order)
+            emit(os, lam, lam->is_external());
         finish(os);
         if (Target::is_elf()) std::println(os, "\t.section .note.GNU-stack,\"\",@progbits");
     }
 
-    std::deque<Lam*> todo_;
-    LamSet seen_;
     LamMap<ParamRegs> params_;
 };
 

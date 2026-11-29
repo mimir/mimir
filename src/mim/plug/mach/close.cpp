@@ -128,8 +128,8 @@ const Def* Closer::jump(const App* term, fe::Vector<Lam*>& nested) {
 }
 
 DefVec Closer::args(Lam* bb, const App* term) {
-    auto res  = DefVec();
-    auto used = live_.block(bb)->live_in;
+    auto res         = DefVec();
+    const auto& used = live_.block(bb)->live_in;
     for (auto e : sigs_.find(bb)->second)
         if (auto a = part(bb->var(), term->arg(), e))
             res.emplace_back(rewrite(a));
@@ -145,7 +145,7 @@ DefVec Closer::args(Lam* bb, const App* term) {
 void Close::visit(Lam* fun) {
     const auto& t      = target();
     auto& w            = world();
-    auto live          = Liveness(*this, fun, {}, true);
+    auto live          = Liveness(*this, fun, true);
     const auto& blocks = live.blocks();
 
     auto jumps = LamMap<size_t>();
@@ -171,14 +171,14 @@ void Close::visit(Lam* fun) {
         }
     }
 
-    auto lifted = LamMap<DefSet>();
+    auto lifted = LamMap<const DefSet*>();
     for (const auto& b : blocks | std::views::drop(1))
-        if (!nested.contains(b.lam)) lifted[b.lam] = b.live_in;
+        if (!nested.contains(b.lam)) lifted[b.lam] = &b.live_in;
     // A value lives across a call only up to the return continuation, which forwards it to a closed block.
     auto forwards = fe::Vector<Lam*>();
     for (const auto& b : blocks)
         if (auto k = call_cont(live, fun, b); k && !k->live_in.empty()) {
-            lifted[k->lam] = k->live_in;
+            lifted[k->lam] = &k->live_in;
             forwards.emplace_back(k->lam);
         }
 

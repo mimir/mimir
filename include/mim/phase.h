@@ -430,8 +430,7 @@ protected:
     const Def* rewrite_stub(Def*, Def*) override;
     using Rewriter::rewrite_stub;
     /// The rewritten filter and body of @p old_lam for its stub @p new_lam, before the body is coerce()d.
-    /// A phase that builds a stub of a different signature sets it with `new_lam->set(rewrite_filter_body(old_lam,
-    /// new_lam))`.
+    /// A stub of another signature is set with `new_lam->set(rewrite_filter_body(old_lam, new_lam))`.
     virtual std::array<const Def*, 2> rewrite_filter_body(Lam* old_lam, Lam* /*new_lam*/) {
         auto filter = rewrite(old_lam->filter());
         auto body   = rewrite(old_lam->body());

@@ -20,8 +20,8 @@ extern con ints (m: mem.M 0, a b c d e f g h: I64, return: Cn [mem.M 0, I64]) =
 extern con floats (m: mem.M 0, x0 x1 x2 x3 x4 x5 x6 x7 x8: math.F64, return: Cn [mem.M 0, math.F64]) =
     return (m, math.arith.sub 0 (x8, x0));
 
-// CHECK-LABEL: floats:
-// CHECK: movsd 16(%rbp), %xmm{{[0-9]+}}
 // CHECK-LABEL: ints:
 // CHECK-DAG: movq 16(%rbp), %{{[a-z0-9]+}}
 // CHECK-DAG: movq 24(%rbp), %{{[a-z0-9]+}}
+// CHECK-LABEL: floats:
+// CHECK: movsd 16(%rbp), %xmm{{[0-9]+}}

@@ -96,14 +96,14 @@ Done (on `feature/x86`):
   The parameters of a join are sorted by class, `mem.M` first, and a tuple parameter is split into its values, since the later phases handle parameters one position at a time; the signatures of the entry, externs, and return continuations stay as they are.
   A return continuation with live-in values forwards them, together with its own parameters, to a closed version of itself, so a value lives across a call, and is bound to a callee-saved register, only up to the return continuation; otherwise a value live across one call also had to be callee-saved where it is merely an argument of the next.
   It is the only place that iterates liveness to a fixed point.
-- `Liveness` (`mach::Liveness`, `src/mim/plug/mach/liveness.cpp`) is a side table over one scheduled function: blocks with their chains and the blocks their terminators jump to, in pre-order of the unit's subtree of the `UnitPhase` Nest with siblings in `Nest::Node::topo` order, each with its Nest Node and the block it is nested in, live-in and live-out sets by one backward pass in reverse (no predecessors), and MaxLive per register class (general-purpose, floating-point, flags; spill slots are class `Stack` and unbounded).
+- `Liveness` (`mach::Liveness`, `src/mim/plug/mach/liveness.cpp`) is a side table over one scheduled function: blocks with their chains and the blocks their terminators jump to, in pre-order of the unit's own late Nest (`Nest(units, unit)`) with siblings in `Nest::Node::topo` order, each with its Nest Node and the block it is nested in, live-in and live-out sets by one backward pass in reverse (no predecessors), and MaxLive per register class (general-purpose, floating-point, flags; spill slots are class `Stack` and unbounded).
   After `mach.close`, only a block with a single predecessor (a branch target, a return continuation, a `mach.constrain` segment) has live-in values; a live-in that the pass cannot see is an error (`is not closed over`).
   A value's class comes from its type: `math.F pe` is `Fpr`, `mach.Spill T` is `Stack`, `mach.Flags` is `Flags` (`mach::Target::cls`), everything else `Gpr`.
   A value is a non-memory result of a chain instruction or a non-memory parameter; a parameter is defined at block entry and a jump uses its arguments, so a parameter is never live-in.
   A branch on an `x86.cc` uses its flags; the `Bool` is a value only if something else uses it.
   `mach.live` prints it (`-X x86:live=<file>`) and is not part of the default pipeline.
 - `mach.regalloc` (`mach::RegAlloc`, `src/mim/plug/mach/color.cpp`) runs the three steps below for one unit after the other, callees first, so a caller is spilled and colored against the actual clobber set of a known callee.
-  It chains them by `mach::Rebuilt`, which tells `Liveness` which blocks the spiller replaced and which segments `constrain_unit` split off, so the Nest of the phase still orders the unit's blocks.
+  Each `Liveness` builds the late Nest of the unit as it is now, so the blocks the spiller replaced and the segments `constrain_unit` split off need no bookkeeping.
   `mach.spilling` and `mach.constrain` run one step alone (ABI at every call) and are testing aids.
 - Spilling (`spill_unit`, `src/mim/plug/mach/spilling.cpp`) brings MaxLive of the general-purpose class down to `k` (14 by default, `-X x86:k=<n>`) and then the floating-point class down to `k` (16 by default) in a second, independent pass over the function, per function and in place (Braun & Hack, CC 2009):
   - Global next-use distances as a summary per block at its end, plus `2^20` across an edge into a smaller loop depth: a block follows the blocks nested in it and the joins it jumps to forward (reverse `Nest::Node::topo`), and only a recursive SCC repeats until stable; loop depths come from the late `Nest`.
@@ -226,7 +226,6 @@ Spilling:
 - An irreducible loop takes the MaxLive of all its blocks, as its headers form one SCC of siblings in the late `Nest`.
 - Admitting live-through values at a loop header uses the loop's MaxLive before spilling, which can still force a reload at the end of the latch.
 - The spiller computes no CFG and keeps no predecessors: it walks the blocks in the order of `Liveness`, takes loop headers, depths, membership, and the block a block is nested in from the Nest, and summarizes next uses backward and registers passed forward per jump target.
-  Its Fpr pass maps the blocks that the Gpr pass rebuilt back to their Nest nodes.
 - A unit of its own (a closed `Cn` that several units jump to) builds its own frame, like an internal function.
 - At a call, the spiller keeps `k` minus the clobbered allocatable registers of a class: the caller-saved ones at an ABI call (`k − 9` general-purpose values, no float), only the clobber set of a known callee (`lit/x86/emit_ipra_float.mim` keeps a double in an XMM register across two calls).
   A known callee still returns in `rax`/`xmm0`.

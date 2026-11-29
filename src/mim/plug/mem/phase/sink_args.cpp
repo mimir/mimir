@@ -33,7 +33,6 @@ const Def* SinkArgs::sink(const Dispatch& dispatch, const Sieve& sieve) {
         });
     };
 
-    // After EtaConv, a Lam in a Dispatch occurs nowhere else, so it takes the other arguments directly.
     auto targets = DefVec(dispatch.num_targets(), [&](size_t t) -> const Def* {
         auto target = dispatch.target(t);
         if (auto lam = target->isa_mut<Lam>(); lam && lam->is_set()) {

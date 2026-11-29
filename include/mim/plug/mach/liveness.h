@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <ranges>
 
 #include <mim/def.h>
@@ -26,12 +27,6 @@ inline void for_each_succ(const App* term, auto f) {
         succ(arg);
 }
 
-/// How a phase has changed the blocks of a unit so far, relative to the UnitPhase's Nest.
-struct Rebuilt {
-    LamMap<Lam*> renamed; ///< A block in the Nest and the Lam that replaced it.
-    LamMap<Lam*> next;    ///< A block and the segment that continues it, which is nested in it.
-};
-
 /// Liveness of the values of one scheduled function, as a side table.
 /// A *value* is a non-memory result of an instruction on a `mem.M 0` chain or a non-memory parameter.
 /// A parameter is defined at the entry of its block and a jump uses its arguments, so a parameter is never live-in.
@@ -49,7 +44,7 @@ public:
         fe::Vector<DefVec> defs, uses; ///< Per instruction.
         DefVec params, term_uses;
         fe::Vector<size_t> targets; ///< The blocks its terminator jumps to.
-        const Nest::Node* node;     ///< Its Node in the UnitPhase's Nest.
+        const Nest::Node* node;     ///< Its Node in nest().
         size_t parent;              ///< The block it is nested in, or `npos` for the entry.
         DefSet live_in, live_out;
         Pressure max_live = {}; ///< Maximum over all program points, per Class; Stack is unbounded.
@@ -58,7 +53,10 @@ public:
     static constexpr size_t npos = size_t(-1);
 
     /// Bails unless the blocks of the unit @p fun are closed; with @p solve, it iterates to the fixed point instead.
-    Liveness(const UnitPhase& phase, Lam* fun, const Rebuilt& rebuilt = {}, bool solve = false);
+    Liveness(const UnitPhase& phase, Lam* fun, bool solve = false);
+
+    /// The Nest of the unit as it is now.
+    const Nest& nest() const { return *nest_; }
 
     /// In pre-order of the Nest with siblings in topological order, so a block comes after the block it is nested in.
     const auto& blocks() const { return blocks_; }
@@ -77,8 +75,8 @@ public:
     const DefVec& term_uses(const Block& block) const { return block.term_uses; }
 
 private:
-    void order(const Nest::Node*, const Rebuilt&, const LamSet& reach, size_t parent);
-    void chain(size_t, Lam* fun, const LamSet& units);
+    void order(const Nest::Node*, const LamSet& reach, size_t parent);
+    void chain(size_t, Lam* fun, const Units& units);
     void values(const Def*, DefVec&, DefSet&) const;
     void values(Block&);
     const DefVec& at(const App* insn, fe::Vector<DefVec> Block::* vecs) const {
@@ -89,6 +87,7 @@ private:
     void sweep(Block&);
 
     const Target* target_;
+    std::unique_ptr<Nest> nest_;
     fe::Vector<Block> blocks_;
     LamMap<size_t> lam2block_;
     DefMap<std::pair<size_t, size_t>> insn2block_; ///< Block and position.
@@ -140,6 +139,15 @@ inline size_t num_params(Lam* lam) { return lam->num_vars() - (lam->ret_pi() ? 1
 /// Where the known() unit @p unit receives its parameters, given the registers @p regs that Color assigned to them.
 /// A parameter in a callee-saved register arrives in a free caller-saved one, so the callee clobbers only those.
 ParamRegs param_regs(const Target& target, Lam* unit, const DefMap<size_t>& regs);
+
+/// Where an argument goes: a register of its class, an incoming stack slot, or neither (memory or a dead parameter).
+struct ArgLoc {
+    std::optional<size_t> reg;
+    std::optional<size_t> stack;
+};
+
+/// The ArgLoc%s of the first @p num of the @p n arguments in @p arg under @p conv, or the ABI if it is `nullptr`.
+fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamRegs* conv);
 
 /// The convention of a known() unit: its param_regs() and the registers a call of it clobbers, all caller-saved.
 struct Conv {
