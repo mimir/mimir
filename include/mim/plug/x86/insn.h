@@ -8,8 +8,7 @@
 
 #include <mim/plug/mach/mach.h>
 
-#include "mim/plug/x86/autogen.h"
-#include "mim/plug/x86/imm.h"
+#include "mim/plug/x86/x86.h"
 
 /// Machine facts about the instructions of the `x86` plugin, shared by `x86_isel.gen` and the backend.
 namespace mim::plug::x86::insn {
