@@ -401,7 +401,7 @@ bool depends_on_axis(const Def* map, nat_t rn, nat_t pos) {
     auto base   = DefVec(rn, [&](size_t i) { return w.call<affine::lit>(w.lit_nat(i + 1)); });
     auto varied = base;
     varied[pos] = w.call<affine::lit>(w.lit_nat(rn + 1));
-    return w.app(map, w.tuple(base)) != w.app(map, w.tuple(varied));
+    return w.app(map, base) != w.app(map, varied);
 }
 
 /// How two inputs that both read every reduction position split the parallel positions between them.

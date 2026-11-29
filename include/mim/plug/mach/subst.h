@@ -31,7 +31,7 @@ public:
     const Def* rewrite_jump(const App* term) {
         auto n    = term->num_args();
         auto args = DefVec(n, [&](size_t i) { return rewrite(term->arg(n, i)); });
-        return world().app(rewrite(term->callee()), world().tuple(args));
+        return world().app(rewrite(term->callee()), args);
     }
 
 private:

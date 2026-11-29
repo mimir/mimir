@@ -119,7 +119,7 @@ const Def* FreeLocals::rewrite_imm_App(const App* app) {
         auto arg = app->targ(i);
         return Pi::isa_cn(arg->type()) ? rewrite_target(arg, *edges) : new_arg->proj(app->num_targs(), i);
     });
-    return w.app(rewrite_target(app->callee(), *edges), w.tuple(args));
+    return w.app(rewrite_target(app->callee(), *edges), args);
 }
 
 const Def* FreeLocals::thread(const Def* arg, const Def* mem, const DefVec& allocs) {

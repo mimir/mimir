@@ -91,7 +91,7 @@ bool constrain_fun(const Liveness& live) {
                     args.emplace_back(ops[j]);
                 }
                 auto pre = w.mut_con(dom)->set(lam->dbg());
-                finish(w.app(pre, w.tuple(args)));
+                finish(w.app(pre, args));
 
                 auto n = dom.size();
                 seg    = pre;
@@ -116,7 +116,7 @@ bool constrain_fun(const Liveness& live) {
                     args.emplace_back(t.in(Target::Gpr, reg, v));
                 }
                 auto next = w.mut_con(dom)->set(lam->dbg());
-                finish(w.app(next, w.tuple(args)));
+                finish(w.app(next, args));
 
                 auto n = dom.size();
                 seg    = next;

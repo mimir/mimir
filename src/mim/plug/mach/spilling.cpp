@@ -482,7 +482,7 @@ void Spiller::build(size_t b) {
     auto kd   = kind(b);
     auto body = static_cast<const Def*>(nullptr);
     if (kd == Term::Jump)
-        body = world_.app(subst(cur).rewrite(t->callee()), world_.tuple(args(b, cur)));
+        body = world_.app(subst(cur).rewrite(t->callee()), args(b, cur));
     else
         body = subst(cur).rewrite_jump(t);
 

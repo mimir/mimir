@@ -265,7 +265,7 @@ const Def* LowerToMem::uncurry(Lam* lam) {
         args.emplace_back(new_lam->var(n, i));
     for (auto arg : adapter->vars())
         args.emplace_back(arg);
-    adapter->app(true, new_lam, w.tuple(args));
+    adapter->app(true, new_lam, args);
     auto ___ = enter(lam);
     new_lam->set(rewrite_filter_body(inner, new_lam));
     return seal(lam, new_lam);
@@ -298,7 +298,7 @@ const Def* LowerToMem::rewrite_imm_App(const App* app) {
                 args.emplace_back(rewrite(shape));
             for (auto arg : app->arg()->projs(f->body()->as_mut<Lam>()->num_vars()))
                 args.emplace_back(rewrite(arg));
-            return w.app(callee, w.tuple(args));
+            return w.app(callee, args);
         }
     return RWPhase::rewrite_imm_App(app);
 }
@@ -379,10 +379,10 @@ const Def* LowerToMem::lower_broadcast(const App* app) {
     // NB: no `w.call` here — `{ro, so}` (the *output* buffer shape) occur nowhere but in the result type, so
     // there is no argument for inference to read them off.
     auto op        = w.annex<btensor::broadcast>();
-    op             = w.app(op, w.tuple({T, bri, bsi, bro, bso, r}));
-    op             = w.app(op, w.tuple({s_in, s_out}));
+    op             = w.app(op, {T, bri, bsi, bro, bso, r});
+    op             = w.app(op, {s_in, s_out});
     auto [am, dst] = buffer::op_alloc(bro, bso, boT, fresh_mem())->projs<2>();
-    auto [m, out]  = w.app(op, w.tuple({am, dst, input}))->projs<2>();
+    auto [m, out]  = w.app(op, {am, dst, input})->projs<2>();
     return out;
 }
 
@@ -405,8 +405,8 @@ const Def* LowerToMem::lower_map_reduce(const App* app) {
     auto [cdata, cret]    = memcomb->vars<2>();
     auto [cm, cacc, cins] = cdata->projs<3>();
     auto after            = w.mut_con(cTo)->set("afterComb");
-    after->app(true, cret, w.tuple({cm, after->var()}));
-    memcomb->set(true, w.app(mr.comb, w.tuple({w.tuple({cacc, cins}), after})));
+    after->app(true, cret, {cm, after->var()});
+    memcomb->set(true, w.app(mr.comb, {w.tuple({cacc, cins}), after}));
 
     // Likewise wrap the pure epilogue `Fn [To, «nps; Tps»] → Tp` into
     // `Fn [mem.M 0, To, «nps; Tps»] → [mem.M 0, Tp]`.
@@ -417,8 +417,8 @@ const Def* LowerToMem::lower_map_reduce(const App* app) {
     auto [pdata, pret]     = mempost->vars<2>();
     auto [pm, pacc, pexts] = pdata->projs<3>();
     auto pafter            = w.mut_con(pTp)->set("afterPost");
-    pafter->app(true, pret, w.tuple({pm, pafter->var()}));
-    mempost->set(true, w.app(mr.post, w.tuple({w.tuple({pacc, pexts}), pafter})));
+    pafter->app(true, pret, {pm, pafter->var()});
+    mempost->set(true, w.app(mr.post, {w.tuple({pacc, pexts}), pafter}));
 
     // NB: no `w.call` here — the meta groups are *forwarded* from the tensor op on purpose. Leaving them to
     // inference would re-derive `{Tis, Ris, Sis}` from the `buffer.Buf` operands, whose literal size-1 axes are
@@ -428,11 +428,11 @@ const Def* LowerToMem::lower_map_reduce(const App* app) {
     op             = w.app(op, mr.meta);
     op             = w.app(op, mr.shapes);
     op             = w.app(op, mr.in_tys);
-    op             = w.app(op, w.tuple({memcomb, mr.init, mempost}));
+    op             = w.app(op, {memcomb, mr.init, mempost});
     op             = w.app(op, mr.map_out);
     op             = w.app(op, mr.maps_all);
     auto [am, dst] = buffer::op_alloc(mr.Ro, mr.So, mr.Tp, fresh_mem())->projs<2>();
-    auto [m, out]  = w.app(op, w.tuple({am, dst, is, post_is}))->projs<2>();
+    auto [m, out]  = w.app(op, {am, dst, is, post_is})->projs<2>();
     return out;
 }
 
@@ -493,12 +493,12 @@ const Def* LowerToMem::lower_concat(const App* app) {
     // already folded away — unifying `buffer.Buf (r, Sis#i, T)` against a folded handle fails, because the
     // left-hand side only folds once `Sis#i` is known. Passing the logical shapes makes both sides fold alike.
     auto op        = w.annex<btensor::concat>();
-    op             = w.app(op, w.tuple({T, nis, r}));
+    op             = w.app(op, {T, nis, r});
     op             = w.app(op, ax);
     op             = w.app(op, Sis);
     op             = w.app(op, s_out);
     auto [am, dst] = buffer::op_alloc(r, s_out, T, fresh_mem())->projs<2>();
-    auto [m, out]  = w.app(op, w.tuple({am, dst, arg}))->projs<2>();
+    auto [m, out]  = w.app(op, {am, dst, arg})->projs<2>();
     return out;
 }
 

@@ -659,7 +659,7 @@ const Def* InfixExpr::emit_(Emitter& e) const {
             r = w.implicit_holes(r);
             if (auto nom = r->isa<Nom>()) check_nom_scope(e, loc(), nom);
             return w.inj(r, l);
-        default: return w.implicit_app(c, w.tuple({l, r})); // MIM_INFIX_SUGAR
+        default: return w.implicit_app(c, {l, r}); // MIM_INFIX_SUGAR
     }
 }
 

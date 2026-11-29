@@ -283,7 +283,7 @@ const Def* LowerMapReduce::lower_scatter(const App* app) {
     auto dst                  = iters;
     dst[*dim_l]               = w.call<core::bitcast>(w.type_i64(), selected);
     auto write_mem            = buffer::op_write(update_mem, loop_buf, folded_idx(s_src, dst), update)->proj(2, 0);
-    current->app(true, cont, w.tuple({write_mem, loop_buf}));
+    current->app(true, cont, {write_mem, loop_buf});
     return call;
 }
 
