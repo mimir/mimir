@@ -117,6 +117,11 @@ void Close::visit(Lam* fun) {
     auto live          = Liveness(t, fun, units(), true);
     const auto& blocks = live.blocks();
 
+    auto jumps = LamMap<size_t>();
+    for (const auto& b : blocks)
+        for (auto s : b.targets)
+            ++jumps[blocks[s].lam];
+
     auto nested = LamSet();
     for (const auto& b : blocks) {
         if (auto k = call_cont(live, fun, b); k && !nested.emplace(k->lam).second)
@@ -129,7 +134,7 @@ void Close::visit(Lam* fun) {
                 auto bb = Lam::isa_mut_basicblock(dispatch.target(i));
                 if (!bb || !live.block(bb))
                     b.lam->blame("{} backend: `{}` branches to something other than blocks", t.name(), b.lam).bail();
-                if (live.block(bb)->preds.size() != 1 || !nested.emplace(bb).second)
+                if (jumps[bb] != 1 || !nested.emplace(bb).second)
                     bb->blame("{} backend: branch target `{}` has several predecessors", t.name(), bb).bail();
             }
         }

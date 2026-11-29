@@ -49,7 +49,7 @@ void Constrain::visit(Lam* fun) {
 
     auto& w  = world();
     auto map = Def2Def();
-    // Blocks come in order of discovery, so a value is rebuilt before any block it dominates.
+    // Blocks come in order of discovery, so a value is rebuilt before any block nested in its own.
     for (size_t b = 0; b != live.blocks().size(); ++b) {
         const auto& block = live.blocks()[b];
         auto lam          = block.lam;

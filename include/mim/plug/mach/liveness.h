@@ -29,7 +29,7 @@ inline void for_each_succ(const App* term, auto f) {
 /// A *value* is a non-memory result of an instruction on a `mem.M 0` chain or a non-memory parameter.
 /// A parameter is defined at the entry of its block and a jump uses its arguments, so a parameter is never live-in.
 /// A branch on a condition code uses its flags; the `Bool` is a value only if something else uses it.
-/// After `mach.close`, only a block with a single predecessor, such as a return continuation, has live-in values.
+/// After `mach.close`, only a block nested in the one block that jumps to it has live-in values.
 class Liveness {
 public:
     using Class = Target::Class;
@@ -41,7 +41,7 @@ public:
         fe::Vector<const App*> insns;  ///< The `mem.M 0` chain in execution order.
         fe::Vector<DefVec> defs, uses; ///< Per instruction.
         DefVec params, term_uses;
-        fe::Vector<size_t> preds, succs;
+        fe::Vector<size_t> targets; ///< The blocks its terminator jumps to.
         DefSet live_in, live_out;
         Pressure max_live = {}; ///< Maximum over all program points, per Class; Stack is unbounded.
     };

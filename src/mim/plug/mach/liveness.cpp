@@ -15,7 +15,7 @@ Liveness::Liveness(const Target& target, Lam* fun, const LamSet& units, bool sol
     for (auto& block : blocks_)
         values(block);
 
-    // Blocks come in order of discovery, so one backward pass over a forest of single-predecessor blocks is exact.
+    // A block with live-ins is discovered by the block it is nested in, so one backward pass is exact.
     for (bool todo = true; todo; todo &= solve) {
         todo = false;
         for (size_t i = blocks_.size(); i-- != 0;)
@@ -23,7 +23,7 @@ Liveness::Liveness(const Target& target, Lam* fun, const LamSet& units, bool sol
     }
     if (!solve)
         for (const auto& block : blocks_)
-            for (auto s : block.succs)
+            for (auto s : block.targets)
                 for (auto v : blocks_[s].live_in)
                     if (!block.live_out.contains(v))
                         blocks_[s]
@@ -67,8 +67,7 @@ void Liveness::chain(size_t b, Lam* fun, const LamSet& units) {
     for_each_succ(term, [&](Lam* bb) {
         if (bb != fun && units.contains(bb)) return;
         auto s = add(bb);
-        blocks_[b].succs.emplace_back(s);
-        blocks_[s].preds.emplace_back(b);
+        blocks_[b].targets.emplace_back(s);
     });
 }
 
@@ -121,7 +120,7 @@ void Liveness::values(Block& block) {
 
 bool Liveness::flow(Block& block) {
     auto live = DefSet();
-    for (auto s : block.succs)
+    for (auto s : block.targets)
         live.insert(blocks_[s].live_in.begin(), blocks_[s].live_in.end());
     block.live_out = live;
     live.insert(block.term_uses.begin(), block.term_uses.end());
@@ -192,7 +191,7 @@ fe::Vector<const Liveness::Block*> layout(const Liveness& live) {
         for (auto lam = queue.front(); lam && placed.emplace(lam).second;) {
             auto b = live.block(lam);
             order.emplace_back(b);
-            for (auto s : b->succs)
+            for (auto s : b->targets)
                 queue.emplace_back(live.blocks()[s].lam);
             lam = fall_through(*b, ret);
             if (lam && !live.block(lam)) lam = nullptr;
