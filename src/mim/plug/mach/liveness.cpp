@@ -7,15 +7,29 @@
 
 namespace mim::plug::mach {
 
-Liveness::Liveness(const Target& target, Lam* fun, const LamSet& units, bool solve)
-    : target_(&target) {
-    add(fun);
+Liveness::Liveness(const UnitPhase& phase, Lam* fun, const LamMap<Lam*>& renamed, bool solve)
+    : target_(&phase.target()) {
+    const auto& units = phase.units();
+    auto reach        = LamSet{fun};
+    for (auto todo = fe::Vector<Lam*>{fun}; !todo.empty();) {
+        auto lam  = todo.back();
+        auto term = lam->body()->isa<App>();
+        todo.pop_back();
+        if (!term) lam->blame("{} backend: `{}` does not end in a jump", target_->name(), lam).bail();
+        for_each_succ(term, [&](Lam* bb) {
+            if ((bb == fun || !units.contains(bb)) && reach.emplace(bb).second) todo.emplace_back(bb);
+        });
+    }
+    auto root = phase.nest()[fun];
+    if (!root) fun->blame("{} backend: `{}` is no unit of compilation", target_->name(), fun).bail();
+    order(root, renamed, reach, npos);
+    assert(blocks_.size() == reach.size());
     for (size_t i = 0; i != blocks_.size(); ++i)
         chain(i, fun, units);
     for (auto& block : blocks_)
         values(block);
 
-    // A block with live-ins is discovered by the block it is nested in, so one backward pass is exact.
+    // A block with live-ins comes after the one block that jumps to it, so one backward pass is exact.
     for (bool todo = true; todo; todo &= solve) {
         todo = false;
         for (size_t i = blocks_.size(); i-- != 0;)
@@ -27,23 +41,34 @@ Liveness::Liveness(const Target& target, Lam* fun, const LamSet& units, bool sol
                 for (auto v : blocks_[s].live_in)
                     if (!block.live_out.contains(v))
                         blocks_[s]
-                            .lam->blame("{} backend: `{}` is not closed over `{}`", target.name(), blocks_[s].lam, v)
+                            .lam->blame("{} backend: `{}` is not closed over `{}`", target_->name(), blocks_[s].lam, v)
                             .bail();
 
     for (auto& block : blocks_)
         sweep(block);
 }
 
-size_t Liveness::add(Lam* lam) {
-    auto [i, ins] = lam2block_.emplace(lam, blocks_.size());
-    if (ins) blocks_.emplace_back(lam);
-    return i->second;
+void Liveness::order(const Nest::Node* node, const LamMap<Lam*>& renamed, const LamSet& reach, size_t parent) {
+    if (auto lam = node->mut()->isa<Lam>()) {
+        if (auto now = fe::lookup(renamed, lam)) lam = now;
+        if (reach.contains(lam)) {
+            lam2block_.emplace(lam, blocks_.size());
+            auto& block  = blocks_.emplace_back(lam);
+            block.node   = node;
+            block.parent = std::exchange(parent, blocks_.size() - 1);
+        }
+    }
+    for (const auto& scc : node->topo()) {
+        auto nodes = fe::Vector<const Nest::Node*>(scc->begin(), scc->end());
+        std::ranges::sort(nodes, {}, &Nest::Node::gid);
+        for (auto n : nodes)
+            order(n, renamed, reach, parent);
+    }
 }
 
 void Liveness::chain(size_t b, Lam* fun, const LamSet& units) {
     auto lam  = blocks_[b].lam;
-    auto term = lam->body()->isa<App>();
-    if (!term) lam->blame("{} backend: `{}` does not end in a jump", target_->name(), lam).bail();
+    auto term = lam->body()->as<App>();
 
     const Def* end = nullptr;
     for (auto arg : term->args())
@@ -65,9 +90,7 @@ void Liveness::chain(size_t b, Lam* fun, const LamSet& units) {
     blocks_[b].insns = std::move(insns);
 
     for_each_succ(term, [&](Lam* bb) {
-        if (bb != fun && units.contains(bb)) return;
-        auto s = add(bb);
-        blocks_[b].targets.emplace_back(s);
+        if (bb == fun || !units.contains(bb)) blocks_[b].targets.emplace_back(lam2block_[bb]);
     });
 }
 
@@ -246,7 +269,7 @@ const Def* Assign::rewrite(const Def* def) {
         return w.app(rewrite(app->callee()), raw(app->arg()));
     }
     if (live_.local(def)) {
-        if (auto r = fe::lookup(regs_, def)) return live_.target().in(cls_, *r, raw(def));
+        if (auto r = fe::lookup(regs_, def)) return live_.target().in(live_.target().cls(def), *r, raw(def));
         // A tuple of values, e.g. the whole variable of a block or an instruction, is used through its projections.
         if (auto projs = def->projs(); projs.size() > 1 && std::ranges::any_of(projs, [&](const Def* d) {
                                            return regs_.contains(d) || d->num_projs() > 1;

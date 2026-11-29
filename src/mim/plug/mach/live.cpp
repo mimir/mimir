@@ -20,7 +20,7 @@ std::string str(const DefVec& values) { return std::format("{}", fe::Join(values
 void Live::visit(Lam* fun) {
     auto out  = Out(std::string(arg_value(target_args(), "live").value_or("-")));
     auto& os  = *out.os();
-    auto live = Liveness(target(), fun, units());
+    auto live = Liveness(*this, fun);
     std::println(os, "fun {}", fun);
     for (const auto& block : live.blocks())
         std::println(os, "  {}: params {{{}}} in {{{}}} out {{{}}} max {} fpr {} flags {}", block.lam,

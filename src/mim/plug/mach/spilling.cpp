@@ -39,27 +39,18 @@ bool is_remat(const Def* value) {
 
 class Spiller {
 public:
-    /// @p renamed maps a block in @p nest to the Lam that replaced it.
-    Spiller(const Target& target,
-            Lam* fun,
-            const LamSet& units,
-            const Nest& nest,
-            const LamMap<Lam*>& renamed,
-            Liveness::Class cls,
-            size_t k)
-        : target_(target)
+    /// @p renamed maps a block in the Nest of @p phase to the Lam that replaced it.
+    Spiller(const UnitPhase& phase, Lam* fun, const LamMap<Lam*>& renamed, Liveness::Class cls, size_t k)
+        : target_(phase.target())
         , world_(fun->world())
         , fun_(fun)
-        , live_(target, fun, units)
+        , live_(phase, fun, renamed)
         , cls_(cls)
         , k_(k)
         , n_(live_.blocks().size()) {
-        node_.resize(n_);
-        parent_.resize(n_, Inf);
         ret_cont_.resize(n_, false);
-        root_ = nest[fun];
-        order(root_, renamed, Inf);
-        assert(order_.size() == n_);
+        for (size_t b = 0; b != n_; ++b)
+            node2block_[node(b)] = b;
         for (size_t p = 0; p != n_; ++p)
             if (auto k = call_cont(live_, fun_, block(p))) ret_cont_[index(k->lam)] = true;
     }
@@ -72,7 +63,7 @@ public:
         for (size_t b = 0; b != n_; ++b)
             reloads_.emplace_back(size(b) + 1);
         next_uses();
-        for (auto b : order_)
+        for (size_t b = 0; b != n_; ++b)
             walk(b);
         couple();
         build();
@@ -84,6 +75,7 @@ private:
     enum class Term { Ret, Call, Branch, Jump };
 
     const Liveness::Block& block(size_t b) const { return live_.blocks()[b]; }
+    const Nest::Node* node(size_t b) const { return block(b).node; }
     size_t size(size_t b) const { return block(b).insns.size(); }
     bool member(const Def* v) const { return is_value(v, cls_, target_); }
     DefVec members(DefVec values) const {
@@ -102,7 +94,6 @@ private:
     /// The arguments of the jump @p t to the rebuilt @p s.
     DefVec args(const App* t, size_t s, Def2Def& cur);
 
-    void order(const Nest::Node*, const LamMap<Lam*>& renamed, size_t parent);
     void next_uses();
     bool summarize(const Nest::Node*);
     bool next_uses(size_t b);
@@ -129,11 +120,7 @@ private:
     size_t k_;
     size_t n_;
 
-    fe::Vector<size_t> order_;
-    fe::Vector<const Nest::Node*> node_;
     GIDMap<const Nest::Node*, size_t> node2block_;
-    const Nest::Node* root_;
-    fe::Vector<size_t> parent_;          ///< The block a block is nested in.
     fe::Vector<size_t> jumps_;           ///< The jumps to a block that walk() has passed.
     fe::Vector<DefMap<size_t>> in_regs_; ///< Of those, how many pass the argument for a parameter in a register.
     fe::Vector<bool> ret_cont_;
@@ -165,28 +152,6 @@ const Def* Spiller::arg(size_t p, size_t b, size_t i) const {
     return term(p)->arg(lam->num_vars(), i);
 }
 
-/// Blocks in pre-order of the late Nest with siblings in topological order, so a block comes after the block it is
-/// nested in.
-void Spiller::order(const Nest::Node* node, const LamMap<Lam*>& renamed, size_t parent) {
-    if (auto lam = node->mut()->isa<Lam>()) {
-        auto now = fe::lookup(renamed, lam);
-        if (auto block = live_.block(now ? now : lam)) {
-            auto b            = size_t(block - live_.blocks().data());
-            node_[b]          = node;
-            node2block_[node] = b;
-            parent_[b]        = parent;
-            parent            = b;
-            order_.emplace_back(b);
-        }
-    }
-    for (const auto& scc : node->topo()) {
-        auto nodes = fe::Vector<const Nest::Node*>(scc->begin(), scc->end());
-        std::ranges::sort(nodes, {}, &Nest::Node::gid);
-        for (auto n : nodes)
-            order(n, renamed, parent);
-    }
-}
-
 void Spiller::next_uses() {
     uses_.resize(n_);
     nu_out_.resize(n_);
@@ -199,7 +164,7 @@ void Spiller::next_uses() {
             for (auto v : members(live_.term_uses(block(b))))
                 uses_[b][v].emplace_back(size(b));
     }
-    summarize(root_);
+    summarize(node(0));
 }
 
 /// A block comes after the blocks nested in it and the joins it jumps to forward, which come later in Nest::Node::topo.
@@ -226,7 +191,7 @@ bool Spiller::summarize(const Nest::Node* node) {
 bool Spiller::next_uses(size_t b) {
     auto d   = DefMap<size_t>();
     auto upd = [&](const Def* v, size_t s, size_t dist) {
-        auto x        = add(dist, node_[s]->loop_depth() < node_[b]->loop_depth() ? Loop_Exit : 0);
+        auto x        = add(dist, node(s)->loop_depth() < node(b)->loop_depth() ? Loop_Exit : 0);
         auto [i, ins] = d.emplace(v, x);
         if (!ins) i->second = std::min(i->second, x);
     };
@@ -306,7 +271,7 @@ void Spiller::entry(size_t b) {
 
     if (!block(b).live_in.empty()) {
         // Only a block nested in the one block that jumps to it has live-in values.
-        auto p = parent_[b];
+        auto p = block(b).parent;
         assert(std::ranges::contains(block(p).targets, b));
         auto avail = DefVec();
         for (auto v : cands) {
@@ -315,8 +280,8 @@ void Spiller::entry(size_t b) {
             if (!a || Lit::isa(a) || w_exit_[p].contains(a)) avail.emplace_back(v);
         }
         fill(avail, k_);
-    } else if (!node_[b]->is_recursive()) {
-        // All forward jumps to a join come before it in order_, so they have counted what they pass in registers.
+    } else if (!node(b)->is_recursive()) {
+        // All forward jumps to a join come before it, so they have counted what they pass in registers.
         auto all = DefVec(), some = DefVec();
         for (auto v : cands)
             if (auto c = fe::lookup(in_regs_[b], v)) (*c == jumps_[b] ? all : some).emplace_back(v);
@@ -329,7 +294,7 @@ void Spiller::entry(size_t b) {
         fill(in_loop, k_);
         auto pressure = size_t(0);
         for (size_t x = 0; x != n_; ++x)
-            if (node_[x]->in_loop(node_[b])) pressure = std::max(pressure, block(x).max_live[cls_]);
+            if (node(x)->in_loop(node(b))) pressure = std::max(pressure, block(x).max_live[cls_]);
         auto busy = pressure > through.size() ? pressure - through.size() : 0;
         fill(through, std::min(k_, take.size() + (k_ > busy ? k_ - busy : 0)));
     }
@@ -442,7 +407,7 @@ void Spiller::build() {
         new_lams_[lam] = new_lam;
     }
 
-    for (auto b : order_)
+    for (size_t b = 0; b != n_; ++b)
         build(b);
 }
 
@@ -490,7 +455,7 @@ void Spiller::build(size_t b) {
     }
     // Only a block nested in the one block that jumps to it has live-in values, which come from the end of that block.
     if (const auto& in = block(b).live_in; !in.empty()) {
-        const auto& from = exit_[parent_[b]];
+        const auto& from = exit_[block(b).parent];
         for (auto v : in)
             if (auto nv = fe::lookup(from, v)) cur[v] = nv;
     }
@@ -548,11 +513,10 @@ Spilling::Spilling(World& world, flags_t annex, const Target& target)
 
 void Spilling::visit(Lam* fun) {
     const auto& t = target();
-    auto gpr      = Spiller(t, fun, units(), nest(), {}, Liveness::Gpr, k_.value_or(t.num_allocatable(Liveness::Gpr)));
+    auto gpr      = Spiller(*this, fun, {}, Liveness::Gpr, k_.value_or(t.num_allocatable(Liveness::Gpr)));
     gpr.run();
     if (t.num_regs(Liveness::Fpr) != 0)
-        Spiller(t, fun, units(), nest(), gpr.new_lams(), Liveness::Fpr, k_.value_or(t.num_allocatable(Liveness::Fpr)))
-            .run();
+        Spiller(*this, fun, gpr.new_lams(), Liveness::Fpr, k_.value_or(t.num_allocatable(Liveness::Fpr))).run();
 }
 
 } // namespace mim::plug::mach

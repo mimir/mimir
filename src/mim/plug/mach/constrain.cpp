@@ -40,7 +40,7 @@ Splits splits(const Liveness& live, const Liveness::Block& block) {
 
 void Constrain::visit(Lam* fun) {
     const auto& t = target();
-    auto live     = Liveness(t, fun, units());
+    auto live     = Liveness(*this, fun);
     auto all      = fe::Vector<Splits>();
     for (const auto& block : live.blocks())
         all.emplace_back(splits(live, block));

@@ -8,6 +8,7 @@
 #include <mim/lam.h>
 #include <mim/rewrite.h>
 
+#include "mim/plug/mach/phase.h"
 #include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
@@ -42,15 +43,19 @@ public:
         fe::Vector<DefVec> defs, uses; ///< Per instruction.
         DefVec params, term_uses;
         fe::Vector<size_t> targets; ///< The blocks its terminator jumps to.
+        const Nest::Node* node;     ///< Its Node in the UnitPhase's Nest.
+        size_t parent;              ///< The block it is nested in, or `npos` for the entry.
         DefSet live_in, live_out;
         Pressure max_live = {}; ///< Maximum over all program points, per Class; Stack is unbounded.
     };
 
-    /// Bails unless the blocks of @p fun are closed; with @p solve, it iterates to the fixed point instead.
-    /// A jump to one of the @p units leaves @p fun's unit (see units()).
-    Liveness(const Target& target, Lam* fun, const LamSet& units, bool solve = false);
+    static constexpr size_t npos = size_t(-1);
 
-    /// The entry comes first; the others follow in order of discovery.
+    /// Bails unless the blocks of the unit @p fun are closed; with @p solve, it iterates to the fixed point instead.
+    /// @p renamed maps a block in the Nest of @p phase to the Lam that replaced it.
+    Liveness(const UnitPhase& phase, Lam* fun, const LamMap<Lam*>& renamed = {}, bool solve = false);
+
+    /// In pre-order of the Nest with siblings in topological order, so a block comes after the block it is nested in.
     const auto& blocks() const { return blocks_; }
     const Block* block(Lam* lam) const {
         auto i = lam2block_.find(lam);
@@ -67,7 +72,7 @@ public:
     const DefVec& term_uses(const Block& block) const { return block.term_uses; }
 
 private:
-    size_t add(Lam*);
+    void order(const Nest::Node*, const LamMap<Lam*>& renamed, const LamSet& reach, size_t parent);
     void chain(size_t, Lam* fun, const LamSet& units);
     void values(const Def*, DefVec&, DefSet&) const;
     void values(Block&);
@@ -109,9 +114,8 @@ void rewrite_blocks(const Liveness& live, Rewriter& rw);
 /// Wraps every use of a value that @p regs assigns a register in `in`.
 class Assign : public Rewriter {
 public:
-    Assign(World& world, Target::Class cls, const Liveness& live, const DefMap<size_t>& regs)
+    Assign(World& world, const Liveness& live, const DefMap<size_t>& regs)
         : Rewriter(world)
-        , cls_(cls)
         , live_(live)
         , regs_(regs) {}
 
@@ -121,7 +125,6 @@ private:
     /// @p def, a parameter, an instruction, or a projection thereof, without wrapping it.
     const Def* raw(const Def* def);
 
-    Target::Class cls_;
     const Liveness& live_;
     const DefMap<size_t>& regs_;
 };

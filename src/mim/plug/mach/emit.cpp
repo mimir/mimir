@@ -79,7 +79,7 @@ void Emitter::collect(const Def* def, DefSet& done) { mach::collect(def, done, r
 std::optional<ParamRegs> Emitter::params(Lam* lam) {
     if (!emit_.known().contains(lam)) return {};
     if (auto res = fe::lookup(emit_.params(), lam)) return *res;
-    auto live = Liveness(target_, lam, emit_.units());
+    auto live = Liveness(emit_, lam);
     auto regs = DefMap<size_t>();
     auto done = DefSet();
     for (const auto& b : live.blocks()) {
@@ -265,7 +265,7 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
 }
 
 void Emitter::run(bool global) {
-    auto live = Liveness(target_, fun_, emit_.units());
+    auto live = Liveness(emit_, fun_);
     live_     = &live;
     for (const auto& group : slot_groups(target_, live)) {
         for (auto v : group)

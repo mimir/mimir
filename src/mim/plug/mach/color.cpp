@@ -47,8 +47,8 @@ private:
     const DefSet& dead_;
 };
 
-void prune(const Target& target, Lam* fun, const LamSet& units) {
-    auto live = Liveness(target, fun, units);
+/// Removes dead instructions; returns whether there were any, which makes @p live stale.
+bool prune(const Target& target, Lam* fun, const Liveness& live) {
     // Rewriting a jump in place must not inline its target, e.g., once pruning made both targets of a branch equal.
     for (const auto& block : live.blocks()) {
         if (auto lam = block.lam; lam->filter() != fun->world().lit_ff()) {
@@ -81,24 +81,25 @@ void prune(const Target& target, Lam* fun, const LamSet& units) {
             }
         }
     }
-    if (dead.empty()) return;
+    if (dead.empty()) return false;
 
     auto p = Prune(target, fun->world(), dead);
     rewrite_blocks(live, p);
+    return true;
 }
 
 class Colorer {
 public:
     Colorer(const Target& target,
             Lam* fun,
-            const LamSet& units,
+            const Liveness& live,
             const LamMap<Conv>& convs,
             bool known,
             Liveness::Class cls,
             std::ostream* dot = nullptr)
         : target_(target)
         , fun_(fun)
-        , live_(target, fun, units)
+        , live_(live)
         , convs_(convs)
         , known_(known)
         , cls_(cls)
@@ -121,8 +122,6 @@ public:
         constraints();
         copies();
         solve();
-        auto assign = Assign(fun_->world(), cls_, live_, regs_);
-        rewrite_blocks(live_, assign);
     }
 
     const DefMap<size_t>& regs() const { return regs_; }
@@ -166,7 +165,7 @@ private:
 
     const Target& target_;
     Lam* fun_;
-    Liveness live_;
+    const Liveness& live_;
     const LamMap<Conv>& convs_;
     bool known_;
     Liveness::Class cls_;
@@ -299,13 +298,13 @@ void Colorer::solve() {
         regs_[values_[i]] = sol.choices[i];
 }
 
-/// Checks the invariants of an assignment over a fresh Liveness of @p fun.
+/// Checks the invariants of an assignment over a Liveness of @p fun after Assign.
 class Checker {
 public:
-    Checker(const Target& target, Lam* fun, const LamSet& units, const LamMap<Conv>& convs, Liveness::Class cls)
+    Checker(const Target& target, Lam* fun, const Liveness& live, const LamMap<Conv>& convs, Liveness::Class cls)
         : target_(target)
         , fun_(fun)
-        , live_(target, fun, units)
+        , live_(live)
         , convs_(convs)
         , cls_(cls) {}
 
@@ -324,7 +323,7 @@ private:
 
     const Target& target_;
     Lam* fun_;
-    Liveness live_;
+    const Liveness& live_;
     const LamMap<Conv>& convs_;
     Liveness::Class cls_;
     DefMap<size_t> regs_;
@@ -405,7 +404,7 @@ void Checker::run() {
 
 Conv convention(const Target& target,
                 Lam* fun,
-                const LamSet& units,
+                const Liveness& live,
                 const LamMap<Conv>& convs,
                 const DefMap<size_t>& regs) {
     auto res     = Conv{.params = param_regs(target, fun, regs)};
@@ -420,7 +419,6 @@ Conv convention(const Target& target,
     for (size_t i = 0, n = fun->num_vars(); i != res.params.size(); ++i)
         if (auto r = res.params[i]) cl[target.cls(fun->var(n, i))][*r] = true;
 
-    auto live = Liveness(target, fun, units);
     for (const auto& block : live.blocks()) {
         for (auto insn : block.insns) {
             auto c = target.constraint(insn);
@@ -444,17 +442,22 @@ Conv convention(const Target& target,
 void Color::visit(Lam* fun) {
     const auto& t = target();
     auto known    = this->known().contains(fun);
-    prune(t, fun, units());
+    auto live     = Liveness(*this, fun);
+    if (prune(t, fun, live)) live = Liveness(*this, fun);
     auto regs = DefMap<size_t>();
     for (auto cls : {Liveness::Gpr, Liveness::Fpr}) {
         if (t.num_regs(cls) == 0) continue;
-        auto colorer = Colorer(t, fun, units(), convs_, known, cls, dot());
+        auto colorer = Colorer(t, fun, live, convs_, known, cls, dot());
         colorer.run();
         regs.insert(colorer.regs().begin(), colorer.regs().end());
     }
+    auto assign = Assign(world(), live, regs);
+    rewrite_blocks(live, assign);
+
+    live = Liveness(*this, fun);
     for (auto cls : {Liveness::Gpr, Liveness::Fpr})
-        if (t.num_regs(cls) != 0) Checker(t, fun, units(), convs_, cls).run();
-    if (known) convs_[fun] = convention(t, fun, units(), convs_, regs);
+        if (t.num_regs(cls) != 0) Checker(t, fun, live, convs_, cls).run();
+    if (known) convs_[fun] = convention(t, fun, live, convs_, regs);
 }
 
 std::ostream* Color::dot() {

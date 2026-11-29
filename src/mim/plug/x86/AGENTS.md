@@ -96,7 +96,7 @@ Done (on `feature/x86`):
   The parameters of a join are sorted by class, `mem.M` first, and a tuple parameter is split into its values, since the later phases handle parameters one position at a time; the signatures of the entry, externs, and return continuations stay as they are.
   A return continuation with live-in values forwards them, together with its own parameters, to a closed version of itself, so a value lives across a call, and is bound to a callee-saved register, only up to the return continuation; otherwise a value live across one call also had to be callee-saved where it is merely an argument of the next.
   It is the only place that iterates liveness to a fixed point.
-- `Liveness` (`mach::Liveness`, `src/mim/plug/mach/liveness.cpp`) is a side table over one scheduled function: blocks with their chains and the blocks their terminators jump to, live-in and live-out sets by one backward pass in reverse discovery order (no predecessors), and MaxLive per register class (general-purpose, floating-point, flags; spill slots are class `Stack` and unbounded).
+- `Liveness` (`mach::Liveness`, `src/mim/plug/mach/liveness.cpp`) is a side table over one scheduled function: blocks with their chains and the blocks their terminators jump to, in pre-order of the unit's subtree of the `UnitPhase` Nest with siblings in `Nest::Node::topo` order, each with its Nest Node and the block it is nested in, live-in and live-out sets by one backward pass in reverse (no predecessors), and MaxLive per register class (general-purpose, floating-point, flags; spill slots are class `Stack` and unbounded).
   After `mach.close`, only a block with a single predecessor (a branch target, a return continuation, a `mach.constrain` segment) has live-in values; a live-in that the pass cannot see is an error (`is not closed over`).
   A value's class comes from its type: `math.F pe` is `Fpr`, `mach.Spill T` is `Stack`, `mach.Flags` is `Flags` (`mach::Target::cls`), everything else `Gpr`.
   A value is a non-memory result of a chain instruction or a non-memory parameter; a parameter is defined at block entry and a jump uses its arguments, so a parameter is never live-in.
@@ -126,10 +126,10 @@ Done (on `feature/x86`):
     `-X x86:color-dot=<file>` writes each function's graph in Graphviz DOT format with the chosen options highlighted.
   - Interference edges (∞ on the diagonal) between a definition and every value live after it or defined along with it; tie edges (∞ off the diagonal) between a two-address result and its tied operand; fixed operands and results are precolored (general-purpose only); clobbers are ∞ on the operands (`rdx` at `div`); values live across a call are ∞ on the nine caller-saved general-purpose registers or on all 16 XMM registers, or only on the clobber set of a known callee.
   - Copies are preferences: a jump argument and its parameter get an edge that costs 4 off the diagonal; entry parameters prefer their SysV argument registers (`rdi`…`r9`, `xmm0`…`xmm7`), call arguments theirs, a return continuation's parameter and a returned value prefer `rax`/`xmm0`.
-  - Nodes are created in block discovery order (which visits a dominator first) and within a block in definition order, the reverse of a PEO; `rn_priority` reverses it, so RN decides an earlier definition first, and among values defined together (a block's parameters, an instruction's results) the one with the most ∞ options first.
+  - Nodes are created in the block order of `Liveness` (a pre-order of the late Nest, which visits a dominator first) and within a block in definition order, the reverse of a PEO; `rn_priority` reverses it, so RN decides an earlier definition first, and among values defined together (a block's parameters, an instruction's results) the one with the most ∞ options first.
     With the order the other way round, a long-lived value was decided after the short-lived values defined during its life and found every register taken.
   - The rewrite wraps every use in `mach.in r v`, with `r` an XMM register for a `math.F pe` value; a whole tuple of values (a block's variable, or an instruction passed whole after η-reduction) is rebuilt from its wrapped projections.
-  - A checker then recomputes `Liveness` on the result, once per class, and verifies the invariants below; any violation is an error naming the values.
+  - One `Assign` rewrites both classes at once; a checker then recomputes `Liveness` on the result once and verifies the invariants below; any violation is an error naming the values.
 - `x86.load`/`x86.store` work on `mem.M 0`; `mach.legalize` rejects another address space.
 - `x86.emit` (`src/mim/plug/x86/emit.cpp`) writes GAS text in AT&T syntax to `<world>.s` (`-X x86:o=<file>`) on the registers of `mach.color`:
   - It walks each function's blocks with their chains from `Liveness` and reads "where does `v` live" off the `mach.in` nodes (plus the implied registers of fixed results); an operand that is no `mach.in` and no literal is an error.
@@ -222,7 +222,7 @@ Spilling:
 - Loop exits are detected by comparing loop depths, so an edge between two sibling loops of equal depth gets no penalty.
 - An irreducible loop takes the MaxLive of all its blocks, as its headers form one SCC of siblings in the late `Nest`.
 - Admitting live-through values at a loop header uses the loop's MaxLive before spilling, which can still force a reload at the end of the latch.
-- The spiller computes no CFG and keeps no predecessors: it walks the unit's subtree of `FunPhase::nest` in pre-order with siblings in `Nest::Node::topo` order, takes loop headers, depths, membership, and the block a block is nested in from the Nest, and summarizes next uses backward and registers passed forward per jump target.
+- The spiller computes no CFG and keeps no predecessors: it walks the blocks in the order of `Liveness`, takes loop headers, depths, membership, and the block a block is nested in from the Nest, and summarizes next uses backward and registers passed forward per jump target.
   Its Fpr pass maps the blocks that the Gpr pass rebuilt back to their Nest nodes.
 - A unit of its own (a closed `Cn` that several units jump to) builds its own frame, like an internal function.
 - The spiller caps the pressure at a call of a known unit like at an ABI call (`k − 9` general-purpose values, no float), although its clobber set may be smaller: IPRA saves copies and callee-saved saves, but no spills yet.
@@ -234,7 +234,7 @@ Coloring:
 - Copy costs are not weighted by loop depth, and the callee-saved penalty is paid per value instead of once per register and function.
 - An entry parameter prefers its SysV register and its jump target's parameter with the same cost, so which copy remains is arbitrary.
 - Entry parameters of an ABI function and a return continuation's parameter are not precolored but only prefer their ABI register, so `emit` copies them from the ABI registers (a parallel copy, like a jump).
-- `mach.color` builds `Liveness` three times per function (`prune`, the colorer, the checker), and the checker always runs.
+- `mach.color` builds `Liveness` twice per function (both colorers share the one of `prune` unless it removed something, the checker gets a fresh one), and the checker always runs.
 
 Emission:
 

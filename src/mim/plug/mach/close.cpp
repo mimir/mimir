@@ -145,7 +145,7 @@ DefVec Closer::args(Lam* bb, const App* term) {
 void Close::visit(Lam* fun) {
     const auto& t      = target();
     auto& w            = world();
-    auto live          = Liveness(t, fun, units(), true);
+    auto live          = Liveness(*this, fun, {}, true);
     const auto& blocks = live.blocks();
 
     auto jumps = LamMap<size_t>();
