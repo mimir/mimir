@@ -128,6 +128,7 @@ private:
     void pop_slot(size_t i) final { line("popq {}", slot(i)); }
     void spill(Src src, const Def* type, size_t i) final;
     void reload(Reg dst, const Def* type, size_t i) final;
+    void load_arg(Reg dst, const Def* type, size_t i) final;
     /// The area grows down from `rbp`, so its address is that of its last slot.
     void slot_addr(size_t dst, size_t first, size_t n) final {
         line("leaq {}, {}", slot(first + n - 1), name(dst, 64));
@@ -484,6 +485,15 @@ void Emitter::reload(Reg dst, const Def* type, size_t i) {
         line("mov{} {}, {}", fsz(width(type)), slot(i), xmm(dst.num));
     else
         line("movq {}, {}", slot(i), name(dst.num, 64));
+}
+
+// Above `rbp` are the caller's `rbp` and the return address, then the arguments in 8-byte slots.
+void Emitter::load_arg(Reg dst, const Def* type, size_t i) {
+    auto at = std::format("{}(%rbp)", 16 + 8 * i);
+    if (dst.cls == Target::Fpr)
+        line("mov{} {}, {}", fsz(width(type)), at, xmm(dst.num));
+    else
+        line("movq {}, {}", at, name(dst.num, 64));
 }
 
 void Emitter::leave() {

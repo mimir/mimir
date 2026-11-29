@@ -101,6 +101,10 @@ private:
         line("str {}{}, {}", wide(src.reg.cls), src.reg.num, slot(i));
     }
     void reload(Reg dst, const Def*, size_t i) final { line("ldr {}{}, {}", wide(dst.cls), dst.num, slot(i)); }
+    /// Above `x29` are the caller's `x29` and `x30`, then the arguments in 8-byte slots (AAPCS64, not Apple's).
+    void load_arg(Reg dst, const Def*, size_t i) final {
+        line("ldr {}{}, [x29, #{}]", wide(dst.cls), dst.num, 16 + 8 * i);
+    }
     void slot_addr(size_t dst, size_t first, size_t) final;
     void prologue(std::ostream& os) final;
     void leave() final;

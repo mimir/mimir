@@ -12,6 +12,7 @@
 - After `legalize`, no `core.Ptr` is left: pointers are `I64` and memory goes through `load`/`store`, which isel must replace (`Target::is_lowered`).
 - After `mach.close`, every join is closed over its values, and every other block has a single predecessor and is nested in it, so liveness is one sweep over each tree of nested blocks; don't build analyses that propagate values across jumps.
   `mach.close` is the one place that computes liveness to a fixed point; a later phase that adds blocks must keep them closed or give them a single predecessor.
+  It also splits a join's tuple parameters into values and lets a return continuation forward its live-ins to a closed block, so a value's life, and with it the restriction to callee-saved registers, ends at the call.
 - The unit of compilation is not a function but a root child of `Nest(world, funs, true, Nest::Place::Late)` (`units()`): the closed functions are pinned there, and a closed `Cn` without a return continuation sinks into the only unit that jumps to it or stays at the root as a unit of its own.
   `UnitPhase` computes the Nest, `units()`, and `known()` once per phase; its `FunPhase` visits the units bottom-up along the root's `Nest::Node::topo`, its `AsmEmit` emits them as their symbols are first used; `Liveness` stops at another unit's entry.
   A jump to another unit or to a bodyless `Cn` passes its arguments like a call, drops the frame (`Emitter::leave`), and jumps to the symbol.

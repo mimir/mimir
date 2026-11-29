@@ -69,6 +69,8 @@ protected:
     virtual void spill(Src src, const Def* type, size_t i) = 0;
     /// Loads the spill slot @p i, a value of @p type, into @p dst.
     virtual void reload(Reg dst, const Def* type, size_t i) = 0;
+    /// Loads the @p i-th argument that the caller passed on the stack, a value of @p type, into @p dst.
+    virtual void load_arg(Reg dst, const Def* type, size_t i) = 0;
     /// Puts the address of the @p n slots from @p first on into the register @p dst.
     virtual void slot_addr(size_t dst, size_t first, size_t n) = 0;
     virtual void jmp(std::string_view label)                   = 0;

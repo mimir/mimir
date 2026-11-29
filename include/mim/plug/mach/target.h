@@ -23,11 +23,16 @@ struct Constraint {
 };
 
 /// The fixed operands with their registers, and the tied one with no register if it is @p live_after.
+/// With clobbers, also every other operand with no register, since it must not sit in a clobbered register.
 inline fe::Vector<std::pair<size_t, std::optional<size_t>>> copies(const Constraint& c, auto live_after) {
     auto res = fe::Vector<std::pair<size_t, std::optional<size_t>>>();
     for (auto [j, r] : c.fixed)
         res.emplace_back(j, r);
-    if (c.tied && live_after(c.ops[*c.tied])) res.emplace_back(*c.tied, std::nullopt);
+    auto copied = [&](size_t j) { return std::ranges::any_of(res, [j](auto p) { return p.first == j; }); };
+    if (c.tied && !copied(*c.tied) && live_after(c.ops[*c.tied])) res.emplace_back(*c.tied, std::nullopt);
+    if (!c.clobbers.empty())
+        for (size_t j = 0; j != c.ops.size(); ++j)
+            if (!Lit::isa(c.ops[j]) && !copied(j)) res.emplace_back(j, std::nullopt);
     return res;
 }
 

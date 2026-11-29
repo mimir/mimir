@@ -25,14 +25,14 @@ extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.c
 // CHECK-NEXT: mach.sched {{.*}} (x86.add @ 0) [[M3]] ([[B]], c);
 // CHECK:      [[ADD]] ({{.*}}, b);
 // CHECK:      [[SHL]] ({{.*}}, c);
-// The dividend goes to `rax` through a jump; `a` itself stays live for the shift.
-// CHECK:      con [[DIV:[_a-z0-9]+]] ([[M1:_[0-9]+]]: core.M 0, [[A:a_[0-9]+]]: I64)
+// The dividend goes to `rax` through a jump, and the divisor gets a copy of its own, which must avoid the clobbered `rdx`; `a` itself stays live for the shift.
+// CHECK:      con [[DIV:[_a-z0-9]+]] ([[M1:_[0-9]+]]: core.M 0, [[A:a_[0-9]+]]: I64, [[D:b_[0-9]+]]: I64)
 // CHECK-NEXT: [[RAX:_[0-9]+]] = mach.in @ 16 0I4 @ I64 [[A]];
-// CHECK-NEXT: [[QR:_[0-9]+]] = mach.sched {{.*}} (x86.div @ 0) [[M1]] ([[RAX]], b);
+// CHECK-NEXT: [[QR:_[0-9]+]] = mach.sched {{.*}} (x86.div @ 0) [[M1]] ([[RAX]], [[D]]);
 // CHECK-NEXT: [[Q:_[0-9]+]] = mach.in @ 16 0I4 @ I64 [[QR]]#tt#ff;
 // CHECK-NEXT: [[R:_[0-9]+]] = mach.in @ 16 2I4 @ I64 [[QR]]#tt#tt;
 // CHECK-NEXT: [[POST]] ([[QR]]#ff, [[Q]], [[R]]);
-// CHECK:      [[DIV]] (m, a);
+// CHECK:      [[DIV]] (m, a, b);
 
 // At k = 3, the copy of `a` would need a fourth register at the `div`, so `a` leaves its register there and the shift reloads it.
 // K3:      [[SA:_[0-9]+]] = mach.sched {{.*}} (mach.spill @ I64) m a;

@@ -300,21 +300,27 @@ void Emitter::run(bool global) {
     auto moves = Moves();
     auto num   = std::array<size_t, Target::Num_Classes>{};
     auto conv  = emit_.known().contains(fun_) ? std::optional(param_regs(target_, fun_, regs_)) : std::nullopt;
+    auto loads = fe::Vector<std::tuple<Reg, const Def*, size_t>>();
+    auto stack = size_t(0);
     for (size_t i = 0, e = num_params(fun_); i != e; ++i) {
         if (auto x = fun_->var(n, i); conv) {
             if (auto r = fe::lookup(regs_, x); r && (*conv)[i])
                 moves.emplace_back(Reg{*r, target_.cls(x)}, Src{.reg = {*(*conv)[i], target_.cls(x)}});
         } else if (!Target::is_mem(x)) {
             auto cls = target_.cls(x);
-            auto& c  = num[cls];
-            if (c == target_.num_arg_regs(cls))
-                fun_->blame("{} backend: too many arguments are not supported yet", backend()).bail();
-            if (auto r = fe::lookup(regs_, x))
-                moves.emplace_back(Reg{*r, cls}, Src{.reg = {target_.arg_reg(cls, c), cls}});
-            ++c;
+            auto r   = fe::lookup(regs_, x);
+            if (auto& c = num[cls]; c != target_.num_arg_regs(cls)) {
+                if (r) moves.emplace_back(Reg{*r, cls}, Src{.reg = {target_.arg_reg(cls, c), cls}});
+                ++c;
+            } else if (auto i = stack++; r) {
+                loads.emplace_back(Reg{*r, cls}, x->type(), i);
+            }
         }
     }
     parallel(std::move(moves), {});
+    // The argument registers are free once their parameters are in place.
+    for (auto [dst, type, i] : loads)
+        load_arg(dst, type, i);
 
     for (size_t i = 0; i != order.size(); ++i) {
         auto b = order[i];

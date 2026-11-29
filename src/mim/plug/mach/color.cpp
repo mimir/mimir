@@ -176,6 +176,8 @@ private:
     DefMap<pbqp::NodeId> ids_;
     DefVec values_;
     fe::Vector<pbqp::Costs> costs_;
+    fe::Vector<size_t> points_; ///< Where each value is defined; a block's parameters share one.
+    size_t num_points_ = 0;
     const pbqp::Matrix interfere_, tie_, move_;
     const pbqp::Costs base_;
     DefMap<size_t> regs_;
@@ -185,17 +187,20 @@ void Colorer::add(const Def* v) {
     ids_[v] = graph_.add(base_);
     values_.emplace_back(v);
     costs_.emplace_back(base_);
+    points_.emplace_back(num_points_);
 }
 
-/// Values are added in an order that respects dominance, so their ids are the PEO for RN.
+/// Values are added in an order that respects dominance, which is the reverse of a PEO.
 void Colorer::nodes() {
     auto used = DefSet();
     for_each_use(live_, [&](const Def* u) { used.emplace(u); });
 
     for (const auto& block : live_.blocks()) {
+        ++num_points_;
         for (auto x : live_.params(block))
             if (is_value(x) && used.contains(x)) add(x);
         for (auto insn : block.insns) {
+            ++num_points_;
             auto implied = DefSet();
             for (auto [j, _] : target_.constraint(insn).results)
                 implied.emplace(Target::result(insn, j));
@@ -268,8 +273,14 @@ void Colorer::solve() {
     for (size_t i = 0; i != values_.size(); ++i)
         graph_.set_node_costs(i, costs_[i]);
 
-    auto priority = fe::Vector<size_t>(values_.size(), [](size_t i) { return i; });
-    auto sol      = pbqp::solve(graph_, priority);
+    // RN decides an earlier definition first, as the PEO demands, and the most constrained of a point first.
+    auto order = fe::Vector<size_t>(values_.size(), [](size_t i) { return i; });
+    auto fixed = [&](size_t i) { return std::ranges::count(costs_[i], pbqp::Cost::inf()); };
+    std::ranges::sort(order, {}, [&](size_t i) { return std::tuple(points_[i], -fixed(i), i); });
+    auto priority = fe::Vector<size_t>(values_.size());
+    for (size_t r = 0; r != order.size(); ++r)
+        priority[order[r]] = order.size() - 1 - r;
+    auto sol = pbqp::solve(graph_, priority);
     if (dot_) {
         std::println(*dot_, "// fun {}", fun_);
         for (size_t i = 0; i != values_.size(); ++i)

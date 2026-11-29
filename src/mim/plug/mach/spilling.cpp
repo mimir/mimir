@@ -455,8 +455,8 @@ DefVec Spiller::args(const App* t, size_t s, Def2Def& cur) {
         auto x = target->var(k, i);
         auto a = t->arg(k, i);
         if (!mphi_.contains(x)) {
-            // A value this block does not define belongs to a dead parameter, which may receive anything.
-            auto dead = member(a) && !Lit::isa(a) && !cur.contains(a);
+            // A parameter neither in a register nor in memory is dead and may receive anything.
+            auto dead = member(a) && !Lit::isa(a) && (!cur.contains(a) || !w_entry_[s].contains(x));
             res.emplace_back(dead ? world_.lit(x->type(), 0) : subst(a));
         } else if (Lit::isa(a)) {
             res.emplace_back(spill(a));

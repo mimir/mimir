@@ -97,7 +97,8 @@ Known gaps and bugs, as of 2026-11-23:
 - `i1` has no conversion to or from a float.
 - `mach.slot`/`arm.load`/`arm.store` use a literal `[sp, #off]`/`[xR]` addressing mode only; there are no address-mode rules, and offsets beyond the immediate range in `load`/`store` are not handled.
 - A frame larger than 4095 bytes materializes a `mach.slot` offset in `x17`, but saved registers, spill slots, and loads/stores still assume an encodable offset.
-- Apple's arm64 ABI is not implemented beyond the Mach-O syntax: a call to C does not sign- or zero-extend an `i1`/`i8`/`i16` argument to 32 bits, and variadic arguments go in registers instead of on the stack.
+- Incoming stack arguments are read as 8-byte slots above `x29` (`Emitter::load_arg`), as AAPCS64 lays them out; this is untested, since no arm host runs `lit/x86/emit_stack_args.mim`.
+- Apple's arm64 ABI is not implemented beyond the Mach-O syntax: Apple packs stack arguments by their size, which `load_arg` does not know; a call to C does not sign- or zero-extend an `i1`/`i8`/`i16` argument to 32 bits, and variadic arguments go in registers instead of on the stack.
   The extension needs the C parameter's signedness, which an `Idx` does not carry, so an `extern` declaration would have to record it.
   No allowlist test passes either to C yet.
 - At most eight arguments per call or entry; a `csel` with both operands literal uses both scratch registers.
