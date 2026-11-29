@@ -3,7 +3,6 @@
 #include <array>
 #include <optional>
 #include <print>
-#include <ranges>
 #include <span>
 
 #include <pbqp/dot.h>
@@ -59,7 +58,7 @@ bool is_param_var(const Def* def) {
  */
 
 /// The rewrites with the root axiom @p flags.
-std::span<const rules::Rewrite> ISel::rewrites(flags_t flags) const {
+fe::View<rules::Rewrite> ISel::rewrites(flags_t flags) const {
     auto i = std::ranges::lower_bound(table_.roots, flags, {}, &rules::Root::flags);
     if (i == table_.roots.end() || i->flags != flags) return {};
     return table_.rewrites.subspan(i->first, i->num);
