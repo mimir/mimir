@@ -55,9 +55,10 @@ public:
         , k_(k)
         , n_(live_.blocks().size()) {
         node_.resize(n_);
-        preds_.resize(n_);
+        parent_.resize(n_, Inf);
         ret_cont_.resize(n_, false);
-        order(nest[fun], renamed);
+        root_ = nest[fun];
+        order(root_, renamed, Inf);
         assert(order_.size() == n_);
         for (size_t p = 0; p != n_; ++p)
             if (auto k = call_cont(live_, fun_, block(p))) ret_cont_[index(k->lam)] = true;
@@ -66,6 +67,8 @@ public:
     void run() {
         w_entry_.resize(n_);
         w_exit_.resize(n_);
+        jumps_.resize(n_);
+        in_regs_.resize(n_);
         for (size_t b = 0; b != n_; ++b)
             reloads_.emplace_back(size(b) + 1);
         next_uses();
@@ -99,9 +102,10 @@ private:
     /// The arguments of the jump @p t to the rebuilt @p s.
     DefVec args(const App* t, size_t s, Def2Def& cur);
 
-    void order(const Nest::Node*, const LamMap<Lam*>& renamed);
-    fe::Vector<size_t> succs(size_t b) const;
+    void order(const Nest::Node*, const LamMap<Lam*>& renamed, size_t parent);
     void next_uses();
+    bool summarize(const Nest::Node*);
+    bool next_uses(size_t b);
     size_t next_use(size_t b, const Def* v, size_t pos) const;
     void entry(size_t b);
     void walk(size_t b);
@@ -127,7 +131,11 @@ private:
 
     fe::Vector<size_t> order_;
     fe::Vector<const Nest::Node*> node_;
-    fe::Vector<fe::Vector<size_t>> preds_; ///< Recorded as walk() passes them.
+    GIDMap<const Nest::Node*, size_t> node2block_;
+    const Nest::Node* root_;
+    fe::Vector<size_t> parent_;          ///< The block a block is nested in.
+    fe::Vector<size_t> jumps_;           ///< The jumps to a block that walk() has passed.
+    fe::Vector<DefMap<size_t>> in_regs_; ///< Of those, how many pass the argument for a parameter in a register.
     fe::Vector<bool> ret_cont_;
     fe::Vector<DefMap<fe::Vector<size_t>>> uses_;
     fe::Vector<DefMap<size_t>> nu_out_;
@@ -157,14 +165,17 @@ const Def* Spiller::arg(size_t p, size_t b, size_t i) const {
     return term(p)->arg(lam->num_vars(), i);
 }
 
-/// Blocks in pre-order of the late Nest with siblings in topological order, so a block comes after all blocks that jump
-/// to it but its loop.
-void Spiller::order(const Nest::Node* node, const LamMap<Lam*>& renamed) {
+/// Blocks in pre-order of the late Nest with siblings in topological order, so a block comes after the block it is
+/// nested in.
+void Spiller::order(const Nest::Node* node, const LamMap<Lam*>& renamed, size_t parent) {
     if (auto lam = node->mut()->isa<Lam>()) {
         auto now = fe::lookup(renamed, lam);
         if (auto block = live_.block(now ? now : lam)) {
-            auto b   = size_t(block - live_.blocks().data());
-            node_[b] = node;
+            auto b            = size_t(block - live_.blocks().data());
+            node_[b]          = node;
+            node2block_[node] = b;
+            parent_[b]        = parent;
+            parent            = b;
             order_.emplace_back(b);
         }
     }
@@ -172,16 +183,8 @@ void Spiller::order(const Nest::Node* node, const LamMap<Lam*>& renamed) {
         auto nodes = fe::Vector<const Nest::Node*>(scc->begin(), scc->end());
         std::ranges::sort(nodes, {}, &Nest::Node::gid);
         for (auto n : nodes)
-            order(n, renamed);
+            order(n, renamed, parent);
     }
-}
-
-fe::Vector<size_t> Spiller::succs(size_t b) const {
-    auto res = fe::Vector<size_t>();
-    for_each_succ(term(b), [&](Lam* s) {
-        if (live_.block(s)) res.emplace_back(index(s));
-    });
-    return res;
 }
 
 void Spiller::next_uses() {
@@ -196,36 +199,55 @@ void Spiller::next_uses() {
             for (auto v : members(live_.term_uses(block(b))))
                 uses_[b][v].emplace_back(size(b));
     }
+    summarize(root_);
+}
 
-    auto succs = fe::Vector<fe::Vector<size_t>>(n_, [&](size_t b) { return this->succs(b); });
-    for (bool todo = true; todo;) {
-        todo = false;
-        for (auto b : order_ | std::views::reverse) {
-            auto d   = DefMap<size_t>();
-            auto upd = [&](const Def* v, size_t s, size_t dist) {
-                auto x        = add(dist, node_[s]->loop_depth() < node_[b]->loop_depth() ? Loop_Exit : 0);
-                auto [i, ins] = d.emplace(v, x);
-                if (!ins) i->second = std::min(i->second, x);
-            };
-            for (auto v : block(b).live_out)
-                if (member(v))
-                    for (auto s : succs[b])
-                        if (block(s).live_in.contains(v)) upd(v, s, next_use(s, v, 0));
-            if (kind(b) == Term::Jump) {
-                auto s   = target(b);
-                auto lam = block(s).lam;
-                auto n   = lam->num_vars();
-                for (size_t i = 0; i != n; ++i)
-                    if (auto a = term(b)->arg(n, i); member(a) && !Lit::isa(a))
-                        upd(a, s, next_use(s, lam->var(n, i), 0));
-            }
-            for (auto [v, x] : d) {
-                auto [i, ins] = nu_out_[b].emplace(v, x);
-                if (!ins && x < i->second) i->second = x, todo = true;
-                if (ins && x != Inf) todo = true;
-            }
+/// A block comes after the blocks nested in it and the joins it jumps to forward, which come later in Nest::Node::topo.
+/// Only a jump back into a recursive SCC reads a distance that is not final yet, so such an SCC repeats until stable.
+bool Spiller::summarize(const Nest::Node* node) {
+    auto changed = false;
+    for (const auto& scc : node->topo() | std::views::reverse) {
+        auto nodes = fe::Vector<const Nest::Node*>(scc->begin(), scc->end());
+        std::ranges::sort(nodes, {}, &Nest::Node::gid);
+        auto recursive = nodes.front()->is_recursive();
+        for (bool todo = true; todo;) {
+            todo = false;
+            for (auto n : nodes)
+                todo |= summarize(n);
+            changed |= todo;
+            todo &= recursive;
         }
     }
+    if (auto b = fe::lookup(node2block_, node)) changed |= next_uses(*b);
+    return changed;
+}
+
+/// Updates the next-use distances at the end of @p b from its targets; yields whether they changed.
+bool Spiller::next_uses(size_t b) {
+    auto d   = DefMap<size_t>();
+    auto upd = [&](const Def* v, size_t s, size_t dist) {
+        auto x        = add(dist, node_[s]->loop_depth() < node_[b]->loop_depth() ? Loop_Exit : 0);
+        auto [i, ins] = d.emplace(v, x);
+        if (!ins) i->second = std::min(i->second, x);
+    };
+    for (auto v : block(b).live_out)
+        if (member(v))
+            for (auto s : block(b).targets)
+                if (block(s).live_in.contains(v)) upd(v, s, next_use(s, v, 0));
+    if (kind(b) == Term::Jump) {
+        auto s   = target(b);
+        auto lam = block(s).lam;
+        auto n   = lam->num_vars();
+        for (size_t i = 0; i != n; ++i)
+            if (auto a = term(b)->arg(n, i); member(a) && !Lit::isa(a)) upd(a, s, next_use(s, lam->var(n, i), 0));
+    }
+    auto changed = false;
+    for (auto [v, x] : d) {
+        auto [i, ins] = nu_out_[b].emplace(v, x);
+        if (!ins && x < i->second) i->second = x, changed = true;
+        if (ins && x != Inf) changed = true;
+    }
+    return changed;
 }
 
 size_t Spiller::next_use(size_t b, const Def* v, size_t pos) const {
@@ -282,19 +304,22 @@ void Spiller::entry(size_t b) {
     std::erase_if(params, [&](const Def* x) { return std::ranges::contains(take, x) || next(x) == Inf; });
     std::ranges::copy(params, std::back_inserter(cands));
 
-    // Only a loop header is entered by a jump that walk() has not passed yet.
-    if (const auto& preds = preds_[b]; !node_[b]->is_recursive()) {
-        auto avail = DefMap<size_t>();
-        for (auto p : preds) {
-            for (auto v : cands) {
-                auto i = size_t(std::ranges::find(vars, v) - vars.begin());
-                auto a = i < n ? arg(p, b, i) : v;
-                if (!a || Lit::isa(a) || w_exit_[p].contains(a)) ++avail[v];
-            }
+    if (!block(b).live_in.empty()) {
+        // Only a block nested in the one block that jumps to it has live-in values.
+        auto p = parent_[b];
+        assert(std::ranges::contains(block(p).targets, b));
+        auto avail = DefVec();
+        for (auto v : cands) {
+            auto i = size_t(std::ranges::find(vars, v) - vars.begin());
+            auto a = i < n ? arg(p, b, i) : v;
+            if (!a || Lit::isa(a) || w_exit_[p].contains(a)) avail.emplace_back(v);
         }
+        fill(avail, k_);
+    } else if (!node_[b]->is_recursive()) {
+        // All forward jumps to a join come before it in order_, so they have counted what they pass in registers.
         auto all = DefVec(), some = DefVec();
         for (auto v : cands)
-            if (auto i = avail.find(v); i != avail.end()) (i->second == preds.size() ? all : some).emplace_back(v);
+            if (auto c = fe::lookup(in_regs_[b], v)) (*c == jumps_[b] ? all : some).emplace_back(v);
         fill(all, k_);
         fill(some, k_);
     } else {
@@ -356,8 +381,15 @@ void Spiller::walk(size_t b) {
     if (t != Term::Jump) use(members(live_.term_uses(block(b))), n, 0, term(b));
     if (t == Term::Call) limit(b, w, k_ > caller_saved() ? k_ - caller_saved() : 0, n + 1);
     w_exit_[b] = std::move(w);
-    for (auto s : succs(b))
-        preds_[s].emplace_back(b);
+    if (t == Term::Jump) {
+        auto s   = target(b);
+        auto lam = block(s).lam;
+        auto n   = lam->num_vars();
+        ++jumps_[s];
+        for (size_t i = 0; i != n; ++i)
+            if (auto x = lam->var(n, i), a = term(b)->arg(n, i); member(x) && (Lit::isa(a) || w_exit_[b].contains(a)))
+                ++in_regs_[s][x];
+    }
 }
 
 // A block with a single predecessor starts with a subset of what is in a register at its end, so only a jump couples.
@@ -456,9 +488,9 @@ void Spiller::build(size_t b) {
         else
             cur[x] = y;
     }
-    // Only a block with a single predecessor has live-in values, which come from the end of that predecessor.
+    // Only a block nested in the one block that jumps to it has live-in values, which come from the end of that block.
     if (const auto& in = block(b).live_in; !in.empty()) {
-        const auto& from = exit_[preds_[b].front()];
+        const auto& from = exit_[parent_[b]];
         for (auto v : in)
             if (auto nv = fe::lookup(from, v)) cur[v] = nv;
     }

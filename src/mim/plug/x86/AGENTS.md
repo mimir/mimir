@@ -102,15 +102,15 @@ Done (on `feature/x86`):
   A branch on an `x86.cc` uses its flags; the `Bool` is a value only if something else uses it.
   `mach.live` prints it (`-X x86:live=<file>`) and is not part of the default pipeline.
 - `mach.spilling` (`mach::Spilling`, `src/mim/plug/mach/spilling.cpp`) brings MaxLive of the general-purpose class down to `k` (14 by default, `-X x86:k=<n>`) and then the floating-point class down to `k` (16 by default) in a second, independent pass over the function, per function and in place (Braun & Hack, CC 2009):
-  - Global next-use distances by a fixpoint over the CFG, plus `2^20` across an edge into a smaller loop depth; loops are natural loops over the dominator tree (Cooper, Harvey, Kennedy) of the block graph, since `Nest` misses closed blocks.
-  - `W_entry`: at a block whose predecessors are all processed, the candidates in a register at the end of all predecessors first, then those of some, by next use; otherwise (loop header) the candidates used in the loop first, then live-through ones only as far as the loop's MaxLive leaves room.
+  - Global next-use distances as a summary per block at its end, plus `2^20` across an edge into a smaller loop depth: a block follows the blocks nested in it and the joins it jumps to forward (reverse `Nest::Node::topo`), and only a recursive SCC repeats until stable; loop depths come from the late `Nest`.
+  - `W_entry`: a block nested in the one block that jumps to it takes the candidates in a register at the end of that block; a join takes the candidates that all jumps to it pass in registers first, then those of some, by next use, as each jump counts what it passes in registers and all forward jumps come first in the walk; a loop header takes the candidates used in the loop first, then live-through ones only as far as the loop's MaxLive leaves room.
   - Per instruction: reload missing operands, `limit(W, k − extra)` (`div`/`idiv` need `rdx`), `limit(W, k − #defs)` after it; a call keeps at most `k − 9` general-purpose values across it (five callee-saved registers at `k = 14`) and no floating-point one, since every XMM register is caller-saved.
   - A parameter of the entry or a return continuation is always in a register, a dead one needs none; any other parameter outside `W_entry` becomes a memory φ of type `mach.Spill T`.
   - Next-use distances flow from a jump's argument to the target's parameter.
-  - A value is spilled right after its definition (or at its block's entry), and only if it is reloaded or flows into a memory φ; a literal flowing into a memory φ is spilled at the end of the predecessor.
+  - A value is spilled right after its definition (or at its block's entry), and only if it is reloaded or flows into a memory φ; a literal flowing into a memory φ is spilled before the jump.
   - A closed instruction is recomputed instead of reloaded.
-  - Coupling reloads go to the end of the predecessor, before its jump; a block with a single predecessor starts with a subset of what is in a register at its end, so it needs none.
-  - A reload is a new version within its block, and a jump passes the current one, so no SSA repair is needed; a nested block starts from the versions at the end of its predecessor.
+  - Coupling reloads go right before the jump; a nested block starts with a subset of what is in a register at the end of the block it is nested in, so it needs none.
+  - A reload is a new version within its block, and a jump passes the current one, so no SSA repair is needed; a nested block starts from the versions at the end of the block it is nested in.
     Each block whose signature changes is rebuilt as a new Lam exactly once with its memory φs.
   - `mach.spill`/`mach.reload` are pure instructions on the chain via `sched` for either class; `mach::Emitter` coalesces a memory φ with its argument into one stack slot unless their groups interfere, and has `x86.emit` turn them into stores and loads.
 - `mach.constrain` (`mach::Constrain`, `src/mim/plug/mach/constrain.cpp`) runs after `mach.spilling`: right before an instruction with a fixed operand (`div`'s dividend in `rax`, a shift count in `rcx`) or a two-address operand that stays live, the block jumps to a fresh continuation that takes these operands; the fixed copies are wrapped in `mach.in`.
@@ -218,7 +218,7 @@ Spilling:
 - Loop exits are detected by comparing loop depths, so an edge between two sibling loops of equal depth gets no penalty.
 - An irreducible loop takes the MaxLive of all its blocks, as its headers form one SCC of siblings in the late `Nest`.
 - Admitting live-through values at a loop header uses the loop's MaxLive before spilling, which can still force a reload at the end of the latch.
-- The spiller computes no CFG: it walks the unit's subtree of `FunPhase::nest` in pre-order with siblings in `Nest::Node::topo` order, takes loop headers, depths, and membership from the Nest, and records the predecessors as it walks.
+- The spiller computes no CFG and keeps no predecessors: it walks the unit's subtree of `FunPhase::nest` in pre-order with siblings in `Nest::Node::topo` order, takes loop headers, depths, membership, and the block a block is nested in from the Nest, and summarizes next uses backward and registers passed forward per jump target.
   Its Fpr pass maps the blocks that the Gpr pass rebuilt back to their Nest nodes.
 - A unit of its own (a closed `Cn` that several units jump to) builds its own frame, like an internal function.
 - The spiller caps the pressure at a call of a known unit like at an ABI call (`k − 9` general-purpose values, no float), although its clobber set may be smaller: IPRA saves copies and callee-saved saves, but no spills yet.

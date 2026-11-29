@@ -9,3 +9,5 @@
 - `core::mem_def` only looks at a value and its direct projections: a memory is never nested deeper, and descending further would unfold a recursive type forever.
 - C interop: C `T*` parameters are element pointers `mem.Ptr0 T` (pass `mem.decay p`), and memory of unknown length is `mem.assume (p, n)`.
 - `Scheduler` stays in libmim, since `ll`, `mem.add_mem`, and `mach.schedule` use it and plugins never link each other.
+- Gap: `mem.free_locals` was seen to `free` an allocation too early; there is no reproducer yet.
+  Ruled out so far: the Nest placement (Late moves the `free` in `lit/mem/free_locals.mim` later, not earlier) and a closed join receiving the pointer (escape analysis treats the hand-over as escaping).

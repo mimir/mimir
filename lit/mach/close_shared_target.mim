@@ -1,4 +1,4 @@
-// RUN: not %mim %s -X x86:k=14 -o - 2>&1 | %FileCheck %s
+// RUN: (! %mim %s -X x86:k=14 -o - 2>&1) | %FileCheck %s
 
 plugin compile;
 plugin mem;

@@ -19,11 +19,12 @@ private:
 };
 
 /// Spills and reloads until at most `k` values of each register class are live at every point of a scheduled function.
-/// This is Belady's MIN per block with global next-use distances (Braun & Hack, CC 2009).
+/// This is Belady's MIN per block with global next-use distances (Braun & Hack, CC 2009), summarized per block.
+/// A jump reads its target's distances and tells the target which arguments it passes in registers.
 /// A value is spilled right after its definition, and only if it is reloaded somewhere or flows into a memory φ.
 /// A parameter that is not in a register at the entry of its block becomes a memory φ of the type Target::spill_type.
 /// Expects the output of Close: a reload is a new version within its block, and a jump passes the current one.
-/// A block with a single predecessor starts from the versions at the end of it.
+/// A block nested in the one block that jumps to it starts from the versions at the end of that block.
 /// `k` is `-X <backend>:k=<n>` or the number of allocatable registers of a class.
 class Spilling : public FunPhase {
 public:
