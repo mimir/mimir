@@ -41,14 +41,16 @@ const App* Target::untie(const App* insn, const DefSet& after, const Def* phi) c
     if (!insn::commutes(id) && id != Annex::Base<sub>) return nullptr;
     auto& w     = insn->world();
     auto m      = insn->callee()->as<App>()->arg();
-    auto [a, b] = insn->arg()->projs<2>();
+    auto [x, y] = insn->arg()->projs<2>();
+    auto a      = unview(x);
+    auto b      = unview(y);
     auto live   = after.contains(a);
     // Overwrite `b` instead, which dies here.
     auto onto_b = !Lit::isa(b) && b != a && !after.contains(b) && (live || (b == phi && a != phi));
     auto as     = [&](const Def* annex) {
         return w.call<mach::sched>(w.app(annex, f->as<App>()->arg()), m, insn->arg())->as<App>();
     };
-    if (onto_b && insn::commutes(id)) return w.call<mach::sched>(f, m, w.tuple({b, a}))->as<App>();
+    if (onto_b && insn::commutes(id)) return w.call<mach::sched>(f, m, Defs{y, x})->as<App>();
     if (onto_b && id == Annex::Base<sub>) return as(w.annex<rsub>());
     if (live && id == Annex::Base<imul> && Lit::isa(b)) return as(w.annex<imul3>());
     if (live && id == Annex::Base<add>) return as(w.annex<add3>());

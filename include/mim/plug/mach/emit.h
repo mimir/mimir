@@ -112,9 +112,9 @@ protected:
         if (auto r = fe::lookup(regs_, def)) return *r;
         def->blame("{} backend: `{}` has no register", backend(), def).bail();
     }
-    /// The register of the operand @p def, a Target::in.
+    /// The register of the operand @p def, a Target::in, possibly under a Target::is_view.
     size_t use_reg(const Def* def) const {
-        if (Target::is_in(def)) return Target::in_reg(def);
+        if (auto in = Target::unview(def); Target::is_in(in)) return Target::in_reg(in);
         if (Lit::isa(def)) def->blame("{} backend: literal `{}` cannot be an operand here", backend(), def).bail();
         def->blame("{} backend: `{}` is not in a register", backend(), def).bail();
     }
@@ -205,6 +205,7 @@ private:
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     LamMap<Lam*> forward_;
     bool inlining_    = false; ///< Is a block being emitted in place of a jump to it?
+    bool fell_        = false; ///< Did the last block fall through to the next one, which then keeps the flags?
     Lam* next_        = nullptr;
     const Def* flags_ = nullptr; ///< The result of the instruction that set the flags.
 };

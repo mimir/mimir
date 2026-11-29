@@ -22,6 +22,7 @@ Gen::Gen(World& world, flags_t annex)
                     .reg_imm  = Annex::base<reg_imm>(),
                     .reg_sh   = Annex::base<reg_sh>(),
                     .scaled   = Annex::base<scaled>(),
+                    .zx       = Annex::base<zx>(),
                     .imm      = Annex::base<imm>(),
                     .lit      = Annex::base<mach::lit>(),
                     .commutes = Annex::base<commutes>(),

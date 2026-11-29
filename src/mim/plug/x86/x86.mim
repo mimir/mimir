@@ -244,6 +244,10 @@ axm movzx: [s: Nat] → [d: Nat] → Idx s → Idx d, normalize_movzx;
 axm movsx: [s: Nat] → [d: Nat] → Idx s → Idx d, normalize_movsx;
 axm trunc: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_trunc;
 ///
+/// `zero x` is `x` with the bits of its register above `s` cleared, as `mach.zext` expects.
+///
+axm zero: {s: Nat} → Idx s → Idx s;
+///
 /// ### Comparisons
 ///
 /// `cmp r, r/imm` and `test r, r/imm`.

@@ -230,10 +230,11 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     auto axm  = std::get<0>(Axm::get(f));
     auto id   = axm->base();
     auto keep = id == Annex::Base<mov> || id == Annex::Base<lea> || id == Annex::Base<add3> || id == Annex::Base<movzx>
-             || id == Annex::Base<movsx> || id == Annex::Base<cc> || id == Annex::Base<cmovcc>
-             || id == Annex::Base<fmov> || id == Annex::Base<fadd> || id == Annex::Base<fsub> || id == Annex::Base<fmul>
-             || id == Annex::Base<fdiv> || id == Annex::Base<fsqrt> || id == Annex::Base<fabs> || id == Annex::Base<i2f>
-             || id == Annex::Base<f2i> || id == Annex::Base<f2u> || id == Annex::Base<f2f>;
+             || id == Annex::Base<zero> || id == Annex::Base<movsx> || id == Annex::Base<cc>
+             || id == Annex::Base<cmovcc> || id == Annex::Base<fmov> || id == Annex::Base<fadd>
+             || id == Annex::Base<fsub> || id == Annex::Base<fmul> || id == Annex::Base<fdiv>
+             || id == Annex::Base<fsqrt> || id == Annex::Base<fabs> || id == Annex::Base<i2f> || id == Annex::Base<f2i>
+             || id == Annex::Base<f2u> || id == Annex::Base<f2f>;
     if (!keep) clobber_flags();
 
     auto binary = [&](std::string_view mnemonic) {
@@ -270,9 +271,6 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto wd = width(res->type());
         auto rs = use_reg(x);
         auto rd = def_reg(res);
-        auto ex = Target::strip(x)->isa<Extract>();
-        // `emit` loads an 8- or 16-bit value zero-extended already.
-        if (kind == 'z' && ws < 32 && ex && Axm::isa<load>(ex->tuple())) ws = 32;
         if (ws < wd && !(kind == 'z' && ws == 32))
             line("mov{}{}{} {}, {}", kind, suffix(ws), suffix(wd), name(rs, ws), name(rd, wd));
         else if (ws < wd)
@@ -294,6 +292,16 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     else if (id == Annex::Base<mov>) {
         if (!Lit::isa(x)) x->blame("{} backend: `x86.mov` of `{}`, which is no literal", backend(), x).bail();
         mov_imm(Reg{def_reg(res), Target::Gpr}, x);
+    } else if (id == Annex::Base<zero>) {
+        auto w  = width(x->type());
+        auto rs = use_reg(x);
+        auto rd = def_reg(res);
+        if (w < 32)
+            line("movz{}l {}, {}", suffix(w), name(rs, w), name(rd, 32));
+        else if (w == 32)
+            line("movl {}, {}", name(rs, 32), name(rd, 32));
+        else if (rs != rd)
+            line("movq {}, {}", name(rs, 64), name(rd, 64));
     } else if (id == Annex::Base<lea>) {
         line("leaq {}, {}", addr(x), name(def_reg(res), 64));
     } else if (id == Annex::Base<imul3>) {
@@ -427,10 +435,6 @@ void Emitter::ucomi(size_t sub, nat_t w, std::string_view src, size_t a, size_t 
 void Emitter::unary(flags_t id, std::string_view src, nat_t ws, const Def* res) {
     auto wr  = width(res->type());
     auto dst = def_reg(res);
-    if (id == Annex::Base<movzx>) {
-        if (ws == 32) return line("movl {}, {}", src, name(dst, 32));
-        return line("movz{}l {}, {}", suffix(ws), src, name(dst, 32));
-    }
     if (id == Annex::Base<movsx>)
         return line("movs{}{} {}, {}", suffix(ws), suffix(wide(wr)), src, name(dst, wide(wr)));
     if (id == Annex::Base<fsqrt>) return line("sqrt{} {}, {}", fsz(wr), src, xmm(dst));
@@ -445,7 +449,7 @@ void Emitter::unary(flags_t id, std::string_view src, nat_t ws, const Def* res) 
 void Emitter::step(const App* app) {
     if (Axm::isa<mach::sched>(app)) return insn(app->proj(2, 1), Target::sched_insn(app), app->arg());
 
-    auto ext = Axm::isa<rm1>(app) && (insn::op(app) == Annex::Base<movzx> || insn::op(app) == Annex::Base<movsx>);
+    auto ext = Axm::isa<rm1>(app) && insn::op(app) == Annex::Base<movsx>;
     if (!ext && !Axm::isa<load>(app) && !Axm::isa<store>(app) && !Axm::isa<fload>(app) && !Axm::isa<fstore>(app))
         clobber_flags();
 

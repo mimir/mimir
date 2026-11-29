@@ -382,6 +382,9 @@ const Def* ISel::selected(const Def* def) {
 
 const Def* ISel::hole(const Def* def, Want want) {
     if (auto alt = choice(def); alt && alt->rule) return convert(select(def), alt->rule->type, want);
+    // The value of a memory operation has the non-terminal of the operation's rule.
+    if (auto app = key(def); app != def)
+        if (auto alt = choice(app); alt && alt->rule) return convert(rewrite(def), alt->rule->type, want);
     return convert(rewrite(def), leaf_ty(def), want);
 }
 

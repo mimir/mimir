@@ -18,6 +18,8 @@
 #include <mim/plug/math/math.h>
 #include <mim/plug/refly/refly.h>
 
+#include "mim/plug/mach/mach.h"
+
 namespace mim::plug::mach {
 
 using rules::Ref;
@@ -220,11 +222,12 @@ private:
     }
 
     size_t num_metas() const { return metas_.size(); }
-    /// The meta variable @p def is, under its markers.
+    /// The meta variable @p def is, under its markers and a `mach.zext`, which reads its register.
     std::optional<size_t> meta(const Def* def) const {
         for (;;) {
             auto [axm, curry, _] = Axm::get(def);
-            if (!axm || curry != 0 || axm->plugin() != gen_.isel_id()) break;
+            if (!axm || curry != 0 || (axm->plugin() != gen_.isel_id() && axm->flags() != Annex::base<mach::zext>()))
+                break;
             def = def->as<App>()->arg();
         }
         if (auto i = fe::lookup(meta_ids_, def)) return *i;
@@ -271,6 +274,9 @@ Ty Table::nonterminal(const Rule* rule, const Def* type) const {
 }
 
 Ty Table::type(const Rule* rule) const {
+    auto rhs = rule->rhs();
+    if (auto t = rhs->isa<Tuple>(); t && t->num_ops() == 2 && core::isa_mem(t->op(0))) rhs = t->op(1);
+    if (isa_marker(gen_.annexes().zx, rhs)) return Ty::Zx;
     auto type = rule->rhs()->type();
     if (type->num_projs() == 2 && Axm::isa<core::M>(type->proj(2, 0))) type = type->proj(2, 1);
     return nonterminal(rule, type);
@@ -352,7 +358,8 @@ void Table::add(const Rule* rule, const Var* param) {
     marks_.clear();
     auto lhs    = rule->lhs();
     auto mapped = u32(-1);
-    if (var_ && lhs == var_) {
+    auto zx     = isa_marker(gen_.annexes().zx, lhs);
+    if (var_ && (lhs == var_ || (zx && zx->arg() == var_))) {
         auto from = var_->type();
         if (!Idx::isa(from) && classify(from) == Want::Reg)
             rule->blame("{}: the meta variable of conversion `{}` must be a register or a non-terminal", gen_.isel(),
@@ -366,7 +373,9 @@ void Table::add(const Rule* rule, const Var* param) {
         conversions_.emplace_back(Conversion{.name  = rule->sym().str(),
                                              .rho   = std::format("{} ↝ {}", rule->dom(), rule->codom()),
                                              .cost  = cost(rule->rhs()),
-                                             .from  = literal ? Ty::Lit : nonterminal(rule, from),
+                                             .from  = literal ? Ty::Lit
+                                                    : zx      ? Ty::Zx
+                                                              : nonterminal(rule, from),
                                              .to    = type(rule),
                                              .rhs   = node(rule->rhs()),
                                              .arity = num_metas()});
@@ -498,6 +507,8 @@ u32 Table::node_(const Def* def) {
     if (auto ri = isa_marker(a.reg_imm, def)) return widened(ri->arg(), Want::RegImm);
     if (auto rs = isa_marker(a.reg_sh, def)) return widened(rs->arg(), Want::RegSh);
     if (auto scaled = isa_marker(a.scaled, def)) return marked(scaled->arg(), Want::Scaled);
+    if (auto zx = isa_marker(a.zx, def))
+        return meta_ids_.contains(zx->arg()) ? marked(zx->arg(), Want::Zx) : node(zx->arg());
     if (auto axm = def->isa<Axm>()) return make({Kind::Axm, axm->flags(), {}}, axm->sym().str());
     if (auto lit = def->isa<Lit>()) return make({Kind::Lit, lit->get(), {node(lit->type())}});
     if (def->isa<Nat>()) return make({Kind::Nat, 0, {}});

@@ -13,6 +13,8 @@
   `mach.legalize` then rejects a call of such a declaration whose argument stays a type-level `Nat` (`lit/btensor/init.mim`).
 - `Legalize` short-circuits a branch on `core.bit2.or`/`and` into one branch per operand, so isel branches on each comparison's flags instead of `setcc`/`or`/`test`; every duplicated edge gets its own wrapper.
   It also sets every filter to `ff`: a later rewrite would otherwise inline a `tt`-filtered block into such a wrapper and give that block's targets a second predecessor.
+- `zext d v` is a view like `in`: no instruction, no register of its own, a use of `v`; `Target::strip`/`unview` see through it, `Constraint::ops` are its `v`, and `Emitter::use_reg` reads `v`'s register.
+  It is sound only where every register copy, spill, and reload moves all 64 bits, which the emitters do; a backend that moves less must not produce it.
 - After `legalize`, no `core.Ptr` is left: pointers are `I64` and memory goes through `load`/`store`, which isel must replace (`Target::is_lowered`).
 - After `mach.close`, every join is closed over its values, and every other block has a single predecessor and is nested in it, so liveness is one sweep over each tree of nested blocks; don't build analyses that propagate values across jumps.
   `mach.close` is the one place that computes liveness to a fixed point; a later phase that adds blocks must keep them closed or give them a single predecessor.

@@ -41,6 +41,13 @@ axm Spill: * → *;
 ///
 axm in: {n: Nat} → [r: Idx n] → {T: *} → T → T;
 ///
+/// ### zext
+///
+/// `zext d v` is `v` zero-extended to `Idx d`, where the register of `v` holds it zero-extended already, as after a load.
+/// Like `in`, it is no instruction: uses of it are uses of `v` in the register of `v`.
+///
+axm zext: {s: Nat} → [d: Nat] → Idx s → Idx d;
+///
 /// ## Instructions
 ///
 /// ### sched
