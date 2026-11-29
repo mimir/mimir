@@ -129,6 +129,16 @@ private:
 /// The parameters of @p lam without its return continuation.
 inline size_t num_params(Lam* lam) { return lam->num_vars() - (lam->ret_pi() ? 1 : 0); }
 
+/// Where the known() unit @p unit receives its parameters, given the registers @p regs that Color assigned to them.
+/// A parameter in a callee-saved register arrives in a free caller-saved one, so the callee clobbers only those.
+ParamRegs param_regs(const Target& target, Lam* unit, const DefMap<size_t>& regs);
+
+/// The convention of a known() unit: its param_regs() and the registers a call of it clobbers, all caller-saved.
+struct Conv {
+    ParamRegs params;
+    std::array<fe::Vector<bool>, Target::Num_Classes> clobbers;
+};
+
 /// The block that a call at the end of @p block returns to, if any.
 inline const Liveness::Block* call_cont(const Liveness& live, Lam* fun, const Liveness::Block& block) {
     auto term = block.lam->body()->as<App>();

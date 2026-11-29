@@ -34,6 +34,9 @@ inline fe::Vector<std::pair<size_t, std::optional<size_t>>> copies(const Constra
 /// The machine facts of a native backend that the phases of `mach` need.
 /// A value's class is `Flags` for `mach.Flags`, `Stack` for `mach.Spill T`, `Fpr` for `math.F pe`, and `Gpr` otherwise.
 /// A backend derives from it and adds its instructions, register file, ABI, and constraints.
+/// The register per parameter of a unit with a convention of its own, or none if it is unused.
+using ParamRegs = fe::Vector<std::optional<size_t>>;
+
 class Target : public mim::Target {
 public:
     /// The register classes; `Stack` values live in a spill slot and are unbounded.

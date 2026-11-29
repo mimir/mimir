@@ -44,10 +44,40 @@ inline fe::Vector<Lam*> units(const Nest& nest) {
     return res;
 }
 
+namespace detail {
+inline void find_unknowns(const Def* def, DefSet& done, LamSet& unknowns) {
+    if (def->isa<Var>() || def->is_ground() || !done.emplace(def).second) return;
+    if (auto app = def->isa<App>())
+        if (auto lam = app->callee()->isa_mut<Lam>()) {
+            find_unknowns(app->type(), done, unknowns);
+            find_unknowns(app->arg(), done, unknowns);
+            for (auto d : lam->deps())
+                find_unknowns(d, done, unknowns);
+            return;
+        }
+    if (auto lam = def->isa_mut<Lam>()) unknowns.emplace(lam);
+    for (auto d : def->deps())
+        find_unknowns(d, done, unknowns);
+}
+} // namespace detail
+
+/// The units of @p order that get a convention of their own instead of the ABI: neither external nor recursive, and
+/// only ever called or jumped to.
+inline LamSet known(World& world, const Nest& nest, fe::View<Lam*> order) {
+    auto done     = DefSet();
+    auto unknowns = LamSet();
+    for (auto mut : world.externals().muts())
+        detail::find_unknowns(mut, done, unknowns);
+    auto res = LamSet();
+    for (auto lam : order)
+        if (!lam->is_external() && !unknowns.contains(lam) && !nest[lam]->is_recursive()) res.emplace(lam);
+    return res;
+}
+
 /// A Phase over the units() of a scheduled world for one Target.
-class FunPhase : public Phase {
+class UnitPhase : public Phase {
 public:
-    FunPhase(World& world, flags_t annex, const Target& target)
+    UnitPhase(World& world, flags_t annex, const Target& target)
         : Phase(world, annex)
         , target_(target) {}
 
@@ -56,11 +86,14 @@ public:
     const fe::Vector<std::string>& target_args() { return driver().args(target_.name()); }
     /// The entries of all units; a jump to one of them leaves the current unit.
     const LamSet& units() const { return units_; }
+    /// The units with a convention of their own, see mach::known.
+    const LamSet& known() const { return known_; }
     /// The Nest whose root children are the units; a visited unit is still as it was at the start.
     const Nest& nest() const { return *nest_; }
 
 protected:
-    virtual void visit(Lam*) = 0;
+    /// Handles the units @p order, each before the units that call or jump to it.
+    virtual void compile(fe::View<Lam*> order) = 0;
 
 private:
     void start() final {
@@ -68,14 +101,30 @@ private:
         auto order = mach::units(nest);
         nest_      = &nest;
         units_     = LamSet(order.begin(), order.end());
-        for (auto lam : order)
-            visit(lam);
+        known_     = mach::known(world(), nest, order);
+        compile(order);
         nest_ = nullptr;
     }
 
     const Target& target_;
     LamSet units_;
+    LamSet known_;
     const Nest* nest_ = nullptr;
+};
+
+/// A UnitPhase that visits the units bottom-up.
+class FunPhase : public UnitPhase {
+public:
+    using UnitPhase::UnitPhase;
+
+protected:
+    virtual void visit(Lam*) = 0;
+
+private:
+    void compile(fe::View<Lam*> order) final {
+        for (auto lam : order)
+            visit(lam);
+    }
 };
 
 } // namespace mim::plug::mach

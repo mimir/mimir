@@ -53,7 +53,7 @@ std::string name(size_t r, const Def* type) {
 class Emitter : public mach::Emitter {
 public:
     Emitter(std::ostream& os, Emit& emit, Lam* fun)
-        : mach::Emitter(mach::Target::of(emit.driver()), os, emit, fun) {}
+        : mach::Emitter(emit.target(), os, emit, fun) {}
 
 private:
     /// The frame address @p off bytes above `sp`, also while push_slot() moved `sp` down.
@@ -93,7 +93,9 @@ private:
     void jmp(std::string_view label) final { line("b {}", label); }
     void branch_cc(size_t cc, std::string_view label) final { line("b.{} {}", ccs[cc], label); }
     void branch_if(size_t r, std::string_view label) final { line("cbnz w{}, {}", r, label); }
-    void call_insn(std::string_view sym, const std::array<size_t, Target::Num_Classes>&) final { line("bl {}", sym); }
+    void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>>) final {
+        line("bl {}", sym);
+    }
     void spill(Src src, const Def*, size_t i) final {
         if (src.imm) return line("str {}, {}", operand(src.imm, 64, Scratch2), slot(i));
         line("str {}{}, {}", wide(src.reg.cls), src.reg.num, slot(i));

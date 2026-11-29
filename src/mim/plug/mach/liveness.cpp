@@ -201,6 +201,35 @@ fe::Vector<const Liveness::Block*> layout(const Liveness& live) {
     return order;
 }
 
+ParamRegs param_regs(const Target& target, Lam* unit, const DefMap<size_t>& regs) {
+    auto n     = unit->num_vars();
+    auto res   = ParamRegs(num_params(unit));
+    auto taken = std::array<fe::Vector<bool>, Target::Num_Classes>{};
+    for (size_t c = 0; c != Target::Num_Classes; ++c)
+        taken[c].resize(target.num_regs(Target::Class(c)));
+
+    auto moved = fe::Vector<size_t>();
+    for (size_t i = 0; i != res.size(); ++i) {
+        auto x = unit->var(n, i);
+        if (auto r = fe::lookup(regs, x); r && !target.is_mem(x)) {
+            if (auto cls = target.cls(x); target.caller_saved(cls, *r))
+                res[i] = *r, taken[cls][*r] = true;
+            else
+                moved.emplace_back(i);
+        }
+    }
+    for (auto i : moved) {
+        auto cls = target.cls(unit->var(n, i));
+        auto& t  = taken[cls];
+        auto r   = size_t(0);
+        while (r != t.size() && (t[r] || !target.caller_saved(cls, r) || target.reserved(cls, r)))
+            ++r;
+        if (r == t.size()) unit->blame("{} backend: too many arguments are not supported yet", target.name()).bail();
+        res[i] = r, t[r] = true;
+    }
+    return res;
+}
+
 void rewrite_blocks(const Liveness& live, Rewriter& rw) {
     for (const auto& block : live.blocks()) {
         auto lam    = block.lam;

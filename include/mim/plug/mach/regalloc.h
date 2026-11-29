@@ -4,6 +4,7 @@
 
 #include <mim/plugin.h>
 
+#include "mim/plug/mach/liveness.h"
 #include "mim/plug/mach/phase.h"
 
 namespace mim::plug::mach {
@@ -49,6 +50,7 @@ private:
 /// Expects the output of Spilling and Constrain, so the interference graph is chordal.
 /// Removes chain instructions whose results are all dead, so its instruction implies the register of any unused result.
 /// A checker verifies the assignment on a fresh Liveness.
+/// A known() unit gets a Conv, which its callers, colored after it, follow instead of the ABI.
 class Color : public FunPhase {
 public:
     using FunPhase::FunPhase;
@@ -59,6 +61,7 @@ private:
     std::ostream* dot();
 
     Out dot_;
+    LamMap<Conv> convs_;
 };
 
 } // namespace mim::plug::mach

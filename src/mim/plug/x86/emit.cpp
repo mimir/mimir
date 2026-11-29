@@ -89,7 +89,7 @@ nat_t width(const Def* type) {
 class Emitter : public mach::Emitter {
 public:
     Emitter(std::ostream& os, Emit& emit, Lam* fun)
-        : mach::Emitter(mach::Target::of(emit.driver()), os, emit, fun)
+        : mach::Emitter(emit.target(), os, emit, fun)
         , emit_(emit) {}
 
 private:
@@ -139,9 +139,9 @@ private:
         line("testb {}, {}", n, n);
         line("jne {}", label);
     }
-    void call_insn(std::string_view sym, const std::array<size_t, Target::Num_Classes>& num_args) final {
+    void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>> num_args) final {
         // A variadic callee reads the number of vector registers used from `al`.
-        line("movl ${}, %eax", num_args[Target::Fpr]);
+        if (num_args) line("movl ${}, %eax", (*num_args)[Target::Fpr]);
         line("call {}", sym);
     }
     void prologue(std::ostream& os) final;
