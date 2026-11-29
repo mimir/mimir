@@ -3,20 +3,12 @@
 #include <map>
 #include <memory>
 #include <ranges>
+#include <set>
 #include <stack>
 
 #include "mim/def.h"
 
 namespace mim {
-
-namespace detail {
-/// Like GIDLt, but the *nesting virtual root* is represented as a `nullptr` Def%, which must sort first.
-struct NullSafeDefGIDLt {
-    constexpr bool operator()(const Def* a, const Def* b) const noexcept {
-        return (a ? a->gid() : 0) < (b ? b->gid() : 0);
-    }
-};
-} // namespace detail
 
 /// Builds a nesting tree for all mutables/binders.
 /// Nest::Place::Early puts each mutable directly below the innermost binder of its free variables.
@@ -76,7 +68,7 @@ public:
         private:
             auto mut_nodes() { return mut2node_ | std::views::values; }
 
-            MutMap<Node*> mut2node_;
+            std::map<Def*, Node*, GIDLt<Def*>> mut2node_;
 
             friend class Nest;
         };
@@ -105,7 +97,7 @@ public:
             ///@}
 
         private:
-            GIDSet<Node*> nodes_;
+            std::set<Node*, GIDLt<Node*>> nodes_;
 
             friend class Nest;
         };
@@ -124,7 +116,7 @@ public:
         ///@}
 
         /// Strongly Connected Component.
-        using SCC = GIDSet<const Node*>;
+        using SCC = std::set<const Node*, GIDLt<const Node*>>;
         /// @name SCCs
         /// [SCCs](https://en.wikipedia.org/wiki/Strongly_connected_component) for all children dependencies.
         /// @note The Nest::root() cannot be is_mutually_recursive() by definition.
@@ -211,6 +203,8 @@ public:
     /// The innermost Node binding a free Var of @p def, or the root() if there is none.
     /// For a mutable in this Nest, that is its Node::inest.
     const Node* inest(const Def* def) const { return innermost(def); }
+    /// The Node%s top-down: a Node before its children, siblings in Node::topo order.
+    fe::Vector<const Node*> pre_order() const;
     ///@}
 
     /// @name Iterators
@@ -243,14 +237,21 @@ private:
     Users populate(bool transitive);
     Users sink(fe::View<Node*> entries);
     void post_order(Node*, GIDSet<Node*>& done, fe::Vector<Node*>& post, Users&);
+    void pre_order(const Node*, fe::Vector<const Node*>&) const;
     Node* make_node(Def*, Node* inest = nullptr);
     void calc_sibl_deps(Node*, fe::Vector<Node*>& path);
     void calc_SCCs(Node*);
     void calc_loops(const Users&);
 
+    struct NullSafeDefGIDLt {
+        constexpr bool operator()(const Def* a, const Def* b) const noexcept {
+            return (a ? a->gid() : 0) < (b ? b->gid() : 0);
+        }
+    };
+
     World& world_;
     Place place_;
-    std::map<Def*, std::unique_ptr<Node>, detail::NullSafeDefGIDLt> mut2node_;
+    std::map<Def*, std::unique_ptr<Node>, NullSafeDefGIDLt> mut2node_;
     Vars vars_;
     Node* root_;
 };

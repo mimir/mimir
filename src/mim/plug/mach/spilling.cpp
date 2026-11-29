@@ -184,11 +184,10 @@ void Spiller::next_uses() {
 bool Spiller::summarize(const Nest::Node* node) {
     auto changed = false;
     for (const auto& scc : node->topo() | std::views::reverse) {
-        auto nodes     = sorted(*scc);
-        auto recursive = nodes.front()->is_recursive();
+        auto recursive = (*scc->begin())->is_recursive();
         for (bool todo = true; todo;) {
             todo = false;
-            for (auto n : nodes)
+            for (auto n : *scc)
                 todo |= summarize(n);
             changed |= todo;
             todo &= recursive;

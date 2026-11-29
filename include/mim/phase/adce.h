@@ -39,7 +39,7 @@ private:
         DefVec join_args(Lam*, DefVec&) final;
 
         void finalize() final { find_unknowns(); }
-        bool needs_arg(Lam* lam, size_t i) final { return !is_dead(lam->tvar(i)); }
+        bool needs_targ(Lam* lam, size_t i) final { return !is_dead(lam->tvar(i)); }
         void reach(const Proxy*) final;
     };
 

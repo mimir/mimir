@@ -126,6 +126,19 @@ void Nest::post_order(Node* node, GIDSet<Node*>& done, fe::Vector<Node*>& post, 
     post.emplace_back(node);
 }
 
+fe::Vector<const Nest::Node*> Nest::pre_order() const {
+    auto res = fe::Vector<const Node*>();
+    pre_order(root_, res);
+    return res;
+}
+
+void Nest::pre_order(const Node* node, fe::Vector<const Node*>& res) const {
+    if (node->mut()) res.emplace_back(node);
+    for (const auto& scc : node->topo())
+        for (auto n : *scc)
+            pre_order(n, res);
+}
+
 Nest::Node* Nest::innermost(Node* res, Vars vars) const {
     for (auto fv : vars)
         if (auto n = node(fv->binder()); n && n->level() > res->level()) res = n;
@@ -269,12 +282,11 @@ bool Nest::Node::in_loop(const Node* header) const {
 }
 
 const Nest::Node* Nest::lca(const Node* n, const Node* m) {
-    while (n->level() > m->level())
-        n = n->inest();
-    while (m->level() > n->level())
-        m = m->inest();
-    while (n != m)
-        n = n->inest(), m = m->inest();
+    // clang-format off
+    while (n->level() > m->level()) n = n->inest();
+    while (m->level() > n->level()) m = m->inest();
+    while (n != m) n = n->inest(), m = m->inest();
+    // clang-format on
     return n;
 }
 

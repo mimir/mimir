@@ -472,7 +472,7 @@ std::pair<Lam*, DefVec> SEO::Analysis::known_call(const App* app) {
     return Super::known_call(app);
 }
 
-bool SEO::Analysis::needs_arg(Lam* lam, size_t i) {
+bool SEO::Analysis::needs_targ(Lam* lam, size_t i) {
     auto var = lam->tvar(i);
     return keep(lam, var, lattice(var));
 }

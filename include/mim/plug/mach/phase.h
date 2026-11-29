@@ -1,6 +1,5 @@
 #pragma once
 
-#include <algorithm>
 #include <ranges>
 
 #include <mim/driver.h>
@@ -20,17 +19,10 @@ void hook(Flags2Phases& phases) {
     });
 }
 
-/// The Node%s of @p scc in a deterministic order.
-inline fe::Vector<const Nest::Node*> sorted(const Nest::Node::SCC& scc) {
-    auto res = fe::Vector<const Nest::Node*>(scc.begin(), scc.end());
-    std::ranges::sort(res, {}, &Nest::Node::gid);
-    return res;
-}
-
 /// The closed `Cn`s with a body that get a convention of their own instead of the ABI.
 /// Such a function is neither external nor recursive, and only ever called or jumped to.
 /// Recursion also counts through other closed functions, so it takes the Nest of all of them.
-inline LamSet known(World& world) {
+inline LamSet known(World& world, fe::View<Def*> funs, const Nest& nest) {
     struct Unknowns : Analysis {
         Unknowns(World& world)
             : Analysis(world, "unknowns") {
@@ -39,12 +31,7 @@ inline LamSet known(World& world) {
         void unknown(Lam* lam) final { lams.emplace(lam); }
         LamSet lams;
     } unknowns(world);
-    auto funs = fe::Vector<Def*>();
-    world.for_each<Lam>(true, [&](Lam* lam) {
-        if (Lam::isa_mut_cn(lam)) funs.emplace_back(lam);
-    });
-    auto nest = Nest(world, funs, false, Nest::Place::Late);
-    auto res  = LamSet();
+    auto res = LamSet();
     for (auto fun : funs)
         if (auto lam = fun->as<Lam>(); !unknowns.lams.contains(lam) && !nest[lam]->is_recursive()) res.emplace(lam);
     return res;
@@ -67,13 +54,15 @@ public:
 protected:
     virtual void visit(Lam*) = 0;
     void start() override {
-        known_ = mach::known(world());
-        world().for_each<Lam>(
-            true,
-            [this](Lam* lam) {
-                if (Lam::isa_mut_cn(lam)) visit(lam);
-            },
-            true);
+        auto funs = fe::Vector<Def*>();
+        world().for_each<Lam>(true, [&](Lam* lam) {
+            if (Lam::isa_mut_cn(lam)) funs.emplace_back(lam);
+        });
+        auto nest = Nest(world(), funs, false, Nest::Place::Late);
+        known_    = mach::known(world(), funs, nest);
+        for (auto node : nest.pre_order() | std::views::reverse)
+            if (auto lam = node->mut()->isa<Lam>(); lam && lam->is_closed() && lam->is_set() && Lam::isa_mut_cn(lam))
+                visit(lam);
     }
 
 private:

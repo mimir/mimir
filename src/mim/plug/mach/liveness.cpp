@@ -56,7 +56,7 @@ void Liveness::order(const Nest::Node* node, const LamSet& reach, size_t parent)
         block.parent = std::exchange(parent, blocks_.size() - 1);
     }
     for (const auto& scc : node->topo())
-        for (auto n : sorted(*scc))
+        for (auto n : *scc)
             order(n, reach, parent);
 }
 

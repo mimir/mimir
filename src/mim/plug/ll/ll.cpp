@@ -224,19 +224,17 @@ void Emitter::finalize_impl() {
         }
     }
 
-    for (auto sep = ""; auto mut : schedule()) { // cached by Emitter::visit - recomputing it here doubled the work
-        if (auto lam = mut->isa_mut<Lam>()) {
-            if (!lam2bb_.contains(lam)) lam->blame(MIM_LL_BE "no basic block was emitted").bail();
-            auto& bb = lam2bb_[lam];
-            std::println(func_impls_, "{}{}:", sep, lam->unique_name());
-            sep = "\n";
+    for (auto sep = ""; auto lam : schedule()) {
+        if (!lam2bb_.contains(lam)) lam->blame(MIM_LL_BE "no basic block was emitted").bail();
+        auto& bb = lam2bb_[lam];
+        std::println(func_impls_, "{}{}:", sep, lam->unique_name());
+        sep = "\n";
 
-            ++tab;
-            for (const auto& part : bb.parts)
-                for (const auto& line : part)
-                    std::println(func_impls_, "{}{}", tab, line.str());
-            --tab;
-        }
+        ++tab;
+        for (const auto& part : bb.parts)
+            for (const auto& line : part)
+                std::println(func_impls_, "{}{}", tab, line.str());
+        --tab;
     }
 
     std::println(func_impls_, "}}\n"); // the blank line separates this function from the next
