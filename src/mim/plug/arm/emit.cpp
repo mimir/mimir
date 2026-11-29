@@ -175,14 +175,23 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         three("lsr", width(res->type()));
     else if (id == Annex::Base<sar>)
         three("asr", width(res->type()));
-    else if (id == Annex::Base<zext> || id == Annex::Base<sext>) {
-        auto ws   = width(x->type());
-        auto wd   = width(res->type());
-        auto rs   = use_reg(x);
-        auto rd   = def_reg(res);
-        auto mnem = id == Annex::Base<zext> ? "ubfx" : "sbfx";
+    else if (id == Annex::Base<sext>) {
+        auto ws = width(x->type());
+        auto wd = width(res->type());
+        auto rs = use_reg(x);
+        auto rd = def_reg(res);
         if (ws == 64) return move(Reg{rd}, Reg{rs});
-        line("{} {}, {}, #0, #{}", mnem, reg(rd, wd), reg(rs, wd), ws);
+        line("sbfx {}, {}, #0, #{}", reg(rd, wd), reg(rs, wd), ws);
+    } else if (id == Annex::Base<zero>) {
+        auto w  = width(x->type());
+        auto rs = use_reg(x);
+        auto rd = def_reg(res);
+        if (w < 32)
+            line("ubfx {}, {}, #0, #{}", reg(rd, 32), reg(rs, 32), w);
+        else if (w == 32)
+            line("mov {}, {}", reg(rd, 32), reg(rs, 32));
+        else
+            move(Reg{rd}, Reg{rs});
     } else if (id == Annex::Base<trunc>) {
         move(Reg{def_reg(res)}, Reg{use_reg(x)});
     } else if (id == Annex::Base<cmp>) {

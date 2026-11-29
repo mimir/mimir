@@ -20,7 +20,9 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 - The instructions are axioms typed over `Idx s` or `math.F pe`; AArch64 is three-address, so no operand is tied to a result and `Target::constraint` stays empty.
 - `mach.in r v` is `v` living in register `r` of the module `arm.reg`; it is no instruction and never on the chain.
 - A literal operand stays a literal in the IR: the emitter prints it as an immediate where the encoding has one and otherwise loads it with `ldr wD, =imm`/`ldr xD, =imm` into a scratch register.
-  So every hole of an `arm_isel` rule is a `Reg`, and the conversion `mov` of a literal into one is the identity at cost 0.
+  So every hole of an `arm_isel` rule is a `Reg` or a `Zx`, and the conversion `mov` of a literal into a `Reg` is the identity at cost 0.
+- A `Zx` is a register whose bits above its size are zero, which the no-instruction view `mach.zext d v` reads at a wider size: a load yields one (`ldrb`/`ldrh`/`ldr w` clear the rest of the register), `arm.zero` (`ubfx`, or `mov w, w`) makes one, and it is a register for free (`lit/arm/emit_zx.mim`).
+  `arm.zero` and `mach.zext` fold a literal, so a literal becomes a `Zx` through `mov` and `zero` for nothing.
 - `mach.slot n` reserves `n` frame bytes on the chain and yields their address; `mem.mslot` of a literal size becomes it in `mach.legalize`.
 
 ### The schedule is the `mem.M 0` chain
@@ -34,7 +36,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 - `arm.csel.<c> (flags, x, y)` yields `y` if `<c>` holds, else `x`, i.e. `(x, y)#cond`; the emitter prints the operands swapped, since `csel Rd, Rn, Rm` yields `Rn` on true.
 - `arm.cc` and `arm.csel` are families in hardware encoding order (`eq ne cs cc mi pl vs vc hi ls ge lt gt le al nv`), so a condition is a subtag rather than an operand.
 - `core.icmp` maps `e ne sl sle sg sge ul ule ug uge` onto `eq ne lt le gt ge cc ls hi cs`; the remaining predicates are rejected.
-- `cmp` reads whole `w` registers, but arithmetic leaves the upper bits of an `i8`/`i16` result undefined (only `ldrb`/`ldrh` zero-extend), so `icmp_ext` widens both operands of such a comparison with `zext` (`e`, `ne`, unsigned) or `sext` (signed); `zext`/`sext`/`trunc` fold a literal (`lit/arm/emit_cmp_narrow.mim`).
+- `cmp` reads whole `w` registers, but arithmetic leaves the upper bits of an `i8`/`i16` result undefined (only `ldrb`/`ldrh` zero-extend), so `icmp_zx` reads both operands of such a comparison as a `Zx` (`e`, `ne`, unsigned) and `icmp_sx` sign-extends them (signed); `sext`/`trunc` fold a literal (`lit/arm/emit_cmp_narrow.mim`).
 - A select is `csel.ne (cmp (c, 0), x, y)`; `arm.csel`'s normalizer turns it into `csel.<c> (f, x, y)` if `c` is `cc.<c> f`.
 
 ### Register assignment
@@ -52,7 +54,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 - AArch64 scalar FP has no memory operand, so no rule folds a load, and `mem.load`/`mem.store` of a float are `arm.fload`/`arm.fstore`.
 - `arm.fcmp` sets `NZCV` like `arm.cmp`, and each `math.cmp` predicate is an isel rule onto one `arm.cc` (`l` is `mi`, `ug` is `hi`, …); only `ne` (`mi` or `gt`) and `ue` (`eq` or `vs`) take two and an `orr`.
 - A float select is `fcsel.ne (cmp (c, 0), x, y)`, which shares `arm.csel`'s normalizer, so a select on an integer or float comparison is one compare and one `fcsel`, and a branch on one is a `b.<c>`.
-- `arm.i2f`/`arm.u2f`/`arm.f2i`/`arm.f2u` take `i32` and `i64`; `i8` and `i16` go through a `w` register with `sbfx`/`ubfx` or a truncation.
+- `arm.i2f`/`arm.u2f`/`arm.f2i`/`arm.f2u` take `i32` and `i64`; `i8` and `i16` go through a `w` register as a `Zx`, with `sbfx`, or by a truncation.
 
 ### Frame
 
@@ -73,7 +75,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 Done:
 
 - `arm` plugin (`src/mim/plug/arm/`), with `ll.drop_hints`, `mem.add_mem`, `core.legalize_dyn_idx`, `mach.legalize`, `arm.isel`, `mach.schedule`, `mach.close`, `mach.regalloc`, and `arm.emit` at the end of the default pipeline in `opt.mim`; `mach.live` prints `Liveness` (`-X arm:live=<file>`).
-- `arm.mim`: the modules `reg` (`x0`…`x30`) and `fpr` (`d0`…`d31`), `load`, `store`, `add`/`sub`/`and`/`or`/`xor`/`mul`, `madd`, `shl`/`shr`/`sar`, `udiv`/`sdiv`, `zext`/`sext`/`trunc`, `cmp`, the families `cc`, `csel`, and `fcsel`, `fmov`, `fload`/`fstore`, `fadd`/`fsub`/`fmul`/`fdiv`, `fsqrt`/`fabs`, `fcmp`, `i2f`/`u2f`/`f2i`/`f2u`/`f2f`, and the phases `isel` and `emit`.
+- `arm.mim`: the modules `reg` (`x0`…`x30`) and `fpr` (`d0`…`d31`), `load`, `store`, `add`/`sub`/`and`/`or`/`xor`/`mul`, `madd`, `shl`/`shr`/`sar`, `udiv`/`sdiv`, `zero`, `sext`/`trunc`, `cmp`, the families `cc`, `csel`, and `fcsel`, `fmov`, `fload`/`fstore`, `fadd`/`fsub`/`fmul`/`fdiv`, `fsqrt`/`fabs`, `fcmp`, `i2f`/`u2f`/`f2i`/`f2u`/`f2f`, and the phases `isel` and `emit`.
 - `arm_isel.mim` (`src/mim/plug/arm_isel/`) holds the rules: `core.wrap` (add/sub/mul/shl), `core.bit2` (and/or/xor, and nand/nor/nxor with an `eor`), `core.shr`, `madd` for a sum with a sole product, `core.div` (quotient and remainder via a `mul` and a `sub`), `core.rem` by a literal, `core.icmp`, `core.conv`, an integer `core.bitcast`, `mem.load`/`mem.store` of integers, and a select `(x, y)#c`.
   The float module converts `math`'s arithmetic, unary operations, comparisons, loads/stores, selects, and integer↔float conversions into the `arm` axioms, and `fmov` turns a float literal into a register.
   `arm.isel` is `mach::ISel` over them; anything else in `core`/`mem`/`math` is an error naming the axiom.
@@ -82,7 +84,7 @@ Done:
 - `arm.emit` (`emit.cpp`) writes GAS AArch64 syntax to `<world>.s` (`-X arm:o=<file>`) on top of `mach::Emitter`, and tracks which result the flags hold so a clobbered condition is an error.
   Literal materialization is `ldr wD, =imm`/`ldr xD, =imm` (a GAS pseudo-instruction that clang's integrated assembler resolves through a literal pool), and a float literal is an `fmov` immediate or goes through a general-purpose register.
 - On an Apple host the output is Mach-O (`Target::format`): external symbols take the `_` prefix, local labels the `L` prefix, and `mach::Emitter`/`AsmEmit` omit the ELF `.type`, `.size`, and `.note.GNU-stack` directives.
-- Tests: `lit/arm/emit_arith.mim` (arithmetic, literals, shifts, remainder, bitcast), `lit/arm/emit_cf.mim` (a loop with a parameter swap, a branch condition, a select, a call), `lit/arm/emit_mem.mim` (slot, store, load, a pointer argument), `lit/arm/emit_float.mim` (float arithmetic on both formats, the three literal forms, conversions including `i8`/`i16`, a load/store, `fcsel` on a `Bool` and fused with an integer or float comparison), `lit/arm/emit_float_cmp.mim` (the condition code of each `math.cmp` predicate, including NaN), `lit/arm/emit_float_call.mim` (float and mixed arguments across a call, the swap through `d31`, a float in a saved `d8`–`d15` across a call), `lit/arm/isel_fold.mim` (`madd`, a shared product, `nand`), `lit/arm/emit_cmp_narrow.mim` (an `i8` comparison widened per signedness), `lit/arm/spill.mim` (spills and memory φs at `k = 2`).
+- Tests: `lit/arm/emit_arith.mim` (arithmetic, literals, shifts, remainder, bitcast), `lit/arm/emit_cf.mim` (a loop with a parameter swap, a branch condition, a select, a call), `lit/arm/emit_mem.mim` (slot, store, load, a pointer argument), `lit/arm/emit_float.mim` (float arithmetic on both formats, the three literal forms, conversions including `i8`/`i16`, a load/store, `fcsel` on a `Bool` and fused with an integer or float comparison), `lit/arm/emit_float_cmp.mim` (the condition code of each `math.cmp` predicate, including NaN), `lit/arm/emit_float_call.mim` (float and mixed arguments across a call, the swap through `d31`, a float in a saved `d8`–`d15` across a call), `lit/arm/isel_fold.mim` (`madd`, a shared product, `nand`), `lit/arm/emit_cmp_narrow.mim` (an `i8` comparison widened per signedness), `lit/arm/emit_zx.mim` (a load with several users widened without a `ubfx`), `lit/arm/spill.mim` (spills and memory φs at `k = 2`).
   They check the emitted assembly with FileCheck only.
   The shared `%if native` RUN lines in `lit/` compile, assemble, and run the same backend on an AArch64 host.
   By hand, all 48 programs of the `x86` allowlist that link without libc (plus `atoi`) give the same exit code under `qemu-aarch64` as natively on `x86`, also at `k = 3` and `k = 2`; the float tests were run the same way under `qemu-aarch64` with a hand-written `_start`, but not yet since `fcsel`, the flag-based `fcmp`, the `fmov` immediates, the `i8`/`i16` conversions, and the callee-saved `d` registers.
@@ -105,6 +107,8 @@ Known gaps and bugs, as of 2026-11-29:
   No allowlist test passes either to C yet.
 - At most eight arguments per call or entry; a `csel` with both operands literal uses both scratch registers.
 - A conversion or bitcast only has rules between the register sizes `i1`, `i8`, `i16`, `i32`, `i64`.
+- Only a load and `arm.zero` yield a `Zx`; a `cset` writes `0`/`1` to a whole `w` register but still gets a `ubfx` before a widening.
+- A literal in a `Zx` hole costs nothing after folding, but the conversion chain `mov`, `zero` prices it like a `zero` (2); every alternative pays the same, so no selection changes yet.
 - The scheduler leaves a dead copy of a branch's `cmp` behind (the same rematerialization as `x86`), which `mach.regalloc`'s pruning removes.
 - `lit/arm/` only checks assembly with FileCheck; the shared allowlist's `%if native` runs need an AArch64 host, and a cross run (`qemu-aarch64`) is still manual.
 - `arm.reg`, `arm.fpr`, `arm.cc`, `arm.csel`, and `arm.fcsel` must stay in hardware encoding order; C++ reads registers and condition codes off the subtag and nothing checks it.

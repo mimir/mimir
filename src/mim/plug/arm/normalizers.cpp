@@ -26,7 +26,7 @@ const Def* fuse_cc(const Def* type, const Def* arg) {
 
 } // namespace
 
-const Def* normalize_zext(const Def* type, const Def*, const Def* x) { return mach::fold_ext(type, x, false); }
+const Def* normalize_zero(const Def* type, const Def*, const Def* x) { return mach::fold_ext(type, x, false); }
 const Def* normalize_sext(const Def* type, const Def*, const Def* x) { return mach::fold_ext(type, x, true); }
 const Def* normalize_trunc(const Def* type, const Def*, const Def* x) { return mach::fold_ext(type, x, false); }
 
