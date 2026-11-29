@@ -227,7 +227,8 @@ e.g. `let (m, x) = mach.sched x86.add m (a, b)`.
 The backend phases do not work per function but per *unit* ([`mim::Units`](@ref mim::Units)): a root child of the late [`Nest`](@ref mim::Nest) (`Nest::Place::Late`) of all functions.
 
 - Each closed function is a unit; a closed `Cn` without a return continuation sinks into the only unit that jumps to it, or is a unit of its own if several units do.
-- `mach::UnitPhase` computes the units and the known units once per phase; the partition stays valid while each unit only changes within itself.
+- After `mach.close`, a join has no free variables of its function, so only its users say which unit it belongs to; that is why the partition comes from the whole World.
+- `mach::UnitPhase` computes the units and the known units once per phase; the partition stays valid while each unit only changes within itself (see [NestPhase](@ref phases_nest_phase)).
   Its subclass `mach::FunPhase` visits the units bottom-up, each before the units that call or jump to it; `mach::AsmEmit` emits them in the same order.
 - A jump to another unit or to a bodyless `Cn` passes its arguments like a call, drops the frame, and jumps to the symbol.
 - A unit that is neither external nor recursive and is only ever called or jumped to is *known*: it has no ABI but a convention of its own (`mach::Conv`).
@@ -248,7 +249,8 @@ The steps replace and add blocks within the unit, and each `mach::Liveness` orde
 ### Liveness
 
 `mach::Liveness` is a side table over one unit: its blocks with their chains and the blocks their terminators jump to, live-in and live-out sets, and the maximal pressure (MaxLive) per register class.
-The blocks come in pre-order of the unit's subtree of the Nest, so a block comes after the block it is nested in and one backward pass is exact; there are no predecessor lists.
+The blocks come in pre-order of `Nest(units, unit)`, the unit's own late Nest as it is now, so a block comes after the block it is nested in and one backward pass is exact; there are no predecessor lists.
+Its loop depths and loop headers are what the spiller works with.
 A value's class comes from its type: `math.F pe` is floating-point, `mach.Spill T` a stack slot, `mach.Flags` the flags, everything else general-purpose.
 A block parameter is defined at the block's entry and a jump uses its arguments, so parameters are the φs.
 
