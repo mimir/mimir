@@ -84,10 +84,10 @@ struct Rewrite {
     BuildFn build;
     u32 wants;
     u8 num_metas;
-    u32 swaps;     ///< The swaps of `match` that may yield another match.
-    u32 imm_swaps; ///< Those of `swaps` that only do if a RegImm or RegSh becomes an immediate.
-    u32 tied;      ///< The meta variables that a two-address instruction of the rhs overwrites.
-    u8 maps;       ///< `k + 1` if the rhs replaces cover `k` as a whole, or 0.
+    u32 swaps;      ///< The swaps of `match` that may yield another match.
+    u32 copy_swaps; ///< Those of `swaps` whose operands differ only as a RegImm or RegSh, which a literal never fills.
+    u32 tied;       ///< The meta variables that a two-address instruction of the rhs overwrites.
+    u8 maps;        ///< `k + 1` if the rhs replaces cover `k` as a whole, or 0.
 };
 
 /// The rewrites `rewrites[first, first + num)` with the root axiom @p flags; `roots` is sorted by it.

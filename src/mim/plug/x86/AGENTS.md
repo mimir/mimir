@@ -59,7 +59,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 - `x86.cc` and `x86.cmovcc` are families in hardware encoding order (`x86.cc.o` = 0, …, `x86.cc.g` = 15), so a code is a subtag rather than an operand: C++ compares `Axm::base()` and reads `Axm::sub()`.
 - `x86.cc.l: Flags → Bool` is `setcc` as a value and `jcc` as a branch condition.
-- `core.icmp` maps onto `x86.cc.<c> (x86.cmp (a, b))` for `e`, `ne`, `sl`, `sle`, `sg`, `sge`, `ul`, `ule`, `ug`, `uge`, and `mach.legalize` turns `core.ncmp` into the unsigned `core.icmp`: the rule family `icmp` of `x86_isel` takes the predicate and its condition code, and `icmp_swap` the converse code for the swapped operands, so a literal on either side becomes the immediate; the other predicates have no instance and are rejected for now.
+- `core.icmp` maps onto `x86.cc.<c> (x86.cmp (a, b))` for `e`, `ne`, `sl`, `sle`, `sg`, `sge`, `ul`, `ule`, `ug`, `uge`, and `mach.legalize` turns `core.ncmp` into the unsigned `core.icmp`: the rule family `icmp` of `x86_isel` takes the predicate and its condition code, and a literal is the immediate, as the `core.icmp` normalizer puts it right under the converse predicate; the other predicates have no instance and are rejected for now.
 
 ## Status
 
@@ -158,7 +158,7 @@ Done (on `feature/x86`):
   An `Alt` points to its row directly, and a hole has the row's `rules::Want`, whose `Param`/`Lit` never convert; the row's `rules::Ty` is the non-terminal of the replacement.
   One instruction is one rule per operand form (`alu`, `rm`); a family that takes the operation names a row after the root of its lhs (`alu(core.wrap.add)`).
   The marker `x86_isel.reg_imm x` (`reg_sh` for a shift count) makes a hole `RegImm` (`RegSh`): `append` resolves it to `Imm` (`Sh`) for a literal that fits and to `Reg` otherwise, so the register and the immediate form are one rule.
-  A swap that only yields another match with an immediate (`Rewrite::imm_swaps`) is dropped when the match has none.
+  A swap whose operands differ only as `RegImm`/`RegSh` (`Rewrite::copy_swaps`) is kept only if it saves a copy, since the normalizers put a literal right already.
   A rule that maps a cover's memory (an `rm` rule) requires the availability of the root's holes at the load whose memory the replacement takes over (`holds`).
   `root_of` says which rules a Def is a root for: those of its axiom if some rule has it as root, those of `0` if it is an Extract at a dynamic index; every other Def is no node.
   The generator puts the rules of a root next to each other and indexes them in `rules::roots`; a matcher does not check the root's axiom again.

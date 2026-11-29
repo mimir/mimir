@@ -384,7 +384,7 @@ const Def* fold(World& world, const Def* type, const Def*& a, const Def*& b, con
         }
     }
 
-    if (::mim::is_commutative(id) && Def::greater(a, b)) std::swap(a, b);
+    if (::mim::is_commutative(id) && Def::commute(a, b)) std::swap(a, b);
     return nullptr;
 }
 
@@ -417,10 +417,10 @@ const Def* fold(World& world, const Def* type, const Def*& a) {
 ///     a    op     b
 /// (x op y) op (z op w)
 ///
-/// (1)     la    op (lz op w) -> (la op lz) op w
-/// (2) (lx op y) op (lz op w) -> (lx op lz) op (y op w)
-/// (3)      a    op (lz op w) ->  lz op (a op w)
-/// (4) (lx op y) op      b    ->  lx op (y op b)
+/// (1) (x op ly) op     lb    -> x op (ly op lb)
+/// (2) (x op ly) op (z op lw) -> (x op z) op (ly op lw)
+/// (3) (x op ly) op      b    -> (x op b) op ly
+/// (4)      a    op (z op lw) -> (a op z) op lw
 /// ```
 template<class Id>
 const Def* reassociate(Id id, World& world, const Def* a, const Def* b) {
@@ -428,11 +428,11 @@ const Def* reassociate(Id id, World& world, const Def* a, const Def* b) {
 
     auto xy     = Axm::isa<Id>(id, a);
     auto zw     = Axm::isa<Id>(id, b);
-    auto la     = a->isa<Lit>();
+    auto lb     = b->isa<Lit>();
     auto [x, y] = xy ? xy->template args<2>() : std::array<const Def*, 2>{nullptr, nullptr};
     auto [z, w] = zw ? zw->template args<2>() : std::array<const Def*, 2>{nullptr, nullptr};
-    auto lx     = Lit::isa(x);
-    auto lz     = Lit::isa(z);
+    auto ly     = Lit::isa(y);
+    auto lw     = Lit::isa(w);
 
     // if we reassociate, we have to forget about nsw/nuw
     auto make_op = [&world, id](const Def* a, const Def* b) {
@@ -442,12 +442,23 @@ const Def* reassociate(Id id, World& world, const Def* a, const Def* b) {
             return world.call(id, Mode::none, Defs{a, b});
     };
 
-    if (la && lz) return make_op(make_op(a, z), w);             // (1)
-    if (lx && lz) return make_op(make_op(x, z), make_op(y, w)); // (2)
-    if (lz) return make_op(z, make_op(a, w));                   // (3)
-    if (lx) return make_op(x, make_op(y, b));                   // (4)
+    if (ly && lb) return make_op(x, make_op(y, b));             // (1)
+    if (ly && lw) return make_op(make_op(x, z), make_op(y, w)); // (2)
+    if (ly) return make_op(make_op(x, b), y);                   // (3)
+    if (lw) return make_op(make_op(a, z), w);                   // (4)
     return nullptr;
 }
+
+constexpr flags_t swap_bits(flags_t f, unsigned i, unsigned j) {
+    auto bi = (f >> i) & 1, bj = (f >> j) & 1;
+    return (f & ~((flags_t(1) << i) | (flags_t(1) << j))) | (bi << j) | (bj << i);
+}
+
+/// The predicate that holds for the swapped operands.
+constexpr icmp converse(icmp id) { return icmp(swap_bits(swap_bits(flags_t(id), 4, 3), 2, 1)); }
+constexpr ncmp converse(ncmp id) { return ncmp(swap_bits(flags_t(id), 2, 1)); }
+static_assert(converse(icmp::ul) == icmp::ug && converse(icmp::sle) == icmp::sge && converse(icmp::ne) == icmp::ne);
+static_assert(converse(ncmp::l) == ncmp::g && converse(ncmp::ge) == ncmp::le);
 
 template<class Id>
 const Def* merge_cmps(std::array<std::array<u64, 2>, 2> tab, const Def* a, const Def* b) {
@@ -482,7 +493,7 @@ template<nat id>
 const Def* normalize_nat(const Def* type, const Def* callee, const Def* arg) {
     auto& world = type->world();
     auto [a, b] = arg->projs<2>();
-    if (is_commutative(id) && Def::greater(a, b)) std::swap(a, b);
+    if (is_commutative(id) && Def::commute(a, b)) std::swap(a, b);
     auto la = Lit::isa(a);
     auto lb = Lit::isa(b);
 
@@ -513,14 +524,16 @@ const Def* normalize_nat(const Def* type, const Def* callee, const Def* arg) {
     if (lb) {
         if (*lb == 0) {
             switch (id) {
+                case nat::add: return a;                 // a + 0 = a
                 case nat::sub: return a;                 // a - 0 = a
+                case nat::mul: return b;                 // a * 0 = 0
                 case nat::div: return world.lit_nat_0(); // a / 0 = 0
                 case nat::rem: return a;                 // a % 0 = a
-                default: break;
             }
         }
         if (*lb == 1) {
             switch (id) {
+                case nat::mul: return a;                 // a * 1 = a
                 case nat::div: return a;                 // a / 1 = a
                 case nat::rem: return world.lit_nat_0(); // a % 1 = 0
                 default: break;
@@ -528,14 +541,13 @@ const Def* normalize_nat(const Def* type, const Def* callee, const Def* arg) {
         }
     }
 
-    // (c * x) / b = (c / b) * x and (c * x) % b = 0 if c % b == 0
+    // (x * c) / b = x * (c / b) and (x * c) % b = 0 if c % b == 0
     if (lb && *lb != 0 && (id == nat::div || id == nat::rem)) {
         if (auto m = Axm::isa(nat::mul, a)) {
-            const Def* marg = m->arg();
-            auto [c, x]     = marg->projs<2>();
+            auto [x, c] = m->args<2>();
             if (auto lc = Lit::isa(c); lc && *lc != 0 && *lc % *lb == 0) {
                 if (id == nat::rem) return world.lit_nat_0();
-                return world.call(nat::mul, Defs{world.lit_nat(*lc / *lb), x});
+                return world.call(nat::mul, Defs{x, world.lit_nat(*lc / *lb)});
             }
         }
     }
@@ -547,7 +559,7 @@ const Def* normalize_nat(const Def* type, const Def* callee, const Def* arg) {
 
     if (a == b) {
         switch (id) {
-            case nat::add: return world.call(nat::mul, Defs{world.lit_nat(2), a}); // a + a = 2 * a
+            case nat::add: return world.call(nat::mul, Defs{a, world.lit_nat(2)}); // a + a = a * 2
             case nat::sub: return world.lit_nat(0);                                // a - a = 0
             case nat::mul: break;
             case nat::div: break;                    // 0 / 0 = 0, so we cannot fold a / a = 1 symbolically
@@ -568,7 +580,8 @@ const Def* normalize_ncmp(const Def* type, const Def* callee, const Def* arg) {
     if (id == ncmp::f) return world.lit_ff();
 
     auto [a, b] = arg->projs<2>();
-    if (is_commutative(id) && Def::greater(a, b)) std::swap(a, b);
+    if (is_commutative(id) && Def::commute(a, b)) std::swap(a, b);
+    if (Lit::isa(a) && !Lit::isa(b)) return world.call(converse(id), Defs{b, a});
 
     if (a == b) {
         constexpr auto eq_mask = fe::to_underlying(ncmp::e) & 0xff;
@@ -604,6 +617,7 @@ const Def* normalize_icmp(const Def* type, const Def* c, const Def* arg) {
     if (auto result = fold<icmp, id>(world, type, a, b)) return result;
     if (id == icmp::f) return world.lit_ff();
     if (id == icmp::t) return world.lit_tt();
+    if (Lit::isa(a) && !Lit::isa(b)) return world.call(converse(id), Defs{b, a});
     if (a == b) {
         constexpr auto eq_mask = fe::to_underlying(icmp::e) & 0xff;
         if ((fe::to_underlying(id) & eq_mask) != 0) return world.lit_tt();
@@ -666,7 +680,7 @@ const Def* normalize_bit2(const Def* type, const Def* c, const Def* arg) {
     auto ls     = Lit::isa(s);
     // TODO cope with wrap around
 
-    if (is_commutative(id) && Def::greater(a, b)) std::swap(a, b);
+    if (is_commutative(id) && Def::commute(a, b)) std::swap(a, b);
 
     auto tab = make_truth_table(id);
     if (auto res = merge_cmps<icmp>(tab, a, b)) return res;
@@ -814,6 +828,8 @@ const Def* normalize_wrap(const Def* type, const Def* c, const Def* arg) {
             }
         }
 
+        if (*lb == 1 && id == wrap::mul) return a; // a * 1 -> a
+
         if (auto lm = Lit::isa(mode); lm && ls && *lm == 0 && id == wrap::sub)
             return world.call(wrap::add, mode, Defs{a, world.lit_idx(*ls, idx_sub(*ls, 0, *lb))}); // a - lb -> a + (0 - lb)
         else if (id == wrap::shl && width && *lb >= *width)
@@ -823,7 +839,7 @@ const Def* normalize_wrap(const Def* type, const Def* c, const Def* arg) {
     if (a == b) {
         switch (id) {
             case wrap::add:
-                if (ls && (*ls == 0 || *ls > 2)) return world.call(wrap::mul, mode, Defs{world.lit(type, 2), a}); // a + a -> 2 * a
+                if (ls && (*ls == 0 || *ls > 2)) return world.call(wrap::mul, mode, Defs{a, world.lit(type, 2)}); // a + a -> a * 2
                 break;
             case wrap::sub: return world.lit(type, 0);                                       // a - a -> 0
             case wrap::mul: break;

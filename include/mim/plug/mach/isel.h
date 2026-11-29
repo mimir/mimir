@@ -122,8 +122,7 @@ private:
     /// Appends the matches of @p rule rooted at @p root to @p alts.
     void append(const rules::Rewrite& rule, const Def* root, Alts& alts);
     /// Appends the match of @p rule rooted at @p root with the commuting nodes in @p swap swapped and yields its
-    /// copies. A swap of `imm_swaps` without an immediate only counts if it needs fewer copies than the @p rival
-    /// without it.
+    /// copies. A swap of `copy_swaps` only counts if it needs fewer copies than the @p rival without it.
     std::optional<u32>
     append(const rules::Rewrite& rule, const Def* root, u32 swap, std::optional<u32> rival, Alts& alts);
     /// The inner node the operand @p def of @p parent stands for, if nothing outside the match uses it.

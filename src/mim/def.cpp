@@ -556,6 +556,11 @@ bool Def::less   (const Def* a, const Def* b) { return cmp_<Cmp::L>(a, b); }
 bool Def::greater(const Def* a, const Def* b) { return cmp_<Cmp::G>(a, b); }
 // clang-format on
 
+bool Def::commute(const Def* a, const Def* b) {
+    if (Lit::isa(a) || Lit::isa(b)) return Lit::isa(a) && !Lit::isa(b);
+    return greater(a, b);
+}
+
 // clang-format off
 
 /*
