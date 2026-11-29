@@ -442,7 +442,11 @@ void Emitter::step(const App* app) {
         auto [_, p] = app->args<2>();
         auto res    = app->proj(2, 1);
         auto w      = width(res->type());
-        line("mov{} {}, {}", suffix(w), addr(p), name(def_reg(res), w));
+        // A load into a partial register would merge with its stale upper bits.
+        if (w < 32)
+            line("movz{}l {}, {}", suffix(w), addr(p), name(def_reg(res), 32));
+        else
+            line("mov{} {}, {}", suffix(w), addr(p), name(def_reg(res), w));
         return;
     }
 
