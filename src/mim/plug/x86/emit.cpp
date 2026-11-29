@@ -53,6 +53,8 @@ constexpr size_t Fcmp_T                                                         
 size_t log_bytes(nat_t w) { return std::countr_zero(w / 8); }
 std::string_view name(size_t r, nat_t w) { return names[r][log_bytes(w)]; }
 char suffix(nat_t w) { return "bwlq"[log_bytes(w)]; }
+/// An 8- or 16-bit write would merge with the stale upper bits, so whatever ignores them writes 32 bits.
+nat_t wide(nat_t w) { return std::max<nat_t>(w, 32); }
 std::string xmm(size_t r) { return std::format("%xmm{}", r); }
 /// The single/double suffix of a floating-point mnemonic.
 std::string_view fsz(nat_t w) { return w == 64 ? "sd" : "ss"; }
@@ -98,6 +100,10 @@ private:
     }
     /// An operand that is a register or an immediate.
     std::string src(const Def* def, nat_t w) const;
+    /// src() of a register at wide() width.
+    std::string wide_src(const Def* def, nat_t w) const {
+        return Lit::isa(def) ? imm(def, w) : std::string(name(use_reg(def), wide(w)));
+    }
     std::string imm(const Def* lit, nat_t w) const;
     std::string addr(const Def*) const;
     /// A 16-byte constant in the `.rodata` pool, by its two halves.
@@ -235,17 +241,19 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto w      = width(res->type());
         auto dst    = def_reg(res);
         assert(use_reg(a) == dst);
-        line("{}{} {}, {}", mnemonic, suffix(w), src(b, w), name(dst, w));
+        line("{}{} {}, {}", mnemonic, suffix(wide(w)), wide_src(b, w), name(dst, wide(w)));
     };
     auto shift = [&](std::string_view mnemonic) {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());
         auto dst    = def_reg(res);
         assert(use_reg(a) == dst);
+        // Only `shl` leaves the low bits independent of the upper ones.
+        auto wd = mnemonic == "shl" ? wide(w) : w;
         if (auto l = Lit::isa(b))
-            line("{}{} ${}, {}", mnemonic, suffix(w), *l % w, name(dst, w));
+            line("{}{} ${}, {}", mnemonic, suffix(wd), *l % w, name(dst, wd));
         else
-            line("{}{} %cl, {}", mnemonic, suffix(w), name(dst, w));
+            line("{}{} %cl, {}", mnemonic, suffix(wd), name(dst, wd));
     };
     auto divide = [&](bool sign) {
         auto [a, b] = x->projs<2>();
@@ -262,6 +270,9 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto wd = width(res->type());
         auto rs = use_reg(x);
         auto rd = def_reg(res);
+        auto ex = Target::strip(x)->isa<Extract>();
+        // `emit` loads an 8- or 16-bit value zero-extended already.
+        if (kind == 'z' && ws < 32 && ex && Axm::isa<load>(ex->tuple())) ws = 32;
         if (ws < wd && !(kind == 'z' && ws == 32))
             line("mov{}{}{} {}, {}", kind, suffix(ws), suffix(wd), name(rs, ws), name(rd, wd));
         else if (ws < wd)
@@ -288,14 +299,14 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     } else if (id == Annex::Base<imul3>) {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());
-        line("imul{} {}, {}, {}", suffix(w), imm(b, w), name(use_reg(a), w), name(def_reg(res), w));
+        line("imul{} {}, {}, {}", suffix(wide(w)), imm(b, w), name(use_reg(a), wide(w)), name(def_reg(res), wide(w)));
     } else if (id == Annex::Base<rsub>) {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());
         auto dst    = def_reg(res);
         assert(use_reg(b) == dst);
-        line("neg{} {}", suffix(w), name(dst, w));
-        line("add{} {}, {}", suffix(w), src(a, w), name(dst, w));
+        line("neg{} {}", suffix(wide(w)), name(dst, wide(w)));
+        line("add{} {}, {}", suffix(wide(w)), wide_src(a, w), name(dst, wide(w)));
     } else if (id == Annex::Base<add3>) {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());
@@ -333,7 +344,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
                 line("popq {}", name(r, 64));
         } else {
             if (rs != rd) line("movq {}, {}", name(rs, 64), name(rd, 64));
-            if (std::has_single_bit(n) && n != full) line("and{} ${}, {}", suffix(w), n - 1, name(rd, w));
+            if (std::has_single_bit(n) && n != full) line("and{} ${}, {}", suffix(wide(w)), n - 1, name(rd, wide(w)));
         }
     } else if (id == Annex::Base<cmp> || id == Annex::Base<test>) {
         auto [a, b] = x->projs<2>();
@@ -350,7 +361,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto dst        = def_reg(res);
         assert(use_reg(a) == dst);
         use_flags(fl);
-        line("cmov{} {}, {}", ccs[axm->sub()], name(use_reg(b), w), name(dst, w));
+        line("cmov{} {}, {}", ccs[axm->sub()], name(use_reg(b), wide(w)), name(dst, wide(w)));
     } else if (id == Annex::Base<fadd> || id == Annex::Base<fsub> || id == Annex::Base<fmul>
                || id == Annex::Base<fdiv>) {
         auto [a, b] = x->projs<2>();
