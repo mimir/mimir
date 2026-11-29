@@ -18,9 +18,6 @@ struct NullSafeDefGIDLt {
 };
 } // namespace detail
 
-class Lam;
-class Units;
-
 /// Builds a nesting tree for all mutables/binders.
 /// Nest::Place::Early puts each mutable directly below the innermost binder of its free variables.
 /// Nest::Place::Late puts it at the least common ancestor of its users, so a mutable sinks into its only user.
@@ -187,8 +184,6 @@ public:
     Nest(Def* root, Place);
     /// *Virtual root* with @p muts as children; @p transitive also adds the closed mutables they reach.
     Nest(World&, fe::View<Def*> muts, bool transitive, Place);
-    /// *Virtual root* with the unit @p unit of @p units as its child, in Nest::Place::Late as it is now.
-    Nest(const Units& units, Def* unit);
     Nest(World&, Place); ///< *Virtual root* with all World::externals as children.
     Nest(const Nest&)     = delete;
     Nest(Nest&&)          = delete;
@@ -245,7 +240,7 @@ private:
     using Users = GIDMap<Node*, fe::Vector<Node*>>;
 
     void analyze(const Users&);
-    Users populate(bool transitive, const Units* units);
+    Users populate(bool transitive);
     Users sink(fe::View<Node*> entries);
     void post_order(Node*, GIDSet<Node*>& done, fe::Vector<Node*>& post, Users&);
     Node* make_node(Def*, Node* inest = nullptr);
@@ -258,26 +253,6 @@ private:
     std::map<Def*, std::unique_ptr<Node>, detail::NullSafeDefGIDLt> mut2node_;
     Vars vars_;
     Node* root_;
-};
-
-/// The units of a World: each closed function with the closed continuations only it reaches.
-/// They are the root children of the Nest::Place::Late Nest of all closed functions.
-/// So a closed continuation that several units jump to is a unit of its own.
-/// The partition stays valid as long as each unit only changes within itself.
-class Units {
-public:
-    explicit Units(World&);
-
-    /// The Nest::Place::Late Nest of the whole World as it was at construction.
-    const Nest& nest() const { return *nest_; }
-    /// The entries of all units, each before the units that call or jump to it.
-    fe::View<Lam*> order() const { return order_; }
-    bool contains(Def* mut) const { return entries_.contains(mut); }
-
-private:
-    std::unique_ptr<Nest> nest_;
-    fe::Vector<Lam*> order_;
-    MutSet entries_;
 };
 
 } // namespace mim

@@ -8,10 +8,9 @@
 
 namespace mim::plug::mach {
 
-Liveness::Liveness(const UnitPhase& phase, Lam* fun, bool solve)
+Liveness::Liveness(const FunPhase& phase, Lam* fun, bool solve)
     : target_(&phase.target()) {
-    const auto& units = phase.units();
-    if (!units.contains(fun)) fun->blame("{} backend: `{}` is no unit of compilation", target_->name(), fun).bail();
+    if (!fun->is_closed()) fun->blame("{} backend: `{}` is no closed function", target_->name(), fun).bail();
     auto reach = LamSet{fun};
     for (auto todo = fe::Vector<Lam*>{fun}; !todo.empty();) {
         auto lam  = todo.back();
@@ -19,14 +18,14 @@ Liveness::Liveness(const UnitPhase& phase, Lam* fun, bool solve)
         todo.pop_back();
         if (!term) lam->blame("{} backend: `{}` does not end in a jump", target_->name(), lam).bail();
         for_each_succ(term, [&](Lam* bb) {
-            if ((bb == fun || !units.contains(bb)) && reach.emplace(bb).second) todo.emplace_back(bb);
+            if ((bb == fun || !bb->is_closed()) && reach.emplace(bb).second) todo.emplace_back(bb);
         });
     }
-    nest_ = std::make_unique<Nest>(units, fun);
+    nest_ = std::make_unique<Nest>(fun, Nest::Place::Late);
     order(nest()[fun], reach, npos);
     assert(blocks_.size() == reach.size());
     for (size_t i = 0; i != blocks_.size(); ++i)
-        chain(i, fun, units);
+        chain(i, fun);
     for (auto& block : blocks_)
         values(block);
 
@@ -61,7 +60,7 @@ void Liveness::order(const Nest::Node* node, const LamSet& reach, size_t parent)
             order(n, reach, parent);
 }
 
-void Liveness::chain(size_t b, Lam* fun, const Units& units) {
+void Liveness::chain(size_t b, Lam* fun) {
     auto lam  = blocks_[b].lam;
     auto term = lam->body()->as<App>();
 
@@ -85,7 +84,7 @@ void Liveness::chain(size_t b, Lam* fun, const Units& units) {
     blocks_[b].insns = std::move(insns);
 
     for_each_succ(term, [&](Lam* bb) {
-        if (bb == fun || !units.contains(bb)) blocks_[b].targets.emplace_back(lam2block_[bb]);
+        if (bb == fun || !bb->is_closed()) blocks_[b].targets.emplace_back(lam2block_[bb]);
     });
 }
 
@@ -232,16 +231,16 @@ fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size
     return res;
 }
 
-ParamRegs param_regs(const Target& target, Lam* unit, const DefMap<size_t>& regs) {
-    auto n     = unit->num_vars();
-    auto res   = ParamRegs(num_params(unit));
+ParamRegs param_regs(const Target& target, Lam* fun, const DefMap<size_t>& regs) {
+    auto n     = fun->num_vars();
+    auto res   = ParamRegs(num_params(fun));
     auto taken = std::array<fe::Vector<bool>, Target::Num_Classes>{};
     for (size_t c = 0; c != Target::Num_Classes; ++c)
         taken[c].resize(target.num_regs(Target::Class(c)));
 
     auto moved = fe::Vector<size_t>();
     for (size_t i = 0; i != res.size(); ++i) {
-        auto x = unit->var(n, i);
+        auto x = fun->var(n, i);
         if (auto r = fe::lookup(regs, x); r && !target.is_mem(x)) {
             if (auto cls = target.cls(x); target.caller_saved(cls, *r))
                 res[i] = *r, taken[cls][*r] = true;
@@ -250,12 +249,12 @@ ParamRegs param_regs(const Target& target, Lam* unit, const DefMap<size_t>& regs
         }
     }
     for (auto i : moved) {
-        auto cls = target.cls(unit->var(n, i));
+        auto cls = target.cls(fun->var(n, i));
         auto& t  = taken[cls];
         auto r   = size_t(0);
         while (r != t.size() && (t[r] || !target.caller_saved(cls, r) || target.reserved(cls, r)))
             ++r;
-        if (r == t.size()) unit->blame("{} backend: too many arguments are not supported yet", target.name()).bail();
+        if (r == t.size()) fun->blame("{} backend: too many arguments are not supported yet", target.name()).bail();
         res[i] = r, t[r] = true;
     }
     return res;

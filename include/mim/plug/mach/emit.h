@@ -179,7 +179,7 @@ private:
     void jump(Lam* target);
     /// Moves the first @p num_args arguments in @p arg to the registers @p conv or the argument registers.
     std::array<size_t, Target::Num_Classes> pass(const Def* arg, size_t num_args, const ParamRegs* conv);
-    /// The param_regs() of @p lam if it is a known() unit.
+    /// The param_regs() of @p lam if it is a known() function.
     const ParamRegs* params(Lam* lam);
     void call(Lam* callee, const Def* arg);
     void epilogue() {

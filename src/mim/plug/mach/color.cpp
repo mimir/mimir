@@ -422,7 +422,7 @@ Conv convention(const Target& target,
 
 } // namespace
 
-void color_unit(const UnitPhase& phase, Lam* fun, Liveness live, LamMap<Conv>& convs, std::ostream* dot) {
+void color_fun(const FunPhase& phase, Lam* fun, Liveness live, LamMap<Conv>& convs, std::ostream* dot) {
     const auto& t = phase.target();
     auto known    = phase.known().contains(fun);
     if (prune(t, fun, live)) live = Liveness(phase, fun);
@@ -443,10 +443,10 @@ void color_unit(const UnitPhase& phase, Lam* fun, Liveness live, LamMap<Conv>& c
 }
 
 void RegAlloc::visit(Lam* fun) {
-    spill_unit(*this, fun, convs_, k_);
+    spill_fun(*this, fun, convs_, k_);
     auto live = Liveness(*this, fun);
-    if (constrain_unit(live)) live = Liveness(*this, fun);
-    color_unit(*this, fun, std::move(live), convs_, dot());
+    if (constrain_fun(live)) live = Liveness(*this, fun);
+    color_fun(*this, fun, std::move(live), convs_, dot());
 }
 
 std::ostream* RegAlloc::dot() {

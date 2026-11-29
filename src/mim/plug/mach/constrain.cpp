@@ -38,7 +38,7 @@ Splits splits(const Liveness& live, const Liveness::Block& block) {
 
 } // namespace
 
-bool constrain_unit(const Liveness& live) {
+bool constrain_fun(const Liveness& live) {
     const auto& t = live.target();
     auto all      = fe::Vector<Splits>();
     for (const auto& block : live.blocks())
@@ -118,6 +118,6 @@ bool constrain_unit(const Liveness& live) {
     return true;
 }
 
-void Constrain::visit(Lam* fun) { constrain_unit(Liveness(*this, fun)); }
+void Constrain::visit(Lam* fun) { constrain_fun(Liveness(*this, fun)); }
 
 } // namespace mim::plug::mach
