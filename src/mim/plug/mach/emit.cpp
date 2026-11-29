@@ -139,7 +139,7 @@ void Emitter::parallel(Moves moves, fe::Vector<std::pair<size_t, size_t>> slot_m
         mov_imm(dst, s.imm);
 }
 
-void Emitter::copy(Lam* target, const Def* arg) {
+std::pair<Moves, Emitter::SlotMoves> Emitter::moves(Lam* target, const Def* arg) {
     auto moves      = Moves();
     auto slot_moves = SlotMoves();
     auto n          = target->num_vars();
@@ -153,11 +153,18 @@ void Emitter::copy(Lam* target, const Def* arg) {
             if (auto src = source(a); src.imm || src.reg != Reg{*r, cls}) moves.emplace_back(Reg{*r, cls}, src);
         }
     }
+    return {std::move(moves), std::move(slot_moves)};
+}
+
+void Emitter::copy(Lam* target, const Def* arg) {
+    auto [moves, slot_moves] = this->moves(target, arg);
     parallel(std::move(moves), std::move(slot_moves));
 }
 
 void Emitter::jump(Lam* target) {
-    if (target != next_) jmp(label(target));
+    target = forward(target);
+    fell_  = target == next_;
+    if (!fell_) jmp(label(target));
 }
 
 std::array<size_t, Target::Num_Classes> Emitter::pass(const Def* arg, size_t num_args, const ParamRegs* conv) {
@@ -180,6 +187,7 @@ void Emitter::call(Lam* callee, const Def* arg) {
     auto conv = params(callee);
     auto num  = pass(arg, n - 1, conv);
     call_insn(symbol(callee), conv ? std::nullopt : std::optional(num));
+    clobber_flags();
 
     auto ret = arg->proj(n, n - 1);
     if (ret == ret_) return epilogue();
@@ -236,18 +244,33 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
         auto [e, t] = targets->projs<2>([](const Def* d) { return Lam::isa_mut_basicblock(d); });
         if (!e || !t) lam->blame("{} backend: `{}` branches to something other than blocks", backend(), lam).bail();
         auto c = ex->index();
+        // Branch away from the block that comes next.
+        auto flip  = forward(t) == next_ && forward(e) != next_;
+        auto taken = label(forward(flip ? e : t));
         if (auto app = target_.isa_sched_cc(c)) {
             use_flags(app->arg());
-            branch_cc(std::get<0>(Axm::get(Target::sched_insn(app)))->sub(), label(t));
+            auto cc = std::get<0>(Axm::get(Target::sched_insn(app)))->sub();
+            branch_cc(flip ? target_.negate_cc(cc) : cc, taken);
         } else if (Lit::isa(c)) {
             c->blame("{} backend: a branch on the literal `{}`", backend(), c).bail();
         } else {
-            branch_if(use_reg(c), label(t));
+            branch_if(use_reg(c), taken, flip);
         }
-        jump(e);
+        jump(flip ? t : e);
     } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_->block(bb)) {
         copy(bb, arg);
-        jump(bb);
+        // A jump to a small block that ends in a branch emits that block instead, which rotates a loop's test into its
+        // latch.
+        auto to = forward(bb);
+        auto b  = live_->block(to);
+        if (to != next_ && to != fun_ && !inlining_ && b->insns.size() <= 4
+            && Select(to->body()->as<App>()->callee())) {
+            auto _ = fe::Restore(inlining_, true);
+            flags_ = nullptr;
+            block(to, b->insns);
+        } else {
+            jump(bb);
+        }
     } else if (bb) {
         // Another function or a bodyless one; this function's frame is dead from here on.
         auto conv = params(bb);
@@ -284,7 +307,26 @@ void Emitter::run(bool global) {
             if (used[c][r] && !target_.caller_saved(cls, r) && !target_.reserved(cls, r)) saved_[c].emplace_back(r);
     }
 
-    auto order = layout(live);
+    for (const auto& b : live.blocks() | std::views::drop(1)) {
+        auto term = b.lam->body()->as<App>();
+        auto bb   = Lam::isa_mut_basicblock(term->callee());
+        if (b.insns.empty() && bb && live.block(bb)) {
+            auto [moves, slot_moves] = this->moves(bb, term->arg());
+            if (moves.empty() && slot_moves.empty()) forward_[b.lam] = bb;
+        }
+    }
+    // Resolve chains; a cycle of such blocks is an endless loop that keeps its jumps.
+    for (auto& [from, to] : forward_) {
+        if (!forward_.contains(to)) continue;
+        auto seen = LamSet{from};
+        while (auto next = fe::lookup(forward_, to)) {
+            if (!seen.emplace(to).second) break;
+            to = next;
+        }
+    }
+    std::erase_if(forward_, [&](const auto& p) { return forward_.contains(p.second); });
+
+    auto order = layout(live, forward_);
 
     auto n     = fun_->num_vars();
     auto moves = Moves();
@@ -310,7 +352,10 @@ void Emitter::run(bool global) {
         auto b = order[i];
         next_  = i + 1 != order.size() ? order[i + 1]->lam : nullptr;
         if (i != 0) label_here(label(b->lam));
-        flags_ = nullptr;
+        // A `mach.constrain` segment that follows its single predecessor reads the flags set before its split.
+        auto reads = [&](const App* insn) { return std::ranges::contains(Target::operands(insn), flags_); };
+        if (!fell_ || !std::ranges::any_of(b->insns, reads)) flags_ = nullptr;
+        fell_ = false;
         block(b->lam, b->insns);
     }
 

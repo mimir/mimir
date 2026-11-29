@@ -1,0 +1,22 @@
+// REQUIRES: x86_64-linux
+// The shape holds at the default k; the run below also goes through scripts/mach_ksweep.sh.
+// RUN: %mim -p opt %s -p x86 -X x86:k=14 -X x86:o=%t.k14.s
+// RUN: %FileCheck %s < %t.k14.s
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: clang %t.s -o %t
+// RUN: %t ; test $? -eq 4
+// RUN: %t 1 2 ; test $? -eq 26
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+/// `x - y` would overwrite `x`, which the `xor` still needs, but `y` dies there, so it becomes `y := x - y`.
+extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
+    let x = argc * 7I32;
+    let y = core.bit2.xor 0 (argc, 5I32);
+    return (m, core.bit2.xor 0 (x - y, x));
+
+// CHECK: negl [[Y:%[a-z0-9]+]]
+// CHECK-NEXT: addl {{%[a-z0-9]+}}, [[Y]]
+// CHECK-NOT: subl

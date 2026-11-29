@@ -257,7 +257,7 @@ const Def* fold(World& world, const Def* type, const Def*& a, const Def*& b) {
                     = dispatch_float_width(*width, [&]<nat_t w>() { return fold_binary_lit<Id, id, w>(*la, *lb); }))
                     return world.lit(type, *res);
 
-    if (is_commutative(id) && Def::greater(a, b)) std::swap(a, b);
+    if (is_commutative(id) && Def::commute(a, b)) std::swap(a, b);
     return nullptr;
 }
 
@@ -267,10 +267,10 @@ const Def* fold(World& world, const Def* type, const Def*& a, const Def*& b) {
 ///     a    op     b
 /// (x op y) op (z op w)
 ///
-/// (1)     la    op (lz op w) -> (la op lz) op w
-/// (2) (lx op y) op (lz op w) -> (lx op lz) op (y op w)
-/// (3)      a    op (lz op w) ->  lz op (a op w)
-/// (4) (lx op y) op      b    ->  lx op (y op b)
+/// (1) (x op ly) op     lb    -> x op (ly op lb)
+/// (2) (x op ly) op (z op lw) -> (x op z) op (ly op lw)
+/// (3) (x op ly) op      b    -> (x op b) op ly
+/// (4)      a    op (z op lw) -> (a op z) op lw
 /// ```
 template<class Id>
 const Def* reassociate(Id id, World& world, [[maybe_unused]] const App* ab, const Def* a, const Def* b) {
@@ -278,11 +278,11 @@ const Def* reassociate(Id id, World& world, [[maybe_unused]] const App* ab, cons
 
     auto xy     = Axm::isa<Id>(id, a);
     auto zw     = Axm::isa<Id>(id, b);
-    auto la     = a->isa<Lit>();
+    auto lb     = b->isa<Lit>();
     auto [x, y] = xy ? xy->template args<2>() : std::array<const Def*, 2>{nullptr, nullptr};
     auto [z, w] = zw ? zw->template args<2>() : std::array<const Def*, 2>{nullptr, nullptr};
-    auto lx     = Lit::isa(x);
-    auto lz     = Lit::isa(z);
+    auto ly     = Lit::isa(y);
+    auto lw     = Lit::isa(w);
 
     // build mode for all new ops by using the least upper bound of all involved apps
     auto mode       = std::to_underlying(Mode::bot);
@@ -294,15 +294,15 @@ const Def* reassociate(Id id, World& world, [[maybe_unused]] const App* ab, cons
     };
 
     if (!check_mode(ab)) return nullptr;
-    if (lx && !check_mode(xy->decurry())) return nullptr;
-    if (lz && !check_mode(zw->decurry())) return nullptr;
+    if (ly && !check_mode(xy->decurry())) return nullptr;
+    if (lw && !check_mode(zw->decurry())) return nullptr;
 
     auto make_op = [&](const Def* a, const Def* b) { return world.call(id, mode, Defs{a, b}); };
 
-    if (la && lz) return make_op(make_op(a, z), w);             // (1)
-    if (lx && lz) return make_op(make_op(x, z), make_op(y, w)); // (2)
-    if (lz) return make_op(z, make_op(a, w));                   // (3)
-    if (lx) return make_op(x, make_op(y, b));                   // (4)
+    if (ly && lb) return make_op(x, make_op(y, b));             // (1)
+    if (ly && lw) return make_op(make_op(x, z), make_op(y, w)); // (2)
+    if (ly) return make_op(make_op(x, b), y);                   // (3)
+    if (lw) return make_op(make_op(a, z), w);                   // (4)
     return nullptr;
 }
 
@@ -382,18 +382,20 @@ const Def* normalize_arith(const Def* type, const Def* c, const Def* arg) {
         if (auto lb = b->isa<Lit>()) {
             if (zero && lb == zero) {
                 switch (id) {
+                    case arith::add: return a;  // a + 0 -> a
                     case arith::sub: return a;  // a - 0 -> a
+                    case arith::mul: return lb; // a * 0 -> 0
                     case arith::div: break;
                     case arith::rem: break;
-                    default: std::unreachable();
-                    // add, mul are commutative, the literal has been normalized to the left
                 }
             }
+
+            if (one && lb == one && id == arith::mul) return a; // a * 1 -> a
         }
 
         if (a == b) {
             switch (id) {
-                case arith::add: if (two ) return world.call(arith::mul, mode, Defs{two , a}); break; // a + a -> 2 * a
+                case arith::add: if (two ) return world.call(arith::mul, mode, Defs{a, two }); break; // a + a -> a * 2
                 case arith::sub: if (zero) return zero; break;                                          // a - a -> 0
                 case arith::mul: break;
                 case arith::div: if (one ) return one ; break;                                          // a / a -> 1
@@ -471,6 +473,13 @@ const Def* normalize_gamma(const Def* type, const Def*, const Def* arg) {
     return {};
 }
 
+/// The predicate that holds for the swapped operands: `g` and `l` trade places.
+constexpr cmp converse(cmp id) {
+    auto f = flags_t(id);
+    return cmp((f & ~flags_t(0b110)) | ((f & 0b100) >> 1) | ((f & 0b010) << 1));
+}
+static_assert(converse(cmp::l) == cmp::g && converse(cmp::uge) == cmp::ule && converse(cmp::une) == cmp::une);
+
 template<cmp id>
 const Def* normalize_cmp(const Def* type, const Def* c, const Def* arg) {
     auto& world = type->world();
@@ -480,6 +489,7 @@ const Def* normalize_cmp(const Def* type, const Def* c, const Def* arg) {
     if (auto result = fold<cmp, id>(world, type, a, b)) return result;
     if (id == cmp::f) return world.lit_ff();
     if (id == cmp::t) return world.lit_tt();
+    if (Lit::isa(a) && !Lit::isa(b)) return world.call(converse(id), callee->decurry()->arg(), Defs{b, a});
 
     return world.raw_app(type, callee, {a, b});
 }

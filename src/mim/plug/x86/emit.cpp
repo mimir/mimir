@@ -53,6 +53,8 @@ constexpr size_t Fcmp_T                                                         
 size_t log_bytes(nat_t w) { return std::countr_zero(w / 8); }
 std::string_view name(size_t r, nat_t w) { return names[r][log_bytes(w)]; }
 char suffix(nat_t w) { return "bwlq"[log_bytes(w)]; }
+/// An 8- or 16-bit write would merge with the stale upper bits, so whatever ignores them writes 32 bits.
+nat_t wide(nat_t w) { return std::max<nat_t>(w, 32); }
 std::string xmm(size_t r) { return std::format("%xmm{}", r); }
 /// The single/double suffix of a floating-point mnemonic.
 std::string_view fsz(nat_t w) { return w == 64 ? "sd" : "ss"; }
@@ -98,6 +100,10 @@ private:
     }
     /// An operand that is a register or an immediate.
     std::string src(const Def* def, nat_t w) const;
+    /// src() of a register at wide() width.
+    std::string wide_src(const Def* def, nat_t w) const {
+        return Lit::isa(def) ? imm(def, w) : std::string(name(use_reg(def), wide(w)));
+    }
     std::string imm(const Def* lit, nat_t w) const;
     std::string addr(const Def*) const;
     /// A 16-byte constant in the `.rodata` pool, by its two halves.
@@ -136,10 +142,10 @@ private:
     }
     void jmp(std::string_view label) final { line("jmp {}", label); }
     void branch_cc(size_t cc, std::string_view label) final { line("j{} {}", ccs[cc], label); }
-    void branch_if(size_t r, std::string_view label) final {
+    void branch_if(size_t r, std::string_view label, bool unless) final {
         auto n = name(r, 8);
         line("testb {}, {}", n, n);
-        line("jne {}", label);
+        line("{} {}", unless ? "je" : "jne", label);
     }
     void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>> num_args) final {
         // A variadic callee reads the number of vector registers used from `al`.
@@ -223,8 +229,9 @@ void Emitter::mov_imm(Reg dst, const Def* lit) {
 void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     auto axm  = std::get<0>(Axm::get(f));
     auto id   = axm->base();
-    auto keep = id == Annex::Base<mov> || id == Annex::Base<lea> || id == Annex::Base<movzx> || id == Annex::Base<movsx>
-             || id == Annex::Base<cc> || id == Annex::Base<cmovcc> || id == Annex::Base<fmov> || id == Annex::Base<fadd>
+    auto keep = id == Annex::Base<mov> || id == Annex::Base<lea> || id == Annex::Base<add3> || id == Annex::Base<movzx>
+             || id == Annex::Base<zero> || id == Annex::Base<movsx> || id == Annex::Base<cc>
+             || id == Annex::Base<cmovcc> || id == Annex::Base<fmov> || id == Annex::Base<fadd>
              || id == Annex::Base<fsub> || id == Annex::Base<fmul> || id == Annex::Base<fdiv>
              || id == Annex::Base<fsqrt> || id == Annex::Base<fabs> || id == Annex::Base<i2f> || id == Annex::Base<f2i>
              || id == Annex::Base<f2u> || id == Annex::Base<f2f>;
@@ -235,17 +242,19 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto w      = width(res->type());
         auto dst    = def_reg(res);
         assert(use_reg(a) == dst);
-        line("{}{} {}, {}", mnemonic, suffix(w), src(b, w), name(dst, w));
+        line("{}{} {}, {}", mnemonic, suffix(wide(w)), wide_src(b, w), name(dst, wide(w)));
     };
     auto shift = [&](std::string_view mnemonic) {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());
         auto dst    = def_reg(res);
         assert(use_reg(a) == dst);
+        // Only `shl` leaves the low bits independent of the upper ones.
+        auto wd = mnemonic == "shl" ? wide(w) : w;
         if (auto l = Lit::isa(b))
-            line("{}{} ${}, {}", mnemonic, suffix(w), *l % w, name(dst, w));
+            line("{}{} ${}, {}", mnemonic, suffix(wd), *l % w, name(dst, wd));
         else
-            line("{}{} %cl, {}", mnemonic, suffix(w), name(dst, w));
+            line("{}{} %cl, {}", mnemonic, suffix(wd), name(dst, wd));
     };
     auto divide = [&](bool sign) {
         auto [a, b] = x->projs<2>();
@@ -283,8 +292,38 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     else if (id == Annex::Base<mov>) {
         if (!Lit::isa(x)) x->blame("{} backend: `x86.mov` of `{}`, which is no literal", backend(), x).bail();
         mov_imm(Reg{def_reg(res), Target::Gpr}, x);
+    } else if (id == Annex::Base<zero>) {
+        auto w  = width(x->type());
+        auto rs = use_reg(x);
+        auto rd = def_reg(res);
+        if (w < 32)
+            line("movz{}l {}, {}", suffix(w), name(rs, w), name(rd, 32));
+        else if (w == 32)
+            line("movl {}, {}", name(rs, 32), name(rd, 32));
+        else if (rs != rd)
+            line("movq {}, {}", name(rs, 64), name(rd, 64));
     } else if (id == Annex::Base<lea>) {
         line("leaq {}, {}", addr(x), name(def_reg(res), 64));
+    } else if (id == Annex::Base<imul3>) {
+        auto [a, b] = x->projs<2>();
+        auto w      = width(res->type());
+        line("imul{} {}, {}, {}", suffix(wide(w)), imm(b, w), name(use_reg(a), wide(w)), name(def_reg(res), wide(w)));
+    } else if (id == Annex::Base<rsub>) {
+        auto [a, b] = x->projs<2>();
+        auto w      = width(res->type());
+        auto dst    = def_reg(res);
+        assert(use_reg(b) == dst);
+        line("neg{} {}", suffix(wide(w)), name(dst, wide(w)));
+        line("add{} {}, {}", suffix(wide(w)), wide_src(a, w), name(dst, wide(w)));
+    } else if (id == Annex::Base<add3>) {
+        auto [a, b] = x->projs<2>();
+        auto w      = width(res->type());
+        auto wd     = wide(w);
+        auto ra     = name(use_reg(a), 64);
+        if (Lit::isa(b))
+            line("lea{} {}({}), {}", suffix(wd), imm(b, w).substr(1), ra, name(def_reg(res), wd));
+        else
+            line("lea{} ({},{}), {}", suffix(wd), ra, name(use_reg(b), 64), name(def_reg(res), wd));
     } else if (id == Annex::Base<trunc>) {
         auto w    = width(res->type());
         auto rs   = use_reg(x);
@@ -312,7 +351,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
                 line("popq {}", name(r, 64));
         } else {
             if (rs != rd) line("movq {}, {}", name(rs, 64), name(rd, 64));
-            if (std::has_single_bit(n) && n != full) line("and{} ${}, {}", suffix(w), n - 1, name(rd, w));
+            if (std::has_single_bit(n) && n != full) line("and{} ${}, {}", suffix(wide(w)), n - 1, name(rd, wide(w)));
         }
     } else if (id == Annex::Base<cmp> || id == Annex::Base<test>) {
         auto [a, b] = x->projs<2>();
@@ -329,7 +368,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto dst        = def_reg(res);
         assert(use_reg(a) == dst);
         use_flags(fl);
-        line("cmov{} {}, {}", ccs[axm->sub()], name(use_reg(b), w), name(dst, w));
+        line("cmov{} {}, {}", ccs[axm->sub()], name(use_reg(b), wide(w)), name(dst, wide(w)));
     } else if (id == Annex::Base<fadd> || id == Annex::Base<fsub> || id == Annex::Base<fmul>
                || id == Annex::Base<fdiv>) {
         auto [a, b] = x->projs<2>();
@@ -396,6 +435,8 @@ void Emitter::ucomi(size_t sub, nat_t w, std::string_view src, size_t a, size_t 
 void Emitter::unary(flags_t id, std::string_view src, nat_t ws, const Def* res) {
     auto wr  = width(res->type());
     auto dst = def_reg(res);
+    if (id == Annex::Base<movsx>)
+        return line("movs{}{} {}, {}", suffix(ws), suffix(wide(wr)), src, name(dst, wide(wr)));
     if (id == Annex::Base<fsqrt>) return line("sqrt{} {}, {}", fsz(wr), src, xmm(dst));
     if (id == Annex::Base<i2f>) return line("cvtsi2{}{} {}, {}", fsz(wr), ws == 64 ? "q" : "l", src, xmm(dst));
     if (id == Annex::Base<f2i>) return line("cvtt{}2si{} {}, {}", fsz(ws), wr == 64 ? "q" : "l", src, name(dst, wr));
@@ -408,7 +449,8 @@ void Emitter::unary(flags_t id, std::string_view src, nat_t ws, const Def* res) 
 void Emitter::step(const App* app) {
     if (Axm::isa<mach::sched>(app)) return insn(app->proj(2, 1), Target::sched_insn(app), app->arg());
 
-    if (!Axm::isa<load>(app) && !Axm::isa<store>(app) && !Axm::isa<fload>(app) && !Axm::isa<fstore>(app))
+    auto ext = Axm::isa<rm1>(app) && insn::op(app) == Annex::Base<movsx>;
+    if (!ext && !Axm::isa<load>(app) && !Axm::isa<store>(app) && !Axm::isa<fload>(app) && !Axm::isa<fstore>(app))
         clobber_flags();
 
     if (auto op = Axm::isa<rm>(app)) {
@@ -442,7 +484,11 @@ void Emitter::step(const App* app) {
         auto [_, p] = app->args<2>();
         auto res    = app->proj(2, 1);
         auto w      = width(res->type());
-        line("mov{} {}, {}", suffix(w), addr(p), name(def_reg(res), w));
+        // A load into a partial register would merge with its stale upper bits.
+        if (w < 32)
+            line("movz{}l {}, {}", suffix(w), addr(p), name(def_reg(res), 32));
+        else
+            line("mov{} {}, {}", suffix(w), addr(p), name(def_reg(res), w));
         return;
     }
 

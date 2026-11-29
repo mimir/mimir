@@ -1,0 +1,20 @@
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+/// A load is zero-extended already, so neither the unsigned `i8` comparison nor `core.conv.u` of its value needs a `ubfx`, although it has several users.
+extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
+    let (m, s) = mem.load (m, mem.lea (argv, core.idx 0 (core.idx2nat argc) 1));
+    let (m, c) = mem.load (m, s);
+    let z = c + 1I8;
+    let u = core.conv.u i32 (core.icmp.ul (c, 98I8));
+    return (m, core.conv.u i32 c + core.conv.u i32 z + u);
+
+// CHECK: ldrb w[[C:[0-9]+]], [x{{[0-9]+}}]
+// CHECK-NOT: ubfx {{w[0-9]+}}, w[[C]],
+// CHECK: cmp w[[C]], #98
+// CHECK: add [[Z:w[0-9]+]], w[[C]], #1
+// CHECK-NEXT: ubfx {{w[0-9]+}}, [[Z]], #0, #8

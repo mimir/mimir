@@ -18,6 +18,8 @@
 #include <mim/plug/math/math.h>
 #include <mim/plug/refly/refly.h>
 
+#include "mim/plug/mach/mach.h"
+
 namespace mim::plug::mach {
 
 using rules::Ref;
@@ -175,7 +177,7 @@ private:
         u32 type;
     };
 
-    struct Conversion {
+    struct Conv {
         std::string name;
         std::string rho;
         size_t cost;
@@ -220,11 +222,12 @@ private:
     }
 
     size_t num_metas() const { return metas_.size(); }
-    /// The meta variable @p def is, under its markers.
+    /// The meta variable @p def is, under its markers and a `mach.zext`, which reads its register.
     std::optional<size_t> meta(const Def* def) const {
         for (;;) {
             auto [axm, curry, _] = Axm::get(def);
-            if (!axm || curry != 0 || axm->plugin() != gen_.isel_id()) break;
+            if (!axm || curry != 0 || (axm->plugin() != gen_.isel_id() && axm->flags() != Annex::base<mach::zext>()))
+                break;
             def = def->as<App>()->arg();
         }
         if (auto i = fe::lookup(meta_ids_, def)) return *i;
@@ -245,7 +248,7 @@ private:
     fe::Vector<Node> nodes_;
     fe::Vector<std::string> comments_;
     fe::Vector<Rewrite> rewrites_;
-    fe::Vector<Conversion> conversions_;
+    fe::Vector<Conv> convs_;
     ankerl::unordered_dense::set<flags_t> commutes_;
     friend class Code;
     friend std::string sig(const Table&, u32, const std::vector<Meta>&, bool);
@@ -271,6 +274,9 @@ Ty Table::nonterminal(const Rule* rule, const Def* type) const {
 }
 
 Ty Table::type(const Rule* rule) const {
+    auto rhs = rule->rhs();
+    if (auto t = rhs->isa<Tuple>(); t && t->num_ops() == 2 && core::isa_mem(t->op(0))) rhs = t->op(1);
+    if (isa_marker(gen_.annexes().zx, rhs)) return Ty::Zx;
     auto type = rule->rhs()->type();
     if (type->num_projs() == 2 && Axm::isa<core::M>(type->proj(2, 0))) type = type->proj(2, 1);
     return nonterminal(rule, type);
@@ -352,7 +358,8 @@ void Table::add(const Rule* rule, const Var* param) {
     marks_.clear();
     auto lhs    = rule->lhs();
     auto mapped = u32(-1);
-    if (var_ && lhs == var_) {
+    auto zx     = isa_marker(gen_.annexes().zx, lhs);
+    if (var_ && (lhs == var_ || (zx && zx->arg() == var_))) {
         auto from = var_->type();
         if (!Idx::isa(from) && classify(from) == Want::Reg)
             rule->blame("{}: the meta variable of conversion `{}` must be a register or a non-terminal", gen_.isel(),
@@ -363,13 +370,15 @@ void Table::add(const Rule* rule, const Var* param) {
         bool literal = lit && lit->arg() == var_;
         if (!literal && rule->guard() != rule->world().lit_tt())
             rule->blame("{}: the guard of conversion `{}` is no `lit` of its meta variable", gen_.isel(), rule).bail();
-        conversions_.emplace_back(Conversion{.name  = rule->sym().str(),
-                                             .rho   = std::format("{} ↝ {}", rule->dom(), rule->codom()),
-                                             .cost  = cost(rule->rhs()),
-                                             .from  = literal ? Ty::Lit : nonterminal(rule, from),
-                                             .to    = type(rule),
-                                             .rhs   = node(rule->rhs()),
-                                             .arity = num_metas()});
+        convs_.emplace_back(Conv{.name  = rule->sym().str(),
+                                 .rho   = std::format("{} ↝ {}", rule->dom(), rule->codom()),
+                                 .cost  = cost(rule->rhs()),
+                                 .from  = literal ? Ty::Lit
+                                        : zx      ? Ty::Zx
+                                                  : nonterminal(rule, from),
+                                 .to    = type(rule),
+                                 .rhs   = node(rule->rhs()),
+                                 .arity = num_metas()});
         var_ = nullptr;
         return;
     }
@@ -498,6 +507,8 @@ u32 Table::node_(const Def* def) {
     if (auto ri = isa_marker(a.reg_imm, def)) return widened(ri->arg(), Want::RegImm);
     if (auto rs = isa_marker(a.reg_sh, def)) return widened(rs->arg(), Want::RegSh);
     if (auto scaled = isa_marker(a.scaled, def)) return marked(scaled->arg(), Want::Scaled);
+    if (auto zx = isa_marker(a.zx, def))
+        return meta_ids_.contains(zx->arg()) ? marked(zx->arg(), Want::Zx) : node(zx->arg());
     if (auto axm = def->isa<Axm>()) return make({Kind::Axm, axm->flags(), {}}, axm->sym().str());
     if (auto lit = def->isa<Lit>()) return make({Kind::Lit, lit->get(), {node(lit->type())}});
     if (def->isa<Nat>()) return make({Kind::Nat, 0, {}});
@@ -824,7 +835,7 @@ struct LhsHash {
 std::string sig(const Table& t, u32 n, const std::vector<Table::Meta>& metas, bool reg);
 
 void Table::check(const std::vector<Shape>& shapes, const std::vector<size_t>& ids) const {
-    auto chains = rules::Chains(conversions_);
+    auto chains = rules::Chains(convs_);
     auto atomic = ankerl::unordered_dense::set<flags_t>();
     for (size_t i = 0, e = rewrites_.size(); i != e; ++i) {
         const auto& r = rewrites_[i];
@@ -872,7 +883,7 @@ void Table::dump(std::ostream& os) const {
     auto built = ankerl::unordered_dense::set<u32>();
     for (const auto& r : rewrites_)
         if (built.emplace(r.rhs).second) code.build(r.rhs);
-    for (const auto& c : conversions_)
+    for (const auto& c : convs_)
         if (built.emplace(c.rhs).second) code.build(c.rhs);
 
     std::println(os, "// clang-format off");
@@ -961,9 +972,9 @@ void Table::dump(std::ostream& os) const {
     std::println(os, "}};");
     std::println(os);
     // An empty array is ill-formed.
-    if (conversions_.empty()) fe::throwf("{}: there is no conversion", gen_.isel());
+    if (convs_.empty()) fe::throwf("{}: there is no conversion", gen_.isel());
     std::println(os, "inline constexpr Conversion conversions[] = {{");
-    for (const auto& c : conversions_)
+    for (const auto& c : convs_)
         std::println(os, "    {{\"{}\", {}, Ty::{}, Ty::{}, {}, &build_{}}}, // {}", c.name, c.cost, name(c.from),
                      name(c.to), c.arity, c.rhs, c.rho);
     std::println(os, "}};");

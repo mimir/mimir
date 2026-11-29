@@ -113,7 +113,7 @@ public:
     virtual bool is_machine_insn(const App* app) const {
         auto axm = app->axm();
         return axm && (axm->plugin() == plugin_ || axm->plugin() == Plugin_Id) && !app->type()->isa<Pi>()
-            && !Axm::isa<mach::in>(app);
+            && !Axm::isa<mach::in>(app) && !is_view(app);
     }
     /// Is @p app an instruction that belongs on a `mem.M 0` chain?
     bool is_insn(const App* app) const { return Axm::isa<sched>(app) || is_machine_insn(app); }
@@ -124,11 +124,17 @@ public:
     /// A `mach.sched` and `mach.slot`; a backend adds its loads.
     virtual bool is_removable(const App* insn) const { return Axm::isa<sched>(insn) || Axm::isa<slot>(insn); }
     /// The register constraint of @p insn; by default, it has none.
+    /// Its operands are values, so an operand `zext d v` is `v`.
     virtual Constraint constraint(const App* insn) const {
         auto res = Constraint();
         res.ops  = operands(insn);
+        for (auto& op : res.ops)
+            op = unview(op);
         return res;
     }
+    /// An equivalent of @p insn that needs no copy of its tied operand if the values @p after the instruction hold it,
+    /// or that ties the parameter @p phi which its result replaces at the block's jump; none if there is no better one.
+    virtual const App* untie(const App*, const DefSet& /*after*/, const Def* /*phi*/) const { return nullptr; }
     /// Does the literal @p lit fit a hole of type `Want::Imm`?
     virtual bool fits_imm(const Def*) const { return true; }
     /// Is @p axm an operation that instruction selection must have replaced?
@@ -181,8 +187,15 @@ public:
     static size_t in_reg(const Def* in) {
         return *Lit::isa(in->as<App>()->callee()->as<App>()->callee()->as<App>()->arg());
     }
-    /// The `v` of `in r v`, otherwise @p def.
-    static const Def* strip(const Def* def) { return is_in(def) ? def->as<App>()->arg() : def; }
+    /// Is @p def a `zext d v`, which reads `v`'s register?
+    static bool is_view(const Def* def) { return Axm::isa<zext>(def); }
+    /// The `v` of `zext d v`, otherwise @p def.
+    static const Def* unview(const Def* def) { return is_view(def) ? def->as<App>()->arg() : def; }
+    /// The `v` of `in r v`, `zext d v`, or `zext d (in r v)`, otherwise @p def.
+    static const Def* strip(const Def* def) {
+        def = unview(def);
+        return is_in(def) ? def->as<App>()->arg() : def;
+    }
     ///@}
 
     /// @name Chain
@@ -206,6 +219,8 @@ public:
     virtual bool is_flags(const Def* def) const = 0;
     /// Is @p app the `sched` of the backend's `cc`?
     virtual bool is_sched_cc(const App* app) const = 0;
+    /// The subtag of the backend's `cc` that holds iff the one with subtag @p cc does not.
+    virtual size_t negate_cc(size_t cc) const = 0;
     /// The `sched` of a `cc` that yields @p cond, if any.
     const App* isa_sched_cc(const Def* cond) const {
         if (auto ex = cond->isa<Extract>())

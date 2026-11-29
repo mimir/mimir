@@ -1,14 +1,20 @@
 # mach
 
-- The plugin `mach` is everything target-independent of the native backends `x86` and `arm`: the axioms `Flags`, `Spill`, `in`, `sched`, `slot`, `load`, `store`, `spill`, `reload`, the float format checks `fpe`/`fok`, the float rule types and the families `float.arith`/`float.unary`, the isel guard `lit`, and the phases `libm`, `legalize`, `schedule`, `close`, `regalloc`, `spilling`, `constrain`, and `live`; besides `Liveness`, `ISel`, the bases `Emitter`/`AsmEmit`, `mach::Gen`, and `mach::Target`.
+- The plugin `mach` is everything target-independent of the native backends `x86` and `arm`: the axioms `Flags`, `Spill`, `in`, `sched`, `slot`, `load`, `store`, `spill`, `reload`, the float format checks `fpe`/`fok`, the float rule types and the families `float.arith`/`float.unary`, the isel guard `lit`, and the phases `libcall`, `legalize`, `schedule`, `close`, `regalloc`, `spilling`, `constrain`, and `live`; besides `Liveness`, `ISel`, the bases `Emitter`/`AsmEmit`, `mach::Gen`, and `mach::Target`.
 - Its code sees `core`, `mem`, and `mach` directly; there is no flag table of annexes in the Target.
-  A backend's Target only adds its instructions (`is_machine_insn`, `is_mem_insn`, `is_removable`), its condition codes (`is_flags`, `is_sched_cc`), its register file, ABI, `constraint`, and `fits_imm`.
+  A backend's Target only adds its instructions (`is_machine_insn`, `is_mem_insn`, `is_removable`), its condition codes (`is_flags`, `is_sched_cc`), its register file, ABI, `constraint`, `untie`, and `fits_imm`.
 - Plugins never link each other, so whatever a backend derives from or instantiates is header-only, and the longer parts are compiled once into `libmim_mach` and reached via `GET_FUN_PTR`, as `ll::Emitter` does: `mim_mach_emit` (the control flow behind `Emitter::emit`, which owns the `Liveness`), `mim_mach_isel` (the factory behind `hook_isel`), and `mim_mach_gen` (behind `<backend>_isel.gen`, which needs `core`/`math`/`refly`).
   Keep `Liveness` out of the `Emitter` class: its constructor lives in `libmim_mach`, which a backend cannot link.
 - `hook` constructs a phase with `Target::of(driver)`, the one loaded backend's Target, including the backends' `emit`; the phases read their `-X` arguments as the backend's (`-X x86:k=3`).
-- `Libm` is a `mim::DS2CPS` before `mem.add_mem`: it lifts a `math` operation without an instruction into a call of a bodyless, memory-free `Cn [F…, Cn F]` named after its libm function, and `mem.add_mem` adds the `M` to it like to every Lam.
+- `LibCall` (`mach.libcall`) is a `mim::DS2CPS` before `mem.add_mem`: it lifts an operation without an instruction into a call of a bodyless `Cn` named after its C function, typed by the operation's own arguments and result.
+  A `math` operation becomes a memory-free `Cn [F…, Cn F]` of libm, to which `mem.add_mem` adds the `M` like to every Lam; `mem.strlen` already takes and yields its `M`, which `mem.add_mem` leaves alone.
   It needs a real memory, which only `mem.add_mem` threads; `mach.schedule` maps a token to its chain end only in the Lam that defines it, so a placeholder or the enclosing Lam's `M` leaves a stale one in later continuations.
-- `Legalize` is a `mim::DS2CPS`: `mem.malloc`/`mem.free` become CPS calls of bodyless `Cn`s named `malloc`/`free`, which the emitters call by symbol.
+- `LibCall` also lifts `mem.malloc`/`mem.free`, which carry their `M` like `mem.strlen`; since their types depend on `T`, it keeps one bodyless declaration per type, all named and called as the same symbol.
+  `mach.legalize` then rejects a call of such a declaration whose argument stays a type-level `Nat` (`lit/btensor/init.mim`).
+- `Legalize` short-circuits a branch on `core.bit2.or`/`and` into one branch per operand, so isel branches on each comparison's flags instead of `setcc`/`or`/`test`; every duplicated edge gets its own wrapper.
+  It also sets every filter to `ff`: a later rewrite would otherwise inline a `tt`-filtered block into such a wrapper and give that block's targets a second predecessor.
+- `zext d v` is a view like `in`: no instruction, no register of its own, a use of `v`; `Target::strip`/`unview` see through it, `Constraint::ops` are its `v`, and `Emitter::use_reg` reads `v`'s register.
+  It is sound only where every register copy, spill, and reload moves all 64 bits, which the emitters do; a backend that moves less must not produce it.
 - After `legalize`, no `core.Ptr` is left: pointers are `I64` and memory goes through `load`/`store`, which isel must replace (`Target::is_lowered`).
 - After `mach.close`, every join is closed over its values, and every other block has a single predecessor and is nested in it, so liveness is one sweep over each tree of nested blocks; don't build analyses that propagate values across jumps.
   `mach.close` is the one place that computes liveness to a fixed point; a later phase that adds blocks must keep them closed or give them a single predecessor.

@@ -1,0 +1,24 @@
+// REQUIRES: x86_64-linux
+// The shape holds at the default k; the run below also goes through scripts/mach_ksweep.sh.
+// RUN: %mim -p opt %s -p x86 -X x86:k=14 -X x86:o=%t.k14.s
+// RUN: %FileCheck %s < %t.k14.s
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: clang %t.s -o %t
+// RUN: %t A ; test $? -eq 70
+// RUN: %t a ; test $? -eq 230
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+/// A load is zero-extended already, so neither the widening of `mul8` nor `core.conv.u` of its value needs a `movzbl` of their own, although it has several users.
+extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
+    let (m, s) = mem.load (m, mem.lea (argv, core.idx 0 (core.idx2nat argc) 1));
+    let (m, c) = mem.load (m, s);
+    let x = c * 3I8;
+    let z = c + 1I8;
+    return (m, core.conv.u i32 x + core.conv.u i32 c + core.conv.u i32 z);
+
+// CHECK: movzbl ({{%[a-z0-9]+}}), %e[[C:[a-z0-9]+]]
+// CHECK-NOT: movzbl %{{[a-z0-9]+}}, %e[[C]]
+// CHECK: imull $3,

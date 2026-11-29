@@ -749,6 +749,8 @@ public:
     [[nodiscard]] static Cmp cmp(const Def* a, const Def* b);
     [[nodiscard]] static bool less(const Def* a, const Def* b);
     [[nodiscard]] static bool greater(const Def* a, const Def* b);
+    /// Do the operands of a commutative operation swap places? A Lit goes right, otherwise the smaller one goes left.
+    [[nodiscard]] static bool commute(const Def* a, const Def* b);
     ///@}
 
     /// @name dot

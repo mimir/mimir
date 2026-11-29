@@ -41,6 +41,14 @@ axm Spill: * → *;
 ///
 axm in: {n: Nat} → [r: Idx n] → {T: *} → T → T;
 ///
+/// ### zext
+///
+/// `zext d v` is `v` zero-extended to `Idx d`, where the register of `v` holds it zero-extended already, as after a load.
+/// Like `in`, it is no instruction: uses of it are uses of `v` in the register of `v`.
+/// It folds a literal, which a backend keeps as an operand.
+///
+axm zext: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_zext;
+///
 /// ## Instructions
 ///
 /// ### sched
@@ -130,18 +138,19 @@ axm lit: {T: *} → T → Bool, normalize_lit;
 ///
 /// ## Phases
 ///
-/// ### libm
+/// ### libcall
 ///
-/// Turns each `math` operation that a backend has no instruction for into a call of its libm function, e.g. `math.exp` on an `f32` into `expf` (see mim::plug::mach::Libm).
-/// It covers `exp`, `tri`, `pow`, `rt.cb`, `er`, `gamma`, `round`, `arith.rem`, and `extrema.fmin`/`fmax` on `f32` and `f64`, and runs before `mem.add_mem`, which threads the memory through the calls.
+/// Turns each operation that a backend has no instruction for into a call of its C library function (see mim::plug::mach::LibCall).
+/// A `math` operation becomes a call of libm, e.g. `math.exp` on an `f32` of `expf`; it covers `exp`, `tri`, `pow`, `rt.cb`, `er`, `gamma`, `round`, `arith.rem`, and `extrema.fmin`/`fmax` on `f32` and `f64`.
+/// `mem.strlen`, `mem.malloc`, and `mem.free` become calls of `strlen`, `malloc`, and `free`.
+/// It runs before `mem.add_mem`, which threads the memory through the calls of the memory-free ones.
 ///
-axm libm: compile.Phase;
+axm libcall: compile.Phase;
 ///
 /// ### legalize
 ///
 /// Turns every `Nat` value and every pointer into an `I64`, so that instruction selection only sees register types (see mim::plug::mach::Legalize).
 /// `mem.lea` becomes a `core.wrap.add` of its byte offset by the layout of `core.trait`, `mem.load` and `mem.store` become `load` and `store`, `mem.mslot` of a literal size becomes `slot`, and the `Nat` operations become their `I64` counterparts.
-/// `mem.malloc` and `mem.free` become calls of the C functions, lifted into continuations like `cps.conv` does.
 /// Only address space 0 is supported.
 ///
 axm legalize: compile.Phase;

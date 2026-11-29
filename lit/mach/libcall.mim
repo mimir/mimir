@@ -5,7 +5,7 @@
 // RUN: %if native %{ %t.native; test $? -eq 42 %}
 // RUN: %if native %{ %t.native a; test $? -eq 21 %}
 
-// `mach.libm` turns the `math` operations a native backend has no instruction for into calls of libm, in either format.
+// `mach.libcall` turns the `math` operations a native backend has no instruction for into calls of libm, in either format.
 plugin core;
 plugin math;
 plugin mem;

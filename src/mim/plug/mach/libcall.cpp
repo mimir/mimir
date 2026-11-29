@@ -1,6 +1,9 @@
-#include "mim/plug/mach/libm.h"
+#include "mim/plug/mach/libcall.h"
 
 #include <mim/plug/math/math.h>
+#include <mim/plug/mem/mem.h>
+
+#include "mim/plug/mach/mach.h"
 
 namespace mim::plug::mach {
 
@@ -48,22 +51,31 @@ std::pair<std::string, size_t> libm(const App* app) {
 
 } // namespace
 
-const Def* Libm::rewrite_imm_App(const App* app) {
+const Def* LibCall::call(Sym name, const App* app, Defs args) {
+    auto& w   = new_world();
+    auto type = rewrite(app->type());
+    auto doms = DefVec(args.size(), [&](size_t i) { return args[i]->type(); });
+    doms.emplace_back(w.cn(type));
+    // One declaration per type: `malloc` of a `Ptr (T, 0)` for each `T`; all call the same symbol.
+    auto& decl = decls_[name][w.cn(doms)];
+    if (!decl) decl = w.mut_con(doms)->set(name);
+    return lift(decl, args, type);
+}
+
+const Def* LibCall::rewrite_imm_App(const App* app) {
     if (liftable()) {
+        auto& w = new_world();
+        if (Axm::isa<mem::strlen>(app)) return call(w.sym("strlen"), app, rewrite(app->args()));
+        if (auto malloc = Axm::isa<mem::malloc>(app); malloc || Axm::isa<mem::free>(app)) {
+            check_addr_space(app, app->decurry()->arg(2, 1));
+            return call(w.sym(malloc ? "malloc" : "free"), app, rewrite(app->args()));
+        }
+
         auto [name, n] = libm(app);
         auto width     = math::isa_f(app->type());
         if (!name.empty() && (width == 32 || width == 64)) {
-            auto& w    = new_world();
-            auto type  = rewrite(app->type());
-            auto args  = DefVec(n, [&](size_t i) { return rewrite(app->arg(n, i)); });
-            auto sym   = w.sym(*width == 32 ? name + "f" : name);
-            auto& decl = decls_[sym];
-            if (!decl) {
-                auto doms = DefVec(n, [&](size_t) { return type; });
-                doms.emplace_back(w.cn(type));
-                decl = w.mut_con(doms)->set(sym);
-            }
-            return lift(decl, args, type);
+            auto args = DefVec(n, [&](size_t i) { return rewrite(app->arg(n, i)); });
+            return call(w.sym(*width == 32 ? name + "f" : name), app, args);
         }
     }
     return DS2CPS::rewrite_imm_App(app);

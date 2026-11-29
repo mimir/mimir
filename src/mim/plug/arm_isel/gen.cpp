@@ -16,6 +16,7 @@ Gen::Gen(World& world, flags_t annex)
                 "arm_isel",
                 Plugin_Id,
                 {
+                    .zx       = Annex::base<zx>(),
                     .lit      = Annex::base<mach::lit>(),
                     .commutes = Annex::base<commutes>(),
                     .formats  = Annex::base<formats>(),

@@ -402,7 +402,7 @@ A phase that post-processes a `Lam`'s filter or body overrides [`rewrite_filter_
 A call is CPS in MimIR, so a phase that lowers an operation to a call must split the continuation it occurs in.
 [`DS2CPS`](@ref mim::DS2CPS) does that: within the body of a continuation, [`lift(k, args, T)`](@ref mim::DS2CPS::lift) turns the direct-style call `k args` into the pending call `k (args, cont)` with a fresh `cont: Cn T` and returns `cont`, whose var replaces the call.
 When the body is done, [`rewrite_filter_body()`](@ref mim::RWPhase::rewrite_filter_body) wires the pending calls in front of it, in encounter order, which respects data dependencies.
-`cps.conv` lifts calls of converted functions, `mach.legalize` lowers `mem.malloc`/`mem.free` to calls of the C functions, and `tensor.lower_to_mem` lifts `mem.fresh` to obtain a distinct memory for each buffer it allocates.
+`cps.conv` lifts calls of converted functions, `mach.libcall` lowers operations such as `math.exp`, `mem.strlen`, and `mem.malloc`/`mem.free` to calls of the C functions, and `tensor.lower_to_mem` lifts `mem.fresh` to obtain a distinct memory for each buffer it allocates.
 
 ### Cleanup
 

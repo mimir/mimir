@@ -116,7 +116,7 @@ extern fun f (m: mem.M 0): [mem.M 0, Nat] =
 // a remains a variable, and b1 and b2 merge into one variable.
 // CHECK-DAG: %[[A:[[:alnum:]_]+]] = phi i64 [ 100, %{{[^]]+}} ], [ %[[A_NEXT:[[:alnum:]_]+]], %{{[^]]+}} ]
 // CHECK-DAG: %[[B:[[:alnum:]_]+]] = phi i64 [ 200, %{{[^]]+}} ], [ %[[B_NEXT:[[:alnum:]_]+]], %{{[^]]+}} ]
-// CHECK: %[[A_NEXT]] = add nsw nuw i64 1, %[[A]]
-// CHECK: %[[B_NEXT]] = add nsw nuw i64 2, %[[B]]
-// CHECK: %[[PC_C_NEXT]] = add nsw nuw i64 3, %[[PC_C]]
-// CHECK: %[[PB_NEXT]] = add nsw nuw i64 2, %[[PB]]
+// CHECK: %[[A_NEXT]] = add nsw nuw i64 %[[A]], 1
+// CHECK: %[[B_NEXT]] = add nsw nuw i64 %[[B]], 2
+// CHECK: %[[PC_C_NEXT]] = add nsw nuw i64 %[[PC_C]], 3
+// CHECK: %[[PB_NEXT]] = add nsw nuw i64 %[[PB]], 2
