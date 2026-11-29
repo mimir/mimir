@@ -122,10 +122,10 @@ The backend phases run at the end of the default pipeline, after the usual optim
 | `<backend>.isel` | `RWPhase` | Covers `core`/`mach`/`math` operations with machine instructions by PBQP. |
 | `mach.schedule` | in place | Places every instruction and threads it onto its block's `mem.M` chain. |
 | `mach.close` | in place | Closes every join over the values it uses, so liveness is local to a tree of nested blocks. |
-| `mach.regalloc` | in place | Per unit, callees first: spills, splits live ranges, and assigns registers by PBQP. |
+| `mach.regalloc` | in place | Per function, callees first: spills, splits live ranges, and assigns registers by PBQP. |
 | `<backend>.emit` | output | Writes the assembly. |
 
-Only `core.legalize_dyn_idx`, `mach.legalize`, and isel change types; the later phases rewrite each unit (see [Closed Blocks and Units](#backend_units)) in place and create a new continuation only where a block's signature changes or a live range is split.
+Only `core.legalize_dyn_idx`, `mach.legalize`, and isel change types; the later phases rewrite each function (see [Closed Blocks and Functions](#backend_funs)) in place and create a new continuation only where a block's signature changes or a live range is split.
 
 ## Instructions as Axioms {#backend_insns}
 
@@ -209,7 +209,7 @@ e.g. `let (m, x) = mach.sched x86.add m (a, b)`.
 - Flags are no register value: each consumer of a `cmp`/`test` gets its own copy right before it, so at most one flags value is live and nothing clobbers it before its consumer.
 - Every block and function takes an `M`, and every jump and call passes the current one; a continuation without one is an error.
 
-## Closed Blocks and Units {#backend_units}
+## Closed Blocks and Functions {#backend_funs}
 
 ### Closed Blocks
 
@@ -222,16 +222,14 @@ e.g. `let (m, x) = mach.sched x86.add m (a, b)`.
 
 `mach.close` is the one place that computes liveness to a fixed point; afterwards, liveness is one backward sweep over each tree of nested blocks.
 
-### Units of Compilation
+### Functions
 
-The backend phases do not work per function but per *unit* ([`mim::Units`](@ref mim::Units)): a root child of the late [`Nest`](@ref mim::Nest) (`Nest::Place::Late`) of all functions.
+The backend phases work per *function*: a closed `Cn` with a body, with or without a return continuation.
 
-- Each closed function is a unit; a closed `Cn` without a return continuation sinks into the only unit that jumps to it, or is a unit of its own if several units do.
-- After `mach.close`, a join has no free variables of its function, so only its users say which unit it belongs to; that is why the partition comes from the whole World.
-- `mach::UnitPhase` computes the units and the known units once per phase; the partition stays valid while each unit only changes within itself (see [NestPhase](@ref phases_nest_phase)).
-  Its subclass `mach::FunPhase` visits the units bottom-up, each before the units that call or jump to it; `mach::AsmEmit` emits them in the same order.
-- A jump to another unit or to a bodyless `Cn` passes its arguments like a call, drops the frame, and jumps to the symbol.
-- A unit that is neither external nor recursive and is only ever called or jumped to is *known*: it has no ABI but a convention of its own (`mach::Conv`).
+- A block that can still return refers to its function's return continuation, so it stays nested in its function; only a block that never returns, e.g. one that ends in `exit`, may be closed and thus a function of its own, like a `[[noreturn]]` function in C.
+- `mach::FunPhase` visits the functions bottom-up, each before the functions that call or jump to it, in the post-order of [`World::for_each`](@ref mim::World::for_each) with `schedule`; `mach::AsmEmit` emits them in the same order.
+- A jump to another function or to a bodyless `Cn` passes its arguments like a call, drops the frame, and jumps to the symbol.
+- A function that is neither external nor recursive and is only ever called or jumped to is *known*: it has no ABI but a convention of its own (`mach::Conv`).
   Its parameters arrive where it computes on them, in caller-saved registers, and a call of it clobbers only the registers it actually writes (interprocedural register allocation).
   Its callers, handled after it, pass its arguments in those registers and keep values across a call of it in any register outside its clobber set.
   The emitter reads the parameter registers back from the callee's `mach.in`s, so nothing but the IR crosses from register allocation to emission.
@@ -240,16 +238,16 @@ The backend phases do not work per function but per *unit* ([`mim::Units`](@ref 
 
 Allocation is SSA-based: spill until the register pressure fits, then assign registers to the still chordal interference graph, then destroy SSA while emitting.
 
-`mach.regalloc` runs three steps for one unit after the other, bottom-up: spilling, constraints, and coloring.
+`mach.regalloc` runs three steps for one function after the other, bottom-up: spilling, constraints, and coloring.
 So when it reaches a caller, every known callee is already colored, and both the spiller and the colorer of the caller see the callee's actual clobber set.
-The conventions of the known units are a table within this one phase.
-The steps replace and add blocks within the unit, and each `mach::Liveness` orders them by the unit's own late Nest as it is now, `Nest(units, unit)`.
+The conventions of the known functions are a table within this one phase.
+The steps replace and add blocks within the function, and each `mach::Liveness` orders them by the function's late Nest as it is now, `Nest(fun, Nest::Place::Late)`.
 `mach.spilling` and `mach.constrain` run a single step on their own, with the ABI at every call, which is useful to inspect a step in a test.
 
 ### Liveness
 
-`mach::Liveness` is a side table over one unit: its blocks with their chains and the blocks their terminators jump to, live-in and live-out sets, and the maximal pressure (MaxLive) per register class.
-The blocks come in pre-order of `Nest(units, unit)`, the unit's own late Nest as it is now, so a block comes after the block it is nested in and one backward pass is exact; there are no predecessor lists.
+`mach::Liveness` is a side table over one function: its blocks with their chains and the blocks their terminators jump to, live-in and live-out sets, and the maximal pressure (MaxLive) per register class.
+The blocks come in pre-order of the function's late Nest as it is now, so a block comes after the block it is nested in and one backward pass is exact; there are no predecessor lists.
 Its loop depths and loop headers are what the spiller works with.
 A value's class comes from its type: `math.F pe` is floating-point, `mach.Spill T` a stack slot, `mach.Flags` the flags, everything else general-purpose.
 A block parameter is defined at the block's entry and a jump uses its arguments, so parameters are the φs.
@@ -262,7 +260,7 @@ The first step of `mach.regalloc` (or `mach.spilling` alone, which assumes the A
 - A nested block starts with what its one predecessor holds in registers.
   At a join, the parameters that all jumps seen so far pass in registers come first, then those that some do; at a loop header, the values used in the loop.
 - Per instruction, missing operands are reloaded and values are evicted until the operands, the results, and the fixed-register copies of the instruction fit into `k`.
-- A call keeps only as many values in registers across it as its callee leaves alone: the callee-saved registers for an ABI call, everything outside the clobber set for a call of a unit with a convention of its own.
+- A call keeps only as many values in registers across it as its callee leaves alone: the callee-saved registers for an ABI call, everything outside the clobber set for a call of a function with a convention of its own.
 - A spilled block parameter becomes a *memory φ* of type `mach.Spill T`.
 - `mach.spill` and `mach.reload` are pure instructions on the chain; a closed instruction is recomputed instead of reloaded.
 - A reload is a new version of the value within its block, and a jump passes the current one, so no SSA reconstruction is needed; only a block that gets a memory φ is rebuilt.
@@ -284,7 +282,7 @@ The last step builds one PBQP per function and register class, following Buchwal
 - Each value is a node with one option per register; reserved registers (`rsp`, `rbp`, `x16`–`x18`, `x29`, `x30`) cost ∞, callee-saved ones a little.
 - Interfering values get ∞ on the diagonal, a two-address result and its tied operand ∞ off it.
 - Fixed operands and results are precolored, clobbers and values live across a call cost ∞ on the affected registers.
-- Copies are preferences: a jump argument and its parameter, an entry parameter and its ABI argument register (a known unit has none), a call argument and its callee's parameter register, a returned value and the result register.
+- Copies are preferences: a jump argument and its parameter, an entry parameter and its ABI argument register (a known function has none), a call argument and its callee's parameter register, a returned value and the result register.
 - The RN heuristic eliminates nodes in definition order of a dominator-first block order, a perfect elimination order of the chordal graph, so it never fails for unconstrained values.
 
 The result lives in the graph: every use of a value `v` in register `r` becomes `mach.in r v`.
@@ -292,7 +290,7 @@ All uses of one value share one hash-consed `mach.in`, since each value is a dis
 `mach.in` is no instruction and sits on no chain; literals, memory tokens, flags, and spill slots are not wrapped.
 
 A checker then recomputes `Liveness` and verifies the result: every use is wrapped with one agreeing register, simultaneously live values differ, ties and fixed registers hold, nothing live across a call is in a register the callee clobbers, and no instruction is off the chain.
-Then a known unit gets its convention: its parameter registers and its clobber set, including what the units it calls clobber.
+Then a known function gets its convention: its parameter registers and its clobber set, including what the functions it calls clobber.
 Any violation is an error naming the values.
 
 ## Emission {#backend_emit}

@@ -27,9 +27,10 @@ inline fe::Vector<const Nest::Node*> sorted(const Nest::Node::SCC& scc) {
     return res;
 }
 
-/// The units that get a convention of their own instead of the ABI.
-/// Such a unit is neither external nor recursive, and only ever called or jumped to.
-inline LamSet known(World& world, const Units& units) {
+/// The closed `Cn`s with a body that get a convention of their own instead of the ABI.
+/// Such a function is neither external nor recursive, and only ever called or jumped to.
+/// Recursion also counts through other closed functions, so it takes the Nest of all of them.
+inline LamSet known(World& world) {
     struct Unknowns : Analysis {
         Unknowns(World& world)
             : Analysis(world, "unknowns") {
@@ -38,58 +39,46 @@ inline LamSet known(World& world, const Units& units) {
         void unknown(Lam* lam) final { lams.emplace(lam); }
         LamSet lams;
     } unknowns(world);
-    auto res = LamSet();
-    for (auto lam : units.order())
-        if (!unknowns.lams.contains(lam) && !units.nest()[lam]->is_recursive()) res.emplace(lam);
+    auto funs = fe::Vector<Def*>();
+    world.for_each<Lam>(true, [&](Lam* lam) {
+        if (Lam::isa_mut_cn(lam)) funs.emplace_back(lam);
+    });
+    auto nest = Nest(world, funs, false, Nest::Place::Late);
+    auto res  = LamSet();
+    for (auto fun : funs)
+        if (auto lam = fun->as<Lam>(); !unknowns.lams.contains(lam) && !nest[lam]->is_recursive()) res.emplace(lam);
     return res;
 }
 
-/// A Phase over the units() of a scheduled world for one Target.
-class UnitPhase : public Phase {
+/// Visits the closed `Cn`s with a body of a scheduled World for one Target, each before the ones that call or jump to
+/// it.
+class FunPhase : public Phase {
 public:
-    UnitPhase(World& world, flags_t annex, const Target& target)
+    FunPhase(World& world, flags_t annex, const Target& target)
         : Phase(world, annex)
         , target_(target) {}
 
     const Target& target() const { return target_; }
     /// The arguments `-X <backend>:<arg>` of the Target's backend plugin.
     const fe::Vector<std::string>& target_args() { return driver().args(target_.name()); }
-    /// The units of the World; a jump to another one leaves the current unit.
-    const Units& units() const { return *units_; }
-    /// The units with a convention of their own, see mach::known.
+    /// The functions with a convention of their own, see mach::known.
     const LamSet& known() const { return known_; }
 
 protected:
-    /// Handles the units @p order, each before the units that call or jump to it.
-    virtual void compile(fe::View<Lam*> order) = 0;
-
-private:
-    void start() final {
-        auto units = Units(world());
-        units_     = &units;
-        known_     = mach::known(world(), units);
-        compile(units.order());
-        units_ = nullptr;
-    }
-
-    const Target& target_;
-    const Units* units_ = nullptr;
-    LamSet known_;
-};
-
-/// A UnitPhase that visits the units bottom-up.
-class FunPhase : public UnitPhase {
-public:
-    using UnitPhase::UnitPhase;
-
-protected:
     virtual void visit(Lam*) = 0;
+    void start() override {
+        known_ = mach::known(world());
+        world().for_each<Lam>(
+            true,
+            [this](Lam* lam) {
+                if (Lam::isa_mut_cn(lam)) visit(lam);
+            },
+            true);
+    }
 
 private:
-    void compile(fe::View<Lam*> order) final {
-        for (auto lam : order)
-            visit(lam);
-    }
+    const Target& target_;
+    LamSet known_;
 };
 
 } // namespace mim::plug::mach

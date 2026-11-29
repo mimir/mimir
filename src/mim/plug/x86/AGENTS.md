@@ -96,16 +96,16 @@ Done (on `feature/x86`):
   The parameters of a join are sorted by class, `mem.M` first, and a tuple parameter is split into its values, since the later phases handle parameters one position at a time; the signatures of the entry, externs, and return continuations stay as they are.
   A return continuation with live-in values forwards them, together with its own parameters, to a closed version of itself, so a value lives across a call, and is bound to a callee-saved register, only up to the return continuation; otherwise a value live across one call also had to be callee-saved where it is merely an argument of the next.
   It is the only place that iterates liveness to a fixed point.
-- `Liveness` (`mach::Liveness`, `src/mim/plug/mach/liveness.cpp`) is a side table over one scheduled function: blocks with their chains and the blocks their terminators jump to, in pre-order of the unit's own late Nest (`Nest(units, unit)`) with siblings in `Nest::Node::topo` order, each with its Nest Node and the block it is nested in, live-in and live-out sets by one backward pass in reverse (no predecessors), and MaxLive per register class (general-purpose, floating-point, flags; spill slots are class `Stack` and unbounded).
+- `Liveness` (`mach::Liveness`, `src/mim/plug/mach/liveness.cpp`) is a side table over one scheduled function: blocks with their chains and the blocks their terminators jump to, in pre-order of the function's late Nest (`Nest(fun, Nest::Place::Late)`) with siblings in `Nest::Node::topo` order, each with its Nest Node and the block it is nested in, live-in and live-out sets by one backward pass in reverse (no predecessors), and MaxLive per register class (general-purpose, floating-point, flags; spill slots are class `Stack` and unbounded).
   After `mach.close`, only a block with a single predecessor (a branch target, a return continuation, a `mach.constrain` segment) has live-in values; a live-in that the pass cannot see is an error (`is not closed over`).
   A value's class comes from its type: `math.F pe` is `Fpr`, `mach.Spill T` is `Stack`, `mach.Flags` is `Flags` (`mach::Target::cls`), everything else `Gpr`.
   A value is a non-memory result of a chain instruction or a non-memory parameter; a parameter is defined at block entry and a jump uses its arguments, so a parameter is never live-in.
   A branch on an `x86.cc` uses its flags; the `Bool` is a value only if something else uses it.
   `mach.live` prints it (`-X x86:live=<file>`) and is not part of the default pipeline.
-- `mach.regalloc` (`mach::RegAlloc`, `src/mim/plug/mach/color.cpp`) runs the three steps below for one unit after the other, callees first, so a caller is spilled and colored against the actual clobber set of a known callee.
-  Each `Liveness` builds the late Nest of the unit as it is now, so the blocks the spiller replaced and the segments `constrain_unit` split off need no bookkeeping.
+- `mach.regalloc` (`mach::RegAlloc`, `src/mim/plug/mach/color.cpp`) runs the three steps below for one function after the other, callees first, so a caller is spilled and colored against the actual clobber set of a known callee.
+  Each `Liveness` builds the late Nest of the function as it is now, so the blocks the spiller replaced and the segments `constrain_fun` split off need no bookkeeping.
   `mach.spilling` and `mach.constrain` run one step alone (ABI at every call) and are testing aids.
-- Spilling (`spill_unit`, `src/mim/plug/mach/spilling.cpp`) brings MaxLive of the general-purpose class down to `k` (14 by default, `-X x86:k=<n>`) and then the floating-point class down to `k` (16 by default) in a second, independent pass over the function, per function and in place (Braun & Hack, CC 2009):
+- Spilling (`spill_fun`, `src/mim/plug/mach/spilling.cpp`) brings MaxLive of the general-purpose class down to `k` (14 by default, `-X x86:k=<n>`) and then the floating-point class down to `k` (16 by default) in a second, independent pass over the function, per function and in place (Braun & Hack, CC 2009):
   - Global next-use distances as a summary per block at its end, plus `2^20` across an edge into a smaller loop depth: a block follows the blocks nested in it and the joins it jumps to forward (reverse `Nest::Node::topo`), and only a recursive SCC repeats until stable; loop depths come from the late `Nest`.
   - `W_entry`: a block nested in the one block that jumps to it takes the candidates in a register at the end of that block; a join takes the candidates that all jumps to it pass in registers first, then those of some, by next use, as each jump counts what it passes in registers and all forward jumps come first in the walk; a loop header takes the candidates used in the loop first, then live-through ones only as far as the loop's MaxLive leaves room.
   - Per instruction: reload missing operands, `limit(W, k − extra)` (`div`/`idiv` need `rdx`), `limit(W, k − #defs)` after it; a call keeps at most `k − 9` general-purpose values across it (five callee-saved registers at `k = 14`) and no floating-point one, since every XMM register is caller-saved.
@@ -117,12 +117,12 @@ Done (on `feature/x86`):
   - A reload is a new version within its block, and a jump passes the current one, so no SSA repair is needed; a nested block starts from the versions at the end of the block it is nested in.
     Each block whose signature changes is rebuilt as a new Lam exactly once with its memory φs.
   - `mach.spill`/`mach.reload` are pure instructions on the chain via `sched` for either class; `mach::Emitter` coalesces a memory φ with its argument into one stack slot unless their groups interfere, and has `x86.emit` turn them into stores and loads.
-- Constrain (`constrain_unit`, `src/mim/plug/mach/constrain.cpp`) runs after spilling: right before an instruction with a fixed operand (`div`'s dividend in `rax`, a shift count in `rcx`) or a two-address operand that stays live, the block jumps to a fresh continuation that takes these operands; the fixed copies are wrapped in `mach.in`.
+- Constrain (`constrain_fun`, `src/mim/plug/mach/constrain.cpp`) runs after spilling: right before an instruction with a fixed operand (`div`'s dividend in `rax`, a shift count in `rcx`) or a two-address operand that stays live, the block jumps to a fresh continuation that takes these operands; the fixed copies are wrapped in `mach.in`.
   Likewise, right after an instruction with fixed results (`div`'s quotient in `rax` and remainder in `rdx`), the live ones go to a fresh continuation as `mach.in rax q`, `mach.in rdx r`, so a precolored live range ends at once; this costs no extra register, as the arguments die where the parameters are defined.
   The table of fixed operands, tied operands, and fixed results is `x86::Target::constraint` (`src/mim/plug/x86/target.cpp`), shared with the spiller, the colorer, and `emit`.
   Every operand of an instruction with clobbers is copied as well (`div`'s divisor, which must avoid `rdx`), so its restriction does not reach back to its definition, where the other values live then may hold every other register.
   `mach.spilling` counts these copies as `extra` registers; if an instruction would then need more than `k`, the operands to copy leave their registers at it instead and are reloaded at their next use.
-- Coloring (`color_unit`, `src/mim/plug/mach/color.cpp`) runs after constrain, per function and in place:
+- Coloring (`color_fun`, `src/mim/plug/mach/color.cpp`) runs after constrain, per function and in place:
   - It first drops chain instructions none of whose results is used (to a fixpoint), so a result without a use is one whose register its instruction implies (`div`'s remainder); and it sets every block's filter to `ff`, since rebuilding a jump must not inline its target (pruning can make both targets of a branch α-equal, and the World then folds the branch).
   - One PBQP per register class with 16 options: `rsp` and `rbp` are ∞ and callee-saved registers cost 1 in the general-purpose one, all XMM registers are caller-saved and reserved ones do not exist in the floating-point one.
     A dead parameter is no node.
@@ -226,7 +226,7 @@ Spilling:
 - An irreducible loop takes the MaxLive of all its blocks, as its headers form one SCC of siblings in the late `Nest`.
 - Admitting live-through values at a loop header uses the loop's MaxLive before spilling, which can still force a reload at the end of the latch.
 - The spiller computes no CFG and keeps no predecessors: it walks the blocks in the order of `Liveness`, takes loop headers, depths, membership, and the block a block is nested in from the Nest, and summarizes next uses backward and registers passed forward per jump target.
-- A unit of its own (a closed `Cn` that several units jump to) builds its own frame, like an internal function.
+- A closed `Cn` without a return continuation is a function of its own and builds its own frame.
 - At a call, the spiller keeps `k` minus the clobbered allocatable registers of a class: the caller-saved ones at an ABI call (`k − 9` general-purpose values, no float), only the clobber set of a known callee (`lit/x86/emit_ipra_float.mim` keeps a double in an XMM register across two calls).
   A known callee still returns in `rax`/`xmm0`.
 - Efficiency: one `Rewriter` per instruction, a linear scan per eviction, and loop bodies as vectors with linear membership tests.
@@ -244,7 +244,7 @@ Emission:
 - Memory φs are coalesced greedily in block order, but slots are not colored: two groups that never interfere still get two slots.
 - Block layout greedily chains each block's last jump; a branch always falls through to its else target, even if its then target would be the better one.
 - Every function sets up `rbp`, even a leaf without slots, and every call of an ABI function sets `eax` to the number of XMM arguments, even for a non-variadic callee.
-- A known unit still returns in the ABI's return register.
+- A known function still returns in the ABI's return register.
 - `x86.emit` handles neither switches with more than two targets, indirect calls, a call with more than six general-purpose or eight floating-point arguments (no outgoing stack arguments), nor `movsx`/`trunc` to non-power-of-two `Idx` sizes; it does not prefix symbols for Mach-O.
 
 Instruction selection:
@@ -297,7 +297,7 @@ Pitfalls already hit (fixed, but each is a rule for any new backend phase):
 ## Next Steps
 
 1. **PBQP instruction selection**: rules are data and the solvability checks run over the rule set now (see *Solvability*); next is rules in bulk (`cc` for flags consumed by branches and `cmov`, the `and` mask for `trunc` → `movzx`).
-2. **Register allocation**: `mach.regalloc` (spilling, constrain, and coloring per unit, callees first) and `emit` on the colored registers (SSA destruction by parallel copies) are done; next are custom return registers for known units, spill-slot coloring, loop-depth weights for copies, and pressure-aware list scheduling (see *Register Assignment*); each piece is checked against the allowlist, also at small `k`.
+2. **Register allocation**: `mach.regalloc` (spilling, constrain, and coloring per function, callees first) and `emit` on the colored registers (SSA destruction by parallel copies) are done; next are custom return registers for known functions, spill-slot coloring, loop-depth weights for copies, and pressure-aware list scheduling (see *Register Assignment*); each piece is checked against the allowlist, also at small `k`.
 3. **Floating point**: `f32`/`f64` run through every phase; next are `i64`↔float (an unsigned convert needs the 2^63 split), pool constants as memory operands, callee-saved XMM registers, `f16`/`bf16` (with the VEX zeroing of the upper halves), and calling libm for the transcendentals.
 
 ## Instruction Selection with PBQP

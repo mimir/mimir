@@ -180,11 +180,11 @@ axm constrain: compile.Phase;
 ///
 /// ### regalloc
 ///
-/// Allocates registers unit by unit, callees first: it spills like `spilling`, splits like `constrain`, and colors.
+/// Allocates registers function by function, callees first: it spills like `spilling`, splits like `constrain`, and colors.
 /// Coloring assigns a register to every value by one PBQP per function and register class (Buchwald, Zwinkau, Bersch, CC 2011) and wraps each use of a value in `in`.
 /// Jumps, calls, and returns are parallel copies: their arguments only prefer the registers of the parameters they bind.
 /// It removes chain instructions whose results are all dead.
-/// A unit that is only called or jumped to gets a convention of its own, so its callers spill and color against its actual clobbers.
+/// A function that is only called or jumped to gets a convention of its own, so its callers spill and color against its actual clobbers.
 /// `-X <backend>:color-dot=<file>` writes the PBQP graph of each function in Graphviz DOT format, with the chosen options highlighted.
 ///
 axm regalloc: compile.Phase;

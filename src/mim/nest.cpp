@@ -1,6 +1,5 @@
 #include "mim/nest.h"
 
-#include <algorithm>
 #include <queue>
 
 #include "mim/world.h"
@@ -11,7 +10,7 @@ Nest::Nest(Def* r, Place place)
     : world_(r->world())
     , place_(place)
     , root_(make_node(r)) {
-    analyze(populate(false, nullptr));
+    analyze(populate(false));
 }
 
 Nest::Nest(World& world, fe::View<Def*> muts, bool transitive, Place place)
@@ -20,21 +19,13 @@ Nest::Nest(World& world, fe::View<Def*> muts, bool transitive, Place place)
     , root_(make_node(nullptr)) {
     for (auto mut : muts)
         make_node(mut, root_);
-    analyze(populate(transitive, nullptr));
-}
-
-Nest::Nest(const Units& units, Def* unit)
-    : world_(unit->world())
-    , place_(Place::Late)
-    , root_(make_node(nullptr)) {
-    make_node(unit, root_);
-    analyze(populate(true, &units));
+    analyze(populate(transitive));
 }
 
 Nest::Nest(World& world, Place place)
     : Nest(world, world.externals().mutate(), true, place) {}
 
-Nest::Users Nest::populate(bool transitive, const Units* units) {
+Nest::Users Nest::populate(bool transitive) {
     std::queue<Node*> queue;
     auto entries = fe::Vector<Node*>();
 
@@ -53,8 +44,7 @@ Nest::Users Nest::populate(bool transitive, const Units* units) {
             for (auto local_mut : op->local_muts()) {
                 if (node(local_mut)) continue;
                 if (!contains(local_mut)) {
-                    if (transitive && local_mut->is_closed() && !(units && units->contains(local_mut)))
-                        queue.push(make_node(local_mut, root_));
+                    if (transitive && local_mut->is_closed()) queue.push(make_node(local_mut, root_));
                     continue;
                 }
 
@@ -286,22 +276,6 @@ const Nest::Node* Nest::lca(const Node* n, const Node* m) {
     while (n != m)
         n = n->inest(), m = m->inest();
     return n;
-}
-
-Units::Units(World& world) {
-    auto funs = fe::Vector<Def*>();
-    world.for_each<Lam>(true, [&](Lam* lam) {
-        if (Lam::isa_mut_returning(lam)) funs.emplace_back(lam);
-    });
-    nest_ = std::make_unique<Nest>(world, funs, true, Nest::Place::Late);
-    for (const auto& scc : nest_->root()->topo() | std::views::reverse) {
-        auto lams = fe::Vector<Lam*>();
-        for (auto node : *scc)
-            if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set()) lams.emplace_back(lam);
-        std::ranges::sort(lams, {}, &Def::gid);
-        order_.insert(order_.end(), lams.begin(), lams.end());
-    }
-    entries_ = MutSet(order_.begin(), order_.end());
 }
 
 } // namespace mim

@@ -36,7 +36,7 @@ inline fe::Vector<std::pair<size_t, std::optional<size_t>>> copies(const Constra
     return res;
 }
 
-/// The register per parameter of a unit with a convention of its own, or none if it is unused.
+/// The register per parameter of a function with a convention of its own, or none if it is unused.
 using ParamRegs = fe::Vector<std::optional<size_t>>;
 
 /// The machine facts of a native backend that the phases of `mach` need.
