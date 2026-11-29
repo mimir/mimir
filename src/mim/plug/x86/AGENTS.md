@@ -149,7 +149,7 @@ Done (on `feature/x86`):
   - `i2f`/`f2i` are `cvtsi2ss`/`cvttss2si` at the operand's size; `u2f` from `i32` converts signed to `f64` and adds 2^32 after a `testl`/`jns`, then rounds once to `f32` if need be, `f2u` to `i32` converts to `i64` and truncates; `f2f` is `cvtss2sd`/`cvtsd2ss`.
   - Blocks are laid out by chasing each block's last jump (a jump's target, a call's return continuation, a branch's else target) and fall through to the next block where possible.
   - A block without instructions whose jump needs no moves is skipped: every jump, branch, and fall-through to it goes to its final target (`Emitter::forward`).
-  - A branch whose then target comes next branches on the negated condition (`cc ^ 1`, or `branch_if` with `unless`) to its else target.
+  - A branch whose then target comes next branches on the negated condition (`Target::negate_cc`, or `branch_if` with `unless`) to its else target.
   - A jump to a block of at most four instructions that ends in a branch emits that block in place, which puts a loop's test into its latch (`lit/x86/emit_rotate.mim`).
   - A non-power-of-two `trunc` is a `div` with `rax`, `rcx`, and `rdx` saved around it by `push`/`pop`, as nothing reserves them.
   - A non-external callee is emitted as a local function `<name>_<gid>`; an external declaration is called by its symbol.
@@ -271,7 +271,8 @@ Instruction selection:
 - A function with a dependent codomain keeps the nested domain `Cn [[M, …], Cn …]`, so `mach.schedule` finds no `M` in it (`lit/core/trait_dyn_arr.mim`).
 - `u2f`/`f2u` exist for an `i32` integer only; an `i64` one would need a 2^63 split, and `emit` rejects it.
 - `x86.rm` takes any operand type and is tied only if its operation is; `float.rm` folds a load into `fadd`/`fsub`/`fmul`/`fdiv` and `float.cmp_rm`/`float.swap_rm` into `ucomiss`, as its source: the second operand of a direct predicate, or the first of `l`/`le`/`ug`/`uge` and the symmetric ones via the converse; `x < y` with `y` loaded stays a load, since `seta` needs `y` in the register.
-- `x86.rm1 f (m, addr)` is a unary operation on a loaded value: `s2f`, `f2s`/`f2u`, `f2f`, and `sqrt` fold a sole load, `u2f` (which reads its operand twice) does not; so `x86.f2i`/`f2u`/`f2f` take their source format explicitly, since a builder drops implicit arguments and nothing would determine it.
+- `x86.rm1 f (m, addr)` is a unary operation on a loaded value: `s2f`, `f2s`/`f2u`, `f2f`, `sqrt`, and `core.conv.u`/`s` (`zext_rm`/`sext_rm`, a `movz`/`movs` from memory) fold a sole load, `u2f` (which reads its operand twice) does not; so `x86.f2i`/`f2u`/`f2f` take their source format and `x86.movzx`/`movsx` their source size explicitly, since a builder drops implicit arguments and nothing would determine it.
+  A widening inside a rule (`mul8`, `div8`, `rem8`, `select8`) or of a load with other users stays a `movzx`, which `emit` drops for a load's value, as that is zero-extended already.
 - SSE has no `op addr, r` form, so there is no float `mr`; a constant still costs an `fmov` instead of a pool operand.
 - A float select is `fsel`, which branches and materializes both sides; there is no `blend`-style form.
 - The operand markers of `x86_isel` are a hack: opaque axioms that only the generator understands, so a rule applied by `▷` leaves them stuck and the rules are no executable specification.

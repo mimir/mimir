@@ -95,6 +95,8 @@ constexpr u64 idx_sub(u64 size, u64 a, u64 b) {
     return (a >= b) ? (a - b) : (size - (b - a));
 }
 
+constexpr u64 idx_signed_min(u64 size) { return idx_add(size, idx_signed_max(size), 1); }
+
 constexpr u64 idx_mul(u64 size, u64 a, u64 b) {
     if (size == 0) return a * b;
 
@@ -464,6 +466,22 @@ static_assert(converse(ncmp::l) == ncmp::g && converse(ncmp::ge) == ncmp::le);
 constexpr icmp negate(icmp id) { return icmp(flags_t(id) ^ icmp_mask); }
 static_assert(negate(icmp::ul) == icmp::uge && negate(icmp::sg) == icmp::sle && negate(icmp::e) == icmp::ne);
 
+/// The comparison `x id lit` of an `Idx size`.
+struct LitCmp {
+    const Def* x;
+    u64 lit, size;
+    icmp id;
+};
+
+std::optional<LitCmp> isa_lit_cmp(const Def* def) {
+    if (auto cmp = Axm::isa<icmp>(def)) {
+        auto [x, l] = cmp->args<2>();
+        if (auto lit = Lit::isa(l))
+            if (auto size = Idx::isa_lit(x->type())) return LitCmp{x, *lit, *size, cmp.id()};
+    }
+    return {};
+}
+
 /// The inclusive bound `x ≥ lit` (`lower`) or `x ≤ lit`, signed or not.
 struct Bound {
     const Def* x;
@@ -471,25 +489,19 @@ struct Bound {
     bool lower, sign;
 };
 
-/// The Bound that @p def states, or its negation for @p neg.
-std::optional<Bound> isa_bound(const Def* def, bool neg) {
-    auto cmp = Axm::isa<icmp>(def);
-    if (!cmp) return {};
-    auto [x, l] = cmp->args<2>();
-    auto lit    = Lit::isa(l);
-    auto size   = Idx::isa_lit(x->type());
-    if (!lit || !size) return {};
-    auto umax = idx_unsigned_max(*size), smax = idx_signed_max(*size);
+/// The Bound that @p c states, or its negation for @p neg.
+std::optional<Bound> isa_bound(const LitCmp& c, bool neg) {
+    auto [x, lit, size, id] = c;
     // clang-format off
-    switch (neg ? negate(cmp.id()) : cmp.id()) {
-        case icmp::uge: return Bound{x, *lit, true, false};
-        case icmp::ule: return Bound{x, *lit, false, false};
-        case icmp::sge: return Bound{x, *lit, true, true};
-        case icmp::sle: return Bound{x, *lit, false, true};
-        case icmp::ug: if (*lit != umax) return Bound{x, *lit + 1, true, false}; break;
-        case icmp::ul: if (*lit != 0) return Bound{x, *lit - 1, false, false}; break;
-        case icmp::sg: if (*lit != smax) return Bound{x, idx_add(*size, *lit, 1), true, true}; break;
-        case icmp::sl: if (*lit != idx_add(*size, smax, 1)) return Bound{x, idx_sub(*size, *lit, 1), false, true}; break;
+    switch (neg ? negate(id) : id) {
+        case icmp::uge: return Bound{x, lit, true, false};
+        case icmp::ule: return Bound{x, lit, false, false};
+        case icmp::sge: return Bound{x, lit, true, true};
+        case icmp::sle: return Bound{x, lit, false, true};
+        case icmp::ug: if (lit != idx_unsigned_max(size)) return Bound{x, lit + 1, true, false}; break;
+        case icmp::ul: if (lit != 0) return Bound{x, lit - 1, false, false}; break;
+        case icmp::sg: if (lit != idx_signed_max(size)) return Bound{x, idx_add(size, lit, 1), true, true}; break;
+        case icmp::sl: if (lit != idx_signed_min(size)) return Bound{x, idx_sub(size, lit, 1), false, true}; break;
         default: break;
     }
     // clang-format on
@@ -502,23 +514,18 @@ struct Range {
     u64 lo, w;
 };
 
-/// The Range that @p def tests, or its complement for @p neg: `x == lo` or `x - lo ≤ᵤ w`.
-std::optional<Range> isa_range(const Def* def, bool neg) {
-    auto cmp = Axm::isa<icmp>(def);
-    if (!cmp) return {};
-    auto [y, l] = cmp->args<2>();
-    auto lit    = Lit::isa(l);
-    auto size   = Idx::isa_lit(y->type());
-    if (!lit || !size) return {};
-    auto id = neg ? negate(cmp.id()) : cmp.id();
-    if (id == icmp::e) return Range{y, *lit, 0};
-    if (id != icmp::ule && !(id == icmp::ul && *lit != 0)) return {};
-    auto w  = id == icmp::ule ? *lit : *lit - 1;
+/// The Range that @p c tests, or its complement for @p neg: `x == lo` or `x - lo ≤ᵤ w`.
+std::optional<Range> isa_range(const LitCmp& c, bool neg) {
+    auto [y, lit, size, id] = c;
+    if (neg) id = negate(id);
+    if (id == icmp::e) return Range{y, lit, 0};
+    if (id != icmp::ule && !(id == icmp::ul && lit != 0)) return {};
+    auto w  = id == icmp::ule ? lit : lit - 1;
     auto lo = u64(0);
     // `x - lo` normalizes to `x + (0 - lo)`.
     if (auto add = Axm::isa(wrap::add, y))
-        if (auto [x, k] = add->args<2>(); Lit::isa(k)) y = x, lo = idx_sub(*size, 0, *Lit::isa(k));
-    if (lo > idx_unsigned_max(*size) - w) return {};
+        if (auto [x, k] = add->args<2>(); auto lk = Lit::isa(k)) y = x, lo = idx_sub(size, 0, *lk);
+    if (lo > idx_unsigned_max(size) - w) return {};
     return Range{y, lo, w};
 }
 
@@ -537,7 +544,9 @@ const Def* in_range(const Def* x, u64 lo, u64 w, bool neg) {
 /// differ in a bit that no member sets become a range check of the value without that bit, like `(c & 0xdf) - 'A' ≤ᵤ
 /// 25` for `[A-Za-z]`. A disjunction folds the complements via De Morgan.
 const Def* fold_ranges(const Def* a, const Def* b, bool disj) {
-    if (auto ba = isa_bound(a, disj), bb = isa_bound(b, disj);
+    auto ca = isa_lit_cmp(a), cb = isa_lit_cmp(b);
+    if (!ca || !cb) return nullptr;
+    if (auto ba = isa_bound(*ca, disj), bb = isa_bound(*cb, disj);
         ba && bb && ba->x == bb->x && ba->sign == bb->sign && ba->lower != bb->lower) {
         auto [lo, hi] = ba->lower ? std::pair{ba->lit, bb->lit} : std::pair{bb->lit, ba->lit};
         auto size     = *Idx::isa_lit(ba->x->type());
@@ -546,7 +555,7 @@ const Def* fold_ranges(const Def* a, const Def* b, bool disj) {
         return in_range(ba->x, lo, idx_sub(size, hi, lo), disj);
     }
 
-    auto ra = isa_range(a, !disj), rb = isa_range(b, !disj);
+    auto ra = isa_range(*ca, !disj), rb = isa_range(*cb, !disj);
     if (!ra || !rb || ra->x != rb->x) return nullptr;
     if (ra->lo > rb->lo) std::swap(ra, rb);
     auto size = *Idx::isa_lit(ra->x->type());
@@ -724,7 +733,7 @@ const Def* normalize_icmp(const Def* type, const Def* c, const Def* arg) {
     if (Lit::isa(a) && !Lit::isa(b)) return world.call(converse(id), Defs{b, a});
     if (auto lb = Lit::isa(b))
         if (auto size = Idx::isa_lit(a->type())) {
-            auto umax = idx_unsigned_max(*size), smax = idx_signed_max(*size), smin = idx_add(*size, smax, 1);
+            auto umax = idx_unsigned_max(*size), smax = idx_signed_max(*size), smin = idx_signed_min(*size);
             // clang-format off
             if (id == icmp::uge && *lb == 0   ) return world.lit_tt();
             if (id == icmp::ul  && *lb == 0   ) return world.lit_ff();
@@ -864,7 +873,7 @@ const Def* normalize_bit2(const Def* type, const Def* c, const Def* arg) {
         }
     }
 
-    if (id == bit2::and_ || id == bit2::or_)
+    if (ls == 2 && (id == bit2::and_ || id == bit2::or_))
         if (auto res = fold_ranges(a, b, id == bit2::or_)) return res;
 
     if (auto res = reassociate<bit2>(id, world, a, b)) return res;

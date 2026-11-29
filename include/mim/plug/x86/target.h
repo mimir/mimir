@@ -17,6 +17,9 @@ public:
     bool is_sched_cc(const App* app) const final {
         return Axm::isa<mach::sched>(app) && Axm::isa<cc, 1>(sched_insn(app));
     }
+    /// The hardware encoding pairs each condition code with its negation in bit 0.
+    size_t negate_cc(size_t c) const final { return c ^ 1; }
+    static_assert((Annex::flags2sub(flags_t(cc::l)) ^ 1) == Annex::flags2sub(flags_t(cc::ge)));
 
     /// An address is no instruction.
     bool is_machine_insn(const App* app) const final {

@@ -246,8 +246,8 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
         auto taken = label(forward(flip ? e : t));
         if (auto app = target_.isa_sched_cc(c)) {
             use_flags(app->arg());
-            // Both x86 and AArch64 encode a condition code and its negation as a pair that differs in bit 0.
-            branch_cc(std::get<0>(Axm::get(Target::sched_insn(app)))->sub() ^ (flip ? 1 : 0), taken);
+            auto cc = std::get<0>(Axm::get(Target::sched_insn(app)))->sub();
+            branch_cc(flip ? target_.negate_cc(cc) : cc, taken);
         } else if (Lit::isa(c)) {
             c->blame("{} backend: a branch on the literal `{}`", backend(), c).bail();
         } else {
@@ -305,17 +305,21 @@ void Emitter::run(bool global) {
     }
 
     for (const auto& b : live.blocks() | std::views::drop(1)) {
-        auto bb = Lam::isa_mut_basicblock(b.lam->body()->as<App>()->callee());
+        auto term = b.lam->body()->as<App>();
+        auto bb   = Lam::isa_mut_basicblock(term->callee());
         if (b.insns.empty() && bb && live.block(bb)) {
-            auto [moves, slot_moves] = this->moves(bb, b.lam->body()->as<App>()->arg());
+            auto [moves, slot_moves] = this->moves(bb, term->arg());
             if (moves.empty() && slot_moves.empty()) forward_[b.lam] = bb;
         }
     }
     // Resolve chains; a cycle of such blocks is an endless loop that keeps its jumps.
     for (auto& [from, to] : forward_) {
+        if (!forward_.contains(to)) continue;
         auto seen = LamSet{from};
-        while (forward_.contains(to) && seen.emplace(to).second)
-            to = forward_[to];
+        while (auto next = fe::lookup(forward_, to)) {
+            if (!seen.emplace(to).second) break;
+            to = next;
+        }
     }
     std::erase_if(forward_, [&](const auto& p) { return forward_.contains(p.second); });
 

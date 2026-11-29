@@ -11,6 +11,7 @@
 #include <mim/driver.h>
 
 #include "mim/plug/mach/asm.h"
+#include "mim/plug/mach/liveness.h"
 
 namespace mim::plug::mach {
 
@@ -179,7 +180,7 @@ private:
     std::pair<Moves, SlotMoves> moves(Lam* target, const Def* arg);
     void copy(Lam* target, const Def* arg);
     /// Where a jump to @p target goes once the blocks that are only a jump without moves are skipped.
-    Lam* forward(Lam* target) const { return forward_.contains(target) ? forward_.find(target)->second : target; }
+    Lam* forward(Lam* target) const { return forwarded(forward_, target); }
     void jump(Lam* target);
     /// Moves the first @p num_args arguments in @p arg to the registers @p conv or the argument registers.
     std::array<size_t, Target::Num_Classes> pass(const Def* arg, size_t num_args, const ParamRegs* conv);

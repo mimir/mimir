@@ -209,6 +209,8 @@ public:
     virtual bool is_flags(const Def* def) const = 0;
     /// Is @p app the `sched` of the backend's `cc`?
     virtual bool is_sched_cc(const App* app) const = 0;
+    /// The subtag of the backend's `cc` that holds iff the one with subtag @p cc does not.
+    virtual size_t negate_cc(size_t cc) const = 0;
     /// The `sched` of a `cc` that yields @p cond, if any.
     const App* isa_sched_cc(const Def* cond) const {
         if (auto ex = cond->isa<Extract>())

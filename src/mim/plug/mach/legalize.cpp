@@ -33,11 +33,6 @@ nat_t field_offset(const Def* sigma, nat_t i) {
     sigma->blame("type `{}` has no static size or alignment", sigma).bail();
 }
 
-void check_addr_space(const App* app, const Def* a) {
-    if (auto l = Lit::isa(a); !l || *l != 0)
-        app->blame("native backend: address space `{}` of `{}` is not 0", a, app->axm()).bail();
-}
-
 } // namespace
 
 bool Legalize::is_value(const Def* args) {

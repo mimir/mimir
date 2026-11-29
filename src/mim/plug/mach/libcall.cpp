@@ -3,6 +3,8 @@
 #include <mim/plug/math/math.h>
 #include <mim/plug/mem/mem.h>
 
+#include "mim/plug/mach/mach.h"
+
 namespace mim::plug::mach {
 
 namespace {
@@ -62,17 +64,11 @@ const Def* LibCall::call(Sym name, const App* app, Defs args) {
 
 const Def* LibCall::rewrite_imm_App(const App* app) {
     if (liftable()) {
-        auto& w   = new_world();
-        auto args = [this](const App* app) {
-            auto ops = app->args();
-            return DefVec(ops.size(), [&](size_t i) { return rewrite(ops[i]); });
-        };
-        if (Axm::isa<mem::strlen>(app)) return call(w.sym("strlen"), app, args(app));
-        if (Axm::isa<mem::malloc>(app) || Axm::isa<mem::free>(app)) {
-            if (auto a = Lit::isa(app->decurry()->arg(2, 1)); !a || *a != 0)
-                app->blame("native backend: address space `{}` of `{}` is not 0", app->decurry()->arg(2, 1), app->axm())
-                    .bail();
-            return call(w.sym(Axm::isa<mem::malloc>(app) ? "malloc" : "free"), app, args(app));
+        auto& w = new_world();
+        if (Axm::isa<mem::strlen>(app)) return call(w.sym("strlen"), app, rewrite(app->args()));
+        if (auto malloc = Axm::isa<mem::malloc>(app); malloc || Axm::isa<mem::free>(app)) {
+            check_addr_space(app, app->decurry()->arg(2, 1));
+            return call(w.sym(malloc ? "malloc" : "free"), app, rewrite(app->args()));
         }
 
         auto [name, n] = libm(app);

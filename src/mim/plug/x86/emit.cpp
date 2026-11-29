@@ -310,9 +310,8 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     } else if (id == Annex::Base<add3>) {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());
-        // `leal` writes the whole register, unlike a narrower `lea`.
-        auto wd = w == 64 ? 64 : 32;
-        auto ra = name(use_reg(a), 64);
+        auto wd     = wide(w);
+        auto ra     = name(use_reg(a), 64);
         if (Lit::isa(b))
             line("lea{} {}({}), {}", suffix(wd), imm(b, w).substr(1), ra, name(def_reg(res), wd));
         else
@@ -428,6 +427,12 @@ void Emitter::ucomi(size_t sub, nat_t w, std::string_view src, size_t a, size_t 
 void Emitter::unary(flags_t id, std::string_view src, nat_t ws, const Def* res) {
     auto wr  = width(res->type());
     auto dst = def_reg(res);
+    if (id == Annex::Base<movzx>) {
+        if (ws == 32) return line("movl {}, {}", src, name(dst, 32));
+        return line("movz{}l {}, {}", suffix(ws), src, name(dst, 32));
+    }
+    if (id == Annex::Base<movsx>)
+        return line("movs{}{} {}, {}", suffix(ws), suffix(wide(wr)), src, name(dst, wide(wr)));
     if (id == Annex::Base<fsqrt>) return line("sqrt{} {}, {}", fsz(wr), src, xmm(dst));
     if (id == Annex::Base<i2f>) return line("cvtsi2{}{} {}, {}", fsz(wr), ws == 64 ? "q" : "l", src, xmm(dst));
     if (id == Annex::Base<f2i>) return line("cvtt{}2si{} {}, {}", fsz(ws), wr == 64 ? "q" : "l", src, name(dst, wr));
@@ -440,7 +445,8 @@ void Emitter::unary(flags_t id, std::string_view src, nat_t ws, const Def* res) 
 void Emitter::step(const App* app) {
     if (Axm::isa<mach::sched>(app)) return insn(app->proj(2, 1), Target::sched_insn(app), app->arg());
 
-    if (!Axm::isa<load>(app) && !Axm::isa<store>(app) && !Axm::isa<fload>(app) && !Axm::isa<fstore>(app))
+    auto ext = Axm::isa<rm1>(app) && (insn::op(app) == Annex::Base<movzx> || insn::op(app) == Annex::Base<movsx>);
+    if (!ext && !Axm::isa<load>(app) && !Axm::isa<store>(app) && !Axm::isa<fload>(app) && !Axm::isa<fstore>(app))
         clobber_flags();
 
     if (auto op = Axm::isa<rm>(app)) {

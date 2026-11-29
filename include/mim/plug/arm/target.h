@@ -16,6 +16,9 @@ public:
     bool is_sched_cc(const App* app) const final {
         return Axm::isa<mach::sched>(app) && Axm::isa<cc, 1>(sched_insn(app));
     }
+    /// The hardware encoding pairs each condition code with its negation in bit 0.
+    size_t negate_cc(size_t c) const final { return c ^ 1; }
+    static_assert((Annex::flags2sub(flags_t(cc::ge)) ^ 1) == Annex::flags2sub(flags_t(cc::lt)));
 
     bool is_mem_insn(const App* app) const final {
         return mach::Target::is_mem_insn(app) || Axm::isa<load>(app) || Axm::isa<store>(app) || Axm::isa<fload>(app)

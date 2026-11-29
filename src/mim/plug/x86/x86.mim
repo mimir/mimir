@@ -238,9 +238,10 @@ axm (shl, shr, sar): {s: Nat} → «2; Idx s» → Idx (gpr s);
 /// ### Conversions
 ///
 /// `movzx`, `movsx`, and truncation to the low bits of the register; they fold a literal.
+/// The extensions take their source size explicitly, since a folded load (`x86.rm1`) leaves no operand to infer it from.
 ///
-axm movzx: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_movzx;
-axm movsx: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_movsx;
+axm movzx: [s: Nat] → [d: Nat] → Idx s → Idx d, normalize_movzx;
+axm movsx: [s: Nat] → [d: Nat] → Idx s → Idx d, normalize_movsx;
 axm trunc: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_trunc;
 ///
 /// ### Comparisons

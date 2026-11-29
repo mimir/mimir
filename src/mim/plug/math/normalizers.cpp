@@ -390,12 +390,7 @@ const Def* normalize_arith(const Def* type, const Def* c, const Def* arg) {
                 }
             }
 
-            if (one && lb == one) {
-                switch (id) {
-                    case arith::mul: return a;  // a * 1 -> a
-                    default: break;
-                }
-            }
+            if (one && lb == one && id == arith::mul) return a; // a * 1 -> a
         }
 
         if (a == b) {

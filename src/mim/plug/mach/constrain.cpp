@@ -32,7 +32,7 @@ Splits splits(const Liveness& live, const Liveness::Block& block) {
     for (size_t i = block.insns.size(); i-- != 0;) {
         auto insn = block.insns[i];
         auto c    = target.constraint(insn);
-        auto phi  = c.tied && !c.results.size() ? fe::lookup(phis, Target::result(insn, 0)) : nullptr;
+        auto phi  = c.tied && c.results.empty() ? fe::lookup(phis, Target::result(insn, 0)) : nullptr;
         if (c.tied && (after.contains(c.ops[*c.tied]) || phi))
             if (auto untied = target.untie(insn, after, phi)) c = target.constraint(res[i].untied = untied);
         res[i].pre = copies(c, [&](const Def* v) { return after.contains(v); });
@@ -77,8 +77,9 @@ bool constrain_fun(const Liveness& live) {
 
         for (size_t i = 0; i != block.insns.size(); ++i) {
             auto insn  = block.insns[i];
+            auto src   = all[b][i].untied ? all[b][i].untied : insn;
             auto subst = Subst(t, w, map, m);
-            auto ops   = t.operands(all[b][i].untied ? all[b][i].untied : insn);
+            auto ops   = t.operands(src);
             for (auto& op : ops)
                 op = subst.rewrite(op);
 
@@ -101,7 +102,7 @@ bool constrain_fun(const Liveness& live) {
                 }
             }
 
-            auto new_app = t.rebuild(all[b][i].untied ? all[b][i].untied : insn, m, ops);
+            auto new_app = t.rebuild(src, m, ops);
             map[insn]    = new_app;
             m            = t.is_mem(new_app) ? new_app : new_app->proj(2, 0);
 
