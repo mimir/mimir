@@ -34,6 +34,27 @@ mach::Constraint Target::constraint(const App* insn) const {
     return res;
 }
 
+const App* Target::untie(const App* insn, const DefSet& after, const Def* phi) const {
+    if (!Axm::isa<mach::sched>(insn)) return nullptr;
+    auto f  = sched_insn(insn);
+    auto id = std::get<0>(Axm::get(f))->base();
+    if (!insn::commutes(id) && id != Annex::Base<sub>) return nullptr;
+    auto& w     = insn->world();
+    auto m      = insn->callee()->as<App>()->arg();
+    auto [a, b] = insn->arg()->projs<2>();
+    auto live   = after.contains(a);
+    // Overwrite `b` instead, which dies here.
+    auto onto_b = !Lit::isa(b) && b != a && !after.contains(b) && (live || (b == phi && a != phi));
+    if (onto_b && insn::commutes(id)) return w.call<mach::sched>(f, m, w.tuple({b, a}))->as<App>();
+    if (onto_b && id == Annex::Base<sub>)
+        return w.call<mach::sched>(w.app(w.annex<rsub>(), f->as<App>()->arg()), m, insn->arg())->as<App>();
+    if (live && id == Annex::Base<imul> && Lit::isa(b))
+        return w.call<mach::sched>(w.app(w.annex<imul3>(), f->as<App>()->arg()), m, insn->arg())->as<App>();
+    if (live && id == Annex::Base<add>)
+        return w.call<mach::sched>(w.app(w.annex<add3>(), f->as<App>()->arg()), m, insn->arg())->as<App>();
+    return nullptr;
+}
+
 bool Target::is_removable(const App* insn) const {
     return mach::Target::is_removable(insn) || Axm::isa<load>(insn) || Axm::isa<fload>(insn) || Axm::isa<rm>(insn)
         || Axm::isa<rm1>(insn);

@@ -92,7 +92,9 @@ private:
     }
     void jmp(std::string_view label) final { line("b {}", label); }
     void branch_cc(size_t cc, std::string_view label) final { line("b.{} {}", ccs[cc], label); }
-    void branch_if(size_t r, std::string_view label) final { line("cbnz w{}, {}", r, label); }
+    void branch_if(size_t r, std::string_view label, bool unless) final {
+        line("{} w{}, {}", unless ? "cbz" : "cbnz", r, label);
+    }
     void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>>) final {
         line("bl {}", sym);
     }

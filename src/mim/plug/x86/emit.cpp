@@ -136,10 +136,10 @@ private:
     }
     void jmp(std::string_view label) final { line("jmp {}", label); }
     void branch_cc(size_t cc, std::string_view label) final { line("j{} {}", ccs[cc], label); }
-    void branch_if(size_t r, std::string_view label) final {
+    void branch_if(size_t r, std::string_view label, bool unless) final {
         auto n = name(r, 8);
         line("testb {}, {}", n, n);
-        line("jne {}", label);
+        line("{} {}", unless ? "je" : "jne", label);
     }
     void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>> num_args) final {
         // A variadic callee reads the number of vector registers used from `al`.
@@ -285,6 +285,17 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         mov_imm(Reg{def_reg(res), Target::Gpr}, x);
     } else if (id == Annex::Base<lea>) {
         line("leaq {}, {}", addr(x), name(def_reg(res), 64));
+    } else if (id == Annex::Base<imul3>) {
+        auto [a, b] = x->projs<2>();
+        auto w      = width(res->type());
+        line("imul{} {}, {}, {}", suffix(w), imm(b, w), name(use_reg(a), w), name(def_reg(res), w));
+    } else if (id == Annex::Base<rsub>) {
+        auto [a, b] = x->projs<2>();
+        auto w      = width(res->type());
+        auto dst    = def_reg(res);
+        assert(use_reg(b) == dst);
+        line("neg{} {}", suffix(w), name(dst, w));
+        line("add{} {}, {}", suffix(w), src(a, w), name(dst, w));
     } else if (id == Annex::Base<add3>) {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());

@@ -8,8 +8,10 @@ namespace mim::plug::mach {
 
 namespace {
 
-/// Per instruction, the copies() before it and the fixed results that stay live after it.
+/// Per instruction, its Target::untie()d replacement, the copies() before it, and the fixed results that stay live
+/// after it.
 struct Split {
+    const App* untied = nullptr;
     fe::Vector<std::pair<size_t, std::optional<size_t>>> pre;
     fe::Vector<std::pair<size_t, size_t>> post;
 };
@@ -21,10 +23,18 @@ Splits splits(const Liveness& live, const Liveness::Block& block) {
     auto after         = block.live_out;
     for (auto v : live.term_uses(block))
         after.emplace(v);
+    auto phis = Def2Def();
+    auto term = block.lam->body()->as<App>();
+    if (auto k = Lam::isa_mut_basicblock(term->callee()); k && live.block(k))
+        for (size_t j = 0, n = term->num_args(); j != n; ++j)
+            phis.emplace(term->arg(n, j), k->var(n, j));
 
     for (size_t i = block.insns.size(); i-- != 0;) {
-        auto insn  = block.insns[i];
-        auto c     = target.constraint(insn);
+        auto insn = block.insns[i];
+        auto c    = target.constraint(insn);
+        auto phi  = c.tied && !c.results.size() ? fe::lookup(phis, Target::result(insn, 0)) : nullptr;
+        if (c.tied && (after.contains(c.ops[*c.tied]) || phi))
+            if (auto untied = target.untie(insn, after, phi)) c = target.constraint(res[i].untied = untied);
         res[i].pre = copies(c, [&](const Def* v) { return after.contains(v); });
         for (auto [j, reg] : c.results)
             if (after.contains(Target::result(insn, j))) res[i].post.emplace_back(j, reg);
@@ -43,7 +53,8 @@ bool constrain_fun(const Liveness& live) {
     auto all      = fe::Vector<Splits>();
     for (const auto& block : live.blocks())
         all.emplace_back(splits(live, block));
-    if (std::ranges::all_of(all | std::views::join, [](const auto& s) { return s.pre.empty() && s.post.empty(); }))
+    if (std::ranges::all_of(all | std::views::join,
+                            [](const auto& s) { return !s.untied && s.pre.empty() && s.post.empty(); }))
         return false;
 
     auto& w  = live.blocks().front().lam->world();
@@ -67,7 +78,7 @@ bool constrain_fun(const Liveness& live) {
         for (size_t i = 0; i != block.insns.size(); ++i) {
             auto insn  = block.insns[i];
             auto subst = Subst(t, w, map, m);
-            auto ops   = t.operands(insn);
+            auto ops   = t.operands(all[b][i].untied ? all[b][i].untied : insn);
             for (auto& op : ops)
                 op = subst.rewrite(op);
 
@@ -90,7 +101,7 @@ bool constrain_fun(const Liveness& live) {
                 }
             }
 
-            auto new_app = t.rebuild(insn, m, ops);
+            auto new_app = t.rebuild(all[b][i].untied ? all[b][i].untied : insn, m, ops);
             map[insn]    = new_app;
             m            = t.is_mem(new_app) ? new_app : new_app->proj(2, 0);
 

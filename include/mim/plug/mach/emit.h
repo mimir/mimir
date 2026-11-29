@@ -76,8 +76,8 @@ protected:
     virtual void jmp(std::string_view label)                   = 0;
     /// Branches to @p label if the condition code @p cc holds.
     virtual void branch_cc(size_t cc, std::string_view label) = 0;
-    /// Branches to @p label if the `Bool` in register @p r is set.
-    virtual void branch_if(size_t r, std::string_view label) = 0;
+    /// Branches to @p label if the `Bool` in register @p r is set, or with @p unless, if it is clear.
+    virtual void branch_if(size_t r, std::string_view label, bool unless = false) = 0;
     /// Calls @p sym with @p num_args arguments per register class in the ABI's argument registers.
     /// A known() callee has no @p num_args: it is not variadic and its parameters may be in any register.
     virtual void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>> num_args) = 0;
@@ -175,7 +175,11 @@ private:
     using SlotMoves = fe::Vector<std::pair<size_t, size_t>>;
 
     void parallel(Moves moves, SlotMoves slot_moves);
+    /// The register and slot moves that a jump with @p arg to @p target needs.
+    std::pair<Moves, SlotMoves> moves(Lam* target, const Def* arg);
     void copy(Lam* target, const Def* arg);
+    /// Where a jump to @p target goes once the blocks that are only a jump without moves are skipped.
+    Lam* forward(Lam* target) const { return forward_.contains(target) ? forward_.find(target)->second : target; }
     void jump(Lam* target);
     /// Moves the first @p num_args arguments in @p arg to the registers @p conv or the argument registers.
     std::array<size_t, Target::Num_Classes> pass(const Def* arg, size_t num_args, const ParamRegs* conv);
@@ -198,6 +202,8 @@ private:
     DefMap<size_t> slots_;
     size_t num_slots_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
+    LamMap<Lam*> forward_;
+    bool inlining_    = false; ///< Is a block being emitted in place of a jump to it?
     Lam* next_        = nullptr;
     const Def* flags_ = nullptr; ///< The result of the instruction that set the flags.
 };

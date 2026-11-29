@@ -209,6 +209,20 @@ axm imul: {s: Nat} → «2; Idx s» → Idx (gpr16 s);
 ///
 axm add3: {s: Nat} → «2; Idx s» → Idx (gpr s);
 ///
+/// ### rsub
+///
+/// `rsub (a, b)` is `a - b` overwriting `b` instead of `a`, as `neg b; add a, b`.
+/// Only `mach.constrain` introduces it, where `a` stays live and `b` dies.
+///
+axm rsub: {s: Nat} → «2; Idx s» → Idx (gpr s);
+///
+/// ### imul3
+///
+/// `imul3 (a, b)` is `imul $b, a, r`: a product with the literal `b` that does not overwrite `a`.
+/// Only `mach.constrain` introduces it, where `a` stays live.
+///
+axm imul3: {s: Nat} → «2; Idx s» → Idx (gpr16 s);
+///
 /// ### Division
 ///
 /// `div`/`idiv` yield the quotient (`rax`) and the remainder (`rdx`).

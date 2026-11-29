@@ -1,0 +1,21 @@
+// REQUIRES: x86_64-linux
+// The shape holds at the default k; the run below also goes through scripts/mach_ksweep.sh.
+// RUN: %mim -p opt %s -p x86 -X x86:k=14 -X x86:o=%t.k14.s
+// RUN: %FileCheck %s < %t.k14.s
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: clang %t.s -o %t
+// RUN: %t ; test $? -eq 29
+// RUN: %t 1 2 ; test $? -eq 43
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+/// `x * 7` would overwrite `x`, which the comparison still needs, so it is the three-operand `imul`.
+extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
+    let x = core.bit2.xor 0 (argc, 5I32);
+    let p = x * 7I32;
+    return (m, core.conv.u i32 (core.icmp.ul (x, p)) + p);
+
+// CHECK: imull $7, {{%[a-z0-9]+}}, {{%[a-z0-9]+}}
+// CHECK-NOT: imull $7, {{%[a-z0-9]+}}{{$}}

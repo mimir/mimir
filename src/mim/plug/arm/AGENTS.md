@@ -34,6 +34,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 - `arm.csel.<c> (flags, x, y)` yields `y` if `<c>` holds, else `x`, i.e. `(x, y)#cond`; the emitter prints the operands swapped, since `csel Rd, Rn, Rm` yields `Rn` on true.
 - `arm.cc` and `arm.csel` are families in hardware encoding order (`eq ne cs cc mi pl vs vc hi ls ge lt gt le al nv`), so a condition is a subtag rather than an operand.
 - `core.icmp` maps `e ne sl sle sg sge ul ule ug uge` onto `eq ne lt le gt ge cc ls hi cs`; the remaining predicates are rejected.
+- `cmp` reads whole `w` registers, but arithmetic leaves the upper bits of an `i8`/`i16` result undefined (only `ldrb`/`ldrh` zero-extend), so `icmp_ext` widens both operands of such a comparison with `zext` (`e`, `ne`, unsigned) or `sext` (signed); `zext`/`sext`/`trunc` fold a literal (`lit/arm/emit_cmp_narrow.mim`).
 - A select is `csel.ne (cmp (c, 0), x, y)`; `arm.csel`'s normalizer turns it into `csel.<c> (f, x, y)` if `c` is `cc.<c> f`.
 
 ### Register assignment
@@ -81,15 +82,16 @@ Done:
 - `arm.emit` (`emit.cpp`) writes GAS AArch64 syntax to `<world>.s` (`-X arm:o=<file>`) on top of `mach::Emitter`, and tracks which result the flags hold so a clobbered condition is an error.
   Literal materialization is `ldr wD, =imm`/`ldr xD, =imm` (a GAS pseudo-instruction that clang's integrated assembler resolves through a literal pool), and a float literal is an `fmov` immediate or goes through a general-purpose register.
 - On an Apple host the output is Mach-O (`Target::format`): external symbols take the `_` prefix, local labels the `L` prefix, and `mach::Emitter`/`AsmEmit` omit the ELF `.type`, `.size`, and `.note.GNU-stack` directives.
-- Tests: `lit/arm/emit_arith.mim` (arithmetic, literals, shifts, remainder, bitcast), `lit/arm/emit_cf.mim` (a loop with a parameter swap, a branch condition, a select, a call), `lit/arm/emit_mem.mim` (slot, store, load, a pointer argument), `lit/arm/emit_float.mim` (float arithmetic on both formats, the three literal forms, conversions including `i8`/`i16`, a load/store, `fcsel` on a `Bool` and fused with an integer or float comparison), `lit/arm/emit_float_cmp.mim` (the condition code of each `math.cmp` predicate, including NaN), `lit/arm/emit_float_call.mim` (float and mixed arguments across a call, the swap through `d31`, a float in a saved `d8`–`d15` across a call), `lit/arm/isel_fold.mim` (`madd`, a shared product, `nand`), `lit/arm/spill.mim` (spills and memory φs at `k = 2`).
+- Tests: `lit/arm/emit_arith.mim` (arithmetic, literals, shifts, remainder, bitcast), `lit/arm/emit_cf.mim` (a loop with a parameter swap, a branch condition, a select, a call), `lit/arm/emit_mem.mim` (slot, store, load, a pointer argument), `lit/arm/emit_float.mim` (float arithmetic on both formats, the three literal forms, conversions including `i8`/`i16`, a load/store, `fcsel` on a `Bool` and fused with an integer or float comparison), `lit/arm/emit_float_cmp.mim` (the condition code of each `math.cmp` predicate, including NaN), `lit/arm/emit_float_call.mim` (float and mixed arguments across a call, the swap through `d31`, a float in a saved `d8`–`d15` across a call), `lit/arm/isel_fold.mim` (`madd`, a shared product, `nand`), `lit/arm/emit_cmp_narrow.mim` (an `i8` comparison widened per signedness), `lit/arm/spill.mim` (spills and memory φs at `k = 2`).
   They check the emitted assembly with FileCheck only.
   The shared `%if native` RUN lines in `lit/` compile, assemble, and run the same backend on an AArch64 host.
   By hand, all 48 programs of the `x86` allowlist that link without libc (plus `atoi`) give the same exit code under `qemu-aarch64` as natively on `x86`, also at `k = 3` and `k = 2`; the float tests were run the same way under `qemu-aarch64` with a hand-written `_start`, but not yet since `fcsel`, the flag-based `fcmp`, the `fmov` immediates, the `i8`/`i16` conversions, and the callee-saved `d` registers.
+  On 2026-11-29, every `%t.native` run of `lit/` that links against a freestanding `_start` and `strlen` (90 of 102, all of `lit/regex/`) gave the expected exit code under `qemu-aarch64`.
 
-Known gaps and bugs, as of 2026-11-23:
+Known gaps and bugs, as of 2026-11-29:
 
 - No vectors and no aggregates.
-- The calls of `mach.libm` and of `malloc`/`free` (`lit/mach/libm.mim`, `lit/mem/malloc_load_store.mim`) are verified on x86 hosts only; on an AArch64 host they run the same native legs, but no one has yet.
+- The calls of `mach.libcall` and of `malloc`/`free` (`lit/mach/libcall.mim`, `lit/mem/strlen.mim`, `lit/mem/malloc_load_store.mim`) are verified on x86 hosts only; on an AArch64 host they run the same native legs, but no one has yet.
 - Only `math.f32`/`math.f64` floats; no `f16`, no `bf16`. A float always occupies a whole `d` register, frame slot, and spill slot, whatever its format.
 - Saved registers go one `str`/`ldr` each, not paired with `stp`/`ldp`.
 - `ne` and `ue` rematerialize the `fcmp` per condition code, so they cost five instructions; a branch or select on them goes through a register.

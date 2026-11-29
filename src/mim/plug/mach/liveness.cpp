@@ -197,18 +197,23 @@ Lam* fall_through(const Liveness::Block& block, const Def* ret) {
 
 } // namespace
 
-fe::Vector<const Liveness::Block*> layout(const Liveness& live) {
+fe::Vector<const Liveness::Block*> layout(const Liveness& live, const LamMap<Lam*>& forward) {
     auto ret    = live.blocks().front().lam->ret_var();
     auto order  = fe::Vector<const Liveness::Block*>();
     auto placed = LamSet();
+    auto fwd    = [&](Lam* lam) {
+        auto i = forward.find(lam);
+        return i == forward.end() ? lam : i->second;
+    };
     for (auto queue = std::deque<Lam*>{live.blocks().front().lam}; !queue.empty(); queue.pop_front()) {
         for (auto lam = queue.front(); lam && placed.emplace(lam).second;) {
             auto b = live.block(lam);
             order.emplace_back(b);
             for (auto s : b->targets)
-                queue.emplace_back(live.blocks()[s].lam);
+                queue.emplace_back(fwd(live.blocks()[s].lam));
             lam = fall_through(*b, ret);
             if (lam && !live.block(lam)) lam = nullptr;
+            if (lam) lam = fwd(lam);
         }
     }
     return order;

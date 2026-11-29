@@ -111,7 +111,7 @@ extern lam _default_compile (): compile.Phase =
 
         // x86
         compile.cond "x86" (compile.named "ll.drop_hints"),
-        compile.cond "x86" (compile.named "mach.libm"),
+        compile.cond "x86" (compile.named "mach.libcall"),
         compile.cond "x86" mem.add_mem,
         compile.cond "x86" core.legalize_dyn_idx,
         compile.cond "x86" (compile.named "mach.legalize"),
@@ -123,7 +123,7 @@ extern lam _default_compile (): compile.Phase =
 
         // arm
         compile.cond "arm" (compile.named "ll.drop_hints"),
-        compile.cond "arm" (compile.named "mach.libm"),
+        compile.cond "arm" (compile.named "mach.libcall"),
         compile.cond "arm" mem.add_mem,
         compile.cond "arm" core.legalize_dyn_idx,
         compile.cond "arm" (compile.named "mach.legalize"),

@@ -130,12 +130,14 @@ axm lit: {T: *} → T → Bool, normalize_lit;
 ///
 /// ## Phases
 ///
-/// ### libm
+/// ### libcall
 ///
-/// Turns each `math` operation that a backend has no instruction for into a call of its libm function, e.g. `math.exp` on an `f32` into `expf` (see mim::plug::mach::Libm).
-/// It covers `exp`, `tri`, `pow`, `rt.cb`, `er`, `gamma`, `round`, `arith.rem`, and `extrema.fmin`/`fmax` on `f32` and `f64`, and runs before `mem.add_mem`, which threads the memory through the calls.
+/// Turns each operation that a backend has no instruction for into a call of its C library function (see mim::plug::mach::LibCall).
+/// A `math` operation becomes a call of libm, e.g. `math.exp` on an `f32` of `expf`; it covers `exp`, `tri`, `pow`, `rt.cb`, `er`, `gamma`, `round`, `arith.rem`, and `extrema.fmin`/`fmax` on `f32` and `f64`.
+/// `mem.strlen` becomes a call of `strlen`.
+/// It runs before `mem.add_mem`, which threads the memory through the calls of the memory-free ones.
 ///
-axm libm: compile.Phase;
+axm libcall: compile.Phase;
 ///
 /// ### legalize
 ///

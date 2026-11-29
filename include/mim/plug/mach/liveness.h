@@ -100,7 +100,8 @@ inline bool is_value(const Def* value, Liveness::Class cls, const Target& target
 }
 
 /// The blocks of @p live in emission order: each block is followed by the one it falls through to, where possible.
-fe::Vector<const Liveness::Block*> layout(const Liveness& live);
+/// A block that @p forward skips is not placed, and jumps to it count as jumps to its target.
+fe::Vector<const Liveness::Block*> layout(const Liveness& live, const LamMap<Lam*>& forward = {});
 
 /// Calls @p f for each use of a value in @p live.
 void for_each_use(const Liveness& live, auto f) {

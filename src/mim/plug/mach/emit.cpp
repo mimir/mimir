@@ -139,7 +139,7 @@ void Emitter::parallel(Moves moves, fe::Vector<std::pair<size_t, size_t>> slot_m
         mov_imm(dst, s.imm);
 }
 
-void Emitter::copy(Lam* target, const Def* arg) {
+std::pair<Moves, Emitter::SlotMoves> Emitter::moves(Lam* target, const Def* arg) {
     auto moves      = Moves();
     auto slot_moves = SlotMoves();
     auto n          = target->num_vars();
@@ -153,11 +153,16 @@ void Emitter::copy(Lam* target, const Def* arg) {
             if (auto src = source(a); src.imm || src.reg != Reg{*r, cls}) moves.emplace_back(Reg{*r, cls}, src);
         }
     }
+    return {std::move(moves), std::move(slot_moves)};
+}
+
+void Emitter::copy(Lam* target, const Def* arg) {
+    auto [moves, slot_moves] = this->moves(target, arg);
     parallel(std::move(moves), std::move(slot_moves));
 }
 
 void Emitter::jump(Lam* target) {
-    if (target != next_) jmp(label(target));
+    if (target = forward(target); target != next_) jmp(label(target));
 }
 
 std::array<size_t, Target::Num_Classes> Emitter::pass(const Def* arg, size_t num_args, const ParamRegs* conv) {
@@ -236,18 +241,33 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
         auto [e, t] = targets->projs<2>([](const Def* d) { return Lam::isa_mut_basicblock(d); });
         if (!e || !t) lam->blame("{} backend: `{}` branches to something other than blocks", backend(), lam).bail();
         auto c = ex->index();
+        // Branch away from the block that comes next.
+        auto flip  = forward(t) == next_ && forward(e) != next_;
+        auto taken = label(forward(flip ? e : t));
         if (auto app = target_.isa_sched_cc(c)) {
             use_flags(app->arg());
-            branch_cc(std::get<0>(Axm::get(Target::sched_insn(app)))->sub(), label(t));
+            // Both x86 and AArch64 encode a condition code and its negation as a pair that differs in bit 0.
+            branch_cc(std::get<0>(Axm::get(Target::sched_insn(app)))->sub() ^ (flip ? 1 : 0), taken);
         } else if (Lit::isa(c)) {
             c->blame("{} backend: a branch on the literal `{}`", backend(), c).bail();
         } else {
-            branch_if(use_reg(c), label(t));
+            branch_if(use_reg(c), taken, flip);
         }
-        jump(e);
+        jump(flip ? t : e);
     } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_->block(bb)) {
         copy(bb, arg);
-        jump(bb);
+        // A jump to a small block that ends in a branch emits that block instead, which rotates a loop's test into its
+        // latch.
+        auto to = forward(bb);
+        auto b  = live_->block(to);
+        if (to != next_ && to != fun_ && !inlining_ && b->insns.size() <= 4
+            && Select(to->body()->as<App>()->callee())) {
+            auto _ = fe::Restore(inlining_, true);
+            flags_ = nullptr;
+            block(to, b->insns);
+        } else {
+            jump(bb);
+        }
     } else if (bb) {
         // Another function or a bodyless one; this function's frame is dead from here on.
         auto conv = params(bb);
@@ -284,7 +304,22 @@ void Emitter::run(bool global) {
             if (used[c][r] && !target_.caller_saved(cls, r) && !target_.reserved(cls, r)) saved_[c].emplace_back(r);
     }
 
-    auto order = layout(live);
+    for (const auto& b : live.blocks() | std::views::drop(1)) {
+        auto bb = Lam::isa_mut_basicblock(b.lam->body()->as<App>()->callee());
+        if (b.insns.empty() && bb && live.block(bb)) {
+            auto [moves, slot_moves] = this->moves(bb, b.lam->body()->as<App>()->arg());
+            if (moves.empty() && slot_moves.empty()) forward_[b.lam] = bb;
+        }
+    }
+    // Resolve chains; a cycle of such blocks is an endless loop that keeps its jumps.
+    for (auto& [from, to] : forward_) {
+        auto seen = LamSet{from};
+        while (forward_.contains(to) && seen.emplace(to).second)
+            to = forward_[to];
+    }
+    std::erase_if(forward_, [&](const auto& p) { return forward_.contains(p.second); });
+
+    auto order = layout(live, forward_);
 
     auto n     = fun_->num_vars();
     auto moves = Moves();

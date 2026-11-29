@@ -911,6 +911,11 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, const std::string& name, co
     } else if (auto assume = Axm::isa<mem::assume>(def)) {
         auto p = assume->arg(2, 0);
         return bb.assign(name, "bitcast {} {} to {}", convert(p->type()), emit(p), convert(def->type()));
+    } else if (auto strlen = Axm::isa<mem::strlen>(def)) {
+        declare("i64 @strlen(i8*)");
+        auto [m, p] = strlen->args<2>();
+        emit_unsafe(m);
+        return bb.assign(name, "call i64 @strlen(i8* {})", emit(p));
     } else if (auto malloc = Axm::isa<mem::malloc>(def)) {
         auto address_space = malloc->decurry()->arg(2, 1);
         declare("i8* @malloc(i64)");
