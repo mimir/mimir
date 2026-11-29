@@ -9,6 +9,8 @@
 - `Libm` is a `mim::DS2CPS` before `mem.add_mem`: it lifts a `math` operation without an instruction into a call of a bodyless, memory-free `Cn [F…, Cn F]` named after its libm function, and `mem.add_mem` adds the `M` to it like to every Lam.
   It needs a real memory, which only `mem.add_mem` threads; `mach.schedule` maps a token to its chain end only in the Lam that defines it, so a placeholder or the enclosing Lam's `M` leaves a stale one in later continuations.
 - `Legalize` is a `mim::DS2CPS`: `mem.malloc`/`mem.free` become CPS calls of bodyless `Cn`s named `malloc`/`free`, which the emitters call by symbol.
+- `Legalize` short-circuits a branch on `core.bit2.or`/`and` into one branch per operand, so isel branches on each comparison's flags instead of `setcc`/`or`/`test`; every duplicated edge gets its own wrapper.
+  It also sets every filter to `ff`: a later rewrite would otherwise inline a `tt`-filtered block into such a wrapper and give that block's targets a second predecessor.
 - After `legalize`, no `core.Ptr` is left: pointers are `I64` and memory goes through `load`/`store`, which isel must replace (`Target::is_lowered`).
 - After `mach.close`, every join is closed over its values, and every other block has a single predecessor and is nested in it, so liveness is one sweep over each tree of nested blocks; don't build analyses that propagate values across jumps.
   `mach.close` is the one place that computes liveness to a fixed point; a later phase that adds blocks must keep them closed or give them a single predecessor.

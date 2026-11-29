@@ -108,6 +108,9 @@ rule cast_zext  {s: Nat} {d: Nat} (x: Idx s): core.bitcast (Idx d) x when widens
 /// Each family takes the predicate and its condition code.
 ///
 rule icmp (p: {s: Nat} → «2; Idx s» → Bool, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b) => c (x86.cmp (a, reg_imm b));
+/// `icmp_swap` compares the operands swapped under the converse condition code, so a literal `a` becomes the immediate.
+///
+rule icmp_swap (p: {s: Nat} → «2; Idx s» → Bool, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b) => c (x86.cmp (b, reg_imm a));
 ///
 /// ### Selects
 ///
@@ -240,13 +243,17 @@ anx let sizes = (i1, i8, i16, i32, i64);
 let icmps = (
     icmp (core.icmp.e,  x86.cc.e), icmp (core.icmp.ne,  x86.cc.ne), icmp (core.icmp.ul, x86.cc.b), icmp (core.icmp.ule, x86.cc.be),
     icmp (core.icmp.ug, x86.cc.a), icmp (core.icmp.uge, x86.cc.ae), icmp (core.icmp.sl, x86.cc.l), icmp (core.icmp.sle, x86.cc.le),
-    icmp (core.icmp.sg, x86.cc.g), icmp (core.icmp.sge, x86.cc.ge));
+    icmp (core.icmp.sg, x86.cc.g), icmp (core.icmp.sge, x86.cc.ge),
+    icmp_swap (core.icmp.e,  x86.cc.e), icmp_swap (core.icmp.ne,  x86.cc.ne), icmp_swap (core.icmp.ul, x86.cc.a), icmp_swap (core.icmp.ule, x86.cc.ae),
+    icmp_swap (core.icmp.ug, x86.cc.b), icmp_swap (core.icmp.uge, x86.cc.be), icmp_swap (core.icmp.sl, x86.cc.g), icmp_swap (core.icmp.sle, x86.cc.ge),
+    icmp_swap (core.icmp.sg, x86.cc.l), icmp_swap (core.icmp.sge, x86.cc.le));
 ///
 /// `imul` has no 8-bit form, so `mul8` widens to `i32`; the logical instructions also take `Bool`.
 /// x86 has no negated logical instructions, so `nand`, `nor`, and `nxor` complement with an `xor`.
 ///
 anx let arithmetic = (
     alu x86.gpr   (core.wrap.add, x86.add)  reg_imm,
+    alu x86.gpr   (core.wrap.add, x86.add3) reg_imm,
     alu x86.gpr   (core.wrap.sub, x86.sub)  reg_imm,
     mul8,
     alu x86.gpr16 (core.wrap.mul, x86.imul) reg_imm,

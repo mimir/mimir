@@ -223,11 +223,11 @@ void Emitter::mov_imm(Reg dst, const Def* lit) {
 void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     auto axm  = std::get<0>(Axm::get(f));
     auto id   = axm->base();
-    auto keep = id == Annex::Base<mov> || id == Annex::Base<lea> || id == Annex::Base<movzx> || id == Annex::Base<movsx>
-             || id == Annex::Base<cc> || id == Annex::Base<cmovcc> || id == Annex::Base<fmov> || id == Annex::Base<fadd>
-             || id == Annex::Base<fsub> || id == Annex::Base<fmul> || id == Annex::Base<fdiv>
-             || id == Annex::Base<fsqrt> || id == Annex::Base<fabs> || id == Annex::Base<i2f> || id == Annex::Base<f2i>
-             || id == Annex::Base<f2u> || id == Annex::Base<f2f>;
+    auto keep = id == Annex::Base<mov> || id == Annex::Base<lea> || id == Annex::Base<add3> || id == Annex::Base<movzx>
+             || id == Annex::Base<movsx> || id == Annex::Base<cc> || id == Annex::Base<cmovcc>
+             || id == Annex::Base<fmov> || id == Annex::Base<fadd> || id == Annex::Base<fsub> || id == Annex::Base<fmul>
+             || id == Annex::Base<fdiv> || id == Annex::Base<fsqrt> || id == Annex::Base<fabs> || id == Annex::Base<i2f>
+             || id == Annex::Base<f2i> || id == Annex::Base<f2u> || id == Annex::Base<f2f>;
     if (!keep) clobber_flags();
 
     auto binary = [&](std::string_view mnemonic) {
@@ -285,6 +285,16 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         mov_imm(Reg{def_reg(res), Target::Gpr}, x);
     } else if (id == Annex::Base<lea>) {
         line("leaq {}, {}", addr(x), name(def_reg(res), 64));
+    } else if (id == Annex::Base<add3>) {
+        auto [a, b] = x->projs<2>();
+        auto w      = width(res->type());
+        // `leal` writes the whole register, unlike a narrower `lea`.
+        auto wd = w == 64 ? 64 : 32;
+        auto ra = name(use_reg(a), 64);
+        if (Lit::isa(b))
+            line("lea{} {}({}), {}", suffix(wd), imm(b, w).substr(1), ra, name(def_reg(res), wd));
+        else
+            line("lea{} ({},{}), {}", suffix(wd), ra, name(use_reg(b), 64), name(def_reg(res), wd));
     } else if (id == Annex::Base<trunc>) {
         auto w    = width(res->type());
         auto rs   = use_reg(x);
