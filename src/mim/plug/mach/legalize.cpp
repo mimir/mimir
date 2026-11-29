@@ -136,7 +136,9 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         check_addr_space(app, mslot->decurry()->arg(2, 1));
         auto n = Lit::isa(size);
         if (!n) app->blame("native backend: `mem.mslot` needs a literal size").bail();
-        return w.app(rewrite(k), w.call<slot>(w.lit_nat(*n), rewrite(m)));
+        // Rewriting `m` first lifts its calls into this Lam, not into `k`'s blocks.
+        auto mem = rewrite(m);
+        return w.app(rewrite(k), w.call<slot>(w.lit_nat(*n), mem));
     }
 
     if (auto malloc = Axm::isa<mem::malloc>(app)) {

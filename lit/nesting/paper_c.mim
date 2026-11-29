@@ -1,4 +1,4 @@
-// RUN: %mim -p opt %s --output-nest %t.dot
+// RUN: %mim -p opt %s --output-late-nest %t.dot
 // RUN: %FileCheck %s < %t.dot
 
 import core;
@@ -20,14 +20,18 @@ extern fun f (n: Nat): Nat =
         (xi, bi)#(le i n) ();
     hi 0;
 
-// Dominance of f's children: f dominates hi (entry)
-// CHECK-DAG: "f_{{[0-9]+}}" -> "hi_{{[0-9]+}}" [color=red,style=bold,constraint=false]
+// Late placement: each block sinks into the block that dominates it.
+// CHECK-DAG: "f_{{[0-9]+}}" -> "hi_{{[0-9]+}}" [splines=false]
+// CHECK-DAG: "hi_{{[0-9]+}}" -> "bi_{{[0-9]+}}" [splines=false]
+// CHECK-DAG: "hi_{{[0-9]+}}" -> "xi_{{[0-9]+}}" [splines=false]
+// CHECK-DAG: "bi_{{[0-9]+}}" -> "hj_{{[0-9]+}}" [splines=false]
+// CHECK-DAG: "hj_{{[0-9]+}}" -> "bj_{{[0-9]+}}" [splines=false]
+// CHECK-DAG: "hj_{{[0-9]+}}" -> "xj_{{[0-9]+}}" [splines=false]
 //
-// Dominance of hi's children: hi dominates xi and bi, bi dominates hj
-// CHECK-DAG: "hi_{{[0-9]+}}" -> "xi_{{[0-9]+}}" [color=red,style=bold,constraint=false]
-// CHECK-DAG: "hi_{{[0-9]+}}" -> "bi_{{[0-9]+}}" [color=red,style=bold,constraint=false]
-// CHECK-DAG: "bi_{{[0-9]+}}" -> "hj_{{[0-9]+}}" [color=red,style=bold,constraint=false]
-//
-// Dominance of hj's children: hj dominates xj and bj
-// CHECK-DAG: "hj_{{[0-9]+}}" -> "xj_{{[0-9]+}}" [color=red,style=bold,constraint=false]
-// CHECK-DAG: "hj_{{[0-9]+}}" -> "bj_{{[0-9]+}}" [color=red,style=bold,constraint=false]
+// Loop depths: xi leaves both loops, xj only the inner one.
+// CHECK-DAG: "hi_{{[0-9]+}}" [label=<<b>hi_{{[0-9]+}}</b><br/><i>rec</i><br/><font point-size="8">depth 1</font>>
+// CHECK-DAG: "bi_{{[0-9]+}}" [label=<<b>bi_{{[0-9]+}}</b><br/><font point-size="8">depth 1</font>>
+// CHECK-DAG: "xi_{{[0-9]+}}" [label=<<b>xi_{{[0-9]+}}</b><br/><font point-size="8">depth 0</font>>
+// CHECK-DAG: "hj_{{[0-9]+}}" [label=<<b>hj_{{[0-9]+}}</b><br/><i>rec</i><br/><font point-size="8">depth 2</font>>
+// CHECK-DAG: "bj_{{[0-9]+}}" [label=<<b>bj_{{[0-9]+}}</b><br/><font point-size="8">depth 2</font>>
+// CHECK-DAG: "xj_{{[0-9]+}}" [label=<<b>xj_{{[0-9]+}}</b><br/><font point-size="8">depth 1</font>>

@@ -20,7 +20,7 @@ void LowerTypedClos::finalize() {
         lvm_ = lvm;
         lcm_ = lcm;
         log().d("enter {} (lvm = {}, lcm = {})", new_lam, lvm_, lcm_);
-        if (old_lam->is_set()) fill(old_lam, new_lam);
+        if (old_lam->is_set()) new_lam->set(rewrite_filter_body(old_lam, new_lam));
     }
 }
 

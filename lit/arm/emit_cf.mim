@@ -32,10 +32,10 @@ extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
 // CHECK: b.cc [[LBL]]
 // CHECK: mov x16, x
 // CHECK: b [[LBL]]
-// CHECK: .globl [[SYM]]lt
-// CHECK: cmp {{w[0-9]+}}, {{w[0-9]+}}
-// CHECK-NEXT: csel {{w[0-9]+}}, {{w[0-9]+}}, {{w[0-9]+}}, cc
 // CHECK: .globl [[SYM]]main
 // CHECK: bl [[SYM]]fib
 // CHECK: ldp x29, x30, [sp], #16
 // CHECK-NEXT: ret
+// CHECK: .globl [[SYM]]lt
+// CHECK: cmp {{w[0-9]+}}, {{w[0-9]+}}
+// CHECK-NEXT: csel {{w[0-9]+}}, {{w[0-9]+}}, {{w[0-9]+}}, cc

@@ -6,14 +6,92 @@
 
 namespace mim::plug::mach {
 
-void Emitter::collect(const Def* def, DefSet& done) {
+namespace {
+
+/// Groups the spilled values that may share a slot: a memory φ joins its argument unless their groups interfere.
+fe::Vector<DefVec> slot_groups(const Target& target, const Liveness& live) {
+    auto keep      = [&](const Def* v) { return target.cls(v) == Target::Stack; };
+    auto interfere = DefMap<DefSet>();
+    for (const auto& block : live.blocks())
+        interferences(live, block, keep, [&](const Def* a, const Def* b) {
+            interfere[a].emplace(b);
+            interfere[b].emplace(a);
+        });
+
+    auto root    = Def2Def();
+    auto members = DefMap<DefVec>();
+    auto order   = DefVec();
+    auto find    = [&](const Def* v) {
+        auto [i, ins] = root.emplace(v, v);
+        if (ins) members[v] = {v}, order.emplace_back(v);
+        while (root[v] != v)
+            v = root[v];
+        return v;
+    };
+    auto unite = [&](const Def* a, const Def* b) {
+        a = find(a), b = find(b);
+        if (a == b) return;
+        for (auto x : members[a])
+            if (auto is = fe::lookup(interfere, x))
+                for (auto y : members[b])
+                    if (is->contains(y)) return;
+        root[b]  = a;
+        auto& ms = members[a];
+        ms.insert(ms.end(), members[b].begin(), members[b].end());
+        members.erase(b);
+    };
+
+    for (const auto& block : live.blocks()) {
+        for (auto insn : block.insns)
+            for (auto d : live.defs(insn))
+                if (keep(d)) find(d);
+        for (auto x : block.params)
+            if (keep(x)) find(x);
+        auto term = block.lam->body()->as<App>();
+        for_each_succ(term, [&](Lam* s) {
+            auto n = s->num_vars();
+            if (term->num_args() != n) return;
+            for (size_t i = 0; i != n; ++i)
+                if (auto x = s->var(n, i), a = term->arg(n, i); keep(x) && live.local(a) && keep(a)) unite(x, a);
+        });
+    }
+
+    auto res = fe::Vector<DefVec>();
+    for (auto v : order)
+        if (auto ms = fe::lookup(members, v)) res.emplace_back(std::move(*ms));
+    return res;
+}
+
+void collect(const Def* def, DefSet& done, DefMap<size_t>& regs) {
     if (def->isa_mut() || def->is_closed() || Target::is_mem(def) || !done.emplace(def).second) return;
     if (Target::is_in(def)) {
-        regs_.emplace(Target::strip(def), Target::in_reg(def));
+        regs.emplace(Target::strip(def), Target::in_reg(def));
         return;
     }
     for (auto op : def->ops())
-        collect(op, done);
+        collect(op, done, regs);
+}
+
+DefMap<size_t> collect(const Liveness& live) {
+    auto regs = DefMap<size_t>();
+    auto done = DefSet();
+    for (const auto& b : live.blocks()) {
+        for (auto insn : b.insns) {
+            collect(insn->callee(), done, regs);
+            collect(insn->arg(), done, regs);
+        }
+        collect(b.lam->body(), done, regs);
+    }
+    return regs;
+}
+
+} // namespace
+
+const ParamRegs* Emitter::params(Lam* lam) {
+    if (!emit_.known().contains(lam)) return nullptr;
+    auto res = fe::lookup(emit_.params(), lam);
+    assert(res && "a known unit is emitted before its callers");
+    return res;
 }
 
 /// Sequentializes the parallel copies @p moves between registers and @p slot_moves between spill slots.
@@ -63,16 +141,17 @@ void Emitter::parallel(Moves moves, fe::Vector<std::pair<size_t, size_t>> slot_m
 
 void Emitter::copy(Lam* target, const Def* arg) {
     auto moves      = Moves();
-    auto slot_moves = fe::Vector<std::pair<size_t, size_t>>();
+    auto slot_moves = SlotMoves();
     auto n          = target->num_vars();
     for (size_t i = 0; i != n; ++i) {
         auto x = target->var(n, i);
         auto a = arg->proj(n, i);
         if (Target::is_mem(x)) continue;
-        if (auto cls = target_.cls(x); cls == Target::Stack)
-            slot_moves.emplace_back(spill_slot(x), spill_slot(a));
-        else if (auto r = fe::lookup(regs_, x))
-            moves.emplace_back(Reg{*r, cls}, source(a));
+        if (auto cls = target_.cls(x); cls == Target::Stack) {
+            if (auto from = spill_slot(a), to = spill_slot(x); from != to) slot_moves.emplace_back(to, from);
+        } else if (auto r = fe::lookup(regs_, x)) {
+            if (auto src = source(a); src.imm || src.reg != Reg{*r, cls}) moves.emplace_back(Reg{*r, cls}, src);
+        }
     }
     parallel(std::move(moves), std::move(slot_moves));
 }
@@ -81,21 +160,26 @@ void Emitter::jump(Lam* target) {
     if (target != next_) jmp(label(target));
 }
 
-void Emitter::call(Lam* callee, const Def* arg) {
+std::array<size_t, Target::Num_Classes> Emitter::pass(const Def* arg, size_t num_args, const ParamRegs* conv) {
     auto n     = arg->num_projs();
+    auto locs  = arg_locs(target_, arg, n, num_args, conv);
     auto moves = Moves();
     auto num   = std::array<size_t, Target::Num_Classes>{};
-    for (size_t i = 0; i + 1 < n; ++i) {
-        if (auto x = arg->proj(n, i); !Target::is_mem(x)) {
-            auto cls = target_.cls(Target::strip(x));
-            auto& c  = num[cls];
-            if (c == target_.num_arg_regs(cls))
-                arg->blame("{} backend: too many arguments are not supported yet", backend()).bail();
-            moves.emplace_back(Reg{target_.arg_reg(cls, c++), cls}, source(x));
-        }
+    for (size_t i = 0; i != num_args; ++i) {
+        auto x   = arg->proj(n, i);
+        auto cls = target_.cls(Target::strip(x));
+        if (locs[i].stack) arg->blame("{} backend: too many arguments are not supported yet", backend()).bail();
+        if (auto r = locs[i].reg) moves.emplace_back(Reg{*r, cls}, source(x)), ++num[cls];
     }
     parallel(std::move(moves), {});
-    call_insn(symbol(callee), num);
+    return num;
+}
+
+void Emitter::call(Lam* callee, const Def* arg) {
+    auto n    = arg->num_projs();
+    auto conv = params(callee);
+    auto num  = pass(arg, n - 1, conv);
+    call_insn(symbol(callee), conv ? std::nullopt : std::optional(num));
 
     auto ret = arg->proj(n, n - 1);
     if (ret == ret_) return epilogue();
@@ -151,48 +235,44 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
             lam->blame("{} backend: only two-way branches are supported yet", backend()).bail();
         auto [e, t] = targets->projs<2>([](const Def* d) { return Lam::isa_mut_basicblock(d); });
         if (!e || !t) lam->blame("{} backend: `{}` branches to something other than blocks", backend(), lam).bail();
-        auto c          = ex->index();
-        auto trampoline = takes_values(t);
-        auto t_lbl      = trampoline ? label(lam) + ".t" : label(t);
+        auto c = ex->index();
         if (auto app = target_.isa_sched_cc(c)) {
             use_flags(app->arg());
-            branch_cc(std::get<0>(Axm::get(Target::sched_insn(app)))->sub(), t_lbl);
+            branch_cc(std::get<0>(Axm::get(Target::sched_insn(app)))->sub(), label(t));
         } else if (Lit::isa(c)) {
             c->blame("{} backend: a branch on the literal `{}`", backend(), c).bail();
         } else {
-            branch_if(use_reg(c), t_lbl);
+            branch_if(use_reg(c), label(t));
         }
-        copy(e, arg);
-        if (trampoline) {
-            jmp(label(e));
-            label_here(t_lbl);
-            copy(t, arg);
-            jump(t);
-        } else {
-            jump(e);
-        }
-    } else if (auto bb = Lam::isa_mut_basicblock(callee)) {
+        jump(e);
+    } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_->block(bb)) {
         copy(bb, arg);
         jump(bb);
+    } else if (bb) {
+        // Another unit or a function that never returns; this unit's frame is dead from here on.
+        auto conv = params(bb);
+        pass(arg, arg->num_projs(), conv);
+        leave();
+        jmp(symbol(bb));
     } else {
         lam->blame("{} backend: cannot emit the jump to `{}`", backend(), callee).bail();
     }
 }
 
 void Emitter::run(bool global) {
-    auto live = Liveness(target_, fun_);
-    if (!ret_) fun_->blame("{} backend: `{}` does not end in a return continuation", backend(), fun_).bail();
+    auto live = Liveness(emit_, fun_);
+    live_     = &live;
+    for (const auto& group : slot_groups(target_, live)) {
+        for (auto v : group)
+            slots_[v] = num_slots_;
+        ++num_slots_;
+    }
 
-    auto done = DefSet();
-    for (const auto& b : live.blocks()) {
-        for (auto insn : b.insns) {
-            collect(insn->callee(), done);
-            collect(insn->arg(), done);
+    regs_ = collect(live);
+    for (const auto& b : live.blocks())
+        for (auto insn : b.insns)
             for (auto [j, r] : target_.constraint(insn).results)
                 regs_.emplace(Target::result(insn, j), r);
-        }
-        collect(b.lam->body(), done);
-    }
     auto used = std::array<fe::Vector<bool>, Target::Num_Classes>{};
     for (size_t c = 0; c != Target::Num_Classes; ++c)
         used[c].resize(target_.num_regs(Target::Class(c)));
@@ -208,19 +288,23 @@ void Emitter::run(bool global) {
 
     auto n     = fun_->num_vars();
     auto moves = Moves();
-    auto num   = std::array<size_t, Target::Num_Classes>{};
-    for (size_t i = 0; i + 1 < n; ++i) {
-        if (auto x = fun_->var(n, i); !Target::is_mem(x)) {
-            auto cls = target_.cls(x);
-            auto& c  = num[cls];
-            if (c == target_.num_arg_regs(cls))
-                fun_->blame("{} backend: too many arguments are not supported yet", backend()).bail();
-            if (auto r = fe::lookup(regs_, x))
-                moves.emplace_back(Reg{*r, cls}, Src{.reg = {target_.arg_reg(cls, c), cls}});
-            ++c;
-        }
+    if (emit_.known().contains(fun_)) emit_.params()[fun_] = param_regs(target_, fun_, regs_);
+    auto locs  = arg_locs(target_, fun_->var(), n, num_params(fun_), params(fun_));
+    auto loads = fe::Vector<std::tuple<Reg, const Def*, size_t>>();
+    for (size_t i = 0; i != locs.size(); ++i) {
+        auto x = fun_->var(n, i);
+        auto r = fe::lookup(regs_, x);
+        if (!r) continue;
+        auto cls = target_.cls(x);
+        if (auto a = locs[i].reg)
+            moves.emplace_back(Reg{*r, cls}, Src{.reg = {*a, cls}});
+        else if (auto s = locs[i].stack)
+            loads.emplace_back(Reg{*r, cls}, x->type(), *s);
     }
     parallel(std::move(moves), {});
+    // The argument registers are free once their parameters are in place.
+    for (auto [dst, type, i] : loads)
+        load_arg(dst, type, i);
 
     for (size_t i = 0; i != order.size(); ++i) {
         auto b = order[i];

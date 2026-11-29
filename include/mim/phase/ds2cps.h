@@ -59,7 +59,7 @@ protected:
     /// Wires all pending calls above @p base around @p body and returns the new body.
     const Def* wire(size_t base, const Def* body);
 
-    std::pair<const Def*, const Def*> rewrite_ops(Lam*, Lam*) override;
+    std::array<const Def*, 2> rewrite_filter_body(Lam*, Lam*) override;
 
 private:
     /// A lifted call `callee (args..., cont)` waiting to be wired into the body of the enclosing Lam.

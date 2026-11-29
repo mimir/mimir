@@ -58,7 +58,7 @@ private:
     const Def* lookup(const Def*) final;
     const Def* rewrite(const Def*) final;
     const Def* rewrite_imm_App(const App*) final;
-    std::pair<const Def*, const Def*> rewrite_ops(Lam*, Lam*) final;
+    std::array<const Def*, 2> rewrite_filter_body(Lam*, Lam*) final;
     const Def* rewrite_imm_Var(const Var*) final;
     /// η-reduce wrappers but never η-expand - used for callee (Known) positions, where expansion must not happen
     /// but a wrapper `λx.f x` should still collapse to `f`.

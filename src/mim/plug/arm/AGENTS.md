@@ -64,20 +64,20 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 - The plugin `mach` holds `Flags`, `Spill`, `in`, `slot`, `spill`, `reload`, the float format checks `fpe`/`fok`, the float rule types and the families `float.arith`/`float.unary`, the isel guard `lit`, and the phases `spilling`, `constrain`, `color`, and `live`, which take the target from the `Driver`; `arm.mim` only adds its registers, instructions, and condition codes.
 - `mach::Target` (`include/mim/plug/mach/target.h`) holds the register classes, the register file and ABI per class, and `constraint`, and implements what `mach` determines, so `arm::Target` (`include/mim/plug/arm/target.h`) is just the register file, ABI, and memory instructions; `Plugin::target` creates it, and the Driver owns it.
 - `mach.legalize` and `mach.schedule` are `mach` phases; `mach.schedule` takes the target from the `Driver` via `mach::hook`.
-- The plugin `mach` (`src/mim/plug/mach/`) holds the phases parametrized by a Target: `mach::ISel` (PBQP over a generated `rules::Table`), `mach::Spilling`, `mach::Constrain`, `mach::Color` (PBQP with its checker), `mach::Live`, and `mach::Emitter` (blocks, jumps, calls, returns, parallel copies, `mach.slot`/`spill`/`reload` via hooks, frame bookkeeping), plus `mach::Liveness`, `AsmEmit`, and `mach::Gen`, the rule generator behind `arm_isel.gen`.
+- The plugin `mach` (`src/mim/plug/mach/`) holds the phases parametrized by a Target: `mach::ISel` (PBQP over a generated `rules::Table`), `mach::RegAlloc` (spilling, constrain, and PBQP coloring with its checker, per unit), `mach::Spilling`, `mach::Constrain`, `mach::Live`, and `mach::Emitter` (blocks, jumps, calls, returns, parallel copies, `mach.slot`/`spill`/`reload` via hooks, frame bookkeeping), plus `mach::Liveness`, `AsmEmit`, and `mach::Gen`, the rule generator behind `arm_isel.gen`.
 - Since `arm.isel` compiles in the table that the `mim` it builds generates, `arm` and `arm_isel` exist only if `MIM_NATIVE_BACKENDS`, like `x86`.
 
 ## Status
 
 Done:
 
-- `arm` plugin (`src/mim/plug/arm/`), with `ll.drop_hints`, `mem.add_mem`, `core.legalize_dyn_idx`, `mach.legalize`, `arm.isel`, `mach.schedule`, `mach.spilling`, `mach.color`, and `arm.emit` at the end of the default pipeline in `opt.mim`; `mach.live` prints `Liveness` (`-X arm:live=<file>`).
+- `arm` plugin (`src/mim/plug/arm/`), with `ll.drop_hints`, `mem.add_mem`, `core.legalize_dyn_idx`, `mach.legalize`, `arm.isel`, `mach.schedule`, `mach.close`, `mach.regalloc`, and `arm.emit` at the end of the default pipeline in `opt.mim`; `mach.live` prints `Liveness` (`-X arm:live=<file>`).
 - `arm.mim`: the modules `reg` (`x0`…`x30`) and `fpr` (`d0`…`d31`), `load`, `store`, `add`/`sub`/`and`/`or`/`xor`/`mul`, `madd`, `shl`/`shr`/`sar`, `udiv`/`sdiv`, `zext`/`sext`/`trunc`, `cmp`, the families `cc`, `csel`, and `fcsel`, `fmov`, `fload`/`fstore`, `fadd`/`fsub`/`fmul`/`fdiv`, `fsqrt`/`fabs`, `fcmp`, `i2f`/`u2f`/`f2i`/`f2u`/`f2f`, and the phases `isel` and `emit`.
 - `arm_isel.mim` (`src/mim/plug/arm_isel/`) holds the rules: `core.wrap` (add/sub/mul/shl), `core.bit2` (and/or/xor, and nand/nor/nxor with an `eor`), `core.shr`, `madd` for a sum with a sole product, `core.div` (quotient and remainder via a `mul` and a `sub`), `core.rem` by a literal, `core.icmp`, `core.conv`, an integer `core.bitcast`, `mem.load`/`mem.store` of integers, and a select `(x, y)#c`.
   The float module converts `math`'s arithmetic, unary operations, comparisons, loads/stores, selects, and integer↔float conversions into the `arm` axioms, and `fmov` turns a float literal into a register.
   `arm.isel` is `mach::ISel` over them; anything else in `core`/`mem`/`math` is an error naming the axiom.
   A rule costs the summed `arm::insn::cost` of its rhs (`include/mim/plug/arm/insn.h`).
-- `mach.spilling` brings each function down to `k` registers of each class (26 integer and 31 float by default, `-X arm:k=<n>`), `mach.color` assigns them by PBQP and checks the result; see `../x86/AGENTS.md` for both.
+- `mach.regalloc` brings each function down to `k` registers of each class (26 integer and 31 float by default, `-X arm:k=<n>`), assigns them by PBQP, and checks the result; its constrain step finds nothing to split on AArch64; see `../x86/AGENTS.md`.
 - `arm.emit` (`emit.cpp`) writes GAS AArch64 syntax to `<world>.s` (`-X arm:o=<file>`) on top of `mach::Emitter`, and tracks which result the flags hold so a clobbered condition is an error.
   Literal materialization is `ldr wD, =imm`/`ldr xD, =imm` (a GAS pseudo-instruction that clang's integrated assembler resolves through a literal pool), and a float literal is an `fmov` immediate or goes through a general-purpose register.
 - On an Apple host the output is Mach-O (`Target::format`): external symbols take the `_` prefix, local labels the `L` prefix, and `mach::Emitter`/`AsmEmit` omit the ELF `.type`, `.size`, and `.note.GNU-stack` directives.
@@ -97,12 +97,13 @@ Known gaps and bugs, as of 2026-11-23:
 - `i1` has no conversion to or from a float.
 - `mach.slot`/`arm.load`/`arm.store` use a literal `[sp, #off]`/`[xR]` addressing mode only; there are no address-mode rules, and offsets beyond the immediate range in `load`/`store` are not handled.
 - A frame larger than 4095 bytes materializes a `mach.slot` offset in `x17`, but saved registers, spill slots, and loads/stores still assume an encodable offset.
-- Apple's arm64 ABI is not implemented beyond the Mach-O syntax: a call to C does not sign- or zero-extend an `i1`/`i8`/`i16` argument to 32 bits, and variadic arguments go in registers instead of on the stack.
+- Incoming stack arguments are read as 8-byte slots above `x29` (`Emitter::load_arg`), as AAPCS64 lays them out; this is untested, since no arm host runs `lit/x86/emit_stack_args.mim`.
+- Apple's arm64 ABI is not implemented beyond the Mach-O syntax: Apple packs stack arguments by their size, which `load_arg` does not know; a call to C does not sign- or zero-extend an `i1`/`i8`/`i16` argument to 32 bits, and variadic arguments go in registers instead of on the stack.
   The extension needs the C parameter's signedness, which an `Idx` does not carry, so an `extern` declaration would have to record it.
   No allowlist test passes either to C yet.
 - At most eight arguments per call or entry; a `csel` with both operands literal uses both scratch registers.
 - A conversion or bitcast only has rules between the register sizes `i1`, `i8`, `i16`, `i32`, `i64`.
-- The scheduler leaves a dead copy of a branch's `cmp` behind (the same rematerialization as `x86`), which `mach.color`'s pruning removes.
+- The scheduler leaves a dead copy of a branch's `cmp` behind (the same rematerialization as `x86`), which `mach.regalloc`'s pruning removes.
 - `lit/arm/` only checks assembly with FileCheck; the shared allowlist's `%if native` runs need an AArch64 host, and a cross run (`qemu-aarch64`) is still manual.
 - `arm.reg`, `arm.fpr`, `arm.cc`, `arm.csel`, and `arm.fcsel` must stay in hardware encoding order; C++ reads registers and condition codes off the subtag and nothing checks it.
 

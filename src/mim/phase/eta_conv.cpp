@@ -69,7 +69,7 @@ const Def* EtaConv::rewrite(const Def* old_def) {
 }
 
 // Two Lams with the same body App must not share its wrappers, or the wrappers become critical edges.
-std::pair<const Def*, const Def*> EtaConv::rewrite_ops(Lam* old_lam, Lam*) {
+std::array<const Def*, 2> EtaConv::rewrite_filter_body(Lam* old_lam, Lam*) {
     auto body     = old_lam->body();
     auto new_body = body->isa<App>() ? rewrite_imm(body)->set(body->dbg_key()) : rewrite(body);
     return {rewrite(old_lam->filter()), new_body};

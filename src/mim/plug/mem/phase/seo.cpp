@@ -679,7 +679,7 @@ Lam* SEO::build_lam(Lam* old_lam) {
         }
 
     auto _ = enter(old_lam);
-    fill(old_lam, new_lam);
+    new_lam->set(rewrite_filter_body(old_lam, new_lam));
     return new_lam;
 }
 

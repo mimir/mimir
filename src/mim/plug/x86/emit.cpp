@@ -89,7 +89,7 @@ nat_t width(const Def* type) {
 class Emitter : public mach::Emitter {
 public:
     Emitter(std::ostream& os, Emit& emit, Lam* fun)
-        : mach::Emitter(mach::Target::of(emit.driver()), os, emit, fun)
+        : mach::Emitter(emit.target(), os, emit, fun)
         , emit_(emit) {}
 
 private:
@@ -128,6 +128,8 @@ private:
     void pop_slot(size_t i) final { line("popq {}", slot(i)); }
     void spill(Src src, const Def* type, size_t i) final;
     void reload(Reg dst, const Def* type, size_t i) final;
+    void load_arg(Reg dst, const Def* type, size_t i) final;
+    void load_from(Reg dst, const Def* type, std::string_view src);
     /// The area grows down from `rbp`, so its address is that of its last slot.
     void slot_addr(size_t dst, size_t first, size_t n) final {
         line("leaq {}, {}", slot(first + n - 1), name(dst, 64));
@@ -139,13 +141,13 @@ private:
         line("testb {}, {}", n, n);
         line("jne {}", label);
     }
-    void call_insn(std::string_view sym, const std::array<size_t, Target::Num_Classes>& num_args) final {
+    void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>> num_args) final {
         // A variadic callee reads the number of vector registers used from `al`.
-        line("movl ${}, %eax", num_args[Target::Fpr]);
+        if (num_args) line("movl ${}, %eax", (*num_args)[Target::Fpr]);
         line("call {}", sym);
     }
     void prologue(std::ostream& os) final;
-    void epilogue() final;
+    void leave() final;
 
     Emit& emit_;
     size_t sel_ = 0;
@@ -479,14 +481,21 @@ void Emitter::spill(Src src, const Def* type, size_t i) {
     }
 }
 
-void Emitter::reload(Reg dst, const Def* type, size_t i) {
+void Emitter::load_from(Reg dst, const Def* type, std::string_view src) {
     if (dst.cls == Target::Fpr)
-        line("mov{} {}, {}", fsz(width(type)), slot(i), xmm(dst.num));
+        line("mov{} {}, {}", fsz(width(type)), src, xmm(dst.num));
     else
-        line("movq {}, {}", slot(i), name(dst.num, 64));
+        line("movq {}, {}", src, name(dst.num, 64));
 }
 
-void Emitter::epilogue() {
+void Emitter::reload(Reg dst, const Def* type, size_t i) { load_from(dst, type, slot(i)); }
+
+// Above `rbp` are the caller's `rbp` and the return address, then the arguments in 8-byte slots.
+void Emitter::load_arg(Reg dst, const Def* type, size_t i) {
+    load_from(dst, type, std::format("{}(%rbp)", 16 + 8 * i));
+}
+
+void Emitter::leave() {
     if (saved(Target::Gpr).empty()) {
         line("leave");
     } else {
@@ -495,7 +504,6 @@ void Emitter::epilogue() {
             line("popq {}", name(r, 64));
         line("popq %rbp");
     }
-    line("ret");
 }
 
 void Emitter::prologue(std::ostream& os) {

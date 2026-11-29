@@ -79,7 +79,7 @@ Putting it together, a mutable is rebuilt as follows:
 
 [`rewrite_stub`](@ref mim::Rewriter::rewrite_stub) implements steps 2 and 4, and finally tries to immutabilize the result in hindsight.
 Custom phases do steps 1 and 3 themselves when they need more control - e.g. to map an old `Var` to something other than the new mutable's `Var`.
-An [`RWPhase`](@ref mim::RWPhase) then leaves step 4 to [`fill()`](@ref mim::RWPhase::fill), so that its [`rewrite_ops()`](@ref mim::RWPhase::rewrite_ops) hook still applies (see [Hooks at a Glance](@ref phases_hooks)).
+An [`RWPhase`](@ref mim::RWPhase) then does step 4 with `new_lam->set(rewrite_filter_body(old_lam, new_lam))`, so that its [`rewrite_filter_body()`](@ref mim::RWPhase::rewrite_filter_body) hook still applies (see [Hooks at a Glance](@ref phases_hooks)).
 The crucial point is that recursive self-references must see the stub instead of triggering another rebuild of the same node.
 
 If a rewrite replaces an external mutable with a fresh one, preserve the root explicitly by calling [`mim::Def::transfer_external`](@ref mim::Def::transfer_external) or re-externalizing the replacement node.

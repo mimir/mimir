@@ -31,7 +31,7 @@ bool FreeLocals::analyze() {
         for (auto lam : homes)
             if (std::ranges::none_of(homes, [lam](Lam* home) { return home->nests(lam); })) roots.emplace_back(lam);
 
-        const auto nest = Nest(old_world(), roots);
+        const auto nest = Nest(old_world(), roots, false, Nest::Place::Early);
         mentions(nest.root());
         for (auto [lam, alloc] : shared)
             place(nest[lam], nest[lam], alloc);

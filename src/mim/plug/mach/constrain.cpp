@@ -38,20 +38,17 @@ Splits splits(const Liveness& live, const Liveness::Block& block) {
 
 } // namespace
 
-void Constrain::visit(Lam* fun) {
-    if (!Lam::isa_mut_returning(fun)) return;
-
-    const auto& t = target();
-    auto live     = Liveness(t, fun);
+bool constrain_unit(const Liveness& live) {
+    const auto& t = live.target();
     auto all      = fe::Vector<Splits>();
     for (const auto& block : live.blocks())
         all.emplace_back(splits(live, block));
     if (std::ranges::all_of(all | std::views::join, [](const auto& s) { return s.pre.empty() && s.post.empty(); }))
-        return;
+        return false;
 
-    auto& w  = world();
+    auto& w  = live.blocks().front().lam->world();
     auto map = Def2Def();
-    // Blocks come in order of discovery, so a value is rebuilt before any block it dominates.
+    // A block comes after the block it is nested in, so a value is rebuilt before any block nested in its own.
     for (size_t b = 0; b != live.blocks().size(); ++b) {
         const auto& block = live.blocks()[b];
         auto lam          = block.lam;
@@ -118,6 +115,9 @@ void Constrain::visit(Lam* fun) {
         }
         finish(Subst(t, w, map, m).rewrite_jump(term));
     }
+    return true;
 }
+
+void Constrain::visit(Lam* fun) { constrain_unit(Liveness(*this, fun)); }
 
 } // namespace mim::plug::mach

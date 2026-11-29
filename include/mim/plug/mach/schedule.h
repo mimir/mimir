@@ -12,7 +12,7 @@ namespace mim::plug::mach {
 /// Scheduler::smart picks the continuation of an instruction; a closed one is rematerialized right before each use.
 /// Every use of a memory token outside an instruction receives the end of the chain.
 /// No type changes, so each Nest is rewritten in place.
-class Schedule : public NestPhase<Lam>, private Rewriter {
+class Schedule : public NestPhase<Nest::Place::Late, Lam>, private Rewriter {
 public:
     Schedule(World& world, flags_t annex, const Target& target)
         : NestPhase(world, annex, true)

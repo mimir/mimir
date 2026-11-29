@@ -447,6 +447,7 @@ public:
     const App* app() const { return app_; }
     const Def* callee() const;
     const Def* arg() const;
+    MIM_PROJ(arg, const)
 
 private:
     const App* app_ = nullptr;
@@ -472,6 +473,7 @@ public:
     const App* app() const { return app_; }
     const Def* callee() const;
     const Def* arg() const;
+    MIM_PROJ(arg, const)
 
 private:
     const App* app_ = nullptr;

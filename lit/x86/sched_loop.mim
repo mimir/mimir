@@ -12,9 +12,11 @@ extern con f (m: mem.M 0, p: I64, a b: I32, return: Cn [mem.M 0, I32]) =
         (exit, body)#(core.icmp.ne (c, 0I8)) m;
     loop (m, b);
 
-// CHECK: (x86.mov @ i32)
-// CHECK: (x86.imul @ i32)
+// The invariant `imul` stays in front of the loop, and the closed blocks take its result as a parameter.
 // CHECK: con loop
 // CHECK: con body
 // CHECK: (x86.add @ i32)
+// CHECK-NOT: x86.imul
+// CHECK: (x86.mov @ i32)
+// CHECK: (x86.imul @ i32)
 // CHECK-NOT: x86.imul

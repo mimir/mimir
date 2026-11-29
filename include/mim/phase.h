@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <memory>
 
 #include <fe/cast.h>
@@ -429,13 +430,11 @@ protected:
     const Def* rewrite_stub(Def*, Def*) override;
     using Rewriter::rewrite_stub;
     /// The rewritten filter and body of @p old_lam for its stub @p new_lam, before the body is coerce()d.
-    virtual std::pair<const Def*, const Def*> rewrite_ops(Lam* old_lam, Lam* /*new_lam*/) {
-        return {rewrite(old_lam->filter()), rewrite(old_lam->body())};
-    }
-    /// Sets @p new_lam to the rewrite_ops() of @p old_lam - for a stub whose signature differs from @p old_lam%'s.
-    Lam* fill(Lam* old_lam, Lam* new_lam) {
-        auto [filter, body] = rewrite_ops(old_lam, new_lam);
-        return new_lam->set(filter, body);
+    /// A stub of another signature is set with `new_lam->set(rewrite_filter_body(old_lam, new_lam))`.
+    virtual std::array<const Def*, 2> rewrite_filter_body(Lam* old_lam, Lam* /*new_lam*/) {
+        auto filter = rewrite(old_lam->filter());
+        auto body   = rewrite(old_lam->body());
+        return {filter, body};
     }
 
     /// Converts the *new* @p new_val into a value of the *new* @p new_type, where a checking position demands it.
@@ -587,9 +586,9 @@ private:
     M* root_;
 };
 
-/// Like ClosedMutPhase but computes a Nest for each NestPhase::visit.
+/// Like ClosedMutPhase but computes a Nest with placement @p P for each NestPhase::visit.
 /// @see @ref phases_nest_phase
-template<class M = Def>
+template<Nest::Place P, class M = Def>
 class NestPhase : public ClosedMutPhase<M> {
 public:
     NestPhase(World& world, std::string name, bool elide_empty, bool schedule = false)
@@ -602,7 +601,7 @@ public:
 
 private:
     void visit(M* mut) final {
-        Nest nest(mut);
+        Nest nest(mut, P);
         nest_ = &nest;
         visit(nest);
     }
