@@ -54,12 +54,10 @@ DFAMap<Ranges> transitions_to_ranges(World& w, const DFANode* state) {
 }
 
 const Def* match_range(const Def* c, nat_t lo, nat_t hi) {
-    World& w = c->world();
-    if (lo == 0 && hi == 255) return w.lit_tt();
-
-    if (lo == hi) return w.call(core::icmp::e, Defs{c, w.lit_i8(lo)});
-    auto off = w.call(core::wrap::sub, core::Mode::none, Defs{c, w.lit_i8(lo)});
-    return w.call(core::icmp::ule, Defs{off, w.lit_i8(hi - lo)});
+    World& w   = c->world();
+    auto above = w.call(core::icmp::uge, Defs{c, w.lit_i8(lo)});
+    auto below = w.call(core::icmp::ule, Defs{c, w.lit_i8(hi)});
+    return w.call(core::bit2::and_, core::Mode::none, Defs{above, below});
 }
 
 DFAMap<const Def*> create_check_match_transitions_from(const Def* c, const DFANode* state) {
