@@ -177,7 +177,7 @@ private:
         u32 type;
     };
 
-    struct Conversion {
+    struct Conv {
         std::string name;
         std::string rho;
         size_t cost;
@@ -248,7 +248,7 @@ private:
     fe::Vector<Node> nodes_;
     fe::Vector<std::string> comments_;
     fe::Vector<Rewrite> rewrites_;
-    fe::Vector<Conversion> conversions_;
+    fe::Vector<Conv> convs_;
     ankerl::unordered_dense::set<flags_t> commutes_;
     friend class Code;
     friend std::string sig(const Table&, u32, const std::vector<Meta>&, bool);
@@ -370,15 +370,15 @@ void Table::add(const Rule* rule, const Var* param) {
         bool literal = lit && lit->arg() == var_;
         if (!literal && rule->guard() != rule->world().lit_tt())
             rule->blame("{}: the guard of conversion `{}` is no `lit` of its meta variable", gen_.isel(), rule).bail();
-        conversions_.emplace_back(Conversion{.name  = rule->sym().str(),
-                                             .rho   = std::format("{} ↝ {}", rule->dom(), rule->codom()),
-                                             .cost  = cost(rule->rhs()),
-                                             .from  = literal ? Ty::Lit
-                                                    : zx      ? Ty::Zx
-                                                              : nonterminal(rule, from),
-                                             .to    = type(rule),
-                                             .rhs   = node(rule->rhs()),
-                                             .arity = num_metas()});
+        convs_.emplace_back(Conv{.name  = rule->sym().str(),
+                                 .rho   = std::format("{} ↝ {}", rule->dom(), rule->codom()),
+                                 .cost  = cost(rule->rhs()),
+                                 .from  = literal ? Ty::Lit
+                                        : zx      ? Ty::Zx
+                                                  : nonterminal(rule, from),
+                                 .to    = type(rule),
+                                 .rhs   = node(rule->rhs()),
+                                 .arity = num_metas()});
         var_ = nullptr;
         return;
     }
@@ -835,7 +835,7 @@ struct LhsHash {
 std::string sig(const Table& t, u32 n, const std::vector<Table::Meta>& metas, bool reg);
 
 void Table::check(const std::vector<Shape>& shapes, const std::vector<size_t>& ids) const {
-    auto chains = rules::Chains(conversions_);
+    auto chains = rules::Chains(convs_);
     auto atomic = ankerl::unordered_dense::set<flags_t>();
     for (size_t i = 0, e = rewrites_.size(); i != e; ++i) {
         const auto& r = rewrites_[i];
@@ -883,7 +883,7 @@ void Table::dump(std::ostream& os) const {
     auto built = ankerl::unordered_dense::set<u32>();
     for (const auto& r : rewrites_)
         if (built.emplace(r.rhs).second) code.build(r.rhs);
-    for (const auto& c : conversions_)
+    for (const auto& c : convs_)
         if (built.emplace(c.rhs).second) code.build(c.rhs);
 
     std::println(os, "// clang-format off");
@@ -972,9 +972,9 @@ void Table::dump(std::ostream& os) const {
     std::println(os, "}};");
     std::println(os);
     // An empty array is ill-formed.
-    if (conversions_.empty()) fe::throwf("{}: there is no conversion", gen_.isel());
+    if (convs_.empty()) fe::throwf("{}: there is no conversion", gen_.isel());
     std::println(os, "inline constexpr Conversion conversions[] = {{");
-    for (const auto& c : conversions_)
+    for (const auto& c : convs_)
         std::println(os, "    {{\"{}\", {}, Ty::{}, Ty::{}, {}, &build_{}}}, // {}", c.name, c.cost, name(c.from),
                      name(c.to), c.arity, c.rhs, c.rho);
     std::println(os, "}};");
