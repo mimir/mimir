@@ -1,0 +1,35 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim %s -p x86 -X x86:o=%t.s
+// RUN: %FileCheck %s < %t.s
+// RUN: clang %t.s -o %t
+// RUN: %t ; test $? -eq 27
+// RUN: %t a b ; test $? -eq 82
+
+plugin core;
+plugin mem;
+plugin math;
+plugin x86;
+
+use math.ops.none;
+
+con f (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) =
+    return (m, core.wrap.add 0 (core.wrap.mul 0 (x, 3I32), 1I32));
+
+extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let d = math.conv.s2f math.f64 argc * 2.5:math.F64;
+    con k1 (m: mem.M 0, y: I32) =
+        con k2 (m: mem.M 0, z: I32) = return (m, core.wrap.add 0 (z, math.conv.f2s i32 (d + d)));
+        f (m, y, k2);
+    f (m, math.conv.f2s i32 d, k1);
+
+// `f` is known and leaves the XMM registers alone, so `d` stays in one across both calls instead of a spill slot.
+// CHECK-LABEL: main:
+// CHECK-NOT: (%rbp)
+// CHECK: mulsd %xmm{{[0-9]+}}, %xmm[[D:[0-9]+]]
+// CHECK-NOT: (%rbp)
+// CHECK: call [[F:f_[0-9]+]]
+// CHECK-NOT: (%rbp)
+// CHECK: call [[F]]
+// CHECK-NOT: (%rbp)
+// CHECK: addsd %xmm[[D]], %xmm[[D]]
+// CHECK: ret

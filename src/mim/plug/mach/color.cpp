@@ -17,17 +17,6 @@ constexpr pbqp::Cost Move = 4;
 // A callee-saved register costs a save and a restore once per function, not per value.
 constexpr pbqp::Cost Callee_Saved = 1;
 
-/// Does a call of a unit with the convention @p conv, or of an ABI function if there is none, clobber @p r?
-bool clobbered(const Target& target, const Conv* conv, Target::Class cls, size_t r) {
-    return conv ? conv->clobbers[cls][r] : target.caller_saved(cls, r);
-}
-
-/// The Conv of the callee that the call at the end of @p block returns from, if it has one.
-const Conv* callee_conv(const LamMap<Conv>& convs, const Liveness::Block& block) {
-    auto f = Lam::isa_mut_returning(block.lam->body()->as<App>()->callee());
-    return f ? fe::lookup(convs, f) : nullptr;
-}
-
 class Prune : public Rewriter {
 public:
     Prune(const Target& target, World& world, const DefSet& dead)
@@ -439,28 +428,40 @@ Conv convention(const Target& target,
 
 } // namespace
 
-void Color::visit(Lam* fun) {
-    const auto& t = target();
-    auto known    = this->known().contains(fun);
-    auto live     = Liveness(*this, fun);
-    if (prune(t, fun, live)) live = Liveness(*this, fun);
+void color_unit(const UnitPhase& phase,
+                Lam* fun,
+                const Rebuilt& rebuilt,
+                Liveness live,
+                LamMap<Conv>& convs,
+                std::ostream* dot) {
+    const auto& t = phase.target();
+    auto known    = phase.known().contains(fun);
+    if (prune(t, fun, live)) live = Liveness(phase, fun, rebuilt);
     auto regs = DefMap<size_t>();
     for (auto cls : {Liveness::Gpr, Liveness::Fpr}) {
         if (t.num_regs(cls) == 0) continue;
-        auto colorer = Colorer(t, fun, live, convs_, known, cls, dot());
+        auto colorer = Colorer(t, fun, live, convs, known, cls, dot);
         colorer.run();
         regs.insert(colorer.regs().begin(), colorer.regs().end());
     }
-    auto assign = Assign(world(), live, regs);
+    auto assign = Assign(fun->world(), live, regs);
     rewrite_blocks(live, assign);
 
-    live = Liveness(*this, fun);
+    live = Liveness(phase, fun, rebuilt);
     for (auto cls : {Liveness::Gpr, Liveness::Fpr})
-        if (t.num_regs(cls) != 0) Checker(t, fun, live, convs_, cls).run();
-    if (known) convs_[fun] = convention(t, fun, live, convs_, regs);
+        if (t.num_regs(cls) != 0) Checker(t, fun, live, convs, cls).run();
+    if (known) convs[fun] = convention(t, fun, live, convs, regs);
 }
 
-std::ostream* Color::dot() {
+void RegAlloc::visit(Lam* fun) {
+    auto rebuilt = Rebuilt();
+    spill_unit(*this, fun, convs_, k_, rebuilt);
+    auto live = Liveness(*this, fun, rebuilt);
+    if (constrain_unit(live, rebuilt)) live = Liveness(*this, fun, rebuilt);
+    color_unit(*this, fun, rebuilt, std::move(live), convs_, dot());
+}
+
+std::ostream* RegAlloc::dot() {
     if (auto d = arg_value(target_args(), "color-dot")) {
         if (dot_.name().empty()) dot_.name() = std::string(*d);
         return dot_.os();

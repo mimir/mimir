@@ -22,7 +22,7 @@ static void reg_phases(Flags2Phases& phases) {
     hook<plug::mach::close, Close>(phases);
     hook<spilling, Spilling>(phases);
     hook<constrain, Constrain>(phases);
-    hook<color, Color>(phases);
+    hook<regalloc, RegAlloc>(phases);
     hook<live, Live>(phases);
 }
 

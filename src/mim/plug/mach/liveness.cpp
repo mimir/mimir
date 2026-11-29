@@ -7,7 +7,7 @@
 
 namespace mim::plug::mach {
 
-Liveness::Liveness(const UnitPhase& phase, Lam* fun, const LamMap<Lam*>& renamed, bool solve)
+Liveness::Liveness(const UnitPhase& phase, Lam* fun, const Rebuilt& rebuilt, bool solve)
     : target_(&phase.target()) {
     const auto& units = phase.units();
     auto reach        = LamSet{fun};
@@ -22,7 +22,7 @@ Liveness::Liveness(const UnitPhase& phase, Lam* fun, const LamMap<Lam*>& renamed
     }
     auto root = phase.nest()[fun];
     if (!root) fun->blame("{} backend: `{}` is no unit of compilation", target_->name(), fun).bail();
-    order(root, renamed, reach, npos);
+    order(root, rebuilt, reach, npos);
     assert(blocks_.size() == reach.size());
     for (size_t i = 0; i != blocks_.size(); ++i)
         chain(i, fun, units);
@@ -48,10 +48,10 @@ Liveness::Liveness(const UnitPhase& phase, Lam* fun, const LamMap<Lam*>& renamed
         sweep(block);
 }
 
-void Liveness::order(const Nest::Node* node, const LamMap<Lam*>& renamed, const LamSet& reach, size_t parent) {
+void Liveness::order(const Nest::Node* node, const Rebuilt& rebuilt, const LamSet& reach, size_t parent) {
     if (auto lam = node->mut()->isa<Lam>()) {
-        if (auto now = fe::lookup(renamed, lam)) lam = now;
-        if (reach.contains(lam)) {
+        if (auto now = fe::lookup(rebuilt.renamed, lam)) lam = now;
+        for (; lam && reach.contains(lam); lam = fe::lookup(rebuilt.next, lam)) {
             lam2block_.emplace(lam, blocks_.size());
             auto& block  = blocks_.emplace_back(lam);
             block.node   = node;
@@ -62,7 +62,7 @@ void Liveness::order(const Nest::Node* node, const LamMap<Lam*>& renamed, const 
         auto nodes = fe::Vector<const Nest::Node*>(scc->begin(), scc->end());
         std::ranges::sort(nodes, {}, &Nest::Node::gid);
         for (auto n : nodes)
-            order(n, renamed, reach, parent);
+            order(n, rebuilt, reach, parent);
     }
 }
 

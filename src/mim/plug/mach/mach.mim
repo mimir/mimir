@@ -164,6 +164,7 @@ axm close: compile.Phase;
 /// ### spilling
 ///
 /// Spills and reloads until at most `k` values of each register class are live at every point (Braun & Hack, CC 2009).
+/// It assumes the ABI at every call; `regalloc` spills with the conventions of known callees instead.
 /// `k` is the number of allocatable registers of the class by default, and `-X <backend>:k=<n>` overrides it for the general-purpose one.
 ///
 axm spilling: compile.Phase;
@@ -177,14 +178,16 @@ axm spilling: compile.Phase;
 ///
 axm constrain: compile.Phase;
 ///
-/// ### color
+/// ### regalloc
 ///
-/// Assigns a register to every value by one PBQP per function and register class (Buchwald, Zwinkau, Bersch, CC 2011) and wraps each use of a value in `in`.
+/// Allocates registers unit by unit, callees first: it spills like `spilling`, splits like `constrain`, and colors.
+/// Coloring assigns a register to every value by one PBQP per function and register class (Buchwald, Zwinkau, Bersch, CC 2011) and wraps each use of a value in `in`.
 /// Jumps, calls, and returns are parallel copies: their arguments only prefer the registers of the parameters they bind.
-/// Removes chain instructions whose results are all dead.
+/// It removes chain instructions whose results are all dead.
+/// A unit that is only called or jumped to gets a convention of its own, so its callers spill and color against its actual clobbers.
 /// `-X <backend>:color-dot=<file>` writes the PBQP graph of each function in Graphviz DOT format, with the chosen options highlighted.
 ///
-axm color: compile.Phase;
+axm regalloc: compile.Phase;
 ///
 /// ### live
 ///

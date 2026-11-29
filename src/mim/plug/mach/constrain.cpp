@@ -38,18 +38,17 @@ Splits splits(const Liveness& live, const Liveness::Block& block) {
 
 } // namespace
 
-void Constrain::visit(Lam* fun) {
-    const auto& t = target();
-    auto live     = Liveness(*this, fun);
+bool constrain_unit(const Liveness& live, Rebuilt& rebuilt) {
+    const auto& t = live.target();
     auto all      = fe::Vector<Splits>();
     for (const auto& block : live.blocks())
         all.emplace_back(splits(live, block));
     if (std::ranges::all_of(all | std::views::join, [](const auto& s) { return s.pre.empty() && s.post.empty(); }))
-        return;
+        return false;
 
-    auto& w  = world();
+    auto& w  = live.blocks().front().lam->world();
     auto map = Def2Def();
-    // Blocks come in order of discovery, so a value is rebuilt before any block nested in its own.
+    // A block comes after the block it is nested in, so a value is rebuilt before any block nested in its own.
     for (size_t b = 0; b != live.blocks().size(); ++b) {
         const auto& block = live.blocks()[b];
         auto lam          = block.lam;
@@ -81,6 +80,7 @@ void Constrain::visit(Lam* fun) {
                 }
                 auto pre = w.mut_con(dom)->set(lam->dbg());
                 finish(w.app(pre, w.tuple(args)));
+                rebuilt.next[seg] = pre;
 
                 auto n = dom.size();
                 seg    = pre;
@@ -106,6 +106,7 @@ void Constrain::visit(Lam* fun) {
                 }
                 auto next = w.mut_con(dom)->set(lam->dbg());
                 finish(w.app(next, w.tuple(args)));
+                rebuilt.next[seg] = next;
 
                 auto n = dom.size();
                 seg    = next;
@@ -116,6 +117,12 @@ void Constrain::visit(Lam* fun) {
         }
         finish(Subst(t, w, map, m).rewrite_jump(term));
     }
+    return true;
+}
+
+void Constrain::visit(Lam* fun) {
+    auto rebuilt = Rebuilt();
+    constrain_unit(Liveness(*this, fun), rebuilt);
 }
 
 } // namespace mim::plug::mach

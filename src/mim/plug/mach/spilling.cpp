@@ -39,12 +39,17 @@ bool is_remat(const Def* value) {
 
 class Spiller {
 public:
-    /// @p renamed maps a block in the Nest of @p phase to the Lam that replaced it.
-    Spiller(const UnitPhase& phase, Lam* fun, const LamMap<Lam*>& renamed, Liveness::Class cls, size_t k)
+    Spiller(const UnitPhase& phase,
+            Lam* fun,
+            const Rebuilt& rebuilt,
+            const LamMap<Conv>& convs,
+            Liveness::Class cls,
+            size_t k)
         : target_(phase.target())
         , world_(fun->world())
         , fun_(fun)
-        , live_(phase, fun, renamed)
+        , live_(phase, fun, rebuilt)
+        , convs_(convs)
         , cls_(cls)
         , k_(k)
         , n_(live_.blocks().size()) {
@@ -82,8 +87,14 @@ private:
         std::erase_if(values, [&](const Def* v) { return !member(v); });
         return values;
     }
-    /// The registers of this class that a call may clobber.
-    size_t caller_saved() const { return target_.num_caller_saved(cls_); }
+    /// How many values of this class may stay in a register across the call at the end of @p b.
+    size_t survivors(size_t b) const {
+        auto conv = callee_conv(convs_, block(b));
+        auto lost = size_t(0);
+        for (size_t r = 0, e = target_.num_regs(cls_); r != e; ++r)
+            lost += !target_.reserved(cls_, r) && clobbered(target_, conv, cls_, r);
+        return k_ > lost ? k_ - lost : 0;
+    }
     const App* term(size_t b) const { return block(b).lam->body()->as<App>(); }
     size_t index(Lam* lam) const { return size_t(live_.block(lam) - live_.blocks().data()); }
     Term kind(size_t b) const;
@@ -116,6 +127,7 @@ private:
     World& world_;
     Lam* fun_;
     Liveness live_;
+    const LamMap<Conv>& convs_;
     Liveness::Class cls_;
     size_t k_;
     size_t n_;
@@ -344,7 +356,7 @@ void Spiller::walk(size_t b) {
 
     auto t = kind(b);
     if (t != Term::Jump) use(members(live_.term_uses(block(b))), n, 0, term(b));
-    if (t == Term::Call) limit(b, w, k_ > caller_saved() ? k_ - caller_saved() : 0, n + 1);
+    if (t == Term::Call) limit(b, w, survivors(b), n + 1);
     w_exit_[b] = std::move(w);
     if (t == Term::Jump) {
         auto s   = target(b);
@@ -502,21 +514,38 @@ void Spiller::build(size_t b) {
 
 } // namespace
 
-Spilling::Spilling(World& world, flags_t annex, const Target& target)
-    : FunPhase(world, annex, target)
-    , k_(driver().arg_nat(target.name(), "k")) {
-    if (k_ == 0) {
-        log().w("ignoring `-X {}:k=0`", target.name());
-        k_.reset();
+std::optional<size_t> arg_k(Driver& driver, const Target& target) {
+    auto k = driver.arg_nat(target.name(), "k");
+    if (!k) return {};
+    if (*k != 0) return size_t(*k);
+    driver.log().w("ignoring `-X {}:k=0`", target.name());
+    return {};
+}
+
+void spill_unit(const UnitPhase& phase,
+                Lam* fun,
+                const LamMap<Conv>& convs,
+                std::optional<size_t> k,
+                Rebuilt& rebuilt) {
+    const auto& t = phase.target();
+    for (auto cls : {Liveness::Gpr, Liveness::Fpr}) {
+        if (t.num_regs(cls) == 0) continue;
+        auto spiller = Spiller(phase, fun, rebuilt, convs, cls, k.value_or(t.num_allocatable(cls)));
+        spiller.run();
+        auto& renamed = rebuilt.renamed;
+        auto now      = LamSet();
+        for (auto& [_, lam] : renamed) {
+            now.emplace(lam);
+            if (auto new_lam = fe::lookup(spiller.new_lams(), lam)) lam = new_lam;
+        }
+        for (auto [lam, new_lam] : spiller.new_lams())
+            if (!now.contains(lam)) renamed.emplace(lam, new_lam);
     }
 }
 
 void Spilling::visit(Lam* fun) {
-    const auto& t = target();
-    auto gpr      = Spiller(*this, fun, {}, Liveness::Gpr, k_.value_or(t.num_allocatable(Liveness::Gpr)));
-    gpr.run();
-    if (t.num_regs(Liveness::Fpr) != 0)
-        Spiller(*this, fun, gpr.new_lams(), Liveness::Fpr, k_.value_or(t.num_allocatable(Liveness::Fpr))).run();
+    auto rebuilt = Rebuilt();
+    spill_unit(*this, fun, {}, k_, rebuilt);
 }
 
 } // namespace mim::plug::mach

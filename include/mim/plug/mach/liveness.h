@@ -26,6 +26,12 @@ inline void for_each_succ(const App* term, auto f) {
         succ(arg);
 }
 
+/// How a phase has changed the blocks of a unit so far, relative to the UnitPhase's Nest.
+struct Rebuilt {
+    LamMap<Lam*> renamed; ///< A block in the Nest and the Lam that replaced it.
+    LamMap<Lam*> next;    ///< A block and the segment that continues it, which is nested in it.
+};
+
 /// Liveness of the values of one scheduled function, as a side table.
 /// A *value* is a non-memory result of an instruction on a `mem.M 0` chain or a non-memory parameter.
 /// A parameter is defined at the entry of its block and a jump uses its arguments, so a parameter is never live-in.
@@ -52,8 +58,7 @@ public:
     static constexpr size_t npos = size_t(-1);
 
     /// Bails unless the blocks of the unit @p fun are closed; with @p solve, it iterates to the fixed point instead.
-    /// @p renamed maps a block in the Nest of @p phase to the Lam that replaced it.
-    Liveness(const UnitPhase& phase, Lam* fun, const LamMap<Lam*>& renamed = {}, bool solve = false);
+    Liveness(const UnitPhase& phase, Lam* fun, const Rebuilt& rebuilt = {}, bool solve = false);
 
     /// In pre-order of the Nest with siblings in topological order, so a block comes after the block it is nested in.
     const auto& blocks() const { return blocks_; }
@@ -72,7 +77,7 @@ public:
     const DefVec& term_uses(const Block& block) const { return block.term_uses; }
 
 private:
-    void order(const Nest::Node*, const LamMap<Lam*>& renamed, const LamSet& reach, size_t parent);
+    void order(const Nest::Node*, const Rebuilt&, const LamSet& reach, size_t parent);
     void chain(size_t, Lam* fun, const LamSet& units);
     void values(const Def*, DefVec&, DefSet&) const;
     void values(Block&);
@@ -141,6 +146,17 @@ struct Conv {
     ParamRegs params;
     std::array<fe::Vector<bool>, Target::Num_Classes> clobbers;
 };
+
+/// The Conv of the callee that the call at the end of @p block returns from, if it has one.
+inline const Conv* callee_conv(const LamMap<Conv>& convs, const Liveness::Block& block) {
+    auto f = Lam::isa_mut_returning(block.lam->body()->as<App>()->callee());
+    return f ? fe::lookup(convs, f) : nullptr;
+}
+
+/// Does a call of a unit with the convention @p conv, or of an ABI function if there is none, clobber @p r?
+inline bool clobbered(const Target& target, const Conv* conv, Target::Class cls, size_t r) {
+    return conv ? conv->clobbers[cls][r] : target.caller_saved(cls, r);
+}
 
 /// The block that a call at the end of @p block returns to, if any.
 inline const Liveness::Block* call_cont(const Liveness& live, Lam* fun, const Liveness::Block& block) {

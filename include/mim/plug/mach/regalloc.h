@@ -25,10 +25,32 @@ private:
 /// A parameter that is not in a register at the entry of its block becomes a memory φ of the type Target::spill_type.
 /// Expects the output of Close: a reload is a new version within its block, and a jump passes the current one.
 /// A block nested in the one block that jumps to it starts from the versions at the end of that block.
-/// `k` is `-X <backend>:k=<n>` or the number of allocatable registers of a class.
+/// Across a call of a unit with a Conv in @p convs, only its clobber set counts as lost, else the caller-saved
+/// registers. `k` is `-X <backend>:k=<n>` or the number of allocatable registers of a class.
+void spill_unit(const UnitPhase&, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k, Rebuilt&);
+
+/// Copies fixed and live tied operands by a jump right before their instruction, keeping the graph chordal (Hack).
+/// Likewise, the live fixed results of an instruction go to a fresh continuation right after it.
+/// Returns whether it changed anything, which makes @p live stale.
+bool constrain_unit(const Liveness& live, Rebuilt&);
+
+/// Assigns a register to every value by one PBQP per function and register class (Buchwald, Zwinkau, Bersch, CC 2011).
+/// The result is in the graph: every use of a value `v` in register `r` becomes Target::in.
+/// Expects the output of spill_unit() and constrain_unit(), so the interference graph is chordal.
+/// Removes chain instructions whose results are all dead, so its instruction implies the register of any unused result.
+/// A checker verifies the assignment on a fresh Liveness.
+/// A known() unit gets a Conv in @p convs, which its callers, colored after it, follow instead of the ABI.
+void color_unit(const UnitPhase&, Lam* fun, const Rebuilt&, Liveness live, LamMap<Conv>& convs, std::ostream* dot);
+
+/// The `k` of spill_unit(): `-X <backend>:k=<n>`, if given.
+std::optional<size_t> arg_k(Driver&, const Target&);
+
+/// spill_unit() alone, with the ABI at every call; a testing aid.
 class Spilling : public FunPhase {
 public:
-    Spilling(World& world, flags_t annex, const Target& target);
+    Spilling(World& world, flags_t annex, const Target& target)
+        : FunPhase(world, annex, target)
+        , k_(arg_k(driver(), target)) {}
 
 private:
     void visit(Lam*) final;
@@ -36,8 +58,7 @@ private:
     std::optional<size_t> k_;
 };
 
-/// Copies fixed and live tied operands by a jump right before their instruction, keeping the graph chordal (Hack).
-/// Likewise, the live fixed results of an instruction go to a fresh continuation right after it.
+/// constrain_unit() alone; a testing aid.
 class Constrain : public FunPhase {
 public:
     using FunPhase::FunPhase;
@@ -46,21 +67,20 @@ private:
     void visit(Lam*) final;
 };
 
-/// Assigns a register to every value by one PBQP per function and register class (Buchwald, Zwinkau, Bersch, CC 2011).
-/// The result is in the graph: every use of a value `v` in register `r` becomes Target::in.
-/// Expects the output of Spilling and Constrain, so the interference graph is chordal.
-/// Removes chain instructions whose results are all dead, so its instruction implies the register of any unused result.
-/// A checker verifies the assignment on a fresh Liveness.
-/// A known() unit gets a Conv, which its callers, colored after it, follow instead of the ABI.
-class Color : public FunPhase {
+/// spill_unit(), constrain_unit(), and color_unit() for one unit after the other, bottom-up.
+/// So a caller's spiller already knows the clobber set of a known() callee.
+class RegAlloc : public FunPhase {
 public:
-    using FunPhase::FunPhase;
+    RegAlloc(World& world, flags_t annex, const Target& target)
+        : FunPhase(world, annex, target)
+        , k_(arg_k(driver(), target)) {}
 
 private:
     void visit(Lam*) final;
     /// The stream of `-X <backend>:color-dot=<file>`, if requested.
     std::ostream* dot();
 
+    std::optional<size_t> k_;
     Out dot_;
     LamMap<Conv> convs_;
 };
