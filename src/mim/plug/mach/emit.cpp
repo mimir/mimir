@@ -90,7 +90,7 @@ DefMap<size_t> collect(const Liveness& live) {
 const ParamRegs* Emitter::params(Lam* lam) {
     if (!emit_.known().contains(lam)) return nullptr;
     auto res = fe::lookup(emit_.params(), lam);
-    assert(res && "a known unit is emitted before its callers");
+    assert(res && "a known function is emitted before its callers");
     return res;
 }
 
@@ -249,7 +249,7 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
         copy(bb, arg);
         jump(bb);
     } else if (bb) {
-        // Another unit or a function that never returns; this unit's frame is dead from here on.
+        // Another function or a bodyless one; this function's frame is dead from here on.
         auto conv = params(bb);
         pass(arg, arg->num_projs(), conv);
         leave();

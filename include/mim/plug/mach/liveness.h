@@ -52,10 +52,11 @@ public:
 
     static constexpr size_t npos = size_t(-1);
 
-    /// Bails unless the blocks of the unit @p fun are closed; with @p solve, it iterates to the fixed point instead.
-    Liveness(const UnitPhase& phase, Lam* fun, bool solve = false);
+    /// Bails unless the blocks of the function @p fun are closed; with @p solve, it iterates to the fixed point
+    /// instead.
+    Liveness(const FunPhase& phase, Lam* fun, bool solve = false);
 
-    /// The Nest of the unit as it is now.
+    /// The late Nest of the function as it is now.
     const Nest& nest() const { return *nest_; }
 
     /// In pre-order of the Nest with siblings in topological order, so a block comes after the block it is nested in.
@@ -76,7 +77,7 @@ public:
 
 private:
     void order(const Nest::Node*, const LamSet& reach, size_t parent);
-    void chain(size_t, Lam* fun, const Units& units);
+    void chain(size_t, Lam* fun);
     void values(const Def*, DefVec&, DefSet&) const;
     void values(Block&);
     const DefVec& at(const App* insn, fe::Vector<DefVec> Block::* vecs) const {
@@ -136,9 +137,9 @@ private:
 /// The parameters of @p lam without its return continuation.
 inline size_t num_params(Lam* lam) { return lam->num_vars() - (lam->ret_pi() ? 1 : 0); }
 
-/// Where the known() unit @p unit receives its parameters, given the registers @p regs that Color assigned to them.
+/// Where the known() function @p fun receives its parameters, given the registers @p regs that Color assigned to them.
 /// A parameter in a callee-saved register arrives in a free caller-saved one, so the callee clobbers only those.
-ParamRegs param_regs(const Target& target, Lam* unit, const DefMap<size_t>& regs);
+ParamRegs param_regs(const Target& target, Lam* fun, const DefMap<size_t>& regs);
 
 /// Where an argument goes: a register of its class, an incoming stack slot, or neither (memory or a dead parameter).
 struct ArgLoc {
@@ -149,7 +150,7 @@ struct ArgLoc {
 /// The ArgLoc%s of the first @p num of the @p n arguments in @p arg under @p conv, or the ABI if it is `nullptr`.
 fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamRegs* conv);
 
-/// The convention of a known() unit: its param_regs() and the registers a call of it clobbers, all caller-saved.
+/// The convention of a known() function: its param_regs() and the registers a call of it clobbers, all caller-saved.
 struct Conv {
     ParamRegs params;
     std::array<fe::Vector<bool>, Target::Num_Classes> clobbers;
@@ -161,7 +162,7 @@ inline const Conv* callee_conv(const LamMap<Conv>& convs, const Liveness::Block&
     return f ? fe::lookup(convs, f) : nullptr;
 }
 
-/// Does a call of a unit with the convention @p conv, or of an ABI function if there is none, clobber @p r?
+/// Does a call of a function with the convention @p conv, or of an ABI function if there is none, clobber @p r?
 inline bool clobbered(const Target& target, const Conv* conv, Target::Class cls, size_t r) {
     return conv ? conv->clobbers[cls][r] : target.caller_saved(cls, r);
 }

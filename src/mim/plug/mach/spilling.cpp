@@ -39,7 +39,7 @@ bool is_remat(const Def* value) {
 
 class Spiller {
 public:
-    Spiller(const UnitPhase& phase, Lam* fun, const LamMap<Conv>& convs, Liveness::Class cls, size_t k)
+    Spiller(const FunPhase& phase, Lam* fun, const LamMap<Conv>& convs, Liveness::Class cls, size_t k)
         : target_(phase.target())
         , world_(fun->world())
         , fun_(fun)
@@ -504,12 +504,12 @@ std::optional<size_t> arg_k(Driver& driver, const Target& target) {
     return {};
 }
 
-void spill_unit(const UnitPhase& phase, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k) {
+void spill_fun(const FunPhase& phase, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k) {
     const auto& t = phase.target();
     for (auto cls : {Liveness::Gpr, Liveness::Fpr})
         if (t.num_regs(cls) != 0) Spiller(phase, fun, convs, cls, k.value_or(t.num_allocatable(cls))).run();
 }
 
-void Spilling::visit(Lam* fun) { spill_unit(*this, fun, {}, k_); }
+void Spilling::visit(Lam* fun) { spill_fun(*this, fun, {}, k_); }
 
 } // namespace mim::plug::mach

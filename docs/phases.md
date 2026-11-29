@@ -570,16 +570,10 @@ This is convenient for analyses that reason about nesting, dominance-like struct
 Its first template parameter picks the placement, and there is no default: `Nest::Place::Late` sinks each mutable as deep as its users allow, while [`Nest::Place::Early`](@ref mim::Nest::Place) nests it directly below the binders of its free variables.
 A [`Scheduler`](@ref mim::Scheduler) needs the late Nest, since its least common ancestors are then the right place for code.
 
-A Nest has one of four scopes:
+A Nest has one of two scopes:
 
 - `Nest(mut, place)` is one mutable with everything nested in it; a closed mutable it reaches is not part of it.
 - `Nest(world, muts, transitive, place)` puts several mutables below a *virtual root*; with `transitive`, it also adds every closed mutable they reach, and `Nest(world, place)` does so for all externals.
-- [`Units`](@ref mim::Units) partitions a World into *units*: the root children of the late Nest of all closed functions.
-  A unit is a closed function with the closed continuations that only it reaches; a closed continuation that several units reach is a unit of its own.
-- `Nest(units, unit)` is the late Nest of one unit as it is now: its walk adds the closed mutables the unit reaches but stops at the other units.
-
-Which unit a closed continuation belongs to depends on all its users, so it takes the whole World; how one unit is nested only takes the unit.
-The partition stays valid as long as each unit only changes within itself, so a phase that rewrites one unit after the other computes the Units once and a `Nest(units, unit)` whenever it needs the current shape of a unit.
 
 ## Example: SCCP {#phases_sccp}
 
