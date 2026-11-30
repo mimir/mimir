@@ -79,6 +79,7 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
         i->second.emplace_back(rule);
     }
     // TODO a normalizer shared by several families would need one template per family
+    // TODO warn about a helper that no hand-written normalizer calls, since its rules never fire
     auto registered = [&](Sym norm) {
         return std::ranges::any_of(plugin2annexes(plugin) | std::views::values,
                                    [&](const AnnexInfo& annex) { return annex.normalizer.sym() == norm; });
@@ -89,6 +90,7 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
     for (auto rule : plugin2norms(plugin))
         if (auto i = files_->find(rule->loc().src); i != files_->end()) i->second->emit(*this);
     error().ack();
+    // TODO also the `norm` rules of imported plugins, with which these may form a cycle
     check_norm_cycles(*this, plugin2norms(plugin));
 
     auto norms_os = std::ostringstream();

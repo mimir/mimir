@@ -78,6 +78,7 @@ public:
 
 private:
     /// Stops a cycle that bootstrap cannot see, e.g. through hand-written C++, before it overflows the stack.
+    // TODO measure how deep legitimate normalizations nest
     static constexpr unsigned Max_Depth = 1000;
 
     /// @returns the annex and sub-tag that head the lhs of @p rule.

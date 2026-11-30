@@ -29,6 +29,7 @@ const Def* normalize_store(const Def* type, const Def* callee, const Def* arg) {
     if (auto res = normalize_store_rules(type, callee, arg)) return res;
 
     auto [mem, ptr, val] = arg->projs<3>();
+    // TODO a `norm` rule, once a pattern can match a tuple of any arity
     if (auto pack = val->isa<Pack>(); pack && pack->body()->isa<Bot>()) return mem;
     if (auto tuple = val->isa<Tuple>()) {
         if (std::ranges::all_of(tuple->ops(), [](const Def* op) { return op->isa<Bot>(); })) return mem;

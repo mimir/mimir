@@ -384,6 +384,7 @@ const Def* RuleExpr::emit_(Emitter& e) const {
     rule->set_lhs(lhs()->emit(e));
     rule->set_guard(guard()->emit(e));
     rule->set_rhs(rhs()->emit(e));
+    // TODO reject a meta variable that the lhs does not determine, even through types, since the rule never fires
     // A `norm` is neither fired nor imported, so its type may depend on what it matches, e.g. `(T: *, x: T)`.
     if (auto var = rule->has_var(); var && !is_norm() && rule->type()->has_free_var(var))
         e.error()
