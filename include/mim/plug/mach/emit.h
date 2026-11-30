@@ -11,6 +11,7 @@
 #include <mim/driver.h>
 
 #include "mim/plug/mach/asm.h"
+#include "mim/plug/mach/layout.h"
 #include "mim/plug/mach/liveness.h"
 
 namespace mim::plug::mach {
@@ -179,8 +180,7 @@ private:
     /// The register and slot moves that a jump with @p arg to @p target needs.
     std::pair<Moves, SlotMoves> moves(Lam* target, const Def* arg);
     void copy(Lam* target, const Def* arg);
-    /// Where a jump to @p target goes once the blocks that are only a jump without moves are skipped.
-    Lam* forward(Lam* target) const { return forwarded(forward_, target); }
+    Lam* forward(Lam* target) const { return layout_.target(target); }
     void jump(Lam* target);
     /// Moves the first @p num_args arguments in @p arg to the registers @p conv or the argument registers.
     std::array<size_t, Target::Num_Classes> pass(const Def* arg, size_t num_args, const ParamRegs* conv);
@@ -203,8 +203,7 @@ private:
     DefMap<size_t> slots_;
     size_t num_slots_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
-    LamMap<Lam*> forward_;
-    bool inlining_    = false; ///< Is a block being emitted in place of a jump to it?
+    Layout layout_;
     bool fell_        = false; ///< Did the last block fall through to the next one, which then keeps the flags?
     Lam* next_        = nullptr;
     const Def* flags_ = nullptr; ///< The result of the instruction that set the flags.

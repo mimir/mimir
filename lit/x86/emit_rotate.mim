@@ -11,7 +11,7 @@ plugin core;
 plugin mem;
 plugin x86;
 
-/// The jump back to `head` emits its test in place, so the loop takes one branch per iteration and no `jmp`.
+/// The loop is entered by a jump to `head`, which follows `body`, so each iteration takes one branch and no `jmp`.
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
     head (m, 0I32, 0I32)
     where
@@ -22,11 +22,12 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     end;
 
 // CHECK-LABEL: main:
-// CHECK: jl [[BODY:\.L[a-z_0-9]+]]
+// CHECK: jmp [[HEAD:\.L[a-z_0-9]+]]
 // `i + 1` must not overwrite `i`, which `s + i` still reads, so it is a `leal`; `s + i` overwrites `s`, the parameter it replaces.
-// CHECK: [[BODY]]:
+// CHECK-NEXT: [[BODY:\.L[a-z_0-9]+]]:
 // CHECK-NEXT: leal 1({{%[a-z0-9]+}}), {{%[a-z0-9]+}}
 // CHECK-NEXT: addl {{%[a-z0-9]+}}, {{%[a-z0-9]+}}
 // CHECK-NEXT: movq {{%[a-z0-9]+}}, {{%[a-z0-9]+}}
+// CHECK-NEXT: [[HEAD]]:
 // CHECK-NEXT: cmpl {{%[a-z0-9]+}}, {{%[a-z0-9]+}}
 // CHECK-NEXT: jl [[BODY]]
