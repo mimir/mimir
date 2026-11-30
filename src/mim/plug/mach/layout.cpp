@@ -1,6 +1,6 @@
 #include "mim/plug/mach/layout.h"
 
-#include <deque>
+#include <fe/worklist.h>
 
 #include <mim/tuple.h>
 
@@ -79,11 +79,12 @@ Layout layout(const Liveness& live, const LamSet& skip) {
 
     auto placed   = LamSet();
     auto deferred = LamSet(), redirected = LamSet();
-    for (auto queue = std::deque<Lam*>{live.blocks().front().lam}; !queue.empty(); queue.pop_front()) {
+    auto queue = fe::VectorQueue<Lam*>();
+    for (queue.push(live.blocks().front().lam); !queue.empty(); queue.pop()) {
         for (auto lam = queue.front(); lam && !placed.contains(lam);) {
             auto loop = fe::lookup(loops, lam);
             if (loop && deferred.emplace(lam).second) {
-                queue.emplace_back(lam);
+                queue.push(lam);
                 lam = loop->body;
                 continue;
             }
@@ -95,7 +96,7 @@ Layout layout(const Liveness& live, const LamSet& skip) {
             auto b = live.block(lam);
             res.order.emplace_back(b);
             for (auto s : b->targets)
-                queue.emplace_back(res.target(live.blocks()[s].lam));
+                queue.push(res.target(live.blocks()[s].lam));
             lam = loop ? loop->exit : fall_through(*b, ret);
             if (lam) lam = live.block(lam) ? res.target(lam) : nullptr;
         }
