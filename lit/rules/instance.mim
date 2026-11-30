@@ -1,14 +1,23 @@
 // RUN: %mim %s -o - | %FileCheck %s
 
 axm size: {T: *} → T → Nat;
+axm len: {n: Nat} → «n; I8» → Nat;
 
 // Once `T` and `U` are bound, the implicit argument `[T, U]` is `«2; Nat»` for two `Nat`s.
 rule pair (T U: *, x: T, y: U): size (x, y) => 0;
+// Only the callee binds `n`, so the type `«n; I8»` of `s` waits for it: `«1; I8»` is `I8`.
+rule count (n: Nat, s: «n; I8»): len s => n;
 
 extern lam hetero (a: Nat, b: Bool): Nat = pair ▷ size (a, b);
 extern lam homo (a b: Nat): Nat = pair ▷ size (a, b);
+extern lam one (): Nat = count ▷ len "m";
+extern lam two (): Nat = count ▷ len "mm";
 
 // CHECK-LABEL: extern lam hetero ({{.*}}): Nat =
 // CHECK-NEXT:  0;
 // CHECK-LABEL: extern lam homo ({{.*}}): Nat =
 // CHECK-NEXT:  0;
+// CHECK-LABEL: extern lam one (): Nat =
+// CHECK-NEXT:  1;
+// CHECK-LABEL: extern lam two (): Nat =
+// CHECK-NEXT:  2;

@@ -14,42 +14,18 @@ public:
         : world_(world)
         , meta_(meta) {}
 
+    /// Takes a pattern apart only if no other pattern can be bound or built instead.
+    /// So each binding may determine a pattern before it is taken apart, which normalization may have reshaped.
     bool match(const Def* ptrn, const Def* term) {
-        ptrn = ptrn->zonk();
-        if (ptrn == term) return true;
-        if (is_meta(ptrn)) {
-            if (auto val = bound(ptrn)) return val == term;
-            binds_[ptrn] = term;
-            return match(ptrn->type(), term->type());
+        push(ptrn, term);
+        while (!todo_.empty()) {
+            auto i = std::ranges::find_if(todo_, [this](const auto& task) { return safe(task.first); });
+            if (i == todo_.end()) i = todo_.begin();
+            auto [p, t] = *i;
+            todo_.erase(i);
+            if (!step(p, t)) return false;
         }
-        // Hash-consing makes a pattern without Var%s match only itself.
-        if (ptrn->local_vars().empty()) return false;
-        // Once its meta variables are bound, a pattern is a term like any other, which may normalize to another shape.
-        if (determined(ptrn)) return Instantiator(*this).rewrite(ptrn) == term;
-
-        // η: a tuple pattern matches any term of its type by its projections.
-        if (auto tuple = ptrn->isa<Tuple>(); tuple && !term->isa<Tuple>()) {
-            auto n = tuple->num_ops();
-            if (Lit::isa(term->arity()) != n) return false;
-            for (size_t i = 0; i != n; ++i)
-                if (!match(tuple->op(i), term->proj(n, i))) return false;
-            return match(ptrn->type(), term->type());
-        }
-
-        // Only the same node can match, and a Var or an Axm only itself.
-        if (ptrn->isa_mut() || ptrn->isa<Var>() || ptrn->isa<Axm>() || ptrn->node() != term->node()
-            || ptrn->flags() != term->flags() || ptrn->num_ops() != term->num_ops())
-            return false;
-        // Ops bind meta variables before the type, and an App's arg before its callee, whose implicit arguments it
-        // determines.
-        if (auto app = ptrn->isa<App>()) {
-            if (!match(app->arg(), term->as<App>()->arg()) || !match(app->callee(), term->as<App>()->callee()))
-                return false;
-        } else {
-            for (size_t i = 0, e = ptrn->num_ops(); i != e; ++i)
-                if (!match(ptrn->op(i), term->op(i))) return false;
-        }
-        return !ptrn->type() || !term->type() || match(ptrn->type(), term->type());
+        return true;
     }
 
     /// The value of the meta variable @p var; a tuple Var may be bound by its projections only.
@@ -64,6 +40,51 @@ public:
     }
 
 private:
+    void push(const Def* ptrn, const Def* term) { todo_.emplace_back(ptrn->zonk(), term); }
+
+    bool safe(const Def* ptrn) { return is_meta(ptrn) || determined(ptrn); }
+
+    bool step(const Def* ptrn, const Def* term) {
+        if (ptrn == term) return true;
+        if (is_meta(ptrn)) {
+            if (auto val = bound(ptrn)) return val == term;
+            binds_[ptrn] = term;
+            // At once if possible, so the meta variable is not built into another pattern before its type is checked.
+            auto type = ptrn->type()->zonk();
+            if (safe(type)) return step(type, term->type());
+            push(type, term->type());
+            return true;
+        }
+        // Hash-consing makes a pattern without Var%s match only itself.
+        if (ptrn->local_vars().empty()) return false;
+        if (determined(ptrn)) return Instantiator(*this).rewrite(ptrn) == term;
+
+        // η: a tuple pattern matches any term of its arity by its projections, whose types determine its type.
+        if (auto tuple = ptrn->isa<Tuple>()) {
+            auto n = tuple->num_ops();
+            if (Lit::isa(term->arity()) != n) return false;
+            for (size_t i = 0; i != n; ++i)
+                push(tuple->op(i), term->proj(n, i));
+            return true;
+        }
+
+        // Only the same node can match, and a Var or an Axm only itself.
+        if (ptrn->isa_mut() || ptrn->isa<Var>() || ptrn->isa<Axm>() || ptrn->node() != term->node()
+            || ptrn->flags() != term->flags() || ptrn->num_ops() != term->num_ops())
+            return false;
+        if (auto app = ptrn->isa<App>()) {
+            push(app->arg(), term->as<App>()->arg());
+            push(app->callee(), term->as<App>()->callee());
+        } else {
+            for (size_t i = 0, e = ptrn->num_ops(); i != e; ++i)
+                push(ptrn->op(i), term->op(i));
+        }
+        // The type of an App or Extract follows from its ops.
+        if (!ptrn->isa<App>() && !ptrn->isa<Extract>() && ptrn->type() && term->type())
+            push(ptrn->type(), term->type());
+        return true;
+    }
+
     /// Substitutes the values of the meta variables of a determined pattern.
     class Instantiator : public Rewriter {
     public:
@@ -105,6 +126,7 @@ private:
     World& world_;
     const Var* meta_;
     Def2Def binds_;
+    fe::Vector<std::pair<const Def*, const Def*>> todo_;
 };
 
 } // namespace
