@@ -1,6 +1,8 @@
 // UNSUPPORTED: roundtrip
 // RUN: %mim %s --output-h - --bootstrap | %FileCheck %s
 
+plugin core;
+
 axm fam.(a, b, c): {T: *} → T → T, normalize_fam;
 norm normalize_fam (T: *, x: T): fam.a x => x;
 norm normalize_fam (T: *, x: T): (fam.b @ T) x => fam.a x;
@@ -12,6 +14,10 @@ norm normalize_unwrap (x: Nat): unwrap (x inj Meter) => x;
 axm Tok: *;
 axm peek: {T: *} → [Tok, Meter, T] → [Tok, T], normalize_peek;
 norm normalize_peek (T: *, t: Tok, m: Meter, x: T): peek (t, m, x) => (t, x);
+
+// Its rhs is again an instance of its lhs, which only the guard stops from normalizing forever.
+axm swap: [Nat, Nat] → Nat, normalize_swap;
+norm normalize_swap (a b: Nat): swap (a, b) when core.ncmp.g (a, b) => swap (b, a);
 
 axm fst: [Nat, Nat] → Nat, normalize_fst;
 norm normalize_fst (a b: Nat): fst (a, b) => a;
@@ -37,6 +43,12 @@ norm normalize_snd (a b: Nat): snd (b, a) => a;
 
 // CHECK-LABEL: template<plug::normgen::fam id>
 // CHECK-NEXT:  inline const Def* normalize_fam(
+// CHECK-NEXT:  #ifdef MIM_ENABLE_CHECKS
+// CHECK-NEXT:  static thread_local unsigned depth = 0;
+// CHECK-NEXT:  if (depth == 1000) arg->blame("`normalize_fam` nests 1000 times; do its `norm` rules normalize each other forever?").bail();
+// CHECK-NEXT:  struct Leave { ~Leave() { --depth; } } leave;
+// CHECK-NEXT:  ++depth;
+// CHECK-NEXT:  #endif
 // CHECK-NEXT:  if constexpr (id == plug::normgen::fam::a)
 // CHECK-NEXT:  if (auto res = normalize_fam_0(type, callee, arg)) return res;
 // CHECK-NEXT:  if constexpr (id == plug::normgen::fam::b)
@@ -63,6 +75,7 @@ norm normalize_snd (a b: Nat): snd (b, a) => a;
 
 // CHECK-LABEL: inline const Def* normalize_unwrap(
 // CHECK-SAME:  // generated from the `norm` rules `normalize_unwrap` in normgen.mim
+// CHECK:       #endif
 // CHECK-NEXT:  if (auto res = normalize_unwrap_0(type, callee, arg)) return res;
 // CHECK-NEXT:  if (auto res = normalize_unwrap_1(type, callee, arg)) return res;
 // CHECK-NEXT:  return nullptr;
@@ -72,6 +85,10 @@ norm normalize_snd (a b: Nat): snd (b, a) => a;
 // CHECK-NEXT:  inline const Def* normalize_peek_1(
 // CHECK:       if (auto axm = d1->as<App>()->callee()->isa<Axm>(); !axm || axm->flags() != w.annex<plug::normgen::peek>()->flags()) return nullptr;
 // CHECK:       if (type != w.sigma({w.annex<plug::normgen::Tok>(), T_})) return nullptr;
+
+// CHECK-LABEL: inline const Def* normalize_swap_0(
+// CHECK:       != w.lit_tt()) return nullptr; // the guard: `core.ncmp.g (a, b)`
+// CHECK-NEXT:  return w.app(w.annex<plug::normgen::swap>(), w.tuple({v_->proj(2, 1), v_->proj(2, 0)}));
 
 // `(a, b)` is η-reduced to the rule's Var, which binds as a whole and provides `a` as its projection.
 // CHECK-LABEL: inline const Def* normalize_fst_0(

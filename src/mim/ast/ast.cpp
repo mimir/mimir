@@ -89,6 +89,7 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
     for (auto rule : plugin2norms(plugin))
         if (auto i = files_->find(rule->loc().src); i != files_->end()) i->second->emit(*this);
     error().ack();
+    check_norm_cycles(*this, plugin2norms(plugin));
 
     auto norms_os = std::ostringstream();
     for (const auto& [name, rules] : rule_norms)

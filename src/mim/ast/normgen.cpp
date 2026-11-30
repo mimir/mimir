@@ -57,6 +57,15 @@ public:
                      "inline const Def* {}([[maybe_unused]] const Def* type, [[maybe_unused]] const Def* callee, "
                      "[[maybe_unused]] const Def* arg) {{ // generated from the `norm` rules `{}` in {}",
                      norm, name, fs::path(rules.front()->loc().src->path()).filename().string());
+        std::println(os, "#ifdef MIM_ENABLE_CHECKS");
+        std::println(os, "    static thread_local unsigned depth = 0;");
+        std::println(os,
+                     "    if (depth == {}) arg->blame(\"`{}` nests {} times; do its `norm` rules normalize each other "
+                     "forever?\").bail();",
+                     Max_Depth, name, Max_Depth);
+        std::println(os, "    struct Leave {{ ~Leave() {{ --depth; }} }} leave;");
+        std::println(os, "    ++depth;");
+        std::println(os, "#endif");
         for (size_t i = 0, e = heads.size(); i != e; ++i) {
             auto call = std::format("if (auto res = {}_{}(type, callee, arg)) return res;", norm, i);
             if (auto [annex, sub] = heads[i]; family && annex == family)
@@ -68,6 +77,9 @@ public:
     }
 
 private:
+    /// Stops a cycle that bootstrap cannot see, e.g. through hand-written C++, before it overflows the stack.
+    static constexpr unsigned Max_Depth = 1000;
+
     /// @returns the annex and sub-tag that head the lhs of @p rule.
     std::pair<const AnnexInfo*, sub_t>
     emit(std::ostream& os, const std::string& fn, Sym name, const LetDecl* decl, const Rule* rule, bool erase) {
@@ -105,7 +117,6 @@ private:
         match(lhs->type(), "type");
         if (auto guard = rule->guard()->zonk(); guard != guard->world().lit_tt())
             line("if ({} != w.lit_tt()) return nullptr; // the guard: `{}`", build(guard), source(expr->guard()));
-        // TODO guard against an rhs that rebuilds the lhs, which recurses into this very normalizer forever
         line("return {}; // the right-hand side: `{}`", build(rule->rhs()->zonk()), source(expr->rhs()));
 
         auto src = std::ostringstream();
@@ -424,7 +435,70 @@ private:
     size_t num_tmps_ = 0;
 };
 
+/// Finds the cycles among `norm` rules in which each rule fires on the right-hand side of the one before.
+/// Such a rule fires for every instance of the meta variables, so the cycle normalizes forever.
+class CycleFinder {
+public:
+    CycleFinder(AST& ast, const std::vector<const LetDecl*>& rules)
+        : ast_(ast)
+        , rules_(rules)
+        , succs_(rules.size())
+        , state_(rules.size(), State::New) {
+        for (size_t a = 0, n = rules.size(); a != n; ++a)
+            RWPhase::mentions(rule(a)->rhs()->zonk(), [&](const Def* d) {
+                if (d->isa<App>())
+                    for (size_t b = 0; b != n; ++b)
+                        if (!std::ranges::contains(succs_[a], b) && rule(b)->fire(d)) succs_[a].emplace_back(b);
+                return false;
+            });
+    }
+
+    void run() {
+        for (size_t i = 0, e = rules_.size(); i != e; ++i)
+            if (state_[i] == State::New) visit(i);
+    }
+
+private:
+    enum class State { New, Open, Done };
+
+    const Rule* rule(size_t i) const { return rules_[i]->def()->as<Rule>(); }
+    const Expr* rhs(size_t i) const { return rules_[i]->value()->as<RuleExpr>()->rhs(); }
+
+    void visit(size_t a) {
+        state_[a] = State::Open;
+        stack_.emplace_back(a);
+        for (auto b : succs_[a])
+            if (state_[b] == State::Open)
+                report(std::span(std::ranges::find(stack_, b), stack_.end()));
+            else if (state_[b] == State::New)
+                visit(b);
+        stack_.pop_back();
+        state_[a] = State::Done;
+    }
+
+    void report(std::span<const size_t> cycle) {
+        if (cycle.size() == 1) {
+            ast_.error().e(rhs(cycle.front())->loc(),
+                           "the right-hand side of a `norm` rule must not contain an instance of its left-hand side");
+            return;
+        }
+        auto& err
+            = ast_.error().e(rhs(cycle.back())->loc(),
+                             "this right-hand side closes a cycle of `norm` rules that normalize each other forever");
+        for (auto i : cycle.first(cycle.size() - 1))
+            err.n(rhs(i)->loc(), "an instance of the next rule's left-hand side in this right-hand side");
+    }
+
+    AST& ast_;
+    const std::vector<const LetDecl*>& rules_;
+    std::vector<std::vector<size_t>> succs_;
+    std::vector<State> state_;
+    std::vector<size_t> stack_;
+};
+
 } // namespace
+
+void check_norm_cycles(AST& ast, const std::vector<const LetDecl*>& rules) { CycleFinder(ast, rules).run(); }
 
 void emit_norm(std::ostream& os,
                AST& ast,
