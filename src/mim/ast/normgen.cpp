@@ -77,9 +77,9 @@ private:
         body_.str("");
         num_tmps_ = 0;
 
-        erase_      = erase;
         auto eraser = std::optional<RuleEraser>();
         if (erase) rule = this->erase(eraser.emplace(rule->world(), "nom_erasure"), rule);
+        eraser_   = eraser ? &*eraser : nullptr;
         auto expr = decl->value()->as<RuleExpr>();
         var_      = rule->has_var();
         if (var_) this->name(expr->meta(), var_);
@@ -226,8 +226,7 @@ private:
             return line("if ({} != {}) return nullptr; // exactly `{}`", def, build(pat), show(pat));
 
         // Like Matcher: once its meta variables are bound, the pattern is built, so normalization may reshape it.
-        // A retyped Axm is no World::annex, though, so the erased twin only builds patterns without Axm%s.
-        if (!erase_ || !RWPhase::mentions(pat, [](const Def* d) { return d->isa<Axm>(); }))
+        if (!mentions_retyped(pat))
             if (auto inst = try_build(pat))
                 return line("if ({} != {}) return nullptr; // `{}`, built from what is bound", def, *inst, show(pat));
 
@@ -337,6 +336,14 @@ private:
         return "nullptr";
     }
 
+    /// Whether @p def mentions an Axm that the erased twin's phase retypes, which then is no World::annex.
+    bool mentions_retyped(const Def* def) {
+        return eraser_ && RWPhase::mentions(def, [this](const Def* d) {
+                   auto axm = d->isa<Axm>();
+                   return axm && eraser_->retype(ast_.flags2annex().at(axm->flags()).def->as<Axm>());
+               });
+    }
+
     /// Like build, but `std::nullopt` instead of an error.
     std::optional<std::string> try_build(const Def* def) {
         auto quiet = std::exchange(quiet_, true);
@@ -406,8 +413,8 @@ private:
     AST& ast_;
     std::set<std::string>& plugins_;
     const Var* var_  = nullptr;
+    RWPhase* eraser_ = nullptr;
     bool registered_ = false;
-    bool erase_      = false;
     bool quiet_      = false;
     bool failed_     = false;
     DefMap<std::string> names_;

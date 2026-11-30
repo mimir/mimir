@@ -9,6 +9,10 @@ anx nom Meter = Nat;
 axm unwrap: Meter → Nat, normalize_unwrap;
 norm normalize_unwrap (x: Nat): unwrap (x inj Meter) => x;
 
+axm Tok: *;
+axm peek: {T: *} → [Tok, Meter, T] → [Tok, T], normalize_peek;
+norm normalize_peek (T: *, t: Tok, m: Meter, x: T): peek (t, m, x) => (t, x);
+
 axm fst: [Nat, Nat] → Nat, normalize_fst;
 norm normalize_fst (a b: Nat): fst (a, b) => a;
 
@@ -62,6 +66,12 @@ norm normalize_snd (a b: Nat): snd (b, a) => a;
 // CHECK-NEXT:  if (auto res = normalize_unwrap_0(type, callee, arg)) return res;
 // CHECK-NEXT:  if (auto res = normalize_unwrap_1(type, callee, arg)) return res;
 // CHECK-NEXT:  return nullptr;
+
+// In the erased twin, the retyped `peek` is matched by its flags, but `[Tok, T]` is built, so it matches `«2; Tok»`.
+// CHECK:       /// with nominal types erased, for after NomErasure
+// CHECK-NEXT:  inline const Def* normalize_peek_1(
+// CHECK:       if (auto axm = d1->as<App>()->callee()->isa<Axm>(); !axm || axm->flags() != w.annex<plug::normgen::peek>()->flags()) return nullptr;
+// CHECK:       if (type != w.sigma({w.annex<plug::normgen::Tok>(), T_})) return nullptr;
 
 // `(a, b)` is η-reduced to the rule's Var, which binds as a whole and provides `a` as its projection.
 // CHECK-LABEL: inline const Def* normalize_fst_0(
