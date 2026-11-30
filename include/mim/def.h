@@ -281,7 +281,7 @@ struct DotConfig {
 /// ```
 /// @attention This means that any subclass of Def **must not** introduce additional members.
 /// @see @ref mut
-class Def : public fe::RuntimeCast<Def> {
+class Def : public fe::RuntimeCast {
 private:
     Def& operator=(const Def&) = delete;
     Def(const Def&)            = delete;
