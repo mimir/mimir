@@ -70,7 +70,7 @@ DFAMap<const Def*> create_check_match_transitions_from(const Def* c, const DFANo
         for (auto& [lo, hi] : ranges) {
             auto match = match_range(c, lo, hi);
             if (auto [i, ins] = state2check.try_emplace(state, match); !ins)
-                i->second = w.call(core::bit2::or_, w.lit_nat(2), w.tuple({i->second, match}));
+                i->second = w.call(core::bit2::or_, w.lit_nat(2), Defs{i->second, match});
         }
     }
     return state2check;

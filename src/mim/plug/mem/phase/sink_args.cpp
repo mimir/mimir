@@ -46,12 +46,12 @@ const Def* SinkArgs::sink(const Dispatch& dispatch, const Sieve& sieve) {
             return stub->set(rewrite_filter_body(lam, stub));
         }
         auto wrapper = w.mut_con(dom)->set(target->dbg());
-        return wrapper->app(false, rewrite(target), w.tuple(ops(wrapper)));
+        return wrapper->app(false, rewrite(target), ops(wrapper));
     });
 
     profile_count("sink-args");
     invalidate();
-    return w.app(w.extract(w.tuple(targets), rewrite(dispatch.index())), w.tuple(mems));
+    return w.app(w.extract(w.tuple(targets), rewrite(dispatch.index())), mems);
 }
 
 } // namespace mim::plug::mem::phase

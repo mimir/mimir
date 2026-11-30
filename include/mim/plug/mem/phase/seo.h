@@ -96,7 +96,7 @@ private:
 
         void finalize() final { find_unknowns(); }
         std::pair<Lam*, DefVec> known_call(const App*) final;
-        bool needs_arg(Lam*, size_t) final;
+        bool needs_targ(Lam*, size_t) final;
         /// A surviving sloxy pins its slot to ⊤.
         void reach(const Proxy*) final;
 

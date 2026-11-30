@@ -157,10 +157,10 @@ public:
     /// @p insn continuing @p m with @p ops instead of its operands.
     static const App* rebuild(const App* insn, const Def* m, const DefVec& ops) {
         auto& w = insn->world();
-        if (Axm::isa<sched>(insn)) return w.app(w.app(insn->callee()->as<App>()->callee(), m), w.tuple(ops))->as<App>();
+        if (Axm::isa<sched>(insn)) return w.app(w.app(insn->callee()->as<App>()->callee(), m), ops)->as<App>();
         auto args = ops;
         args[0]   = m;
-        return w.app(insn->callee(), w.tuple(args))->as<App>();
+        return w.app(insn->callee(), args)->as<App>();
     }
     ///@}
 

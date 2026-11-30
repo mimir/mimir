@@ -216,6 +216,21 @@ scripts/perf_ab.sh cmp before live -w vgg16 -w "mine=$PWD/foo.mim -p opt -o -"
 
 The default workloads are `hlo` (`-p opt -p gpu lit/tensor/hlo.mim -p nvptx`) and `vgg16` (`lit/tensor/vgg16.mim -p opt -o -`).
 
+This measures the compiler.
+To measure the code that a native backend generates, compare two revisions with `scripts/native_ab.sh`:
+
+```sh
+scripts/native_ab.sh HEAD live                       # every built-in workload
+scripts/native_ab.sh HEAD live -w mail_long -r 15    # one workload, more rounds
+scripts/native_ab.sh HEAD live -w "mine=lit/foo.mim arg1 arg2"
+```
+
+It compiles each workload with both, renames its `main` to `mim_main`, and links it with a driver that calls it in a loop over the workload's inputs, so process startup does not count.
+As a reference, it also compiles each workload with B's `mim` through the `ll` backend and `clang -O1` (`-O LEVEL`, repeatable, e.g. `-O 1 -O 2`), which adds LLVM's backend but few optimizations on top of ours.
+A, B, and `ll` run alternately under `perf stat`, pinned to one CPU, and it reports the median cycles, instructions, and branch misses per call, B relative to A and to `ll`, the spread of cycles, and the size of `.text`.
+Cycles are noisy: stop anything else that runs, plug in AC, and use the performance governor.
+The built-in workloads run `lit/regex/match_mail.mim` on long valid, mixed, short, and rejected inputs; a revision other than `live` is built in the scratch worktree that `oracle.sh rev` shares.
+
 ### Native Backends at Small Register Counts {#mach_ksweep}
 
 Most bugs in the x86 register allocator only show when it has to spill.

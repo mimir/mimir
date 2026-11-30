@@ -99,16 +99,6 @@ inline bool is_value(const Def* value, Liveness::Class cls, const Target& target
     return !target.is_mem(value) && !value->type()->isa<Pi>() && target.cls(value) == cls;
 }
 
-/// Where a jump to @p lam goes once the blocks that @p forward skips are skipped.
-inline Lam* forwarded(const LamMap<Lam*>& forward, Lam* lam) {
-    if (auto to = fe::lookup(forward, lam)) return to;
-    return lam;
-}
-
-/// The blocks of @p live in emission order: each block is followed by the one it falls through to, where possible.
-/// A block that @p forward skips is not placed, and jumps to it count as jumps to its target.
-fe::Vector<const Liveness::Block*> layout(const Liveness& live, const LamMap<Lam*>& forward = {});
-
 /// Calls @p f for each use of a value in @p live.
 void for_each_use(const Liveness& live, auto f) {
     for (const auto& block : live.blocks()) {

@@ -20,7 +20,7 @@
   `mach.close` is the one place that computes liveness to a fixed point; a later phase that adds blocks must keep them closed or give them a single predecessor.
   It also splits a join's tuple parameters into values and lets a return continuation forward its live-ins to a closed block, so a value's life, and with it the restriction to callee-saved registers, ends at the call.
 - The backend compiles function by function, where a function is a closed `Cn` with a body; a block that can still return refers to the return continuation and stays nested in its function, so only a block that never returns may be closed and thus a function of its own, like a `[[noreturn]]` function in C.
-  `FunPhase` visits the functions in the post-order of `World::for_each` with `schedule`, so callees come first; `AsmEmit` emits them in that order too, so a caller finds the `param_regs` of a known callee already emitted.
+  `FunPhase` visits the functions in reverse `Nest::pre_order`, so callees come first; `AsmEmit` emits them in that order too, so a caller finds the `param_regs` of a known callee already emitted.
   `known()` takes the Nest of all closed functions once per phase, since recursion through another closed function also disqualifies a function.
   `Liveness` stops at any other closed block and orders the blocks by `Nest(fun, Nest::Place::Late)`, the function as it is now, so a phase that replaces or adds blocks inside a function needs no bookkeeping.
   A jump to another function or to a bodyless `Cn` passes its arguments like a call, drops the frame (`Emitter::leave`), and jumps to the symbol.

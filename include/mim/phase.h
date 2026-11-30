@@ -306,7 +306,7 @@ protected:
     /// The known Lam that @p app calls and the args it passes to its tvars, `nullptr` for one it does not pass.
     virtual std::pair<Lam*, DefVec> known_call(const App* app);
     /// Does the walk need the @p i-th arg of a known call of @p lam?
-    virtual bool needs_arg(Lam*, size_t) { return true; }
+    virtual bool needs_targ(Lam*, size_t) { return true; }
     /// @p lam is unknown; by default, records it in unknowns() and pins its var and tvars to ⊤.
     virtual void unknown(Lam* lam);
     /// The walk reached @p proxy, whose deps it never walks.
@@ -555,34 +555,29 @@ private:
 
 /// Transitively visits all *reachable*, [*closed*](@ref Def::is_closed) mutables in the World.
 /// * Select with `elide_empty` whether you want to visit trivial mutables without body.
-/// * Set `schedule` if the mutables should be scheduled to ensure a correct order of dependencies.
 /// * If you are only interested in specific mutables, you can pass this to @p M.
 /// @see @ref phases_closed_mut_phase
 template<class M = Def>
 class ClosedMutPhase : public Phase {
 public:
-    ClosedMutPhase(World& world, std::string name, bool elide_empty, bool schedule = false)
+    ClosedMutPhase(World& world, std::string name, bool elide_empty)
         : Phase(world, std::move(name))
-        , elide_empty_(elide_empty)
-        , schedule_(schedule) {}
-    ClosedMutPhase(World& world, flags_t annex, bool elide_empty, bool schedule = false)
+        , elide_empty_(elide_empty) {}
+    ClosedMutPhase(World& world, flags_t annex, bool elide_empty)
         : Phase(world, annex)
-        , elide_empty_(elide_empty)
-        , schedule_(schedule) {}
+        , elide_empty_(elide_empty) {}
 
     bool elide_empty() const { return elide_empty_; }
-    bool schedule() const { return schedule_; }
 
 protected:
     void start() override {
-        world().template for_each<M>(elide_empty(), [this](M* mut) { root_ = mut, visit(mut); }, schedule());
+        world().template for_each<M>(elide_empty(), [this](M* mut) { root_ = mut, visit(mut); });
     }
     virtual void visit(M*) = 0;
     M* root() const { return root_; }
 
 private:
     const bool elide_empty_;
-    const bool schedule_;
     M* root_;
 };
 
@@ -591,10 +586,10 @@ private:
 template<Nest::Place P, class M = Def>
 class NestPhase : public ClosedMutPhase<M> {
 public:
-    NestPhase(World& world, std::string name, bool elide_empty, bool schedule = false)
-        : ClosedMutPhase<M>(world, std::move(name), elide_empty, schedule) {}
-    NestPhase(World& world, flags_t annex, bool elide_empty, bool schedule = false)
-        : ClosedMutPhase<M>(world, annex, elide_empty, schedule) {}
+    NestPhase(World& world, std::string name, bool elide_empty)
+        : ClosedMutPhase<M>(world, std::move(name), elide_empty) {}
+    NestPhase(World& world, flags_t annex, bool elide_empty)
+        : ClosedMutPhase<M>(world, annex, elide_empty) {}
 
     const Nest& nest() const { return *nest_; }
     virtual void visit(const Nest&) = 0;

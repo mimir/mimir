@@ -390,7 +390,7 @@ Conv convention(const Target& target,
                 const Liveness& live,
                 const LamMap<Conv>& convs,
                 const DefMap<size_t>& regs) {
-    auto res     = Conv{.params = param_regs(target, fun, regs)};
+    auto res     = Conv{.params = param_regs(target, fun, regs), .clobbers = {}};
     auto& cl     = res.clobbers;
     auto classes = {Liveness::Gpr, Liveness::Fpr};
     for (auto cls : classes) {

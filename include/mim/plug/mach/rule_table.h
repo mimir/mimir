@@ -1,9 +1,10 @@
 #pragma once
 
 #include <array>
-#include <span>
 #include <string_view>
 #include <utility>
+
+#include <fe/span.h>
 
 #include <mim/util/types.h>
 
@@ -218,13 +219,13 @@ struct Chains {
 
 /// The generated tables of one backend, as its `isel_rules.h` defines them.
 struct Table {
-    std::span<const Want> wants;
-    std::span<const Use> uses;
-    std::span<const RefInfo> refs;
-    std::span<const Matcher> matchers;
-    std::span<const Rewrite> rewrites;
-    std::span<const Root> roots;
-    std::span<const Conversion> conversions;
+    fe::View<Want> wants;
+    fe::View<Use> uses;
+    fe::View<RefInfo> refs;
+    fe::View<Matcher> matchers;
+    fe::View<Rewrite> rewrites;
+    fe::View<Root> roots;
+    fe::View<Conversion> conversions;
     const Chains& chains;
     size_t max_refs, max_covers, max_metas;
 };

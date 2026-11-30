@@ -259,15 +259,9 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
         jump(flip ? t : e);
     } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_->block(bb)) {
         copy(bb, arg);
-        // A jump to a small block that ends in a branch emits that block instead, which rotates a loop's test into its
-        // latch.
-        auto to = forward(bb);
-        auto b  = live_->block(to);
-        if (to != next_ && to != fun_ && !inlining_ && b->insns.size() <= 4
-            && Select(to->body()->as<App>()->callee())) {
-            auto _ = fe::Restore(inlining_, true);
+        if (auto to = forward(bb); to != next_ && layout_.dup.contains(to)) {
             flags_ = nullptr;
-            block(to, b->insns);
+            block(to, live_->block(to)->insns);
         } else {
             jump(bb);
         }
@@ -307,26 +301,16 @@ void Emitter::run(bool global) {
             if (used[c][r] && !target_.caller_saved(cls, r) && !target_.reserved(cls, r)) saved_[c].emplace_back(r);
     }
 
+    auto skip = LamSet();
     for (const auto& b : live.blocks() | std::views::drop(1)) {
         auto term = b.lam->body()->as<App>();
         auto bb   = Lam::isa_mut_basicblock(term->callee());
         if (b.insns.empty() && bb && live.block(bb)) {
             auto [moves, slot_moves] = this->moves(bb, term->arg());
-            if (moves.empty() && slot_moves.empty()) forward_[b.lam] = bb;
+            if (moves.empty() && slot_moves.empty()) skip.emplace(b.lam);
         }
     }
-    // Resolve chains; a cycle of such blocks is an endless loop that keeps its jumps.
-    for (auto& [from, to] : forward_) {
-        if (!forward_.contains(to)) continue;
-        auto seen = LamSet{from};
-        while (auto next = fe::lookup(forward_, to)) {
-            if (!seen.emplace(to).second) break;
-            to = next;
-        }
-    }
-    std::erase_if(forward_, [&](const auto& p) { return forward_.contains(p.second); });
-
-    auto order = layout(live, forward_);
+    layout_ = layout(live, skip);
 
     auto n     = fun_->num_vars();
     auto moves = Moves();
@@ -348,6 +332,7 @@ void Emitter::run(bool global) {
     for (auto [dst, type, i] : loads)
         load_arg(dst, type, i);
 
+    const auto& order = layout_.order;
     for (size_t i = 0; i != order.size(); ++i) {
         auto b = order[i];
         next_  = i + 1 != order.size() ? order[i + 1]->lam : nullptr;

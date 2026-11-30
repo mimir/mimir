@@ -84,7 +84,7 @@ public:
 private:
     /// @name Table
     ///@{
-    std::span<const rules::Rewrite> rewrites(flags_t flags) const;
+    fe::View<rules::Rewrite> rewrites(flags_t flags) const;
     std::optional<flags_t> root_of(const Def* def) const;
     Want want_of(const rules::Rewrite& r, size_t i) const { return table_.wants[r.wants + i]; }
     bool atomic(const rules::Rewrite& r) const;

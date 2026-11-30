@@ -101,7 +101,7 @@ void Schedule::chain(Lam* lam, size_t i) {
                 auto a = old_arg->proj(k, j);
                 return target_.is_mem(a) ? m : rewrite(a);
             });
-            auto new_app = w.app(rewrite(app->callee()), w.tuple(args));
+            auto new_app = w.app(rewrite(app->callee()), args);
             if (target_.is_mem(new_app)) {
                 m = new_app;
             } else {

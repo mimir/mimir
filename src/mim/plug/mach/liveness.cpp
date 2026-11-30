@@ -1,6 +1,5 @@
 #include "mim/plug/mach/liveness.h"
 
-#include <deque>
 #include <ranges>
 
 #include <mim/tuple.h>
@@ -56,7 +55,7 @@ void Liveness::order(const Nest::Node* node, const LamSet& reach, size_t parent)
         block.parent = std::exchange(parent, blocks_.size() - 1);
     }
     for (const auto& scc : node->topo())
-        for (auto n : sorted(*scc))
+        for (auto n : *scc)
             order(n, reach, parent);
 }
 
@@ -178,40 +177,6 @@ void Liveness::sweep(Block& block) {
         kill(ds);
         gen(block.uses[i]);
     }
-}
-
-namespace {
-
-/// The block that @p block should fall through to; @p ret is the return continuation of its function.
-Lam* fall_through(const Liveness::Block& block, const Def* ret) {
-    auto term   = block.lam->body()->as<App>();
-    auto callee = term->callee();
-    if (callee == ret) return nullptr;
-    if (Lam::isa_mut_returning(callee)) {
-        auto k = term->arg(term->num_args(), term->num_args() - 1);
-        return k == ret ? nullptr : Lam::isa_mut_basicblock(k);
-    }
-    if (auto select = Select(callee)) return Lam::isa_mut_basicblock(select.ff());
-    return Lam::isa_mut_basicblock(callee);
-}
-
-} // namespace
-
-fe::Vector<const Liveness::Block*> layout(const Liveness& live, const LamMap<Lam*>& forward) {
-    auto ret    = live.blocks().front().lam->ret_var();
-    auto order  = fe::Vector<const Liveness::Block*>();
-    auto placed = LamSet();
-    for (auto queue = std::deque<Lam*>{live.blocks().front().lam}; !queue.empty(); queue.pop_front()) {
-        for (auto lam = queue.front(); lam && placed.emplace(lam).second;) {
-            auto b = live.block(lam);
-            order.emplace_back(b);
-            for (auto s : b->targets)
-                queue.emplace_back(forwarded(forward, live.blocks()[s].lam));
-            lam = fall_through(*b, ret);
-            if (lam) lam = live.block(lam) ? forwarded(forward, lam) : nullptr;
-        }
-    }
-    return order;
 }
 
 fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamRegs* conv) {

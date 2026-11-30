@@ -207,14 +207,13 @@ void Analysis::find_unknowns(DefSet& visited, const Def* def) {
     if (def->isa<Var>() || def->is_ground()) return;
     if (auto [_, ins] = visited.emplace(def); !ins) return;
     if (auto l = lookup(def); l && l != def) return find_unknowns(visited, l);
-
     if (auto proxy = def->isa<Proxy>()) return reach(proxy); // its deps are meta info, not uses
 
     if (auto app = def->isa<App>()) {
         if (auto [lam, targs] = known_call(app); lam) {
             find_unknowns(visited, app->type());
             for (size_t i = 0, e = targs.size(); i != e; ++i)
-                if (targs[i] && needs_arg(lam, i)) find_unknowns(visited, targs[i]);
+                if (targs[i] && needs_targ(lam, i)) find_unknowns(visited, targs[i]);
             for (auto d : lam->deps())
                 find_unknowns(visited, d);
             return;

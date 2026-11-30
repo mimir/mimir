@@ -1058,7 +1058,7 @@ private:
         return lam && lam->is_set() && lam->filter() == lam->world().lit_tt();
     }
 
-    /// Like mim::post_order, but visits the mutables in the order the operands reach them.
+    /// A post-order that visits the mutables in the order the operands reach them.
     /// Def::local_muts orders by pointer, which a re-read dump need not reproduce.
     void post_order(Def* mut, fe::Vector<Def*>& todo) {
         if (!scheduled_.emplace(mut).second) return;

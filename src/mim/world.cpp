@@ -1181,27 +1181,19 @@ const Def* World::reduce(const Var* var, const Def* arg, size_t i) {
     return slot;
 }
 
-void World::for_each(bool elide_empty, std::function<void(Def*)> f, bool schedule /* = false */) {
-    auto keep = [elide_empty](Def* mut) { return mut->is_closed() && (!elide_empty || mut->is_set()); };
+void World::for_each(bool elide_empty, std::function<void(Def*)> f) {
+    auto queue = fe::BFSWorklist<MutSet>();
+    for (auto mut : externals().muts())
+        queue.push(mut);
+
     auto muts = fe::Vector<Def*>();
+    while (!queue.empty()) {
+        auto mut = queue.pop();
+        if (mut->is_closed() && (!elide_empty || mut->is_set())) muts.emplace_back(mut);
 
-    if (schedule) {
-        auto done = MutSet();
-        for (auto mut : externals().muts())
-            post_order(mut, done, muts, [](Def*) { return true; }, keep);
-    } else {
-        auto queue = fe::BFSWorklist<MutSet>();
-        for (auto mut : externals().muts())
-            queue.push(mut);
-
-        while (!queue.empty()) {
-            auto mut = queue.pop();
-            if (keep(mut)) muts.emplace_back(mut);
-
-            for (auto op : mut->deps())
-                for (auto local_mut : op->local_muts())
-                    queue.push(local_mut);
-        }
+        for (auto op : mut->deps())
+            for (auto local_mut : op->local_muts())
+                queue.push(local_mut);
     }
 
     for (auto mut : muts)

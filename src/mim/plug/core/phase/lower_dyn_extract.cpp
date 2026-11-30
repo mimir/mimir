@@ -31,7 +31,7 @@ const Def* LowerDynExtract::rewrite_imm_Extract(const Extract* ex) {
             if (!w.inhabitant(new_t) && !std::ranges::contains(data, new_t)) data.emplace_back(new_t);
         }
         if (data.empty()) return w.sigma();
-        return data.size() == 1 ? data.front() : w.call<Union>(w.tuple(data));
+        return data.size() == 1 ? data.front() : w.call<Union>(data);
     }
 
     if (auto dyn = isa_dyn(ex->type()); dyn && dyn->index() == ex->index()) {
