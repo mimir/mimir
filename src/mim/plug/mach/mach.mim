@@ -111,22 +111,20 @@ anx lam fpe (pe: «2; Nat»): «2; Nat» = refly.check (is_fpe pe, pe, "native b
 ///
 anx lam fok {T: *} (pe: «2; Nat») (x: T): T = refly.check (is_fpe pe, x, "native backend: float type must be f32 or f64");
 ///
-/// ### float
+/// ### Float Rule Types
 ///
 /// The types of `math`'s float operations and of a backend's float instructions, as the parameters of isel rule families.
 ///
-pub mod float
-    pub let Op1   = Nat → {pe: «2; Nat»} → math.F pe → math.F pe;
-    pub let Op2   = Nat → {pe: «2; Nat»} → «2; math.F pe» → math.F pe;
-    pub let Pred  = Nat → {pe: «2; Nat»} → «2; math.F pe» → Bool;
-    pub let Insn1 = {pe: «2; Nat»} → math.F pe → math.F (fpe pe);
-    pub let Insn2 = {pe: «2; Nat»} → «2; math.F pe» → math.F (fpe pe);
-    ///
-    /// A `math` operation `op` onto a backend's instruction `insn`.
-    ///
-    rule arith (op: Op2, insn: Insn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => insn (a, b);
-    rule unary (op: Op1, insn: Insn1) {pe: «2; Nat»} (k: Nat, x: math.F pe):   op k x      => insn x;
-end
+pub let FOp1   = Nat → {pe: «2; Nat»} → math.F pe → math.F pe;
+pub let FOp2   = Nat → {pe: «2; Nat»} → «2; math.F pe» → math.F pe;
+pub let FPred  = Nat → {pe: «2; Nat»} → «2; math.F pe» → Bool;
+pub let FInsn1 = {pe: «2; Nat»} → math.F pe → math.F (fpe pe);
+pub let FInsn2 = {pe: «2; Nat»} → «2; math.F pe» → math.F (fpe pe);
+///
+/// A `math` operation `op` onto a backend's instruction `insn`.
+///
+rule farith (op: FOp2, insn: FInsn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => insn (a, b);
+rule funary (op: FOp1, insn: FInsn1) {pe: «2; Nat»} (k: Nat, x: math.F pe):   op k x      => insn x;
 ///
 /// ## Instruction Selection
 ///

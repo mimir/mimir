@@ -15,7 +15,6 @@ plugin mach;
 import compile;
 import mem;
 import x86;
-use mach.float;
 ///
 /// ## Guards
 ///
@@ -131,40 +130,40 @@ rule select8 {s: Nat} (x y: Idx s, c: Bool): (x, y)#c when core.bit2.or 0 (core.
 /// `f2f` takes both formats explicitly, since one of the same format would convert a float to itself.
 /// A family `op` with an `insn` maps a `math` operation onto an `x86` instruction, `frm` folds a sole load into its source, and `fswap` takes the converse predicate.
 ///
-let FCmp   = {pe: «2; Nat»} → «2; math.F pe» → Idx (mach.fok pe 2);
+let FCmp = {pe: «2; Nat»} → «2; math.F pe» → Idx (mach.fok pe 2);
 ///
 /// #### Arithmetic
 ///
-rule frm    (op: Op2, insn: Insn2) {pe: «2; Nat»} (k: Nat, a: math.F pe, m: mem.M 0, p: I64): let (mm, v) = mach.load (math.F pe) (m, p); (mm, op k (a, v)) => x86.rm insn (m, a, addr p);
-rule fsqrt_rm {pe: «2; Nat»} (k: Nat, m: mem.M 0, p: I64):                                let (mm, v) = mach.load (math.F pe) (m, p); (mm, math.rt.sq k v) => x86.rm1 (x86.fsqrt @ pe) (m, addr p);
+rule frm (op: mach.FOp2, insn: mach.FInsn2) {pe: «2; Nat»} (k: Nat, a: math.F pe, m: mem.M 0, p: I64): let (mm, v) = mach.load (math.F pe) (m, p); (mm, op k (a, v)) => x86.rm insn (m, a, addr p);
+rule fsqrt_rm {pe: «2; Nat»} (k: Nat, m: mem.M 0, p: I64):                                 let (mm, v) = mach.load (math.F pe) (m, p); (mm, math.rt.sq k v) => x86.rm1 (x86.fsqrt @ pe) (m, addr p);
 anx let farithmetic = (
-    arith (math.arith.add, x86.fadd), arith (math.arith.sub, x86.fsub),
-    arith (math.arith.mul, x86.fmul), arith (math.arith.div, x86.fdiv),
-    unary (math.abs, x86.fabs), unary (math.rt.sq, x86.fsqrt),
-    frm (math.arith.add, x86.fadd), frm (math.arith.sub, x86.fsub),
-    frm (math.arith.mul, x86.fmul), frm (math.arith.div, x86.fdiv));
+    mach.farith (math.arith.add, x86.fadd), mach.farith (math.arith.sub, x86.fsub),
+    mach.farith (math.arith.mul, x86.fmul), mach.farith (math.arith.div, x86.fdiv),
+    mach.funary (math.abs, x86.fabs),       mach.funary (math.rt.sq, x86.fsqrt),
+    frm   (math.arith.add, x86.fadd), frm   (math.arith.sub, x86.fsub),
+    frm   (math.arith.mul, x86.fmul), frm   (math.arith.div, x86.fdiv));
 ///
 /// #### Comparisons
 ///
 /// `ucomiss` compares its register operand to its source, which may be a load.
 /// `fswap` takes the converse predicate, so that `setcc` already gets the unordered case right.
 ///
-rule fcmp     (op: Pred, c: FCmp) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => c (a, b);
-rule fswap    (op: Pred, c: FCmp) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => c (b, a);
-rule fcmp_rm  (op: Pred, c: FCmp) {pe: «2; Nat»} (k: Nat, a: math.F pe, m: mem.M 0, p: I64): let (mm, v) = mach.load (math.F pe) (m, p); (mm, op k (a, v)) => x86.rm c (m, a, addr p);
-rule fswap_rm (op: Pred, c: FCmp) {pe: «2; Nat»} (k: Nat, a: math.F pe, m: mem.M 0, p: I64): let (mm, v) = mach.load (math.F pe) (m, p); (mm, op k (v, a)) => x86.rm c (m, a, addr p);
+rule fcmp     (op: mach.FPred, c: FCmp) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => c (a, b);
+rule fswap    (op: mach.FPred, c: FCmp) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => c (b, a);
+rule fcmp_rm  (op: mach.FPred, c: FCmp) {pe: «2; Nat»} (k: Nat, a: math.F pe, m: mem.M 0, p: I64): let (mm, v) = mach.load (math.F pe) (m, p); (mm, op k (a, v)) => x86.rm c (m, a, addr p);
+rule fswap_rm (op: mach.FPred, c: FCmp) {pe: «2; Nat»} (k: Nat, a: math.F pe, m: mem.M 0, p: I64): let (mm, v) = mach.load (math.F pe) (m, p); (mm, op k (v, a)) => x86.rm c (m, a, addr p);
 ///
 /// `fcmps` folds a load into the second operand, `fswaps` into the first via the converse, and `fsyms` of a symmetric predicate into either.
 ///
-lam fcmps  (op: Pred, c: FCmp) = (fcmp (op, c), fcmp_rm (op, c));
-lam fswaps (op: Pred, c: FCmp) = (fswap (op, c), fswap_rm (op, c));
-lam fsyms  (op: Pred, c: FCmp) = (fcmps (op, c), fswap_rm (op, c));
+lam fcmps  (op: mach.FPred, c: FCmp) = (fcmp  (op, c), fcmp_rm  (op, c));
+lam fswaps (op: mach.FPred, c: FCmp) = (fswap (op, c), fswap_rm (op, c));
+lam fsyms  (op: mach.FPred, c: FCmp) = (fcmps (op, c), fswap_rm (op, c));
 anx let fcomparisons = (
-    fsyms (math.cmp.e, x86.fcmp.e),    fsyms (math.cmp.ne, x86.fcmp.ne), fsyms (math.cmp.o, x86.fcmp.o),
-    fsyms (math.cmp.u, x86.fcmp.u),    fsyms (math.cmp.ue, x86.fcmp.ue), fsyms (math.cmp.une, x86.fcmp.une),
-    fcmps (math.cmp.g, x86.fcmp.g),    fcmps (math.cmp.ge, x86.fcmp.ge),
-    fcmps (math.cmp.ul, x86.fcmp.ul),  fcmps (math.cmp.ule, x86.fcmp.ule),
-    fswaps (math.cmp.l, x86.fcmp.g),   fswaps (math.cmp.le, x86.fcmp.ge),
+    fsyms  (math.cmp.e,  x86.fcmp.e),  fsyms  (math.cmp.ne,  x86.fcmp.ne), fsyms (math.cmp.o,   x86.fcmp.o),
+    fsyms  (math.cmp.u,  x86.fcmp.u),  fsyms  (math.cmp.ue,  x86.fcmp.ue), fsyms (math.cmp.une, x86.fcmp.une),
+    fcmps  (math.cmp.g,  x86.fcmp.g),  fcmps  (math.cmp.ge,  x86.fcmp.ge),
+    fcmps  (math.cmp.ul, x86.fcmp.ul), fcmps  (math.cmp.ule, x86.fcmp.ule),
+    fswaps (math.cmp.l,  x86.fcmp.g),  fswaps (math.cmp.le,  x86.fcmp.ge),
     fswaps (math.cmp.ug, x86.fcmp.ul), fswaps (math.cmp.uge, x86.fcmp.ule));
 ///
 /// #### Selects, Loads, and Stores
@@ -179,15 +178,15 @@ rule fstore  {pe: «2; Nat»} (m: mem.M 0, p: I64, x: math.F pe): mach.store (m,
 /// A float of the same format converts to itself, so `f2f` only has the two mixed pairs.
 /// `u2f` and `f2u` have only the `i32` form: not every `u64` is an exact `f64`; `u2f` reads its operand twice, so it folds no load.
 ///
-rule s2f (s: Nat) {pe: «2; Nat»} (x: Idx s):                   math.conv.s2f pe x  => x86.i2f s pe x;
-rule u2f (s: Nat) {pe: «2; Nat»} (x: Idx s):                   math.conv.u2f pe x  => x86.u2f s pe x;
-rule f2s (s: Nat) {pe: «2; Nat»} (x: math.F pe):              math.conv.f2s s x   => x86.f2i pe s x;
-rule f2u (s: Nat) {pe: «2; Nat»} (x: math.F pe):              math.conv.f2u s x   => x86.f2u pe s x;
-rule f2f (spe: «2; Nat», dpe: «2; Nat») (x: math.F spe):      math.conv.f2f dpe x => x86.f2f spe dpe x;
-rule s2f_rm (s: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):              let (mm, v) = mach.load (Idx s) (m, p);      (mm, math.conv.s2f pe v)  => x86.rm1 (x86.i2f s pe) (m, addr p);
-rule f2s_rm (s: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):              let (mm, v) = mach.load (math.F pe) (m, p);  (mm, math.conv.f2s s v)   => x86.rm1 (x86.f2i pe s) (m, addr p);
-rule f2u_rm (s: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):              let (mm, v) = mach.load (math.F pe) (m, p);  (mm, math.conv.f2u s v)   => x86.rm1 (x86.f2u pe s) (m, addr p);
-rule f2f_rm (spe: «2; Nat», dpe: «2; Nat») (m: mem.M 0, p: I64):       let (mm, v) = mach.load (math.F spe) (m, p); (mm, math.conv.f2f dpe v) => x86.rm1 (x86.f2f spe dpe) (m, addr p);
+rule s2f (s: Nat) {pe: «2; Nat»} (x: Idx s):             math.conv.s2f pe x  => x86.i2f s pe x;
+rule u2f (s: Nat) {pe: «2; Nat»} (x: Idx s):             math.conv.u2f pe x  => x86.u2f s pe x;
+rule f2s (s: Nat) {pe: «2; Nat»} (x: math.F pe):         math.conv.f2s s x   => x86.f2i pe s x;
+rule f2u (s: Nat) {pe: «2; Nat»} (x: math.F pe):         math.conv.f2u s x   => x86.f2u pe s x;
+rule f2f (spe: «2; Nat», dpe: «2; Nat») (x: math.F spe): math.conv.f2f dpe x => x86.f2f spe dpe x;
+rule s2f_rm (s: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):         let (mm, v) = mach.load (Idx s) (m, p);      (mm, math.conv.s2f pe  v) => x86.rm1 (x86.i2f s    pe) (m, addr p);
+rule f2s_rm (s: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):         let (mm, v) = mach.load (math.F pe) (m, p);  (mm, math.conv.f2s s   v) => x86.rm1 (x86.f2i pe    s) (m, addr p);
+rule f2u_rm (s: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):         let (mm, v) = mach.load (math.F pe) (m, p);  (mm, math.conv.f2u s   v) => x86.rm1 (x86.f2u pe    s) (m, addr p);
+rule f2f_rm (spe: «2; Nat», dpe: «2; Nat») (m: mem.M 0, p: I64):  let (mm, v) = mach.load (math.F spe) (m, p); (mm, math.conv.f2f dpe v) => x86.rm1 (x86.f2f spe dpe) (m, addr p);
 anx let fconversions = (
     s2f i32, s2f i64, u2f i32,
     f2s i32, f2s i64, f2u i32,
@@ -293,17 +292,17 @@ anx let addresses = (
 /// `imul` has no `op m, r` form.
 ///
 anx let mem_ops = (
-    rm x86.gpr   (core.wrap.add, x86.add),
-    rm x86.gpr   (core.wrap.sub, x86.sub),
+    rm x86.gpr   (core.wrap.add, x86.add ),
+    rm x86.gpr   (core.wrap.sub, x86.sub ),
     rm x86.gpr16 (core.wrap.mul, x86.imul),
-    rm x86.logic (core.bit2.and, x86.and),
-    rm x86.logic (core.bit2.or,  x86.or),
-    rm x86.logic (core.bit2.xor, x86.xor),
-    mr x86.gpr   (core.wrap.add, x86.add),
-    mr x86.gpr   (core.wrap.sub, x86.sub),
-    mr x86.logic (core.bit2.and, x86.and),
-    mr x86.logic (core.bit2.or,  x86.or),
-    mr x86.logic (core.bit2.xor, x86.xor));
+    rm x86.logic (core.bit2.and, x86.and ),
+    rm x86.logic (core.bit2.or,  x86.or  ),
+    rm x86.logic (core.bit2.xor, x86.xor ),
+    mr x86.gpr   (core.wrap.add, x86.add ),
+    mr x86.gpr   (core.wrap.sub, x86.sub ),
+    mr x86.logic (core.bit2.and, x86.and ),
+    mr x86.logic (core.bit2.or,  x86.or  ),
+    mr x86.logic (core.bit2.xor, x86.xor ));
 ///
 /// ## Phases
 ///

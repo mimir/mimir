@@ -16,7 +16,6 @@ import compile;
 import mem;
 plugin mach;
 import arm;
-use mach.float;
 ///
 /// ## Operand Markers
 ///
@@ -119,16 +118,16 @@ rule store (s: Nat, m: mem.M 0, p: I64, x: Idx s): mach.store (m, p, x)     => a
 /// #### Arithmetic
 ///
 anx let farithmetic = (
-    arith (math.arith.add, arm.fadd), arith (math.arith.sub, arm.fsub),
-    arith (math.arith.mul, arm.fmul), arith (math.arith.div, arm.fdiv),
-    unary (math.abs, arm.fabs), unary (math.rt.sq, arm.fsqrt));
+    mach.farith (math.arith.add, arm.fadd), mach.farith (math.arith.sub, arm.fsub),
+    mach.farith (math.arith.mul, arm.fmul), mach.farith (math.arith.div, arm.fdiv),
+    mach.funary (math.abs, arm.fabs), mach.funary (math.rt.sq, arm.fsqrt));
 ///
 /// #### Comparisons
 ///
 /// Each predicate is a condition code on the flags of `arm.fcmp`, except `ne` and `ue`, which take two.
 ///
-rule fcmp  (op: Pred, c: mach.Flags → Bool) {pe: «2; Nat»} (k: Nat, a b: math.F pe):   op k (a, b) => mach.fok pe (c (arm.fcmp (a, b)));
-rule fcmp2 (op: Pred, c d: mach.Flags → Bool) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => mach.fok pe (arm.or (c (arm.fcmp (a, b)), d (arm.fcmp (a, b))));
+rule fcmp  (op: mach.FPred, c: mach.Flags → Bool) {pe: «2; Nat»} (k: Nat, a b: math.F pe):   op k (a, b) => mach.fok pe (c (arm.fcmp (a, b)));
+rule fcmp2 (op: mach.FPred, c d: mach.Flags → Bool) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => mach.fok pe (arm.or (c (arm.fcmp (a, b)), d (arm.fcmp (a, b))));
 anx let fcomparisons = (
     fcmp (math.cmp.e,   arm.cc.eq), fcmp (math.cmp.l,   arm.cc.mi), fcmp (math.cmp.le,  arm.cc.ls), fcmp (math.cmp.g,  arm.cc.gt),
     fcmp (math.cmp.ge,  arm.cc.ge), fcmp (math.cmp.o,   arm.cc.vc), fcmp (math.cmp.u,   arm.cc.vs), fcmp (math.cmp.ul, arm.cc.lt),
