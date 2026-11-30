@@ -111,10 +111,12 @@ private:
         }
 
         auto app = lhs->as<App>();
-        match(app->arg(), "arg");
-        match(app->callee(), "callee");
-        line("// the type of the whole application: {}", show(lhs->type()));
-        match(lhs->type(), "type");
+        push(app->arg(), "arg");
+        push(app->callee(), "callee");
+        match();
+        // Matcher skips the type of an App, which follows from its ops, but the type tells apart the erased twin.
+        push(lhs->type(), "type", std::format("// the type of the whole application: {}", show(lhs->type())));
+        match();
         if (auto guard = rule->guard()->zonk(); guard != guard->world().lit_tt())
             line("if ({} != w.lit_tt()) return nullptr; // the guard: `{}`", build(guard), source(expr->guard()));
         line("return {}; // the right-hand side: `{}`", build(rule->rhs()->zonk()), source(expr->rhs()));
@@ -211,8 +213,67 @@ private:
         return {};
     }
 
-    /// Like Matcher::match.
-    void match(const Def* pat, const std::string& def) {
+    /// Like Matcher::determined.
+    bool determined(const Def* pat) {
+        if (!var_ || !pat->local_vars().contains(var_)) return true;
+        if (is_meta(pat)) return has_value(pat);
+        return (!pat->type() || determined(pat->type()))
+            && std::ranges::all_of(pat->ops(), [this](const Def* op) { return determined(op); });
+    }
+
+    /// Like Matcher::value: a tuple meta variable may be bound by its projections only.
+    bool has_value(const Def* meta) {
+        if (bound(meta)) return true;
+        auto n = Lit::isa(meta->arity());
+        if (!n || *n < 2) return false;
+        for (size_t i = 0; i != *n; ++i)
+            if (!has_value(meta->proj(*n, i))) return false;
+        return true;
+    }
+
+    /// Matching @p pat against the C++ expression @p def, after the comment @p note.
+    struct Task {
+        const Def* pat;
+        std::string def;
+        std::string note;
+    };
+
+    void push(const Def* pat, std::string def, std::string note = {}) {
+        todo_.emplace_back(pat, std::move(def), std::move(note));
+    }
+
+    Task type_task(const Def* pat, const std::string& def) {
+        return {pat->type(), def + "->type()",
+                std::format("// the type of `{}`: {}", is_meta(pat) ? meta_show(pat) : show(pat), show(pat->type()))};
+    }
+
+    void run(const Task& task) {
+        if (!task.note.empty()) line("{}", task.note);
+        step(task.pat, task.def);
+    }
+
+    bool safe(const Def* pat) { return is_meta(pat) || determined(pat); }
+
+    /// Like Matcher::match, whose choices only depend on which meta variables are bound, so they are made here.
+    // TODO a collapsed type that is taken apart before its meta variables are bound elsewhere fails in any order:
+    //     axm Box: Nat → *;
+    //     axm f: {T: *} → T → Nat;
+    //     rule xy (n m: Nat, x: «n; Box m», y: «m; Box n»): f (x, y) => 0;
+    //     xy ▷ f (a, b) // a: «1; Box 2», which is Box 2, and b: «2; Box 1»
+    // `x`'s type goes first and fails as `Box 2` is no Arr, though `y`'s type would bind `n` and `m`.
+    // With a collapse-aware decomposition, a non-Arr term would match `«n; P»` with `n := 1` and `P` against the term.
+    void match() {
+        while (!todo_.empty()) {
+            auto i = std::ranges::find_if(todo_, [this](const Task& t) { return safe(t.pat); });
+            if (i == todo_.end()) i = todo_.begin();
+            auto task = std::move(*i);
+            todo_.erase(i);
+            run(task);
+        }
+    }
+
+    /// Like Matcher::step.
+    void step(const Def* pat, const std::string& def) {
         if (is_meta(pat)) {
             if (auto val = bound(pat))
                 return line("if ({} != {}) return nullptr; // `{}` again, so it must equal its first match", def, *val,
@@ -220,7 +281,11 @@ private:
             auto name = meta_name(pat);
             line("[[maybe_unused]] auto {} = {}; // binds `{}`", name, def, meta_show(pat));
             bound_.emplace(pat);
-            return match_type(pat, name);
+            // Like Matcher: at once if possible.
+            auto task = type_task(pat, name);
+            if (safe(task.pat)) return run(task);
+            todo_.emplace_back(std::move(task));
+            return;
         }
 
         // An implicit argument that nothing in the lhs determines.
@@ -250,7 +315,7 @@ private:
             line("if (Lit::isa({}->arity()) != {}_n) return nullptr; // {} elements, matched by projections", tmp, n,
                  n);
             for (size_t i = 0; i != n; ++i)
-                match(tuple->op(i), std::format("{}->proj({}, {})", tmp, n, i));
+                push(tuple->op(i), std::format("{}->proj({}, {})", tmp, n, i));
             return;
         }
 
@@ -268,23 +333,14 @@ private:
         if (pat->isa<Nom>()) what = std::format("the nominal type `{}`", show(pat));
         line("if ({}->node() != Node::{} || {}->flags() != {} || {}->num_ops() != {}) return nullptr; // {}", tmp,
              pat->node_name(), tmp, flags, tmp, pat->num_ops(), what);
-        // Like Matcher: an App's arg before its callee, and the ops before the type.
         if (auto app = pat->isa<App>()) {
-            match(app->arg(), tmp + "->as<App>()->arg()");
-            match(app->callee(), tmp + "->as<App>()->callee()");
+            push(app->arg(), tmp + "->as<App>()->arg()");
+            push(app->callee(), tmp + "->as<App>()->callee()");
         } else {
             for (size_t i = 0, e = pat->num_ops(); i != e; ++i)
-                match(pat->op(i), std::format("{}->op({})", tmp, i));
+                push(pat->op(i), std::format("{}->op({})", tmp, i));
         }
-        // The type of an App or Extract follows from its ops, and a dependent Axm type cannot be built.
-        if (!pat->isa<App>() && !pat->isa<Extract>()) match_type(pat, tmp);
-    }
-
-    /// Matches the type of @p pat, whose C++ expression is @p def.
-    void match_type(const Def* pat, const std::string& def) {
-        if (!pat->type()) return;
-        line("// the type of `{}`: {}", is_meta(pat) ? meta_show(pat) : show(pat), show(pat->type()));
-        match(pat->type(), def + "->type()");
+        if (!pat->isa<App>() && !pat->isa<Extract>() && pat->type()) todo_.emplace_back(type_task(pat, tmp));
     }
 
     /// The name of the meta variable @p meta, as the rule spells it.
@@ -431,6 +487,7 @@ private:
     DefMap<std::string> names_;
     std::set<std::string> used_;
     DefSet bound_;
+    fe::Vector<Task> todo_;
     std::ostringstream body_;
     size_t num_tmps_ = 0;
 };
