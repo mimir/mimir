@@ -10,6 +10,7 @@
 #include <mim/ast/parser.h>
 
 #include <mim/plug/mem/autogen.h>
+#include <mim/plug/refly/autogen.h>
 
 using namespace mim;
 
@@ -104,6 +105,20 @@ TEST_CASE("norm: generated normalizers agree with Rule::fire") {
         )",
                      {{Annex::base<plug::mem::load>(), plug::mem::normalize_load_rules},
                       {Annex::base<plug::mem::store>(), plug::mem::normalize_store_rules}});
+    }
+
+    SUBCASE("refly") {
+        differential("refly", R"(
+            extern lam yes_type (x: Nat): * = refly.type x;
+            extern lam yes_type_poly (T: *, x: T): * = refly.type x;
+            extern lam yes_check (x: Nat): Nat = refly.check (tt, x, "msg");
+            extern lam yes_check_short (x: Nat): Nat = refly.check (tt, x, "m");
+            extern lam no_check (b: Bool, x: Nat): Nat = refly.check (b, x, "msg");
+            extern lam yes_bot (): Nat = refly.check_bot ⊥:Nat;
+            extern lam no_bot (x: Nat): Nat = refly.check_bot x;
+        )",
+                     {{Annex::base<plug::refly::check>(), plug::refly::normalize_check_rules},
+                      {Annex::base<plug::refly::check_bot>(), plug::refly::normalize_check_bot_rules}});
     }
 
     SUBCASE("buffer") {
