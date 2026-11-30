@@ -513,15 +513,15 @@ Each stage dumps and round-trips, so lit tests check `mach.in` directly.
 Don't scrape patterns; factor the database as semantics × forms × costs.
 The explosion is in forms (widths, register/memory/immediate operands, VEX/EVEX), not in meaning.
 
-- **Catalog (generated)** from uops.info `instructions.xml`: XED iform/iclass, all operands including implicit ones with width and read/write, per-flag read/write, ISA extension, and per-µarch latency/throughput/ports.
-  XED's datafiles are the Apache-2.0 alternative; check the uops.info data license before vendoring.
+- **Catalog (generated)** from LLVM TableGen (`llvm-tblgen --dump-json` over `X86.td`, likewise `AArch64.td` for `arm`): operands, tied operands (`$src1 = $dst`), `isCommutable`, implicit defs and uses (`EFLAGS`, `NZCV`), and per-µarch latency, µops, and throughput from the scheduling models.
+  The `.td` files come from an LLVM source tree, not from the binary packages, so the generated tables are checked in.
+  The costs alone need no source tree: `llvm-mca -mcpu=<µarch> --instruction-info` prints µops, latency, and reciprocal throughput per instruction from the same scheduling models.
+  The costs come from `llvm-mca` alone, one source per µarch table; uops.info would only be a later cross-check, and it has per-flag read/write, which `EFLAGS` as a whole lacks.
 - **Semantics (hand-written, small)**: one Mim `lam` per iclass, written over `core`/`math`/`mem` and parametric in width.
   About 100–150 iclasses cover what a compiler emits.
 - **The pattern database is these semantic terms read backwards**: isel compiles them into a rule table.
   The same source also gives a reference interpreter for x86 worlds.
 - **Verification**: differential tests per generated form, running the real instruction against the normalized Mim semantics on random inputs.
-- **LLVM TableGen as oracle, not source**: `llvm-tblgen X86.td --dump-json` gives a JSON dump for a coverage report and for cross-checking tied operands and implicit defs.
-  As a primary source it is weak: semantics hide behind `X86ISD::*` nodes and C++ predicates, and EFLAGS is opaque.
 - Rejected as primary sources: Ghidra SLEIGH (decoder-oriented), K-x86-64 (huge, K-specific), Strata (partial).
 - Long-term option: synthesize the rule library from semantics (Buchwald, Fried, Hack, *Synthesizing an Instruction Selection Rule Library from Semantic Specifications*, CGO 2018).
 - Hand-written regardless: the condition-code mapping, address modes, and the ABI.
