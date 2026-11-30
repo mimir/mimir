@@ -960,7 +960,7 @@ public:
                 for (auto mut : nom->local_muts())
                     bodies.emplace_back(mut);
             }
-        if (!bodies.empty()) group_noms(Nest(bodies.front()->world(), bodies, true), noms);
+        if (!bodies.empty()) group_noms(Nest(bodies.front()->world(), bodies, true, Nest::Place::Early), noms);
         std::string_view curr_mod;
         for (const auto& [mod, name, def] : annexes) {
             if (mod != curr_mod) {
@@ -1043,7 +1043,7 @@ private:
         }
         if (mode_ == Dump::Scope) scope_.insert(muts.begin(), muts.end());
 
-        const auto nest = Nest(tail ? tail->world() : muts.front()->world(), muts, true);
+        const auto nest = Nest(tail ? tail->world() : muts.front()->world(), muts, true, Nest::Place::Early);
         auto _          = fe::Restore(nest_, &nest);
         emit_top(roots);
         if (tail) {
@@ -1058,7 +1058,7 @@ private:
         return lam && lam->is_set() && lam->filter() == lam->world().lit_tt();
     }
 
-    /// Like mim::post_order, but visits the mutables in the order the operands reach them.
+    /// A post-order that visits the mutables in the order the operands reach them.
     /// Def::local_muts orders by pointer, which a re-read dump need not reproduce.
     void post_order(Def* mut, fe::Vector<Def*>& todo) {
         if (!scheduled_.emplace(mut).second) return;

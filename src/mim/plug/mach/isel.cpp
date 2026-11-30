@@ -3,7 +3,6 @@
 #include <array>
 #include <optional>
 #include <print>
-#include <ranges>
 #include <span>
 
 #include <pbqp/dot.h>
@@ -59,7 +58,7 @@ bool is_param_var(const Def* def) {
  */
 
 /// The rewrites with the root axiom @p flags.
-std::span<const rules::Rewrite> ISel::rewrites(flags_t flags) const {
+fe::View<rules::Rewrite> ISel::rewrites(flags_t flags) const {
     auto i = std::ranges::lower_bound(table_.roots, flags, {}, &rules::Root::flags);
     if (i == table_.roots.end() || i->flags != flags) return {};
     return table_.rewrites.subspan(i->first, i->num);
@@ -101,7 +100,7 @@ void ISel::append(const rules::Rewrite& rule, const Def* root, Alts& alts) {
     auto copies = ankerl::unordered_dense::map<u32, u32>();
     // Ascending subsets of `swaps`, so the rival of a swap comes first.
     for (u32 swap = 0;; swap = ((swap | ~swaps) + 1) & swaps) {
-        auto rival = swap & rule.imm_swaps ? fe::lookup(copies, swap & ~rule.imm_swaps) : nullptr;
+        auto rival = swap & rule.copy_swaps ? fe::lookup(copies, swap & ~rule.copy_swaps) : nullptr;
         if (auto c = append(rule, root, swap, rival ? std::optional(*rival) : std::nullopt, alts)) copies[swap] = *c;
         if (swap == swaps) break;
     }
@@ -134,7 +133,6 @@ ISel::append(const rules::Rewrite& r, const Def* root, u32 swap, std::optional<u
     };
     auto node    = [&](u8 o) { return o == 0 ? root : alt.covers[o - 1].def; };
     auto demands = [&](u8 o) -> auto& { return o == 0 ? alt.demands : alt.covers[o - 1].demands; };
-    bool imm     = false;
     for (size_t j = 0; j != m.num_uses; ++j) {
         auto u = table_.uses[m.uses + j];
         auto o = owner(u.owner);
@@ -156,14 +154,13 @@ ISel::append(const rules::Rewrite& r, const Def* root, u32 swap, std::optional<u
             auto def = metas[u.index];
             auto rw  = resolve(def, w);
             if (rules::is_literal(rw) && !literal(def, rw)) return {};
-            imm |= rw != w && rw != Want::Reg;
             demands(o).emplace_back(Demand{def, rw});
         }
     }
     for (size_t i = 0; i != r.num_metas; ++i)
         if (r.tied >> i & 1 && overwritten(metas[i])) ++alt.copies;
-    // Without an immediate, such a swap only differs from its rival in which operand it overwrites.
-    if ((swap & r.imm_swaps) && !imm && !(rival && alt.copies < *rival)) return {};
+    // Such a swap only differs from its rival in which operand it overwrites.
+    if ((swap & r.copy_swaps) && !(rival && alt.copies < *rival)) return {};
     if (!holds(alt)) return {};
     alt.metas = DefVec(metas.begin(), metas.begin() + r.num_metas);
     auto res  = alt.copies;
@@ -384,6 +381,9 @@ const Def* ISel::selected(const Def* def) {
 
 const Def* ISel::hole(const Def* def, Want want) {
     if (auto alt = choice(def); alt && alt->rule) return convert(select(def), alt->rule->type, want);
+    // The value of a memory operation has the non-terminal of the operation's rule.
+    if (auto app = key(def); app != def)
+        if (auto alt = choice(app); alt && alt->rule) return convert(rewrite(def), alt->rule->type, want);
     return convert(rewrite(def), leaf_ty(def), want);
 }
 

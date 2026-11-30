@@ -2,7 +2,6 @@
 
 #include <mim/plug/mach/target.h>
 
-#include "mim/plug/x86/imm.h"
 #include "mim/plug/x86/x86.h"
 
 namespace mim::plug::x86 {
@@ -17,6 +16,9 @@ public:
     bool is_sched_cc(const App* app) const final {
         return Axm::isa<mach::sched>(app) && Axm::isa<cc, 1>(sched_insn(app));
     }
+    /// The hardware encoding pairs each condition code with its negation in bit 0.
+    size_t negate_cc(size_t c) const final { return c ^ 1; }
+    static_assert((Annex::flags2sub(flags_t(cc::l)) ^ 1) == Annex::flags2sub(flags_t(cc::ge)));
 
     /// An address is no instruction.
     bool is_machine_insn(const App* app) const final {
@@ -34,6 +36,9 @@ public:
     size_t ret_reg(Class cls) const final { return cls == Gpr ? encoding(reg::rax) : 0; }
 
     mach::Constraint constraint(const App* insn) const final;
+    /// Swaps a commutative operation whose other operand dies and turns such a `sub` into an `rsub`.
+    /// Otherwise, it turns an `imul` by a literal into an `imul3` and an `add` into an `add3`.
+    const App* untie(const App* insn, const DefSet& after, const Def* phi) const final;
     /// A literal that fits a sign-extended 32-bit immediate.
     bool fits_imm(const Def* lit) const final { return x86::fits_imm(lit); }
     bool is_removable(const App* insn) const final;

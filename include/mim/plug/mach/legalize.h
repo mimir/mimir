@@ -20,6 +20,10 @@ private:
     /// The rewritten array index @p i at register size.
     const Def* index(const Def* i);
 
+    /// Short-circuits a branch on `a ∨ b` or `a ∧ b` into branches on `a` and `b`, so isel branches on their flags.
+    const Def* split(const Def* cond, const Def* ff, const Def* tt, const Def* arg);
+
+    std::array<const Def*, 2> rewrite_filter_body(Lam*, Lam*) final;
     const Def* rewrite_imm_Nat(const Nat*) final { return new_world().type_i64(); }
     const Def* rewrite_imm_Lit(const Lit*) final;
     const Def* rewrite_imm_App(const App*) final;

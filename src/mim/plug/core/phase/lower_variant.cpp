@@ -72,7 +72,7 @@ void LowerVariant::tagged(Layout& l) {
     for (auto c : l.cases)
         if (!w.inhabitant(c) && !std::ranges::contains(data, c)) data.emplace_back(c);
     l.kind = Layout::Kind::Tagged;
-    l.type = w.sigma({w.type_idx(l.cases.size()), data.size() == 1 ? data.front() : w.call<Union>(w.tuple(data))});
+    l.type = w.sigma({w.type_idx(l.cases.size()), data.size() == 1 ? data.front() : w.call<Union>(Defs{data})});
 }
 
 const Def* LowerVariant::encode(const Layout& l, size_t i, const Def* value) {

@@ -1,0 +1,107 @@
+#include "mim/plug/mach/layout.h"
+
+#include <fe/worklist.h>
+
+#include <mim/tuple.h>
+
+namespace mim::plug::mach {
+
+namespace {
+
+Lam* jump_target(Lam* lam) { return Lam::isa_mut_basicblock(lam->body()->as<App>()->callee()); }
+
+/// The block that @p block should fall through to; @p ret is the return continuation of its function.
+Lam* fall_through(const Liveness::Block& block, const Def* ret) {
+    auto term   = block.lam->body()->as<App>();
+    auto callee = term->callee();
+    if (callee == ret) return nullptr;
+    if (Lam::isa_mut_returning(callee)) {
+        auto k = term->arg(term->num_args(), term->num_args() - 1);
+        return k == ret ? nullptr : Lam::isa_mut_basicblock(k);
+    }
+    if (auto select = Select(callee)) return Lam::isa_mut_basicblock(select.ff());
+    return Lam::isa_mut_basicblock(callee);
+}
+
+} // namespace
+
+Layout layout(const Liveness& live, const LamSet& skip) {
+    auto res = Layout();
+    for (auto lam : skip) {
+        auto seen = LamSet{lam};
+        auto to   = jump_target(lam);
+        while (skip.contains(to) && seen.emplace(to).second)
+            to = jump_target(to);
+        // A cycle of such blocks is an endless loop that keeps its jumps.
+        if (!skip.contains(to)) res.forward[lam] = to;
+    }
+
+    auto ret     = live.blocks().front().lam->ret_var();
+    auto latches = LamMap<fe::Vector<const Liveness::Block*>>();
+    for (const auto& b : live.blocks())
+        for (auto s : b.targets)
+            if (auto h = live.block(res.target(live.blocks()[s].lam)); b.node->in_loop(h->node))
+                latches[h->lam].emplace_back(&b);
+
+    // Rotating a loop with one latch that can fall through to its header costs nothing per iteration.
+    struct Loop {
+        Lam* body;
+        Lam* exit;
+        Lam* latch;
+    };
+    auto loops = LamMap<Loop>();
+    for (const auto& b : live.blocks() | std::views::drop(1)) {
+        auto ls = fe::lookup(latches, b.lam);
+        if (!b.node->is_recursive() || !ls || ls->size() != 1) continue;
+        auto l = ls->front();
+        if (res.forward.contains(l->lam) || l->lam == b.lam) continue;
+        if (auto ft = fall_through(*l, ret); !ft || res.target(ft) != b.lam) continue;
+        if (auto select = Select(b.lam->body()->as<App>()->callee())) {
+            auto ff = Lam::isa_mut_basicblock(select.ff()), tt = Lam::isa_mut_basicblock(select.tt());
+            if (!ff || !tt) continue;
+            auto bf = live.block(res.target(ff)), bt = live.block(res.target(tt));
+            if (!bf || !bt) continue;
+            auto in_f = bf->node->in_loop(b.node), in_t = bt->node->in_loop(b.node);
+            if (in_f == in_t) continue;
+            auto [body, exit] = in_t ? std::pair(bt->lam, bf->lam) : std::pair(bf->lam, bt->lam);
+            if (body != b.lam) loops[b.lam] = {body, exit, l->lam};
+        }
+    }
+
+    // Duplicating a test saves the taken jump to it from each predecessor that does not fall through.
+    const auto& target = live.target();
+    for (const auto& b : live.blocks() | std::views::drop(1))
+        if (!loops.contains(b.lam) && Select(b.lam->body()->as<App>()->callee())
+            && std::ranges::all_of(b.insns, [&](const App* insn) {
+                   return target.is_sched_cc(insn) || target.is_flags(insn->proj(2, 1));
+               }))
+            res.dup.emplace(b.lam);
+
+    auto placed   = LamSet();
+    auto deferred = LamSet(), redirected = LamSet();
+    auto queue = fe::VectorQueue<Lam*>();
+    for (queue.push(live.blocks().front().lam); !queue.empty(); queue.pop()) {
+        for (auto lam = queue.front(); lam && !placed.contains(lam);) {
+            auto loop = fe::lookup(loops, lam);
+            if (loop && deferred.emplace(lam).second) {
+                queue.push(lam);
+                lam = loop->body;
+                continue;
+            }
+            if (loop && !placed.contains(loop->latch) && redirected.emplace(lam).second) {
+                lam = loop->latch;
+                continue;
+            }
+            placed.emplace(lam);
+            auto b = live.block(lam);
+            res.order.emplace_back(b);
+            for (auto s : b->targets)
+                queue.push(res.target(live.blocks()[s].lam));
+            lam = loop ? loop->exit : fall_through(*b, ret);
+            if (lam) lam = live.block(lam) ? res.target(lam) : nullptr;
+        }
+    }
+    return res;
+}
+
+} // namespace mim::plug::mach

@@ -75,13 +75,6 @@ public:
     const Nest::Node* smart(Def* curr, const Def*);
     ///@}
 
-    /// @name Schedule Mutabales
-    /// Order of Mutables within a Scope.
-    ///@{
-    using Schedule = fe::Vector<Def*>;
-    static Schedule schedule(const Nest&);
-    ///@}
-
     friend void swap(Scheduler& s1, Scheduler& s2) noexcept {
         using std::swap;
         swap(s1.nest_, s2.nest_);

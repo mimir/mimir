@@ -12,7 +12,7 @@ using namespace mim;
 
 static void reg_phases(Flags2Phases& phases) {
     plug::mach::hook_isel<plug::x86::isel>(phases, plug::x86::rules::table);
-    Phase::hook<plug::x86::emit, plug::x86::Emit>(phases);
+    plug::mach::hook<plug::x86::emit, plug::x86::Emit>(phases);
 }
 
 // clang-format off

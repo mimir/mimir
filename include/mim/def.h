@@ -181,8 +181,6 @@ namespace mim {
 
 // clang-format off
 template<class F> concept Projector = std::invocable<F, const Def*>; /// Used by Def::proj & friends.
-template<class F> concept DefPred   = std::predicate<F, const Def*>;
-template<class F> concept MutPred   = std::predicate<F, Def*>;
 // clang-format on
 
 /// Use as mixin to wrap all kind of Def::proj and Def::projs variants.
@@ -750,6 +748,8 @@ public:
     [[nodiscard]] static Cmp cmp(const Def* a, const Def* b);
     [[nodiscard]] static bool less(const Def* a, const Def* b);
     [[nodiscard]] static bool greater(const Def* a, const Def* b);
+    /// Do the operands of a commutative operation swap places? A Lit goes right, otherwise the smaller one goes left.
+    [[nodiscard]] static bool commute(const Def* a, const Def* b);
     ///@}
 
     /// @name dot
@@ -1142,21 +1142,6 @@ inline auto type_of(const Def* def) {
         if (auto t = def->unfold_type()) return os << t;
         return os << "<no type>";
     }};
-}
-
-/// Appends the mutables reachable from @p mut via Def::deps / Def::local_muts to @p res in post-order: callees
-/// first, so a name is always bound before its uses.
-/// @p descend picks the mutables to walk through, @p collect those that land in @p res.
-/// @p done is passed in so that several roots share one traversal.
-void post_order(Def* mut, MutSet& done, fe::Vector<Def*>& res, MutPred auto descend, MutPred auto collect) {
-    if (!done.emplace(mut).second) return;
-
-    if (descend(mut))
-        for (auto op : mut->deps())
-            for (auto local_mut : op->local_muts())
-                post_order(local_mut, done, res, descend, collect);
-
-    if (collect(mut)) res.emplace_back(mut);
 }
 
 } // namespace mim

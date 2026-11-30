@@ -1,9 +1,10 @@
 #pragma once
 
 #include <array>
-#include <span>
 #include <string_view>
 #include <utility>
+
+#include <fe/span.h>
 
 #include <mim/util/types.h>
 
@@ -16,12 +17,13 @@ class World;
 namespace mim::plug::mach::rules {
 
 #define MIM_MACH_RULE_WANTS(X) \
-    X(Param) X(Lit) X(Reg) X(FReg) X(Imm) X(Sh) X(RegImm) X(RegSh) X(Base) X(Index) X(Addr) X(Scaled)
+    X(Param) X(Lit) X(Reg) X(FReg) X(Imm) X(Sh) X(RegImm) X(RegSh) X(Base) X(Index) X(Addr) X(Scaled) X(Zx)
 
 /// What a rule wants of the term a meta variable matches; a Param is bound but no operand.
 /// A Lit is a Param that must be a literal.
 /// Reg is a general-purpose register, FReg a floating-point one, and Base/Index an address without/with an index.
 /// Addr is either address form, and Scaled an index with its scale.
+/// Zx is a general-purpose register that holds its value zero-extended, which `mach.zext` reads without an instruction.
 /// Imm is a literal that fits the backend's immediates, Sh a literal shift count, which the machine masks.
 /// RegImm and RegSh are a Reg, or an Imm and a Sh for a literal that is one.
 enum class Want : u8 {
@@ -30,10 +32,10 @@ enum class Want : u8 {
 #undef X
 };
 
-#define MIM_MACH_RULE_TYS(X) X(Reg) X(FReg) X(Base) X(Index) X(Scaled) X(Lit)
+#define MIM_MACH_RULE_TYS(X) X(Reg) X(FReg) X(Base) X(Index) X(Scaled) X(Zx) X(Lit)
 
 /// The non-terminal a rule yields by the type of its rhs: a register of either class, an address without/with an index,
-/// or `[I64, I2]`. Lit is no rule's type but that of a literal operand.
+/// `[I64, I2]`, or a register that holds its value zero-extended. Lit is no rule's type but that of a literal operand.
 enum class Ty : u8 {
 #define X(t) t,
     MIM_MACH_RULE_TYS(X)
@@ -84,10 +86,10 @@ struct Rewrite {
     BuildFn build;
     u32 wants;
     u8 num_metas;
-    u32 swaps;     ///< The swaps of `match` that may yield another match.
-    u32 imm_swaps; ///< Those of `swaps` that only do if a RegImm or RegSh becomes an immediate.
-    u32 tied;      ///< The meta variables that a two-address instruction of the rhs overwrites.
-    u8 maps;       ///< `k + 1` if the rhs replaces cover `k` as a whole, or 0.
+    u32 swaps;      ///< The swaps of `match` that may yield another match.
+    u32 copy_swaps; ///< Those of `swaps` whose operands differ only as a RegImm or RegSh, which a literal never fills.
+    u32 tied;       ///< The meta variables that a two-address instruction of the rhs overwrites.
+    u8 maps;        ///< `k + 1` if the rhs replaces cover `k` as a whole, or 0.
 };
 
 /// The rewrites `rewrites[first, first + num)` with the root axiom @p flags; `roots` is sorted by it.
@@ -143,6 +145,7 @@ constexpr bool fills(Ty ty, Want want) {
         case Want::Index: return ty == Ty::Index;
         case Want::Addr: return ty == Ty::Base || ty == Ty::Index;
         case Want::Scaled: return ty == Ty::Scaled;
+        case Want::Zx: return ty == Ty::Zx;
         default: return false;
     }
 }
@@ -216,13 +219,13 @@ struct Chains {
 
 /// The generated tables of one backend, as its `isel_rules.h` defines them.
 struct Table {
-    std::span<const Want> wants;
-    std::span<const Use> uses;
-    std::span<const RefInfo> refs;
-    std::span<const Matcher> matchers;
-    std::span<const Rewrite> rewrites;
-    std::span<const Root> roots;
-    std::span<const Conversion> conversions;
+    fe::View<Want> wants;
+    fe::View<Use> uses;
+    fe::View<RefInfo> refs;
+    fe::View<Matcher> matchers;
+    fe::View<Rewrite> rewrites;
+    fe::View<Root> roots;
+    fe::View<Conversion> conversions;
     const Chains& chains;
     size_t max_refs, max_covers, max_metas;
 };

@@ -41,6 +41,14 @@ axm Spill: * → *;
 ///
 axm in: {n: Nat} → [r: Idx n] → {T: *} → T → T;
 ///
+/// ### zext
+///
+/// `zext d v` is `v` zero-extended to `Idx d`, where the register of `v` holds it zero-extended already, as after a load.
+/// Like `in`, it is no instruction: uses of it are uses of `v` in the register of `v`.
+/// It folds a literal, which a backend keeps as an operand.
+///
+axm zext: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_zext;
+///
 /// ## Instructions
 ///
 /// ### sched
@@ -130,6 +138,15 @@ axm lit: {T: *} → T → Bool, normalize_lit;
 ///
 /// ## Phases
 ///
+/// ### libcall
+///
+/// Turns each operation that a backend has no instruction for into a call of its C library function (see mim::plug::mach::LibCall).
+/// A `math` operation becomes a call of libm, e.g. `math.exp` on an `f32` of `expf`; it covers `exp`, `tri`, `pow`, `rt.cb`, `er`, `gamma`, `round`, `arith.rem`, and `extrema.fmin`/`fmax` on `f32` and `f64`.
+/// `mem.strlen`, `mem.malloc`, and `mem.free` become calls of `strlen`, `malloc`, and `free`.
+/// It runs before `mem.add_mem`, which threads the memory through the calls of the memory-free ones.
+///
+axm libcall: compile.Phase;
+///
 /// ### legalize
 ///
 /// Turns every `Nat` value and every pointer into an `I64`, so that instruction selection only sees register types (see mim::plug::mach::Legalize).
@@ -145,9 +162,18 @@ axm legalize: compile.Phase;
 ///
 axm schedule: compile.Phase;
 ///
+/// ### close
+///
+/// Closes every join of a scheduled function over its values (see mim::plug::mach::Close): the values it uses but does not define become parameters, which every jump passes.
+/// A branch target or a return continuation has a single predecessor and stays nested in it.
+/// The parameters of a join are sorted by register class, the `mem.M 0` first.
+///
+axm close: compile.Phase;
+///
 /// ### spilling
 ///
 /// Spills and reloads until at most `k` values of each register class are live at every point (Braun & Hack, CC 2009).
+/// It assumes the ABI at every call; `regalloc` spills with the conventions of known callees instead.
 /// `k` is the number of allocatable registers of the class by default, and `-X <backend>:k=<n>` overrides it for the general-purpose one.
 ///
 axm spilling: compile.Phase;
@@ -161,18 +187,20 @@ axm spilling: compile.Phase;
 ///
 axm constrain: compile.Phase;
 ///
-/// ### color
+/// ### regalloc
 ///
-/// Assigns a register to every value by one PBQP per function and register class (Buchwald, Zwinkau, Bersch, CC 2011) and wraps each use of a value in `in`.
+/// Allocates registers function by function, callees first: it spills like `spilling`, splits like `constrain`, and colors.
+/// Coloring assigns a register to every value by one PBQP per function and register class (Buchwald, Zwinkau, Bersch, CC 2011) and wraps each use of a value in `in`.
 /// Jumps, calls, and returns are parallel copies: their arguments only prefer the registers of the parameters they bind.
-/// Removes chain instructions whose results are all dead.
+/// It removes chain instructions whose results are all dead.
+/// A function that is only called or jumped to gets a convention of its own, so its callers spill and color against its actual clobbers.
 /// `-X <backend>:color-dot=<file>` writes the PBQP graph of each function in Graphviz DOT format, with the chosen options highlighted.
 ///
-axm color: compile.Phase;
+axm regalloc: compile.Phase;
 ///
 /// ### live
 ///
-/// Prints the liveness of every scheduled function to stdout, or to `-X <backend>:live=<file>`: per block the live-in and live-out values and the maximum number of live values per register class.
+/// Prints the liveness of every scheduled function to stdout, or to `-X <backend>:live=<file>`: per block its parameters, the live-in and live-out values, and the maximum number of live values per register class.
 /// It is not part of the default pipeline.
 ///
 axm live: compile.Phase;

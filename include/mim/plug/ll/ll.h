@@ -7,6 +7,7 @@
 #include <iterator>
 #include <optional>
 #include <ostream>
+#include <ranges>
 #include <set>
 #include <string>
 
@@ -123,9 +124,9 @@ MIM_EXPORT void mim_ll_emit_epilogue(Emitter&, Lam*);
 MIM_EXPORT void mim_ll_emit_bb(Emitter&, BB&, const Def*, std::string& res);
 }
 
-class Emitter : public NestPhase<Lam> {
+class Emitter : public NestPhase<Nest::Place::Late, Lam> {
 public:
-    using Super = NestPhase<Lam>;
+    using Super = NestPhase<Nest::Place::Late, Lam>;
 
     Emitter(World& world, std::string name, std::ostream& ostream)
         : Super(world, std::move(name), false)
@@ -211,8 +212,11 @@ protected:
         return locals_[def] = val;
     }
 
-    /// The Scheduler::schedule of the function currently being emitted; see Emitter::visit.
-    const Scheduler::Schedule& schedule() const { return schedule_; }
+    /// The Lam%s of the function currently being emitted, entry first; see Emitter::visit.
+    auto schedule() const {
+        return pre_order_ | std::views::transform([](const Nest::Node* node) { return node->mut()->isa<Lam>(); })
+             | std::views::filter([](Lam* lam) { return lam != nullptr; });
+    }
 
     std::string id(const Def*, bool force_bb = false) const;
 
@@ -265,7 +269,7 @@ protected:
     Lam* curr_lam_ = nullptr;
     std::ostream& ostream_;
     Scheduler scheduler_;
-    Scheduler::Schedule schedule_;
+    fe::Vector<const Nest::Node*> pre_order_;
     DefMap<std::string> locals_;
     std::array<DefMap<std::string>, 2> types_; ///< Indexed by the `simd` flag of Emitter::convert.
     LamMap<BB> lam2bb_;
@@ -454,12 +458,11 @@ inline void Emitter::start() {
 inline void Emitter::visit(const Nest& nest) {
     if (!root()->is_set()) return emit_imported(root());
 
-    schedule_        = Scheduler::schedule(nest); // cached; finalize needs the very same schedule
-    const auto& muts = schedule_;
+    pre_order_ = nest.pre_order(); // cached; finalize needs the very same schedule
 
     // make sure that we don't need to rehash later on
-    for (auto mut : muts)
-        if (auto lam = mut->isa<Lam>()) lam2bb_.try_emplace(lam, BB());
+    for (auto lam : schedule())
+        lam2bb_.try_emplace(lam, BB());
     auto old_size = lam2bb_.size();
 
     if (!root()->ret_var())
@@ -470,16 +473,14 @@ inline void Emitter::visit(const Nest& nest) {
     Scheduler new_scheduler(nest);
     swap(scheduler_, new_scheduler);
 
-    for (auto mut : muts) {
-        if (auto lam = mut->isa<Lam>()) {
-            curr_lam_ = lam;
-            if (lam != root() && !Lam::isa_basicblock(lam))
-                lam->blame(MIM_LL_BE "neither the entry nor a basic block of `{}`; it needs a phase that "
-                                     "removes higher-order functions first",
-                           root())
-                    .bail();
-            emit_epilogue(lam);
-        }
+    for (auto lam : schedule()) {
+        curr_lam_ = lam;
+        if (lam != root() && !Lam::isa_basicblock(lam))
+            lam->blame(MIM_LL_BE "neither the entry nor a basic block of `{}`; it needs a phase that "
+                                 "removes higher-order functions first",
+                       root())
+                .bail();
+        emit_epilogue(lam);
     }
 
     finalize();

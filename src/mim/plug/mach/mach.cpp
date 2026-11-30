@@ -3,10 +3,12 @@
 #include <mim/phase.h>
 #include <mim/plugin.h>
 
+#include "mim/plug/mach/close.h"
 #include "mim/plug/mach/emit.h"
 #include "mim/plug/mach/gen.h"
 #include "mim/plug/mach/isel.h"
 #include "mim/plug/mach/legalize.h"
+#include "mim/plug/mach/libcall.h"
 #include "mim/plug/mach/regalloc.h"
 #include "mim/plug/mach/schedule.h"
 
@@ -15,10 +17,12 @@ using namespace plug::mach;
 
 static void reg_phases(Flags2Phases& phases) {
     Phase::hook<legalize, Legalize>(phases);
+    Phase::hook<libcall, LibCall>(phases);
     hook<schedule, Schedule>(phases);
+    hook<plug::mach::close, Close>(phases);
     hook<spilling, Spilling>(phases);
     hook<constrain, Constrain>(phases);
-    hook<color, Color>(phases);
+    hook<regalloc, RegAlloc>(phases);
     hook<live, Live>(phases);
 }
 

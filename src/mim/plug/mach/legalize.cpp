@@ -33,11 +33,6 @@ nat_t field_offset(const Def* sigma, nat_t i) {
     sigma->blame("type `{}` has no static size or alignment", sigma).bail();
 }
 
-void check_addr_space(const App* app, const Def* a) {
-    if (auto l = Lit::isa(a); !l || *l != 0)
-        app->blame("native backend: address space `{}` of `{}` is not 0", a, app->axm()).bail();
-}
-
 } // namespace
 
 bool Legalize::is_value(const Def* args) {
@@ -64,6 +59,34 @@ const Def* Legalize::index(const Def* i) {
     return rewrite(i);
 }
 
+std::array<const Def*, 2> Legalize::rewrite_filter_body(Lam* old_lam, Lam* new_lam) {
+    auto body = RWPhase::rewrite_filter_body(old_lam, new_lam)[1];
+    if (auto br = Branch(body)) body = split(br.cond(), br.ff(), br.tt(), br.arg());
+    // A later rewrite must not inline a block into a wrapper of split(), which would duplicate its edges.
+    return {new_world().lit_ff(), body};
+}
+
+const Def* Legalize::split(const Def* cond, const Def* ff, const Def* tt, const Def* arg) {
+    auto& w = new_world();
+    if (auto bit2 = Axm::isa<core::bit2>(cond);
+        bit2 && (bit2.id() == core::bit2::or_ || bit2.id() == core::bit2::and_)) {
+        auto [a, b] = bit2->args<2>();
+        auto rest   = w.mut_con(arg->type());
+        // Each edge gets its own wrapper, so no critical edge arises.
+        auto wrap = [&](const Def* f) {
+            auto eta = w.mut_lam(f->type()->as<Pi>());
+            return eta->set(false, w.app<false>(f, eta->var()));
+        };
+        if (bit2.id() == core::bit2::or_) {
+            rest->set(false, split(b, ff, wrap(tt), rest->var()));
+            return split(a, rest, wrap(tt), arg);
+        }
+        rest->set(false, split(b, wrap(ff), tt, rest->var()));
+        return split(a, wrap(ff), rest, arg);
+    }
+    return w.app(w.select(cond, tt, ff), arg);
+}
+
 const Def* Legalize::rewrite_imm_Lit(const Lit* lit) {
     if (lit->type()->isa<Nat>()) return new_world().lit_nat(lit->get());
     return RWPhase::rewrite_imm_Lit(lit);
@@ -87,6 +110,12 @@ const Def* Legalize::rewrite_imm_Extract(const Extract* ex) {
 const Def* Legalize::rewrite_imm_App(const App* app) {
     auto& w = new_world();
     if (Axm::isa<core::Ptr>(app)) return w.type_i64();
+
+    // A `Nat` that a type computes stays a `Nat`, which no C function takes.
+    if (auto decl = app->callee()->isa_mut<Lam>(); decl && !decl->is_set())
+        for (auto arg : app->args())
+            if (auto a = rewrite(arg); a->type()->isa<Nat>() && !Lit::isa(a))
+                arg->blame("native backend: argument `{}` of `{}` is no value", arg, decl).bail();
 
     if (auto lea = Axm::isa<mem::lea>(app)) {
         auto [p, i]    = lea->args<2>();

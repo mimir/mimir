@@ -26,6 +26,7 @@ extern lam _default_compile (): compile.Phase =
             compile.phases tt (
                 compile.beta_red,
                 compile.eta_conv,
+                mem.sink_args,
             ),
             mem.heap2stack,
             mem.seo,
@@ -97,7 +98,8 @@ extern lam _default_compile (): compile.Phase =
         // prepare codegen
         optimize,
         compile.dispatch_normalize,
-        compile.ret_wrap,
+        compile.cond "ll" compile.ret_wrap,
+        compile.cond "nvptx" compile.ret_wrap,
         mem.free_locals,
         mem.alloc2malloc_repl,
         compile.named "refly.remove_dbg_repl",
@@ -108,25 +110,34 @@ extern lam _default_compile (): compile.Phase =
         compile.named "nvptx.emit",
 
         // x86
-        compile.cond "x86" (compile.named "ll.drop_hints"),
-        compile.cond "x86" mem.add_mem,
-        compile.cond "x86" core.legalize_dyn_idx,
-        compile.cond "x86" (compile.named "mach.legalize"),
-        compile.named "x86.isel",
-        compile.cond "x86" (compile.named "mach.schedule"),
-        compile.cond "x86" (compile.named "mach.spilling"),
-        compile.cond "x86" (compile.named "mach.constrain"),
-        compile.cond "x86" (compile.named "mach.color"),
-        compile.named "x86.emit",
+        compile.cond "x86" (
+            compile.phases ff (
+                compile.named "ll.drop_hints",
+                compile.named "mach.libcall",
+                mem.add_mem,
+                core.legalize_dyn_idx,
+                compile.named "mach.legalize",
+                compile.named "x86.isel",
+                compile.named "mach.schedule",
+                compile.named "mach.close",
+                compile.named "mach.regalloc",
+                compile.named "x86.emit",
+            )
+        ),
 
         // arm
-        compile.cond "arm" (compile.named "ll.drop_hints"),
-        compile.cond "arm" mem.add_mem,
-        compile.cond "arm" core.legalize_dyn_idx,
-        compile.cond "arm" (compile.named "mach.legalize"),
-        compile.named "arm.isel",
-        compile.cond "arm" (compile.named "mach.schedule"),
-        compile.cond "arm" (compile.named "mach.spilling"),
-        compile.cond "arm" (compile.named "mach.color"),
-        compile.named "arm.emit",
+        compile.cond "arm" (
+            compile.phases ff (
+                compile.named "ll.drop_hints",
+                compile.named "mach.libcall",
+                mem.add_mem,
+                core.legalize_dyn_idx,
+                compile.named "mach.legalize",
+                compile.named "arm.isel",
+                compile.named "mach.schedule",
+                compile.named "mach.close",
+                compile.named "mach.regalloc",
+                compile.named "arm.emit",
+            )
+        ),
     );

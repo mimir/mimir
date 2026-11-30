@@ -6,7 +6,7 @@
 ///
 /// The instruction-selection rules of the `arm` backend.
 /// `gen` writes them as C++ that the `arm` plugin compiles in, so the compiler itself never loads this plugin.
-/// AArch64 is three-address, and the emitter materializes a literal operand where the encoding has no immediate, so every hole is a register.
+/// AArch64 is three-address, and the emitter materializes a literal operand where the encoding has no immediate, so every hole is a register or a `Zx`.
 ///
 /// ## Dependencies
 ///
@@ -16,6 +16,14 @@ import compile;
 import mem;
 plugin mach;
 import arm;
+///
+/// ## Operand Markers
+///
+/// ### zx
+///
+/// `x` in a register that holds it zero-extended, which `mach.zext` reads as a wider value; a rhs `zx e` yields one.
+///
+axm zx: {s: Nat} → Idx s → Idx s;
 ///
 /// ## Commutativity
 ///
@@ -68,28 +76,37 @@ lam narrows (s d: Nat): Bool = core.ncmp.l (rank d, rank s);
 lam widens (s d: Nat): Bool = core.ncmp.l (rank s, rank d);
 rule trunc      {s: Nat} {d: Nat} (x: Idx s): core.conv.u d x        when narrows (s, d) => arm.trunc d x;
 rule strunc     {s: Nat} {d: Nat} (x: Idx s): core.conv.s d x        when narrows (s, d) => arm.trunc d x;
-rule zext       {s: Nat} {d: Nat} (x: Idx s): core.conv.u d x        when widens (s, d)  => arm.zext d x;
+rule zext       {s: Nat} {d: Nat} (x: Idx s): core.conv.u d x        when widens (s, d)  => mach.zext d (zx x);
 rule sext       {s: Nat} {d: Nat} (x: Idx s): core.conv.s d x        when widens (s, d)  => arm.sext d x;
 rule cast_trunc {s: Nat} {d: Nat} (x: Idx s): core.bitcast (Idx d) x when narrows (s, d) => arm.trunc d x;
-rule cast_zext  {s: Nat} {d: Nat} (x: Idx s): core.bitcast (Idx d) x when widens (s, d)  => arm.zext d x;
+rule cast_zext  {s: Nat} {d: Nat} (x: Idx s): core.bitcast (Idx d) x when widens (s, d)  => mach.zext d (zx x);
 ///
 /// ### Comparisons and Selects
 ///
 /// Each `icmp` takes the predicate and its condition code.
 /// `arm.csel`'s normalizer fuses a condition code into it, so a select on a comparison is one `cmp` and one `csel`.
+/// `arm.cmp` compares whole `w` registers, whose upper bits an `i8` or `i16` result of arithmetic leaves undefined, so a narrow comparison widens both operands first: as a `Zx` for an unsigned or equality predicate (`icmp_zx`), sign-extended for a signed one (`icmp_sx`).
 ///
-rule icmp (p: {s: Nat} → «2; Idx s» → Bool, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b) => c (arm.cmp (a, b));
+lam narrow (s: Nat): Bool = core.bit2.or 0 (core.ncmp.e (s, i8), core.ncmp.e (s, i16));
+lam wide (s: Nat): Bool = core.bit2.or 0 (core.ncmp.e (s, i1), core.bit2.or 0 (core.ncmp.e (s, i32), core.ncmp.e (s, i64)));
+let ICmp = {s: Nat} → «2; Idx s» → Bool;
+rule icmp    (p: ICmp, c: mach.Flags → Bool) {s: Nat} (a b: Idx s): p (a, b) when wide s   => c (arm.cmp (a, b));
+rule icmp_zx (p: ICmp, c: mach.Flags → Bool) {s: Nat} (a b: Idx s): p (a, b) when narrow s => c (arm.cmp (mach.zext i32 (zx a), mach.zext i32 (zx b)));
+rule icmp_sx (p: ICmp, c: mach.Flags → Bool) {s: Nat} (a b: Idx s): p (a, b) when narrow s => c (arm.cmp (arm.sext i32 a, arm.sext i32 b));
+lam ucmps (p: ICmp, c: mach.Flags → Bool) = (icmp (p, c), icmp_zx (p, c));
+lam scmps (p: ICmp, c: mach.Flags → Bool) = (icmp (p, c), icmp_sx (p, c));
 anx let compares = (
-    icmp (core.icmp.e,  arm.cc.eq), icmp (core.icmp.ne,  arm.cc.ne), icmp (core.icmp.ul, arm.cc.cc), icmp (core.icmp.ule, arm.cc.ls),
-    icmp (core.icmp.ug, arm.cc.hi), icmp (core.icmp.uge, arm.cc.cs), icmp (core.icmp.sl, arm.cc.lt), icmp (core.icmp.sle, arm.cc.le),
-    icmp (core.icmp.sg, arm.cc.gt), icmp (core.icmp.sge, arm.cc.ge));
+    ucmps (core.icmp.e,  arm.cc.eq), ucmps (core.icmp.ne,  arm.cc.ne), ucmps (core.icmp.ul, arm.cc.cc), ucmps (core.icmp.ule, arm.cc.ls),
+    ucmps (core.icmp.ug, arm.cc.hi), ucmps (core.icmp.uge, arm.cc.cs), scmps (core.icmp.sl, arm.cc.lt), scmps (core.icmp.sle, arm.cc.le),
+    scmps (core.icmp.sg, arm.cc.gt), scmps (core.icmp.sge, arm.cc.ge));
 rule select {s: Nat} (x y: Idx s, c: Bool): (x, y)#c => arm.csel.ne (arm.cmp (c, 0_2), x, y);
 ///
 /// ### Loads and Stores
 ///
 /// `mach.legalize` has turned every pointer into an `I64` and every `mem.load` and `mem.store` into a `mach.load` and `mach.store`.
+/// A load yields a `Zx`, as `ldrb`/`ldrh`/`ldr w` clear the rest of the register.
 ///
-rule load  {s: Nat} (m: mem.M 0, p: I64):          mach.load (Idx s) (m, p) => arm.load s (m, p);
+rule load  {s: Nat} (m: mem.M 0, p: I64):          mach.load (Idx s) (m, p) => let (mm, v) = arm.load s (m, p); (mm, zx v);
 rule store (s: Nat, m: mem.M 0, p: I64, x: Idx s): mach.store (m, p, x)     => arm.store s (m, p, x);
 ///
 /// ### Floating Point
@@ -140,7 +157,7 @@ pub mod float
     /// A narrower integer converts through a `w` register.
     ///
     rule s2f_ext   (s: Nat) {pe: «2; Nat»} (x: Idx s):      math.conv.s2f pe x => arm.i2f i32 pe (arm.sext i32 x);
-    rule u2f_ext   (s: Nat) {pe: «2; Nat»} (x: Idx s):      math.conv.u2f pe x => arm.u2f i32 pe (arm.zext i32 x);
+    rule u2f_ext   (s: Nat) {pe: «2; Nat»} (x: Idx s):      math.conv.u2f pe x => arm.u2f i32 pe (mach.zext i32 (zx x));
     rule f2s_trunc (s: Nat) {pe: «2; Nat»} (x: math.F pe): math.conv.f2s s x  => arm.trunc s (arm.f2i pe i32 x);
     rule f2u_trunc (s: Nat) {pe: «2; Nat»} (x: math.F pe): math.conv.f2u s x  => arm.trunc s (arm.f2u pe i32 x);
     anx let conversions = (
@@ -158,8 +175,12 @@ rule fmov {pe: «2; Nat»} (x: math.F pe): x when mach.lit x => arm.fmov x;
 /// ### Non-Terminals
 ///
 /// A literal stays a literal operand; the emitter puts it into a register where the encoding has no immediate.
+/// A register becomes a `Zx` by `zero`, which folds a literal, and a `Zx` a register for free.
 ///
 rule mov (x: I64): x when mach.lit x => x;
+rule zero (s: Nat) (x: Idx s): x => zx (arm.zero x);
+rule unzx (s: Nat) (x: Idx s): zx x => x;
+anx let nonterminals = (zero i8, unzx i8);
 ///
 /// ## Instances
 ///

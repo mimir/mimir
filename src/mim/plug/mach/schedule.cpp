@@ -67,11 +67,10 @@ void Schedule::thread(Lam* lam) {
         lam->blame("{} backend: the body of continuation `{}` is no jump: `{}`", target_.name(), lam, lam->body())
             .bail();
 
-    push(Vars(lam->has_var()), Vars(lam->has_var()));
+    auto _ = scoped(Vars(lam->has_var()), Vars(lam->has_var()));
     if (i != n) chain(lam, i);
     auto filter = rewrite(lam->filter());
     auto body   = rewrite(lam->body());
-    pop();
     lam->unset()->set(filter, body);
 }
 
@@ -102,7 +101,7 @@ void Schedule::chain(Lam* lam, size_t i) {
                 auto a = old_arg->proj(k, j);
                 return target_.is_mem(a) ? m : rewrite(a);
             });
-            auto new_app = w.app(rewrite(app->callee()), w.tuple(args));
+            auto new_app = w.app(rewrite(app->callee()), args);
             if (target_.is_mem(new_app)) {
                 m = new_app;
             } else {

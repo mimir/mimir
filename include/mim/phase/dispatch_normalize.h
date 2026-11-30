@@ -7,12 +7,14 @@ namespace mim {
 
 /// Normalizes Dispatch%es: η-expands non-Lam targets so that every target of a `(t_0, ..., t_n)#index`
 /// jump table is a Lam, as later phases and the backends expect.
+/// Each occurrence of a target gets its own wrapper, so no target is reached twice from the same block.
+/// Its wrappers are η-redexes, so it runs after the last mim::EtaConv, which would reduce them again.
 class DispatchNormalize : public RWPhase {
 public:
     using RWPhase::RWPhase;
 
 private:
-    const Def* rewrite_mut_Lam(Lam*) final;
+    std::array<const Def*, 2> rewrite_filter_body(Lam*, Lam*) final;
     /// η-expands the targets of @p sw to Lam%s, recursively.
     const Def* normalize(Switch sw);
     const Def* eta_expand(const Def*);

@@ -1,11 +1,14 @@
 add_mim_plugin(mach
     SOURCES
+        close.cpp
         color.cpp
         constrain.cpp
         emit.cpp
         gen.cpp
         isel.cpp
+        layout.cpp
         legalize.cpp
+        libcall.cpp
         live.cpp
         liveness.cpp
         mach.cpp

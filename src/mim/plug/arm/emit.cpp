@@ -53,7 +53,7 @@ std::string name(size_t r, const Def* type) {
 class Emitter : public mach::Emitter {
 public:
     Emitter(std::ostream& os, Emit& emit, Lam* fun)
-        : mach::Emitter(mach::Target::of(emit.driver()), os, emit, fun) {}
+        : mach::Emitter(emit.target(), os, emit, fun) {}
 
 private:
     /// The frame address @p off bytes above `sp`, also while push_slot() moved `sp` down.
@@ -92,16 +92,24 @@ private:
     }
     void jmp(std::string_view label) final { line("b {}", label); }
     void branch_cc(size_t cc, std::string_view label) final { line("b.{} {}", ccs[cc], label); }
-    void branch_if(size_t r, std::string_view label) final { line("cbnz w{}, {}", r, label); }
-    void call_insn(std::string_view sym, const std::array<size_t, Target::Num_Classes>&) final { line("bl {}", sym); }
+    void branch_if(size_t r, std::string_view label, bool unless) final {
+        line("{} w{}, {}", unless ? "cbz" : "cbnz", r, label);
+    }
+    void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>>) final {
+        line("bl {}", sym);
+    }
     void spill(Src src, const Def*, size_t i) final {
         if (src.imm) return line("str {}, {}", operand(src.imm, 64, Scratch2), slot(i));
         line("str {}{}, {}", wide(src.reg.cls), src.reg.num, slot(i));
     }
     void reload(Reg dst, const Def*, size_t i) final { line("ldr {}{}, {}", wide(dst.cls), dst.num, slot(i)); }
+    /// Above `x29` are the caller's `x29` and `x30`, then the arguments in 8-byte slots (AAPCS64, not Apple's).
+    void load_arg(Reg dst, const Def*, size_t i) final {
+        line("ldr {}{}, [x29, #{}]", wide(dst.cls), dst.num, 16 + 8 * i);
+    }
     void slot_addr(size_t dst, size_t first, size_t) final;
     void prologue(std::ostream& os) final;
-    void epilogue() final;
+    void leave() final;
     std::string_view function_type() const final { return "%function"; }
 
     size_t pushed_ = 0;
@@ -167,14 +175,23 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         three("lsr", width(res->type()));
     else if (id == Annex::Base<sar>)
         three("asr", width(res->type()));
-    else if (id == Annex::Base<zext> || id == Annex::Base<sext>) {
-        auto ws   = width(x->type());
-        auto wd   = width(res->type());
-        auto rs   = use_reg(x);
-        auto rd   = def_reg(res);
-        auto mnem = id == Annex::Base<zext> ? "ubfx" : "sbfx";
+    else if (id == Annex::Base<sext>) {
+        auto ws = width(x->type());
+        auto wd = width(res->type());
+        auto rs = use_reg(x);
+        auto rd = def_reg(res);
         if (ws == 64) return move(Reg{rd}, Reg{rs});
-        line("{} {}, {}, #0, #{}", mnem, reg(rd, wd), reg(rs, wd), ws);
+        line("sbfx {}, {}, #0, #{}", reg(rd, wd), reg(rs, wd), ws);
+    } else if (id == Annex::Base<zero>) {
+        auto w  = width(x->type());
+        auto rs = use_reg(x);
+        auto rd = def_reg(res);
+        if (w < 32)
+            line("ubfx {}, {}, #0, #{}", reg(rd, 32), reg(rs, 32), w);
+        else if (w == 32)
+            line("mov {}, {}", reg(rd, 32), reg(rs, 32));
+        else
+            move(Reg{rd}, Reg{rs});
     } else if (id == Annex::Base<trunc>) {
         move(Reg{def_reg(res)}, Reg{use_reg(x)});
     } else if (id == Annex::Base<cmp>) {
@@ -292,13 +309,12 @@ void Emitter::prologue(std::ostream& os) {
         std::println(os, "\tstr {}{}, {}", wide(regs[i].cls), regs[i].num, at(8 * i));
 }
 
-void Emitter::epilogue() {
+void Emitter::leave() {
     auto regs = saved_regs();
     for (size_t i = 0; i != regs.size(); ++i)
         line("ldr {}{}, {}", wide(regs[i].cls), regs[i].num, at(8 * i));
     line("mov sp, x29");
     line("ldp x29, x30, [sp], #16");
-    line("ret");
 }
 
 } // namespace

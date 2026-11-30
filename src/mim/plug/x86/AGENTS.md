@@ -59,19 +59,19 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 - `x86.cc` and `x86.cmovcc` are families in hardware encoding order (`x86.cc.o` = 0, …, `x86.cc.g` = 15), so a code is a subtag rather than an operand: C++ compares `Axm::base()` and reads `Axm::sub()`.
 - `x86.cc.l: Flags → Bool` is `setcc` as a value and `jcc` as a branch condition.
-- `core.icmp` maps onto `x86.cc.<c> (x86.cmp (a, b))` for `e`, `ne`, `sl`, `sle`, `sg`, `sge`, `ul`, `ule`, `ug`, `uge`, and `mach.legalize` turns `core.ncmp` into the unsigned `core.icmp`: the rule family `icmp` of `x86_isel` takes the predicate and its condition code; the other predicates have no instance and are rejected for now.
+- `core.icmp` maps onto `x86.cc.<c> (x86.cmp (a, b))` for `e`, `ne`, `sl`, `sle`, `sg`, `sge`, `ul`, `ule`, `ug`, `uge`, and `mach.legalize` turns `core.ncmp` into the unsigned `core.icmp`: the rule family `icmp` of `x86_isel` takes the predicate and its condition code, and a literal is the immediate, as the `core.icmp` normalizer puts it right under the converse predicate; the other predicates have no instance and are rejected for now.
 
 ## Status
 
 The target-independent phases live in the plugin `mach` (`src/mim/plug/mach/`), shared with `../arm/`: isel, spilling, constrain, color, live, and the emitter's control flow (`mach::Emitter`).
-The plugin `mach` holds the machine-independent axioms (`Flags`, `Spill`, `in`, `slot`, `spill`, `reload`, `fpe`/`fok`, the float rule types and the families `float.arith`/`float.unary`, the guard `lit`), the rule generator `mach::Gen`, and the phases `mach.spilling`, `mach.constrain`, `mach.color`, and `mach.live`, which take `x86::Target` from `Driver::target` and read `-X x86:<arg>`; so loading `x86` together with `arm` is an error.
+The plugin `mach` holds the machine-independent axioms (`Flags`, `Spill`, `in`, `slot`, `spill`, `reload`, `fpe`/`fok`, the float rule types and the families `float.arith`/`float.unary`, the guard `lit`), the rule generator `mach::Gen`, and the phases `mach.spilling`, `mach.constrain`, `mach.regalloc`, and `mach.live`, which take `x86::Target` from `Driver::target` and read `-X x86:<arg>`; so loading `x86` together with `arm` is an error.
 `mach::Target` implements what `mach` determines (classes, `in`, the spill instructions); this plugin supplies `x86::Target` (`include/mim/plug/x86/target.h`: memory instructions, register file, ABI, constraints) and its instruction printing.
 Their diagnostics read `<backend> backend: …`.
 
 Done (on `feature/x86`):
 
-- `x86` plugin (`src/mim/plug/x86/`), with `mem.add_mem`, `core.legalize_dyn_idx`, and `mach.legalize` (each if `x86` is loaded), `x86.isel`, `mach.schedule`, `mach.spilling`, `mach.constrain`, `mach.color`, and `x86.emit` at the end of the default pipeline in `opt.mim`; by then no axiom pins a continuation's type, so every continuation has its `mem.M`.
-- `x86.mim`: `Addr` (`Base`, `Index`), `addr`, `scale_1`/`_2`/`_4`/`_8`, `index`, `lea`, `mov`, `rm`, `rm1`, `mr`, `load`, `store`, `add`, `sub`, `and`, `or`, `xor`, `imul`, `shl`, `shr`, `sar`, `movzx`, `movsx`, `trunc`, `cmp`, `test`, the condition-code families `cc` and `cmovcc`, `spill`, `reload`, `in` with the module `reg` of the register lets `x86.reg.rax` … `x86.reg.r15`, plus the size predicates.
+- `x86` plugin (`src/mim/plug/x86/`), with `mem.add_mem`, `core.legalize_dyn_idx`, and `mach.legalize` (each if `x86` is loaded), `x86.isel`, `mach.schedule`, `mach.close`, `mach.regalloc`, and `x86.emit` at the end of the default pipeline in `opt.mim`; by then no axiom pins a continuation's type, so every continuation has its `mem.M`.
+- `x86.mim`: `Addr` (`Base`, `Index`), `addr`, `scale_1`/`_2`/`_4`/`_8`, `index`, `lea`, `mov`, `rm`, `rm1`, `mr`, `load`, `store`, `add`, `add3` (an untied `add` emitted as `leal`/`leaq`, which isel picks where `add` would need a copy), `rsub` (`a - b` tied to `b`) and `imul3` (`imul $b, a, r`), which only `mach.constrain` introduces, `sub`, `and`, `or`, `xor`, `imul`, `shl`, `shr`, `sar`, `movzx`, `movsx`, `trunc`, `cmp`, `test`, the condition-code families `cc` and `cmovcc`, `spill`, `reload`, `in` with the module `reg` of the register lets `x86.reg.rax` … `x86.reg.r15`, plus the size predicates.
   For floating point it adds the module `xmm` of `x86.xmm.xmm0` … `xmm15`, `fmov` (a literal from the constant pool), `fload`/`fstore`, `fadd`/`fsub`/`fmul`/`fdiv`, `fsqrt`/`fabs`, the family `fcmp` in the order of `math.cmp`, `fsel`, and `i2f`/`u2f`/`f2i`/`f2u`/`f2f`.
 - `core.legalize_dyn_idx` turns each `Idx n` with a dynamic `n` into `I64`, ignoring the modulus as `ll` does; it must run after the last specialization, which is why it sits here and not in `core.legalize_idx`.
 - `mach.legalize` (`src/mim/plug/mach/legalize.cpp`) runs after `ll.emit`, right before `x86.isel`, and turns every `Nat` value and every pointer into an `I64`, so isel only sees register types.
@@ -91,49 +91,69 @@ Done (on `feature/x86`):
   So do `cmp`/`test` and `cc`, since flags are no register value: each consumer recomputes them right before itself, so at most one flags value is live and nothing clobbers it before its consumer.
   Instructions that `Scheduler::smart` hoists into a block are appended after that block's own ones, i.e., after the condition of its branch; so `chain()` appends a fresh `cmp`/`cc` for the branch at the very end.
   A continuation without a `mem.M`, a direct-style function with one, and a continuation whose body is no jump are errors.
-- `Liveness` (`mach::Liveness`, `src/mim/plug/mach/liveness.cpp`) is a side table over one scheduled function: blocks with their chains, predecessors and successors, live-in and live-out sets (path exploration per use), and MaxLive per register class (general-purpose, floating-point, flags; spill slots are class `Stack` and unbounded).
+- `mach.close` (`mach::Close`, `src/mim/plug/mach/close.cpp`) runs right after `mach.schedule`: every join, i.e., every block a jump passes control to, takes the values it uses but does not define as parameters, and every jump passes them.
+  A branch target or a return continuation has a single predecessor (EtaConv removed critical edges) and stays nested in it, as in Appel's CPS; since `mem.sink_args`, a branch target takes nothing but memory, and `mach.close` rejects anything else.
+  The parameters of a join are sorted by class, `mem.M` first, and a tuple parameter is split into its values, since the later phases handle parameters one position at a time; the signatures of the entry, externs, and return continuations stay as they are.
+  A return continuation with live-in values forwards them, together with its own parameters, to a closed version of itself, so a value lives across a call, and is bound to a callee-saved register, only up to the return continuation; otherwise a value live across one call also had to be callee-saved where it is merely an argument of the next.
+  It is the only place that iterates liveness to a fixed point.
+- `Liveness` (`mach::Liveness`, `src/mim/plug/mach/liveness.cpp`) is a side table over one scheduled function: blocks with their chains and the blocks their terminators jump to, in pre-order of the function's late Nest (`Nest(fun, Nest::Place::Late)`) with siblings in `Nest::Node::topo` order, each with its Nest Node and the block it is nested in, live-in and live-out sets by one backward pass in reverse (no predecessors), and MaxLive per register class (general-purpose, floating-point, flags; spill slots are class `Stack` and unbounded).
+  After `mach.close`, only a block with a single predecessor (a branch target, a return continuation, a `mach.constrain` segment) has live-in values; a live-in that the pass cannot see is an error (`is not closed over`).
   A value's class comes from its type: `math.F pe` is `Fpr`, `mach.Spill T` is `Stack`, `mach.Flags` is `Flags` (`mach::Target::cls`), everything else `Gpr`.
   A value is a non-memory result of a chain instruction or a non-memory parameter; a parameter is defined at block entry and a jump uses its arguments, so a parameter is never live-in.
   A branch on an `x86.cc` uses its flags; the `Bool` is a value only if something else uses it.
   `mach.live` prints it (`-X x86:live=<file>`) and is not part of the default pipeline.
-- `mach.spilling` (`mach::Spilling`, `src/mim/plug/mach/spilling.cpp`) brings MaxLive of the general-purpose class down to `k` (14 by default, `-X x86:k=<n>`) and then the floating-point class down to `k` (16 by default) in a second, independent pass over the function, per function and in place (Braun & Hack, CC 2009):
-  - Global next-use distances by a fixpoint over the CFG, plus `2^20` across an edge into a smaller loop depth; loops are natural loops over the dominator tree (Cooper, Harvey, Kennedy) of the block graph, since `Nest` misses closed blocks.
-  - `W_entry`: at a block whose predecessors are all processed, the candidates in a register at the end of all predecessors first, then those of some, by next use; otherwise (loop header) the candidates used in the loop first, then live-through ones only as far as the loop's MaxLive leaves room.
+- `mach.regalloc` (`mach::RegAlloc`, `src/mim/plug/mach/color.cpp`) runs the three steps below for one function after the other, callees first, so a caller is spilled and colored against the actual clobber set of a known callee.
+  Each `Liveness` builds the late Nest of the function as it is now, so the blocks the spiller replaced and the segments `constrain_fun` split off need no bookkeeping.
+  `mach.spilling` and `mach.constrain` run one step alone (ABI at every call) and are testing aids.
+- Spilling (`spill_fun`, `src/mim/plug/mach/spilling.cpp`) brings MaxLive of the general-purpose class down to `k` (14 by default, `-X x86:k=<n>`) and then the floating-point class down to `k` (16 by default) in a second, independent pass over the function, per function and in place (Braun & Hack, CC 2009):
+  - Global next-use distances as a summary per block at its end, plus `2^20` across an edge into a smaller loop depth: a block follows the blocks nested in it and the joins it jumps to forward (reverse `Nest::Node::topo`), and only a recursive SCC repeats until stable; loop depths come from the late `Nest`.
+  - `W_entry`: a block nested in the one block that jumps to it takes the candidates in a register at the end of that block; a join takes the candidates that all jumps to it pass in registers first, then those of some, by next use, as each jump counts what it passes in registers and all forward jumps come first in the walk; a loop header takes the candidates used in the loop first, then live-through ones only as far as the loop's MaxLive leaves room.
   - Per instruction: reload missing operands, `limit(W, k − extra)` (`div`/`idiv` need `rdx`), `limit(W, k − #defs)` after it; a call keeps at most `k − 9` general-purpose values across it (five callee-saved registers at `k = 14`) and no floating-point one, since every XMM register is caller-saved.
-  - A parameter of the entry, a return continuation, or a branch target, and a dead parameter, is always in a register; any other parameter outside `W_entry` becomes a memory φ of type `mach.Spill T`.
-  - A value is spilled right after its definition (or at its block's entry), and only if it is reloaded or flows into a memory φ; a literal flowing into a memory φ is spilled at the end of the predecessor.
+  - A parameter of the entry or a return continuation is always in a register, a dead one needs none; any other parameter outside `W_entry` becomes a memory φ of type `mach.Spill T`.
+  - Next-use distances flow from a jump's argument to the target's parameter.
+  - A value is spilled right after its definition (or at its block's entry), and only if it is reloaded or flows into a memory φ; a literal flowing into a memory φ is spilled before the jump.
   - A closed instruction is recomputed instead of reloaded.
-  - Coupling reloads go to the end of the predecessor.
-    EtaConv does not quite rule out critical edges: a hash-consed branch tuple can share one wrapper among several branches, so `mach.spilling` first gives each branch to such a target a fresh wrapper.
-  - Reloads give a value several definitions; SSA reconstruction (Braun et al., CC 2013, every block sealed, union-find for trivial φ removal) runs symbolically first, so each block whose signature changes is rebuilt as a new Lam exactly once with its memory φs and new φ parameters appended.
-  - `mach.spill`/`mach.reload` are pure instructions on the chain via `sched` for either class; `mach::Emitter` gives every `mach.Spill` value a stack slot of its own and has `x86.emit` turn them into stores and loads.
-- `mach.constrain` (`mach::Constrain`, `src/mim/plug/mach/constrain.cpp`) runs after `mach.spilling`: right before an instruction with a fixed operand (`div`'s dividend in `rax`, a shift count in `rcx`) or a two-address operand that stays live, the block jumps to a fresh continuation that takes these operands; the fixed copies are wrapped in `mach.in`.
+  - Coupling reloads go right before the jump; a nested block starts with a subset of what is in a register at the end of the block it is nested in, so it needs none.
+  - A reload is a new version within its block, and a jump passes the current one, so no SSA repair is needed; a nested block starts from the versions at the end of the block it is nested in.
+    Each block whose signature changes is rebuilt as a new Lam exactly once with its memory φs.
+  - `mach.spill`/`mach.reload` are pure instructions on the chain via `sched` for either class; `mach::Emitter` coalesces a memory φ with its argument into one stack slot unless their groups interfere, and has `x86.emit` turn them into stores and loads.
+- Constrain (`constrain_fun`, `src/mim/plug/mach/constrain.cpp`) runs after spilling: right before an instruction with a fixed operand (`div`'s dividend in `rax`, a shift count in `rcx`) or a two-address operand that stays live, the block jumps to a fresh continuation that takes these operands; the fixed copies are wrapped in `mach.in`.
   Likewise, right after an instruction with fixed results (`div`'s quotient in `rax` and remainder in `rdx`), the live ones go to a fresh continuation as `mach.in rax q`, `mach.in rdx r`, so a precolored live range ends at once; this costs no extra register, as the arguments die where the parameters are defined.
+  Before copying a tied operand that stays live, constrain asks `Target::untie` for an equivalent: x86 swaps a commutative operation whose other operand dies there, turns such a `sub (a, b)` into `rsub` (`neg b; add a, b`, tied to `b`), an `imul` by a literal into `imul3` (`imul $b, a, r`), and any other `add` into an `add3`; it also swaps one whose result replaces its other operand, a block parameter, at the block's jump (`lit/x86/emit_rotate.mim`).
+  This recovers what isel's copy charge misses for parameters; the spiller still counts the copy as an `extra` register, which is conservative.
   The table of fixed operands, tied operands, and fixed results is `x86::Target::constraint` (`src/mim/plug/x86/target.cpp`), shared with the spiller, the colorer, and `emit`.
+  Every operand of an instruction with clobbers is copied as well (`div`'s divisor, which must avoid `rdx`), so its restriction does not reach back to its definition, where the other values live then may hold every other register.
   `mach.spilling` counts these copies as `extra` registers; if an instruction would then need more than `k`, the operands to copy leave their registers at it instead and are reloaded at their next use.
-- `mach.color` (`mach::Color`, `src/mim/plug/mach/color.cpp`) runs after `mach.constrain`, per function and in place:
+- Coloring (`color_fun`, `src/mim/plug/mach/color.cpp`) runs after constrain, per function and in place:
   - It first drops chain instructions none of whose results is used (to a fixpoint), so a result without a use is one whose register its instruction implies (`div`'s remainder); and it sets every block's filter to `ff`, since rebuilding a jump must not inline its target (pruning can make both targets of a branch α-equal, and the World then folds the branch).
   - One PBQP per register class with 16 options: `rsp` and `rbp` are ∞ and callee-saved registers cost 1 in the general-purpose one, all XMM registers are caller-saved and reserved ones do not exist in the floating-point one.
     A dead parameter is no node.
     `-X x86:color-dot=<file>` writes each function's graph in Graphviz DOT format with the chosen options highlighted.
-  - Interference edges (∞ on the diagonal) between a definition and every value live after it or defined along with it; tie edges (∞ off the diagonal) between a two-address result and its tied operand; fixed operands and results are precolored (general-purpose only); clobbers are ∞ on the operands (`rdx` at `div`); values live across a call are ∞ on the nine caller-saved general-purpose registers or on all 16 XMM registers.
+  - Interference edges (∞ on the diagonal) between a definition and every value live after it or defined along with it; tie edges (∞ off the diagonal) between a two-address result and its tied operand; fixed operands and results are precolored (general-purpose only); clobbers are ∞ on the operands (`rdx` at `div`); values live across a call are ∞ on the nine caller-saved general-purpose registers or on all 16 XMM registers, or only on the clobber set of a known callee.
   - Copies are preferences: a jump argument and its parameter get an edge that costs 4 off the diagonal; entry parameters prefer their SysV argument registers (`rdi`…`r9`, `xmm0`…`xmm7`), call arguments theirs, a return continuation's parameter and a returned value prefer `rax`/`xmm0`.
-  - `rn_priority` is the node id, and nodes are created in block discovery order (which visits a dominator first) and within a block in definition order, so RN eliminates along a PEO.
+  - Nodes are created in the block order of `Liveness` (a pre-order of the late Nest, which visits a dominator first) and within a block in definition order, the reverse of a PEO; `rn_priority` reverses it, so RN decides an earlier definition first, and among values defined together (a block's parameters, an instruction's results) the one with the most ∞ options first.
+    With the order the other way round, a long-lived value was decided after the short-lived values defined during its life and found every register taken.
   - The rewrite wraps every use in `mach.in r v`, with `r` an XMM register for a `math.F pe` value; a whole tuple of values (a block's variable, or an instruction passed whole after η-reduction) is rebuilt from its wrapped projections.
-  - A checker then recomputes `Liveness` on the result, once per class, and verifies the invariants below; any violation is an error naming the values.
+  - One `Assign` rewrites both classes at once; a checker then recomputes `Liveness` on the result once and verifies the invariants below; any violation is an error naming the values.
 - `x86.load`/`x86.store` work on `mem.M 0`; `mach.legalize` rejects another address space.
-- `x86.emit` (`src/mim/plug/x86/emit.cpp`) writes GAS text in AT&T syntax to `<world>.s` (`-X x86:o=<file>`) on the registers of `mach.color`:
+- `x86.emit` (`src/mim/plug/x86/emit.cpp`) writes GAS text in AT&T syntax to `<world>.s` (`-X x86:o=<file>`) on the registers of `mach.regalloc`:
   - It walks each function's blocks with their chains from `Liveness` and reads "where does `v` live" off the `mach.in` nodes (plus the implied registers of fixed results); an operand that is no `mach.in` and no literal is an error.
   - Instructions use the registers directly; a two-address result is in the register of its tied operand, which `assert`s check.
   - A jump, a call (arguments into the SysV registers, then the result from `rax`/`xmm0` into the return continuation's parameter), a return (into `rax`/`xmm0`), and the entry (from the SysV registers into the parameters) are parallel copies: spill slots first via `push`/`pop` (memory φs, cycles included), then register moves in dependency order with `xchg` for cycles (three `xorps` for XMM ones), then immediates; a dead parameter receives nothing.
   - Flags are emitted where `mach.schedule` placed the `cmp`/`test`; `emit` tracks which result the flags hold and rejects a consumer whose flags something clobbered in between.
+    It keeps them across a fall-through into a block that reads them, as `mach.constrain` may split a block between a `cmp` and its `cmov` (`lit/x86/emit_cmov_split.mim`); a call clobbers them.
   - The frame is `rbp`-based: the callee-saved general-purpose registers that hold values are pushed after `rbp`, and spill slots and `mach.slot` areas follow, aligned so that `rsp` is a multiple of 16 at calls.
   - A float literal is a 16-byte-aligned constant in one `.rodata` pool per output file (`f64` uses both halves, `f32` the low one), loaded RIP-relative by `fmov`; `fabs` takes its mask from the same pool and `u2f`/`f2u` their 2^32.
   - A float comparison is `ucomiss`/`ucomisd` plus `setcc`; an unordered one sets ZF, PF, and CF, so `e`, `l`, `le`, `ug`, `uge`, and `une` need a `jnp` over a fixup, and `f`/`t` are a constant.
     Isel only produces `e` and `une` of these: `x86_isel` turns `l`/`le`/`ug`/`uge` into the converse `g`/`ge`/`ul`/`ule` of the swapped operands.
   - `fsel` tests the condition and branches around a `movaps`.
   - `i2f`/`f2i` are `cvtsi2ss`/`cvttss2si` at the operand's size; `u2f` from `i32` converts signed to `f64` and adds 2^32 after a `testl`/`jns`, then rounds once to `f32` if need be, `f2u` to `i32` converts to `i64` and truncates; `f2f` is `cvtss2sd`/`cvtsd2ss`.
-  - Blocks are laid out by chasing each block's last jump (a jump's target, a call's return continuation, a branch's else target or its trampoline's target) and fall through to the next block where possible.
+  - `mach::layout` (`src/mim/plug/mach/layout.cpp`) is the one place that schedules the blocks; the emitter only encodes jumps and branches against the next block.
+  - Blocks are laid out by chasing each block's last jump (a jump's target, a call's return continuation, a branch's else target) and fall through to the next block where possible.
+  - A block without instructions whose jump needs no moves is skipped: every jump, branch, and fall-through to it goes to its final target (`Layout::forward`).
+  - A branch whose then target comes next branches on the negated condition (`Target::negate_cc`, or `branch_if` with `unless`) to its else target.
+  - A loop whose header branches out of it and has exactly one latch, which can fall through to it, is rotated: the chain enters at the header's in-loop target, the latch comes right before the header, and the exit follows it; the loop is entered by a `jmp` to its header (`lit/x86/emit_rotate.mim`).
+  - Any other block that is only a test and a branch (`Layout::dup`) is emitted in place by each jump to it that cannot fall through, which saves a taken `jmp` per edge; a DFA state of `lit/regex/match_mail.mim` has one predecessor per edge, and rotating such states instead cost up to 45% (`lit/x86/emit_dup_test.mim`).
   - A non-power-of-two `trunc` is a `div` with `rax`, `rcx`, and `rdx` saved around it by `push`/`pop`, as nothing reserves them.
   - A non-external callee is emitted as a local function `<name>_<gid>`; an external declaration is called by its symbol.
 - `x86.cmovcc.l (f, x, y)` yields `y` if `l` holds, like `(x, y)#cond`.
@@ -141,7 +161,7 @@ Done (on `feature/x86`):
   An `Alt` points to its row directly, and a hole has the row's `rules::Want`, whose `Param`/`Lit` never convert; the row's `rules::Ty` is the non-terminal of the replacement.
   One instruction is one rule per operand form (`alu`, `rm`); a family that takes the operation names a row after the root of its lhs (`alu(core.wrap.add)`).
   The marker `x86_isel.reg_imm x` (`reg_sh` for a shift count) makes a hole `RegImm` (`RegSh`): `append` resolves it to `Imm` (`Sh`) for a literal that fits and to `Reg` otherwise, so the register and the immediate form are one rule.
-  A swap that only yields another match with an immediate (`Rewrite::imm_swaps`) is dropped when the match has none.
+  A swap whose operands differ only as `RegImm`/`RegSh` (`Rewrite::copy_swaps`) is kept only if it saves a copy, since the normalizers put a literal right already.
   A rule that maps a cover's memory (an `rm` rule) requires the availability of the root's holes at the load whose memory the replacement takes over (`holds`).
   `root_of` says which rules a Def is a root for: those of its axiom if some rule has it as root, those of `0` if it is an Extract at a dynamic index; every other Def is no node.
   The generator puts the rules of a root next to each other and indexes them in `rules::roots`; a matcher does not check the root's axiom again.
@@ -151,7 +171,10 @@ Done (on `feature/x86`):
   `match` tries every rule with the Def's root; an operand of a node is a projection of its argument; an inner node must be `sole` (its value and its parent's operand tuple have no other user).
   A match is an `Alt` with typed `Demand`s on the operands and the inner nodes it covers (`Cover`).
   `ISel::analyze()` builds the PBQP generically from that: every operation with a match is a node, inner alternatives are the classes of covers with equal demands (resolved bottom-up), edges price `conv` between rule type and hole type, and all-zero edges are left out.
-  Conversions are rules of `x86_isel` whose lhs is all of their meta variables (`rules::conversions`: `base` makes a register an `x86.Base`, `lea` an address a register, `scale1`/`unscale` a register a `Scaled` and back, and under the guard `mach.lit x` a literal `abs` an absolute address and `mov` a register); `rules::Chains` takes the cheapest chain between any two non-terminals at compile time (`rules::chains`), `conv` prices a hole by it, and `convert` replays it.
+  A `Zx` is a register whose bits above its size are zero, so the no-instruction view `mach.zext d v` reads it at a wider size: a load and `mov` yield one, as `emit` zero-extends them, `x86.zero` (`movzbl r, r`) makes one, and it is a register for free.
+  A hole under the marker `x86_isel.zx` wants a `Zx` (`mul8`, `udiv8`, `rem8`, `select8`, `zext`), so a load with several users serves each widening without a `movzx`; a `Zx` hole rides on edges like any conversion, unlike a fold, which needs a sole load (`lit/x86/emit_zx.mim`).
+  Since conversion chains ignore sizes, a direct `Lit → Reg` `mov` stays next to `movz`: without it, `abs` then `lea` tie with it and win.
+  Conversions are rules of `x86_isel` whose lhs is all of their meta variables (`rules::conversions`: `base` makes a register an `x86.Base`, `lea` an address a register, `scale1`/`unscale` a register a `Scaled` and back, under the guard `mach.lit x` a literal `abs` an absolute address and `mov`/`movz` a register/`Zx`, and `zero`/`unzx` a register a `Zx` and back); `rules::Chains` takes the cheapest chain between any two non-terminals at compile time (`rules::chains`), `conv` prices a hole by it, and `convert` replays it.
   A literal operand or a literal replacement is `Ty::Lit` and fills `Imm`/`Sh` as it is; `key` lets the value projection of any memory operation stand for it.
   The `x86.addr` normalizer folds a literal base into the displacement if the sum fits (else it moves it into a register), and the `x86.lea` normalizer reduces `addr (0, b)` to `b` and `addr (d, 0)` to `d`.
   The rewrite is generic too: a root alternative's rule builds the replacement, `hole` converts an operand's replacement from its rule's non-terminal to the hole's type, and an inner node defers to the root of its match.
@@ -170,38 +193,37 @@ Done (on `feature/x86`):
   `mr` folds a store right behind the load (the load's memory has no other user) of an operation on the loaded value to the same address into `x86.mr f (m, addr, b)` (`op addr, r/imm`; not `imul`).
   `cmp`/`test` do not fold since `mach.schedule` rematerializes them per consumer, and `div` does not since `cltd` clobbers the index register.
 - `x86.div`/`idiv` yield quotient and remainder as a pair, so a quotient and a remainder of the same operands share one instruction; `mach.slot n` reserves `n` frame bytes on the `mem.M` chain; `trunc` to a non-power-of-two size is an unsigned remainder.
-- The rules `mul8`, `div8`, `rem8`, and `select8` widen 8-bit operations to `i32` (`movzx`/`movsx`, the instruction, `trunc`), since `imul`, `div`, `idiv`, and `cmovcc` have no 8-bit form.
+- The rules `mul8`, `udiv8`/`sdiv8`, `rem8`, and `select8` widen 8-bit operations to `i32` (a `Zx` view or `movsx`, the instruction, `trunc`), since `imul`, `div`, `idiv`, and `cmovcc` have no 8-bit form.
 - A select is `cmovcc.ne (test (c, c), x, y)`; `x86.cmovcc`'s normalizer turns it into `cmovcc.l (f, x, y)` if `c` is `cc.l f`, so a `cmp` feeding a `setcc` and a `cmov` stays one.
 - `core.nat.sub` saturates as `cmovcc.b (cmp (a, b), sub (a, b), mov 0)` via the select rule, and `core.rem` puts its divisor into a register with one closed rule per size, since `x86.mov`'s result type only folds for a literal size.
-- Tests: `lit/x86/types.mim`, `lit/x86/isel.mim` (with `-o` round-trip), `lit/x86/isel_imul8.mim`, `lit/x86/isel_nlogic.mim`, `lit/x86/isel_mr_shared.mim`, `lit/x86/isel_index_shared.mim` (a shared scaled index), `lit/x86/isel_index_shl.mim`, `lit/x86/isel_disp_shared.mim` (look-through), `lit/x86/isel_abs.mim` (literal addresses), `lit/x86/isel_addr.mim` (merged offsets), `lit/x86/isel_rules.mim` (the generated C++), `lit/x86/isel_select.mim`, `lit/x86/isel_lea.mim` (an `add` that would need a copy), `lit/x86/isel_slot.mim`, `lit/x86/isel_slot_dyn.mim` (a dynamic size is an error), `lit/mach/legalize_index.mim`, `lit/x86/conv_fold.mim`, `lit/x86/addr_fold.mim`, `lit/x86/emit_run.mim`, `lit/x86/emit_nat.mim` (the `Nat` lowering of `mach.legalize`), `lit/x86/emit_cf.mim` (loop with a parameter swap, recursion), `lit/x86/emit_addr.mim` (folded address modes), `lit/x86/emit_rmw.mim` (`rm`/`mr`), `lit/x86/emit_pbqp.mim` (competing folds), `lit/x86/sched.mim`, `lit/x86/sched_join.mim` (one placement in the dominator), `lit/x86/sched_loop.mim` (hoisting), `lit/x86/sched_remat.mim`, `lit/x86/sched_closed_tuple.mim`, `lit/x86/sched_no_mem.mim`, `lit/x86/sched_no_chain.mim`, `lit/x86/live_loop.mim`, `lit/x86/live_call.mim`, `lit/x86/size_imul8.mim`, `lit/x86/size_add5.mim`, `lit/x86/spill_loop.mim` (live-through values spilled outside the loop), `lit/x86/spill_phi.mim` (memory φ), `lit/x86/spill_ssa.mim` (new φ for a reloaded value), `lit/x86/spill_call.mim` (callee-saved limit), `lit/x86/spill_float.mim` (a float across a call), `lit/x86/constrain.mim` (also at `k = 3`), `lit/x86/color.mim` (fixed results, a value across a call; also at `k = 3`), `lit/x86/isel_float.mim` (the float rules, with `-o` round-trip), `lit/x86/emit_float.mim` (float arguments and the pool), `lit/x86/emit_float_cmp.mim` (NaN semantics of every predicate kind, two fixups), `lit/x86/emit_float_unary.mim` (abs, sqrt, div, select, `f2f`), `lit/x86/emit_float_u2f.mim` (unsigned conversion, single rounding to `f32`), `lit/x86/emit_float_spill.mim` (a float `mach.spill`/`mach.reload` pair in the assembly), `lit/x86/emit_float_rm.mim` (folded float loads into arithmetic, `ucomiss`, a conversion, and `sqrt`); `lit/x86/emit_cf.mim` also runs at `k = 3`.
+- Tests: `lit/x86/types.mim`, `lit/x86/isel.mim` (with `-o` round-trip), `lit/x86/isel_imul8.mim`, `lit/x86/isel_nlogic.mim`, `lit/x86/isel_mr_shared.mim`, `lit/x86/isel_index_shared.mim` (a shared scaled index), `lit/x86/isel_index_shl.mim`, `lit/x86/isel_disp_shared.mim` (look-through), `lit/x86/isel_abs.mim` (literal addresses), `lit/x86/isel_addr.mim` (merged offsets), `lit/x86/isel_rules.mim` (the generated C++), `lit/x86/isel_select.mim`, `lit/x86/isel_lea.mim` (an `add` that would need a copy), `lit/x86/isel_slot.mim`, `lit/x86/isel_slot_dyn.mim` (a dynamic size is an error), `lit/mach/legalize_index.mim`, `lit/mach/close_shared_target.mim` (a branch target that is also a jump target), `lit/x86/conv_fold.mim`, `lit/x86/addr_fold.mim`, `lit/x86/emit_run.mim`, `lit/x86/emit_nat.mim` (the `Nat` lowering of `mach.legalize`), `lit/x86/emit_cf.mim` (loop with a parameter swap, recursion), `lit/x86/emit_branch_or.mim` (short-circuited `or`/`and` branches), `lit/x86/emit_cmp_swap.mim` (a literal left operand under every converse predicate), `lit/x86/emit_add3.mim` (an 8-bit `add` that would need a copy), `lit/x86/emit_rotate.mim` (a rotated loop entered by a jump to its test), `lit/x86/emit_dup_test.mim` (a test with two latches duplicated into each), `lit/x86/emit_rsub.mim` (a `sub` that overwrites its dying subtrahend), `lit/x86/emit_imul3.mim` (an `imul` by a literal whose operand stays live), `lit/x86/emit_narrow.mim` (8-bit arithmetic in 32-bit registers), `lit/x86/emit_zx.mim` (a load with several users widened without a `movzx`), `lit/x86/emit_cmov_split.mim` (flags across a constrain split), `lit/x86/emit_addr.mim` (folded address modes), `lit/x86/emit_rmw.mim` (`rm`/`mr`), `lit/x86/emit_pbqp.mim` (competing folds), `lit/x86/sched.mim`, `lit/x86/sched_join.mim` (one placement in the dominator), `lit/x86/sched_loop.mim` (hoisting), `lit/x86/sched_remat.mim`, `lit/x86/sched_closed_tuple.mim`, `lit/x86/sched_no_mem.mim`, `lit/x86/sched_no_chain.mim`, `lit/x86/live_loop.mim`, `lit/x86/live_call.mim`, `lit/x86/size_imul8.mim`, `lit/x86/size_add5.mim`, `lit/x86/spill_loop.mim` (live-through values spilled outside the loop), `lit/x86/spill_phi.mim` (memory φ of branch targets), `lit/x86/spill_ssa.mim` (a reloaded value passed on), `lit/x86/spill_call.mim` (callee-saved limit), `lit/x86/spill_float.mim` (a float across a call), `lit/x86/constrain.mim` (also at `k = 3`), `lit/x86/color.mim` (fixed results, a value across a call; also at `k = 3`), `lit/x86/emit_ipra.mim` (a known callee's own parameter register and clobber set), `lit/x86/emit_ipra_float.mim` (a double in a register across known calls), `lit/x86/emit_stack_args.mim` (incoming stack arguments of both classes, called from C; outside the k sweep, as its entry needs eight registers), `lit/tensor/fc_exec.mim`, `free_temps.mim`, and `reduce_exec.mim` (run natively against their drivers: tuple parameters, values across chains of libm calls, dead loop-carried values), `lit/x86/isel_float.mim` (the float rules, with `-o` round-trip), `lit/x86/emit_float.mim` (float arguments and the pool), `lit/x86/emit_float_cmp.mim` (NaN semantics of every predicate kind, two fixups), `lit/x86/emit_float_unary.mim` (abs, sqrt, div, select, `f2f`), `lit/x86/emit_float_u2f.mim` (unsigned conversion, single rounding to `f32`), `lit/x86/emit_float_spill.mim` (a float `mach.spill`/`mach.reload` pair in the assembly), `lit/x86/emit_float_rm.mim` (folded float loads into arithmetic, `ucomiss`, a conversion, and `sqrt`), `lit/mach/libcall.mim` (libm calls in both formats), `lit/mem/strlen.mim` (`mem.strlen` as a call of `strlen`), `lit/mem/malloc_load_store.mim` and `lit/mem/alloc.mim` (`malloc`/`free`); `lit/x86/emit_cf.mim` also runs at `k = 3`.
 
-Known gaps and bugs, as of 2026-11-23.
+Known gaps and bugs, as of 2026-11-29.
 
 Open bugs and risks (wrong code or a crash is possible, or only a later check catches it):
 
 - `x86.reg`, `x86.cc`, and `x86.cmovcc` have to stay in hardware encoding order, and nothing checks it: C++ reads registers and condition codes off the subtag (`encoding`, `emit`'s mnemonic table, `normalize_cmovcc`'s `cc` ↦ `cmovcc`), so a reordering silently emits wrong registers or conditions while a register's Mim value stays as written.
-- A use of a fixed-result tuple as a whole (`div`'s `insn#1` instead of its projections) bypasses `mach.constrain`'s post-split: `Subst` maps the projections to the new continuation's parameters, but `insn#1` itself to the new instruction's, so that use would see `rax`/`rdx` past the split; untested, `mach.color`'s checker would report it.
+- A use of a fixed-result tuple as a whole (`div`'s `insn#1` instead of its projections) bypasses `mach.constrain`'s post-split: `Subst` maps the projections to the new continuation's parameters, but `insn#1` itself to the new instruction's, so that use would see `rax`/`rdx` past the split; untested, `mach.regalloc`'s checker would report it.
 - A two-address instruction whose tied operand is a literal (`sub (5, x)`) has no tie (`Target::constraint` drops it), so nothing keeps the result out of the other operand's register; `emit` rejects the literal ("needs an `x86.mov`"), and isel must never produce it.
-- `emit` checks two-address results only with `assert`s, so a release build relies on `mach.color`'s checker.
+- `emit` checks two-address results only with `assert`s, so a release build relies on `mach.regalloc`'s checker.
 - PBQP coloring has no fallback: an infeasible solution is an error naming the conflicting values.
   Chordality plus the PEO priority rules this out for unconstrained values, but precolored values and the ∞ entries for clobbers and calls void that guarantee in theory.
 - `emit`'s flags tracking turns a clobbered flags value into a compile error; it can still happen where two `cmovcc`s share one hash-consed `cmp` copy (the memoization noted below under *Scheduling*) and a flag-clobbering instruction lands between them.
-- `prune` in `mach.color` drops a dead `load`, which removes a possible fault; volatile accesses are not modeled.
+- `prune` in `mach.regalloc` drops a dead `load`, which removes a possible fault; volatile accesses are not modeled.
 - `prune` sets every block's filter to `ff` for good, so backend dumps show η-wrappers without their `tt` filter.
-- The two spilling passes rewrite one function in sequence, and the second maps the other class' live-ins to the defs the first built; running one class again on its own output would leave those defs dangling.
 
 Scheduling:
 
 - Placement and order ignore register pressure: hoisting lengthens live ranges and the order within a block is plain topological.
-- The branch condition copied to the end of a block (see `mach.schedule` above) leaves a dead copy behind, which only `mach.color`'s pruning removes.
+  So `i + 1` can come before `s + i` in a loop latch, which keeps `i` alive past it and costs a `lea` and a move instead of an in-place `add` (`lit/x86/emit_rotate.mim`).
+- The branch condition copied to the end of a block (see `mach.schedule` above) leaves a dead copy behind, which only `mach.regalloc`'s pruning removes.
 - A closed instruction below a shared non-instruction Def (a tuple, an `x86.addr`) is rematerialized once per continuation only, and a copy can end up unused on the chain.
 - Rematerializing flags per consumer keeps the operands of a `cmp`/`test` live up to its last consumer.
   Two `cmovcc`s that differ only in the condition code share their operand tuple, and with it one copy of the `cmp` (the same memoization as for closed instructions).
+- In a target `t_k` of a dispatch `(t_0, …, t_n)#c`, `c` is `k`, but nothing propagates that, so a `select` on `c` that several targets share is placed before the branch as a `cmovcc`.
+  On a loop index this makes the next load's address depend on the loaded data (`lit/regex/match_mail.mim` ran 2.2× slower); `dfa2matcher` now jumps through a per-edge `take` continuation, but the general fix is open.
 - `mem.add_mem` places a memory operation with `Scheduler::late`, so sibling continuations share it; a closed one (a placeholder memory and constant operands) has no registered uses and still goes to its first user only.
   Run before `affine.For` is lowered, a continuation that an unpinned caller passes to a pinned function gains a `mem.M` the callee's type does not have.
-- EtaConv does not rule out critical edges: a hash-consed branch tuple used by several branches shares its η-wrappers, so such a wrapper has several predecessors (`lit/regex/match_mail.mim`).
-  Rewriting the shared tuple is memoized, so EtaConv would have to rebuild branch tuples per App.
-  Until then, `mach.spilling` splits these edges itself; any other phase that assumes no critical edges has to do the same.
 
 Spilling:
 
@@ -210,30 +232,39 @@ Spilling:
 - A `trunc` to a non-power-of-two size (a `div` in `emit`) has no constraint and no `extra` registers; `emit` saves `rax`, `rcx`, and `rdx` around it with `push`/`pop` instead.
 - Calls are modeled only as "at most `k − 9` values live across"; all arguments must be in registers at the call, and nothing reloads an argument directly into its argument register.
 - A call keeps no floating-point value in a register, since every XMM register is caller-saved: a float alive across a call costs a slot even at `k = 16`.
-- More register arguments or operands than `k` at a function entry, a return continuation, a call, or an instruction is an error, not a fallback: at `k < 6`, a function or call with six arguments fails, and at `k = 2` a `div` (three registers) fails; three allowlist programs hit the latter.
-- Every parameter of a branch target stays in a register, since both targets share one argument tuple; so the branch forces all its arguments into registers.
-- A dead parameter takes a register at its block's entry in the spiller's count (if its argument is not in a register, the jump passes a literal `0`), although `mach.color` gives it none and `emit` copies nothing into it.
+- A function's parameters beyond the argument registers arrive on the stack, and `Emitter::load_arg` loads them at the entry (`16(%rbp)` and up, one 8-byte slot each in parameter order across both classes), so they still count as registers there.
+- More register arguments or operands than `k` at a function entry, a return continuation, a call, or an instruction is an error, not a fallback: at `k < 6`, a function or call with six arguments fails, and at `k = 2` a `div` (three registers) fails; three allowlist programs hit the latter, and `lit/tensor/fc_exec.mim`, `free_temps.mim`, and `reduce_exec.mim` fail at `k = 2` for their parameters or a `div`.
+- A dead parameter takes neither a register nor a slot, and a jump passes it a literal `0`, so its argument does not stay live for it; a value that a loop only carries around is such a parameter.
 - A literal flowing into a memory φ is spilled as an immediate store; a 64-bit literal beyond `i32` needs a `mov` first, which nothing inserts, so `emit` rejects it.
 - Loop exits are detected by comparing loop depths, so an edge between two sibling loops of equal depth gets no penalty.
-- An irreducible block is initialized like a loop header without a loop body, so it admits live-through values up to `k`.
+- An irreducible loop takes the MaxLive of all its blocks, as its headers form one SCC of siblings in the late `Nest`.
 - Admitting live-through values at a loop header uses the loop's MaxLive before spilling, which can still force a reload at the end of the latch.
-- The spiller computes its own dominators and natural loops because `Nest` misses closed blocks; these should eventually come from one place.
+- The spiller computes no CFG and keeps no predecessors: it walks the blocks in the order of `Liveness`, takes loop headers, depths, membership, and the block a block is nested in from the Nest, and summarizes next uses backward and registers passed forward per jump target.
+- A closed `Cn` without a return continuation is a function of its own and builds its own frame.
+- At a call, the spiller keeps `k` minus the clobbered allocatable registers of a class: the caller-saved ones at an ABI call (`k − 9` general-purpose values, no float), only the clobber set of a known callee (`lit/x86/emit_ipra_float.mim` keeps a double in an XMM register across two calls).
+  A known callee still returns in `rax`/`xmm0`.
 - Efficiency: one `Rewriter` per instruction, a linear scan per eviction, and loop bodies as vectors with linear membership tests.
-- Re-running `mach.spilling` on its own output is untested.
+- Re-running the spiller on its own output is untested.
 
 Coloring:
 
 - Copy costs are not weighted by loop depth, and the callee-saved penalty is paid per value instead of once per register and function.
 - An entry parameter prefers its SysV register and its jump target's parameter with the same cost, so which copy remains is arbitrary.
-- Entry parameters and a return continuation's parameter are not precolored but only prefer their ABI register, so `emit` copies them from the ABI registers (a parallel copy, like a jump).
-- `mach.color` builds `Liveness` three times per function (`prune`, the colorer, the checker), and the checker always runs.
+- Entry parameters of an ABI function and a return continuation's parameter are not precolored but only prefer their ABI register, so `emit` copies them from the ABI registers (a parallel copy, like a jump).
+- Coloring builds `Liveness` twice per function (both colorers share the one of `prune` unless it removed something, the checker gets a fresh one), and the checker always runs.
 
 Emission:
 
-- Every `Spill` value has a stack slot of its own: no slot coloring and no memory-φ coalescing, so a memory φ costs a `push`/`pop` per jump.
-- Block layout greedily chains each block's last jump; a branch whose then target takes parameters goes through a trampoline and always jumps to its else target.
-- Every function sets up `rbp`, even a leaf without slots, and every call sets `eax` to the number of XMM arguments, even for a non-variadic callee.
-- `x86.emit` handles neither switches with more than two targets, indirect calls, more than six arguments, nor `movsx`/`trunc` to non-power-of-two `Idx` sizes; it does not prefix symbols for Mach-O.
+- Memory φs are coalesced greedily in block order, but slots are not colored: two groups that never interfere still get two slots.
+- Block layout greedily chains each block's last jump and only picks a branch's polarity afterwards; nothing aligns blocks.
+- Rotation needs the header itself to end in the exit branch and exactly one latch; a header split by `mach.constrain` (a `div` or a shift by `cl` in the test) is neither rotated nor duplicated, and rotation still pays a `jmp` on each entry, which costs where an outer loop re-enters often (`match_mail`'s self-looping states: 2% more instructions, cycles unchanged).
+- Loop inversion of a loop that provably runs at least once (a do-while without a guard) is open: it would save a rotated loop's entry `jmp` and first test, which only matters for short loops re-entered often; `ll` gets it from LLVM's `LoopRotate`, and a DFA state's end-of-input test is never provable.
+  The cheap version is the `affine.For` lowering emitting a do-while where `begin < end` folds; a general phase pays off only with propagation of dominating branch conditions (see *Scheduling*), which would also cover guarded loops.
+  On the branch-dense loop of `lit/regex/match_mail.mim`, cycle counts swing by ±25% with code placement alone (Zen 5): aligning every label to 16 bytes made the fastest variant, aligning only backward-jump targets did not help.
+- `setcc`, `shr`/`sar`, and an 8- or 16-bit `rm` still write partial registers and merge with the stale upper bits; only a load, `mov`, and `x86.zero` yield a `Zx`.
+- Every function sets up `rbp`, even a leaf without slots, and every call of an ABI function sets `eax` to the number of XMM arguments, even for a non-variadic callee.
+- A known function still returns in the ABI's return register.
+- `x86.emit` handles neither switches with more than two targets, indirect calls, a call with more than six general-purpose or eight floating-point arguments (no outgoing stack arguments), nor `movsx`/`trunc` to non-power-of-two `Idx` sizes; it does not prefix symbols for Mach-O.
 
 Instruction selection:
 
@@ -242,11 +273,15 @@ Instruction selection:
 - `mach.legalize` rejects a memory operation in another address space than 0.
 - `isel` still emits size-check failures for non-register sizes (e.g. `core.wrap.add` on `Idx 5`); these need masking or a clear rejection.
 - An array index that `core.legalize_idx` narrowed is still reduced modulo its size in `mach.legalize` (an `and`, or a `div` for a size that is no power of two), although it is in range.
-- `malloc`/`free`, aggregate loads and stores, `bitcast` of unions or floats, and `core.mulrem` are not selected; `core.nat.div`/`rem` do not guard against zero like `ll`, and `mach.legalize` gives their `core.div` a `⊥` memory, since a `Nat` operation has none.
-- Floating point is `f32` and `f64` only: `math.F` of another format (`f16`, `bf16`, `nvtf32`, …), vector types, `math.arith.rem`, `math.extrema`, the transcendentals, and `is_finite` have no rule, and `fmov` rejects another format.
+- Aggregate loads and stores, `bitcast` of unions or floats, and `core.mulrem` are not selected; `core.nat.div`/`rem` do not guard against zero like `ll`, and `mach.legalize` gives their `core.div` a `⊥` memory, since a `Nat` operation has none.
+- Floating point is `f32` and `f64` only: `math.F` of another format (`f16`, `bf16`, `nvtf32`, …) and vector types have no rule, and `fmov` rejects another format.
+  `mach.libcall` turns the transcendentals, `pow`, `rt.cb`, `er`, `gamma`, `round`, `arith.rem`, and `extrema.fmin`/`fmax` into libm calls; `math.is_finite` and `extrema.ieee754min`/`ieee754max` (C23 `fminimum`/`fmaximum`) are neither selected nor called.
+- `mach.legalize` turns a `Nat` into an `I64` only where it is a value: a size computed at the type level, like `core.nat.mul s` for `s: «2; Nat»`, stays a `Nat`, so a `mem.malloc` of it is rejected as an argument of `malloc` that is no value (`lit/btensor/init.mim`), and a dependent type over a `Nat` parameter fails with `expected a shape but got a value of type I64` (`lit/nominal.mim`).
+- A function with a dependent codomain keeps the nested domain `Cn [[M, …], Cn …]`, so `mach.schedule` finds no `M` in it (`lit/core/trait_dyn_arr.mim`).
 - `u2f`/`f2u` exist for an `i32` integer only; an `i64` one would need a 2^63 split, and `emit` rejects it.
 - `x86.rm` takes any operand type and is tied only if its operation is; `float.rm` folds a load into `fadd`/`fsub`/`fmul`/`fdiv` and `float.cmp_rm`/`float.swap_rm` into `ucomiss`, as its source: the second operand of a direct predicate, or the first of `l`/`le`/`ug`/`uge` and the symmetric ones via the converse; `x < y` with `y` loaded stays a load, since `seta` needs `y` in the register.
-- `x86.rm1 f (m, addr)` is a unary operation on a loaded value: `s2f`, `f2s`/`f2u`, `f2f`, and `sqrt` fold a sole load, `u2f` (which reads its operand twice) does not; so `x86.f2i`/`f2u`/`f2f` take their source format explicitly, since a builder drops implicit arguments and nothing would determine it.
+- `x86.rm1 f (m, addr)` is a unary operation on a loaded value: `s2f`, `f2s`/`f2u`, `f2f`, `sqrt`, and `core.conv.s` (`sext_rm`, a `movs` from memory) fold a sole load, `u2f` (which reads its operand twice) does not; so `x86.f2i`/`f2u`/`f2f` take their source format and `x86.movzx`/`movsx` their source size explicitly, since a builder drops implicit arguments and nothing would determine it.
+  A zero-extension of a load needs no fold: the load is a `Zx`.
 - SSE has no `op addr, r` form, so there is no float `mr`; a constant still costs an `fmov` instead of a pool operand.
 - A float select is `fsel`, which branches and materializes both sides; there is no `blend`-style form.
 - The operand markers of `x86_isel` are a hack: opaque axioms that only the generator understands, so a rule applied by `▷` leaves them stuck and the rules are no executable specification.
@@ -260,7 +295,7 @@ Frontend bugs that `x86_isel` hits (libmim, not fixed):
 Testing and tooling:
 
 - Only `emit_cf.mim`, `constrain.mim`, and `color.mim` run at a small `k` by default; `scripts/mach_ksweep.sh` runs the whole allowlist at `k = 2`, `3`, `4`, and `6` via `--param x86_k=<n>` against each test's expected exit codes, but no CI job runs it yet.
-  At `k = 2`, ten tests stop with "needs more than 2 registers", the error without fallback described under *Spilling*.
+  At `k = 2`, thirteen tests stop with "needs more than 2 registers" or "takes more than 2 register arguments", the error without fallback described under *Spilling*.
 - No lit test pins the parallel-copy cases directly (an `xchg` cycle, a memory-φ `push`/`pop`, callee-saved saves, the `trunc` division); only the manual sweep exercises them, at small `k`.
 - The emit tests match registers by pattern now; they check the chosen instructions and address modes, not the assignment.
 - Re-running the full pipeline on backend output is not meaningful (`core.legalize_idx` η-wraps `x86.trunc` to `Idx 4`); round-trip backend dumps with `--no-opt`.
@@ -272,17 +307,18 @@ Pitfalls already hit (fixed, but each is a rule for any new backend phase):
 - A jump whose argument is a whole instruction (η-reduced `k i` for `k (i#0, i#1)`) has to be rewritten per projection (`Subst::rewrite_jump`), or its memory skips what was placed before the jump; this put the reload of a branch condition off the chain at `k = 2`.
 - Rewriting a block in place must not let `World::app` inline a `tt`-filtered target or fold a branch whose targets became α-equal; freeze the filters to `ff` first.
 - A callee that is a known block is a jump only if it is a basic block: the function itself is block 0 of its `Liveness`, so a self-recursive call looked like a jump to the spiller and escaped the caller-saved limit.
-- An instruction off the chain is invisible to `Liveness`; `mach.color`'s checker now rejects any it reaches.
+- An instruction off the chain is invisible to `Liveness`; `mach.regalloc`'s checker now rejects any it reaches.
 - A builder of `x86_isel.gen` drops an implicit argument for `World::implicit_app`, so `(x86.f2i @ pe) s` lost `pe` where no operand determines it; write such a parameter explicitly in the axiom.
 - `Reg` equality includes the register class; a `Reg` built from a bare number is general-purpose, which emitted a `movq %rax, %rax` for a float return.
 - A `Lit` meta's type is not checked when matching, so the format-generic `fmov` matched `math.F16` although its rule instances name only `f32`/`f64`; `emit` rejects another format.
+- A load into a partial register merges with its stale upper bits, which chained every iteration of `lit/regex/match_mail.mim`'s loop to the previous one; `emit` loads 8- and 16-bit values with `movzbl`/`movzwl` and writes 8- and 16-bit `add`/`sub`/`and`/`or`/`xor`/`imul`/`shl`/`cmov` results 32 bits wide (`lit/x86/emit_narrow.mim`), as no value's upper bits are defined and only `cmp`/`test` set flags that something reads.
 - `use_reg` must accept the `in` of every register class, or every XMM operand fails as "not in a register".
-- A pass that rebuilds blocks must map a live-in of the other register class to the def the earlier pass built for it, since its defining block was rebuilt and the old def no longer dominates the use.
+- A pass that rebuilds blocks must map a live-in of the other register class to the def the earlier pass built for it; after `mach.close`, only a return continuation has live-ins, which come from the end of its caller.
 
 ## Next Steps
 
 1. **PBQP instruction selection**: rules are data and the solvability checks run over the rule set now (see *Solvability*); next is rules in bulk (`cc` for flags consumed by branches and `cmov`, the `and` mask for `trunc` → `movzx`).
-2. **Register allocation**: spilling, `mach.constrain`, `mach.color`, and `emit` on the colored registers (SSA destruction by parallel copies) are done; next are spill-slot coloring with memory-φ coalescing, loop-depth weights for copies, and pressure-aware list scheduling (see *Register Assignment*); each piece is checked against the allowlist, also at small `k`.
+2. **Register allocation**: `mach.regalloc` (spilling, constrain, and coloring per function, callees first) and `emit` on the colored registers (SSA destruction by parallel copies) are done; next are custom return registers for known functions, spill-slot coloring, loop-depth weights for copies, and pressure-aware list scheduling (see *Register Assignment*); each piece is checked against the allowlist, also at small `k`.
 3. **Floating point**: `f32`/`f64` run through every phase; next are `i64`↔float (an unsigned convert needs the 2^63 split), pool constants as memory operands, callee-saved XMM registers, `f16`/`bf16` (with the VEX zeroing of the upper halves), and calling libm for the transcendentals.
 
 ## Instruction Selection with PBQP
@@ -358,7 +394,7 @@ Conditions come from a small fixed vocabulary instead of arbitrary predicates pe
 - `isel.cpp` has no rules of its own; `ISel::build` is the only builder.
   The PBQP construction, the rewrite, and the solvability checks are generic over the tables.
 - The rules move to Mim: the plugin `x86_isel` (`src/mim/plug/x86_isel/x86_isel.mim`) holds rule families, their instance tuples, and the phase `x86_isel.gen`, which writes every closed rule reachable from its annexes to `build/include/mim/plug/x86/isel_rules.h` (types in `include/mim/plug/mach/rule_table.h`; the generator is `mach::Gen` in `src/mim/plug/mach/gen.cpp`, which `x86_isel::Gen` gives the cost, tied operands, and address classification of `x86`): one C++ matcher per distinct lhs, one builder per distinct rhs, and a `Rewrite` row per rule with its cost, root axiom, non-terminal, and the `Want` of each meta.
-  The non-terminal of a rule and the want of a meta come from one classification of their types: `x86.Addr ff`/`tt` is `Base`/`Index` (`Addr` for a meta of a dynamic `i`), `[I64, I2]` is `Scaled`, anything else a register; a memory operation's rhs counts by its value, and an rhs of a dynamic address form is an error.
+  The non-terminal of a rule and the want of a meta come from one classification of their types: `x86.Addr ff`/`tt` is `Base`/`Index` (`Addr` for a meta of a dynamic `i`), `[I64, I2]` is `Scaled`, a rhs under the marker `zx` is `Zx`, anything else a register; a memory operation's rhs counts by its value, and an rhs of a dynamic address form is an error.
   A meta of type `Idx s` takes its want from a marker (`x86_isel.scaled`), else it is a register.
   An atomic rule has only holes that every non-terminal converts into, which `conv` decides.
   A matcher checks the lhs structurally, binds the metas (a hole also matches its type, which checks the size), and matches a tuple pattern by projections.
@@ -389,7 +425,7 @@ Conditions come from a small fixed vocabulary instead of arbitrary predicates pe
 - A multi-result pattern that should win only because it is shared (`sub` and `cmp` of the same operands) is underpriced by the one-rule-per-result scheme; to be revisited with flags.
 - Flags: `cmp` + `cc` as a rule of type `Flags` consumed by branches and `cmovcc`; keeping the flags alive until then is the scheduler's job.
 - The cost unit is latency plus one per instruction for a generic recent core; a per-µarch table, µops, or encoding size as a tie-breaker are open.
-- The copy charge only sees use counts, not liveness: an operand whose other uses all come earlier is charged anyway, and a parameter used again in the same block is not.
+- The copy charge only sees use counts, not liveness: an operand whose other uses all come earlier is charged anyway, and a parameter used again in the same block is not; `Target::untie` repairs the latter for commutative operations and `add` after scheduling.
 
 ## Register Allocation
 
@@ -430,9 +466,9 @@ Use-wrapping is def-annotation:
 Parallel copies are jumps:
 
 - A jump `k (m, a, b)` to a block `k (m, a', b')` is the parallel copy `reg(a) → reg(a')`, `reg(b) → reg(b')`, as a call already does when it passes its arguments and receives its result in the return continuation's parameter.
-- So there is no copy instruction: every live-range split is a fresh continuation whose parameters are the copies; live-through values stay free in it (it is dominated by the splitting block) and keep their registers.
+- So there is no copy instruction: every live-range split is a fresh continuation whose parameters are the copies; in a `mach.constrain` segment, live-through values stay free (it has a single predecessor) and keep their registers.
 - SSA destruction needs no graph rewrite; `emit` sequentializes each jump's moves.
-- Branch targets share one argument tuple; `emit` performs each target's copies on its own edge, the then target's in a trampoline.
+- A branch moves nothing, since its targets take nothing but memory; a shuffle goes at the end of a block that jumps to a join.
 - A split continuation has one predecessor and follows it directly, so `emit` falls through to it.
 
 Example (SysV: `a` in rdi, `b` in rsi, the result in rax):
@@ -447,7 +483,7 @@ con f (m: mem.M 0, a b: I64, ret: Cn [mem.M 0, I64]) =
 `add` writes `x` into rdi, which only `mach.in 7I4 x` states; the jump to `ret` is the copy rdi → rax.
 A `div` is isolated as `pre (m, a)` into `con pre (m: mem.M 0, a: I64)`, which divides `mach.in 0I4 a`.
 
-Invariants after coloring, checked by `mach.color` over a fresh `Liveness`:
+Invariants after coloring, checked by `mach.regalloc` over a fresh `Liveness`:
 
 1. Every use of a value of a register class is `in r v` (general-purpose) or `fin r v` (floating-point), and all of them agree on `r`.
 2. Values live at the same point have distinct registers.
@@ -458,7 +494,7 @@ Invariants after coloring, checked by `mach.color` over a fresh `Liveness`:
 7. No instruction is off the chain.
 
 Call arguments and results, entry parameters, and returned values are no invariant: they are parallel copies that `emit` performs.
-`mach.color` checks all of these after every function (there is no separate `x86.check_ra` phase).
+`mach.regalloc` checks all of these after every function (there is no separate `x86.check_ra` phase).
 
 Phases:
 
@@ -467,7 +503,7 @@ Phases:
   Entry parameters and a return continuation's parameter are treated the same way without a graph change: they only prefer their ABI register, and `emit` copies them out of it.
   Call arguments and returned values need no split either: the jump is the parallel copy into the callee's parameter registers.
   An operand that is split off and stays live occupies two registers at the jump, so `mach.spilling` has to count it in `extra`; shifts by `cl` need it, too.
-- `mach.color` builds one PBQP per function and register class (16 options, rsp and rbp ∞ in the general-purpose one and none reserved in the floating-point one): fixed operands and results (`constraint()`) are precolored; interference edges are ∞ on the diagonal, tie edges ∞ off it, jump-argument–parameter affinities cost a move off it; clobbers go into the cost vectors (`rdx` on `div`'s operands, caller-saved registers across a call); `rn_priority` is the position of the definition in an order that visits dominators first (see *Status*).
+- `mach.regalloc` builds one PBQP per function and register class (16 options, rsp and rbp ∞ in the general-purpose one and none reserved in the floating-point one): fixed operands and results (`constraint()`) are precolored; interference edges are ∞ on the diagonal, tie edges ∞ off it, jump-argument–parameter affinities cost a move off it; clobbers go into the cost vectors (`rdx` on `div`'s operands, caller-saved registers across a call); `rn_priority` is the position of the definition in an order that visits dominators first (see *Status*).
 - `x86.emit` reads the registers from the `in` map, sequentializes each jump's moves, saves the callee-saved general-purpose registers it uses, and falls through where its layout allows (see *Status*).
 
 Each stage dumps and round-trips, so lit tests check `mach.in` directly.
@@ -493,8 +529,8 @@ The explosion is in forms (widths, register/memory/immediate operands, VEX/EVEX)
 ## Verification
 
 - Integer-only lit tests that run under `-p ll` should also run under `-p %native` with the same expected output.
-  The allowlist is a set of `%if native %{ … %}` RUN lines in those tests (feature set in `lit/lit.cfg.py`): every test that `-p opt … -p %native` compiles and runs correctly, 50 in `lit/` besides `lit/x86/`.
+  The allowlist is a set of `%if native %{ … %}` RUN lines in those tests (feature set in `lit/lit.cfg.py`): every test that `-p opt … -p %native` compiles and runs correctly, 56 in `lit/` besides `lit/x86/`.
   On an AArch64 host the same lines run the `arm` backend, which is verified less far; see `../arm/AGENTS.md`.
-  The others need calls to `malloc`/`free`, aggregate memory operations, unions, or a `math` operation beyond `f32`/`f64` arithmetic and conversion.
-- `mim-pbqp-test` checks `solve` against `solve_exhaustive` on small instances; there is no `mim-x86-test` yet, and the register-allocation invariants are checked by `mach.color` on every compiled function instead.
+  The others need aggregate memory operations, a `mem.malloc` of a size that is no value, unions, `math.is_finite`, or hit the spilling and coloring gaps above.
+- `mim-pbqp-test` checks `solve` against `solve_exhaustive` on small instances; there is no `mim-x86-test` yet, and the register-allocation invariants are checked by `mach.regalloc` on every compiled function instead.
 - The optimizer-dump oracle for any change to the pre-isel pipeline.

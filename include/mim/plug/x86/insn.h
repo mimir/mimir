@@ -8,8 +8,7 @@
 
 #include <mim/plug/mach/mach.h>
 
-#include "mim/plug/x86/autogen.h"
-#include "mim/plug/x86/imm.h"
+#include "mim/plug/x86/x86.h"
 
 /// Machine facts about the instructions of the `x86` plugin, shared by `x86_isel.gen` and the backend.
 namespace mim::plug::x86::insn {
@@ -25,8 +24,15 @@ inline std::optional<size_t> tied(flags_t base) {
     if (base == Annex::Base<fadd> || base == Annex::Base<fsub> || base == Annex::Base<fmul>
      || base == Annex::Base<fdiv> || base == Annex::Base<fabs>) return 0;
     // clang-format on
-    if (base == Annex::Base<cmovcc> || base == Annex::Base<fsel>) return 1;
+    if (base == Annex::Base<cmovcc> || base == Annex::Base<fsel> || base == Annex::Base<rsub>) return 1;
     return {};
+}
+
+/// Does the two-address instruction @p base compute the same with its operands swapped?
+inline bool commutes(flags_t base) {
+    return base == Annex::Base<add> || base == Annex::Base<and_> || base == Annex::Base<or_>
+        || base == Annex::Base<xor_> || base == Annex::Base<imul> || base == Annex::Base<fadd>
+        || base == Annex::Base<fmul>;
 }
 
 /// The operation `f` of the memory form `x86.rm f`, `x86.rm1 f`, or `x86.mr f` @p app.
@@ -43,7 +49,8 @@ inline std::optional<size_t> tied(const App* app) {
 
 /// The latency in cycles of the instruction @p base on `s`-bit operands, roughly as on recent cores (uops.info).
 inline u32 latency(flags_t base, nat_t s) {
-    if (base == Annex::Base<imul>) return 3;
+    if (base == Annex::Base<imul> || base == Annex::Base<imul3>) return 3;
+    if (base == Annex::Base<rsub>) return 2;
     if (base == Annex::Base<div> || base == Annex::Base<idiv>) return reg_width(s) == 64 ? 18 : 14;
     if (base == Annex::Base<fdiv>) return 11;
     if (base == Annex::Base<fsqrt>) return 14;

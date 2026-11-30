@@ -22,7 +22,7 @@ using namespace std::literals;
 
 namespace {
 
-enum Emit { AST, Dot, H, PY, Md, Mim, NestDot, Profile, Num_Emits };
+enum Emit { AST, Dot, H, PY, Md, Mim, NestDot, LateNestDot, Profile, Num_Emits };
 
 /// Everything the command line configures that neither Flags nor fe::CodeDiag already holds.
 struct Opts {
@@ -137,7 +137,8 @@ int compile(Driver& driver, Opts& opts) {
 
         if (auto s = outs[Dot].os()) world.dot(*s, opts.dot);
         if (auto s = outs[Mim].os()) world.dump(*s);
-        if (auto s = outs[NestDot].os()) mim::Nest(world).dot(*s, opts.dot);
+        if (auto s = outs[NestDot].os()) mim::Nest(world, mim::Nest::Place::Early).dot(*s, opts.dot);
+        if (auto s = outs[LateNestDot].os()) mim::Nest(world, mim::Nest::Place::Late).dot(*s, opts.dot);
         if (auto s = outs[Profile].os()) emit_profile(driver, *s);
         if (opt_error) std::rethrow_exception(opt_error);
     } catch (const Error::Bail& e) {
@@ -214,6 +215,7 @@ int main(int argc, char** argv) {
             .opt(opts.outs[Md].name()      , "file"      , ""  , "--output-md"           , "Emits the input formatted as Markdown.")
             .opt(opts.outs[Mim].name()     , "file"      , "-o", "--output-mim"          , "Emits the Mim program again.")
             .opt(opts.outs[NestDot].name() , "file"      , ""  , "--output-nest"         , "Emits the program's nesting tree using Graphviz' DOT language.")
+            .opt(opts.outs[LateNestDot].name(), "file"   , ""  , "--output-late-nest"    , "Like `--output-nest`, but places each mutable as deep as possible.")
             .opt(opts.outs[PY].name()      , "file"      , ""  , "--output-py"           , "Emits a Python enum to be used to interface with a plugin in Python.")
             .grp("DOT Output")
             .opt(opts.dot.dark             , ""          , ""  , "--dot-dark"            , "Drops the white background of the DOT output and lightens its edges, so that it embeds into a dark backdrop.")

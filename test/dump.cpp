@@ -275,7 +275,7 @@ TEST_CASE("dump: precedence") {
         CHECK(std::format("{}", w.pi(w.pi(nat, i32), nat))    == "(Nat → I32) → Nat");
         CHECK(std::format("{}", w.pi(nat, w.pi(i32, nat)))    == "Nat → I32 → Nat");
         CHECK(std::format("{}", w.arr(3, w.pi(nat, i32)))     == "«3; Nat → I32»");
-        CHECK(std::format("{}", add)                          == "core.wrap.add 0 @ i8 (255I8, ⊤:I8)");
+        CHECK(std::format("{}", add)                          == "core.wrap.add 0 @ i8 (⊤:I8, 255I8)");
         CHECK(std::format("{}", w.single(w.pi(nat, i32)))     == "«Nat → I32»");
         CHECK(std::format("{}", w.wrap(w.lit_nat(23)))        == "‹23›");
         // clang-format on

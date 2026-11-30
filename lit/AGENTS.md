@@ -12,6 +12,7 @@
 - The `ll` backend cannot emit runtime-size packs: leave `-p ll` off such tests.
 - Backend-independent runs are guarded by `%if native %{ … %}` with `-p %native -X %native:o=%t.s`; `native` / `%native` select `x86` or `arm` from the host (`lit/lit.cfg.py`).
   Keep `-p %native -X %native:o=` adjacent, since `--param x86_k=<n>`/`arm_k=<n>` (`scripts/mach_ksweep.sh`) hooks into that spelling on the matching host; `lit/x86/` uses the same pattern with the literal `x86` and `// REQUIRES: x86_64-linux`.
+- A FileCheck of code shape that spilling perturbs pins `-X x86:k=14` between `-p x86` and `-X x86:o=`, which keeps the sweep's k out of that run; the run lines compile again with the adjacent spelling (`lit/x86/emit_rotate.mim`).
 - Assembly checks spell external symbols `[[SYM]]main` and local labels `[[LBL]]` and pass `%asmdefs` to FileCheck, which defines both for the host's object format.
 - New `main`s take a dependent `argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»`; read memory of unknown length from C through `mem.assume (p, n)` and pass C element pointers as `mem.decay p`.
 

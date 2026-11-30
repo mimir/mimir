@@ -95,6 +95,8 @@ constexpr u64 idx_sub(u64 size, u64 a, u64 b) {
     return (a >= b) ? (a - b) : (size - (b - a));
 }
 
+constexpr u64 idx_signed_min(u64 size) { return idx_add(size, idx_signed_max(size), 1); }
+
 constexpr u64 idx_mul(u64 size, u64 a, u64 b) {
     if (size == 0) return a * b;
 
@@ -384,7 +386,7 @@ const Def* fold(World& world, const Def* type, const Def*& a, const Def*& b, con
         }
     }
 
-    if (::mim::is_commutative(id) && Def::greater(a, b)) std::swap(a, b);
+    if (::mim::is_commutative(id) && Def::commute(a, b)) std::swap(a, b);
     return nullptr;
 }
 
@@ -417,10 +419,10 @@ const Def* fold(World& world, const Def* type, const Def*& a) {
 ///     a    op     b
 /// (x op y) op (z op w)
 ///
-/// (1)     la    op (lz op w) -> (la op lz) op w
-/// (2) (lx op y) op (lz op w) -> (lx op lz) op (y op w)
-/// (3)      a    op (lz op w) ->  lz op (a op w)
-/// (4) (lx op y) op      b    ->  lx op (y op b)
+/// (1) (x op ly) op     lb    -> x op (ly op lb)
+/// (2) (x op ly) op (z op lw) -> (x op z) op (ly op lw)
+/// (3) (x op ly) op      b    -> (x op b) op ly
+/// (4)      a    op (z op lw) -> (a op z) op lw
 /// ```
 template<class Id>
 const Def* reassociate(Id id, World& world, const Def* a, const Def* b) {
@@ -428,11 +430,11 @@ const Def* reassociate(Id id, World& world, const Def* a, const Def* b) {
 
     auto xy     = Axm::isa<Id>(id, a);
     auto zw     = Axm::isa<Id>(id, b);
-    auto la     = a->isa<Lit>();
+    auto lb     = b->isa<Lit>();
     auto [x, y] = xy ? xy->template args<2>() : std::array<const Def*, 2>{nullptr, nullptr};
     auto [z, w] = zw ? zw->template args<2>() : std::array<const Def*, 2>{nullptr, nullptr};
-    auto lx     = Lit::isa(x);
-    auto lz     = Lit::isa(z);
+    auto ly     = Lit::isa(y);
+    auto lw     = Lit::isa(w);
 
     // if we reassociate, we have to forget about nsw/nuw
     auto make_op = [&world, id](const Def* a, const Def* b) {
@@ -442,10 +444,132 @@ const Def* reassociate(Id id, World& world, const Def* a, const Def* b) {
             return world.call(id, Mode::none, Defs{a, b});
     };
 
-    if (la && lz) return make_op(make_op(a, z), w);             // (1)
-    if (lx && lz) return make_op(make_op(x, z), make_op(y, w)); // (2)
-    if (lz) return make_op(z, make_op(a, w));                   // (3)
-    if (lx) return make_op(x, make_op(y, b));                   // (4)
+    if (ly && lb) return make_op(x, make_op(y, b));             // (1)
+    if (ly && lw) return make_op(make_op(x, z), make_op(y, w)); // (2)
+    if (ly) return make_op(make_op(x, b), y);                   // (3)
+    if (lw) return make_op(make_op(a, z), w);                   // (4)
+    return nullptr;
+}
+
+constexpr flags_t swap_bits(flags_t f, unsigned i, unsigned j) {
+    auto bi = (f >> i) & 1, bj = (f >> j) & 1;
+    return (f & ~((flags_t(1) << i) | (flags_t(1) << j))) | (bi << j) | (bj << i);
+}
+
+/// The predicate that holds for the swapped operands.
+constexpr icmp converse(icmp id) { return icmp(swap_bits(swap_bits(flags_t(id), 4, 3), 2, 1)); }
+constexpr ncmp converse(ncmp id) { return ncmp(swap_bits(flags_t(id), 2, 1)); }
+static_assert(converse(icmp::ul) == icmp::ug && converse(icmp::sle) == icmp::sge && converse(icmp::ne) == icmp::ne);
+static_assert(converse(ncmp::l) == ncmp::g && converse(ncmp::ge) == ncmp::le);
+
+/// The predicate that holds iff @p id does not.
+constexpr icmp negate(icmp id) { return icmp(flags_t(id) ^ icmp_mask); }
+static_assert(negate(icmp::ul) == icmp::uge && negate(icmp::sg) == icmp::sle && negate(icmp::e) == icmp::ne);
+
+/// The comparison `x id lit` of an `Idx size`.
+struct LitCmp {
+    const Def* x;
+    u64 lit, size;
+    icmp id;
+};
+
+std::optional<LitCmp> isa_lit_cmp(const Def* def) {
+    if (auto cmp = Axm::isa<icmp>(def)) {
+        auto [x, l] = cmp->args<2>();
+        if (auto lit = Lit::isa(l))
+            if (auto size = Idx::isa_lit(x->type())) return LitCmp{x, *lit, *size, cmp.id()};
+    }
+    return {};
+}
+
+/// The inclusive bound `x ≥ lit` (`lower`) or `x ≤ lit`, signed or not.
+struct Bound {
+    const Def* x;
+    u64 lit;
+    bool lower, sign;
+};
+
+/// The Bound that @p c states, or its negation for @p neg.
+std::optional<Bound> isa_bound(const LitCmp& c, bool neg) {
+    auto [x, lit, size, id] = c;
+    // clang-format off
+    switch (neg ? negate(id) : id) {
+        case icmp::uge: return Bound{x, lit, true, false};
+        case icmp::ule: return Bound{x, lit, false, false};
+        case icmp::sge: return Bound{x, lit, true, true};
+        case icmp::sle: return Bound{x, lit, false, true};
+        case icmp::ug: if (lit != idx_unsigned_max(size)) return Bound{x, lit + 1, true, false}; break;
+        case icmp::ul: if (lit != 0) return Bound{x, lit - 1, false, false}; break;
+        case icmp::sg: if (lit != idx_signed_max(size)) return Bound{x, idx_add(size, lit, 1), true, true}; break;
+        case icmp::sl: if (lit != idx_signed_min(size)) return Bound{x, idx_sub(size, lit, 1), false, true}; break;
+        default: break;
+    }
+    // clang-format on
+    return {};
+}
+
+/// `x` in `[lo, lo + w]`, which does not wrap around.
+struct Range {
+    const Def* x;
+    u64 lo, w;
+};
+
+/// The Range that @p c tests, or its complement for @p neg: `x == lo` or `x - lo ≤ᵤ w`.
+std::optional<Range> isa_range(const LitCmp& c, bool neg) {
+    auto [y, lit, size, id] = c;
+    if (neg) id = negate(id);
+    if (id == icmp::e) return Range{y, lit, 0};
+    if (id != icmp::ule && !(id == icmp::ul && lit != 0)) return {};
+    auto w  = id == icmp::ule ? lit : lit - 1;
+    auto lo = u64(0);
+    // `x - lo` normalizes to `x + (0 - lo)`.
+    if (auto add = Axm::isa(wrap::add, y))
+        if (auto [x, k] = add->args<2>(); auto lk = Lit::isa(k)) y = x, lo = idx_sub(size, 0, *lk);
+    if (lo > idx_unsigned_max(size) - w) return {};
+    return Range{y, lo, w};
+}
+
+/// `x` in `[lo, lo + w]`, or not in it for @p neg.
+const Def* in_range(const Def* x, u64 lo, u64 w, bool neg) {
+    auto& world = x->world();
+    auto type   = x->type();
+    if (w == idx_unsigned_max(*Idx::isa_lit(type))) return world.lit_bool(!neg);
+    if (w == 0) return world.call(neg ? icmp::ne : icmp::e, Defs{x, world.lit(type, lo)});
+    auto off = world.call(wrap::sub, Mode::none, Defs{x, world.lit(type, lo)});
+    return world.call(neg ? icmp::ug : icmp::ule, Defs{off, world.lit(type, w)});
+}
+
+/// Folds the conjunction (or, for @p disj, disjunction) of the comparisons @p a and @p b on the same value into one.
+/// A lower and an upper bound become a range check; two ranges that touch merge, and two of the same width whose starts
+/// differ in a bit that no member sets become a range check of the value without that bit, like `(c & 0xdf) - 'A' ≤ᵤ
+/// 25` for `[A-Za-z]`. A disjunction folds the complements via De Morgan.
+const Def* fold_ranges(const Def* a, const Def* b, bool disj) {
+    auto ca = isa_lit_cmp(a), cb = isa_lit_cmp(b);
+    if (!ca || !cb) return nullptr;
+    if (auto ba = isa_bound(*ca, disj), bb = isa_bound(*cb, disj);
+        ba && bb && ba->x == bb->x && ba->sign == bb->sign && ba->lower != bb->lower) {
+        auto [lo, hi] = ba->lower ? std::pair{ba->lit, bb->lit} : std::pair{bb->lit, ba->lit};
+        auto size     = *Idx::isa_lit(ba->x->type());
+        auto empty    = ba->sign ? idx_sext(size, lo) > idx_sext(size, hi) : lo > hi;
+        if (empty) return a->world().lit_bool(disj);
+        return in_range(ba->x, lo, idx_sub(size, hi, lo), disj);
+    }
+
+    auto ra = isa_range(*ca, !disj), rb = isa_range(*cb, !disj);
+    if (!ra || !rb || ra->x != rb->x) return nullptr;
+    if (ra->lo > rb->lo) std::swap(ra, rb);
+    auto size = *Idx::isa_lit(ra->x->type());
+    if (rb->lo - ra->lo <= ra->w + 1) {
+        auto hi = std::max(ra->lo + ra->w, rb->lo + rb->w);
+        return in_range(ra->x, ra->lo, hi - ra->lo, !disj);
+    }
+    if (auto bit = ra->lo ^ rb->lo; ra->w == rb->w && std::has_single_bit(bit) && (ra->lo & bit) == 0
+                                    && ra->lo % bit + ra->w < bit && (size == 0 || std::has_single_bit(size))) {
+        auto& world = a->world();
+        auto type   = ra->x->type();
+        auto x      = world.call(bit2::and_, Mode::none, Defs{ra->x, world.lit(type, idx_unsigned_max(size) ^ bit)});
+        return in_range(x, ra->lo, ra->w, !disj);
+    }
     return nullptr;
 }
 
@@ -482,7 +606,7 @@ template<nat id>
 const Def* normalize_nat(const Def* type, const Def* callee, const Def* arg) {
     auto& world = type->world();
     auto [a, b] = arg->projs<2>();
-    if (is_commutative(id) && Def::greater(a, b)) std::swap(a, b);
+    if (is_commutative(id) && Def::commute(a, b)) std::swap(a, b);
     auto la = Lit::isa(a);
     auto lb = Lit::isa(b);
 
@@ -513,14 +637,16 @@ const Def* normalize_nat(const Def* type, const Def* callee, const Def* arg) {
     if (lb) {
         if (*lb == 0) {
             switch (id) {
+                case nat::add: return a;                 // a + 0 = a
                 case nat::sub: return a;                 // a - 0 = a
+                case nat::mul: return b;                 // a * 0 = 0
                 case nat::div: return world.lit_nat_0(); // a / 0 = 0
                 case nat::rem: return a;                 // a % 0 = a
-                default: break;
             }
         }
         if (*lb == 1) {
             switch (id) {
+                case nat::mul: return a;                 // a * 1 = a
                 case nat::div: return a;                 // a / 1 = a
                 case nat::rem: return world.lit_nat_0(); // a % 1 = 0
                 default: break;
@@ -528,14 +654,13 @@ const Def* normalize_nat(const Def* type, const Def* callee, const Def* arg) {
         }
     }
 
-    // (c * x) / b = (c / b) * x and (c * x) % b = 0 if c % b == 0
+    // (x * c) / b = x * (c / b) and (x * c) % b = 0 if c % b == 0
     if (lb && *lb != 0 && (id == nat::div || id == nat::rem)) {
         if (auto m = Axm::isa(nat::mul, a)) {
-            const Def* marg = m->arg();
-            auto [c, x]     = marg->projs<2>();
+            auto [x, c] = m->args<2>();
             if (auto lc = Lit::isa(c); lc && *lc != 0 && *lc % *lb == 0) {
                 if (id == nat::rem) return world.lit_nat_0();
-                return world.call(nat::mul, Defs{world.lit_nat(*lc / *lb), x});
+                return world.call(nat::mul, Defs{x, world.lit_nat(*lc / *lb)});
             }
         }
     }
@@ -547,7 +672,7 @@ const Def* normalize_nat(const Def* type, const Def* callee, const Def* arg) {
 
     if (a == b) {
         switch (id) {
-            case nat::add: return world.call(nat::mul, Defs{world.lit_nat(2), a}); // a + a = 2 * a
+            case nat::add: return world.call(nat::mul, Defs{a, world.lit_nat(2)}); // a + a = a * 2
             case nat::sub: return world.lit_nat(0);                                // a - a = 0
             case nat::mul: break;
             case nat::div: break;                    // 0 / 0 = 0, so we cannot fold a / a = 1 symbolically
@@ -568,7 +693,8 @@ const Def* normalize_ncmp(const Def* type, const Def* callee, const Def* arg) {
     if (id == ncmp::f) return world.lit_ff();
 
     auto [a, b] = arg->projs<2>();
-    if (is_commutative(id) && Def::greater(a, b)) std::swap(a, b);
+    if (is_commutative(id) && Def::commute(a, b)) std::swap(a, b);
+    if (Lit::isa(a) && !Lit::isa(b)) return world.call(converse(id), Defs{b, a});
 
     if (a == b) {
         constexpr auto eq_mask = fe::to_underlying(ncmp::e) & 0xff;
@@ -604,6 +730,21 @@ const Def* normalize_icmp(const Def* type, const Def* c, const Def* arg) {
     if (auto result = fold<icmp, id>(world, type, a, b)) return result;
     if (id == icmp::f) return world.lit_ff();
     if (id == icmp::t) return world.lit_tt();
+    if (Lit::isa(a) && !Lit::isa(b)) return world.call(converse(id), Defs{b, a});
+    if (auto lb = Lit::isa(b))
+        if (auto size = Idx::isa_lit(a->type())) {
+            auto umax = idx_unsigned_max(*size), smax = idx_signed_max(*size), smin = idx_signed_min(*size);
+            // clang-format off
+            if (id == icmp::uge && *lb == 0   ) return world.lit_tt();
+            if (id == icmp::ul  && *lb == 0   ) return world.lit_ff();
+            if (id == icmp::ule && *lb == umax) return world.lit_tt();
+            if (id == icmp::ug  && *lb == umax) return world.lit_ff();
+            if (id == icmp::sge && *lb == smin) return world.lit_tt();
+            if (id == icmp::sl  && *lb == smin) return world.lit_ff();
+            if (id == icmp::sle && *lb == smax) return world.lit_tt();
+            if (id == icmp::sg  && *lb == smax) return world.lit_ff();
+            // clang-format on
+        }
     if (a == b) {
         constexpr auto eq_mask = fe::to_underlying(icmp::e) & 0xff;
         if ((fe::to_underlying(id) & eq_mask) != 0) return world.lit_tt();
@@ -666,7 +807,7 @@ const Def* normalize_bit2(const Def* type, const Def* c, const Def* arg) {
     auto ls     = Lit::isa(s);
     // TODO cope with wrap around
 
-    if (is_commutative(id) && Def::greater(a, b)) std::swap(a, b);
+    if (is_commutative(id) && Def::commute(a, b)) std::swap(a, b);
 
     auto tab = make_truth_table(id);
     if (auto res = merge_cmps<icmp>(tab, a, b)) return res;
@@ -731,6 +872,9 @@ const Def* normalize_bit2(const Def* type, const Def* c, const Def* arg) {
             if (auto res = unary(tab[0][1], tab[1][1], a)) return res;
         }
     }
+
+    if (ls == 2 && (id == bit2::and_ || id == bit2::or_))
+        if (auto res = fold_ranges(a, b, id == bit2::or_)) return res;
 
     if (auto res = reassociate<bit2>(id, world, a, b)) return res;
 
@@ -814,6 +958,8 @@ const Def* normalize_wrap(const Def* type, const Def* c, const Def* arg) {
             }
         }
 
+        if (*lb == 1 && id == wrap::mul) return a; // a * 1 -> a
+
         if (auto lm = Lit::isa(mode); lm && ls && *lm == 0 && id == wrap::sub)
             return world.call(wrap::add, mode, Defs{a, world.lit_idx(*ls, idx_sub(*ls, 0, *lb))}); // a - lb -> a + (0 - lb)
         else if (id == wrap::shl && width && *lb >= *width)
@@ -823,7 +969,7 @@ const Def* normalize_wrap(const Def* type, const Def* c, const Def* arg) {
     if (a == b) {
         switch (id) {
             case wrap::add:
-                if (ls && (*ls == 0 || *ls > 2)) return world.call(wrap::mul, mode, Defs{world.lit(type, 2), a}); // a + a -> 2 * a
+                if (ls && (*ls == 0 || *ls > 2)) return world.call(wrap::mul, mode, Defs{a, world.lit(type, 2)}); // a + a -> a * 2
                 break;
             case wrap::sub: return world.lit(type, 0);                                       // a - a -> 0
             case wrap::mul: break;

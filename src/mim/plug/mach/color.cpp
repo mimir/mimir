@@ -36,8 +36,8 @@ private:
     const DefSet& dead_;
 };
 
-void prune(const Target& target, Lam* fun) {
-    auto live = Liveness(target, fun);
+/// Removes dead instructions; returns whether there were any, which makes @p live stale.
+bool prune(const Target& target, Lam* fun, const Liveness& live) {
     // Rewriting a jump in place must not inline its target, e.g., once pruning made both targets of a branch equal.
     for (const auto& block : live.blocks()) {
         if (auto lam = block.lam; lam->filter() != fun->world().lit_ff()) {
@@ -70,18 +70,27 @@ void prune(const Target& target, Lam* fun) {
             }
         }
     }
-    if (dead.empty()) return;
+    if (dead.empty()) return false;
 
     auto p = Prune(target, fun->world(), dead);
     rewrite_blocks(live, p);
+    return true;
 }
 
 class Colorer {
 public:
-    Colorer(const Target& target, Lam* fun, Liveness::Class cls, std::ostream* dot = nullptr)
+    Colorer(const Target& target,
+            Lam* fun,
+            const Liveness& live,
+            const LamMap<Conv>& convs,
+            bool known,
+            Liveness::Class cls,
+            std::ostream* dot = nullptr)
         : target_(target)
         , fun_(fun)
-        , live_(target, fun)
+        , live_(live)
+        , convs_(convs)
+        , known_(known)
         , cls_(cls)
         , dot_(dot)
         , n_(target.num_regs(cls))
@@ -102,9 +111,9 @@ public:
         constraints();
         copies();
         solve();
-        auto assign = Assign(fun_->world(), cls_, live_, regs_);
-        rewrite_blocks(live_, assign);
     }
+
+    const DefMap<size_t>& regs() const { return regs_; }
 
 private:
     void nodes();
@@ -145,7 +154,9 @@ private:
 
     const Target& target_;
     Lam* fun_;
-    Liveness live_;
+    const Liveness& live_;
+    const LamMap<Conv>& convs_;
+    bool known_;
     Liveness::Class cls_;
     std::ostream* dot_;
     size_t n_;
@@ -153,6 +164,8 @@ private:
     DefMap<pbqp::NodeId> ids_;
     DefVec values_;
     fe::Vector<pbqp::Costs> costs_;
+    fe::Vector<size_t> points_; ///< Where each value is defined; a block's parameters share one.
+    size_t num_points_ = 0;
     const pbqp::Matrix interfere_, tie_, move_;
     const pbqp::Costs base_;
     DefMap<size_t> regs_;
@@ -162,17 +175,20 @@ void Colorer::add(const Def* v) {
     ids_[v] = graph_.add(base_);
     values_.emplace_back(v);
     costs_.emplace_back(base_);
+    points_.emplace_back(num_points_);
 }
 
-/// Values are added in an order that respects dominance, so their ids are the PEO for RN.
+/// Values are added in an order that respects dominance, which is the reverse of a PEO.
 void Colorer::nodes() {
     auto used = DefSet();
     for_each_use(live_, [&](const Def* u) { used.emplace(u); });
 
     for (const auto& block : live_.blocks()) {
+        ++num_points_;
         for (auto x : live_.params(block))
             if (is_value(x) && used.contains(x)) add(x);
         for (auto insn : block.insns) {
+            ++num_points_;
             auto implied = DefSet();
             for (auto [j, _] : target_.constraint(insn).results)
                 implied.emplace(Target::result(insn, j));
@@ -202,10 +218,12 @@ void Colorer::constraints() {
 }
 
 void Colorer::copies() {
-    auto num_args = target_.num_arg_regs(cls_);
-    auto n        = fun_->num_vars();
-    for (size_t i = 0, a = 0; i + 1 < n; ++i)
-        if (auto x = fun_->var(n, i); is_value(x) && a < num_args) prefer(x, target_.arg_reg(cls_, a++));
+    auto args = [&](const Def* arg, size_t n, size_t num, const Conv* conv) {
+        auto locs = arg_locs(target_, arg, n, num, conv ? &conv->params : nullptr);
+        for (size_t i = 0; i != num; ++i)
+            if (auto x = arg->proj(n, i); is_value(x) && locs[i].reg) prefer(x, *locs[i].reg);
+    };
+    if (!known_) args(fun_->var(), fun_->num_vars(), num_params(fun_), nullptr);
 
     for (const auto& block : live_.blocks()) {
         auto term   = block.lam->body()->as<App>();
@@ -213,20 +231,18 @@ void Colorer::copies() {
         if (callee == fun_->ret_var()) {
             for (auto a : term->args())
                 if (is_value(a)) prefer(a, target_.ret_reg(cls_));
-        } else if (auto ex = callee->isa<Extract>()) {
-            for (auto t : ex->tuple()->projs())
-                if (auto bb = Lam::isa_mut_basicblock(t); bb && live_.block(bb)) jump(bb, term->arg());
         } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_.block(bb)) {
             jump(bb, term->arg());
-        } else if (Lam::isa_mut_returning(callee)) {
-            auto m = term->num_args();
-            for (size_t i = 0, a = 0; i + 1 < m; ++i)
-                if (auto x = term->arg(m, i); is_value(x) && a < num_args) prefer(x, target_.arg_reg(cls_, a++));
+        } else if (auto bb = Lam::isa_mut_basicblock(callee)) {
+            args(term->arg(), term->num_args(), term->num_args(), fe::lookup(convs_, bb));
+        } else if (auto f = Lam::isa_mut_returning(callee)) {
+            auto conv = fe::lookup(convs_, f);
+            args(term->arg(), term->num_args(), term->num_args() - 1, conv);
             if (auto k = call_cont(live_, fun_, block)) {
                 for (auto v : k->live_in)
                     if (auto cs = costs(v))
                         for (size_t r = 0; r != n_; ++r)
-                            if (target_.caller_saved(cls_, r)) (*cs)[r] = pbqp::Cost::inf();
+                            if (clobbered(target_, conv, cls_, r)) (*cs)[r] = pbqp::Cost::inf();
                 for (auto x : live_.params(*k))
                     if (is_value(x)) prefer(x, target_.ret_reg(cls_));
             }
@@ -238,8 +254,15 @@ void Colorer::solve() {
     for (size_t i = 0; i != values_.size(); ++i)
         graph_.set_node_costs(i, costs_[i]);
 
-    auto priority = fe::Vector<size_t>(values_.size(), [](size_t i) { return i; });
-    auto sol      = pbqp::solve(graph_, priority);
+    // RN decides an earlier definition first, as the PEO demands, and the most constrained of a point first.
+    auto order = fe::Vector<size_t>(values_.size(), [](size_t i) { return i; });
+    auto fixed = fe::Vector<std::ptrdiff_t>(values_.size(),
+                                            [&](size_t i) { return std::ranges::count(costs_[i], pbqp::Cost::inf()); });
+    std::ranges::sort(order, {}, [&](size_t i) { return std::tuple(points_[i], -fixed[i], i); });
+    auto priority = fe::Vector<size_t>(values_.size());
+    for (size_t r = 0; r != order.size(); ++r)
+        priority[order[r]] = order.size() - 1 - r;
+    auto sol = pbqp::solve(graph_, priority);
     if (dot_) {
         std::println(*dot_, "// fun {}", fun_);
         for (size_t i = 0; i != values_.size(); ++i)
@@ -258,13 +281,14 @@ void Colorer::solve() {
         regs_[values_[i]] = sol.choices[i];
 }
 
-/// Checks the invariants of an assignment over a fresh Liveness of @p fun.
+/// Checks the invariants of an assignment over a Liveness of @p fun after Assign.
 class Checker {
 public:
-    Checker(const Target& target, Lam* fun, Liveness::Class cls)
+    Checker(const Target& target, Lam* fun, const Liveness& live, const LamMap<Conv>& convs, Liveness::Class cls)
         : target_(target)
         , fun_(fun)
-        , live_(target, fun)
+        , live_(live)
+        , convs_(convs)
         , cls_(cls) {}
 
     void run();
@@ -282,7 +306,8 @@ private:
 
     const Target& target_;
     Lam* fun_;
-    Liveness live_;
+    const Liveness& live_;
+    const LamMap<Conv>& convs_;
     Liveness::Class cls_;
     DefMap<size_t> regs_;
 };
@@ -355,25 +380,76 @@ void Checker::run() {
             });
         if (auto k = call_cont(live_, fun_, block))
             for (auto v : k->live_in)
-                if (auto r = reg(v); r && target_.caller_saved(cls_, *r))
-                    fail(block.lam, std::format("`{}` lives across a call in a caller-saved register", v));
+                if (auto r = reg(v); r && clobbered(target_, callee_conv(convs_, block), cls_, *r))
+                    fail(block.lam, std::format("`{}` lives across a call in a clobbered register", v));
     }
+}
+
+Conv convention(const Target& target,
+                Lam* fun,
+                const Liveness& live,
+                const LamMap<Conv>& convs,
+                const DefMap<size_t>& regs) {
+    auto res     = Conv{.params = param_regs(target, fun, regs), .clobbers = {}};
+    auto& cl     = res.clobbers;
+    auto classes = {Liveness::Gpr, Liveness::Fpr};
+    for (auto cls : classes) {
+        cl[cls].resize(target.num_regs(cls));
+        if (!cl[cls].empty()) cl[cls][target.ret_reg(cls)] = true;
+    }
+    for (auto [v, r] : regs)
+        if (auto cls = target.cls(v); target.caller_saved(cls, r)) cl[cls][r] = true;
+    for (size_t i = 0, n = fun->num_vars(); i != res.params.size(); ++i)
+        if (auto r = res.params[i]) cl[target.cls(fun->var(n, i))][*r] = true;
+
+    for (const auto& block : live.blocks()) {
+        for (auto insn : block.insns) {
+            auto c = target.constraint(insn);
+            for (auto [_, r] : c.results)
+                cl[Liveness::Gpr][r] = true;
+            for (auto r : c.clobbers)
+                cl[Liveness::Gpr][r] = true;
+        }
+        if (Lam::isa_mut_returning(block.lam->body()->as<App>()->callee())) {
+            auto conv = callee_conv(convs, block);
+            for (auto cls : classes)
+                for (size_t r = 0; r != cl[cls].size(); ++r)
+                    if (clobbered(target, conv, cls, r)) cl[cls][r] = true;
+        }
+    }
+    return res;
 }
 
 } // namespace
 
-void Color::visit(Lam* fun) {
-    if (!Lam::isa_mut_returning(fun)) return;
+void color_fun(const FunPhase& phase, Lam* fun, Liveness live, LamMap<Conv>& convs, std::ostream* dot) {
+    const auto& t = phase.target();
+    auto known    = phase.known().contains(fun);
+    if (prune(t, fun, live)) live = Liveness(phase, fun);
+    auto regs = DefMap<size_t>();
+    for (auto cls : {Liveness::Gpr, Liveness::Fpr}) {
+        if (t.num_regs(cls) == 0) continue;
+        auto colorer = Colorer(t, fun, live, convs, known, cls, dot);
+        colorer.run();
+        regs.insert(colorer.regs().begin(), colorer.regs().end());
+    }
+    auto assign = Assign(fun->world(), live, regs);
+    rewrite_blocks(live, assign);
 
-    const auto& t = target();
-    prune(t, fun);
+    live = Liveness(phase, fun);
     for (auto cls : {Liveness::Gpr, Liveness::Fpr})
-        if (t.num_regs(cls) != 0) Colorer(t, fun, cls, dot()).run();
-    for (auto cls : {Liveness::Gpr, Liveness::Fpr})
-        if (t.num_regs(cls) != 0) Checker(t, fun, cls).run();
+        if (t.num_regs(cls) != 0) Checker(t, fun, live, convs, cls).run();
+    if (known) convs[fun] = convention(t, fun, live, convs, regs);
 }
 
-std::ostream* Color::dot() {
+void RegAlloc::visit(Lam* fun) {
+    spill_fun(*this, fun, convs_, k_);
+    auto live = Liveness(*this, fun);
+    if (constrain_fun(live)) live = Liveness(*this, fun);
+    color_fun(*this, fun, std::move(live), convs_, dot());
+}
+
+std::ostream* RegAlloc::dot() {
     if (auto d = arg_value(target_args(), "color-dot")) {
         if (dot_.name().empty()) dot_.name() = std::string(*d);
         return dot_.os();

@@ -1,6 +1,6 @@
 #include <mim/world.h>
 
-#include <mim/plug/x86/imm.h>
+#include <mim/plug/x86/x86.h>
 
 #include "mim/plug/x86_isel/x86_isel.h"
 

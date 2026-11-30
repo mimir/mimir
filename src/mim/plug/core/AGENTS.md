@@ -11,3 +11,5 @@
 - `core.trait` takes the pointer size from `Driver::isa_target`, else a 64-bit host (`ll`); a `Nat` is 8 bytes everywhere, since every backend lowers it to `I64`.
   It normalizes on construction, so the backend plugin must be loaded before the code that asks, e.g. via `-p x86`.
 - `core.idx2nat` is the always-safe `Idx`→`Nat` conversion; a nonzero literal of `Idx n` with symbolic `n` is `core.conv.u n 1I64`.
+- `bit2.and`/`or` of two `icmp`s of one value against literals folds into one range check `x - lo ≤ᵤ w` (`e` for a single value): a lower and an upper bound, two ranges that touch, or two of equal width whose starts differ in one bit no member sets (the case fold `(c & 0xdf) - 'A' ≤ᵤ 25`); a disjunction folds the complements.
+  It only sees the two operands of one `and`/`or`, so a chain of three tests folds only where the matching pair is adjacent; `lit/core/range_fold.mim`.

@@ -4,30 +4,17 @@
 
 namespace mim {
 
-const Def* DispatchNormalize::rewrite_mut_Lam(Lam* old_lam) {
-    auto new_lam = new_world().mut_lam(rewrite(old_lam->type())->as<Pi>());
-    map(old_lam, new_lam);
-    if (!old_lam->is_set()) return new_lam;
-
-    auto _      = enter(old_lam);
-    auto filter = rewrite(old_lam->filter());
-    auto body   = rewrite(old_lam->body());
+std::array<const Def*, 2> DispatchNormalize::rewrite_filter_body(Lam* old_lam, Lam* new_lam) {
+    auto [filter, body] = RWPhase::rewrite_filter_body(old_lam, new_lam);
     if (auto dispatch = Dispatch(body))
         if (auto callee = normalize(dispatch); callee != dispatch.callee())
             body = new_world().app(callee, dispatch.arg());
-    new_lam->set(filter, body);
-    return seal(old_lam, new_lam);
+    return {filter, body};
 }
 
 const Def* DispatchNormalize::normalize(Switch sw) {
     auto& w      = new_world();
-    auto etas    = DefMap<const Def*>(); // one η-wrapper per distinct target keeps a uniform table a Pack
-    auto targets = DefVec(sw.num_targets(), [&](size_t i) {
-        auto target = sw.target(i);
-        auto& eta   = etas[target];
-        if (!eta) eta = eta_expand(target);
-        return eta;
-    });
+    auto targets = DefVec(sw.num_targets(), [&](size_t i) { return eta_expand(sw.target(i)); });
 
     auto callee = w.extract(w.tuple(targets), sw.index());
     if (callee != sw.extract()) log().d("dispatch-normalize: {} → {}", sw.extract(), callee);

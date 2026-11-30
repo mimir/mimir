@@ -142,11 +142,14 @@ axm (udiv, sdiv): {s: Nat} → «2; Idx s» → Idx s;
 ///
 /// ### Conversions
 ///
-/// `ubfx`/`sbfx` and truncation to the low bits of the register.
+/// `sbfx` and truncation to the low bits of the register; they fold a literal.
 ///
-axm zext: {s: Nat} → [d: Nat] → Idx s → Idx d;
-axm sext: {s: Nat} → [d: Nat] → Idx s → Idx d;
-axm trunc: {s: Nat} → [d: Nat] → Idx s → Idx d;
+axm sext: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_sext;
+axm trunc: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_trunc;
+///
+/// `zero x` is `x` with the bits of its register above `s` cleared, as `mach.zext` expects; it folds a literal.
+///
+axm zero: {s: Nat} → Idx s → Idx s, normalize_zero;
 ///
 /// ### Comparisons
 ///

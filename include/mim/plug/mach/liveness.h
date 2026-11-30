@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <ranges>
 
 #include <mim/def.h>
 #include <mim/lam.h>
 #include <mim/rewrite.h>
 
+#include "mim/plug/mach/phase.h"
 #include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
@@ -29,6 +31,7 @@ inline void for_each_succ(const App* term, auto f) {
 /// A *value* is a non-memory result of an instruction on a `mem.M 0` chain or a non-memory parameter.
 /// A parameter is defined at the entry of its block and a jump uses its arguments, so a parameter is never live-in.
 /// A branch on a condition code uses its flags; the `Bool` is a value only if something else uses it.
+/// After `mach.close`, only a block nested in the one block that jumps to it has live-in values.
 class Liveness {
 public:
     using Class = Target::Class;
@@ -40,14 +43,23 @@ public:
         fe::Vector<const App*> insns;  ///< The `mem.M 0` chain in execution order.
         fe::Vector<DefVec> defs, uses; ///< Per instruction.
         DefVec params, term_uses;
-        fe::Vector<size_t> preds, succs;
+        fe::Vector<size_t> targets; ///< The blocks its terminator jumps to.
+        const Nest::Node* node;     ///< Its Node in nest().
+        size_t parent;              ///< The block it is nested in, or `npos` for the entry.
         DefSet live_in, live_out;
         Pressure max_live = {}; ///< Maximum over all program points, per Class; Stack is unbounded.
     };
 
-    Liveness(const Target& target, Lam* fun);
+    static constexpr size_t npos = size_t(-1);
 
-    /// The entry comes first; the others follow in order of discovery.
+    /// Bails unless the blocks of the function @p fun are closed; with @p solve, it iterates to the fixed point
+    /// instead.
+    Liveness(const FunPhase& phase, Lam* fun, bool solve = false);
+
+    /// The late Nest of the function as it is now.
+    const Nest& nest() const { return *nest_; }
+
+    /// In pre-order of the Nest with siblings in topological order, so a block comes after the block it is nested in.
     const auto& blocks() const { return blocks_; }
     const Block* block(Lam* lam) const {
         auto i = lam2block_.find(lam);
@@ -62,21 +74,21 @@ public:
     const DefVec& uses(const App* insn) const { return at(insn, &Block::uses); }
     /// The values the jump at the end reads.
     const DefVec& term_uses(const Block& block) const { return block.term_uses; }
-    const Block& def_block(const Def* value) const;
 
 private:
-    size_t add(Lam*);
-    void chain(size_t);
+    void order(const Nest::Node*, const LamSet& reach, size_t parent);
+    void chain(size_t, Lam* fun);
     void values(const Def*, DefVec&, DefSet&) const;
     void values(Block&);
     const DefVec& at(const App* insn, fe::Vector<DefVec> Block::* vecs) const {
         auto [b, i] = insn2block_.find(insn)->second;
         return (blocks_[b].*vecs)[i];
     }
-    void live_in(size_t, const Def*);
+    bool flow(Block&);
     void sweep(Block&);
 
     const Target* target_;
+    std::unique_ptr<Nest> nest_;
     fe::Vector<Block> blocks_;
     LamMap<size_t> lam2block_;
     DefMap<std::pair<size_t, size_t>> insn2block_; ///< Block and position.
@@ -86,12 +98,6 @@ private:
 inline bool is_value(const Def* value, Liveness::Class cls, const Target& target) {
     return !target.is_mem(value) && !value->type()->isa<Pi>() && target.cls(value) == cls;
 }
-
-/// Does a jump to @p lam pass values, which a branch cannot do on its own?
-bool takes_values(Lam* lam);
-
-/// The blocks of @p live in emission order: each block is followed by the one it falls through to, where possible.
-fe::Vector<const Liveness::Block*> layout(const Liveness& live);
 
 /// Calls @p f for each use of a value in @p live.
 void for_each_use(const Liveness& live, auto f) {
@@ -110,9 +116,8 @@ void rewrite_blocks(const Liveness& live, Rewriter& rw);
 /// Wraps every use of a value that @p regs assigns a register in `in`.
 class Assign : public Rewriter {
 public:
-    Assign(World& world, Target::Class cls, const Liveness& live, const DefMap<size_t>& regs)
+    Assign(World& world, const Liveness& live, const DefMap<size_t>& regs)
         : Rewriter(world)
-        , cls_(cls)
         , live_(live)
         , regs_(regs) {}
 
@@ -122,10 +127,42 @@ private:
     /// @p def, a parameter, an instruction, or a projection thereof, without wrapping it.
     const Def* raw(const Def* def);
 
-    Target::Class cls_;
     const Liveness& live_;
     const DefMap<size_t>& regs_;
 };
+
+/// The parameters of @p lam without its return continuation.
+inline size_t num_params(Lam* lam) { return lam->num_vars() - (lam->ret_pi() ? 1 : 0); }
+
+/// Where the known() function @p fun receives its parameters, given the registers @p regs that Color assigned to them.
+/// A parameter in a callee-saved register arrives in a free caller-saved one, so the callee clobbers only those.
+ParamRegs param_regs(const Target& target, Lam* fun, const DefMap<size_t>& regs);
+
+/// Where an argument goes: a register of its class, an incoming stack slot, or neither (memory or a dead parameter).
+struct ArgLoc {
+    std::optional<size_t> reg;
+    std::optional<size_t> stack;
+};
+
+/// The ArgLoc%s of the first @p num of the @p n arguments in @p arg under @p conv, or the ABI if it is `nullptr`.
+fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamRegs* conv);
+
+/// The convention of a known() function: its param_regs() and the registers a call of it clobbers, all caller-saved.
+struct Conv {
+    ParamRegs params;
+    std::array<fe::Vector<bool>, Target::Num_Classes> clobbers;
+};
+
+/// The Conv of the callee that the call at the end of @p block returns from, if it has one.
+inline const Conv* callee_conv(const LamMap<Conv>& convs, const Liveness::Block& block) {
+    auto f = Lam::isa_mut_returning(block.lam->body()->as<App>()->callee());
+    return f ? fe::lookup(convs, f) : nullptr;
+}
+
+/// Does a call of a function with the convention @p conv, or of an ABI function if there is none, clobber @p r?
+inline bool clobbered(const Target& target, const Conv* conv, Target::Class cls, size_t r) {
+    return conv ? conv->clobbers[cls][r] : target.caller_saved(cls, r);
+}
 
 /// The block that a call at the end of @p block returns to, if any.
 inline const Liveness::Block* call_cont(const Liveness& live, Lam* fun, const Liveness::Block& block) {
