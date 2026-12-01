@@ -442,7 +442,7 @@ static std::optional<nat_t> isa_math_f(Emitter& e, const Def* type) {
 static u64 encode_f(Emitter& e, [[maybe_unused]] Loc loc, const Def* t, u64 bits) {
     if (auto width = isa_math_f(e, t)) {
         auto val = std::bit_cast<f64>(bits);
-        switch (*width) {
+        switch (size_t(*width)) {
 #if defined(__STDCPP_FLOAT16_T__)
             case 16: return std::bit_cast<u16>(f16(val));
 #else
@@ -459,7 +459,7 @@ const Def* LitExpr::emit_(Emitter& e) const {
     auto t = type() ? type()->emit(e) : nullptr;
     // clang-format off
     switch (tag()) {
-        case Tag::L_f:   return t ? e.world().lit(t, encode_f(e, loc(), t, tok().lit_u())) : e.world().lit_nat(tok().lit_u());
+        case Tag::L_f:   return t ? e.world().lit(t, encode_f(e, loc(), t, std::bit_cast<u64>(tok().lit_f()))) : e.world().lit_nat(std::bit_cast<u64>(tok().lit_f()));
         case Tag::L_s:
             if (auto size = t ? Idx::isa_lit(t) : std::nullopt; size && *size != 0) {
                 auto mag = -tok().lit_u();
@@ -587,7 +587,7 @@ static const Def* emit_ctor(Emitter& e, const Variant* variant, const Expr* inde
             .bail();
 
     auto type    = nom ? static_cast<const Def*>(nom) : variant;
-    auto payload = variant->op(*i);
+    auto payload = variant->op(size_t(*i));
     if (payload == w.sigma()) return w.inj(type, *i, w.tuple());
     auto ctor = w.mut_lam(w.pi(payload, type));
     return ctor->set(true, w.inj(type, *i, ctor->var()));
@@ -687,7 +687,7 @@ const Def* MatchExpr::emit_variant(Emitter& e, const Def* scrutinee, const Varia
                     .e(arm->loc(), "variant `{}` has {} cases but case {} was requested", e.variant_str(variant),
                        variant->num_ops(), *index)
                     .bail();
-            i = *index;
+            i = size_t(*index);
         } else if (auto ctor = arm->ctor()) {
             i = e.ctor(variant, ctor);
         } else if (auto id = arm->ptrn()->isa<IdPtrn>(); id && !id->type()) {
@@ -895,14 +895,14 @@ void AxmDecl::emit(Emitter& e) const {
         if (curry_.lit_u() > n_curry)
             e.error().e(curry_.loc(), "curry counter cannot be greater than {}", n_curry).bail();
         else
-            n_curry = curry_.lit_u();
+            n_curry = u8(curry_.lit_u());
     }
 
     if (trip_) {
         if (trip_.lit_u() > n_curry)
             e.error().e(trip_.loc(), "trip counter cannot be greater than curry counter {}", (int)n_curry).bail();
         else
-            n_trip = trip_.lit_u();
+            n_trip = u8(trip_.lit_u());
     }
 
     for (auto name : names()) {

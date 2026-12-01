@@ -11,7 +11,7 @@ namespace mim::plug::math {
 ///@{
 // clang-format off
 /// Allowed optimizations for a specific operation.
-enum class Mode : nat_t {
+enum class Mode : u64 {
     top      = 0,
     none     = top,                ///< Alias for Mode::none.
     nnan     = 1 << 0,             ///< No NaNs.
@@ -52,7 +52,7 @@ inline const Def* mode(World& w, VMode m) {
 
 /// @name math.F
 ///@{
-inline std::optional<nat_t> isa_f(const Def* def) {
+inline std::optional<u64> isa_f(const Def* def) {
     if (auto f_ty = Axm::isa<F>(def)) {
         if (auto [p, e] = f_ty->arg()->projs<2>([](auto op) { return Lit::isa(op); }); p && e) {
             if (*p == 10 && e == 5) return 16;
@@ -71,7 +71,7 @@ const Lit* lit_f(World& w, std::floating_point auto val) {
     else std::unreachable();
 }
 
-inline const Lit* lit_f(World& w, nat_t width, mim::f64 val) {
+inline const Lit* lit_f(World& w, u64 width, mim::f64 val) {
     switch (width) {
 #if defined(__STDCPP_FLOAT16_T__)
         case 16: assert(mim::f64(mim::f16(val)) == val && "loosing precision"); return lit_f(w, mim::f16(val));

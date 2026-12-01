@@ -20,7 +20,7 @@ std::pair<std::string, size_t> libm(const App* app) {
     }
     if (auto tri = Axm::isa<math::tri>(app)) {
         auto name = std::string(tri.sub() & sub_t(math::tri::a) ? "a" : "");
-        switch (math::tri((fe::to_underlying(tri.id()) & 0x3) | Annex::base<math::tri>())) {
+        switch (Annex::id<math::tri>(Annex::Base<math::tri> | (tri.sub() & 0x3))) {
             case math::tri::sin: name += "sin"; break;
             case math::tri::cos: name += "cos"; break;
             case math::tri::tan: name += "tan"; break;

@@ -17,7 +17,7 @@ Create a new plugin derived from the demo plugin.
 
 Arguments:
   <plugin_name>  Plugin name using only letters, digits, and underscores.
-                 The name must not exceed 8 characters.
+                 The name must not exceed 16 characters.
 
 Options:
   --extra        Create a standalone third-party plugin repository in extra/.
@@ -31,8 +31,8 @@ def validate_plugin_name(name: str) -> bool:
     if not re.match(r'^[A-Za-z0-9_]+$', name):
         print("Plugin names may only contain letters, digits, and underscores", file=sys.stderr)
         return False
-    if len(name) > 8:
-        print("Plugin names may not exceed 8 characters", file=sys.stderr)
+    if len(name) > 16:
+        print("Plugin names may not exceed 16 characters", file=sys.stderr)
         return False
     return True
 

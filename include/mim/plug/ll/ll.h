@@ -349,7 +349,7 @@ inline static std::optional<std::pair<nat_t, const Def*>> is_simd(const Def* typ
     if (auto arr = type->isa<Arr>(); arr && !arr->shape().is_fused()) {
         // LLVM rounds a vector's store size up to a power of two, so only then does `<n x T>` occupy the
         // `n * sizeof(T)` bytes that `mem`'s size arithmetic assumes.
-        if (auto l = Lit::isa(arr->arity()); l && std::has_single_bit(*l)) {
+        if (auto l = Lit::isa(arr->arity()); l && fe::has_single_bit(*l)) {
             if (arr->body()->isa<Nat>() || Idx::isa(arr->body()) || Axm::isa<math::F>(arr->body()))
                 return std::pair{*l, arr->body()};
         }

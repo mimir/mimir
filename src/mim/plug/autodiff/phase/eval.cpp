@@ -267,7 +267,7 @@ const Def* Eval::augment_tuple(const Tuple* tup, Lam* f, Lam* f_diff) {
     auto pb_tangent = pb->var(2, 0)->set("tup_s");
 
     auto tangents = DefVec(
-        pbs.size(), [&](nat_t i) { return world().app(cps::op_cps2ds_dep(pbs[i]), world().extract(pb_tangent, i)); });
+        pbs.size(), [&](size_t i) { return world().app(cps::op_cps2ds_dep(pbs[i]), world().extract(pb_tangent, i)); });
     pb->app(true, pb->var(2, 1),
             // summed up tangents
             op_sum(tangent_type_fun(f->dom(2, 0)), tangents));

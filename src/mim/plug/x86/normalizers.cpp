@@ -38,7 +38,7 @@ const Def* normalize_cmovcc(const Def* type, const Def*, const Def* arg) {
         if (auto t = Axm::isa<test>(f)) {
             auto [a, b] = t->args<2>();
             if (auto c = Axm::isa<cc>(a); c && a == b)
-                return type->world().call(static_cast<cmovcc>(Annex::Base<cmovcc> | c.sub()), Defs{c->arg(), x, y});
+                return type->world().call(Annex::id<cmovcc>(Annex::Base<cmovcc> | c.sub()), Defs{c->arg(), x, y});
         }
     }
     return nullptr;

@@ -50,14 +50,14 @@ constexpr std::array<std::pair<std::string_view, std::optional<bool>>, 16> fccs 
 }};
 constexpr size_t Fcmp_T                                                         = 15;
 
-size_t log_bytes(nat_t w) { return std::countr_zero(w / 8); }
-std::string_view name(size_t r, nat_t w) { return names[r][log_bytes(w)]; }
-char suffix(nat_t w) { return "bwlq"[log_bytes(w)]; }
+size_t log_bytes(u64 w) { return std::countr_zero(w / 8); }
+std::string_view name(size_t r, u64 w) { return names[r][log_bytes(w)]; }
+char suffix(u64 w) { return "bwlq"[log_bytes(w)]; }
 /// An 8- or 16-bit write would merge with the stale upper bits, so whatever ignores them writes 32 bits.
-nat_t wide(nat_t w) { return std::max<nat_t>(w, 32); }
+u64 wide(u64 w) { return std::max<u64>(w, 32); }
 std::string xmm(size_t r) { return std::format("%xmm{}", r); }
 /// The single/double suffix of a floating-point mnemonic.
-std::string_view fsz(nat_t w) { return w == 64 ? "sd" : "ss"; }
+std::string_view fsz(u64 w) { return w == 64 ? "sd" : "ss"; }
 
 /// Mnemonic of a floating-point arithmetic instruction without its single/double suffix.
 std::string_view farith(flags_t id) {
@@ -81,10 +81,10 @@ std::string_view alu(flags_t id) {
 }
 
 /// Width of the register holding a value of @p type; a spill slot is as wide as its value.
-nat_t width(const Def* type) {
+u64 width(const Def* type) {
     if (auto w = math::isa_f(type)) return *w;
     if (auto spill = Axm::isa<mach::Spill>(type)) return width(spill->arg());
-    return std::bit_ceil(std::max<nat_t>(Idx::expect_bitwidth(type, "an integer"), 8));
+    return std::bit_ceil(std::max<u64>(Idx::expect_bitwidth(type, "an integer"), 8));
 }
 
 /// Writes one function in AT&T syntax.
@@ -99,17 +99,17 @@ private:
         return std::format("{}(%rbp)", int64_t(off) - int64_t(8 * (saved(Target::Gpr).size() + i + 1)));
     }
     /// An operand that is a register or an immediate.
-    std::string src(const Def* def, nat_t w) const;
+    std::string src(const Def* def, u64 w) const;
     /// src() of a register at wide() width.
-    std::string wide_src(const Def* def, nat_t w) const {
+    std::string wide_src(const Def* def, u64 w) const {
         return Lit::isa(def) ? imm(def, w) : std::string(name(use_reg(def), wide(w)));
     }
-    std::string imm(const Def* lit, nat_t w) const;
+    std::string imm(const Def* lit, u64 w) const;
     std::string addr(const Def*) const;
     /// A 16-byte constant in the `.rodata` pool, by its two halves.
     std::string pool(u64 lo, u64 hi);
     /// The `andps`/`andpd` mask that clears the sign bit of a value @p w bits wide.
-    std::string abs_mask(nat_t w) {
+    std::string abs_mask(u64 w) {
         return w == 64 ? pool(0x7fff'ffff'ffff'ffff, 0x7fff'ffff'ffff'ffff)
                        : pool(0x7fff'ffff'7fff'ffff, 0x7fff'ffff'7fff'ffff);
     }
@@ -120,9 +120,9 @@ private:
         return std::format("{}{}.{}{}", target().local_prefix(), fun()->unique_name(), what, sel_++);
     }
     /// `ucomiss src, a` and the `setcc` of the `x86.fcmp` subtag @p sub into @p dst.
-    void ucomi(size_t sub, nat_t w, std::string_view src, size_t a, size_t dst);
+    void ucomi(size_t sub, u64 w, std::string_view src, size_t a, size_t dst);
     /// The `x86.fsqrt` or conversion @p id of the operand @p src, @p ws bits wide, into the result @p res.
-    void unary(flags_t id, std::string_view src, nat_t ws, const Def* res);
+    void unary(flags_t id, std::string_view src, u64 ws, const Def* res);
     void insn(const Def* res, const Def* f, const Def* x);
 
     void step(const App*) final;
@@ -159,15 +159,15 @@ private:
     size_t sel_ = 0;
 };
 
-std::string Emitter::imm(const Def* lit, nat_t w) const {
-    auto l = *Lit::isa(lit);
+std::string Emitter::imm(const Def* lit, u64 w) const {
+    auto l = *Lit::isa<u64>(lit);
     auto s = std::bit_cast<int64_t>(l << (64 - w)) >> (64 - w);
     if (s < INT32_MIN || s > INT32_MAX)
         lit->blame("{} backend: literal `{}` does not fit an immediate", backend(), lit).bail();
     return std::format("${}", s);
 }
 
-std::string Emitter::src(const Def* def, nat_t w) const {
+std::string Emitter::src(const Def* def, u64 w) const {
     if (Lit::isa(def)) return imm(def, w);
     return std::string(name(use_reg(def), w));
 }
@@ -176,7 +176,8 @@ std::string Emitter::addr(const Def* a) const {
     auto ix           = Axm::isa<x86::index>(a);
     auto [disp, base] = Axm::as<x86::addr>(ix ? ix->decurry()->arg() : a)->args<2>();
     auto d            = std::bit_cast<int32_t>(u32(nat(disp)));
-    if (auto l = Lit::isa(base); l && *l != 0) base->blame("{} backend: literal base `{}`", backend(), base).bail();
+    if (auto l = Lit::isa<u64>(base); l && *l != 0)
+        base->blame("{} backend: literal base `{}`", backend(), base).bail();
     auto has_base = !Lit::isa(base);
     if (!has_base && !ix) return std::to_string(d);
 
@@ -211,7 +212,7 @@ void Emitter::swap(Reg a, Reg b) {
 
 void Emitter::mov_imm(Reg dst, const Def* lit) {
     auto w = width(lit->type());
-    auto l = *Lit::isa(lit);
+    auto l = *Lit::isa<u64>(lit);
     if (dst.cls == Target::Fpr) {
         if (w != 32 && w != 64) lit->blame("{} backend: `math.F` of {} bits is not supported", backend(), w).bail();
         return line("mov{} {}, {}", fsz(w), pool(l, w == 64 ? 0 : l), xmm(dst.num));
@@ -251,7 +252,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         assert(use_reg(a) == dst);
         // Only `shl` leaves the low bits independent of the upper ones.
         auto wd = mnemonic == "shl" ? wide(w) : w;
-        if (auto l = Lit::isa(b))
+        if (auto l = Lit::isa<u64>(b))
             line("{}{} ${}, {}", mnemonic, suffix(wd), *l % w, name(dst, wd));
         else
             line("{}{} %cl, {}", mnemonic, suffix(wd), name(dst, wd));
@@ -329,8 +330,8 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto rs   = use_reg(x);
         auto rd   = def_reg(res);
         auto n    = *Idx::isa_lit(res->type());
-        auto full = w == 64 ? 0 : 1_n << w;
-        if (n != 0 && !std::has_single_bit(n)) {
+        auto full = 1_n << w;
+        if (!fe::has_single_bit(n)) {
             // Nothing reserves rax, rcx, and rdx for the division, so save them around it.
             auto save = fe::Vector<size_t>();
             for (auto r : {encoding(reg::rax), encoding(reg::rcx), encoding(reg::rdx)})
@@ -338,7 +339,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
             for (auto r : save)
                 line("pushq {}", name(r, 64));
             auto wx = width(x->type());
-            auto ws = std::max<nat_t>(wx, 32);
+            auto ws = std::max<u64>(wx, 32);
             if (wx < 32)
                 line("movz{}l {}, %eax", suffix(wx), name(rs, wx));
             else
@@ -351,7 +352,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
                 line("popq {}", name(r, 64));
         } else {
             if (rs != rd) line("movq {}, {}", name(rs, 64), name(rd, 64));
-            if (std::has_single_bit(n) && n != full) line("and{} ${}, {}", suffix(wide(w)), n - 1, name(rd, wide(w)));
+            if (fe::has_single_bit(n) && n != full) line("and{} ${}, {}", suffix(wide(w)), n - 1, name(rd, wide(w)));
         }
     } else if (id == Annex::Base<cmp> || id == Annex::Base<test>) {
         auto [a, b] = x->projs<2>();
@@ -420,7 +421,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     }
 }
 
-void Emitter::ucomi(size_t sub, nat_t w, std::string_view src, size_t a, size_t dst) {
+void Emitter::ucomi(size_t sub, u64 w, std::string_view src, size_t a, size_t dst) {
     auto [cc, unordered] = fccs[sub];
     if (cc.empty()) return line("movl ${}, {}", sub == Fcmp_T ? 1 : 0, name(dst, 32));
     line("ucomi{} {}, {}", fsz(w), src, xmm(a));
@@ -432,7 +433,7 @@ void Emitter::ucomi(size_t sub, nat_t w, std::string_view src, size_t a, size_t 
     label_here(l);
 }
 
-void Emitter::unary(flags_t id, std::string_view src, nat_t ws, const Def* res) {
+void Emitter::unary(flags_t id, std::string_view src, u64 ws, const Def* res) {
     auto wr  = width(res->type());
     auto dst = def_reg(res);
     if (id == Annex::Base<movsx>)
@@ -519,7 +520,7 @@ void Emitter::spill(Src src, const Def* type, size_t i) {
     }
     auto w = width(type);
     if (src.imm) {
-        auto l = *Lit::isa(src.imm);
+        auto l = *Lit::isa<u64>(src.imm);
         line("movl ${}, {}", u32(l), slot(i));
         if (w == 64) line("movl ${}, {}", u32(l >> 32), slot(i, 4));
     } else {

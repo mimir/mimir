@@ -5,5 +5,5 @@ pub mod foo
 end
 
 // `bar` is `priv` (invisible to other .mim files) yet still Annex-registered for the C++ side.
-// CHECK: enum class foo : flags_t {
+// CHECK: enum class foo : u32 {
 // CHECK-NEXT: bar =

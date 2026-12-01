@@ -21,13 +21,13 @@ core::icmp unsigned_cmp(core::ncmp id) {
     }
 }
 
-nat_t trait(core::trait t, const Def* type) {
-    if (auto n = Lit::isa(core::op(t, type))) return *n;
+u64 trait(core::trait t, const Def* type) {
+    if (auto n = Lit::isa<u64>(core::op(t, type))) return *n;
     type->blame("type `{}` has no static size or alignment", type).bail();
 }
 
 /// The byte offset of field @p i of @p sigma.
-nat_t field_offset(const Def* sigma, nat_t i) {
+u64 field_offset(const Def* sigma, size_t i) {
     auto fields = sigma->projs();
     if (auto l = core::layout(Defs(fields).first(i + 1))) return l->offsets[i];
     sigma->blame("type `{}` has no static size or alignment", sigma).bail();
@@ -45,7 +45,7 @@ bool Legalize::is_value(const Def* args) {
 
 const Def* Legalize::val(const Def* def) {
     auto res = rewrite(def);
-    if (auto l = Lit::isa(res); l && res->type()->isa<Nat>()) return new_world().lit_i64(*l);
+    if (auto l = Lit::isa<u64>(res); l && res->type()->isa<Nat>()) return new_world().lit_i64(*l);
     return res;
 }
 
@@ -94,7 +94,7 @@ const Def* Legalize::rewrite_imm_Lit(const Lit* lit) {
 
 const Def* Legalize::coerce_leaf(const Def* type, const Def* val) {
     auto& w = new_world();
-    if (auto l = Lit::isa(val); l && type == w.type_i64() && val->type()->isa<Nat>()) return w.lit_i64(*l);
+    if (auto l = Lit::isa<u64>(val); l && type == w.type_i64() && val->type()->isa<Nat>()) return w.lit_i64(*l);
     return nullptr;
 }
 
@@ -120,7 +120,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
     if (auto lea = Axm::isa<mem::lea>(app)) {
         auto [p, i]    = lea->args<2>();
         auto pointee   = mem::pointee(p);
-        auto l         = Lit::isa(i);
+        auto l         = Lit::isa<u64>(i);
         const Def* off = nullptr;
         if (!pointee->isa<Arr>()) {
             if (!l) i->blame("index `{}` into `{}` must be a literal", i, pointee).bail();

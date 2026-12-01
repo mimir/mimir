@@ -125,7 +125,7 @@ const Def* LowerMapReduce::lower_broadcast(const App* app) {
     auto [op_mem, dst, input] = rewrite(app->arg())->projs<3>();
     auto result_ty            = rewrite(app->type()); // [mem.M 0, buffer.Buf (ro, so, T)]
 
-    auto r_l = Lit::isa(s_out->arity());
+    auto r_l = Lit::isa<size_t>(s_out->arity());
     if (!r_l) {
         log().w("rank of {} is not known at lowering time", app);
         return RWPhase::rewrite_imm_App(app);

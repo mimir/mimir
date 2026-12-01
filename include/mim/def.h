@@ -187,16 +187,16 @@ template<class F> concept Projector = std::invocable<F, const Def*>; /// Used by
 /// @note The Projector overloads must stay constrained: an unconstrained one is an *exact* match for an integer
 /// argument and would hijack `NAME##s(nat_t)` wherever `size_t` is not `nat_t` - as on macOS arm64.
 #define MIM_PROJ(NAME, CONST)                                                                            \
-    nat_t num_##NAME##s() CONST noexcept { return ((const Def*)NAME())->num_projs(); }                   \
-    nat_t num_t##NAME##s() CONST noexcept { return ((const Def*)NAME())->num_tprojs(); }                 \
+    size_t num_##NAME##s() CONST noexcept { return ((const Def*)NAME())->num_projs(); }                  \
+    size_t num_t##NAME##s() CONST noexcept { return ((const Def*)NAME())->num_tprojs(); }                \
     const Def* NAME(nat_t a, nat_t i) CONST noexcept { return ((const Def*)NAME())->proj(a, i); }        \
     const Def* t##NAME(nat_t i) CONST noexcept { return ((const Def*)NAME())->tproj(i); }                \
-    template<nat_t A = std::dynamic_extent>                                                              \
+    template<size_t A = std::dynamic_extent>                                                             \
     auto NAME##s(Projector auto f) CONST noexcept {                                                      \
         return ((const Def*)NAME())->projs<A>(f);                                                        \
     }                                                                                                    \
     auto t##NAME##s(Projector auto f) CONST noexcept { return ((const Def*)NAME())->tprojs(f); }         \
-    template<nat_t A = std::dynamic_extent>                                                              \
+    template<size_t A = std::dynamic_extent>                                                             \
     auto NAME##s() CONST noexcept {                                                                      \
         return ((const Def*)NAME())->projs<A>();                                                         \
     }                                                                                                    \
@@ -435,9 +435,9 @@ public:
     /// ```
     ///@{
 
-    /// Yields Def::arity(), if it is a Lit, or `1` otherwise.
-    nat_t num_projs() const;
-    nat_t num_tprojs() const; ///< As above but yields 1, if an Arr/Pack exceeds Flags::scalarize_threshold.
+    /// Yields Def::arity(), if it is a Lit, or `1` otherwise; saturates an arity beyond `size_t`.
+    size_t num_projs() const;
+    size_t num_tprojs() const; ///< As above but yields 1, if an Arr/Pack exceeds Flags::scalarize_threshold.
 
     /// Similar to World::extract while assuming an arity of @p a, but also works on Sigma%s and Arr%ays.
     const Def* proj(nat_t a, nat_t i) const;
@@ -448,14 +448,14 @@ public:
 
     /// Splits this Def via Def::proj%ections into an Array (if `A == std::dynamic_extent`) or `std::array` (otherwise).
     /// Applies @p f to each element.
-    template<nat_t A = std::dynamic_extent>
+    template<size_t A = std::dynamic_extent>
     auto projs(Projector auto f) const {
         using R = std::decay_t<decltype(f(this))>;
         if constexpr (A == std::dynamic_extent) {
             return projs(num_projs(), f);
         } else {
             std::array<R, A> array;
-            for (nat_t i = 0; i != A; ++i)
+            for (size_t i = 0; i != A; ++i)
                 array[i] = f(proj(A, i));
             return array;
         }
@@ -465,9 +465,9 @@ public:
 
     auto projs(nat_t a, Projector auto f) const {
         using R = std::decay_t<decltype(f(this))>;
-        return fe::Vector<R>(a, [&](nat_t i) { return f(proj(a, i)); });
+        return fe::Vector<R>(size_t(a), [&](size_t i) { return f(proj(a, i)); });
     }
-    template<nat_t A = std::dynamic_extent>
+    template<size_t A = std::dynamic_extent>
     auto projs() const {
         return projs<A>([](const Def* def) { return def; });
     }
@@ -790,6 +790,7 @@ private:
     [[nodiscard]] static bool cmp_(const Def* a, const Def* b);
 
 protected:
+    flags_t flags_; // first, since a native u128 is 16-byte aligned
     union {
         NormalizeFn normalizer_; ///< Axm only: Axm%s use this member to store their normalizer.
         const Axm* axm_;         ///< App only: Curried App%s of Axm%s use this member to propagate the Axm.
@@ -797,7 +798,6 @@ protected:
         Def* binder_;            ///< Var only: the binder this Var refers to (*not* an official op).
         mutable World* world_;
     };
-    flags_t flags_;
     u8 curry_ = 0;
     u8 trip_  = 0;
 
@@ -912,7 +912,7 @@ public:
     /// @name ops
     ///@{
     const Def* op() const { return Def::op(0); }
-    level_t offset() const { return flags(); }
+    level_t offset() const { return level_t(flags()); }
     ///@}
 
     static constexpr auto Node      = mim::Node::LSucc;
@@ -954,8 +954,16 @@ public:
     ///@{
     template<class T = flags_t>
     T get() const {
-        static_assert(sizeof(T) <= 8);
-        return fe::bitcast_resize<T>(flags_);
+        if constexpr (std::is_same_v<T, flags_t>)
+            return flags();
+        else if constexpr (std::is_enum_v<T>)
+            return T(get<std::underlying_type_t<T>>());
+        else if constexpr (std::is_integral_v<T>)
+            return T(flags_);
+        else if constexpr (sizeof(T) <= sizeof(u64))
+            return fe::bitcast_resize<T>(u64(flags_));
+        else
+            return fe::bitcast_resize<T>(flags_);
     }
     ///@}
 
@@ -1033,15 +1041,15 @@ public:
     /// @name Convert between Idx::isa and bitwidth and vice versa
     ///@{
     // clang-format off
-    static constexpr nat_t bitwidth2size(nat_t n) { assert(n != 0); return n == 64 ? 0 : (1_n << n); }
-    static constexpr nat_t size2bitwidth(nat_t n) { return n == 0 ? 64 : std::bit_width(n - 1_n); }
+    static constexpr nat_t bitwidth2size(u64 n) { assert(1 <= n && n <= 64); return 1_n << n; }
+    static constexpr u64 size2bitwidth(nat_t n) { return n == 0 ? 0 : u64(fe::bit_width(n - 1_n)); }
     // clang-format on
-    /// A size only known at runtime is a `Nat`, which fits in 64 bits.
-    static nat_t size2bitwidth(const Def* size);
+    /// A size only known at runtime is a `Nat`, which backends lower to 64 bits.
+    static u64 size2bitwidth(const Def* size);
 
     /// Yields the bit width of the `Idx` @p type or bails if @p type is not an `Idx`; see Def::expect.
     template<class... Args>
-    static nat_t expect_bitwidth(const Def* type, fe::cite_string<Args...> fmt, Args&&... args) {
+    static u64 expect_bitwidth(const Def* type, fe::cite_string<Args...> fmt, Args&&... args) {
         if (auto size = isa(type)) return size2bitwidth(size);
         type->bail_expected(fe::format_cite(fmt, std::forward<Args>(args)...));
     }
@@ -1077,8 +1085,8 @@ public:
     /// @name Getters
     ///@{
     u32 tag() const { return u32(flags_); }
-    bool tracks_vars() const { return flags_ & Vars_Bit; }
-    bool tracks_muts() const { return flags_ & Muts_Bit; }
+    bool tracks_vars() const { return bool(flags() & Vars_Bit); }
+    bool tracks_muts() const { return bool(flags() & Muts_Bit); }
     ///@}
 
     template<u32 Tag>
@@ -1133,7 +1141,10 @@ inline bool Def::equal(const Def* other) const {
     return result;
 }
 
-inline nat_t Def::num_projs() const { return Lit::isa(arity()).value_or(1); }
+inline size_t Def::num_projs() const {
+    auto a = Lit::isa(arity()).value_or(1);
+    return a > std::numeric_limits<size_t>::max() ? std::numeric_limits<size_t>::max() : size_t(a);
+}
 
 /// Def::unfold_type of @p def for a diagnostic - Level is the one Def that has no type at all.
 /// Streams lazily so that it still renders under the PlainNames guard Error::msg formats within.

@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include <fe/uint128.h>
+
 #if defined(__STDCPP_FLOAT16_T__)
 #    include <stdfloat>
 #endif
@@ -28,18 +30,19 @@ MIM_8_16_32_64(CODE1)
 #undef CODE1
 
 using u1 = bool;
+using u128 = fe::u128;
 #if defined(__STDCPP_FLOAT16_T__)
 using f16                           = std::float16_t;
 #endif
 using f32                           = float;
 using f64                           = double;
 using level_t                       = u64;
-using nat_t                         = u64;
+using nat_t                         = u128;
 using node_t                        = u8;
-using flags_t                       = u64;
-using plugin_t                      = u64;
-using tag_t                         = u8;
-using sub_t                         = u8;
+using flags_t                       = u128;
+using plugin_t                      = u128;
+using tag_t                         = u16;
+using sub_t                         = u16;
 ///@}
 
 namespace detail {
@@ -77,6 +80,7 @@ MIM_8_16_32_64(CODE4)
 #undef CODE4
 
 constexpr nat_t operator""_n(unsigned long long int i) { return nat_t(i); }
+using fe::literals::operator""_u128;
 ///@}
 
 /// @name rem

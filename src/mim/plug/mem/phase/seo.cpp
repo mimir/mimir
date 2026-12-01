@@ -21,8 +21,8 @@ enum {
 // vars are the tvars followed by the phis.
 static size_t idx_of(Defs vars, const Def* p) {
     if (auto [_, i] = Var::isa_tproj(p); i) {
-        assert(vars[*i] == p);
-        return *i;
+        assert(vars[size_t(*i)] == p);
+        return size_t(*i);
     }
     auto i = std::ranges::find(vars, p);
     assert(i != vars.end());

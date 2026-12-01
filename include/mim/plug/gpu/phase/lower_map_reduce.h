@@ -45,11 +45,11 @@ private:
     Call* plan_pad(const App* app, Chain&);
     void plan_inputs(Call&, bool post, const Def* group, Chain&);
     /// Marks every producer chained into @p call as absorbed and rewrites the remaining host inputs into @p hosts.
-    void commit(Call& call, DefVec& hosts, DefMap<size_t>& host_index, fe::Vector<nat_t>& host_readers);
+    void commit(Call& call, DefVec& hosts, DefMap<size_t>& host_index, fe::Vector<u64>& host_readers);
     /// Launches @p call's producers and then its own kernel; @returns the device pointer to its result.
     const Def* emit(Call& call, Session&);
 
-    DefMap<nat_t> uses_;
+    DefMap<u64> uses_;
     /// Calls whose result stays on the device; reached through the mem chain they only pass `mem` and `dst` on.
     DefSet absorbed_;
 };

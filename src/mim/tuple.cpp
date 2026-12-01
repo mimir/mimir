@@ -55,7 +55,7 @@ Shape Shape::slice(nat_t begin, nat_t end) const {
     auto r = rank();
     if (!r) return {};
     if (begin == 0 && end == *r) return *this;
-    return def_->world().tuple(DefVec(end - begin, [&](size_t i) { return def_->proj(*r, begin + i); }));
+    return def_->world().tuple(DefVec(size_t(end - begin), [&](size_t i) { return def_->proj(*r, begin + i); }));
 }
 
 Shape Shape::drop(nat_t n) const {
@@ -116,7 +116,7 @@ std::string tuple2str(const Def* def) {
     auto& w  = def->world();
     auto res = std::string();
     if (auto n = Lit::isa(def->arity())) {
-        res.reserve(*n);
+        res.reserve(size_t(*n));
         for (size_t i = 0; i != *n; ++i) {
             auto elem = def->proj(*n, i);
             if (elem->type() == w.type_i8()) {
@@ -144,7 +144,7 @@ DefVec Def::cat(Defs a, Defs b) {
 }
 
 DefVec Prod::cat_projs(nat_t n, nat_t m, const Def* a, const Def* b) {
-    return DefVec(n + m, [=](size_t i) { return i < n ? a->proj(n, i) : b->proj(m, i - n); });
+    return DefVec(size_t(n + m), [=](size_t i) { return i < n ? a->proj(n, i) : b->proj(m, i - n); });
 }
 
 const Def* Prod::cat(bool term, nat_t n, nat_t m, const Def* a, const Def* b) {
@@ -153,7 +153,7 @@ const Def* Prod::cat(bool term, nat_t n, nat_t m, const Def* a, const Def* b) {
     if (auto sa = a->isa_imm<Seq>(), sb = b->isa_imm<Seq>(); sa && sb && Lit::isa(a->arity()) == n
                                                              && Lit::isa(b->arity()) == m && sa->is_intro() == term
                                                              && sb->is_intro() == term && sa->elem() == sb->elem())
-        return w.seq(term, n + m, sa->elem());
+        return w.seq(term, w.lit_nat(n + m), sa->elem());
 
     return w.prod(term, cat_projs(n, m, a, b));
 }

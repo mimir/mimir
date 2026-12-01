@@ -61,7 +61,7 @@ public:
  * `extern "C"` shims below, looked up with GET_FUN_PTR (see ll.h).
  */
 
-static nat_t idx_bitwidth(const Def* type) { return Idx::size2bitwidth(Idx::isa(type)); }
+static u64 idx_bitwidth(const Def* type) { return Idx::size2bitwidth(Idx::isa(type)); }
 
 static std::string fmath_flags(math::Mode mode) {
     if (mode == math::Mode::fast) return " fast";
@@ -146,7 +146,7 @@ std::string Emitter::convert_impl(const Def* type, bool simd) {
         // `Idx 1` is zero bits wide information-theoretically, but LLVM has no i0: clamp to i1
         // (its only value is 0, so any i1 zext/trunc of it stays correct).
         auto w                    = idx_bitwidth(type);
-        return types_[simd][type] = "i" + std::to_string(std::max<nat_t>(1, w));
+        return types_[simd][type] = "i" + std::to_string(std::max<u64>(1, w));
     } else if (auto w = math::isa_f(type)) {
         switch (*w) {
             case 16: return types_[simd][type] = "half";
@@ -163,7 +163,7 @@ std::string Emitter::convert_impl(const Def* type, bool simd) {
             std::print(s, "<{} x {}>", size, convert(elem));
         } else {
             u64 size = 0;
-            if (auto arity = Lit::isa(arr->arity())) size = *arity;
+            if (auto arity = Lit::isa<u64>(arr->arity())) size = *arity;
             // One LLVM array level per axis, so a fused Arr nests: `«3, 4; i32»` is `[3 x [4 x i32]]`.
             std::print(s, "[{} x {}]", size, convert(arr->elem(), simd));
         }
@@ -503,7 +503,7 @@ std::string Emitter::repack(BB& bb, const std::string& name, const Def* type, co
 std::string Emitter::emit_gep_index(BB& bb, const std::string& name, const Def* index) {
     if (auto n = Lit::isa(index->type()->arity()); n && *n != 1 && !Idx::isa(index->type())) {
         auto res = std::string();
-        for (nat_t i = 0; i != *n; ++i)
+        for (size_t i = 0; i != *n; ++i)
             res += (i ? ", " : "") + emit_gep_index(bb, name + "." + std::to_string(i), index->proj(*n, i));
         return res;
     }
@@ -547,8 +547,10 @@ std::string Emitter::emit_simd_index(BB& bb, const std::string& name, const Def*
 
 std::string Emitter::emit_lit(const Def* def) {
     if (auto lit = def->isa<Lit>()) {
-        if (lit->type()->isa<Nat>() || Idx::isa(lit->type())) {
-            return std::to_string(lit->get());
+        if (lit->type()->isa<Nat>()) {
+            return std::to_string(lit->get<u64>()); // a Nat lowers to an i64
+        } else if (Idx::isa(lit->type())) {
+            return std::format("{}", lit->get());
         } else if (auto w = math::isa_f(lit->type())) {
             u64 hex;
 
@@ -725,7 +727,7 @@ std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, c
         auto [mode, _, ab] = wrap->uncurry_args<3>();
         auto [a, b]        = ab->projs<2>([this](auto def) { return emit(def); });
         auto t             = convert(wrap->type());
-        auto lmode         = static_cast<core::Mode>(Lit::expect(mode, "a `core.wrap` mode"));
+        auto lmode         = Lit::expect<core::Mode>(mode, "a `core.wrap` mode");
 
         switch (wrap.id()) {
             case core::wrap::add: op = "add"; break;
@@ -854,9 +856,9 @@ std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, c
         // clang-format on
 
         auto size2width = [&](const Def* type) {
-            if (type->isa<Nat>()) return 64_n;
+            if (type->isa<Nat>()) return u64(64);
             if (Idx::isa(type)) return idx_bitwidth(type);
-            return 0_n;
+            return u64(0);
         };
 
         auto src_size = size2width(bitcast->arg()->type());
@@ -985,7 +987,7 @@ std::optional<std::string> Emitter::emit_math(BB& bb, const std::string& name, c
         auto [mode, _, ab] = arith->uncurry_args<3>();
         auto [a, b]        = ab->projs<2>([this](auto def) { return emit(def); });
         auto t             = convert(arith->type());
-        auto lmode         = static_cast<math::Mode>(Lit::expect(mode, "a `math.arith` mode"));
+        auto lmode         = Lit::expect<math::Mode>(mode, "a `math.arith` mode");
 
         switch (arith.id()) {
             case math::arith::add: op = "fadd"; break;
@@ -1011,7 +1013,7 @@ std::optional<std::string> Emitter::emit_math(BB& bb, const std::string& name, c
         } else {
             if (tri.sub() & sub_t(math::tri::a)) f += "a";
 
-            switch (math::tri((fe::to_underlying(tri.id()) & 0x3) | Annex::base<math::tri>())) {
+            switch (Annex::id<math::tri>(Annex::Base<math::tri> | (tri.sub() & 0x3))) {
                 case math::tri::sin: f += "sin"; break;
                 case math::tri::cos: f += "cos"; break;
                 case math::tri::tan: f += "tan"; break;
@@ -1186,8 +1188,8 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, const std::string& name, co
                 }
             }
         } else if (auto arith_op = Axm::isa<math::arith, 1>(f)) {
-            auto lmode = static_cast<math::Mode>(
-                Lit::expect(f->expect<App>("a zipped `math.arith`")->decurry()->arg(), "a `math.arith` mode"));
+            auto lmode = Lit::expect<math::Mode>(f->expect<App>("a zipped `math.arith`")->decurry()->arg(),
+                                                 "a `math.arith` mode");
             switch (arith_op.id()) {
                 case math::arith::add: op = "fadd"; break;
                 case math::arith::sub: op = "fsub"; break;
