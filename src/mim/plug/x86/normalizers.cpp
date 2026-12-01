@@ -25,7 +25,7 @@ const Def* normalize_lea(const Def* type, const Def*, const Def* a) {
         auto d            = Lit::isa(disp);
         auto b            = Lit::isa(base);
         if (d && *d == 0) return base;
-        if (d && b && *b == 0) return type->world().lit_i64(*d);
+        if (d && b && *b == 0) return type->world().lit_i64(u64(*d));
     }
     return nullptr;
 }
