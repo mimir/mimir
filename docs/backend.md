@@ -38,9 +38,11 @@ Since both backends register the same target-independent machinery, loading `x86
 | -------- | ------- |
 | `-X x86:o=<file>`, `-X arm:o=<file>` | Assembly output; `-` is stdout. |
 | `-X x86:k=<n>`, `-X arm:k=<n>` | Number of general-purpose registers the spiller may use (default 14 on x86, 26 on AArch64); a small `k` stress-tests spilling. |
+| `-X x86:arch=<µarch>` | The µarch whose `llvm-mca` costs isel minimizes: `x86-64-v3` (default), `skylake`, `alderlake`, `sapphirerapids`, `znver4`, `znver5`, or `native`, which picks the closest of these to the host by `cpuid`. |
+| `-X arm:arch=<µarch>` | Likewise on AArch64: `generic` (default), `cortex-a72`, `neoverse-n1`, `neoverse-n2`, `neoverse-v2`, `apple-m1`, or `native`, which picks Apple's cores or the closest by the part number in `/proc/cpuinfo`. |
 | `-X <backend>:live=<file>` | Where `mach.live` prints its liveness tables. |
 | `-X <backend>:color-dot=<file>` | The register-assignment PBQP of each function as Graphviz DOT, with the chosen options highlighted. |
-| `-X x86:isel-dot=<file>` | The instruction-selection PBQP as Graphviz DOT. |
+| `-X <backend>:isel-dot=<file>` | The instruction-selection PBQP as Graphviz DOT. |
 
 The full lists are generated from the plugins: [`-X x86:<arg>`](@ref xarg_x86) and [`-X arm:<arg>`](@ref xarg_arm).
 
@@ -102,8 +104,9 @@ The entry parameter `a` arrives in `rdi` but lives in `rax`, so the emitter copi
 | ----- | ---- |
 | `include/mim/target.h` | `mim::Target`: the name and pointer size of the loaded backend, which is all that libmim (`Driver::target`, `core.trait`) needs. |
 | `src/mim/plug/mach/`, `include/mim/plug/mach/` | Everything target-independent: the axioms (`mach.Flags`, `mach.Spill`, `mach.in`, `mach.sched`, `mach.slot`, `mach.load`/`store`, `mach.spill`/`reload`, the float format checks `fpe`/`fok`); the phases `mach::Legalize`, `mach::Schedule`, `mach::ISel`, `mach::Close`, `mach::RegAlloc` (with `mach::Spilling` and `mach::Constrain` as single steps), and `mach::Live`; `mach::Liveness`; the bases `mach::Emitter` and `mach::AsmEmit`; the rule generator `mach::Gen`; and `mach::Target`, the register classes, the register file and ABI per class, and fixed-register constraints. |
-| `src/mim/plug/x86/`, `src/mim/plug/arm/` | Registers, instructions, and condition codes as axioms; the target description (`target.h`: memory instructions, register file, ABI, constraints); instruction costs (`insn.h`); the phases `<backend>.isel` and `<backend>.emit`. |
+| `src/mim/plug/x86/`, `src/mim/plug/arm/` | Registers, instructions, and condition codes as axioms; the target description (`target.h`: memory instructions, register file, ABI, constraints); the phases `<backend>.isel` and `<backend>.emit`. |
 | `src/mim/plug/x86_isel/`, `src/mim/plug/arm_isel/` | The instruction-selection rules and the [machine facts](#backend_facts) in Mim, and the phase `<backend>_isel.gen`, which writes them as C++ tables into `build/include/mim/plug/<backend>/isel_rules.h` and `insn_table.h`. |
+| `include/mim/plug/x86_isel/catalog.h`, `include/mim/plug/arm_isel/catalog.h`, `scripts/td2cpp.py` | The [LLVM catalogs](#backend_catalog) of x86 and AArch64 opcodes with their costs per µarch, and the script that generates them. |
 | `src/pbqp/` | The PBQP solver with the RN heuristic and a `rn_priority` hook. |
 
 A backend plugin is thin: it registers its `Target` via `Plugin::target` and supplies its instructions, its rules, and the textual form of its instructions; the rest is shared.
@@ -140,9 +143,10 @@ axm (add, sub): {s: Nat} → «2; Idx s» → Idx (gpr s); // in x86.mim
 - Condition codes are families in hardware encoding order (`x86.cc.l`, `arm.csel.ne`), so a condition is a subtag, not an operand.
   `x86.cc.l: mach.Flags → Bool` is `jl` as the condition of a branch, where it stays unscheduled and is no instruction, and `setl` everywhere else.
 - A literal operand stays a literal.
-  On x86 it is an immediate if it fits and otherwise goes through `x86.mov`, a choice isel makes per use; on AArch64 the emitter materializes any literal that has no immediate form into a scratch register.
-- x86 addresses are operands of type `x86.Addr i`, built by `x86.addr (disp, base)` and `x86.index a (index, scale)`.
+  On x86 it is an immediate if it fits and otherwise goes through `x86.mov`, a choice isel makes per use; on AArch64 it goes through `arm.mov`, a `movz` or `movn` and `movk`s, where no immediate takes it.
+- Addresses are operands of type `mach.Addr i`, built by `mach.addr (disp, base)` and `mach.index a (index, scale)`, as in LLVM's `AddrMode`; which forms a backend encodes is up to its rules.
   Whether an address has an index is part of its type (`Base = Addr ff`, `Index = Addr tt`), so "at most one index register" is a typing fact.
+  On x86 an address is a non-terminal that isel covers independently of its consumer; AArch64 matches the address within each load or store rule, since what it encodes depends on the access size.
   An address is no value: it is not scheduled and occupies no register of its own; `x86.lea` turns it into one.
 - An instruction with several results is tuple-valued: `x86.div` yields quotient and remainder as a pair, so a division and a remainder of the same operands share one instruction.
 
@@ -158,13 +162,40 @@ pub mod facts
     anx let operands    = ((x86.div, 0, x86.reg.rax), (x86.shl, 1, x86.reg.rcx), …);
     anx let results     = ((x86.div, 0, x86.reg.rax), (x86.div, 1, x86.reg.rdx), …);
     anx let clobbers    = ((x86.div, x86.reg.rdx), …);
+    anx let opcodes     = ((x86.add, "rr", ("ADD32rr", "ADD32rr", "ADD32rr", "ADD64rr")), …);
 end
 ```
 
 - An entry names an axiom, so a typo is an error; a member of a family (`x86.cc.o`) stands for the whole family.
 - `<backend>_isel.gen` checks every entry against its axiom's type, e.g. that an operand index is below its arity, and writes the tables as `mach::Facts` and `mach::Fixed` to `insn_table.h`, which `Target::constraint` reads.
 - They sit in the isel plugin, which only the build loads, rather than in `x86.mim`: the generator imports `x86` without loading its library, since that library is built from the generator's output.
-- AArch64 needs none of them so far: it has no two-address instructions, no fixed registers, and only its comparisons touch the flags.
+- `opcodes` names the LLVM opcode that `x86.emit` prints for each form of an instruction and register width of 8, 16, 32, and 64 bits, or a `+`-joined sequence; `emit` prints exactly that opcode's asm template from the [catalog](#backend_catalog).
+  `<backend>_isel.gen` checks every opcode against the catalog and a single one also against the tables above: the flags it clobbers, the input it ties, whether it commutes, its implicit registers, its immediate and memory operands, and its widths.
+  It writes the opcodes with their rows and costs from the catalog to `insn_table.h`, so the backend's library never compiles the whole catalog.
+- AArch64 needs only `opcodes`, `keeps_flags`, and `tied0` for `trunc`: it has no two-address arithmetic and no fixed registers, and only its comparisons touch the flags.
+  Its catalog also carries the aliases that LLVM's printer prefers (`mach::Alias`), so `arm.emit` prints `mul` for a `madd` with `wzr` and `cset` for a `csinc`, as LLVM does.
+
+### The LLVM Catalog {#backend_catalog}
+
+`include/mim/plug/x86_isel/catalog.h` and `include/mim/plug/arm_isel/catalog.h` list the x86 and AArch64 opcodes as LLVM describes them, as `mach::Opcode` rows (`include/mim/plug/mach/catalog.h`).
+A row holds the opcode's operands (`GR32:$src1`, `GPR64sp:$Rn`), the input tied to its first output, whether it commutes, its implicit registers (`EFLAGS`, `NZCV`, …), its predicates, its GAS asm template (AT&T on x86), and its encoding size; the array `costs` holds per opcode and µarch the latency, µops, and reciprocal throughput that `llvm-mca` reports.
+The AArch64 catalog also holds the aliases with which LLVM's printer spells an opcode where some operands are fixed (`InstAlias` with a positive `EmitPriority`), such as `mul` for `madd` with `wzr`.
+They are checked in and generated by `scripts/td2cpp.py`, so the build needs neither the LLVM sources nor the LLVM tools.
+
+To regenerate it, check out the LLVM release that matches the installed `llvm-tblgen`, `llvm-mc`, and `llvm-mca`, and run the script from the repository root:
+
+```sh
+git clone --depth 1 --branch llvmorg-<version> https://github.com/llvm/llvm-project.git <llvm-src>
+scripts/td2cpp.py --llvm-src <llvm-src> -o include/mim/plug/x86_isel/catalog.h
+scripts/td2cpp.py --llvm-src <llvm-src> --target AArch64 -o include/mim/plug/arm_isel/catalog.h
+```
+
+- It takes about half a minute and reports how many opcodes it wrote, how many have no asm instance, and how many lack costs per µarch.
+- It warns if the version of the LLVM sources differs from that of the tools; the first line of `catalog.h` records both.
+- `--llvm-bin <dir>` takes the tools from `<dir>` instead of `PATH`.
+- `--arch <cpu>` (repeatable) replaces the default µarchs, those of `-X <backend>:arch=`; each is an `-mcpu` of `llvm-mca`.
+- `--feature <Has…>` (repeatable) replaces the admitted feature predicates, which default to the x86-64-v3 level and to Armv8.2-A without SVE; EVEX opcodes (AVX-512, APX) are always left out.
+- The output is clang-format clean as written; rerun the script rather than editing the header, and commit the script and the header together.
 
 ## Instruction Selection {#backend_isel}
 
@@ -180,20 +211,22 @@ rule load  {s: Nat} (m: mem.M 0, p: I64): mach.load (Idx s) (m, p) => x86.load s
 rule icmp  (p: …, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b) => c (x86.cmp (a, reg_imm b));
 rule rm    … (k: Nat, a: Idx s, m: mem.M 0, p: I64):
     let (mm, v) = mach.load (Idx s) (m, p); (mm, op k (a, v)) when x86.is_gpr s => x86.rm insn (m, a, addr p);
-rule lea   (i: Bool) (a: x86.Addr i): a => x86.lea a;
+rule lea   (i: Bool) (a: mach.Addr i): a => x86.lea a;
 ```
 
 - The meta variables are the holes.
-  Each hole has a *want*, derived from its type and markers: a register (`Reg`, `FReg`), an address (`Base`, `Index`, `Addr`), a scaled index, an immediate (`reg_imm` lets a literal that fits become `Imm`), or a literal (`mach.lit`).
+  Each hole has a *want*, derived from its type and markers: a register (`Reg`, `FReg`), an address (`Base`, `Index`, `Addr`), a scaled index, an immediate (`reg_imm`, `reg_sh`, and `reg_mask` let a literal that fits become `Imm`, `Sh`, or `Mask`; `log2` takes a power of two as its logarithm), or a literal (`mach.lit`).
   The type of the replacement is the rule's *non-terminal*.
 - A pattern may cover several nodes: `rm` folds a load into an arithmetic instruction (`addq (%rdi), %rax`), and `mr` folds a load-operate-store into one instruction.
   Inner nodes must be *sole*, i.e., have no user outside the match, and a covered memory operation must have nothing in between.
 - A rule whose pattern is a single hole is a *conversion* between non-terminals: `lea` makes a register of an address, `base` an address of a register, `mov` a register of a literal.
   Isel chains them at compile time and prices each hole by the cheapest chain.
 - Families are instantiated at every operand size (`x86_isel.sizes`) or float format (`x86_isel.formats`) that the `refly.check`s of the instructions admit; a `when` guard decides what the types cannot, such as whether a conversion narrows or widens.
-- A rule costs the summed `insn::cost` of its replacement: each instruction's latency on recent cores plus one, so of two equally fast covers the shorter one wins.
+  A guard atom of the backend's plugin, such as `arm.disp`, makes its meta variables literals and stays in the table: isel builds it on the literals it matched and keeps the match only if the backend's normalizer yields `tt`.
+- A rule costs the summed cost of the instructions of its replacement: each one's latency plus one, so of two equally fast covers the shorter one wins.
+  The latency is that of the opcodes that `opcodes` names, from the [catalog](#backend_catalog), so a rule has a cost per µarch, which `-X <backend>:arch=` picks.
 
-At build time, `<backend>_isel.gen` (`mach::Gen`) reads these rules and emits one C++ matcher per distinct pattern, one builder per distinct replacement, and one table row per rule with its cost, root axiom, non-terminal, and wants.
+At build time, `<backend>_isel.gen` (`mach::Gen`) reads these rules and emits one C++ matcher per distinct pattern, one builder per distinct replacement, and one table row per rule with its root axiom, non-terminal, and wants, and a row of its costs per µarch.
 It also checks the rule set for solvability and fails the build naming the offending rule:
 
 - *Atomic completeness*: every operation has a rule without inner nodes whose holes every non-terminal converts into, which is always a valid fallback cover.
@@ -337,7 +370,7 @@ Any violation is an error naming the values.
 | Assembly | GAS, AT&T syntax | GAS |
 | Registers | 14 general-purpose (`rsp`, `rbp` reserved), 16 XMM, all caller-saved | 26 general-purpose (`x16`–`x18`, `x29`, `x30` reserved), `d0`–`d30` (`d31` reserved) |
 | Operand form | two-address, so the constraint step ties results | three-address, so no constraints |
-| Immediates | chosen by isel per use (`Imm`, `x86.mov`) | materialized by the emitter (`ldr x17, =imm`) |
+| Immediates | chosen by isel per use (`Imm`, `x86.mov`) | chosen by isel per use (`Imm`, `arm.mov` as `movz`/`movn`/`movk`) |
 | Address modes | `Base`/`Index` non-terminals, folded loads (`rm`, `mr`) | `[xN]` and `[sp, #off]` only |
 | Fixed registers | `div`/`idiv` (`rax`, `rdx`), shift counts (`cl`) | none |
 | Conditions | `cmp`/`test` + `setcc`/`jcc`/`cmovcc` | `cmp`/`fcmp` + `cset`/`b.cc`/`csel`/`fcsel` |

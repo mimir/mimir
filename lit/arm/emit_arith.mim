@@ -22,7 +22,7 @@ extern con widen (m: mem.M 0, x: I8, return: Cn [mem.M 0, I32]) =
 // CHECK-NEXT: mov x29, sp
 // CHECK: mul {{w[0-9]+}}, {{w[0-9]+}}, {{w[0-9]+}}
 // CHECK: add {{w[0-9]+}}, {{w[0-9]+}}, {{w[0-9]+}}
-// CHECK: lsl {{w[0-9]+}}, {{w[0-9]+}}, #2
+// CHECK: ubfm {{w[0-9]+}}, {{w[0-9]+}}, #30, #29
 // CHECK: asr {{w[0-9]+}}, {{w[0-9]+}}, #1
 // CHECK: and {{w[0-9]+}}, {{w[0-9]+}}, {{w[0-9]+}}
 // CHECK: eor {{w[0-9]+}}, {{w[0-9]+}}, {{w[0-9]+}}
@@ -34,4 +34,4 @@ extern con widen (m: mem.M 0, x: I8, return: Cn [mem.M 0, I32]) =
 // CHECK: mul {{w[0-9]+}}, [[Q]], {{w[0-9]+}}
 // CHECK: sub {{w[0-9]+}}, {{w[0-9]+}}, {{w[0-9]+}}
 // CHECK: .globl [[SYM]]widen
-// CHECK: ubfx {{w[0-9]+}}, {{w[0-9]+}}, #0, #8
+// CHECK: uxtb {{w[0-9]+}}, {{w[0-9]+}}

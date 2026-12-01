@@ -1,0 +1,32 @@
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs
+
+plugin core;
+plugin mem;
+plugin math;
+
+/// An element index scales by the access size in the address.
+extern con word (m: mem.M 0, a: mem.Ptr0 «256; I32», i: I8, return: Cn [mem.M 0, I32]) =
+    let (m, x) = mem.load (m, mem.lea (a, i));
+    return (m, x);
+
+/// A byte index is unscaled.
+extern con byte (m: mem.M 0, a: mem.Ptr0 «256; I8», i: I8, x: I8, return: Cn [mem.M 0]) =
+    return (mem.store (m, mem.lea (a, i), x));
+
+/// A field offset is the immediate of `ldr`.
+extern con field (m: mem.M 0, a: mem.Ptr0 [I32, I64], return: Cn [mem.M 0, I64]) =
+    let (m, x) = mem.load (m, mem.lea (a, 1_2));
+    return (m, x);
+
+extern con dbl (m: mem.M 0, a: mem.Ptr0 «256; math.F64», i: I8, x: math.F64, return: Cn [mem.M 0]) =
+    return (mem.store (m, mem.lea (a, i), x));
+
+// CHECK: .globl [[SYM]]byte
+// CHECK: strb w{{[0-9]+}}, [x{{[0-9]+}}, x{{[0-9]+}}]
+// CHECK: .globl [[SYM]]dbl
+// CHECK: str d{{[0-9]+}}, [x{{[0-9]+}}, x{{[0-9]+}}, lsl #3]
+// CHECK: .globl [[SYM]]field
+// CHECK: ldr x{{[0-9]+}}, [x{{[0-9]+}}, #8]
+// CHECK: .globl [[SYM]]word
+// CHECK-NOT: add
+// CHECK: ldr w{{[0-9]+}}, [x{{[0-9]+}}, x{{[0-9]+}}, lsl #2]

@@ -73,6 +73,9 @@ public:
     static constexpr std::string_view local_prefix() { return is_elf() ? ".L" : "L"; }
     ///@}
 
+    /// The µarch of `-X <backend>:arch=native`, or none if the host does not run this backend's code.
+    virtual std::optional<std::string_view> host_arch() const { return {}; }
+
     /// @name Register File and ABI
     /// Registers are hardware encodings within their Class.
     ///@{
@@ -110,12 +113,12 @@ public:
         return math::isa_f(type) ? Fpr : Gpr;
     }
     /// Is @p app an instruction of this backend, other than `mach.sched`, that belongs on a `mem.M 0` chain?
-    /// By default, an application of an axiom of the backend or of `mach` that is no `Pi`, `mach.in`, view, or
+    /// By default, an application of an axiom of the backend or of `mach` that is no `Pi`, `mach.in`, address, view, or
     /// is_cond().
     virtual bool is_machine_insn(const App* app) const {
         auto axm = app->axm();
         return axm && (axm->plugin() == plugin_ || axm->plugin() == Plugin_Id) && !app->type()->isa<Pi>()
-            && !Axm::isa<mach::in>(app) && !is_view(app) && !is_cond(app);
+            && !Axm::isa<mach::in>(app) && !Axm::isa<Addr>(app->type()) && !is_view(app) && !is_cond(app);
     }
     /// Is @p app an instruction that belongs on a `mem.M 0` chain?
     bool is_insn(const App* app) const { return Axm::isa<sched>(app) || is_machine_insn(app); }
@@ -142,6 +145,8 @@ public:
     virtual const App* keep_flags(const App*) const { return nullptr; }
     /// Does the literal @p lit fit a hole of type `Want::Imm`?
     virtual bool fits_imm(const Def*) const { return true; }
+    /// Does the literal @p lit fit a hole of type `Want::Mask`?
+    virtual bool fits_mask(const Def*) const { return false; }
     /// Is @p axm an operation that instruction selection must have replaced?
     /// An axiom of `core`, `mem`, or `math`, or `mach.load`/`mach.store`.
     static bool is_lowered(const Axm* axm) {

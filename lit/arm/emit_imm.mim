@@ -1,0 +1,63 @@
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 112 %}
+
+plugin core;
+plugin mem;
+
+/// A literal beyond 16 bits is a `movz` or `movn` and a `movk` per further chunk, in a `w` register if it fits 32 bits.
+extern con big (m: mem.M 0, x: I64, return: Cn [mem.M 0, I64]) =
+    return (m, core.wrap.add 0 (x, 0x123400005678I64));
+
+extern con ones (m: mem.M 0, x: I64, return: Cn [mem.M 0, I64]) =
+    return (m, core.wrap.add 0 (x, 0xFFFFFFFFFFFF1234I64));
+
+/// A product with a power of two is a left shift.
+extern con pow2 (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) =
+    return (m, core.wrap.mul 0 (x, 1024I32));
+
+extern con nxor (m: mem.M 0, x y: I64, return: Cn [mem.M 0, I64]) =
+    return (m, core.bit2.nxor 0 (x, y));
+
+/// A bitmask is the immediate of `and`, `orr`, and `eor`, and a `mov` by `orr` if that saves a `movk`.
+extern con mask (m: mem.M 0, x: I64, return: Cn [mem.M 0, I64]) =
+    let y = core.bit2.xor 0 (x, 0x5555555555555555I64);
+    return (m, core.wrap.add 0 (core.bit2.and 0 (y, 0xFFI64), 0xFFFF0000FFFF0000I64));
+
+/// A `Bool` stays `0` or `1`.
+extern con bnand (m: mem.M 0, x y: I32, return: Cn [mem.M 0, Bool]) =
+    return (m, core.bit2.nand 0 (core.icmp.sl (x, y), core.icmp.ul (x, 3I32)));
+
+/// The divisor of `core.rem` goes through `mov`.
+extern con rem (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) =
+    return (m, core.rem 70000 x);
+
+extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let a = core.wrap.mul 0 (argc, 8I32);
+    let b = core.bit2.xor 0 (argc, 0xFFFF1234I32);
+    let c = core.bit2.nxor 0 (a, b);
+    return (m, core.rem 70000 (core.wrap.mul 0 (c, 16I32)));
+
+// CHECK: .globl [[SYM]]big
+// CHECK: movz x[[B:[0-9]+]], #22136
+// CHECK-NEXT: movk x[[B]], #4660, lsl #32
+// CHECK: .globl [[SYM]]bnand
+// CHECK: and w[[N:[0-9]+]]
+// CHECK-NEXT: eor w{{[0-9]+}}, w[[N]], #1
+// CHECK: .globl [[SYM]]mask
+// CHECK-DAG: eor x{{[0-9]+}}, x{{[0-9]+}}, #6148914691236517205
+// CHECK-DAG: and x{{[0-9]+}}, x{{[0-9]+}}, #255
+// CHECK-DAG: orr x{{[0-9]+}}, xzr, #18446462603027742720
+// CHECK: .globl [[SYM]]nxor
+// CHECK: eon x{{[0-9]+}}, x{{[0-9]+}}, x{{[0-9]+}}
+// CHECK: .globl [[SYM]]ones
+// CHECK: movn x[[O:[0-9]+]], #60875
+// CHECK-NEXT: add x{{[0-9]+}}, x{{[0-9]+}}, x[[O]]
+// CHECK: .globl [[SYM]]pow2
+// CHECK-NOT: mul
+// CHECK: ubfm w{{[0-9]+}}, w{{[0-9]+}}, #22, #21
+// CHECK: .globl [[SYM]]rem
+// CHECK: movz w[[D:[0-9]+]], #4464
+// CHECK-NEXT: movk w[[D]], #1, lsl #16
+// CHECK-NEXT: udiv w{{[0-9]+}}, w{{[0-9]+}}, w[[D]]

@@ -16,8 +16,11 @@ class World;
 /// The closed rewrite rules of a backend's isel plugin as C++; its `gen` writes them to the backend's `isel_rules.h`.
 namespace mim::plug::mach::rules {
 
+// clang-format off
 #define MIM_MACH_RULE_WANTS(X) \
-    X(Param) X(Lit) X(Reg) X(FReg) X(Imm) X(Sh) X(RegImm) X(RegSh) X(Base) X(Index) X(Addr) X(Scaled) X(Zx)
+    X(Param) X(Lit) X(Reg) X(FReg) X(Imm) X(Sh) X(Log2) X(Mask) \
+    X(RegImm) X(RegSh) X(RegMask) X(Base) X(Index) X(Addr) X(Scaled) X(Zx)
+// clang-format on
 
 /// What a rule wants of the term a meta variable matches; a Param is bound but no operand.
 /// A Lit is a Param that must be a literal.
@@ -25,7 +28,9 @@ namespace mim::plug::mach::rules {
 /// Addr is either address form, and Scaled an index with its scale.
 /// Zx is a general-purpose register that holds its value zero-extended, which `mach.zext` reads without an instruction.
 /// Imm is a literal that fits the backend's immediates, Sh a literal shift count, which the machine masks.
-/// RegImm and RegSh are a Reg, or an Imm and a Sh for a literal that is one.
+/// Log2 is a literal power of two, which the rhs takes as its base-2 logarithm.
+/// Mask is a literal that the backend's logical instructions encode.
+/// RegImm, RegSh, and RegMask are a Reg, or an Imm, a Sh, and a Mask for a literal that is one.
 enum class Want : u8 {
 #define X(w) w,
     MIM_MACH_RULE_WANTS(X)
@@ -46,6 +51,8 @@ enum class Ty : u8 {
 using MatchFn = bool (*)(const Def* def, u32 swap, const Def** metas, const Def** refs);
 /// Builds the rhs from @p holes, one per meta variable, already in the new world.
 using BuildFn = const Def* (*)(World&, const Def* const* holes);
+/// Evaluates the guard atoms that only the backend's normalizers decide on the literal @p holes, in the new world.
+using CheckFn = bool (*)(World&, const Def* const* holes);
 
 /// How the lhs refers to one of its inner nodes.
 enum class Ref : u8 {
@@ -79,7 +86,6 @@ struct Matcher {
 /// A closed rule `lhs ↦ rhs`, whose metas want `num_metas` consecutive entries of `wants`.
 struct Rewrite {
     std::string_view name;
-    u32 cost;     ///< The summed instruction costs of its rhs.
     flags_t root; ///< The axiom at the head of its lhs, or 0 for an Extract.
     Ty type;      ///< The non-terminal its rhs yields.
     const Matcher* match;
@@ -90,6 +96,7 @@ struct Rewrite {
     u32 copy_swaps; ///< Those of `swaps` whose operands differ only as a RegImm or RegSh, which a literal never fills.
     u32 tied;       ///< The meta variables that a two-address instruction of the rhs overwrites.
     u8 maps;        ///< `k + 1` if the rhs replaces cover `k` as a whole, or 0.
+    CheckFn check;  ///< The guard atoms left for isel, or `nullptr`.
 };
 
 /// The rewrites `rewrites[first, first + num)` with the root axiom @p flags; `roots` is sorted by it.
@@ -103,7 +110,6 @@ struct Root {
 /// Its builder takes the `arity` projections of the value.
 struct Conversion {
     std::string_view name;
-    u32 cost;
     Ty from, to;
     u8 arity;
     BuildFn build;
@@ -127,11 +133,16 @@ constexpr u32 add(u32 a, u32 b) { return a == Inf || b == Inf ? Inf : a + b; }
 constexpr bool is_param(Want w) { return w == Want::Param || w == Want::Lit; }
 
 /// Does a hole of type @p want take a literal rather than a replacement?
-constexpr bool is_literal(Want want) { return want == Want::Imm || want == Want::Sh; }
+constexpr bool is_literal(Want want) {
+    return want == Want::Imm || want == Want::Sh || want == Want::Log2 || want == Want::Mask;
+}
 
 /// The literal form of a hole of type @p want, or @p want itself.
 constexpr Want literal_of(Want want) {
-    return want == Want::RegImm ? Want::Imm : want == Want::RegSh ? Want::Sh : want;
+    return want == Want::RegImm  ? Want::Imm
+         : want == Want::RegSh   ? Want::Sh
+         : want == Want::RegMask ? Want::Mask
+                                 : want;
 }
 
 /// Does a value of non-terminal @p ty fill a hole of type @p want as it is?
@@ -139,7 +150,8 @@ constexpr bool fills(Ty ty, Want want) {
     switch (want) {
         case Want::Reg:
         case Want::RegImm:
-        case Want::RegSh: return ty == Ty::Reg;
+        case Want::RegSh:
+        case Want::RegMask: return ty == Ty::Reg;
         case Want::FReg: return ty == Ty::FReg;
         case Want::Base: return ty == Ty::Base;
         case Want::Index: return ty == Ty::Index;
@@ -167,8 +179,9 @@ struct Chains {
     /// The non-terminals of the backend: Reg, Lit, and those its conversions mention.
     std::array<bool, Num_Tys> used{};
 
-    /// The closure of @p conversions, a range of Conversion-like rules with `from`, `to`, and `cost`.
-    constexpr Chains(const auto& conversions) {
+    /// The closure of @p conversions, a range of Conversion-like rules with `from` and `to`, where `conv_cost(n)` is
+    /// the cost of the `n`th.
+    constexpr Chains(const auto& conversions, auto conv_cost) {
         for (size_t i = 0; i != Num_Tys; ++i)
             for (size_t j = 0; j != Num_Tys; ++j)
                 cost[i][j] = i == j ? 0 : Inf, first[i][j] = Inf;
@@ -176,8 +189,8 @@ struct Chains {
         u32 n                                         = 0;
         for (const auto& c : conversions) {
             used[size_t(c.from)] = used[size_t(c.to)] = true;
-            if (auto& d = cost[size_t(c.from)][size_t(c.to)]; u32(c.cost) < d)
-                d = u32(c.cost), first[size_t(c.from)][size_t(c.to)] = n;
+            if (auto& d = cost[size_t(c.from)][size_t(c.to)]; conv_cost(n) < d)
+                d = conv_cost(n), first[size_t(c.from)][size_t(c.to)] = n;
             ++n;
         }
         for (size_t k = 0; k != Num_Tys; ++k)
@@ -218,6 +231,7 @@ struct Chains {
 ///@}
 
 /// The generated tables of one backend, as its `isel_rules.h` defines them.
+/// The costs are per µarch of `archs`, whose first is the default.
 struct Table {
     fe::View<Want> wants;
     fe::View<Use> uses;
@@ -226,8 +240,13 @@ struct Table {
     fe::View<Rewrite> rewrites;
     fe::View<Root> roots;
     fe::View<Conversion> conversions;
-    const Chains& chains;
+    fe::View<std::string_view> archs;
+    fe::View<u32> costs;            ///< A row per rewrite: the summed instruction costs of its rhs.
+    fe::View<u32> conversion_costs; ///< A row per conversion.
+    fe::View<Chains> chains;        ///< One per µarch.
     size_t max_refs, max_covers, max_metas;
+
+    u32 cost(const Rewrite& r, size_t arch) const { return costs[size_t(&r - rewrites.data()) * archs.size() + arch]; }
 };
 
 } // namespace mim::plug::mach::rules

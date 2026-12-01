@@ -1,8 +1,46 @@
 #include "mim/plug/x86/target.h"
 
+#include <cstring>
+
+#include <algorithm>
+
+#include <fe/sys.h>
+
 #include "mim/plug/x86/facts.h"
 
 namespace mim::plug::x86 {
+
+std::optional<std::string_view> Target::host_arch() const {
+    auto id = fe::sys::cpuid(0);
+    if (!id) return {};
+    auto [max, b, c, d] = *id;
+    if (max == 0) return "x86-64-v3";
+    char vendor[12];
+    std::memcpy(vendor + 0, &b, 4);
+    std::memcpy(vendor + 4, &d, 4);
+    std::memcpy(vendor + 8, &c, 4);
+
+    auto a      = (*fe::sys::cpuid(1))[0];
+    auto family = (a >> 8) & 0xf;
+    auto model  = (a >> 4) & 0xf;
+    if (family == 0x6 || family == 0xf) model |= ((a >> 16) & 0xf) << 4;
+    if (family == 0xf) family += (a >> 20) & 0xff;
+    auto in = [&](std::initializer_list<uint32_t> models) { return std::ranges::contains(models, model); };
+
+    // Family and model numbers as LLVM's `getHostCPUName` decodes them.
+    if (std::string_view(vendor, 12) == "AuthenticAMD") {
+        if (family >= 0x1a) return "znver5";
+        if (family == 0x19
+            && ((0x10 <= model && model <= 0x1f) || (0x60 <= model && model <= 0x7f)
+                || (0xa0 <= model && model <= 0xaf)))
+            return "znver4";
+    } else if (std::string_view(vendor, 12) == "GenuineIntel" && family == 0x6) {
+        if (in({0x4e, 0x5e, 0x8e, 0x9e, 0xa5, 0xa6, 0x55})) return "skylake";
+        if (in({0x97, 0x9a, 0xb7, 0xba, 0xbf, 0xaa, 0xac, 0xbd, 0xc5, 0xc6})) return "alderlake";
+        if (in({0x8f, 0xcf, 0xad, 0xae})) return "sapphirerapids";
+    }
+    return "x86-64-v3";
+}
 
 bool Target::is_mem_insn(const App* app) const {
     return mach::Target::is_mem_insn(app) || Axm::isa<load>(app) || Axm::isa<store>(app) || Axm::isa<rm>(app)

@@ -1,9 +1,9 @@
 // RUN: %mim -p opt %s -o - | %FileCheck %s --check-prefix=OPT
 // RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
 // RUN: %if native %{ %FileCheck %s %asmdefs < %t.s %}
-// RUN: %if native %{ clang %t.s -lm -o %t.native %}
-// RUN: %if native %{ %t.native; test $? -eq 42 %}
-// RUN: %if native %{ %t.native a; test $? -eq 21 %}
+// RUN: %if native-libm %{ clang %t.s -lm -o %t.native %}
+// RUN: %if native-libm %{ %t.native; test $? -eq 42 %}
+// RUN: %if native-libm %{ %t.native a; test $? -eq 21 %}
 
 // `mach.libcall` turns the `math` operations a native backend has no instruction for into calls of libm, in either format.
 plugin core;

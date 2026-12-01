@@ -31,8 +31,8 @@ extern lam _compile (): compile.Phase = x86_isel.gen;
 // `add3` follows `add`, so it only wins where `add` would need a copy.
 // CHECK:          Want::Param, Want::Reg, Want::RegImm, // alu(core.wrap.add): I64 ↝ I64
 // The base of an address is a register, its index a `Scaled`, and by the guard `imm` its displacement an immediate.
-// CHECK-NEXT:     Want::Param, Want::Param, Want::Reg, Want::Scaled, Want::Imm, // index_disp(core.wrap.add): I64 ↝ x86.Addr tt
-// CHECK-NEXT:     Want::Param, Want::Param, Want::Reg, Want::Reg, Want::Scaled, // base_index(core.wrap.add): I64 ↝ x86.Addr tt
+// CHECK-NEXT:     Want::Param, Want::Param, Want::Reg, Want::Scaled, Want::Imm, // index_disp(core.wrap.add): I64 ↝ mach.Addr tt
+// CHECK-NEXT:     Want::Param, Want::Param, Want::Reg, Want::Reg, Want::Scaled, // base_index(core.wrap.add): I64 ↝ mach.Addr tt
 // CHECK:          Want::Param, Want::Reg, Want::Param, Want::Addr, // rm(core.wrap.add): [core.M 0, I8] ↝ [core.M 0, I8]
 // The mode of `core.wrap.mul` is a parameter, the first operand a zero-extended register by the marker `zx`, and the second, by the marker `reg_imm`, a register or an immediate.
 // CHECK:          Want::Param, Want::Zx, Want::RegImm, // mul8(core.wrap.mul): I8 ↝ I8
@@ -47,38 +47,57 @@ extern lam _compile (): compile.Phase = x86_isel.gen;
 // CHECK:      inline constexpr size_t Max_Metas
 // CHECK:      inline constexpr Rewrite rewrites[] = {
 // The logical instructions also take `Bool`.
-// CHECK:          {"alu(core.bit2.and)", 2, {{.*}} // Bool ↝ Bool
+// CHECK:          {"alu(core.bit2.and)", {{.*}} // Bool ↝ Bool
 // One rule per size covers the register and the immediate form; swapping only yields another match with an immediate or with fewer copies.
-// A rule costs the latency of its instructions plus one per instruction.
-// CHECK:          {"alu(core.wrap.add)", 2, fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Reg, {{.*}}, 3, 0x1, 0x1, 0x2, 0}, // I8 ↝ I8
-// CHECK-NEXT:     {"alu(core.wrap.add)", 2, {{.*}} // I16 ↝ I16
+// CHECK:          {"alu(core.wrap.add)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Reg, {{.*}}, 3, 0x1, 0x1, 0x2, 0, nullptr}, // I8 ↝ I8
+// CHECK-NEXT:     {"alu(core.wrap.add)", {{.*}} // I16 ↝ I16
 // A pointer is an `I64`, so the address forms are rules of `core.wrap.add`, after its `add` to lose a tie; both sums of the larger ones may swap their operands.
-// CHECK:          {"alu(core.wrap.add)", 2, fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Reg, &matchers{{\[}}[[P:[0-9]+]]{{\]}}, {{.*}}, 3, 0x1, 0x1, 0x2, 0}, // I64 ↝ I64
+// CHECK:          {"alu(core.wrap.add)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Reg, &matchers{{\[}}[[P:[0-9]+]]{{\]}}, {{.*}}, 3, 0x1, 0x1, 0x2, 0, nullptr}, // I64 ↝ I64
 // `add3` is the same sum without a tie, so it shares the matcher and wins only where `add` needs a copy.
-// CHECK-NEXT:     {"alu(core.wrap.add)", 2, fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Reg, {{.*}}, 3, 0x1, 0x1, 0x0, 0}, // I8 ↝ I8
-// CHECK:          {"alu(core.wrap.add)", 2, fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Reg, &matchers{{\[}}[[P]]{{\]}}, {{.*}}, 3, 0x1, 0x1, 0x0, 0}, // I64 ↝ I64
-// CHECK-NEXT:     {"index_disp(core.wrap.add)", 0, fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Index, {{.*}}, 5, 0x3, 0x0, 0x0, 0}, // I64 ↝ x86.Addr tt
-// CHECK-NEXT:     {"base_index(core.wrap.add)", 2, fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Index, {{.*}}, 5, 0x3, 0x0, 0x0, 0}, // I64 ↝ x86.Addr tt
-// A displacement alone yields an `x86.Base`; it and the plain index share their matcher with the `add`.
-// CHECK-NEXT:     {"disp(core.wrap.add)", 0, fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Base, &matchers{{\[}}[[P]]{{\]}}, {{.*}} // I64 ↝ x86.Addr ff
-// CHECK-NEXT:     {"index(core.wrap.add)", 0, fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Index, &matchers{{\[}}[[P]]{{\]}}, {{.*}} // I64 ↝ x86.Addr tt
-// The rhs of `rm` replaces the load's memory, cover 0, and yields the register of its value; it costs a load and an `add` in one instruction.
-// CHECK:          {"rm(core.wrap.add)", 6, fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Reg, {{.*}}, 4, 0x1, 0x0, 0x2, 1}, // [core.M 0, I8] ↝ [core.M 0, I8]
-// `imul` overwrites the register of `a`, which `mach.zext` reads, and the `trunc` back to `i8` is free.
-// CHECK:          {"mul8(core.wrap.mul)", 6, fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Reg, {{.*}}, 3, 0x1, 0x0, 0x2, 0}, // I8 ↝ I8
+// CHECK-NEXT:     {"alu(core.wrap.add)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Reg, {{.*}}, 3, 0x1, 0x1, 0x0, 0, nullptr}, // I8 ↝ I8
+// CHECK:          {"alu(core.wrap.add)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Reg, &matchers{{\[}}[[P]]{{\]}}, {{.*}}, 3, 0x1, 0x1, 0x0, 0, nullptr}, // I64 ↝ I64
+// CHECK-NEXT:     {"index_disp(core.wrap.add)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Index, {{.*}}, 5, 0x3, 0x0, 0x0, 0, nullptr}, // I64 ↝ mach.Addr tt
+// CHECK-NEXT:     {"base_index(core.wrap.add)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Index, {{.*}}, 5, 0x3, 0x0, 0x0, 0, nullptr}, // I64 ↝ mach.Addr tt
+// A displacement alone yields a `mach.Base`; it and the plain index share their matcher with the `add`.
+// CHECK-NEXT:     {"disp(core.wrap.add)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Base, &matchers{{\[}}[[P]]{{\]}}, {{.*}} // I64 ↝ mach.Addr ff
+// CHECK-NEXT:     {"index(core.wrap.add)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Index, &matchers{{\[}}[[P]]{{\]}}, {{.*}} // I64 ↝ mach.Addr tt
+// The rhs of `rm` replaces the load's memory, cover 0, and yields the register of its value.
+// CHECK:          {"rm(core.wrap.add)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Reg, {{.*}}, 4, 0x1, 0x0, 0x2, 1, nullptr}, // [core.M 0, I8] ↝ [core.M 0, I8]
+// `imul` overwrites the register of `a`, which `mach.zext` reads.
+// CHECK:          {"mul8(core.wrap.mul)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Reg, {{.*}}, 3, 0x1, 0x0, 0x2, 0, nullptr}, // I8 ↝ I8
 // CHECK-NOT:      {"alu(core.wrap.mul)", {{.*}} // I8 ↝ I8
-// CHECK:          {"alu(core.wrap.mul)", 4, {{.*}} // I16 ↝ I16
-// A scale is part of the address, so it costs nothing, and a product of either order is one.
-// CHECK:          {"scale(core.wrap.mul)", 0, fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Scaled, {{.*}}, 2, 0x1, 0x0, 0x0, 0}, // I64 ↝ [I64, I2]
+// CHECK:          {"alu(core.wrap.mul)", {{.*}} // I16 ↝ I16
+// A product of either order is a scale.
+// CHECK:          {"scale(core.wrap.mul)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Scaled, {{.*}}, 2, 0x1, 0x0, 0x0, 0, nullptr}, // I64 ↝ [I64, I2]
 // CHECK-NOT:      {"rm(core.wrap.mul)", {{.*}} // [core.M 0, I8]
 // A load yields a register that holds its value zero-extended.
-// CHECK:          {"load(mach.load)", 5, fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Zx, {{.*}} // [core.M 0, I8] ↝ [core.M 0, I8]
-// CHECK:          {"mr(mach.store)", 7, {{.*}}, 4, 0x1, 0x0, 0x0, 0}, // core.M 0 ↝ core.M 0
+// CHECK:          {"load(mach.load)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Zx, {{.*}} // [core.M 0, I8] ↝ [core.M 0, I8]
+// CHECK:          {"mr(mach.store)", {{.*}}, 4, 0x1, 0x0, 0x0, 0, nullptr}, // core.M 0 ↝ core.M 0
 // The rules of a root are adjacent, and `roots` indexes them.
 // CHECK:      inline constexpr Root roots[] = {
 // CHECK-NEXT:     {fe::make_u128(0x0ull, 0x0ull), 0, {{[1-9][0-9]*}}},
 // A register becomes Zx by an instruction, and Zx a register for free.
-// CHECK:          {"zero", 2, Ty::Reg, Ty::Zx, 1, {{.*}}
-// CHECK-NEXT:     {"unzx", 0, Ty::Zx, Ty::Reg, 1, {{.*}}
-// The conversions close into the cheapest chains at compile time.
-// CHECK:      inline constexpr Chains chains{conversions};
+// CHECK:          {"zero", Ty::Reg, Ty::Zx, 1, {{.*}}
+// CHECK-NEXT:     {"unzx", Ty::Zx, Ty::Reg, 1, {{.*}}
+// A rule costs per µarch, the first by default, the `llvm-mca` latency of its instructions plus one per instruction.
+// CHECK:      inline constexpr std::string_view archs[] = {"x86-64-v3",
+// CHECK:      inline constexpr u32 costs[] = {
+// CHECK:          2, {{.*}} // alu(core.bit2.and)
+// CHECK:          2, {{.*}} // alu(core.wrap.add)
+// An address costs nothing, unless it needs a `lea`.
+// CHECK:          0, {{.*}} // index_disp(core.wrap.add)
+// CHECK-NEXT:     2, {{.*}} // base_index(core.wrap.add)
+// `rm` costs a load and an `add` in one instruction.
+// CHECK:          7, {{.*}} // rm(core.wrap.add)
+// The `trunc` back to `i8` is free.
+// CHECK:          6, {{.*}} // mul8(core.wrap.mul)
+// CHECK:          4, {{.*}} // alu(core.wrap.mul)
+// A scale is part of the address, so it costs nothing.
+// CHECK:          0, {{.*}} // scale(core.wrap.mul)
+// CHECK:          6, {{.*}} // load(mach.load)
+// CHECK:      inline constexpr u32 conversion_costs[] = {
+// CHECK:          2, {{.*}} // zero
+// CHECK-NEXT:     0, {{.*}} // unzx
+// The conversions close into the cheapest chains per µarch at compile time.
+// CHECK:      inline constexpr Chains chains[] = {
+// CHECK-NEXT:     Chains{conversions, [](size_t n) { return conversion_costs[n * 6 + 0]; }},

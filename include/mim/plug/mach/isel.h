@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bit>
 #include <optional>
 #include <span>
 
@@ -92,7 +93,10 @@ private:
     Ty leaf_ty(const Def* def) const;
     pbqp::Cost leaf(const Def* def, Want want) const { return conv(leaf_ty(def), want); }
     bool literal(const Def* def, Want want) const {
-        return Lit::isa(def) && (want == Want::Sh || target_.fits_imm(def));
+        if (!Lit::isa(def)) return false;
+        if (want == Want::Log2) return std::has_single_bit(Lit::as<u64>(def));
+        if (want == Want::Mask) return target_.fits_mask(def);
+        return want == Want::Sh || target_.fits_imm(def);
     }
     Want resolve(const Def* def, Want want) const;
     ///@}
@@ -145,6 +149,7 @@ private:
 
     const Target& target_;
     const rules::Table& table_;
+    size_t arch_ = 0; ///< The µarch of `table_.archs` whose costs isel minimizes, `-X <backend>:arch=`.
     DefMap<size_t> uses_;
     DefSet counted_;
     DefMap<Alts> alts_;

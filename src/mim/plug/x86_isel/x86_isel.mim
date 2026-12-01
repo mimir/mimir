@@ -31,9 +31,9 @@ axm imm: {s: Nat} → Idx s → Bool, normalize_imm;
 /// ### addr
 ///
 /// The address `p` as an address operand.
-/// isel picks its form, `x86.Base` or `x86.Index`, and the builder infers which.
+/// isel picks its form, `mach.Base` or `mach.Index`, and the builder infers which.
 ///
-axm addr: I64 → x86.Base;
+axm addr: I64 → mach.Base;
 ///
 /// ### reg_imm
 ///
@@ -46,6 +46,12 @@ axm reg_imm: {s: Nat} → Idx s → Idx s;
 /// The shift count `x` in a register or, if it is a literal, as an immediate, since x86 masks it.
 ///
 axm reg_sh: {s: Nat} → Idx s → Idx s;
+///
+/// ### log2
+///
+/// The base-2 logarithm of `x` as an immediate shift count, if `x` is a literal power of two.
+///
+axm log2: {s: Nat} → Idx s → Idx s;
 ///
 /// ### scaled
 ///
@@ -70,14 +76,22 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// What the `x86` backend knows about its instructions beyond their types; `gen` checks them against their types and writes them as C++ to `-X x86_isel:facts=<file>`.
 /// A member of a family, such as `x86.cc.o`, stands for the whole family.
 ///
-/// | Table            | Entries          | Meaning                                                              |
-/// |------------------|------------------|----------------------------------------------------------------------|
-/// | `tied0`, `tied1` | `insn`           | the result takes the register of operand 0 or 1                      |
+/// | Table            | Entries          | Meaning                                                               |
+/// |------------------|------------------|-----------------------------------------------------------------------|
+/// | `tied0`, `tied1` | `insn`           | the result takes the register of operand 0 or 1                       |
 /// | `commutes`       | `insn`           | a two-address instruction computes the same with its operands swapped |
-/// | `keeps_flags`    | `insn`           | it leaves the flags alone; every other instruction clobbers them     |
-/// | `operands`       | `(insn, i, r)`   | operand `i` has to be in register `r`                                |
-/// | `results`        | `(insn, j, r)`   | result `j` lands in register `r`                                     |
+/// | `keeps_flags`    | `insn`           | it leaves the flags alone; every other instruction clobbers them      |
+/// | `operands`       | `(insn, i, r)`   | operand `i` has to be in register `r`                                 |
+/// | `results`        | `(insn, j, r)`   | result `j` lands in register `r`                                      |
 /// | `clobbers`       | `(insn, r)`      | it writes `r` while the operands still occupy theirs                  |
+/// | `opcodes`        | `(insn, f, ops)` | `x86.emit` prints `insn` in the form `f` as the LLVM opcodes `ops`    |
+///
+/// `ops` names the opcode for a register width of 8, 16, 32, and 64 bits, `""` for none, and `+` joins a sequence.
+/// `gen` checks each opcode against the catalog of LLVM's opcodes, `mim/plug/x86_isel/catalog.h`, and a single one also against the facts above.
+/// The forms of a binary instruction are `rr`, `ri`, `rm`, `mr`, and `mi`, with `m` for a memory and `i` for an immediate operand; a unary one has `rr` and `rm`.
+/// A conversion indexes `ops` by its source and appends the width of its destination to the form; one to a register no wider is a copy.
+/// `ri64` is `mov` of an immediate that does not fit 32 bits, `rem` `trunc` to a size that is no power of two.
+/// x86 has no 8-bit `imul` and `cmov`; the other 8- and 16-bit instructions that ignore the upper bits write 32, see `wide` in `x86.emit`.
 ///
 pub mod facts
     anx let tied0 = (
@@ -97,6 +111,103 @@ pub mod facts
         (x86.div,  0, x86.reg.rax), (x86.div,  1, x86.reg.rdx),
         (x86.idiv, 0, x86.reg.rax), (x86.idiv, 1, x86.reg.rdx));
     anx let clobbers = ((x86.div, x86.reg.rdx), (x86.idiv, x86.reg.rdx));
+    anx let opcodes = (
+        (x86.add,  "rr", ("ADD32rr",  "ADD32rr",  "ADD32rr",  "ADD64rr")),
+        (x86.add,  "ri", ("ADD32ri",  "ADD32ri",  "ADD32ri",  "ADD64ri32")),
+        (x86.add,  "rm", ("ADD8rm",   "ADD16rm",  "ADD32rm",  "ADD64rm")),
+        (x86.add,  "mr", ("ADD8mr",   "ADD16mr",  "ADD32mr",  "ADD64mr")),
+        (x86.add,  "mi", ("ADD8mi",   "ADD16mi",  "ADD32mi",  "ADD64mi32")),
+        (x86.sub,  "rr", ("SUB32rr",  "SUB32rr",  "SUB32rr",  "SUB64rr")),
+        (x86.sub,  "ri", ("SUB32ri",  "SUB32ri",  "SUB32ri",  "SUB64ri32")),
+        (x86.sub,  "rm", ("SUB8rm",   "SUB16rm",  "SUB32rm",  "SUB64rm")),
+        (x86.sub,  "mr", ("SUB8mr",   "SUB16mr",  "SUB32mr",  "SUB64mr")),
+        (x86.sub,  "mi", ("SUB8mi",   "SUB16mi",  "SUB32mi",  "SUB64mi32")),
+        (x86.and,  "rr", ("AND32rr",  "AND32rr",  "AND32rr",  "AND64rr")),
+        (x86.and,  "ri", ("AND32ri",  "AND32ri",  "AND32ri",  "AND64ri32")),
+        (x86.and,  "rm", ("AND8rm",   "AND16rm",  "AND32rm",  "AND64rm")),
+        (x86.and,  "mr", ("AND8mr",   "AND16mr",  "AND32mr",  "AND64mr")),
+        (x86.and,  "mi", ("AND8mi",   "AND16mi",  "AND32mi",  "AND64mi32")),
+        (x86.or,   "rr", ("OR32rr",   "OR32rr",   "OR32rr",   "OR64rr")),
+        (x86.or,   "ri", ("OR32ri",   "OR32ri",   "OR32ri",   "OR64ri32")),
+        (x86.or,   "rm", ("OR8rm",    "OR16rm",   "OR32rm",   "OR64rm")),
+        (x86.or,   "mr", ("OR8mr",    "OR16mr",   "OR32mr",   "OR64mr")),
+        (x86.or,   "mi", ("OR8mi",    "OR16mi",   "OR32mi",   "OR64mi32")),
+        (x86.xor,  "rr", ("XOR32rr",  "XOR32rr",  "XOR32rr",  "XOR64rr")),
+        (x86.xor,  "ri", ("XOR32ri",  "XOR32ri",  "XOR32ri",  "XOR64ri32")),
+        (x86.xor,  "rm", ("XOR8rm",   "XOR16rm",  "XOR32rm",  "XOR64rm")),
+        (x86.xor,  "mr", ("XOR8mr",   "XOR16mr",  "XOR32mr",  "XOR64mr")),
+        (x86.xor,  "mi", ("XOR8mi",   "XOR16mi",  "XOR32mi",  "XOR64mi32")),
+        (x86.imul, "rr", ("",         "IMUL32rr", "IMUL32rr", "IMUL64rr")),
+        (x86.imul, "ri", ("",         "IMUL32rri", "IMUL32rri", "IMUL64rri32")),
+        (x86.imul, "rm", ("",         "IMUL16rm", "IMUL32rm", "IMUL64rm")),
+        (x86.imul3, "ri", ("",        "IMUL32rri", "IMUL32rri", "IMUL64rri32")),
+        (x86.add3, "rm", ("LEA64_32r", "LEA64_32r", "LEA64_32r", "LEA64r")),
+        (x86.rsub, "rr", ("NEG32r+ADD32rr", "NEG32r+ADD32rr", "NEG32r+ADD32rr", "NEG64r+ADD64rr")),
+        (x86.rsub, "ri", ("NEG32r+ADD32ri", "NEG32r+ADD32ri", "NEG32r+ADD32ri", "NEG64r+ADD64ri32")),
+        (x86.div,  "rr", ("", "XOR32rr+DIV16r",  "XOR32rr+DIV32r",  "XOR32rr+DIV64r")),
+        (x86.idiv, "rr", ("", "CWD+IDIV16r",     "CDQ+IDIV32r",     "CQO+IDIV64r")),
+        (x86.shl,  "rr", ("SHL32rCL", "SHL32rCL", "SHL32rCL", "SHL64rCL")),
+        (x86.shl,  "ri", ("SHL32ri",  "SHL32ri",  "SHL32ri",  "SHL64ri")),
+        (x86.shr,  "rr", ("SHR8rCL",  "SHR16rCL", "SHR32rCL", "SHR64rCL")),
+        (x86.shr,  "ri", ("SHR8ri",   "SHR16ri",  "SHR32ri",  "SHR64ri")),
+        (x86.sar,  "rr", ("SAR8rCL",  "SAR16rCL", "SAR32rCL", "SAR64rCL")),
+        (x86.sar,  "ri", ("SAR8ri",   "SAR16ri",  "SAR32ri",  "SAR64ri")),
+        (x86.movzx, "rr16", ("MOVZX16rr8", "",            "",            "")),
+        (x86.movzx, "rr32", ("MOVZX32rr8", "MOVZX32rr16", "",            "")),
+        (x86.movzx, "rr64", ("MOVZX64rr8", "MOVZX64rr16", "MOV32rr",     "")),
+        (x86.movsx, "rr16", ("MOVSX16rr8", "",            "",            "")),
+        (x86.movsx, "rr32", ("MOVSX32rr8", "MOVSX32rr16", "",            "")),
+        (x86.movsx, "rr64", ("MOVSX64rr8", "MOVSX64rr16", "MOVSX64rr32", "")),
+        (x86.movsx, "rm32", ("MOVSX32rm8", "MOVSX32rm16", "",            "")),
+        (x86.movsx, "rm64", ("MOVSX64rm8", "MOVSX64rm16", "MOVSX64rm32", "")),
+        (x86.zero, "rr", ("MOVZX32rr8", "MOVZX32rr16", "MOV32rr", "MOV64rr")),
+        (x86.trunc, "rr", ("MOV64rr+AND32ri", "MOV64rr+AND32ri", "MOV64rr+AND32ri", "MOV64rr+AND64ri32")),
+        (x86.trunc, "rem", ("MOVZX32rr8+XOR32rr+MOV32ri+DIV32r+MOV64rr", "MOVZX32rr16+XOR32rr+MOV32ri+DIV32r+MOV64rr", "MOV32rr+XOR32rr+MOV32ri+DIV32r+MOV64rr", "MOV64rr+XOR32rr+MOV64ri32+DIV64r+MOV64rr")),
+        (x86.mov,  "ri",   ("MOV32ri", "MOV32ri", "MOV32ri", "MOV64ri32")),
+        (x86.mov,  "ri64", ("",        "",        "",        "MOV64ri")),
+        (x86.lea,  "rm", ("", "", "", "LEA64r")),
+        (x86.cmp,  "rr", ("CMP8rr",  "CMP16rr",  "CMP32rr",  "CMP64rr")),
+        (x86.cmp,  "ri", ("CMP8ri",  "CMP16ri",  "CMP32ri",  "CMP64ri32")),
+        (x86.test, "rr", ("TEST8rr", "TEST16rr", "TEST32rr", "TEST64rr")),
+        (x86.test, "ri", ("TEST8ri", "TEST16ri", "TEST32ri", "TEST64ri32")),
+        (x86.cc.o, "rr", ("SETCCr", "", "", "")),
+        (x86.cmovcc.o, "rr", ("", "CMOV32rr", "CMOV32rr", "CMOV64rr")),
+        (x86.load,  "rm", ("MOVZX32rm8", "MOVZX32rm16", "MOV32rm", "MOV64rm")),
+        (x86.store, "mr", ("MOV8mr",     "MOV16mr",     "MOV32mr", "MOV64mr")),
+        (x86.store, "mi", ("MOV8mi",     "MOV16mi",     "MOV32mi", "MOV64mi32")),
+        (x86.fadd,  "rr", ("", "", "ADDSSrr", "ADDSDrr")),
+        (x86.fadd,  "rm", ("", "", "ADDSSrm", "ADDSDrm")),
+        (x86.fsub,  "rr", ("", "", "SUBSSrr", "SUBSDrr")),
+        (x86.fsub,  "rm", ("", "", "SUBSSrm", "SUBSDrm")),
+        (x86.fmul,  "rr", ("", "", "MULSSrr", "MULSDrr")),
+        (x86.fmul,  "rm", ("", "", "MULSSrm", "MULSDrm")),
+        (x86.fdiv,  "rr", ("", "", "DIVSSrr", "DIVSDrr")),
+        (x86.fdiv,  "rm", ("", "", "DIVSSrm", "DIVSDrm")),
+        (x86.fsqrt, "rr", ("", "", "SQRTSSr", "SQRTSDr")),
+        (x86.fsqrt, "rm", ("", "", "SQRTSSm", "SQRTSDm")),
+        (x86.fabs,  "rr", ("", "", "ANDPSrm", "ANDPDrm")),
+        (x86.fmov,  "rm", ("", "", "MOVSSrm", "MOVSDrm")),
+        (x86.fload, "rm", ("", "", "MOVSSrm", "MOVSDrm")),
+        (x86.fstore, "mr", ("", "", "MOVSSmr", "MOVSDmr")),
+        (x86.fcmp.o, "rr", ("", "", "UCOMISSrr+SETCCr", "UCOMISDrr+SETCCr")),
+        (x86.fcmp.o, "rm", ("", "", "UCOMISSrm+SETCCr", "UCOMISDrm+SETCCr")),
+        (x86.fsel,  "rr", ("", "", "TEST8rr+JCC_1+MOVAPSrr", "TEST8rr+JCC_1+MOVAPSrr")),
+        (x86.i2f, "rr32", ("", "", "CVTSI2SSrr", "CVTSI642SSrr")),
+        (x86.i2f, "rr64", ("", "", "CVTSI2SDrr", "CVTSI642SDrr")),
+        (x86.i2f, "rm32", ("", "", "CVTSI2SSrm", "CVTSI642SSrm")),
+        (x86.i2f, "rm64", ("", "", "CVTSI2SDrm", "CVTSI642SDrm")),
+        (x86.u2f, "rr32", ("", "", "CVTSI2SDrr+TEST32rr+JCC_1+ADDSDrm+CVTSD2SSrr", "")),
+        (x86.u2f, "rr64", ("", "", "CVTSI2SDrr+TEST32rr+JCC_1+ADDSDrm", "")),
+        (x86.f2i, "rr32", ("", "", "CVTTSS2SIrr", "CVTTSD2SIrr")),
+        (x86.f2i, "rr64", ("", "", "CVTTSS2SI64rr", "CVTTSD2SI64rr")),
+        (x86.f2i, "rm32", ("", "", "CVTTSS2SIrm", "CVTTSD2SIrm")),
+        (x86.f2i, "rm64", ("", "", "CVTTSS2SI64rm", "CVTTSD2SI64rm")),
+        (x86.f2u, "rr32", ("", "", "CVTTSS2SI64rr+MOV32rr", "CVTTSD2SI64rr+MOV32rr")),
+        (x86.f2u, "rm32", ("", "", "CVTTSS2SI64rm+MOV32rr", "CVTTSD2SI64rm+MOV32rr")),
+        (x86.f2f, "rr32", ("", "", "",           "CVTSD2SSrr")),
+        (x86.f2f, "rr64", ("", "", "CVTSS2SDrr", "")),
+        (x86.f2f, "rm32", ("", "", "",           "CVTSD2SSrm")),
+        (x86.f2f, "rm64", ("", "", "CVTSS2SDrm", "")));
 end
 ///
 /// ## Rules
@@ -104,7 +215,7 @@ end
 /// Each family takes the operand size as `{s: Nat}`, which gen instantiates at each of `sizes` that the `refly.check`s of its instructions and its guard admit.
 /// A meta variable that the right-hand side uses and no other meta variable's type mentions is an operand, unless it is a memory.
 /// An lhs `(m, e)` replaces `e` and, by the memory of the rhs, the memory `m` of an inner node of `e`.
-/// A family that takes a marker `r` puts its second operand under `reg_imm` or `reg_sh`.
+/// A family that takes a marker `r` puts its second operand under `reg_imm`, `reg_sh`, or `log2`.
 /// `c` is the size of what the instruction yields, which the frontend cannot infer.
 ///
 let mark = {s: Nat} → Idx s → Idx s;
@@ -256,18 +367,18 @@ rule scale (op: Nat → {s: Nat} → «2; Idx s» → Idx s, k: I64, sc: I2) (n:
 /// ### Non-Terminals
 ///
 /// A rule whose lhs is all of its meta variables converts between non-terminals; isel chains them.
-/// `x86.addr` and `x86.lea` normalize away what a literal makes trivial.
+/// `x86.absolute` and `x86.lea` normalize away what a literal makes trivial.
 /// A literal converts by `mach.lit`: into an absolute address for free, else into a register first; the builder of `mov` takes any size.
 /// A register becomes Zx by `zero`, and Zx a register for free; a load and `mov` yield Zx, as `x86.emit` zero-extends them.
 ///
-rule base (x: I64): x                 => x86.addr (0I32, x);
-rule abs  (x: I64): x when mach.lit x => x86.addr (0I32, x);
+rule base (x: I64): x                 => mach.addr (0I64, x);
+rule abs  (x: I64): x when mach.lit x => x86.absolute x;
 rule mov  (x: I64): x when mach.lit x => x86.mov x;
 rule movz (x: I64): x when mach.lit x => zx (x86.mov x);
 rule fmov (pe: «2; Nat») (x: math.F pe): x when mach.lit x => x86.fmov x;
-rule lea (i: Bool) (a: x86.Addr i): a => x86.lea a;
-rule scale1 (i: I64): i => (i, x86.scale_1);
-rule unscale (s: [I64, I2]): s => x86.lea (x86.index (x86.addr (0I32, 0I64)) s);
+rule lea (i: Bool) (a: mach.Addr i): a => x86.lea a;
+rule scale1 (i: I64): i => (i, mach.scale_1);
+rule unscale (s: [I64, I2]): s => x86.lea (mach.index (mach.addr (0I64, 0I64)) s);
 rule zero (s: Nat) (x: Idx s): x => zx (x86.zero x);
 rule unzx (s: Nat) (x: Idx s): zx x => x;
 ///
@@ -300,16 +411,17 @@ anx let arithmetic = (
     neg (core.bit2.nand, x86.and) reg_imm,
     neg (core.bit2.nor,  x86.or)  reg_imm,
     neg (core.bit2.nxor, x86.xor) reg_imm,
+    alu x86.gpr   (core.wrap.mul, x86.shl)  log2,
     alu x86.gpr   (core.wrap.shl, x86.shl)  reg_sh,
     shift (core.shr.l, x86.shr) reg_sh,
     shift (core.shr.a, x86.sar) reg_sh);
 ///
 /// A closed rule is an annex of its own, so the address forms follow `arithmetic` to lose a tie against its `add`.
 ///
-rule index_disp (m n: Nat, p i c: I64): core.wrap.add n (core.wrap.add m (p, i), c) when imm c => x86.index (x86.addr (core.conv.u i32 c, p)) (scaled i);
-rule base_index (m n: Nat, p x i: I64): core.wrap.add n (p, core.wrap.add m (x, i))            => x86.index (x86.addr (0I32, x86.lea (x86.index (x86.addr (0I32, p)) (x, x86.scale_1)))) (scaled i);
-rule disp       (m: Nat, p c: I64):     core.wrap.add m (p, c)                      when imm c => x86.addr (core.conv.u i32 c, p);
-rule index      (m: Nat, p i: I64):     core.wrap.add m (p, i)                                 => x86.index (x86.addr (0I32, p)) (scaled i);
+rule index_disp (m n: Nat, p i c: I64): core.wrap.add n (core.wrap.add m (p, i), c) when imm c => mach.index (mach.addr (c, p)) (scaled i);
+rule base_index (m n: Nat, p x i: I64): core.wrap.add n (p, core.wrap.add m (x, i))            => mach.index (mach.addr (0I64, x86.lea (mach.index (mach.addr (0I64, p)) (x, mach.scale_1)))) (scaled i);
+rule disp       (m: Nat, p c: I64):     core.wrap.add m (p, c)                      when imm c => mach.addr (c, p);
+rule index      (m: Nat, p i: I64):     core.wrap.add m (p, i)                                 => mach.index (mach.addr (0I64, p)) (scaled i);
 anx let compares = icmps;
 anx let division = (
     udiv8 (core.div.udiv, 0_2), div (core.div.udiv, x86.div, 0_2),
@@ -319,8 +431,8 @@ anx let division = (
     rem8, rem16, rem32, rem64);
 anx let nonterminals = (base, abs, mov, fmov math.f32, fmov math.f64, lea ff, lea tt, scale1, unscale, movz, zero i8, unzx i8);
 anx let addresses = (
-    scale (core.wrap.mul, 2I64, x86.scale_2), scale (core.wrap.mul, 4I64, x86.scale_4), scale (core.wrap.mul, 8I64, x86.scale_8),
-    scale (core.wrap.shl, 1I64, x86.scale_2), scale (core.wrap.shl, 2I64, x86.scale_4), scale (core.wrap.shl, 3I64, x86.scale_8),
+    scale (core.wrap.mul, 2I64, mach.scale_2), scale (core.wrap.mul, 4I64, mach.scale_4), scale (core.wrap.mul, 8I64, mach.scale_8),
+    scale (core.wrap.shl, 1I64, mach.scale_2), scale (core.wrap.shl, 2I64, mach.scale_4), scale (core.wrap.shl, 3I64, mach.scale_8),
     index_disp, base_index, disp, index);
 ///
 /// `imul` has no `op m, r` form.

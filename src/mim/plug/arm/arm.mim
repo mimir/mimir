@@ -107,20 +107,40 @@ end
 /// ### load
 ///
 /// `ldr r, [addr]`, zero-extending a narrower value to its register.
+/// An address is `mach.addr (off, base)`, `[base, #off]`, or `mach.index (mach.addr (0, base)) (i, s)`, `[base, i, lsl #s]`, where `s` is `0` or the logarithm of the access size.
 ///
-axm load: [s: Nat] → [mem.M 0, I64] → [mem.M 0, Idx s];
+axm load: [s: Nat] → {i: Bool} → [mem.M 0, mach.Addr i] → [mem.M 0, Idx s];
 ///
 /// ### store
 ///
-/// `str [addr], r`.
+/// `str r, [addr]`.
 ///
-axm store: [s: Nat] → [mem.M 0, I64, Idx s] → mem.M 0;
+axm store: [s: Nat] → {i: Bool} → [mem.M 0, mach.Addr i, Idx s] → mem.M 0;
+///
+/// ### disp
+///
+/// The isel guard `disp (T, off)`: `[base, #off]` addresses a `T`, as a multiple of its size below 4096 times it (`ldr`) or from −256 to 255 (`ldur`).
+///
+axm disp: [T: *, off: I64] → Bool, normalize_disp;
+///
+/// ### mov
+///
+/// `movz` or `movn`, and a `movk` for each further 16-bit chunk of `x`.
+///
+axm mov: {s: Nat} → Idx s → Idx s;
 ///
 /// ### Arithmetic
 ///
 /// Three-address arithmetic `op d, a, b`.
 ///
 axm (add, sub, and, or, xor, mul): {s: Nat} → «2; Idx s» → Idx s;
+///
+/// ### mvn and eon
+///
+/// `mvn d, a` is `~a`, and `eon d, a, b` is `a ^ ~b`.
+///
+axm mvn: {s: Nat} → Idx s → Idx s;
+axm eon: {s: Nat} → «2; Idx s» → Idx s;
 ///
 /// ### madd
 ///
@@ -214,13 +234,13 @@ axm fmov: {pe: «2; Nat»} → math.F pe → math.F (mach.fpe pe);
 ///
 /// `ldr` of an `s` or `d` register.
 ///
-axm fload: [pe: «2; Nat»] → [mem.M 0, I64] → [mem.M 0, math.F (mach.fpe pe)];
+axm fload: [pe: «2; Nat»] → {i: Bool} → [mem.M 0, mach.Addr i] → [mem.M 0, math.F (mach.fpe pe)];
 ///
 /// ### fstore
 ///
 /// `str` of an `s` or `d` register.
 ///
-axm fstore: {pe: «2; Nat»} → [mem.M 0, I64, math.F pe] → mem.M (mach.fok pe 0);
+axm fstore: {pe: «2; Nat», i: Bool} → [mem.M 0, mach.Addr i, math.F pe] → mem.M (mach.fok pe 0);
 ///
 /// ### Floating-Point Arithmetic
 ///

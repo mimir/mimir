@@ -28,10 +28,10 @@ extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
     return (m, core.wrap.add 0 (r, core.wrap.mul 0 (core.conv.u i32 h, 4I32)));
 
 // A signed convert plus a conditional 2^32 makes the unsigned one.
-// CHECK-DAG: cvtsi2sdl
+// CHECK-DAG: cvtsi2sd %e
 // CHECK-DAG: testl
 // CHECK-DAG: jns .L
 // CHECK-DAG: addsd .Lpool{{[0-9]+}}(%rip)
-// CHECK-DAG: cvttsd2siq
+// CHECK-DAG: cvttsd2si %xmm{{[0-9]+}}, %r{{[a-z]+}}
 // CHECK-DAG: cvtsd2ss
 // CHECK-DAG: .quad 0x41f0000000000000

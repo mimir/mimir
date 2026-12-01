@@ -10,23 +10,22 @@ const Def* normalize_movzx(const Def* type, const Def*, const Def* x) { return m
 const Def* normalize_movsx(const Def* type, const Def*, const Def* x) { return mach::fold_ext(type, x, true); }
 const Def* normalize_trunc(const Def* type, const Def*, const Def* x) { return mach::fold_ext(type, x, false); }
 
-const Def* normalize_addr(const Def* type, const Def*, const Def* arg) {
-    auto& w           = type->world();
-    auto [disp, base] = arg->projs<2>();
-    auto d            = Lit::isa(disp);
-    auto b            = Lit::isa(base);
-    if (!d || !b || *b == 0) return nullptr;
-    if (auto sum = s64(s32(*d)) + s64(*b); fits_i32(sum)) return w.call<addr>(Defs{w.lit_i32(u32(sum)), w.lit_i64(0)});
-    return w.call<addr>(Defs{disp, w.call<mov>(base)});
+const Def* normalize_absolute(const Def* type, const Def* callee, const Def* x) {
+    auto& w = type->world();
+    if (auto l = Lit::isa(x)) {
+        if (fits_i32(s64(*l))) return w.call<mach::addr>(Defs{x, w.lit_i64(0)});
+        return w.call<mach::addr>(Defs{w.lit_i64(0), w.call<mov>(x)});
+    }
+    return w.raw_app(type, callee, x);
 }
 
 const Def* normalize_lea(const Def* type, const Def*, const Def* a) {
-    if (auto ad = Axm::isa<addr>(a)) {
+    if (auto ad = Axm::isa<mach::addr>(a)) {
         auto [disp, base] = ad->args<2>();
         auto d            = Lit::isa(disp);
         auto b            = Lit::isa(base);
         if (d && *d == 0) return base;
-        if (d && b && *b == 0) return type->world().lit_i64(u64(s64(s32(*d))));
+        if (d && b && *b == 0) return type->world().lit_i64(u64(*d));
     }
     return nullptr;
 }

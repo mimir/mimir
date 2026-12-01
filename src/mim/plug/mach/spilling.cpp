@@ -474,7 +474,7 @@ void Spiller::build(size_t b) {
         reloads(i);
         auto insn    = block(b).insns[i];
         auto twin    = fe::lookup(twins_, insn);
-        auto new_app = subst(cur).Rewriter::rewrite(twin ? twin : insn);
+        auto new_app = subst(cur).rewrite_args(twin ? twin : insn);
         m_           = target_.is_mem(new_app) ? new_app : new_app->proj(2, 0);
         cur[insn]    = new_app;
         for (auto d : live_.defs(insn)) {
@@ -490,7 +490,7 @@ void Spiller::build(size_t b) {
     if (kd == Term::Jump)
         body = world_.app(subst(cur).rewrite(t->callee()), args(b, cur));
     else
-        body = subst(cur).rewrite_jump(t);
+        body = subst(cur).rewrite_args(t);
 
     auto filter = old->filter();
     if (new_lam == old)

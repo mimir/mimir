@@ -27,11 +27,13 @@ public:
 
     const Def* rewrite(const Def* def) final;
 
-    /// Rewrites @p term per argument, so an instruction passed as the whole argument gets the new memory.
-    const Def* rewrite_jump(const App* term) {
-        auto n    = term->num_args();
-        auto args = DefVec(n, [&](size_t i) { return rewrite(term->arg(n, i)); });
-        return world().app(rewrite(term->callee()), args);
+    /// Rewrites @p app per argument, so an instruction passed as the whole argument gets the new memory.
+    /// This covers a jump and an instruction whose argument `(m, v)` η-collapsed into the instruction before it, as in
+    /// `load (add (a, b))`, where a spill after the `add` must come before the `load`.
+    const Def* rewrite_args(const App* app) {
+        auto n    = app->num_args();
+        auto args = DefVec(n, [&](size_t i) { return rewrite(app->arg(n, i)); });
+        return world().app(rewrite(app->callee()), args);
     }
 
 private:
