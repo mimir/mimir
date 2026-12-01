@@ -103,7 +103,7 @@ The entry parameter `a` arrives in `rdi` but lives in `rax`, so the emitter copi
 | `include/mim/target.h` | `mim::Target`: the name and pointer size of the loaded backend, which is all that libmim (`Driver::target`, `core.trait`) needs. |
 | `src/mim/plug/mach/`, `include/mim/plug/mach/` | Everything target-independent: the axioms (`mach.Flags`, `mach.Spill`, `mach.in`, `mach.sched`, `mach.slot`, `mach.load`/`store`, `mach.spill`/`reload`, the float format checks `fpe`/`fok`); the phases `mach::Legalize`, `mach::Schedule`, `mach::ISel`, `mach::Close`, `mach::RegAlloc` (with `mach::Spilling` and `mach::Constrain` as single steps), and `mach::Live`; `mach::Liveness`; the bases `mach::Emitter` and `mach::AsmEmit`; the rule generator `mach::Gen`; and `mach::Target`, the register classes, the register file and ABI per class, and fixed-register constraints. |
 | `src/mim/plug/x86/`, `src/mim/plug/arm/` | Registers, instructions, and condition codes as axioms; the target description (`target.h`: memory instructions, register file, ABI, constraints); instruction costs (`insn.h`); the phases `<backend>.isel` and `<backend>.emit`. |
-| `src/mim/plug/x86_isel/`, `src/mim/plug/arm_isel/` | The instruction-selection rules in Mim and the phase `<backend>_isel.gen`, which writes them as C++ tables into `build/include/mim/plug/<backend>/isel_rules.h`. |
+| `src/mim/plug/x86_isel/`, `src/mim/plug/arm_isel/` | The instruction-selection rules and the [machine facts](#backend_facts) in Mim, and the phase `<backend>_isel.gen`, which writes them as C++ tables into `build/include/mim/plug/<backend>/isel_rules.h` and `insn_table.h`. |
 | `src/pbqp/` | The PBQP solver with the RN heuristic and a `rn_priority` hook. |
 
 A backend plugin is thin: it registers its `Target` via `Plugin::target` and supplies its instructions, its rules, and the textual form of its instructions; the rest is shared.
@@ -138,13 +138,33 @@ axm (add, sub): {s: Nat} → «2; Idx s» → Idx (gpr s); // in x86.mim
 - Registers and the schedule are no concern of an instruction's type.
 - The operand sizes an instruction supports are a `refly.check` in its codomain (`gpr`, `gpr16`, `logic`, `mach.fpe`), so a literal size folds the check away and an unsupported one is a type error.
 - Condition codes are families in hardware encoding order (`x86.cc.l`, `arm.csel.ne`), so a condition is a subtag, not an operand.
-  `x86.cc.l: mach.Flags → Bool` is `setl` as a value and `jl` as a branch condition.
+  `x86.cc.l: mach.Flags → Bool` is `jl` as the condition of a branch, where it stays unscheduled and is no instruction, and `setl` everywhere else.
 - A literal operand stays a literal.
   On x86 it is an immediate if it fits and otherwise goes through `x86.mov`, a choice isel makes per use; on AArch64 the emitter materializes any literal that has no immediate form into a scratch register.
 - x86 addresses are operands of type `x86.Addr i`, built by `x86.addr (disp, base)` and `x86.index a (index, scale)`.
   Whether an address has an index is part of its type (`Base = Addr ff`, `Index = Addr tt`), so "at most one index register" is a typing fact.
   An address is no value: it is not scheduled and occupies no register of its own; `x86.lea` turns it into one.
 - An instruction with several results is tuple-valued: `x86.div` yields quotient and remainder as a pair, so a division and a remainder of the same operands share one instruction.
+
+### Machine Facts {#backend_facts}
+
+What the backend needs to know about an instruction beyond its type is a table in Mim, too: the module `facts` of `x86_isel.mim`.
+
+```mim
+pub mod facts
+    anx let tied0       = (x86.add, x86.sub, x86.and, …);       // the result overwrites operand 0
+    anx let commutes    = (x86.add, x86.and, x86.or, …);
+    anx let keeps_flags = (x86.mov, x86.lea, x86.add3, …);      // every other instruction clobbers the flags
+    anx let operands    = ((x86.div, 0, x86.reg.rax), (x86.shl, 1, x86.reg.rcx), …);
+    anx let results     = ((x86.div, 0, x86.reg.rax), (x86.div, 1, x86.reg.rdx), …);
+    anx let clobbers    = ((x86.div, x86.reg.rdx), …);
+end
+```
+
+- An entry names an axiom, so a typo is an error; a member of a family (`x86.cc.o`) stands for the whole family.
+- `<backend>_isel.gen` checks every entry against its axiom's type, e.g. that an operand index is below its arity, and writes the tables as `mach::Facts` and `mach::Fixed` to `insn_table.h`, which `Target::constraint` reads.
+- They sit in the isel plugin, which only the build loads, rather than in `x86.mim`: the generator imports `x86` without loading its library, since that library is built from the generator's output.
+- AArch64 needs none of them so far: it has no two-address instructions, no fixed registers, and only its comparisons touch the flags.
 
 ## Instruction Selection {#backend_isel}
 
@@ -206,7 +226,9 @@ e.g. `let (m, x) = mach.sched x86.add m (a, b)`.
 - Each instruction is placed once, as late as possible but out of loops, and the chain follows a topological order.
 - The chain token makes each placement a distinct Def, so copies, spills, reloads, and rematerializations at different program points never merge under hash-consing.
 - A closed instruction (only literal operands) is rematerialized right before each use instead of being placed once.
-- Flags are no register value: each consumer of a `cmp`/`test` gets its own copy right before it, so at most one flags value is live and nothing clobbers it before its consumer.
+- A flag setter (`cmp`, `test`, `fcmp`) is placed once per block that reads its flags, right before the first reader, so a flags value never reaches a join; spilling recomputes it where something clobbers the flags in between.
+  The flag setter of a branch goes last, after the instructions hoisted into its block, so `cmp` and `jcc` stay adjacent and the CPU fuses them.
+- A condition used as a value (`setcc`, `cset`) is rematerialized right before each use like a closed instruction.
 - Every block and function takes an `M`, and every jump and call passes the current one; a continuation without one is an error.
 
 ## Closed Blocks and Functions {#backend_funs}
@@ -254,7 +276,7 @@ A block parameter is defined at the block's entry and a jump uses its arguments,
 
 ### Spilling
 
-The first step of `mach.regalloc` (or `mach.spilling` alone, which assumes the ABI at every call) implements Braun & Hack, *Register Spilling and Live-Range Splitting for SSA-Form Programs* (CC 2009), once per register class:
+The first step of `mach.regalloc` (or `mach.spilling` alone, which assumes the ABI at every call) implements Braun & Hack, *Register Spilling and Live-Range Splitting for SSA-Form Programs* (CC 2009), once per register class, starting with the flags:
 
 - Next-use distances, summarized per block along the Nest with a large penalty across a loop exit, decide which values to evict.
 - A nested block starts with what its one predecessor holds in registers.
@@ -263,6 +285,9 @@ The first step of `mach.regalloc` (or `mach.spilling` alone, which assumes the A
 - A call keeps only as many values in registers across it as its callee leaves alone: the callee-saved registers for an ABI call, everything outside the clobber set for a call of a function with a convention of its own.
 - A spilled block parameter becomes a *memory φ* of type `mach.Spill T`.
 - `mach.spill` and `mach.reload` are pure instructions on the chain; a closed instruction is recomputed instead of reloaded.
+- The flags are a class with one register, which every instruction that clobbers them occupies; they are never spilled, but a reload recomputes the flag setter from the current versions of its operands.
+  Where the flags stay live across an instruction that would clobber them, the spiller takes an equivalent that leaves them alone instead, if the target has one (`Target::keep_flags`: an x86 `add` becomes a `lea`).
+  The flags go first, since a recomputation lengthens the lives of its operands, which the general-purpose pass then sees.
 - A reload is a new version of the value within its block, and a jump passes the current one, so no SSA reconstruction is needed; only a block that gets a memory φ is rebuilt.
 
 ### Constraints
@@ -301,7 +326,7 @@ Any violation is an error naming the values.
 - **Jumps, calls, returns, and the entry are parallel copies**, which is where SSA destruction happens: spill slots first, then register moves in dependency order, breaking cycles with `xchg` (x86) or a scratch register (AArch64), then immediates.
   A call copies its arguments into the ABI registers or a known callee's parameter registers, and its return continuation's parameter out of the result register.
 - **The frame** holds the callee-saved registers in use, one slot per `mach.Spill` value, and the `mach.slot` areas, keeping the stack 16-byte aligned at calls.
-- **Flags** are emitted where `mach.schedule` placed the comparison; the emitter tracks which result the flags hold and rejects a consumer whose flags something clobbered.
+- **Flags** are emitted where scheduling and spilling placed the comparison; the emitter tracks which result the flags hold, keeps them into a block only if they live into it, and rejects a consumer whose flags something clobbered.
 - **Float literals** come from a `.rodata` constant pool (x86) or an `fmov` immediate or a general-purpose register (AArch64).
 
 ## x86-64 and AArch64 Compared {#backend_compare}
