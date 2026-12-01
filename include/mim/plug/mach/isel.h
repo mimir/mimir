@@ -94,7 +94,7 @@ private:
     pbqp::Cost leaf(const Def* def, Want want) const { return conv(leaf_ty(def), want); }
     bool literal(const Def* def, Want want) const {
         if (!Lit::isa(def)) return false;
-        if (want == Want::Log2) return std::has_single_bit(Lit::as(def));
+        if (want == Want::Log2) return std::has_single_bit(Lit::as<u64>(def));
         return want == Want::Sh || target_.fits_imm(def);
     }
     Want resolve(const Def* def, Want want) const;
