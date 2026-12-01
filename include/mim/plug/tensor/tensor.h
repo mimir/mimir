@@ -127,7 +127,7 @@ inline std::optional<fe::Vector<u64>> lit_projs(const Def* def, u64 n) {
 
 /// @p perm as literals, if it is literal.
 inline std::optional<fe::Vector<u64>> lit_perm(const Def* perm) {
-    if (auto r = Lit::isa(perm->arity())) return lit_projs(perm, *r);
+    if (auto r = Lit::isa<u64>(perm->arity())) return lit_projs(perm, *r);
     return {};
 }
 

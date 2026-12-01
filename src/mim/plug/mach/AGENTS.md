@@ -28,3 +28,21 @@
   `param_regs` moves a parameter colored callee-saved to a free caller-saved register, so the clobber set is caller-saved and the spiller's ABI cap at calls stays sound.
   The clobber set lives in `RegAlloc` only, which is why spilling, constrain, and coloring are one phase that handles a function at a time; whereas `Emitter` reads `param_regs` back from the callee's `in`s: what one phase tells a later one is in the IR, a table within one phase is fine.
 - Inside a class derived from `Emitter` or `FunPhase`, a bare `target()` is the base's accessor; pass the Target to the base constructor explicitly (`Target::of(driver)`, or `AsmEmit::target` for an `Emitter`).
+
+## Plan: flags
+
+No phase handles `Flags` as the value class it is; each works around it: `schedule` rematerializes flags per consumer, liveness, spilling, coloring, layout, and `emit` special-case `is_sched_cc`, and the emitters track flags with a clobber list and `fell_`.
+Each step below stands on its own:
+
+1. The flag effect (`None`, `Def`, `Use`, `Clobber`) is a per-instruction fact in `Constraint::flags`, declared in the backend's `.mim` (see *Pattern Database* in `../x86/AGENTS.md`); `mach::Emitter` handles it for every backend, and x86's `keep` list goes.
+   The assembly stays byte-identical.
+2. A branch condition is an unscheduled `App : Bool` the target branches on directly, no instruction like `in`/`zext`; its `Target::operands` are the terminator's uses: `cc.l fl` on x86/arm, `blt (a, b)` on a target without flags.
+   Only a condition used as a value is scheduled (`setcc`/`cset`), which removes the `is_sched_cc` cases and the branch condition copied to the end of a block.
+   `negate_cc` stays virtual, since `^1` is no rule (SPARC negates with `^8`); structural tests such as `is_flags` move into `mach`.
+3. `Flags` is a register class: `num_regs(Flags)` is 1 on x86/arm, 0 on a target without flags, 8 on PowerPC.
+   `spill_fun` spills it before `Gpr`: a clobbering instruction occupies its register, and a reload recomputes the `cmp`/`test` from operands still in registers (`is_remat` beyond closed instructions), whose longer lives the `Gpr` pass then sees.
+   `schedule` places each flag setter once, the coloring checker verifies flags statically, the emitter's tracking shrinks to `mov_imm`'s `xorl`, and `fell_` goes; this closes the shared-`cmp` `cmovcc` gap of `../x86/AGENTS.md`.
+4. `Target::untie` also picks the flag-preserving twin (`add3` as `lea`) where flags are live across a clobbering instruction, while isel keeps picking the cheaper clobbering form.
+   Untying only drops constraints, so no phase order is at stake; without a twin, step 3 recomputes the `cmp`.
+5. Later, flag-producing variants only where a reader exists (`subf`/`andf: … → [Idx s, Flags]`, like arm's `subs`), guarded by a hand-written table of the conditions valid after each; this is the `sub`+`cmp` fusion open in `../x86/AGENTS.md`.
+   Typing every instruction as `[Flags, Idx s]` is rejected: nearly every x86 ALU instruction would carry an unread `Flags`, and one `Flags` type cannot say which conditions are valid.

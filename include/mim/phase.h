@@ -22,7 +22,7 @@ using Phases = std::deque<std::unique_ptr<Phase>>;
 /// A Phase performs one self-contained task over the whole World.
 /// Phases are intended to run in a classical sequence, one after another.
 /// @see @ref phases_phase
-class Phase : public fe::RuntimeCast<Phase> {
+class Phase : public fe::RuntimeCast {
 public:
     /// @name Construction & Destruction
     ///@{

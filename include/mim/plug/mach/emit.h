@@ -152,7 +152,7 @@ protected:
     /// Reserves @p bytes and yields the index of their first slot.
     size_t alloc_slots(nat_t bytes) {
         auto res = num_slots_;
-        num_slots_ += (bytes + 7) / 8;
+        num_slots_ += size_t((bytes + 7) / 8);
         return res;
     }
     size_t num_slots() const { return num_slots_; }

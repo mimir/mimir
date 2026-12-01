@@ -320,6 +320,7 @@ Pitfalls already hit (fixed, but each is a rule for any new backend phase):
 1. **PBQP instruction selection**: rules are data and the solvability checks run over the rule set now (see *Solvability*); next is rules in bulk (`cc` for flags consumed by branches and `cmov`, the `and` mask for `trunc` → `movzx`).
 2. **Register allocation**: `mach.regalloc` (spilling, constrain, and coloring per function, callees first) and `emit` on the colored registers (SSA destruction by parallel copies) are done; next are custom return registers for known functions, spill-slot coloring, loop-depth weights for copies, and pressure-aware list scheduling (see *Register Assignment*); each piece is checked against the allowlist, also at small `k`.
 3. **Floating point**: `f32`/`f64` run through every phase; next are `i64`↔float (an unsigned convert needs the 2^63 split), pool constants as memory operands, callee-saved XMM registers, `f16`/`bf16` (with the VEX zeroing of the upper halves), and calling libm for the transcendentals.
+4. **Machine facts and flags** (see *Pattern Database* and *Plan: flags* in `../mach/AGENTS.md`): first the mapping and constraints in `x86.mim` with `insn_table.h` together with flags step 1, keeping `insn::latency` so isel and assembly stay byte-identical; then flags steps 2–4; then `catalog.h` with `llvm-mca` costs and `-X x86:arch=`; then the same for `arm`.
 
 ## Instruction Selection with PBQP
 
@@ -513,15 +514,21 @@ Each stage dumps and round-trips, so lit tests check `mach.in` directly.
 Don't scrape patterns; factor the database as semantics × forms × costs.
 The explosion is in forms (widths, register/memory/immediate operands, VEX/EVEX), not in meaning.
 
-- **Catalog (generated)** from uops.info `instructions.xml`: XED iform/iclass, all operands including implicit ones with width and read/write, per-flag read/write, ISA extension, and per-µarch latency/throughput/ports.
-  XED's datafiles are the Apache-2.0 alternative; check the uops.info data license before vendoring.
+- **Machine facts in Mim (planned)**: each axiom in `x86.mim` names its LLVM opcodes (`x86.add` ↦ `ADD{8,16,32,64}{rr,ri,rm,mr}`, `x86.add3` ↦ `LEA`, `x86.rsub` ↦ `NEG` + `ADD`) and declares its constraints in its own operand order: tied operand, commutes, fixed registers, clobbers, flag effect, immediate operands.
+  They sit in one place, show up on the plugin page, and replace `insn.h`'s `tied`/`commutes`, `target.cpp`'s fixed registers, and `emit`'s `keep` list; the conditions valid after each flag setter (for fusion, see *Plan: flags* in `../mach/AGENTS.md`) are a hand-written table there too.
+  Axioms in bulk (vector instructions) would be generated as `.mim` together with their constraints, so Mim stays the one place.
+- **Catalog (planned, generated C++)**: `scripts/td2cpp.py` writes a checked-in `catalog.h` from `llvm-tblgen --dump-json` over `X86.td` (likewise `AArch64.td`): every opcode that is no pseudo, with operands, tied operands (`$src1 = $dst`), `isCommutable`, implicit defs and uses (`EFLAGS`, `NZCV`), immediate widths, its asm string, and its costs per µarch from `llvm-mca -mcpu=<µarch> --instruction-info` on that asm string.
+  It is pure data keyed by opcode, where Mim buys nothing; it is complete even where no axiom exists yet, since only `x86_isel.gen` compiles it.
+  The `.td` files come from an LLVM source tree (a pinned release tarball), which only the script needs, not the build.
+  The costs come from `llvm-mca` alone, one source per µarch table; uops.info would only be a later cross-check, and it has per-flag read/write, which `EFLAGS` as a whole lacks.
+- **`x86_isel.gen` joins both (planned)**: it checks the Mim constraints against the mapped opcodes, and all widths of an axiom against each other, and fails the build on a mismatch; it writes `insn_table.h` with the mapped opcodes' facts and one cost column per µarch, which is all `libmim_x86` sees.
+  `-X x86:arch=<µarch>` picks the column (`native` from `cpuid`); a rule row lists its rhs instructions and `ISel` sums their costs, so a µarch needs no regenerated rule table.
+  The cost formula over latency, µops, and size is C++, and `native_ab.sh` picks the default µarch and formula; "generic" is just another `llvm-mca` model (`-mcpu=x86-64-v3`).
 - **Semantics (hand-written, small)**: one Mim `lam` per iclass, written over `core`/`math`/`mem` and parametric in width.
   About 100–150 iclasses cover what a compiler emits.
 - **The pattern database is these semantic terms read backwards**: isel compiles them into a rule table.
   The same source also gives a reference interpreter for x86 worlds.
 - **Verification**: differential tests per generated form, running the real instruction against the normalized Mim semantics on random inputs.
-- **LLVM TableGen as oracle, not source**: `llvm-tblgen X86.td --dump-json` gives a JSON dump for a coverage report and for cross-checking tied operands and implicit defs.
-  As a primary source it is weak: semantics hide behind `X86ISD::*` nodes and C++ predicates, and EFLAGS is opaque.
 - Rejected as primary sources: Ghidra SLEIGH (decoder-oriented), K-x86-64 (huge, K-specific), Strata (partial).
 - Long-term option: synthesize the rule library from semantics (Buchwald, Fried, Hack, *Synthesizing an Instruction Selection Rule Library from Semantic Specifications*, CGO 2018).
 - Hand-written regardless: the condition-code mapping, address modes, and the ABI.

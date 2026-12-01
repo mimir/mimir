@@ -5,6 +5,7 @@
 #include <print>
 #include <ranges>
 #include <span>
+#include <vector>
 
 #include <fe/hash.h>
 
@@ -59,6 +60,9 @@ constexpr std::string_view name(Want want) {
     }
     std::unreachable();
 }
+
+/// A `u128` constant as a cheap `fe::make_u128`, whose digits MSVC cannot evaluate in a large `constexpr` table.
+std::string u128_lit(u128 val) { return std::format("fe::make_u128(0x{:x}ull, 0x{:x}ull)", u64(val >> 64), u64(val)); }
 
 /// Does @p def use @p meta, a projection of the Var @p var or a Var of its own, directly or by @p var as a whole?
 bool uses(const Def* def, const Def* meta, const Var* var, DefSet& done) {
@@ -158,7 +162,7 @@ private:
 
     struct Node {
         Kind kind;
-        u64 val = 0;
+        u128 val = 0;
         std::vector<u32> ops;
         bool operator==(const Node&) const = default;
 
@@ -210,14 +214,14 @@ private:
     u32 marked(const Def* meta, Want want) {
         auto id = node(meta);
         if (nodes_[id].kind != Kind::Hole) meta->blame("{}: `{}` must be a meta variable", gen_.isel(), meta).bail();
-        marks_[nodes_[id].val] = want;
+        marks_[u64(nodes_[id].val)] = want;
         return id;
     }
     /// The register operand @p op, which may also be an immediate of type `rules::literal_of(want)`.
     u32 widened(const Def* op, Want want) {
         auto id = node(op);
         if (nodes_[id].kind != Kind::Hole) op->blame("{}: `{}` must be a meta variable", gen_.isel(), op).bail();
-        marks_[nodes_[id].val] = want;
+        marks_[u64(nodes_[id].val)] = want;
         return id;
     }
 
@@ -245,9 +249,9 @@ private:
     DefMap<size_t> meta_ids_;
     DefMap<u32> def2node_;
     ankerl::unordered_dense::map<Node, u32, Node::Hash> node2id_;
-    fe::Vector<Node> nodes_;
+    std::vector<Node> nodes_; // fe::Vector caps alignment at 8, which a u128 exceeds on wasm32
     fe::Vector<std::string> comments_;
-    fe::Vector<Rewrite> rewrites_;
+    std::vector<Rewrite> rewrites_;
     fe::Vector<Conv> convs_;
     ankerl::unordered_dense::set<flags_t> commutes_;
     friend class Code;
@@ -573,7 +577,9 @@ private:
     std::string fresh(char prefix) { return std::format("{}{}", prefix, next_++); }
     const Table::Node& node(u32 n) const { return t_.nodes_[n]; }
     const std::string& comment(u32 n) const { return t_.comments_[n]; }
-    bool inner(u32 n) const { return !in_type_ && node(n).kind == Kind::App && node(n).val & Inner && n != root_; }
+    bool inner(u32 n) const {
+        return !in_type_ && node(n).kind == Kind::App && (u64(node(n).val) & Inner) && n != root_;
+    }
     /// Binds @p expr to a fresh variable, unless it is one.
     std::string name(const std::string& expr);
     /// Matches @p n against @p expr; on the root's callee @p spine, isel already checked the axiom.
@@ -688,7 +694,7 @@ void Code::match_app(u32 n, const std::string& e, bool spine) {
     line("auto {} = {}->isa<App>();", app, e);
     line("if (!{}) return false;", app);
     match(x.ops[0], app + "->callee()", spine);
-    if (in_type_ || !(x.val & Commutes)) return match(x.ops[1], app + "->arg()");
+    if (in_type_ || !(u64(x.val) & Commutes)) return match(x.ops[1], app + "->arg()");
     auto arg = name(app + "->arg()");
     auto bit = shape_.swaps.size();
     auto& t  = node(x.ops[1]);
@@ -702,7 +708,7 @@ void Code::match(u32 n, const std::string& e, bool spine) {
     const auto& x = node(n);
     switch (x.kind) {
         case Kind::Hole: {
-            auto i = x.val;
+            auto i = u32(x.val);
             if (!in_type_) shape_.uses.emplace_back(rules::Use{owner_, u8(i), false});
             if (bound_[i]) {
                 line("if (m[{}] != {}) return false;", i, e);
@@ -718,13 +724,13 @@ void Code::match(u32 n, const std::string& e, bool spine) {
         case Kind::Axm: {
             if (spine) return;
             auto d = name(e);
-            line("if (!{0}->isa<Axm>() || {0}->flags() != {1:#x}) return false; // {2}", d, x.val, comment(n));
+            line("if (!{0}->isa<Axm>() || {0}->flags() != {1}) return false; // {2}", d, u128_lit(x.val), comment(n));
             return;
         }
         case Kind::Lit: {
             auto lit = fresh('d');
             line("auto {} = {}->isa<Lit>();", lit, e);
-            line("if (!{0} || {0}->get() != {1:#x}) return false;", lit, x.val);
+            line("if (!{0} || {0}->get() != {1}) return false;", lit, u128_lit(x.val));
             auto outer = std::exchange(in_type_, true);
             match(x.ops[0], lit + "->type()");
             in_type_ = outer;
@@ -744,7 +750,7 @@ void Code::match(u32 n, const std::string& e, bool spine) {
             auto ex = fresh('d');
             line("auto {} = {}->isa<Extract>();", ex, e);
             line("if (!{}) return false;", ex);
-            ref(tuple, ex, x.val & Mem ? Ref::Mem : Ref::Value);
+            ref(tuple, ex, u64(x.val) & Mem ? Ref::Mem : Ref::Value);
             match_inner(tuple, ex + "->tuple()");
             match(x.ops[1], ex + "->index()");
             return;
@@ -790,7 +796,7 @@ std::string Code::build_(u32 n) {
 
     // The holes determine the implicit arguments, which may differ from the rule's, e.g. `i` of an `x86.Addr i`.
     const auto& callee = node(x.kind == Kind::App ? x.ops[0] : n);
-    if (x.kind == Kind::App && callee.kind == Kind::App && callee.val & Implicit) {
+    if (x.kind == Kind::App && callee.kind == Kind::App && (u64(callee.val) & Implicit)) {
         auto f   = build_(callee.ops[0]);
         auto a   = build_(x.ops[1]);
         auto res = fresh('b');
@@ -803,8 +809,8 @@ std::string Code::build_(u32 n) {
         ops.emplace_back(build_(op));
     auto res = fresh('b');
     switch (x.kind) {
-        case Kind::Axm: line("auto {} = w.annex({:#x}); // {}", res, x.val, comment(n)); break;
-        case Kind::Lit: line("auto {} = w.lit({}, {:#x});", res, ops[0], x.val); break;
+        case Kind::Axm: line("auto {} = w.annex({}); // {}", res, u128_lit(x.val), comment(n)); break;
+        case Kind::Lit: line("auto {} = w.lit({}, {});", res, ops[0], u128_lit(x.val)); break;
         case Kind::Nat: line("auto {} = w.type_nat();", res); break;
         case Kind::Idx: line("auto {} = w.type_idx();", res); break;
         case Kind::App: line("auto {} = w.app({}, {});", res, ops[0], ops[1]); break;
@@ -953,10 +959,10 @@ void Table::dump(std::ostream& os) const {
                 fe::throwf("{}: `{}` maps the memory of no inner node", gen_.isel(), r.name);
             maps = k + 1;
         }
-        std::println(
-            os, "    {{\"{}\", {}, {:#x}, Ty::{}, &matchers[{}], &build_{}, {}, {}, {:#x}, {:#x}, {:#x}, {}}}, // {}",
-            r.name, r.cost, r.root, name(r.type), ids[i], r.rhs, first, r.metas.size(), swaps, swaps & ~reg_swaps,
-            r.tied, maps, r.rho);
+        std::println(os,
+                     "    {{\"{}\", {}, {}, Ty::{}, &matchers[{}], &build_{}, {}, {}, {:#x}, {:#x}, {:#x}, {}}}, // {}",
+                     r.name, r.cost, u128_lit(r.root), name(r.type), ids[i], r.rhs, first, r.metas.size(), swaps,
+                     swaps & ~reg_swaps, r.tied, maps, r.rho);
         first += r.metas.size();
     }
     std::println(os, "}};");
@@ -966,7 +972,7 @@ void Table::dump(std::ostream& os) const {
         auto j = i;
         while (j != e && rewrites_[j].root == rewrites_[i].root)
             ++j;
-        std::println(os, "    {{{:#x}, {}, {}}},", rewrites_[i].root, i, j - i);
+        std::println(os, "    {{{}, {}, {}}},", u128_lit(rewrites_[i].root), i, j - i);
         i = j;
     }
     std::println(os, "}};");
@@ -991,9 +997,9 @@ void Table::dump(std::ostream& os) const {
 std::string sig(const Table& t, u32 n, const std::vector<Table::Meta>& metas, bool reg) {
     const auto& x = t.nodes_[n];
     if (x.kind == Kind::Hole) {
-        auto w = metas[x.val].want;
+        auto w = metas[size_t(x.val)].want;
         if (reg && rules::literal_of(w) != w) w = Want::Reg;
-        return std::format("{}:{}", name(w), sig(t, metas[x.val].type, metas, reg));
+        return std::format("{}:{}", name(w), sig(t, metas[size_t(x.val)].type, metas, reg));
     }
     auto res = std::format("{}.{}(", size_t(x.kind), x.val);
     for (auto op : x.ops)

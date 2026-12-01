@@ -19,7 +19,7 @@ extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.c
 // CHECK:      con k ([[M:m_[0-9]+]]: core.M 0, [[R:r[_0-9]*]]: I64, [[Q2:_[0-9]+]]: I64)
 // CHECK-NEXT: [[RIN:_[0-9]+]] = mach.in @ 16 0I4 @ I64 [[R]];
 // CHECK-NEXT: [[Q2IN:_[0-9]+]] = mach.in @ 16 {{[0-9]+}}I4 @ I64 [[Q2]];
-// CHECK-NEXT: [[ADD:_[0-9]+]] = mach.sched {{.*}} (x86.add @ 0) [[M]] ([[RIN]], [[Q2IN]]);
+// CHECK-NEXT: [[ADD:_[0-9]+]] = mach.sched {{.*}} (x86.add @ i64) [[M]] ([[RIN]], [[Q2IN]]);
 // CHECK-NEXT: [[RES:_[0-9]+]] = mach.in @ 16 0I4 @ I64 [[ADD]]#tt;
 // CHECK-NEXT: return_1 ([[ADD]]#ff, [[RES]]);
 // The quotient lives across the call in a callee-saved register up to the return continuation, which forwards it to `k`.
@@ -29,7 +29,7 @@ extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.c
 // CHECK:      k ({{.*}}, [[QIN]]);
 // The divisor's copy keeps `rsi`, which the `div` does not clobber, and the results of the `div` are fixed.
 // CHECK:      mach.in @ 16 6I4 @ I64 {{b_[0-9]+}};
-// CHECK-NEXT: (x86.div @ 0)
+// CHECK-NEXT: (x86.div @ i64)
 // CHECK-NEXT: mach.in @ 16 0I4 @ I64 {{_[0-9]+}}#tt#ff;
 // CHECK-NEXT: mach.in @ 16 2I4 @ I64 {{_[0-9]+}}#tt#tt;
 // `b` stays in its argument register `rsi`.

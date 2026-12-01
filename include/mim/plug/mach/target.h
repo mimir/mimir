@@ -185,7 +185,7 @@ public:
     }
     /// The register `r` of `in r v`.
     static size_t in_reg(const Def* in) {
-        return *Lit::isa(in->as<App>()->callee()->as<App>()->callee()->as<App>()->arg());
+        return *Lit::isa<size_t>(in->as<App>()->callee()->as<App>()->callee()->as<App>()->arg());
     }
     /// Is @p def a `zext d v`, which reads `v`'s register?
     static bool is_view(const Def* def) { return Axm::isa<zext>(def); }

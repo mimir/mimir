@@ -405,11 +405,11 @@ Ptr<Expr> Parser::parse_decl_expr() {
 /// Applies a leading `-` to a numeric literal Tok.
 static Tok negate(Tok tok) {
     switch (tok.tag()) {
-        case Tag::L_u: return {tok.loc(), std::bit_cast<s64>(-tok.lit_u())};
-        case Tag::L_f: return {tok.loc(), -std::bit_cast<f64>(tok.lit_u())};
+        case Tag::L_u: return {tok.loc(), Tag::L_s, -tok.lit_u()};
+        case Tag::L_f: return {tok.loc(), -tok.lit_f()};
         case Tag::L_i: {
             auto [mod, val] = tok.lit_i();
-            return {tok.loc(), mod, mod == 0 ? -val : (mod - val % mod) % mod};
+            return {tok.loc(), mod, mod == 0 ? val : (mod - val % mod) % mod};
         }
         default: std::unreachable();
     }

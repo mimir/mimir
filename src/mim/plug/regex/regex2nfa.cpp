@@ -49,8 +49,8 @@ struct Regex2NfaConverter {
     }
 
     void add_range_transitions(automaton::NFANode* from, automaton::NFANode* to, const Def* lit0, const Def* lit1) {
-        auto lb = lit0->as<Lit>()->get();
-        auto ub = lit1->as<Lit>()->get();
+        auto lb = lit0->as<Lit>()->get<u16>();
+        auto ub = lit1->as<Lit>()->get<u16>();
         add_range_transitions(from, to, lb, ub);
     }
 

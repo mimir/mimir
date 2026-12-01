@@ -543,7 +543,7 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
         if (auto smem_count = Lit::expect(m, "a shared-memory allocation count")) {
             if (smem_count != 1)
                 fe::throwf(MIM_NVPTX_BE "only one dynamic shared-memory allocation is allowed per kernel");
-            shared_mem_bytes = Lit::expect(world().call(core::trait::size, MT), "a shared-memory size");
+            shared_mem_bytes = Lit::expect<int>(world().call(core::trait::size, MT), "a shared-memory size");
         }
 
         emit_unsafe(mem);

@@ -300,7 +300,7 @@ public:
     }
 
     /// Lookup annex by Axm::id
-    const Def* annex(Enum auto id) { return annex(static_cast<flags_t>(id)); }
+    const Def* annex(Enum auto id) { return annex(Annex::flags(id)); }
 
     /// Get Axm from a plugin.
     /// Can be used to get an Axm without sub-tags.
@@ -548,7 +548,7 @@ public:
     /// @name Extract
     ///@{
     const Def* extract(const Def* d, const Def* i);
-    const Def* extract(const Def* d, u64 a, u64 i) { return extract(d, lit_idx(a, i)); }
+    const Def* extract(const Def* d, nat_t a, nat_t i) { return extract(d, lit_idx(a, i)); }
     const Def* extract(const Def* d, u64 i) { return extract(d, Lit::as(d->arity()), i); }
     /// Builds `(f, t)#cond`.
     /// @note Expects @p cond as first, @p t as second, and @p f as third argument.
@@ -558,13 +558,13 @@ public:
     /// @name Insert
     ///@{
     const Def* insert(const Def* d, const Def* i, const Def* val);
-    const Def* insert(const Def* d, u64 a, u64 i, const Def* val) { return insert(d, lit_idx(a, i), val); }
+    const Def* insert(const Def* d, nat_t a, nat_t i, const Def* val) { return insert(d, lit_idx(a, i), val); }
     const Def* insert(const Def* d, u64 i, const Def* val) { return insert(d, Lit::as(d->arity()), i, val); }
     ///@}
 
     /// @name Lit
     ///@{
-    const Lit* lit(const Def* type, u64 val);
+    const Lit* lit(const Def* type, flags_t val);
     const Lit* lit_level(u64 level) {
         return level == 0 ? lit_level_0() : level == 1 ? lit_level_1() : lit(type_level(), level);
     }
@@ -572,9 +572,9 @@ public:
     const Lit* lit_level_1() { return data_.lit_level_1; }
     /// Def::arity of a Sigma is `lit_nat(num_ops())` and Def::num_projs reads it straight back out, so a plain
     /// World::lit would hash-cons a Lit just to launder an integer. Worth ~4% of an `-Og` Debug compile.
-    static constexpr nat_t Num_Lit_Nats = 64;
+    static constexpr size_t Num_Lit_Nats = 64;
 
-    const Lit* lit_nat(nat_t a) { return a < Num_Lit_Nats ? data_.lit_nats[a] : lit(type_nat(), a); }
+    const Lit* lit_nat(nat_t a) { return a < Num_Lit_Nats ? data_.lit_nats[size_t(a)] : lit(type_nat(), a); }
     const Lit* lit_nat_0() { return data_.lit_nats[0]; }
     const Lit* lit_nat_1() { return data_.lit_nats[1]; }
     const Lit* lit_nat_max() { return data_.lit_nat_max; }
@@ -588,14 +588,12 @@ public:
     const Lit* lit_i32() { return lit_nat(Idx::bitwidth2size(32)); }
     const Lit* lit_i64() { return lit_nat(Idx::bitwidth2size(64)); }
     /// Constructs a Lit of type Idx of size @p size.
-    /// @note `size = 0` means `2^64`.
-    const Lit* lit_idx(nat_t size, u64 val) { return lit(type_idx(size), val); }
+    const Lit* lit_idx(nat_t size, nat_t val) { return lit(type_idx(size), val); }
 
     const Lit* lit_idx(std::integral auto val) { return lit_idx(Idx::bitwidth2size(sizeof(val) * 8), val); }
 
     /// Constructs a Lit @p of type Idx of size 2^width.
-    /// `val = 64` will be automatically converted to size `0` - the encoding for 2^64.
-    const Lit* lit_int(nat_t width, u64 val) { return lit_idx(Idx::bitwidth2size(width), val); }
+    const Lit* lit_int(u64 width, nat_t val) { return lit_idx(Idx::bitwidth2size(width), val); }
     const Lit* lit_i1 (bool val) { return lit_int( 1, u64(val)); }
     const Lit* lit_i2 (u8   val) { return lit_int( 2, u64(val)); }
     const Lit* lit_i4 (u8   val) { return lit_int( 4, u64(val)); }
@@ -607,8 +605,10 @@ public:
 
     /// Constructs a Lit of type Idx of size @p mod.
     /// The value @p val will be adjusted modulo @p mod.
-    /// @note `mod == 0` is the special case for 2^64 and no modulo will be performed on @p val.
-    const Lit* lit_idx_mod(nat_t mod, u64 val) { return lit_idx(mod, mod == 0 ? val : (val % mod)); }
+    /// `Idx 0` has no values, so its only literal is the `0` that World::lit tolerates as a placeholder.
+    const Lit* lit_idx_mod(nat_t mod, nat_t val) {
+        return lit_idx(mod, mod == 0 ? 0 : fe::has_single_bit(mod) ? val & (mod - 1) : val % mod);
+    }
 
     const Lit* lit_bool(bool val) { return data_.lit_bool[size_t(val)]; }
     const Lit* lit_ff() { return data_.lit_bool[0]; }
@@ -638,14 +638,11 @@ public:
     ///@{
     const Nat* type_nat() { return data_.type_nat; }
     const Idx* type_idx() { return data_.type_idx; }
-    /// @note `size = 0` means `2^64`.
     const Def* type_idx(const Def* size) { return app(type_idx(), size); }
-    /// @note `size = 0` means `2^64`.
     const Def* type_idx(nat_t size) { return type_idx(lit_nat(size)); }
 
     /// Constructs a type Idx of size 2^width.
-    /// `width = 64` will be automatically converted to size `0` - the encoding for 2^64.
-    const Def* type_int(nat_t width) { return type_idx(lit_nat(Idx::bitwidth2size(width))); }
+    const Def* type_int(u64 width) { return type_idx(lit_nat(Idx::bitwidth2size(width))); }
     // clang-format off
     const Def* type_bool() { return data_.type_bool; }
     const Def* type_i1()   { return data_.type_bool; }
@@ -681,7 +678,7 @@ public:
     }
     template<bool Normalize = true>
     const Def* implicit_app(const Def* callee, Enum auto arg)
-        requires std::is_same_v<std::underlying_type_t<decltype(arg)>, nat_t> {
+        requires std::is_same_v<std::underlying_type_t<decltype(arg)>, u64> {
         return implicit_app<Normalize>(callee, lit_nat(std::to_underlying(arg)));
     }
     ///@}

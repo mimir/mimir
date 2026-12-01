@@ -33,17 +33,17 @@ struct LowerMapReduce::Call {
 
     const App* app;
     btensor::MapRedPost mr;
-    nat_t ro, rr;
-    Vector<nat_t> out_dims;
+    u64 ro, rr;
+    Vector<u64> out_dims;
     Lam *comb, *post;
     Vector<In> ins, posts;
     /// For `Concat` and `Pad`, `mr` only holds the shapes and types.
     enum class Kind { MapRed, Concat, Pad } kind = Kind::MapRed;
-    nat_t ax                                     = 0; ///< `Concat`: the axis.
+    u64 ax                                       = 0; ///< `Concat`: the axis.
     Vector<u64> exts{};                               ///< `Concat`: the inputs' extents along `ax`.
     const Def *lo = nullptr, *fill = nullptr;         ///< `Pad`: the low padding and the literal fill value.
-    nat_t readers     = 0;                            ///< Slots reading the result
-    nat_t reads       = 0;                            ///< Planning: reads of `result` within the chain.
+    u64 readers       = 0;                            ///< Slots reading the result
+    u64 reads         = 0;                            ///< Planning: reads of `result` within the chain.
     const Def* result = nullptr;
     const Def* dptr   = nullptr; ///< Emitting: the result's device buffer, once launched.
 };
@@ -59,9 +59,9 @@ struct LowerMapReduce::Session {
     const Def *mem, *global, *const_tok;
     const Def* hosts;
     size_t n_hosts;
-    Vector<nat_t> host_readers;
+    Vector<u64> host_readers;
     DefVec uploaded;
-    DefMap<nat_t> pending; ///< Readers left per device buffer.
+    DefMap<u64> pending; ///< Readers left per device buffer.
 };
 
 namespace {
@@ -75,7 +75,7 @@ bool contains_gpu_init(const Def* def, DefSet& seen) {
     return false;
 }
 
-void count_uses(const Def* def, DefMap<nat_t>& uses, DefSet& seen) {
+void count_uses(const Def* def, DefMap<u64>& uses, DefSet& seen) {
     if (auto [_, ins] = seen.emplace(def); !ins) return;
     for (auto d : def->deps()) {
         ++uses[d];
@@ -83,7 +83,7 @@ void count_uses(const Def* def, DefMap<nat_t>& uses, DefSet& seen) {
     }
     // A group `(h, h)` normalizes to `‹2; h›` with a single edge to `h`
     if (auto pack = def->isa<Pack>())
-        if (auto n = Lit::isa<nat_t>(pack->arity()); n && *n > 1) uses[pack->body()] += *n - 1;
+        if (auto n = Lit::isa<u64>(pack->arity()); n && *n > 1) uses[pack->body()] += *n - 1;
 }
 
 /// Whether this phase lowers @p app; all of these take `[mem, dst, …]` and return `[mem, Buf]`.
@@ -130,13 +130,11 @@ Lam* rebuild_lam_global_mem(Lam* lam, const Def* Tout, Sym name) {
     return new_lam;
 }
 
-nat_t product(const Vector<nat_t>& dims) {
-    return std::accumulate(dims.begin(), dims.end(), nat_t(1), std::multiplies<>());
-}
+u64 product(const Vector<u64>& dims) { return std::accumulate(dims.begin(), dims.end(), u64(1), std::multiplies<>()); }
 
-Vector<nat_t> row_major_strides(const Vector<nat_t>& dims) {
-    Vector<nat_t> strides(dims.size());
-    nat_t acc = 1;
+Vector<u64> row_major_strides(const Vector<u64>& dims) {
+    Vector<u64> strides(dims.size());
+    u64 acc = 1;
     for (auto i = dims.size(); i-- != 0;) {
         strides[i] = acc;
         acc *= dims[i];
@@ -148,7 +146,7 @@ const Def* add_i64(const Def* a, const Def* b) {
     return a->world().call(core::wrap::add, core::Mode::none, Defs{a, b});
 }
 
-const Def* mul_i64(const Def* a, nat_t b) {
+const Def* mul_i64(const Def* a, u64 b) {
     auto& w = a->world();
     return w.call(core::wrap::mul, core::Mode::none, Defs{a, w.lit_i64(b)});
 }
@@ -160,7 +158,7 @@ const Def* lea_i64(const Def* ptr, const Def* i) {
 }
 
 /// `{mem', x / c, x mod c}` on the `I64` @p x.
-std::tuple<const Def*, const Def*, const Def*> divmod(const Def* mem, const Def* x, nat_t c) {
+std::tuple<const Def*, const Def*, const Def*> divmod(const Def* mem, const Def* x, u64 c) {
     auto& w      = x->world();
     auto [m1, q] = w.call(core::div::udiv, Defs{mem, w.tuple({x, w.lit_i64(c)})})->projs<2>();
     auto [m2, r] = w.call(core::div::urem, Defs{m1, w.tuple({x, w.lit_i64(c)})})->projs<2>();
@@ -168,7 +166,7 @@ std::tuple<const Def*, const Def*, const Def*> divmod(const Def* mem, const Def*
 }
 
 /// The row-major coordinates of @p flat - an `I64`, i.e. an `Idx 0` - via `affine.delinearize`, which wraps per axis.
-std::pair<const Def*, DefVec> unflatten_index(World& w, const Def* flat, const Vector<nat_t>& dims, const Def* mem) {
+std::pair<const Def*, DefVec> unflatten_index(World& w, const Def* flat, const Vector<u64>& dims, const Def* mem) {
     auto m = dims.size();
     if (m == 0) return {mem, {}};
 
@@ -178,7 +176,7 @@ std::pair<const Def*, DefVec> unflatten_index(World& w, const Def* flat, const V
     f->set(true, w.app(w.app(w.annex<affine::delinearize>(), w.lit_nat(m)), {f->var(), s_out}));
 
     auto [mem2, coords]
-        = btensor::op_affine_map(f, w.lit_nat(m), w.lit_nat_1(), w.lit_nat_0(), s_out, flat, mem)->projs<2>();
+        = btensor::op_affine_map(f, w.lit_nat(m), w.lit_nat_1(), w.lit_i64(), s_out, flat, mem)->projs<2>();
     return {mem2, coords->projs(m)};
 }
 
@@ -193,16 +191,16 @@ using Slots = Vector<Slot>;
 struct Op {
     World& w;
     const btensor::MapRedPost& mr;
-    nat_t ro, rr;
-    const Vector<nat_t>& out_dims;
+    u64 ro, rr;
+    const Vector<u64>& out_dims;
     Slots ins, posts;
     Lam *comb, *post; ///< On `gpu.GlobalM`.
     const Def* out_dptr;
 
-    nat_t rn() const { return ro + rr; }
+    u64 rn() const { return ro + rr; }
     const Def* n() const { return w.lit_nat(rn()); }
-    const Def* extent(nat_t pos) const { return mr.Sr->proj(rn(), pos); }
-    const Def* zero(nat_t pos) const { return w.call(core::conv::u, extent(pos), w.lit_i64(0)); }
+    const Def* extent(u64 pos) const { return mr.Sr->proj(rn(), pos); }
+    const Def* zero(u64 pos) const { return w.call(core::conv::u, extent(pos), w.lit_i64(0)); }
 };
 
 struct Kernel {
@@ -210,11 +208,11 @@ struct Kernel {
     const Def *global, *shared, *const_tok, *local, *group, *item, *shared_ptr, *ret;
     DefVec ins, posts;
     const Def* out;
-    nat_t n_groups, n_items;
+    u64 n_groups, n_items;
     const Def* shared_ty; ///< The dynamic shared memory's type, or `nullptr` without one.
 };
 
-Kernel mk_kernel(const Op& op, nat_t n_groups, nat_t n_items, const Def* shared_ty, std::string name) {
+Kernel mk_kernel(const Op& op, u64 n_groups, u64 n_items, const Def* shared_ty, std::string name) {
     auto& w  = op.w;
     auto nis = op.ins.size();
     auto nps = op.posts.size();
@@ -250,12 +248,12 @@ Kernel mk_kernel(const Op& op, nat_t n_groups, nat_t n_items, const Def* shared_
 
 const Def* group_i64(const Kernel& k) {
     auto& w = k.lam->world();
-    return k.n_groups == 1 ? w.lit_i64(0) : w.call(core::conv::u, w.lit_nat_0(), k.group);
+    return k.n_groups == 1 ? w.lit_i64(0) : w.call(core::conv::u, w.lit_i64(), k.group);
 }
 
 const Def* item_i64(const Kernel& k) {
     auto& w = k.lam->world();
-    return k.n_items == 1 ? w.lit_i64(0) : w.call(core::conv::u, w.lit_nat_0(), k.item);
+    return k.n_items == 1 ? w.lit_i64(0) : w.call(core::conv::u, w.lit_i64(), k.item);
 }
 
 /// Reads @p slot through @p ptr at the indices @p idxs of the rank-`m_in` space `s_in`; @returns `{mem', elem}`.
@@ -279,7 +277,7 @@ void emit_epilogue(const Op& op,
     auto& mr = op.mr;
 
     DefVec idx = par;
-    for (nat_t j = 0; j != op.rr; ++j)
+    for (u64 j = 0; j != op.rr; ++j)
         idx.emplace_back(op.zero(op.ro + j));
     auto [cur, write_coords]
         = btensor::op_affine_map(mr.map_out, mr.Ro, op.n(), mr.Sr, mr.So, w.tuple(idx), global)->projs<2>();
@@ -303,7 +301,7 @@ Kernel build_kernel(const Op& op) {
     auto global_ty = w.annex<gpu::GlobalM>();
 
     auto total   = product(op.out_dims);
-    auto n_items = std::min<nat_t>(total, 1024);
+    auto n_items = std::min<u64>(total, 1024);
     auto k       = mk_kernel(op, (total + n_items - 1) / n_items, n_items, nullptr, "mapReduceKernel");
     auto flat    = add_i64(mul_i64(group_i64(k), n_items), item_i64(k));
 
@@ -345,7 +343,7 @@ Kernel build_kernel_pointwise(const Op& op, std::string name, auto compute) {
     auto& mr = op.mr;
 
     auto total   = product(op.out_dims);
-    auto n_items = std::min<nat_t>(total, 1024);
+    auto n_items = std::min<u64>(total, 1024);
     auto k       = mk_kernel(op, (total + n_items - 1) / n_items, n_items, nullptr, std::move(name));
     auto flat    = add_i64(mul_i64(group_i64(k), n_items), item_i64(k));
 
@@ -356,7 +354,7 @@ Kernel build_kernel_pointwise(const Op& op, std::string name, auto compute) {
     k.lam->branch(true, in_range, body, early_return);
 
     auto [cur, coords] = unflatten_index(w, flat, op.out_dims, k.global);
-    auto iters = DefVec(coords.size(), [&](size_t d) { return w.call(core::conv::u, w.lit_nat_0(), coords[d]); });
+    auto iters         = DefVec(coords.size(), [&](size_t d) { return w.call(core::conv::u, w.lit_i64(), coords[d]); });
 
     auto elem      = compute(k, iters, cur);
     auto final_mem = w.call<mem::store>(Defs{cur, mem::op_lea_tuple(k.out, btensor::folded_idx(mr.So, iters)), elem});
@@ -365,7 +363,7 @@ Kernel build_kernel_pointwise(const Op& op, std::string name, auto compute) {
 }
 
 /// `btensor.concat` along @p ax: every cell copies the cell of the input owning it.
-Kernel build_kernel_concat(const Op& op, nat_t ax, const Vector<u64>& exts) {
+Kernel build_kernel_concat(const Op& op, u64 ax, const Vector<u64>& exts) {
     auto& w = op.w;
     return build_kernel_pointwise(op, "concatKernel", [&](const Kernel& k, const DefVec& iters, const Def*& mem) {
         auto read = [&](u64 i, const Def* ax_idx) {
@@ -396,7 +394,7 @@ Kernel build_kernel_pad(const Op& op, const Def* lo, const Def* fill) {
 
 /// Whether the access map @p map reads loop position @p pos: it is evaluated on two marker vectors differing only
 /// there.
-bool depends_on_axis(const Def* map, nat_t rn, nat_t pos) {
+bool depends_on_axis(const Def* map, u64 rn, u64 pos) {
     auto& w     = map->world();
     auto base   = DefVec(rn, [&](size_t i) { return w.call<affine::lit>(w.lit_nat(i + 1)); });
     auto varied = base;
@@ -406,18 +404,18 @@ bool depends_on_axis(const Def* map, nat_t rn, nat_t pos) {
 
 /// How two inputs that both read every reduction position split the parallel positions between them.
 struct Split {
-    Vector<nat_t> pos0, pos1; ///< Ascending; together they partition `[0, ro)`.
+    Vector<u64> pos0, pos1; ///< Ascending; together they partition `[0, ro)`.
 };
 
 std::optional<Split> split_parallel(const Op& op) {
     if (op.ins.size() != 2 || op.rr < 1 || op.ro < 2) return {};
     auto rn = op.rn();
     for (auto& in : op.ins)
-        for (nat_t p = op.ro; p != rn; ++p)
+        for (u64 p = op.ro; p != rn; ++p)
             if (!depends_on_axis(in.map, rn, p)) return {};
 
     Split split;
-    for (nat_t p = 0; p != op.ro; ++p) {
+    for (u64 p = 0; p != op.ro; ++p) {
         auto d0 = depends_on_axis(op.ins[0].map, rn, p);
         auto d1 = depends_on_axis(op.ins[1].map, rn, p);
         if (d0 == d1) return {};
@@ -428,13 +426,13 @@ std::optional<Split> split_parallel(const Op& op) {
 }
 
 /// Thread-block edge length of `build_kernel_gemm`'s shared-memory tiles.
-constexpr nat_t Gemm_Tile = 16;
+constexpr u64 Gemm_Tile = 16;
 
 /// A shared-memory tiled contraction: input 0 owns the rows `split.pos0`, input 1 the columns `split.pos1`.
 /// Each `Gemm_Tile`² thread block covers one output tile and streams the reduction through shared memory a tile at a
 /// time, so the block reads every row and column from global memory once.
 /// All three flattened extents must be multiples of `Gemm_Tile`.
-Kernel build_kernel_gemm(const Op& op, const Split& split, const Vector<nat_t>& k_ext) {
+Kernel build_kernel_gemm(const Op& op, const Split& split, const Vector<u64>& k_ext) {
     auto& w        = op.w;
     auto& mr       = op.mr;
     auto global_ty = w.annex<gpu::GlobalM>();
@@ -442,7 +440,7 @@ Kernel build_kernel_gemm(const Op& op, const Split& split, const Vector<nat_t>& 
     auto tile      = Gemm_Tile;
     auto rn        = op.rn();
 
-    Vector<nat_t> m_ext, n_ext;
+    Vector<u64> m_ext, n_ext;
     for (auto p : split.pos0)
         m_ext.emplace_back(op.out_dims[p]);
     for (auto p : split.pos1)
@@ -468,11 +466,11 @@ Kernel build_kernel_gemm(const Op& op, const Split& split, const Vector<nat_t>& 
     auto tx_pad = w.call(core::conv::u, w.lit_nat(tile + 1), tx);
 
     // A position the input does not read may hold any in-bounds value.
-    auto iters = [&](const Vector<nat_t>& pos, const DefVec& coords, const DefVec& k_vals) {
+    auto iters = [&](const Vector<u64>& pos, const DefVec& coords, const DefVec& k_vals) {
         auto iv = DefVec(rn, [&](size_t p) { return op.zero(p); });
         for (size_t j = 0; j != pos.size(); ++j)
             iv[pos[j]] = coords[j];
-        for (nat_t j = 0; j != op.rr; ++j)
+        for (u64 j = 0; j != op.rr; ++j)
             iv[op.ro + j] = k_vals[j];
         return w.tuple(iv);
     };
@@ -524,18 +522,18 @@ Kernel build_kernel_gemm(const Op& op, const Split& split, const Vector<nat_t>& 
 }
 
 /// A CUDA block holds at most 1024 threads.
-constexpr nat_t Conv_Max_Ow = 1024;
+constexpr u64 Conv_Max_Ow = 1024;
 /// Only `ow` threads load the filter per round, so a large filter over a narrow row would load for too long.
-constexpr nat_t Conv_Max_Load_Iters = 8;
+constexpr u64 Conv_Max_Load_Iters = 8;
 
 /// A convolution-shaped reduction: the weight input reads the parallel positions `weight_pos`, the data input the rest.
 /// A thread block is one output row; it loads its whole filter into shared memory once and every thread reads the
 /// weights from there, while the data input is read along the row with unit stride.
 Kernel build_kernel_conv(const Op& op,
-                         nat_t weight_idx,
-                         const Vector<nat_t>& weight_pos,
-                         const Vector<nat_t>& data_pos,
-                         const Vector<nat_t>& filter_ext) {
+                         u64 weight_idx,
+                         const Vector<u64>& weight_pos,
+                         const Vector<u64>& data_pos,
+                         const Vector<u64>& filter_ext) {
     auto& w        = op.w;
     auto& mr       = op.mr;
     auto global_ty = w.annex<gpu::GlobalM>();
@@ -551,7 +549,7 @@ Kernel build_kernel_conv(const Op& op,
     for (auto p : data_pos)
         if (p != ow_pos) outer_pos.emplace_back(p);
     std::ranges::sort(outer_pos);
-    Vector<nat_t> outer_ext;
+    Vector<u64> outer_ext;
     for (auto p : outer_pos)
         outer_ext.emplace_back(op.out_dims[p]);
 
@@ -604,7 +602,7 @@ Kernel build_kernel_conv(const Op& op,
     auto [data_mem, data_val] = load_at(op.ins[data_idx], k.ins[data_idx], op.n(), mr.Sr, iters(red), red_mem);
 
     const Def* weight_flat = w.lit_i64(0);
-    for (nat_t j = 0; j != op.rr; ++j)
+    for (u64 j = 0; j != op.rr; ++j)
         weight_flat = add_i64(weight_flat, mul_i64(raw[j], filter_strides[j]));
     auto weight_val = w.call<mem::load>(Defs{bar_shared, lea_i64(k.shared_ptr, weight_flat)})->proj(2, 1);
 
@@ -618,32 +616,32 @@ Kernel build_kernel_conv(const Op& op,
 
 /// Picks the most specific kernel the op's structure allows.
 Kernel select_kernel(const Op& op) {
-    Vector<nat_t> red_ext;
-    for (nat_t j = 0; j != op.rr; ++j)
-        if (auto l = Lit::isa<nat_t>(op.extent(op.ro + j)))
+    Vector<u64> red_ext;
+    for (u64 j = 0; j != op.rr; ++j)
+        if (auto l = Lit::isa<u64>(op.extent(op.ro + j)))
             red_ext.emplace_back(*l);
         else
             return build_kernel(op);
 
     if (auto split = split_parallel(op)) {
-        auto extent_of = [&](const Vector<nat_t>& pos) {
-            nat_t total = 1;
+        auto extent_of = [&](const Vector<u64>& pos) {
+            u64 total = 1;
             for (auto p : pos)
                 total *= op.out_dims[p];
             return total;
         };
-        auto tiles = [](nat_t extent) { return extent != 0 && extent % Gemm_Tile == 0; };
+        auto tiles = [](u64 extent) { return extent != 0 && extent % Gemm_Tile == 0; };
 
         // Flattening a multi-dim reduction into the tiled K loop is slower than caching the whole filter.
         if (op.rr == 1 && tiles(extent_of(split->pos0)) && tiles(extent_of(split->pos1)) && tiles(red_ext[0]))
             return build_kernel_gemm(op, *split, red_ext);
 
         // A schedule's neutral splits leave size-1 positions behind; the weight reads one real position.
-        auto single = [&](const Vector<nat_t>& pos) {
-            return std::ranges::count_if(pos, [&](nat_t p) { return op.out_dims[p] != 1; }) == 1;
+        auto single = [&](const Vector<u64>& pos) {
+            return std::ranges::count_if(pos, [&](u64 p) { return op.out_dims[p] != 1; }) == 1;
         };
         if (op.rr >= 2 && single(split->pos0) != single(split->pos1)) {
-            nat_t weight_idx = single(split->pos0) ? 0 : 1;
+            u64 weight_idx   = single(split->pos0) ? 0 : 1;
             auto& weight_pos = weight_idx == 0 ? split->pos0 : split->pos1;
             auto& data_pos   = weight_idx == 0 ? split->pos1 : split->pos0;
             auto ow          = op.out_dims[data_pos.back()];
@@ -718,9 +716,9 @@ LowerMapReduce::Call* LowerMapReduce::plan_concat(const App* app, Chain& chain) 
     }
     auto exts = btensor::concat_extents(Sis, *nis_l, *r_l, *ax_l);
 
-    Vector<nat_t> out_dims(*r_l);
-    for (nat_t d = 0; d != *r_l; ++d)
-        if (auto l = Lit::isa<nat_t>(s_out->proj(*r_l, d)))
+    Vector<u64> out_dims(*r_l);
+    for (u64 d = 0; d != *r_l; ++d)
+        if (auto l = Lit::isa<u64>(s_out->proj(*r_l, d)))
             out_dims[d] = *l;
         else
             exts.reset();
@@ -757,9 +755,9 @@ LowerMapReduce::Call* LowerMapReduce::plan_pad(const App* app, Chain& chain) {
         return nullptr;
     }
 
-    Vector<nat_t> out_dims(*r_l);
-    for (nat_t d = 0; d != *r_l; ++d)
-        if (auto l = Lit::isa<nat_t>(s_out->proj(*r_l, d)))
+    Vector<u64> out_dims(*r_l);
+    for (u64 d = 0; d != *r_l; ++d)
+        if (auto l = Lit::isa<u64>(s_out->proj(*r_l, d)))
             out_dims[d] = *l;
         else
             r_l.reset();
@@ -803,9 +801,9 @@ LowerMapReduce::Call* LowerMapReduce::plan_map_reduce(const App* app, Chain& cha
     }
     auto [nis, nps, ro, rr] = *ranks;
 
-    Vector<nat_t> out_dims(ro);
-    for (nat_t d = 0; d != ro; ++d) {
-        auto l = Lit::isa<nat_t>(mr.Sr->proj(ro + rr, d));
+    Vector<u64> out_dims(ro);
+    for (u64 d = 0; d != ro; ++d) {
+        auto l = Lit::isa<u64>(mr.Sr->proj(ro + rr, d));
         if (!l) {
             log().w("{} doesn't have a lowering-time known output (grid) shape", app);
             return nullptr;
@@ -831,7 +829,7 @@ LowerMapReduce::Call* LowerMapReduce::plan_map_reduce(const App* app, Chain& cha
     return &chain.calls.emplace_back(std::move(call));
 }
 
-void LowerMapReduce::commit(Call& call, DefVec& hosts, DefMap<size_t>& host_index, Vector<nat_t>& host_readers) {
+void LowerMapReduce::commit(Call& call, DefVec& hosts, DefMap<size_t>& host_index, Vector<u64>& host_readers) {
     for (auto group : {&call.ins, &call.posts})
         for (auto& in : *group)
             if (in.producer) {
@@ -955,7 +953,7 @@ const Def* LowerMapReduce::lower_map_reduce_post(const App* app) {
     // Not members: rewriting the operands lowers earlier chains recursively.
     DefVec old_hosts;
     DefMap<size_t> host_index;
-    Vector<nat_t> host_readers;
+    Vector<u64> host_readers;
     commit(*call, old_hosts, host_index, host_readers);
     auto new_mem   = rewrite(old_mem);
     auto new_dst   = rewrite(old_dst);

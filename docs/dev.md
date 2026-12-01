@@ -102,9 +102,9 @@ So the rule of thumb is:
 
 #### Calling Annexes
 
-`Id` (e.g. `mem::alloc`, `mem::M`, `mem::Ptr0` above) is one of the `enum class <tag> : flags_t` types that `--output-h` generates per annex tag into a plugin's `autogen.h`; see [Generated Interfaces](@ref plugin_codegen) for how that header comes to be.
-Each enumerator's value already _is_ the axiom's full mangled id — 48 bits plugin, 8 bits tag, 8 bits sub — composed by [`mim::Annex::flags`](@ref mim::Annex::flags).
-`w.annex(id)` just casts `id` to that `flags_t` and looks it up in the `World`'s flags-to-axiom registry.
+`Id` (e.g. `mem::alloc`, `mem::M`, `mem::Ptr0` above) is one of the `enum class <tag> : u32` types that `--output-h` generates per annex tag into a plugin's `autogen.h`; see [Generated Interfaces](@ref plugin_codegen) for how that header comes to be.
+The axiom's full mangled id is a 128-bit `flags_t` — 96 bits plugin, 16 bits tag, 16 bits sub — whereas an enumerator holds only its tag and sub, since an enum cannot have the class `fe::UInt128` that `flags_t` is on MSVC as underlying type.
+[`mim::Annex::flags(id)`](@ref mim::Annex::flags) ORs in the plugin from `Annex::Base<Id>`, [`mim::Annex::id`](@ref mim::Annex::id) goes back, and `w.annex(id)` looks that `flags_t` up in the `World`'s flags-to-axiom registry.
 The tag-less form used above, `w.annex<mem::alloc>()`, instead reads the id from the `Annex::Base<Id>` specialization that `autogen.h` also emits, so no plugin-specific value has to appear at the call site at all.
 `w.call<Id>(...)` resolves the axiom the same way and then applies the remaining arguments one at a time; currying is driven by the axiom's own curry/trip counters, not by `Id`.
 

@@ -107,7 +107,7 @@ std::optional<LowerIndex::Range> LowerIndex::range_of(const Def* d) const {
     if (auto k = const_val(d)) return Range{*k, *k};
 
     if (auto ex = d->isa<Extract>()) {
-        auto i = Lit::isa(ex->index());
+        auto i = Lit::isa<size_t>(ex->index());
         if (ex->tuple() == dom_.idxs && i && *i < dom_.extents.size())
             if (auto n = dom_.extents[*i]; n && *n > 0) return Range{0, *n - 1};
 

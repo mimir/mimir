@@ -203,7 +203,7 @@ private:
 };
 
 /// Base class of all AST nodes.
-class Node : public fe::RuntimeCast<Node> {
+class Node : public fe::RuntimeCast {
 protected:
     Node(Loc loc)
         : loc_(loc) {

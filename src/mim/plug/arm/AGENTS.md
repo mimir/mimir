@@ -117,3 +117,5 @@ Known gaps and bugs, as of 2026-11-29:
 
 1. A lit feature for `qemu-aarch64` with a minimal `_start`, so the shared allowlist also runs when the host is x86.
 2. Address-mode rules (`[xN, #imm]`, `[xN, xM, lsl #s]`) as non-terminals, like `x86`'s `Base`/`Index`, and shifted-operand forms.
+3. Machine facts as in `x86` (*Pattern Database* in `../x86/AGENTS.md`): the opcode mapping and constraints in `arm.mim`, the catalog from `AArch64.td`, and costs from `llvm-mca -mtriple=aarch64` (e.g. `-mcpu=neoverse-v2`).
+   The declared flag effects replace `emit`'s tacit assumption that only `cmp`/`fcmp` set flags (*Plan: flags* in `../mach/AGENTS.md`).

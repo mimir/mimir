@@ -21,7 +21,7 @@ constexpr std::array<std::string_view, 16> ccs
     = {"eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al", "nv"};
 
 /// Are the @p bits of a float of width @p w the 8-bit immediate of `fmov`, i.e. `a:¬b:b…b:cdefgh:0…0`?
-bool is_fimm8(u64 bits, nat_t w) {
+bool is_fimm8(u64 bits, u64 w) {
     auto [zeros, exp] = w == 64 ? std::pair{48, (bits >> 54) & 0x1ff} : std::pair{19, (bits >> 25) & 0x3f};
     auto b1           = w == 64 ? 0x0ffu : 0x1fu;
     return (bits & ((u64(1) << zeros) - 1)) == 0 && (exp == b1 || exp == b1 + 1);
@@ -31,18 +31,18 @@ bool is_fimm8(u64 bits, nat_t w) {
 constexpr size_t Scratch = encoding(reg::x16), Scratch2 = encoding(reg::x17);
 
 /// The bit width of the register holding a value of @p type.
-nat_t width(const Def* type) {
+u64 width(const Def* type) {
     if (auto w = math::isa_f(type)) return *w;
     return Idx::expect_bitwidth(type, "an integer");
 }
 
 /// The `b`/`h` suffix of a load or store of width @p w.
-std::string_view suffix(nat_t w) { return w <= 8 ? "b" : w <= 16 ? "h" : ""; }
+std::string_view suffix(u64 w) { return w <= 8 ? "b" : w <= 16 ? "h" : ""; }
 
 /// The prefix of a whole 64-bit register of class @p cls.
 char wide(Target::Class cls) { return cls == Target::Fpr ? 'd' : 'x'; }
 
-std::string reg(size_t r, nat_t w) { return std::format("{}{}", w == 64 ? 'x' : 'w', r); }
+std::string reg(size_t r, u64 w) { return std::format("{}{}", w == 64 ? 'x' : 'w', r); }
 /// The `w`/`x` or `s`/`d` name of the register @p r holding a value of @p type.
 std::string name(size_t r, const Def* type) {
     if (!math::isa_f(type)) return reg(r, width(type));
@@ -62,9 +62,9 @@ private:
     /// The saved registers in frame order.
     fe::Vector<Reg> saved_regs() const;
     /// The register operand @p def of width @p w; a literal goes into @p scratch.
-    std::string operand(const Def* def, nat_t w, size_t scratch);
+    std::string operand(const Def* def, u64 w, size_t scratch);
     /// The second operand @p b after @p a: an immediate below @p limit, otherwise a register.
-    std::string operand(const Def* a, const Def* b, nat_t w, nat_t limit);
+    std::string operand(const Def* a, const Def* b, u64 w, u64 limit);
     void insn(const Def* res, const Def* f, const Def* x);
     void fmov_imm(size_t dst, const Def* lit);
 
@@ -78,7 +78,7 @@ private:
     }
     void mov_imm(Reg dst, const Def* lit) final {
         if (dst.cls == Target::Fpr) return fmov_imm(dst.num, lit);
-        line("ldr {}, ={}", reg(dst.num, width(lit->type())), *Lit::isa(lit));
+        line("ldr {}, ={}", reg(dst.num, width(lit->type())), *Lit::isa<u64>(lit));
     }
     void push_slot(size_t i) final {
         line("ldr x{}, {}", Scratch, slot(i));
@@ -115,14 +115,14 @@ private:
     size_t pushed_ = 0;
 };
 
-std::string Emitter::operand(const Def* def, nat_t w, size_t scratch) {
+std::string Emitter::operand(const Def* def, u64 w, size_t scratch) {
     if (!Lit::isa(def)) return reg(use_reg(def), w);
     mov_imm(Reg{scratch}, def);
     return reg(scratch, w);
 }
 
-std::string Emitter::operand(const Def* a, const Def* b, nat_t w, nat_t limit) {
-    if (auto l = Lit::isa(b); l && *l < limit) return std::format("#{}", *l);
+std::string Emitter::operand(const Def* a, const Def* b, u64 w, u64 limit) {
+    if (auto l = Lit::isa<u64>(b); l && *l < limit) return std::format("#{}", *l);
     return operand(b, w, Lit::isa(a) ? Scratch : Scratch2);
 }
 
@@ -130,7 +130,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     auto [axm, curry, _] = Axm::get(f);
     auto id              = axm->base();
 
-    auto three = [&](std::string_view mnemonic, nat_t limit) {
+    auto three = [&](std::string_view mnemonic, u64 limit) {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());
         auto lhs    = operand(a, w, Scratch2);
@@ -145,7 +145,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     auto two = [&](std::string_view mnemonic) {
         line("{} {}, {}", mnemonic, name(def_reg(res), res->type()), name(use_reg(x), x->type()));
     };
-    constexpr nat_t Imm12 = 4096;
+    constexpr u64 Imm12 = 4096;
 
     if (id == Annex::Base<add>)
         three("add", Imm12);
@@ -251,7 +251,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
 
 void Emitter::fmov_imm(size_t dst, const Def* lit) {
     auto w    = width(lit->type());
-    auto bits = *Lit::isa(lit);
+    auto bits = *Lit::isa<u64>(lit);
     auto d    = name(dst, lit->type());
     if (bits == 0) return line("fmov {}, {}", d, w == 64 ? "xzr" : "wzr");
     if (is_fimm8(bits, w)) {

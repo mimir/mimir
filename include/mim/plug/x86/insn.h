@@ -74,9 +74,8 @@ inline u32 cost(const App* app) {
     if (base == Annex::Base<rm1>) return Load + latency(op(app), s(app->proj(2, 1))) + 1;
     if (base == Annex::Base<trunc>) {
         auto n = *Idx::isa_lit(app->type());
-        if (n != 0 && !std::has_single_bit(n)) return latency(Annex::Base<div>, n) + 4;
-        auto w = reg_width(n);
-        return n == 0 || (w < 64 && n == 1_n << w) ? 0 : 2;
+        if (!fe::has_single_bit(n)) return latency(Annex::Base<div>, n) + 4;
+        return n == 1_n << reg_width(n) ? 0 : 2;
     }
     auto arg = app->arg();
     return latency(base, s(arg->num_projs() > 1 ? arg->proj(arg->num_projs(), arg->num_projs() - 1) : arg)) + 1;

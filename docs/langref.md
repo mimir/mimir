@@ -108,9 +108,9 @@ The following names are predefined aliases:
 | `i8`   | `0x100`         |
 | `i16`  | `0x1'0000`      |
 | `i32`  | `0x1'0000'0000` |
-| `i64`  | `0`             |
+| `i64`  | `0x1'0000'0000'0000'0000` |
 
-@note 2⁶⁴ doesn't fit into a `Nat`, so `i64` is `0`, which `Idx` reads as 2⁶⁴.
+@note `Idx 0` has no values, and `I64` is the widest integer type.
 
 #### Lexical Terminals
 

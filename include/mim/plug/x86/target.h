@@ -18,7 +18,7 @@ public:
     }
     /// The hardware encoding pairs each condition code with its negation in bit 0.
     size_t negate_cc(size_t c) const final { return c ^ 1; }
-    static_assert((Annex::flags2sub(flags_t(cc::l)) ^ 1) == Annex::flags2sub(flags_t(cc::ge)));
+    static_assert((Annex::flags2sub(Annex::flags(cc::l)) ^ 1) == Annex::flags2sub(Annex::flags(cc::ge)));
 
     /// An address is no instruction.
     bool is_machine_insn(const App* app) const final {

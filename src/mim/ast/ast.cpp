@@ -84,7 +84,7 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
     plugin_t plugin_id = *Annex::mangle(plugin);
     std::vector<std::ostringstream> normalizers, outer_namespace;
 
-    std::println(h, "{}static constexpr plugin_t Plugin_Id = 0x{:x};\n", tab, plugin_id);
+    std::println(h, "{}static constexpr plugin_t Plugin_Id = {:#x}_u128;\n", tab, plugin_id);
 
     for (const auto& [alias, annex, sub] : foreign) {
         auto id  = escape(alias, Cpp_Keywords);
@@ -108,28 +108,28 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
         auto tag = escape(sym.tag, Cpp_Keywords);
 
         std::println(h, "{}/// @name `{}.{}`\n///@{{", tab, plugin, sym.tag);
-        std::println(h, "{}enum class {} : flags_t {{", tab, tag);
+        std::println(h, "{}enum class {} : u32 {{", tab, tag);
         ++tab;
         flags_t ax_id = annex.base();
 
         auto& os = outer_namespace.emplace_back();
-        std::print(os, "template<> constexpr flags_t Annex::Base<plug::{}::{}> = 0x{:x};\n", plugin, tag, ax_id);
+        std::print(os, "template<> constexpr flags_t Annex::Base<plug::{}::{}> = plug::{}::Plugin_Id | 0x{:x};\n", plugin, tag, plugin, u32(ax_id));
 
         if (auto& subs = annex.subs; !subs.empty()) {
             for (const auto& aliases : subs) {
                 auto id = ax_id++;
                 for (const auto alias : aliases)
-                    std::println(h, "{}{} = 0x{:x},", tab, escape(alias, Cpp_Keywords), id);
+                    std::println(h, "{}{} = 0x{:x},", tab, escape(alias, Cpp_Keywords), u32(id));
 
                 if (auto norm = annex.normalizer) {
                     auto sub = escape(aliases.front(), Cpp_Keywords);
                     auto& os = normalizers.emplace_back();
-                    std::print(os, "normalizers[flags_t({}::{})] = &{}<{}::{}>;", tag, sub, norm, tag, sub);
+                    std::print(os, "normalizers[Annex::flags({}::{})] = &{}<{}::{}>;", tag, sub, norm, tag, sub);
                 }
             }
         } else {
             if (auto norm = annex.normalizer)
-                std::print(normalizers.emplace_back(), "normalizers[flags_t(Annex::Base<{}>)] = &{};", tag, norm);
+                std::print(normalizers.emplace_back(), "normalizers[Annex::base<{}>()] = &{};", tag, norm);
         }
         --tab;
         std::println(h, "{}}};\n", tab);
@@ -147,10 +147,11 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
 
         if (!annex.names.empty()) {
             std::println(h, "{}/// The {}s of `{}.{}`, by index.", tab, kind(annex), plugin, sym.tag);
-            std::print(h, "{}struct {}_{} {{ enum : nat_t {{", tab, sym.tag, kind(annex));
+            std::print(h, "{}struct {}_{} {{", tab, sym.tag, kind(annex));
             for (size_t i = 0, e = annex.names.size(); i != e; ++i)
-                if (auto name = annex.names[i]) std::print(h, " {} = {},", escape(name, Cpp_Keywords), i);
-            std::println(h, " }}; }};\n");
+                if (auto name = annex.names[i])
+                    std::print(h, " static constexpr nat_t {} = {};", escape(name, Cpp_Keywords), i);
+            std::println(h, " }};\n");
         }
         std::println(h, "{}///@}}\n", tab);
     }

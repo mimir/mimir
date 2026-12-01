@@ -12,12 +12,12 @@
 
 namespace mim::plug::core {
 
-constexpr flags_t icmp_mask = 0b00011111; // low 5 bits encode X Y G L E as bits 4..0
+constexpr u32 icmp_mask = 0b00011111; // low 5 bits encode X Y G L E as bits 4..0
 
 /// @name Mode
 ///@{
 /// What should happen if Idx arithmetic overflows?
-enum class Mode : nat_t {
+enum class Mode : u64 {
     none = 0,      ///< Wrap around.
     nsw  = 1 << 0, ///< No Signed Wrap around.
     nuw  = 1 << 1, ///< No Unsigned Wrap around.
@@ -36,16 +36,16 @@ inline const Def* mode(World& w, VMode m) {
 ///@}
 
 /// The size of the smallest of `I8`, `I16`, `I32`, and `I64` that holds the values of `Idx s`.
-inline nat_t widen_idx(nat_t s) { return Idx::bitwidth2size(std::max(8_n, std::bit_ceil(Idx::size2bitwidth(s)))); }
+inline nat_t widen_idx(nat_t s) { return Idx::bitwidth2size(std::max<u64>(8, std::bit_ceil(Idx::size2bitwidth(s)))); }
 
 /// The literal size of the `Idx` @p type if it is no `Bool`, `I8`, `I16`, `I32`, or `I64`.
 inline std::optional<nat_t> isa_odd_idx(const Def* type) {
-    if (auto s = Idx::isa_lit(type); s && *s > 2 && widen_idx(*s) != *s) return s;
+    if (auto s = Idx::isa_lit(type); s && *s > 2 && *s < Idx::bitwidth2size(64) && widen_idx(*s) != *s) return s;
     return {};
 }
 
 inline const Def* zext(World& w, const Def* x) {
-    return w.call(conv::u, w.lit_nat_0(), x);
+    return w.call(conv::u, w.lit_i64(), x);
 } ///< Zero-extends @p x to `I64`.
 
 /// Does core.icmp @p id give the same result on the canonical values of any `Idx s`?
@@ -69,7 +69,7 @@ inline bool is_unsigned(icmp id) {
 inline std::optional<nat_t> isa_odd_idx_op(const Def* def) {
     auto mode = [](const App* op) { return Lit::isa(op->decurry()->decurry()->arg()); };
     if (auto op = Axm::isa<wrap>(def)) {
-        if (auto m = mode(op); m && (*m & nat_t(Mode::nuw))) return {};
+        if (auto m = mode(op); m && (*m & std::to_underlying(Mode::nuw))) return {};
         return isa_odd_idx(def->type());
     }
     if (auto op = Axm::isa<idx>(def)) return mode(op) == 0 ? isa_odd_idx(def->type()) : std::nullopt;
@@ -95,19 +95,19 @@ inline const Def* op(trait o, const Def* type) {
 
 /// The memory layout of a Sigma or, if @p overlap, a Union of @p fields; `size` is not padded to `align`.
 struct Layout {
-    fe::Vector<nat_t> offsets;
-    nat_t size  = 0;
-    nat_t align = 1;
+    fe::Vector<u64> offsets;
+    u64 size  = 0;
+    u64 align = 1;
 };
 
 /// The Layout of @p fields, unless one of them has no literal size or alignment.
 inline std::optional<Layout> layout(Defs fields, bool overlap = false) {
     auto res = Layout();
     for (auto t : fields) {
-        auto a = Lit::isa(op(trait::align, t));
-        auto s = Lit::isa(op(trait::size, t));
+        auto a = Lit::isa<u64>(op(trait::align, t));
+        auto s = Lit::isa<u64>(op(trait::size, t));
         if (!a || !s) return {};
-        auto offset = overlap ? 0 : fe::pad(res.size, *a);
+        auto offset = overlap ? 0 : u64(fe::pad(res.size, *a));
         res.offsets.emplace_back(offset);
         res.align = std::max(res.align, *a);
         res.size  = std::max(res.size, offset + *s);
@@ -127,9 +127,9 @@ inline const Def* op(pe o, const Def* def) {
 /// @name core.bit2
 ///@{
 /// Use like this: `a op b = tab[a][b]`
-constexpr std::array<std::array<u64, 2>, 2> make_truth_table(bit2 id) {
-    return {{{sub_t(id) & sub_t(0b0001) ? u64(-1) : 0, sub_t(id) & sub_t(0b0010) ? u64(-1) : 0},
-             {sub_t(id) & sub_t(0b0100) ? u64(-1) : 0, sub_t(id) & sub_t(0b1000) ? u64(-1) : 0}}};
+constexpr std::array<std::array<bool, 2>, 2> make_truth_table(bit2 id) {
+    auto s = sub_t(id);
+    return {{{(s & 0b0001) != 0, (s & 0b0010) != 0}, {(s & 0b0100) != 0, (s & 0b1000) != 0}}};
 }
 ///@}
 
