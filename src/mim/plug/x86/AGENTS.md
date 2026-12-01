@@ -304,7 +304,7 @@ Testing and tooling:
 
 Pitfalls already hit (fixed, but each is a rule for any new backend phase):
 
-- A jump whose argument is a whole instruction (η-reduced `k i` for `k (i#0, i#1)`) has to be rewritten per projection (`Subst::rewrite_jump`), or its memory skips what was placed before the jump; this put the reload of a branch condition off the chain at `k = 2`.
+- A jump whose argument is a whole instruction (η-reduced `k i` for `k (i#0, i#1)`) has to be rewritten per projection (`Subst::rewrite_args`), or its memory skips what was placed before the jump; this put the reload of a branch condition off the chain at `k = 2`.
 - Rewriting a block in place must not let `World::app` inline a `tt`-filtered target or fold a branch whose targets became α-equal; freeze the filters to `ff` first.
 - A callee that is a known block is a jump only if it is a basic block: the function itself is block 0 of its `Liveness`, so a self-recursive call looked like a jump to the spiller and escaped the caller-saved limit.
 - An instruction off the chain is invisible to `Liveness`; `mach.regalloc`'s checker now rejects any it reaches.
@@ -320,7 +320,7 @@ Pitfalls already hit (fixed, but each is a rule for any new backend phase):
 1. **PBQP instruction selection**: rules are data and the solvability checks run over the rule set now (see *Solvability*); next is rules in bulk (`cc` for flags consumed by branches and `cmov`, the `and` mask for `trunc` → `movzx`).
 2. **Register allocation**: `mach.regalloc` (spilling, constrain, and coloring per function, callees first) and `emit` on the colored registers (SSA destruction by parallel copies) are done; next are custom return registers for known functions, spill-slot coloring, loop-depth weights for copies, and pressure-aware list scheduling (see *Register Assignment*); each piece is checked against the allowlist, also at small `k`.
 3. **Floating point**: `f32`/`f64` run through every phase; next are `i64`↔float (an unsigned convert needs the 2^63 split), pool constants as memory operands, callee-saved XMM registers, `f16`/`bf16` (with the VEX zeroing of the upper halves), and calling libm for the transcendentals.
-4. **Machine facts and flags** (see *Pattern Database* and *Plan: flags* in `../mach/AGENTS.md`): the constraints in `x86_isel.facts` with `insn_table.h` are done, byte-identical in isel and assembly, as are flags steps 1–4 and `catalog.h`; as are the opcode mapping per axiom, checked against the catalog, from which `emit` prints, and isel's costs from `llvm-mca` with `-X x86:arch=`; next the same for `arm`.
+4. **Machine facts and flags** (see *Pattern Database* and *Plan: flags* in `../mach/AGENTS.md`): the constraints in `x86_isel.facts` with `insn_table.h` are done, byte-identical in isel and assembly, as are flags steps 1–4 and `catalog.h`; as are the opcode mapping per axiom, checked against the catalog, from which `emit` prints, and isel's costs from `llvm-mca` with `-X x86:arch=`; `arm` has the same (see `../arm/AGENTS.md`).
 
 ## Instruction Selection with PBQP
 

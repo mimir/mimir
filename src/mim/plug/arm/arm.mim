@@ -116,6 +116,12 @@ axm load: [s: Nat] → [mem.M 0, I64] → [mem.M 0, Idx s];
 ///
 axm store: [s: Nat] → [mem.M 0, I64, Idx s] → mem.M 0;
 ///
+/// ### mov
+///
+/// `mov r, #x`, or `ldr r, =x` for a literal `x` that no `mov` encodes.
+///
+axm mov: {s: Nat} → Idx s → Idx s;
+///
 /// ### Arithmetic
 ///
 /// Three-address arithmetic `op d, a, b`.

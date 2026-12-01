@@ -83,7 +83,8 @@ public:
     struct Catalog {
         fe::View<std::string_view> archs;
         fe::View<Opcode> opcodes;
-        fe::View<Cost> costs; ///< A row of `archs.size()` per opcode.
+        fe::View<Cost> costs;    ///< A row of `archs.size()` per opcode.
+        fe::View<Alias> aliases; ///< Sorted by opcode.
     };
     virtual Catalog catalog() const { return {}; }
     /// The µarchs of the catalog, or a single `generic` one without a catalog.

@@ -10,6 +10,7 @@ public:
     Gen(World& world, flags_t annex);
 
     u32 cost(const App* insn, size_t arch) const final;
+    Catalog catalog() const final;
 };
 
 } // namespace mim::plug::arm_isel

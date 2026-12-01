@@ -125,7 +125,7 @@ bool constrain_fun(const Liveness& live) {
                     map[Target::result(insn, j)] = next->var(n, ++k);
             }
         }
-        finish(Subst(t, w, map, m).rewrite_jump(term));
+        finish(Subst(t, w, map, m).rewrite_args(term));
     }
     return true;
 }

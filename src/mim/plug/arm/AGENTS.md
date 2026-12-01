@@ -19,10 +19,11 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 - The instructions are axioms typed over `Idx s` or `math.F pe`; AArch64 is three-address, so no operand is tied to a result and `Target::constraint` stays empty.
 - `mach.in r v` is `v` living in register `r` of the module `arm.reg`; it is no instruction and never on the chain.
-- A literal operand stays a literal in the IR: the emitter prints it as an immediate where the encoding has one and otherwise loads it with `ldr wD, =imm`/`ldr xD, =imm` into a scratch register.
-  So every hole of an `arm_isel` rule is a `Reg` or a `Zx`, and the conversion `mov` of a literal into a `Reg` is the identity at cost 0.
+- Constants are explicit, as on `x86`: `arm.mov c` (`movz`, or `ldr r, =c` beyond 16 bits) puts a literal into a register, at a cost isel sees.
+  The markers `arm_isel.reg_imm` (the 12-bit immediate of `add`, `sub`, `cmp`, `Target::fits_imm`) and `reg_sh` (a shift count) let a literal operand stay an immediate; the guard `arm_isel.imm` lets a narrow comparison keep a literal that fits (`icmp_zx_imm`, `icmp_sx_imm`).
+  A literal that a rule's rhs builds itself (the divisor of `core.rem`, the mask of `nand`) still goes into a scratch register in `emit`, unpriced.
 - A `Zx` is a register whose bits above its size are zero, which the no-instruction view `mach.zext d v` reads at a wider size: a load yields one (`ldrb`/`ldrh`/`ldr w` clear the rest of the register), `arm.zero` (`ubfx`, or `mov w, w`) makes one, and it is a register for free (`lit/arm/emit_zx.mim`).
-  `arm.zero` and `mach.zext` fold a literal, so a literal becomes a `Zx` through `mov` and `zero` for nothing.
+  A literal becomes a `Zx` by `movz`, since `movz` and `ldr w` clear the rest of the register.
 - `mach.slot n` reserves `n` frame bytes on the chain and yields their address; `mem.mslot` of a literal size becomes it in `mach.legalize`.
 
 ### The schedule is the `mem.M 0` chain
@@ -42,7 +43,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 ### Register assignment
 
 - `x0`–`x7` are the argument registers, `x0` the result register, `x19`–`x28` callee-saved, `x29`/`x30` the frame and link register.
-  `x16`, `x17`, and `x18` are reserved: `x17` holds a literal operand, `x16` a second one, the save that breaks a copy cycle, or a spill slot in transit.
+  `x16`, `x17`, and `x18` are reserved: `x17` holds a literal operand that isel did not put into a register, `x16` a second one, the save that breaks a copy cycle, or a spill slot in transit.
 - A spill slot is 8 bytes and holds a whole `x` register; a memory φ is a parallel copy between slots through the stack (`str x16, [sp, #-16]!`, `ldr x16, [sp], #16`), and the emitter offsets slot addresses by what it pushed.
 
 ### Floating point
@@ -79,12 +80,19 @@ Done:
 - `arm_isel.mim` (`src/mim/plug/arm_isel/`) holds the rules: `core.wrap` (add/sub/mul/shl), `core.bit2` (and/or/xor, and nand/nor/nxor with an `eor`), `core.shr`, `madd` for a sum with a sole product, `core.div` (quotient and remainder via a `mul` and a `sub`), `core.rem` by a literal, `core.icmp`, `core.conv`, an integer `core.bitcast`, `mem.load`/`mem.store` of integers, and a select `(x, y)#c`.
   The `f`-prefixed float rules convert `math`'s arithmetic, unary operations, comparisons, loads/stores, selects, and integer↔float conversions into the `arm` axioms, and `fmov` turns a float literal into a register.
   `arm.isel` is `mach::ISel` over them; anything else in `core`/`mem`/`math` is an error naming the axiom.
-  A rule costs the summed `arm::insn::cost` of its rhs (`include/mim/plug/arm/insn.h`).
+  A rule costs per µarch the summed `arm_isel::Gen::cost` of its rhs: the `llvm-mca` latency plus one of each opcode that the table `arm_isel.facts.opcodes` names for the instruction's form and width, as in `x86` (*Pattern Database* in `../x86/AGENTS.md`).
+  `gen` checks each opcode against `include/mim/plug/arm_isel/catalog.h`, which `scripts/td2cpp.py --target AArch64` writes from `AArch64.td` at Armv8.2-A without SVE, about 2.7k opcodes and the 246 aliases that LLVM's printer prefers (`mach::Alias`).
+  `keeps_flags` lists every instruction but `cmp`/`fcmp`, which `gen` checks against `NZCV` and `Target::constraint` reads; `tied0` has `trunc`, so its result takes its operand's register and costs only isel's copy where the operand stays live (it emitted a `mov` wherever coloring happened to split them).
+  The forms are `rr`, `ri`, `rm`, `mr`, `bf` for a bitfield move (`sbfx`, `ubfx`), `rr<w>` for a conversion to `w` bits, and `ri`/`rp` for `mov`/`fmov` (`rz` for `fmov` of `+0.0`); a `reg_imm`/`reg_sh` operand takes the cheaper of `rr` and `ri`, and `mov`/`fmov` are priced by their immediate form.
+  `-X arm:arch=` picks the µarch (`generic` by default, `cortex-a72`, `neoverse-n1`, `neoverse-n2`, `neoverse-v2`, `apple-m1`); `native` takes `apple-m1` on Apple and otherwise the part number in `/proc/cpuinfo` (`Target::host_arch`), untested, since no AArch64 host ran it yet.
+  The switch from the hand-written latencies (`insn.h`, gone) changed no instruction over lit and extra at the default `k` and at `k = 4` on any of these µarchs; explicit constants then cut the corpus from 14205 to 14087 instructions at the default `k`.
 - `mach.regalloc` brings each function down to `k` registers of each class (26 integer and 31 float by default, `-X arm:k=<n>`), assigns them by PBQP, and checks the result; its constrain step finds nothing to split on AArch64; see `../x86/AGENTS.md`.
-- `arm.emit` (`emit.cpp`) writes GAS AArch64 syntax to `<world>.s` (`-X arm:o=<file>`) on top of `mach::Emitter`, whose flag tracking makes a clobbered condition an error; no arm instruction sets `Constraint::clobbers_flags`.
-  Literal materialization is `ldr wD, =imm`/`ldr xD, =imm` (a GAS pseudo-instruction that clang's integrated assembler resolves through a literal pool), and a float literal is an `fmov` immediate or goes through a general-purpose register.
+- `arm.emit` (`emit.cpp`) writes GAS AArch64 syntax to `<world>.s` (`-X arm:o=<file>`) on top of `mach::Emitter`, whose flag tracking makes a clobbered condition an error.
+  It prints every instruction of an axiom from the catalog template of the opcode that `opcodes` names, through the alias of the highest priority whose fixed operands match (`mach::print`: `mul` is `madd` with `wzr`, `cset` `csinc` under the negated condition), as LLVM's printer does; `lsl #n` and `ubfx` of a width other than 8 or 16 bits stay `ubfm`, which LLVM prints by custom code.
+  This was byte-identical in machine code over lit and extra at the default `k` and at `k = 4`; only its glue (moves, spills, the frame, branches, calls) stays hand-written.
+  A literal beyond 16 bits is `ldr wD, =imm`/`ldr xD, =imm` (a GAS pseudo-instruction that clang's integrated assembler resolves through a literal pool), and a float literal is an `fmov` immediate or goes through a general-purpose register; another float format than `f32`/`f64` is an error.
 - On an Apple host the output is Mach-O (`Target::format`): external symbols take the `_` prefix, local labels the `L` prefix, and `mach::Emitter`/`AsmEmit` omit the ELF `.type`, `.size`, and `.note.GNU-stack` directives.
-- Tests: `lit/arm/emit_arith.mim` (arithmetic, literals, shifts, remainder, bitcast), `lit/arm/emit_cf.mim` (a loop with a parameter swap, a branch condition, a select, a call), `lit/arm/emit_mem.mim` (slot, store, load, a pointer argument), `lit/arm/emit_float.mim` (float arithmetic on both formats, the three literal forms, conversions including `i8`/`i16`, a load/store, `fcsel` on a `Bool` and fused with an integer or float comparison), `lit/arm/emit_float_cmp.mim` (the condition code of each `math.cmp` predicate, including NaN), `lit/arm/emit_float_call.mim` (float and mixed arguments across a call, the swap through `d31`, a float in a saved `d8`–`d15` across a call), `lit/arm/isel_fold.mim` (`madd`, a shared product, `nand`), `lit/arm/emit_cmp_narrow.mim` (an `i8` comparison widened per signedness), `lit/arm/emit_zx.mim` (a load with several users widened without a `ubfx`), `lit/arm/spill.mim` (spills and memory φs at `k = 2`).
+- Tests: `lit/arm/emit_arith.mim` (arithmetic, literals, shifts, remainder, bitcast), `lit/arm/emit_cf.mim` (a loop with a parameter swap, a branch condition, a select, a call), `lit/arm/emit_mem.mim` (slot, store, load, a pointer argument), `lit/arm/emit_float.mim` (float arithmetic on both formats, the three literal forms, conversions including `i8`/`i16`, a load/store, `fcsel` on a `Bool` and fused with an integer or float comparison), `lit/arm/emit_float_cmp.mim` (the condition code of each `math.cmp` predicate, including NaN), `lit/arm/emit_float_call.mim` (float and mixed arguments across a call, the swap through `d31`, a float in a saved `d8`–`d15` across a call), `lit/arm/isel_fold.mim` (`madd`, a shared product, `nand`), `lit/arm/emit_cmp_narrow.mim` (an `i8` comparison widened per signedness), `lit/arm/emit_zx.mim` (a load with several users widened without a `ubfx`), `lit/arm/spill.mim` (spills and memory φs at `k = 2`), `lit/arm/spill_eta.mim` (a spill between an `add` and the `load` whose argument η-collapsed into it, at `k = 4`).
   They check the emitted assembly with FileCheck only.
   The shared `%if native` RUN lines in `lit/` compile, assemble, and run the same backend on an AArch64 host.
   By hand, all 48 programs of the `x86` allowlist that link without libc (plus `atoi`) give the same exit code under `qemu-aarch64` as natively on `x86`, also at `k = 3` and `k = 2`; the float tests were run the same way under `qemu-aarch64` with a hand-written `_start`, but not yet since `fcsel`, the flag-based `fcmp`, the `fmov` immediates, the `i8`/`i16` conversions, and the callee-saved `d` registers.
@@ -108,13 +116,14 @@ Known gaps and bugs, as of 2026-11-29:
 - At most eight arguments per call or entry; a `csel` with both operands literal uses both scratch registers.
 - A conversion or bitcast only has rules between the register sizes `i1`, `i8`, `i16`, `i32`, `i64`.
 - Only a load and `arm.zero` yield a `Zx`; a `cset` writes `0`/`1` to a whole `w` register but still gets a `ubfx` before a widening.
-- A literal in a `Zx` hole costs nothing after folding, but the conversion chain `mov`, `zero` prices it like a `zero` (2); every alternative pays the same, so no selection changes yet.
 - `lit/arm/` only checks assembly with FileCheck; the shared allowlist's `%if native` runs need an AArch64 host, and a cross run (`qemu-aarch64`) is still manual.
+  On 2026-12-01, all 53 such programs that need no libm (with a freestanding `_start`, `strlen`, `atoi`, and a bump `malloc`) gave the expected exit code under `qemu-aarch64` at the default `k`, `k = 4`, and `k = 3`; at `k = 2`, three stop with "needs more than 2 registers", since a literal now occupies a register of its own.
+- A literal that a rule's rhs builds itself (the divisor of `core.rem`, the all-ones mask of `nand`/`nor`/`nxor`) is no hole, so isel prices no `mov` for it, and `emit` loads it into a scratch register.
+- A literal beyond 16 bits comes from the literal pool (`ldr r, =c`) instead of `movn` or `movz`/`movk`, and `arm.mov` is priced by its `movz` form regardless.
 - `arm.reg`, `arm.fpr`, `arm.cc`, `arm.csel`, and `arm.fcsel` must stay in hardware encoding order; C++ reads registers and condition codes off the subtag and nothing checks it.
 
 ## Next Steps
 
 1. A lit feature for `qemu-aarch64` with a minimal `_start`, so the shared allowlist also runs when the host is x86.
 2. Address-mode rules (`[xN, #imm]`, `[xN, xM, lsl #s]`) as non-terminals, like `x86`'s `Base`/`Index`, and shifted-operand forms.
-3. Machine facts as in `x86` (*Pattern Database* in `../x86/AGENTS.md`): the opcode mapping and constraints in `arm.mim`, the catalog from `AArch64.td`, and costs from `llvm-mca -mtriple=aarch64` (e.g. `-mcpu=neoverse-v2`).
-   The declared flag effects replace `emit`'s tacit assumption that only `cmp`/`fcmp` set flags (*Plan: flags* in `../mach/AGENTS.md`).
+3. Machine facts as in `x86` (*Pattern Database* in `../x86/AGENTS.md`): the opcode mapping, the catalog, the costs, the flag effects, and printing from the catalog are done; next a `mov` of a literal as an immediate operand where the rhs builds one (`core.rem`, `nand`), and `movn`/`movk` for large literals instead of the literal pool.

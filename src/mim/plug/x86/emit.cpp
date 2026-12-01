@@ -166,43 +166,23 @@ std::array<const mach::Opcode*, N> Emitter::opcodes(flags_t id, std::string_view
 }
 
 void Emitter::print(const mach::Opcode& op, std::initializer_list<Operand> ops) {
-    auto names = fe::Vector<std::pair<std::string_view, std::string>>();
+    auto texts = fe::Vector<std::string>();
     auto i     = ops.begin();
-    for (auto list : {op.outs, op.ins})
-        for (auto word : list | std::views::split(' ')) {
-            auto w           = std::string_view(word);
-            auto colon       = w.find(':');
-            auto [kind, var] = std::pair(w.substr(0, colon), w.substr(colon + 2));
-            assert(i != ops.end());
-            auto text = std::visit(
-                [&](const auto& o) -> std::string {
-                    if constexpr (std::is_same_v<std::decay_t<decltype(o)>, std::string>) {
-                        return o;
-                    } else {
-                        if (kind.starts_with("GR"))
-                            return std::string(name(o, std::stoull(std::string(kind.substr(2)))));
-                        return xmm(o);
-                    }
-                },
-                *i++);
-            names.emplace_back(var, std::move(text));
-        }
-    assert(i == ops.end());
-
-    auto res = std::string();
-    auto s   = op.asm_string;
-    for (size_t j = 0; j != s.size();) {
-        if (s[j] != '$') {
-            res += s[j++];
-            continue;
-        }
-        auto brace = s[++j] == '{';
-        auto end   = brace ? s.find('}', j) : s.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_", j);
-        auto var   = s.substr(j + brace, std::min(end, s.size()) - j - brace);
-        res += std::ranges::find(names, var, &std::pair<std::string_view, std::string>::first)->second;
-        j = brace ? end + 1 : std::min(end, s.size());
+    for (auto [kind, _] : mach::operands(op)) {
+        assert(i != ops.end());
+        texts.emplace_back(std::visit(
+            [&](const auto& o) -> std::string {
+                if constexpr (std::is_same_v<std::decay_t<decltype(o)>, std::string>) {
+                    return o;
+                } else {
+                    if (kind.starts_with("GR")) return std::string(name(o, std::stoull(std::string(kind.substr(2)))));
+                    return xmm(o);
+                }
+            },
+            *i++));
     }
-    line("{}", res);
+    assert(i == ops.end());
+    line("{}", mach::fill(op, texts));
 }
 
 std::string Emitter::imm(const Def* lit, u64 w) const {

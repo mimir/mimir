@@ -39,6 +39,7 @@ Since both backends register the same target-independent machinery, loading `x86
 | `-X x86:o=<file>`, `-X arm:o=<file>` | Assembly output; `-` is stdout. |
 | `-X x86:k=<n>`, `-X arm:k=<n>` | Number of general-purpose registers the spiller may use (default 14 on x86, 26 on AArch64); a small `k` stress-tests spilling. |
 | `-X x86:arch=<µarch>` | The µarch whose `llvm-mca` costs isel minimizes: `x86-64-v3` (default), `skylake`, `alderlake`, `sapphirerapids`, `znver4`, `znver5`, or `native`, which picks the closest of these to the host by `cpuid`. |
+| `-X arm:arch=<µarch>` | Likewise on AArch64: `generic` (default), `cortex-a72`, `neoverse-n1`, `neoverse-n2`, `neoverse-v2`, `apple-m1`, or `native`, which picks Apple's cores or the closest by the part number in `/proc/cpuinfo`. |
 | `-X <backend>:live=<file>` | Where `mach.live` prints its liveness tables. |
 | `-X <backend>:color-dot=<file>` | The register-assignment PBQP of each function as Graphviz DOT, with the chosen options highlighted. |
 | `-X x86:isel-dot=<file>` | The instruction-selection PBQP as Graphviz DOT. |
@@ -103,9 +104,9 @@ The entry parameter `a` arrives in `rdi` but lives in `rax`, so the emitter copi
 | ----- | ---- |
 | `include/mim/target.h` | `mim::Target`: the name and pointer size of the loaded backend, which is all that libmim (`Driver::target`, `core.trait`) needs. |
 | `src/mim/plug/mach/`, `include/mim/plug/mach/` | Everything target-independent: the axioms (`mach.Flags`, `mach.Spill`, `mach.in`, `mach.sched`, `mach.slot`, `mach.load`/`store`, `mach.spill`/`reload`, the float format checks `fpe`/`fok`); the phases `mach::Legalize`, `mach::Schedule`, `mach::ISel`, `mach::Close`, `mach::RegAlloc` (with `mach::Spilling` and `mach::Constrain` as single steps), and `mach::Live`; `mach::Liveness`; the bases `mach::Emitter` and `mach::AsmEmit`; the rule generator `mach::Gen`; and `mach::Target`, the register classes, the register file and ABI per class, and fixed-register constraints. |
-| `src/mim/plug/x86/`, `src/mim/plug/arm/` | Registers, instructions, and condition codes as axioms; the target description (`target.h`: memory instructions, register file, ABI, constraints); instruction costs (`arm/insn.h`); the phases `<backend>.isel` and `<backend>.emit`. |
+| `src/mim/plug/x86/`, `src/mim/plug/arm/` | Registers, instructions, and condition codes as axioms; the target description (`target.h`: memory instructions, register file, ABI, constraints); the phases `<backend>.isel` and `<backend>.emit`. |
 | `src/mim/plug/x86_isel/`, `src/mim/plug/arm_isel/` | The instruction-selection rules and the [machine facts](#backend_facts) in Mim, and the phase `<backend>_isel.gen`, which writes them as C++ tables into `build/include/mim/plug/<backend>/isel_rules.h` and `insn_table.h`. |
-| `include/mim/plug/x86_isel/catalog.h`, `scripts/td2cpp.py` | The [LLVM catalog](#backend_catalog) of x86 opcodes with their costs per µarch, and the script that generates it. |
+| `include/mim/plug/x86_isel/catalog.h`, `include/mim/plug/arm_isel/catalog.h`, `scripts/td2cpp.py` | The [LLVM catalogs](#backend_catalog) of x86 and AArch64 opcodes with their costs per µarch, and the script that generates them. |
 | `src/pbqp/` | The PBQP solver with the RN heuristic and a `rn_priority` hook. |
 
 A backend plugin is thin: it registers its `Target` via `Plugin::target` and supplies its instructions, its rules, and the textual form of its instructions; the rest is shared.
@@ -170,26 +171,29 @@ end
 - `opcodes` names the LLVM opcode that `x86.emit` prints for each form of an instruction and register width of 8, 16, 32, and 64 bits, or a `+`-joined sequence; `emit` prints exactly that opcode's asm template from the [catalog](#backend_catalog).
   `<backend>_isel.gen` checks every opcode against the catalog and a single one also against the tables above: the flags it clobbers, the input it ties, whether it commutes, its implicit registers, its immediate and memory operands, and its widths.
   It writes the opcodes with their rows and costs from the catalog to `insn_table.h`, so the backend's library never compiles the whole catalog.
-- AArch64 needs none of them so far: it has no two-address instructions, no fixed registers, and only its comparisons touch the flags.
+- AArch64 needs only `opcodes`, `keeps_flags`, and `tied0` for `trunc`: it has no two-address arithmetic and no fixed registers, and only its comparisons touch the flags.
+  Its catalog also carries the aliases that LLVM's printer prefers (`mach::Alias`), so `arm.emit` prints `mul` for a `madd` with `wzr` and `cset` for a `csinc`, as LLVM does.
 
 ### The LLVM Catalog {#backend_catalog}
 
-`include/mim/plug/x86_isel/catalog.h` lists x86 opcodes as LLVM describes them, as `mach::Opcode` rows (`include/mim/plug/mach/catalog.h`).
-A row holds the opcode's operands (`GR32:$src1`), the input tied to its first output, whether it commutes, its implicit registers (`EFLAGS`, `RAX`, …), its predicates, its AT&T asm template, and its encoding size; the array `costs` holds per opcode and µarch the latency, µops, and reciprocal throughput that `llvm-mca` reports.
-It is checked in and generated by `scripts/td2cpp.py`, so the build needs neither the LLVM sources nor the LLVM tools.
+`include/mim/plug/x86_isel/catalog.h` and `include/mim/plug/arm_isel/catalog.h` list the x86 and AArch64 opcodes as LLVM describes them, as `mach::Opcode` rows (`include/mim/plug/mach/catalog.h`).
+A row holds the opcode's operands (`GR32:$src1`, `GPR64sp:$Rn`), the input tied to its first output, whether it commutes, its implicit registers (`EFLAGS`, `NZCV`, …), its predicates, its GAS asm template (AT&T on x86), and its encoding size; the array `costs` holds per opcode and µarch the latency, µops, and reciprocal throughput that `llvm-mca` reports.
+The AArch64 catalog also holds the aliases with which LLVM's printer spells an opcode where some operands are fixed (`InstAlias` with a positive `EmitPriority`), such as `mul` for `madd` with `wzr`.
+They are checked in and generated by `scripts/td2cpp.py`, so the build needs neither the LLVM sources nor the LLVM tools.
 
 To regenerate it, check out the LLVM release that matches the installed `llvm-tblgen`, `llvm-mc`, and `llvm-mca`, and run the script from the repository root:
 
 ```sh
 git clone --depth 1 --branch llvmorg-<version> https://github.com/llvm/llvm-project.git <llvm-src>
 scripts/td2cpp.py --llvm-src <llvm-src> -o include/mim/plug/x86_isel/catalog.h
+scripts/td2cpp.py --llvm-src <llvm-src> --target AArch64 -o include/mim/plug/arm_isel/catalog.h
 ```
 
 - It takes about half a minute and reports how many opcodes it wrote, how many have no asm instance, and how many lack costs per µarch.
 - It warns if the version of the LLVM sources differs from that of the tools; the first line of `catalog.h` records both.
 - `--llvm-bin <dir>` takes the tools from `<dir>` instead of `PATH`.
-- `--arch <cpu>` (repeatable) replaces the default µarchs `x86-64-v3`, `skylake`, `alderlake`, `sapphirerapids`, `znver4`, and `znver5`; each is an `-mcpu` of `llvm-mca`.
-- `--feature <Has…>` (repeatable) replaces the admitted feature predicates, which default to the x86-64-v3 level; EVEX opcodes (AVX-512, APX) are always left out.
+- `--arch <cpu>` (repeatable) replaces the default µarchs, those of `-X <backend>:arch=`; each is an `-mcpu` of `llvm-mca`.
+- `--feature <Has…>` (repeatable) replaces the admitted feature predicates, which default to the x86-64-v3 level and to Armv8.2-A without SVE; EVEX opcodes (AVX-512, APX) are always left out.
 - The output is clang-format clean as written; rerun the script rather than editing the header, and commit the script and the header together.
 
 ## Instruction Selection {#backend_isel}
@@ -218,7 +222,7 @@ rule lea   (i: Bool) (a: x86.Addr i): a => x86.lea a;
   Isel chains them at compile time and prices each hole by the cheapest chain.
 - Families are instantiated at every operand size (`x86_isel.sizes`) or float format (`x86_isel.formats`) that the `refly.check`s of the instructions admit; a `when` guard decides what the types cannot, such as whether a conversion narrows or widens.
 - A rule costs the summed cost of the instructions of its replacement: each one's latency plus one, so of two equally fast covers the shorter one wins.
-  On x86 the latency is that of the opcodes that `opcodes` names, from the [catalog](#backend_catalog), so a rule has a cost per µarch, which `-X x86:arch=` picks; AArch64 has one hand-written cost (`arm/insn.h`).
+  The latency is that of the opcodes that `opcodes` names, from the [catalog](#backend_catalog), so a rule has a cost per µarch, which `-X <backend>:arch=` picks.
 
 At build time, `<backend>_isel.gen` (`mach::Gen`) reads these rules and emits one C++ matcher per distinct pattern, one builder per distinct replacement, and one table row per rule with its root axiom, non-terminal, and wants, and a row of its costs per µarch.
 It also checks the rule set for solvability and fails the build naming the offending rule:

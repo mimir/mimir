@@ -1151,6 +1151,27 @@ std::optional<u64> bits(std::string_view kind, std::string_view prefix, std::str
     return std::stoull(std::string(digits));
 }
 
+/// The bits of a register of the kind @p kind: x86's `GR32`, `FR64`, `VR128`, or AArch64's `GPR32sp`, `FPR64Op`.
+std::optional<u64> reg_bits(std::string_view kind) {
+    for (auto prefix : {"GPR", "FPR"})
+        if (kind.starts_with(prefix)) {
+            auto end = kind.find_first_not_of("0123456789", 3);
+            return bits(kind.substr(0, end), prefix);
+        }
+    return bits(kind, "GR").or_else([&] { return bits(kind, "FR"); }).or_else([&] { return bits(kind, "VR"); });
+}
+
+/// Is @p kind a memory operand: x86's `i32mem` or the offset `uimm12s4` of AArch64's `[xN, #off]`?
+bool is_mem(std::string_view kind) { return kind.ends_with("mem") || kind.starts_with("uimm12s"); }
+
+/// The bits of memory that a memory operand of the kind @p kind accesses, if it says so.
+std::optional<u64> mem_bits(std::string_view kind) {
+    if (auto scale = bits(kind, "uimm12s")) return 8 * *scale;
+    return bits(kind, "i", "mem").or_else([&] { return bits(kind, "f", "mem"); });
+}
+
+bool is_flags(std::string_view reg) { return reg == "EFLAGS" || reg == "NZCV"; }
+
 /// Checks the opcodes of @p row against the Catalog and a single one also against the facts of its instruction.
 void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
     auto catalog = gen.catalog();
@@ -1183,7 +1204,7 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
         auto has  = [](std::string_view list, auto pred) { return std::ranges::any_of(words(list), pred); };
         auto form = std::string_view(row.form);
 
-        if (facts && facts->keeps_flags && has(op->defs, [](auto r) { return r == "EFLAGS"; }))
+        if (facts && facts->keeps_flags && has(op->defs, is_flags))
             fail(op->name, "clobbers the flags, which `keeps_flags` says it leaves alone");
         if (op->tied >= 0) {
             int tied = facts ? facts->tied : -1;
@@ -1209,16 +1230,13 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
         if (form.starts_with("rr") && std::ranges::any_of(ins, [](auto k) { return k.contains("imm"); }))
             fail(op->name, "takes an immediate");
         if (form.size() >= 2 && (form[0] == 'm' || form[1] == 'm')) {
-            auto mem = std::ranges::find_if(regs, [](auto k) { return k.ends_with("mem"); });
+            auto mem = std::ranges::find_if(regs, is_mem);
             if (mem == regs.end()) fail(op->name, "takes no memory operand");
-            if (auto n = bits(*mem, "i", "mem").or_else([&] { return bits(*mem, "f", "mem"); }); n && *n != w)
-                fail(op->name, std::format("accesses {} bits of memory", *n));
+            if (auto n = mem_bits(*mem); n && *n != w) fail(op->name, std::format("accesses {} bits of memory", *n));
         }
         if (form.size() == 2)
             for (auto kind : regs)
-                if (auto n = bits(kind, "GR").or_else([&] { return bits(kind, "FR"); }).or_else([&] {
-                        return bits(kind, "VR");
-                    })) {
+                if (auto n = reg_bits(kind)) {
                     if (*n < w) fail(op->name, std::format("has a register of only {} bits", *n));
                     break;
                 }
@@ -1305,6 +1323,17 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
             std::println(os, " // {}", name);
         }
         std::println(os, "}}}};");
+        if (!catalog.aliases.empty()) {
+            auto used = std::vector<const Alias*>();
+            for (const auto& alias : catalog.aliases)
+                if (std::ranges::binary_search(names, alias.opcode)) used.emplace_back(&alias);
+            std::println(os);
+            open("Alias", "aliases", used.size());
+            for (auto alias : used)
+                std::println(os, "    {{{}, {}, {}, {}}},", cstr(alias->opcode), cstr(alias->asm_string),
+                             cstr(alias->ops), int(alias->priority));
+            close(used.size());
+        }
         std::println(os);
         open("Opcodes", "opcodes", t.opcodes.size());
         for (const auto& row : t.opcodes) {

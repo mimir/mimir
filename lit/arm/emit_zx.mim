@@ -14,7 +14,7 @@ extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.P
     return (m, core.conv.u i32 c + core.conv.u i32 z + u);
 
 // CHECK: ldrb w[[C:[0-9]+]], [x{{[0-9]+}}]
-// CHECK-NOT: ubfx {{w[0-9]+}}, w[[C]],
+// CHECK-NOT: uxtb {{w[0-9]+}}, w[[C]]{{$}}
 // CHECK: cmp w[[C]], #98
 // CHECK: add [[Z:w[0-9]+]], w[[C]], #1
-// CHECK-NEXT: ubfx {{w[0-9]+}}, [[Z]], #0, #8
+// CHECK-NEXT: uxtb {{w[0-9]+}}, [[Z]]

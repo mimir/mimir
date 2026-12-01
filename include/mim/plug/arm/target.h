@@ -16,6 +16,10 @@ public:
     size_t negate_cc(size_t c) const final { return c ^ 1; }
     static_assert((Annex::flags2sub(Annex::flags(cc::ge)) ^ 1) == Annex::flags2sub(Annex::flags(cc::lt)));
 
+    /// The catalog µarch closest to the host's: Apple's cores, or by the part number in `/proc/cpuinfo`; `generic` for
+    /// any other AArch64 host.
+    std::optional<std::string_view> host_arch() const final;
+
     bool is_mem_insn(const App* app) const final {
         return mach::Target::is_mem_insn(app) || Axm::isa<load>(app) || Axm::isa<store>(app) || Axm::isa<fload>(app)
             || Axm::isa<fstore>(app);
@@ -33,6 +37,11 @@ public:
     }
     size_t arg_reg(Class cls, size_t i) const final { return cls == Gpr ? Arg_Regs[i] : Fpr_Arg_Regs[i]; }
     size_t ret_reg(Class cls) const final { return cls == Gpr ? Ret_Reg : Ret_Fpr; }
+
+    bool fits_imm(const Def* lit) const final { return arm::fits_imm(lit); }
+
+    /// Every instruction but a flag setter leaves the flags alone (`arm_isel.facts.keeps_flags`), and `trunc` is tied.
+    mach::Constraint constraint(const App* insn) const final;
 
     bool is_removable(const App* insn) const final {
         return mach::Target::is_removable(insn) || Axm::isa<load>(insn) || Axm::isa<fload>(insn);

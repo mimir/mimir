@@ -128,7 +128,7 @@ std::optional<size_t> Gen::tied(const App* insn) const {
     return f && f->tied == 0 ? std::optional<size_t>(1) : std::nullopt;
 }
 
-mach::Gen::Catalog Gen::catalog() const { return {catalog::archs, catalog::opcodes, catalog::costs}; }
+mach::Gen::Catalog Gen::catalog() const { return {catalog::archs, catalog::opcodes, catalog::costs, {}}; }
 
 bool Gen::is_reg(u8 reg, std::string_view llvm) const {
     // clang-format off

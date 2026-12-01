@@ -53,4 +53,7 @@ constexpr flags_t cc_to(cc c) {
     return Annex::Base<Sel> | Annex::flags2sub(std::to_underlying(c));
 }
 
+/// Is the literal @p lit the 12-bit immediate of `add`, `sub`, and `cmp`?
+inline bool fits_imm(const Def* lit) { return Lit::as(lit) < 4096; }
+
 } // namespace mim::plug::arm
