@@ -1,4 +1,5 @@
 // RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s --check-prefix=FCMP %asmdefs
 
 plugin core;
 plugin mem;
@@ -37,14 +38,6 @@ extern con preds (m: mem.M 0, x y: math.F64, return: Cn [mem.M 0, I32]) =
 
 // Each predicate is one condition code on the `fcmp`'s flags, except `ne` (`mi` or `gt`) and `ue` (`eq` or `vs`).
 // CHECK: .globl [[SYM]]main
-// CHECK-DAG: fcmp s{{[0-9]+}}, s{{[0-9]+}}
-// CHECK-DAG: fcmp s{{[0-9]+}}, s{{[0-9]+}}
-// CHECK-DAG: fcmp s{{[0-9]+}}, s{{[0-9]+}}
-// CHECK-DAG: fcmp s{{[0-9]+}}, s{{[0-9]+}}
-// CHECK-DAG: fcmp s{{[0-9]+}}, s{{[0-9]+}}
-// CHECK-DAG: fcmp s{{[0-9]+}}, s{{[0-9]+}}
-// CHECK-DAG: fcmp s{{[0-9]+}}, s{{[0-9]+}}
-// CHECK-DAG: fcmp s{{[0-9]+}}, s{{[0-9]+}}
 // CHECK-DAG: cset w{{[0-9]+}}, eq
 // CHECK-DAG: cset w{{[0-9]+}}, ne
 // CHECK-DAG: cset w{{[0-9]+}}, mi
@@ -53,13 +46,6 @@ extern con preds (m: mem.M 0, x y: math.F64, return: Cn [mem.M 0, I32]) =
 // CHECK-DAG: cset w{{[0-9]+}}, cs
 // CHECK-DAG: cset w{{[0-9]+}}, le
 // CHECK: .globl [[SYM]]preds
-// CHECK-DAG: fcmp d{{[0-9]+}}, d{{[0-9]+}}
-// CHECK-DAG: fcmp d{{[0-9]+}}, d{{[0-9]+}}
-// CHECK-DAG: fcmp d{{[0-9]+}}, d{{[0-9]+}}
-// CHECK-DAG: fcmp d{{[0-9]+}}, d{{[0-9]+}}
-// CHECK-DAG: fcmp d{{[0-9]+}}, d{{[0-9]+}}
-// CHECK-DAG: fcmp d{{[0-9]+}}, d{{[0-9]+}}
-// CHECK-DAG: fcmp d{{[0-9]+}}, d{{[0-9]+}}
 // CHECK-DAG: cset w[[MI:[0-9]+]], mi
 // CHECK-DAG: cset w[[GT:[0-9]+]], gt
 // CHECK-DAG: orr w{{[0-9]+}}, w[[MI]], w[[GT]]
@@ -71,3 +57,11 @@ extern con preds (m: mem.M 0, x y: math.F64, return: Cn [mem.M 0, I32]) =
 // CHECK-DAG: cset w[[EQ:[0-9]+]], eq
 // CHECK-DAG: cset w[[VS:[0-9]+]], vs
 // CHECK-DAG: orr w{{[0-9]+}}, w[[EQ]], w[[VS]]
+
+// Predicates on the same operands share one `fcmp`; in `main`, the one with `3.0` comes between two on `(n, x)`.
+// FCMP: .globl [[SYM]]main
+// FCMP-COUNT-3: fcmp s{{[0-9]+}}, s{{[0-9]+}}
+// FCMP-NOT: fcmp
+// FCMP: .globl [[SYM]]preds
+// FCMP: fcmp d{{[0-9]+}}, d{{[0-9]+}}
+// FCMP-NOT: fcmp

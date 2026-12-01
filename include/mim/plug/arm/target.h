@@ -21,10 +21,12 @@ public:
             || Axm::isa<fstore>(app);
     }
 
-    size_t num_regs(Class cls) const final { return cls == Gpr ? Num_Regs : cls == Fpr ? Num_Fpr : 0; }
-    bool reserved(Class cls, size_t r) const final { return cls == Fpr ? r == Fpr_Scratch : arm::reserved(r); }
+    size_t num_regs(Class cls) const final { return cls == Gpr ? Num_Regs : cls == Fpr ? Num_Fpr : cls == Flags; }
+    bool reserved(Class cls, size_t r) const final {
+        return cls == Gpr ? arm::reserved(r) : cls == Fpr && r == Fpr_Scratch;
+    }
     bool caller_saved(Class cls, size_t r) const final {
-        return cls == Gpr ? Caller_Saved[r] : arm::caller_saved_fpr(r);
+        return cls == Gpr ? Caller_Saved[r] : cls != Fpr || arm::caller_saved_fpr(r);
     }
     size_t num_arg_regs(Class cls) const final {
         return cls == Gpr ? Arg_Regs.size() : cls == Fpr ? Fpr_Arg_Regs.size() : 0;

@@ -109,7 +109,6 @@ Known gaps and bugs, as of 2026-11-29:
 - A conversion or bitcast only has rules between the register sizes `i1`, `i8`, `i16`, `i32`, `i64`.
 - Only a load and `arm.zero` yield a `Zx`; a `cset` writes `0`/`1` to a whole `w` register but still gets a `ubfx` before a widening.
 - A literal in a `Zx` hole costs nothing after folding, but the conversion chain `mov`, `zero` prices it like a `zero` (2); every alternative pays the same, so no selection changes yet.
-- Where the scheduler hoists instructions after a branch's `cmp`, it leaves the earlier copy dead (the same rematerialization as `x86`), which `mach.regalloc`'s pruning removes.
 - `lit/arm/` only checks assembly with FileCheck; the shared allowlist's `%if native` runs need an AArch64 host, and a cross run (`qemu-aarch64`) is still manual.
 - `arm.reg`, `arm.fpr`, `arm.cc`, `arm.csel`, and `arm.fcsel` must stay in hardware encoding order; C++ reads registers and condition codes off the subtag and nothing checks it.
 

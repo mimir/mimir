@@ -40,8 +40,13 @@ private:
         auto app = def->isa<App>();
         return app && (target_.is_insn(app) || target_.is_cond(app));
     }
-    /// An instruction without a place of its own: a fresh copy goes right before each use.
-    bool is_remat(const Def* def) const { return is_insn(def) && (Scheduler::is_remat(def) || target_.is_flags(def)); }
+    /// An instruction without a place of its own, such as a condition: a fresh copy goes right before each use.
+    bool is_remat(const Def* def) const {
+        auto app = def->isa<App>();
+        return is_insn(def) && (Scheduler::is_remat(def) || target_.is_cond(app));
+    }
+    /// An instruction that sets the flags goes right before its first user in each continuation that uses it.
+    bool sets_flags(const Def* def) const { return is_insn(def) && target_.cls(def) == Target::Flags; }
 
     const Target& target_;
     Scheduler* scheduler_ = nullptr;

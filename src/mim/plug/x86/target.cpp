@@ -58,6 +58,15 @@ const App* Target::untie(const App* insn, const DefSet& after, const Def* phi) c
     return nullptr;
 }
 
+const App* Target::keep_flags(const App* insn) const {
+    if (!Axm::isa<mach::sched>(insn)) return nullptr;
+    auto f = sched_insn(insn);
+    if (std::get<0>(Axm::get(f))->base() != Annex::Base<add>) return nullptr;
+    auto& w = insn->world();
+    auto m  = insn->callee()->as<App>()->arg();
+    return w.call<mach::sched>(w.app(w.annex<add3>(), f->as<App>()->arg()), m, insn->arg())->as<App>();
+}
+
 bool Target::is_removable(const App* insn) const {
     return mach::Target::is_removable(insn) || Axm::isa<load>(insn) || Axm::isa<fload>(insn) || Axm::isa<rm>(insn)
         || Axm::isa<rm1>(insn);

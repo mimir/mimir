@@ -390,6 +390,7 @@ Conv convention(const Target& target,
         cl[cls].resize(target.num_regs(cls));
         if (!cl[cls].empty()) cl[cls][target.ret_reg(cls)] = true;
     }
+    cl[Liveness::Flags].assign(target.num_regs(Liveness::Flags), true);
     for (auto [v, r] : regs)
         if (auto cls = target.cls(v); target.caller_saved(cls, r)) cl[cls][r] = true;
     for (size_t i = 0, n = fun->num_vars(); i != res.params.size(); ++i)

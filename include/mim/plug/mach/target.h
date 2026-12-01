@@ -137,6 +137,9 @@ public:
     /// An equivalent of @p insn that needs no copy of its tied operand if the values @p after the instruction hold it,
     /// or that ties the parameter @p phi which its result replaces at the block's jump; none if there is no better one.
     virtual const App* untie(const App*, const DefSet& /*after*/, const Def* /*phi*/) const { return nullptr; }
+    /// An equivalent of @p insn that leaves the flags alone, if any; spilling takes it where the flags stay live
+    /// across.
+    virtual const App* keep_flags(const App*) const { return nullptr; }
     /// Does the literal @p lit fit a hole of type `Want::Imm`?
     virtual bool fits_imm(const Def*) const { return true; }
     /// Is @p axm an operation that instruction selection must have replaced?

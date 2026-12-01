@@ -31,20 +31,23 @@
 
 ## Plan: flags
 
-`Flags` is a value class that the phases still partly work around: `schedule` rematerializes flags per consumer, and `emit` tracks them across blocks with `fell_`.
+`Flags` is a register class with one register on x86 and arm, which the spiller handles like the other classes, except that it recomputes the flags instead of reloading them.
 Each step below stands on its own:
 
 1. Done: `mach::Emitter::insn` tracks the flags for every backend; a `mach.Flags` operand is a use and a `mach.Flags` result a definition, so the one per-instruction fact is `Constraint::clobbers_flags`.
    x86 states it in `insn::keeps_flags` (`include/mim/plug/x86/insn.h`), arm needs none, since only its flag setters touch the flags; it moves to the backend's `.mim` with the other machine facts (see *Pattern Database* in `../x86/AGENTS.md`).
 2. Done: an unscheduled condition (`Target::is_cond`, an App of the backend on a `mach.Flags`) is the condition of a branch and no instruction, like `in`/`zext`.
    `mach.schedule` leaves a branch's condition unscheduled and puts only its other uses on the chain (`setcc`/`cset`), so liveness, spilling, coloring, layout, and `emit` see the branch use its flags without special cases.
-   `chain()` appends fresh flags for a branch only if hoisted instructions follow the old ones, so no dead copy stays behind where nothing was hoisted (`lit/tensor/hlo_exec.mim` lost an `xchg`).
    `negate_cc` stays virtual, since `^1` is no rule (SPARC negates with `^8`); `is_flags` is structural in `mach`.
    A target without flags would branch on a condition over registers (`blt (a, b)`), which `is_cond` would then have to admit.
-3. `Flags` is a register class: `num_regs(Flags)` is 1 on x86/arm, 0 on a target without flags, 8 on PowerPC.
-   `spill_fun` spills it before `Gpr`: a clobbering instruction occupies its register, and a reload recomputes the `cmp`/`test` from operands still in registers (`is_remat` beyond closed instructions), whose longer lives the `Gpr` pass then sees.
-   `schedule` places each flag setter once, the coloring checker verifies flags statically, the emitter's tracking shrinks to `mov_imm`'s `xorl`, and `fell_` goes; this closes the shared-`cmp` `cmovcc` gap of `../x86/AGENTS.md`.
-4. `Target::untie` also picks the flag-preserving twin (`add3` as `lea`) where flags are live across a clobbering instruction, while isel keeps picking the cheaper clobbering form.
-   Untying only drops constraints, so no phase order is at stake; without a twin, step 3 recomputes the `cmp`.
+3. Done: `num_regs(Flags)` is 1 on x86/arm (0 would suit a target without flags, 8 PowerPC), and a known callee's `Conv` clobbers it.
+   `spill_fun` spills `Flags` before `Gpr`: an instruction with `Constraint::clobbers_flags` occupies the register, and a reload recomputes the flag setter from the current versions of its operands, whose longer lives the `Gpr` pass then sees.
+   `schedule` places a flag setter once per continuation that reads it, right before the first reader, so a flags value never reaches a join, where `mach.close` would make it a parameter that no copy can move; readers in one block share it unless something clobbers it in between (`lit/x86/emit_flags_clobber.mim`, the former shared-`cmp` gap).
+   The flag setter of a branch goes last, after the instructions hoisted into its block, so `cmp` and `jcc` stay adjacent and fuse; a fresh one, if other instructions of the block read the old one.
+   A condition used as a value stays rematerialized per use: shared and hoisted, its `Bool` lived longer and cost spills at small `k` (`lit/tensor/pool.mim`).
+   `mach::Emitter` keeps the flags into a block only if they live into it (`enter`), which replaced `fell_`; its dynamic check stays the only one, as the coloring checker does not verify flags.
+4. Done: where the flags stay live across an instruction that clobbers them, the flags pass of spilling takes `Target::keep_flags`, an equivalent that leaves them alone (x86: `add` as `add3`, a `lea`), while isel keeps picking the clobbering form (`lit/x86/emit_flags_lea.mim`).
+   It is a hook of its own rather than part of `untie`, which only `mach.constrain` calls, after the flags pass decided; a twin only drops constraints, so the later phases need not know; without one, step 3 recomputes the flag setter.
+   arm needs none, since its arithmetic leaves the flags alone.
 5. Later, flag-producing variants only where a reader exists (`subf`/`andf: … → [Idx s, Flags]`, like arm's `subs`), guarded by a hand-written table of the conditions valid after each; this is the `sub`+`cmp` fusion open in `../x86/AGENTS.md`.
    Typing every instruction as `[Flags, Idx s]` is rejected: nearly every x86 ALU instruction would carry an unread `Flags`, and one `Flags` type cannot say which conditions are valid.

@@ -161,10 +161,13 @@ void Emitter::copy(Lam* target, const Def* arg) {
     parallel(std::move(moves), std::move(slot_moves));
 }
 
+void Emitter::enter(const Liveness::Block& block) {
+    if (flags_ && !block.live_in.contains(flags_)) flags_ = nullptr;
+}
+
 void Emitter::jump(Lam* target) {
     target = forward(target);
-    fell_  = target == next_;
-    if (!fell_) jmp(label(target));
+    if (target != next_) jmp(label(target));
 }
 
 std::array<size_t, Target::Num_Classes> Emitter::pass(const Def* arg, size_t num_args, const ParamRegs* conv) {
@@ -267,7 +270,7 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
     } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_->block(bb)) {
         copy(bb, arg);
         if (auto to = forward(bb); to != next_ && layout_.dup.contains(to)) {
-            flags_ = nullptr;
+            enter(*live_->block(to));
             block(to, live_->block(to)->insns);
         } else {
             jump(bb);
@@ -344,10 +347,7 @@ void Emitter::run(bool global) {
         auto b = order[i];
         next_  = i + 1 != order.size() ? order[i + 1]->lam : nullptr;
         if (i != 0) label_here(label(b->lam));
-        // A `mach.constrain` segment that follows its single predecessor reads the flags set before its split.
-        auto reads = [&](const App* insn) { return std::ranges::contains(Target::operands(insn), flags_); };
-        if (!fell_ || !std::ranges::any_of(b->insns, reads)) flags_ = nullptr;
-        fell_ = false;
+        enter(*b);
         block(b->lam, b->insns);
     }
 

@@ -7,9 +7,10 @@ void Schedule::place(Lam* curr, const Def* def) {
 
     auto insn  = is_insn(def);
     auto remat = is_remat(def);
-    if (!remat && !(insn ? placed_ : visited_[curr]).emplace(def).second) return;
+    auto local = sets_flags(def);
+    if (!remat && !(insn && !local ? placed_ : visited_[curr]).emplace(def).second) return;
     if (target_.is_mem(def)) mems_[scheduler_->early(def)->mut()->as<Lam>()].emplace_back(def);
-    if (auto node = insn && !remat ? scheduler_->smart(curr, def) : nullptr) curr = node->mut()->as<Lam>();
+    if (auto node = insn && !remat && !local ? scheduler_->smart(curr, def) : nullptr) curr = node->mut()->as<Lam>();
 
     auto ops = DefVec(def->ops().begin(), def->ops().end());
     // A terminator branches on its condition last.
@@ -18,11 +19,12 @@ void Schedule::place(Lam* curr, const Def* def) {
         if (auto cond = target_.isa_cond(app->callee()))
             ops = {app->arg(), app->callee()->as<Extract>()->tuple(), cond->arg()};
     }
+    auto last = [&](const Def* op) { return is_remat(op) || sets_flags(op); };
     for (auto op : ops)
-        if (!is_remat(op)) place(curr, op);
-    // Last, so that nothing separates a rematerialized operand from its user.
+        if (!last(op)) place(curr, op);
+    // Last, so that nothing separates a rematerialized operand or the flags from their user.
     for (auto op : ops)
-        if (is_remat(op)) place(curr, op);
+        if (last(op)) place(curr, op);
     if (insn) insns_[curr].emplace_back(def);
 }
 
@@ -95,9 +97,15 @@ void Schedule::chain(Lam* lam, size_t i) {
     auto order = std::move(insns_[lam]);
     auto mems  = std::move(mems_[lam]);
 
-    // Instructions hoisted into lam come after the flags of its branch, so the branch gets fresh ones at the end.
-    if (auto cond = target_.isa_cond(lam->body()->as<App>()->callee()))
-        if (auto fl = cond->arg(); is_remat(fl) && (order.empty() || order.back() != fl)) order.emplace_back(fl);
+    // The flags of the branch go after the instructions hoisted into lam, so the CPU fuses them with the branch.
+    if (auto cond = target_.isa_cond(lam->body()->as<App>()->callee())) {
+        auto fl = cond->arg();
+        if (sets_flags(fl) && !order.empty() && order.back() != fl) {
+            auto reads = [&](const Def* d) { return std::ranges::contains(Target::operands(d->as<App>()), fl); };
+            if (!std::ranges::any_of(order, reads)) std::erase(order, fl);
+            order.emplace_back(fl);
+        }
+    }
 
     for (auto old_def : order) {
         auto app = old_def->as<App>();

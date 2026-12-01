@@ -163,6 +163,8 @@ private:
     /// Records that the flags hold the result @p fl.
     void set_flags(const Def* fl) { flags_ = fl; }
     void clobber_flags() { flags_ = nullptr; }
+    /// Keeps the flags into @p block only if they live into it, as into a `mach.constrain` segment.
+    void enter(const Liveness::Block& block);
     /// Rejects a use of the flags @p fl if something clobbered them since.
     void use_flags(const Def* fl) const {
         if (fl != flags_) fl->blame("{} backend: flags `{}` are clobbered before their use", backend(), fl).bail();
@@ -202,7 +204,6 @@ private:
     size_t num_slots_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     Layout layout_;
-    bool fell_        = false; ///< Did the last block fall through to the next one, which then keeps the flags?
     Lam* next_        = nullptr;
     const Def* flags_ = nullptr; ///< The result of the instruction that set the flags.
 };

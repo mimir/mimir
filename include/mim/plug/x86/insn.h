@@ -46,7 +46,8 @@ inline bool keeps_flags(flags_t base) {
         || base == Annex::Base<load>  || base == Annex::Base<store> || base == Annex::Base<fload> || base == Annex::Base<fstore>
         || base == Annex::Base<fmov>  || base == Annex::Base<fadd>  || base == Annex::Base<fsub>  || base == Annex::Base<fmul>
         || base == Annex::Base<fdiv>  || base == Annex::Base<fsqrt> || base == Annex::Base<fabs>  || base == Annex::Base<i2f>
-        || base == Annex::Base<f2i>   || base == Annex::Base<f2u>   || base == Annex::Base<f2f>;
+        || base == Annex::Base<f2i>   || base == Annex::Base<f2u>   || base == Annex::Base<f2f>
+        || base == Annex::Base<mach::spill> || base == Annex::Base<mach::reload> || base == Annex::Base<mach::slot>;
     // clang-format on
 }
 
