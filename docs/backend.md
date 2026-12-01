@@ -144,8 +144,9 @@ axm (add, sub): {s: Nat} → «2; Idx s» → Idx (gpr s); // in x86.mim
   `x86.cc.l: mach.Flags → Bool` is `jl` as the condition of a branch, where it stays unscheduled and is no instruction, and `setl` everywhere else.
 - A literal operand stays a literal.
   On x86 it is an immediate if it fits and otherwise goes through `x86.mov`, a choice isel makes per use; on AArch64 it goes through `arm.mov`, a `movz` or `movn` and `movk`s, where no immediate takes it.
-- x86 addresses are operands of type `x86.Addr i`, built by `x86.addr (disp, base)` and `x86.index a (index, scale)`.
+- Addresses are operands of type `mach.Addr i`, built by `mach.addr (disp, base)` and `mach.index a (index, scale)`, as in LLVM's `AddrMode`; which forms a backend encodes is up to its rules.
   Whether an address has an index is part of its type (`Base = Addr ff`, `Index = Addr tt`), so "at most one index register" is a typing fact.
+  On x86 an address is a non-terminal that isel covers independently of its consumer; AArch64 matches the address within each load or store rule, since what it encodes depends on the access size.
   An address is no value: it is not scheduled and occupies no register of its own; `x86.lea` turns it into one.
 - An instruction with several results is tuple-valued: `x86.div` yields quotient and remainder as a pair, so a division and a remainder of the same operands share one instruction.
 
@@ -210,17 +211,18 @@ rule load  {s: Nat} (m: mem.M 0, p: I64): mach.load (Idx s) (m, p) => x86.load s
 rule icmp  (p: …, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b) => c (x86.cmp (a, reg_imm b));
 rule rm    … (k: Nat, a: Idx s, m: mem.M 0, p: I64):
     let (mm, v) = mach.load (Idx s) (m, p); (mm, op k (a, v)) when x86.is_gpr s => x86.rm insn (m, a, addr p);
-rule lea   (i: Bool) (a: x86.Addr i): a => x86.lea a;
+rule lea   (i: Bool) (a: mach.Addr i): a => x86.lea a;
 ```
 
 - The meta variables are the holes.
-  Each hole has a *want*, derived from its type and markers: a register (`Reg`, `FReg`), an address (`Base`, `Index`, `Addr`), a scaled index, an immediate (`reg_imm` lets a literal that fits become `Imm`), or a literal (`mach.lit`).
+  Each hole has a *want*, derived from its type and markers: a register (`Reg`, `FReg`), an address (`Base`, `Index`, `Addr`), a scaled index, an immediate (`reg_imm`, `reg_sh`, and `reg_mask` let a literal that fits become `Imm`, `Sh`, or `Mask`; `log2` takes a power of two as its logarithm), or a literal (`mach.lit`).
   The type of the replacement is the rule's *non-terminal*.
 - A pattern may cover several nodes: `rm` folds a load into an arithmetic instruction (`addq (%rdi), %rax`), and `mr` folds a load-operate-store into one instruction.
   Inner nodes must be *sole*, i.e., have no user outside the match, and a covered memory operation must have nothing in between.
 - A rule whose pattern is a single hole is a *conversion* between non-terminals: `lea` makes a register of an address, `base` an address of a register, `mov` a register of a literal.
   Isel chains them at compile time and prices each hole by the cheapest chain.
 - Families are instantiated at every operand size (`x86_isel.sizes`) or float format (`x86_isel.formats`) that the `refly.check`s of the instructions admit; a `when` guard decides what the types cannot, such as whether a conversion narrows or widens.
+  A guard atom of the backend's plugin, such as `arm.disp`, makes its meta variables literals and stays in the table: isel builds it on the literals it matched and keeps the match only if the backend's normalizer yields `tt`.
 - A rule costs the summed cost of the instructions of its replacement: each one's latency plus one, so of two equally fast covers the shorter one wins.
   The latency is that of the opcodes that `opcodes` names, from the [catalog](#backend_catalog), so a rule has a cost per µarch, which `-X <backend>:arch=` picks.
 

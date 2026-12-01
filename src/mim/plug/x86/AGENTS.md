@@ -27,7 +27,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 - Constants are explicit: a literal operand of an instruction is an immediate and must fit its encoding (a sign-extended `i32`, any shift count), and `x86.mov c` (`mov r, imm`) puts any other constant into a register.
   Isel decides this per use, as part of the cover (Buchwald & Zwinkau, *Instruction Selection by Graph Transformation*, CASES 2010: `Add+Const` versus atomic `Const`).
   A literal is no PBQP node: it is hash-consed across the whole world and free to rematerialize, so each using option prices it locally (immediate 0, `mov` 2) and scheduling rematerializes a closed instruction right before each use.
-- An address is an operand of type `x86.Addr i`, built by `x86.addr (disp, base)` and `x86.index a (index, scale)`; it is no value, so it is not scheduled and occupies no register of its own.
+- An address is an operand of type `mach.Addr i`, built by `mach.addr (disp, base)` and `mach.index a (index, scale)`, which `mach` shares with `arm`; it is no value, so it is not scheduled and occupies no register of its own.
   Isel folds address arithmetic into it; RA may still unfold it into `x86.lea` under pressure.
 - `x86.lea: Addr i → I64` materializes an address that is used as a value; `mem.Ptr` becomes `I64` during isel.
 
@@ -175,14 +175,15 @@ Done (on `feature/x86`):
   A `Zx` is a register whose bits above its size are zero, so the no-instruction view `mach.zext d v` reads it at a wider size: a load and `mov` yield one, as `emit` zero-extends them, `x86.zero` (`movzbl r, r`) makes one, and it is a register for free.
   A hole under the marker `x86_isel.zx` wants a `Zx` (`mul8`, `udiv8`, `rem8`, `select8`, `zext`), so a load with several users serves each widening without a `movzx`; a `Zx` hole rides on edges like any conversion, unlike a fold, which needs a sole load (`lit/x86/emit_zx.mim`).
   Since conversion chains ignore sizes, a direct `Lit → Reg` `mov` stays next to `movz`: without it, `abs` then `lea` tie with it and win.
-  Conversions are rules of `x86_isel` whose lhs is all of their meta variables (`rules::conversions`: `base` makes a register an `x86.Base`, `lea` an address a register, `scale1`/`unscale` a register a `Scaled` and back, under the guard `mach.lit x` a literal `abs` an absolute address and `mov`/`movz` a register/`Zx`, and `zero`/`unzx` a register a `Zx` and back); `rules::Chains` takes the cheapest chain between any two non-terminals at compile time (`rules::chains`), `conv` prices a hole by it, and `convert` replays it.
+  Conversions are rules of `x86_isel` whose lhs is all of their meta variables (`rules::conversions`: `base` makes a register an `mach.Base`, `lea` an address a register, `scale1`/`unscale` a register a `Scaled` and back, under the guard `mach.lit x` a literal `abs` an absolute address and `mov`/`movz` a register/`Zx`, and `zero`/`unzx` a register a `Zx` and back); `rules::Chains` takes the cheapest chain between any two non-terminals at compile time (`rules::chains`), `conv` prices a hole by it, and `convert` replays it.
   A literal operand or a literal replacement is `Ty::Lit` and fills `Imm`/`Sh` as it is; `key` lets the value projection of any memory operation stand for it.
-  The `x86.addr` normalizer folds a literal base into the displacement if the sum fits (else it moves it into a register), and the `x86.lea` normalizer reduces `addr (0, b)` to `b` and `addr (d, 0)` to `d`.
+  The conversion `abs` makes a literal an `x86.absolute`, whose normalizer makes it the displacement if it fits (else it moves it into a register), and the `x86.lea` normalizer reduces `addr (0, b)` to `b` and `addr (d, 0)` to `d`.
   The rewrite is generic too: a root alternative's rule builds the replacement, `hole` converts an operand's replacement from its rule's non-terminal to the hole's type, and an inner node defers to the root of its match.
   The fallback cover takes each node's first atomic alternative instead of trusting the table order, and `x86_isel.gen` verifies the rule set itself (see *Solvability*).
   `-X x86:isel-dot=<file>` writes the graph in Graphviz DOT format with the chosen options highlighted.
 - `Want::Sh` is a shift count: any literal, since x86 masks it, where `Want::Imm` must fit a sign-extended `i32`.
   `Want::Log2` is a literal power of two, which `hole` replaces by its logarithm; the marker `log2` makes a product a shift (`lit/x86/isel_pow2.mim`).
+  `Want::Mask` (marker `reg_mask`, `Target::fits_mask`) is a logical immediate, which only `arm` has.
 - `x86.emit` prints a literal operand as `$c` (it must fit a sign-extended `i32`) and rejects one where the instruction needs a register.
 - Address rules: a pointer is an `I64`, so the address forms are rules of `core.wrap.add` (`index_disp`, `base_index`, `disp`, `index`), declared after `arithmetic` to lose a tie against its `add`.
   The `core.wrap.add` normalizer pulls a literal out of a nested sum, so a displacement sits outermost; `mach.legalize` leaves nested `lea`s left-nested, `(p + row) + col`.
@@ -218,7 +219,7 @@ Scheduling:
 
 - Placement and order ignore register pressure: hoisting lengthens live ranges and the order within a block is plain topological.
   So `i + 1` can come before `s + i` in a loop latch, which keeps `i` alive past it and costs a `lea` and a move instead of an in-place `add` (`lit/x86/emit_rotate.mim`).
-- A closed instruction below a shared non-instruction Def (a tuple, an `x86.addr`) is rematerialized once per continuation only, and a copy can end up unused on the chain.
+- A closed instruction below a shared non-instruction Def (a tuple, an `mach.addr`) is rematerialized once per continuation only, and a copy can end up unused on the chain.
 - Recomputing the flags keeps the operands of a `cmp`/`test` live up to its last reader.
   Only an `add` has a flag-preserving twin (`add3`); any other instruction that clobbers live flags forces a recomputation.
 - In a target `t_k` of a dispatch `(t_0, …, t_n)#c`, `c` is `k`, but nothing propagates that, so a `select` on `c` that several targets share is placed before the branch as a `cmovcc`.
@@ -334,7 +335,7 @@ This keeps their rule shape and solvability argument and adds the factoring of a
 - A rule is `pattern ↦ replacement` plus a cost.
   Both sides are Mim terms over the same holes: the pattern over `core`/`mem`, the replacement over `x86`.
 - A hole is a variable whose type is an x86 operand type: `Idx s` (a register), `Addr i`, a scaled index `[I64, I2]`, or `mach.Flags`.
-- `Addr: Bool → *` states in its type whether the address has an index, with the aliases `Base = Addr ff` and `Index = Addr tt`: `x86.addr (disp, base): Base` and `x86.index a (index, scale): Index` for `a: Base`.
+- `Addr: Bool → *` states in its type whether the address has an index, with the aliases `Base = Addr ff` and `Index = Addr tt`: `mach.addr (disp, base): Base` and `mach.index a (index, scale): Index` for `a: Base`.
   So "at most one index" is a typing fact: the dynamic-index rule has a hole of type `Base`, the constant-offset rule is polymorphic in `i`, and a second index converts `Index` to `I64` (`x86.lea`) and on to `Base`.
 - The `mem.M` token is order only: it is neither a hole nor a result of a pattern and no PBQP edge; the replacement rewires it.
 - An instruction with several results is tuple-valued, with one single-root rule per result: `udiv (a, b) ↦ (x86.div (a, b))#0` and `urem (a, b) ↦ (x86.div (a, b))#1`.
@@ -343,7 +344,7 @@ This keeps their rule shape and solvability argument and adds the factoring of a
   The type of a rule is the type of its replacement.
 - A literal in a pattern is a pattern node, not a hole, like `Const` in the paper's `Add+Const`; it carries a range condition.
   Literals are no PBQP nodes (see *Instruction types are plain integers*), so they may overlap freely, and a register hole that lands on one costs an `x86.mov`.
-- Operand forms are rules of their own, written once: `core.wrap.mul (i, 4) ↦ (i, scale_4)` has type `[I64, I2]`, and `core.wrap.add (p, i: [I64, I2]) ↦ x86.index (x86.addr (0, p)) i` has type `Index`.
+- Operand forms are rules of their own, written once: `core.wrap.mul (i, 4) ↦ (i, scale_4)` has type `[I64, I2]`, and `core.wrap.add (p, i: [I64, I2]) ↦ mach.index (mach.addr (0, p)) i` has type `Index`.
   Instruction rules only mention the hole: `mach.load T (m, p: Addr i) ↦ x86.load (m, p)`.
   So the rule count is instructions plus operand forms.
 - A multi-node instruction is a graph pattern with typed inner nodes, as in the paper: `add (a, (mach.load T (m, p: Addr i))#1) ↦ x86.rm x86.add (m, a, p)`.
@@ -396,7 +397,7 @@ Conditions come from a small fixed vocabulary instead of arbitrary predicates pe
 - `isel.cpp` has no rules of its own; `ISel::build` is the only builder.
   The PBQP construction, the rewrite, and the solvability checks are generic over the tables.
 - The rules move to Mim: the plugin `x86_isel` (`src/mim/plug/x86_isel/x86_isel.mim`) holds rule families, their instance tuples, and the phase `x86_isel.gen`, which writes every closed rule reachable from its annexes to `build/include/mim/plug/x86/isel_rules.h` (types in `include/mim/plug/mach/rule_table.h`; the generator is `mach::Gen` in `src/mim/plug/mach/gen.cpp`, which `x86_isel::Gen` gives the cost, tied operands, and address classification of `x86`): one C++ matcher per distinct lhs, one builder per distinct rhs, and a `Rewrite` row per rule with its cost, root axiom, non-terminal, and the `Want` of each meta.
-  The non-terminal of a rule and the want of a meta come from one classification of their types: `x86.Addr ff`/`tt` is `Base`/`Index` (`Addr` for a meta of a dynamic `i`), `[I64, I2]` is `Scaled`, a rhs under the marker `zx` is `Zx`, anything else a register; a memory operation's rhs counts by its value, and an rhs of a dynamic address form is an error.
+  The non-terminal of a rule and the want of a meta come from one classification of their types: `mach.Addr ff`/`tt` is `Base`/`Index` (`Addr` for a meta of a dynamic `i`), `[I64, I2]` is `Scaled`, a rhs under the marker `zx` is `Zx`, anything else a register; a memory operation's rhs counts by its value, and an rhs of a dynamic address form is an error.
   A meta of type `Idx s` takes its want from a marker (`x86_isel.scaled`), else it is a register.
   An atomic rule has only holes that every non-terminal converts into, which `conv` decides.
   A matcher checks the lhs structurally, binds the metas (a hole also matches its type, which checks the size), and matches a tuple pattern by projections.
@@ -404,12 +405,12 @@ Conditions come from a small fixed vocabulary instead of arbitrary predicates pe
   Each node of an axiom listed in `x86_isel.commutes` gets a swap bit, also if its operand pair is the rule's meta variables as a whole (`(a, b)` η-collapses into the Var), and a rule's `swaps` keeps the bits whose two operand patterns differ under its wants.
   An lhs `(m, e)` replaces `e` and, by the memory of the rhs, the memory `m` of an inner node of `e` (`maps`); this is how `x86.rm` takes over a load.
   `isel.cpp` uses each row as it is: every subset of `swaps` yields a match whose Value refs must be `sole`, whose Mem refs must have no other user, and whose operand metas become `Demand`s of their owner; `ISel::build` converts each operand meta with `hole`, calls the builder, and maps the cover whose memory it replaces.
-  Builders drop implicit arguments for `World::implicit_app`, so the holes determine them, e.g. the `i` of the `x86.Addr i` that the marker `x86_isel.addr p` stands for.
+  Builders drop implicit arguments for `World::implicit_app`, so the holes determine them, e.g. the `i` of the `mach.Addr i` that the marker `x86_isel.addr p` stands for.
   A pure inner node whose value something else uses is looked through (`Cover::through`): the match takes its operands but leaves the node to its own selection, so a shared inner node of an address still folds into each; a memory operation never is.
   Rules apply by their exact root axiom, so a member of an annex without a rule is no node.
   The float rules are top-level and `f`-prefixed: `frm`/`fswap`/`fcmp`/`fselect`/`fload`/`fstore`, with the type aliases of their family parameters and the families `mach.farith`/`mach.funary`, and each instance tuple sits right after its rules; a rule's name is its own sym, so rows read `frm(math.arith.add)`.
   The ALU forms (reg, imm, widened `mul8`, `Bool` logic, `nand`/`nor`/`nxor`), the comparisons, the selects, the conversions, `core.nat`, `core.div`, `core.rem`, loads and stores, the memory forms (`rm`, `mr`), the address forms, and the float arithmetic, comparisons, select, conversions, and memory forms are generated now, with selection byte-identical up to gids; `x86.movzx`/`movsx`/`trunc` fold a literal, so a widened immediate stays one.
-  The generator derives what a rule wants of each meta variable: a meta the rhs does not use, another meta's type mentions, or of type `mem.M` or a continuation is a `Param`, otherwise its type gives `Reg` (`Idx s`) or `FReg` (`math.F pe`), its marker `Addr` (`mem.Ptr` under `x86_isel.addr`; a `Nat` is a `Param`, like the divisor of `core.rem`) or `Base`/`Index`/`Addr` (`x86.Addr`), and the guard atoms `x86_isel.imm`/`sh` give `Imm`/`Sh` and `mach.lit` makes a `Param` a `Lit`, which must match a literal (and a conversion one from a literal); any other guard is an error, and a guard of `ff` drops the instance.
+  The generator derives what a rule wants of each meta variable: a meta the rhs does not use, another meta's type mentions, or of type `mem.M` or a continuation is a `Param`, otherwise its type gives `Reg` (`Idx s`) or `FReg` (`math.F pe`), its marker `Addr` (`mem.Ptr` under `x86_isel.addr`; a `Nat` is a `Param`, like the divisor of `core.rem`) or `Base`/`Index`/`Addr` (`mach.Addr`), and the guard atoms `x86_isel.imm`/`sh` give `Imm`/`Sh` and `mach.lit` makes a `Param` a `Lit`, which must match a literal (and a conversion one from a literal); any other guard is an error, and a guard of `ff` drops the instance.
   A rule costs per µarch the summed `x86_isel::Gen::cost` of its rhs: the `llvm-mca` latency plus one of each opcode that `opcodes` names for the instruction's form and width (`mach::Gen::opcode_cost`), so of two equally fast covers the shorter wins; an address costs nothing, `rm`/`mr` their one opcode, a `trunc` to a power of two only its mask, a `movzx`/`movsx` that does not widen a `Copy`.
   A `reg_imm`/`reg_sh` operand takes the cheaper of the register and the immediate form, since isel decides per use; the pure `rr` form had priced every shift as `shl %cl`.
   `isel_rules.h` holds one cost row per rule and per conversion and one `Chains` per µarch (`rules::Table::archs`), and `ISel` takes the column of `-X x86:arch=` (default the first, `x86-64-v3`); `native` asks `Target::host_arch`, which maps `cpuid`'s vendor, family, and model (`fe::sys::cpuid`) to the closest catalog µarch and any other x86-64 to `x86-64-v3`.
@@ -463,7 +464,7 @@ axm in: {n: Nat} → [r: Idx n] → {T: *} → T → T; // mach.in
 - `mach.in r v` is `v`, which lives in register `r` of its class in hardware encoding order (rax = 0, rcx = 1, rdx = 2, rbx = 3, rsp = 4, rbp = 5, rsi = 6, rdi = 7, r8 = 8, …, r15 = 15), or in XMM register `r` for a `math.F pe` value.
   The lets `x86.reg.rax = 0I4` etc. form the module `x86.reg` and the lets `x86.xmm.xmm0 = 0I4` etc. the module `x86.xmm`, whose subtags are in that order; C++ takes `Num_Regs`/`Num_Xmm` and a register's encoding from them (`Annex::num<reg>()`, `encoding(reg::rax)`), so the registers are written down once.
 - Both register files have 16 registers, so `r` is an `I4`, and the type of `v` gives the class; the width comes from the type, so al/ax/eax/rax need no names, and since one value occupies a whole physical register, subregisters cannot alias.
-- `in` is no instruction: they are not scheduled and sit on no chain, like `x86.addr`.
+- `in` is no instruction: they are not scheduled and sit on no chain, like `mach.addr`.
 - Not wrapped: literals (immediates), `mem.M`, `mach.Flags` (one flags register), `mach.Spill T` (a stack slot each, in `emit`), `Addr` itself (its base and index are wrapped inside it), and a branch's unscheduled `cc`.
 - `Liveness::values` already looks through non-instruction Defs, so `in r v` counts as a use of `v` without changes.
 

@@ -30,17 +30,18 @@ class Gen : public Phase {
 public:
     /// The annexes of the isel plugin that Gen knows; `0` for one it does not have.
     struct Annexes {
-        flags_t addr    = 0; ///< `addr p`: the address `p` as an address operand, Want::Addr.
-        flags_t reg_imm = 0; ///< `reg_imm x`: Want::RegImm.
-        flags_t reg_sh  = 0; ///< `reg_sh x`: Want::RegSh.
-        flags_t log2    = 0; ///< `log2 x`: Want::Log2.
-        flags_t scaled  = 0; ///< `scaled i`: Want::Scaled.
-        flags_t zx      = 0; ///< `zx x`: Want::Zx of a meta variable, else the non-terminal Zx of a rhs or conversion.
-        flags_t imm     = 0; ///< The guard `imm x`: Want::Imm.
-        flags_t lit     = 0; ///< The guard `lit x`: a literal.
-        flags_t commutes;    ///< The tuple of the operations whose two operands a rule also matches swapped.
-        flags_t formats;     ///< The values of a family parameter of type `«2; Nat»`.
-        flags_t sizes;       ///< The values of a family parameter of type `Nat`.
+        flags_t addr     = 0; ///< `addr p`: the address `p` as an address operand, Want::Addr.
+        flags_t reg_imm  = 0; ///< `reg_imm x`: Want::RegImm.
+        flags_t reg_sh   = 0; ///< `reg_sh x`: Want::RegSh.
+        flags_t log2     = 0; ///< `log2 x`: Want::Log2.
+        flags_t reg_mask = 0; ///< `reg_mask x`: Want::RegMask.
+        flags_t scaled   = 0; ///< `scaled i`: Want::Scaled.
+        flags_t zx       = 0; ///< `zx x`: Want::Zx of a meta variable, else the non-terminal Zx of a rhs or conversion.
+        flags_t imm      = 0; ///< The guard `imm x`: Want::Imm.
+        flags_t lit      = 0; ///< The guard `lit x`: a literal.
+        flags_t commutes;     ///< The tuple of the operations whose two operands a rule also matches swapped.
+        flags_t formats;      ///< The values of a family parameter of type `«2; Nat»`.
+        flags_t sizes;        ///< The values of a family parameter of type `Nat`.
         /// The base of the backend's family `facts`: the tables `tied0`, `tied1`, `commutes`, `keeps_flags`,
         /// `operands`, `results`, `clobbers`, and `opcodes`, in this order; see `x86_isel.mim`.
         flags_t facts = 0;
@@ -113,8 +114,6 @@ public:
     }
     /// Is @p llvm, an LLVM register name, the register with the hardware encoding @p reg at some width?
     virtual bool is_reg(u8 /*reg*/, std::string_view /*llvm*/) const { return false; }
-    /// What an operand of the backend's address type @p type is: Want::Base, Want::Index, or Want::Addr.
-    virtual std::optional<mach::rules::Want> classify(const Def*) const { return {}; }
     ///@}
 
     /// An entry `(insn, form, names)` of the table `opcodes`.

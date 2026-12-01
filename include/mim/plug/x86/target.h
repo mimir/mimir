@@ -16,10 +16,6 @@ public:
     size_t negate_cc(size_t c) const final { return c ^ 1; }
     static_assert((Annex::flags2sub(Annex::flags(cc::l)) ^ 1) == Annex::flags2sub(Annex::flags(cc::ge)));
 
-    /// An address is no instruction.
-    bool is_machine_insn(const App* app) const final {
-        return mach::Target::is_machine_insn(app) && !Axm::isa<Addr>(app->type());
-    }
     bool is_mem_insn(const App* app) const final;
 
     size_t num_regs(Class cls) const final { return cls == Gpr ? Num_Regs : cls == Fpr ? Num_Xmm : cls == Flags; }

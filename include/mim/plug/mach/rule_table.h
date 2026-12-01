@@ -16,8 +16,11 @@ class World;
 /// The closed rewrite rules of a backend's isel plugin as C++; its `gen` writes them to the backend's `isel_rules.h`.
 namespace mim::plug::mach::rules {
 
+// clang-format off
 #define MIM_MACH_RULE_WANTS(X) \
-    X(Param) X(Lit) X(Reg) X(FReg) X(Imm) X(Sh) X(Log2) X(RegImm) X(RegSh) X(Base) X(Index) X(Addr) X(Scaled) X(Zx)
+    X(Param) X(Lit) X(Reg) X(FReg) X(Imm) X(Sh) X(Log2) X(Mask) \
+    X(RegImm) X(RegSh) X(RegMask) X(Base) X(Index) X(Addr) X(Scaled) X(Zx)
+// clang-format on
 
 /// What a rule wants of the term a meta variable matches; a Param is bound but no operand.
 /// A Lit is a Param that must be a literal.
@@ -26,7 +29,8 @@ namespace mim::plug::mach::rules {
 /// Zx is a general-purpose register that holds its value zero-extended, which `mach.zext` reads without an instruction.
 /// Imm is a literal that fits the backend's immediates, Sh a literal shift count, which the machine masks.
 /// Log2 is a literal power of two, which the rhs takes as its base-2 logarithm.
-/// RegImm and RegSh are a Reg, or an Imm and a Sh for a literal that is one.
+/// Mask is a literal that the backend's logical instructions encode.
+/// RegImm, RegSh, and RegMask are a Reg, or an Imm, a Sh, and a Mask for a literal that is one.
 enum class Want : u8 {
 #define X(w) w,
     MIM_MACH_RULE_WANTS(X)
@@ -47,6 +51,8 @@ enum class Ty : u8 {
 using MatchFn = bool (*)(const Def* def, u32 swap, const Def** metas, const Def** refs);
 /// Builds the rhs from @p holes, one per meta variable, already in the new world.
 using BuildFn = const Def* (*)(World&, const Def* const* holes);
+/// Evaluates the guard atoms that only the backend's normalizers decide on the literal @p holes, in the new world.
+using CheckFn = bool (*)(World&, const Def* const* holes);
 
 /// How the lhs refers to one of its inner nodes.
 enum class Ref : u8 {
@@ -90,6 +96,7 @@ struct Rewrite {
     u32 copy_swaps; ///< Those of `swaps` whose operands differ only as a RegImm or RegSh, which a literal never fills.
     u32 tied;       ///< The meta variables that a two-address instruction of the rhs overwrites.
     u8 maps;        ///< `k + 1` if the rhs replaces cover `k` as a whole, or 0.
+    CheckFn check;  ///< The guard atoms left for isel, or `nullptr`.
 };
 
 /// The rewrites `rewrites[first, first + num)` with the root axiom @p flags; `roots` is sorted by it.
@@ -126,11 +133,16 @@ constexpr u32 add(u32 a, u32 b) { return a == Inf || b == Inf ? Inf : a + b; }
 constexpr bool is_param(Want w) { return w == Want::Param || w == Want::Lit; }
 
 /// Does a hole of type @p want take a literal rather than a replacement?
-constexpr bool is_literal(Want want) { return want == Want::Imm || want == Want::Sh || want == Want::Log2; }
+constexpr bool is_literal(Want want) {
+    return want == Want::Imm || want == Want::Sh || want == Want::Log2 || want == Want::Mask;
+}
 
 /// The literal form of a hole of type @p want, or @p want itself.
 constexpr Want literal_of(Want want) {
-    return want == Want::RegImm ? Want::Imm : want == Want::RegSh ? Want::Sh : want;
+    return want == Want::RegImm  ? Want::Imm
+         : want == Want::RegSh   ? Want::Sh
+         : want == Want::RegMask ? Want::Mask
+                                 : want;
 }
 
 /// Does a value of non-terminal @p ty fill a hole of type @p want as it is?
@@ -138,7 +150,8 @@ constexpr bool fills(Ty ty, Want want) {
     switch (want) {
         case Want::Reg:
         case Want::RegImm:
-        case Want::RegSh: return ty == Ty::Reg;
+        case Want::RegSh:
+        case Want::RegMask: return ty == Ty::Reg;
         case Want::FReg: return ty == Ty::FReg;
         case Want::Base: return ty == Ty::Base;
         case Want::Index: return ty == Ty::Index;

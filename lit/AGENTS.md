@@ -11,6 +11,7 @@
 - lit's internal shell knows neither `$?` nor `VAR=value`, so don't add more RUN lines that need the external one.
 - The `ll` backend cannot emit runtime-size packs: leave `-p ll` off such tests.
 - Backend-independent runs are guarded by `%if native %{ … %}` with `-p %native -X %native:o=%t.s`; `native` / `%native` select `x86` or `arm` from the host (`lit/lit.cfg.py`).
+  `--param qemu=arm` (opt-in) makes them `arm` on any host: it rewrites `clang %t.s … -o %t.native` into a static cross link against `lit/qemu_rt.c` and `%t.native` into a run under `qemu-aarch64`, so keep those spellings; a leg that needs libm is `%if native-libm`.
   Keep `-p %native -X %native:o=` adjacent, since `--param x86_k=<n>`/`arm_k=<n>` (`scripts/mach_ksweep.sh`) hooks into that spelling on the matching host; `lit/x86/` uses the same pattern with the literal `x86` and `// REQUIRES: x86_64-linux`.
 - A FileCheck of code shape that spilling perturbs pins `-X x86:k=14` between `-p x86` and `-X x86:o=`, which keeps the sweep's k out of that run; the run lines compile again with the adjacent spelling (`lit/x86/emit_rotate.mim`).
 - Assembly checks spell external symbols `[[SYM]]main` and local labels `[[LBL]]` and pass `%asmdefs` to FileCheck, which defines both for the host's object format.

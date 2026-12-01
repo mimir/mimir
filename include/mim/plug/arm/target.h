@@ -39,6 +39,7 @@ public:
     size_t ret_reg(Class cls) const final { return cls == Gpr ? Ret_Reg : Ret_Fpr; }
 
     bool fits_imm(const Def* lit) const final { return arm::fits_imm(lit); }
+    bool fits_mask(const Def* lit) const final { return arm::fits_mask(lit); }
 
     /// Every instruction but a flag setter leaves the flags alone (`arm_isel.facts.keeps_flags`), and `trunc` is tied.
     mach::Constraint constraint(const App* insn) const final;

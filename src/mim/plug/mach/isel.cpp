@@ -157,6 +157,11 @@ ISel::append(const rules::Rewrite& r, const Def* root, u32 swap, std::optional<u
             demands(o).emplace_back(Demand{def, rw});
         }
     }
+    if (r.check) {
+        auto holes
+            = DefVec(r.num_metas, [&](size_t i) { return want_of(r, i) == Want::Lit ? rewrite(metas[i]) : nullptr; });
+        if (!r.check(new_world(), holes.data())) return {};
+    }
     for (size_t i = 0; i != r.num_metas; ++i)
         if (r.tied >> i & 1 && overwritten(metas[i])) ++alt.copies;
     // Such a swap only differs from its rival in which operand it overwrites.

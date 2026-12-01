@@ -34,6 +34,7 @@ set(MIM_LIT_NON_TESTS
     lit.site.cfg.py.in
     mim_sh_test.py
     mim_roundtrip_test.py
+    qemu_rt.c
 )
 
 function(mim_stage_lit_tree source_root dest_root)

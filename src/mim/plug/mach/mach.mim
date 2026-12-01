@@ -126,6 +126,48 @@ pub let FInsn2 = {pe: «2; Nat»} → «2; math.F pe» → math.F (fpe pe);
 rule farith (op: FOp2, insn: FInsn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => insn (a, b);
 rule funary (op: FOp1, insn: FInsn1) {pe: «2; Nat»} (k: Nat, x: math.F pe):   op k x      => insn x;
 ///
+/// ## Addresses
+///
+/// ### Addr
+///
+/// A memory operand `disp + base + (index << scale)`; the `Bool` states whether it has an index.
+/// It is no value and occupies no register of its own; only memory instructions and those that compute an address take one.
+/// A backend prints the forms that its instructions encode, which its rules guarantee.
+///
+axm Addr: Bool → *;
+///
+/// ### Base
+///
+/// An address `disp + base` without an index.
+///
+anx let Base = Addr ff;
+///
+/// ### Index
+///
+/// An address `disp + base + (index << scale)`.
+///
+anx let Index = Addr tt;
+///
+/// ### addr
+///
+/// `addr (disp, base)` addresses `disp + base`; a literal `0I64` as `base` means there is none.
+///
+axm addr: [disp: I64, base: I64] → Base;
+///
+/// ### index
+///
+/// `index a (i, scale)` addresses `a + (i << scale)`.
+/// An address has at most one index.
+///
+axm index: Base → [index: I64, scale: I2] → Index;
+///
+/// These lets name the scales.
+///
+anx let scale_1 = 0I2;
+anx let scale_2 = 1I2;
+anx let scale_4 = 2I2;
+anx let scale_8 = 3I2;
+///
 /// ## Instruction Selection
 ///
 /// ### lit

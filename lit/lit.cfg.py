@@ -79,9 +79,33 @@ else:
         config.available_features.add('x86_64-linux')
     elif sys.platform in ('linux', 'darwin') and machine in ('aarch64', 'arm64'):
         native = 'arm'
+
+# Opt-in: `--param qemu=arm` runs the native legs on the `arm` backend under `qemu-aarch64` on any host.
+# They link with clang and lld against the freestanding `qemu_rt.c`, so no AArch64 sysroot is needed; a leg that needs libm is `%if native-libm`.
+qemu = lit_config.params.get('qemu')
+if qemu:
+    import shutil
+    if qemu != 'arm':
+        lit_config.fatal(f"qemu expects 'arm', got '{qemu}'")
+    if not getattr(config, 'x86', True):
+        lit_config.fatal('qemu needs the native backends')
+    tools = {t: shutil.which(t) for t in ('qemu-aarch64', 'clang', 'ld.lld')}
+    if missing := [t for t, path in tools.items() if not path]:
+        lit_config.fatal(f"qemu=arm needs {', '.join(missing)} on the PATH")
+    os.makedirs(config.test_exec_root, exist_ok=True)
+    rt = os.path.join(config.test_exec_root, 'qemu_rt.o')
+    target = ['clang', '--target=aarch64-linux-gnu']
+    subprocess.run(target + ['-ffreestanding', '-fno-builtin', '-O1', '-c', os.path.join(config.my_src_root, 'lit', 'qemu_rt.c'), '-o', rt], check=True)
+    native = 'arm'
+    config.available_features.add('qemu')
+    # `%if` is resolved first, so a native leg's command follows lit's `%dbg(RUN: at line n)`; lit escapes backslashes in replacements.
+    config.substitutions.insert(0, (r'(?<=\))\s*clang %t\.s(?= .*-o %t\.native)', ' ' + ' '.join(target + ['-nostdlib', '-static', '-fuse-ld=lld', rt, '%t.s'])))
+    config.substitutions.insert(0, (r'(?<=\))\s*%t\.native', f" {tools['qemu-aarch64']} %t.native"))
 if native:
     config.available_features.add('native')
     config.substitutions.append(('%native', native))
+    if not qemu:
+        config.available_features.add('native-libm')
 
 # `--param <backend>_k=<n>` (`x86_k`, `arm_k`) compiles every `-p <backend> … -X <backend>:o=` run with `-X <backend>:k=<n>`, so the expected exit codes check the spiller at small k.
 # On a host whose native backend it is, this includes the `%native` spelling of the shared backend tests.

@@ -245,6 +245,18 @@ scripts/mach_ksweep.sh -k 3 regex/    # one k, some tests
 
 Keep `-p x86 -X x86:o=` or `-p %native -X %native:o=` adjacent in new RUN lines so the parameter finds them.
 
+### AArch64 under QEMU {#qemu}
+
+The native legs of the shared backend tests (`%if native %{ … %}`) run on the host's backend.
+`--param qemu=arm` runs them on `arm` instead, on any host, under `qemu-aarch64`; it is off by default and needs `qemu-aarch64` (user mode), `clang`, and `ld.lld`, but no AArch64 sysroot:
+
+```sh
+scripts/lit.sh --param qemu=arm                    # the whole suite, native legs on arm
+scripts/mach_ksweep.sh --qemu -k "3 4"             # arm at small k
+```
+
+The legs link statically against the freestanding `lit/qemu_rt.c` (`_start`, `strlen`, `atoi`, a bump `malloc`), so a leg that needs libm is `%if native-libm` and is skipped there.
+
 ### Claude Code Skills {#skills}
 
 `.claude/skills/` holds project skills for [Claude Code](https://claude.com/claude-code) that encode the workflows above; invoke them as `/<name>` or let the agent pick them up:

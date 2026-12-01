@@ -11,7 +11,6 @@ public:
 
     u32 cost(const App* insn, size_t arch) const final;
     std::optional<size_t> tied(const App* insn) const final;
-    std::optional<mach::rules::Want> classify(const Def* type) const final;
     Catalog catalog() const final;
     bool is_reg(u8 reg, std::string_view llvm) const final;
 };

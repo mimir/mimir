@@ -16,5 +16,5 @@ extern lam f (m: mem.M 0, p q i: I64): [mem.M 0, I8] =
     (m, core.wrap.add 0 (x, y));
 
 // CHECK-NOT: x86.add @ 0
-// CHECK-COUNT-2: x86.addr (4I32,
+// CHECK-COUNT-2: mach.addr (4I64,
 // CHECK-NOT: x86.add @ 0

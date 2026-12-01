@@ -194,9 +194,10 @@ std::string Emitter::imm(const Def* lit, u64 w) const {
 }
 
 std::string Emitter::addr(const Def* a) const {
-    auto ix           = Axm::isa<x86::index>(a);
-    auto [disp, base] = Axm::as<x86::addr>(ix ? ix->decurry()->arg() : a)->args<2>();
-    auto d            = std::bit_cast<int32_t>(u32(nat(disp)));
+    auto ix           = Axm::isa<mach::index>(a);
+    auto [disp, base] = Axm::as<mach::addr>(ix ? ix->decurry()->arg() : a)->args<2>();
+    auto d            = std::bit_cast<s64>(u64(nat(disp)));
+    if (!fits_i32(d)) disp->blame("{} backend: displacement `{}` does not fit 32 bits", backend(), disp).bail();
     if (auto l = Lit::isa<u64>(base); l && *l != 0)
         base->blame("{} backend: literal base `{}`", backend(), base).bail();
     auto has_base = !Lit::isa(base);

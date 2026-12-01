@@ -88,7 +88,15 @@ private:
     std::array<const mach::Opcode*, N> opcodes(flags_t id, std::string_view form, u64 w) const;
     const mach::Opcode& opcode(flags_t id, std::string_view form, u64 w) const { return *opcodes(id, form, w)[0]; }
     /// Prints @p op with its outputs and then its inputs @p ops; a register's name is that of its operand kind.
-    void print(const mach::Opcode& op, std::initializer_list<Operand> ops);
+    void print(const mach::Opcode& op, fe::View<Operand> ops);
+    void print(const mach::Opcode& op, std::initializer_list<Operand> ops) {
+        print(op, fe::View<Operand>(ops.begin(), ops.size()));
+    }
+    /// Appends the operands of the address @p a of an access of @p bytes bytes to @p ops and yields the suffix of its
+    /// form: `""` for `[base, #off]` as `ldr`/`str`, `u` for it as `ldur`/`stur`, and `x` for `[base, i, lsl #s]`.
+    std::string_view address(const Def* a, u64 bytes, std::vector<Operand>& ops);
+    /// Prints the load or store @p id of @p w bits in the form @p form from @p first and the operands of @p addr.
+    void mem(flags_t id, std::string_view form, u64 w, Operand first, const Def* addr);
 
     /// The register of the operand @p def; a literal goes into @p scratch.
     size_t operand(const Def* def, size_t scratch);
@@ -157,8 +165,7 @@ std::array<const mach::Opcode*, N> Emitter::opcodes(flags_t id, std::string_view
     return res;
 }
 
-void Emitter::print(const mach::Opcode& op, std::initializer_list<Operand> ops) {
-    auto os = fe::View<Operand>(ops.begin(), ops.size());
+void Emitter::print(const mach::Opcode& op, fe::View<Operand> os) {
     assert(os.size() == mach::operands(op).size());
     auto fixed = [&](size_t i, std::string_view w) {
         auto n = std::stoull(std::string(w.substr(1)));
@@ -171,6 +178,8 @@ void Emitter::print(const mach::Opcode& op, std::initializer_list<Operand> ops) 
         auto n = std::get<Imm>(os[i]).val;
         if (kind == "ccode") return std::string(ccs[n]);
         if (kind == "inv_ccode") return std::string(ccs[n ^ 1]);
+        if (kind.starts_with("ro_Xextend")) return std::format("lsl #{}", n);
+        if (kind == "simm9") return std::format("#{}", std::bit_cast<s64>(n));
         return std::format("#{}", n);
     };
     line("{}", mach::print(op, insn::aliases, fixed, text));
@@ -202,7 +211,9 @@ void Emitter::mov_int(size_t dst, u64 val) {
     auto first = u64(0);
     while (first + 1 != n && chunk(first) == skip)
         ++first;
-    auto c = chunk(first);
+    auto c    = chunk(first);
+    auto more = std::ranges::count_if(std::views::iota(first + 1, n), [&](u64 i) { return chunk(i) != skip; });
+    if (more != 0 && fits_mask(val, w)) return print(opcode(Annex::Base<mov>, "rl", w), {dst, Zr, Imm{val}});
     print(opcode(Annex::Base<mov>, inv ? "rn" : "ri", w), {dst, Imm{inv ? ~c & 0xffff : c}, shift(first)});
     for (auto i = first + 1; i != n; ++i)
         if (chunk(i) != skip) print(*opcodes<2>(Annex::Base<mov>, "rk", w)[1], {dst, dst, Imm{chunk(i)}, shift(i)});
@@ -213,20 +224,21 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     auto id              = axm->base();
     auto imm             = [](u64 n) { return Imm{n}; };
 
-    // A literal second operand below @p limit is an immediate.
-    auto binary = [&](u64 limit) {
+    // A literal second operand that @p fits is an immediate.
+    auto binary = [&](auto fits) {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());
         auto ra     = operand(a, Scratch2);
-        if (auto l = Lit::isa<u64>(b); l && *l < limit) return print(opcode(id, "ri", w), {def_reg(res), ra, imm(*l)});
+        if (Lit::isa(b) && fits(b)) return print(opcode(id, "ri", w), {def_reg(res), ra, imm(Lit::as<u64>(b))});
         print(opcode(id, "rr", w), {def_reg(res), ra, operand(b, Lit::isa(a) ? Scratch : Scratch2)});
     };
+    auto none = [](const Def*) { return false; };
     // A shift by a literal is a bitfield move of the register's 32 or 64 bits.
     auto shift = [&]() {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());
         auto l      = Lit::isa<u64>(b);
-        if (!l || *l >= w) return binary(0);
+        if (!l || *l >= w) return binary(none);
         auto n   = *l;
         auto rw  = w <= 32 ? u64(32) : u64(64);
         auto& op = opcode(id, "ri", w);
@@ -237,12 +249,11 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     constexpr u64 Imm12 = 4096;
 
     if (id == Annex::Base<add> || id == Annex::Base<sub>)
-        binary(Imm12);
-    else if (id == Annex::Base<and_> || id == Annex::Base<or_> || id == Annex::Base<xor_> || id == Annex::Base<udiv>
-             || id == Annex::Base<sdiv>)
-        binary(0);
-    else if (id == Annex::Base<eon>)
-        binary(0);
+        binary(fits_imm);
+    else if (id == Annex::Base<and_> || id == Annex::Base<or_> || id == Annex::Base<xor_>)
+        binary([](const Def* l) { return fits_mask(l); });
+    else if (id == Annex::Base<udiv> || id == Annex::Base<sdiv> || id == Annex::Base<eon>)
+        binary(none);
     else if (id == Annex::Base<mvn>)
         print(opcode(id, "rr", width(res->type())), {def_reg(res), Zr, use_reg(x)});
     else if (id == Annex::Base<mul>) {
@@ -330,18 +341,42 @@ void Emitter::step(const App* app) {
         auto [_, p] = app->args<2>();
         auto res    = app->proj(2, 1);
         auto id     = app->axm()->base();
-        print(opcode(id, "rm", width(res->type())), {def_reg(res), use_reg(p), Imm{0}});
-        return;
+        return mem(id, "rm", width(res->type()), def_reg(res), p);
     }
 
     if (Axm::isa<store>(app) || Axm::isa<fstore>(app)) {
         auto [_, p, v] = app->args<3>();
         auto id        = app->axm()->base();
-        print(opcode(id, "mr", width(v->type())), {operand(v, Scratch2), use_reg(p), Imm{0}});
-        return;
+        return mem(id, "mr", width(v->type()), operand(v, Scratch2), p);
     }
 
     app->blame("{} backend: cannot emit `{}`", backend(), app).bail();
+}
+
+std::string_view Emitter::address(const Def* a, u64 bytes, std::vector<Operand>& ops) {
+    auto ix           = Axm::isa<mach::index>(a);
+    auto [disp, base] = Axm::as<mach::addr>(ix ? ix->decurry()->arg() : a)->args<2>();
+    auto d            = std::bit_cast<s64>(Lit::as<u64>(disp));
+    ops.emplace_back(use_reg(base));
+    if (ix) {
+        auto [i, scale] = ix->args<2>();
+        auto s          = Lit::as<u64>(scale);
+        if (d != 0 || (s != 0 && u64(1) << s != bytes))
+            a->blame("{} backend: AArch64 has no address `{}` for {} bytes", backend(), a, bytes).bail();
+        ops.emplace_back(use_reg(i));
+        ops.emplace_back(Imm{s});
+        return "x";
+    }
+    ops.emplace_back(Imm{u64(d)});
+    if (d >= 0 && d % s64(bytes) == 0 && d / s64(bytes) < 4096) return "";
+    if (!fits_disp(bytes, d)) a->blame("{} backend: offset {} does not fit a load or store", backend(), d).bail();
+    return "u";
+}
+
+void Emitter::mem(flags_t id, std::string_view form, u64 w, Operand first, const Def* addr) {
+    auto ops    = std::vector<Operand>{first};
+    auto suffix = address(addr, std::max<u64>(w / 8, 1), ops);
+    print(opcode(id, std::format("{}{}", form, suffix), w), ops);
 }
 
 void Emitter::slot_addr(size_t dst, size_t first, size_t) {

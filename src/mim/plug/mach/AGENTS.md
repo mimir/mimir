@@ -1,8 +1,8 @@
 # mach
 
-- The plugin `mach` is everything target-independent of the native backends `x86` and `arm`: the axioms `Flags`, `Spill`, `in`, `sched`, `slot`, `load`, `store`, `spill`, `reload`, the float format checks `fpe`/`fok`, the float rule types and the families `farith`/`funary`, the isel guard `lit`, and the phases `libcall`, `legalize`, `schedule`, `close`, `regalloc`, `spilling`, `constrain`, and `live`; besides `Liveness`, `ISel`, the bases `Emitter`/`AsmEmit`, `mach::Gen`, and `mach::Target`.
+- The plugin `mach` is everything target-independent of the native backends `x86` and `arm`: the axioms `Flags`, `Spill`, `in`, `sched`, `slot`, `load`, `store`, `spill`, `reload`, the float format checks `fpe`/`fok`, the float rule types and the families `farith`/`funary`, the addresses `Addr`/`addr`/`index`, the isel guard `lit`, and the phases `libcall`, `legalize`, `schedule`, `close`, `regalloc`, `spilling`, `constrain`, and `live`; besides `Liveness`, `ISel`, the bases `Emitter`/`AsmEmit`, `mach::Gen`, and `mach::Target`.
 - Its code sees `core`, `mem`, and `mach` directly; there is no flag table of annexes in the Target.
-  A backend's Target only adds its instructions (`is_machine_insn`, `is_mem_insn`, `is_removable`), the negation of its condition codes (`negate_cc`), its register file, ABI, `constraint`, `untie`, and `fits_imm`.
+  A backend's Target only adds its instructions (`is_machine_insn`, `is_mem_insn`, `is_removable`), the negation of its condition codes (`negate_cc`), its register file, ABI, `constraint`, `untie`, `fits_imm`, and `fits_mask`.
 - Plugins never link each other, so whatever a backend derives from or instantiates is header-only, and the longer parts are compiled once into `libmim_mach` and reached via `GET_FUN_PTR`, as `ll::Emitter` does: `mim_mach_emit` (the control flow behind `Emitter::emit`, which owns the `Liveness`), `mim_mach_isel` (the factory behind `hook_isel`), and `mim_mach_gen` (behind `<backend>_isel.gen`, which needs `core`/`math`/`refly`; it also writes the backend's machine facts from its isel plugin's family `facts` to `insn_table.h`, see `facts.h`).
   Keep `Liveness` out of the `Emitter` class: its constructor lives in `libmim_mach`, which a backend cannot link.
 - `hook` constructs a phase with `Target::of(driver)`, the one loaded backend's Target, including the backends' `emit`; the phases read their `-X` arguments as the backend's (`-X x86:k=3`).
@@ -15,6 +15,11 @@
   It also sets every filter to `ff`: a later rewrite would otherwise inline a `tt`-filtered block into such a wrapper and give that block's targets a second predecessor.
 - `zext d v` is a view like `in`: no instruction, no register of its own, a use of `v`; `Target::strip`/`unview` see through it, `Constraint::ops` are its `v`, and `Emitter::use_reg` reads `v`'s register.
   It is sound only where every register copy, spill, and reload moves all 64 bits, which the emitters do; a backend that moves less must not produce it.
+- An address `mach.addr (disp, base)` or `mach.index a (i, scale)` is the union of the forms that x86 and AArch64 encode, like LLVM's `AddrMode`; a backend's rules build only the forms its instructions take, and its emitter rejects the rest.
+  It is no instruction (`Target::is_machine_insn`), and liveness, spilling, and coloring see its registers as uses of the instruction that takes it.
+  x86 covers it as the non-terminals `Base`/`Index`/`Addr` independently of its consumer; `arm` matches it inside each load and store rule, since what AArch64 encodes depends on the access size.
+- A guard atom of the backend's plugin (`arm.disp`) is a runtime guard: `gen` turns the meta variables it mentions into `Want::Lit` and writes it as `rules::Rewrite::check`, which `ISel::append` builds on the matched literals and keeps the match only if the backend's normalizer yields `tt`.
+  `imm` and `lit` stay compile-time wants, since `fits_imm` needs no term.
 - After `legalize`, no `core.Ptr` is left: pointers are `I64` and memory goes through `load`/`store`, which isel must replace (`Target::is_lowered`).
 - After `mach.close`, every join is closed over its values, and every other block has a single predecessor and is nested in it, so liveness is one sweep over each tree of nested blocks; don't build analyses that propagate values across jumps.
   `mach.close` is the one place that computes liveness to a fixed point; a later phase that adds blocks must keep them closed or give them a single predecessor.

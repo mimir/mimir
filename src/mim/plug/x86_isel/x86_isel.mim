@@ -31,9 +31,9 @@ axm imm: {s: Nat} → Idx s → Bool, normalize_imm;
 /// ### addr
 ///
 /// The address `p` as an address operand.
-/// isel picks its form, `x86.Base` or `x86.Index`, and the builder infers which.
+/// isel picks its form, `mach.Base` or `mach.Index`, and the builder infers which.
 ///
-axm addr: I64 → x86.Base;
+axm addr: I64 → mach.Base;
 ///
 /// ### reg_imm
 ///
@@ -367,18 +367,18 @@ rule scale (op: Nat → {s: Nat} → «2; Idx s» → Idx s, k: I64, sc: I2) (n:
 /// ### Non-Terminals
 ///
 /// A rule whose lhs is all of its meta variables converts between non-terminals; isel chains them.
-/// `x86.addr` and `x86.lea` normalize away what a literal makes trivial.
+/// `x86.absolute` and `x86.lea` normalize away what a literal makes trivial.
 /// A literal converts by `mach.lit`: into an absolute address for free, else into a register first; the builder of `mov` takes any size.
 /// A register becomes Zx by `zero`, and Zx a register for free; a load and `mov` yield Zx, as `x86.emit` zero-extends them.
 ///
-rule base (x: I64): x                 => x86.addr (0I32, x);
-rule abs  (x: I64): x when mach.lit x => x86.addr (0I32, x);
+rule base (x: I64): x                 => mach.addr (0I64, x);
+rule abs  (x: I64): x when mach.lit x => x86.absolute x;
 rule mov  (x: I64): x when mach.lit x => x86.mov x;
 rule movz (x: I64): x when mach.lit x => zx (x86.mov x);
 rule fmov (pe: «2; Nat») (x: math.F pe): x when mach.lit x => x86.fmov x;
-rule lea (i: Bool) (a: x86.Addr i): a => x86.lea a;
-rule scale1 (i: I64): i => (i, x86.scale_1);
-rule unscale (s: [I64, I2]): s => x86.lea (x86.index (x86.addr (0I32, 0I64)) s);
+rule lea (i: Bool) (a: mach.Addr i): a => x86.lea a;
+rule scale1 (i: I64): i => (i, mach.scale_1);
+rule unscale (s: [I64, I2]): s => x86.lea (mach.index (mach.addr (0I64, 0I64)) s);
 rule zero (s: Nat) (x: Idx s): x => zx (x86.zero x);
 rule unzx (s: Nat) (x: Idx s): zx x => x;
 ///
@@ -418,10 +418,10 @@ anx let arithmetic = (
 ///
 /// A closed rule is an annex of its own, so the address forms follow `arithmetic` to lose a tie against its `add`.
 ///
-rule index_disp (m n: Nat, p i c: I64): core.wrap.add n (core.wrap.add m (p, i), c) when imm c => x86.index (x86.addr (core.conv.u i32 c, p)) (scaled i);
-rule base_index (m n: Nat, p x i: I64): core.wrap.add n (p, core.wrap.add m (x, i))            => x86.index (x86.addr (0I32, x86.lea (x86.index (x86.addr (0I32, p)) (x, x86.scale_1)))) (scaled i);
-rule disp       (m: Nat, p c: I64):     core.wrap.add m (p, c)                      when imm c => x86.addr (core.conv.u i32 c, p);
-rule index      (m: Nat, p i: I64):     core.wrap.add m (p, i)                                 => x86.index (x86.addr (0I32, p)) (scaled i);
+rule index_disp (m n: Nat, p i c: I64): core.wrap.add n (core.wrap.add m (p, i), c) when imm c => mach.index (mach.addr (c, p)) (scaled i);
+rule base_index (m n: Nat, p x i: I64): core.wrap.add n (p, core.wrap.add m (x, i))            => mach.index (mach.addr (0I64, x86.lea (mach.index (mach.addr (0I64, p)) (x, mach.scale_1)))) (scaled i);
+rule disp       (m: Nat, p c: I64):     core.wrap.add m (p, c)                      when imm c => mach.addr (c, p);
+rule index      (m: Nat, p i: I64):     core.wrap.add m (p, i)                                 => mach.index (mach.addr (0I64, p)) (scaled i);
 anx let compares = icmps;
 anx let division = (
     udiv8 (core.div.udiv, 0_2), div (core.div.udiv, x86.div, 0_2),
@@ -431,8 +431,8 @@ anx let division = (
     rem8, rem16, rem32, rem64);
 anx let nonterminals = (base, abs, mov, fmov math.f32, fmov math.f64, lea ff, lea tt, scale1, unscale, movz, zero i8, unzx i8);
 anx let addresses = (
-    scale (core.wrap.mul, 2I64, x86.scale_2), scale (core.wrap.mul, 4I64, x86.scale_4), scale (core.wrap.mul, 8I64, x86.scale_8),
-    scale (core.wrap.shl, 1I64, x86.scale_2), scale (core.wrap.shl, 2I64, x86.scale_4), scale (core.wrap.shl, 3I64, x86.scale_8),
+    scale (core.wrap.mul, 2I64, mach.scale_2), scale (core.wrap.mul, 4I64, mach.scale_4), scale (core.wrap.mul, 8I64, mach.scale_8),
+    scale (core.wrap.shl, 1I64, mach.scale_2), scale (core.wrap.shl, 2I64, mach.scale_4), scale (core.wrap.shl, 3I64, mach.scale_8),
     index_disp, base_index, disp, index);
 ///
 /// `imul` has no `op m, r` form.

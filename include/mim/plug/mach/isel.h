@@ -95,6 +95,7 @@ private:
     bool literal(const Def* def, Want want) const {
         if (!Lit::isa(def)) return false;
         if (want == Want::Log2) return std::has_single_bit(Lit::as<u64>(def));
+        if (want == Want::Mask) return target_.fits_mask(def);
         return want == Want::Sh || target_.fits_imm(def);
     }
     Want resolve(const Def* def, Want want) const;

@@ -21,6 +21,7 @@ Gen::Gen(World& world, flags_t annex)
                     .reg_imm  = Annex::base<reg_imm>(),
                     .reg_sh   = Annex::base<reg_sh>(),
                     .log2     = Annex::base<log2>(),
+                    .reg_mask = Annex::base<reg_mask>(),
                     .zx       = Annex::base<zx>(),
                     .imm      = Annex::base<imm>(),
                     .lit      = Annex::base<mach::lit>(),
@@ -56,16 +57,16 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         return opcode_cost(names, arch);
     };
     auto res_w = width(value(insn->type()));
-    // An operand under `reg_imm` or `reg_sh` becomes an immediate where isel finds a literal that fits; one under
-    // `log2` always does.
+    // A marked operand becomes an immediate where isel finds a literal that fits, one under `log2` always.
     auto binary = [&](u64 w) {
         auto b = insn->arg(2, 1);
         if (Lit::isa(b) || Axm::isa<log2>(b)) return of("ri", w);
         auto res = of("rr", w);
-        return Axm::isa<reg_imm>(b) || Axm::isa<reg_sh>(b) ? std::min(res, of("ri", w)) : res;
+        return Axm::isa<reg_imm>(b) || Axm::isa<reg_sh>(b) || Axm::isa<reg_mask>(b) ? std::min(res, of("ri", w)) : res;
     };
 
-    if (base == Annex::Base<arm::add> || base == Annex::Base<arm::sub> || base == Annex::Base<arm::shl>
+    if (base == Annex::Base<arm::add> || base == Annex::Base<arm::sub> || base == Annex::Base<arm::and_>
+        || base == Annex::Base<arm::or_> || base == Annex::Base<arm::xor_> || base == Annex::Base<arm::shl>
         || base == Annex::Base<arm::shr> || base == Annex::Base<arm::sar>)
         return binary(res_w);
     if (base == Annex::Base<arm::cmp>) return binary(width(insn->arg(2, 0)->type()));
@@ -74,9 +75,12 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     if (base == Annex::Base<arm::sext>) return of(std::format("bf{}", res_w), width(insn->arg()->type()));
     if (base == Annex::Base<arm::zero>) return of("bf", res_w);
     if (base == Annex::Base<arm::cc>) return of("rr", 8);
-    if (base == Annex::Base<arm::load> || base == Annex::Base<arm::fload>) return of("rm", res_w);
+    // An offset that `ldr`/`str` do not encode is one that `ldur`/`stur` do, which cost the same.
+    auto x = [](const Def* addr) { return Axm::isa<mach::index>(addr) ? "x" : ""; };
+    if (base == Annex::Base<arm::load> || base == Annex::Base<arm::fload>)
+        return of(std::format("rm{}", x(insn->arg(2, 1))), res_w);
     if (base == Annex::Base<arm::store> || base == Annex::Base<arm::fstore>)
-        return of("mr", width(insn->arg(3, 2)->type()));
+        return of(std::format("mr{}", x(insn->arg(3, 1))), width(insn->arg(3, 2)->type()));
     if (base == Annex::Base<arm::fcmp>) return of("rr", width(insn->arg(2, 0)->type()));
     if (base == Annex::Base<arm::fmov>) return of("ri", res_w);
     if (base == Annex::Base<arm::i2f> || base == Annex::Base<arm::u2f> || base == Annex::Base<arm::f2i>

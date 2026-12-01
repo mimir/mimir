@@ -57,8 +57,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         return res;
     };
     auto of = [&](std::string_view form, u64 w) { return opcode_cost(names(base, form, w), arch); };
-    // An operand under `reg_imm` or `reg_sh` becomes an immediate where isel finds a literal that fits; one under
-    // `log2` always does.
+    // A marked operand becomes an immediate where isel finds a literal that fits, one under `log2` always.
     auto either = [&](flags_t id, std::string_view reg, std::string_view imm, u64 w, const Def* b) {
         if (Lit::isa(b) || Axm::isa<log2>(b)) return opcode_cost(names(id, imm, w), arch);
         auto res = opcode_cost(names(id, reg, w), arch);
@@ -72,7 +71,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
                          : insn->type());
     };
 
-    if (Axm::isa<x86::Addr>(insn->type()) || base == Annex::Base<x86::index> || base == Annex::Base<mach::slot>)
+    if (Axm::isa<mach::Addr>(insn->type()) || base == Annex::Base<mach::index> || base == Annex::Base<mach::slot>)
         return 0;
     if (base == Annex::Base<x86::rm>) {
         auto [_, a, p] = insn->args<3>();
@@ -142,15 +141,6 @@ bool Gen::is_reg(u8 reg, std::string_view llvm) const {
     }};
     // clang-format on
     return reg < names.size() && std::ranges::contains(names[reg], llvm);
-}
-
-/// An `x86.Addr i` is a Base, an Index, or, for a dynamic `i`, either.
-std::optional<Want> Gen::classify(const Def* type) const {
-    if (auto addr = Axm::isa<x86::Addr>(type)) {
-        auto i = Lit::isa(addr->arg());
-        return !i ? Want::Addr : *i ? Want::Index : Want::Base;
-    }
-    return {};
 }
 
 } // namespace mim::plug::x86_isel

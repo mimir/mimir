@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 
 #include <mim/plug/core/core.h>
 #include <mim/plug/mach/mach.h>
@@ -51,6 +52,33 @@ constexpr bool caller_saved_fpr(size_t r) { return r < encoding(fpr::d8) || r > 
 template<class Sel>
 constexpr flags_t cc_to(cc c) {
     return Annex::Base<Sel> | Annex::flags2sub(std::to_underlying(c));
+}
+
+/// Does `[base, #off]` address @p bytes bytes, as `ldr`/`str` or as `ldur`/`stur`?
+constexpr bool fits_disp(u64 bytes, s64 off) {
+    return (off >= 0 && off % s64(bytes) == 0 && off / s64(bytes) < 4096) || (-256 <= off && off < 256);
+}
+
+/// Is @p val in a register of @p bits bits, 32 or 64, the bitmask immediate of `and`, `orr`, and `eor`: a rotated run
+/// of ones, repeated in elements of 2 to 64 bits?
+constexpr bool fits_mask(u64 val, u64 bits) {
+    if (bits == 32) val = (val & 0xffffffff) | (val << 32);
+    if (val == 0 || val == ~u64(0)) return false;
+    auto size = u64(64);
+    for (; size > 2; size /= 2)
+        if (auto half = size / 2, mask = (u64(1) << half) - 1; (val & mask) != (val >> half & mask)) break;
+    auto mask = size == 64 ? ~u64(0) : (u64(1) << size) - 1;
+    auto elt  = val & mask;
+    auto rot  = (elt >> 1 | elt << (size - 1)) & mask;
+    return std::popcount(elt ^ rot) == 2;
+}
+static_assert(fits_mask(1, 32) && fits_mask(0xff, 32) && fits_mask(0xffffffff, 64)
+              && fits_mask(0x5555555555555555, 64));
+static_assert(!fits_mask(0, 32) && !fits_mask(0xffffffff, 32) && !fits_mask(5, 64) && !fits_mask(0x1234, 64));
+
+/// Is the literal @p lit the bitmask immediate of `and`, `orr`, and `eor` in its `w` or `x` register?
+inline bool fits_mask(const Def* lit) {
+    return fits_mask(Lit::as<u64>(lit), Idx::size2bitwidth(Idx::isa(lit->type())) <= 32 ? 32 : 64);
 }
 
 /// Is the literal @p lit the 12-bit immediate of `add`, `sub`, and `cmp`?

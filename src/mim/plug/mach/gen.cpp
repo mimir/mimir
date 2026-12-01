@@ -208,12 +208,15 @@ private:
         u32 mapped; ///< The memory Extract the rhs replaces, or `u32(-1)`.
         u32 tied;   ///< The meta variables that a two-address instruction of the rhs overwrites.
         std::vector<Meta> metas;
+        std::vector<u32> checks; ///< The guard atoms of the backend, which isel evaluates.
     };
 
     void family(Lam*);
     void add(const Rule*, const Var* param = nullptr);
     std::vector<Meta> metas(const Rule*);
     void guard(const Def*, std::vector<Meta>&);
+    /// The guard atoms of the current rule that only the backend's normalizers decide.
+    std::vector<const Def*> checks_;
     u32 node(const Def*);
     u32 node_(const Def*);
     u32 make(Node, std::string comment = {});
@@ -266,8 +269,17 @@ private:
     friend std::string sig(const Table&, u32, const std::vector<Meta>&, bool);
 };
 
+/// A `mach.Addr i` is a Base, an Index, or, for a dynamic `i`, either.
+std::optional<Want> address(const Def* type) {
+    if (auto addr = Axm::isa<mach::Addr>(type)) {
+        auto i = Lit::isa(addr->arg());
+        return !i ? Want::Addr : *i ? Want::Index : Want::Base;
+    }
+    return {};
+}
+
 Want Table::classify(const Def* type) const {
-    if (auto want = gen_.classify(type)) return *want;
+    if (auto want = address(type)) return *want;
     if (math::isa_f(type)) return Want::FReg;
     auto& w = type->world();
     if (type == w.sigma({w.type_i64(), w.type_i2()})) return Want::Scaled;
@@ -414,7 +426,10 @@ void Table::add(const Rule* rule, const Var* param) {
                                    .rhs    = node(rule->rhs()),
                                    .mapped = mapped,
                                    .tied   = tied(rule->rhs()),
-                                   .metas  = metas(rule)});
+                                   .metas  = metas(rule),
+                                   .checks = {}});
+    for (auto c : checks_)
+        rewrites_.back().checks.emplace_back(node(c));
     var_ = nullptr;
 }
 
@@ -457,7 +472,7 @@ std::vector<Table::Meta> Table::metas(const Rule* rule) {
                 want = marked(Want::FReg);
             } else if (type->isa<Nat>() || Axm::isa<core::M>(type) || type->isa<Pi>()) {
                 want = Want::Param;
-            } else if (auto addr = gen_.classify(type)) {
+            } else if (auto addr = address(type)) {
                 want = *addr;
             } else {
                 rule->blame("{}: meta variable `{}` of `{}` has type `{}`, which is no operand", gen_.isel(), meta,
@@ -467,6 +482,7 @@ std::vector<Table::Meta> Table::metas(const Rule* rule) {
         }
         res.emplace_back(want, node(type));
     }
+    checks_.clear();
     guard(rule->guard(), res);
     return res;
 }
@@ -491,12 +507,26 @@ void Table::guard(const Def* g, std::vector<Meta>& metas) {
             .bail();
     };
 
-    if (auto imm = isa_marker(gen_.annexes().imm, g))
+    if (auto imm = isa_marker(gen_.annexes().imm, g)) {
         set(imm->arg(), Want::Reg, Want::Imm);
-    else if (auto lit = isa_marker(gen_.annexes().lit, g))
+    } else if (auto lit = isa_marker(gen_.annexes().lit, g)) {
         set(lit->arg(), Want::Param, Want::Lit);
-    else
-        g->blame("{}: guard `{}` is no conjunction of `imm` and `lit`", gen_.isel(), g).bail();
+    } else if (auto [axm, curry, _] = Axm::get(g); axm && curry == 0 && axm->plugin() == gen_.backend_id()) {
+        // The backend's normalizer decides it once isel has bound its meta variables to literals.
+        auto any = false;
+        for (size_t i = 0; i != num_metas(); ++i)
+            if (uses(g, metas_[i], var_)) {
+                if (metas[i].want != Want::Param && metas[i].want != Want::Reg && metas[i].want != Want::Lit)
+                    g->blame("{}: guard `{}` constrains `{}`, which is no operand", gen_.isel(), g, metas_[i]).bail();
+                metas[i].want = Want::Lit;
+                any           = true;
+            }
+        if (!any) g->blame("{}: guard `{}` constrains no meta variable", gen_.isel(), g).bail();
+        checks_.emplace_back(g);
+    } else {
+        g->blame("{}: guard `{}` is no conjunction of `imm`, `lit`, and atoms of `{}`", gen_.isel(), g, gen_.backend())
+            .bail();
+    }
 }
 
 u32 Table::node(const Def* def) {
@@ -519,6 +549,7 @@ u32 Table::node_(const Def* def) {
     if (auto ri = isa_marker(a.reg_imm, def)) return widened(ri->arg(), Want::RegImm);
     if (auto rs = isa_marker(a.reg_sh, def)) return widened(rs->arg(), Want::RegSh);
     if (auto l2 = isa_marker(a.log2, def)) return marked(l2->arg(), Want::Log2);
+    if (auto rm = isa_marker(a.reg_mask, def)) return widened(rm->arg(), Want::RegMask);
     if (auto scaled = isa_marker(a.scaled, def)) return marked(scaled->arg(), Want::Scaled);
     if (auto zx = isa_marker(a.zx, def))
         return meta_ids_.contains(zx->arg()) ? marked(zx->arg(), Want::Zx) : node(zx->arg());
@@ -575,6 +606,8 @@ public:
 
     Shape match(size_t id, u32 lhs, std::span<const u32> types);
     void build(u32 rhs);
+    /// Writes `check_{id}`, which builds each of @p atoms and holds if all are `tt`.
+    void check(size_t id, const std::vector<u32>& atoms);
 
 private:
     template<class... Args>
@@ -788,6 +821,17 @@ void Code::match(u32 n, const std::string& e, bool spine) {
     std::unreachable();
 }
 
+void Code::check(size_t id, const std::vector<u32>& atoms) {
+    next_ = 0;
+    built_.clear();
+    std::println(os_, "inline bool check_{}([[maybe_unused]] World& w, [[maybe_unused]] const Def* const* h) {{", id);
+    for (auto a : atoms)
+        line("if ({} != w.lit_tt()) return false;", build_(a));
+    line("return true;");
+    std::println(os_, "}}");
+    std::println(os_);
+}
+
 void Code::build(u32 rhs) {
     next_ = 0;
     built_.clear();
@@ -803,7 +847,7 @@ std::string Code::build_(u32 n) {
     const auto& x = node(n);
     if (x.kind == Kind::Hole) return built_[n] = std::format("h[{}]", x.val);
 
-    // The holes determine the implicit arguments, which may differ from the rule's, e.g. `i` of an `x86.Addr i`.
+    // The holes determine the implicit arguments, which may differ from the rule's, e.g. `i` of a `mach.Addr i`.
     const auto& callee = node(x.kind == Kind::App ? x.ops[0] : n);
     if (x.kind == Kind::App && callee.kind == Kind::App && (u64(callee.val) & Implicit)) {
         auto f   = build_(callee.ops[0]);
@@ -900,6 +944,8 @@ void Table::dump(std::ostream& os) const {
         if (built.emplace(r.rhs).second) code.build(r.rhs);
     for (const auto& c : convs_)
         if (built.emplace(c.rhs).second) code.build(c.rhs);
+    for (size_t i = 0, e = rewrites_.size(); i != e; ++i)
+        if (!rewrites_[i].checks.empty()) code.check(i, rewrites_[i].checks);
 
     std::println(os, "// clang-format off");
     std::println(os, "inline constexpr Want wants[] = {{");
@@ -968,9 +1014,11 @@ void Table::dump(std::ostream& os) const {
                 fe::throwf("{}: `{}` maps the memory of no inner node", gen_.isel(), r.name);
             maps = k + 1;
         }
-        std::println(os, "    {{\"{}\", {}, Ty::{}, &matchers[{}], &build_{}, {}, {}, {:#x}, {:#x}, {:#x}, {}}}, // {}",
+        auto check = r.checks.empty() ? std::string("nullptr") : std::format("&check_{}", i);
+        std::println(os,
+                     "    {{\"{}\", {}, Ty::{}, &matchers[{}], &build_{}, {}, {}, {:#x}, {:#x}, {:#x}, {}, {}}}, // {}",
                      r.name, u128_lit(r.root), name(r.type), ids[i], r.rhs, first, r.metas.size(), swaps,
-                     swaps & ~reg_swaps, r.tied, maps, r.rho);
+                     swaps & ~reg_swaps, r.tied, maps, check, r.rho);
         first += r.metas.size();
     }
     std::println(os, "}};");
@@ -1163,11 +1211,14 @@ std::optional<u64> reg_bits(std::string_view kind) {
 }
 
 /// Is @p kind a memory operand: x86's `i32mem` or the offset `uimm12s4` of AArch64's `[xN, #off]`?
-bool is_mem(std::string_view kind) { return kind.ends_with("mem") || kind.starts_with("uimm12s"); }
+bool is_mem(std::string_view kind) {
+    return kind.ends_with("mem") || kind.starts_with("uimm12s") || kind == "simm9" || kind.starts_with("ro_Xextend");
+}
 
 /// The bits of memory that a memory operand of the kind @p kind accesses, if it says so.
 std::optional<u64> mem_bits(std::string_view kind) {
     if (auto scale = bits(kind, "uimm12s")) return 8 * *scale;
+    if (auto n = bits(kind, "ro_Xextend")) return *n;
     return bits(kind, "i", "mem").or_else([&] { return bits(kind, "f", "mem"); });
 }
 
