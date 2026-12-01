@@ -1,6 +1,6 @@
 #include "mim/plug/x86/target.h"
 
-#include "mim/plug/x86/insn.h"
+#include "mim/plug/x86/facts.h"
 
 namespace mim::plug::x86 {
 
@@ -21,15 +21,8 @@ mach::Constraint Target::constraint(const App* insn) const {
     if (!axm) return res;
     auto id            = axm->base();
     res.clobbers_flags = !insn::keeps_flags(id);
-    if (id == Annex::Base<div> || id == Annex::Base<idiv>) {
-        res.fixed.emplace_back(0, encoding(reg::rax));
-        res.results.emplace_back(0, encoding(reg::rax));
-        res.results.emplace_back(1, encoding(reg::rdx));
-        res.clobbers.emplace_back(encoding(reg::rdx));
-    } else if (id == Annex::Base<shl> || id == Annex::Base<shr> || id == Annex::Base<sar>) {
-        res.fixed.emplace_back(1, encoding(reg::rcx));
-    }
-    res.tied = insn::tied(id);
+    res.tied           = insn::tied(id);
+    insn::fix(id, res);
     std::erase_if(res.fixed, [&](auto fixed) { return Lit::isa(res.ops[fixed.first]); });
     if (res.tied && Lit::isa(res.ops[*res.tied])) res.tied.reset();
     return res;

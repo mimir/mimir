@@ -3,7 +3,7 @@
 - The plugin `mach` is everything target-independent of the native backends `x86` and `arm`: the axioms `Flags`, `Spill`, `in`, `sched`, `slot`, `load`, `store`, `spill`, `reload`, the float format checks `fpe`/`fok`, the float rule types and the families `farith`/`funary`, the isel guard `lit`, and the phases `libcall`, `legalize`, `schedule`, `close`, `regalloc`, `spilling`, `constrain`, and `live`; besides `Liveness`, `ISel`, the bases `Emitter`/`AsmEmit`, `mach::Gen`, and `mach::Target`.
 - Its code sees `core`, `mem`, and `mach` directly; there is no flag table of annexes in the Target.
   A backend's Target only adds its instructions (`is_machine_insn`, `is_mem_insn`, `is_removable`), the negation of its condition codes (`negate_cc`), its register file, ABI, `constraint`, `untie`, and `fits_imm`.
-- Plugins never link each other, so whatever a backend derives from or instantiates is header-only, and the longer parts are compiled once into `libmim_mach` and reached via `GET_FUN_PTR`, as `ll::Emitter` does: `mim_mach_emit` (the control flow behind `Emitter::emit`, which owns the `Liveness`), `mim_mach_isel` (the factory behind `hook_isel`), and `mim_mach_gen` (behind `<backend>_isel.gen`, which needs `core`/`math`/`refly`).
+- Plugins never link each other, so whatever a backend derives from or instantiates is header-only, and the longer parts are compiled once into `libmim_mach` and reached via `GET_FUN_PTR`, as `ll::Emitter` does: `mim_mach_emit` (the control flow behind `Emitter::emit`, which owns the `Liveness`), `mim_mach_isel` (the factory behind `hook_isel`), and `mim_mach_gen` (behind `<backend>_isel.gen`, which needs `core`/`math`/`refly`; it also writes the backend's machine facts from its isel plugin's family `facts` to `insn_table.h`, see `facts.h`).
   Keep `Liveness` out of the `Emitter` class: its constructor lives in `libmim_mach`, which a backend cannot link.
 - `hook` constructs a phase with `Target::of(driver)`, the one loaded backend's Target, including the backends' `emit`; the phases read their `-X` arguments as the backend's (`-X x86:k=3`).
 - `LibCall` (`mach.libcall`) is a `mim::DS2CPS` before `mem.add_mem`: it lifts an operation without an instruction into a call of a bodyless `Cn` named after its C function, typed by the operation's own arguments and result.
@@ -35,7 +35,7 @@
 Each step below stands on its own:
 
 1. Done: `mach::Emitter::insn` tracks the flags for every backend; a `mach.Flags` operand is a use and a `mach.Flags` result a definition, so the one per-instruction fact is `Constraint::clobbers_flags`.
-   x86 states it in `insn::keeps_flags` (`include/mim/plug/x86/insn.h`), arm needs none, since only its flag setters touch the flags; it moves to the backend's `.mim` with the other machine facts (see *Pattern Database* in `../x86/AGENTS.md`).
+   x86 states it in the table `x86_isel.facts.keeps_flags`, arm needs none, since only its flag setters touch the flags (see *Pattern Database* in `../x86/AGENTS.md`).
 2. Done: an unscheduled condition (`Target::is_cond`, an App of the backend on a `mach.Flags`) is the condition of a branch and no instruction, like `in`/`zext`.
    `mach.schedule` leaves a branch's condition unscheduled and puts only its other uses on the chain (`setcc`/`cset`), so liveness, spilling, coloring, layout, and `emit` see the branch use its flags without special cases.
    `negate_cc` stays virtual, since `^1` is no rule (SPARC negates with `^8`); `is_flags` is structural in `mach`.
