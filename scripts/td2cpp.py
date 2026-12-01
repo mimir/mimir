@@ -439,7 +439,7 @@ def tool_version(tool: str) -> str:
 
 
 def cstr(s: str) -> str:
-    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"sv'
 
 
 def write(args, ops: list[Opcode], aliases: list[Alias], llvm_version: str, os):
@@ -455,6 +455,8 @@ def write(args, ops: list[Opcode], aliases: list[Alias], llvm_version: str, os):
     p("#include <mim/plug/mach/catalog.h>")
     p()
     p(f"namespace mim::plug::{args.namespace}::catalog {{")
+    p()
+    p("using namespace std::string_view_literals;")
     p()
     p(f"inline constexpr std::array<std::string_view, {len(archs)}> archs = {{{', '.join(map(cstr, archs))}}};")
     p()

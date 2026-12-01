@@ -1228,7 +1228,7 @@ bool is_flags(std::string_view reg) { return reg == "EFLAGS" || reg == "NZCV"; }
 void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
     auto catalog = gen.catalog();
     auto base    = row.axm->base();
-    auto facts   = lookup(t.facts, base);
+    auto facts   = mach::lookup(t.facts, base);
     for (size_t k = 0; k != 4; ++k) {
         auto w     = u64(8) << k;
         auto names = std::string_view(row.names[k]);
