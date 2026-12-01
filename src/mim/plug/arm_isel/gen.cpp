@@ -23,6 +23,6 @@ Gen::Gen(World& world, flags_t annex)
                     .sizes    = Annex::base<sizes>(),
                 }) {}
 
-u32 Gen::cost(const App* insn) const { return arm::insn::cost(insn); }
+u32 Gen::cost(const App* insn, size_t) const { return arm::insn::cost(insn); }
 
 } // namespace mim::plug::arm_isel

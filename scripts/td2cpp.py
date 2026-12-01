@@ -2,8 +2,8 @@
 """Writes the instruction catalog of a native backend as C++ from LLVM's TableGen description and llvm-mca.
 
 Every opcode that is no pseudo and needs no feature beyond the selected ones becomes one mim::plug::mach::Opcode:
-its operands, tied operand, commutativity, implicit registers, predicates, AT&T asm template, encoding size,
-and its costs per µarch from `llvm-mca --instruction-tables` on a concrete instance of its asm string.
+its operands, tied operand, commutativity, implicit registers, predicates, AT&T asm template, and encoding size;
+the array `costs` holds its costs per µarch, one row per opcode, from `llvm-mca --instruction-tables` on a concrete instance of its asm string.
 Only this script needs the LLVM source tree; the build reads the checked-in output.
 
 Example:
@@ -315,9 +315,8 @@ def write(args, ops: list[Opcode], llvm_version: str, os):
     p()
     p("// clang-format off")
     p(f"inline constexpr std::array<std::string_view, {len(archs)}> archs = {{{', '.join(map(cstr, archs))}}};")
-    p(f"using Opcode = mach::Opcode<{len(archs)}>;")
     p()
-    p(f"inline constexpr std::array<Opcode, {len(ops)}> opcodes = {{{{")
+    p(f"inline constexpr std::array<mach::Opcode, {len(ops)}> opcodes = {{{{")
     for op in ops:
         flags = [
             f
@@ -330,14 +329,11 @@ def write(args, ops: list[Opcode], llvm_version: str, os):
             ]
             if b
         ]
-        cost = ", ".join(
-            "{{{}, {}, {}}}".format(*op.costs[a]) if a in op.costs else "{}" for a in archs
-        )
         fields = [
             cstr(op.name),
             cstr(op.template),
-            cstr(" ".join(k for k, _ in op.outs)),
-            cstr(" ".join(k for k, _ in op.ins)),
+            cstr(" ".join(f"{k}:${n}" for k, n in op.outs)),
+            cstr(" ".join(f"{k}:${n}" for k, n in op.ins)),
             str(op.tied),
             " | ".join(f"mach::OpcodeFlags::{f}" for f in flags) or "mach::OpcodeFlags::None",
             cstr(" ".join(op.defs)),
@@ -345,9 +341,14 @@ def write(args, ops: list[Opcode], llvm_version: str, os):
             cstr(" ".join(op.predicates)),
             cstr(op.assembles_to if op.assembles_to and op.assembles_to != op.name else ""),
             str(op.size),
-            f"{{{{{cost}}}}}",
         ]
         p(f"    {{{', '.join(fields)}}},")
+    p("}};")
+    p()
+    p(f"inline constexpr std::array<mach::Cost, {len(archs)} * {len(ops)}> costs = {{{{")
+    for op in ops:
+        cost = ", ".join("{{{}, {}, {}}}".format(*op.costs[a]) if a in op.costs else "{}" for a in archs)
+        p(f"    {cost}, // {op.name}")
     p("}};")
     p("// clang-format on")
     p()

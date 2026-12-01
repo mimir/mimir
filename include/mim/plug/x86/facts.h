@@ -5,8 +5,8 @@
 #include <mim/plug/mach/facts.h>
 #include <mim/plug/mach/target.h>
 
-#include "mim/plug/x86/insn.h"
 #include "mim/plug/x86/insn_table.h"
+#include "mim/plug/x86/x86.h"
 
 namespace mim::plug::x86::insn {
 
@@ -21,7 +21,7 @@ inline std::optional<size_t> tied(flags_t base) {
 inline std::optional<size_t> tied(const App* app) {
     auto base = app->axm()->base();
     if (base != Annex::Base<rm>) return tied(base);
-    if (tied(op(app)) == 0) return 1;
+    if (tied(x86::op(app)) == 0) return 1;
     return {};
 }
 
@@ -40,7 +40,7 @@ inline bool keeps_flags(flags_t base) {
 /// Does the memory form or memory instruction @p app leave the flags alone?
 inline bool keeps_flags(const App* app) {
     auto base = app->axm()->base();
-    if (base == Annex::Base<rm1>) return op(app) == Annex::Base<movsx>;
+    if (base == Annex::Base<rm1>) return x86::op(app) == Annex::Base<movsx>;
     return base != Annex::Base<rm> && base != Annex::Base<mr> && keeps_flags(base);
 }
 

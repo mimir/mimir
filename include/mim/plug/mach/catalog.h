@@ -1,9 +1,10 @@
 #pragma once
 
-#include <array>
+#include <algorithm>
 #include <string_view>
 
 #include <fe/enum.h>
+#include <fe/span.h>
 
 #include <mim/util/types.h>
 
@@ -37,9 +38,9 @@ template<> struct fe::is_bit_enum<mim::plug::mach::OpcodeFlags> : std::true_type
 
 namespace mim::plug::mach {
 
-/// One opcode of an LLVM target as `scripts/td2cpp.py` writes it to a backend's `catalog.h`.
-/// Operand lists, registers, and predicates are space-separated TableGen names.
-template<size_t NumArchs>
+/// One opcode of an LLVM target as `scripts/td2cpp.py` writes it to a backend's `catalog.h`, whose array `costs` holds
+/// a row with its Cost per µarch of `archs`.
+/// Operand lists are space-separated `kind:$name` pairs, registers and predicates space-separated TableGen names.
 struct Opcode {
     std::string_view name;
     std::string_view asm_string; ///< AT&T, with `$operand` placeholders.
@@ -53,9 +54,14 @@ struct Opcode {
     std::string_view
         assembles_to; ///< The opcode the assembler picks for `asm_string` if another, such as for a CodeGenOnly twin.
     u8 size;          ///< Encoding size in bytes; `0` if the assembler took no instance.
-    std::array<Cost, NumArchs> costs;
 
     constexpr bool is(OpcodeFlags f) const { return fe::has_flag(flags, f); }
 };
+
+/// The Opcode named @p name in the @p opcodes of a catalog, which are sorted by name.
+constexpr const Opcode* lookup(fe::View<Opcode> opcodes, std::string_view name) {
+    auto i = std::ranges::lower_bound(opcodes, name, {}, &Opcode::name);
+    return i != opcodes.end() && i->name == name ? &*i : nullptr;
+}
 
 } // namespace mim::plug::mach

@@ -35,6 +35,9 @@ inline bool fits_imm(std::optional<nat_t> size, nat_t val) {
     return (size && reg_width(*size) < 64) || fits_i32(s64(val));
 }
 
+/// The operation `f` of the memory form `x86.rm f`, `x86.rm1 f`, or `x86.mr f` @p app.
+inline flags_t op(const App* app) { return std::get<0>(Axm::get(app->callee()->as<App>()->arg()))->base(); }
+
 /// Does the literal @p lit fit a sign-extended 32-bit immediate?
 inline bool fits_imm(const Def* lit) { return fits_imm(Idx::isa_lit(lit->type()), *Lit::isa(lit)); }
 

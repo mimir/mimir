@@ -73,7 +73,7 @@ std::optional<flags_t> ISel::root_of(const Def* def) const {
     return {};
 }
 
-pbqp::Cost ISel::conv(Ty from, Want want) const { return cost(table_.chains.conv(from, want)); }
+pbqp::Cost ISel::conv(Ty from, Want want) const { return cost(table_.chains[arch_].conv(from, want)); }
 
 /// The non-terminal of @p def, which is no node: a literal, a floating-point register, or a general-purpose one.
 Ty ISel::leaf_ty(const Def* def) const {
@@ -91,7 +91,7 @@ Want ISel::resolve(const Def* def, Want want) const {
 bool ISel::atomic(const rules::Rewrite& r) const {
     if (r.match->num_covers != 0) return false;
     for (size_t i = 0; i != r.num_metas; ++i)
-        if (auto w = want_of(r, i); !rules::is_param(w) && !table_.chains.total(w)) return false;
+        if (auto w = want_of(r, i); !rules::is_param(w) && !table_.chains[arch_].total(w)) return false;
     return true;
 }
 
@@ -213,6 +213,13 @@ bool ISel::holds(const Alt& alt) {
  */
 
 bool ISel::analyze() {
+    if (auto name = arg_value(args(), "arch")) {
+        auto i = std::ranges::find(table_.archs, *name);
+        if (i == table_.archs.end())
+            fe::throwf("{}: unknown µarch `{}`; `-X {}:arch=` takes {}", target_.name(), *name, target_.name(),
+                       fe::Join(table_.archs, ", "));
+        arch_ = size_t(i - table_.archs.begin());
+    }
     for (auto mut : old_world().externals().muts())
         count(mut);
 
@@ -258,7 +265,7 @@ bool ISel::analyze() {
     for (auto def : nodes) {
         auto costs = pbqp::Costs();
         for (const auto& alt : alts_[def]) {
-            auto c = alt.rule ? pbqp::Cost(alt.rule->cost + alt.copies * rules::Copy) : pbqp::Cost(0);
+            auto c = alt.rule ? pbqp::Cost(table_.cost(*alt.rule, arch_) + alt.copies * rules::Copy) : pbqp::Cost(0);
             for (const auto& d : alt.demands)
                 if (!alts_.contains(key(d.def))) c += d.inner ? pbqp::Cost::inf() : leaf(d.def, d.want);
             costs.emplace_back(c);
@@ -391,9 +398,9 @@ const Def* ISel::convert(const Def* x, Ty from, Want want) {
     if (rules::is_literal(want)) return x;
     auto& w = new_world();
     if (Lit::isa(x) && (from == Ty::Reg || from == Ty::FReg)) from = Ty::Lit;
-    auto to = table_.chains.target(from, want).first;
+    auto to = table_.chains[arch_].target(from, want).first;
     for (auto t = from; t != to;) {
-        auto c     = &table_.conversions[table_.chains.first[size_t(t)][size_t(to)]];
+        auto c     = &table_.conversions[table_.chains[arch_].first[size_t(t)][size_t(to)]];
         auto holes = x->projs(c->arity);
         x          = c->build(w, holes.data());
         t          = c->to;

@@ -145,6 +145,7 @@ private:
 
     const Target& target_;
     const rules::Table& table_;
+    size_t arch_ = 0; ///< The µarch of `table_.archs` whose costs isel minimizes, `-X <backend>:arch=`.
     DefMap<size_t> uses_;
     DefSet counted_;
     DefMap<Alts> alts_;

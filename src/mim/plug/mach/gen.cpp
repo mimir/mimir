@@ -2,6 +2,7 @@
 
 #include <cctype>
 
+#include <algorithm>
 #include <print>
 #include <ranges>
 #include <span>
@@ -146,11 +147,16 @@ private:
     Ty nonterminal(const Rule* rule, const Def* type) const;
     /// The non-terminal the rhs of @p rule yields; that of a memory operation is its value.
     Ty type(const Rule* rule) const;
-    /// The summed Gen::cost of the instructions of the backend in @p def.
-    size_t cost(const Def* def, DefSet& done) const;
-    size_t cost(const Def* def) const {
-        auto done = DefSet();
-        return cost(def, done);
+    /// The summed Gen::cost of the instructions of the backend in @p def on the µarch @p arch.
+    u32 cost(const Def* def, size_t arch, DefSet& done) const;
+    /// The costs of @p def per µarch.
+    std::vector<u32> costs(const Def* def) const {
+        auto res = std::vector<u32>();
+        for (size_t a = 0, e = gen_.archs().size(); a != e; ++a) {
+            auto done = DefSet();
+            res.emplace_back(cost(def, a, done));
+        }
+        return res;
     }
     /// Is @p def the marker or guard @p flags of the isel plugin applied to an argument?
     const App* isa_marker(flags_t flags, const Def* def) const {
@@ -186,7 +192,7 @@ private:
     struct Conv {
         std::string name;
         std::string rho;
-        size_t cost;
+        std::vector<u32> costs;
         Ty from, to;
         u32 rhs;
         size_t arity;
@@ -195,7 +201,7 @@ private:
     struct Rewrite {
         std::string name;
         std::string rho;
-        size_t cost;
+        std::vector<u32> costs;
         flags_t root;
         Ty type;
         u32 lhs, rhs;
@@ -288,13 +294,13 @@ Ty Table::type(const Rule* rule) const {
     return nonterminal(rule, type);
 }
 
-size_t Table::cost(const Def* def, DefSet& done) const {
+u32 Table::cost(const Def* def, size_t arch, DefSet& done) const {
     if (def->isa_mut() || !done.emplace(def).second) return 0;
-    size_t n = 0;
+    u32 n = 0;
     if (auto [axm, curry, _] = Axm::get(def); axm && curry == 0 && axm->plugin() == gen_.backend_id())
-        n += gen_.cost(def->as<App>());
+        n += gen_.cost(def->as<App>(), arch);
     for (auto op : def->ops())
-        n += cost(op, done);
+        n += cost(op, arch, done);
     return n;
 }
 
@@ -378,7 +384,7 @@ void Table::add(const Rule* rule, const Var* param) {
             rule->blame("{}: the guard of conversion `{}` is no `lit` of its meta variable", gen_.isel(), rule).bail();
         convs_.emplace_back(Conv{.name  = rule->sym().str(),
                                  .rho   = std::format("{} ↝ {}", rule->dom(), rule->codom()),
-                                 .cost  = cost(rule->rhs()),
+                                 .costs = costs(rule->rhs()),
                                  .from  = literal ? Ty::Lit
                                         : zx      ? Ty::Zx
                                                   : nonterminal(rule, from),
@@ -401,7 +407,7 @@ void Table::add(const Rule* rule, const Var* param) {
     auto name = root ? std::format("{}({})", rule->sym().str(), root->sym().str()) : rule->sym().str();
     rewrites_.emplace_back(Rewrite{.name   = std::move(name),
                                    .rho    = std::format("{} ↝ {}", rule->dom(), rule->codom()),
-                                   .cost   = cost(rule->rhs()),
+                                   .costs  = costs(rule->rhs()),
                                    .root   = root ? root->flags() : 0,
                                    .type   = type(rule),
                                    .lhs    = node(lhs),
@@ -843,7 +849,7 @@ struct LhsHash {
 std::string sig(const Table& t, u32 n, const std::vector<Table::Meta>& metas, bool reg);
 
 void Table::check(const std::vector<Shape>& shapes, const std::vector<size_t>& ids) const {
-    auto chains = rules::Chains(convs_);
+    auto chains = rules::Chains(convs_, [&](size_t n) { return convs_[n].costs[0]; });
     auto atomic = ankerl::unordered_dense::set<flags_t>();
     for (size_t i = 0, e = rewrites_.size(); i != e; ++i) {
         const auto& r = rewrites_[i];
@@ -961,9 +967,8 @@ void Table::dump(std::ostream& os) const {
                 fe::throwf("{}: `{}` maps the memory of no inner node", gen_.isel(), r.name);
             maps = k + 1;
         }
-        std::println(os,
-                     "    {{\"{}\", {}, {}, Ty::{}, &matchers[{}], &build_{}, {}, {}, {:#x}, {:#x}, {:#x}, {}}}, // {}",
-                     r.name, r.cost, u128_lit(r.root), name(r.type), ids[i], r.rhs, first, r.metas.size(), swaps,
+        std::println(os, "    {{\"{}\", {}, Ty::{}, &matchers[{}], &build_{}, {}, {}, {:#x}, {:#x}, {:#x}, {}}}, // {}",
+                     r.name, u128_lit(r.root), name(r.type), ids[i], r.rhs, first, r.metas.size(), swaps,
                      swaps & ~reg_swaps, r.tied, maps, r.rho);
         first += r.metas.size();
     }
@@ -983,14 +988,34 @@ void Table::dump(std::ostream& os) const {
     if (convs_.empty()) fe::throwf("{}: there is no conversion", gen_.isel());
     std::println(os, "inline constexpr Conversion conversions[] = {{");
     for (const auto& c : convs_)
-        std::println(os, "    {{\"{}\", {}, Ty::{}, Ty::{}, {}, &build_{}}}, // {}", c.name, c.cost, name(c.from),
-                     name(c.to), c.arity, c.rhs, c.rho);
+        std::println(os, "    {{\"{}\", Ty::{}, Ty::{}, {}, &build_{}}}, // {}", c.name, name(c.from), name(c.to),
+                     c.arity, c.rhs, c.rho);
     std::println(os, "}};");
     std::println(os);
-    std::println(os, "inline constexpr Chains chains{{conversions}};");
+
+    auto archs = gen_.archs();
+    std::print(os, "inline constexpr std::string_view archs[] = {{");
+    for (size_t a = 0; a != archs.size(); ++a)
+        std::print(os, "{}\"{}\"", a == 0 ? "" : ", ", archs[a]);
+    std::println(os, "}};");
+    auto costs = [&](std::string_view name, const auto& rows) {
+        std::println(os, "inline constexpr u32 {}[] = {{", name);
+        for (const auto& r : rows)
+            std::println(os, "    {}, // {}", fe::Join(r.costs, ", "), r.name);
+        std::println(os, "}};");
+    };
+    costs("costs", rewrites_);
+    costs("conversion_costs", convs_);
+    std::println(os, "inline constexpr Chains chains[] = {{");
+    for (size_t a = 0; a != archs.size(); ++a)
+        std::println(os, "    Chains{{conversions, [](size_t n) {{ return conversion_costs[n * {} + {}]; }}}},",
+                     archs.size(), a);
+    std::println(os, "}};");
+    std::println(os);
+    std::println(os,
+                 "inline constexpr Table table{{wants, all_uses, all_refs, matchers, rewrites, roots, conversions,");
     std::println(
-        os, "inline constexpr Table table{{wants, all_uses, all_refs, matchers, rewrites, roots, conversions, chains,");
-    std::println(os, "                             Max_Refs, Max_Covers, Max_Metas}};");
+        os, "                             archs, costs, conversion_costs, chains, Max_Refs, Max_Covers, Max_Metas}};");
     std::println(os, "// clang-format on");
     std::println(os);
     std::println(os, "}} // namespace mim::plug::{}::rules", gen_.backend());
@@ -1009,18 +1034,27 @@ std::string sig(const Table& t, u32 n, const std::vector<Table::Meta>& metas, bo
     return res + ")";
 }
 
-/// The number of operands and of results of the instruction @p axm: the domain and codomain of its innermost Pi.
-std::pair<size_t, size_t> arity(const Axm* axm) {
+/// The innermost Pi of the type of the instruction @p axm, whose domain are its operands.
+const Pi* innermost(const Axm* axm) {
     auto pi = axm->type()->as<Pi>();
     while (auto codom = pi->codom()->isa<Pi>())
         pi = codom;
+    return pi;
+}
+
+/// The number of operands and of results of the instruction @p axm.
+std::pair<size_t, size_t> arity(const Axm* axm) {
+    auto pi = innermost(axm);
     return {pi->dom()->num_projs(), pi->codom()->num_projs()};
 }
+
+using OpcodeRow = Gen::OpcodeRow;
 
 /// The machine facts of a backend and the names of the instructions they are about.
 struct FactTables {
     std::vector<Facts> facts;
     std::vector<Fixed> fixed;
+    std::vector<OpcodeRow> opcodes; ///< Sorted by base.
     std::vector<std::pair<flags_t, std::string>> names;
 
     std::string_view name(flags_t base) const {
@@ -1080,9 +1114,125 @@ FactTables read_facts(Gen& gen) {
         fixed.emplace_back(insn(i, entry)->base(), Fixed::Clobber, u8(0), u8(Lit::as(r)));
     }
 
+    for (auto entry : table(7)->projs()) {
+        auto [i, f, ops] = entry->projs<3>();
+        auto& row        = res.opcodes.emplace_back(entry, insn(i, entry), tuple2str(f));
+        for (size_t k = 0; k != 4; ++k)
+            row.names[k] = tuple2str(ops->proj(4, k));
+    }
+
     std::ranges::sort(facts, {}, &Facts::base);
     std::ranges::stable_sort(fixed, {}, &Fixed::base);
+    std::ranges::stable_sort(res.opcodes, {}, [](const OpcodeRow& r) { return r.axm->base(); });
     return res;
+}
+
+/// The space-separated words of @p list.
+auto words(std::string_view list) {
+    return list | std::views::split(' ') | std::views::filter([](auto w) { return !w.empty(); })
+         | std::views::transform([](auto w) { return std::string_view(w); });
+}
+
+/// The `+`-separated opcodes of @p names.
+auto parts(std::string_view names) {
+    return names | std::views::split('+') | std::views::transform([](auto w) { return std::string_view(w); });
+}
+
+/// The kinds of the operands `kind:$name` in @p list.
+auto kinds(std::string_view list) {
+    return words(list) | std::views::transform([](std::string_view w) { return w.substr(0, w.find(':')); });
+}
+
+/// The bits of a register or memory operand of the kind @p kind, such as `GR32` or `i32mem`, if @p prefix starts it.
+std::optional<u64> bits(std::string_view kind, std::string_view prefix, std::string_view suffix = {}) {
+    if (!kind.starts_with(prefix) || !kind.ends_with(suffix)) return {};
+    auto digits = kind.substr(prefix.size(), kind.size() - prefix.size() - suffix.size());
+    if (digits.empty() || !std::ranges::all_of(digits, [](char c) { return std::isdigit(c); })) return {};
+    return std::stoull(std::string(digits));
+}
+
+/// Checks the opcodes of @p row against the Catalog and a single one also against the facts of its instruction.
+void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
+    auto catalog = gen.catalog();
+    auto base    = row.axm->base();
+    auto facts   = lookup(t.facts, base);
+    for (size_t k = 0; k != 4; ++k) {
+        auto w     = u64(8) << k;
+        auto names = std::string_view(row.names[k]);
+        if (names.empty()) continue;
+        auto fail = [&](std::string_view name, std::string_view what) {
+            row.entry
+                ->blame("{}: `{}` for `{}` in the form `{}` at {} bits {}", gen.isel(), name, row.axm, row.form, w,
+                        what)
+                .bail();
+        };
+
+        const Opcode* op = nullptr;
+        for (auto name : parts(names))
+            if (!(op = lookup(catalog.opcodes, name))) fail(name, "is no opcode of the LLVM catalog");
+        if (std::ranges::distance(parts(names)) != 1) continue;
+
+        auto ins  = std::vector<std::string_view>();
+        auto regs = std::vector<std::string_view>();
+        for (auto k : kinds(op->outs))
+            regs.emplace_back(k);
+        for (auto k : kinds(op->ins)) {
+            ins.emplace_back(k);
+            regs.emplace_back(k);
+        }
+        auto has  = [](std::string_view list, auto pred) { return std::ranges::any_of(words(list), pred); };
+        auto form = std::string_view(row.form);
+
+        if (facts && facts->keeps_flags && has(op->defs, [](auto r) { return r == "EFLAGS"; }))
+            fail(op->name, "clobbers the flags, which `keeps_flags` says it leaves alone");
+        if (op->tied >= 0) {
+            int tied = facts ? facts->tied : -1;
+            // `mach.Flags` operands are implicit in LLVM.
+            for (auto dom = innermost(row.axm)->dom(); auto i : std::views::iota(0, std::max(tied, 0)))
+                if (Axm::isa<mach::Flags>(dom->proj(dom->num_projs(), size_t(i)))) --tied;
+            if (!form.starts_with("rr") && !form.starts_with("ri") && !form.starts_with("rm")) tied = -1;
+            if (tied != op->tied)
+                fail(op->name, std::format("ties its result to input {}, unlike the facts", op->tied));
+        }
+        if (form == "rr" && facts && facts->commutes && !op->is(OpcodeFlags::Commutes))
+            fail(op->name, "does not commute, unlike the facts");
+        if (form == "rr")
+            for (const auto& f : t.fixed) {
+                if (f.base != base) continue;
+                auto list = f.kind == Fixed::Operand ? op->uses : op->defs;
+                if (!has(list, [&](auto r) { return gen.is_reg(f.reg, r); }))
+                    fail(op->name, std::format("has no implicit register {} like the facts", f.reg));
+            }
+
+        if (form.size() >= 2 && form[1] == 'i' && (ins.empty() || !ins.back().contains("imm")))
+            fail(op->name, "takes no immediate");
+        if (form.starts_with("rr") && std::ranges::any_of(ins, [](auto k) { return k.contains("imm"); }))
+            fail(op->name, "takes an immediate");
+        if (form.size() >= 2 && (form[0] == 'm' || form[1] == 'm')) {
+            auto mem = std::ranges::find_if(regs, [](auto k) { return k.ends_with("mem"); });
+            if (mem == regs.end()) fail(op->name, "takes no memory operand");
+            if (auto n = bits(*mem, "i", "mem").or_else([&] { return bits(*mem, "f", "mem"); }); n && *n != w)
+                fail(op->name, std::format("accesses {} bits of memory", *n));
+        }
+        if (form.size() == 2)
+            for (auto kind : regs)
+                if (auto n = bits(kind, "GR").or_else([&] { return bits(kind, "FR"); }).or_else([&] {
+                        return bits(kind, "VR");
+                    })) {
+                    if (*n < w) fail(op->name, std::format("has a register of only {} bits", *n));
+                    break;
+                }
+    }
+}
+
+/// The C++ string literal of @p s.
+std::string cstr(std::string_view s) {
+    auto res = std::string("\"");
+    for (auto c : s) {
+        if (c == '"' || c == '\\') res += '\\';
+        res += c;
+    }
+    return res + '"';
 }
 
 void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
@@ -1093,7 +1243,9 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
     std::println(os, "#pragma once");
     std::println(os);
     std::println(os, "#include <array>");
+    std::println(os, "#include <string_view>");
     std::println(os);
+    std::println(os, "#include <mim/plug/mach/catalog.h>");
     std::println(os, "#include <mim/plug/mach/facts.h>");
     std::println(os);
     std::println(os, "namespace mim::plug::{}::insn {{", gen.backend());
@@ -1116,6 +1268,53 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
         std::println(os, "    {{{}, mach::Fixed::{}, {}, {}}}, // {}", u128_lit(f.base), kind(f.kind), int(f.index),
                      int(f.reg), t.name(f.base));
     close(t.fixed.size());
+
+    if (!t.opcodes.empty()) {
+        auto catalog = gen.catalog();
+        auto names   = std::vector<std::string_view>();
+        for (const auto& row : t.opcodes)
+            for (const auto& n : row.names)
+                for (auto part : parts(n))
+                    if (!part.empty()) names.emplace_back(part);
+        std::ranges::sort(names);
+        auto [end, _] = std::ranges::unique(names);
+        names.erase(end, names.end());
+
+        auto a = catalog.archs.size();
+        std::println(os);
+        std::print(os, "inline constexpr std::array<std::string_view, {}> archs{{{{", a);
+        for (auto arch : catalog.archs)
+            std::print(os, "{}{}", arch == catalog.archs.front() ? "" : ", ", cstr(arch));
+        std::println(os, "}}}};");
+        std::println(os);
+        open("Opcode", "catalog", names.size());
+        for (auto name : names) {
+            auto op = lookup(catalog.opcodes, name);
+            std::println(os, "    {{{}, {}, {}, {}, {}, mach::OpcodeFlags{{{}}}, {}, {}, {}, {}, {}}},", cstr(op->name),
+                         cstr(op->asm_string), cstr(op->outs), cstr(op->ins), int(op->tied), int(op->flags),
+                         cstr(op->defs), cstr(op->uses), cstr(op->predicates), cstr(op->assembles_to), int(op->size));
+        }
+        close(names.size());
+        std::println(os);
+        std::println(os, "inline constexpr std::array<mach::Cost, {} * {}> costs{{{{", a, names.size());
+        for (auto name : names) {
+            auto i = size_t(lookup(catalog.opcodes, name) - catalog.opcodes.data());
+            std::print(os, "   ");
+            for (const auto& c : catalog.costs.subspan(i * a, a))
+                std::print(os, " {{{}, {}, {}}},", c.latency, c.uops, c.rthroughput);
+            std::println(os, " // {}", name);
+        }
+        std::println(os, "}}}};");
+        std::println(os);
+        open("Opcodes", "opcodes", t.opcodes.size());
+        for (const auto& row : t.opcodes) {
+            std::print(os, "    {{{}, {}, {{", u128_lit(row.axm->base()), cstr(row.form));
+            for (size_t k = 0; k != 4; ++k)
+                std::print(os, "{}{}", k == 0 ? "" : ", ", cstr(row.names[k]));
+            std::println(os, "}}}}, // {}", t.name(row.axm->base()));
+        }
+        close(t.opcodes.size());
+    }
     std::println(os, "// clang-format on");
     std::println(os);
     std::println(os, "}} // namespace mim::plug::{}::insn", gen.backend());
@@ -1131,12 +1330,19 @@ void mim_mach_gen(Gen& gen) {
     std::ranges::sort(flags);
 
     auto facts = read_facts(gen);
+    if (!facts.opcodes.empty() && gen.catalog().opcodes.empty())
+        facts.opcodes.front()
+            .entry->blame("{}: the table `opcodes` needs a catalog of LLVM's opcodes", gen.isel())
+            .bail();
+    for (const auto& row : facts.opcodes)
+        check(gen, facts, row);
     if (auto name = arg_value(gen.args(), "facts")) {
         auto out = Out(std::string(*name));
         write_facts(*out.os(), gen, facts);
     }
-    gen.facts_ = std::move(facts.facts);
-    gen.fixed_ = std::move(facts.fixed);
+    gen.facts_   = std::move(facts.facts);
+    gen.fixed_   = std::move(facts.fixed);
+    gen.opcodes_ = std::move(facts.opcodes);
 
     auto& w    = gen.world();
     auto table = Table(gen);

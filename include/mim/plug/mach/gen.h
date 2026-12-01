@@ -1,12 +1,17 @@
 #pragma once
 
+#include <array>
+#include <bit>
 #include <optional>
+#include <ranges>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include <mim/driver.h>
 #include <mim/phase.h>
 
+#include "mim/plug/mach/catalog.h"
 #include "mim/plug/mach/facts.h"
 #include "mim/plug/mach/rule_table.h"
 
@@ -19,8 +24,8 @@ extern "C" MIM_EXPORT void mim_mach_gen(Gen&);
 
 /// Writes the closed rules among the annexes of a backend's isel plugin as the C++ matchers and builders of a
 /// rules::Table in `mim::plug::<backend>::rules`, to `-X <isel>:o=<file>` or stdout.
-/// Writes the backend's Facts and Fixed registers to `-X <isel>:facts=<file>` in `mim::plug::<backend>::insn`.
-/// The isel plugin derives from it and states the machine facts of its backend.
+/// Writes the backend's Facts, Fixed registers, and Opcodes, checked against its Catalog, to `-X <isel>:facts=<file>`
+/// in `mim::plug::<backend>::insn`. The isel plugin derives from it and states the machine facts of its backend.
 class Gen : public Phase {
 public:
     /// The annexes of the isel plugin that Gen knows; `0` for one it does not have.
@@ -36,7 +41,7 @@ public:
         flags_t formats;     ///< The values of a family parameter of type `«2; Nat»`.
         flags_t sizes;       ///< The values of a family parameter of type `Nat`.
         /// The base of the backend's family `facts`: the tables `tied0`, `tied1`, `commutes`, `keeps_flags`,
-        /// `operands`, `results`, and `clobbers`, in this order; see `x86.mim`.
+        /// `operands`, `results`, `clobbers`, and `opcodes`, in this order; see `x86_isel.mim`.
         flags_t facts = 0;
     };
 
@@ -65,8 +70,8 @@ public:
 
     /// @name Machine Facts
     ///@{
-    /// The cost of the instruction @p insn of the backend, which a rule's cost sums up.
-    virtual u32 cost(const App* insn) const = 0;
+    /// The cost of the instruction @p insn of the backend on the µarch @p arch of archs(), which a rule's cost sums up.
+    virtual u32 cost(const App* insn, size_t arch) const = 0;
     /// The operand whose register the result of the two-address instruction @p insn takes; by default, from its Facts.
     virtual std::optional<size_t> tied(const App* insn) const {
         if (auto f = facts(insn->axm()->base()); f && f->tied >= 0) return size_t(f->tied);
@@ -74,9 +79,49 @@ public:
     }
     /// What the backend's `.mim` states about the instruction with the axiom base @p base, if anything.
     const Facts* facts(flags_t base) const { return mach::lookup(facts_, base); }
+    /// The catalog of LLVM's opcodes that `scripts/td2cpp.py` writes for the backend, which the table `opcodes` names.
+    struct Catalog {
+        fe::View<std::string_view> archs;
+        fe::View<Opcode> opcodes;
+        fe::View<Cost> costs; ///< A row of `archs.size()` per opcode.
+    };
+    virtual Catalog catalog() const { return {}; }
+    /// The µarchs of the catalog, or a single `generic` one without a catalog.
+    fe::View<std::string_view> archs() const {
+        static constexpr std::array<std::string_view, 1> generic = {"generic"};
+        auto archs                                               = catalog().archs;
+        return archs.empty() ? fe::View<std::string_view>(generic) : archs;
+    }
+    /// The `+`-joined opcodes that the table `opcodes` names for @p base in the form @p form at width @p w, or empty.
+    std::string_view opcodes(flags_t base, std::string_view form, u64 w) const {
+        for (const auto& row : opcodes_)
+            if (row.axm->base() == base && row.form == form) return row.names[std::countr_zero(w / 8)];
+        return {};
+    }
+    /// The cost of the `+`-joined opcodes @p names on the µarch @p arch: each one's `llvm-mca` latency plus one, so
+    /// of two equally fast covers the shorter wins.
+    u32 opcode_cost(std::string_view names, size_t arch) const {
+        auto catalog = this->catalog();
+        u32 res      = 0;
+        for (auto name : names | std::views::split('+')) {
+            auto op = lookup(catalog.opcodes, std::string_view(name));
+            res += catalog.costs[size_t(op - catalog.opcodes.data()) * catalog.archs.size() + arch].latency + 1;
+        }
+        return res;
+    }
+    /// Is @p llvm, an LLVM register name, the register with the hardware encoding @p reg at some width?
+    virtual bool is_reg(u8 /*reg*/, std::string_view /*llvm*/) const { return false; }
     /// What an operand of the backend's address type @p type is: Want::Base, Want::Index, or Want::Addr.
     virtual std::optional<mach::rules::Want> classify(const Def*) const { return {}; }
     ///@}
+
+    /// An entry `(insn, form, names)` of the table `opcodes`.
+    struct OpcodeRow {
+        const Def* entry;
+        const Axm* axm;
+        std::string form;
+        std::array<std::string, 4> names;
+    };
 
 private:
     friend void mim_mach_gen(Gen&);
@@ -88,6 +133,7 @@ private:
     Annexes annexes_;
     std::vector<Facts> facts_; ///< Sorted by base.
     std::vector<Fixed> fixed_;
+    std::vector<OpcodeRow> opcodes_; ///< Sorted by base.
 };
 
 } // namespace mim::plug::mach

@@ -79,7 +79,6 @@ struct Matcher {
 /// A closed rule `lhs ↦ rhs`, whose metas want `num_metas` consecutive entries of `wants`.
 struct Rewrite {
     std::string_view name;
-    u32 cost;     ///< The summed instruction costs of its rhs.
     flags_t root; ///< The axiom at the head of its lhs, or 0 for an Extract.
     Ty type;      ///< The non-terminal its rhs yields.
     const Matcher* match;
@@ -103,7 +102,6 @@ struct Root {
 /// Its builder takes the `arity` projections of the value.
 struct Conversion {
     std::string_view name;
-    u32 cost;
     Ty from, to;
     u8 arity;
     BuildFn build;
@@ -167,8 +165,9 @@ struct Chains {
     /// The non-terminals of the backend: Reg, Lit, and those its conversions mention.
     std::array<bool, Num_Tys> used{};
 
-    /// The closure of @p conversions, a range of Conversion-like rules with `from`, `to`, and `cost`.
-    constexpr Chains(const auto& conversions) {
+    /// The closure of @p conversions, a range of Conversion-like rules with `from` and `to`, where `conv_cost(n)` is
+    /// the cost of the `n`th.
+    constexpr Chains(const auto& conversions, auto conv_cost) {
         for (size_t i = 0; i != Num_Tys; ++i)
             for (size_t j = 0; j != Num_Tys; ++j)
                 cost[i][j] = i == j ? 0 : Inf, first[i][j] = Inf;
@@ -176,8 +175,8 @@ struct Chains {
         u32 n                                         = 0;
         for (const auto& c : conversions) {
             used[size_t(c.from)] = used[size_t(c.to)] = true;
-            if (auto& d = cost[size_t(c.from)][size_t(c.to)]; u32(c.cost) < d)
-                d = u32(c.cost), first[size_t(c.from)][size_t(c.to)] = n;
+            if (auto& d = cost[size_t(c.from)][size_t(c.to)]; conv_cost(n) < d)
+                d = conv_cost(n), first[size_t(c.from)][size_t(c.to)] = n;
             ++n;
         }
         for (size_t k = 0; k != Num_Tys; ++k)
@@ -218,6 +217,7 @@ struct Chains {
 ///@}
 
 /// The generated tables of one backend, as its `isel_rules.h` defines them.
+/// The costs are per µarch of `archs`, whose first is the default.
 struct Table {
     fe::View<Want> wants;
     fe::View<Use> uses;
@@ -226,8 +226,13 @@ struct Table {
     fe::View<Rewrite> rewrites;
     fe::View<Root> roots;
     fe::View<Conversion> conversions;
-    const Chains& chains;
+    fe::View<std::string_view> archs;
+    fe::View<u32> costs;            ///< A row per rewrite: the summed instruction costs of its rhs.
+    fe::View<u32> conversion_costs; ///< A row per conversion.
+    fe::View<Chains> chains;        ///< One per µarch.
     size_t max_refs, max_covers, max_metas;
+
+    u32 cost(const Rewrite& r, size_t arch) const { return costs[size_t(&r - rewrites.data()) * archs.size() + arch]; }
 };
 
 } // namespace mim::plug::mach::rules

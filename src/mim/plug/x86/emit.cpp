@@ -4,13 +4,14 @@
 #include <map>
 #include <print>
 #include <ranges>
+#include <variant>
 
 #include <mim/plugin.h>
 
 #include <mim/plug/mach/emit.h>
 #include <mim/plug/math/math.h>
 
-#include "mim/plug/x86/insn.h"
+#include "mim/plug/x86/insn_table.h"
 #include "mim/plug/x86/target.h"
 #include "mim/plug/x86/x86.h"
 
@@ -52,33 +53,20 @@ constexpr size_t Fcmp_T                                                         
 
 size_t log_bytes(u64 w) { return std::countr_zero(w / 8); }
 std::string_view name(size_t r, u64 w) { return names[r][log_bytes(w)]; }
-char suffix(u64 w) { return "bwlq"[log_bytes(w)]; }
 /// An 8- or 16-bit write would merge with the stale upper bits, so whatever ignores them writes 32 bits.
 u64 wide(u64 w) { return std::max<u64>(w, 32); }
 std::string xmm(size_t r) { return std::format("%xmm{}", r); }
 /// The single/double suffix of a floating-point mnemonic.
 std::string_view fsz(u64 w) { return w == 64 ? "sd" : "ss"; }
 
-/// Mnemonic of a floating-point arithmetic instruction without its single/double suffix.
-std::string_view farith(flags_t id) {
-    if (id == Annex::Base<fadd>) return "add";
-    if (id == Annex::Base<fsub>) return "sub";
-    if (id == Annex::Base<fmul>) return "mul";
-    return "div";
+bool is_alu(flags_t id) {
+    return id == Annex::Base<add> || id == Annex::Base<sub> || id == Annex::Base<and_> || id == Annex::Base<or_>
+        || id == Annex::Base<xor_> || id == Annex::Base<imul> || id == Annex::Base<fadd> || id == Annex::Base<fsub>
+        || id == Annex::Base<fmul> || id == Annex::Base<fdiv>;
 }
 
-/// Mnemonic of a two-address ALU instruction.
-std::string_view alu(flags_t id) {
-    // clang-format off
-    if (id == Annex::Base<add>)  return "add";
-    if (id == Annex::Base<sub>)  return "sub";
-    if (id == Annex::Base<and_>) return "and";
-    if (id == Annex::Base<or_>)  return "or";
-    if (id == Annex::Base<xor_>) return "xor";
-    if (id == Annex::Base<imul>) return "imul";
-    // clang-format on
-    return {};
-}
+/// An operand of an Opcode's asm template: a register or the text of an immediate, address, label, or condition.
+using Operand = std::variant<size_t, std::string>;
 
 /// Width of the register holding a value of @p type; a spill slot is as wide as its value.
 u64 width(const Def* type) {
@@ -95,14 +83,15 @@ public:
         , emit_(emit) {}
 
 private:
+    /// The opcodes that `x86_isel.facts.opcodes` names for the instruction @p id in the form @p form at width @p w.
+    template<size_t N = 1>
+    std::array<const mach::Opcode*, N> opcodes(flags_t id, std::string_view form, u64 w) const;
+    const mach::Opcode& opcode(flags_t id, std::string_view form, u64 w) const { return *opcodes(id, form, w)[0]; }
+    /// Prints @p op with its outputs and then its inputs @p ops; a register's width is that of its operand kind.
+    void print(const mach::Opcode& op, std::initializer_list<Operand> ops);
+
     std::string slot(size_t i, size_t off = 0) const {
         return std::format("{}(%rbp)", int64_t(off) - int64_t(8 * (saved(Target::Gpr).size() + i + 1)));
-    }
-    /// An operand that is a register or an immediate.
-    std::string src(const Def* def, u64 w) const;
-    /// src() of a register at wide() width.
-    std::string wide_src(const Def* def, u64 w) const {
-        return Lit::isa(def) ? imm(def, w) : std::string(name(use_reg(def), wide(w)));
     }
     std::string imm(const Def* lit, u64 w) const;
     std::string addr(const Def*) const;
@@ -119,10 +108,11 @@ private:
     std::string local(std::string_view what) {
         return std::format("{}{}.{}{}", target().local_prefix(), fun()->unique_name(), what, sel_++);
     }
-    /// `ucomiss src, a` and the `setcc` of the `x86.fcmp` subtag @p sub into @p dst.
-    void ucomi(size_t sub, u64 w, std::string_view src, size_t a, size_t dst);
-    /// The `x86.fsqrt` or conversion @p id of the operand @p src, @p ws bits wide, into the result @p res.
-    void unary(flags_t id, std::string_view src, u64 ws, const Def* res);
+    /// `ucomiss src, a` in the form @p form and the `setcc` of the `x86.fcmp` subtag @p sub into @p dst.
+    void ucomi(size_t sub, u64 w, std::string_view form, Operand src, size_t a, size_t dst);
+    /// The `x86.fsqrt` or conversion @p id in the form @p form of the operand @p src, @p ws bits wide, into the result
+    /// @p res.
+    void unary(flags_t id, std::string_view form, Operand src, u64 ws, const Def* res);
     void insn(const Def* res, const Def* f, const Def* x);
 
     void step(const App*) final;
@@ -159,17 +149,68 @@ private:
     size_t sel_ = 0;
 };
 
+template<size_t N>
+std::array<const mach::Opcode*, N> Emitter::opcodes(flags_t id, std::string_view form, u64 w) const {
+    auto res   = std::array<const mach::Opcode*, N>{};
+    auto row   = mach::lookup(insn::opcodes, id, form);
+    auto names = row ? (*row)[w] : std::string_view();
+    auto i     = size_t(0);
+    for (auto name : names | std::views::split('+'))
+        if (i != N) res[i++] = mach::lookup(insn::catalog, std::string_view(name));
+    if (names.empty() || i != N || std::ranges::contains(res, nullptr))
+        fun()
+            ->blame("{} backend: `x86_isel.facts.opcodes` has no {} opcodes in the form `{}` at {} bits for `{}`",
+                    backend(), N, form, w, fun()->world().annex(id))
+            .bail();
+    return res;
+}
+
+void Emitter::print(const mach::Opcode& op, std::initializer_list<Operand> ops) {
+    auto names = fe::Vector<std::pair<std::string_view, std::string>>();
+    auto i     = ops.begin();
+    for (auto list : {op.outs, op.ins})
+        for (auto word : list | std::views::split(' ')) {
+            auto w           = std::string_view(word);
+            auto colon       = w.find(':');
+            auto [kind, var] = std::pair(w.substr(0, colon), w.substr(colon + 2));
+            assert(i != ops.end());
+            auto text = std::visit(
+                [&](const auto& o) -> std::string {
+                    if constexpr (std::is_same_v<std::decay_t<decltype(o)>, std::string>) {
+                        return o;
+                    } else {
+                        if (kind.starts_with("GR"))
+                            return std::string(name(o, std::stoull(std::string(kind.substr(2)))));
+                        return xmm(o);
+                    }
+                },
+                *i++);
+            names.emplace_back(var, std::move(text));
+        }
+    assert(i == ops.end());
+
+    auto res = std::string();
+    auto s   = op.asm_string;
+    for (size_t j = 0; j != s.size();) {
+        if (s[j] != '$') {
+            res += s[j++];
+            continue;
+        }
+        auto brace = s[++j] == '{';
+        auto end   = brace ? s.find('}', j) : s.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_", j);
+        auto var   = s.substr(j + brace, std::min(end, s.size()) - j - brace);
+        res += std::ranges::find(names, var, &std::pair<std::string_view, std::string>::first)->second;
+        j = brace ? end + 1 : std::min(end, s.size());
+    }
+    line("{}", res);
+}
+
 std::string Emitter::imm(const Def* lit, u64 w) const {
     auto l = *Lit::isa<u64>(lit);
     auto s = std::bit_cast<int64_t>(l << (64 - w)) >> (64 - w);
     if (s < INT32_MIN || s > INT32_MAX)
         lit->blame("{} backend: literal `{}` does not fit an immediate", backend(), lit).bail();
     return std::format("${}", s);
-}
-
-std::string Emitter::src(const Def* def, u64 w) const {
-    if (Lit::isa(def)) return imm(def, w);
-    return std::string(name(use_reg(def), w));
 }
 
 std::string Emitter::addr(const Def* a) const {
@@ -215,74 +256,67 @@ void Emitter::mov_imm(Reg dst, const Def* lit) {
     auto l = *Lit::isa<u64>(lit);
     if (dst.cls == Target::Fpr) {
         if (w != 32 && w != 64) lit->blame("{} backend: `math.F` of {} bits is not supported", backend(), w).bail();
-        return line("mov{} {}, {}", fsz(w), pool(l, w == 64 ? 0 : l), xmm(dst.num));
+        return print(opcode(Annex::Base<fmov>, "rm", w), {dst.num, pool(l, w == 64 ? 0 : l)});
     }
     // `xorl` clobbers the flags, so only use it while none are pending.
-    if (l == 0 && flags_clobbered()) return line("xorl {}, {}", name(dst.num, 32), name(dst.num, 32));
-    if (w < 64) return line("movl ${}, {}", l, name(dst.num, 32));
+    if (l == 0 && flags_clobbered()) return print(opcode(Annex::Base<xor_>, "rr", 32), {dst.num, dst.num, dst.num});
+    if (w < 64) return print(opcode(Annex::Base<mov>, "ri", 32), {dst.num, std::format("${}", l)});
     auto s = std::bit_cast<int64_t>(l);
-    if (s < INT32_MIN || s > INT32_MAX)
-        line("movabsq ${}, {}", s, name(dst.num, 64));
-    else
-        line("movq ${}, {}", s, name(dst.num, 64));
+    print(opcode(Annex::Base<mov>, s < INT32_MIN || s > INT32_MAX ? "ri64" : "ri", 64),
+          {dst.num, std::format("${}", s)});
 }
 
 void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     auto axm = std::get<0>(Axm::get(f));
     auto id  = axm->base();
 
-    auto binary = [&](std::string_view mnemonic) {
+    // The form of a binary instruction whose second operand @p b is a register or an immediate.
+    auto ri     = [](const Def* b) { return Lit::isa(b) ? "ri" : "rr"; };
+    auto binary = [&]() {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());
         auto dst    = def_reg(res);
         assert(use_reg(a) == dst);
-        line("{}{} {}, {}", mnemonic, suffix(wide(w)), wide_src(b, w), name(dst, wide(w)));
+        if (Lit::isa(b)) return print(opcode(id, "ri", w), {dst, dst, imm(b, w)});
+        print(opcode(id, "rr", w), {dst, dst, use_reg(b)});
     };
-    auto shift = [&](std::string_view mnemonic) {
+    auto shift = [&]() {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());
         auto dst    = def_reg(res);
         assert(use_reg(a) == dst);
-        // Only `shl` leaves the low bits independent of the upper ones.
-        auto wd = mnemonic == "shl" ? wide(w) : w;
-        if (auto l = Lit::isa<u64>(b))
-            line("{}{} ${}, {}", mnemonic, suffix(wd), *l % w, name(dst, wd));
-        else
-            line("{}{} %cl, {}", mnemonic, suffix(wd), name(dst, wd));
+        if (auto l = Lit::isa<u64>(b)) return print(opcode(id, "ri", w), {dst, dst, std::format("${}", *l % w)});
+        print(opcode(id, "rr", w), {dst, dst});
     };
-    auto divide = [&](bool sign) {
-        auto [a, b] = x->projs<2>();
-        auto w      = width(a->type());
+    auto divide = [&]() {
+        auto [a, b]      = x->projs<2>();
+        auto w           = width(a->type());
+        auto [ext, div_] = opcodes<2>(id, "rr", w);
         assert(use_reg(a) == encoding(reg::rax));
-        if (!sign)
-            line("xorl %edx, %edx");
+        auto rdx = encoding(reg::rdx);
+        if (id == Annex::Base<div>)
+            print(*ext, {rdx, rdx, rdx});
         else
-            line("{}", w == 64 ? "cqto" : w == 32 ? "cltd" : "cwtd");
-        line("{}div{} {}", sign ? "i" : "", suffix(w), name(use_reg(b), w));
+            print(*ext, {});
+        print(*div_, {use_reg(b)});
     };
-    auto extend = [&](char kind) {
+    auto extend = [&]() {
         auto ws = width(x->type());
         auto wd = width(res->type());
         auto rs = use_reg(x);
         auto rd = def_reg(res);
-        if (ws < wd && !(kind == 'z' && ws == 32))
-            line("mov{}{}{} {}, {}", kind, suffix(ws), suffix(wd), name(rs, ws), name(rd, wd));
-        else if (ws < wd)
-            line("movl {}, {}", name(rs, 32), name(rd, 32));
-        else if (rs != rd)
-            line("movq {}, {}", name(rs, 64), name(rd, 64));
+        if (ws < wd) return print(opcode(id, std::format("rr{}", wd), ws), {rd, rs});
+        if (rs != rd) move(Reg{rd, Target::Gpr}, Reg{rs, Target::Gpr});
     };
 
-    // clang-format off
-    if      (auto mn = alu(id); !mn.empty()) binary(mn);
-    else if (id == Annex::Base<div>)   divide(false);
-    else if (id == Annex::Base<idiv>)  divide(true);
-    else if (id == Annex::Base<shl>)   shift("shl");
-    else if (id == Annex::Base<shr>)   shift("shr");
-    else if (id == Annex::Base<sar>)   shift("sar");
-    else if (id == Annex::Base<movzx>) extend('z');
-    else if (id == Annex::Base<movsx>) extend('s');
-    // clang-format on
+    if (is_alu(id) && !math::isa_f(res->type()))
+        binary();
+    else if (id == Annex::Base<div> || id == Annex::Base<idiv>)
+        divide();
+    else if (id == Annex::Base<shl> || id == Annex::Base<shr> || id == Annex::Base<sar>)
+        shift();
+    else if (id == Annex::Base<movzx> || id == Annex::Base<movsx>)
+        extend();
     else if (id == Annex::Base<mov>) {
         if (!Lit::isa(x)) x->blame("{} backend: `x86.mov` of `{}`, which is no literal", backend(), x).bail();
         mov_imm(Reg{def_reg(res), Target::Gpr}, x);
@@ -290,34 +324,31 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto w  = width(x->type());
         auto rs = use_reg(x);
         auto rd = def_reg(res);
-        if (w < 32)
-            line("movz{}l {}, {}", suffix(w), name(rs, w), name(rd, 32));
-        else if (w == 32)
-            line("movl {}, {}", name(rs, 32), name(rd, 32));
-        else if (rs != rd)
-            line("movq {}, {}", name(rs, 64), name(rd, 64));
+        if (w <= 32 || rs != rd) print(opcode(id, "rr", w), {rd, rs});
     } else if (id == Annex::Base<lea>) {
-        line("leaq {}, {}", addr(x), name(def_reg(res), 64));
+        print(opcode(id, "rm", 64), {def_reg(res), addr(x)});
     } else if (id == Annex::Base<imul3>) {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());
-        line("imul{} {}, {}, {}", suffix(wide(w)), imm(b, w), name(use_reg(a), wide(w)), name(def_reg(res), wide(w)));
+        print(opcode(id, "ri", w), {def_reg(res), use_reg(a), imm(b, w)});
     } else if (id == Annex::Base<rsub>) {
-        auto [a, b] = x->projs<2>();
-        auto w      = width(res->type());
-        auto dst    = def_reg(res);
+        auto [a, b]     = x->projs<2>();
+        auto w          = width(res->type());
+        auto dst        = def_reg(res);
+        auto [neg, add] = opcodes<2>(id, ri(a), w);
         assert(use_reg(b) == dst);
-        line("neg{} {}", suffix(wide(w)), name(dst, wide(w)));
-        line("add{} {}, {}", suffix(wide(w)), wide_src(a, w), name(dst, wide(w)));
+        print(*neg, {dst, dst});
+        if (Lit::isa(a))
+            print(*add, {dst, dst, imm(a, w)});
+        else
+            print(*add, {dst, dst, use_reg(a)});
     } else if (id == Annex::Base<add3>) {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());
-        auto wd     = wide(w);
         auto ra     = name(use_reg(a), 64);
-        if (Lit::isa(b))
-            line("lea{} {}({}), {}", suffix(wd), imm(b, w).substr(1), ra, name(def_reg(res), wd));
-        else
-            line("lea{} ({},{}), {}", suffix(wd), ra, name(use_reg(b), 64), name(def_reg(res), wd));
+        auto src    = Lit::isa(b) ? std::format("{}({})", imm(b, w).substr(1), ra)
+                                  : std::format("({},{})", ra, name(use_reg(b), 64));
+        print(opcode(id, "rm", w), {def_reg(res), src});
     } else if (id == Annex::Base<trunc>) {
         auto w    = width(res->type());
         auto rs   = use_reg(x);
@@ -325,115 +356,117 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto n    = *Idx::isa_lit(res->type());
         auto full = 1_n << w;
         if (!fe::has_single_bit(n)) {
+            auto wx                            = width(x->type());
+            auto [ext, zero, mov_, div_, copy] = opcodes<5>(id, "rem", wx);
+            auto [rax, rcx, rdx]               = std::tuple(encoding(reg::rax), encoding(reg::rcx), encoding(reg::rdx));
             // Nothing reserves rax, rcx, and rdx for the division, so save them around it.
             auto save = fe::Vector<size_t>();
-            for (auto r : {encoding(reg::rax), encoding(reg::rcx), encoding(reg::rdx)})
+            for (auto r : {rax, rcx, rdx})
                 if (r != rd) save.emplace_back(r);
             for (auto r : save)
                 line("pushq {}", name(r, 64));
-            auto wx = width(x->type());
-            auto ws = std::max<u64>(wx, 32);
-            if (wx < 32)
-                line("movz{}l {}, %eax", suffix(wx), name(rs, wx));
-            else
-                line("mov{} {}, {}", suffix(ws), name(rs, ws), name(encoding(reg::rax), ws));
-            line("xorl %edx, %edx");
-            line("mov{} ${}, {}", suffix(ws), n, name(encoding(reg::rcx), ws));
-            line("div{} {}", suffix(ws), name(encoding(reg::rcx), ws));
-            if (rd != encoding(reg::rdx)) line("movq %rdx, {}", name(rd, 64));
+            print(*ext, {rax, rs});
+            print(*zero, {rdx, rdx, rdx});
+            print(*mov_, {rcx, std::format("${}", n)});
+            print(*div_, {rcx});
+            if (rd != rdx) print(*copy, {rd, rdx});
             for (auto r : save | std::views::reverse)
                 line("popq {}", name(r, 64));
         } else {
-            if (rs != rd) line("movq {}, {}", name(rs, 64), name(rd, 64));
-            if (fe::has_single_bit(n) && n != full) line("and{} ${}, {}", suffix(wide(w)), n - 1, name(rd, wide(w)));
+            auto [copy, mask] = opcodes<2>(id, "rr", w);
+            if (rs != rd) print(*copy, {rd, rs});
+            if (n != full) print(*mask, {rd, rd, std::format("${}", n - 1)});
         }
     } else if (id == Annex::Base<cmp> || id == Annex::Base<test>) {
         auto [a, b] = x->projs<2>();
         auto w      = width(a->type());
-        line("{}{} {}, {}", id == Annex::Base<cmp> ? "cmp" : "test", suffix(w), src(b, w), name(use_reg(a), w));
+        if (Lit::isa(b)) return print(opcode(id, "ri", w), {use_reg(a), imm(b, w)});
+        print(opcode(id, "rr", w), {use_reg(a), use_reg(b)});
     } else if (id == Annex::Base<cc>) {
-        line("set{} {}", ccs[axm->sub()], name(def_reg(res), 8));
+        print(opcode(id, "rr", 8), {def_reg(res), std::string(ccs[axm->sub()])});
     } else if (id == Annex::Base<cmovcc>) {
         auto [_, a, b] = x->projs<3>();
         auto w         = width(res->type());
         auto dst       = def_reg(res);
         assert(use_reg(a) == dst);
-        line("cmov{} {}, {}", ccs[axm->sub()], name(use_reg(b), wide(w)), name(dst, wide(w)));
-    } else if (id == Annex::Base<fadd> || id == Annex::Base<fsub> || id == Annex::Base<fmul>
-               || id == Annex::Base<fdiv>) {
+        print(opcode(id, "rr", w), {dst, dst, use_reg(b), std::string(ccs[axm->sub()])});
+    } else if (is_alu(id)) {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());
         auto dst    = def_reg(res);
         assert(use_reg(a) == dst);
-        line("{}{} {}, {}", farith(id), fsz(w), xmm(use_reg(b)), xmm(dst));
+        print(opcode(id, "rr", w), {dst, dst, use_reg(b)});
     } else if (id == Annex::Base<fsqrt> || id == Annex::Base<i2f> || id == Annex::Base<f2i> || id == Annex::Base<f2u>
                || id == Annex::Base<f2f>) {
-        auto ws = width(x->type());
-        auto r  = use_reg(x);
-        unary(id, math::isa_f(x->type()) ? xmm(r) : std::string(name(r, ws)), ws, res);
+        unary(id, "rr", use_reg(x), width(x->type()), res);
     } else if (id == Annex::Base<fabs>) {
         auto w   = width(res->type());
         auto dst = def_reg(res);
         assert(use_reg(x) == dst);
-        line("and{} {}, {}", w == 64 ? "pd" : "ps", abs_mask(w), xmm(dst));
+        print(opcode(id, "rr", w), {dst, dst, abs_mask(w)});
     } else if (id == Annex::Base<fmov>) {
         if (!Lit::isa(x)) x->blame("{} backend: `x86.fmov` of `{}`, which is no literal", backend(), x).bail();
         mov_imm(Reg{def_reg(res), Target::Fpr}, x);
     } else if (id == Annex::Base<fcmp>) {
         auto [a, b] = x->projs<2>();
-        ucomi(axm->sub(), width(a->type()), xmm(use_reg(b)), use_reg(a), def_reg(res));
+        ucomi(axm->sub(), width(a->type()), "rr", use_reg(b), use_reg(a), def_reg(res));
     } else if (id == Annex::Base<fsel>) {
-        auto [c, a, b] = x->projs<3>();
-        auto dst       = def_reg(res);
+        auto [c, a, b]           = x->projs<3>();
+        auto w                   = width(res->type());
+        auto dst                 = def_reg(res);
+        auto [test_, jcc, movap] = opcodes<3>(id, "rr", w);
         assert(use_reg(a) == dst);
         auto l = local("fsel");
-        line("testb {}, {}", name(use_reg(c), 8), name(use_reg(c), 8));
-        line("je {}", l);
-        line("movaps {}, {}", xmm(use_reg(b)), xmm(dst));
+        print(*test_, {use_reg(c), use_reg(c)});
+        print(*jcc, {l, "e"s});
+        print(*movap, {dst, use_reg(b)});
         label_here(l);
     } else if (id == Annex::Base<u2f>) {
         auto ws = width(x->type());
         auto wr = width(res->type());
         if (ws == 64) f->blame("{} backend: `x86.u2f` from `i64` is not supported yet", backend()).bail();
-        auto src = name(use_reg(x), 32);
-        auto dst = xmm(def_reg(res));
-        auto l   = local("u2f");
+        auto [cvt, test_, jcc, add, narrow] = opcodes<5>(id, "rr32", ws);
+        auto src                            = use_reg(x);
+        auto dst                            = def_reg(res);
+        auto l                              = local("u2f");
         // Exact in `f64`, so an `f32` result rounds only once.
-        line("cvtsi2sdl {}, {}", src, dst);
-        line("testl {}, {}", src, src);
-        line("jns {}", l);
-        line("addsd {}, {}", two32(), dst);
+        print(*cvt, {dst, src});
+        print(*test_, {src, src});
+        print(*jcc, {l, "ns"s});
+        print(*add, {dst, dst, two32()});
         label_here(l);
-        if (wr == 32) line("cvtsd2ss {}, {}", dst, dst);
+        if (wr == 32) print(*narrow, {dst, dst});
     } else {
         f->blame("{} backend: cannot emit `{}`", backend(), axm).bail();
     }
 }
 
-void Emitter::ucomi(size_t sub, u64 w, std::string_view src, size_t a, size_t dst) {
+void Emitter::ucomi(size_t sub, u64 w, std::string_view form, Operand src, size_t a, size_t dst) {
     auto [cc, unordered] = fccs[sub];
-    if (cc.empty()) return line("movl ${}, {}", sub == Fcmp_T ? 1 : 0, name(dst, 32));
-    line("ucomi{} {}, {}", fsz(w), src, xmm(a));
-    line("set{} {}", cc, name(dst, 8));
+    auto movl = [&](bool b) { print(opcode(Annex::Base<mov>, "ri", 32), {dst, std::format("${}", b ? 1 : 0)}); };
+    if (cc.empty()) return movl(sub == Fcmp_T);
+    auto [ucomis, setcc] = opcodes<2>(Annex::Base<fcmp>, form, w);
+    print(*ucomis, {a, std::move(src)});
+    print(*setcc, {dst, std::string(cc)});
     if (!unordered) return;
     auto l = local("fcmp");
     line("jnp {}", l);
-    line("movl ${}, {}", *unordered ? 1 : 0, name(dst, 32));
+    movl(*unordered);
     label_here(l);
 }
 
-void Emitter::unary(flags_t id, std::string_view src, u64 ws, const Def* res) {
+void Emitter::unary(flags_t id, std::string_view form, Operand src, u64 ws, const Def* res) {
     auto wr  = width(res->type());
     auto dst = def_reg(res);
     if (id == Annex::Base<movsx>)
-        return line("movs{}{} {}, {}", suffix(ws), suffix(wide(wr)), src, name(dst, wide(wr)));
-    if (id == Annex::Base<fsqrt>) return line("sqrt{} {}, {}", fsz(wr), src, xmm(dst));
-    if (id == Annex::Base<i2f>) return line("cvtsi2{}{} {}, {}", fsz(wr), ws == 64 ? "q" : "l", src, xmm(dst));
-    if (id == Annex::Base<f2i>) return line("cvtt{}2si{} {}, {}", fsz(ws), wr == 64 ? "q" : "l", src, name(dst, wr));
-    if (id == Annex::Base<f2f>) return line("cvt{}2{} {}, {}", fsz(ws), fsz(wr), src, xmm(dst));
-    if (wr == 64) res->blame("{} backend: `x86.f2u` to `i64` is not supported yet", backend()).bail();
-    line("cvtt{}2siq {}, {}", fsz(ws), src, name(dst, 64));
-    line("movl {}, {}", name(dst, 32), name(dst, 32));
+        return print(opcode(id, std::format("{}{}", form, wide(wr)), ws), {dst, std::move(src)});
+    if (id == Annex::Base<fsqrt>) return print(opcode(id, form, wr), {dst, std::move(src)});
+    if (id == Annex::Base<f2u> && wr == 64)
+        res->blame("{} backend: `x86.f2u` to `i64` is not supported yet", backend()).bail();
+    if (id != Annex::Base<f2u>) return print(opcode(id, std::format("{}{}", form, wr), ws), {dst, std::move(src)});
+    auto [cvt, zext] = opcodes<2>(id, std::format("{}{}", form, wr), ws);
+    print(*cvt, {dst, std::move(src)});
+    print(*zext, {dst, dst});
 }
 
 void Emitter::step(const App* app) {
@@ -444,58 +477,47 @@ void Emitter::step(const App* app) {
         auto w         = width(a->type());
         auto dst       = def_reg(app->proj(2, 1));
         auto insn      = op->decurry()->arg()->as<App>()->axm();
-        if (insn->base() == Annex::Base<fcmp>) return ucomi(insn->sub(), w, addr(p), use_reg(a), dst);
+        if (insn->base() == Annex::Base<fcmp>) return ucomi(insn->sub(), w, "rm", addr(p), use_reg(a), dst);
         assert(use_reg(a) == dst);
-        if (math::isa_f(a->type()))
-            line("{}{} {}, {}", farith(insn->base()), fsz(w), addr(p), xmm(dst));
-        else
-            line("{}{} {}, {}", alu(insn->flags()), suffix(w), addr(p), name(dst, w));
-        return;
+        return print(opcode(insn->base(), "rm", w), {dst, dst, addr(p)});
     }
 
     if (Axm::isa<rm1>(app)) {
         auto [_, p] = app->args<2>();
         auto f      = app->callee()->as<App>()->arg();
-        return unary(insn::op(app), addr(p), width(f->type()->as<Pi>()->dom()), app->proj(2, 1));
+        return unary(x86::op(app), "rm", addr(p), width(f->type()->as<Pi>()->dom()), app->proj(2, 1));
     }
 
     if (auto op = Axm::isa<mr>(app)) {
         auto [_, p, b] = app->args<3>();
         auto w         = width(b->type());
-        line("{}{} {}, {}", alu(op->decurry()->arg()->as<App>()->axm()->flags()), suffix(w), src(b, w), addr(p));
-        return;
+        auto id        = op->decurry()->arg()->as<App>()->axm()->base();
+        if (Lit::isa(b)) return print(opcode(id, "mi", w), {addr(p), imm(b, w)});
+        return print(opcode(id, "mr", w), {addr(p), use_reg(b)});
     }
 
     if (Axm::isa<load>(app)) {
         auto [_, p] = app->args<2>();
         auto res    = app->proj(2, 1);
-        auto w      = width(res->type());
         // A load into a partial register would merge with its stale upper bits.
-        if (w < 32)
-            line("movz{}l {}, {}", suffix(w), addr(p), name(def_reg(res), 32));
-        else
-            line("mov{} {}, {}", suffix(w), addr(p), name(def_reg(res), w));
-        return;
+        return print(opcode(Annex::Base<load>, "rm", width(res->type())), {def_reg(res), addr(p)});
     }
 
     if (Axm::isa<fload>(app)) {
         auto [_, p] = app->args<2>();
         auto res    = app->proj(2, 1);
-        auto w      = width(res->type());
-        line("mov{} {}, {}", fsz(w), addr(p), xmm(def_reg(res)));
-        return;
+        return print(opcode(Annex::Base<fload>, "rm", width(res->type())), {def_reg(res), addr(p)});
     }
 
     if (Axm::isa<fstore>(app)) {
         auto [_, p, v] = app->args<3>();
-        auto w         = width(v->type());
-        line("mov{} {}, {}", fsz(w), xmm(use_reg(v)), addr(p));
-        return;
+        return print(opcode(Annex::Base<fstore>, "mr", width(v->type())), {addr(p), use_reg(v)});
     }
 
     auto [_, p, v] = app->args<3>();
     auto w         = width(v->type());
-    line("mov{} {}, {}", suffix(w), src(v, w), addr(p));
+    if (Lit::isa(v)) return print(opcode(Annex::Base<store>, "mi", w), {addr(p), imm(v, w)});
+    print(opcode(Annex::Base<store>, "mr", w), {addr(p), use_reg(v)});
 }
 
 void Emitter::spill(Src src, const Def* type, size_t i) {
