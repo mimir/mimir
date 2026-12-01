@@ -182,6 +182,7 @@ Done (on `feature/x86`):
   The fallback cover takes each node's first atomic alternative instead of trusting the table order, and `x86_isel.gen` verifies the rule set itself (see *Solvability*).
   `-X x86:isel-dot=<file>` writes the graph in Graphviz DOT format with the chosen options highlighted.
 - `Want::Sh` is a shift count: any literal, since x86 masks it, where `Want::Imm` must fit a sign-extended `i32`.
+  `Want::Log2` is a literal power of two, which `hole` replaces by its logarithm; the marker `log2` makes a product a shift (`lit/x86/isel_pow2.mim`).
 - `x86.emit` prints a literal operand as `$c` (it must fit a sign-extended `i32`) and rejects one where the instruction needs a register.
 - Address rules: a pointer is an `I64`, so the address forms are rules of `core.wrap.add` (`index_disp`, `base_index`, `disp`, `index`), declared after `arithmetic` to lose a tie against its `add`.
   The `core.wrap.add` normalizer pulls a literal out of a nested sum, so a displacement sits outermost; `mach.legalize` leaves nested `lea`s left-nested, `(p + row) + col`.
@@ -434,7 +435,7 @@ Conditions come from a small fixed vocabulary instead of arbitrary predicates pe
   - Doubled latency only flips a tie in five tests from `imulq $2` to `leaq (,%r,2)`.
   - The store latency of 12 in the `alderlake`/`sapphirerapids` models is in `mov`, `mr`, and `mi` stores alike, so the choices agree with the other µarchs; pricing plain stores by throughput alone would make load, `add`, and store beat `addl %edi, (mem)` there.
     The catalog cannot tell them apart anyway: `MayStore` misses stores whose flag TableGen infers from a pattern (`MOV32mr`).
-- A `core.wrap.mul` by a power of two above 8 is an `imul`, and by 2, 4, or 8 ties `imul` against `scale` plus `lea`; no rule makes it a shift or an `add`.
+- A `core.wrap.mul` by a power of two is a `shl` under `log2`, or for 2, 4, or 8 a `lea`, whichever is cheaper with the copy that the tied `shl` needs; the rule lives in isel, since `core` normalizes `a + a` to `2 * a`.
 - The copy charge only sees use counts, not liveness: an operand whose other uses all come earlier is charged anyway, and a parameter used again in the same block is not; `Target::untie` repairs the latter for commutative operations and `add` after scheduling.
 
 ## Register Allocation

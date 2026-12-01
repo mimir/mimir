@@ -20,6 +20,7 @@ Gen::Gen(World& world, flags_t annex)
                 {
                     .reg_imm  = Annex::base<reg_imm>(),
                     .reg_sh   = Annex::base<reg_sh>(),
+                    .log2     = Annex::base<log2>(),
                     .zx       = Annex::base<zx>(),
                     .imm      = Annex::base<imm>(),
                     .lit      = Annex::base<mach::lit>(),
@@ -55,10 +56,11 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         return opcode_cost(names, arch);
     };
     auto res_w = width(value(insn->type()));
-    // An operand under `reg_imm` or `reg_sh` becomes an immediate where isel finds a literal that fits.
+    // An operand under `reg_imm` or `reg_sh` becomes an immediate where isel finds a literal that fits; one under
+    // `log2` always does.
     auto binary = [&](u64 w) {
         auto b = insn->arg(2, 1);
-        if (Lit::isa(b)) return of("ri", w);
+        if (Lit::isa(b) || Axm::isa<log2>(b)) return of("ri", w);
         auto res = of("rr", w);
         return Axm::isa<reg_imm>(b) || Axm::isa<reg_sh>(b) ? std::min(res, of("ri", w)) : res;
     };

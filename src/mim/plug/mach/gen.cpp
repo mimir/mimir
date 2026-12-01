@@ -518,6 +518,7 @@ u32 Table::node_(const Def* def) {
     if (auto addr = isa_marker(a.addr, def)) return marked(addr->arg(), Want::Addr);
     if (auto ri = isa_marker(a.reg_imm, def)) return widened(ri->arg(), Want::RegImm);
     if (auto rs = isa_marker(a.reg_sh, def)) return widened(rs->arg(), Want::RegSh);
+    if (auto l2 = isa_marker(a.log2, def)) return marked(l2->arg(), Want::Log2);
     if (auto scaled = isa_marker(a.scaled, def)) return marked(scaled->arg(), Want::Scaled);
     if (auto zx = isa_marker(a.zx, def))
         return meta_ids_.contains(zx->arg()) ? marked(zx->arg(), Want::Zx) : node(zx->arg());

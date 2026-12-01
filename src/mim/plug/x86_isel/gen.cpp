@@ -23,6 +23,7 @@ Gen::Gen(World& world, flags_t annex)
                     .addr     = Annex::base<addr>(),
                     .reg_imm  = Annex::base<reg_imm>(),
                     .reg_sh   = Annex::base<reg_sh>(),
+                    .log2     = Annex::base<log2>(),
                     .scaled   = Annex::base<scaled>(),
                     .zx       = Annex::base<zx>(),
                     .imm      = Annex::base<imm>(),
@@ -56,9 +57,10 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         return res;
     };
     auto of = [&](std::string_view form, u64 w) { return opcode_cost(names(base, form, w), arch); };
-    // An operand under `reg_imm` or `reg_sh` becomes an immediate where isel finds a literal that fits.
+    // An operand under `reg_imm` or `reg_sh` becomes an immediate where isel finds a literal that fits; one under
+    // `log2` always does.
     auto either = [&](flags_t id, std::string_view reg, std::string_view imm, u64 w, const Def* b) {
-        if (Lit::isa(b)) return opcode_cost(names(id, imm, w), arch);
+        if (Lit::isa(b) || Axm::isa<log2>(b)) return opcode_cost(names(id, imm, w), arch);
         auto res = opcode_cost(names(id, reg, w), arch);
         if (auto i = opcodes(id, imm, w); !i.empty() && (Axm::isa<reg_imm>(b) || Axm::isa<reg_sh>(b)))
             res = std::min(res, opcode_cost(i, arch));

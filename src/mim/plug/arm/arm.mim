@@ -118,7 +118,7 @@ axm store: [s: Nat] → [mem.M 0, I64, Idx s] → mem.M 0;
 ///
 /// ### mov
 ///
-/// `mov r, #x`, or `ldr r, =x` for a literal `x` that no `mov` encodes.
+/// `movz` or `movn`, and a `movk` for each further 16-bit chunk of `x`.
 ///
 axm mov: {s: Nat} → Idx s → Idx s;
 ///
@@ -127,6 +127,13 @@ axm mov: {s: Nat} → Idx s → Idx s;
 /// Three-address arithmetic `op d, a, b`.
 ///
 axm (add, sub, and, or, xor, mul): {s: Nat} → «2; Idx s» → Idx s;
+///
+/// ### mvn and eon
+///
+/// `mvn d, a` is `~a`, and `eon d, a, b` is `a ^ ~b`.
+///
+axm mvn: {s: Nat} → Idx s → Idx s;
+axm eon: {s: Nat} → «2; Idx s» → Idx s;
 ///
 /// ### madd
 ///

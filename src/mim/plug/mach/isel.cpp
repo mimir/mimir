@@ -398,8 +398,9 @@ const Def* ISel::hole(const Def* def, Want want) {
 }
 
 const Def* ISel::convert(const Def* x, Ty from, Want want) {
-    if (rules::is_literal(want)) return x;
     auto& w = new_world();
+    if (want == Want::Log2) return w.lit(x->type(), std::countr_zero(Lit::as(x)));
+    if (rules::is_literal(want)) return x;
     if (Lit::isa(x) && (from == Ty::Reg || from == Ty::FReg)) from = Ty::Lit;
     auto to = table_.chains[arch_].target(from, want).first;
     for (auto t = from; t != to;) {

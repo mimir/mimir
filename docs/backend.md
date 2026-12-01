@@ -42,7 +42,7 @@ Since both backends register the same target-independent machinery, loading `x86
 | `-X arm:arch=<µarch>` | Likewise on AArch64: `generic` (default), `cortex-a72`, `neoverse-n1`, `neoverse-n2`, `neoverse-v2`, `apple-m1`, or `native`, which picks Apple's cores or the closest by the part number in `/proc/cpuinfo`. |
 | `-X <backend>:live=<file>` | Where `mach.live` prints its liveness tables. |
 | `-X <backend>:color-dot=<file>` | The register-assignment PBQP of each function as Graphviz DOT, with the chosen options highlighted. |
-| `-X x86:isel-dot=<file>` | The instruction-selection PBQP as Graphviz DOT. |
+| `-X <backend>:isel-dot=<file>` | The instruction-selection PBQP as Graphviz DOT. |
 
 The full lists are generated from the plugins: [`-X x86:<arg>`](@ref xarg_x86) and [`-X arm:<arg>`](@ref xarg_arm).
 
@@ -143,7 +143,7 @@ axm (add, sub): {s: Nat} → «2; Idx s» → Idx (gpr s); // in x86.mim
 - Condition codes are families in hardware encoding order (`x86.cc.l`, `arm.csel.ne`), so a condition is a subtag, not an operand.
   `x86.cc.l: mach.Flags → Bool` is `jl` as the condition of a branch, where it stays unscheduled and is no instruction, and `setl` everywhere else.
 - A literal operand stays a literal.
-  On x86 it is an immediate if it fits and otherwise goes through `x86.mov`, a choice isel makes per use; on AArch64 the emitter materializes any literal that has no immediate form into a scratch register.
+  On x86 it is an immediate if it fits and otherwise goes through `x86.mov`, a choice isel makes per use; on AArch64 it goes through `arm.mov`, a `movz` or `movn` and `movk`s, where no immediate takes it.
 - x86 addresses are operands of type `x86.Addr i`, built by `x86.addr (disp, base)` and `x86.index a (index, scale)`.
   Whether an address has an index is part of its type (`Base = Addr ff`, `Index = Addr tt`), so "at most one index register" is a typing fact.
   An address is no value: it is not scheduled and occupies no register of its own; `x86.lea` turns it into one.
@@ -368,7 +368,7 @@ Any violation is an error naming the values.
 | Assembly | GAS, AT&T syntax | GAS |
 | Registers | 14 general-purpose (`rsp`, `rbp` reserved), 16 XMM, all caller-saved | 26 general-purpose (`x16`–`x18`, `x29`, `x30` reserved), `d0`–`d30` (`d31` reserved) |
 | Operand form | two-address, so the constraint step ties results | three-address, so no constraints |
-| Immediates | chosen by isel per use (`Imm`, `x86.mov`) | materialized by the emitter (`ldr x17, =imm`) |
+| Immediates | chosen by isel per use (`Imm`, `x86.mov`) | chosen by isel per use (`Imm`, `arm.mov` as `movz`/`movn`/`movk`) |
 | Address modes | `Base`/`Index` non-terminals, folded loads (`rm`, `mr`) | `[xN]` and `[sp, #off]` only |
 | Fixed registers | `div`/`idiv` (`rax`, `rdx`), shift counts (`cl`) | none |
 | Conditions | `cmp`/`test` + `setcc`/`jcc`/`cmovcc` | `cmp`/`fcmp` + `cset`/`b.cc`/`csel`/`fcsel` |

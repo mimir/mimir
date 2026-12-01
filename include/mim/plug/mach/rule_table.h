@@ -17,7 +17,7 @@ class World;
 namespace mim::plug::mach::rules {
 
 #define MIM_MACH_RULE_WANTS(X) \
-    X(Param) X(Lit) X(Reg) X(FReg) X(Imm) X(Sh) X(RegImm) X(RegSh) X(Base) X(Index) X(Addr) X(Scaled) X(Zx)
+    X(Param) X(Lit) X(Reg) X(FReg) X(Imm) X(Sh) X(Log2) X(RegImm) X(RegSh) X(Base) X(Index) X(Addr) X(Scaled) X(Zx)
 
 /// What a rule wants of the term a meta variable matches; a Param is bound but no operand.
 /// A Lit is a Param that must be a literal.
@@ -25,6 +25,7 @@ namespace mim::plug::mach::rules {
 /// Addr is either address form, and Scaled an index with its scale.
 /// Zx is a general-purpose register that holds its value zero-extended, which `mach.zext` reads without an instruction.
 /// Imm is a literal that fits the backend's immediates, Sh a literal shift count, which the machine masks.
+/// Log2 is a literal power of two, which the rhs takes as its base-2 logarithm.
 /// RegImm and RegSh are a Reg, or an Imm and a Sh for a literal that is one.
 enum class Want : u8 {
 #define X(w) w,
@@ -125,7 +126,7 @@ constexpr u32 add(u32 a, u32 b) { return a == Inf || b == Inf ? Inf : a + b; }
 constexpr bool is_param(Want w) { return w == Want::Param || w == Want::Lit; }
 
 /// Does a hole of type @p want take a literal rather than a replacement?
-constexpr bool is_literal(Want want) { return want == Want::Imm || want == Want::Sh; }
+constexpr bool is_literal(Want want) { return want == Want::Imm || want == Want::Sh || want == Want::Log2; }
 
 /// The literal form of a hole of type @p want, or @p want itself.
 constexpr Want literal_of(Want want) {

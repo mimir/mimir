@@ -104,6 +104,8 @@ private:
         return cls == Target::Fpr ? Reg{Fpr_Scratch, Target::Fpr} : Reg{Scratch};
     }
     void mov_imm(Reg dst, const Def* lit) final;
+    /// Puts @p val into the general-purpose register @p dst.
+    void mov_int(size_t dst, u64 val);
     void push_slot(size_t i) final {
         line("ldr x{}, {}", Scratch, slot(i));
         line("str x{}, [sp, #-16]!", Scratch);
@@ -182,10 +184,28 @@ size_t Emitter::operand(const Def* def, size_t scratch) {
 
 void Emitter::mov_imm(Reg dst, const Def* lit) {
     if (dst.cls == Target::Fpr) return fmov_imm(dst.num, lit);
-    auto w = width(lit->type());
-    auto l = *Lit::isa<u64>(lit);
-    if (l < 0x10000) return print(opcode(Annex::Base<mov>, "ri", row(w)), {dst.num, Imm{l}, ""s});
-    print(opcode(Annex::Base<mov>, "rp", row(w)), {dst.num, std::format("={}", l)});
+    mov_int(dst.num, *Lit::isa<u64>(lit));
+}
+
+// A `movz` or, if more of its 16-bit chunks are all ones than zero, a `movn`, then a `movk` for each other chunk.
+void Emitter::mov_int(size_t dst, u64 val) {
+    // Writing a `w` register clears the upper half.
+    auto w     = val >> 32 == 0 ? u64(32) : u64(64);
+    auto chunk = [&](u64 i) { return val >> (16 * i) & 0xffff; };
+    auto shift = [](u64 i) { return i == 0 ? ""s : std::format(", lsl #{}", 16 * i); };
+    auto n     = w / 16;
+    auto zeros = size_t(0), ones = size_t(0);
+    for (u64 i = 0; i != n; ++i)
+        zeros += chunk(i) == 0, ones += chunk(i) == 0xffff;
+    auto inv   = ones > zeros;
+    auto skip  = inv ? u64(0xffff) : u64(0);
+    auto first = u64(0);
+    while (first + 1 != n && chunk(first) == skip)
+        ++first;
+    auto c = chunk(first);
+    print(opcode(Annex::Base<mov>, inv ? "rn" : "ri", w), {dst, Imm{inv ? ~c & 0xffff : c}, shift(first)});
+    for (auto i = first + 1; i != n; ++i)
+        if (chunk(i) != skip) print(*opcodes<2>(Annex::Base<mov>, "rk", w)[1], {dst, dst, Imm{chunk(i)}, shift(i)});
 }
 
 void Emitter::insn(const Def* res, const Def* f, const Def* x) {
@@ -221,6 +241,10 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     else if (id == Annex::Base<and_> || id == Annex::Base<or_> || id == Annex::Base<xor_> || id == Annex::Base<udiv>
              || id == Annex::Base<sdiv>)
         binary(0);
+    else if (id == Annex::Base<eon>)
+        binary(0);
+    else if (id == Annex::Base<mvn>)
+        print(opcode(id, "rr", width(res->type())), {def_reg(res), Zr, use_reg(x)});
     else if (id == Annex::Base<mul>) {
         auto [a, b] = x->projs<2>();
         auto ra     = operand(a, Scratch2);
@@ -295,9 +319,8 @@ void Emitter::fmov_imm(size_t dst, const Def* lit) {
         if (imm.find('.') == std::string::npos) imm += ".0";
         return print(opcode(Annex::Base<fmov>, "ri", w), {dst, "#" + imm});
     }
-    auto [ldr, fmov_] = opcodes<2>(Annex::Base<fmov>, "rp", w);
-    print(*ldr, {Scratch2, std::format("={}", w == 64 ? bits : u32(bits))});
-    print(*fmov_, {dst, Scratch2});
+    mov_int(Scratch2, bits);
+    print(opcode(Annex::Base<fmov>, "rz", w), {dst, Scratch2});
 }
 
 void Emitter::step(const App* app) {
@@ -324,7 +347,7 @@ void Emitter::step(const App* app) {
 void Emitter::slot_addr(size_t dst, size_t first, size_t) {
     auto off = 8 * (num_saved() + first);
     if (off <= 4095) return line("add x{}, sp, #{}", dst, off);
-    line("ldr x{}, ={}", Scratch2, off);
+    mov_int(Scratch2, off);
     line("add x{}, sp, x{}", dst, Scratch2);
 }
 

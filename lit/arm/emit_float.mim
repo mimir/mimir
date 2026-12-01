@@ -55,7 +55,8 @@ extern con select_fcmp (m: mem.M 0, x y: math.F64, return: Cn [mem.M 0, math.F64
 // CHECK-DAG: fdiv d{{[0-9]+}}, d{{[0-9]+}}, d{{[0-9]+}}
 // CHECK-DAG: fabs d{{[0-9]+}}, d{{[0-9]+}}
 // CHECK: .globl [[SYM]]arith32
-// CHECK: ldr w[[B1:[0-9]+]], =1036831949
+// CHECK: movz w[[B1:[0-9]+]], #52429
+// CHECK-NEXT: movk w[[B1]], #15820, lsl #16
 // CHECK-NEXT: fmov s[[C1:[0-9]+]], w[[B1]]
 // CHECK: fmul s{{[0-9]+}}, s{{[0-9]+}}, s{{[0-9]+}}
 // CHECK: fsub s{{[0-9]+}}, s{{[0-9]+}}, s{{[0-9]+}}
@@ -75,7 +76,10 @@ extern con select_fcmp (m: mem.M 0, x y: math.F64, return: Cn [mem.M 0, math.F64
 // CHECK: .globl [[SYM]]lits
 // CHECK-DAG: fmov d{{[0-9]+}}, #2.0
 // CHECK-DAG: fmov d{{[0-9]+}}, xzr
-// CHECK-DAG: ldr x[[B0:[0-9]+]], =4591870180066957722
+// CHECK-DAG: movz x[[B0:[0-9]+]], #39322
+// CHECK-DAG: movk x[[B0]], #39321, lsl #16
+// CHECK-DAG: movk x[[B0]], #39321, lsl #32
+// CHECK-DAG: movk x[[B0]], #16313, lsl #48
 // CHECK-DAG: fmov d{{[0-9]+}}, x[[B0]]
 // CHECK: .globl [[SYM]]mem_select
 // CHECK: ldr d[[Y:[0-9]+]], [x{{[0-9]+}}]

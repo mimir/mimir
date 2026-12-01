@@ -6,7 +6,8 @@
 ///
 /// The instruction-selection rules of the `arm` backend.
 /// `gen` writes them as C++ that the `arm` plugin compiles in, so the compiler itself never loads this plugin.
-/// AArch64 is three-address, so every hole is a register, a `Zx`, or, under `reg_imm` and `reg_sh`, possibly an immediate.
+/// AArch64 is three-address, so every hole is a register, a `Zx`, or, under `reg_imm`, `reg_sh`, and `log2`, possibly an immediate.
+/// A literal that a rhs builds itself goes through `arm.mov`, so isel prices it.
 ///
 /// ## Dependencies
 ///
@@ -47,6 +48,12 @@ axm reg_imm: {s: Nat} → Idx s → Idx s;
 ///
 axm reg_sh: {s: Nat} → Idx s → Idx s;
 ///
+/// ### log2
+///
+/// The base-2 logarithm of `x` as an immediate shift count, if `x` is a literal power of two.
+///
+axm log2: {s: Nat} → Idx s → Idx s;
+///
 /// ## Commutativity
 ///
 /// The operations whose two operands a rule also matches swapped.
@@ -60,7 +67,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, core.bit2.and, core.bit2.or, c
 /// `ops` names the opcode for a register width of 8, 16, 32, and 64 bits, `""` for none, and `+` joins a sequence.
 /// `gen` checks each opcode against the catalog of LLVM's opcodes, `mim/plug/arm_isel/catalog.h`, and a single one of an instruction in `keeps_flags` against its definition of `NZCV`.
 /// The forms are `rr` and `ri` with `i` for an immediate operand, `rm` for a load and `mr` for a store; a conversion indexes `ops` by its source and appends the width of its destination to the form.
-/// `bf` is a bitfield move, whose immediates are a position and a width rather than an operand; `mov` and `fmov` have `ri` for an immediate and `rp` for a literal from the pool, and `fmov` `rz` for `+0.0`.
+/// `bf` is a bitfield move, whose immediates are a position and a width rather than an operand; `mov` has `ri` for `movz`, `rn` for `movn`, and `rk` for `movz` and `movk`, and `fmov` `ri` for an immediate and `rz` for a general-purpose register, `wzr` for `+0.0`.
 /// The 8- and 16-bit instructions work on `w` registers.
 ///
 pub mod facts
@@ -68,7 +75,7 @@ pub mod facts
     anx let tied1       = ();
     anx let commutes    = ();
     anx let keeps_flags = (
-        arm.mov, arm.add, arm.sub, arm.and, arm.or, arm.xor, arm.mul, arm.madd, arm.shl, arm.shr, arm.sar, arm.udiv, arm.sdiv,
+        arm.mov, arm.add, arm.sub, arm.and, arm.or, arm.xor, arm.mvn, arm.eon, arm.mul, arm.madd, arm.shl, arm.shr, arm.sar, arm.udiv, arm.sdiv,
         arm.sext, arm.trunc, arm.zero, arm.cc.eq, arm.csel.eq, arm.load, arm.store, mach.spill, mach.reload, mach.slot,
         arm.fmov, arm.fload, arm.fstore, arm.fadd, arm.fsub, arm.fmul, arm.fdiv, arm.fsqrt, arm.fabs, arm.fcsel.eq,
         arm.i2f, arm.u2f, arm.f2i, arm.f2u, arm.f2f);
@@ -77,7 +84,8 @@ pub mod facts
     anx let clobbers    = ();
     anx let opcodes = (
         (arm.mov,  "ri", ("MOVZWi",   "MOVZWi",   "MOVZWi",   "MOVZXi")),
-        (arm.mov,  "rp", ("LDRWl",    "LDRWl",    "LDRWl",    "LDRXl")),
+        (arm.mov,  "rn", ("MOVNWi",   "MOVNWi",   "MOVNWi",   "MOVNXi")),
+        (arm.mov,  "rk", ("MOVZWi+MOVKWi", "MOVZWi+MOVKWi", "MOVZWi+MOVKWi", "MOVZXi+MOVKXi")),
         (arm.add,  "rr", ("ADDWrs",   "ADDWrs",   "ADDWrs",   "ADDXrs")),
         (arm.add,  "ri", ("ADDWri",   "ADDWri",   "ADDWri",   "ADDXri")),
         (arm.sub,  "rr", ("SUBWrs",   "SUBWrs",   "SUBWrs",   "SUBXrs")),
@@ -85,6 +93,8 @@ pub mod facts
         (arm.and,  "rr", ("ANDWrs",   "ANDWrs",   "ANDWrs",   "ANDXrs")),
         (arm.or,   "rr", ("ORRWrs",   "ORRWrs",   "ORRWrs",   "ORRXrs")),
         (arm.xor,  "rr", ("EORWrs",   "EORWrs",   "EORWrs",   "EORXrs")),
+        (arm.mvn,  "rr", ("ORNWrs",   "ORNWrs",   "ORNWrs",   "ORNXrs")),
+        (arm.eon,  "rr", ("EONWrs",   "EONWrs",   "EONWrs",   "EONXrs")),
         (arm.mul,  "rr", ("MADDWrrr", "MADDWrrr", "MADDWrrr", "MADDXrrr")),
         (arm.madd, "rr", ("MADDWrrr", "MADDWrrr", "MADDWrrr", "MADDXrrr")),
         (arm.udiv, "rr", ("UDIVWr",   "UDIVWr",   "UDIVWr",   "UDIVXr")),
@@ -118,7 +128,6 @@ pub mod facts
         (arm.fcsel.eq, "rr", ("", "", "FCSELSrrr", "FCSELDrrr")),
         (arm.fmov, "ri", ("", "", "FMOVSi",  "FMOVDi")),
         (arm.fmov, "rz", ("", "", "FMOVWSr", "FMOVXDr")),
-        (arm.fmov, "rp", ("", "", "LDRWl+FMOVWSr", "LDRXl+FMOVXDr")),
         (arm.i2f, "rr32", ("", "", "SCVTFUWSri", "SCVTFUXSri")),
         (arm.i2f, "rr64", ("", "", "SCVTFUWDri", "SCVTFUXDri")),
         (arm.u2f, "rr32", ("", "", "UCVTFUWSri", "UCVTFUXSri")),
@@ -141,14 +150,20 @@ rule alu     (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} �
 rule alu_imm (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, reg_imm b);
 rule alu_sh  (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, reg_sh b);
 rule shift   (op: {s: Nat} → «2; Idx s» → Idx s,       insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (a b: Idx s):         op (a, b)   => insn (a, reg_sh b);
-rule neg   (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => let x = insn (a, b); arm.xor (x, core.bit1.t 0 x);
+rule pow2    (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, log2 b);
+lam nonbool (s: Nat): Bool = core.ncmp.ne (s, i1);
+rule neg   (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) when nonbool s => arm.mvn (insn (a, b));
+rule neg1  (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) (m: Nat, a b: Bool):             op m (a, b)                => arm.xor (insn (a, b), arm.mov 1_2);
+rule nxor  {s: Nat} (m: Nat, a b: Idx s): core.bit2.nxor m (a, b) when nonbool s => arm.eon (a, b);
 ///
-/// `nand`, `nor`, and `nxor` complement with an `eor`.
+/// `nand` and `nor` complement with an `mvn`, and `nxor` is an `eon`; a `Bool` stays `0` or `1`, so it complements with an `eor` instead.
+/// A product with a power of two is a left shift.
 ///
 anx let arithmetic = (
-    alu_imm (core.wrap.add, arm.add), alu_imm (core.wrap.sub, arm.sub), alu (core.wrap.mul, arm.mul), alu_sh (core.wrap.shl, arm.shl),
+    alu_imm (core.wrap.add, arm.add), alu_imm (core.wrap.sub, arm.sub), alu (core.wrap.mul, arm.mul), pow2 (core.wrap.mul, arm.shl), alu_sh (core.wrap.shl, arm.shl),
     alu (core.bit2.and, arm.and), alu (core.bit2.or,  arm.or),  alu (core.bit2.xor, arm.xor),
-    neg (core.bit2.nand, arm.and), neg (core.bit2.nor, arm.or), neg (core.bit2.nxor, arm.xor),
+    neg (core.bit2.nand, arm.and), neg (core.bit2.nor, arm.or), nxor,
+    neg1 (core.bit2.nand, arm.and), neg1 (core.bit2.nor, arm.or), neg1 (core.bit2.nxor, arm.xor),
     shift (core.shr.l, arm.shr), shift (core.shr.a, arm.sar));
 ///
 /// A sum with a product that nothing else uses is one `madd`.
@@ -158,13 +173,13 @@ rule madd {s: Nat} (m n: Nat, a b c: Idx s): core.wrap.add m (core.wrap.mul n (a
 /// ### Division
 ///
 /// `udiv`/`sdiv` yield the quotient only; a remainder is a `mul` and a `sub` around them.
-/// `core.rem` has a literal divisor.
+/// `core.rem` has a literal divisor, which `mov` puts into a register.
 ///
 let Div  = {s a: Nat} → [mem.M a, «2; Idx s»] → [mem.M a, Idx s];
 let Insn = {s: Nat} → «2; Idx s» → Idx s;
 rule quot      (op: Div, insn: Insn) {s: Nat} (m: mem.M 0, a b: Idx s): op (m, (a, b)) => (m, insn (a, b));
 rule remainder (op: Div, insn: Insn) {s: Nat} (m: mem.M 0, a b: Idx s): op (m, (a, b)) => (m, arm.sub (a, arm.mul (insn (a, b), b)));
-rule modulo {s: Nat} (d: Nat, x: Idx s): core.rem d x => arm.sub (x, arm.mul (arm.udiv (x, core.idx 0 s d), core.idx 0 s d));
+rule modulo {s: Nat} (d: Nat, x: Idx s): core.rem d x => let y = arm.mov (core.idx 0 s d); arm.sub (x, arm.mul (arm.udiv (x, y), y));
 anx let division = (
     quot (core.div.udiv, arm.udiv), quot (core.div.sdiv, arm.sdiv),
     remainder (core.div.urem, arm.udiv), remainder (core.div.srem, arm.sdiv));

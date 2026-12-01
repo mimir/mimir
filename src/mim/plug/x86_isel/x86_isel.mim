@@ -47,6 +47,12 @@ axm reg_imm: {s: Nat} → Idx s → Idx s;
 ///
 axm reg_sh: {s: Nat} → Idx s → Idx s;
 ///
+/// ### log2
+///
+/// The base-2 logarithm of `x` as an immediate shift count, if `x` is a literal power of two.
+///
+axm log2: {s: Nat} → Idx s → Idx s;
+///
 /// ### scaled
 ///
 /// The `I64` `i` as an index with its scale.
@@ -209,7 +215,7 @@ end
 /// Each family takes the operand size as `{s: Nat}`, which gen instantiates at each of `sizes` that the `refly.check`s of its instructions and its guard admit.
 /// A meta variable that the right-hand side uses and no other meta variable's type mentions is an operand, unless it is a memory.
 /// An lhs `(m, e)` replaces `e` and, by the memory of the rhs, the memory `m` of an inner node of `e`.
-/// A family that takes a marker `r` puts its second operand under `reg_imm` or `reg_sh`.
+/// A family that takes a marker `r` puts its second operand under `reg_imm`, `reg_sh`, or `log2`.
 /// `c` is the size of what the instruction yields, which the frontend cannot infer.
 ///
 let mark = {s: Nat} → Idx s → Idx s;
@@ -405,6 +411,7 @@ anx let arithmetic = (
     neg (core.bit2.nand, x86.and) reg_imm,
     neg (core.bit2.nor,  x86.or)  reg_imm,
     neg (core.bit2.nxor, x86.xor) reg_imm,
+    alu x86.gpr   (core.wrap.mul, x86.shl)  log2,
     alu x86.gpr   (core.wrap.shl, x86.shl)  reg_sh,
     shift (core.shr.l, x86.shr) reg_sh,
     shift (core.shr.a, x86.sar) reg_sh);
