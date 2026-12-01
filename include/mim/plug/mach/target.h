@@ -73,6 +73,9 @@ public:
     static constexpr std::string_view local_prefix() { return is_elf() ? ".L" : "L"; }
     ///@}
 
+    /// The µarch of `-X <backend>:arch=native`, or none if the host does not run this backend's code.
+    virtual std::optional<std::string_view> host_arch() const { return {}; }
+
     /// @name Register File and ABI
     /// Registers are hardware encodings within their Class.
     ///@{

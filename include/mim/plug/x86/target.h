@@ -40,6 +40,8 @@ public:
     /// A literal that fits a sign-extended 32-bit immediate.
     bool fits_imm(const Def* lit) const final { return x86::fits_imm(lit); }
     bool is_removable(const App* insn) const final;
+    /// The catalog µarch closest to the host's by `cpuid`; `x86-64-v3` for any other x86-64 host.
+    std::optional<std::string_view> host_arch() const final;
 };
 
 } // namespace mim::plug::x86

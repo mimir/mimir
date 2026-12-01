@@ -214,6 +214,9 @@ bool ISel::holds(const Alt& alt) {
 
 bool ISel::analyze() {
     if (auto name = arg_value(args(), "arch")) {
+        if (name == "native" && !(name = target_.host_arch()))
+            fe::throwf("{}: `-X {}:arch=native` needs a host that runs {} code", target_.name(), target_.name(),
+                       target_.name());
         auto i = std::ranges::find(table_.archs, *name);
         if (i == table_.archs.end())
             fe::throwf("{}: unknown µarch `{}`; `-X {}:arch=` takes {}", target_.name(), *name, target_.name(),

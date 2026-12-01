@@ -411,7 +411,7 @@ Conditions come from a small fixed vocabulary instead of arbitrary predicates pe
   The generator derives what a rule wants of each meta variable: a meta the rhs does not use, another meta's type mentions, or of type `mem.M` or a continuation is a `Param`, otherwise its type gives `Reg` (`Idx s`) or `FReg` (`math.F pe`), its marker `Addr` (`mem.Ptr` under `x86_isel.addr`; a `Nat` is a `Param`, like the divisor of `core.rem`) or `Base`/`Index`/`Addr` (`x86.Addr`), and the guard atoms `x86_isel.imm`/`sh` give `Imm`/`Sh` and `mach.lit` makes a `Param` a `Lit`, which must match a literal (and a conversion one from a literal); any other guard is an error, and a guard of `ff` drops the instance.
   A rule costs per µarch the summed `x86_isel::Gen::cost` of its rhs: the `llvm-mca` latency plus one of each opcode that `opcodes` names for the instruction's form and width (`mach::Gen::opcode_cost`), so of two equally fast covers the shorter wins; an address costs nothing, `rm`/`mr` their one opcode, a `trunc` to a power of two only its mask, a `movzx`/`movsx` that does not widen a `Copy`.
   A `reg_imm`/`reg_sh` operand takes the cheaper of the register and the immediate form, since isel decides per use; the pure `rr` form had priced every shift as `shl %cl`.
-  `isel_rules.h` holds one cost row per rule and per conversion and one `Chains` per µarch (`rules::Table::archs`), and `ISel` takes the column of `-X x86:arch=` (default the first, `x86-64-v3`).
+  `isel_rules.h` holds one cost row per rule and per conversion and one `Chains` per µarch (`rules::Table::archs`), and `ISel` takes the column of `-X x86:arch=` (default the first, `x86-64-v3`); `native` asks `Target::host_arch`, which maps `cpuid`'s vendor, family, and model (`fe::sys::cpuid`) to the closest catalog µarch and any other x86-64 to `x86-64-v3`.
   The switch from the hand-written latencies (`insn.h`, gone) changed no instruction over lit at the default µarch, nor on `skylake`, `alderlake`, or `sapphirerapids`; `znver4`/`znver5` fold float loads into `addss` in four tests, so `native_ab.sh` (`match_mail`, unchanged on every µarch) had nothing to measure.
   `Rewrite::tied` marks the meta variables a two-address instruction of the rhs overwrites (`x86_isel.facts.tied0`/`tied1`, which `Target::constraint` shares); an alternative adds `rules::Copy` for each that something else uses (`ISel::overwritten`), and a swap of a commuting node that saves such a copy is kept.
   An address form converted by `lea` adds 64-bit values without overwriting either, at the cost of an `add`, so it wins exactly where the `add` needs such a copy.
@@ -428,7 +428,13 @@ Conditions come from a small fixed vocabulary instead of arbitrary predicates pe
 
 - A multi-result pattern that should win only because it is shared (`sub` and `cmp` of the same operands) is underpriced by the one-rule-per-result scheme; to be revisited with flags.
 - Flags: `cmp` + `cc` as a rule of type `Flags` consumed by branches and `cmovcc`; keeping the flags alive until then is the scheduler's job.
-- The cost unit is latency plus one per instruction for a generic recent core; a per-µarch table, µops, or encoding size as a tie-breaker are open.
+- The cost unit is latency plus one per instruction, per µarch; alternatives were measured over lit at `x86-64-v3`, `znver5`, and `alderlake`:
+  - Latency plus `llvm-mca`'s µops unfolds read-modify-writes and folded loads in 19 tests, since Intel's models count a micro-fused `addl %edi, (mem)` as 2–4 µops; µops need fused-domain counts first.
+  - Reciprocal throughput as the per-instruction term changes nothing.
+  - Doubled latency only flips a tie in five tests from `imulq $2` to `leaq (,%r,2)`.
+  - The store latency of 12 in the `alderlake`/`sapphirerapids` models is in `mov`, `mr`, and `mi` stores alike, so the choices agree with the other µarchs; pricing plain stores by throughput alone would make load, `add`, and store beat `addl %edi, (mem)` there.
+    The catalog cannot tell them apart anyway: `MayStore` misses stores whose flag TableGen infers from a pattern (`MOV32mr`).
+- A `core.wrap.mul` by a power of two above 8 is an `imul`, and by 2, 4, or 8 ties `imul` against `scale` plus `lea`; no rule makes it a shift or an `add`.
 - The copy charge only sees use counts, not liveness: an operand whose other uses all come earlier is charged anyway, and a parameter used again in the same block is not; `Target::untie` repairs the latter for commutative operations and `add` after scheduling.
 
 ## Register Allocation
@@ -534,7 +540,7 @@ The explosion is in forms (widths, register/memory/immediate operands, VEX/EVEX)
 - **`x86_isel.gen` joins both**: it fails the build on a mismatch between `opcodes` and the catalog (`Gen::catalog`) and writes the named opcodes' rows and cost rows per µarch to `insn_table.h` (`insn::catalog`, `insn::costs`, `insn::opcodes`), which is all `libmim_x86` sees.
   `emit` prints every instruction of an axiom from these templates (`Emitter::print` fills `$name` by operand kind, so `GR32` prints `%eax`); only its glue (moves, spills, `push`/`pop`, prologue, branches, calls, the `jnp` fixup of `fcmp`) stays hand-written.
   This was byte-identical in machine code over lit at the default k and k=4; the text changed to LLVM's spelling (`imull $3, %eax, %eax`, `cmovel`, `cvtsi2ss` without `l`).
-  The cost formula is latency alone so far; µops, throughput, and size, `-X x86:arch=native` from `cpuid`, and the choice of the default µarch wait for a workload that `native_ab.sh` can tell apart.
+  The cost formula stays latency plus one (see *Open points* under *Instruction Selection with PBQP*); the default µarch waits for a workload that `native_ab.sh` can tell apart.
 - **Semantics (hand-written, small)**: one Mim `lam` per iclass, written over `core`/`math`/`mem` and parametric in width.
   About 100–150 iclasses cover what a compiler emits.
 - **The pattern database is these semantic terms read backwards**: isel compiles them into a rule table.

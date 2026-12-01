@@ -38,7 +38,7 @@ Since both backends register the same target-independent machinery, loading `x86
 | -------- | ------- |
 | `-X x86:o=<file>`, `-X arm:o=<file>` | Assembly output; `-` is stdout. |
 | `-X x86:k=<n>`, `-X arm:k=<n>` | Number of general-purpose registers the spiller may use (default 14 on x86, 26 on AArch64); a small `k` stress-tests spilling. |
-| `-X x86:arch=<µarch>` | The µarch whose `llvm-mca` costs isel minimizes: `x86-64-v3` (default), `skylake`, `alderlake`, `sapphirerapids`, `znver4`, or `znver5`. |
+| `-X x86:arch=<µarch>` | The µarch whose `llvm-mca` costs isel minimizes: `x86-64-v3` (default), `skylake`, `alderlake`, `sapphirerapids`, `znver4`, `znver5`, or `native`, which picks the closest of these to the host by `cpuid`. |
 | `-X <backend>:live=<file>` | Where `mach.live` prints its liveness tables. |
 | `-X <backend>:color-dot=<file>` | The register-assignment PBQP of each function as Graphviz DOT, with the chosen options highlighted. |
 | `-X x86:isel-dot=<file>` | The instruction-selection PBQP as Graphviz DOT. |
