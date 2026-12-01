@@ -56,10 +56,11 @@ endif()
 
 add_dependencies(mim_all mim_all_plugins)
 
-# Generates the rule table `isel_rules.h` of the native backend BACKEND from its isel plugin ISEL.
+# Generates the rule table `isel_rules.h` and the machine facts `insn_table.h` of the native backend BACKEND from its isel plugin ISEL.
 # Generating needs BACKEND's `.mim` but no native backend's library.
 function(mim_isel_rules BACKEND ISEL)
     set(RULES "${CMAKE_BINARY_DIR}/include/mim/plug/${BACKEND}/isel_rules.h")
+    set(FACTS "${CMAKE_BINARY_DIR}/include/mim/plug/${BACKEND}/insn_table.h")
     set(GEN   "${CMAKE_CURRENT_BINARY_DIR}/${ISEL}_gen.mim")
     file(GENERATE OUTPUT "${GEN}" CONTENT
         "plugin compile;\nplugin ${ISEL};\nextern lam _compile (): compile.Phase = ${ISEL}.gen;\n"
@@ -68,8 +69,8 @@ function(mim_isel_rules BACKEND ISEL)
     list(REMOVE_ITEM PLUGINS arm x86)
     list(TRANSFORM PLUGINS PREPEND "mim_")
     add_custom_command(
-        OUTPUT "${RULES}"
-        COMMAND $<TARGET_FILE:mim> "${GEN}" -P "${MIM_PLUGIN_DIR}" -X "${ISEL}:o=${RULES}"
+        OUTPUT "${RULES}" "${FACTS}"
+        COMMAND $<TARGET_FILE:mim> "${GEN}" -P "${MIM_PLUGIN_DIR}" -X "${ISEL}:o=${RULES}" -X "${ISEL}:facts=${FACTS}"
         DEPENDS mim ${PLUGINS} mim_internal_${BACKEND} "${MIM_PLUGIN_DIR}/${BACKEND}.mim" "${MIM_PLUGIN_DIR}/${ISEL}.mim"
         COMMENT "Generating the ${BACKEND} instruction-selection rules"
         VERBATIM

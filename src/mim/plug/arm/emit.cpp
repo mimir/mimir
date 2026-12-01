@@ -200,16 +200,13 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto lhs    = operand(a, w, Scratch2);
         auto rhs    = operand(a, b, w, Imm12);
         line("cmp {}, {}", lhs, rhs);
-        set_flags(res);
     } else if (id == Annex::Base<cc>) {
-        use_flags(x);
-        if (auto r = isa_reg(res)) line("cset w{}, {}", *r, ccs[axm->sub()]);
+        line("cset w{}, {}", def_reg(res), ccs[axm->sub()]);
     } else if (id == Annex::Base<csel>) {
-        auto [fl, a, b] = x->projs<3>();
-        use_flags(fl);
-        auto w  = width(res->type());
-        auto ra = operand(a, w, Scratch2);
-        auto rb = operand(a, b, w, 0);
+        auto [_, a, b] = x->projs<3>();
+        auto w         = width(res->type());
+        auto ra        = operand(a, w, Scratch2);
+        auto rb        = operand(a, b, w, 0);
         line("csel {}, {}, {}, {}", reg(def_reg(res), w), rb, ra, ccs[axm->sub()]);
     } else if (id == Annex::Base<fadd>)
         fthree("fadd");
@@ -238,11 +235,9 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     else if (id == Annex::Base<fcmp>) {
         auto [a, b] = x->projs<2>();
         line("fcmp {}, {}", name(use_reg(a), a->type()), name(use_reg(b), b->type()));
-        set_flags(res);
     } else if (id == Annex::Base<fcsel>) {
-        auto [fl, a, b] = x->projs<3>();
-        use_flags(fl);
-        auto t = res->type();
+        auto [_, a, b] = x->projs<3>();
+        auto t         = res->type();
         line("fcsel {}, {}, {}, {}", name(def_reg(res), t), name(use_reg(b), t), name(use_reg(a), t), ccs[axm->sub()]);
     } else {
         f->blame("{} backend: cannot emit `{}`", backend(), axm).bail();

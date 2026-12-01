@@ -81,7 +81,7 @@ Done:
   `arm.isel` is `mach::ISel` over them; anything else in `core`/`mem`/`math` is an error naming the axiom.
   A rule costs the summed `arm::insn::cost` of its rhs (`include/mim/plug/arm/insn.h`).
 - `mach.regalloc` brings each function down to `k` registers of each class (26 integer and 31 float by default, `-X arm:k=<n>`), assigns them by PBQP, and checks the result; its constrain step finds nothing to split on AArch64; see `../x86/AGENTS.md`.
-- `arm.emit` (`emit.cpp`) writes GAS AArch64 syntax to `<world>.s` (`-X arm:o=<file>`) on top of `mach::Emitter`, and tracks which result the flags hold so a clobbered condition is an error.
+- `arm.emit` (`emit.cpp`) writes GAS AArch64 syntax to `<world>.s` (`-X arm:o=<file>`) on top of `mach::Emitter`, whose flag tracking makes a clobbered condition an error; no arm instruction sets `Constraint::clobbers_flags`.
   Literal materialization is `ldr wD, =imm`/`ldr xD, =imm` (a GAS pseudo-instruction that clang's integrated assembler resolves through a literal pool), and a float literal is an `fmov` immediate or goes through a general-purpose register.
 - On an Apple host the output is Mach-O (`Target::format`): external symbols take the `_` prefix, local labels the `L` prefix, and `mach::Emitter`/`AsmEmit` omit the ELF `.type`, `.size`, and `.note.GNU-stack` directives.
 - Tests: `lit/arm/emit_arith.mim` (arithmetic, literals, shifts, remainder, bitcast), `lit/arm/emit_cf.mim` (a loop with a parameter swap, a branch condition, a select, a call), `lit/arm/emit_mem.mim` (slot, store, load, a pointer argument), `lit/arm/emit_float.mim` (float arithmetic on both formats, the three literal forms, conversions including `i8`/`i16`, a load/store, `fcsel` on a `Bool` and fused with an integer or float comparison), `lit/arm/emit_float_cmp.mim` (the condition code of each `math.cmp` predicate, including NaN), `lit/arm/emit_float_call.mim` (float and mixed arguments across a call, the swap through `d31`, a float in a saved `d8`–`d15` across a call), `lit/arm/isel_fold.mim` (`madd`, a shared product, `nand`), `lit/arm/emit_cmp_narrow.mim` (an `i8` comparison widened per signedness), `lit/arm/emit_zx.mim` (a load with several users widened without a `ubfx`), `lit/arm/spill.mim` (spills and memory φs at `k = 2`).
@@ -109,7 +109,6 @@ Known gaps and bugs, as of 2026-11-29:
 - A conversion or bitcast only has rules between the register sizes `i1`, `i8`, `i16`, `i32`, `i64`.
 - Only a load and `arm.zero` yield a `Zx`; a `cset` writes `0`/`1` to a whole `w` register but still gets a `ubfx` before a widening.
 - A literal in a `Zx` hole costs nothing after folding, but the conversion chain `mov`, `zero` prices it like a `zero` (2); every alternative pays the same, so no selection changes yet.
-- The scheduler leaves a dead copy of a branch's `cmp` behind (the same rematerialization as `x86`), which `mach.regalloc`'s pruning removes.
 - `lit/arm/` only checks assembly with FileCheck; the shared allowlist's `%if native` runs need an AArch64 host, and a cross run (`qemu-aarch64`) is still manual.
 - `arm.reg`, `arm.fpr`, `arm.cc`, `arm.csel`, and `arm.fcsel` must stay in hardware encoding order; C++ reads registers and condition codes off the subtag and nothing checks it.
 

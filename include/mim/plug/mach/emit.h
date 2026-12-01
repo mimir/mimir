@@ -119,26 +119,13 @@ protected:
         if (Lit::isa(def)) def->blame("{} backend: literal `{}` cannot be an operand here", backend(), def).bail();
         def->blame("{} backend: `{}` is not in a register", backend(), def).bail();
     }
-    std::optional<size_t> isa_reg(const Def* def) const {
-        if (auto r = fe::lookup(regs_, def)) return *r;
-        return {};
-    }
     Src source(const Def* def) const {
         auto cls = target_.cls(Target::strip(def));
         return Lit::isa(def) ? Src{.reg = {0, cls}, .imm = def} : Src{.reg = {use_reg(def), cls}};
     }
 
-    /// @name Flags
-    ///@{
-    /// Records that the flags hold the result @p fl.
-    void set_flags(const Def* fl) { flags_ = fl; }
-    void clobber_flags() { flags_ = nullptr; }
+    /// Do the flags hold no result that a later instruction may read?
     bool flags_clobbered() const { return flags_ == nullptr; }
-    /// Rejects a use of the flags @p fl if something clobbered them since.
-    void use_flags(const Def* fl) const {
-        if (fl != flags_) fl->blame("{} backend: flags `{}` are clobbered before their use", backend(), fl).bail();
-    }
-    ///@}
 
     /// @name Frame
     /// The frame holds 8-byte slots: spill slots and the areas of `slot` instructions.
@@ -170,6 +157,19 @@ protected:
 
 private:
     friend void mim_mach_emit(Emitter&, bool);
+
+    /// @name Flags
+    ///@{
+    /// Records that the flags hold the result @p fl.
+    void set_flags(const Def* fl) { flags_ = fl; }
+    void clobber_flags() { flags_ = nullptr; }
+    /// Keeps the flags into @p block only if they live into it, as into a `mach.constrain` segment.
+    void enter(const Liveness::Block& block);
+    /// Rejects a use of the flags @p fl if something clobbered them since.
+    void use_flags(const Def* fl) const {
+        if (fl != flags_) fl->blame("{} backend: flags `{}` are clobbered before their use", backend(), fl).bail();
+    }
+    ///@}
 
     void run(bool global);
     void insn(const App*);
@@ -204,7 +204,6 @@ private:
     size_t num_slots_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     Layout layout_;
-    bool fell_        = false; ///< Did the last block fall through to the next one, which then keeps the flags?
     Lam* next_        = nullptr;
     const Def* flags_ = nullptr; ///< The result of the instruction that set the flags.
 };

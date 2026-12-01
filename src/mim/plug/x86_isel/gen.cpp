@@ -28,11 +28,17 @@ Gen::Gen(World& world, flags_t annex)
                     .commutes = Annex::base<commutes>(),
                     .formats  = Annex::base<formats>(),
                     .sizes    = Annex::base<sizes>(),
+                    .facts    = Annex::base<x86_isel::facts>(),
                 }) {}
 
 u32 Gen::cost(const App* insn) const { return x86::insn::cost(insn); }
 
-std::optional<size_t> Gen::tied(const App* insn) const { return x86::insn::tied(insn); }
+/// `x86.rm f (m, a, addr)` overwrites `a` if `f` overwrites its first operand.
+std::optional<size_t> Gen::tied(const App* insn) const {
+    if (!Axm::isa<x86::rm>(insn)) return mach::Gen::tied(insn);
+    auto f = facts(x86::insn::op(insn));
+    return f && f->tied == 0 ? std::optional<size_t>(1) : std::nullopt;
+}
 
 /// An `x86.Addr i` is a Base, an Index, or, for a dynamic `i`, either.
 std::optional<Want> Gen::classify(const Def* type) const {

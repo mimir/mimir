@@ -1,6 +1,6 @@
 #include "mim/plug/x86/target.h"
 
-#include "mim/plug/x86/insn.h"
+#include "mim/plug/x86/facts.h"
 
 namespace mim::plug::x86 {
 
@@ -11,24 +11,18 @@ bool Target::is_mem_insn(const App* app) const {
 
 mach::Constraint Target::constraint(const App* insn) const {
     auto res = mach::Target::constraint(insn);
-    if (Axm::isa<rm>(insn)) {
-        res.tied = insn::tied(insn);
+    if (!Axm::isa<mach::sched>(insn)) {
+        res.clobbers_flags = !insn::keeps_flags(insn);
+        if (Axm::isa<rm>(insn)) res.tied = insn::tied(insn);
         return res;
     }
-    if (!Axm::isa<mach::sched>(insn)) return res;
 
     auto axm = std::get<0>(Axm::get(Target::sched_insn(insn)));
     if (!axm) return res;
-    auto id = axm->base();
-    if (id == Annex::Base<div> || id == Annex::Base<idiv>) {
-        res.fixed.emplace_back(0, encoding(reg::rax));
-        res.results.emplace_back(0, encoding(reg::rax));
-        res.results.emplace_back(1, encoding(reg::rdx));
-        res.clobbers.emplace_back(encoding(reg::rdx));
-    } else if (id == Annex::Base<shl> || id == Annex::Base<shr> || id == Annex::Base<sar>) {
-        res.fixed.emplace_back(1, encoding(reg::rcx));
-    }
-    res.tied = insn::tied(id);
+    auto id            = axm->base();
+    res.clobbers_flags = !insn::keeps_flags(id);
+    res.tied           = insn::tied(id);
+    insn::fix(id, res);
     std::erase_if(res.fixed, [&](auto fixed) { return Lit::isa(res.ops[fixed.first]); });
     if (res.tied && Lit::isa(res.ops[*res.tied])) res.tied.reset();
     return res;
@@ -55,6 +49,15 @@ const App* Target::untie(const App* insn, const DefSet& after, const Def* phi) c
     if (live && id == Annex::Base<imul> && Lit::isa(b)) return as(w.annex<imul3>());
     if (live && id == Annex::Base<add>) return as(w.annex<add3>());
     return nullptr;
+}
+
+const App* Target::keep_flags(const App* insn) const {
+    if (!Axm::isa<mach::sched>(insn)) return nullptr;
+    auto f = sched_insn(insn);
+    if (std::get<0>(Axm::get(f))->base() != Annex::Base<add>) return nullptr;
+    auto& w = insn->world();
+    auto m  = insn->callee()->as<App>()->arg();
+    return w.call<mach::sched>(w.app(w.annex<add3>(), f->as<App>()->arg()), m, insn->arg())->as<App>();
 }
 
 bool Target::is_removable(const App* insn) const {

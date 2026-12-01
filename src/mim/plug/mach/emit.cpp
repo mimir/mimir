@@ -161,10 +161,13 @@ void Emitter::copy(Lam* target, const Def* arg) {
     parallel(std::move(moves), std::move(slot_moves));
 }
 
+void Emitter::enter(const Liveness::Block& block) {
+    if (flags_ && !block.live_in.contains(flags_)) flags_ = nullptr;
+}
+
 void Emitter::jump(Lam* target) {
     target = forward(target);
-    fell_  = target == next_;
-    if (!fell_) jmp(label(target));
+    if (target != next_) jmp(label(target));
 }
 
 std::array<size_t, Target::Num_Classes> Emitter::pass(const Def* arg, size_t num_args, const ParamRegs* conv) {
@@ -215,7 +218,14 @@ void Emitter::insn(const App* app) {
         auto first = alloc_slots(nat(app->callee()->as<App>()->arg()));
         return slot_addr(def_reg(app->proj(2, 1)), first, num_slots_ - first);
     }
+
+    auto c = target_.constraint(app);
+    for (auto op : c.ops)
+        if (target_.cls(op) == Target::Flags) use_flags(op);
+    if (c.clobbers_flags) clobber_flags();
     step(app);
+    if (Axm::isa<sched>(app))
+        if (auto res = app->proj(2, 1); target_.cls(res) == Target::Flags) set_flags(res);
 }
 
 void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
@@ -247,9 +257,9 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
         // Branch away from the block that comes next.
         auto flip  = forward(t) == next_ && forward(e) != next_;
         auto taken = label(forward(flip ? e : t));
-        if (auto app = target_.isa_sched_cc(c)) {
-            use_flags(app->arg());
-            auto cc = std::get<0>(Axm::get(Target::sched_insn(app)))->sub();
+        if (auto cond = target_.isa_cond(callee)) {
+            use_flags(cond->arg());
+            auto cc = cond->axm()->sub();
             branch_cc(flip ? target_.negate_cc(cc) : cc, taken);
         } else if (Lit::isa(c)) {
             c->blame("{} backend: a branch on the literal `{}`", backend(), c).bail();
@@ -260,7 +270,7 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
     } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_->block(bb)) {
         copy(bb, arg);
         if (auto to = forward(bb); to != next_ && layout_.dup.contains(to)) {
-            flags_ = nullptr;
+            enter(*live_->block(to));
             block(to, live_->block(to)->insns);
         } else {
             jump(bb);
@@ -337,10 +347,7 @@ void Emitter::run(bool global) {
         auto b = order[i];
         next_  = i + 1 != order.size() ? order[i + 1]->lam : nullptr;
         if (i != 0) label_here(label(b->lam));
-        // A `mach.constrain` segment that follows its single predecessor reads the flags set before its split.
-        auto reads = [&](const App* insn) { return std::ranges::contains(Target::operands(insn), flags_); };
-        if (!fell_ || !std::ranges::any_of(b->insns, reads)) flags_ = nullptr;
-        fell_ = false;
+        enter(*b);
         block(b->lam, b->insns);
     }
 

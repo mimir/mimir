@@ -126,12 +126,7 @@ void Liveness::values(Block& block) {
         block.defs.emplace_back(run(insn));
         block.uses.emplace_back(run(insn->callee(), insn->arg()));
     }
-    auto term = block.lam->body()->as<App>();
-    auto ex   = term->callee()->isa<Extract>();
-    if (auto cc = ex ? target_->isa_sched_cc(ex->index()) : nullptr)
-        block.term_uses = run(cc->arg());
-    else
-        block.term_uses = run(term);
+    block.term_uses = run(block.lam->body());
 }
 
 bool Liveness::flow(Block& block) {
@@ -172,8 +167,8 @@ void Liveness::sweep(Block& block) {
     gen(block.term_uses);
     for (size_t i = block.insns.size(); i-- != 0;) {
         const auto& ds = block.defs[i];
-        // A dead result occupies a register nonetheless, unless it is a condition that only a branch consumes.
-        if (!target_->is_sched_cc(block.insns[i])) gen(ds);
+        // A dead result occupies a register nonetheless.
+        gen(ds);
         kill(ds);
         gen(block.uses[i]);
     }

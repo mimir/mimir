@@ -57,10 +57,8 @@ bool prune(const Target& target, Lam* fun, const Liveness& live) {
     for (bool todo = true; todo;) {
         todo = false;
         for (const auto& block : live.blocks()) {
-            auto ex   = block.lam->body()->as<App>()->callee()->isa<Extract>();
-            auto cond = ex ? target.isa_sched_cc(ex->index()) : nullptr;
             for (auto insn : block.insns | std::views::reverse) {
-                if (dead.contains(insn) || insn == cond || !target.is_removable(insn)) continue;
+                if (dead.contains(insn) || !target.is_removable(insn)) continue;
                 auto ds = live.defs(insn);
                 if (ds.empty() || !std::ranges::all_of(ds, unused)) continue;
                 dead.emplace(insn);
@@ -340,13 +338,8 @@ void Checker::run() {
             walk(insn->callee(), insn);
             walk(insn->arg(), insn);
         }
-        auto term = block.lam->body()->as<App>();
-        if (auto ex = term->callee()->isa<Extract>(); ex && target_.isa_sched_cc(ex->index())) {
-            walk(ex->tuple(), term);
-            walk(term->arg(), term);
-        } else {
-            walk(term, term);
-        }
+        auto term = block.lam->body();
+        walk(term, term);
     }
 
     for (const auto& block : live_.blocks()) {
@@ -397,6 +390,7 @@ Conv convention(const Target& target,
         cl[cls].resize(target.num_regs(cls));
         if (!cl[cls].empty()) cl[cls][target.ret_reg(cls)] = true;
     }
+    cl[Liveness::Flags].assign(target.num_regs(Liveness::Flags), true);
     for (auto [v, r] : regs)
         if (auto cls = target.cls(v); target.caller_saved(cls, r)) cl[cls][r] = true;
     for (size_t i = 0, n = fun->num_vars(); i != res.params.size(); ++i)

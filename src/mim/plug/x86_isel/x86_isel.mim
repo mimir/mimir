@@ -65,6 +65,40 @@ axm zx: {s: Nat} → Idx s → Idx s;
 ///
 anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul, core.bit2.and, core.bit2.or, core.bit2.xor, core.bit2.nand, core.bit2.nor, core.bit2.nxor);
 ///
+/// ## Machine Facts
+///
+/// What the `x86` backend knows about its instructions beyond their types; `gen` checks them against their types and writes them as C++ to `-X x86_isel:facts=<file>`.
+/// A member of a family, such as `x86.cc.o`, stands for the whole family.
+///
+/// | Table            | Entries          | Meaning                                                              |
+/// |------------------|------------------|----------------------------------------------------------------------|
+/// | `tied0`, `tied1` | `insn`           | the result takes the register of operand 0 or 1                      |
+/// | `commutes`       | `insn`           | a two-address instruction computes the same with its operands swapped |
+/// | `keeps_flags`    | `insn`           | it leaves the flags alone; every other instruction clobbers them     |
+/// | `operands`       | `(insn, i, r)`   | operand `i` has to be in register `r`                                |
+/// | `results`        | `(insn, j, r)`   | result `j` lands in register `r`                                     |
+/// | `clobbers`       | `(insn, r)`      | it writes `r` while the operands still occupy theirs                  |
+///
+pub mod facts
+    anx let tied0 = (
+        x86.add, x86.sub, x86.and, x86.or, x86.xor, x86.imul, x86.shl, x86.shr, x86.sar,
+        x86.fadd, x86.fsub, x86.fmul, x86.fdiv, x86.fabs);
+    anx let tied1    = (x86.cmovcc.o, x86.fsel, x86.rsub);
+    anx let commutes = (x86.add, x86.and, x86.or, x86.xor, x86.imul, x86.fadd, x86.fmul);
+    anx let keeps_flags = (
+        x86.mov, x86.lea, x86.add3, x86.movzx, x86.movsx, x86.zero, x86.cc.o, x86.cmovcc.o,
+        x86.load, x86.store, mach.spill, mach.reload, mach.slot,
+        x86.fmov, x86.fload, x86.fstore, x86.fadd, x86.fsub, x86.fmul, x86.fdiv, x86.fsqrt, x86.fabs,
+        x86.i2f, x86.f2i, x86.f2u, x86.f2f);
+    anx let operands = (
+        (x86.div, 0, x86.reg.rax), (x86.idiv, 0, x86.reg.rax),
+        (x86.shl, 1, x86.reg.rcx), (x86.shr, 1, x86.reg.rcx), (x86.sar, 1, x86.reg.rcx));
+    anx let results = (
+        (x86.div,  0, x86.reg.rax), (x86.div,  1, x86.reg.rdx),
+        (x86.idiv, 0, x86.reg.rax), (x86.idiv, 1, x86.reg.rdx));
+    anx let clobbers = ((x86.div, x86.reg.rdx), (x86.idiv, x86.reg.rdx));
+end
+///
 /// ## Rules
 ///
 /// Each family takes the operand size as `{s: Nat}`, which gen instantiates at each of `sizes` that the `refly.check`s of its instructions and its guard admit.

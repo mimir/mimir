@@ -228,15 +228,8 @@ void Emitter::mov_imm(Reg dst, const Def* lit) {
 }
 
 void Emitter::insn(const Def* res, const Def* f, const Def* x) {
-    auto axm  = std::get<0>(Axm::get(f));
-    auto id   = axm->base();
-    auto keep = id == Annex::Base<mov> || id == Annex::Base<lea> || id == Annex::Base<add3> || id == Annex::Base<movzx>
-             || id == Annex::Base<zero> || id == Annex::Base<movsx> || id == Annex::Base<cc>
-             || id == Annex::Base<cmovcc> || id == Annex::Base<fmov> || id == Annex::Base<fadd>
-             || id == Annex::Base<fsub> || id == Annex::Base<fmul> || id == Annex::Base<fdiv>
-             || id == Annex::Base<fsqrt> || id == Annex::Base<fabs> || id == Annex::Base<i2f> || id == Annex::Base<f2i>
-             || id == Annex::Base<f2u> || id == Annex::Base<f2f>;
-    if (!keep) clobber_flags();
+    auto axm = std::get<0>(Axm::get(f));
+    auto id  = axm->base();
 
     auto binary = [&](std::string_view mnemonic) {
         auto [a, b] = x->projs<2>();
@@ -358,17 +351,13 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto [a, b] = x->projs<2>();
         auto w      = width(a->type());
         line("{}{} {}, {}", id == Annex::Base<cmp> ? "cmp" : "test", suffix(w), src(b, w), name(use_reg(a), w));
-        set_flags(res);
     } else if (id == Annex::Base<cc>) {
-        use_flags(x);
-        // A condition that only a branch consumes has no register.
-        if (auto r = isa_reg(res)) line("set{} {}", ccs[axm->sub()], name(*r, 8));
+        line("set{} {}", ccs[axm->sub()], name(def_reg(res), 8));
     } else if (id == Annex::Base<cmovcc>) {
-        auto [fl, a, b] = x->projs<3>();
-        auto w          = width(res->type());
-        auto dst        = def_reg(res);
+        auto [_, a, b] = x->projs<3>();
+        auto w         = width(res->type());
+        auto dst       = def_reg(res);
         assert(use_reg(a) == dst);
-        use_flags(fl);
         line("cmov{} {}, {}", ccs[axm->sub()], name(use_reg(b), wide(w)), name(dst, wide(w)));
     } else if (id == Annex::Base<fadd> || id == Annex::Base<fsub> || id == Annex::Base<fmul>
                || id == Annex::Base<fdiv>) {
@@ -449,10 +438,6 @@ void Emitter::unary(flags_t id, std::string_view src, u64 ws, const Def* res) {
 
 void Emitter::step(const App* app) {
     if (Axm::isa<mach::sched>(app)) return insn(app->proj(2, 1), Target::sched_insn(app), app->arg());
-
-    auto ext = Axm::isa<rm1>(app) && insn::op(app) == Annex::Base<movsx>;
-    if (!ext && !Axm::isa<load>(app) && !Axm::isa<store>(app) && !Axm::isa<fload>(app) && !Axm::isa<fstore>(app))
-        clobber_flags();
 
     if (auto op = Axm::isa<rm>(app)) {
         auto [_, a, p] = app->args<3>();

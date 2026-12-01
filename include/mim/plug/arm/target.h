@@ -12,10 +12,6 @@ public:
     Target()
         : mach::Target("arm", Plugin_Id) {}
 
-    bool is_flags(const Def* def) const final { return Axm::isa<mach::Flags>(def->type()) || Axm::isa<cc>(def); }
-    bool is_sched_cc(const App* app) const final {
-        return Axm::isa<mach::sched>(app) && Axm::isa<cc, 1>(sched_insn(app));
-    }
     /// The hardware encoding pairs each condition code with its negation in bit 0.
     size_t negate_cc(size_t c) const final { return c ^ 1; }
     static_assert((Annex::flags2sub(Annex::flags(cc::ge)) ^ 1) == Annex::flags2sub(Annex::flags(cc::lt)));
@@ -25,10 +21,12 @@ public:
             || Axm::isa<fstore>(app);
     }
 
-    size_t num_regs(Class cls) const final { return cls == Gpr ? Num_Regs : cls == Fpr ? Num_Fpr : 0; }
-    bool reserved(Class cls, size_t r) const final { return cls == Fpr ? r == Fpr_Scratch : arm::reserved(r); }
+    size_t num_regs(Class cls) const final { return cls == Gpr ? Num_Regs : cls == Fpr ? Num_Fpr : cls == Flags; }
+    bool reserved(Class cls, size_t r) const final {
+        return cls == Gpr ? arm::reserved(r) : cls == Fpr && r == Fpr_Scratch;
+    }
     bool caller_saved(Class cls, size_t r) const final {
-        return cls == Gpr ? Caller_Saved[r] : arm::caller_saved_fpr(r);
+        return cls == Gpr ? Caller_Saved[r] : cls != Fpr || arm::caller_saved_fpr(r);
     }
     size_t num_arg_regs(Class cls) const final {
         return cls == Gpr ? Arg_Regs.size() : cls == Fpr ? Fpr_Arg_Regs.size() : 0;

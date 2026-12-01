@@ -30,10 +30,11 @@ const Def* reroot(const Def* value, const Def* old_app, const Def* new_app) {
     return value->world().extract(reroot(ex->tuple(), old_app, new_app), ex->index());
 }
 
-/// A closed instruction is recomputed instead of reloaded.
+/// A closed instruction and the flags are recomputed instead of reloaded.
 bool is_remat(const Def* value) {
     if (auto app = root(value); app && Axm::isa<sched>(app))
-        return Target::sched_insn(app)->is_closed() && app->arg()->is_closed();
+        return Axm::isa<mach::Flags>(value->type())
+            || (Target::sched_insn(app)->is_closed() && app->arg()->is_closed());
     return false;
 }
 
@@ -143,6 +144,7 @@ private:
     fe::Vector<DefSet> w_entry_, w_exit_;
     fe::Vector<fe::Vector<DefVec>> reloads_; ///< Per block and position; the terminator is at `size(b)`.
     DefSet spill_;                           ///< Spilled right after their definition.
+    DefMap<const App*> twins_;               ///< Instructions replaced by an equivalent that keeps the flags.
     DefSet mphi_;                            ///< Parameters that become memory φs.
 
     LamMap<Lam*> new_lams_;
@@ -329,19 +331,22 @@ void Spiller::walk(size_t b) {
         auto c    = target_.constraint(insn);
         // Fixed operands, results, and clobbers of an instruction are general-purpose registers.
         if (cls_ != Liveness::Gpr) c.fixed.clear(), c.clobbers.clear();
+        auto clobbers = c.clobbers.size() + (cls_ == Liveness::Flags && c.clobbers_flags);
+        if (clobbers != 0 && cls_ == Liveness::Flags
+            && std::ranges::any_of(w, [&](const Def* v) { return next_use(b, v, i + 1) != Inf; }))
+            if (auto twin = target_.keep_flags(insn)) twins_[insn] = twin, clobbers = 0;
         if (c.tied && !member(c.ops[*c.tied])) c.tied.reset();
         auto live = [&](const Def* v) { return next_use(b, v, i + 1) != Inf; };
         auto cp   = DefVec();
         for (auto [j, _] : copies(c, live))
             if (live(c.ops[j])) cp.emplace_back(c.ops[j]);
         // If the copies of live operands do not fit, these operands leave their registers at the instruction instead.
-        auto evict = us.size() + c.clobbers.size() + cp.size() > k_;
-        use(us, i, c.clobbers.size() + (evict ? 0 : cp.size()), insn);
+        auto evict = us.size() + clobbers + cp.size() > k_;
+        use(us, i, clobbers + (evict ? 0 : cp.size()), insn);
         if (evict)
             for (auto v : cp)
                 w.erase(v);
         auto ds = members(live_.defs(insn));
-        if (target_.is_sched_cc(insn)) std::erase_if(ds, [&](const Def* d) { return !live(d); });
         if (ds.size() > k_)
             insn->blame("{} backend: `{}` defines more than {} registers", target_.name(), insn, k_).bail();
         limit(b, w, k_ - ds.size(), i + 1);
@@ -459,15 +464,17 @@ void Spiller::build(size_t b) {
     auto reloads = [&](size_t pos) {
         for (auto v : reloads_[b][pos]) {
             auto app = root(v);
-            cur[v]   = is_remat(v) ? reroot(v, app->proj(2, 1), sched(Target::sched_insn(app), app->arg()))
-                                   : sched(Target::reload(v->type()), slot(v));
+            cur[v]   = is_remat(v)
+                         ? reroot(v, app->proj(2, 1), sched(Target::sched_insn(app), subst(cur).rewrite(app->arg())))
+                         : sched(Target::reload(v->type()), slot(v));
         }
     };
 
     for (size_t i = 0, e = size(b); i != e; ++i) {
         reloads(i);
         auto insn    = block(b).insns[i];
-        auto new_app = subst(cur).Rewriter::rewrite(insn);
+        auto twin    = fe::lookup(twins_, insn);
+        auto new_app = subst(cur).Rewriter::rewrite(twin ? twin : insn);
         m_           = target_.is_mem(new_app) ? new_app : new_app->proj(2, 0);
         cur[insn]    = new_app;
         for (auto d : live_.defs(insn)) {
@@ -505,6 +512,8 @@ std::optional<size_t> arg_k(Driver& driver, const Target& target) {
 
 void spill_fun(const FunPhase& phase, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k) {
     const auto& t = phase.target();
+    // Recomputing the flags lengthens the lives of their operands, which the other classes then see.
+    if (auto n = t.num_allocatable(Liveness::Flags); n != 0) Spiller(phase, fun, convs, Liveness::Flags, n).run();
     for (auto cls : {Liveness::Gpr, Liveness::Fpr})
         if (t.num_regs(cls) != 0) Spiller(phase, fun, convs, cls, k.value_or(t.num_allocatable(cls))).run();
 }

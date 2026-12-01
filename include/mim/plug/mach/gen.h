@@ -2,10 +2,12 @@
 
 #include <optional>
 #include <string_view>
+#include <vector>
 
 #include <mim/driver.h>
 #include <mim/phase.h>
 
+#include "mim/plug/mach/facts.h"
 #include "mim/plug/mach/rule_table.h"
 
 namespace mim::plug::mach {
@@ -17,6 +19,7 @@ extern "C" MIM_EXPORT void mim_mach_gen(Gen&);
 
 /// Writes the closed rules among the annexes of a backend's isel plugin as the C++ matchers and builders of a
 /// rules::Table in `mim::plug::<backend>::rules`, to `-X <isel>:o=<file>` or stdout.
+/// Writes the backend's Facts and Fixed registers to `-X <isel>:facts=<file>` in `mim::plug::<backend>::insn`.
 /// The isel plugin derives from it and states the machine facts of its backend.
 class Gen : public Phase {
 public:
@@ -32,6 +35,9 @@ public:
         flags_t commutes;    ///< The tuple of the operations whose two operands a rule also matches swapped.
         flags_t formats;     ///< The values of a family parameter of type `«2; Nat»`.
         flags_t sizes;       ///< The values of a family parameter of type `Nat`.
+        /// The base of the backend's family `facts`: the tables `tied0`, `tied1`, `commutes`, `keeps_flags`,
+        /// `operands`, `results`, and `clobbers`, in this order; see `x86.mim`.
+        flags_t facts = 0;
     };
 
     /// @p backend names the plugin whose instructions the rules of the plugin @p isel select.
@@ -61,18 +67,27 @@ public:
     ///@{
     /// The cost of the instruction @p insn of the backend, which a rule's cost sums up.
     virtual u32 cost(const App* insn) const = 0;
-    /// The operand whose register the result of the two-address instruction @p insn takes.
-    virtual std::optional<size_t> tied(const App*) const { return {}; }
+    /// The operand whose register the result of the two-address instruction @p insn takes; by default, from its Facts.
+    virtual std::optional<size_t> tied(const App* insn) const {
+        if (auto f = facts(insn->axm()->base()); f && f->tied >= 0) return size_t(f->tied);
+        return {};
+    }
+    /// What the backend's `.mim` states about the instruction with the axiom base @p base, if anything.
+    const Facts* facts(flags_t base) const { return mach::lookup(facts_, base); }
     /// What an operand of the backend's address type @p type is: Want::Base, Want::Index, or Want::Addr.
     virtual std::optional<mach::rules::Want> classify(const Def*) const { return {}; }
     ///@}
 
 private:
+    friend void mim_mach_gen(Gen&);
+
     std::string_view backend_;
     plugin_t backend_id_;
     std::string_view isel_;
     plugin_t isel_id_;
     Annexes annexes_;
+    std::vector<Facts> facts_; ///< Sorted by base.
+    std::vector<Fixed> fixed_;
 };
 
 } // namespace mim::plug::mach
