@@ -70,13 +70,13 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// What the `x86` backend knows about its instructions beyond their types; `gen` checks them against their types and writes them as C++ to `-X x86_isel:facts=<file>`.
 /// A member of a family, such as `x86.cc.o`, stands for the whole family.
 ///
-/// | Table            | Entries          | Meaning                                                              |
-/// |------------------|------------------|----------------------------------------------------------------------|
-/// | `tied0`, `tied1` | `insn`           | the result takes the register of operand 0 or 1                      |
+/// | Table            | Entries          | Meaning                                                               |
+/// |------------------|------------------|-----------------------------------------------------------------------|
+/// | `tied0`, `tied1` | `insn`           | the result takes the register of operand 0 or 1                       |
 /// | `commutes`       | `insn`           | a two-address instruction computes the same with its operands swapped |
-/// | `keeps_flags`    | `insn`           | it leaves the flags alone; every other instruction clobbers them     |
-/// | `operands`       | `(insn, i, r)`   | operand `i` has to be in register `r`                                |
-/// | `results`        | `(insn, j, r)`   | result `j` lands in register `r`                                     |
+/// | `keeps_flags`    | `insn`           | it leaves the flags alone; every other instruction clobbers them      |
+/// | `operands`       | `(insn, i, r)`   | operand `i` has to be in register `r`                                 |
+/// | `results`        | `(insn, j, r)`   | result `j` lands in register `r`                                      |
 /// | `clobbers`       | `(insn, r)`      | it writes `r` while the operands still occupy theirs                  |
 ///
 pub mod facts
