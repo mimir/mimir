@@ -159,6 +159,14 @@ add_custom_target(lit
     USES_TERMINAL
 )
 
+# Opt-in and not part of test-all: needs qemu-aarch64, clang, and ld.lld (see docs/coding.md).
+add_custom_target(lit-qemu
+    COMMAND ${MIM_LIT_COMMAND} --param qemu=arm
+    DEPENDS mim mim_all_plugins mim_lit_tests
+    COMMAND_EXPAND_LISTS
+    USES_TERMINAL
+)
+
 if(NOT MIM_TEST_ROUNDTRIP)
     set(MIM_ROUNDTRIP_COMMANDS "")
 endif()

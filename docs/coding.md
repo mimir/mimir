@@ -252,6 +252,7 @@ The native legs of the shared backend tests (`%if native %{ … %}`) run on the 
 
 ```sh
 scripts/lit.sh --param qemu=arm                    # the whole suite, native legs on arm
+cmake --build build --target lit-qemu              # the same through CMake
 scripts/mach_ksweep.sh --qemu -k "3 4"             # arm at small k
 ```
 
