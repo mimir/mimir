@@ -215,7 +215,14 @@ void Emitter::insn(const App* app) {
         auto first = alloc_slots(nat(app->callee()->as<App>()->arg()));
         return slot_addr(def_reg(app->proj(2, 1)), first, num_slots_ - first);
     }
+
+    auto c = target_.constraint(app);
+    for (auto op : c.ops)
+        if (target_.cls(op) == Target::Flags) use_flags(op);
+    if (c.clobbers_flags) clobber_flags();
     step(app);
+    if (Axm::isa<sched>(app))
+        if (auto res = app->proj(2, 1); target_.cls(res) == Target::Flags) set_flags(res);
 }
 
 void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {

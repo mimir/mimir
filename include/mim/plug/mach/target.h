@@ -20,6 +20,7 @@ struct Constraint {
     fe::Vector<std::pair<size_t, size_t>> results; ///< Results, see Target::result, that land in a given register.
     std::optional<size_t> tied;                    ///< The operand whose register the (only) result takes.
     fe::Vector<size_t> clobbers;                   ///< Registers written while the operands still occupy theirs.
+    bool clobbers_flags = false;                   ///< Does it overwrite the flags other than by a `Flags` result?
 };
 
 /// The fixed operands with their registers, and the tied one with no register if it is @p live_after.

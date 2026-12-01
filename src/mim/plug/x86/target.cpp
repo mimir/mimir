@@ -11,15 +11,16 @@ bool Target::is_mem_insn(const App* app) const {
 
 mach::Constraint Target::constraint(const App* insn) const {
     auto res = mach::Target::constraint(insn);
-    if (Axm::isa<rm>(insn)) {
-        res.tied = insn::tied(insn);
+    if (!Axm::isa<mach::sched>(insn)) {
+        res.clobbers_flags = !insn::keeps_flags(insn);
+        if (Axm::isa<rm>(insn)) res.tied = insn::tied(insn);
         return res;
     }
-    if (!Axm::isa<mach::sched>(insn)) return res;
 
     auto axm = std::get<0>(Axm::get(Target::sched_insn(insn)));
     if (!axm) return res;
-    auto id = axm->base();
+    auto id            = axm->base();
+    res.clobbers_flags = !insn::keeps_flags(id);
     if (id == Annex::Base<div> || id == Annex::Base<idiv>) {
         res.fixed.emplace_back(0, encoding(reg::rax));
         res.results.emplace_back(0, encoding(reg::rax));

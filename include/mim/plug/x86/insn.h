@@ -38,6 +38,25 @@ inline bool commutes(flags_t base) {
 /// The operation `f` of the memory form `x86.rm f`, `x86.rm1 f`, or `x86.mr f` @p app.
 inline flags_t op(const App* app) { return std::get<0>(Axm::get(app->callee()->as<App>()->arg()))->base(); }
 
+/// Does the instruction @p base leave the flags alone?
+inline bool keeps_flags(flags_t base) {
+    // clang-format off
+    return base == Annex::Base<mov>   || base == Annex::Base<lea>   || base == Annex::Base<add3>  || base == Annex::Base<movzx>
+        || base == Annex::Base<zero>  || base == Annex::Base<movsx> || base == Annex::Base<cc>    || base == Annex::Base<cmovcc>
+        || base == Annex::Base<load>  || base == Annex::Base<store> || base == Annex::Base<fload> || base == Annex::Base<fstore>
+        || base == Annex::Base<fmov>  || base == Annex::Base<fadd>  || base == Annex::Base<fsub>  || base == Annex::Base<fmul>
+        || base == Annex::Base<fdiv>  || base == Annex::Base<fsqrt> || base == Annex::Base<fabs>  || base == Annex::Base<i2f>
+        || base == Annex::Base<f2i>   || base == Annex::Base<f2u>   || base == Annex::Base<f2f>;
+    // clang-format on
+}
+
+/// Does the memory form or memory instruction @p app leave the flags alone?
+inline bool keeps_flags(const App* app) {
+    auto base = app->axm()->base();
+    if (base == Annex::Base<rm1>) return op(app) == Annex::Base<movsx>;
+    return base != Annex::Base<rm> && base != Annex::Base<mr> && keeps_flags(base);
+}
+
 /// The operand whose register the result of the two-address instruction @p app takes.
 /// `x86.rm f (m, a, addr)` overwrites `a` if `f` overwrites its first operand.
 inline std::optional<size_t> tied(const App* app) {

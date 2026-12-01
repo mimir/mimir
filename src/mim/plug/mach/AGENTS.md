@@ -34,8 +34,8 @@
 No phase handles `Flags` as the value class it is; each works around it: `schedule` rematerializes flags per consumer, liveness, spilling, coloring, layout, and `emit` special-case `is_sched_cc`, and the emitters track flags with a clobber list and `fell_`.
 Each step below stands on its own:
 
-1. The flag effect (`None`, `Def`, `Use`, `Clobber`) is a per-instruction fact in `Constraint::flags`, declared in the backend's `.mim` (see *Pattern Database* in `../x86/AGENTS.md`); `mach::Emitter` handles it for every backend, and x86's `keep` list goes.
-   The assembly stays byte-identical.
+1. Done: `mach::Emitter::insn` tracks the flags for every backend; a `mach.Flags` operand is a use and a `mach.Flags` result a definition, so the one per-instruction fact is `Constraint::clobbers_flags`.
+   x86 states it in `insn::keeps_flags` (`include/mim/plug/x86/insn.h`), arm needs none, since only its flag setters touch the flags; it moves to the backend's `.mim` with the other machine facts (see *Pattern Database* in `../x86/AGENTS.md`).
 2. A branch condition is an unscheduled `App : Bool` the target branches on directly, no instruction like `in`/`zext`; its `Target::operands` are the terminator's uses: `cc.l fl` on x86/arm, `blt (a, b)` on a target without flags.
    Only a condition used as a value is scheduled (`setcc`/`cset`), which removes the `is_sched_cc` cases and the branch condition copied to the end of a block.
    `negate_cc` stays virtual, since `^1` is no rule (SPARC negates with `^8`); structural tests such as `is_flags` move into `mach`.

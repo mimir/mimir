@@ -128,17 +128,8 @@ protected:
         return Lit::isa(def) ? Src{.reg = {0, cls}, .imm = def} : Src{.reg = {use_reg(def), cls}};
     }
 
-    /// @name Flags
-    ///@{
-    /// Records that the flags hold the result @p fl.
-    void set_flags(const Def* fl) { flags_ = fl; }
-    void clobber_flags() { flags_ = nullptr; }
+    /// Do the flags hold no result that a later instruction may read?
     bool flags_clobbered() const { return flags_ == nullptr; }
-    /// Rejects a use of the flags @p fl if something clobbered them since.
-    void use_flags(const Def* fl) const {
-        if (fl != flags_) fl->blame("{} backend: flags `{}` are clobbered before their use", backend(), fl).bail();
-    }
-    ///@}
 
     /// @name Frame
     /// The frame holds 8-byte slots: spill slots and the areas of `slot` instructions.
@@ -170,6 +161,17 @@ protected:
 
 private:
     friend void mim_mach_emit(Emitter&, bool);
+
+    /// @name Flags
+    ///@{
+    /// Records that the flags hold the result @p fl.
+    void set_flags(const Def* fl) { flags_ = fl; }
+    void clobber_flags() { flags_ = nullptr; }
+    /// Rejects a use of the flags @p fl if something clobbered them since.
+    void use_flags(const Def* fl) const {
+        if (fl != flags_) fl->blame("{} backend: flags `{}` are clobbered before their use", backend(), fl).bail();
+    }
+    ///@}
 
     void run(bool global);
     void insn(const App*);
