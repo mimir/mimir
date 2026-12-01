@@ -80,7 +80,7 @@ For `demo`, that's:
 
 \include "include/mim/plug/demo/autogen.h"
 
-For each annex tag it emits an `enum class <tag> : flags_t` (populated with subtags/aliases when the axiom has any — empty here, since `const_idx` has none), a forward declaration of the tag's normalizer matching [`mim::NormalizeFn`](@ref mim::NormalizeFn)'s `(type, callee, arg) -> const Def*` signature, and — once per plugin — a `register_normalizers` declaration plus the `MIM_<plugin>_NORMALIZER_IMPL` macro that defines it, wiring every axiom's normalizer into the `Normalizers` map under its mangled `Annex::Base<Tag>` id.
+For each annex tag it emits an `enum class <tag> : flags_t` (populated with subtags/aliases when the axiom has any — empty here, since `const_idx` has none), a forward declaration of the tag's normalizer matching [`mim::NormalizeFn`](@ref mim::NormalizeFn)'s `(type, callee, arg) -> const Def*` signature, and — once per plugin — a `register_normalizers` declaration plus the `MIM_<plugin>_NORMALIZER_IMPL` macro that defines it, wiring every axiom's normalizer into the `Normalizers` map under its mangled `Annex::base<Tag>()` id.
 The `Annex::Base`/`Annex::Num` template specializations outside the plugin's namespace are implementation plumbing and are hidden from Doxygen via `#ifndef DOXYGEN`.
 
 This generated header is never checked in and never included directly.

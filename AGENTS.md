@@ -84,6 +84,9 @@ Humans find the scripts below in `docs/coding.md` (*Testing*); keep both in sync
   Declare element types and constrain `F` with `mim::Projector`.
 - `flags_t` and `nat_t` are `fe::u128`, which is the class `fe::UInt128` on MSVC: it neither narrows implicitly nor serves as an enum's underlying type or a template parameter.
   GCC/Clang narrow `unsigned __int128` silently, so configure a tree with `-DCMAKE_CXX_FLAGS=-DFE_NO_INT128` to see what MSVC rejects.
+- A native `u128` is 16-byte aligned, but `fe::Vector` caps its elements at `__STDCPP_DEFAULT_NEW_ALIGNMENT__`, which is 8 on wasm32 (the playground job): store a `fe::UInt128` in such an element or use `std::vector`.
+  `-DCMAKE_CXX_FLAGS=-faligned-new=8` reproduces it with GCC.
+- MSVC gives up on a large `constexpr` table of `_u128` literals; generated code spells a constant as `fe::make_u128(hi, lo)`.
 - `docs` is a dependency of `mim_all` and Doxygen warns as error: wrap every `std::formatter` specialization (headers *and* `.cpp`) in `#ifndef DOXYGEN`.
 - `build-asan` times out about 19 tensor/buffer lit tests for pre-existing `-O0` reasons.
 

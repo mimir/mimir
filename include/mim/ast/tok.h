@@ -319,7 +319,7 @@ public:
     Tok(Loc loc, double d)
         : loc_(loc)
         , tag_(Tag::L_f)
-        , u_(std::bit_cast<uint64_t>(d)) {}
+        , u_(std::bit_cast<u64>(d)) {}
     /// @p size and @p val of an Idx literal; World::lit_idx makes a Lit of it at emit time.
     Tok(Loc loc, mim::u128 size, mim::u128 val)
         : loc_(loc)
@@ -340,9 +340,9 @@ public:
     Loc loc() const { return loc_; }
     explicit operator bool() const { return tag_ != Tag::Nil; }
     // clang-format off
-    std::pair<mim::u128, mim::u128> lit_i() const { assert(isa(Tag::L_i)); return {idx_.size, idx_.val}; }
+    std::pair<mim::u128, mim::u128> lit_i() const { assert(isa(Tag::L_i)); return {mim::u128(idx_.size), mim::u128(idx_.val)}; }
     char8_t    lit_c() const { assert(isa(Tag::L_c)); return c_;   }
-    mim::u128  lit_u() const { assert(isa(Tag::L_u ) || isa(Tag::L_s )); return u_;   }
+    mim::u128  lit_u() const { assert(isa(Tag::L_u ) || isa(Tag::L_s )); return mim::u128(u_);   }
     f64        lit_f() const { assert(isa(Tag::L_f)); return std::bit_cast<f64>(u64(u_)); }
     Sym        sym()   const { assert(has_sym()); return sym_; }
     // clang-format on
@@ -356,10 +356,10 @@ private:
     Tag tag_ = Tag::Nil;
     union {
         Sym sym_ = {};
-        mim::u128 u_;
+        fe::UInt128 u_; // a native u128 would align a Tok to 16, which fe::Parser's anchor stack cannot hold on wasm32
         char8_t c_;
         struct {
-            mim::u128 size, val;
+            fe::UInt128 size, val;
         } idx_;
     };
 

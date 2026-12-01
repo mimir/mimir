@@ -129,7 +129,7 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
             }
         } else {
             if (auto norm = annex.normalizer)
-                std::print(normalizers.emplace_back(), "normalizers[Annex::Base<{}>] = &{};", tag, norm);
+                std::print(normalizers.emplace_back(), "normalizers[Annex::base<{}>()] = &{};", tag, norm);
         }
         --tab;
         std::println(h, "{}}};\n", tab);

@@ -30,7 +30,7 @@ LowerVariant::Layout LowerVariant::layout(const Variant* variant) {
 
 bool LowerVariant::finite(Layout& l) {
     auto& w      = new_world();
-    auto offsets = fe::Vector<nat_t>();
+    auto offsets = std::vector<nat_t>();
     nat_t total = 0, widest = 0;
     for (auto c : l.cases) {
         auto s = w.inhabitant(c) ? std::optional<nat_t>(1) : idx_size(c);
