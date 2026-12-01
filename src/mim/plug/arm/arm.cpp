@@ -20,7 +20,7 @@ static constexpr PluginArg known_args[] = {
     {"o=<file>, output=<file>", "Writes the assembly to `<file>` instead of the default `<world>.s`/`a.s`; `<file>` may be `-` for stdout."},
     {"live=<file>", "Writes the output of `mach.live` to `<file>` instead of stdout."},
     {"k=<n>", "Lets `mach.spilling` keep at most `<n>` values in registers instead of 26."},
-    {"arch=<µarch>", "Lets isel minimize the costs of `<µarch>`: `generic` (default), `cortex-a72`, `neoverse-n1`, `neoverse-n2`, `neoverse-v2`, `apple-m1`, or `native` for the closest to the host."},
+    {"arch=<uarch>", "Lets isel minimize the costs of `<uarch>`: `generic` (default), `cortex-a72`, `neoverse-n1`, `neoverse-n2`, `neoverse-v2`, `apple-m1`, or `native` for the closest to the host."},
     {"isel-dot=<file>", "Writes the instruction-selection PBQP graph of `arm.isel` in Graphviz DOT format to `<file>`, with the chosen options highlighted; `<file>` may be `-` for stdout."},
     {"color-dot=<file>", "Writes the register-assignment PBQP graph of each function in Graphviz DOT format to `<file>`, with the chosen options highlighted; `<file>` may be `-` for stdout."},
 };
