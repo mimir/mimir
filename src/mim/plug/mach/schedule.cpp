@@ -13,7 +13,11 @@ void Schedule::place(Lam* curr, const Def* def) {
 
     auto ops = DefVec(def->ops().begin(), def->ops().end());
     // A terminator branches on its condition last.
-    if (auto app = def->isa<App>(); app && def == curr->body()) ops = {app->arg(), app->callee()};
+    if (auto app = def->isa<App>(); app && def == curr->body()) {
+        ops = {app->arg(), app->callee()};
+        if (auto cond = target_.isa_cond(app->callee()))
+            ops = {app->arg(), app->callee()->as<Extract>()->tuple(), cond->arg()};
+    }
     for (auto op : ops)
         if (!is_remat(op)) place(curr, op);
     // Last, so that nothing separates a rematerialized operand from its user.
@@ -70,8 +74,18 @@ void Schedule::thread(Lam* lam) {
     auto _ = scoped(Vars(lam->has_var()), Vars(lam->has_var()));
     if (i != n) chain(lam, i);
     auto filter = rewrite(lam->filter());
-    auto body   = rewrite(lam->body());
+    auto body   = i != n ? rewrite_term(lam->body()) : rewrite(lam->body());
     lam->unset()->set(filter, body);
+}
+
+const Def* Schedule::rewrite_term(const Def* term) {
+    auto app  = term->isa<App>();
+    auto cond = app ? target_.isa_cond(app->callee()) : nullptr;
+    if (!cond) return rewrite(term);
+    auto& w    = world();
+    auto ex    = app->callee()->as<Extract>();
+    auto index = w.app(rewrite(cond->callee()), rewrite(cond->arg()));
+    return w.app(w.extract(rewrite(ex->tuple()), index), rewrite(app->arg()));
 }
 
 void Schedule::chain(Lam* lam, size_t i) {
@@ -81,12 +95,9 @@ void Schedule::chain(Lam* lam, size_t i) {
     auto order = std::move(insns_[lam]);
     auto mems  = std::move(mems_[lam]);
 
-    // Instructions hoisted into lam come after the condition of its branch, so the branch gets a fresh one at the end.
-    if (auto ex = lam->body()->as<App>()->callee()->isa<Extract>(); ex && is_remat(ex->index())) {
-        auto cc = ex->index()->as<App>();
-        if (is_remat(cc->arg())) order.emplace_back(cc->arg());
-        order.emplace_back(cc);
-    }
+    // Instructions hoisted into lam come after the flags of its branch, so the branch gets fresh ones at the end.
+    if (auto cond = target_.isa_cond(lam->body()->as<App>()->callee()))
+        if (auto fl = cond->arg(); is_remat(fl) && (order.empty() || order.back() != fl)) order.emplace_back(fl);
 
     for (auto old_def : order) {
         auto app = old_def->as<App>();

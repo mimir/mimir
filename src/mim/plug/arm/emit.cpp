@@ -201,7 +201,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto rhs    = operand(a, b, w, Imm12);
         line("cmp {}, {}", lhs, rhs);
     } else if (id == Annex::Base<cc>) {
-        if (auto r = isa_reg(res)) line("cset w{}, {}", *r, ccs[axm->sub()]);
+        line("cset w{}, {}", def_reg(res), ccs[axm->sub()]);
     } else if (id == Annex::Base<csel>) {
         auto [_, a, b] = x->projs<3>();
         auto w         = width(res->type());

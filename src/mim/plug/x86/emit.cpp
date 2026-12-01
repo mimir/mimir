@@ -352,8 +352,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto w      = width(a->type());
         line("{}{} {}, {}", id == Annex::Base<cmp> ? "cmp" : "test", suffix(w), src(b, w), name(use_reg(a), w));
     } else if (id == Annex::Base<cc>) {
-        // A condition that only a branch consumes has no register.
-        if (auto r = isa_reg(res)) line("set{} {}", ccs[axm->sub()], name(*r, 8));
+        line("set{} {}", ccs[axm->sub()], name(def_reg(res), 8));
     } else if (id == Annex::Base<cmovcc>) {
         auto [_, a, b] = x->projs<3>();
         auto w         = width(res->type());

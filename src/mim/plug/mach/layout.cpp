@@ -72,9 +72,7 @@ Layout layout(const Liveness& live, const LamSet& skip) {
     const auto& target = live.target();
     for (const auto& b : live.blocks() | std::views::drop(1))
         if (!loops.contains(b.lam) && Select(b.lam->body()->as<App>()->callee())
-            && std::ranges::all_of(b.insns, [&](const App* insn) {
-                   return target.is_sched_cc(insn) || target.is_flags(insn->proj(2, 1));
-               }))
+            && std::ranges::all_of(b.insns, [&](const App* insn) { return target.is_flags(insn->proj(2, 1)); }))
             res.dup.emplace(b.lam);
 
     auto placed   = LamSet();

@@ -110,11 +110,12 @@ public:
         return math::isa_f(type) ? Fpr : Gpr;
     }
     /// Is @p app an instruction of this backend, other than `mach.sched`, that belongs on a `mem.M 0` chain?
-    /// By default, an application of an axiom of the backend or of `mach` that is no `Pi` and no `mach.in`.
+    /// By default, an application of an axiom of the backend or of `mach` that is no `Pi`, `mach.in`, view, or
+    /// is_cond().
     virtual bool is_machine_insn(const App* app) const {
         auto axm = app->axm();
         return axm && (axm->plugin() == plugin_ || axm->plugin() == Plugin_Id) && !app->type()->isa<Pi>()
-            && !Axm::isa<mach::in>(app) && !is_view(app);
+            && !Axm::isa<mach::in>(app) && !is_view(app) && !is_cond(app);
     }
     /// Is @p app an instruction that belongs on a `mem.M 0` chain?
     bool is_insn(const App* app) const { return Axm::isa<sched>(app) || is_machine_insn(app); }
@@ -216,18 +217,25 @@ public:
 
     /// @name Flags
     ///@{
-    /// Is @p def a `Flags` value or a condition tested on one, neither of which is a register value?
-    virtual bool is_flags(const Def* def) const = 0;
-    /// Is @p app the `sched` of the backend's `cc`?
-    virtual bool is_sched_cc(const App* app) const = 0;
-    /// The subtag of the backend's `cc` that holds iff the one with subtag @p cc does not.
-    virtual size_t negate_cc(size_t cc) const = 0;
-    /// The `sched` of a `cc` that yields @p cond, if any.
-    const App* isa_sched_cc(const Def* cond) const {
-        if (auto ex = cond->isa<Extract>())
-            if (auto app = ex->tuple()->isa<App>(); app && is_sched_cc(app)) return app;
+    /// Is @p app a condition on the flags, such as `x86.cc.l fl`?
+    /// Unscheduled, it is the condition of a branch and no instruction; `mach.schedule` schedules its other uses.
+    bool is_cond(const App* app) const {
+        auto axm = app->axm();
+        return axm && axm->plugin() == plugin_ && cls(app->arg()) == Flags;
+    }
+    /// The condition that the branch @p callee tests, if it is one.
+    const App* isa_cond(const Def* callee) const {
+        if (auto ex = callee->isa<Extract>())
+            if (auto app = ex->index()->isa<App>(); app && is_cond(app)) return app;
         return nullptr;
     }
+    /// Is @p def a `Flags` value or a condition on one, neither of which is a register value?
+    bool is_flags(const Def* def) const {
+        auto app = def->isa<App>();
+        return cls(def) == Flags || (app && is_cond(app));
+    }
+    /// The subtag of the backend's condition that holds iff the one with subtag @p cc does not.
+    virtual size_t negate_cc(size_t cc) const = 0;
     ///@}
 
 private:

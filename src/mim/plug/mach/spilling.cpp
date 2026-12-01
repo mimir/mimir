@@ -341,7 +341,6 @@ void Spiller::walk(size_t b) {
             for (auto v : cp)
                 w.erase(v);
         auto ds = members(live_.defs(insn));
-        if (target_.is_sched_cc(insn)) std::erase_if(ds, [&](const Def* d) { return !live(d); });
         if (ds.size() > k_)
             insn->blame("{} backend: `{}` defines more than {} registers", target_.name(), insn, k_).bail();
         limit(b, w, k_ - ds.size(), i + 1);

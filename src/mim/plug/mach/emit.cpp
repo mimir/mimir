@@ -254,9 +254,9 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
         // Branch away from the block that comes next.
         auto flip  = forward(t) == next_ && forward(e) != next_;
         auto taken = label(forward(flip ? e : t));
-        if (auto app = target_.isa_sched_cc(c)) {
-            use_flags(app->arg());
-            auto cc = std::get<0>(Axm::get(Target::sched_insn(app)))->sub();
+        if (auto cond = target_.isa_cond(callee)) {
+            use_flags(cond->arg());
+            auto cc = cond->axm()->sub();
             branch_cc(flip ? target_.negate_cc(cc) : cc, taken);
         } else if (Lit::isa(c)) {
             c->blame("{} backend: a branch on the literal `{}`", backend(), c).bail();

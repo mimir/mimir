@@ -2,7 +2,7 @@
 
 - The plugin `mach` is everything target-independent of the native backends `x86` and `arm`: the axioms `Flags`, `Spill`, `in`, `sched`, `slot`, `load`, `store`, `spill`, `reload`, the float format checks `fpe`/`fok`, the float rule types and the families `farith`/`funary`, the isel guard `lit`, and the phases `libcall`, `legalize`, `schedule`, `close`, `regalloc`, `spilling`, `constrain`, and `live`; besides `Liveness`, `ISel`, the bases `Emitter`/`AsmEmit`, `mach::Gen`, and `mach::Target`.
 - Its code sees `core`, `mem`, and `mach` directly; there is no flag table of annexes in the Target.
-  A backend's Target only adds its instructions (`is_machine_insn`, `is_mem_insn`, `is_removable`), its condition codes (`is_flags`, `is_sched_cc`), its register file, ABI, `constraint`, `untie`, and `fits_imm`.
+  A backend's Target only adds its instructions (`is_machine_insn`, `is_mem_insn`, `is_removable`), the negation of its condition codes (`negate_cc`), its register file, ABI, `constraint`, `untie`, and `fits_imm`.
 - Plugins never link each other, so whatever a backend derives from or instantiates is header-only, and the longer parts are compiled once into `libmim_mach` and reached via `GET_FUN_PTR`, as `ll::Emitter` does: `mim_mach_emit` (the control flow behind `Emitter::emit`, which owns the `Liveness`), `mim_mach_isel` (the factory behind `hook_isel`), and `mim_mach_gen` (behind `<backend>_isel.gen`, which needs `core`/`math`/`refly`).
   Keep `Liveness` out of the `Emitter` class: its constructor lives in `libmim_mach`, which a backend cannot link.
 - `hook` constructs a phase with `Target::of(driver)`, the one loaded backend's Target, including the backends' `emit`; the phases read their `-X` arguments as the backend's (`-X x86:k=3`).
@@ -31,14 +31,16 @@
 
 ## Plan: flags
 
-No phase handles `Flags` as the value class it is; each works around it: `schedule` rematerializes flags per consumer, liveness, spilling, coloring, layout, and `emit` special-case `is_sched_cc`, and the emitters track flags with a clobber list and `fell_`.
+`Flags` is a value class that the phases still partly work around: `schedule` rematerializes flags per consumer, and `emit` tracks them across blocks with `fell_`.
 Each step below stands on its own:
 
 1. Done: `mach::Emitter::insn` tracks the flags for every backend; a `mach.Flags` operand is a use and a `mach.Flags` result a definition, so the one per-instruction fact is `Constraint::clobbers_flags`.
    x86 states it in `insn::keeps_flags` (`include/mim/plug/x86/insn.h`), arm needs none, since only its flag setters touch the flags; it moves to the backend's `.mim` with the other machine facts (see *Pattern Database* in `../x86/AGENTS.md`).
-2. A branch condition is an unscheduled `App : Bool` the target branches on directly, no instruction like `in`/`zext`; its `Target::operands` are the terminator's uses: `cc.l fl` on x86/arm, `blt (a, b)` on a target without flags.
-   Only a condition used as a value is scheduled (`setcc`/`cset`), which removes the `is_sched_cc` cases and the branch condition copied to the end of a block.
-   `negate_cc` stays virtual, since `^1` is no rule (SPARC negates with `^8`); structural tests such as `is_flags` move into `mach`.
+2. Done: an unscheduled condition (`Target::is_cond`, an App of the backend on a `mach.Flags`) is the condition of a branch and no instruction, like `in`/`zext`.
+   `mach.schedule` leaves a branch's condition unscheduled and puts only its other uses on the chain (`setcc`/`cset`), so liveness, spilling, coloring, layout, and `emit` see the branch use its flags without special cases.
+   `chain()` appends fresh flags for a branch only if hoisted instructions follow the old ones, so no dead copy stays behind where nothing was hoisted (`lit/tensor/hlo_exec.mim` lost an `xchg`).
+   `negate_cc` stays virtual, since `^1` is no rule (SPARC negates with `^8`); `is_flags` is structural in `mach`.
+   A target without flags would branch on a condition over registers (`blt (a, b)`), which `is_cond` would then have to admit.
 3. `Flags` is a register class: `num_regs(Flags)` is 1 on x86/arm, 0 on a target without flags, 8 on PowerPC.
    `spill_fun` spills it before `Gpr`: a clobbering instruction occupies its register, and a reload recomputes the `cmp`/`test` from operands still in registers (`is_remat` beyond closed instructions), whose longer lives the `Gpr` pass then sees.
    `schedule` places each flag setter once, the coloring checker verifies flags statically, the emitter's tracking shrinks to `mov_imm`'s `xorl`, and `fell_` goes; this closes the shared-`cmp` `cmovcc` gap of `../x86/AGENTS.md`.

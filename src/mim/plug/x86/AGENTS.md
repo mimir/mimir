@@ -88,8 +88,9 @@ Done (on `feature/x86`):
 - `mach.schedule` (`src/mim/plug/mach/schedule.cpp`) is a `NestPhase` that rewrites each function in place (it changes no types): it places every instruction of a function once with `Scheduler::smart` (as late as possible, but out of loops) and threads each continuation's instructions onto its `mem.M 0` chain in topological order.
   Memory instructions are rethreaded, existing `sched`s re-placed (so the phase is idempotent), all others wrapped in `mach.sched`; every other use of a memory token gets the end of the chain.
   A closed instruction has no place of its own (`Scheduler::is_remat`): it gets a fresh copy right before each use.
-  So do `cmp`/`test` and `cc`, since flags are no register value: each consumer recomputes them right before itself, so at most one flags value is live and nothing clobbers it before its consumer.
-  Instructions that `Scheduler::smart` hoists into a block are appended after that block's own ones, i.e., after the condition of its branch; so `chain()` appends a fresh `cmp`/`cc` for the branch at the very end.
+  So do `cmp`/`test` and a `cc` used as a value, since flags are no register value: each consumer recomputes them right before itself, so at most one flags value is live and nothing clobbers it before its consumer.
+  A branch's `cc` stays unscheduled (`mach::Target::is_cond`): it is no instruction, and the branch uses its flags.
+  Instructions that `Scheduler::smart` hoists into a block are appended after that block's own ones, i.e., after the flags of its branch; so `chain()` appends a fresh `cmp` for the branch at the very end if any follow.
   A continuation without a `mem.M`, a direct-style function with one, and a continuation whose body is no jump are errors.
 - `mach.close` (`mach::Close`, `src/mim/plug/mach/close.cpp`) runs right after `mach.schedule`: every join, i.e., every block a jump passes control to, takes the values it uses but does not define as parameters, and every jump passes them.
   A branch target or a return continuation has a single predecessor (EtaConv removed critical edges) and stays nested in it, as in Appel's CPS; since `mem.sink_args`, a branch target takes nothing but memory, and `mach.close` rejects anything else.
@@ -100,7 +101,7 @@ Done (on `feature/x86`):
   After `mach.close`, only a block with a single predecessor (a branch target, a return continuation, a `mach.constrain` segment) has live-in values; a live-in that the pass cannot see is an error (`is not closed over`).
   A value's class comes from its type: `math.F pe` is `Fpr`, `mach.Spill T` is `Stack`, `mach.Flags` is `Flags` (`mach::Target::cls`), everything else `Gpr`.
   A value is a non-memory result of a chain instruction or a non-memory parameter; a parameter is defined at block entry and a jump uses its arguments, so a parameter is never live-in.
-  A branch on an `x86.cc` uses its flags; the `Bool` is a value only if something else uses it.
+  A branch on an unscheduled `x86.cc` uses its flags; a scheduled `cc` (`setcc`) is a `Bool` value.
   `mach.live` prints it (`-X x86:live=<file>`) and is not part of the default pipeline.
 - `mach.regalloc` (`mach::RegAlloc`, `src/mim/plug/mach/color.cpp`) runs the three steps below for one function after the other, callees first, so a caller is spilled and colored against the actual clobber set of a known callee.
   Each `Liveness` builds the late Nest of the function as it is now, so the blocks the spiller replaced and the segments `constrain_fun` split off need no bookkeeping.
@@ -216,7 +217,7 @@ Scheduling:
 
 - Placement and order ignore register pressure: hoisting lengthens live ranges and the order within a block is plain topological.
   So `i + 1` can come before `s + i` in a loop latch, which keeps `i` alive past it and costs a `lea` and a move instead of an in-place `add` (`lit/x86/emit_rotate.mim`).
-- The branch condition copied to the end of a block (see `mach.schedule` above) leaves a dead copy behind, which only `mach.regalloc`'s pruning removes.
+- The flags copied to the end of a block after hoisted instructions (see `mach.schedule` above) leave the earlier copy dead, which only `mach.regalloc`'s pruning removes.
 - A closed instruction below a shared non-instruction Def (a tuple, an `x86.addr`) is rematerialized once per continuation only, and a copy can end up unused on the chain.
 - Rematerializing flags per consumer keeps the operands of a `cmp`/`test` live up to its last consumer.
   Two `cmovcc`s that differ only in the condition code share their operand tuple, and with it one copy of the `cmp` (the same memoization as for closed instructions).
@@ -454,7 +455,7 @@ axm in: {n: Nat} → [r: Idx n] → {T: *} → T → T; // mach.in
   The lets `x86.reg.rax = 0I4` etc. form the module `x86.reg` and the lets `x86.xmm.xmm0 = 0I4` etc. the module `x86.xmm`, whose subtags are in that order; C++ takes `Num_Regs`/`Num_Xmm` and a register's encoding from them (`Annex::num<reg>()`, `encoding(reg::rax)`), so the registers are written down once.
 - Both register files have 16 registers, so `r` is an `I4`, and the type of `v` gives the class; the width comes from the type, so al/ax/eax/rax need no names, and since one value occupies a whole physical register, subregisters cannot alias.
 - `in` is no instruction: they are not scheduled and sit on no chain, like `x86.addr`.
-- Not wrapped: literals (immediates), `mem.M`, `mach.Flags` (one flags register), `mach.Spill T` (a stack slot each, in `emit`), `Addr` itself (its base and index are wrapped inside it), and the `Bool` of a `cc` that only a branch consumes.
+- Not wrapped: literals (immediates), `mem.M`, `mach.Flags` (one flags register), `mach.Spill T` (a stack slot each, in `emit`), `Addr` itself (its base and index are wrapped inside it), and a branch's unscheduled `cc`.
 - `Liveness::values` already looks through non-instruction Defs, so `in r v` counts as a use of `v` without changes.
 
 Use-wrapping is def-annotation:

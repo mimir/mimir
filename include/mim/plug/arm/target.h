@@ -12,10 +12,6 @@ public:
     Target()
         : mach::Target("arm", Plugin_Id) {}
 
-    bool is_flags(const Def* def) const final { return Axm::isa<mach::Flags>(def->type()) || Axm::isa<cc>(def); }
-    bool is_sched_cc(const App* app) const final {
-        return Axm::isa<mach::sched>(app) && Axm::isa<cc, 1>(sched_insn(app));
-    }
     /// The hardware encoding pairs each condition code with its negation in bit 0.
     size_t negate_cc(size_t c) const final { return c ^ 1; }
     static_assert((Annex::flags2sub(Annex::flags(cc::ge)) ^ 1) == Annex::flags2sub(Annex::flags(cc::lt)));

@@ -119,10 +119,6 @@ protected:
         if (Lit::isa(def)) def->blame("{} backend: literal `{}` cannot be an operand here", backend(), def).bail();
         def->blame("{} backend: `{}` is not in a register", backend(), def).bail();
     }
-    std::optional<size_t> isa_reg(const Def* def) const {
-        if (auto r = fe::lookup(regs_, def)) return *r;
-        return {};
-    }
     Src source(const Def* def) const {
         auto cls = target_.cls(Target::strip(def));
         return Lit::isa(def) ? Src{.reg = {0, cls}, .imm = def} : Src{.reg = {use_reg(def), cls}};
