@@ -73,7 +73,7 @@ public:
         return {};
     }
     /// What the backend's `.mim` states about the instruction with the axiom base @p base, if anything.
-    const Facts* facts(flags_t base) const { return lookup(facts_, base); }
+    const Facts* facts(flags_t base) const { return mach::lookup(facts_, base); }
     /// What an operand of the backend's address type @p type is: Want::Base, Want::Index, or Want::Addr.
     virtual std::optional<mach::rules::Want> classify(const Def*) const { return {}; }
     ///@}
