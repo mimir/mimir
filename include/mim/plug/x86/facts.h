@@ -40,8 +40,9 @@ inline bool keeps_flags(flags_t base) {
 /// Does the memory form or memory instruction @p app leave the flags alone?
 inline bool keeps_flags(const App* app) {
     auto base = app->axm()->base();
-    if (base == Annex::Base<rm1>) return x86::op(app) == Annex::Base<movsx>;
-    return base != Annex::Base<rm> && base != Annex::Base<mr> && keeps_flags(base);
+    if (base == Annex::Base<rm> || base == Annex::Base<rm1> || base == Annex::Base<mr>)
+        return keeps_flags(x86::op(app));
+    return keeps_flags(base);
 }
 
 /// Adds the operands and results in fixed registers and the clobbered registers of the instruction @p base to @p c.

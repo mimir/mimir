@@ -36,7 +36,7 @@ namespace {
 /// The width of the register that holds a value of @p type, as `arm.emit` picks the opcode.
 u64 width(const Def* type) {
     if (auto w = math::isa_f(type)) return *w;
-    return std::bit_ceil(std::max<u64>(Idx::size2bitwidth(Idx::isa_lit(type).value_or(0)), 8));
+    return std::bit_ceil(std::max<u64>(Idx::size2bitwidth(Idx::isa_lit(type).value_or(1_n << 64)), 8));
 }
 
 /// The value of @p type, which is `[mem.M 0, T]` for a load.

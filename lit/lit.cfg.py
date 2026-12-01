@@ -89,6 +89,8 @@ if qemu:
         lit_config.fatal(f"qemu expects 'arm', got '{qemu}'")
     if not getattr(config, 'x86', True):
         lit_config.fatal('qemu needs the native backends')
+    if sys.platform == 'darwin':
+        lit_config.fatal('qemu=arm needs an ELF host, since the arm backend emits Mach-O symbols on macOS')
     tools = {t: shutil.which(t) for t in ('qemu-aarch64', 'clang', 'ld.lld')}
     if missing := [t for t, path in tools.items() if not path]:
         lit_config.fatal(f"qemu=arm needs {', '.join(missing)} on the PATH")
