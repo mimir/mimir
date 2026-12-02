@@ -88,22 +88,18 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 ///
 /// `ops` names the opcode for a register width of 8, 16, 32, and 64 bits, `""` for none, and `+` joins a sequence.
 /// `gen` checks each opcode against the catalog of LLVM's opcodes, `mim/plug/x86_isel/catalog.h`, and a single one also against the facts above.
+/// It derives `tied0`, `tied1`, `commutes`, and `keeps_flags` from the catalog for an instruction with `opcodes`, so these tables only list what a sequence or an instruction without opcodes needs.
+/// Which register holds which operand or result is no fact of an LLVM opcode, so `operands`, `results`, and `clobbers` stay explicit.
 /// The forms of a binary instruction are `rr`, `ri`, `rm`, `mr`, and `mi`, with `m` for a memory and `i` for an immediate operand; a unary one has `rr` and `rm`.
 /// A conversion indexes `ops` by its source and appends the width of its destination to the form; one to a register no wider is a copy.
 /// `ri64` is `mov` of an immediate that does not fit 32 bits, `rem` `trunc` to a size that is no power of two.
 /// x86 has no 8-bit `imul` and `cmov`; the other 8- and 16-bit instructions that ignore the upper bits write 32, see `wide` in `x86.emit`.
 ///
 pub mod facts
-    anx let tied0 = (
-        x86.add, x86.sub, x86.and, x86.or, x86.xor, x86.imul, x86.inc, x86.dec, x86.shl, x86.shr, x86.sar,
-        x86.fadd, x86.fsub, x86.fmul, x86.fdiv, x86.fabs);
-    anx let tied1    = (x86.cmovcc.o, x86.fsel, x86.rsub);
-    anx let commutes = (x86.add, x86.and, x86.or, x86.xor, x86.imul, x86.fadd, x86.fmul);
-    anx let keeps_flags = (
-        x86.mov, x86.lea, x86.add3, x86.movzx, x86.movsx, x86.zero, x86.cc.o, x86.cmovcc.o,
-        x86.load, x86.store, mach.spill, mach.reload, mach.slot,
-        x86.fmov, x86.fload, x86.fstore, x86.fadd, x86.fsub, x86.fmul, x86.fdiv, x86.fsqrt, x86.fabs,
-        x86.i2f, x86.f2i, x86.f2u, x86.f2f);
+    anx let tied0       = ();
+    anx let tied1       = (x86.fsel, x86.rsub);
+    anx let commutes    = ();
+    anx let keeps_flags = (mach.spill, mach.reload, mach.slot);
     anx let operands = (
         (x86.div, 0, x86.reg.rax), (x86.idiv, 0, x86.reg.rax),
         (x86.shl, 1, x86.reg.rcx), (x86.shr, 1, x86.reg.rcx), (x86.sar, 1, x86.reg.rcx));
@@ -263,8 +259,12 @@ rule cast_zext  {s: Nat} {d: Nat} (x: Idx s): core.bitcast (Idx d) x when widens
 /// ### Comparisons
 ///
 /// Each family takes the predicate and its condition code.
+/// `test a, a` sets the flags as `cmp a, 0` does, in one byte less; `icmps` puts it first to win the tie.
 ///
-rule icmp (p: {s: Nat} → «2; Idx s» → Bool, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b) => c (x86.cmp (a, reg_imm b));
+let ICmp = {s: Nat} → «2; Idx s» → Bool;
+rule icmp  (p: ICmp, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b)              => c (x86.cmp (a, reg_imm b));
+rule icmp0 (p: ICmp, c: mach.Flags → Bool) (s: Nat, a: Idx s):   p (a, core.idx 0 s 0) => c (x86.test (a, a));
+lam icmp2 (p: ICmp, c: mach.Flags → Bool) = (icmp0 (p, c), icmp (p, c));
 ///
 /// ### Selects
 ///
@@ -397,9 +397,9 @@ anx let formats = (math.f16, math.f32, math.f64, math.bf16, math.nvtf32, math.am
 ///
 anx let sizes = (i1, i8, i16, i32, i64);
 let icmps = (
-    icmp (core.icmp.e,  x86.cc.e), icmp (core.icmp.ne,  x86.cc.ne), icmp (core.icmp.ul, x86.cc.b), icmp (core.icmp.ule, x86.cc.be),
-    icmp (core.icmp.ug, x86.cc.a), icmp (core.icmp.uge, x86.cc.ae), icmp (core.icmp.sl, x86.cc.l), icmp (core.icmp.sle, x86.cc.le),
-    icmp (core.icmp.sg, x86.cc.g), icmp (core.icmp.sge, x86.cc.ge));
+    icmp2 (core.icmp.e,  x86.cc.e), icmp2 (core.icmp.ne,  x86.cc.ne), icmp2 (core.icmp.ul, x86.cc.b), icmp2 (core.icmp.ule, x86.cc.be),
+    icmp2 (core.icmp.ug, x86.cc.a), icmp2 (core.icmp.uge, x86.cc.ae), icmp2 (core.icmp.sl, x86.cc.l), icmp2 (core.icmp.sle, x86.cc.le),
+    icmp2 (core.icmp.sg, x86.cc.g), icmp2 (core.icmp.sge, x86.cc.ge));
 ///
 /// `imul` has no 8-bit form, so `mul8` widens to `i32`; the logical instructions also take `Bool`.
 /// x86 has no negated logical instructions, so `nand`, `nor`, and `nxor` complement with an `xor`.

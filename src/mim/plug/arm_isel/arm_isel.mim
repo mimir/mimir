@@ -68,10 +68,10 @@ anx let commutes = (core.wrap.add, core.wrap.mul, core.bit2.and, core.bit2.or, c
 ///
 /// ## Machine Facts
 ///
-/// The tables of `x86_isel.facts`; AArch64 has no fixed registers, and only `cmp` and `fcmp` set the flags, as their `mach.Flags` result, so `keeps_flags` lists every other instruction.
+/// The tables of `x86_isel.facts`; AArch64 has no fixed registers, and only `cmp` and `fcmp` set the flags, as their `mach.Flags` result, so every other instruction keeps them.
 /// `trunc` is tied, since its result is its operand's register, whose upper bits a narrow value leaves undefined anyway; it costs only the copy that isel charges where the operand stays live.
 /// `ops` names the opcode for a register width of 8, 16, 32, and 64 bits, `""` for none, and `+` joins a sequence.
-/// `gen` checks each opcode against the catalog of LLVM's opcodes, `mim/plug/arm_isel/catalog.h`, and a single one of an instruction in `keeps_flags` against its definition of `NZCV`.
+/// `gen` checks each opcode against the catalog of LLVM's opcodes, `mim/plug/arm_isel/catalog.h`, and derives `keeps_flags` from it for an instruction with `opcodes`; `trunc` has none.
 /// The forms are `rr` and `ri` with `i` for an immediate operand, `rm` for a load and `mr` for a store, with a suffix `u` for `ldur`/`stur` and `x` for a register index; a conversion indexes `ops` by its source and appends the width of its destination to the form.
 /// `bf` is a bitfield move, whose immediates are a position and a width rather than an operand; `mov` has `ri` for `movz`, `rn` for `movn`, and `rk` for `movz` and `movk`, and `fmov` `ri` for an immediate and `rz` for a general-purpose register, `wzr` for `+0.0`.
 /// The 8- and 16-bit instructions work on `w` registers.
@@ -80,11 +80,7 @@ pub mod facts
     anx let tied0       = (arm.trunc);
     anx let tied1       = ();
     anx let commutes    = ();
-    anx let keeps_flags = (
-        arm.mov, arm.add, arm.sub, arm.and, arm.or, arm.xor, arm.mvn, arm.eon, arm.mul, arm.madd, arm.shl, arm.shr, arm.sar, arm.udiv, arm.sdiv,
-        arm.sext, arm.trunc, arm.zero, arm.cc.eq, arm.csel.eq, arm.load, arm.store, mach.spill, mach.reload, mach.slot,
-        arm.fmov, arm.fload, arm.fstore, arm.fadd, arm.fsub, arm.fmul, arm.fdiv, arm.fsqrt, arm.fabs, arm.fcsel.eq,
-        arm.i2f, arm.u2f, arm.f2i, arm.f2u, arm.f2f);
+    anx let keeps_flags = (arm.trunc, mach.spill, mach.reload, mach.slot);
     anx let operands    = ();
     anx let results     = ();
     anx let clobbers    = ();

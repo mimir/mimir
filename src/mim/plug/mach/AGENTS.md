@@ -40,7 +40,7 @@
 Each step below stands on its own:
 
 1. Done: `mach::Emitter::insn` tracks the flags for every backend; a `mach.Flags` operand is a use and a `mach.Flags` result a definition, so the one per-instruction fact is `Constraint::clobbers_flags`.
-   x86 and arm state it in the tables `x86_isel.facts.keeps_flags` and `arm_isel.facts.keeps_flags`, which `gen` checks against the catalog's `EFLAGS`/`NZCV` (see *Pattern Database* in `../x86/AGENTS.md`).
+   `gen` derives it from the catalog's `EFLAGS`/`NZCV` for an instruction with `opcodes`; the tables `x86_isel.facts.keeps_flags` and `arm_isel.facts.keeps_flags` add the rest (see *Pattern Database* in `../x86/AGENTS.md`).
 2. Done: an unscheduled condition (`Target::is_cond`, an App of the backend on a `mach.Flags`) is the condition of a branch and no instruction, like `in`/`zext`.
    `mach.schedule` leaves a branch's condition unscheduled and puts only its other uses on the chain (`setcc`/`cset`), so liveness, spilling, coloring, layout, and `emit` see the branch use its flags without special cases.
    `negate_cc` stays virtual, since `^1` is no rule (SPARC negates with `^8`); `is_flags` is structural in `mach`.
