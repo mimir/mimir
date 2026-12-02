@@ -16,6 +16,7 @@ pub mod Vec3
 end
 
 
-// CHECK: zero = 0x8f3c66400000003
-// CHECK: unit = 0x8f3c66400000004
-// CHECK-NOT: unit = 0x8f3c66400000005
+// CHECK: Plugin_Id = 0x8f3c664000000000000000000000000_u128;
+// CHECK: zero = 0x3,
+// CHECK: unit = 0x4,
+// CHECK-NOT: unit = 0x5

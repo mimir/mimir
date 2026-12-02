@@ -38,7 +38,7 @@ bool Heap2Stack::analyze() {
         }
         if (allocs.empty()) continue;
         if (!lam->is_closed()) {
-            if (!nest) nest.emplace(old_world());
+            if (!nest) nest.emplace(old_world(), Nest::Place::Early);
             if (in_loop((*nest)[lam])) continue;
         }
         converted_.insert(allocs.begin(), allocs.end());

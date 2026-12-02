@@ -110,7 +110,7 @@ axm null: Phase;
 ///
 /// ### ret_wrap
 ///
-/// Prepares return continuations for the backend (mim::RetWrap).
+/// Prepares return continuations for the LLVM-based backends `ll` and `nvptx` (mim::RetWrap); `mach` handles them itself.
 ///
 axm ret_wrap: Phase;
 ///

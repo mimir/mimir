@@ -196,7 +196,7 @@ World::World(Driver* driver, const State& state)
     data_.type_nat    = insert<mim::Nat>(*this);
     data_.type_idx    = insert<mim::Idx>(pi(type_nat(), type()));
     // A frozen World cannot create them on demand, but e.g. Def::num_tprojs needs them to compute an arity.
-    for (nat_t i = 0; i != Num_Lit_Nats; ++i)
+    for (size_t i = 0; i != Num_Lit_Nats; ++i)
         data_.lit_nats[i] = lit(type_nat(), i);
     data_.lit_idx_1_0 = lit_idx(1, 0);
     data_.type_bool   = type_idx(2);
@@ -251,7 +251,7 @@ const Def* World::lsucc(const Def* op, level_t offset) {
         op->blame("operand of a level successor must be of type `Level` but is of type `{}`", type_of(op)).bail();
 
     if (offset == 0) return op;
-    if (auto l = Lit::isa(op)) return lit_level(*l + offset);
+    if (auto l = Lit::isa<level_t>(op)) return lit_level(*l + offset);
     if (auto inc = op->isa<LSucc>()) return lsucc(inc->op(), inc->offset() + offset);
     if (auto max = op->isa<LMax>()) return lmax(DefVec(max->ops(), [&](const Def* op) { return lsucc(op, offset); }));
     return unify<LSucc>(op, offset);
@@ -261,7 +261,7 @@ const Def* World::lmax(Defs levels) {
     level_t lvl = 0;
     auto ops    = DefVec();
     auto push   = [&](const Def* op) {
-        if (auto l = Lit::isa(op))
+        if (auto l = Lit::isa<level_t>(op))
             lvl = std::max(lvl, *l);
         else
             ops.emplace_back(op);
@@ -298,7 +298,7 @@ static void default_level(const Def* level) {
 // The value of @p level with all its unset Hole%s read as `0`.
 static level_t eval0(const Def* level) {
     level = level->zonk();
-    if (auto l = Lit::isa(level)) return *l;
+    if (auto l = Lit::isa<level_t>(level)) return *l;
     if (auto succ = level->isa<LSucc>()) return eval0(succ->op()) + succ->offset();
     if (auto max = level->isa<LMax>()) {
         auto res = level_t(0);
@@ -351,7 +351,7 @@ const Def* World::level(Defs types) {
     auto levels = DefVec();
     for (auto type : types) {
         auto level = level_of(type);
-        if (auto l = Lit::isa(level))
+        if (auto l = Lit::isa<level_t>(level))
             lvl = std::max(lvl, *l);
         else
             levels.emplace_back(level);
@@ -550,7 +550,13 @@ const Def* World::tuple(Defs ops) {
 
     auto zops = Def::zonk(ops);
     for (auto op : zops)
-        if (!op->type()) op->blame("`Level` has no type and cannot be a tuple element").bail();
+        if (!op->type()) {
+            if (op->isa<Level>()) op->blame("`Level` has no type and cannot be a tuple element").bail();
+            // Only a projection out of a mutable that is not set yet has no type, and blaming it would need one.
+            static constexpr auto msg = "a tuple element projects out of a mutable that is not set yet";
+            if (auto ex = op->isa<Extract>(); ex && ex->tuple()->type()) ex->tuple()->blame(msg).bail();
+            error().e(get_loc(), msg).bail();
+        }
     auto sigma = Tuple::infer(*this, zops);
     // An immutable Sigma means the ops' types differ, so the ops can't be uniform either.
     auto t     = tuple(sigma, zops, !sigma->isa_imm<Sigma>());
@@ -746,7 +752,7 @@ bool World::is_folded_axis(const Def* type, const Def* index, const Def* size) {
 const Def* World::extract1(const Def* d, const Def* index) {
     auto index_ty = index->unfold_type();
     auto size     = Idx::isa(index_ty);
-    auto lidx     = Lit::isa(index);
+    auto lidx     = Lit::isa<size_t>(index);
     auto type     = d->unfold_type();
     if (!type) d->blame("`Level` has no type and hence no elements to extract").bail();
     type = type->zonk(); // a Var's type may still be a since-resolved Hole of its binder
@@ -898,15 +904,15 @@ const Def* World::insert(const Def* d, const Def* index_, const Def* val) {
 
     // insert((a, b, c, d), 2, x) -> (a, b, x, d)
     if (auto t = d->isa<Tuple>(); t && lidx) {
-        auto new_ops   = DefVec(t->ops().begin(), t->ops().end());
-        new_ops[*lidx] = val;
+        auto new_ops           = DefVec(t->ops().begin(), t->ops().end());
+        new_ops[size_t(*lidx)] = val;
         return tuple(type, new_ops);
     }
 
     // insert(‹4; x›, 2, y) -> (x, x, y, x)
     if (auto a = pack_unrolls(d, *index, flags().scalarize_threshold)) {
-        auto new_ops   = DefVec(*a, d->as<Pack>()->body());
-        new_ops[*lidx] = val;
+        auto new_ops           = DefVec(size_t(*a), d->as<Pack>()->body());
+        new_ops[size_t(*lidx)] = val;
         return tuple(type, new_ops);
     }
 
@@ -961,13 +967,14 @@ const Def* World::seq(bool is_pack, Defs shape, const Def* body) {
     return seq(is_pack, tuple(shape), body);
 }
 
-const Lit* World::lit(const Def* type, u64 val) {
+const Lit* World::lit(const Def* type, flags_t val) {
     if (!type) return nullptr;
     type = type->zonk();
 
     if (auto size = Idx::isa(type)) {
         if (auto s = Lit::isa(size)) {
-            if (*s != 0 && val >= *s) type->blame("index `{}` does not fit within arity `{}`", val, size).bail();
+            // `0` stays a placeholder even of the empty `Idx 0`, since a symbolic size may turn out to be `0`.
+            if (val != 0 && val >= *s) type->blame("index `{}` does not fit within arity `{}`", val, size).bail();
         } else if (val != 0) { // 0 of any size is allowed
             type->blame("cannot create literal `{}` of `Idx {}` as size is unknown", val, size).bail();
         }
@@ -1010,9 +1017,9 @@ const Def* World::inj(const Def* type, nat_t index, const Def* value) {
     if (index >= variant->num_ops())
         value->blame("variant type `{}` has {} cases but case {} was requested", type, variant->num_ops(), index)
             .bail();
-    if (auto v = Check::coerce(variant->op(index), value)) return unify<Inj>(type, v, flags_t(index));
+    if (auto v = Check::coerce(variant->op(size_t(index)), value)) return unify<Inj>(type, v, flags_t(index));
     value->blame("value is not assignable to case {} of variant type `{}`", index, type)
-        .n("expected `{}`, got `{}`", variant->op(index), type_of(value))
+        .n("expected `{}`, got `{}`", variant->op(size_t(index)), type_of(value))
         .bail();
 }
 
@@ -1175,27 +1182,19 @@ const Def* World::reduce(const Var* var, const Def* arg, size_t i) {
     return slot;
 }
 
-void World::for_each(bool elide_empty, std::function<void(Def*)> f, bool schedule /* = false */) {
-    auto keep = [elide_empty](Def* mut) { return mut->is_closed() && (!elide_empty || mut->is_set()); };
+void World::for_each(bool elide_empty, std::function<void(Def*)> f) {
+    auto queue = fe::BFSWorklist<MutSet>();
+    for (auto mut : externals().muts())
+        queue.push(mut);
+
     auto muts = fe::Vector<Def*>();
+    while (!queue.empty()) {
+        auto mut = queue.pop();
+        if (mut->is_closed() && (!elide_empty || mut->is_set())) muts.emplace_back(mut);
 
-    if (schedule) {
-        auto done = MutSet();
-        for (auto mut : externals().muts())
-            post_order(mut, done, muts, [](Def*) { return true; }, keep);
-    } else {
-        auto queue = fe::BFSWorklist<MutSet>();
-        for (auto mut : externals().muts())
-            queue.push(mut);
-
-        while (!queue.empty()) {
-            auto mut = queue.pop();
-            if (keep(mut)) muts.emplace_back(mut);
-
-            for (auto op : mut->deps())
-                for (auto local_mut : op->local_muts())
-                    queue.push(local_mut);
-        }
+        for (auto op : mut->deps())
+            for (auto local_mut : op->local_muts())
+                queue.push(local_mut);
     }
 
     for (auto mut : muts)

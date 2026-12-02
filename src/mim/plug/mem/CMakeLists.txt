@@ -4,8 +4,8 @@ add_mim_plugin(mem
         mem.cpp
         normalizers.cpp
         phase/add_mem.cpp
+        phase/sink_args.cpp
         phase/free_locals.cpp
         phase/heap2stack.cpp
-        phase/legalize_ptr.cpp
         phase/seo.cpp
 )

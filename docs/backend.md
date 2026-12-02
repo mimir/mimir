@@ -1,0 +1,340 @@
+# Native Backends {#backend}
+
+[TOC]
+
+MimIR has two native backends besides the LLVM-emitting [`ll`](@ref ll): [`x86`](@ref x86) for x86-64 and [`arm`](@ref arm) for AArch64.
+Both translate a MimIR program directly into GNU assembler text, which `clang` or `as` assembles.
+This page explains how they work; the living design notes and status of each backend are `src/mim/plug/x86/AGENTS.md` and `src/mim/plug/arm/AGENTS.md`.
+
+## Design in a Nutshell {#backend_design}
+
+- **Everything stays in MimIR.**
+  There is no separate machine IR: instruction selection, scheduling, spilling, register assignment, and SSA destruction are all [phases](@ref phases) on the [`World`](@ref mim::World), in the style of [libFirm](https://libfirm.github.io/).
+  Machine instructions are ordinary axioms, so dumping, `-o` round-trips, lit tests, and the type checker work at every backend stage.
+- **SSA until the very end.**
+  Register allocation runs on SSA form (Hack and Braun style); SSA destruction happens only in the emitter, which turns each jump into a parallel copy.
+- **PBQP twice.**
+  Both instruction selection and register assignment are posed as partitioned boolean quadratic problems and solved by the in-tree solver `libpbqp` (`src/pbqp/`).
+- **Rules are data.**
+  The instruction-selection rules are written in Mim, as `rule`s in the plugins `x86_isel` and `arm_isel`, and compiled into C++ tables at build time.
+- **No CFG in the IR.**
+  The schedule is an explicit edge in the graph: the `mem.M` chain.
+  After `mach.close`, every join is closed over its values, so liveness is a local sweep; loops and nesting come from the [`Nest`](@ref mim::Nest).
+  Whatever a phase derives (liveness, next-use distances, conventions) is a side table within that phase; what a later phase needs is in the IR.
+
+## Usage {#backend_usage}
+
+Load the backend plugin and name the output file:
+
+```sh
+mim -p opt foo.mim -p x86 -X x86:o=foo.s && clang foo.s -o foo
+mim -p opt foo.mim -p arm -X arm:o=foo.s && clang foo.s -o foo
+```
+
+Loading the plugin appends the backend's phases to the default pipeline (see `opt.mim`); without `-X <backend>:o=`, the output goes to `<world>.s`.
+Since both backends register the same target-independent machinery, loading `x86` together with `arm` is an error.
+
+| Argument | Meaning |
+| -------- | ------- |
+| `-X x86:o=<file>`, `-X arm:o=<file>` | Assembly output; `-` is stdout. |
+| `-X x86:k=<n>`, `-X arm:k=<n>` | Number of general-purpose registers the spiller may use (default 14 on x86, 26 on AArch64); a small `k` stress-tests spilling. |
+| `-X <backend>:live=<file>` | Where `mach.live` prints its liveness tables. |
+| `-X <backend>:color-dot=<file>` | The register-assignment PBQP of each function as Graphviz DOT, with the chosen options highlighted. |
+| `-X x86:isel-dot=<file>` | The instruction-selection PBQP as Graphviz DOT. |
+
+The full lists are generated from the plugins: [`-X x86:<arg>`](@ref xarg_x86) and [`-X arm:<arg>`](@ref xarg_arm).
+
+The backends exist only if the build can run the `mim` it builds (`MIM_NATIVE_BACKENDS`), because generating the rule tables needs it; static builds (`MIM_STATIC_PLUGINS`) and cross builds (`MIM_NATIVE_MIM`) have none.
+
+### Example
+
+```mim
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+extern fun f(a b: I64): I64 = return ((a + b) * 3I64);
+```
+
+`-p x86` yields
+
+```
+f:
+	pushq %rbp
+	movq %rsp, %rbp
+	movq %rdi, %rax
+	addq %rsi, %rax
+	imulq $3, %rax
+	leave
+	ret
+```
+
+and `-p arm`
+
+```
+f:
+	stp x29, x30, [sp, #-16]!
+	mov x29, sp
+	add x0, x0, x1
+	ldr x17, =3
+	mul x0, x17, x0
+	mov sp, x29
+	ldp x29, x30, [sp], #16
+	ret
+```
+
+Right before emission, the x86 World reads (with `-o -`, slightly edited):
+
+```mim
+extern con f (m: mem.M 0, a b: I64, ret: Cn [mem.M 0, I64]) =
+    let (m, x) = mach.sched (x86.add  @ 0) m (mach.in x86.rax a, mach.in x86.rsi b);
+    let (m, y) = mach.sched (x86.imul @ 0) m (mach.in x86.rax x, 3I64);
+    ret (m, mach.in x86.rax y);
+```
+
+Every instruction sits on the `mem.M` chain via `mach.sched`, and every use of a value states its register with `mach.in`.
+The entry parameter `a` arrives in `rdi` but lives in `rax`, so the emitter copies it there; the return is the copy `rax → rax`, which vanishes.
+
+## Code Organization {#backend_code}
+
+| Where | What |
+| ----- | ---- |
+| `include/mim/target.h` | `mim::Target`: the name and pointer size of the loaded backend, which is all that libmim (`Driver::target`, `core.trait`) needs. |
+| `src/mim/plug/mach/`, `include/mim/plug/mach/` | Everything target-independent: the axioms (`mach.Flags`, `mach.Spill`, `mach.in`, `mach.sched`, `mach.slot`, `mach.load`/`store`, `mach.spill`/`reload`, the float format checks `fpe`/`fok`); the phases `mach::Legalize`, `mach::Schedule`, `mach::ISel`, `mach::Close`, `mach::RegAlloc` (with `mach::Spilling` and `mach::Constrain` as single steps), and `mach::Live`; `mach::Liveness`; the bases `mach::Emitter` and `mach::AsmEmit`; the rule generator `mach::Gen`; and `mach::Target`, the register classes, the register file and ABI per class, and fixed-register constraints. |
+| `src/mim/plug/x86/`, `src/mim/plug/arm/` | Registers, instructions, and condition codes as axioms; the target description (`target.h`: memory instructions, register file, ABI, constraints); instruction costs (`insn.h`); the phases `<backend>.isel` and `<backend>.emit`. |
+| `src/mim/plug/x86_isel/`, `src/mim/plug/arm_isel/` | The instruction-selection rules in Mim and the phase `<backend>_isel.gen`, which writes them as C++ tables into `build/include/mim/plug/<backend>/isel_rules.h`. |
+| `src/pbqp/` | The PBQP solver with the RN heuristic and a `rn_priority` hook. |
+
+A backend plugin is thin: it registers its `Target` via `Plugin::target` and supplies its instructions, its rules, and the textual form of its instructions; the rest is shared.
+Plugins never link each other, so what a backend derives from or instantiates is header-only, as with `ll::Emitter`: `mach::Emitter` reaches its control flow and `mach::hook_isel` the selector in `libmim_mach` via `GET_FUN_PTR`.
+
+## Pipeline {#backend_pipeline}
+
+The backend phases run at the end of the default pipeline, after the usual optimizations and closure conversion:
+
+| Phase | Kind | Purpose |
+| ----- | ---- | ------- |
+| `ll.drop_hints` | rewrite | Removes the loop hints `ll.vec`/`ll.novec`. |
+| `mem.add_mem` | rewrite | Gives every continuation a `mem.M`, so every block can carry the schedule. |
+| `core.legalize_dyn_idx` | rewrite | Turns each `Idx n` with a dynamic `n` into `I64`. |
+| `mach.legalize` | rewrite | Turns every `Nat` value and every pointer into `I64`, every `mem.lea` into a `core.wrap.add` of its byte offset, `mem.load`/`store` into `mach.load`/`store`, and every literal-sized `mem.mslot` into `mach.slot`, so isel only sees register types. |
+| `<backend>.isel` | `RWPhase` | Covers `core`/`mach`/`math` operations with machine instructions by PBQP. |
+| `mach.schedule` | in place | Places every instruction and threads it onto its block's `mem.M` chain. |
+| `mach.close` | in place | Closes every join over the values it uses, so liveness is local to a tree of nested blocks. |
+| `mach.regalloc` | in place | Per function, callees first: spills, splits live ranges, and assigns registers by PBQP. |
+| `<backend>.emit` | output | Writes the assembly. |
+
+Only `core.legalize_dyn_idx`, `mach.legalize`, and isel change types; the later phases rewrite each function (see [Closed Blocks and Functions](#backend_funs)) in place and create a new continuation only where a block's signature changes or a live range is split.
+
+## Instructions as Axioms {#backend_insns}
+
+A machine instruction is an axiom typed over plain integers and floats, e.g.
+
+```mim
+axm (add, sub): {s: Nat} → «2; Idx s» → Idx (gpr s); // in x86.mim
+```
+
+- Registers and the schedule are no concern of an instruction's type.
+- The operand sizes an instruction supports are a `refly.check` in its codomain (`gpr`, `gpr16`, `logic`, `mach.fpe`), so a literal size folds the check away and an unsupported one is a type error.
+- Condition codes are families in hardware encoding order (`x86.cc.l`, `arm.csel.ne`), so a condition is a subtag, not an operand.
+  `x86.cc.l: mach.Flags → Bool` is `setl` as a value and `jl` as a branch condition.
+- A literal operand stays a literal.
+  On x86 it is an immediate if it fits and otherwise goes through `x86.mov`, a choice isel makes per use; on AArch64 the emitter materializes any literal that has no immediate form into a scratch register.
+- x86 addresses are operands of type `x86.Addr i`, built by `x86.addr (disp, base)` and `x86.index a (index, scale)`.
+  Whether an address has an index is part of its type (`Base = Addr ff`, `Index = Addr tt`), so "at most one index register" is a typing fact.
+  An address is no value: it is not scheduled and occupies no register of its own; `x86.lea` turns it into one.
+- An instruction with several results is tuple-valued: `x86.div` yields quotient and remainder as a pair, so a division and a remainder of the same operands share one instruction.
+
+## Instruction Selection {#backend_isel}
+
+Instruction selection follows Buchwald & Zwinkau, *Instruction Selection by Graph Transformation* (CASES 2010): the program graph is covered by matches of rewrite rules, and the choice of cover is a PBQP.
+MimIR generalizes the holes of a pattern from "a value in a register" to typed terms, which factors the grammar (Ebner et al., LCTES 2008).
+
+### Rules
+
+A rule rewrites a `core`/`mach`/`math` pattern into machine instructions:
+
+```mim
+rule load  {s: Nat} (m: mem.M 0, p: I64): mach.load (Idx s) (m, p) => x86.load s (m, addr p);
+rule icmp  (p: …, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b) => c (x86.cmp (a, reg_imm b));
+rule rm    … (k: Nat, a: Idx s, m: mem.M 0, p: I64):
+    let (mm, v) = mach.load (Idx s) (m, p); (mm, op k (a, v)) when x86.is_gpr s => x86.rm insn (m, a, addr p);
+rule lea   (i: Bool) (a: x86.Addr i): a => x86.lea a;
+```
+
+- The meta variables are the holes.
+  Each hole has a *want*, derived from its type and markers: a register (`Reg`, `FReg`), an address (`Base`, `Index`, `Addr`), a scaled index, an immediate (`reg_imm` lets a literal that fits become `Imm`), or a literal (`mach.lit`).
+  The type of the replacement is the rule's *non-terminal*.
+- A pattern may cover several nodes: `rm` folds a load into an arithmetic instruction (`addq (%rdi), %rax`), and `mr` folds a load-operate-store into one instruction.
+  Inner nodes must be *sole*, i.e., have no user outside the match, and a covered memory operation must have nothing in between.
+- A rule whose pattern is a single hole is a *conversion* between non-terminals: `lea` makes a register of an address, `base` an address of a register, `mov` a register of a literal.
+  Isel chains them at compile time and prices each hole by the cheapest chain.
+- Families are instantiated at every operand size (`x86_isel.sizes`) or float format (`x86_isel.formats`) that the `refly.check`s of the instructions admit; a `when` guard decides what the types cannot, such as whether a conversion narrows or widens.
+- A rule costs the summed `insn::cost` of its replacement: each instruction's latency on recent cores plus one, so of two equally fast covers the shorter one wins.
+
+At build time, `<backend>_isel.gen` (`mach::Gen`) reads these rules and emits one C++ matcher per distinct pattern, one builder per distinct replacement, and one table row per rule with its cost, root axiom, non-terminal, and wants.
+It also checks the rule set for solvability and fails the build naming the offending rule:
+
+- *Atomic completeness*: every operation has a rule without inner nodes whose holes every non-terminal converts into, which is always a valid fallback cover.
+- *Total conversions*: every non-terminal converts to a register, and every hole type is reachable.
+
+### The PBQP
+
+`mach::ISel` builds one PBQP for the whole World:
+
+- Every operation with a matching rule is a node; Vars and literals are not.
+- A node's alternatives are one *root* alternative per rule rooted at it and one *inner* alternative per class of matches that cover it as an inner node.
+  A rule's cost sits on its root alternative.
+- An edge from a user to an operand prices the conversion from the operand's chosen non-terminal to the user's want, ∞ if there is none; an inner alternative must agree with the match that covers it.
+- Conversions live on edges, so each user converts for itself: one shared address can fold into a load and be materialized by `lea` for a call.
+- A two-address instruction (x86) charges a copy for each overwritten operand that something else uses, so the solver prefers a `lea` where an `add` would need a copy.
+
+After solving, the rewrite builds each root alternative's replacement with its holes substituted by the rewritten and converted operands; any `core`/`mem`/`math` operation or `mach.load`/`store` left over is an error naming the axiom.
+
+## Scheduling {#backend_sched}
+
+There is no list of instructions per block.
+Instead, the schedule is the `mem.M` chain: after `mach.schedule`, every instruction of a block sits on that block's chain, memory instructions directly and pure ones via
+
+```mim
+axm sched: {D C: *} → (D → C) → mem.M 0 → D → [mem.M 0, C]; // in mach.mim
+```
+
+e.g. `let (m, x) = mach.sched x86.add m (a, b)`.
+
+- Each instruction is placed once, as late as possible but out of loops, and the chain follows a topological order.
+- The chain token makes each placement a distinct Def, so copies, spills, reloads, and rematerializations at different program points never merge under hash-consing.
+- A closed instruction (only literal operands) is rematerialized right before each use instead of being placed once.
+- Flags are no register value: each consumer of a `cmp`/`test` gets its own copy right before it, so at most one flags value is live and nothing clobbers it before its consumer.
+- Every block and function takes an `M`, and every jump and call passes the current one; a continuation without one is an error.
+
+## Closed Blocks and Functions {#backend_funs}
+
+### Closed Blocks
+
+`mach.close` turns the scheduled program into a form in the spirit of Appel's *Compiling with Continuations*, where no analysis needs to propagate values across jumps:
+
+- A *join*, a block that several jumps reach or a loop header, takes every value it uses but does not define as a parameter, and every jump to it passes them.
+- Every other block (a branch target, a return continuation, a split-off segment) has a single predecessor and stays nested in it, so its live-in values come from the end of that one block.
+- A return continuation with live-ins forwards its parameters and live-ins to a closed block, so a value's life, and with it the restriction to registers that survive the call, ends at the call.
+- A join's tuple parameters are split into values, and its parameters are sorted by register class, the `mem.M` first.
+
+`mach.close` is the one place that computes liveness to a fixed point; afterwards, liveness is one backward sweep over each tree of nested blocks.
+
+### Functions
+
+The backend phases work per *function*: a closed `Cn` with a body, with or without a return continuation.
+
+- A block that can still return refers to its function's return continuation, so it stays nested in its function; only a block that never returns, e.g. one that ends in `exit`, may be closed and thus a function of its own, like a `[[noreturn]]` function in C.
+- `mach::FunPhase` visits the functions bottom-up, each before the functions that call or jump to it, in reverse [`Nest::pre_order`](@ref mim::Nest::pre_order); `mach::AsmEmit` emits them in the same order.
+- A jump to another function or to a bodyless `Cn` passes its arguments like a call, drops the frame, and jumps to the symbol.
+- A function that is neither external nor recursive and is only ever called or jumped to is *known*: it has no ABI but a convention of its own (`mach::Conv`).
+  Its parameters arrive where it computes on them, in caller-saved registers, and a call of it clobbers only the registers it actually writes (interprocedural register allocation).
+  Its callers, handled after it, pass its arguments in those registers and keep values across a call of it in any register outside its clobber set.
+  The emitter reads the parameter registers back from the callee's `mach.in`s, so nothing but the IR crosses from register allocation to emission.
+
+## Register Allocation {#backend_ra}
+
+Allocation is SSA-based: spill until the register pressure fits, then assign registers to the still chordal interference graph, then destroy SSA while emitting.
+
+`mach.regalloc` runs three steps for one function after the other, bottom-up: spilling, constraints, and coloring.
+So when it reaches a caller, every known callee is already colored, and both the spiller and the colorer of the caller see the callee's actual clobber set.
+The conventions of the known functions are a table within this one phase.
+The steps replace and add blocks within the function, and each `mach::Liveness` orders them by the function's late Nest as it is now, `Nest(fun, Nest::Place::Late)`.
+`mach.spilling` and `mach.constrain` run a single step on their own, with the ABI at every call, which is useful to inspect a step in a test.
+
+### Liveness
+
+`mach::Liveness` is a side table over one function: its blocks with their chains and the blocks their terminators jump to, live-in and live-out sets, and the maximal pressure (MaxLive) per register class.
+The blocks come in pre-order of the function's late Nest as it is now, so a block comes after the block it is nested in and one backward pass is exact; there are no predecessor lists.
+Its loop depths and loop headers are what the spiller works with.
+A value's class comes from its type: `math.F pe` is floating-point, `mach.Spill T` a stack slot, `mach.Flags` the flags, everything else general-purpose.
+A block parameter is defined at the block's entry and a jump uses its arguments, so parameters are the φs.
+
+### Spilling
+
+The first step of `mach.regalloc` (or `mach.spilling` alone, which assumes the ABI at every call) implements Braun & Hack, *Register Spilling and Live-Range Splitting for SSA-Form Programs* (CC 2009), once per register class:
+
+- Next-use distances, summarized per block along the Nest with a large penalty across a loop exit, decide which values to evict.
+- A nested block starts with what its one predecessor holds in registers.
+  At a join, the parameters that all jumps seen so far pass in registers come first, then those that some do; at a loop header, the values used in the loop.
+- Per instruction, missing operands are reloaded and values are evicted until the operands, the results, and the fixed-register copies of the instruction fit into `k`.
+- A call keeps only as many values in registers across it as its callee leaves alone: the callee-saved registers for an ABI call, everything outside the clobber set for a call of a function with a convention of its own.
+- A spilled block parameter becomes a *memory φ* of type `mach.Spill T`.
+- `mach.spill` and `mach.reload` are pure instructions on the chain; a closed instruction is recomputed instead of reloaded.
+- A reload is a new version of the value within its block, and a jump passes the current one, so no SSA reconstruction is needed; only a block that gets a memory φ is rebuilt.
+
+### Constraints
+
+The second step (or `mach.constrain` alone) isolates fixed registers and two-address forms by live-range splits; AArch64 has none:
+
+- Right before an instruction with a fixed operand (`div`'s dividend in `rax`, a shift count in `cl`) or a tied operand that stays live, the block jumps to a fresh continuation that takes these operands.
+- Right after an instruction with fixed results (`div`'s quotient in `rax` and remainder in `rdx`), the live ones go to a fresh continuation.
+
+So a precolored live range ends at once and the interference graph stays chordal.
+There is no copy instruction: a live-range split is a jump, and a jump is a parallel copy.
+
+### Coloring
+
+The last step builds one PBQP per function and register class, following Buchwald, Zwinkau, Bersch, *SSA-based Register Allocation with PBQP* (CC 2011):
+
+- Each value is a node with one option per register; reserved registers (`rsp`, `rbp`, `x16`–`x18`, `x29`, `x30`) cost ∞, callee-saved ones a little.
+- Interfering values get ∞ on the diagonal, a two-address result and its tied operand ∞ off it.
+- Fixed operands and results are precolored, clobbers and values live across a call cost ∞ on the affected registers.
+- Copies are preferences: a jump argument and its parameter, an entry parameter and its ABI argument register (a known function has none), a call argument and its callee's parameter register, a returned value and the result register.
+- The RN heuristic eliminates nodes in definition order of a dominator-first block order, a perfect elimination order of the chordal graph, so it never fails for unconstrained values.
+
+The result lives in the graph: every use of a value `v` in register `r` becomes `mach.in r v`.
+All uses of one value share one hash-consed `mach.in`, since each value is a distinct Def.
+`mach.in` is no instruction and sits on no chain; literals, memory tokens, flags, and spill slots are not wrapped.
+
+A checker then recomputes `Liveness` and verifies the result: every use is wrapped with one agreeing register, simultaneously live values differ, ties and fixed registers hold, nothing live across a call is in a register the callee clobbers, and no instruction is off the chain.
+Then a known function gets its convention: its parameter registers and its clobber set, including what the functions it calls clobber.
+Any violation is an error naming the values.
+
+## Emission {#backend_emit}
+
+`mach::Emitter` handles everything that is not an instruction, and `x86.emit`/`arm.emit` print the instructions:
+
+- **Blocks** are laid out by chasing each block's last jump, so a block falls through to its successor where possible.
+- **Jumps, calls, returns, and the entry are parallel copies**, which is where SSA destruction happens: spill slots first, then register moves in dependency order, breaking cycles with `xchg` (x86) or a scratch register (AArch64), then immediates.
+  A call copies its arguments into the ABI registers or a known callee's parameter registers, and its return continuation's parameter out of the result register.
+- **The frame** holds the callee-saved registers in use, one slot per `mach.Spill` value, and the `mach.slot` areas, keeping the stack 16-byte aligned at calls.
+- **Flags** are emitted where `mach.schedule` placed the comparison; the emitter tracks which result the flags hold and rejects a consumer whose flags something clobbered.
+- **Float literals** come from a `.rodata` constant pool (x86) or an `fmov` immediate or a general-purpose register (AArch64).
+
+## x86-64 and AArch64 Compared {#backend_compare}
+
+| | `x86` | `arm` |
+| - | ----- | ----- |
+| ABI | System V | AAPCS64; Mach-O syntax on Apple hosts |
+| Assembly | GAS, AT&T syntax | GAS |
+| Registers | 14 general-purpose (`rsp`, `rbp` reserved), 16 XMM, all caller-saved | 26 general-purpose (`x16`–`x18`, `x29`, `x30` reserved), `d0`–`d30` (`d31` reserved) |
+| Operand form | two-address, so the constraint step ties results | three-address, so no constraints |
+| Immediates | chosen by isel per use (`Imm`, `x86.mov`) | materialized by the emitter (`ldr x17, =imm`) |
+| Address modes | `Base`/`Index` non-terminals, folded loads (`rm`, `mr`) | `[xN]` and `[sp, #off]` only |
+| Fixed registers | `div`/`idiv` (`rax`, `rdx`), shift counts (`cl`) | none |
+| Conditions | `cmp`/`test` + `setcc`/`jcc`/`cmovcc` | `cmp`/`fcmp` + `cset`/`b.cc`/`csel`/`fcsel` |
+
+Both support integers up to 64 bits and `f32`/`f64` floats.
+Vectors, aggregates, `math.is_finite`, more than six (x86) or eight (AArch64) call arguments, and indirect calls are not supported yet; see the *Known gaps* in each backend's `AGENTS.md`.
+
+## Testing and Debugging {#backend_testing}
+
+- `lit/x86/` and `lit/arm/` test each stage, mostly with FileCheck over the assembly; the x86 tests also assemble and run the result on an x86-64 Linux host.
+- Integer and float programs elsewhere in `lit/` that run under `-p ll` also run under the host's native backend, via `%if native %{ … -p %native … %}` RUN lines; see `lit/lit.cfg.py`.
+- [`scripts/mach_ksweep.sh`](@ref mach_ksweep) reruns that allowlist at small register counts `k`, which exercises spilling, memory φs, and parallel-copy cycles.
+- Each stage dumps and round-trips, so `-o -` shows the IR after the backend: `mach.sched` chains, `mach.spill`/`reload`, and `mach.in` registers.
+  To stop after a stage, write a local `_compile` with just the phases you need.
+- `-X x86:isel-dot=` and `-X <backend>:color-dot=` show the PBQPs and the chosen options; `mach.live` prints liveness.
+- `mim-pbqp-test` checks the solver against exhaustive search on small instances.
+
+## References {#backend_refs}
+
+- Buchwald, Zwinkau: *Instruction Selection by Graph Transformation*, CASES 2010.
+- Ebner, Brandner, Scholz, Krall, Wiedermann, Kadlec: *Generalized Instruction Selection using SSA-Graphs*, LCTES 2008.
+- Braun, Hack: *Register Spilling and Live-Range Splitting for SSA-Form Programs*, CC 2009.
+- Buchwald, Zwinkau, Bersch: *SSA-based Register Allocation with PBQP*, CC 2011.
+- Braun, Buchwald, Hack, Leißa, Mallon, Zwinkau: *Simple and Efficient Construction of Static Single Assignment Form*, CC 2013.
+- Hack: *Register Allocation for Programs in SSA Form*, PhD thesis, 2007.

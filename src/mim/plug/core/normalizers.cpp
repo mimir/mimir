@@ -1,6 +1,9 @@
 #include <bit>
 #include <type_traits>
 
+#include <mim/driver.h>
+#include <mim/target.h>
+
 #include <mim/plug/math/math.h>
 
 #include "mim/plug/core/core.h"
@@ -9,152 +12,96 @@ namespace mim::plug::core {
 
 namespace {
 
-constexpr nat_t idx_shift_width(u64 size) { return std::max(1_n, Idx::size2bitwidth(size)); }
+// A signed value of `Idx size` is its sign and magnitude, since `I64` has values beyond `s64`.
+struct SInt {
+    bool neg;
+    u128 mag;
+};
 
-constexpr std::optional<unsigned> idx_shift_amount(u64 size, u64 b) {
-    auto width = idx_shift_width(size);
-    if (b >= width) return {};
-    return static_cast<unsigned>(b);
+constexpr u64 idx_shift_width(u128 size) { return std::max<u64>(1, Idx::size2bitwidth(size)); }
+
+constexpr std::optional<int> idx_shift_amount(u128 size, u128 b) {
+    if (b >= idx_shift_width(size)) return {};
+    return int(b);
 }
 
-constexpr u64 idx_unsigned_max(u64 size) { return size == 0 ? std::numeric_limits<u64>::max() : size - 1; }
+constexpr u128 idx_unsigned_max(u128 size) { return size - 1; }
+constexpr u128 idx_signed_max(u128 size) { return (size - 1) / 2; }
+constexpr u128 idx_signed_min_abs(u128 size) { return size / 2; }
 
-constexpr u64 idx_signed_max(u64 size) {
-    return size == 0 ? static_cast<u64>(std::numeric_limits<s64>::max()) : (size - 1) / 2;
+constexpr u128 idx_pow2(int k) { return u128(1) << k; }
+
+// Pre: x is already in range; signed representatives are in [-floor(size/2), ceil(size/2)-1].
+constexpr bool idx_sign(u128 size, u128 x) { return x > idx_signed_max(size); }
+
+constexpr SInt idx_sext(u128 size, u128 x) {
+    if (!idx_sign(size, x)) return {false, x};
+    return {true, size - x};
 }
 
-constexpr u64 idx_signed_min_abs(u64 size) {
-    return size == 0 ? static_cast<u64>(std::numeric_limits<s64>::max()) + 1_u64 : size / 2;
+constexpr u128 idx_from_signed(u128 size, SInt x) { return x.neg && x.mag != 0 ? size - x.mag : x.mag; }
+
+constexpr u128 idx_from_signed_mod(u128 size, SInt x) {
+    auto rem = x.mag % size;
+    return !x.neg || rem == 0 ? rem : size - rem;
 }
 
-constexpr u64 idx_signed_abs(s64 x) { return x >= 0 ? static_cast<u64>(x) : static_cast<u64>(-(x + 1)) + 1_u64; }
+constexpr bool idx_add_nuw(u128 size, u128 a, u128 b) { return a > idx_unsigned_max(size) - b; }
+constexpr bool idx_sub_nuw(u128, u128 a, u128 b) { return a < b; }
+constexpr bool idx_mul_nuw(u128 size, u128 a, u128 b) { return a != 0 && b > idx_unsigned_max(size) / a; }
 
-constexpr s64 idx_neg(u64 abs) {
-    if (abs == static_cast<u64>(std::numeric_limits<s64>::max()) + 1_u64) return std::numeric_limits<s64>::min();
-    return -static_cast<s64>(abs);
-}
+constexpr u128 idx_add(u128 size, u128 a, u128 b) { return a >= size - b ? a - (size - b) : a + b; }
 
-constexpr u64 idx_pow2(unsigned k) { return 1_u64 << k; }
+constexpr u128 idx_sub(u128 size, u128 a, u128 b) { return (a >= b) ? (a - b) : (size - (b - a)); }
 
-constexpr bool idx_sign(u64 size, u64 x) {
-    // Pre: x is already in range.
-    if (size == 0) return x > static_cast<u64>(std::numeric_limits<s64>::max()); // Idx 0 encodes 2^64.
+constexpr u128 idx_signed_min(u128 size) { return idx_add(size, idx_signed_max(size), 1); }
 
-    // signed representatives in [-floor(size/2), ceil(size/2)-1]
-    return x > (size - 1) / 2;
-}
-
-constexpr s64 idx_sext(u64 size, u64 x) {
-    // Pre: x is already in range.
-    if (size == 0) return static_cast<s64>(x);
-
-    const u64 max_pos = (size - 1) / 2;
-    if (x <= max_pos) return static_cast<s64>(x);
-
-    // Negative representative is -(size - x).
-    return -static_cast<s64>(size - x);
-}
-
-constexpr u64 idx_from_signed(u64 size, s64 x) {
-    if (size == 0) return static_cast<u64>(x);
-    return x >= 0 ? static_cast<u64>(x) : size - static_cast<u64>(-x);
-}
-
-constexpr u64 idx_from_signed_mod(u64 size, s64 x) {
-    if (size == 0) return static_cast<u64>(x);
-    if (x >= 0) return static_cast<u64>(x) % size;
-
-    auto rem = idx_signed_abs(x) % size;
-    return rem == 0 ? 0 : size - rem;
-}
-
-constexpr bool idx_add_nuw(u64 size, u64 a, u64 b) {
-    if (size == 0) return a + b < a;
-    return a > size - 1 - b;
-}
-
-constexpr bool idx_sub_nuw(u64, u64 a, u64 b) { return a < b; }
-
-constexpr bool idx_mul_nuw(u64 size, u64 a, u64 b) {
-    if (a == 0 || b == 0) return false;
-
-    if (size == 0) return b > std::numeric_limits<u64>::max() / a;
-    return b > (size - 1) / a;
-}
-
-constexpr u64 idx_add(u64 size, u64 a, u64 b) {
-    if (size == 0) return a + b;
-    return a >= size - b ? a - (size - b) : a + b;
-}
-
-constexpr u64 idx_sub(u64 size, u64 a, u64 b) {
-    if (size == 0) return a - b;
-    return (a >= b) ? (a - b) : (size - (b - a));
-}
-
-constexpr u64 idx_mul(u64 size, u64 a, u64 b) {
-    if (size == 0) return a * b;
+constexpr u128 idx_mul(u128 size, u128 a, u128 b) {
+    if (fe::has_single_bit(size)) return a * b & (size - 1);
+    if ((a | b) >> 64 == 0) return a * b % size;
 
     // Safe double-and-add modulo size, avoids overflow.
-    u64 r = 0;
-    while (b) {
-        if (b % 2_u64 != 0) r = idx_add(size, r, a);
-        b /= 2_u64;
-        if (b) a = idx_add(size, a, a);
+    u128 r = 0;
+    while (b != 0) {
+        if ((b & 1) != 0) r = idx_add(size, r, a);
+        b >>= 1;
+        if (b != 0) a = idx_add(size, a, a);
     }
     return r;
 }
 
-constexpr bool idx_add_nsw(u64 size, u64 a, u64 b) {
+constexpr bool idx_add_nsw(u128 size, u128 a, u128 b) {
     const bool sa = idx_sign(size, a);
     const bool sb = idx_sign(size, b);
-    const u64 r   = idx_add(size, a, b);
-    const bool sr = idx_sign(size, r);
+    const bool sr = idx_sign(size, idx_add(size, a, b));
     return (sa == sb) && (sr != sa);
 }
 
-constexpr bool idx_sub_nsw(u64 size, u64 a, u64 b) {
+constexpr bool idx_sub_nsw(u128 size, u128 a, u128 b) {
     const bool sa = idx_sign(size, a);
     const bool sb = idx_sign(size, b);
-    const u64 r   = idx_sub(size, a, b);
-    const bool sr = idx_sign(size, r);
+    const bool sr = idx_sign(size, idx_sub(size, a, b));
     return (sa != sb) && (sr != sa);
 }
 
-constexpr bool idx_mul_nsw(u64 size, u64 a, u64 b) {
-    const s64 x = idx_sext(size, a);
-    const s64 y = idx_sext(size, b);
-
-    if (x == 0 || y == 0) return false;
-
-    const s64 min_val = size == 0 ? std::numeric_limits<s64>::min() : -static_cast<s64>(size / 2);
-    const s64 max_val = size == 0 ? std::numeric_limits<s64>::max() : static_cast<s64>((size - 1) / 2);
-
-    if (x == -1) return size % 2 == 0 && y == min_val;
-    if (y == -1) return size % 2 == 0 && x == min_val;
-
-    if (x > 0)
-        if (y > 0)
-            return x > max_val / y;
-        else
-            return y < min_val / x;
-    else if (y > 0)
-        return x < min_val / y;
-    else
-        return x < max_val / y;
+constexpr bool idx_mul_nsw(u128 size, u128 a, u128 b) {
+    auto x = idx_sext(size, a), y = idx_sext(size, b);
+    if (x.mag == 0 || y.mag == 0) return false;
+    auto bound = x.neg == y.neg ? idx_signed_max(size) : idx_signed_min_abs(size);
+    return x.mag > bound / y.mag;
 }
 
-constexpr std::optional<u64> idx_udiv([[maybe_unused]] u64 size, u64 a, u64 b) {
+constexpr std::optional<u128> idx_udiv(u128, u128 a, u128 b) {
     if (b == 0) return {};
     return a / b;
 }
 
-constexpr std::optional<u64> idx_urem([[maybe_unused]] u64 size, u64 a, u64 b) {
+constexpr std::optional<u128> idx_urem(u128, u128 a, u128 b) {
     if (b == 0) return {};
     return a % b;
 }
 
-constexpr bool idx_slt(u64 size, u64 a, u64 b) {
+constexpr bool idx_slt(u128 size, u128 a, u128 b) {
     const bool sa = idx_sign(size, a);
     const bool sb = idx_sign(size, b);
 
@@ -164,68 +111,49 @@ constexpr bool idx_slt(u64 size, u64 a, u64 b) {
     return a < b;
 }
 
-constexpr bool idx_sgt(u64 size, u64 a, u64 b) { return idx_slt(size, b, a); }
+constexpr bool idx_sgt(u128 size, u128 a, u128 b) { return idx_slt(size, b, a); }
 
-constexpr bool idx_sdivrem_ub(u64 size, u64 a, u64 b) {
-    const s64 x = idx_sext(size, a);
-    const s64 y = idx_sext(size, b);
-
-    if (y == 0) return true;
-
-    const s64 min_val = [&] {
-        if (size == 0) return std::numeric_limits<s64>::min();
-        return -static_cast<s64>(size / 2);
-    }();
-
-    return size % 2 == 0 && x == min_val && y == -1;
+constexpr bool idx_sdivrem_ub(u128 size, u128 a, u128 b) {
+    if (b == 0) return true;
+    return size % 2 == 0 && a == idx_signed_min(size) && b == idx_unsigned_max(size);
 }
 
-constexpr u64 idx_sdiv(u64 size, u64 a, u64 b) {
-    const s64 x = idx_sext(size, a);
-    const s64 y = idx_sext(size, b);
-    return idx_from_signed(size, x / y);
+// Both round toward zero like C++, so the remainder takes the sign of the dividend.
+constexpr u128 idx_sdiv(u128 size, u128 a, u128 b) {
+    auto x = idx_sext(size, a), y = idx_sext(size, b);
+    return idx_from_signed(size, {x.neg != y.neg, x.mag / y.mag});
 }
 
-constexpr u64 idx_srem(u64 size, u64 a, u64 b) {
-    const s64 x = idx_sext(size, a);
-    const s64 y = idx_sext(size, b);
-    return idx_from_signed(size, x % y);
+constexpr u128 idx_srem(u128 size, u128 a, u128 b) {
+    auto x = idx_sext(size, a), y = idx_sext(size, b);
+    return idx_from_signed(size, {x.neg, x.mag % y.mag});
 }
 
-constexpr bool idx_shl_nuw(u64 size, u64 a, unsigned k) {
-    u64 x   = a;
-    u64 max = idx_unsigned_max(size);
+constexpr bool idx_shl_nuw(u128 size, u128 a, int k) {
+    u128 x   = a;
+    u128 max = idx_unsigned_max(size);
 
     while (k--) {
-        if (x > max / 2_u64) return true;
-        x *= 2_u64;
+        if (x > max / 2) return true;
+        x *= 2;
     }
 
     return false;
 }
 
-constexpr bool idx_shl_nsw(u64 size, u64 a, unsigned k) {
-    const s64 x = idx_sext(size, a);
-    if (x >= 0) {
-        u64 y   = static_cast<u64>(x);
-        u64 max = idx_signed_max(size);
-        while (k--) {
-            if (y > max / 2_u64) return true;
-            y *= 2_u64;
-        }
-    } else {
-        u64 y   = idx_signed_abs(x);
-        u64 min = idx_signed_min_abs(size);
-        while (k--) {
-            if (y > min / 2_u64) return true;
-            y *= 2_u64;
-        }
+constexpr bool idx_shl_nsw(u128 size, u128 a, int k) {
+    auto x   = idx_sext(size, a);
+    auto y   = x.mag;
+    auto max = x.neg ? idx_signed_min_abs(size) : idx_signed_max(size);
+    while (k--) {
+        if (y > max / 2) return true;
+        y *= 2;
     }
 
     return false;
 }
 
-constexpr std::optional<u64> idx_shl(u64 size, u64 a, u64 b, bool nsw, bool nuw) {
+constexpr std::optional<u128> idx_shl(u128 size, u128 a, u128 b, bool nsw, bool nuw) {
     auto k = idx_shift_amount(size, b);
     if (!k) return {};
 
@@ -235,43 +163,40 @@ constexpr std::optional<u64> idx_shl(u64 size, u64 a, u64 b, bool nsw, bool nuw)
     return idx_mul(size, a, idx_pow2(*k));
 }
 
-constexpr std::optional<u64> idx_lshr(u64 size, u64 a, u64 b) {
+constexpr std::optional<u128> idx_lshr(u128 size, u128 a, u128 b) {
     auto k = idx_shift_amount(size, b);
     if (!k) return {};
-    return a / idx_pow2(*k);
+    return a >> *k;
 }
 
-constexpr std::optional<u64> idx_ashr(u64 size, u64 a, u64 b) {
+constexpr std::optional<u128> idx_ashr(u128 size, u128 a, u128 b) {
     auto k = idx_shift_amount(size, b);
     if (!k) return {};
 
-    auto divisor = idx_pow2(*k);
-    auto x       = idx_sext(size, a);
-    if (x >= 0) return idx_from_signed(size, static_cast<s64>(static_cast<u64>(x) / divisor));
-
-    auto q = (idx_signed_abs(x) + divisor - 1_u64) / divisor;
-    return idx_from_signed(size, idx_neg(q));
+    auto x = idx_sext(size, a);
+    if (!x.neg) return idx_from_signed(size, {false, x.mag >> *k});
+    return idx_from_signed(size, {true, (x.mag + idx_pow2(*k) - 1) >> *k});
 }
 
 template<icmp id>
-constexpr bool fold_icmp_idx(u64 size, u64 a, u64 b) {
+constexpr bool fold_icmp_idx(u128 size, u128 a, u128 b) {
     const bool su = idx_sign(size, a);
     const bool sv = idx_sign(size, b);
 
-    flags_t rel = 0;
+    u32 rel = 0;
     // clang-format off
-    if      (a == b)     rel = icmp_mask & flags_t(icmp::xyglE); // equal
-    else if (!su &&  sv) rel = icmp_mask & flags_t(icmp::Xygle); // plus, minus
-    else if ( su && !sv) rel = icmp_mask & flags_t(icmp::xYgle); // minus, plus
-    else if (a > b)      rel = icmp_mask & flags_t(icmp::xyGle); // greater (same sign)
-    else rel = icmp_mask & flags_t(icmp::xygLe);                 // less (same sign)
+    if      (a == b)     rel = icmp_mask & std::to_underlying(icmp::xyglE); // equal
+    else if (!su &&  sv) rel = icmp_mask & std::to_underlying(icmp::Xygle); // plus, minus
+    else if ( su && !sv) rel = icmp_mask & std::to_underlying(icmp::xYgle); // minus, plus
+    else if (a > b)      rel = icmp_mask & std::to_underlying(icmp::xyGle); // greater (same sign)
+    else rel = icmp_mask & std::to_underlying(icmp::xygLe);                 // less (same sign)
     // clang-format on
 
-    return (flags_t(id) & rel) != 0;
+    return (std::to_underlying(id) & rel) != 0;
 }
 
 template<class Id, Id id>
-std::optional<u64> fold_idx(u64 size, u64 a, u64 b, [[maybe_unused]] bool nsw, [[maybe_unused]] bool nuw) {
+std::optional<u128> fold_idx(u128 size, u128 a, u128 b, [[maybe_unused]] bool nsw, [[maybe_unused]] bool nuw) {
     // Pre: a, b already in range for Idx size.
 
     if constexpr (std::is_same_v<Id, wrap>) {
@@ -325,7 +250,7 @@ std::optional<u64> fold_idx(u64 size, u64 a, u64 b, [[maybe_unused]] bool nsw, [
         }
 
     } else if constexpr (std::is_same_v<Id, icmp>) {
-        return u64(fold_icmp_idx<id>(size, a, b));
+        return u128(fold_icmp_idx<id>(size, a, b));
 
     } else if constexpr (std::is_same_v<Id, extrema>) {
         if constexpr (id == extrema::sm)
@@ -360,10 +285,10 @@ const Def* fold(World& world, const Def* type, const Def*& a, const Def*& b, con
 
             bool nsw = false, nuw = false;
             if constexpr (std::is_same_v<Id, wrap>) {
-                auto lm = Lit::isa(mode);
+                auto lm = Lit::isa<Mode>(mode);
                 if (!lm) return nullptr;
-                nsw = fe::has_flag(static_cast<Mode>(*lm), Mode::nsw);
-                nuw = fe::has_flag(static_cast<Mode>(*lm), Mode::nuw);
+                nsw = fe::has_flag(*lm, Mode::nsw);
+                nuw = fe::has_flag(*lm, Mode::nuw);
             }
 
             if (size == 1) {
@@ -371,7 +296,7 @@ const Def* fold(World& world, const Def* type, const Def*& a, const Def*& b, con
                     if (*lb == 0) return world.bot(type);
                 }
                 if constexpr (std::is_same_v<Id, icmp>)
-                    return world.lit(type, u64(fold_icmp_idx<id>(1, 0, 0)));
+                    return world.lit(type, u128(fold_icmp_idx<id>(1, 0, 0)));
                 else
                     return world.lit(type, 0);
             }
@@ -381,7 +306,7 @@ const Def* fold(World& world, const Def* type, const Def*& a, const Def*& b, con
         }
     }
 
-    if (::mim::is_commutative(id) && Def::greater(a, b)) std::swap(a, b);
+    if (::mim::is_commutative(id) && Def::commute(a, b)) std::swap(a, b);
     return nullptr;
 }
 
@@ -392,17 +317,10 @@ const Def* fold(World& world, const Def* type, const Def*& a) {
     if (auto la = Lit::isa(a)) {
         auto size = Lit::as(Idx::isa(a->type()));
 
-        if constexpr (std::is_same_v<Id, abs>) {
-            auto x = idx_sext(size, *la);
-            if (x >= 0) return world.lit(type, static_cast<u64>(x));
-
-            auto y = idx_signed_abs(x);
-            if (size % 2_u64 == 0 && y == idx_signed_min_abs(size)) return world.lit(type, *la);
-
-            return world.lit(type, y);
-        } else {
+        if constexpr (std::is_same_v<Id, abs>)
+            return world.lit(type, idx_sext(size, *la).mag); // the minimum of an even size is its own magnitude
+        else
             static_assert(false, "missing tag");
-        }
     }
 
     return nullptr;
@@ -414,10 +332,10 @@ const Def* fold(World& world, const Def* type, const Def*& a) {
 ///     a    op     b
 /// (x op y) op (z op w)
 ///
-/// (1)     la    op (lz op w) -> (la op lz) op w
-/// (2) (lx op y) op (lz op w) -> (lx op lz) op (y op w)
-/// (3)      a    op (lz op w) ->  lz op (a op w)
-/// (4) (lx op y) op      b    ->  lx op (y op b)
+/// (1) (x op ly) op     lb    -> x op (ly op lb)
+/// (2) (x op ly) op (z op lw) -> (x op z) op (ly op lw)
+/// (3) (x op ly) op      b    -> (x op b) op ly
+/// (4)      a    op (z op lw) -> (a op z) op lw
 /// ```
 template<class Id>
 const Def* reassociate(Id id, World& world, const Def* a, const Def* b) {
@@ -425,11 +343,11 @@ const Def* reassociate(Id id, World& world, const Def* a, const Def* b) {
 
     auto xy     = Axm::isa<Id>(id, a);
     auto zw     = Axm::isa<Id>(id, b);
-    auto la     = a->isa<Lit>();
+    auto lb     = b->isa<Lit>();
     auto [x, y] = xy ? xy->template args<2>() : std::array<const Def*, 2>{nullptr, nullptr};
     auto [z, w] = zw ? zw->template args<2>() : std::array<const Def*, 2>{nullptr, nullptr};
-    auto lx     = Lit::isa(x);
-    auto lz     = Lit::isa(z);
+    auto ly     = Lit::isa(y);
+    auto lw     = Lit::isa(w);
 
     // if we reassociate, we have to forget about nsw/nuw
     auto make_op = [&world, id](const Def* a, const Def* b) {
@@ -439,16 +357,137 @@ const Def* reassociate(Id id, World& world, const Def* a, const Def* b) {
             return world.call(id, Mode::none, Defs{a, b});
     };
 
-    if (la && lz) return make_op(make_op(a, z), w);             // (1)
-    if (lx && lz) return make_op(make_op(x, z), make_op(y, w)); // (2)
-    if (lz) return make_op(z, make_op(a, w));                   // (3)
-    if (lx) return make_op(x, make_op(y, b));                   // (4)
+    if (ly && lb) return make_op(x, make_op(y, b));             // (1)
+    if (ly && lw) return make_op(make_op(x, z), make_op(y, w)); // (2)
+    if (ly) return make_op(make_op(x, b), y);                   // (3)
+    if (lw) return make_op(make_op(a, z), w);                   // (4)
+    return nullptr;
+}
+
+constexpr u32 swap_bits(u32 f, unsigned i, unsigned j) {
+    auto bi = (f >> i) & 1, bj = (f >> j) & 1;
+    return (f & ~((u32(1) << i) | (u32(1) << j))) | (bi << j) | (bj << i);
+}
+
+/// The predicate that holds for the swapped operands.
+constexpr icmp converse(icmp id) { return icmp(swap_bits(swap_bits(std::to_underlying(id), 4, 3), 2, 1)); }
+constexpr ncmp converse(ncmp id) { return ncmp(swap_bits(std::to_underlying(id), 2, 1)); }
+static_assert(converse(icmp::ul) == icmp::ug && converse(icmp::sle) == icmp::sge && converse(icmp::ne) == icmp::ne);
+static_assert(converse(ncmp::l) == ncmp::g && converse(ncmp::ge) == ncmp::le);
+
+/// The predicate that holds iff @p id does not.
+constexpr icmp negate(icmp id) { return icmp(std::to_underlying(id) ^ icmp_mask); }
+static_assert(negate(icmp::ul) == icmp::uge && negate(icmp::sg) == icmp::sle && negate(icmp::e) == icmp::ne);
+
+/// The comparison `x id lit` of an `Idx size`.
+struct LitCmp {
+    const Def* x;
+    u128 lit, size;
+    icmp id;
+};
+
+std::optional<LitCmp> isa_lit_cmp(const Def* def) {
+    if (auto cmp = Axm::isa<icmp>(def)) {
+        auto [x, l] = cmp->args<2>();
+        if (auto lit = Lit::isa(l))
+            if (auto size = Idx::isa_lit(x->type())) return LitCmp{x, *lit, *size, cmp.id()};
+    }
+    return {};
+}
+
+/// The inclusive bound `x ≥ lit` (`lower`) or `x ≤ lit`, signed or not.
+struct Bound {
+    const Def* x;
+    u128 lit;
+    bool lower, sign;
+};
+
+/// The Bound that @p c states, or its negation for @p neg.
+std::optional<Bound> isa_bound(const LitCmp& c, bool neg) {
+    auto [x, lit, size, id] = c;
+    // clang-format off
+    switch (neg ? negate(id) : id) {
+        case icmp::uge: return Bound{x, lit, true, false};
+        case icmp::ule: return Bound{x, lit, false, false};
+        case icmp::sge: return Bound{x, lit, true, true};
+        case icmp::sle: return Bound{x, lit, false, true};
+        case icmp::ug: if (lit != idx_unsigned_max(size)) return Bound{x, lit + 1, true, false}; break;
+        case icmp::ul: if (lit != 0) return Bound{x, lit - 1, false, false}; break;
+        case icmp::sg: if (lit != idx_signed_max(size)) return Bound{x, idx_add(size, lit, 1), true, true}; break;
+        case icmp::sl: if (lit != idx_signed_min(size)) return Bound{x, idx_sub(size, lit, 1), false, true}; break;
+        default: break;
+    }
+    // clang-format on
+    return {};
+}
+
+/// `x` in `[lo, lo + w]`, which does not wrap around.
+struct Range {
+    const Def* x;
+    u128 lo, w;
+};
+
+/// The Range that @p c tests, or its complement for @p neg: `x == lo` or `x - lo ≤ᵤ w`.
+std::optional<Range> isa_range(const LitCmp& c, bool neg) {
+    auto [y, lit, size, id] = c;
+    if (neg) id = negate(id);
+    if (id == icmp::e) return Range{y, lit, 0};
+    if (id != icmp::ule && !(id == icmp::ul && lit != 0)) return {};
+    auto w  = id == icmp::ule ? lit : lit - 1;
+    auto lo = u128(0);
+    // `x - lo` normalizes to `x + (0 - lo)`.
+    if (auto add = Axm::isa(wrap::add, y))
+        if (auto [x, k] = add->args<2>(); auto lk = Lit::isa(k)) y = x, lo = idx_sub(size, 0, *lk);
+    if (lo > idx_unsigned_max(size) - w) return {};
+    return Range{y, lo, w};
+}
+
+/// `x` in `[lo, lo + w]`, or not in it for @p neg.
+const Def* in_range(const Def* x, u128 lo, u128 w, bool neg) {
+    auto& world = x->world();
+    auto type   = x->type();
+    if (w == idx_unsigned_max(*Idx::isa_lit(type))) return world.lit_bool(!neg);
+    if (w == 0) return world.call(neg ? icmp::ne : icmp::e, Defs{x, world.lit(type, lo)});
+    auto off = world.call(wrap::sub, Mode::none, Defs{x, world.lit(type, lo)});
+    return world.call(neg ? icmp::ug : icmp::ule, Defs{off, world.lit(type, w)});
+}
+
+/// Folds the conjunction (or, for @p disj, disjunction) of the comparisons @p a and @p b on the same value into one.
+/// A lower and an upper bound become a range check; two ranges that touch merge, and two of the same width whose starts
+/// differ in a bit that no member sets become a range check of the value without that bit, like `(c & 0xdf) - 'A' ≤ᵤ
+/// 25` for `[A-Za-z]`. A disjunction folds the complements via De Morgan.
+const Def* fold_ranges(const Def* a, const Def* b, bool disj) {
+    auto ca = isa_lit_cmp(a), cb = isa_lit_cmp(b);
+    if (!ca || !cb) return nullptr;
+    if (auto ba = isa_bound(*ca, disj), bb = isa_bound(*cb, disj);
+        ba && bb && ba->x == bb->x && ba->sign == bb->sign && ba->lower != bb->lower) {
+        auto [lo, hi] = ba->lower ? std::pair{ba->lit, bb->lit} : std::pair{bb->lit, ba->lit};
+        auto size     = *Idx::isa_lit(ba->x->type());
+        auto empty    = ba->sign ? idx_slt(size, hi, lo) : lo > hi;
+        if (empty) return a->world().lit_bool(disj);
+        return in_range(ba->x, lo, idx_sub(size, hi, lo), disj);
+    }
+
+    auto ra = isa_range(*ca, !disj), rb = isa_range(*cb, !disj);
+    if (!ra || !rb || ra->x != rb->x) return nullptr;
+    if (ra->lo > rb->lo) std::swap(ra, rb);
+    auto size = *Idx::isa_lit(ra->x->type());
+    if (rb->lo - ra->lo <= ra->w + 1) {
+        auto hi = std::max(ra->lo + ra->w, rb->lo + rb->w);
+        return in_range(ra->x, ra->lo, hi - ra->lo, !disj);
+    }
+    if (auto bit = ra->lo ^ rb->lo; ra->w == rb->w && fe::has_single_bit(bit) && (ra->lo & bit) == 0
+                                    && ra->lo % bit + ra->w < bit && fe::has_single_bit(size)) {
+        auto& world = a->world();
+        auto type   = ra->x->type();
+        auto x      = world.call(bit2::and_, Mode::none, Defs{ra->x, world.lit(type, idx_unsigned_max(size) ^ bit)});
+        return in_range(x, ra->lo, ra->w, !disj);
+    }
     return nullptr;
 }
 
 template<class Id>
-const Def* merge_cmps(std::array<std::array<u64, 2>, 2> tab, const Def* a, const Def* b) {
-    static_assert(sizeof(sub_t) == 1, "if this ever changes, please adjust the logic below");
+const Def* merge_cmps(std::array<std::array<bool, 2>, 2> tab, const Def* a, const Def* b) {
     static constexpr size_t num_bits = std::bit_width(Annex::num<Id>() - 1_u64);
 
     auto& world = a->world();
@@ -457,17 +496,14 @@ const Def* merge_cmps(std::array<std::array<u64, 2>, 2> tab, const Def* a, const
 
     if (a_cmp && b_cmp && a_cmp->arg() == b_cmp->arg()) {
         // push sub bits of a_cmp and b_cmp through truth table
-        sub_t res   = 0;
-        sub_t a_sub = a_cmp.sub();
-        sub_t b_sub = b_cmp.sub();
-        for (size_t i = 0; i != num_bits; ++i, res >>= 1, a_sub >>= 1, b_sub >>= 1)
-            res |= tab[a_sub & 1][b_sub & 1] << 7_u8;
-        res >>= (7_u8 - u8(num_bits));
+        auto res = Annex::base<Id>();
+        for (size_t i = 0; i != num_bits; ++i)
+            res |= flags_t(tab[(a_cmp.sub() >> i) & 1][(b_cmp.sub() >> i) & 1]) << int(i);
 
         if constexpr (std::is_same_v<Id, math::cmp>)
-            return world.call(math::cmp(res), /*mode*/ a_cmp->decurry()->decurry()->arg(), a_cmp->arg());
+            return world.call(Annex::id<Id>(res), /*mode*/ a_cmp->decurry()->decurry()->arg(), a_cmp->arg());
         else
-            return world.call(icmp(Annex::base<icmp>() | res), a_cmp->arg());
+            return world.call(Annex::id<Id>(res), a_cmp->arg());
     }
 
     return nullptr;
@@ -479,7 +515,7 @@ template<nat id>
 const Def* normalize_nat(const Def* type, const Def* callee, const Def* arg) {
     auto& world = type->world();
     auto [a, b] = arg->projs<2>();
-    if (is_commutative(id) && Def::greater(a, b)) std::swap(a, b);
+    if (is_commutative(id) && Def::commute(a, b)) std::swap(a, b);
     auto la = Lit::isa(a);
     auto lb = Lit::isa(b);
 
@@ -510,14 +546,16 @@ const Def* normalize_nat(const Def* type, const Def* callee, const Def* arg) {
     if (lb) {
         if (*lb == 0) {
             switch (id) {
+                case nat::add: return a;                 // a + 0 = a
                 case nat::sub: return a;                 // a - 0 = a
+                case nat::mul: return b;                 // a * 0 = 0
                 case nat::div: return world.lit_nat_0(); // a / 0 = 0
                 case nat::rem: return a;                 // a % 0 = a
-                default: break;
             }
         }
         if (*lb == 1) {
             switch (id) {
+                case nat::mul: return a;                 // a * 1 = a
                 case nat::div: return a;                 // a / 1 = a
                 case nat::rem: return world.lit_nat_0(); // a % 1 = 0
                 default: break;
@@ -525,21 +563,25 @@ const Def* normalize_nat(const Def* type, const Def* callee, const Def* arg) {
         }
     }
 
-    // (c * x) / b = (c / b) * x and (c * x) % b = 0 if c % b == 0
+    // (x * c) / b = x * (c / b) and (x * c) % b = 0 if c % b == 0
     if (lb && *lb != 0 && (id == nat::div || id == nat::rem)) {
         if (auto m = Axm::isa(nat::mul, a)) {
-            const Def* marg = m->arg();
-            auto [c, x]     = marg->projs<2>();
+            auto [x, c] = m->args<2>();
             if (auto lc = Lit::isa(c); lc && *lc != 0 && *lc % *lb == 0) {
                 if (id == nat::rem) return world.lit_nat_0();
-                return world.call(nat::mul, Defs{world.lit_nat(*lc / *lb), x});
+                return world.call(nat::mul, Defs{x, world.lit_nat(*lc / *lb)});
             }
         }
     }
 
+    // (x * b) % b = 0 (even for b = 0, since 0 % 0 = 0)
+    if (id == nat::rem)
+        if (auto m = Axm::isa(nat::mul, a))
+            if (auto [x, y] = m->args<2>(); x == b || y == b) return world.lit_nat_0();
+
     if (a == b) {
         switch (id) {
-            case nat::add: return world.call(nat::mul, Defs{world.lit_nat(2), a}); // a + a = 2 * a
+            case nat::add: return world.call(nat::mul, Defs{a, world.lit_nat(2)}); // a + a = a * 2
             case nat::sub: return world.lit_nat(0);                                // a - a = 0
             case nat::mul: break;
             case nat::div: break;                    // 0 / 0 = 0, so we cannot fold a / a = 1 symbolically
@@ -560,7 +602,8 @@ const Def* normalize_ncmp(const Def* type, const Def* callee, const Def* arg) {
     if (id == ncmp::f) return world.lit_ff();
 
     auto [a, b] = arg->projs<2>();
-    if (is_commutative(id) && Def::greater(a, b)) std::swap(a, b);
+    if (is_commutative(id) && Def::commute(a, b)) std::swap(a, b);
+    if (Lit::isa(a) && !Lit::isa(b)) return world.call(converse(id), Defs{b, a});
 
     if (a == b) {
         constexpr auto eq_mask = fe::to_underlying(ncmp::e) & 0xff;
@@ -596,6 +639,21 @@ const Def* normalize_icmp(const Def* type, const Def* c, const Def* arg) {
     if (auto result = fold<icmp, id>(world, type, a, b)) return result;
     if (id == icmp::f) return world.lit_ff();
     if (id == icmp::t) return world.lit_tt();
+    if (Lit::isa(a) && !Lit::isa(b)) return world.call(converse(id), Defs{b, a});
+    if (auto lb = Lit::isa(b))
+        if (auto size = Idx::isa_lit(a->type())) {
+            auto umax = idx_unsigned_max(*size), smax = idx_signed_max(*size), smin = idx_signed_min(*size);
+            // clang-format off
+            if (id == icmp::uge && *lb == 0   ) return world.lit_tt();
+            if (id == icmp::ul  && *lb == 0   ) return world.lit_ff();
+            if (id == icmp::ule && *lb == umax) return world.lit_tt();
+            if (id == icmp::ug  && *lb == umax) return world.lit_ff();
+            if (id == icmp::sge && *lb == smin) return world.lit_tt();
+            if (id == icmp::sl  && *lb == smin) return world.lit_ff();
+            if (id == icmp::sle && *lb == smax) return world.lit_tt();
+            if (id == icmp::sg  && *lb == smax) return world.lit_ff();
+            // clang-format on
+        }
     if (a == b) {
         constexpr auto eq_mask = fe::to_underlying(icmp::e) & 0xff;
         if ((fe::to_underlying(id) & eq_mask) != 0) return world.lit_tt();
@@ -636,7 +694,7 @@ const Def* normalize_bit1(const Def* type, const Def* c, const Def* a) {
     if (auto ls = Lit::isa(s)) {
         switch (id) {
             case bit1::f: return world.lit_idx(*ls, 0);
-            case bit1::t: return world.lit_idx(*ls, *ls - 1_u64);
+            case bit1::t: return world.lit_idx(*ls, *ls - 1);
             case bit1::id: std::unreachable();
             default: break;
         }
@@ -658,7 +716,7 @@ const Def* normalize_bit2(const Def* type, const Def* c, const Def* arg) {
     auto ls     = Lit::isa(s);
     // TODO cope with wrap around
 
-    if (is_commutative(id) && Def::greater(a, b)) std::swap(a, b);
+    if (is_commutative(id) && Def::commute(a, b)) std::swap(a, b);
 
     auto tab = make_truth_table(id);
     if (auto res = merge_cmps<icmp>(tab, a, b)) return res;
@@ -724,6 +782,9 @@ const Def* normalize_bit2(const Def* type, const Def* c, const Def* arg) {
         }
     }
 
+    if (ls == 2 && (id == bit2::and_ || id == bit2::or_))
+        if (auto res = fold_ranges(a, b, id == bit2::or_)) return res;
+
     if (auto res = reassociate<bit2>(id, world, a, b)) return res;
 
     return world.raw_app(type, callee, {a, b});
@@ -735,8 +796,9 @@ const Def* normalize_idx(const Def* type, const Def* c, const Def* arg) {
     if (auto i = Lit::isa(arg)) {
         if (*i == 0) return world.lit(type, 0); // inhabits every `Idx s`, even a symbolic one
         if (auto s = Lit::isa(Idx::isa(type))) {
-            if (*s == 0 || *i < *s) return world.lit_idx(*s, *i);
-            if (auto m = Lit::isa(callee->decurry()->arg())) return *m ? world.bot(type) : world.lit_idx_mod(*s, *i);
+            if (*i < *s) return world.lit_idx(*s, *i);
+            if (auto m = Lit::isa(callee->decurry()->arg()))
+                return *m || *s == 0 ? world.bot(type) : world.lit_idx_mod(*s, *i);
         }
     }
 
@@ -806,6 +868,8 @@ const Def* normalize_wrap(const Def* type, const Def* c, const Def* arg) {
             }
         }
 
+        if (*lb == 1 && id == wrap::mul) return a; // a * 1 -> a
+
         if (auto lm = Lit::isa(mode); lm && ls && *lm == 0 && id == wrap::sub)
             return world.call(wrap::add, mode, Defs{a, world.lit_idx(*ls, idx_sub(*ls, 0, *lb))}); // a - lb -> a + (0 - lb)
         else if (id == wrap::shl && width && *lb >= *width)
@@ -815,7 +879,7 @@ const Def* normalize_wrap(const Def* type, const Def* c, const Def* arg) {
     if (a == b) {
         switch (id) {
             case wrap::add:
-                if (ls && (*ls == 0 || *ls > 2)) return world.call(wrap::mul, mode, Defs{world.lit(type, 2), a}); // a + a -> 2 * a
+                if (ls && (*ls == 0 || *ls > 2)) return world.call(wrap::mul, mode, Defs{a, world.lit(type, 2)}); // a + a -> a * 2
                 break;
             case wrap::sub: return world.lit(type, 0);                                       // a - a -> 0
             case wrap::mul: break;
@@ -890,10 +954,8 @@ const Def* normalize_conv(const Def* dst_t, const Def*, const Def* x) {
     if (ls && *ls == 1) return world.lit(d_t, 0);
 
     if (auto l = Lit::isa(x); l && ls && ld) {
-        if constexpr (id == conv::u) {
-            if (*ld == 0) return world.lit(d_t, *l); // I64
-            return world.lit(d_t, *l % *ld);
-        }
+        if (*ld == 0) return world.bot(d_t); // `Idx 0` has no values
+        if constexpr (id == conv::u) return world.lit(d_t, *l % *ld);
 
         return world.lit(d_t, idx_from_signed_mod(*ld, idx_sext(*ls, *l)));
     }
@@ -902,8 +964,8 @@ const Def* normalize_conv(const Def* dst_t, const Def*, const Def* x) {
         if (auto c1 = Axm::isa(id, x)) {
             auto x1 = c1->arg();
             if (auto ls1 = Lit::isa(x1->type()->as<App>()->arg()))
-                if (*ls == 0 || (*ls1 != 0 && *ls > *ls1)) // the intermediate conv is widening
-                    if (*ld == *ls1) return x1;            // conv(conv(x)) -> x
+                if (*ls > *ls1)                 // the intermediate conv is widening
+                    if (*ld == *ls1) return x1; // conv(conv(x)) -> x
         }
 
     return {};
@@ -916,9 +978,9 @@ const Def* normalize_rem(const Def* type, const Def* callee, const Def* x) {
 
     if (x->isa<Bot>()) return world.bot(type);
     if (auto l = Lit::isa(x)) return world.lit(type, *l % *d);
-    if (auto s = Idx::isa_lit(type); s && *s != 0 && *s <= *d) return x;
+    if (auto s = Idx::isa_lit(type); s && *s <= *d) return x;
     // x % 2^k keeps the low k bits.
-    if (std::has_single_bit(*d)) return world.call(bit2::and_, Mode::none, Defs{x, world.lit(type, *d - 1)});
+    if (fe::has_single_bit(*d)) return world.call(bit2::and_, Mode::none, Defs{x, world.lit(type, *d - 1)});
     return {};
 }
 
@@ -968,7 +1030,12 @@ const Def* normalize_bitcast(const Def* dst_t, const Def*, const Def* src) {
     return {};
 }
 
-// TODO this currently hard-codes x86_64 ABI
+/// The pointer size of the one loaded native backend; a 64-bit host otherwise, which is what `ll` compiles for.
+static nat_t ptr_size(World& world) {
+    auto target = world.driver().isa_target();
+    return target ? target->ptr_size() : 8;
+}
+
 // TODO in contrast to C, we might want to give singleton types like 'Idx 1' a size of 0 and simply nuke each
 // and every occurance of these types in a later phase
 // TODO Pi and others
@@ -977,12 +1044,14 @@ const Def* normalize_trait(const Def*, const Def*, const Def* type) {
     auto& world = type->world();
     if (Axm::isa<M>(type)) {
         return world.lit_nat(id == trait::size ? 0 : 1); // the ll backend drops it
-    } else if (Axm::isa<Ptr>(type) || type->isa<Nat>() || type->isa<Pi>()) {
-        return world.lit_nat(8); // a Pi gets lowered to a function pointer
+    } else if (Axm::isa<Ptr>(type) || type->isa<Pi>()) {
+        return world.lit_nat(ptr_size(world)); // a Pi gets lowered to a function pointer
+    } else if (type->isa<Nat>()) {
+        return world.lit_nat(8); // every backend lowers a Nat value to an I64
     } else if (auto size = Idx::isa_lit(type)) {
-        return world.lit_nat(std::max(1_n, std::bit_ceil(Idx::size2bitwidth(*size)) / 8_n));
+        return world.lit_nat(std::max<u64>(1, std::bit_ceil(Idx::size2bitwidth(*size)) / 8));
     } else if (auto w = math::isa_f(type)) {
-        switch (*w) {
+        switch (u64(*w)) {
             case 16: return world.lit_nat(2);
             case 32: return world.lit_nat(4);
             case 64: return world.lit_nat(8);

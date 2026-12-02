@@ -75,9 +75,9 @@ inline void app_cps(Lam* caller, const Def* f, DefVec args, const Def* ret) {
     auto& w = caller->world();
     if (f->type()->as<Pi>()->dom()->num_projs() == args.size() + 1) {
         args.emplace_back(ret);
-        caller->app(true, f, w.tuple(args));
+        caller->app(true, f, args);
     } else {
-        caller->app(true, f, w.tuple({w.tuple(args), ret}));
+        caller->app(true, f, {w.tuple(args), ret});
     }
 }
 
@@ -132,7 +132,7 @@ inline std::pair<DefVec, const Def*> pad_coords(Defs iters, const Def* lo, const
     if (replicate) return {coords, nullptr};
     auto all_valid = valid.empty() ? w.lit_tt() : valid[0];
     for (u64 d = 1; d < valid.size(); ++d)
-        all_valid = w.call(core::bit2::and_, w.lit_nat(2), w.tuple({all_valid, valid[d]}));
+        all_valid = w.call(core::bit2::and_, w.lit_nat(2), Defs{all_valid, valid[d]});
     return {coords, all_valid};
 }
 
@@ -190,7 +190,7 @@ inline const Def* build_pointwise(const Def* result_ty, // [mem.M 0, buffer.Buf 
     std::pair<const Def*, const Def*> el = compute(iters, fun_ins, loop_mem);
     auto [el_mem, elem]                  = el;
     auto wr_mem = buffer::op_write(el_mem, loop_buf, folded_idx(s_out, iters), elem)->proj(2, 0);
-    cur->app(true, cont, w.tuple({wr_mem, loop_buf}));
+    cur->app(true, cont, {wr_mem, loop_buf});
     return call;
 }
 

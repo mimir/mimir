@@ -90,13 +90,6 @@ axm mslot: [*, a: Nat] as Ta → Fn [M a, size: Nat] → [M a, Ptr Ta];
 /// Performs address computation by offsetting the passed pointer with index `i`.
 axm lea: {n: Nat, Ts: «n; *», a: Nat} → [Ptr («j: n; Ts#j», a), i: Idx n] → Ptr (Ts#i, a), normalize_lea;
 ///
-/// ### ptradd
-///
-/// Offsets the byte pointer `p` by `off` bytes, modulo 2^64.
-/// Backends that pick their own layout lower `lea` to it.
-/// Nested offsets add up, so `p` is never a `ptradd` itself.
-axm ptradd: {a: Nat} → [p: Ptr (I8, a), off: I64] → Ptr (I8, a), normalize_ptradd;
-///
 /// ### decay
 ///
 /// Pointer to the first element of an array, akin to C's array-to-pointer decay.
@@ -108,23 +101,21 @@ anx lam decay {n: Nat, T: *, a: Nat} (p: Ptr («n; T», a)): Ptr (T, a) = lea (p
 /// @warning This is *unchecked*: the caller vouches for the length, e.g. for memory a C function hands over.
 axm assume: {T: *, a: Nat} as Ta → [Ptr Ta, n: Nat] → Ptr («n; T», a);
 ///
+/// ### strlen
+///
+/// The number of characters of the NUL-terminated C string `p`, excluding the NUL, as C's `strlen`.
+/// @warning This is *unchecked*: `p` must actually point to a NUL-terminated string.
+///
+axm strlen: [M 0, Ptr0 Char] → [M 0, Nat];
+///
 /// ### cstr
 ///
 /// Views a NUL-terminated C string `p` as an array of its `n` characters, excluding the NUL.
 /// @warning This is *unchecked*: `p` must actually point to a NUL-terminated string.
 ///
 anx fun cstr (m: M 0, p: Ptr0 Char): [M 0, n: Nat, Str n] =
-    loop (m, 0)
-    where
-        con loop (m: M 0, i: Nat) =
-            let n      = core.nat.add (i, 1);
-            let (m, c) = load (m, lea (assume (p, n), core.idx 0 n i));
-            (next, done)#(core.icmp.e (c, 0I8)) m
-            where
-                con next (m: M 0) = loop (m, n);
-                con done (m: M 0) = return (m, i, assume (p, i));
-            end
-    end;
+    let (m, n) = strlen (m, p);
+    return (m, n, assume (p, n));
 ///
 /// ## Phases
 ///
@@ -153,15 +144,14 @@ axm heap2stack: compile.Phase;
 ///
 axm seo: compile.Phase;
 ///
+/// ### sink_args
+///
+/// Lets every dispatch pass nothing but memory: each target becomes a wrapper that takes the memory and jumps to it with the other arguments (see mim::plug::mem::phase::SinkArgs).
+///
+axm sink_args: compile.Phase;
+///
 /// ### alloc2malloc_repl
 ///
 /// Rewrites `mem.alloc` / `mem.slot` into `mem.malloc` / `mem.mslot`.
 ///
 axm alloc2malloc_repl: compile.Phase;
-///
-/// ### legalize_ptr
-///
-/// Prepares a lowered world for a native backend (mim::plug::mem::phase::LegalizePtr): every pointer becomes a byte pointer `Ptr (I8, a)`, cast to its access type where an operation needs one, and `lea` becomes `ptradd` by a byte offset.
-/// An index `core.conv.u n y` into an `Idx n` that is no register size becomes `y` modulo a literal `n`, or `y` itself for a dynamic `n`.
-///
-axm legalize_ptr: compile.Phase;

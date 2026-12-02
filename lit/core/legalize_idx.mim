@@ -11,10 +11,10 @@
 // main returns how many components disagree.
 
 // A power-of-two modulus reduces with bit-magic instead of `core.rem`; odd moduli keep it.
-// CHECK: core.bit2.and 0 @ 0 (3I64
-// CHECK: core.bit2.and 0 @ 0 (3I64
-// CHECK: core.rem @ 0 3
-// CHECK: core.rem @ 0 3000000000007
+// CHECK: core.bit2.and 0 @ i64 ({{[_a-z0-9]+}}, 3I64)
+// CHECK: core.bit2.and 0 @ i64 ({{[_a-z0-9]+}}, 3I64)
+// CHECK: core.rem @ i64 3
+// CHECK: core.rem @ i64 3000000000007
 
 plugin core;
 plugin mem;

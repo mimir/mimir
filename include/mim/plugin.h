@@ -11,6 +11,8 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
+#include <utility>
 
 #include <ankerl/unordered_dense.h>
 
@@ -21,6 +23,7 @@ namespace mim {
 
 class Driver;
 class Phase;
+class Target;
 
 /// @name Plugin Interface
 ///@{
@@ -172,6 +175,7 @@ struct Plugin {
     size_t num_envs;       ///< Number of Plugin::envs.
     const PluginSym* syms; ///< The symbols other Plugin%s may look up; see PluginSym.
     size_t num_syms;       ///< Number of Plugin::syms.
+    Target* (*target)();   ///< Creates the machine a native backend Plugin compiles for; the Driver owns it.
 };
 
 /// @name Plugin Interface
@@ -210,18 +214,18 @@ struct Annex {
 
     /// @name Mangling Plugin Name
     ///@{
-    static constexpr size_t Max_Plugin_Size = 8;
-    static constexpr plugin_t Global_Plugin = 0xffff'ffff'ffff'0000_u64;
+    static constexpr size_t Max_Plugin_Size = 16;
+    static constexpr plugin_t Global_Plugin = ~plugin_t(0) << 32;
 
-    /// Mangles @p s into a dense 48-bit representation.
+    /// Mangles @p s into a dense 96-bit representation.
     /// The layout is as follows:
     /// ```
-    /// |---7--||---6--||---5--||---4--||---3--||---2--||---1--||---0--|
-    /// 7654321076543210765432107654321076543210765432107654321076543210
-    /// Char67Char66Char65Char64Char63Char62Char61Char60|---reserved---|
+    /// |-- 6 bits x 16 chars --|-reserved-|
+    /// 127                   32 31        0
+    /// Char60 Char61 ... Char6f|----------|
     /// ```
     /// The `reserved` part is used for the Axm::tag and the Axm::sub.
-    /// Each `Char6x` is 6-bit wide and hence a plugin name has at most Axm::Max_Plugin_Size = 8 chars.
+    /// Each `Char6x` is 6-bit wide and hence a plugin name has at most Annex::Max_Plugin_Size = 16 chars.
     /// It uses this encoding:
     /// | `Char6` | ASCII   |
     /// |---------|---------|
@@ -229,12 +233,12 @@ struct Annex {
     /// | 2-27:   | `a`-`z` |
     /// | 28-53:  | `A`-`Z` |
     /// | 54-63:  | `0`-`9` |
-    /// The 0 is special and marks the end of the name if the name has less than 8 chars.
+    /// The 0 is special and marks the end of the name if the name has less than 16 chars.
     /// @returns `std::nullopt` if encoding is not possible.
     static std::optional<plugin_t> mangle(std::string_view plugin);
 
-    /// Reverts an Axm::mangle%d @p plugin back to its name; never longer than Annex::Max_Plugin_Size.
-    /// Ignores lower 16-bit of @p plugin.
+    /// Reverts an Annex::mangle%d @p plugin back to its name; never longer than Annex::Max_Plugin_Size.
+    /// Ignores lower 32 bits of @p plugin.
     static std::string demangle(plugin_t plugin);
 
     ///@}
@@ -244,26 +248,38 @@ struct Annex {
     /// Anatomy of an Annex name:
     /// ```
     /// plugin.tag.sub
-    /// |  48  | 8 | 8 | <-- Number of bits per field.
+    /// |  96  | 16| 16| <-- Number of bits per field.
     /// ```
     /// * Def::name() retrieves the full name as Sym.
-    /// * Def::flags() retrieves the full name as Axm::mangle%d 64-bit integer.
+    /// * Def::flags() retrieves the full name as Annex::mangle%d 128-bit integer.
     ///@{
     /// Yields the `plugin` part of the name as integer.
-    /// It consists of 48 relevant bits that are returned in the highest 6 bytes of a 64-bit integer.
+    /// It consists of 96 relevant bits that are returned in the highest 12 bytes of a 128-bit integer.
     static constexpr plugin_t flags2plugin(flags_t f) { return f & Global_Plugin; }
 
     /// Yields the `tag` part of the name as integer.
-    static constexpr tag_t flags2tag(flags_t f) { return tag_t((f & 0x0000'0000'0000'ff00_u64) >> 8_u64); }
+    static constexpr tag_t flags2tag(flags_t f) { return tag_t(f >> 16); }
 
     /// Yields the `sub` part of the name as integer.
-    static constexpr sub_t flags2sub(flags_t f) { return sub_t(f & 0x0000'0000'0000'00ff_u64); }
+    static constexpr sub_t flags2sub(flags_t f) { return sub_t(f); }
 
     /// Includes Axm::plugin() and Axm::tag() but **not** Axm::sub.
-    static constexpr flags_t flags2base(flags_t f) { return f & ~0xff_u64; }
+    static constexpr flags_t flags2base(flags_t f) { return f & ~flags_t(0xffff); }
 
     /// Assembles the full flags from its `plugin`, `tag`, and `sub` fields.
-    static constexpr flags_t flags(plugin_t p, tag_t t, sub_t s = 0) { return p | (flags_t(t) << 8_u64) | flags_t(s); }
+    static constexpr flags_t flags(plugin_t p, tag_t t, sub_t s = 0) { return p | flags_t(t) << 16 | flags_t(s); }
+
+    /// The full flags of the annex @p id; an annex enum only holds the `tag` and `sub` fields.
+    template<class Id>
+    requires std::is_enum_v<Id> static constexpr flags_t flags(Id id) {
+        return flags2plugin(base<Id>()) | flags_t(std::to_underlying(id));
+    }
+
+    /// Inverse of Annex::flags(Id): yields the annex enum of @p flags.
+    template<class Id>
+    requires std::is_enum_v<Id> static constexpr Id id(flags_t flags) {
+        return Id(std::underlying_type_t<Id>(flags));
+    }
     ///@}
 
     /// @name Helpers for Matching

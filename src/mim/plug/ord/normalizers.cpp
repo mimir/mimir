@@ -64,8 +64,7 @@ const Def* normalize_get(const Def* type, const Def* callee, const Def* arg) {
     if (auto ins = Axm::isa(insert::map, map)) {
         auto [m, kv] = ins->args<2>();
         auto [k_, v] = kv->projs<2>();
-        if (auto eq = key_eq(k_, k))
-            return *eq ? w.inj(type, option::Opt_ctor::Some, v) : w.app(callee, w.tuple({m, k}));
+        if (auto eq = key_eq(k_, k)) return *eq ? w.inj(type, option::Opt_ctor::Some, v) : w.app(callee, {m, k});
     }
 
     return nullptr;
@@ -95,7 +94,7 @@ const Def* normalize_contains(const Def*, const Def* callee, const Def* arg) {
     if (auto ins = Axm::isa(id == contains::map ? insert::map : insert::set, c)) {
         auto [m, kv] = ins->args<2>();
         auto key     = id == contains::map ? kv->proj(2, 0) : kv;
-        if (auto eq = key_eq(key, k)) return *eq ? w.lit_tt() : w.app(callee, w.tuple({m, k}));
+        if (auto eq = key_eq(key, k)) return *eq ? w.lit_tt() : w.app(callee, {m, k});
     }
 
     return nullptr;
@@ -130,9 +129,8 @@ const Def* normalize_insert(const Def* type, const Def* callee, const Def* arg) 
         auto [m, kv_] = ins->args<2>();
         auto key      = [](const Def* kv) { return id == ord::insert::map ? kv->proj(2, 0) : kv; };
         if (auto eq = key_eq(key(kv_), key(kv))) {
-            if (*eq) return w.app(callee, w.tuple({m, kv}));
-            if (*Lit::isa(key(kv)) < *Lit::isa(key(kv_)))
-                return w.app(callee, w.tuple({w.app(callee, w.tuple({m, kv})), kv_}));
+            if (*eq) return w.app(callee, {m, kv});
+            if (*Lit::isa(key(kv)) < *Lit::isa(key(kv_))) return w.app(callee, {w.app(callee, {m, kv}), kv_});
         }
     }
 

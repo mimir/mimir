@@ -13,7 +13,7 @@ std::optional<nat_t> size(const Def* type) { return Lit::isa(op(trait::size, typ
 
 /// The `Idx` size of a case that can share a Layout::Kind::Finite or Layout::Kind::Word.
 std::optional<nat_t> idx_size(const Def* type) {
-    if (auto s = Idx::isa_lit(type); s && *s != 0) return s;
+    if (auto s = Idx::isa_lit(type); s && *s != 0 && *s < Idx::bitwidth2size(64)) return s;
     return {};
 }
 
@@ -30,7 +30,7 @@ LowerVariant::Layout LowerVariant::layout(const Variant* variant) {
 
 bool LowerVariant::finite(Layout& l) {
     auto& w      = new_world();
-    auto offsets = fe::Vector<nat_t>();
+    auto offsets = std::vector<nat_t>();
     nat_t total = 0, widest = 0;
     for (auto c : l.cases) {
         auto s = w.inhabitant(c) ? std::optional<nat_t>(1) : idx_size(c);
@@ -54,7 +54,7 @@ bool LowerVariant::word(Layout& l) {
         if (w.inhabitant(c)) return true;
         if (auto ptr = Axm::isa<Ptr>(c)) {
             auto align  = Lit::isa(op(trait::align, ptr->arg(2, 0)));
-            return ptrs = align && *align >> l.bits() != 0 && std::has_single_bit(*align);
+            return ptrs = align && *align >> l.bits() != 0 && fe::has_single_bit(*align);
         }
         auto s = idx_size(c);
         return s && Idx::size2bitwidth(*s) <= 64 - l.bits();
@@ -72,7 +72,7 @@ void LowerVariant::tagged(Layout& l) {
     for (auto c : l.cases)
         if (!w.inhabitant(c) && !std::ranges::contains(data, c)) data.emplace_back(c);
     l.kind = Layout::Kind::Tagged;
-    l.type = w.sigma({w.type_idx(l.cases.size()), data.size() == 1 ? data.front() : w.call<Union>(w.tuple(data))});
+    l.type = w.sigma({w.type_idx(l.cases.size()), data.size() == 1 ? data.front() : w.call<Union>(Defs{data})});
 }
 
 const Def* LowerVariant::encode(const Layout& l, size_t i, const Def* value) {
@@ -128,7 +128,7 @@ const Def* LowerVariant::decode(const Layout& l, size_t i, const Def* operand) {
         case Layout::Kind::Finite: {
             // The operand is at least the offset, so subtracting in `I64` needs no reduction.
             auto wide = zext(w, operand);
-            auto rel  = w.call(wrap::sub, Mode::none, Defs{wide, w.lit_i64(l.offsets[i])});
+            auto rel  = w.call(wrap::sub, Mode::none, Defs{wide, w.lit_i64(u64(l.offsets[i]))});
             return w.call(conv::u, w.lit_nat(*idx_size(c)), rel);
         }
         case Layout::Kind::Word: {

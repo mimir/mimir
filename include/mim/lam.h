@@ -15,7 +15,7 @@ class Pi : public Def, public Setters<Pi> {
 protected:
     /// Constructor for an *immutable* Pi.
     Pi(const Def* type, const Def* dom, const Def* codom, bool implicit)
-        : Def(Node, type, {dom, codom}, (flags_t)implicit) {}
+        : Def(Node, type, {dom, codom}, flags_t(implicit)) {}
     /// Constructor for a *mutable* Pi.
     Pi(const Def* type, bool implicit)
         : Def(Node, type, 2, implicit ? 1 : 0) {}
@@ -23,7 +23,7 @@ protected:
 public:
     /// @name Get/Set implicit
     ///@{
-    bool is_implicit() const { return flags(); }
+    bool is_implicit() const { return bool(flags()); }
     /// Is @p d an Pi::is_implicit Pi?
     static const Pi* isa_implicit(const Def* d) {
         if (auto pi = d->isa<Pi>(); pi && pi->is_implicit()) return pi;

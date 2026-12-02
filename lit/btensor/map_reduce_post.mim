@@ -17,7 +17,7 @@ use core.ops.u.w;
 fun mix (m: mem.M 0, acc: I32, (a: I32, b: I64))@tt: [mem.M 0, I32] =
     return (m, acc + a + core.conv.u 4294967296 b);
 fun bias (m: mem.M 0, acc: I32, b: I64)@tt: [mem.M 0, I64] =
-    return (m, core.conv.u 0 acc + b);
+    return (m, core.conv.u i64 acc + b);
 
 fun heterogeneous (m: mem.M 0)@tt: [mem.M 0, Bool] =
     let (m, a) = buffer.init (3, (2, 1, 3), I32) (m, ((1I32, 2I32, 3I32), (4I32, 5I32, 6I32)));

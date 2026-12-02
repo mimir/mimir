@@ -9,6 +9,7 @@ namespace mim {
 
 Scheduler::Scheduler(const Nest& nest)
     : nest_(&nest) {
+    assert(nest.place() == Nest::Place::Late);
     auto queue = fe::BFSWorklist<DefSet>();
 
     auto enqueue = [&](const Def* def, size_t i, const Def* op) {
@@ -99,23 +100,6 @@ const Nest::Node* Scheduler::smart(Def* curr_mut, const Def* def) {
     }
 
     return smart_[def] = s;
-}
-
-// until we have sth better ...
-Scheduler::Schedule Scheduler::schedule(const Nest& nest) {
-    auto in_nest  = [&nest](Def* mut) { return nest[mut] != nullptr; };
-    auto done     = MutSet();
-    auto schedule = Schedule();
-
-    // The mut of a virtual root is a nullptr.
-    if (auto root = nest.root()->mut())
-        post_order(root, done, schedule, in_nest, in_nest);
-    else
-        for (auto mut : nest.root()->children().muts())
-            post_order(mut, done, schedule, in_nest, in_nest);
-
-    std::ranges::reverse(schedule); // post-order → reverse post-order
-    return schedule;
 }
 
 } // namespace mim

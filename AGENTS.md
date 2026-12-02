@@ -31,7 +31,8 @@ cmake --build build -j$(nproc)   # binaries land in build/bin (mim, mim-test, mi
 | lit, memory-capped | `scripts/lit.sh [FILTER...]` — re-stages, `ulimit -v`, quiet summary, full log in `build/lit.log` |
 | Output oracle | `scripts/oracle.sh snap NAME` / `diff NAME` / `rev REV` (`-m opt\|noopt\|ast\|ll\|nest\|dump5\|…`) — byte-exact A/B over all lit/extra `.mim` |
 | Perf A/B | `scripts/perf_ab.sh snap NAME`, then `scripts/perf_ab.sh cmp NAME live` (instructions:u on a Release tree) |
-| x86 at small `k` | `scripts/x86_ksweep.sh [-k "2 3 4 6"]` (= `scripts/lit.sh --param x86_k=<k>` over the x86 allowlist) |
+| Native code A/B | `scripts/native_ab.sh HEAD live [-w W]` (cycles per call of a compiled `main` on `match_mail` inputs, with `ll` + `clang -O1` as reference; needs a quiet machine) |
+| Native backend at small `k` | `scripts/mach_ksweep.sh [-k "2 3 4 6"]` (= `scripts/lit.sh --param <x86\|arm>_k=<k>` over the native allowlist, host's backend) |
 | Reproducer from a failure | `./scripts/make_lit_error.sh foo.mim` / `./scripts/make_test_error.sh '<test case>'` |
 
 ## Gotchas
@@ -50,10 +51,10 @@ cmake --build build -j$(nproc)   # binaries land in build/bin (mim, mim-test, mi
 
 ## Architecture quick facts
 
-- `libmim` (`src/mim/`, headers in `include/mim/`) is the core library: IR (`Def`, `World`), the Mim AST frontend (`ast/`), rewriting, phases, checks, dumping, and utilities. `src/automaton/` backs the regex subsystem and `src/pbqp/` is the PBQP solver for the x86 backend, each a separate static library.
+- `libmim` (`src/mim/`, headers in `include/mim/`) is the core library: IR (`Def`, `World`), the Mim AST frontend (`ast/`), rewriting, phases, checks, dumping, and utilities. `src/automaton/` backs the regex subsystem and `src/pbqp/` is the PBQP solver of the native backends, each a separate static library; the regex plugin links automaton and the `mach` plugin pbqp.
 - `Driver` is the central runtime object: it owns `Flags`, `Log`, the current `World`, plugin search paths and handles, and the normalizer/stage/backend registries. Plugins, imports, and backend runtimes have three separate lookups (`Driver::plugin_paths`/`import_paths`/`rt_paths`): `-P`/`-I` add plain directories, while `--prefix-path`, the install prefix, and the tree `libmim` came from add prefix roots deriving `<root>/<libdir>/mim`, `<root>/<datadir>/mim`, and `<root>/<libdir>/mim/rt`.
 - The `mim` CLI (`src/mim/cli/main.cpp`) is thin glue around `Driver`: parse Mim → compile into the `World` → `optimize(World&)` → emit whatever `--output-*` asks for. Plugins load on demand via `plugin` directives or `-p`/`--plugin`; `--output-h`/`--output-py` bootstrap plugin headers and exit before compilation. A `plugin` directive takes its `.mim` from the directory the library was loaded from, so both halves always pair up.
-- A plugin is two halves that must stay in sync under one name: `<plugin>.mim` (public annex surface) and `libmim_<plugin>` (exports `mim_get_plugin` to register normalizers, stages, and backends). Names: letters/digits/underscores, max 8 chars.
+- A plugin is two halves that must stay in sync under one name: `<plugin>.mim` (public annex surface) and `libmim_<plugin>` (exports `mim_get_plugin` to register normalizers, stages, and backends). Names: letters/digits/underscores, max 16 chars.
 - Out-of-tree plugins under `extra/*/CMakeLists.txt` are auto-discovered at configure time; their lit tests are staged into `lit` and unit tests become `mim-<plugin>-test`. Create new plugins with `./scripts/new_plugin.py [--extra]`; the in-tree `demo` plugin (`src/mim/plug/demo/`) is the minimal template.
 - Optimization is phase-driven (`Phase`/`RWPhase`/`PhaseMan`, with `Analysis` for fixed points); the old `Pass`/`PassMan` machinery is gone — don't reintroduce it or ad hoc whole-program traversals. `optimize(World&)` looks for an entry point (`_compile`, `_default_compile`, or any nullary external returning `compile.Phase`), resolves stages from the plugin registry, and runs the pipeline; without an entry point optimization is skipped. `RWPhase` rebuilds the old world into a new inherited world and swaps them at the end.
 - Tests come in two layers: `lit/` drives the CLI end-to-end with `RUN:` lines plus `FileCheck`, and `test/*.cpp` exercises library APIs with [doctest](https://github.com/doctest/doctest) (`mim-test`, `mim-regex-test`). A third-party plugin's `extra/<plugin>/test/*.cpp` are auto-discovered into `mim-<plugin>-test` the same way its `lit/` tests are staged.
@@ -61,7 +62,7 @@ cmake --build build -j$(nproc)   # binaries land in build/bin (mim, mim-test, mi
 ## Nested instructions
 
 Subtrees carry their own `AGENTS.md` (each with a `CLAUDE.md` bridge); read the one nearest to the file you edit:
-`src/mim/` (core IR, Analysis/RWPhase, dumper, frontend), `src/mim/phase/`, `src/mim/plug/` (axiom design, plugin conventions), `src/mim/plug/{core,mem,clos,tensor,ll}/`, `src/mim/plug/x86/` (backend design and status), `src/pbqp/`, `lit/`, `web/`.
+`src/mim/` (core IR, Analysis/RWPhase, dumper, frontend), `src/mim/phase/`, `src/mim/plug/` (axiom design, plugin conventions), `src/mim/plug/{core,mem,clos,tensor,ll}/`, `src/mim/plug/mach/` (the target-independent native backend), `src/mim/plug/x86/` and `src/mim/plug/arm/` (backend design and status), `src/pbqp/`, `lit/`, `web/`.
 
 ## Verification
 
@@ -81,6 +82,11 @@ Humans find the scripts below in `docs/coding.md` (*Testing*); keep both in sync
   `gen_nanobind_bindings.py` matches fe's set type by name; renaming it silently drops bindings.
 - macOS: `size_t` is not `u64`, so `std::array{…}` CTAD over `.size()` values and unconstrained `template<class F> f(F)` overloads next to `f(nat_t)` break there only.
   Declare element types and constrain `F` with `mim::Projector`.
+- `flags_t` and `nat_t` are `fe::u128`, which is the class `fe::UInt128` on MSVC: it neither narrows implicitly nor serves as an enum's underlying type or a template parameter.
+  GCC/Clang narrow `unsigned __int128` silently, so configure a tree with `-DCMAKE_CXX_FLAGS=-DFE_NO_INT128` to see what MSVC rejects.
+- A native `u128` is 16-byte aligned, but `fe::Vector` caps its elements at `__STDCPP_DEFAULT_NEW_ALIGNMENT__`, which is 8 on wasm32 (the playground job): store a `fe::UInt128` in such an element or use `std::vector`.
+  `-DCMAKE_CXX_FLAGS=-faligned-new=8` reproduces it with GCC.
+- MSVC gives up on a large `constexpr` table of `_u128` literals; generated code spells a constant as `fe::make_u128(hi, lo)`.
 - `docs` is a dependency of `mim_all` and Doxygen warns as error: wrap every `std::formatter` specialization (headers *and* `.cpp`) in `#ifndef DOXYGEN`.
 - `build-asan` times out about 19 tensor/buffer lit tests for pre-existing `-O0` reasons.
 

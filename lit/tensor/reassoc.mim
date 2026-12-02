@@ -69,8 +69,8 @@ extern fun low_rank {m: Nat} (x: tensor.Tensor 2 (m, 768) Nat, u: tensor.Tensor 
 // (each wins for some m), so their costs are compared at run time and only the winner's thunk runs.
 // The two comparisons below are that tournament; the `()` is the selected thunk being forced.
 // CHECK-DAG: extern fun batch_dispatch
-// CHECK-DAG: core.nat.add (4339200, {{.*}})
-// CHECK-DAG: core.nat.add (576000, {{.*}})
+// CHECK-DAG: core.nat.add ({{.*}}, 4339200)
+// CHECK-DAG: core.nat.add ({{.*}}, 576000)
 // CHECK-DAG: core.ncmp.gLe ({{.*}}, ({{.*}})#{{.*}})
 // CHECK-DAG: ({{.*}})#{{.*}} ();
 // Capped at 2 the chain falls back to the static dynamic program, which cannot decide it either, so

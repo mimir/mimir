@@ -13,7 +13,7 @@ extern lam f (n: Nat, a b: Idx n, c: I8): [Idx n, Bool, I32] =
 // CHECK: extern lam f (_: Nat, a: I64, b: I64, c: I8) as {{_[0-9]+}}: [I64, Bool, I32] =
 // CHECK-NOT: Idx
 // CHECK-NOT: core.rem
-// CHECK-DAG: core.wrap.add 0 @ 0 (a, b);
-// CHECK-DAG: core.wrap.mul 0 @ 0 (3I64, x);
-// CHECK-DAG: core.icmp.XygLe @ 0 (x, b);
-// CHECK-DAG: core.conv.u @ i8 0 c;
+// CHECK-DAG: core.wrap.add 0 @ i64 (a, b);
+// CHECK-DAG: core.wrap.mul 0 @ i64 (x, 3I64);
+// CHECK-DAG: core.icmp.XygLe @ i64 (x, b);
+// CHECK-DAG: core.conv.u @ i8 i64 c;

@@ -223,7 +223,7 @@ const Def* Rewriter::rewrite_imm_Axm(const Axm* a) {
 
 const Def* Rewriter::rewrite_imm_Extract(const Extract* ex) {
     auto new_index = rewrite(ex->index());
-    if (auto index = Lit::isa(new_index)) {
+    if (auto index = Lit::isa<size_t>(new_index)) {
         if (auto tuple = ex->tuple()->isa<Tuple>()) return rewrite(tuple->op(*index));
         if (auto pack = ex->tuple()->isa_imm<Pack>(); pack && pack->arity()->is_closed()) return rewrite(pack->body());
     }
@@ -253,12 +253,11 @@ const Def* Rewriter::rewrite_mut_Seq(Seq* seq) {
     if (l && *l == 0) return world().prod(seq->is_intro());
 
     if (auto var = seq->has_var(); var && l && *l < world().flags().scalarize_threshold) {
-        auto new_ops = fe::Vector<const Def*, 32>(*l);
-        for (size_t i = 0, e = *l; i != e; ++i) {
-            push(Vars(var));
+        auto new_ops = fe::Vector<const Def*, 32>(size_t(*l));
+        for (size_t i = 0, e = size_t(*l); i != e; ++i) {
+            auto _ = scoped(Vars(var));
             map(var, world().lit_idx(e, i));
             new_ops[i] = rewrite(seq->body());
-            pop();
         }
         return map(seq, world().prod(seq->is_intro(), new_ops));
     }

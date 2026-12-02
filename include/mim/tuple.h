@@ -242,7 +242,7 @@ public:
     Shape filter(auto keep) const {
         if (auto r = rank()) {
             auto kept = DefVec();
-            kept.reserve(*r);
+            kept.reserve(size_t(*r));
             for (nat_t i = 0; i != *r; ++i)
                 if (auto a = def_->proj(*r, i); keep(i, a)) kept.emplace_back(a);
 
@@ -415,7 +415,7 @@ public:
     const Def* tuple() const { return extract()->tuple(); }
     const Def* index() const { return extract()->index(); }
 
-    size_t num_targets() const { return Lit::as(tuple()->arity()); }
+    size_t num_targets() const { return Lit::as<size_t>(tuple()->arity()); }
     const Def* target(size_t i) const { return tuple()->proj(num_targets(), i); }
 
 protected:
@@ -447,6 +447,7 @@ public:
     const App* app() const { return app_; }
     const Def* callee() const;
     const Def* arg() const;
+    MIM_PROJ(arg, const)
 
 private:
     const App* app_ = nullptr;
@@ -472,6 +473,7 @@ public:
     const App* app() const { return app_; }
     const Def* callee() const;
     const Def* arg() const;
+    MIM_PROJ(arg, const)
 
 private:
     const App* app_ = nullptr;

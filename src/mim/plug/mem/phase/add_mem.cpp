@@ -123,7 +123,7 @@ const Def* AddMem::rewrite_mut_Lam(Lam* old_lam) {
     push();
     bind_new(new_lam->has_var());
 
-    auto nest      = Nest(old_lam);
+    auto nest      = Nest(old_lam, Nest::Place::Late);
     auto scheduler = Scheduler(nest);
     auto outer     = std::exchange(scheduler_, &scheduler);
     thread(old_lam, new_lam);
@@ -142,7 +142,7 @@ Lam* AddMem::thread(Lam* old_lam, Lam* new_lam) {
     active_   = frames_.size() - 1;
     curr_mem_ = mem_var(new_lam);
 
-    new_lam->set(rewrite(old_lam->filter()), rewrite(old_lam->body()));
+    new_lam->set(rewrite_filter_body(old_lam, new_lam));
 
     // A nested continuation may have advanced the chain of an outer one.
     frames_.pop_back();

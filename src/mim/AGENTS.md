@@ -12,7 +12,10 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   Only a ground `Def` (`Def::is_ground()`) may be rejected early.
 - `Zonker::lookup` hits iff `new == old || new->isa_mut() || !new->needs_zonk()`; dropping the `new == old` clause made `hlo` 3.7× slower.
 - `Nest` computes everything eagerly in its ctor; don't reintroduce lazy or `mutable` caches.
-  Dominance is slated for removal, not for being made lazy.
+- `Nest::Place::Late` sinks each mutable to the least common ancestor of its users already in `populate`; the late tree is the dominator tree of the reference graph, so `Nest::lca` is a plain tree walk and there is no separate dominance.
+  Its `loop_depth` counts the natural loops (or sibling SCCs) that contain a Node, so a loop exit below its header is not inside the loop; the early `loop_depth` only counts recursive ancestors.
+  `Scheduler` asserts a late Nest; `--output-late-nest` dumps one.
+- Every `Nest` and `NestPhase` names its placement, since Late does more work and answers other questions; `Nest::Place::Early` serves the scope users: the dumper (it prints a nom inside the binders of its free variables), closure conversion, `--output-nest`, `mem.free_locals` (its "a recursive node reaches itself" puts all code after a loop, which the header dominates, inside the loop), `mem.heap2stack` (on a whole world, a closed function sinks below its only caller, so its loop depths mix in the caller's), and `LamSpec`, whose `is_recursive` does not depend on the placement.
 - `GIDHash`/`SeaHash` are measured to be good and marked `is_avalanching`; never swap in a bare multiply mix (low bits become a permutation of the gid's).
 - `World::inhabitant` is about 0.13% of `vgg16`; caching singleton-ness in a `Def` bit measured as a net loss.
 - The one-argument `proj(i)`/`var(i)`/`arg(i)` are deleted on purpose (a collapsed Pack makes `proj(0)` silently wrong); the `t`-variants keep theirs, since peeling a 1-tuple is the calling convention.
@@ -30,6 +33,9 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 ## Analysis and RWPhase (`phase.cpp`)
 
 - `Analysis` iterates sparsely: `touch()` records `curr_mut()` as dirty; a sparse round replays the lattice (skipping mutable keys) and drains the dirty muts in `GIDLt` order; only a quiet *full* round certifies the fixed point, and `finalize()` runs only in full rounds.
+- A Lam is *unknown* if it occurs other than as an App's callee, else *known*; an escaping Lam is unknown, but not vice versa (branch targets).
+  Say "unknown", not "escaping", for what `Analysis::find_unknowns` finds.
+- `Analysis::unknown` pins an unknown Lam's whole var besides its projections, because `known_edge` writes `var ↦ tuple` too.
 - `lattice()` silently creates a fresh ⊤; without that, every `pin()` would force dense rounds.
 - `lattice_force` deliberately seeds `map()` too.
 - Analysis rounds run under `World::lenient()`, so optimistic substitutions may build ill-typed dependent terms; the final `RWPhase` rewrite stays strict and is the soundness check.
@@ -49,6 +55,12 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - The dumper runs on a frozen World by design: frozen queries return `nullptr`, and it must degrade gracefully.
 - `extern` forward declarations are deliberately no World externals.
 - Verify any change with the 5-mode byte oracle (`-o -`, `--no-opt -o -`, `--mim-typed-let -o -`, `--no-opt -a -o -`, `--no-opt --output-dot -` over all lit/extra `.mim`; stdout, stderr, and exit code) plus `test-roundtrip`.
+
+## Native backends (`target.h`)
+
+- `mim::Target` is all that libmim knows of a native backend: its name and `ptr_size` (`core.trait`).
+  The factory `Plugin::target` creates it and the `Driver` owns it, so there is no global instance; `Driver::target` fails unless exactly one is loaded, since the docs build loads every plugin at once.
+- Everything else lives in the plugin `mach`, see `plug/mach/AGENTS.md`.
 
 ## Frontend (`ast/`)
 

@@ -1,0 +1,16 @@
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs
+
+plugin core;
+plugin mem;
+
+/// `cmp` reads whole `w` registers, so an `i8` sum is zero-extended before an unsigned comparison and sign-extended before a signed one.
+extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let c = core.wrap.add 0 (core.conv.u i8 argc, 159I8);
+    let u = core.conv.u i32 (core.icmp.ule (c, 25I8));
+    let s = core.conv.u i32 (core.icmp.sl (c, 5I8));
+    return (m, core.wrap.add 0 (u, s));
+
+// CHECK-DAG: ubfx [[U:w[0-9]+]], {{w[0-9]+}}, #0, #8
+// CHECK-DAG: cmp [[U]], #25
+// CHECK-DAG: sbfx [[S:w[0-9]+]], {{w[0-9]+}}, #0, #8
+// CHECK-DAG: cmp [[S]], #5

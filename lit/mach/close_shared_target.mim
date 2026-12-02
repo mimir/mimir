@@ -1,0 +1,16 @@
+// RUN: (! %mim %s -X x86:k=14 -o - 2>&1) | %FileCheck %s
+
+plugin compile;
+plugin mem;
+plugin mach;
+plugin x86;
+
+/// `t` is a branch target and a jump target, so it cannot stay nested in the branch.
+extern con f (m: mem.M 0, a: I32, c: Bool, return: Cn [mem.M 0, I32]) =
+    con t (m: mem.M 0) = return (m, a);
+    con e (m: mem.M 0) = t m;
+    (e, t)#c m;
+
+extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.close);
+
+// CHECK: branch target `t{{[_0-9]*}}` has several predecessors

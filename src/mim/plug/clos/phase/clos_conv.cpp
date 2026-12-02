@@ -77,7 +77,7 @@ std::pair<FreeDefAna::Node*, bool> FreeDefAna::build_node(Def* mut, NodeQueue& w
     p->second         = std::make_unique<Node>(mut);
     auto node         = p->second.get();
     bool spawned_pred = false;
-    for (auto fd : free_defs(Nest(mut)))
+    for (auto fd : free_defs(Nest(mut, Nest::Place::Early)))
         classify(node, fd, spawned_pred, worklist);
 
     // A node with no fresh predecessors is ready to be settled right away.
@@ -127,10 +127,9 @@ void ClosConv::finalize() {
         auto vars  = Vars();
         for (auto fv : stub.fvs)
             vars = vs.merge(vars, fv->free_vars());
-        push(vars);
+        auto _ = scoped(vars);
         bind_old(stub.old_fn->has_var());
         rewrite_body(stub);
-        pop();
     }
 }
 
@@ -180,7 +179,7 @@ const Def* ClosConv::rewrite_anno(Axm::IsA<anno, App> a) {
                                        [&, nd = ret_lam->num_doms()](auto i) { return rewrite(ret_lam->dom(nd, i)); });
                 auto new_lam  = w.mut_lam(w.cn(new_doms))->set(ret_lam->dbg_key());
                 map(ret_lam, new_lam);
-                if (ret_lam->is_set()) new_lam->set(rewrite(ret_lam->filter()), rewrite(ret_lam->body()));
+                if (ret_lam->is_set()) new_lam->set(rewrite_filter_body(ret_lam, new_lam));
                 return new_lam;
             }
             return nullptr;
@@ -208,7 +207,7 @@ const Def* ClosConv::rewrite_imm_Extract(const Extract* ex) {
     // environment (tracked by issue #117).
     if (auto [var, lam] = isa_var_proj<Lam>(ex); var && lam && lam->ret_var() == var && !is_telescope_cn(lam->type())) {
         auto new_fn  = make_stub(lam).fn;
-        auto new_idx = skip_env(env_param(new_fn->type()->as<Pi>()), Lit::as(var->index()));
+        auto new_idx = skip_env(env_param(new_fn->type()->as<Pi>()), Lit::as<size_t>(var->index()));
         return new_fn->var(new_fn->num_vars(), new_idx);
     }
     return RWPhase::rewrite_imm_Extract(ex);
@@ -313,7 +312,7 @@ void ClosConv::rewrite_body(const Stub& stub) {
 
     auto params = w.tuple(DefVec(old_fn->num_doms(), [&](auto i) { return new_fn->var(nv, skip_env(ep, i)); }));
     map(old_fn->var(), params);
-    new_fn->set(rewrite(old_fn->filter()), rewrite(old_fn->body()));
+    new_fn->set(rewrite_filter_body(old_fn, new_fn));
 }
 
 } // namespace mim::plug::clos::phase

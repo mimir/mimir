@@ -1,6 +1,7 @@
 #pragma once
 
 #include <bit>
+#include <vector>
 
 #include <mim/phase.h>
 
@@ -30,12 +31,12 @@ private:
 
         Kind kind;
         const Def* type = nullptr;
-        DefVec cases;              ///< The lowered case types.
-        fe::Vector<nat_t> offsets; ///< Kind::Finite only.
+        DefVec cases;               ///< The lowered case types.
+        std::vector<nat_t> offsets; ///< Kind::Finite only.
 
-        nat_t total() const { return *Idx::isa_lit(type); }             ///< Kind::Finite only.
-        nat_t bits() const { return std::bit_width(cases.size() - 1); } ///< Kind::Word only.
-        nat_t mask() const { return (nat_t(1) << bits()) - 1; }         ///< Kind::Word only.
+        nat_t total() const { return *Idx::isa_lit(type); }           ///< Kind::Finite only.
+        u64 bits() const { return std::bit_width(cases.size() - 1); } ///< Kind::Word only.
+        u64 mask() const { return (u64(1) << bits()) - 1; }           ///< Kind::Word only.
     };
 
     Layout layout(const Variant*);

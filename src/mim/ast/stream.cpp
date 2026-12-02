@@ -119,16 +119,23 @@ void LitExpr::stream(fe::Tab& tab, std::ostream& os) const {
     switch (tag()) {
         case Tag::L_i: {
             auto [size, val] = tok().lit_i();
-            if (size == 0 || (size > 1 && std::has_single_bit(size)))
+            if (size > 1 && fe::has_single_bit(size))
                 std::print(os, "{}I{}", val, Idx::size2bitwidth(size));
             else
                 std::print(os, "{}_{}", val, size);
             break;
         }
-        case Tag::L_s: os << std::bit_cast<s64>(tok().lit_u()); break;
-        case Tag::L_u: os << tok().lit_u(); break;
+        case Tag::L_s: {
+            auto u = tok().lit_u();
+            if (u >> 127 != 0)
+                std::print(os, "-{}", -u);
+            else
+                std::print(os, "{}", u);
+            break;
+        }
+        case Tag::L_u: std::print(os, "{}", tok().lit_u()); break;
         case Tag::L_f: {
-            auto str = std::format("{}", std::bit_cast<f64>(tok().lit_u()));
+            auto str = std::format("{}", tok().lit_f());
             // The shortest round-tripping spelling may lack both `.` and exponent, which would lex as an integer.
             if (str.find_first_of(".ein") == std::string::npos) str += ".0";
             os << str;
@@ -378,11 +385,11 @@ static bool is_block(const Expr* expr) {
 }
 
 void LamDecl::stream_(fe::Tab& tab, std::ostream& os) const {
-    if (auto nom = nom_sugar()) {
-        std::print(os, "nom {}", dbg());
+    if (auto rec = rec_sugar()) {
+        std::print(os, "{} {}", rec->isa<NomDecl>() ? "nom" : "rec", dbg());
         for (auto dom : doms())
             std::print(os, " {}", S(tab, dom.get()));
-        std::print(os, " = {}", S(tab, nom->body()));
+        std::print(os, " = {}", S(tab, rec->body()));
         return;
     }
     std::print(os, "{}", tag());

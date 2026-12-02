@@ -54,13 +54,10 @@ DFAMap<Ranges> transitions_to_ranges(World& w, const DFANode* state) {
 }
 
 const Def* match_range(const Def* c, nat_t lo, nat_t hi) {
-    World& w = c->world();
-    if (lo == 0 && hi == 255) return w.lit_tt();
-
-    // let in_range     = core.bit2.and_ 0 (core.icmp.uge (char, lower),  core.icmp.ule (char, upper));
-    auto below_hi = w.call(core::icmp::ule, Defs{c, w.lit_i8(hi)});
-    auto above_lo = w.call(core::icmp::uge, Defs{c, w.lit_i8(lo)});
-    return w.call(core::bit2::and_, w.lit_nat(2), w.tuple({below_hi, above_lo}));
+    World& w   = c->world();
+    auto above = w.call(core::icmp::uge, Defs{c, w.lit_i8(u8(lo))});
+    auto below = w.call(core::icmp::ule, Defs{c, w.lit_i8(u8(hi))});
+    return w.call(core::bit2::and_, core::Mode::none, Defs{above, below});
 }
 
 DFAMap<const Def*> create_check_match_transitions_from(const Def* c, const DFANode* state) {
@@ -73,7 +70,7 @@ DFAMap<const Def*> create_check_match_transitions_from(const Def* c, const DFANo
         for (auto& [lo, hi] : ranges) {
             auto match = match_range(c, lo, hi);
             if (auto [i, ins] = state2check.try_emplace(state, match); !ins)
-                i->second = w.call(core::bit2::or_, w.lit_nat(2), w.tuple({i->second, match}));
+                i->second = w.call(core::bit2::or_, w.lit_nat(2), Defs{i->second, match});
         }
     }
     return state2check;
@@ -151,7 +148,10 @@ extern "C" const Def* dfa2matcher(World& w, const DFA& dfa, const Def* n) {
             auto checker  = mem::mut_con(pos_t);
             checker->debug_prefix("check_" + state_to_name(state) + "_to_" + state_to_name(next_state));
             auto [mem, pos] = checker->vars<2>();
-            checker->app(false, w.select(check, next_lam, next_check), {mem, w.select(check, new_i, pos)});
+            auto take       = mem::mut_con(pos_t);
+            take->debug_prefix("take_" + state_to_name(state) + "_to_" + state_to_name(next_state));
+            take->app(false, next_lam, {take->var(2, 0), new_i});
+            checker->app(false, w.select(check, take, next_check), {mem, pos});
             next_check = checker;
         }
         not_end->app(true, next_check, {mem3, j});

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <memory>
 
 #include <fe/cast.h>
@@ -21,7 +22,7 @@ using Phases = std::deque<std::unique_ptr<Phase>>;
 /// A Phase performs one self-contained task over the whole World.
 /// Phases are intended to run in a classical sequence, one after another.
 /// @see @ref phases_phase
-class Phase : public fe::RuntimeCast<Phase> {
+class Phase : public fe::RuntimeCast {
 public:
     /// @name Construction & Destruction
     ///@{
@@ -157,6 +158,8 @@ public:
     void make_dense() { dense_ = true; } ///< Forces whole-World rounds unconditionally.
     /// Bumped on every observable lattice change; snapshot it around a code region to detect changes.
     size_t version() const { return version_; }
+    /// The Lam%s find_unknowns() found so far.
+    const LamSet& unknowns() const { return unknowns_; }
     ///@}
 
     /// @name lattice
@@ -227,21 +230,6 @@ protected:
     /// @returns `true` iff this changed observable information - i.e. iff it invalidate()d.
     bool pin(const Def* def) { return lattice(def, def); }
 
-    /// pin%s every def in @p def%'s immutable subgraph for which @p pinnable holds.
-    /// Mutables are visited but not descended into; defs already in @p visited are skipped.
-    void pin_imm(DefSet& visited, const Def* def, DefPred auto pinnable) {
-        if (!visited.emplace(def).second) return;
-        if (pinnable(def)) pin(def);
-        if (def->isa_mut()) return;
-        for (auto d : def->deps())
-            pin_imm(visited, d, pinnable);
-    }
-
-    void pin_imm(const Def* def, DefPred auto pinnable) {
-        auto visited = DefSet();
-        pin_imm(visited, def, pinnable);
-    }
-
     /// Additionally schedules @p mut for the next sparse round.
     /// Use this when a lattice change must re-visit *other* mutables than curr_mut() -
     /// e.g. all call sites of a Lam whose var's abstract value changed.
@@ -293,7 +281,43 @@ protected:
     virtual void leave() {} ///< Called after curr_mut() has been completely dealt with.
     ///@}
 
+    /// @name Known Calls
+    ///@{
+    /// known_edge() of @p app if its abstract callee is a rewritable Lam, `nullptr` otherwise.
+    const Def* rewrite_known(const App* app);
+    /// The known call of @p lam with @p abstr_targs (one per tvar): join_args() them and return the call.
+    /// A dependent signature pins all vars to ⊤ instead.
+    const Def* known_edge(Lam* lam, DefVec abstr_targs);
+    /// Joins @p abstr_targs into the vars of the non-dependent @p lam and returns their abstract values.
+    /// It may canonicalize @p abstr_targs, which known_edge() then records the call with.
+    /// By default, it pins all vars to ⊤.
+    virtual DefVec join_args(Lam* lam, DefVec& abstr_targs);
+    /// An App that merely records "@p callee applied to these abstract args"; never emitted code.
+    const Def* abstract_app(const Def* callee, const Def* arg);
+    ///@}
+
+    /// @name Unknown Lams
+    /// A Lam is *unknown* if it occurs other than as the callee of an App, and *known* otherwise.
+    /// An escaping Lam is unknown, but an unknown Lam need not escape.
+    ///@{
+    /// Walks the abstract World from its externals and calls unknown() for every unknown Lam.
+    /// It skips ground Def%s, so a Proxy that reach() cares for must come from proxy().
+    void find_unknowns();
+    /// The known Lam that @p app calls and the args it passes to its tvars, `nullptr` for one it does not pass.
+    virtual std::pair<Lam*, DefVec> known_call(const App* app);
+    /// Does the walk need the @p i-th arg of a known call of @p lam?
+    virtual bool needs_targ(Lam*, size_t) { return true; }
+    /// @p lam is unknown; by default, records it in unknowns() and pins its var and tvars to ⊤.
+    virtual void unknown(Lam* lam);
+    /// The walk reached @p proxy, whose deps it never walks.
+    virtual void reach(const Proxy*) {}
+    /// A sentinel of this analysis that tracks the Var%s in @p ops, so find_unknowns() does not skip it.
+    const Proxy* proxy(const Def* type, Defs ops, u32 tag) { return world().proxy(type, ops, tag, true); }
+    ///@}
+
 private:
+    void find_unknowns(DefSet& visited, const Def* def);
+
     /// The next def on @p def's chain, or @p def itself if it ends it (⊥ or ⊤).
     const Def* follow(const Def* def) const {
         auto i = lattice_.find(def);
@@ -306,6 +330,7 @@ private:
     void drain();
 
     Def2Def lattice_;
+    LamSet unknowns_;
     std::deque<Def*> worklist_;
     MutSet dirty_;               ///< Muts whose drain changed the lattice this round; seeds the next sparse round.
     size_t version_     = 0;     ///< @see version()
@@ -404,6 +429,13 @@ protected:
     const Def* rewrite_imm_Tuple(const Tuple*) override;
     const Def* rewrite_stub(Def*, Def*) override;
     using Rewriter::rewrite_stub;
+    /// The rewritten filter and body of @p old_lam for its stub @p new_lam, before the body is coerce()d.
+    /// A stub of another signature is set with `new_lam->set(rewrite_filter_body(old_lam, new_lam))`.
+    virtual std::array<const Def*, 2> rewrite_filter_body(Lam* old_lam, Lam* /*new_lam*/) {
+        auto filter = rewrite(old_lam->filter());
+        auto body   = rewrite(old_lam->body());
+        return {filter, body};
+    }
 
     /// Converts the *new* @p new_val into a value of the *new* @p new_type, where a checking position demands it.
     /// Both are matched leaf by leaf: tuples are exploded and reassembled, Pi%s are η-wrapped, and
@@ -523,53 +555,48 @@ private:
 
 /// Transitively visits all *reachable*, [*closed*](@ref Def::is_closed) mutables in the World.
 /// * Select with `elide_empty` whether you want to visit trivial mutables without body.
-/// * Set `schedule` if the mutables should be scheduled to ensure a correct order of dependencies.
 /// * If you are only interested in specific mutables, you can pass this to @p M.
 /// @see @ref phases_closed_mut_phase
 template<class M = Def>
 class ClosedMutPhase : public Phase {
 public:
-    ClosedMutPhase(World& world, std::string name, bool elide_empty, bool schedule = false)
+    ClosedMutPhase(World& world, std::string name, bool elide_empty)
         : Phase(world, std::move(name))
-        , elide_empty_(elide_empty)
-        , schedule_(schedule) {}
-    ClosedMutPhase(World& world, flags_t annex, bool elide_empty, bool schedule = false)
+        , elide_empty_(elide_empty) {}
+    ClosedMutPhase(World& world, flags_t annex, bool elide_empty)
         : Phase(world, annex)
-        , elide_empty_(elide_empty)
-        , schedule_(schedule) {}
+        , elide_empty_(elide_empty) {}
 
     bool elide_empty() const { return elide_empty_; }
-    bool schedule() const { return schedule_; }
 
 protected:
     void start() override {
-        world().template for_each<M>(elide_empty(), [this](M* mut) { root_ = mut, visit(mut); }, schedule());
+        world().template for_each<M>(elide_empty(), [this](M* mut) { root_ = mut, visit(mut); });
     }
     virtual void visit(M*) = 0;
     M* root() const { return root_; }
 
 private:
     const bool elide_empty_;
-    const bool schedule_;
     M* root_;
 };
 
-/// Like ClosedMutPhase but computes a Nest for each NestPhase::visit.
+/// Like ClosedMutPhase but computes a Nest with placement @p P for each NestPhase::visit.
 /// @see @ref phases_nest_phase
-template<class M = Def>
+template<Nest::Place P, class M = Def>
 class NestPhase : public ClosedMutPhase<M> {
 public:
-    NestPhase(World& world, std::string name, bool elide_empty, bool schedule = false)
-        : ClosedMutPhase<M>(world, std::move(name), elide_empty, schedule) {}
-    NestPhase(World& world, flags_t annex, bool elide_empty, bool schedule = false)
-        : ClosedMutPhase<M>(world, annex, elide_empty, schedule) {}
+    NestPhase(World& world, std::string name, bool elide_empty)
+        : ClosedMutPhase<M>(world, std::move(name), elide_empty) {}
+    NestPhase(World& world, flags_t annex, bool elide_empty)
+        : ClosedMutPhase<M>(world, annex, elide_empty) {}
 
     const Nest& nest() const { return *nest_; }
     virtual void visit(const Nest&) = 0;
 
 private:
     void visit(M* mut) final {
-        Nest nest(mut);
+        Nest nest(mut, P);
         nest_ = &nest;
         visit(nest);
     }

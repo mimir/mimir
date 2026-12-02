@@ -125,7 +125,7 @@ const Def* LowerMapReduce::lower_broadcast(const App* app) {
     auto [op_mem, dst, input] = rewrite(app->arg())->projs<3>();
     auto result_ty            = rewrite(app->type()); // [mem.M 0, buffer.Buf (ro, so, T)]
 
-    auto r_l = Lit::isa(s_out->arity());
+    auto r_l = Lit::isa<size_t>(s_out->arity());
     if (!r_l) {
         log().w("rank of {} is not known at lowering time", app);
         return RWPhase::rewrite_imm_App(app);
@@ -283,7 +283,7 @@ const Def* LowerMapReduce::lower_scatter(const App* app) {
     auto dst                  = iters;
     dst[*dim_l]               = w.call<core::bitcast>(w.type_i64(), selected);
     auto write_mem            = buffer::op_write(update_mem, loop_buf, folded_idx(s_src, dst), update)->proj(2, 0);
-    current->app(true, cont, w.tuple({write_mem, loop_buf}));
+    current->app(true, cont, {write_mem, loop_buf});
     return call;
 }
 

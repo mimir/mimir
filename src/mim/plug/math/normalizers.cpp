@@ -4,7 +4,7 @@ namespace mim::plug::math {
 
 namespace {
 
-std::optional<u64> dispatch_float_width(nat_t width, auto f) {
+std::optional<u64> dispatch_float_width(u64 width, auto f) {
     switch (width) {
 #define CODE(i) \
     case i: return f.template operator()<i>();
@@ -14,7 +14,7 @@ std::optional<u64> dispatch_float_width(nat_t width, auto f) {
     }
 }
 
-std::optional<u64> dispatch_int_width(nat_t width, auto f) {
+std::optional<u64> dispatch_int_width(u64 width, auto f) {
     switch (width) {
 #define CODE(i) \
     case i: return f.template operator()<i>();
@@ -24,14 +24,14 @@ std::optional<u64> dispatch_int_width(nat_t width, auto f) {
     }
 }
 
-template<nat_t w>
+template<u64 w>
 std::optional<u64> fold_float_unary_bits(u64 a, std::invocable<w2f<w>> auto f) {
     using T = w2f<w>;
     auto x  = fe::bitcast_resize<T>(a);
     return fe::bitcast_resize<u64>(static_cast<T>(f(x)));
 }
 
-template<nat_t w>
+template<u64 w>
 std::optional<u64> fold_float_binary_bits(u64 a, u64 b, std::invocable<w2f<w>, w2f<w>> auto f) {
     using T = w2f<w>;
     auto x  = fe::bitcast_resize<T>(a);
@@ -39,7 +39,7 @@ std::optional<u64> fold_float_binary_bits(u64 a, u64 b, std::invocable<w2f<w>, w
     return fe::bitcast_resize<u64>(static_cast<T>(f(x, y)));
 }
 
-template<nat_t w>
+template<u64 w>
 constexpr long double signed_min() {
     if constexpr (w == 1)
         return -1.0L;
@@ -47,7 +47,7 @@ constexpr long double signed_min() {
         return static_cast<long double>(std::numeric_limits<w2s<w>>::min());
 }
 
-template<nat_t w>
+template<u64 w>
 constexpr long double signed_max() {
     if constexpr (w == 1)
         return 0.0L;
@@ -55,12 +55,12 @@ constexpr long double signed_max() {
         return static_cast<long double>(std::numeric_limits<w2s<w>>::max());
 }
 
-template<nat_t w>
+template<u64 w>
 constexpr long double unsigned_max() {
     return static_cast<long double>(std::numeric_limits<w2u<w>>::max());
 }
 
-template<nat_t w>
+template<u64 w>
 std::optional<u64> encode_signed(long double x) {
     if constexpr (w == 1) {
         if (x == -1.0L) return 1_u64;
@@ -71,12 +71,12 @@ std::optional<u64> encode_signed(long double x) {
     }
 }
 
-template<nat_t w>
+template<u64 w>
 std::optional<u64> encode_unsigned(long double x) {
     return fe::bitcast_resize<u64>(static_cast<w2u<w>>(x));
 }
 
-template<nat_t w>
+template<u64 w>
 long double decode_signed(u64 a) {
     if constexpr (w == 1)
         return fe::bitcast_resize<bool>(a) ? -1.0L : 0.0L;
@@ -84,12 +84,12 @@ long double decode_signed(u64 a) {
         return static_cast<long double>(fe::bitcast_resize<w2s<w>>(a));
 }
 
-template<nat_t w>
+template<u64 w>
 long double decode_unsigned(u64 a) {
     return static_cast<long double>(fe::bitcast_resize<w2u<w>>(a));
 }
 
-template<nat_t w>
+template<u64 w>
 std::optional<u64> fold_float_to_signed_bits(std::floating_point auto x) {
     if (!std::isfinite(x)) return {};
 
@@ -98,7 +98,7 @@ std::optional<u64> fold_float_to_signed_bits(std::floating_point auto x) {
     return encode_signed<w>(truncated);
 }
 
-template<nat_t w>
+template<u64 w>
 std::optional<u64> fold_float_to_unsigned_bits(std::floating_point auto x) {
     if (!std::isfinite(x)) return {};
 
@@ -108,7 +108,7 @@ std::optional<u64> fold_float_to_unsigned_bits(std::floating_point auto x) {
 }
 
 // clang-format off
-template<class Id, Id id, nat_t w>
+template<class Id, Id id, u64 w>
 std::optional<u64> fold_unary_lit(u64 a) {
     if constexpr (std::is_same_v<Id, tri>) {
         if constexpr (false) {}
@@ -162,7 +162,7 @@ std::optional<u64> fold_unary_lit(u64 a) {
 }
 // clang-format on
 
-template<class Id, nat_t w>
+template<class Id, u64 w>
 std::optional<u64> fold_unary_lit(u64 a) {
     if constexpr (std::is_same_v<Id, abs>)
         return fold_float_unary_bits<w>(a, [](auto x) { return std::abs(x); });
@@ -174,15 +174,15 @@ template<class Id>
 const Def* fold(World& world, const Def* type, const Def* a) {
     if (a->isa<Bot>()) return world.bot(type);
 
-    if (auto la = Lit::isa(a))
+    if (auto la = Lit::isa<u64>(a))
         if (auto width = isa_f(a->type()))
-            if (auto res = dispatch_float_width(*width, [&]<nat_t w>() { return fold_unary_lit<Id, w>(*la); }))
+            if (auto res = dispatch_float_width(*width, [&]<u64 w>() { return fold_unary_lit<Id, w>(*la); }))
                 return world.lit(type, *res);
 
     return nullptr;
 }
 
-template<class Id, Id id, nat_t w>
+template<class Id, Id id, u64 w>
 std::optional<u64> fold_binary_lit(u64 a, u64 b) {
     using T = w2f<w>;
     auto x  = fe::bitcast_resize<T>(a);
@@ -237,9 +237,9 @@ template<class Id, Id id>
 const Def* fold(World& world, const Def* type, const Def* a) {
     if (a->isa<Bot>()) return world.bot(type);
 
-    if (auto la = Lit::isa(a))
+    if (auto la = Lit::isa<u64>(a))
         if (auto width = isa_f(a->type()))
-            if (auto res = dispatch_float_width(*width, [&]<nat_t w>() { return fold_unary_lit<Id, id, w>(*la); }))
+            if (auto res = dispatch_float_width(*width, [&]<u64 w>() { return fold_unary_lit<Id, id, w>(*la); }))
                 return world.lit(type, *res);
 
     return nullptr;
@@ -250,14 +250,14 @@ template<class Id, Id id>
 const Def* fold(World& world, const Def* type, const Def*& a, const Def*& b) {
     if (a->isa<Bot>() || b->isa<Bot>()) return world.bot(type);
 
-    if (auto la = Lit::isa(a))
-        if (auto lb = Lit::isa(b))
+    if (auto la = Lit::isa<u64>(a))
+        if (auto lb = Lit::isa<u64>(b))
             if (auto width = isa_f(a->type()))
                 if (auto res
-                    = dispatch_float_width(*width, [&]<nat_t w>() { return fold_binary_lit<Id, id, w>(*la, *lb); }))
+                    = dispatch_float_width(*width, [&]<u64 w>() { return fold_binary_lit<Id, id, w>(*la, *lb); }))
                     return world.lit(type, *res);
 
-    if (is_commutative(id) && Def::greater(a, b)) std::swap(a, b);
+    if (is_commutative(id) && Def::commute(a, b)) std::swap(a, b);
     return nullptr;
 }
 
@@ -267,10 +267,10 @@ const Def* fold(World& world, const Def* type, const Def*& a, const Def*& b) {
 ///     a    op     b
 /// (x op y) op (z op w)
 ///
-/// (1)     la    op (lz op w) -> (la op lz) op w
-/// (2) (lx op y) op (lz op w) -> (lx op lz) op (y op w)
-/// (3)      a    op (lz op w) ->  lz op (a op w)
-/// (4) (lx op y) op      b    ->  lx op (y op b)
+/// (1) (x op ly) op     lb    -> x op (ly op lb)
+/// (2) (x op ly) op (z op lw) -> (x op z) op (ly op lw)
+/// (3) (x op ly) op      b    -> (x op b) op ly
+/// (4)      a    op (z op lw) -> (a op z) op lw
 /// ```
 template<class Id>
 const Def* reassociate(Id id, World& world, [[maybe_unused]] const App* ab, const Def* a, const Def* b) {
@@ -278,35 +278,35 @@ const Def* reassociate(Id id, World& world, [[maybe_unused]] const App* ab, cons
 
     auto xy     = Axm::isa<Id>(id, a);
     auto zw     = Axm::isa<Id>(id, b);
-    auto la     = a->isa<Lit>();
+    auto lb     = b->isa<Lit>();
     auto [x, y] = xy ? xy->template args<2>() : std::array<const Def*, 2>{nullptr, nullptr};
     auto [z, w] = zw ? zw->template args<2>() : std::array<const Def*, 2>{nullptr, nullptr};
-    auto lx     = Lit::isa(x);
-    auto lz     = Lit::isa(z);
+    auto ly     = Lit::isa(y);
+    auto lw     = Lit::isa(w);
 
     // build mode for all new ops by using the least upper bound of all involved apps
     auto mode       = std::to_underlying(Mode::bot);
     auto check_mode = [&](const App* app) {
-        auto app_m = Lit::isa(app->decurry()->arg());
+        auto app_m = Lit::isa<u64>(app->decurry()->arg());
         if (!app_m || !fe::has_flag(static_cast<Mode>(*app_m), Mode::reassoc)) return false;
         mode &= *app_m; // least upper bound
         return true;
     };
 
     if (!check_mode(ab)) return nullptr;
-    if (lx && !check_mode(xy->decurry())) return nullptr;
-    if (lz && !check_mode(zw->decurry())) return nullptr;
+    if (ly && !check_mode(xy->decurry())) return nullptr;
+    if (lw && !check_mode(zw->decurry())) return nullptr;
 
     auto make_op = [&](const Def* a, const Def* b) { return world.call(id, mode, Defs{a, b}); };
 
-    if (la && lz) return make_op(make_op(a, z), w);             // (1)
-    if (lx && lz) return make_op(make_op(x, z), make_op(y, w)); // (2)
-    if (lz) return make_op(z, make_op(a, w));                   // (3)
-    if (lx) return make_op(x, make_op(y, b));                   // (4)
+    if (ly && lb) return make_op(x, make_op(y, b));             // (1)
+    if (ly && lw) return make_op(make_op(x, z), make_op(y, w)); // (2)
+    if (ly) return make_op(make_op(x, b), y);                   // (3)
+    if (lw) return make_op(make_op(a, z), w);                   // (4)
     return nullptr;
 }
 
-template<conv id, nat_t sw, nat_t dw>
+template<conv id, u64 sw, u64 dw>
 std::optional<u64> fold_conv_lit(u64 a) {
     using S = w2f<sw>;
     using D = w2f<dw>;
@@ -321,20 +321,20 @@ std::optional<u64> fold_conv_lit(u64 a) {
     // clang-format on
 }
 
-template<conv id, nat_t sw>
-std::optional<u64> fold_conv_dst(nat_t dw, u64 a) {
+template<conv id, u64 sw>
+std::optional<u64> fold_conv_dst(u64 dw, u64 a) {
     if constexpr (id == conv::s2f || id == conv::u2f || id == conv::f2f)
-        return dispatch_float_width(dw, [&]<nat_t d>() { return fold_conv_lit<id, sw, d>(a); });
+        return dispatch_float_width(dw, [&]<u64 d>() { return fold_conv_lit<id, sw, d>(a); });
     else
-        return dispatch_int_width(dw, [&]<nat_t d>() { return fold_conv_lit<id, sw, d>(a); });
+        return dispatch_int_width(dw, [&]<u64 d>() { return fold_conv_lit<id, sw, d>(a); });
 }
 
 template<conv id>
-std::optional<u64> fold_conv(nat_t sw, nat_t dw, u64 a) {
+std::optional<u64> fold_conv(u64 sw, u64 dw, u64 a) {
     if constexpr (id == conv::s2f || id == conv::u2f)
-        return dispatch_int_width(sw, [&]<nat_t s>() { return fold_conv_dst<id, s>(dw, a); });
+        return dispatch_int_width(sw, [&]<u64 s>() { return fold_conv_dst<id, s>(dw, a); });
     else
-        return dispatch_float_width(sw, [&]<nat_t s>() { return fold_conv_dst<id, s>(dw, a); });
+        return dispatch_float_width(sw, [&]<u64 s>() { return fold_conv_dst<id, s>(dw, a); });
 }
 
 } // namespace
@@ -345,14 +345,14 @@ const Def* normalize_arith(const Def* type, const Def* c, const Def* arg) {
     auto callee = c->as<App>();
     auto [a, b] = arg->projs<2>();
     auto mode   = callee->decurry()->arg();
-    auto lm     = Lit::isa(mode);
+    auto lm     = Lit::isa<Mode>(mode);
     auto w      = isa_f(a->type());
 
     if (auto result = fold<arith, id>(world, type, a, b)) return result;
 
     // clang-format off
     // TODO check mode properly
-    if (w && lm && static_cast<Mode>(*lm) == Mode::fast) {
+    if (w && lm && *lm == Mode::fast) {
         auto zero = lit_f(world, *w, 0.0);
         auto one  = lit_f(world, *w, 1.0);
         auto two  = lit_f(world, *w, 2.0);
@@ -382,18 +382,20 @@ const Def* normalize_arith(const Def* type, const Def* c, const Def* arg) {
         if (auto lb = b->isa<Lit>()) {
             if (zero && lb == zero) {
                 switch (id) {
+                    case arith::add: return a;  // a + 0 -> a
                     case arith::sub: return a;  // a - 0 -> a
+                    case arith::mul: return lb; // a * 0 -> 0
                     case arith::div: break;
                     case arith::rem: break;
-                    default: std::unreachable();
-                    // add, mul are commutative, the literal has been normalized to the left
                 }
             }
+
+            if (one && lb == one && id == arith::mul) return a; // a * 1 -> a
         }
 
         if (a == b) {
             switch (id) {
-                case arith::add: if (two ) return world.call(arith::mul, mode, Defs{two , a}); break; // a + a -> 2 * a
+                case arith::add: if (two ) return world.call(arith::mul, mode, Defs{a, two }); break; // a + a -> a * 2
                 case arith::sub: if (zero) return zero; break;                                          // a - a -> 0
                 case arith::mul: break;
                 case arith::div: if (one ) return one ; break;                                          // a / a -> 1
@@ -414,11 +416,11 @@ const Def* normalize_extrema(const Def* type, const Def* c, const Def* arg) {
     auto callee = c->as<App>();
     auto [a, b] = arg->projs<2>();
     auto m      = callee->decurry()->arg();
-    auto lm     = Lit::isa(m);
+    auto lm     = Lit::isa<Mode>(m);
 
     if (auto lit = fold<extrema, id>(world, type, a, b)) return lit;
 
-    if (lm && fe::has_flag(static_cast<Mode>(*lm), Mode::nnan | Mode::nsz)) {
+    if (lm && fe::has_flag(*lm, Mode::nnan | Mode::nsz)) {
         switch (id) {
             case extrema::ieee754min: return world.call(extrema::fmin, m, Defs{a, b});
             case extrema::ieee754max: return world.call(extrema::fmax, m, Defs{a, b});
@@ -471,6 +473,13 @@ const Def* normalize_gamma(const Def* type, const Def*, const Def* arg) {
     return {};
 }
 
+/// The predicate that holds for the swapped operands: `g` and `l` trade places.
+constexpr cmp converse(cmp id) {
+    auto f = std::to_underlying(id);
+    return cmp((f & ~u32(0b110)) | ((f & 0b100) >> 1) | ((f & 0b010) << 1));
+}
+static_assert(converse(cmp::l) == cmp::g && converse(cmp::uge) == cmp::ule && converse(cmp::une) == cmp::une);
+
 template<cmp id>
 const Def* normalize_cmp(const Def* type, const Def* c, const Def* arg) {
     auto& world = type->world();
@@ -480,6 +489,7 @@ const Def* normalize_cmp(const Def* type, const Def* c, const Def* arg) {
     if (auto result = fold<cmp, id>(world, type, a, b)) return result;
     if (id == cmp::f) return world.lit_ff();
     if (id == cmp::t) return world.lit_tt();
+    if (Lit::isa(a) && !Lit::isa(b)) return world.call(converse(id), callee->decurry()->arg(), Defs{b, a});
 
     return world.raw_app(type, callee, {a, b});
 }
@@ -501,15 +511,15 @@ const Def* normalize_conv(const Def* dst_t, const Def*, const Def* x) {
     constexpr bool df = id == conv::f2f || id == conv::s2f || id == conv::u2f;
 
     // Only a power-of-two Idx is an integer of its bitwidth.
-    auto int_w = [](std::optional<nat_t> l) -> std::optional<nat_t> {
-        if (l && (*l == 0 || std::has_single_bit(*l))) return Idx::size2bitwidth(*l);
+    auto int_w = [](std::optional<nat_t> l) -> std::optional<u64> {
+        if (l && fe::has_single_bit(*l)) return Idx::size2bitwidth(*l);
         return {};
     };
     auto sw = sf ? isa_f(s_t) : int_w(ls);
     auto dw = df ? isa_f(d_t) : int_w(ld);
 
     if (auto l = Lit::isa(x); l && sw && dw)
-        if (auto res = fold_conv<id>(*sw, *dw, *l)) return world.lit(d_t, *res);
+        if (auto res = fold_conv<id>(*sw, *dw, u64(*l))) return world.lit(d_t, *res);
 
     return {};
 }

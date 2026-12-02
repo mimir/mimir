@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <iostream>
 #include <optional>
+#include <ranges>
+#include <stdexcept>
 
 #include <fe/dl.h>
 #include <fe/sys.h>
@@ -191,8 +193,18 @@ void Driver::load(std::string_view spec, Loc loc) {
     if (auto reg = plugin.register_normalizers) reg(normalizers_);
     if (auto reg = plugin.register_phases)      reg(phases_);
     // clang-format on
+    if (plugin.target) targets_.emplace_back(plugin.target());
     if (plugin.args) known_args_.emplace_back(name, fe::View<PluginArg>(plugin.args, plugin.num_args));
     if (plugin.envs) known_envs_.emplace_back(name, fe::View<PluginEnv>(plugin.envs, plugin.num_envs));
+}
+
+const Target& Driver::target(Loc loc) {
+    if (auto target = isa_target()) return *target;
+    if (targets_.empty()) error().e(loc, "no native backend plugin is loaded").bail();
+    error()
+        .e(loc, "need exactly one native backend plugin, but {} are loaded",
+           fe::Join(targets_ | std::views::transform([](const auto& t) { return t->name(); }), ", "))
+        .bail();
 }
 
 void* Driver::get_fun_ptr(std::string_view plugin, const char* name) {
@@ -214,7 +226,7 @@ std::optional<nat_t> Driver::arg_nat(std::string_view plugin, std::string_view k
     if (!val) return {};
     auto n   = nat_t(0);
     auto end = val->data() + val->size();
-    if (auto [ptr, ec] = std::from_chars(val->data(), end, n); ec != std::errc() || ptr != end) {
+    if (auto [ptr, ec] = fe::from_chars(val->data(), end, n); ec != std::errc() || ptr != end) {
         log().w("ignoring `-X {}:{}={}`: not a number", plugin, key, *val);
         return {};
     }

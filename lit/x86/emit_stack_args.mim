@@ -1,0 +1,27 @@
+// REQUIRES: x86_64-linux
+// Not in the k sweep (`output=` instead of `o=`): the entry keeps all eight integer parameters in registers.
+// RUN: %mim %s -p x86 -X x86:output=%t.s
+// RUN: %FileCheck %s < %t.s
+// RUN: clang %t.s %S/emit_stack_args_aux.c -o %t
+// RUN: %t
+
+plugin core;
+plugin mem;
+plugin math;
+plugin x86;
+
+use core.ops.u.w;
+
+/// The seventh and eighth arguments come on the stack.
+extern con ints (m: mem.M 0, a b c d e f g h: I64, return: Cn [mem.M 0, I64]) =
+    return (m, a + b + c + d + e + f + 3I64 * g + 5I64 * h);
+
+/// The ninth float argument comes on the stack.
+extern con floats (m: mem.M 0, x0 x1 x2 x3 x4 x5 x6 x7 x8: math.F64, return: Cn [mem.M 0, math.F64]) =
+    return (m, math.arith.sub 0 (x8, x0));
+
+// CHECK-LABEL: floats:
+// CHECK: movsd 16(%rbp), %xmm{{[0-9]+}}
+// CHECK-LABEL: ints:
+// CHECK-DAG: movq 16(%rbp), %{{[a-z0-9]+}}
+// CHECK-DAG: movq 24(%rbp), %{{[a-z0-9]+}}

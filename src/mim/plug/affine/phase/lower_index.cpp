@@ -107,7 +107,7 @@ std::optional<LowerIndex::Range> LowerIndex::range_of(const Def* d) const {
     if (auto k = const_val(d)) return Range{*k, *k};
 
     if (auto ex = d->isa<Extract>()) {
-        auto i = Lit::isa(ex->index());
+        auto i = Lit::isa<size_t>(ex->index());
         if (ex->tuple() == dom_.idxs && i && *i < dom_.extents.size())
             if (auto n = dom_.extents[*i]; n && *n > 0) return Range{0, *n - 1};
 
@@ -378,7 +378,7 @@ const Def* LowerIndex::rewrite_imm_App(const App* app) {
             specialized_[f_lam][sin] = idx_map_lam;
             if (!lookup(f_lam)) map(f_lam, idx_map_lam);
 
-            push();
+            auto _ = scoped();
             bind(f_lam->has_var(), idx_map_lam->has_var());
             map(f_lam->var(), idx_map_lam->var(2, 1));
             for (size_t i = 0; i != f_lam->num_vars(); ++i)
@@ -397,7 +397,6 @@ const Def* LowerIndex::rewrite_imm_App(const App* app) {
                 return rewrite(f_lam->body());
             };
             idx_map_lam->set(true, w.tuple({mem_, get_body()}))->set(f_lam->dbg_key());
-            pop();
         }
 
         auto [out_mem, out_idxs] = w.app(idx_map_lam, {mem, lifted})->projs<2>();

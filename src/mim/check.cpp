@@ -82,7 +82,7 @@ const Def* Hole::tuplefy(nat_t n) {
     if (is_set()) return this;
 
     auto& w    = world();
-    auto holes = DefVec(n);
+    auto holes = DefVec(size_t(n));
     if (auto [sigma, var] = type()->isa_binder<Sigma>(); sigma && n >= 1) {
         auto rw  = VarRewriter(var, this);
         holes[0] = w.mut_hole(sigma->op(0));
@@ -271,8 +271,13 @@ bool Check::alpha_impl_(const Def* d1, const Def* d2) {
 
         if (mut1 && mut2 && mut1 == mut2) return true;
 
-        if (auto [i, ins] = bind(mut1, d2); !ins) return i->second == d2;
-        if (auto [i, ins] = bind(mut2, d1); !ins) return i->second == d1;
+        // Only a Var needs a unique partner; else, a mutable may be α-equivalent to several copies of a recursive type.
+        if ((mut1 && mut1->has_var()) || (mut2 && mut2->has_var())) {
+            if (auto [i, ins] = bind(mut1, d2); !ins) return i->second == d2;
+            if (auto [i, ins] = bind(mut2, d1); !ins) return i->second == d1;
+        } else if ((mut1 || mut2) && !assumed_.emplace(memo_key(d1, d2)).second) {
+            return true;
+        }
 
         auto t1 = d1->type();
         auto t2 = d2->type();
@@ -443,7 +448,7 @@ bool Check::check(const LMax* lmax, const Def* def) {
         auto c  = level_t(0);
         auto xs = DefVec();
         for (auto op : lmax->ops())
-            if (auto k = Lit::isa(op))
+            if (auto k = Lit::isa<level_t>(op))
                 c = *k;
             else
                 xs.emplace_back(op);
@@ -463,7 +468,7 @@ bool Check::check(const LMax* lmax, const Def* def) {
 // `x + k = l` determines `x = l - k`; with `l = y + j` the smaller offset cancels.
 bool Check::check(const LSucc* inc, const Def* def) {
     auto k = inc->offset();
-    if (auto l = Lit::isa(def)) return *l >= k && alpha_<C>(inc->op(), world().lit_level(*l - k));
+    if (auto l = Lit::isa<level_t>(def)) return *l >= k && alpha_<C>(inc->op(), world().lit_level(*l - k));
     if (auto other = def->isa<LSucc>()) {
         auto j = other->offset();
         return j >= k ? alpha_<C>(inc->op(), world().lsucc(other->op(), j - k))

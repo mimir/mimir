@@ -1,0 +1,25 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim %s -p x86 -X x86:k=14 -X x86:o=%t.s
+// RUN: %FileCheck %s %asmdefs < %t.s
+// RUN: clang %t.s -o %t
+// RUN: %t ; test $? -eq 22
+// RUN: %t a ; test $? -eq 23
+
+plugin core;
+plugin mem;
+plugin x86;
+
+use core.ops.u.w;
+
+/// `x` stays live after the `cmov` that overwrites it, so `mach.constrain` splits the block between the `cmp` and the `cmov`, whose flags survive the fall-through.
+extern con sel (m: mem.M 0, a b x y: I32, return: Cn [mem.M 0, I32]) =
+    let s = (x, y)#(core.icmp.ul (a, b));
+    return (m, s + x + y);
+
+extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) = sel (m, argc, 2I32, argc + 5I32, argc + 7I32, return);
+
+// CHECK: [[SYM]]sel:
+// CHECK: cmpl
+// CHECK-NEXT: mov
+// CHECK-NEXT: [[LBL]]sel_{{[0-9]+}}:
+// CHECK-NEXT: cmov

@@ -6,14 +6,13 @@
 #include <mim/axm.h>
 #include <mim/lam.h>
 
-#include "mim/plug/x86/autogen.h"
-#include "mim/plug/x86/imm.h"
+#include <mim/plug/mach/mach.h>
+
+#include "mim/plug/x86/x86.h"
 
 /// Machine facts about the instructions of the `x86` plugin, shared by `x86_isel.gen` and the backend.
 namespace mim::plug::x86::insn {
 
-/// A register-to-register copy, which move elimination makes free of latency.
-inline constexpr u32 Copy = 1;
 inline constexpr u32 Load = 4;
 
 /// The operand whose register the result of a two-address instruction @p base takes.
@@ -25,8 +24,15 @@ inline std::optional<size_t> tied(flags_t base) {
     if (base == Annex::Base<fadd> || base == Annex::Base<fsub> || base == Annex::Base<fmul>
      || base == Annex::Base<fdiv> || base == Annex::Base<fabs>) return 0;
     // clang-format on
-    if (base == Annex::Base<cmovcc> || base == Annex::Base<fsel>) return 1;
+    if (base == Annex::Base<cmovcc> || base == Annex::Base<fsel> || base == Annex::Base<rsub>) return 1;
     return {};
+}
+
+/// Does the two-address instruction @p base compute the same with its operands swapped?
+inline bool commutes(flags_t base) {
+    return base == Annex::Base<add> || base == Annex::Base<and_> || base == Annex::Base<or_>
+        || base == Annex::Base<xor_> || base == Annex::Base<imul> || base == Annex::Base<fadd>
+        || base == Annex::Base<fmul>;
 }
 
 /// The operation `f` of the memory form `x86.rm f`, `x86.rm1 f`, or `x86.mr f` @p app.
@@ -43,12 +49,13 @@ inline std::optional<size_t> tied(const App* app) {
 
 /// The latency in cycles of the instruction @p base on `s`-bit operands, roughly as on recent cores (uops.info).
 inline u32 latency(flags_t base, nat_t s) {
-    if (base == Annex::Base<imul>) return 3;
+    if (base == Annex::Base<imul> || base == Annex::Base<imul3>) return 3;
+    if (base == Annex::Base<rsub>) return 2;
     if (base == Annex::Base<div> || base == Annex::Base<idiv>) return reg_width(s) == 64 ? 18 : 14;
     if (base == Annex::Base<fdiv>) return 11;
     if (base == Annex::Base<fsqrt>) return 14;
     if (base == Annex::Base<load> || base == Annex::Base<fload>) return Load;
-    if (base == Annex::Base<slot>) return 0;
+    if (base == Annex::Base<mach::slot>) return 0;
     return 1;
 }
 
@@ -67,9 +74,8 @@ inline u32 cost(const App* app) {
     if (base == Annex::Base<rm1>) return Load + latency(op(app), s(app->proj(2, 1))) + 1;
     if (base == Annex::Base<trunc>) {
         auto n = *Idx::isa_lit(app->type());
-        if (n != 0 && !std::has_single_bit(n)) return latency(Annex::Base<div>, n) + 4;
-        auto w = reg_width(n);
-        return n == 0 || (w < 64 && n == 1_n << w) ? 0 : 2;
+        if (!fe::has_single_bit(n)) return latency(Annex::Base<div>, n) + 4;
+        return n == 1_n << reg_width(n) ? 0 : 2;
     }
     auto arg = app->arg();
     return latency(base, s(arg->num_projs() > 1 ? arg->proj(arg->num_projs(), arg->num_projs() - 1) : arg)) + 1;
