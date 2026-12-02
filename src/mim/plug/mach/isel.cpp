@@ -355,8 +355,6 @@ bool ISel::analyze() {
     return false;
 }
 
-bool ISel::overwritten(const Def* def) const { return !Lit::isa(def) && !is_param_var(def) && uses(def) > 1; }
-
 void ISel::count(const Def* def) {
     if (!counted_.emplace(def).second) return;
     for (auto op : def->ops()) {
@@ -366,6 +364,8 @@ void ISel::count(const Def* def) {
         }
     }
 }
+
+bool ISel::overwritten(const Def* def) const { return !Lit::isa(def) && !is_param_var(def) && uses(def) > 1; }
 
 const App* ISel::sole_value(const Def* def) const {
     if (auto app = key(def)->isa<App>(); app != def && uses(def) == 1 && uses(app) == 2)
