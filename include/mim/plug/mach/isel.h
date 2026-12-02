@@ -8,6 +8,7 @@
 
 #include <mim/driver.h>
 #include <mim/phase.h>
+#include <mim/use.h>
 
 #include "mim/plug/mach/rule_table.h"
 #include "mim/plug/mach/target.h"
@@ -103,10 +104,7 @@ private:
 
     /// @name For Rules
     ///@{
-    size_t uses(const Def* def) const {
-        auto n = fe::lookup(uses_, def);
-        return n ? *n : 0;
-    }
+    size_t uses(const Def* def) const { return uses_.num_uses(def); }
     /// Does overwriting @p def cost a copy, since something else uses it?
     /// The other uses of a parameter are mostly in other continuations, so it never does.
     bool overwritten(const Def* def) const;
@@ -119,8 +117,6 @@ private:
     ///@}
 
     bool analyze() final;
-    /// Counts in `uses_` how often each Def of old_world() occurs as an operand.
-    void count(const Def*);
     /// Appends the matches rooted at @p def to @p alts.
     void match(const Def* def, Alts& alts);
     /// Appends the matches of @p rule rooted at @p root to @p alts.
@@ -150,8 +146,7 @@ private:
     const Target& target_;
     const rules::Table& table_;
     size_t arch_ = 0; ///< The µarch of `table_.archs` whose costs isel minimizes, `-X <backend>:arch=`.
-    DefMap<size_t> uses_;
-    DefSet counted_;
+    UseMap uses_;
     DefMap<Alts> alts_;
     DefMap<size_t> choices_;
     Def2Def roots_; ///< inner node → root of the match covering it

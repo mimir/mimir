@@ -228,10 +228,10 @@ bool ISel::analyze() {
                        fe::Join(table_.archs, ", "));
         arch_ = size_t(i - table_.archs.begin());
     }
+    uses_     = UseMap(old_world());
+    auto defs = DefVec(std::from_range, uses_.defs());
     for (auto mut : old_world().externals().muts())
-        count(mut);
-
-    auto defs = DefVec(counted_.begin(), counted_.end());
+        if (!uses_.num_uses(mut)) defs.emplace_back(mut);
     std::ranges::sort(defs, [](const Def* a, const Def* b) { return a->gid() < b->gid(); });
 
     auto nodes = DefVec();
@@ -268,12 +268,23 @@ bool ISel::analyze() {
             resolve(alt, alt.demands);
         }
 
+    // A node whose value a non-node uses (a jump, a call) is converted into a register for it by `selected`.
+    auto node_args = DefSet();
+    for (auto def : nodes)
+        node_args.emplace(def->isa<Extract>() ? def->as<Extract>()->tuple() : def->as<App>()->arg());
+    auto escapes = DefSet();
+    for (auto def : defs)
+        if (!alts_.contains(def) && !node_args.contains(def) && key(def) == def)
+            for (auto op : def->ops())
+                if (op && alts_.contains(key(op))) escapes.emplace(key(op));
+
     auto graph = pbqp::Graph();
     auto ids   = DefMap<pbqp::NodeId>();
     for (auto def : nodes) {
         auto costs = pbqp::Costs();
         for (const auto& alt : alts_[def]) {
             auto c = alt.rule ? pbqp::Cost(table_.cost(*alt.rule, arch_) + alt.copies * rules::Copy) : pbqp::Cost(0);
+            if (alt.rule && escapes.contains(def)) c += conv(alt.rule->type, rules::reg_want(alt.rule->type));
             for (const auto& d : alt.demands)
                 if (!alts_.contains(key(d.def))) c += d.inner ? pbqp::Cost::inf() : leaf(d.def, d.want);
             costs.emplace_back(c);
@@ -345,16 +356,6 @@ bool ISel::analyze() {
 }
 
 bool ISel::overwritten(const Def* def) const { return !Lit::isa(def) && !is_param_var(def) && uses(def) > 1; }
-
-void ISel::count(const Def* def) {
-    if (!counted_.emplace(def).second) return;
-    for (auto op : def->ops()) {
-        if (op) {
-            ++uses_[op];
-            count(op);
-        }
-    }
-}
 
 const App* ISel::sole_value(const Def* def) const {
     if (auto app = key(def)->isa<App>(); app != def && uses(def) == 1 && uses(app) == 2)

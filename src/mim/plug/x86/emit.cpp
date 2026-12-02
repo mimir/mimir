@@ -308,6 +308,10 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         if (w <= 32 || rs != rd) print(opcode(id, "rr", w), {rd, rs});
     } else if (id == Annex::Base<lea>) {
         print(opcode(id, "rm", 64), {def_reg(res), addr(x)});
+    } else if (id == Annex::Base<inc> || id == Annex::Base<dec>) {
+        auto dst = def_reg(res);
+        assert(use_reg(x) == dst);
+        print(opcode(id, "rr", width(res->type())), {dst, dst});
     } else if (id == Annex::Base<imul3>) {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());

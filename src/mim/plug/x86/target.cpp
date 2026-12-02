@@ -66,10 +66,27 @@ mach::Constraint Target::constraint(const App* insn) const {
     return res;
 }
 
+namespace {
+
+const App* add3_step(const App* insn, const Def* f, flags_t id) {
+    auto& w    = insn->world();
+    auto m     = insn->callee()->as<App>()->arg();
+    auto x     = insn->arg();
+    auto size  = *Idx::isa_lit(x->type());
+    auto step  = id == Annex::Base<inc> ? w.lit_idx(size, 1) : w.lit_idx(size, size - 1);
+    auto annex = w.app(w.annex<add3>(), f->as<App>()->arg());
+    return w.call<mach::sched>(annex, m, Defs{x, step})->as<App>();
+}
+
+bool is_step(flags_t id) { return id == Annex::Base<inc> || id == Annex::Base<dec>; }
+
+} // namespace
+
 const App* Target::untie(const App* insn, const DefSet& after, const Def* phi) const {
     if (!Axm::isa<mach::sched>(insn)) return nullptr;
     auto f  = sched_insn(insn);
     auto id = std::get<0>(Axm::get(f))->base();
+    if (is_step(id)) return after.contains(unview(insn->arg())) ? add3_step(insn, f, id) : nullptr;
     if (!insn::commutes(id) && id != Annex::Base<sub>) return nullptr;
     auto& w     = insn->world();
     auto m      = insn->callee()->as<App>()->arg();
@@ -91,8 +108,10 @@ const App* Target::untie(const App* insn, const DefSet& after, const Def* phi) c
 
 const App* Target::keep_flags(const App* insn) const {
     if (!Axm::isa<mach::sched>(insn)) return nullptr;
-    auto f = sched_insn(insn);
-    if (std::get<0>(Axm::get(f))->base() != Annex::Base<add>) return nullptr;
+    auto f  = sched_insn(insn);
+    auto id = std::get<0>(Axm::get(f))->base();
+    if (is_step(id)) return add3_step(insn, f, id);
+    if (id != Annex::Base<add>) return nullptr;
     auto& w = insn->world();
     auto m  = insn->callee()->as<App>()->arg();
     return w.call<mach::sched>(w.app(w.annex<add3>(), f->as<App>()->arg()), m, insn->arg())->as<App>();

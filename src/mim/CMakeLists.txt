@@ -17,6 +17,7 @@ target_sources(libmim
         rule.cpp
         schedule.cpp
         tuple.cpp
+        use.cpp
         world.cpp
         ast/ast.cpp
         ast/bind.cpp

@@ -186,6 +186,12 @@ axm rsub: {s: Nat} → «2; Idx s» → Idx (gpr s);
 ///
 axm imul3: {s: Nat} → «2; Idx s» → Idx (gpr16 s);
 ///
+/// ### inc, dec
+///
+/// `inc r` and `dec r`, i.e., `a + 1` and `a - 1` in place.
+///
+axm (inc, dec): {s: Nat} → Idx s → Idx (gpr s);
+///
 /// ### Division
 ///
 /// `div`/`idiv` yield the quotient (`rax`) and the remainder (`rdx`).
