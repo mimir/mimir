@@ -18,6 +18,7 @@
 #include <vector>
 
 #include <fe/cli.h>
+#include <fe/vector.h>
 #include <lsp/client_endpoint.h>
 #include <lsp/process.h>
 #include <lsp/types.h>
@@ -34,7 +35,7 @@ struct Options {
     std::vector<std::string> server_args;
 };
 
-auto parse(int argc, const char* const* argv, bool& help) -> Options {
+auto parse(int argc, char** argv, bool& help) -> Options {
     Options options;
     auto cli = fe::Cli("mim-lsp-bench", "Benchmark mim-lsp diagnostics and requests.")
                    .help(help)
@@ -49,8 +50,7 @@ auto parse(int argc, const char* const* argv, bool& help) -> Options {
         return options;
     }
     if (options.sizes.empty() && !options.real) options.sizes = {200};
-    if (options.iterations < 1 || (options.sizes.empty() && !options.real)
-        || std::ranges::any_of(options.sizes, [](int size) { return size < 1; }))
+    if (options.iterations < 1 || std::ranges::any_of(options.sizes, [](int size) { return size < 1; }))
         throw std::runtime_error("iterations and sizes must be positive");
     return options;
 }
@@ -131,7 +131,7 @@ auto millis(Clock::time_point start) -> double {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
 
-void report(const std::string& name, std::vector<double> values) {
+void report(const std::string& name, fe::Vector<double> values) {
     if (values.empty()) return;
     auto [best, worst] = std::minmax_element(values.begin(), values.end());
     auto sum           = std::accumulate(values.begin(), values.end(), 0.0);
@@ -306,15 +306,14 @@ void run_pass(const fs::path& file,
 
     auto base = client->publication_count();
     start     = Clock::now();
-    client->endpoint.textDocumentDidOpen({
-        .textDocument = {.uri = uri, .languageId = lsp::String("mim"), .version = 1, .text = text}
-    });
+    client->endpoint.textDocumentDidOpen(
+        {.textDocument = {.uri = uri, .languageId = lsp::String("mim"), .version = 1, .text = text}});
     client->wait_for(base + 1);
     auto cold_open = millis(start);
     std::println("  didOpen->diagnostics: {}ms", cold_open);
 
     // Warm: repeat edits on the same server; stats include the cold first compile.
-    std::vector<double> change{cold_open};
+    fe::Vector<double> change{cold_open};
     int version      = 2;
     auto send_change = [&] {
         lsp::DidChangeTextDocumentParams params;
@@ -333,8 +332,8 @@ void run_pass(const fs::path& file,
     }
     report("didChange->diagnostics", std::move(change));
 
-    // Save path: the change makes a compile pending; didSave flushes it and skips the debounce.
-    std::vector<double> save;
+    // didSave flushes the pending edit without waiting for debounce.
+    fe::Vector<double> save;
     for (int i = 0; i < options.iterations; ++i) {
         send_change();
         auto base = client->publication_count();
@@ -345,8 +344,8 @@ void run_pass(const fs::path& file,
     }
     report("didSave->diagnostics", std::move(save));
 
-    // Burst: back-to-back edits; a non-zero debounce should coalesce them into one compile.
-    std::vector<double> burst;
+    // Back-to-back edits coalesce into one compile when debounce is non-zero.
+    fe::Vector<double> burst;
     for (int i = 0; i < 5; ++i) {
         for (int k = 0; k < 10; ++k)
             send_change();
@@ -366,7 +365,7 @@ void run_pass(const fs::path& file,
 
 int main(int argc, char** argv) try {
     bool help    = false;
-    auto options = parse(argc, const_cast<const char* const*>(argv), help);
+    auto options = parse(argc, argv, help);
     if (help) return 0;
     TempDir temp;
     auto run_corpus = [&](const fs::path& file, std::string text, std::string label) {

@@ -5,9 +5,9 @@
 #include <fstream>
 #include <mutex>
 #include <thread>
-#include <vector>
 
 #include <doctest/doctest.h>
+#include <fe/vector.h>
 #include <lsp/client_endpoint.h>
 #include <lsp/process.h>
 #include <lsp/types.h>
@@ -38,7 +38,7 @@ struct Client {
         process.wait();
     }
 
-    auto waitFor(size_t count) -> std::vector<lsp::notifications::TextDocumentPublishDiagnostics::Params> {
+    auto waitFor(size_t count) -> fe::Vector<lsp::notifications::TextDocumentPublishDiagnostics::Params> {
         std::unique_lock lock(mutex);
         REQUIRE(ready.wait_for(lock, std::chrono::seconds(10), [&] { return publications.size() >= count; }));
         return publications;
@@ -50,7 +50,7 @@ struct Client {
     std::thread reader;
     std::mutex mutex;
     std::condition_variable ready;
-    std::vector<lsp::notifications::TextDocumentPublishDiagnostics::Params> publications;
+    fe::Vector<lsp::notifications::TextDocumentPublishDiagnostics::Params> publications;
 };
 
 struct TempDir {
@@ -72,9 +72,8 @@ TEST_CASE("LSP publishes diagnostics for open buffers") {
     auto uri = lsp::Uri::fileUriFromPath(path.string());
     Client client(path);
 
-    client.endpoint.textDocumentDidOpen({
-        .textDocument = {.uri = uri, .languageId = lsp::String("mim"), .version = 1, .text = "let x = missing;\n"}
-    });
+    client.endpoint.textDocumentDidOpen(
+        {.textDocument = {.uri = uri, .languageId = lsp::String("mim"), .version = 1, .text = "let x = missing;\n"}});
     auto publications = client.waitFor(1);
     REQUIRE(publications[0].diagnostics.size() == 1);
     CHECK(std::get<lsp::String>(publications[0].diagnostics[0].message).find("identifier `missing` not found")
@@ -102,12 +101,10 @@ TEST_CASE("LSP applies incremental content changes to its buffers") {
     CHECK(sync.openClose == true);
     CHECK(sync.change.value() == lsp::TextDocumentSyncKind::Incremental);
 
-    client.endpoint.textDocumentDidOpen({
-        .textDocument = {.uri        = uri,
-                         .languageId = lsp::String("mim"),
-                         .version    = 1,
-                         .text       = "let x = missing;\nlet y = missing;\n"}
-    });
+    client.endpoint.textDocumentDidOpen({.textDocument = {.uri        = uri,
+                                                          .languageId = lsp::String("mim"),
+                                                          .version    = 1,
+                                                          .text       = "let x = missing;\nlet y = missing;\n"}});
     auto publications = client.waitFor(1);
     REQUIRE(publications[0].diagnostics.size() == 2);
 
@@ -118,12 +115,10 @@ TEST_CASE("LSP applies incremental content changes to its buffers") {
     change.textDocument.version = 2;
     change.contentChanges.emplace_back(lsp::TextDocumentContentChangePartial{
         .range = {.start = {.line = 0, .character = 8}, .end = {.line = 0, .character = 15}},
-        .text  = lsp::String("1")
-    });
+        .text  = lsp::String("1")});
     change.contentChanges.emplace_back(lsp::TextDocumentContentChangePartial{
         .range = {.start = {.line = 1, .character = 8}, .end = {.line = 1, .character = 15}},
-        .text  = lsp::String("2")
-    });
+        .text  = lsp::String("2")});
     client.endpoint.textDocumentDidChange(change);
     publications = client.waitFor(2);
     CHECK(publications[1].diagnostics.empty());
@@ -133,8 +128,7 @@ TEST_CASE("LSP applies incremental content changes to its buffers") {
     change.contentChanges.clear();
     change.contentChanges.emplace_back(lsp::TextDocumentContentChangePartial{
         .range = {.start = {.line = 0, .character = 8}, .end = {.line = 0, .character = 8}},
-        .text  = lsp::String("missing")
-    });
+        .text  = lsp::String("missing")});
     client.endpoint.textDocumentDidChange(change);
     publications = client.waitFor(3);
     REQUIRE(publications[2].diagnostics.size() == 1);
@@ -146,8 +140,7 @@ TEST_CASE("LSP applies incremental content changes to its buffers") {
     change.contentChanges.clear();
     change.contentChanges.emplace_back(lsp::TextDocumentContentChangePartial{
         .range = {.start = {.line = 0, .character = 7}, .end = {.line = 0, .character = 15}},
-        .text  = lsp::String("1")
-    });
+        .text  = lsp::String("1")});
     client.endpoint.textDocumentDidChange(change);
     publications = client.waitFor(4);
     CHECK(publications[3].diagnostics.empty());

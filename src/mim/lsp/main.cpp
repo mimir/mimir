@@ -48,7 +48,6 @@ size_t byte_offset(std::string_view text, lsp::Position pos, lsp::PositionEncodi
     auto line = text.substr(line_start, it == std::string_view::npos ? it : it - line_start);
 
     if (encoding == lsp::PositionEncodingKind::UTF8) return line_start + std::min<size_t>(pos.character, line.size());
-    // UTF-16 positions count code units, not bytes.
     auto byte_col = size_t(0);
     for (auto remaining = pos.character; remaining != 0 && byte_col < line.size();) {
         auto cost = utf16_cost(fe::utf8::decode(line, byte_col));
@@ -106,13 +105,11 @@ public:
                 std::lock_guard lock(mutex_);
                 buffers_[document.toString()] = params.textDocument.text;
             }
-            // Without an entry point from the command line, the first opened `.mim` file pins the input.
-            // Other files are only buffered for later compiles.
+            // Pin the first opened `.mim` file as entry point when none was passed on the command line.
             if (options_.input.empty()) {
                 if (fs::path(document.fsPath()).extension() != ".mim") return;
                 options_.input = fs::absolute(document.fsPath()).lexically_normal().string();
             }
-            // Always schedule: the stored buffer may differ from what the last compile used.
             schedule();
         });
         endpoint_.onTextDocumentDidChange([this](const lsp::DidChangeTextDocumentParams& params) {
@@ -126,7 +123,7 @@ public:
             schedule();
         });
         endpoint_.onTextDocumentDidSave([this](const lsp::DidSaveTextDocumentParams& params) {
-            // A save must return with diagnostics matching the file; clients act on them right away.
+            // Clients expect fresh diagnostics after a save.
             if (params.textDocument.uri.isFileUri()) flush();
         });
         endpoint_.onTextDocumentDidClose([this](const lsp::DidCloseTextDocumentParams& params) {
@@ -137,7 +134,7 @@ public:
             schedule();
         });
         endpoint_.onWorkspaceDidChangeWatchedFiles([this](const lsp::DidChangeWatchedFilesParams& params) {
-            // Only `mim.toml` matters; the manifest is re-read per compile unless a path was given on the command line.
+            // Manifest changes are not tracked in open buffers.
             for (const auto& change : params.changes)
                 if (change.uri.isFileUri() && fs::path(change.uri.fsPath()).filename() == "mim.toml") {
                     schedule();
@@ -145,7 +142,7 @@ public:
                 }
         });
         endpoint_.onShutdown([this]() -> lsp::ShutdownResult {
-            if (!options_.input.empty()) flush(); // Ensure the client receives the last diagnostics before exit.
+            if (!options_.input.empty()) flush(); // Send pending diagnostics before exit.
             return {};
         });
         endpoint_.onExit([] {});
@@ -154,10 +151,7 @@ public:
         worker_ = std::jthread([this](std::stop_token stop) { compile_loop(stop); });
     }
 
-    void run() {
-        endpoint_.runMessageLoop();
-        flush(); // Publish anything still pending before exiting.
-    }
+    void run() { endpoint_.runMessageLoop(); }
 
 private:
     void schedule() {
@@ -170,7 +164,7 @@ private:
         work_changed_.notify_one();
     }
 
-    // Returns immediately when nothing is queued, because the wait would hang otherwise.
+    // Skip waiting when nothing is queued, or the wait hangs.
     void flush() {
         std::unique_lock lock(mutex_);
         if (completed_version_ >= requested_version_) return;
@@ -183,24 +177,23 @@ private:
     void compile_loop(std::stop_token stop) {
         std::unique_lock lock(mutex_);
         while (!stop.stop_requested()) {
-            if (!work_changed_.wait(lock, stop, [this] { return requested_version_ != completed_version_; }))
-                return; // Shutdown.
+            if (!work_changed_.wait(lock, stop, [this] { return requested_version_ != completed_version_; })) return;
             auto scheduled_version = requested_version_;
             if (work_changed_.wait_until(lock, stop, compile_deadline_,
                                          [this, scheduled_version] { return requested_version_ != scheduled_version; }))
                 continue;
-            if (stop.stop_requested()) return; // Shutdown can end the timed wait even though the predicate is false.
+            if (stop.stop_requested()) return; // Stop requests end wait_until even when the predicate is false.
 
             auto buffers = buffers_;
             lock.unlock();
             auto diagnostics = compile_for(buffers);
             lock.lock();
-            // Drop results that went stale because edits arrived while compiling.
+            // Drop stale results if edits arrived during compilation.
             auto current = scheduled_version == requested_version_;
-            lock.unlock(); // Don't hold the lock while pushing notifications to the client.
+            lock.unlock(); // Release the lock before sending notifications.
             if (current) publish(std::move(diagnostics));
             lock.lock();
-            completed_version_ = scheduled_version; // A newer request keeps the loop going after stale work.
+            completed_version_ = scheduled_version; // Leave newer requests pending so the loop runs again.
             work_changed_.notify_all();
         }
     }
@@ -210,13 +203,12 @@ private:
         if (options.config_path.empty() && !root_.empty()) {
             auto candidate = root_ / "mim.toml";
             auto ec        = std::error_code();
-            // A failed existence check still passes the path on so the manifest loader can report the error.
+            // Pass the path on error so the manifest loader reports it.
             if (fs::exists(candidate, ec) || ec) options.config_path = std::move(candidate);
         }
         return compile(options, position_encoding_, buffers);
     }
 
-    // Clears stale diagnostics for files that dropped out since the last compile.
     void publish(Diagnostics diagnostics) {
         for (const auto& file : published_)
             if (!diagnostics.contains(file))
@@ -224,10 +216,8 @@ private:
                     {.uri = lsp::Uri::parse(file), .diagnostics = {}});
         published_.clear();
         for (auto& [file, messages] : diagnostics) {
-            endpoint_.messageHandler().sendNotification<lsp::notifications::TextDocumentPublishDiagnostics>({
-                .uri         = lsp::Uri::parse(file),
-                .diagnostics = {messages.begin(), messages.end()}
-            });
+            endpoint_.messageHandler().sendNotification<lsp::notifications::TextDocumentPublishDiagnostics>(
+                {.uri = lsp::Uri::parse(file), .diagnostics = {messages.begin(), messages.end()}});
             published_.insert(file);
         }
     }
@@ -237,7 +227,7 @@ private:
     fs::path root_;
     lsp::PositionEncodingKind position_encoding_ = lsp::PositionEncodingKind::UTF16;
 
-    fe::StrSet published_; // Only accessed by the worker thread.
+    fe::StrSet published_; // Worker thread only.
     Buffers buffers_;      // Guarded by the mutex.
     std::mutex mutex_;
     std::condition_variable_any work_changed_; // `_any` to allow waiting on a `std::stop_token`.

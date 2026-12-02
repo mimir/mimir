@@ -34,14 +34,13 @@
 namespace mim {
 namespace fs = std::filesystem;
 
+namespace {
+
 lsp::DocumentUri uri(const fs::path& path) {
     return lsp::Uri::fileUriFromPath(fs::absolute(path).lexically_normal().generic_string());
 }
 
-namespace {
-
 /// Source positions are 1-based and count code points; LSP wants 0-based UTF-16 (or UTF-8) code units.
-/// Out-of-range positions collapse to the default position.
 lsp::Position position(const fe::Src& src, fe::Pos pos, lsp::PositionEncodingKind encoding) {
     assert(src.contains(pos));
     auto [row, col] = src.rowcol(pos);
@@ -53,21 +52,15 @@ lsp::Position position(const fe::Src& src, fe::Pos pos, lsp::PositionEncodingKin
     for (auto remaining = col - 1; remaining != 0 && byte_col < line.size(); --remaining)
         utf16_col += utf16_cost(fe::utf8::decode(line, byte_col));
 
-    auto character = utf16_col;
-    switch (encoding) {
-        case lsp::PositionEncodingKind::UTF8: character = uint32_t(byte_col); break;
-        case lsp::PositionEncodingKind::UTF16: break;
-        default: std::cerr << "unsupported position encoding; falling back to UTF-16\n";
-    }
+    auto character = encoding == lsp::PositionEncodingKind::UTF8 ? uint32_t(byte_col) : utf16_col;
     return {.line = row - 1, .character = character};
 }
 
 lsp::Location location(Loc loc, const lsp::DocumentUri& fallback, lsp::PositionEncodingKind encoding) {
     if (loc && loc.src)
-        return {
-            .uri   = uri(loc.src->path()),
-            .range = {.start = position(*loc.src, loc.begin, encoding), .end = position(*loc.src, loc.end, encoding)}
-        };
+        return {.uri = uri(loc.src->path()),
+                .range
+                = {.start = position(*loc.src, loc.begin, encoding), .end = position(*loc.src, loc.end, encoding)}};
     return {.uri = fallback, .range = {}};
 }
 
@@ -112,8 +105,7 @@ private:
     mutable lsp::DocumentUri current_uri_;
 };
 
-/// The LSP protocol owns stdout; the descriptor redirect catches writers to fd 1, like plugins' printf.
-/// The streambuf swap catches buffered C++ output.
+/// LSP owns stdout; redirecting fd 1 catches plugin printf and swapping cout's streambuf catches C++ output.
 class RedirectOutput {
 public:
     RedirectOutput() {
@@ -131,8 +123,6 @@ public:
 
     RedirectOutput(const RedirectOutput&)            = delete;
     RedirectOutput& operator=(const RedirectOutput&) = delete;
-    RedirectOutput(RedirectOutput&&)                 = delete;
-    RedirectOutput& operator=(RedirectOutput&&)      = delete;
 
     ~RedirectOutput() {
         std::cout.flush();
@@ -211,7 +201,7 @@ Diagnostics compile(const Options& options, lsp::PositionEncodingKind encoding, 
             driver.move_to_library(world);
         driver.error().ack();
     } catch (const Error::Bail&) {
-        // The diagnostics are already collected.
+        // Diagnostics are in the sink.
     } catch (const std::exception& error) { report_error(error.what()); } catch (...) {
         report_error("unknown compiler exception");
     }

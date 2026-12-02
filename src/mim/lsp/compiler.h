@@ -22,7 +22,6 @@ struct Options {
 using Diagnostics = fe::StrMap<fe::Vector<lsp::Diagnostic>>;
 using Buffers     = fe::StrMap<std::string>;
 
-lsp::DocumentUri uri(const std::filesystem::path& path);
 Diagnostics compile(const Options& options, lsp::PositionEncodingKind encoding, const Buffers& buffers);
 
 } // namespace mim
