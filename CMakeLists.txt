@@ -60,7 +60,8 @@ option(MIM_DEBUG_OPTIMIZE   "If ON, compile Debug builds with -Og instead of -O0
 option(MIM_BUILD_DOCS       "If ON, build the documentation (requires Doxygen)." OFF)
 option(MIM_BUILD_EXAMPLES   "If ON, build examples." OFF)
 option(MIM_BUILD_PYTHON     "If ON, build the mim Python package from py/ into ${CMAKE_BINARY_DIR}/python." ON)
-cmake_dependent_option(MIM_BUILD_LSP "If ON, build the Mim language server." ON "NOT EMSCRIPTEN" OFF)
+cmake_dependent_option(MIM_BUILD_LSP "If ON, build the Mim language server." OFF "NOT EMSCRIPTEN" OFF)
+cmake_dependent_option(MIM_BUILD_LSP_BENCH "If ON, build the mim-lsp benchmark (requires MIM_BUILD_LSP and BUILD_TESTING)." OFF "MIM_BUILD_LSP;BUILD_TESTING" OFF)
 
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}; shared libs: ${BUILD_SHARED_LIBS}")
 

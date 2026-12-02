@@ -55,7 +55,7 @@ target_compile_features(libmim PUBLIC cxx_std_23)
 # Binding those calls locally enables inlining and const-propagation across the whole library.
 target_compile_options(libmim
     PRIVATE
-        $<$<AND:$<CXX_COMPILER_ID:GNU,Clang>,$<PLATFORM_ID:Linux>>:-fno-semantic-interposition>
+        $<$<CXX_COMPILER_ID:GNU,Clang>:-fno-semantic-interposition>
         # A switch over MutNode without a `default` must handle every mutable node.
         $<$<CXX_COMPILER_ID:GNU,Clang>:-Werror=switch>
 )
