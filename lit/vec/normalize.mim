@@ -1,4 +1,5 @@
 // RUN: %mim -p opt %s
+// RUN: %mim %s -o - | %FileCheck %s
 plugin vec;
 plugin option as o;
 plugin refly;
@@ -72,3 +73,9 @@ let _  = refly.struc.e (r1, (3, 3));
 let _  = refly.struc.e (r2, (4, 5));
 let _  = refly.struc.e (r3, (3, 4));
 let _  = refly.struc.e (r4, (4, 6));
+
+lam sub (a: «2; Nat»): «2; Nat» = refly.struc.e (vec.zip `- (a, a), (0, 0));
+
+extern fun part (x: Nat): «2; Nat» = return (vec.zip `+ ((x, 1), (2, 3)));
+extern fun keep (a b: «4; Nat»): «4; Nat» = return (vec.zip `+ (a, b));
+// CHECK-COUNT-2: vec.zip

@@ -323,6 +323,65 @@ Pitfalls already hit (fixed, but each is a rule for any new backend phase):
 2. **Register allocation**: `mach.regalloc` (spilling, constrain, and coloring per function, callees first) and `emit` on the colored registers (SSA destruction by parallel copies) are done; next are custom return registers for known functions, spill-slot coloring, loop-depth weights for copies, and pressure-aware list scheduling (see *Register Assignment*); each piece is checked against the allowlist, also at small `k`.
 3. **Floating point**: `f32`/`f64` run through every phase; next are `i64`↔float (an unsigned convert needs the 2^63 split), pool constants as memory operands, callee-saved XMM registers, `f16`/`bf16` (with the VEX zeroing of the upper halves), and calling libm for the transcendentals.
 4. **Machine facts and flags** (see *Pattern Database* and *Plan: flags* in `../mach/AGENTS.md`): the constraints in `x86_isel.facts` with `insn_table.h` are done, byte-identical in isel and assembly, as are flags steps 1–4 and `catalog.h`; as are the opcode mapping per axiom, checked against the catalog, from which `emit` prints, and isel's costs from `llvm-mca` with `-X x86:arch=`; `arm` has the same (see `../arm/AGENTS.md`).
+5. **SIMD**: see *Plan: SIMD*.
+
+## Plan: SIMD
+
+The source is `vec.zip` over `«n; T»` (`lit/vec/normalize.mim`), e.g. `vec.zip (math.arith.add k) (a, b)`.
+
+### Instructions
+
+- One axiom per operation, generic in the lane count `n` and the format `pe` or size `s`: `fadd: {n: Nat, pe: «2; Nat»} → «2; «n; math.F pe»» → «vec n pe; math.F (mach.fpe pe)»`, with `vec` checking `n · bits pe` ∈ {`bits pe`, 128, 256, 512}.
+  `addss`, `addsd`, `addps`, `addpd`, and their VEX/EVEX forms are one axiom; `«1; F pe»` collapses to `F pe`, so today's scalar instructions are `n = 1`, which keeps `ss` and thus no FP exceptions or denormal stalls from garbage upper lanes.
+  Check first whether the collapse lets `n` be inferred from a scalar operand; if not, `n` becomes explicit (`[n: Nat] → {pe: «2; Nat»}`), like the conversions.
+- Integer SIMD gets axioms of its own (`vadd: {n s: Nat} → «2; «n; Idx s»» → «vint n s; Idx s»`), not more sizes on `add`: the class, the flags (`padd*` keeps them), the ties, and the sizes differ (no `pmullb`, `pmulld` needs SSE4.1, `pmullq` AVX-512DQ, no 8-bit shifts).
+- Broadcast, insert, extract, and shuffles are instructions; lane 0 of a vector as a scalar is a view like `mach.zext`.
+- Opcodes go into a second table indexed by format and total width rather than by GPR width, e.g. `(x86.fadd, "rr", math.f32, ("ADDSSrr", "ADDPSrr", "VADDPSYrr", "VADDPSZrr"))`, plus a VEX column for scalar and 128 bits (`VADDSSrr`, `VADDPSrr`).
+
+### ISA level
+
+SSE, AVX, and AVX-512 are a property of the Target (`-X x86:isa=`), not of the axioms, whose check admits the widest encoding.
+
+- `mach.legalize` splits vectors wider than the Target's; isel enables only the rules the Target supports, via a runtime guard atom like `arm.disp` if it has to stay in the rule language.
+- With AVX, everything in XMM registers is VEX-encoded, scalar floats included: `vaddss` is three-address, and mixing legacy SSE with VEX-256 costs transition penalties.
+  So `tied0` of these instructions depends on the Target: a facts column for the legacy encoding or a hook beside `untie`.
+- `catalog.h` drops EVEX today; AVX-512 needs `td2cpp.py` to keep it.
+
+### Registers
+
+- `xmm`/`ymm`/`zmm` nest like `al`/`ax`/`eax`/`rax`: one value per register, so it stays one class of 16 and `emit` names the register by the type; there is no S/D-pair aliasing as on ARM32 that would need weighted coloring.
+- `Target::cls` decides `Fpr` by `math::isa_f` alone; it has to take `«n; F pe»` and `«n; Idx s»` too, and `Fpr` becomes `Vec`.
+- Spill slots are 8 bytes; they take size and alignment from the type (16, 32, 64), e.g. `mach.slot`/`Spill` carrying it.
+- `vzeroupper` before calls and returns once 256-bit values exist; the three-`xorps` swap works at any width; SysV keeps all of them caller-saved.
+- 16 registers until everything is EVEX; `xmm16`–`31` are EVEX only.
+
+### Memory
+
+- A legacy-SSE packed memory operand (`addps xmm, m128`) faults when unaligned, VEX does not: without AVX, `rm` folds a packed load only at known alignment, or not at all.
+- Loads are `movups`/`vmovups`, which cost nothing over `movaps` on aligned data on current cores.
+
+### AVX-512 masks
+
+- Masked instructions are separate, but as higher-order wrappers like `rm`/`mr`, not one axiom per operation: `mask: {T C: *} → («2; T» → C) → [mach.Mask, C, «2; T»] → C` (merge, tied to the pass-through `C`) and `maskz` (zeroing, untied).
+  Their opcodes are new forms of the same rows (`rrk`, `rrkz`, `rmk`; LLVM's `VADDPSZrrk`); isel matches a lane-wise select over an operation.
+- Compares are distinct axioms: SSE/AVX `cmpps` yields a vector of all-ones lanes in a `Vec` register, AVX-512 `vcmpps` a `mach.Mask`, so `cls` of `«n; Bool»` depends on the Target.
+- `Mask` is a new register class (`k1`–`k7`; `k0` is no writemask), with `kand`/`kor`/`knot` and its moves as ordinary instructions.
+
+### Open: scalarization
+
+`normalize_zip` unrolls a `vec.zip` with a literal `n` below `Flags::scalarize_threshold` (32) only if every lane folds to a closed term (`vec.zip `- (a, a)`, not `vec.zip `+ ((x, 1), (2, 3))`), so isel sees `vec.zip op (a, b)` itself.
+What still splits a `«4; F32»` is the `Scalarize` phase, which flattens every `«n; T»` parameter below the threshold, even an extern's: `-p opt` turns `keep (a b: «4; Nat»)` into eight `Nat`s and rebuilds the zip's operands as tuples of them (`lit/vec/normalize.mim`).
+It and `mach.legalize` must keep a `«n; T»` the Target has registers for (a `Target` predicate), or the lanes are separate values and a vector exists only after inserts.
+
+A zip with an `n` wider than the Target's registers, or not literal, is for `mach.legalize` to split into Target-wide chunks or lower to a loop.
+
+### Order
+
+1. `Scalarize` keeps vector types the Target has registers for.
+2. `fadd`/`fsub`/`fmul`/`fdiv` and `fload`/`fstore` over `{n, pe}` at SSE and 128 bits, `Fpr` → `Vec`, spill slots by type, and the second opcode table; this settles the inference of `n = 1` and how the facts and `gen` scale.
+3. Integer SIMD, broadcast/extract/shuffles.
+4. AVX: VEX everywhere, untied, 256 bits, `vzeroupper`.
+5. AVX-512: EVEX in the catalog, `Mask`, `mask`/`maskz`, mask compares.
 
 ## Instruction Selection with PBQP
 

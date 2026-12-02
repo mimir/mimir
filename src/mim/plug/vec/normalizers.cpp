@@ -44,7 +44,6 @@ const Def* normalize_fold(const Def*, const Def* c, const Def* arg) {
 }
 
 const Def* normalize_zip(const Def* type, const Def* c, const Def* arg) {
-    if (arg->is_open()) return {};
     auto& w           = type->world();
     auto [ni_n, _, f] = App::uncurry_args<3>(c);
     auto [ni, n]      = ni_n->projs<2>([](const Def* def) { return Lit::isa(def); });
@@ -60,6 +59,7 @@ const Def* normalize_zip(const Def* type, const Def* c, const Def* arg) {
             tup[i] = arg->proj(*ni, i)->proj(*n, j);
 
         res[j] = w.app(f, tup);
+        if (res[j]->is_open()) return nullptr;
     }
 
     return w.tuple(res);
