@@ -54,7 +54,9 @@ public:
 
     /// Bails unless the blocks of the function @p fun are closed; with @p solve, it iterates to the fixed point
     /// instead.
-    Liveness(const FunPhase& phase, Lam* fun, bool solve = false);
+    Liveness(const Target& target, Lam* fun, bool solve = false);
+    Liveness(const FunPhase& phase, Lam* fun, bool solve = false)
+        : Liveness(phase.target(), fun, solve) {}
 
     /// The late Nest of the function as it is now.
     const Nest& nest() const { return *nest_; }

@@ -324,7 +324,7 @@ void Emitter::fmov_imm(size_t dst, const Def* lit) {
 }
 
 void Emitter::step(const App* app) {
-    if (Axm::isa<mach::sched>(app)) return insn(app->proj(2, 1), Target::sched_insn(app), app->arg());
+    if (Axm::isa<mach::sched>(app)) return insn(Target::sched_res(app), Target::sched_insn(app), app->arg());
 
     if (Axm::isa<load>(app) || Axm::isa<fload>(app)) {
         auto [_, p] = app->args<2>();

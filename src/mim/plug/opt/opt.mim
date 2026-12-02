@@ -121,6 +121,7 @@ extern lam _default_compile (): compile.Phase =
                 compile.named "mach.schedule",
                 compile.named "mach.close",
                 compile.named "mach.regalloc",
+                compile.named "mach.peephole",
                 compile.named "x86.emit",
             )
         ),

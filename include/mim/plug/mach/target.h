@@ -210,8 +210,21 @@ public:
 
     /// @name Chain
     ///@{
-    /// The `f` of `sched f m x`.
-    static const Def* sched_insn(const App* app) { return app->callee()->as<App>()->callee()->as<App>()->arg(); }
+    /// The `f` of `sched f m x` or of `sched (flagged f) m x`.
+    static const Def* sched_insn(const App* app) {
+        auto f = app->callee()->as<App>()->callee()->as<App>()->arg();
+        if (Axm::isa<flagged, 1>(f)) return f->as<App>()->arg();
+        return f;
+    }
+    /// The result of `f x` of `sched f m x` or of `sched (flagged f) m x`.
+    static const Def* sched_res(const App* app) {
+        auto res = app->proj(2, 1);
+        return is_flagged(app) ? res->proj(2, 0) : res;
+    }
+    /// Is @p app a `sched (flagged f) m x`?
+    static bool is_flagged(const App* app) {
+        return Axm::isa<flagged, 1>(app->callee()->as<App>()->callee()->as<App>()->arg()) != nullptr;
+    }
     static bool is_mem(const Def* def) {
         auto type = def->type(); // Level has no type
         return type && Axm::isa<core::M>(type);
@@ -241,6 +254,18 @@ public:
     bool is_flags(const Def* def) const {
         auto app = def->isa<App>();
         return cls(def) == Flags || (app && is_cond(app));
+    }
+    /// May the conditions @p readers on the flags of the setter @p setter, both `sched`s, read those that @p producer
+    /// leaves instead?
+    /// A reader is the instruction `f` of a `sched f m x` or the condition of a branch; @p producer_ops and @p
+    /// setter_ops are the operands as the values they copy, without `in`, views, and the parameters that a split passes
+    /// on.
+    virtual bool shares_flags(const App* /*producer*/,
+                              fe::View<const Def*> /*producer_ops*/,
+                              const App* /*setter*/,
+                              fe::View<const Def*> /*setter_ops*/,
+                              fe::View<const Def*> /*readers*/) const {
+        return false;
     }
     /// The subtag of the backend's condition that holds iff the one with subtag @p cc does not.
     virtual size_t negate_cc(size_t cc) const = 0;

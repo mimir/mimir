@@ -224,8 +224,11 @@ void Emitter::insn(const App* app) {
         if (target_.cls(op) == Target::Flags) use_flags(op);
     if (c.clobbers_flags) clobber_flags();
     step(app);
-    if (Axm::isa<sched>(app))
-        if (auto res = app->proj(2, 1); target_.cls(res) == Target::Flags) set_flags(res);
+    if (Axm::isa<sched>(app)) {
+        auto res = app->proj(2, 1);
+        if (Target::is_flagged(app)) res = res->proj(2, 1);
+        if (target_.cls(res) == Target::Flags) set_flags(res);
+    }
 }
 
 void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {

@@ -103,7 +103,7 @@ The entry parameter `a` arrives in `rdi` but lives in `rax`, so the emitter copi
 | Where | What |
 | ----- | ---- |
 | `include/mim/target.h` | `mim::Target`: the name and pointer size of the loaded backend, which is all that libmim (`Driver::target`, `core.trait`) needs. |
-| `src/mim/plug/mach/`, `include/mim/plug/mach/` | Everything target-independent: the axioms (`mach.Flags`, `mach.Spill`, `mach.in`, `mach.sched`, `mach.slot`, `mach.load`/`store`, `mach.spill`/`reload`, the float format checks `fpe`/`fok`); the phases `mach::Legalize`, `mach::Schedule`, `mach::ISel`, `mach::Close`, `mach::RegAlloc` (with `mach::Spilling` and `mach::Constrain` as single steps), and `mach::Live`; `mach::Liveness`; the bases `mach::Emitter` and `mach::AsmEmit`; the rule generator `mach::Gen`; and `mach::Target`, the register classes, the register file and ABI per class, and fixed-register constraints. |
+| `src/mim/plug/mach/`, `include/mim/plug/mach/` | Everything target-independent: the axioms (`mach.Flags`, `mach.Spill`, `mach.in`, `mach.sched`, `mach.slot`, `mach.load`/`store`, `mach.spill`/`reload`, `mach.flagged`, the float format checks `fpe`/`fok`); the phases `mach::Legalize`, `mach::Schedule`, `mach::ISel`, `mach::Close`, `mach::RegAlloc` (with `mach::Spilling` and `mach::Constrain` as single steps), `mach::Peephole`, and `mach::Live`; `mach::Liveness`; the bases `mach::Emitter` and `mach::AsmEmit`; the rule generator `mach::Gen`; and `mach::Target`, the register classes, the register file and ABI per class, and fixed-register constraints. |
 | `src/mim/plug/x86/`, `src/mim/plug/arm/` | Registers, instructions, and condition codes as axioms; the target description (`target.h`: memory instructions, register file, ABI, constraints); the phases `<backend>.isel` and `<backend>.emit`. |
 | `src/mim/plug/x86_isel/`, `src/mim/plug/arm_isel/` | The instruction-selection rules and the [machine facts](#backend_facts) in Mim, and the phase `<backend>_isel.gen`, which writes them as C++ tables into `build/include/mim/plug/<backend>/isel_rules.h` and `insn_table.h`. |
 | `include/mim/plug/x86_isel/catalog.h`, `include/mim/plug/arm_isel/catalog.h`, `scripts/td2cpp.py` | The [LLVM catalogs](#backend_catalog) of x86 and AArch64 opcodes with their costs per µarch, and the script that generates them. |
@@ -126,6 +126,7 @@ The backend phases run at the end of the default pipeline, after the usual optim
 | `mach.schedule` | in place | Places every instruction and threads it onto its block's `mem.M` chain. |
 | `mach.close` | in place | Closes every join over the values it uses, so liveness is local to a tree of nested blocks. |
 | `mach.regalloc` | in place | Per function, callees first: spills, splits live ranges, and assigns registers by PBQP. |
+| `mach.peephole` | rewrite | Rewrites short instruction sequences where the target allows it, e.g. drops a `cmp` whose flags an earlier instruction already left (x86 only so far). |
 | `<backend>.emit` | output | Writes the assembly. |
 
 Only `core.legalize_dyn_idx`, `mach.legalize`, and isel change types; the later phases rewrite each function (see [Closed Blocks and Functions](#backend_funs)) in place and create a new continuation only where a block's signature changes or a live range is split.
@@ -481,12 +482,17 @@ The condition flags (`EFLAGS` on x86, `NZCV` on AArch64) are a value like any ot
   Flags are never stored: a reload recomputes the setter from the current versions of its operands, whose longer lives the general-purpose pass then sees.
   Before evicting, it asks `Target::keep_flags` for an equivalent that leaves the flags alone: on x86, an `add` becomes `add3` and an `inc`/`dec` a `lea`; AArch64 needs none, since its arithmetic leaves the flags alone.
 - **Calls**: every call clobbers the flags, a known callee's `mach::Conv` included.
+- **Peephole**: after register allocation, `mach.peephole` drops a setter if its readers may read the flags that the instruction right before it left, as LLVM's `X86InstrInfo::optimizeCompareInstr` does.
+  That instruction becomes `mach.sched (mach.flagged f) m x`, which yields `f x` and its flags, and the readers take those: `subq %rsi, %rax` + `cmpq %rsi, %rdi` lose the `cmpq` if `%rax` held a copy of `%rdi`, and `andq` + `testq` of its result lose the `testq`.
+  Which readers may switch is the target's call (`Target::shares_flags`): after `and`/`or`/`xor` every condition (CF = OF = 0, as after `test`), after `add`/`sub`/`inc`/`dec` only those on ZF, SF, and PF, and after `sub (a, b)` every condition of `cmp (a, b)`; an 8- or 16-bit instruction is emitted at 32 bits and never shares.
+  The phase compares operands as the values they copy, through the parameters of a `mach.constrain` split, and keeps the setter if nothing else reads the producer's value, since that value then has no register.
 - **Emission**: `mach::Emitter` tracks which setter the flags currently hold, keeps them into a block only if they are live into it, and rejects a reader whose flags something clobbered in between.
   It also lets x86 zero a register by `xorl` only where no flags are live and by `movl $0` otherwise.
 
 ### Not Yet
 
-- Flag-producing variants of the ALU instructions (`subs` on AArch64, the flags of `sub` on x86), which would spare the `cmp` after a `sub` of the same operands; they need a table of the conditions that are valid after each.
+- `Target::shares_flags` on AArch64, with `subs`/`adds`/`ands`.
+- Sharing across blocks or with a value only the setter reads: `x = a - b` used only in `x < 0` is `cmp a, b` and needs no `sub` at all.
 - A target without flags, which would branch on a condition over registers (`blt (a, b)`) that `Target::is_cond` admits.
 
 ## Emission {#backend_emit}

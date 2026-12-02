@@ -444,7 +444,7 @@ void Emitter::unary(flags_t id, std::string_view form, Operand src, u64 ws, cons
 }
 
 void Emitter::step(const App* app) {
-    if (Axm::isa<mach::sched>(app)) return insn(app->proj(2, 1), Target::sched_insn(app), app->arg());
+    if (Axm::isa<mach::sched>(app)) return insn(Target::sched_res(app), Target::sched_insn(app), app->arg());
 
     if (auto op = Axm::isa<rm>(app)) {
         auto [_, a, p] = app->args<3>();

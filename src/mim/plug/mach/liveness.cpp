@@ -7,8 +7,8 @@
 
 namespace mim::plug::mach {
 
-Liveness::Liveness(const FunPhase& phase, Lam* fun, bool solve)
-    : target_(&phase.target()) {
+Liveness::Liveness(const Target& target, Lam* fun, bool solve)
+    : target_(&target) {
     if (!fun->is_closed()) fun->blame("{} backend: `{}` is no closed function", target_->name(), fun).bail();
     auto reach = LamSet{fun};
     for (auto todo = fe::Vector<Lam*>{fun}; !todo.empty();) {
