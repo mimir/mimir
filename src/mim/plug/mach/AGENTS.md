@@ -20,6 +20,8 @@
   x86 covers it as the non-terminals `Base`/`Index`/`Addr` independently of its consumer; `arm` matches it inside each load and store rule, since what AArch64 encodes depends on the access size.
 - A guard atom of the backend's plugin (`arm.disp`) is a runtime guard: `gen` turns the meta variables it mentions into `Want::Lit` and writes it as `rules::Rewrite::check`, which `ISel::append` builds on the matched literals and keeps the match only if the backend's normalizer yields `tt`.
   `imm` and `lit` stay compile-time wants, since `fits_imm` needs no term.
+- `Liveness::readers(v)` is the backend's use list: every instruction or terminator of the function that reads the value `v`, through `in`, views, argument tuples, and conditions; `UseMap` (`use.h`) answers the same one level lower, per operand.
+  Ask it instead of scanning `uses`/`term_uses`.
 - After `legalize`, no `core.Ptr` is left: pointers are `I64` and memory goes through `load`/`store`, which isel must replace (`Target::is_lowered`).
 - After `mach.close`, every join is closed over its values, and every other block has a single predecessor and is nested in it, so liveness is one sweep over each tree of nested blocks; don't build analyses that propagate values across jumps.
   `mach.close` is the one place that computes liveness to a fixed point; a later phase that adds blocks must keep them closed or give them a single predecessor.

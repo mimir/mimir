@@ -121,12 +121,18 @@ void Liveness::values(Block& block) {
         return res;
     };
 
+    auto b       = size_t(&block - blocks_.data());
     block.params = run(block.lam->var());
-    for (auto insn : block.insns) {
+    for (size_t i = 0, e = block.insns.size(); i != e; ++i) {
+        auto insn = block.insns[i];
         block.defs.emplace_back(run(insn));
         block.uses.emplace_back(run(insn->callee(), insn->arg()));
+        for (auto u : block.uses.back())
+            readers_[u].emplace_back(b, i);
     }
     block.term_uses = run(block.lam->body());
+    for (auto u : block.term_uses)
+        readers_[u].emplace_back(b, npos);
 }
 
 bool Liveness::flow(Block& block) {

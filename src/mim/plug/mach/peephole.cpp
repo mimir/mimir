@@ -12,32 +12,32 @@ bool Peephole::analyze() {
 }
 
 void Peephole::fuse(const Liveness& live) {
-    auto pairs = fe::Vector<std::pair<const App*, const App*>>();
-    for (const auto& block : live.blocks()) {
+    const auto& blocks = live.blocks();
+    auto pairs         = fe::Vector<std::pair<const App*, const App*>>();
+    for (size_t b = 0, n = blocks.size(); b != n; ++b) {
+        const auto& block   = blocks[b];
         const App* producer = nullptr;
-        for (size_t i = 0, e = block.insns.size(); i != e; ++i) {
-            auto insn   = block.insns[i];
+        for (auto insn : block.insns) {
             auto sched  = Axm::isa<mach::sched>(insn) != nullptr;
             auto flags  = sched ? insn->proj(2, 1) : nullptr;
             auto setter = flags && target_.cls(flags) == Target::Flags;
 
-            if (setter && producer && !block.live_out.contains(flags)) {
+            if (setter && producer) {
                 auto readers = DefVec();
-                auto ok      = true;
-                for (size_t j = i + 1; j != e; ++j)
-                    if (std::ranges::contains(block.uses[j], flags)) {
-                        ok &= Axm::isa<mach::sched>(block.insns[j]) != nullptr;
-                        if (ok) readers.emplace_back(Target::sched_insn(block.insns[j]));
+                for (auto [rb, ri] : live.readers(flags)) {
+                    auto reader = rb != b              ? nullptr
+                                : ri == Liveness::npos ? target_.isa_cond(block.lam->body()->as<App>()->callee())
+                                : Axm::isa<mach::sched>(block.insns[ri]) ? Target::sched_insn(block.insns[ri])
+                                                                         : nullptr;
+                    if (!reader) {
+                        readers.clear();
+                        break;
                     }
-                if (std::ranges::contains(block.term_uses, flags)) {
-                    auto cond = target_.isa_cond(block.lam->body()->as<App>()->callee());
-                    ok &= cond != nullptr;
-                    if (ok) readers.emplace_back(cond);
+                    readers.emplace_back(reader);
                 }
-                if (ok && !readers.empty()
-                    && target_.shares_flags(producer, origins(live, producer), insn, origins(live, insn), readers)) {
+                if (!readers.empty()
+                    && target_.shares_flags(producer, origins(live, producer), insn, origins(live, insn), readers))
                     pairs.emplace_back(insn, producer);
-                }
             }
 
             if (setter || target_.constraint(insn).clobbers_flags)
@@ -49,14 +49,13 @@ void Peephole::fuse(const Liveness& live) {
     auto setters = DefSet();
     for (auto [setter, _] : pairs)
         setters.emplace(setter);
-    auto used = DefSet();
-    for (const auto& block : live.blocks()) {
-        for (size_t i = 0, e = block.insns.size(); i != e; ++i)
-            if (!setters.contains(block.insns[i])) used.insert(block.uses[i].begin(), block.uses[i].end());
-        used.insert(block.term_uses.begin(), block.term_uses.end());
-    }
+    auto read = [&](const Def* value) {
+        return std::ranges::any_of(live.readers(value), [&](Liveness::Read r) {
+            return r.insn == Liveness::npos || !setters.contains(blocks[r.block].insns[r.insn]);
+        });
+    };
     for (auto [setter, producer] : pairs)
-        if (used.contains(producer->proj(2, 1))) {
+        if (read(producer->proj(2, 1))) {
             setter2producer_[setter] = producer;
             producers_.emplace(producer);
         }

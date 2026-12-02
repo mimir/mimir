@@ -52,6 +52,12 @@ public:
 
     static constexpr size_t npos = size_t(-1);
 
+    /// An instruction or terminator that reads a value.
+    struct Read {
+        size_t block;
+        size_t insn; ///< Its position in the block's chain, or `npos` for the block's terminator.
+    };
+
     /// Bails unless the blocks of the function @p fun are closed; with @p solve, it iterates to the fixed point
     /// instead.
     Liveness(const Target& target, Lam* fun, bool solve = false);
@@ -76,6 +82,12 @@ public:
     const DefVec& uses(const App* insn) const { return at(insn, &Block::uses); }
     /// The values the jump at the end reads.
     const DefVec& term_uses(const Block& block) const { return block.term_uses; }
+    /// Where the value @p value is read, in the order of blocks() and their chains.
+    const fe::Vector<Read>& readers(const Def* value) const {
+        if (auto reads = fe::lookup(readers_, value)) return *reads;
+        return no_reads_;
+    }
+    bool is_read(const Def* value) const { return readers_.contains(value); }
 
 private:
     void order(const Nest::Node*, const LamSet& reach, size_t parent);
@@ -94,6 +106,8 @@ private:
     fe::Vector<Block> blocks_;
     LamMap<size_t> lam2block_;
     DefMap<std::pair<size_t, size_t>> insn2block_; ///< Block and position.
+    DefMap<fe::Vector<Read>> readers_;
+    fe::Vector<Read> no_reads_;
 };
 
 /// Is @p value a value of class @p cls?
