@@ -36,7 +36,7 @@ namespace {
 /// The width of the register that holds a value of @p type, as `arm.emit` picks the opcode.
 u64 width(const Def* type) {
     if (auto w = math::isa_f(type)) return *w;
-    return std::bit_ceil(std::max<u64>(Idx::size2bitwidth(Idx::isa_lit(type).value_or(1_n << 64)), 8));
+    return mach::reg_width(Idx::isa_lit(type).value_or(1_n << 64));
 }
 
 /// The value of @p type, which is `[mem.M 0, T]` for a load.
@@ -48,14 +48,8 @@ const Def* value(const Def* type) {
 
 /// The cost of the opcodes that `arm.emit` prints for @p insn.
 u32 Gen::cost(const App* insn, size_t arch) const {
-    auto base = insn->axm()->base();
-    auto of   = [&](std::string_view form, u64 w) {
-        auto names = opcodes(base, form, w);
-        if (names.empty())
-            insn->blame("{}: `arm_isel.facts.opcodes` has no form `{}` at {} bits for `{}`", isel(), form, w, insn)
-                .bail();
-        return opcode_cost(names, arch);
-    };
+    auto base  = insn->axm()->base();
+    auto of    = [&](std::string_view form, u64 w) { return opcode_cost(opcodes_or_bail(insn, base, form, w), arch); };
     auto res_w = width(value(insn->type()));
     // A marked operand becomes an immediate where isel finds a literal that fits, one under `log2` always.
     auto binary = [&](u64 w) {

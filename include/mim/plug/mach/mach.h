@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <bit>
 #include <utility>
 
 #include <mim/axm.h>
@@ -15,6 +17,9 @@ template<class Reg>
 constexpr size_t encoding(Reg r) {
     return Annex::flags2sub(std::to_underlying(r));
 }
+
+/// The width of the register that holds a value of @p size bits, rounded up to 8, 16, 32, or 64.
+inline u64 reg_width(nat_t size) { return std::bit_ceil(std::max<u64>(Idx::size2bitwidth(size), 8)); }
 
 /// @p x of `Idx s` as a literal of @p type, sign-extended if @p sign.
 inline const Def* fold_ext(const Def* type, const Def* x, bool sign) {

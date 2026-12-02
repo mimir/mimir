@@ -1,9 +1,13 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <optional>
 #include <print>
+#include <ranges>
 #include <sstream>
+#include <string_view>
 #include <utility>
 
 #include <fe/algo.h>
@@ -11,6 +15,8 @@
 #include <mim/driver.h>
 
 #include "mim/plug/mach/asm.h"
+#include "mim/plug/mach/catalog.h"
+#include "mim/plug/mach/facts.h"
 #include "mim/plug/mach/layout.h"
 #include "mim/plug/mach/liveness.h"
 
@@ -97,6 +103,24 @@ protected:
         std::println(body_, fmt, std::forward<Args>(args)...);
     }
     void label_here(std::string_view label) { std::println(body_, "{}:", label); }
+
+    /// The @p N opcodes that @p table names for the instruction @p id in the form @p form at width @p w.
+    template<size_t N>
+    std::array<const Opcode*, N>
+    opcodes(const auto& table, const auto& catalog, flags_t id, std::string_view form, u64 w) const {
+        auto res   = std::array<const Opcode*, N>{};
+        auto row   = mach::lookup(table, id, form);
+        auto names = row ? (*row)[std::bit_ceil(std::max<u64>(w, 8))] : std::string_view();
+        auto i     = size_t(0);
+        for (auto name : names | std::views::split('+'))
+            if (i != N) res[i++] = mach::lookup(catalog, std::string_view(name));
+        if (names.empty() || i != N || std::ranges::contains(res, nullptr))
+            fun()
+                ->blame("{} backend: `{}_isel.facts.opcodes` has no {} opcodes in the form `{}` at {} bits for `{}`",
+                        backend(), backend(), N, form, w, fun()->world().annex(id))
+                .bail();
+        return res;
+    }
 
     const Target& target() const { return target_; }
     std::string_view backend() const { return target_.name(); }

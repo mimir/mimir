@@ -101,6 +101,14 @@ public:
             if (row.axm->base() == base && row.form == form) return row.names[std::countr_zero(w / 8)];
         return {};
     }
+    /// The `+`-joined opcodes of @p base in @p form at width @p w, bailing if the table has none.
+    std::string_view opcodes_or_bail(const App* insn, flags_t base, std::string_view form, u64 w) const {
+        auto res = opcodes(base, form, w);
+        if (res.empty())
+            insn->blame("{}: `{}.facts.opcodes` has no form `{}` at {} bits for `{}`", isel(), isel(), form, w, insn)
+                .bail();
+        return res;
+    }
     /// The cost of the `+`-joined opcodes @p names on the µarch @p arch: each one's `llvm-mca` latency plus one, so
     /// of two equally fast covers the shorter wins.
     u32 opcode_cost(std::string_view names, size_t arch) const {

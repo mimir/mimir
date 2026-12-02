@@ -151,18 +151,7 @@ private:
 
 template<size_t N>
 std::array<const mach::Opcode*, N> Emitter::opcodes(flags_t id, std::string_view form, u64 w) const {
-    auto res   = std::array<const mach::Opcode*, N>{};
-    auto row   = mach::lookup(insn::opcodes, id, form);
-    auto names = row ? (*row)[w] : std::string_view();
-    auto i     = size_t(0);
-    for (auto name : names | std::views::split('+'))
-        if (i != N) res[i++] = mach::lookup(insn::catalog, std::string_view(name));
-    if (names.empty() || i != N || std::ranges::contains(res, nullptr))
-        fun()
-            ->blame("{} backend: `x86_isel.facts.opcodes` has no {} opcodes in the form `{}` at {} bits for `{}`",
-                    backend(), N, form, w, fun()->world().annex(id))
-            .bail();
-    return res;
+    return mach::Emitter::opcodes<N>(insn::opcodes, insn::catalog, id, form, w);
 }
 
 void Emitter::print(const mach::Opcode& op, std::initializer_list<Operand> ops) {
