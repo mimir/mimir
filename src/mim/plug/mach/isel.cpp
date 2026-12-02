@@ -228,10 +228,10 @@ bool ISel::analyze() {
                        fe::Join(table_.archs, ", "));
         arch_ = size_t(i - table_.archs.begin());
     }
+    uses_     = UseMap(old_world());
+    auto defs = DefVec(std::from_range, uses_.defs());
     for (auto mut : old_world().externals().muts())
-        count(mut);
-
-    auto defs = DefVec(counted_.begin(), counted_.end());
+        if (!uses_.num_uses(mut)) defs.emplace_back(mut);
     std::ranges::sort(defs, [](const Def* a, const Def* b) { return a->gid() < b->gid(); });
 
     auto nodes = DefVec();
@@ -353,16 +353,6 @@ bool ISel::analyze() {
             if (!cover.through) roots_[cover.def] = def;
     }
     return false;
-}
-
-void ISel::count(const Def* def) {
-    if (!counted_.emplace(def).second) return;
-    for (auto op : def->ops()) {
-        if (op) {
-            ++uses_[op];
-            count(op);
-        }
-    }
 }
 
 bool ISel::overwritten(const Def* def) const { return !Lit::isa(def) && !is_param_var(def) && uses(def) > 1; }
