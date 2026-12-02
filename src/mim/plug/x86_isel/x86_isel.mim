@@ -95,7 +95,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 ///
 pub mod facts
     anx let tied0 = (
-        x86.add, x86.sub, x86.and, x86.or, x86.xor, x86.imul, x86.shl, x86.shr, x86.sar,
+        x86.add, x86.sub, x86.and, x86.or, x86.xor, x86.imul, x86.inc, x86.dec, x86.shl, x86.shr, x86.sar,
         x86.fadd, x86.fsub, x86.fmul, x86.fdiv, x86.fabs);
     anx let tied1    = (x86.cmovcc.o, x86.fsel, x86.rsub);
     anx let commutes = (x86.add, x86.and, x86.or, x86.xor, x86.imul, x86.fadd, x86.fmul);
@@ -140,6 +140,8 @@ pub mod facts
         (x86.imul, "rr", ("",         "IMUL32rr", "IMUL32rr", "IMUL64rr")),
         (x86.imul, "ri", ("",         "IMUL32rri", "IMUL32rri", "IMUL64rri32")),
         (x86.imul, "rm", ("",         "IMUL16rm", "IMUL32rm", "IMUL64rm")),
+        (x86.inc,  "rr", ("INC32r",   "INC32r",   "INC32r",   "INC64r")),
+        (x86.dec,  "rr", ("DEC32r",   "DEC32r",   "DEC32r",   "DEC64r")),
         (x86.imul3, "ri", ("",        "IMUL32rri", "IMUL32rri", "IMUL64rri32")),
         (x86.add3, "rm", ("LEA64_32r", "LEA64_32r", "LEA64_32r", "LEA64r")),
         (x86.rsub, "rr", ("NEG32r+ADD32rr", "NEG32r+ADD32rr", "NEG32r+ADD32rr", "NEG64r+ADD64rr")),
@@ -225,6 +227,9 @@ let mark = {s: Nat} → Idx s → Idx s;
 rule alu   (c: Nat → Nat) (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (c s)) (r: mark) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, r b);
 rule shift (op: {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (x86.gpr s))                (r: mark) {s: Nat} (        a b: Idx s): op (a, b)   => insn (a, r b);
 rule neg   (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (x86.logic s))        (r: mark) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => let x = insn (a, r b); x86.xor (x, core.bit1.t 0 x);
+rule inc     {s: Nat} (m: Nat, a: Idx s): core.wrap.add m (a, core.idx 0 s 1)   => x86.inc a;
+rule dec     {s: Nat} (m: Nat, a: Idx s): core.wrap.add m (a, core.bit1.t 0 a)  => x86.dec a;
+rule dec_sub {s: Nat} (m: Nat, a: Idx s): core.wrap.sub m (a, core.idx 0 s 1)   => x86.dec a;
 rule mul8  (m: Nat, a b: I8): core.wrap.mul m (a, b) => x86.trunc i8 (x86.imul (mach.zext i32 (zx a), x86.movzx i8 i32 (reg_imm b)));
 ///
 /// ### Division

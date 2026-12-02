@@ -268,12 +268,23 @@ bool ISel::analyze() {
             resolve(alt, alt.demands);
         }
 
+    // A node whose value a non-node uses (a jump, a call) is converted into a register for it by `selected`.
+    auto node_args = DefSet();
+    for (auto def : nodes)
+        node_args.emplace(def->isa<Extract>() ? def->as<Extract>()->tuple() : def->as<App>()->arg());
+    auto escapes = DefSet();
+    for (auto def : defs)
+        if (!alts_.contains(def) && !node_args.contains(def) && key(def) == def)
+            for (auto op : def->ops())
+                if (op && alts_.contains(key(op))) escapes.emplace(key(op));
+
     auto graph = pbqp::Graph();
     auto ids   = DefMap<pbqp::NodeId>();
     for (auto def : nodes) {
         auto costs = pbqp::Costs();
         for (const auto& alt : alts_[def]) {
             auto c = alt.rule ? pbqp::Cost(table_.cost(*alt.rule, arch_) + alt.copies * rules::Copy) : pbqp::Cost(0);
+            if (alt.rule && escapes.contains(def)) c += conv(alt.rule->type, rules::reg_want(alt.rule->type));
             for (const auto& d : alt.demands)
                 if (!alts_.contains(key(d.def))) c += d.inner ? pbqp::Cost::inf() : leaf(d.def, d.want);
             costs.emplace_back(c);
