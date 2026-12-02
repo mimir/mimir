@@ -156,7 +156,7 @@ axm (add, sub): {s: Nat} → «2; Idx s» → Idx (gpr s); // in x86.mim
 Three sources describe the instructions, and the build joins them into C++ tables that the backend compiles in:
 
 ```
-X86.td ──scripts/td2cpp.py──► include/mim/plug/x86_isel/catalog.h   (checked in: every LLVM opcode + llvm-mca costs)
+X86.td ──scripts/td2cpp.py──► include/mim/plug/x86_isel/catalog.h   (checked in: the admitted opcodes + llvm-mca costs)
                                               │
 src/mim/plug/x86/x86.mim (axioms) ──┐         │ looked up by name
 src/mim/plug/x86_isel/x86_isel.mim ─┴─ x86_isel.gen (mach::Gen) ──┬─► build/include/mim/plug/x86/isel_rules.h
@@ -485,7 +485,7 @@ The condition flags (`EFLAGS` on x86, `NZCV` on AArch64) are a value like any ot
 - **Peephole**: after register allocation, `mach.peephole` drops a setter if its readers may read the flags that the instruction right before it left, as LLVM's `X86InstrInfo::optimizeCompareInstr` does.
   That instruction becomes `mach.sched (mach.flagged f) m x`, which yields `f x` and its flags, and the readers take those: `subq %rsi, %rax` + `cmpq %rsi, %rdi` lose the `cmpq` if `%rax` held a copy of `%rdi`, and `andq` + `testq` of its result lose the `testq`.
   Which readers may switch is the target's call (`Target::shares_flags`): after `and`/`or`/`xor` every condition (CF = OF = 0, as after `test`), after `add`/`sub`/`inc`/`dec` only those on ZF, SF, and PF, and after `sub (a, b)` every condition of `cmp (a, b)`; an 8- or 16-bit instruction is emitted at 32 bits and never shares.
-  The phase compares operands as the values they copy, through the parameters of a `mach.constrain` split, and keeps the setter if nothing else reads the producer's value, since that value then has no register.
+  The phase compares operands as the values they copy, through the parameters of a block with one predecessor, and keeps the setter if nothing else reads the producer's value, since that value then has no register.
 - **Emission**: `mach::Emitter` tracks which setter the flags currently hold, keeps them into a block only if they are live into it, and rejects a reader whose flags something clobbered in between.
   It also lets x86 zero a register by `xorl` only where no flags are live and by `movl $0` otherwise.
 

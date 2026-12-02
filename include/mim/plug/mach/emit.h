@@ -110,7 +110,7 @@ protected:
     opcodes(const auto& table, const auto& catalog, flags_t id, std::string_view form, u64 w) const {
         auto res   = std::array<const Opcode*, N>{};
         auto row   = mach::lookup(table, id, form);
-        auto names = row ? (*row)[std::bit_ceil(std::max<u64>(w, 8))] : std::string_view();
+        auto names = row ? (*row)[reg_width_bits(w)] : std::string_view();
         auto i     = size_t(0);
         for (auto name : names | std::views::split('+'))
             if (i != N) res[i++] = mach::lookup(catalog, std::string_view(name));

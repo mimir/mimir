@@ -72,7 +72,7 @@ using Operand = std::variant<size_t, std::string>;
 u64 width(const Def* type) {
     if (auto w = math::isa_f(type)) return *w;
     if (auto spill = Axm::isa<mach::Spill>(type)) return width(spill->arg());
-    return std::bit_ceil(std::max<u64>(Idx::expect_bitwidth(type, "an integer"), 8));
+    return mach::reg_width_bits(Idx::expect_bitwidth(type, "an integer"));
 }
 
 /// Writes one function in AT&T syntax.

@@ -225,8 +225,7 @@ void Emitter::insn(const App* app) {
     if (c.clobbers_flags) clobber_flags();
     step(app);
     if (Axm::isa<sched>(app)) {
-        auto res = app->proj(2, 1);
-        if (Target::is_flagged(app)) res = res->proj(2, 1);
+        auto res = Target::sched_flags(app);
         if (target_.cls(res) == Target::Flags) set_flags(res);
     }
 }

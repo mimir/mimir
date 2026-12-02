@@ -93,7 +93,7 @@ private:
     void order(const Nest::Node*, const LamSet& reach, size_t parent);
     void chain(size_t, Lam* fun);
     void values(const Def*, DefVec&, DefSet&) const;
-    void values(Block&);
+    void values(size_t);
     const DefVec& at(const App* insn, fe::Vector<DefVec> Block::* vecs) const {
         auto [b, i] = insn2block_.find(insn)->second;
         return (blocks_[b].*vecs)[i];

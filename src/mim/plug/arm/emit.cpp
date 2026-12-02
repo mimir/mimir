@@ -43,9 +43,6 @@ u64 width(const Def* type) {
     return Idx::expect_bitwidth(type, "an integer");
 }
 
-/// The width of the register row of `arm_isel.facts.opcodes` for a value @p w bits wide.
-u64 row(u64 w) { return std::bit_ceil(std::max<u64>(w, 8)); }
-
 /// An immediate or a condition code.
 struct Imm {
     u64 val;
@@ -261,7 +258,8 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto ws = Idx::expect_bitwidth(x->type(), "an integer");
         auto wd = width(res->type());
         if (ws == 64) return move(Reg{def_reg(res)}, Reg{use_reg(x)});
-        print(opcode(id, std::format("bf{}", row(wd)), ws), {def_reg(res), use_reg(x), imm(0), imm(ws - 1)});
+        print(opcode(id, std::format("bf{}", mach::reg_width_bits(wd)), ws),
+              {def_reg(res), use_reg(x), imm(0), imm(ws - 1)});
     } else if (id == Annex::Base<zero>) {
         auto w  = Idx::expect_bitwidth(x->type(), "an integer");
         auto rd = def_reg(res);

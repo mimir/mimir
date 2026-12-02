@@ -212,18 +212,18 @@ public:
     ///@{
     /// The `f` of `sched f m x` or of `sched (flagged f) m x`.
     static const Def* sched_insn(const App* app) {
-        auto f = app->callee()->as<App>()->callee()->as<App>()->arg();
-        if (Axm::isa<flagged, 1>(f)) return f->as<App>()->arg();
-        return f;
+        auto f = sched_arg(app);
+        return Axm::isa<flagged, 1>(f) ? f->as<App>()->arg() : f;
     }
     /// The result of `f x` of `sched f m x` or of `sched (flagged f) m x`.
     static const Def* sched_res(const App* app) {
         auto res = app->proj(2, 1);
         return is_flagged(app) ? res->proj(2, 0) : res;
     }
-    /// Is @p app a `sched (flagged f) m x`?
-    static bool is_flagged(const App* app) {
-        return Axm::isa<flagged, 1>(app->callee()->as<App>()->callee()->as<App>()->arg()) != nullptr;
+    /// The `Flags` of `sched (flagged f) m x`, otherwise its result.
+    static const Def* sched_flags(const App* app) {
+        auto res = app->proj(2, 1);
+        return is_flagged(app) ? res->proj(2, 1) : res;
     }
     static bool is_mem(const Def* def) {
         auto type = def->type(); // Level has no type
@@ -272,6 +272,11 @@ public:
     ///@}
 
 private:
+    /// The `f` of `sched f m x`, possibly a `flagged f`.
+    static const Def* sched_arg(const App* app) { return app->callee()->as<App>()->callee()->as<App>()->arg(); }
+    /// Is @p app a `sched (flagged f) m x`?
+    static bool is_flagged(const App* app) { return Axm::isa<flagged, 1>(sched_arg(app)); }
+
     plugin_t plugin_;
 };
 
