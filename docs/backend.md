@@ -155,13 +155,29 @@ axm (add, sub): {s: Nat} → «2; Idx s» → Idx (gpr s); // in x86.mim
 
 Three sources describe the instructions, and the build joins them into C++ tables that the backend compiles in:
 
-```
-X86.td ──scripts/td2cpp.py──► include/mim/plug/x86_isel/catalog.h   (checked in: the admitted opcodes + llvm-mca costs)
-                                              │
-src/mim/plug/x86/x86.mim (axioms) ──┐         │ looked up by name
-src/mim/plug/x86_isel/x86_isel.mim ─┴─ x86_isel.gen (mach::Gen) ──┬─► build/include/mim/plug/x86/isel_rules.h
-      (rules + facts + opcodes)            checks, derives        └─► build/include/mim/plug/x86/insn_table.h
-```
+@dot
+digraph tables {
+rankdir=LR;
+node [shape=box, fontname="Helvetica", fontsize=10, style=filled, fillcolor="#dbeafe"];
+edge [color="#555555", fontname="Helvetica", fontsize=9];
+
+    td [label="X86.td\n(LLVM sources)", fillcolor="white"];
+    td2cpp [label="scripts/td2cpp.py", fillcolor="#e5e7eb"];
+    catalog [label="include/mim/plug/x86_isel/catalog.h\n(checked in: admitted opcodes\n+ llvm-mca costs)"];
+    axioms [label="src/mim/plug/x86/x86.mim\n(axioms)"];
+    rules [label="src/mim/plug/x86_isel/x86_isel.mim\n(rules + facts + opcodes)"];
+    gen [label="x86_isel.gen (mach::Gen)\nchecks, derives", fillcolor="#e5e7eb", URL="\ref mim::plug::mach::Gen"];
+    isel [label="build/include/mim/plug/x86/isel_rules.h", fillcolor="white"];
+    insn [label="build/include/mim/plug/x86/insn_table.h", fillcolor="white"];
+
+    td -> td2cpp -> catalog;
+    catalog -> gen [label="looked up by name"];
+    axioms -> gen;
+    rules -> gen;
+    gen -> isel;
+    gen -> insn;
+}
+@enddot
 
 - `x86.mim` declares the instructions as typed axioms (see [Instructions as Axioms](#backend_insns)).
 - `x86_isel.mim` says how to select them (rules) and what the backend must know about them (facts), including the LLVM opcode that each one prints as.
