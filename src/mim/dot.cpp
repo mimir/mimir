@@ -295,7 +295,7 @@ void Nest::dot(std::ostream& os, DotConfig cfg) const {
 
 void Nest::Node::dot(fe::Tab tab, std::ostream& os) const {
     std::string s;
-    for (const auto& scc : topo_) {
+    for (const auto& scc : topo()) {
         s += '[';
         for (auto sep = ""s; auto n : *scc) {
             s += sep + n->name();

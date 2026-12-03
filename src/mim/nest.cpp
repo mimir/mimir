@@ -219,8 +219,8 @@ uint32_t Nest::Node::tarjan(uint32_t i, Stack& stack) {
     }
 
     if (this->idx_ == this->low_) {
-        inest_->topo_.emplace_front(std::make_unique<SCC>());
-        SCC* scc = inest_->topo_.front().get();
+        inest_->reverse_topo_.emplace_back(std::make_unique<SCC>());
+        SCC* scc = inest_->reverse_topo_.back().get();
         Node* node;
         int num = 0;
         do {
