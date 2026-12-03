@@ -1083,17 +1083,9 @@ std::string sig(const Table& t, u32 n, const std::vector<Table::Meta>& metas, bo
     return res + ")";
 }
 
-/// The innermost Pi of the type of the instruction @p axm, whose domain are its operands.
-const Pi* innermost(const Axm* axm) {
-    auto pi = axm->type()->as<Pi>();
-    while (auto codom = pi->codom()->isa<Pi>())
-        pi = codom;
-    return pi;
-}
-
 /// The number of operands and of results of the instruction @p axm.
 std::pair<size_t, size_t> arity(const Axm* axm) {
-    auto pi = innermost(axm);
+    auto pi = axm->innermost_pi();
     return {pi->dom()->num_projs(), pi->codom()->num_projs()};
 }
 
@@ -1253,7 +1245,7 @@ void derive(const Gen& gen, FactTables& t) {
         auto rows = std::span(i, std::find_if(i, t.opcodes.end(), [&](const OpcodeRow& r) { return r.axm != axm; }));
         i += rows.size();
 
-        auto dom      = innermost(axm)->dom();
+        auto dom      = axm->innermost_pi()->dom();
         auto n        = dom->num_projs();
         auto flags_at = [&](size_t j) { return Axm::isa<mach::Flags>(dom->proj(n, j)) != nullptr; };
         auto keeps    = true;
@@ -1321,7 +1313,7 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
         if (op->tied >= 0) {
             auto tied = facts ? facts->tied : s8(-1);
             if (!ties(form)) tied = -1;
-            if (mim_operand(innermost(row.axm)->dom(), op->tied) != tied)
+            if (mim_operand(row.axm->innermost_pi()->dom(), op->tied) != tied)
                 fail(op->name, std::format("ties its result to input {}, unlike the facts", op->tied));
         }
         if (form == "rr" && facts && facts->commutes && !op->is(OpcodeFlags::Commutes))
