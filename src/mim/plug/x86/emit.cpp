@@ -72,7 +72,7 @@ using Operand = std::variant<size_t, std::string>;
 u64 width(const Def* type) {
     if (auto w = math::isa_f(type)) return *w;
     if (auto spill = Axm::isa<mach::Spill>(type)) return width(spill->arg());
-    return std::bit_ceil(std::max<u64>(Idx::expect_bitwidth(type, "an integer"), 8));
+    return mach::reg_width_bits(Idx::expect_bitwidth(type, "an integer"));
 }
 
 /// Writes one function in AT&T syntax.
@@ -151,18 +151,7 @@ private:
 
 template<size_t N>
 std::array<const mach::Opcode*, N> Emitter::opcodes(flags_t id, std::string_view form, u64 w) const {
-    auto res   = std::array<const mach::Opcode*, N>{};
-    auto row   = mach::lookup(insn::opcodes, id, form);
-    auto names = row ? (*row)[w] : std::string_view();
-    auto i     = size_t(0);
-    for (auto name : names | std::views::split('+'))
-        if (i != N) res[i++] = mach::lookup(insn::catalog, std::string_view(name));
-    if (names.empty() || i != N || std::ranges::contains(res, nullptr))
-        fun()
-            ->blame("{} backend: `x86_isel.facts.opcodes` has no {} opcodes in the form `{}` at {} bits for `{}`",
-                    backend(), N, form, w, fun()->world().annex(id))
-            .bail();
-    return res;
+    return mach::Emitter::opcodes<N>(insn::opcodes, insn::catalog, id, form, w);
 }
 
 void Emitter::print(const mach::Opcode& op, std::initializer_list<Operand> ops) {
@@ -455,7 +444,7 @@ void Emitter::unary(flags_t id, std::string_view form, Operand src, u64 ws, cons
 }
 
 void Emitter::step(const App* app) {
-    if (Axm::isa<mach::sched>(app)) return insn(app->proj(2, 1), Target::sched_insn(app), app->arg());
+    if (Axm::isa<mach::sched>(app)) return insn(Target::sched_res(app), Target::sched_insn(app), app->arg());
 
     if (auto op = Axm::isa<rm>(app)) {
         auto [_, a, p] = app->args<3>();

@@ -1224,6 +1224,62 @@ std::optional<u64> mem_bits(std::string_view kind) {
 
 bool is_flags(std::string_view reg) { return reg == "EFLAGS" || reg == "NZCV"; }
 
+bool has(std::string_view list, auto pred) { return std::ranges::any_of(words(list), pred); }
+
+/// Can a single opcode in the form @p form tie its result to an operand?
+bool ties(std::string_view form) { return form.starts_with("rr") || form.starts_with("ri") || form.starts_with("rm"); }
+
+/// The Mim operand index of the @p llvm-th operand of @p dom, skipping the implicit `mach.Flags` operands.
+s8 mim_operand(const Def* dom, s8 llvm) {
+    auto n = dom->num_projs();
+    for (size_t m = 0, k = 0; m != n; ++m)
+        if (!Axm::isa<mach::Flags>(dom->proj(n, m)) && k++ == size_t(llvm)) return s8(m);
+    return -1;
+}
+
+/// Adds to the facts what the single opcodes of an instruction's rows in `opcodes` say: the tie of one in a form that
+/// `ties`, that a binary tied one commutes if each in the form `rr` does, and `keeps_flags` if no opcode of any row
+/// defines the flags.
+void derive(const Gen& gen, FactTables& t) {
+    auto catalog = gen.catalog();
+    for (auto i = t.opcodes.begin(); i != t.opcodes.end();) {
+        auto axm = i->axm;
+        // `read_facts` sorts the rows by base, so one instruction's rows are contiguous.
+        auto rows = std::span(i, std::find_if(i, t.opcodes.end(), [&](const OpcodeRow& r) { return r.axm != axm; }));
+        i += rows.size();
+
+        auto dom      = innermost(axm)->dom();
+        auto n        = dom->num_projs();
+        auto flags_at = [&](size_t j) { return Axm::isa<mach::Flags>(dom->proj(n, j)) != nullptr; };
+        auto keeps    = true;
+        auto rr       = false;
+        auto commutes = true;
+        auto tied     = s8(-1);
+        for (const auto& row : rows)
+            for (const auto& names : row.names) {
+                if (names.empty()) continue;
+                for (auto name : parts(names))
+                    if (auto op = lookup(catalog.opcodes, name); op && has(op->defs, is_flags)) keeps = false;
+                auto op = mach::lookup(catalog.opcodes, std::string_view(names));
+                if (!op) continue;
+                if (row.form == "rr") {
+                    rr = true;
+                    commutes &= op->is(OpcodeFlags::Commutes);
+                }
+                if (tied < 0 && op->tied >= 0 && ties(row.form)) tied = mim_operand(dom, op->tied);
+            }
+
+        auto f = std::ranges::find(t.facts, axm->base(), &Facts::base);
+        if (f == t.facts.end()) {
+            if (!keeps && tied < 0) continue;
+            f = t.facts.insert(std::ranges::upper_bound(t.facts, axm->base(), {}, &Facts::base), {axm->base()});
+        }
+        f->keeps_flags |= keeps;
+        if (f->tied < 0) f->tied = tied;
+        f->commutes |= rr && commutes && f->tied >= 0 && n == 2 && !flags_at(0) && !flags_at(1);
+    }
+}
+
 /// Checks the opcodes of @p row against the Catalog and a single one also against the facts of its instruction.
 void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
     auto catalog = gen.catalog();
@@ -1253,18 +1309,14 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
             ins.emplace_back(k);
             regs.emplace_back(k);
         }
-        auto has  = [](std::string_view list, auto pred) { return std::ranges::any_of(words(list), pred); };
         auto form = std::string_view(row.form);
 
         if (facts && facts->keeps_flags && has(op->defs, is_flags))
             fail(op->name, "clobbers the flags, which `keeps_flags` says it leaves alone");
         if (op->tied >= 0) {
-            int tied = facts ? facts->tied : -1;
-            // `mach.Flags` operands are implicit in LLVM.
-            for (auto dom = innermost(row.axm)->dom(); auto i : std::views::iota(0, std::max(tied, 0)))
-                if (Axm::isa<mach::Flags>(dom->proj(dom->num_projs(), size_t(i)))) --tied;
-            if (!form.starts_with("rr") && !form.starts_with("ri") && !form.starts_with("rm")) tied = -1;
-            if (tied != op->tied)
+            auto tied = facts ? facts->tied : s8(-1);
+            if (!ties(form)) tied = -1;
+            if (mim_operand(innermost(row.axm)->dom(), op->tied) != tied)
                 fail(op->name, std::format("ties its result to input {}, unlike the facts", op->tied));
         }
         if (form == "rr" && facts && facts->commutes && !op->is(OpcodeFlags::Commutes))
@@ -1415,6 +1467,7 @@ void mim_mach_gen(Gen& gen) {
         facts.opcodes.front()
             .entry->blame("{}: the table `opcodes` needs a catalog of LLVM's opcodes", gen.isel())
             .bail();
+    derive(gen, facts);
     for (const auto& row : facts.opcodes)
         check(gen, facts, row);
     if (auto name = arg_value(gen.args(), "facts")) {

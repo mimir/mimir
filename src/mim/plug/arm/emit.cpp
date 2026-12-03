@@ -43,9 +43,6 @@ u64 width(const Def* type) {
     return Idx::expect_bitwidth(type, "an integer");
 }
 
-/// The width of the register row of `arm_isel.facts.opcodes` for a value @p w bits wide.
-u64 row(u64 w) { return std::bit_ceil(std::max<u64>(w, 8)); }
-
 /// An immediate or a condition code.
 struct Imm {
     u64 val;
@@ -151,18 +148,7 @@ private:
 
 template<size_t N>
 std::array<const mach::Opcode*, N> Emitter::opcodes(flags_t id, std::string_view form, u64 w) const {
-    auto res   = std::array<const mach::Opcode*, N>{};
-    auto r     = mach::lookup(insn::opcodes, id, form);
-    auto names = r ? (*r)[row(w)] : std::string_view();
-    auto i     = size_t(0);
-    for (auto name : names | std::views::split('+'))
-        if (i != N) res[i++] = mach::lookup(insn::catalog, std::string_view(name));
-    if (names.empty() || i != N || std::ranges::contains(res, nullptr))
-        fun()
-            ->blame("{} backend: `arm_isel.facts.opcodes` has no {} opcodes in the form `{}` at {} bits for `{}`",
-                    backend(), N, form, w, fun()->world().annex(id))
-            .bail();
-    return res;
+    return mach::Emitter::opcodes<N>(insn::opcodes, insn::catalog, id, form, w);
 }
 
 void Emitter::print(const mach::Opcode& op, fe::View<Operand> os) {
@@ -272,7 +258,8 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto ws = Idx::expect_bitwidth(x->type(), "an integer");
         auto wd = width(res->type());
         if (ws == 64) return move(Reg{def_reg(res)}, Reg{use_reg(x)});
-        print(opcode(id, std::format("bf{}", row(wd)), ws), {def_reg(res), use_reg(x), imm(0), imm(ws - 1)});
+        print(opcode(id, std::format("bf{}", mach::reg_width_bits(wd)), ws),
+              {def_reg(res), use_reg(x), imm(0), imm(ws - 1)});
     } else if (id == Annex::Base<zero>) {
         auto w  = Idx::expect_bitwidth(x->type(), "an integer");
         auto rd = def_reg(res);
@@ -335,7 +322,7 @@ void Emitter::fmov_imm(size_t dst, const Def* lit) {
 }
 
 void Emitter::step(const App* app) {
-    if (Axm::isa<mach::sched>(app)) return insn(app->proj(2, 1), Target::sched_insn(app), app->arg());
+    if (Axm::isa<mach::sched>(app)) return insn(Target::sched_res(app), Target::sched_insn(app), app->arg());
 
     if (Axm::isa<load>(app) || Axm::isa<fload>(app)) {
         auto [_, p] = app->args<2>();

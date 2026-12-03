@@ -178,20 +178,17 @@ void Colorer::add(const Def* v) {
 
 /// Values are added in an order that respects dominance, which is the reverse of a PEO.
 void Colorer::nodes() {
-    auto used = DefSet();
-    for_each_use(live_, [&](const Def* u) { used.emplace(u); });
-
     for (const auto& block : live_.blocks()) {
         ++num_points_;
         for (auto x : live_.params(block))
-            if (is_value(x) && used.contains(x)) add(x);
+            if (is_value(x) && live_.is_read(x)) add(x);
         for (auto insn : block.insns) {
             ++num_points_;
             auto implied = DefSet();
             for (auto [j, _] : target_.constraint(insn).results)
                 implied.emplace(Target::result(insn, j));
             for (auto d : live_.defs(insn))
-                if (is_value(d) && (used.contains(d) || implied.contains(d))) add(d);
+                if (is_value(d) && (live_.is_read(d) || implied.contains(d))) add(d);
         }
     }
 }

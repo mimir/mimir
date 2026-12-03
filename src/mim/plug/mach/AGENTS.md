@@ -1,6 +1,6 @@
 # mach
 
-- The plugin `mach` is everything target-independent of the native backends `x86` and `arm`: the axioms `Flags`, `Spill`, `in`, `sched`, `slot`, `load`, `store`, `spill`, `reload`, the float format checks `fpe`/`fok`, the float rule types and the families `farith`/`funary`, the addresses `Addr`/`addr`/`index`, the isel guard `lit`, and the phases `libcall`, `legalize`, `schedule`, `close`, `regalloc`, `spilling`, `constrain`, and `live`; besides `Liveness`, `ISel`, the bases `Emitter`/`AsmEmit`, `mach::Gen`, and `mach::Target`.
+- The plugin `mach` is everything target-independent of the native backends `x86` and `arm`: the axioms `Flags`, `Spill`, `in`, `sched`, `flagged`, `slot`, `load`, `store`, `spill`, `reload`, the float format checks `fpe`/`fok`, the float rule types and the families `farith`/`funary`, the addresses `Addr`/`addr`/`index`, the isel guard `lit`, and the phases `libcall`, `legalize`, `schedule`, `close`, `regalloc`, `peephole`, `spilling`, `constrain`, and `live`; besides `Liveness`, `ISel`, the bases `Emitter`/`AsmEmit`, `mach::Gen`, and `mach::Target`.
 - Its code sees `core`, `mem`, and `mach` directly; there is no flag table of annexes in the Target.
   A backend's Target only adds its instructions (`is_machine_insn`, `is_mem_insn`, `is_removable`), the negation of its condition codes (`negate_cc`), its register file, ABI, `constraint`, `untie`, `fits_imm`, and `fits_mask`.
 - Plugins never link each other, so whatever a backend derives from or instantiates is header-only, and the longer parts are compiled once into `libmim_mach` and reached via `GET_FUN_PTR`, as `ll::Emitter` does: `mim_mach_emit` (the control flow behind `Emitter::emit`, which owns the `Liveness`), `mim_mach_isel` (the factory behind `hook_isel`), and `mim_mach_gen` (behind `<backend>_isel.gen`, which needs `core`/`math`/`refly`; it also writes the backend's machine facts from its isel plugin's family `facts` to `insn_table.h`, see `facts.h`).
@@ -20,13 +20,15 @@
   x86 covers it as the non-terminals `Base`/`Index`/`Addr` independently of its consumer; `arm` matches it inside each load and store rule, since what AArch64 encodes depends on the access size.
 - A guard atom of the backend's plugin (`arm.disp`) is a runtime guard: `gen` turns the meta variables it mentions into `Want::Lit` and writes it as `rules::Rewrite::check`, which `ISel::append` builds on the matched literals and keeps the match only if the backend's normalizer yields `tt`.
   `imm` and `lit` stay compile-time wants, since `fits_imm` needs no term.
+- `Liveness::readers(v)` is the backend's use list: every instruction or terminator of the function that reads the value `v`, through `in`, views, argument tuples, and conditions; `UseMap` (`use.h`) answers the same one level lower, per operand.
+  Ask it instead of scanning `uses`/`term_uses`.
 - After `legalize`, no `core.Ptr` is left: pointers are `I64` and memory goes through `load`/`store`, which isel must replace (`Target::is_lowered`).
 - After `mach.close`, every join is closed over its values, and every other block has a single predecessor and is nested in it, so liveness is one sweep over each tree of nested blocks; don't build analyses that propagate values across jumps.
   `mach.close` is the one place that computes liveness to a fixed point; a later phase that adds blocks must keep them closed or give them a single predecessor.
   It also splits a join's tuple parameters into values and lets a return continuation forward its live-ins to a closed block, so a value's life, and with it the restriction to callee-saved registers, ends at the call.
 - The backend compiles function by function, where a function is a closed `Cn` with a body; a block that can still return refers to the return continuation and stays nested in its function, so only a block that never returns may be closed and thus a function of its own, like a `[[noreturn]]` function in C.
-  `FunPhase` visits the functions in reverse `Nest::pre_order`, so callees come first; `AsmEmit` emits them in that order too, so a caller finds the `param_regs` of a known callee already emitted.
-  `known()` takes the Nest of all closed functions once per phase, since recursion through another closed function also disqualifies a function.
+  `FunPhase` takes one `Nest(world, Nest::Place::Early)`, whose root has exactly the closed mutables as children, and visits the functions in reverse `reverse_topo()` order, so callees come first; `AsmEmit` emits them in that order too, so a caller finds the `param_regs` of a known callee already emitted.
+  A function's sibling SCC in that Nest also decides `known()`, since recursion through another closed function also disqualifies a function; a `UseMap` of the World finds the uses other than as a callee.
   `Liveness` stops at any other closed block and orders the blocks by `Nest(fun, Nest::Place::Late)`, the function as it is now, so a phase that replaces or adds blocks inside a function needs no bookkeeping.
   A jump to another function or to a bodyless `Cn` passes its arguments like a call, drops the frame (`Emitter::leave`), and jumps to the symbol.
 - A function that is neither external nor recursive and is only ever called or jumped to (`known()`) has no ABI but a `Conv`: `mach.regalloc` colors it without argument-register preferences, and its callers, spilled and colored after it, pass its arguments in its `param_regs` and keep values across a call of it in any register outside its clobber set.
@@ -40,7 +42,7 @@
 Each step below stands on its own:
 
 1. Done: `mach::Emitter::insn` tracks the flags for every backend; a `mach.Flags` operand is a use and a `mach.Flags` result a definition, so the one per-instruction fact is `Constraint::clobbers_flags`.
-   x86 and arm state it in the tables `x86_isel.facts.keeps_flags` and `arm_isel.facts.keeps_flags`, which `gen` checks against the catalog's `EFLAGS`/`NZCV` (see *Pattern Database* in `../x86/AGENTS.md`).
+   `gen` derives it from the catalog's `EFLAGS`/`NZCV` for an instruction with `opcodes`; the tables `x86_isel.facts.keeps_flags` and `arm_isel.facts.keeps_flags` add the rest (see *Pattern Database* in `../x86/AGENTS.md`).
 2. Done: an unscheduled condition (`Target::is_cond`, an App of the backend on a `mach.Flags`) is the condition of a branch and no instruction, like `in`/`zext`.
    `mach.schedule` leaves a branch's condition unscheduled and puts only its other uses on the chain (`setcc`/`cset`), so liveness, spilling, coloring, layout, and `emit` see the branch use its flags without special cases.
    `negate_cc` stays virtual, since `^1` is no rule (SPARC negates with `^8`); `is_flags` is structural in `mach`.
@@ -54,5 +56,8 @@ Each step below stands on its own:
 4. Done: where the flags stay live across an instruction that clobbers them, the flags pass of spilling takes `Target::keep_flags`, an equivalent that leaves them alone (x86: `add` as `add3`, a `lea`), while isel keeps picking the clobbering form (`lit/x86/emit_flags_lea.mim`).
    It is a hook of its own rather than part of `untie`, which only `mach.constrain` calls, after the flags pass decided; a twin only drops constraints, so the later phases need not know; without one, step 3 recomputes the flag setter.
    arm needs none, since its arithmetic leaves the flags alone.
-5. Later, flag-producing variants only where a reader exists (`subf`/`andf: … → [Idx s, Flags]`, like arm's `subs`), guarded by a hand-written table of the conditions valid after each; this is the `sub`+`cmp` fusion open in `../x86/AGENTS.md`.
-   Typing every instruction as `[Flags, Idx s]` is rejected: nearly every x86 ALU instruction would carry an unread `Flags`, and one `Flags` type cannot say which conditions are valid.
+5. Done for x86: `mach.peephole`, an `RWPhase` after `regalloc`, drops a flag setter whose readers may read the flags of the clobbering instruction right before it (`Target::shares_flags`) and turns that instruction into `sched (flagged f) m x`, which yields `[C, Flags]`; LLVM does the same late (`X86InstrInfo::optimizeCompareInstr`).
+   It only fuses within a block, compares operands through the parameters of a block with one predecessor (`Peephole::origin`), and keeps a setter whose producer's value nothing else reads, as that value has no register; `Target::sched_insn`/`sched_res` see through `flagged`, so the emitters print `f`.
+   With `shares_flags` false, it leaves the assembly of all lit/extra `.mim` byte-identical up to gid-suffixed labels.
+   Typing every instruction as `[Flags, Idx s]` from isel on is rejected: nearly every x86 ALU instruction would carry an unread `Flags`, and isel, scheduling, and spilling would all have to handle it for a gain of one µop per fused pair.
+   Giving the flags per-flag Boolean semantics is rejected too: normalizing a reader would turn `cc.l (sub (a, b))` back into `icmp.sl (a, b)` and undo isel.

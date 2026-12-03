@@ -13,6 +13,7 @@ add_mim_plugin(mach
         liveness.cpp
         mach.cpp
         normalizers.cpp
+        peephole.cpp
         schedule.cpp
         spilling.cpp
         subst.cpp

@@ -11,6 +11,7 @@
 namespace mim::plug::x86 {
 
 using mach::encoding;
+using mach::reg_width;
 
 constexpr size_t Num_Regs = Annex::num<reg>();
 constexpr size_t Num_Xmm  = Annex::num<xmm>();
@@ -24,9 +25,6 @@ constexpr std::array<size_t, 6> Arg_Regs = {
 // clang-format on
 constexpr std::array<bool, Num_Regs> Caller_Saved = {1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0};
 constexpr bool reserved(size_t r) { return r == encoding(reg::rsp) || r == encoding(reg::rbp); }
-
-/// Width of the register holding an `Idx size`.
-inline u64 reg_width(nat_t size) { return std::bit_ceil(std::max<u64>(Idx::size2bitwidth(size), 8)); }
 
 inline bool fits_i32(s64 x) { return INT32_MIN <= x && x <= INT32_MAX; }
 

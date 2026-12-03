@@ -117,6 +117,35 @@ const App* Target::keep_flags(const App* insn) const {
     return w.call<mach::sched>(w.app(w.annex<add3>(), f->as<App>()->arg()), m, insn->arg())->as<App>();
 }
 
+bool Target::shares_flags(const App* producer,
+                          fe::View<const Def*> producer_ops,
+                          const App* setter,
+                          fe::View<const Def*> setter_ops,
+                          fe::View<const Def*> readers) const {
+    auto p = std::get<0>(Axm::get(sched_insn(producer)));
+    auto s = std::get<0>(Axm::get(sched_insn(setter)));
+    if (!p || !s) return false;
+    auto x = sched_res(producer);
+    // An 8- or 16-bit instruction is emitted at 32 bits, whose flags see the undefined upper bits.
+    if (auto w = Idx::size2bitwidth(Idx::isa(x->type())); w != 32 && w != 64) return false;
+    if (setter_ops.size() != 2 || setter_ops[0]->type() != x->type()) return false;
+    auto a = setter_ops[0], b = setter_ops[1];
+
+    auto pid = p->base();
+    if (s->base() == Annex::Base<cmp>)
+        return pid == Annex::Base<sub> && producer_ops.size() == 2 && a == producer_ops[0] && b == producer_ops[1];
+    if (s->base() != Annex::Base<test> || a != x || b != x) return false;
+    if (pid == Annex::Base<and_> || pid == Annex::Base<or_> || pid == Annex::Base<xor_>) return true;
+    if (pid != Annex::Base<add> && pid != Annex::Base<sub> && !is_step(pid)) return false;
+    // OF and CF are the carry and overflow of the arithmetic, not 0 as after `test`.
+    return std::ranges::all_of(readers, [](const Def* r) {
+        auto axm = std::get<0>(Axm::get(r));
+        if (!axm || (axm->base() != Annex::Base<cc> && axm->base() != Annex::Base<cmovcc>)) return false;
+        auto is = [axm](cc c) { return axm->sub() == Annex::flags2sub(Annex::flags(c)); };
+        return is(cc::e) || is(cc::ne) || is(cc::s) || is(cc::ns) || is(cc::p) || is(cc::np);
+    });
+}
+
 bool Target::is_removable(const App* insn) const {
     return mach::Target::is_removable(insn) || Axm::isa<load>(insn) || Axm::isa<fload>(insn) || Axm::isa<rm>(insn)
         || Axm::isa<rm1>(insn);

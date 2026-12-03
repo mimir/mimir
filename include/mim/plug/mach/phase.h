@@ -1,10 +1,11 @@
 #pragma once
 
-#include <ranges>
+#include <algorithm>
 
 #include <mim/driver.h>
 #include <mim/nest.h>
 #include <mim/phase.h>
+#include <mim/use.h>
 #include <mim/world.h>
 
 #include "mim/plug/mach/target.h"
@@ -19,26 +20,7 @@ void hook(Flags2Phases& phases) {
     });
 }
 
-/// The closed `Cn`s with a body that get a convention of their own instead of the ABI.
-/// Such a function is neither external nor recursive, and only ever called or jumped to.
-/// Recursion also counts through other closed functions, so it takes the Nest of all of them.
-inline LamSet known(World& world, fe::View<Def*> funs, const Nest& nest) {
-    struct Unknowns : Analysis {
-        Unknowns(World& world)
-            : Analysis(world, "unknowns") {
-            find_unknowns();
-        }
-        void unknown(Lam* lam) final { lams.emplace(lam); }
-        LamSet lams;
-    } unknowns(world);
-    auto res = LamSet();
-    for (auto fun : funs)
-        if (auto lam = fun->as<Lam>(); !unknowns.lams.contains(lam) && !nest[lam]->is_recursive()) res.emplace(lam);
-    return res;
-}
-
-/// Visits the closed `Cn`s with a body of a scheduled World for one Target, each before the ones that call or jump to
-/// it.
+/// Visits the closed `Cn`s with a body of a scheduled World, each before the ones that call or jump to it.
 class FunPhase : public Phase {
 public:
     FunPhase(World& world, flags_t annex, const Target& target)
@@ -48,25 +30,34 @@ public:
     const Target& target() const { return target_; }
     /// The arguments `-X <backend>:<arg>` of the Target's backend plugin.
     const fe::Vector<std::string>& target_args() { return driver().args(target_.name()); }
-    /// The functions with a convention of their own, see mach::known.
+    /// The functions with a convention of their own: neither external nor recursive, and only ever called or jumped to.
     const LamSet& known() const { return known_; }
+    const auto& uses() const { return uses_; }
 
 protected:
     virtual void visit(Lam*) = 0;
     void start() override {
-        auto funs = fe::Vector<Def*>();
-        world().for_each<Lam>(true, [&](Lam* lam) {
-            if (Lam::isa_mut_cn(lam)) funs.emplace_back(lam);
-        });
-        auto nest = Nest(world(), funs, false, Nest::Place::Late);
-        known_    = mach::known(world(), funs, nest);
-        for (auto node : nest.pre_order() | std::views::reverse)
-            if (auto lam = node->mut()->isa<Lam>(); lam && lam->is_closed() && lam->is_set() && Lam::isa_mut_cn(lam))
-                visit(lam);
+        auto nest = Nest(world(), Nest::Place::Early);
+        uses_     = UseMap(world());
+        auto funs = fe::Vector<Lam*>();
+        for (const auto& scc : nest.root()->reverse_topo()) {
+            for (auto node : *scc) {
+                if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set()) {
+                    funs.emplace_back(lam);
+                    if (lam->is_rewritable() && !node->is_recursive()
+                        && std::ranges::all_of(uses().uses(lam),
+                                               [](Use use) { return use->isa<App>() && use.index() == 0; }))
+                        known_.emplace(lam);
+                }
+            }
+        }
+        for (auto fun : funs)
+            visit(fun);
     }
 
 private:
     const Target& target_;
+    UseMap uses_;
     LamSet known_;
 };
 

@@ -49,14 +49,8 @@ u64 wide(u64 w) { return std::max<u64>(w, 32); }
 /// The cost of the opcodes that `x86.emit` prints for @p insn, which isel sees before it knows immediates.
 u32 Gen::cost(const App* insn, size_t arch) const {
     auto base  = insn->axm()->base();
-    auto names = [&](flags_t b, std::string_view form, u64 w) {
-        auto res = opcodes(b, form, w);
-        if (res.empty())
-            insn->blame("{}: `x86_isel.facts.opcodes` has no form `{}` at {} bits for `{}`", isel(), form, w, insn)
-                .bail();
-        return res;
-    };
-    auto of = [&](std::string_view form, u64 w) { return opcode_cost(names(base, form, w), arch); };
+    auto names = [&](flags_t b, std::string_view form, u64 w) { return opcodes_or_bail(insn, b, form, w); };
+    auto of    = [&](std::string_view form, u64 w) { return opcode_cost(names(base, form, w), arch); };
     // A marked operand becomes an immediate where isel finds a literal that fits, one under `log2` always.
     auto either = [&](flags_t id, std::string_view reg, std::string_view imm, u64 w, const Def* b) {
         if (Lit::isa(b) || Axm::isa<log2>(b)) return opcode_cost(names(id, imm, w), arch);

@@ -9,6 +9,7 @@
 #include "mim/plug/mach/isel.h"
 #include "mim/plug/mach/legalize.h"
 #include "mim/plug/mach/libcall.h"
+#include "mim/plug/mach/peephole.h"
 #include "mim/plug/mach/regalloc.h"
 #include "mim/plug/mach/schedule.h"
 
@@ -23,6 +24,7 @@ static void reg_phases(Flags2Phases& phases) {
     hook<spilling, Spilling>(phases);
     hook<constrain, Constrain>(phases);
     hook<regalloc, RegAlloc>(phases);
+    hook<peephole, Peephole>(phases);
     hook<live, Live>(phases);
 }
 

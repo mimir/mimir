@@ -7,8 +7,8 @@
 
 namespace mim::plug::mach {
 
-Liveness::Liveness(const FunPhase& phase, Lam* fun, bool solve)
-    : target_(&phase.target()) {
+Liveness::Liveness(const Target& target, Lam* fun, bool solve)
+    : target_(&target) {
     if (!fun->is_closed()) fun->blame("{} backend: `{}` is no closed function", target_->name(), fun).bail();
     auto reach = LamSet{fun};
     for (auto todo = fe::Vector<Lam*>{fun}; !todo.empty();) {
@@ -25,8 +25,8 @@ Liveness::Liveness(const FunPhase& phase, Lam* fun, bool solve)
     assert(blocks_.size() == reach.size());
     for (size_t i = 0; i != blocks_.size(); ++i)
         chain(i, fun);
-    for (auto& block : blocks_)
-        values(block);
+    for (size_t i = 0; i != blocks_.size(); ++i)
+        values(i);
 
     // A block with live-ins comes after the one block that jumps to it, so one backward pass is exact.
     for (bool todo = true; todo; todo &= solve) {
@@ -113,8 +113,9 @@ void Liveness::values(const Def* def, DefVec& res, DefSet& done) const {
     }
 }
 
-void Liveness::values(Block& block) {
-    auto run = [this](auto... defs) {
+void Liveness::values(size_t b) {
+    auto& block = blocks_[b];
+    auto run    = [this](auto... defs) {
         auto res  = DefVec();
         auto done = DefSet();
         (values(defs, res, done), ...);
@@ -122,11 +123,16 @@ void Liveness::values(Block& block) {
     };
 
     block.params = run(block.lam->var());
-    for (auto insn : block.insns) {
+    for (size_t i = 0, e = block.insns.size(); i != e; ++i) {
+        auto insn = block.insns[i];
         block.defs.emplace_back(run(insn));
         block.uses.emplace_back(run(insn->callee(), insn->arg()));
+        for (auto u : block.uses.back())
+            readers_[u].emplace_back(b, i);
     }
     block.term_uses = run(block.lam->body());
+    for (auto u : block.term_uses)
+        readers_[u].emplace_back(b, npos);
 }
 
 bool Liveness::flow(Block& block) {

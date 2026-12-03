@@ -33,6 +33,13 @@ public:
     const App* untie(const App* insn, const DefSet& after, const Def* phi) const final;
     /// An `add` as an `add3`.
     const App* keep_flags(const App* insn) const final;
+    /// `test (x, x)` after the 32- or 64-bit `and`, `or`, or `xor` that yields `x`, `cmp (a, b)` after `sub (a, b)`,
+    /// and `test (x, x)` after the `add`, `sub`, `inc`, or `dec` that yields `x` for readers of ZF, SF, and PF only.
+    bool shares_flags(const App* producer,
+                      fe::View<const Def*> producer_ops,
+                      const App* setter,
+                      fe::View<const Def*> setter_ops,
+                      fe::View<const Def*> readers) const final;
     /// A literal that fits a sign-extended 32-bit immediate.
     bool fits_imm(const Def* lit) const final { return x86::fits_imm(lit); }
     bool is_removable(const App* insn) const final;
