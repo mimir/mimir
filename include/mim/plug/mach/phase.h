@@ -25,8 +25,7 @@ class FunPhase : public Phase {
 public:
     FunPhase(World& world, flags_t annex, const Target& target)
         : Phase(world, annex)
-        , target_(target)
-        , uses_(world) {}
+        , target_(target) {}
 
     const Target& target() const { return target_; }
     /// The arguments `-X <backend>:<arg>` of the Target's backend plugin.
@@ -39,6 +38,7 @@ protected:
     virtual void visit(Lam*) = 0;
     void start() override {
         auto nest = Nest(world(), Nest::Place::Early);
+        uses_     = UseMap(world());
         auto funs = fe::Vector<Lam*>();
         for (const auto& scc : nest.root()->reverse_topo()) {
             for (auto node : *scc) {
