@@ -131,8 +131,8 @@ public:
             return *scc_;
         }
         /// The SCCs of the children() in topological order: an SCC comes before the ones it depends on.
-        auto topo() const { return reverse_topo_ | std::views::reverse; }
-        const auto& reverse_topo() const { return reverse_topo_; }
+        auto topo() const { return rev_topo_ | std::views::reverse; }
+        const auto& rev_topo() const { return rev_topo_; }
         ///@}
 
     private:
@@ -159,7 +159,7 @@ public:
         SiblDeps sibl_deps_;
         SiblDeps sibl_rev_deps_;
         Children children_;
-        fe::Vector<std::unique_ptr<SCC>> reverse_topo_;
+        fe::Vector<std::unique_ptr<SCC>> rev_topo_;
         const SCC* scc_   = nullptr;
         const Node* loop_ = nullptr; ///< Header of the innermost loop; one of an irreducible loop's sibling headers.
 

@@ -185,7 +185,7 @@ void Spiller::next_uses() {
 /// Only a jump back into a recursive SCC reads a distance that is not final yet, so such an SCC repeats until stable.
 bool Spiller::summarize(const Nest::Node* node) {
     auto changed = false;
-    for (const auto& scc : node->reverse_topo()) {
+    for (const auto& scc : node->rev_topo()) {
         auto recursive = (*scc->begin())->is_recursive();
         for (bool todo = true; todo;) {
             todo = false;
