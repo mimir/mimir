@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <memory>
 
 #include <mim/driver.h>
 #include <mim/nest.h>
@@ -32,32 +33,34 @@ public:
     const fe::Vector<std::string>& target_args() { return driver().args(target_.name()); }
     /// The functions with a convention of their own: neither external nor recursive, and only ever called or jumped to.
     const LamSet& known() const { return known_; }
-    const auto& uses() const { return uses_; }
+    const Uses& uses(const Def* def) const { return uses_[def]; }
+    const Nest& nest() const { return *nest_.get(); }
+    const auto& funs() const { return funs_; }
 
 protected:
     virtual void visit(Lam*) = 0;
     void start() override {
-        auto nest = Nest(world(), Nest::Place::Early);
-        uses_     = UseMap(world());
-        auto funs = fe::Vector<Lam*>();
-        for (const auto& scc : nest.root()->reverse_topo()) {
+        nest_ = std::make_unique<Nest>(world(), Nest::Place::Early);
+        uses_ = UseMap(world());
+        for (const auto& scc : nest().root()->rev_topo()) {
             for (auto node : *scc) {
                 if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set()) {
-                    funs.emplace_back(lam);
+                    funs_.emplace_back(lam);
                     if (lam->is_rewritable() && !node->is_recursive()
-                        && std::ranges::all_of(uses().uses(lam),
-                                               [](Use use) { return use->isa<App>() && use.index() == 0; }))
+                        && std::ranges::all_of(uses(lam), [](Use u) { return u->isa<App>() && u.index() == 0; }))
                         known_.emplace(lam);
                 }
             }
         }
-        for (auto fun : funs)
+        for (auto fun : funs())
             visit(fun);
     }
 
 private:
     const Target& target_;
     UseMap uses_;
+    std::unique_ptr<Nest> nest_;
+    fe::Vector<Lam*> funs_;
     LamSet known_;
 };
 

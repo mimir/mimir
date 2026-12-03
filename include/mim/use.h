@@ -53,9 +53,9 @@ public:
         if (auto uses = fe::lookup(def2uses_, def)) return *uses;
         return empty_;
     }
+    const Uses& operator[](const Def* def) const { return uses(def); }
     size_t num_uses(const Def* def) const { return uses(def).size(); }
-    /// Every Def with a use.
-    auto defs() const { return def2uses_ | std::views::keys; }
+    auto defs() const { return def2uses_ | std::views::keys; } ///< Every Def with a use.
 
 private:
     Uses empty_;
