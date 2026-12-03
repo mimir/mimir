@@ -1119,9 +1119,11 @@ FactTables read_facts(Gen& gen) {
     auto base   = gen.annexes().facts;
     if (base == 0) return res;
 
-    auto& w    = gen.world();
-    auto table = [&](sub_t i) { return w.annex(Annex::flags(Annex::flags2plugin(base), Annex::flags2tag(base), i)); };
-    auto insn  = [&](const Def* def, const Def* at) {
+    auto& w         = gen.world();
+    auto facts_base = Annex::flags(Annex::flags2plugin(base), Annex::flags2tag(base), 0);
+    auto table      = [&w, facts_base](sub_t i) { return w.annex(facts_base + i); };
+
+    auto insn = [&](const Def* def, const Def* at) {
         auto axm = def->isa<Axm>();
         if (!axm || (axm->plugin() != gen.backend_id() && axm->plugin() != Plugin_Id))
             at->blame("{}: `{}` is no instruction of `{}`", gen.isel(), def, gen.backend()).bail();
@@ -1140,30 +1142,33 @@ FactTables read_facts(Gen& gen) {
         return u8(*i);
     };
 
-    for (sub_t t = 0; t != 2; ++t)
+    for (auto f : {mach::facts::tied0, mach::facts::tied1}) {
+        auto t = Annex::flags2sub(f);
         for (auto tied = table(t); auto op : tied->projs()) {
             auto axm = insn(op, tied);
             if (t >= arity(axm).first) tied->blame("{}: `{}` has no operand {}", gen.isel(), op, t).bail();
             row(axm).tied = s8(t);
         }
-    for (auto commutes = table(2); auto op : commutes->projs())
+    }
+    for (auto commutes = table(Annex::flags2sub(mach::facts::commutes)); auto op : commutes->projs())
         row(insn(op, commutes)).commutes = true;
-    for (auto keeps = table(3); auto op : keeps->projs())
+    for (auto keeps = table(Annex::flags2sub(mach::facts::keeps_flags)); auto op : keeps->projs())
         row(insn(op, keeps)).keeps_flags = true;
-    for (sub_t t = 4; t != 6; ++t)
-        for (auto entry : table(t)->projs()) {
+    for (auto f : {mach::facts::operands, mach::facts::results}) {
+        auto kind = f == mach::facts::operands ? Fixed::Operand : Fixed::Result;
+        for (auto entry : table(Annex::flags2sub(f))->projs()) {
             auto [i, j, r]  = entry->projs<3>();
             auto axm        = insn(i, entry);
             auto [ops, res] = arity(axm);
-            auto kind       = t == 4 ? Fixed::Operand : Fixed::Result;
             fixed.emplace_back(axm->base(), kind, index(j, kind == Fixed::Operand ? ops : res, entry), u8(Lit::as(r)));
         }
-    for (auto entry : table(6)->projs()) {
+    }
+    for (auto entry : table(Annex::flags2sub(mach::facts::clobbers))->projs()) {
         auto [i, r] = entry->projs<2>();
         fixed.emplace_back(insn(i, entry)->base(), Fixed::Clobber, u8(0), u8(Lit::as(r)));
     }
 
-    for (auto entry : table(7)->projs()) {
+    for (auto entry : table(Annex::flags2sub(mach::facts::opcodes))->projs()) {
         auto [i, f, ops] = entry->projs<3>();
         auto& row        = res.opcodes.emplace_back(entry, insn(i, entry), tuple2str(f));
         for (size_t k = 0; k != 4; ++k)

@@ -183,6 +183,20 @@ anx let scale_8 = 3I2;
 ///
 axm lit: {T: *} → T → Bool, normalize_lit;
 ///
+///
+/// ## Stub Facts table
+///
+pub mod facts
+    anx let tied0       = ();
+    anx let tied1       = ();
+    anx let commutes    = ();
+    anx let keeps_flags = ();
+    anx let operands    = ();
+    anx let results     = ();
+    anx let clobbers    = ();
+    anx let opcodes     = ();
+end
+///
 /// ## Phases
 ///
 /// ### libcall
