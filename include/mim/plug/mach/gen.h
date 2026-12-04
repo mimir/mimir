@@ -79,6 +79,8 @@ public:
         if (auto f = facts(insn->axm()->base()); f && f->tied >= 0) return size_t(f->tied);
         return {};
     }
+    /// The axiom base whose tie Target::untied decides for the two-address instruction @p insn.
+    virtual flags_t tie(const App* insn) const { return insn->axm()->base(); }
     /// What the backend's `.mim` states about the instruction with the axiom base @p base, if anything.
     const Facts* facts(flags_t base) const { return mach::lookup(facts_, base); }
     /// The catalog of LLVM's opcodes that `scripts/td2cpp.py` writes for the backend, which the table `opcodes` names.
@@ -123,6 +125,8 @@ public:
     }
     /// Is @p llvm, an LLVM register name, the register with the hardware encoding @p reg at some width?
     virtual bool is_reg(u8 /*reg*/, std::string_view /*llvm*/) const { return false; }
+    /// Another encoding of the opcode @p op that the emitter may print instead, such as the VEX form of an SSE one.
+    virtual const Opcode* twin(const Opcode& /*op*/) const { return nullptr; }
     ///@}
 
     /// An entry `(insn, form, names)` of the table `opcodes` or `(insn, form, format, names)` of `vopcodes`.

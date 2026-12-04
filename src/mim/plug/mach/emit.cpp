@@ -112,20 +112,22 @@ void Emitter::parallel(Moves moves, fe::Vector<std::pair<size_t, size_t>> slot_m
             return std::ranges::none_of(moves, [&](const auto& n) { return n.second.reg == m.first; });
         });
         if (free != moves.end()) {
-            move(free->first, free->second.reg);
+            move(free->first, free->second.reg, free->second.bits);
             moves.erase(free);
             continue;
         }
         // Only cycles are left.
         auto [d, s] = moves.back();
         moves.pop_back();
+        auto next   = std::ranges::find(moves, d, [](const auto& m) { return m.second.reg; });
+        auto bits_d = next != moves.end() ? next->second.bits : 0;
         if (auto tmp = scratch(d.cls)) {
-            move(*tmp, d);
+            move(*tmp, d, bits_d);
             for (auto& [_, from] : moves)
                 if (from.reg == d) from.reg = *tmp;
-            move(d, s.reg);
+            move(d, s.reg, s.bits);
         } else {
-            swap(s.reg, d);
+            swap(s.reg, d, std::max(s.bits, bits_d));
             for (auto& [_, from] : moves)
                 if (from.reg == d)
                     from.reg = s.reg;
@@ -191,6 +193,7 @@ void Emitter::call(Lam* callee, const Def* arg) {
     auto n    = arg->num_projs();
     auto conv = params(callee);
     auto num  = pass(arg, n - 1, conv);
+    if (!conv) to_abi();
     call_insn(symbol(callee), conv ? std::nullopt : std::optional(num));
     clobber_flags();
 
@@ -284,6 +287,7 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
         // Another function or a bodyless one; this function's frame is dead from here on.
         auto conv = params(bb);
         pass(arg, target_.num_values(arg), conv);
+        if (!conv) to_abi();
         leave();
         jmp(symbol(bb));
     } else {
@@ -309,8 +313,7 @@ void Emitter::run(bool global) {
             for (auto [j, r] : target_.constraint(insn).results)
                 regs_.emplace(Target::result(insn, j), r);
     for (auto [def, _] : regs_)
-        if (target_.cls(def) == Target::Vec)
-            widest_vec_ = std::max<u64>(widest_vec_, num_lanes(def->type()) * *math::isa_f(lane(def->type())));
+        if (target_.cls(def) == Target::Vec) widest_vec_ = std::max(widest_vec_, vec_width(def->type()));
     auto used = std::array<fe::Vector<bool>, Target::Num_Classes>{};
     for (size_t c = 0; c != Target::Num_Classes; ++c)
         used[c].resize(target_.num_regs(Target::Class(c)));

@@ -309,7 +309,8 @@ let FCmp = {pe: «2; Nat»} → «2; math.F pe» → Idx (mach.fok pe 2);
 ///
 /// #### Arithmetic
 ///
-/// `farith` maps a scalar `math` operation onto the instruction at one lane, `vfarith` a `vec.zip` of it over `n` lanes.
+/// `farith` maps a scalar `math` operation onto the instruction at one lane, `vfarith` a `vec.mzip` of it over `n` lanes.
+/// A lane outside the mask is undefined, so the unmasked instruction serves any mask.
 /// Only a scalar folds a load: a packed legacy-SSE memory operand faults when unaligned.
 ///
 /// `fills b (n, pe)` holds if the `n` lanes of format `pe` have 32 or 64 bits each and `b` bits together, and `simd (n, pe)` if they fill an XMM, YMM, or ZMM register.
@@ -322,7 +323,7 @@ lam fills (b: Nat) (n: Nat, pe: «2; Nat»): Bool =
     core.bit2.and 0 (core.ncmp.e (core.nat.mul (n, w), b), core.bit2.or 0 (core.ncmp.e (w, 32), core.ncmp.e (w, 64)));
 lam simd (n: Nat, pe: «2; Nat»): Bool = core.bit2.or 0 (fills 128 (n, pe), core.bit2.or 0 (fills 256 (n, pe), fills 512 (n, pe)));
 rule farith          (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe):      op k (a, b)                => insn (a, b);
-rule vfarith (n: Nat) (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»): vec.zip (op k @pe) (a, b) when simd (n, pe) => insn (a, b);
+rule vfarith (n: Nat) (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»): vec.mzip (op k @pe) mask (a, b) when simd (n, pe) => insn (a, b);
 rule frm (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, a: math.F pe, m: mem.M 0, p: I64): let (mm, v) = mach.load (math.F pe) (m, p); (mm, op k (a, v)) => x86.rm (insn @1 @pe) (m, a, addr p);
 rule fsqrt_rm {pe: «2; Nat»} (k: Nat, m: mem.M 0, p: I64):                                 let (mm, v) = mach.load (math.F pe) (m, p); (mm, math.rt.sq k v) => x86.rm1 (x86.fsqrt @ pe) (m, addr p);
 lam vfariths (n: Nat) = (

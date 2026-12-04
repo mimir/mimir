@@ -13,6 +13,8 @@ public:
     std::optional<size_t> tied(const App* insn) const final;
     Catalog catalog() const final;
     bool is_reg(u8 reg, std::string_view llvm) const final;
+    const mach::Opcode* twin(const mach::Opcode& op) const final;
+    flags_t tie(const App* insn) const final;
 };
 
 } // namespace mim::plug::x86_isel

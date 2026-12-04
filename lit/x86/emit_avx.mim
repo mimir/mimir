@@ -1,10 +1,15 @@
 // REQUIRES: x86_64-linux
 // RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
 // RUN: %FileCheck %s --check-prefix=YMM < %t.s
+// RUN: %FileCheck %s --check-prefix=VEX < %t.s
+// RUN: %FileCheck %s --check-prefix=NOSSE < %t.s
 // RUN: %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:o=%t512.s
 // RUN: %FileCheck %s --check-prefix=ZMM < %t512.s
+// RUN: %FileCheck %s --check-prefix=VEX < %t512.s
+// RUN: %FileCheck %s --check-prefix=NOSSE < %t512.s
 // RUN: %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:vec=128 -X x86:o=%t128.s
 // RUN: %FileCheck %s --check-prefix=XMM < %t128.s
+// RUN: %FileCheck %s --check-prefix=SSE < %t128.s
 // RUN: clang %t128.s -o %t128
 // RUN: %t128 ; test $? -eq 114
 // RUN: %t128 1 2 ; test $? -eq 190
@@ -59,6 +64,15 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
 // ZMM-DAG: vaddpd %zmm{{[0-9]+}}, %zmm{{[0-9]+}}, %zmm{{[0-9]+}}
 // ZMM-DAG: vmovups %zmm{{[0-9]+}}, ({{%[a-z0-9]+}})
 // ZMM-DAG: vextractf32x4 $3, %zmm{{[0-9]+}}, %xmm{{[0-9]+}}
+
+// With AVX, the scalars are VEX-encoded too, so no legacy SSE instruction mixes with the wide ones, and C sees clean upper halves.
+// NOSSE-NOT:    {{^}}	{{(add|sub|mul|div|mov|cvt|xor|ucomi|unpck|pshuf)[a-z0-9]* .*%xmm}}
+// VEX:          vcvtsi2ss %e{{[a-z]+}}, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// VEX:          vzeroupper
+// VEX-NEXT:     {{leave|leaq}}
+
+// SSE-NOT: {{^}}	v
+// SSE-NOT: vzeroupper
 
 // XMM-DAG: addps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
 // XMM-NOT: %ymm

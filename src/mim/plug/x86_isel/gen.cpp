@@ -140,6 +140,8 @@ std::optional<size_t> Gen::tied(const App* insn) const {
     return f && f->tied == 0 ? std::optional<size_t>(1) : std::nullopt;
 }
 
+flags_t Gen::tie(const App* insn) const { return Axm::isa<x86::rm>(insn) ? x86::op(insn) : mach::Gen::tie(insn); }
+
 mach::Gen::Catalog Gen::catalog() const { return {catalog::archs, catalog::opcodes, catalog::costs, {}}; }
 
 bool Gen::is_reg(u8 reg, std::string_view llvm) const {
@@ -152,6 +154,11 @@ bool Gen::is_reg(u8 reg, std::string_view llvm) const {
     }};
     // clang-format on
     return reg < names.size() && std::ranges::contains(names[reg], llvm);
+}
+
+const mach::Opcode* Gen::twin(const mach::Opcode& op) const {
+    if (!op.predicates.contains("SSE")) return nullptr;
+    return mach::lookup(catalog::opcodes, std::format("V{}", op.name));
 }
 
 } // namespace mim::plug::x86_isel

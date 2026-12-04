@@ -58,11 +58,9 @@ u64 wide(u64 w) { return std::max<u64>(w, 32); }
 std::string xmm(size_t r) { return std::format("%xmm{}", r); }
 /// The XMM, YMM, or ZMM register @p r that holds @p w bits.
 std::string vreg(size_t r, u64 w) { return std::format("%{}mm{}", w > 256 ? 'z' : w > 128 ? 'y' : 'x', r); }
-/// The move of a whole register or slot of @p w bits; a legacy SSE one would keep the upper bits of a wider register.
-std::string_view vmov(u64 w) { return w > 128 ? "vmovups" : "movups"; }
+/// The mnemonic @p m in the VEX encoding if @p vex.
+std::string vx(bool vex, std::string_view m) { return std::format("{}{}", vex ? "v" : "", m); }
 std::string kreg(size_t r) { return std::format("%k{}", r); }
-/// The single/double suffix of a floating-point mnemonic.
-std::string_view fsz(u64 w) { return w == 64 ? "sd" : "ss"; }
 
 bool is_alu(flags_t id) {
     return id == Annex::Base<add> || id == Annex::Base<sub> || id == Annex::Base<and_> || id == Annex::Base<or_>
@@ -96,7 +94,21 @@ private:
     /// The opcode of @p id in the form @p form on operands of @p type, from `vopcodes` if is_vinsn().
     const mach::Opcode& opcode(flags_t id, std::string_view form, const Def* type) const {
         auto f = is_vinsn(id) ? mach::lane_format(type) : mach::Format{};
-        return *mach::Emitter::opcodes<1>(insn::opcodes, insn::catalog, id, form, width(type), f)[0];
+        return vex(*mach::Emitter::opcodes<1>(insn::opcodes, insn::catalog, id, form, width(type), f)[0]);
+    }
+    const Target& target() const { return static_cast<const Target&>(mach::Emitter::target()); }
+    bool vex() const { return target().vex(); }
+    /// The VEX twin of the SSE opcode @p op if vex().
+    const mach::Opcode& vex(const mach::Opcode& op) const {
+        if (vex())
+            if (auto twin = mach::lookup(insn::catalog, std::format("V{}", op.name))) return *twin;
+        return op;
+    }
+    /// The first operand of a two-address instruction @p id that yields @p dst, unless the Target unties it.
+    size_t tied(flags_t id, const Def* a, [[maybe_unused]] size_t dst) const {
+        auto r = use_reg(a);
+        assert(r == dst || target().untied(id));
+        return r;
     }
     /// Prints @p op with its outputs and then its inputs @p ops; a register's width is that of its operand kind.
     void print(const mach::Opcode& op, std::initializer_list<Operand> ops);
@@ -127,9 +139,9 @@ private:
     void insn(const Def* res, const Def* f, const Def* x);
 
     void step(const App*) final;
-    void move(Reg dst, Reg src) final;
+    void move(Reg dst, Reg src, u64 bits) final;
     /// Swaps the contents of @p a and @p b; the XMM registers have no `xchg`.
-    void swap(Reg a, Reg b) final;
+    void swap(Reg a, Reg b, u64 bits) final;
     void mov_imm(Reg dst, const Def* lit) final;
     void push_slot(size_t i) final { line("pushq {}", slot(i)); }
     void pop_slot(size_t i) final { line("popq {}", slot(i)); }
@@ -155,6 +167,13 @@ private:
     }
     void prologue(std::ostream& os) final;
     void leave() final;
+    /// Code that only knows the ABI may run legacy SSE, which stalls or depends on dirty upper halves.
+    void to_abi() final {
+        if (widest_vec() > 128) line("vzeroupper");
+    }
+    /// The move of a whole register or slot of @p w bits; a legacy SSE one would keep the upper bits of a wider
+    /// register.
+    std::string vmov(u64 w) const { return vx(vex(), w > 64 ? "movups" : w == 64 ? "movsd" : "movss"); }
 
     Emit& emit_;
     size_t sel_ = 0;
@@ -162,13 +181,20 @@ private:
 
 template<size_t N>
 std::array<const mach::Opcode*, N> Emitter::opcodes(flags_t id, std::string_view form, u64 w) const {
-    return mach::Emitter::opcodes<N>(insn::opcodes, insn::catalog, id, form, w);
+    auto res = mach::Emitter::opcodes<N>(insn::opcodes, insn::catalog, id, form, w);
+    for (auto& op : res)
+        op = &vex(*op);
+    return res;
 }
 
-void Emitter::print(const mach::Opcode& op, std::initializer_list<Operand> ops) {
+void Emitter::print(const mach::Opcode& op, std::initializer_list<Operand> list) {
+    auto kinds = mach::operands(op);
+    auto ops   = fe::Vector<Operand>(list);
+    // A VEX unary operation such as `vsqrtss` takes the upper lanes from an extra source, which reuses the result's.
+    if (ops.size() + 1 == kinds.size()) ops.insert(ops.begin() + mach::operands(op.outs).size(), ops.front());
     auto texts = fe::Vector<std::string>();
     auto i     = ops.begin();
-    for (auto [kind, _] : mach::operands(op)) {
+    for (auto [kind, _] : kinds) {
         assert(i != ops.end());
         texts.emplace_back(std::visit(
             [&](const auto& o) -> std::string {
@@ -220,9 +246,9 @@ std::string Emitter::pool(u64 lo, u64 hi) {
     return std::format("{}pool{}(%rip)", target().local_prefix(), emit_.pool(lo, hi));
 }
 
-void Emitter::move(Reg dst, Reg src) {
-    if (auto w = widest_vec(); dst.cls == Target::Vec)
-        line("{} {}, {}", w > 128 ? "vmovaps" : "movaps", vreg(src.num, w), vreg(dst.num, w));
+void Emitter::move(Reg dst, Reg src, u64 bits) {
+    if (dst.cls == Target::Vec)
+        line("{} {}, {}", vx(vex(), "movaps"), vreg(src.num, bits), vreg(dst.num, bits));
     else if (dst.cls == Target::Mask)
         line("kmovq {}, {}", kreg(src.num), kreg(dst.num));
     else
@@ -230,21 +256,20 @@ void Emitter::move(Reg dst, Reg src) {
 }
 
 /// Swaps the contents of @p a and @p b; the XMM registers have no `xchg`.
-void Emitter::swap(Reg a, Reg b) {
+void Emitter::swap(Reg a, Reg b, u64 bits) {
     if (a.cls == Target::Gpr) return line("xchgq {}, {}", name(a.num, 64), name(b.num, 64));
     if (a.cls == Target::Mask) {
         line("kxorq {}, {}, {}", kreg(b.num), kreg(a.num), kreg(a.num));
         line("kxorq {}, {}, {}", kreg(a.num), kreg(b.num), kreg(b.num));
         return line("kxorq {}, {}, {}", kreg(b.num), kreg(a.num), kreg(a.num));
     }
-    auto w = widest_vec();
-    if (w <= 128) {
+    if (!vex()) {
         line("xorps {}, {}", xmm(a.num), xmm(b.num));
         line("xorps {}, {}", xmm(b.num), xmm(a.num));
         return line("xorps {}, {}", xmm(a.num), xmm(b.num));
     }
-    auto [ra, rb] = std::pair(vreg(a.num, w), vreg(b.num, w));
-    auto xor_     = w > 256 ? "vpxorq" : "vxorps";
+    auto [ra, rb] = std::pair(vreg(a.num, bits), vreg(b.num, bits));
+    auto xor_     = bits > 256 ? "vpxorq" : "vxorps";
     line("{} {}, {}, {}", xor_, ra, rb, rb);
     line("{} {}, {}, {}", xor_, rb, ra, ra);
     line("{} {}, {}, {}", xor_, ra, rb, rb);
@@ -275,9 +300,8 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto [a, b] = x->projs<2>();
         auto w      = width(res->type());
         auto dst    = def_reg(res);
-        assert(use_reg(a) == dst);
-        if (Lit::isa(b)) return print(opcode(id, "ri", w), {dst, dst, imm(b, w)});
-        print(opcode(id, "rr", w), {dst, dst, use_reg(b)});
+        if (Lit::isa(b)) return print(opcode(id, "ri", w), {dst, tied(id, a, dst), imm(b, w)});
+        print(opcode(id, "rr", w), {dst, tied(id, a, dst), use_reg(b)});
     };
     auto shift = [&]() {
         auto [a, b] = x->projs<2>();
@@ -305,7 +329,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto rs = use_reg(x);
         auto rd = def_reg(res);
         if (ws < wd) return print(opcode(id, std::format("rr{}", wd), ws), {rd, rs});
-        if (rs != rd) move(Reg{rd, Target::Gpr}, Reg{rs, Target::Gpr});
+        if (rs != rd) move(Reg{rd, Target::Gpr}, Reg{rs, Target::Gpr}, 0);
     };
 
     if (is_alu(id) && !mach::is_flanes(res->type()))
@@ -396,8 +420,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     } else if (is_alu(id)) {
         auto [a, b] = x->projs<2>();
         auto dst    = def_reg(res);
-        assert(use_reg(a) == dst);
-        print(opcode(id, "rr", res->type()), {dst, dst, use_reg(b)});
+        print(opcode(id, "rr", res->type()), {dst, tied(id, a, dst), use_reg(b)});
     } else if (id == Annex::Base<pshufd>) {
         auto [v, imm] = x->projs<2>();
         print(opcode(id, "ri", res->type()), {def_reg(res), use_reg(v), std::format("${}", Lit::as(imm))});
@@ -415,8 +438,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     } else if (id == Annex::Base<fabs>) {
         auto w   = width(res->type());
         auto dst = def_reg(res);
-        assert(use_reg(x) == dst);
-        print(opcode(id, "rr", w), {dst, dst, abs_mask(w)});
+        print(opcode(id, "rr", w), {dst, tied(id, x, dst), abs_mask(w)});
     } else if (id == Annex::Base<fmov>) {
         if (!Lit::isa(x)) x->blame("{} backend: `x86.fmov` of `{}`, which is no literal", backend(), x).bail();
         mov_imm(Reg{def_reg(res), Target::Vec}, x);
@@ -491,9 +513,9 @@ void Emitter::step(const App* app) {
         auto dst       = def_reg(app->proj(2, 1));
         auto insn      = op->decurry()->arg()->as<App>()->axm();
         if (insn->base() == Annex::Base<fcmp>) return ucomi(insn->sub(), w, "rm", addr(p), use_reg(a), dst);
-        assert(use_reg(a) == dst);
-        if (is_vinsn(insn->base())) return print(opcode(insn->base(), "rm", a->type()), {dst, dst, addr(p)});
-        return print(opcode(insn->base(), "rm", w), {dst, dst, addr(p)});
+        auto id = insn->base();
+        if (is_vinsn(id)) return print(opcode(id, "rm", a->type()), {dst, tied(id, a, dst), addr(p)});
+        return print(opcode(id, "rm", w), {dst, tied(id, a, dst), addr(p)});
     }
 
     if (Axm::isa<rm1>(app)) {
@@ -549,15 +571,14 @@ void Emitter::spill(Src src, const Def* type, size_t i) {
     } else if (src.reg.cls == Target::Mask) {
         line("kmovq {}, {}", kreg(src.reg.num), slot(i));
     } else {
-        line("{} {}, {}", w > 64 ? std::string(vmov(w)) : "mov"s + std::string(fsz(w)), vreg(src.reg.num, w),
-             slot(i + mach::num_slots(type) - 1));
+        line("{} {}, {}", vmov(w), vreg(src.reg.num, w), slot(i + mach::num_slots(type) - 1));
     }
 }
 
 void Emitter::load_from(Reg dst, const Def* type, std::string_view src) {
     auto w = width(type);
     if (dst.cls == Target::Vec)
-        line("{} {}, {}", w > 64 ? std::string(vmov(w)) : "mov"s + std::string(fsz(w)), src, vreg(dst.num, w));
+        line("{} {}, {}", vmov(w), src, vreg(dst.num, w));
     else if (dst.cls == Target::Mask)
         line("kmovq {}, {}", src, kreg(dst.num));
     else

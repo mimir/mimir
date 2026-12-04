@@ -261,17 +261,25 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         return store_leaves(target_, rewrite(m), rewrite(p), rewrite(x));
     }
 
-    if (auto zip = Axm::isa<vec::zip>(app)) {
+    if (auto zip = Axm::isa<vec::mzip>(app)) {
         if (auto cs = chunks(app->type())) {
-            auto f    = rewrite(zip->decurry()->arg());
+            auto f    = rewrite(zip->decurry()->decurry()->arg());
+            auto mask = rewrite(zip->decurry()->arg());
             auto vecs = rewrite(zip->arg());
             auto ni   = Lit::as(zip->arg()->type()->arity());
             for (size_t i = 0; i != ni; ++i)
                 if (chunks(zip->arg()->type()->proj(ni, i)) != cs)
                     app->blame("native backend: the vectors of `{}` split differently", app).bail();
+            auto n     = Lit::as(app->type()->arity());
+            auto first = nat_t(0);
             return w.tuple(DefVec(cs->size(), [&](size_t c) {
                 auto args = w.tuple(DefVec(ni, [&](size_t i) { return vecs->proj(ni, i)->proj(cs->size(), c); }));
-                return (*cs)[c] == 1 ? w.app(f, args) : w.call<vec::zip>(f, args);
+                auto k    = (*cs)[c];
+                auto m    = w.tuple(DefVec(k, [&](size_t j) { return mask->proj(n, first + j); }));
+                first += k;
+                if (k != 1) return w.call<vec::mzip>(f, m, args);
+                // A lane outside the mask is undefined, so it may compute anyway.
+                return w.app(f, args);
             }));
         }
     }

@@ -78,4 +78,13 @@ lam sub (a: «2; Nat»): «2; Nat» = refly.struc.e (vec.zip `- (a, a), (0, 0));
 
 extern fun part (x: Nat): «2; Nat» = return (vec.zip `+ ((x, 1), (2, 3)));
 extern fun keep (a b: «4; Nat»): «4; Nat» = return (vec.zip `+ (a, b));
-// CHECK-COUNT-2: vec.zip
+// CHECK-DAG: vec.mzip {{.*}} ‹2; tt› ((x, 1), (2, 3))
+// CHECK-DAG: vec.mzip {{.*}} ‹4; tt›
+
+// A lane outside the mask is undefined, and a lane that the mask leaves open keeps the zip.
+let m0 = vec.mzip `+ (tt, ff) ((1, 2), (3, 4));
+let m1 = vec.mzip `+ ‹2; ff› ((1, 2), (3, 4));
+let _  = refly.struc.e (m0, (4, ⊥:Nat));
+let _  = refly.struc.e (m1, ⊥:«2; Nat»);
+extern fun masked (c: Bool, a b: «2; Nat»): «2; Nat» = return (vec.mzip `+ (tt, c) ((1, 2), (3, 4)));
+// CHECK-DAG: vec.mzip {{.*}} (tt, c) ((1, 2), (3, 4))

@@ -22,6 +22,10 @@ public:
         if (!vec_bits_) vec_bits_ = find_vec_bits();
         return *vec_bits_;
     }
+    /// Is every instruction in a `Vec` register VEX-encoded, as AVX allows, so that no legacy SSE one mixes with it?
+    bool vex() const { return vec_bits() > 128; }
+    /// The SSE arithmetic of vex() is three-address.
+    bool untied(flags_t base) const final;
 
     size_t num_regs(Class cls) const final {
         return cls == Gpr ? Num_Regs : cls == Vec ? Num_Xmm : cls == Mask ? Num_Mask : cls == Flags;

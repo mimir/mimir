@@ -22,6 +22,13 @@ u64 Target::find_vec_bits() const {
     return u64(*vec);
 }
 
+bool Target::untied(flags_t base) const {
+    return vex()
+        && (base == Annex::Base<fadd> || base == Annex::Base<fsub> || base == Annex::Base<fmul>
+            || base == Annex::Base<fdiv> || base == Annex::Base<funpckl> || base == Annex::Base<fmovlh>
+            || base == Annex::Base<fabs>);
+}
+
 std::optional<std::string_view> Target::host_arch() const {
     auto id = fe::sys::cpuid(0);
     if (!id) return {};
@@ -63,7 +70,7 @@ mach::Constraint Target::constraint(const App* insn) const {
     auto res = mach::Target::constraint(insn);
     if (!Axm::isa<mach::sched>(insn)) {
         res.clobbers_flags = !insn::keeps_flags(insn);
-        if (Axm::isa<rm>(insn)) res.tied = insn::tied(insn);
+        if (Axm::isa<rm>(insn) && !untied(op(insn))) res.tied = insn::tied(insn);
         return res;
     }
 
@@ -71,7 +78,7 @@ mach::Constraint Target::constraint(const App* insn) const {
     if (!axm) return res;
     auto id            = axm->base();
     res.clobbers_flags = !insn::keeps_flags(id);
-    res.tied           = insn::tied(id);
+    if (!untied(id)) res.tied = insn::tied(id);
     insn::fix(id, res);
     std::erase_if(res.fixed, [&](auto fixed) { return Lit::isa(res.ops[fixed.first]); });
     if (res.tied && Lit::isa(res.ops[*res.tied])) res.tied.reset();

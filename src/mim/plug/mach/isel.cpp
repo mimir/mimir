@@ -175,7 +175,7 @@ ISel::append(const rules::Rewrite& r, const Def* root, u32 swap, std::optional<u
         if (!r.check(new_world(), holes.data())) return {};
     }
     for (size_t i = 0; i != r.num_metas; ++i)
-        if (r.tied >> i & 1 && overwritten(metas[i])) ++alt.copies;
+        if (r.tied >> i & 1 && !target_.untied(r.tie) && overwritten(metas[i])) ++alt.copies;
     // Such a swap only differs from its rival in which operand it overwrites.
     if ((swap & r.copy_swaps) && !(rival && alt.copies < *rival)) return {};
     if (!holds(alt)) return {};

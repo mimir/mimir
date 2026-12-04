@@ -214,8 +214,9 @@ private:
         flags_t root;
         Ty type;
         u32 lhs, rhs;
-        u32 mapped; ///< The memory Extract the rhs replaces, or `u32(-1)`.
-        u32 tied;   ///< The meta variables that a two-address instruction of the rhs overwrites.
+        u32 mapped;  ///< The memory Extract the rhs replaces, or `u32(-1)`.
+        u32 tied;    ///< The meta variables that a two-address instruction of the rhs overwrites.
+        flags_t tie; ///< The instruction that overwrites them, or 0 for several.
         std::vector<Meta> metas;
         std::vector<u32> checks; ///< The guard atoms of the backend, which isel evaluates.
     };
@@ -259,7 +260,7 @@ private:
         if (auto i = fe::lookup(meta_ids_, def)) return *i;
         return {};
     }
-    u32 tied(const Def* rhs) const;
+    std::pair<u32, flags_t> tied(const Def* rhs) const;
 
     const Gen& gen_;
     DefSet seen_;
@@ -436,7 +437,8 @@ void Table::add(const Rule* rule, const Var* param) {
             .bail();
 
     // A family that takes the operation names all of its instances alike.
-    auto name = root ? std::format("{}({})", rule->sym().str(), root->sym().str()) : rule->sym().str();
+    auto name        = root ? std::format("{}({})", rule->sym().str(), root->sym().str()) : rule->sym().str();
+    auto [tied, tie] = this->tied(rule->rhs());
     rewrites_.emplace_back(Rewrite{.name   = std::move(name),
                                    .rho    = std::format("{} ↝ {}", rule->dom(), rule->codom()),
                                    .costs  = costs(rule->rhs()),
@@ -445,7 +447,8 @@ void Table::add(const Rule* rule, const Var* param) {
                                    .lhs    = node(lhs),
                                    .rhs    = node(rule->rhs()),
                                    .mapped = mapped,
-                                   .tied   = tied(rule->rhs()),
+                                   .tied   = tied,
+                                   .tie    = tie,
                                    .metas  = metas(rule),
                                    .checks = {}});
     for (auto c : checks_)
@@ -453,8 +456,9 @@ void Table::add(const Rule* rule, const Var* param) {
     var_ = nullptr;
 }
 
-u32 Table::tied(const Def* rhs) const {
+std::pair<u32, flags_t> Table::tied(const Def* rhs) const {
     u32 res   = 0;
+    auto tie  = std::optional<flags_t>();
     auto done = DefSet();
     auto todo = DefVec{rhs};
     while (!todo.empty()) {
@@ -464,12 +468,16 @@ u32 Table::tied(const Def* rhs) const {
         if (auto [axm, curry, _] = Axm::get(def); axm && curry == 0 && axm->plugin() == gen_.backend_id())
             if (auto i = gen_.tied(def->as<App>())) {
                 auto arg = def->as<App>()->arg();
-                if (auto m = meta(arg->proj(arg->num_projs(), *i))) res |= 1u << *m;
+                if (auto m = meta(arg->proj(arg->num_projs(), *i))) {
+                    res |= 1u << *m;
+                    auto base = gen_.tie(def->as<App>());
+                    tie       = !tie || *tie == base ? base : flags_t(0);
+                }
             }
         for (auto op : def->ops())
             todo.emplace_back(op);
     }
-    return res;
+    return {res, tie.value_or(0)};
 }
 
 std::vector<Table::Meta> Table::metas(const Rule* rule) {
@@ -1048,10 +1056,10 @@ void Table::dump(std::ostream& os) const {
             maps = k + 1;
         }
         auto check = r.checks.empty() ? std::string("nullptr") : std::format("&check_{}", i);
-        std::println(os,
-                     "    {{\"{}\", {}, Ty::{}, &matchers[{}], &build_{}, {}, {}, {:#x}, {:#x}, {:#x}, {}, {}}}, // {}",
-                     r.name, u128_lit(r.root), name(r.type), ids[i], r.rhs, first, r.metas.size(), swaps,
-                     swaps & ~reg_swaps, r.tied, maps, check, r.rho);
+        std::println(
+            os, "    {{\"{}\", {}, Ty::{}, &matchers[{}], &build_{}, {}, {}, {:#x}, {:#x}, {:#x}, {}, {}, {}}}, // {}",
+            r.name, u128_lit(r.root), name(r.type), ids[i], r.rhs, first, r.metas.size(), swaps, swaps & ~reg_swaps,
+            r.tied, u128_lit(r.tie), maps, check, r.rho);
         first += r.metas.size();
     }
     std::println(os, "}};");
@@ -1440,6 +1448,8 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
             for (const auto& n : row.names)
                 for (auto part : parts(n))
                     if (!part.empty()) names.emplace_back(part);
+        for (size_t i = 0, e = names.size(); i != e; ++i)
+            if (auto twin = gen.twin(*lookup(catalog.opcodes, names[i]))) names.emplace_back(twin->name);
         std::ranges::sort(names);
         auto [end, _] = std::ranges::unique(names);
         names.erase(end, names.end());

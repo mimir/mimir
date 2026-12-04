@@ -101,7 +101,7 @@ private:
     void fmov_imm(size_t dst, const Def* lit);
 
     void step(const App*) final;
-    void move(Reg dst, Reg src) final {
+    void move(Reg dst, Reg src, u64) final {
         auto c = wide(dst.cls);
         if (dst != src) line("{} {}{}, {}{}", c == 'd' ? "fmov" : "mov", c, dst.num, c, src.num);
     }
@@ -257,7 +257,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     else if (id == Annex::Base<sext>) {
         auto ws = Idx::expect_bitwidth(x->type(), "an integer");
         auto wd = width(res->type());
-        if (ws == 64) return move(Reg{def_reg(res)}, Reg{use_reg(x)});
+        if (ws == 64) return move(Reg{def_reg(res)}, Reg{use_reg(x)}, 0);
         print(opcode(id, std::format("bf{}", mach::reg_width_bits(wd)), ws),
               {def_reg(res), use_reg(x), imm(0), imm(ws - 1)});
     } else if (id == Annex::Base<zero>) {
@@ -266,9 +266,9 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto rs = use_reg(x);
         if (w < 32) return print(opcode(id, "bf", w), {rd, rs, imm(0), imm(w - 1)});
         if (w == 32) return print(opcode(id, "bf", w), {rd, Zr, rs});
-        move(Reg{rd}, Reg{rs});
+        move(Reg{rd}, Reg{rs}, 0);
     } else if (id == Annex::Base<trunc>) {
-        move(Reg{def_reg(res)}, Reg{use_reg(x)});
+        move(Reg{def_reg(res)}, Reg{use_reg(x)}, 0);
     } else if (id == Annex::Base<mov>) {
         mov_imm(Reg{def_reg(res)}, x);
     } else if (id == Annex::Base<cmp>) {

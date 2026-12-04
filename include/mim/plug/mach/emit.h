@@ -39,6 +39,7 @@ struct Reg {
 struct Src {
     Reg reg        = {};
     const Def* imm = nullptr;
+    u64 bits       = 0; ///< The width of a value of class `Vec`, which a move has to copy.
 };
 
 using Moves = fe::Vector<std::pair<Reg, Src>>;
@@ -63,11 +64,12 @@ protected:
     /// @name Hooks
     ///@{
     /// Emits the instruction @p app on the chain.
-    virtual void step(const App* app)             = 0;
-    virtual void move(Reg dst, Reg src)           = 0;
+    virtual void step(const App* app) = 0;
+    /// Copies @p src to @p dst; a register of class `Vec` holds a value of @p bits.
+    virtual void move(Reg dst, Reg src, u64 bits) = 0;
     virtual void mov_imm(Reg dst, const Def* lit) = 0;
-    /// Exchanges two registers of one class; only called if there is no scratch().
-    virtual void swap(Reg, Reg) { std::unreachable(); }
+    /// Exchanges two registers of one class, whose values have at most @p bits; only called if there is no scratch().
+    virtual void swap(Reg, Reg, u64 /*bits*/) { std::unreachable(); }
     /// A register of class @p cls that breaks a copy cycle instead of swap(), if any.
     virtual std::optional<Reg> scratch(Target::Class) const { return {}; }
     /// Pushes the spill slot @p i; the pops come in reverse order.
@@ -93,6 +95,8 @@ protected:
     virtual void prologue(std::ostream& os) = 0;
     /// Tears down the frame that prologue() built.
     virtual void leave() = 0;
+    /// Runs right before control passes to code that only knows the ABI: a call, return, or tail jump.
+    virtual void to_abi() {}
     /// The argument of `.type`, e.g. `@function`.
     virtual std::string_view function_type() const { return "@function"; }
     ///@}
@@ -146,7 +150,8 @@ protected:
     }
     Src source(const Def* def) const {
         auto cls = target_.cls(Target::strip(def));
-        return Lit::isa(def) ? Src{.reg = {0, cls}, .imm = def} : Src{.reg = {use_reg(def), cls}};
+        if (Lit::isa(def)) return Src{.reg = {0, cls}, .imm = def};
+        return Src{.reg = {use_reg(def), cls}, .bits = cls == Target::Vec ? vec_width(def->type()) : 0};
     }
 
     /// Do the flags hold no result that a later instruction may read?
@@ -177,7 +182,7 @@ protected:
 
     std::ostringstream& body() { return body_; }
 
-    /// The bits of the widest value in a register of class `Vec`, which a move of that class has to copy.
+    /// The bits of the widest value in a register of class `Vec`.
     u64 widest_vec() const { return widest_vec_; }
 
     /// The bytes of the callee-saved registers, slots, and spill slots, rounded up to keep `sp` 16-byte aligned.
@@ -216,6 +221,7 @@ private:
     const ParamRegs* params(Lam* lam);
     void call(Lam* callee, const Def* arg);
     void epilogue() {
+        if (!emit_.known().contains(fun_)) to_abi();
         leave();
         line("ret");
     }

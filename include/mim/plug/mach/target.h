@@ -42,6 +42,9 @@ inline nat_t num_lanes(const Def* type) {
 /// Is @p type `math.F pe` or `«n; math.F pe»`?
 inline bool is_flanes(const Def* type) { return math::isa_f(lane(type)).has_value(); }
 
+/// The bits of `math.F pe` or `«n; math.F pe»`.
+inline u64 vec_width(const Def* type) { return num_lanes(type) * *math::isa_f(lane(type)); }
+
 /// The 8-byte frame slots that a value of @p type, or of `T` for a `mach.Spill T`, takes when spilled.
 inline size_t num_slots(const Def* type) {
     if (auto spill = Axm::isa<Spill>(type)) type = spill->arg();
@@ -210,6 +213,8 @@ public:
     }
     /// The widest vector that a register of class `Vec` holds, in bits; 0 if it only holds a single float.
     virtual u64 vec_bits() const { return 0; }
+    /// Does the encoding that the Target picks for the two-address instruction with the axiom base @p base need no tie?
+    virtual bool untied(flags_t /*base*/) const { return false; }
     /// Does a value of @p type live in one register of class `Vec`: `math.F pe`, or `«n; math.F pe»` of 128 bits up to
     /// vec_bits()?
     bool is_vec(const Def* type) const {

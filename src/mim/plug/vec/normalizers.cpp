@@ -46,10 +46,11 @@ const Def* normalize_fold(const Def*, const Def* c, const Def* arg) {
 }
 
 const Def* normalize_zip(const Def* type, const Def* c, const Def* arg) {
-    auto& w           = type->world();
-    auto [ni_n, _, f] = App::uncurry_args<3>(c);
-    auto [ni, n]      = ni_n->projs<2>([](const Def* def) { return Lit::isa(def); });
+    auto& w                 = type->world();
+    auto [ni_n, _, f, mask] = App::uncurry_args<4>(c);
+    auto [ni, n]            = ni_n->projs<2>([](const Def* def) { return Lit::isa(def); });
 
+    if (auto pack = mask->isa_imm<Pack>(); pack && pack->body() == w.lit_ff()) return w.bot(type);
     if (!ni || !n) return {};
     if (ni >= w.flags().scalarize_threshold || n >= w.flags().scalarize_threshold) return {};
 
@@ -60,6 +61,12 @@ const Def* normalize_zip(const Def* type, const Def* c, const Def* arg) {
         for (size_t i = 0; i != ni; ++i)
             tup[i] = arg->proj(*ni, i)->proj(*n, j);
 
+        auto active = mask->proj(*n, j);
+        if (active == w.lit_ff()) {
+            res[j] = w.bot(type->proj(*n, j));
+            continue;
+        }
+        if (active != w.lit_tt()) return nullptr;
         res[j] = w.app(f, tup);
         if (res[j]->is_open()) return nullptr;
     }

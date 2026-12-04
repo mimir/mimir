@@ -1149,11 +1149,12 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, const std::string& name, co
         return emit(v->arg());
     } else if (auto nv = Axm::isa<ll::novec>(def)) {
         return emit(nv->arg());
-    } else if (auto zip = Axm::isa<vecp::zip>(def)) {
-        auto ni_n   = zip->decurry()->decurry()->decurry()->arg();
+    } else if (auto zip = Axm::isa<vecp::mzip>(def)) {
+        // The lanes outside the mask are undefined, so they compute anyway.
+        auto ni_n   = zip->decurry()->decurry()->decurry()->decurry()->arg();
         auto nat_ni = Lit::expect(ni_n->proj(2, 0), "the `vec.zip` inputs count");
         auto nat_n  = Lit::expect(ni_n->proj(2, 1), "the `vec.zip` lane count");
-        auto f      = zip->decurry()->arg();
+        auto f      = zip->decurry()->decurry()->arg();
         auto inputs = zip->arg();
         auto t_in   = convert(inputs->proj(nat_ni, 0)->type());
         auto t_out  = convert(def->type()); // <n x T>
