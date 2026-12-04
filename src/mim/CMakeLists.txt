@@ -110,5 +110,8 @@ configure_file(
 )
 set(mim_DIR "${CMAKE_BINARY_DIR}")
 add_subdirectory(plug)
+if(MIM_BUILD_LSP)
+    add_subdirectory(lsp)
+endif()
 
 add_dependencies(mim_all libmim)
