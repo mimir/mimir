@@ -219,7 +219,12 @@ pub mod facts
         (x86.fload,  "rm", math.f32, ("MOVSSrm", "MOVUPSrm", "", "")),
         (x86.fload,  "rm", math.f64, ("MOVSDrm", "MOVUPSrm", "", "")),
         (x86.fstore, "mr", math.f32, ("MOVSSmr", "MOVUPSmr", "", "")),
-        (x86.fstore, "mr", math.f64, ("MOVSDmr", "MOVUPSmr", "", "")));
+        (x86.fstore, "mr", math.f64, ("MOVSDmr", "MOVUPSmr", "", "")),
+        (x86.funpckl, "rr", math.f32, ("", "UNPCKLPSrr", "", "")),
+        (x86.funpckl, "rr", math.f64, ("", "UNPCKLPDrr", "", "")),
+        (x86.fmovlh,  "rr", math.f32, ("", "MOVLHPSrr",  "", "")),
+        (x86.pshufd,  "ri", math.f32, ("", "PSHUFDri",   "", "")),
+        (x86.pshufd,  "ri", math.f64, ("", "PSHUFDri",   "", "")));
 end
 ///
 /// ## Rules
@@ -351,6 +356,23 @@ rule fstore          {pe: «2; Nat»} (m: mem.M 0, p: I64, x: math.F pe):     ma
 rule vfload  (n: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):                   mach.load «n; math.F pe» (m, p) when sse (n, pe) => x86.fload n pe (m, addr p);
 rule vfstore (n: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64, x: «n; math.F pe»): mach.store (m, p, x)           when sse (n, pe) => x86.fstore (m, addr p, x);
 anx let fvmemory = (vfload 2, vfload 4, vfstore 2, vfstore 4);
+///
+/// `lane0` reads lane 0 of a vector as a scalar, `lane` another lane `i` that the `pshufd` immediate `imm` moves there.
+/// `vpack` broadcasts a scalar with `imm`, and `vtuple2`/`vtuple4` build a vector from its lanes.
+///
+rule lane0 (n: Nat, i: Idx n)          {pe: «2; Nat»} (v: «n; math.F pe»): v#i    when sse (n, pe) => mach.view (math.F pe) v;
+rule lane  (n: Nat, i: Idx n, imm: I8) {pe: «2; Nat»} (v: «n; math.F pe»): v#i    when sse (n, pe) => mach.view (math.F pe) (x86.pshufd (v, imm));
+rule vpack (n: Nat, imm: I8)           {pe: «2; Nat»} (x: math.F pe):      ‹n; x› when sse (n, pe) => x86.pshufd (mach.view «n; math.F pe» x, imm);
+rule vtuple2 {pe: «2; Nat»} (a b: math.F pe): (a, b) when sse (2, pe) =>
+    let V = «2; math.F pe»;
+    x86.funpckl (mach.view V a, mach.view V b);
+rule vtuple4 {pe: «2; Nat»} (a b c d: math.F pe): (a, b, c, d) when sse (4, pe) =>
+    let V = «4; math.F pe»;
+    x86.fmovlh (x86.funpckl (mach.view V a, mach.view V b), x86.funpckl (mach.view V c, mach.view V d));
+anx let flanes = (
+    lane0 (2, 0_2), lane (2, 1_2, 238I8),
+    lane0 (4, 0_4), lane (4, 1_4, 1I8), lane (4, 2_4, 2I8), lane (4, 3_4, 3I8),
+    vpack (2, 68I8), vpack (4, 0I8), vtuple2, vtuple4);
 ///
 /// #### Conversions
 ///

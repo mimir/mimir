@@ -37,7 +37,8 @@ inline bool fits_imm(std::optional<nat_t> size, nat_t val) {
 /// Is @p id generic in the lane count, so that `x86_isel.facts.vopcodes` names its opcodes?
 inline bool is_vinsn(flags_t id) {
     return id == Annex::Base<fadd> || id == Annex::Base<fsub> || id == Annex::Base<fmul> || id == Annex::Base<fdiv>
-        || id == Annex::Base<fload> || id == Annex::Base<fstore>;
+        || id == Annex::Base<fload> || id == Annex::Base<fstore> || id == Annex::Base<funpckl>
+        || id == Annex::Base<fmovlh> || id == Annex::Base<pshufd>;
 }
 
 /// The operation `f` of the memory form `x86.rm f`, `x86.rm1 f`, or `x86.mr f` @p app.

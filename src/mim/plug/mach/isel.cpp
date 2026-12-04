@@ -64,9 +64,19 @@ fe::View<rules::Rewrite> ISel::rewrites(flags_t flags) const {
     return table_.rewrites.subspan(i->first, i->num);
 }
 
-/// The root of the rules covering @p def: its axiom, or `0` for an Extract at a dynamic index.
+/// The root of the rules covering @p def: its axiom, or a rules::Other.
 std::optional<flags_t> ISel::root_of(const Def* def) const {
-    if (auto ex = def->isa<Extract>()) return Lit::isa(ex->index()) ? std::nullopt : std::optional<flags_t>(0);
+    auto other = [this](rules::Other o) -> std::optional<flags_t> {
+        auto flags = flags_t(u8(o));
+        return rewrites(flags).empty() ? std::nullopt : std::optional(flags);
+    };
+    if (auto ex = def->isa<Extract>()) {
+        if (!Lit::isa(ex->index())) return flags_t(u8(rules::Other::Select));
+        return is_lanes(ex->tuple()->type()) ? other(rules::Other::Lane) : std::nullopt;
+    }
+    // A vector that is only ever the operands of axioms is no value.
+    if ((def->isa<Tuple>() || def->isa_imm<Pack>()) && is_lanes(def->type()) && uses(def) != operands(def))
+        return other(def->isa<Tuple>() ? rules::Other::Tuple : rules::Other::Pack);
     auto [axm, curry, _] = Axm::get(def);
     if (!axm || curry) return {};
     if (!rewrites(axm->flags()).empty()) return axm->flags();
@@ -78,10 +88,6 @@ pbqp::Cost ISel::conv(Ty from, Want want) const { return cost(table_.chains[arch
 /// The non-terminal of @p def, which is no node: a literal, a floating-point register, or a general-purpose one.
 Ty ISel::leaf_ty(const Def* def) const {
     if (Lit::isa(def)) return Ty::Lit;
-    if ((def->isa<Pack>() || def->isa<Tuple>()) && target_.cls(def) == Target::Vec)
-        def->blame("{} backend: instruction selection cannot build the vector `{}` from its lanes yet", target_.name(),
-                   def)
-            .bail();
     return target_.cls(def) == Target::Vec ? Ty::FReg : Ty::Reg;
 }
 
@@ -234,6 +240,18 @@ bool ISel::analyze() {
     }
     uses_     = UseMap(old_world());
     auto defs = DefVec(std::from_range, uses_.defs());
+    // The operands `(v#0, v#1)` of an axiom η-collapse into the vector `v`, so its lanes are nodes too.
+    auto lanes = DefSet();
+    for (auto def : defs)
+        if (auto app = def->isa<App>(); app && app->axm()) {
+            auto arg = app->arg();
+            ++operands_[arg];
+            if (is_lanes(arg->type()) && !arg->isa<Tuple>() && !arg->isa_imm<Pack>())
+                for (auto lane : arg->projs())
+                    lanes.emplace(lane);
+        }
+    for (auto lane : lanes)
+        if (!uses_.num_uses(lane)) defs.emplace_back(lane);
     for (auto mut : old_world().externals().muts())
         if (!uses_.num_uses(mut)) defs.emplace_back(mut);
     std::ranges::sort(defs, [](const Def* a, const Def* b) { return a->gid() < b->gid(); });
@@ -275,7 +293,10 @@ bool ISel::analyze() {
     // A node whose value a non-node uses (a jump, a call) is converted into a register for it by `selected`.
     auto node_args = DefSet();
     for (auto def : nodes)
-        node_args.emplace(def->isa<Extract>() ? def->as<Extract>()->tuple() : def->as<App>()->arg());
+        if (auto ex = def->isa<Extract>())
+            node_args.emplace(ex->tuple());
+        else if (auto app = def->isa<App>())
+            node_args.emplace(app->arg());
     auto escapes = DefSet();
     for (auto def : defs)
         if (!alts_.contains(def) && !node_args.contains(def) && key(def) == def)
@@ -425,6 +446,16 @@ const Def* ISel::convert(const Def* x, Ty from, Want want) {
 const Def* ISel::rewrite_imm_Extract(const Extract* ex) {
     if (auto res = selected(ex)) return res;
     return RWPhase::rewrite_imm_Extract(ex);
+}
+
+const Def* ISel::rewrite_imm_Tuple(const Tuple* tuple) {
+    if (auto res = selected(tuple)) return res;
+    return RWPhase::rewrite_imm_Tuple(tuple);
+}
+
+const Def* ISel::rewrite_imm_Pack(const Pack* pack) {
+    if (auto res = selected(pack)) return res;
+    return RWPhase::rewrite_imm_Pack(pack);
 }
 
 const Def* ISel::rewrite_imm_App(const App* app) {

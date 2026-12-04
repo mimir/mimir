@@ -317,6 +317,15 @@ axm fstore: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr 
 ///
 axm (fadd, fsub, fmul, fdiv): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
+/// ### Lanes
+///
+/// `funpckl (a, b)` interleaves the low halves of `a` and `b` (`unpcklps`/`unpcklpd`), and `fmovlh (a, b)` puts the low half of `b` above that of `a` (`movlhps`).
+/// `pshufd (v, imm)` takes each 32-bit lane of the result from the lane of `v` that two bits of `imm` name.
+/// With `mach.view`, they build a vector from scalars and extract a lane.
+///
+axm (funpckl, fmovlh): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
+axm pshufd: {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», I8] → «vec (n, pe); math.F (mach.fpe pe)»;
+///
 /// ### Floating-Point Unary
 ///
 /// `sqrtss`/`sqrtsd` and `andps`/`andpd` with a mask clearing the sign bit.

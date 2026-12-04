@@ -85,6 +85,14 @@ bool uses(const Def* def, const Def* meta, const Var* var) {
     return uses(def, meta, var, done);
 }
 
+/// The root of a lhs @p def that applies no axiom.
+std::optional<rules::Other> root_of_lhs(const Def* def) {
+    if (auto ex = def->isa<Extract>()) return Lit::isa(ex->index()) ? rules::Other::Lane : rules::Other::Select;
+    if (def->isa<Tuple>()) return rules::Other::Tuple;
+    if (def->isa_imm<Pack>()) return rules::Other::Pack;
+    return {};
+}
+
 /// The conditions of the `refly.check`s in @p def, e.g. the one of `mach.fpe pe`.
 void checks(const Def* def, DefVec& conds, DefSet& done) {
     if (def->isa_mut() || !done.emplace(def).second) return;
@@ -238,11 +246,13 @@ private:
     }
 
     size_t num_metas() const { return metas_.size(); }
-    /// The meta variable @p def is, under its markers and a `mach.zext`, which reads its register.
+    /// The meta variable @p def is, under its markers and a view, which reads its register.
     std::optional<size_t> meta(const Def* def) const {
         for (;;) {
             auto [axm, curry, _] = Axm::get(def);
-            if (!axm || curry != 0 || (axm->plugin() != gen_.isel_id() && axm->flags() != Annex::base<mach::zext>()))
+            if (!axm || curry != 0
+                || (axm->plugin() != gen_.isel_id() && axm->flags() != Annex::base<mach::zext>()
+                    && axm->flags() != Annex::base<mach::view>()))
                 break;
             def = def->as<App>()->arg();
         }
@@ -351,12 +361,16 @@ void Table::family(Lam* lam) {
     auto universe = dom == w.type_nat() ? &sizes_ : dom == w.arr(2, w.type_nat()) ? &formats_ : nullptr;
     if (!universe) lam->blame("{}: no values to instantiate `{}` of `{}` with", gen_.isel(), dom, lam).bail();
     for (auto val : *universe) {
-        auto ok = true;
+        auto ok        = true;
+        auto undecided = (const Def*)nullptr;
         for (auto cond : conds) {
             auto c = Lit::isa<bool>(VarRewriter(param, val).rewrite(cond));
-            if (!c) lam->blame("{}: cannot decide `{}` of `{}` at `{}`", gen_.isel(), cond, lam, val).bail();
-            ok &= *c;
+            if (!c) undecided = cond;
+            ok &= c.value_or(true);
         }
+        // A check that a false one guards may fail to fold.
+        if (ok && undecided)
+            lam->blame("{}: cannot decide `{}` of `{}` at `{}`", gen_.isel(), undecided, lam, val).bail();
         if (ok) collect(lam->reduce_body(val));
     }
 }
@@ -372,19 +386,22 @@ void Table::add(const Rule* rule, const Var* param) {
     var_ = rule->has_var();
     metas_.clear();
     meta_ids_.clear();
+    auto lhs    = rule->lhs();
+    auto vector = var_ && is_flanes(var_->type()) && num_lanes(var_->type()) > 1;
+    // The lanes of a vector as a tuple η-collapse into the Var; otherwise, a vector is one meta variable.
+    auto lanes = vector && lhs == var_;
     if (param) metas_.emplace_back(param);
     if (var_) {
-        auto n = var_->num_projs();
+        auto n = vector && !lanes ? 1 : var_->num_projs();
         for (size_t i = 0; i != n; ++i)
             metas_.emplace_back(n == 1 ? var_ : var_->proj(n, i));
     }
     for (size_t i = 0; i != metas_.size(); ++i)
         meta_ids_[metas_[i]] = i;
     marks_.clear();
-    auto lhs    = rule->lhs();
     auto mapped = u32(-1);
     auto zx     = isa_marker(gen_.annexes().zx, lhs);
-    if (var_ && (lhs == var_ || (zx && zx->arg() == var_))) {
+    if (var_ && !lanes && (lhs == var_ || (zx && zx->arg() == var_))) {
         auto from = var_->type();
         if (!Idx::isa(from) && classify(from) == Want::Reg)
             rule->blame("{}: the meta variable of conversion `{}` must be a register or a non-terminal", gen_.isel(),
@@ -413,15 +430,17 @@ void Table::add(const Rule* rule, const Var* param) {
         lhs    = t->op(1);
     }
     auto [root, _, __] = Axm::get(lhs);
-    if (!root && !lhs->isa<Extract>())
-        rule->blame("{}: the lhs of `{}` must apply an axiom or extract", gen_.isel(), rule).bail();
+    auto other         = lanes ? std::optional(rules::Other::Tuple) : root_of_lhs(lhs);
+    if (!root && !other)
+        rule->blame("{}: the lhs of `{}` must apply an axiom, extract, or build a tuple or pack", gen_.isel(), rule)
+            .bail();
 
     // A family that takes the operation names all of its instances alike.
     auto name = root ? std::format("{}({})", rule->sym().str(), root->sym().str()) : rule->sym().str();
     rewrites_.emplace_back(Rewrite{.name   = std::move(name),
                                    .rho    = std::format("{} ↝ {}", rule->dom(), rule->codom()),
                                    .costs  = costs(rule->rhs()),
-                                   .root   = root ? root->flags() : 0,
+                                   .root   = root ? root->flags() : flags_t(u8(*other)),
                                    .type   = type(rule),
                                    .lhs    = node(lhs),
                                    .rhs    = node(rule->rhs()),

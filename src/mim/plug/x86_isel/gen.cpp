@@ -120,6 +120,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         || base == Annex::Base<x86::fsqrt> || base == Annex::Base<x86::fabs>)
         return of("rr", width(insn->arg()->type()));
     if (base == Annex::Base<x86::cc>) return of("rr", 8);
+    if (base == Annex::Base<x86::pshufd>) return of("ri", res_w(), fmt(base, res_type()));
     if (base == Annex::Base<x86::cmovcc> || base == Annex::Base<x86::fsel>) return of("rr", res_w());
     // Comparisons and divisions are as wide as their operands.
     auto [a, b] = insn->args<2>();

@@ -50,7 +50,8 @@ size_t sret_pos(Defs types) {
 std::vector<Abi::Pass> Abi::plan(Defs types, bool ret, const Def* at) {
     auto res = std::vector<Abi::Pass>();
     for (auto t : types) {
-        auto& p = res.emplace_back(Pass{.type = t});
+        auto& p = res.emplace_back();
+        p.type  = t;
         if (auto cn = Pi::isa_cn(t); cn && !ret) {
             p.ret = plan(cn->tdoms(), true, at);
             if (std::ranges::any_of(p.ret, [](const Pass& r) { return r.kind != Pass::Same; })) p.kind = Pass::Ret;
@@ -144,7 +145,7 @@ const Def* Abi::store(const Def* m, const Def* p, const Def* val) {
 
 const Def* Abi::load(const Def*& m, const Def* p, const Def* type) {
     auto& w = new_world();
-    // Lane by lane, as isel extracts no lane of a vector yet.
+    // Lane by lane, since `«2; F64»` is also a struct whose fields are used one by one.
     if (!is_aggregate(type)) {
         auto res = w.call<mach::load>(type, Defs{m, p});
         m        = res->proj(2, 0);

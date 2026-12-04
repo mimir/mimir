@@ -289,11 +289,11 @@ public:
     static size_t in_reg(const Def* in) {
         return *Lit::isa<size_t>(in->as<App>()->callee()->as<App>()->callee()->as<App>()->arg());
     }
-    /// Is @p def a `zext d v`, which reads `v`'s register?
-    static bool is_view(const Def* def) { return Axm::isa<zext>(def); }
-    /// The `v` of `zext d v`, otherwise @p def.
+    /// Is @p def a `zext d v` or `view T v`, which reads `v`'s register?
+    static bool is_view(const Def* def) { return Axm::isa<zext>(def) || Axm::isa<view>(def); }
+    /// The `v` of a view of `v`, otherwise @p def.
     static const Def* unview(const Def* def) { return is_view(def) ? def->as<App>()->arg() : def; }
-    /// The `v` of `in r v`, `zext d v`, or `zext d (in r v)`, otherwise @p def.
+    /// The `v` of `in r v`, a view of `v`, or a view of `in r v`, otherwise @p def.
     static const Def* strip(const Def* def) {
         def = unview(def);
         return is_in(def) ? def->as<App>()->arg() : def;

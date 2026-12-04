@@ -99,6 +99,10 @@ struct Rewrite {
     CheckFn check;  ///< The guard atoms left for isel, or `nullptr`.
 };
 
+/// The root of the rules whose lhs applies no axiom, in place of an axiom's flags: an Extract at a dynamic or at a
+/// literal index, a Tuple, or a Pack.
+enum class Other : u8 { Select, Lane, Tuple, Pack };
+
 /// The rewrites `rewrites[first, first + num)` with the root axiom @p flags; `roots` is sorted by it.
 struct Root {
     flags_t flags;

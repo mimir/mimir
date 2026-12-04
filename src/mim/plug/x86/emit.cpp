@@ -63,7 +63,8 @@ std::string_view fsz(u64 w) { return w == 64 ? "sd" : "ss"; }
 bool is_alu(flags_t id) {
     return id == Annex::Base<add> || id == Annex::Base<sub> || id == Annex::Base<and_> || id == Annex::Base<or_>
         || id == Annex::Base<xor_> || id == Annex::Base<imul> || id == Annex::Base<fadd> || id == Annex::Base<fsub>
-        || id == Annex::Base<fmul> || id == Annex::Base<fdiv>;
+        || id == Annex::Base<fmul> || id == Annex::Base<fdiv> || id == Annex::Base<funpckl>
+        || id == Annex::Base<fmovlh>;
 }
 
 /// An operand of an Opcode's asm template: a register or the text of an immediate, address, label, or condition.
@@ -383,6 +384,9 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto dst    = def_reg(res);
         assert(use_reg(a) == dst);
         print(opcode(id, "rr", res->type()), {dst, dst, use_reg(b)});
+    } else if (id == Annex::Base<pshufd>) {
+        auto [v, imm] = x->projs<2>();
+        print(opcode(id, "ri", res->type()), {def_reg(res), use_reg(v), std::format("${}", Lit::as(imm))});
     } else if (id == Annex::Base<fsqrt> || id == Annex::Base<i2f> || id == Annex::Base<f2i> || id == Annex::Base<f2u>
                || id == Annex::Base<f2f>) {
         unary(id, "rr", use_reg(x), width(x->type()), res);
