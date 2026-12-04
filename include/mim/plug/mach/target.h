@@ -3,6 +3,7 @@
 #include <optional>
 
 #include <mim/driver.h>
+#include <mim/plugin.h>
 #include <mim/target.h>
 
 #include <mim/plug/core/core.h>
@@ -112,10 +113,12 @@ class Target : public mim::Target {
 public:
     /// The register classes; `Stack` values live in a spill slot and are unbounded.
     enum Class : size_t { Gpr, Vec, Mask, Flags, Stack, Num_Classes };
-    /// @p plugin is the backend's plugin id.
-    Target(std::string_view name, plugin_t plugin)
+    /// @p plugin is the backend's plugin id and @p archs are the µarchs of its cost tables.
+    Target(Driver& driver, std::string_view name, plugin_t plugin, fe::View<std::string_view> archs)
         : mim::Target(name)
-        , plugin_(plugin) {}
+        , driver_(driver)
+        , plugin_(plugin)
+        , archs_(archs) {}
 
     /// The Target of the one loaded backend; every backend's Target is a mach::Target.
     static const Target& of(Driver& driver) { return static_cast<const Target&>(driver.target()); }
@@ -140,6 +143,13 @@ public:
 
     /// The µarch of `-X <backend>:arch=native`, or none if the host does not run this backend's code.
     virtual std::optional<std::string_view> host_arch() const { return {}; }
+    /// The index among the µarchs of `-X <backend>:arch=`, the first by default.
+    size_t arch_index() const {
+        if (!arch_) arch_ = find_arch();
+        return *arch_;
+    }
+    std::string_view arch() const { return archs_[arch_index()]; }
+    Driver& driver() const { return driver_; }
 
     /// @name Register File and ABI
     /// Registers are hardware encodings within their Class.
@@ -375,12 +385,29 @@ public:
     ///@}
 
 private:
+    size_t find_arch() const {
+        auto name = arg_value(driver_.args(this->name()), "arch");
+        if (!name) return 0;
+        if (name == "native" && !(name = host_arch()))
+            fe::throwf("{}: `-X {}:arch=native` needs a host that runs {} code", this->name(), this->name(),
+                       this->name());
+        auto i = std::ranges::find(archs_, *name);
+        if (i == archs_.end())
+            fe::throwf("{}: unknown µarch `{}`; `-X {}:arch=` takes {}", this->name(), *name, this->name(),
+                       fe::Join(archs_, ", "));
+        return size_t(i - archs_.begin());
+    }
+
     /// The `f` of `sched f m x`, possibly a `flagged f`.
     static const Def* sched_arg(const App* app) { return app->callee()->as<App>()->callee()->as<App>()->arg(); }
     /// Is @p app a `sched (flagged f) m x`?
     static bool is_flagged(const App* app) { return Axm::isa<flagged, 1>(sched_arg(app)); }
 
+    Driver& driver_;
     plugin_t plugin_;
+    fe::View<std::string_view> archs_;
+    // Resolved on first use, since the Driver may receive `-X` arguments after loading the plugin.
+    mutable std::optional<size_t> arch_;
 };
 
 } // namespace mim::plug::mach

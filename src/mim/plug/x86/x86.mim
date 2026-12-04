@@ -301,19 +301,19 @@ axm fmov: {pe: «2; Nat»} → math.F pe → math.F (mach.fpe pe);
 ///
 /// ### fload
 ///
-/// `movss`/`movsd`/`movups r, addr`.
+/// `movss`/`movsd`/`movups`/`vmovups r, addr`.
 ///
 axm fload: [n: Nat] → [pe: «2; Nat»] → {i: Bool} → [mem.M 0, mach.Addr i] → [mem.M 0, «vec (n, pe); math.F (mach.fpe pe)»];
 ///
 /// ### fstore
 ///
-/// `movss`/`movsd`/`movups addr, r`.
+/// `movss`/`movsd`/`movups`/`vmovups addr, r`.
 ///
 axm fstore: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr i, «n; math.F pe»] → mem.M (vok (n, pe) (mach.fok pe 0));
 ///
 /// ### Floating-Point Arithmetic
 ///
-/// Two-address arithmetic `op r, r` on `n` lanes.
+/// Two-address arithmetic `op r, r` on `n` lanes; the VEX and EVEX forms of 256 and 512 bits are tied alike.
 ///
 axm (fadd, fsub, fmul, fdiv): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
@@ -321,10 +321,15 @@ axm (fadd, fsub, fmul, fdiv): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F
 ///
 /// `funpckl (a, b)` interleaves the low halves of `a` and `b` (`unpcklps`/`unpcklpd`), and `fmovlh (a, b)` puts the low half of `b` above that of `a` (`movlhps`).
 /// `pshufd (v, imm)` takes each 32-bit lane of the result from the lane of `v` that two bits of `imm` name.
+/// `fextract m (v, k)` is the `k`-th group of `m` lanes of `v` (`vextractf128`/`vextractf32x4`), and `finsert (v, x, k)` is `v` with its `k`-th group of lanes replaced by `x` (`vinsertf128`/`vinsertf64x4`).
+/// `fbcast n x` puts `x` into each of `n` lanes (`vbroadcastss`/`vbroadcastsd`).
 /// With `mach.view`, they build a vector from scalars and extract a lane.
 ///
 axm (funpckl, fmovlh): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
 axm pshufd: {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», I8] → «vec (n, pe); math.F (mach.fpe pe)»;
+axm fextract: [m: Nat] → {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», I8] → «vec (m, pe); math.F (mach.fpe pe)»;
+axm finsert: {n: Nat} → {m: Nat} → {pe: «2; Nat»} → [«n; math.F pe», «m; math.F pe», I8] → «vec (n, pe); math.F (mach.fpe pe)»;
+axm fbcast: [n: Nat] → {pe: «2; Nat»} → math.F pe → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
 /// ### Floating-Point Unary
 ///

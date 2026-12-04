@@ -56,6 +56,10 @@ std::string_view name(size_t r, u64 w) { return names[r][log_bytes(w)]; }
 /// An 8- or 16-bit write would merge with the stale upper bits, so whatever ignores them writes 32 bits.
 u64 wide(u64 w) { return std::max<u64>(w, 32); }
 std::string xmm(size_t r) { return std::format("%xmm{}", r); }
+/// The XMM, YMM, or ZMM register @p r that holds @p w bits.
+std::string vreg(size_t r, u64 w) { return std::format("%{}mm{}", w > 256 ? 'z' : w > 128 ? 'y' : 'x', r); }
+/// The move of a whole register or slot of @p w bits; a legacy SSE one would keep the upper bits of a wider register.
+std::string_view vmov(u64 w) { return w > 128 ? "vmovups" : "movups"; }
 std::string kreg(size_t r) { return std::format("%k{}", r); }
 /// The single/double suffix of a floating-point mnemonic.
 std::string_view fsz(u64 w) { return w == 64 ? "sd" : "ss"; }
@@ -173,6 +177,8 @@ void Emitter::print(const mach::Opcode& op, std::initializer_list<Operand> ops) 
                 } else {
                     if (kind.starts_with("GR")) return std::string(name(o, std::stoull(std::string(kind.substr(2)))));
                     if (kind.starts_with("VK")) return kreg(o);
+                    if (kind.starts_with("VR256")) return vreg(o, 256);
+                    if (kind.starts_with("VR512")) return vreg(o, 512);
                     return xmm(o);
                 }
             },
@@ -215,8 +221,8 @@ std::string Emitter::pool(u64 lo, u64 hi) {
 }
 
 void Emitter::move(Reg dst, Reg src) {
-    if (dst.cls == Target::Vec)
-        line("movaps {}, {}", xmm(src.num), xmm(dst.num));
+    if (auto w = widest_vec(); dst.cls == Target::Vec)
+        line("{} {}, {}", w > 128 ? "vmovaps" : "movaps", vreg(src.num, w), vreg(dst.num, w));
     else if (dst.cls == Target::Mask)
         line("kmovq {}, {}", kreg(src.num), kreg(dst.num));
     else
@@ -231,9 +237,17 @@ void Emitter::swap(Reg a, Reg b) {
         line("kxorq {}, {}, {}", kreg(a.num), kreg(b.num), kreg(b.num));
         return line("kxorq {}, {}, {}", kreg(b.num), kreg(a.num), kreg(a.num));
     }
-    line("xorps {}, {}", xmm(a.num), xmm(b.num));
-    line("xorps {}, {}", xmm(b.num), xmm(a.num));
-    line("xorps {}, {}", xmm(a.num), xmm(b.num));
+    auto w = widest_vec();
+    if (w <= 128) {
+        line("xorps {}, {}", xmm(a.num), xmm(b.num));
+        line("xorps {}, {}", xmm(b.num), xmm(a.num));
+        return line("xorps {}, {}", xmm(a.num), xmm(b.num));
+    }
+    auto [ra, rb] = std::pair(vreg(a.num, w), vreg(b.num, w));
+    auto xor_     = w > 256 ? "vpxorq" : "vxorps";
+    line("{} {}, {}, {}", xor_, ra, rb, rb);
+    line("{} {}, {}, {}", xor_, rb, ra, ra);
+    line("{} {}, {}, {}", xor_, ra, rb, rb);
 }
 
 void Emitter::mov_imm(Reg dst, const Def* lit) {
@@ -387,6 +401,14 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     } else if (id == Annex::Base<pshufd>) {
         auto [v, imm] = x->projs<2>();
         print(opcode(id, "ri", res->type()), {def_reg(res), use_reg(v), std::format("${}", Lit::as(imm))});
+    } else if (id == Annex::Base<fextract>) {
+        auto [v, k] = x->projs<2>();
+        print(opcode(id, "ri128", v->type()), {def_reg(res), use_reg(v), std::format("${}", Lit::as(k))});
+    } else if (id == Annex::Base<finsert>) {
+        auto [v, y, k] = x->projs<3>();
+        print(opcode(id, "ri", res->type()), {def_reg(res), use_reg(v), use_reg(y), std::format("${}", Lit::as(k))});
+    } else if (id == Annex::Base<fbcast>) {
+        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(x)});
     } else if (id == Annex::Base<fsqrt> || id == Annex::Base<i2f> || id == Annex::Base<f2i> || id == Annex::Base<f2u>
                || id == Annex::Base<f2f>) {
         unary(id, "rr", use_reg(x), width(x->type()), res);
@@ -527,7 +549,7 @@ void Emitter::spill(Src src, const Def* type, size_t i) {
     } else if (src.reg.cls == Target::Mask) {
         line("kmovq {}, {}", kreg(src.reg.num), slot(i));
     } else {
-        line("{} {}, {}", w > 64 ? "movups"s : "mov"s + std::string(fsz(w)), xmm(src.reg.num),
+        line("{} {}, {}", w > 64 ? std::string(vmov(w)) : "mov"s + std::string(fsz(w)), vreg(src.reg.num, w),
              slot(i + mach::num_slots(type) - 1));
     }
 }
@@ -535,7 +557,7 @@ void Emitter::spill(Src src, const Def* type, size_t i) {
 void Emitter::load_from(Reg dst, const Def* type, std::string_view src) {
     auto w = width(type);
     if (dst.cls == Target::Vec)
-        line("{} {}, {}", w > 64 ? "movups"s : "mov"s + std::string(fsz(w)), src, xmm(dst.num));
+        line("{} {}, {}", w > 64 ? std::string(vmov(w)) : "mov"s + std::string(fsz(w)), src, vreg(dst.num, w));
     else if (dst.cls == Target::Mask)
         line("kmovq {}, {}", src, kreg(dst.num));
     else

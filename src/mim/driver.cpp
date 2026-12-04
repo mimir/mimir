@@ -193,7 +193,7 @@ void Driver::load(std::string_view spec, Loc loc) {
     if (auto reg = plugin.register_normalizers) reg(normalizers_);
     if (auto reg = plugin.register_phases)      reg(phases_);
     // clang-format on
-    if (plugin.target) targets_.emplace_back(plugin.target());
+    if (plugin.target) targets_.emplace_back(plugin.target(*this));
     if (plugin.args) known_args_.emplace_back(name, fe::View<PluginArg>(plugin.args, plugin.num_args));
     if (plugin.envs) known_envs_.emplace_back(name, fe::View<PluginEnv>(plugin.envs, plugin.num_envs));
 }

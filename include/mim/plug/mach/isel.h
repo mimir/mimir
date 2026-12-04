@@ -153,7 +153,7 @@ private:
 
     const Target& target_;
     const rules::Table& table_;
-    size_t arch_ = 0; ///< The µarch of `table_.archs` whose costs isel minimizes, `-X <backend>:arch=`.
+    size_t arch_ = 0; ///< The µarch of `table_.archs` whose costs isel minimizes, Target::arch_index.
     UseMap uses_;
     DefMap<size_t> operands_; ///< How often a Def is the argument of an axiom.
     DefMap<Alts> alts_;

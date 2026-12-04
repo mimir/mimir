@@ -308,6 +308,9 @@ void Emitter::run(bool global) {
         for (auto insn : b.insns)
             for (auto [j, r] : target_.constraint(insn).results)
                 regs_.emplace(Target::result(insn, j), r);
+    for (auto [def, _] : regs_)
+        if (target_.cls(def) == Target::Vec)
+            widest_vec_ = std::max<u64>(widest_vec_, num_lanes(def->type()) * *math::isa_f(lane(def->type())));
     auto used = std::array<fe::Vector<bool>, Target::Num_Classes>{};
     for (size_t c = 0; c != Target::Num_Classes; ++c)
         used[c].resize(target_.num_regs(Target::Class(c)));

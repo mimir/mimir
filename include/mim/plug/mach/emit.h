@@ -177,6 +177,9 @@ protected:
 
     std::ostringstream& body() { return body_; }
 
+    /// The bits of the widest value in a register of class `Vec`, which a move of that class has to copy.
+    u64 widest_vec() const { return widest_vec_; }
+
     /// The bytes of the callee-saved registers, slots, and spill slots, rounded up to keep `sp` 16-byte aligned.
     size_t frame_size() const { return fe::pad(8 * (num_saved() + num_slots_), 16); }
 
@@ -227,6 +230,7 @@ private:
     DefMap<size_t> regs_;
     DefMap<size_t> slots_;
     size_t num_slots_ = 0;
+    u64 widest_vec_   = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     Layout layout_;
     Lam* next_        = nullptr;

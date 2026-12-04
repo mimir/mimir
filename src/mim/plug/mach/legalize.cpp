@@ -43,8 +43,8 @@ std::optional<fe::Vector<nat_t>> Legalize::chunks(const Def* type) const {
     if (!arr) return {};
     auto n    = Lit::isa(arr->arity());
     auto bits = math::isa_f(arr->elem());
-    auto v    = target_ ? target_->vec_bits() : 0;
-    if (!n || !bits || *n * *bits <= v) return {};
+    if (!n || !bits || !target_ || target_->is_vec(type)) return {};
+    auto v   = target_->vec_bits();
     auto res = fe::Vector<nat_t>();
     auto& w  = type->world();
     for (nat_t m = std::bit_floor(std::max<nat_t>(v / *bits, 1)), rest = *n; rest != 0;)
@@ -201,7 +201,10 @@ const Def* Legalize::rewrite_imm_Tuple(const Tuple* tuple) {
 }
 
 const Def* Legalize::rewrite_imm_Insert(const Insert* ins) {
-    auto cs = chunks(ins->tuple()->type());
+    auto type = ins->tuple()->type();
+    auto cs   = chunks(type);
+    // Isel builds a vector from its lanes but has no insert.
+    if (!cs && target_ && target_->is_vec(type) && num_lanes(type) > 1) cs = fe::Vector<nat_t>{Lit::as(type->arity())};
     if (!cs) return RWPhase::rewrite_imm_Insert(ins);
     auto& w    = new_world();
     auto vec   = rewrite(ins->tuple());

@@ -9,16 +9,19 @@ namespace mim::plug::x86 {
 /// The machine facts of the x86-64 backend; the ABI is System V AMD64.
 class Target : public mach::Target {
 public:
-    Target()
-        : mach::Target("x86", Plugin_Id) {}
+    Target(Driver& driver, fe::View<std::string_view> archs)
+        : mach::Target(driver, "x86", Plugin_Id, archs) {}
 
     /// The hardware encoding pairs each condition code with its negation in bit 0.
     size_t negate_cc(size_t c) const final { return c ^ 1; }
     static_assert((Annex::flags2sub(Annex::flags(cc::l)) ^ 1) == Annex::flags2sub(Annex::flags(cc::ge)));
 
     bool is_mem_insn(const App* app) const final;
-    /// SSE.
-    u64 vec_bits() const final { return 128; }
+    /// The widest vector of arch()'s ISA, or `-X x86:vec=` if narrower.
+    u64 vec_bits() const final {
+        if (!vec_bits_) vec_bits_ = find_vec_bits();
+        return *vec_bits_;
+    }
 
     size_t num_regs(Class cls) const final {
         return cls == Gpr ? Num_Regs : cls == Vec ? Num_Xmm : cls == Mask ? Num_Mask : cls == Flags;
@@ -61,6 +64,11 @@ public:
     bool is_removable(const App* insn) const final;
     /// The catalog µarch closest to the host's by `cpuid`; `x86-64-v3` for any other x86-64 host.
     std::optional<std::string_view> host_arch() const final;
+
+private:
+    u64 find_vec_bits() const;
+
+    mutable std::optional<u64> vec_bits_;
 };
 
 } // namespace mim::plug::x86

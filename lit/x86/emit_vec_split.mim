@@ -1,5 +1,5 @@
 // REQUIRES: x86_64-linux
-// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: %mim -p opt %s -p x86 -X x86:vec=128 -X x86:o=%t.s
 // RUN: %FileCheck %s < %t.s
 // RUN: clang %t.s -o %t
 // RUN: %t ; test $? -eq 54

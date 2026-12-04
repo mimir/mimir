@@ -3,12 +3,24 @@
 #include <cstring>
 
 #include <algorithm>
+#include <array>
 
 #include <fe/sys.h>
 
 #include "mim/plug/x86/facts.h"
 
 namespace mim::plug::x86 {
+
+u64 Target::find_vec_bits() const {
+    auto avx512 = std::array<std::string_view, 3>{"sapphirerapids", "znver4", "znver5"};
+    auto isa    = std::ranges::contains(avx512, arch()) ? u64(512) : u64(256);
+    auto vec    = driver().arg_nat(name(), "vec");
+    if (!vec) return isa;
+    if (*vec != 128 && *vec != 256 && *vec != 512)
+        fe::throwf("x86: `-X x86:vec={}` is none of 128, 256, and 512", u64(*vec));
+    if (*vec > isa) fe::throwf("x86: `-X x86:vec={}` exceeds the {} bits of `{}`", u64(*vec), isa, arch());
+    return u64(*vec);
+}
 
 std::optional<std::string_view> Target::host_arch() const {
     auto id = fe::sys::cpuid(0);

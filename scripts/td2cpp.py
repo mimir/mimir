@@ -25,16 +25,17 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# x86-64-v3 plus extensions that every core of it has.
-X86_FEATURES = {
+# AVX-512 at 512 bits, which `-X x86:vec=512` admits on the µarchs that have it.
+X86_AVX512 = {"HasAVX512", "HasDQI", "HasBWI"}
+# x86-64-v3 plus extensions that every core of it has, and X86_AVX512.
+X86_FEATURES = X86_AVX512 | {
     "TruePredicate",
     "HasCMOV", "HasCX8", "HasCX16", "HasFXSR", "HasNOPL",
     "HasSSE1", "HasSSE2", "HasSSE3", "HasSSSE3", "HasSSE41", "HasSSE42", "HasPOPCNT", "HasCRC32",
     "HasAVX", "HasAVX2", "HasFMA", "HasF16C", "HasBMI", "HasBMI2", "HasLZCNT", "HasMOVBE",
     "HasAES", "HasPCLMUL", "HasXSAVE",
 }  # fmt: skip
-# EVEX is AVX-512 and APX, which X86_FEATURES leaves out but some APX opcodes do not predicate on.
-X86_ENCODINGS = {"EncNormal", "EncVEX"}
+X86_ENCODINGS = {"EncNormal", "EncVEX", "EncEVEX"}
 
 X86_GPR = {
     "GR8": ["%bl", "%dl", "%cl"],
@@ -52,6 +53,10 @@ X86_GPR = {
     "VR128": ["%xmm1", "%xmm2", "%xmm3"],
     "VR256": ["%ymm1", "%ymm2", "%ymm3"],
     "VR512": ["%zmm1", "%zmm2", "%zmm3"],
+    "FR32X": ["%xmm1", "%xmm2", "%xmm3"],
+    "FR64X": ["%xmm1", "%xmm2", "%xmm3"],
+    "VR128X": ["%xmm1", "%xmm2", "%xmm3"],
+    "VR256X": ["%ymm1", "%ymm2", "%ymm3"],
     "RSTi": ["%st(1)", "%st(2)", "%st(3)"],
     "SEGMENT_REG": ["%fs", "%gs", "%fs"],
     "CONTROL_REG": ["%cr0", "%cr2", "%cr3"],
@@ -317,6 +322,10 @@ def load(args) -> tuple[list[Opcode], dict]:
         if "Not64BitMode" in preds or any(p.startswith("Has") and p not in args.features for p in preds):
             continue
         outs, ins = dag_args(r["OutOperandList"]), dag_args(r["InOperandList"])
+        # Some APX opcodes are EVEX without a predicate, and isel uses no writemask.
+        evex = (r.get("OpEnc") or {}).get("def") == "EncEVEX"
+        if evex and (not X86_AVX512 & set(preds) or any(n == "mask" for _, n in ins)):
+            continue
         res.append(
             Opcode(
                 name=name,

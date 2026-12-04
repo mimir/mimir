@@ -230,16 +230,7 @@ bool ISel::holds(const Alt& alt) {
  */
 
 bool ISel::analyze() {
-    if (auto name = arg_value(args(), "arch")) {
-        if (name == "native" && !(name = target_.host_arch()))
-            fe::throwf("{}: `-X {}:arch=native` needs a host that runs {} code", target_.name(), target_.name(),
-                       target_.name());
-        auto i = std::ranges::find(table_.archs, *name);
-        if (i == table_.archs.end())
-            fe::throwf("{}: unknown µarch `{}`; `-X {}:arch=` takes {}", target_.name(), *name, target_.name(),
-                       fe::Join(table_.archs, ", "));
-        arch_ = size_t(i - table_.archs.begin());
-    }
+    arch_     = target_.arch_index();
     uses_     = UseMap(old_world());
     auto defs = DefVec(std::from_range, uses_.defs());
     // The operands `(v#0, v#1)` of an axiom or a select η-collapse into the vector `v`, so its lanes are nodes too.

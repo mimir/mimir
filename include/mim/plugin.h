@@ -170,13 +170,13 @@ struct Plugin {
     // No default member initializers, and hence no designated ones either: clang's
     // -Wreturn-type-c-linkage only accepts a POD as an `extern "C"` return type.
     // MIM_PLUGIN_ENTRY hands out a zeroed Plugin instead.
-    const PluginArg* args; ///< The `-X` arguments this Plugin understands; see PluginArg.
-    size_t num_args;       ///< Number of Plugin::args.
-    const PluginEnv* envs; ///< The environment variables this Plugin reads; see PluginEnv.
-    size_t num_envs;       ///< Number of Plugin::envs.
-    const PluginSym* syms; ///< The symbols other Plugin%s may look up; see PluginSym.
-    size_t num_syms;       ///< Number of Plugin::syms.
-    Target* (*target)();   ///< Creates the machine a native backend Plugin compiles for; the Driver owns it.
+    const PluginArg* args;      ///< The `-X` arguments this Plugin understands; see PluginArg.
+    size_t num_args;            ///< Number of Plugin::args.
+    const PluginEnv* envs;      ///< The environment variables this Plugin reads; see PluginEnv.
+    size_t num_envs;            ///< Number of Plugin::envs.
+    const PluginSym* syms;      ///< The symbols other Plugin%s may look up; see PluginSym.
+    size_t num_syms;            ///< Number of Plugin::syms.
+    Target* (*target)(Driver&); ///< Creates the machine a native backend Plugin compiles for; the Driver owns it.
 };
 
 /// @name Plugin Interface
