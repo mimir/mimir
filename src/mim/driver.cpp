@@ -1,6 +1,5 @@
 #include "mim/driver.h"
 
-#include <charconv>
 #include <cstring>
 
 #include <algorithm>
@@ -8,7 +7,6 @@
 #include <iostream>
 #include <optional>
 #include <ranges>
-#include <stdexcept>
 
 #include <fe/dl.h>
 #include <fe/sys.h>
@@ -134,13 +132,13 @@ void Driver::move_to_library(World& world) {
 
 void Driver::add_static_plugin(const char* name, Plugin (*get_plugin)()) { static_plugins()[name] = get_plugin; }
 
-void Driver::load(std::string_view spec, Loc loc) {
+bool Driver::load(std::string_view spec, Loc loc) {
     auto name = plugin_name(spec);
     log().i("💾 load plugin `{}`", spec);
 
     if (is_loaded(name)) {
         log().w("plugin `{}` already loaded", name);
-        return;
+        return true;
     }
 
     auto handle   = Plugin::Handle{nullptr, fe::dl::close};
@@ -173,17 +171,22 @@ void Driver::load(std::string_view spec, Loc loc) {
             dir = path.parent_path();
         if (!handle) dir = find(std::format("libmim_{}{}", name, ext), open);
 
-        if (!handle) error().e(loc, "cannot open plugin `{}`", spec).bail();
+        if (!handle) {
+            error().e(loc, "cannot open plugin `{}`", spec);
+            return false;
+        }
+
         get_info = reinterpret_cast<decltype(&mim_get_plugin)>(fe::dl::get(handle.get(), "mim_get_plugin"));
     }
 
     auto plugin = get_info();
     if (version() != plugin.version) {
-        if (!flags().force_load)
+        if (!flags().force_load) {
             error()
                 .e(loc, "plugin `{}` has version {} while MimIR has version {}", plugin.name, plugin.version, version())
-                .n("use `--force-load` to load it anyway")
-                .bail();
+                .n("use `--force-load` to load it anyway");
+            return false;
+        }
         std::println(std::cerr, "warning: plugin {} has version {} while MimIR has version {}", plugin.name,
                      plugin.version, version());
     }
@@ -196,6 +199,7 @@ void Driver::load(std::string_view spec, Loc loc) {
     if (plugin.target) targets_.emplace_back(plugin.target());
     if (plugin.args) known_args_.emplace_back(name, fe::View<PluginArg>(plugin.args, plugin.num_args));
     if (plugin.envs) known_envs_.emplace_back(name, fe::View<PluginEnv>(plugin.envs, plugin.num_envs));
+    return true;
 }
 
 const Target& Driver::target(Loc loc) {

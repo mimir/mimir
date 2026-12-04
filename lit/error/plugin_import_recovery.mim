@@ -1,0 +1,25 @@
+// RUN: (! %mim -p foo/missing_cli %s 2>&1) | %FileCheck %s
+// RUN: (! %mim -p missing_help --help 2>&1) | %FileCheck %s --check-prefix=HELP
+
+plugin missing_plug;
+import missing_imp;
+import "missing_path.mim" as mp;
+
+let a = missing_plug.bar.baz;
+let b = missing_imp.x;
+let c = mp.y;
+let d = missing_cli.z;
+
+use missing_plug as u;
+use missing_plug as *;
+let e = u.x;
+anx y = missing_plug;
+
+// CHECK: error: {{.*}}foo/missing_cli
+// CHECK: error: {{.*}}missing_plug
+// CHECK: error: {{.*}}missing_imp
+// CHECK: error: {{.*}}missing_path.mim
+// CHECK: 4 error(s) encountered
+
+// HELP: error: {{.*}}missing_help
+// HELP: Usage:

@@ -31,8 +31,9 @@ Ptr<File> Parser::parse_file() {
 const File* Parser::import(Dbg dbg, bool is_path, Tok::Tag tag, std::ostream* md, bool record) {
     auto name   = dbg.sym();
     auto plugin = tag == Tag::K_plugin ? Driver::plugin_name(name.view()) : std::string();
-    if (tag == Tag::K_plugin && !driver().is_loaded(plugin) && !driver().flags().bootstrap)
-        driver().load(name.view(), dbg.loc());
+    if (tag == Tag::K_plugin && !driver().is_loaded(plugin) && !driver().flags().bootstrap
+        && !driver().load(name.view(), dbg.loc()))
+        return {};
 
     driver().log().v("📥 import `{}`", name);
 
@@ -112,10 +113,10 @@ const File* Parser::import(const fe::Src& src, std::ostream* md, Loc loc) {
 Ptrs<UseDecl> Parser::import_plugins(fe::View<std::string> plugins, Tok::Tag tag) {
     Ptrs<UseDecl> imports;
     for (const auto& name : plugins) {
-        auto dbg     = Dbg(Loc(), driver().sym(name));
-        bool is_path = fs::path(name).has_parent_path();
-        if (auto file = import(dbg, is_path, tag))
-            imports.emplace_back(ptr<UseDecl>(Loc(), Mods{}, tag, path(dbg), Sym(), Dbg(), false, file));
+        auto dbg = Dbg(Loc(), driver().sym(name));
+        imports.emplace_back(ptr<UseDecl>(
+            Loc(), Mods{}, tag, path(tag == Tag::K_plugin ? Dbg(Loc(), driver().sym(Driver::plugin_name(name))) : dbg),
+            Sym(), Dbg(), false, import(dbg, fs::path(name).has_parent_path(), tag)));
     }
     return imports;
 }
@@ -172,10 +173,7 @@ Ptr<UseDecl> Parser::parse_import_or_plugin(Tracker track, Mods mods) {
         }
         mod.set(is_id ? ast().sym(stem) : Sym());
     }
-
-    if (auto file = import(name, (bool)file_path, tag))
-        return ptr<UseDecl>(track, Mods{vis}, tag, path(mod), file_path, alias, splice, file);
-    return {};
+    return ptr<UseDecl>(track, Mods{vis}, tag, path(mod), file_path, alias, splice, import(name, (bool)file_path, tag));
 }
 
 Dbg Parser::parse_id(fe::Cite ctxt) {
