@@ -71,11 +71,13 @@ std::optional<flags_t> ISel::root_of(const Def* def) const {
         return rewrites(flags).empty() ? std::nullopt : std::optional(flags);
     };
     if (auto ex = def->isa<Extract>()) {
-        if (!Lit::isa(ex->index())) return flags_t(u8(rules::Other::Select));
-        return is_lanes(ex->tuple()->type()) ? other(rules::Other::Lane) : std::nullopt;
+        auto [tuple, index] = unfuse(ex);
+        if (!Lit::isa(index)) return flags_t(u8(rules::Other::Select));
+        return is_lanes(tuple->type()) ? other(rules::Other::Lane) : std::nullopt;
     }
     // A vector that is only ever the operands of axioms is no value.
-    if ((def->isa<Tuple>() || def->isa_imm<Pack>()) && is_lanes(def->type()) && uses(def) != operands(def))
+    if ((def->isa<Tuple>() || def->isa_imm<Pack>()) && is_lanes(def->type())
+        && (!operands(def) || uses(def) != operands(def)))
         return other(def->isa<Tuple>() ? rules::Other::Tuple : rules::Other::Pack);
     auto [axm, curry, _] = Axm::get(def);
     if (!axm || curry) return {};
@@ -240,15 +242,22 @@ bool ISel::analyze() {
     }
     uses_     = UseMap(old_world());
     auto defs = DefVec(std::from_range, uses_.defs());
-    // The operands `(v#0, v#1)` of an axiom η-collapse into the vector `v`, so its lanes are nodes too.
-    auto lanes = DefSet();
+    // The operands `(v#0, v#1)` of an axiom or a select η-collapse into the vector `v`, so its lanes are nodes too.
+    auto lanes   = DefSet();
+    auto operand = [&](const Def* vec) {
+        if (is_lanes(vec->type()) && !vec->isa<Tuple>() && !vec->isa_imm<Pack>())
+            for (auto lane : vec->projs())
+                lanes.emplace(lane);
+    };
     for (auto def : defs)
         if (auto app = def->isa<App>(); app && app->axm()) {
-            auto arg = app->arg();
-            ++operands_[arg];
-            if (is_lanes(arg->type()) && !arg->isa<Tuple>() && !arg->isa_imm<Pack>())
-                for (auto lane : arg->projs())
-                    lanes.emplace(lane);
+            ++operands_[app->arg()];
+            operand(app->arg());
+        } else if (auto ex = def->isa<Extract>(); ex && !Lit::isa(ex->index())) {
+            operand(ex->tuple());
+        } else if (auto pack = def->isa_imm<Pack>(); pack && pack->elem() != pack->body()) {
+            // The vector of a fused `‹2, 4; x›` is no Def of the program.
+            if (is_lanes(pack->elem()->type())) lanes.emplace(pack->elem());
         }
     for (auto lane : lanes)
         if (!uses_.num_uses(lane)) defs.emplace_back(lane);
@@ -455,6 +464,8 @@ const Def* ISel::rewrite_imm_Tuple(const Tuple* tuple) {
 
 const Def* ISel::rewrite_imm_Pack(const Pack* pack) {
     if (auto res = selected(pack)) return res;
+    if (auto elem = pack->elem(); elem != pack->body())
+        if (auto res = selected(elem)) return new_world().pack(rewrite(pack->arity()), res);
     return RWPhase::rewrite_imm_Pack(pack);
 }
 

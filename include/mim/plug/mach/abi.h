@@ -43,10 +43,6 @@ private:
 
     /// The stack slot of @p bytes after @p m.
     std::pair<const Def*, const Def*> slot(const Def*& m, u64 bytes);
-    /// Stores the scalars of the aggregate @p val to @p p.
-    const Def* store(const Def* m, const Def* p, const Def* val);
-    /// Loads an aggregate of @p type from @p p.
-    const Def* load(const Def*& m, const Def* p, const Def* type);
     /// The pieces of @p val, by way of a slot.
     DefVec split(const Def*& m, const Pass& pass, const Def* val);
     /// The value of the pieces @p pieces, by way of a slot.

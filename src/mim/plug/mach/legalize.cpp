@@ -1,8 +1,11 @@
 #include "mim/plug/mach/legalize.h"
 
 #include <mim/plug/core/core.h>
+#include <mim/plug/math/math.h>
 #include <mim/plug/mem/mem.h>
+#include <mim/plug/vec/vec.h>
 
+#include "mim/plug/mach/aggregate.h"
 #include "mim/plug/mach/mach.h"
 
 namespace mim::plug::mach {
@@ -34,6 +37,43 @@ u64 field_offset(const Def* sigma, size_t i) {
 }
 
 } // namespace
+
+std::optional<fe::Vector<nat_t>> Legalize::chunks(const Def* type) const {
+    auto arr = type->isa_imm<Arr>();
+    if (!arr) return {};
+    auto n    = Lit::isa(arr->arity());
+    auto bits = math::isa_f(arr->elem());
+    auto v    = target_ ? target_->vec_bits() : 0;
+    if (!n || !bits || *n * *bits <= v) return {};
+    auto res = fe::Vector<nat_t>();
+    auto& w  = type->world();
+    for (nat_t m = std::bit_floor(std::max<nat_t>(v / *bits, 1)), rest = *n; rest != 0;)
+        if (m == 1 || (m <= rest && target_->is_vec(w.arr(m, arr->elem()))))
+            res.emplace_back(m), rest -= m;
+        else
+            m /= 2;
+    if (std::ranges::all_of(res, [](nat_t m) { return m == 1; })) return {};
+    return res;
+}
+
+const Def* Legalize::lane(const Def* vec, nat_t n, const fe::Vector<nat_t>& cs, nat_t j) {
+    if (Lit::isa(vec->type()->arity()) == n) return vec->proj(n, j);
+    size_t c = 0;
+    while (j >= cs[c])
+        j -= cs[c++];
+    auto chunk = vec->proj(cs.size(), c);
+    return cs[c] == 1 ? chunk : chunk->proj(cs[c], j);
+}
+
+const Def* Legalize::group(World& w, Defs lanes, const fe::Vector<nat_t>& cs, const Def* like) {
+    if (Lit::isa(like->type()->arity()) == lanes.size()) return w.tuple(lanes);
+    auto first = size_t(0);
+    return w.tuple(DefVec(cs.size(), [&](size_t c) {
+        auto chunk = lanes.subspan(first, cs[c]);
+        first += cs[c];
+        return chunk.size() == 1 ? chunk[0] : w.tuple(chunk);
+    }));
+}
 
 bool Legalize::is_value(const Def* args) {
     for (auto arg : args->projs()) {
@@ -99,12 +139,81 @@ const Def* Legalize::coerce_leaf(const Def* type, const Def* val) {
 }
 
 const Def* Legalize::rewrite_imm_Extract(const Extract* ex) {
+    auto& w = new_world();
     // A select of `Nat`s is a value, so its literals become `I64`.
     if (auto tuple = ex->tuple()->isa<Tuple>(); tuple && ex->type()->isa<Nat>() && !Lit::isa(ex->index())) {
         auto ops = DefVec(tuple->ops(), [this](const Def* op) { return val(op); });
-        return new_world().extract(new_world().tuple(ops), rewrite(ex->index()));
+        return w.extract(w.tuple(ops), rewrite(ex->index()));
+    }
+
+    auto arr = ex->tuple()->type()->isa_imm<Arr>();
+    auto n   = arr ? Lit::isa(arr->arity()) : std::nullopt;
+    auto cs  = chunks(ex->tuple()->type());
+    if (auto i = Lit::isa(ex->index()); i && cs) return lane(rewrite(ex->tuple()), *n, *cs, *i);
+
+    if (!Lit::isa(ex->index()) && n && *n > 2 && (Idx::isa(arr->elem()) || math::isa_f(arr->elem()))) {
+        auto vec   = rewrite(ex->tuple());
+        auto i     = core::zext(w, index(ex->index()));
+        auto level = DefVec(*n, [&](size_t j) { return cs ? lane(vec, *n, *cs, j) : vec->proj(*n, j); });
+        for (u64 b = 0; level.size() > 1; ++b) {
+            auto shifted = b == 0 ? i : w.call(core::shr::l, Defs{i, w.lit_i64(b)});
+            auto bit     = w.call(core::conv::u, w.lit_nat(2), shifted);
+            // An index beyond the array is undefined, so a missing partner is the leaf itself.
+            level = DefVec((level.size() + 1) / 2, [&](size_t k) {
+                auto x = level[2 * k];
+                return 2 * k + 1 < level.size() ? w.extract(w.tuple({x, level[2 * k + 1]}), bit) : x;
+            });
+        }
+        return level[0];
     }
     return RWPhase::rewrite_imm_Extract(ex);
+}
+
+const Def* Legalize::rewrite_imm_Arr(const Arr* arr) {
+    auto cs = chunks(arr);
+    if (!cs) return RWPhase::rewrite_imm_Arr(arr);
+    auto& w   = new_world();
+    auto body = rewrite(arr->elem());
+    return w.sigma(DefVec(cs->size(), [&](size_t c) { return (*cs)[c] == 1 ? body : w.arr((*cs)[c], body); }));
+}
+
+const Def* Legalize::rewrite_imm_Pi(const Pi* pi) {
+    // A domain of lanes is a list of parameters, each one value.
+    if (auto arr = pi->dom()->isa_imm<Arr>(); arr && chunks(arr))
+        return new_world().pi(new_world().arr(rewrite(arr->arity()), rewrite(arr->elem())), rewrite(pi->codom()),
+                              pi->is_implicit());
+    return RWPhase::rewrite_imm_Pi(pi);
+}
+
+const Def* Legalize::rewrite_imm_Pack(const Pack* pack) {
+    auto cs = chunks(pack->type());
+    if (!cs) return RWPhase::rewrite_imm_Pack(pack);
+    auto& w   = new_world();
+    auto body = rewrite(pack->elem());
+    return w.tuple(DefVec(cs->size(), [&](size_t c) { return (*cs)[c] == 1 ? body : w.pack((*cs)[c], body); }));
+}
+
+const Def* Legalize::rewrite_imm_Tuple(const Tuple* tuple) {
+    auto cs = chunks(tuple->type());
+    if (!cs) return RWPhase::rewrite_imm_Tuple(tuple);
+    auto& w = new_world();
+    return group(w, DefVec(tuple->ops(), [this](const Def* op) { return rewrite(op); }), *cs, w.lit_ff());
+}
+
+const Def* Legalize::rewrite_imm_Insert(const Insert* ins) {
+    auto cs = chunks(ins->tuple()->type());
+    if (!cs) return RWPhase::rewrite_imm_Insert(ins);
+    auto& w    = new_world();
+    auto vec   = rewrite(ins->tuple());
+    auto x     = rewrite(ins->value());
+    auto l     = Lit::isa(ins->index());
+    auto i     = l ? nullptr : core::zext(w, index(ins->index()));
+    auto n     = Lit::as(ins->tuple()->type()->arity());
+    auto lanes = DefVec(n, [&](size_t j) {
+        if (l) return j == *l ? x : lane(vec, n, *cs, j);
+        return w.extract(w.tuple({lane(vec, n, *cs, j), x}), w.call(core::icmp::e, Defs{i, w.lit_i64(j)}));
+    });
+    return group(w, lanes, *cs, vec);
 }
 
 const Def* Legalize::rewrite_imm_App(const App* app) {
@@ -138,13 +247,30 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         auto [T, a] = load->decurry()->args<2>();
         auto [m, p] = load->args<2>();
         check_addr_space(app, a);
-        return w.call<mach::load>(rewrite(T), Defs{rewrite(m), rewrite(p)});
+        auto mem = rewrite(m);
+        auto val = load_leaves(target_, mem, rewrite(p), rewrite(T), true);
+        return w.tuple({mem, val});
     }
 
     if (auto store = Axm::isa<mem::store>(app)) {
         auto [m, p, x] = store->args<3>();
         check_addr_space(app, store->decurry()->arg(2, 1));
-        return w.call<mach::store>(Defs{rewrite(m), rewrite(p), rewrite(x)});
+        return store_leaves(target_, rewrite(m), rewrite(p), rewrite(x));
+    }
+
+    if (auto zip = Axm::isa<vec::zip>(app)) {
+        if (auto cs = chunks(app->type())) {
+            auto f    = rewrite(zip->decurry()->arg());
+            auto vecs = rewrite(zip->arg());
+            auto ni   = Lit::as(zip->arg()->type()->arity());
+            for (size_t i = 0; i != ni; ++i)
+                if (chunks(zip->arg()->type()->proj(ni, i)) != cs)
+                    app->blame("native backend: the vectors of `{}` split differently", app).bail();
+            return w.tuple(DefVec(cs->size(), [&](size_t c) {
+                auto args = w.tuple(DefVec(ni, [&](size_t i) { return vecs->proj(ni, i)->proj(cs->size(), c); }));
+                return (*cs)[c] == 1 ? w.app(f, args) : w.call<vec::zip>(f, args);
+            }));
+        }
     }
 
     // A view of an array changes only the pointee.

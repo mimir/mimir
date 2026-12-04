@@ -25,6 +25,8 @@
   `imm` and `lit` stay compile-time wants, since `fits_imm` needs no term.
 - `Liveness::readers(v)` is the backend's use list: every instruction or terminator of the function that reads the value `v`, through `in`, views, argument tuples, and conditions; `UseMap` (`use.h`) answers the same one level lower, per operand.
   Ask it instead of scanning `uses`/`term_uses`.
+- `Legalize` splits a vector of floats wider than `Target::vec_bits` into a tuple of the widest vectors that fit and the remaining lanes, splits aggregate loads and stores into their scalars and vectors (`aggregate.h`), and lowers a dynamic index into an array of more than two scalars or lanes to a tree of selects; without a loaded backend, nothing is a vector.
+  A Pi's domain of lanes stays whole, since it is a list of parameters: only a component of a domain is one value.
 - `mach.abi` (`Abi`) runs right after `legalize` and lowers the structs and arrays that a C function, an external or bodyless `Cn` with a memory token, takes or returns by value to the pieces of `Target::pieces` (SysV eightbytes, AAPCS64 homogeneous float aggregates or 8-byte chunks).
   An external rebuilds an aggregate from its pieces through a `slot` and returns through its continuation's split; a call does the converse, and a large result goes through a hidden pointer (`Target::sret_first_arg`), a large argument by reference on AArch64 (`Target::big_by_reference`).
   The register phases thus only see scalars; a return passes several values per class (`Target::num_ret_regs`, `ret_locs`).

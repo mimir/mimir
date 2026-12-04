@@ -593,8 +593,8 @@ u32 Table::node_(const Def* def) {
         auto flags = core::isa_mem(ex) ? Mem : 0;
         return make({Kind::Extract, flags, {node(ex->tuple()), node(ex->index())}});
     }
-    if (auto pack = def->isa_imm<Pack>()) return make({Kind::Pack, 0, {node(pack->arity()), node(pack->body())}});
-    if (auto arr = def->isa_imm<Arr>()) return make({Kind::Arr, 0, {node(arr->arity()), node(arr->body())}});
+    if (auto pack = def->isa_imm<Pack>()) return make({Kind::Pack, 0, {node(pack->arity()), node(pack->elem())}});
+    if (auto arr = def->isa_imm<Arr>()) return make({Kind::Arr, 0, {node(arr->arity()), node(arr->elem())}});
     if (auto pi = def->isa_imm<Pi>()) return make({Kind::Pi, pi->is_implicit(), {node(pi->dom()), node(pi->codom())}});
     if (def->isa<Bot>()) return make({Kind::Bot, 0, {}});
 
@@ -808,7 +808,16 @@ void Code::match(u32 n, const std::string& e, bool spine) {
         }
         case Kind::Extract: {
             auto tuple = x.ops[0];
-            if (!inner(tuple)) return match2(n, e, "isa<Extract>()", "tuple", "index");
+            if (!inner(tuple)) {
+                auto ex = fresh('d');
+                line("auto {} = {}->isa<Extract>();", ex, e);
+                line("if (!{}) return false;", ex);
+                auto [t, i] = std::pair(fresh('d'), fresh('d'));
+                line("auto [{}, {}] = mim::plug::mach::unfuse({});", t, i, ex);
+                match(x.ops[0], t);
+                match(x.ops[1], i);
+                return;
+            }
             auto ex = fresh('d');
             line("auto {} = {}->isa<Extract>();", ex, e);
             line("if (!{}) return false;", ex);
@@ -817,8 +826,8 @@ void Code::match(u32 n, const std::string& e, bool spine) {
             match(x.ops[1], ex + "->index()");
             return;
         }
-        case Kind::Pack: return match2(n, e, "isa_imm<Pack>()", "arity", "body");
-        case Kind::Arr: return match2(n, e, "isa_imm<Arr>()", "arity", "body");
+        case Kind::Pack: return match2(n, e, "isa_imm<Pack>()", "arity", "elem");
+        case Kind::Arr: return match2(n, e, "isa_imm<Arr>()", "arity", "elem");
         case Kind::Pi: return match2(n, e, "isa_imm<Pi>()", "dom", "codom");
         case Kind::Bot: line("if (!{}->isa<Bot>()) return false;", e); return;
         case Kind::Sigma: {
@@ -940,6 +949,7 @@ void Table::dump(std::ostream& os) const {
     std::println(os, "#include <mim/world.h>");
     std::println(os);
     std::println(os, "#include <mim/plug/mach/rule_table.h>");
+    std::println(os, "#include <mim/plug/mach/target.h>");
     std::println(os);
     std::println(os, "#include \"mim/plug/{0}/{0}.h\"", gen_.backend());
     std::println(os);

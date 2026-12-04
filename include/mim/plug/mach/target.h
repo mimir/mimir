@@ -16,8 +16,19 @@ namespace mim::plug::mach {
 
 /// The lane type `T` of `«n; T»` for a literal `n`, otherwise @p type.
 inline const Def* lane(const Def* type) {
-    if (auto arr = type->isa<Arr>(); arr && Lit::isa(arr->arity())) return arr->body();
+    if (auto arr = type->isa<Arr>(); arr && Lit::isa(arr->arity())) return arr->elem();
     return type;
+}
+
+/// The tuple and the index of @p ex, where a fused `v#(c, j)` is lane `j` of `v#c`.
+inline std::pair<const Def*, const Def*> unfuse(const Extract* ex) {
+    auto tuple = ex->tuple();
+    auto index = ex->index();
+    if (!(index->type()->isa<Sigma>() || index->type()->isa<Arr>()) || !Lit::isa(index->arity())) return {tuple, index};
+    auto n = Lit::as(index->arity());
+    for (size_t i = 0; i + 1 != n; ++i)
+        tuple = tuple->world().extract(tuple, index->proj(n, i));
+    return {tuple, index->proj(n, n - 1)};
 }
 
 /// The number of lanes of @p type: `n` of `«n; T»` for a literal `n`, otherwise 1.

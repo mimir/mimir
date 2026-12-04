@@ -3,6 +3,7 @@
 #include <mim/plug/core/core.h>
 #include <mim/plug/math/math.h>
 
+#include "mim/plug/mach/aggregate.h"
 #include "mim/plug/mach/mach.h"
 
 namespace mim::plug::mach {
@@ -10,14 +11,6 @@ namespace mim::plug::mach {
 namespace {
 
 bool is_mem(const Def* type) { return Axm::isa<core::M>(type); }
-
-/// Is @p type a struct or array of scalars?
-bool is_aggregate(const Def* type) {
-    auto n = Lit::isa(type->arity());
-    if (!n || *n < 2 || !(type->isa<Sigma>() || type->isa<Arr>())) return false;
-    return std::ranges::all_of(type->projs(),
-                               [](const Def* t) { return Idx::isa(t) || math::isa_f(t) || is_aggregate(t); });
-}
 
 u64 size_of(const Def* type) {
     if (auto size = Lit::isa<u64>(core::op(core::trait::size, type))) return *size;
@@ -121,56 +114,21 @@ std::pair<const Def*, const Def*> Abi::slot(const Def*& m, u64 bytes) {
     return {m, s->proj(2, 1)};
 }
 
-namespace {
-
-const Def* at(const Def* p, u64 off) {
-    auto& w = p->world();
-    return off == 0 ? p : w.call(core::wrap::add, core::Mode::none, Defs{p, w.lit_i64(off)});
-}
-
-} // namespace
-
-const Def* Abi::store(const Def* m, const Def* p, const Def* val) {
-    auto& w   = new_world();
-    auto type = val->type();
-    // A vector is stored whole, unless it is still a tuple of its lanes.
-    if (!is_aggregate(type) || (target_.is_vec(type) && !val->isa<Tuple>() && !val->isa<Pack>()))
-        return w.call<mach::store>(Defs{m, p, val});
-    auto n = Lit::as(type->arity());
-    auto l = core::layout(type->projs());
-    for (size_t i = 0; i != n; ++i)
-        m = store(m, at(p, l->offsets[i]), val->proj(n, i));
-    return m;
-}
-
-const Def* Abi::load(const Def*& m, const Def* p, const Def* type) {
-    auto& w = new_world();
-    // Lane by lane, since `«2; F64»` is also a struct whose fields are used one by one.
-    if (!is_aggregate(type)) {
-        auto res = w.call<mach::load>(type, Defs{m, p});
-        m        = res->proj(2, 0);
-        return res->proj(2, 1);
-    }
-    auto n   = Lit::as(type->arity());
-    auto l   = core::layout(type->projs());
-    auto ops = DefVec(n, [&](size_t i) { return load(m, at(p, l->offsets[i]), type->proj(n, i)); });
-    return w.tuple(type, ops);
-}
-
 DefVec Abi::split(const Def*& m, const Pass& pass, const Def* val) {
     auto [_, s] = slot(m, size_of(pass.type));
-    m           = store(m, s, val);
+    m           = store_leaves(&target_, m, s, val);
     auto res    = DefVec();
     for (const auto& piece : pass.pieces)
-        res.emplace_back(load(m, at(s, piece.offset), piece.type));
+        res.emplace_back(load_leaves(&target_, m, at(s, piece.offset), piece.type, false));
     return res;
 }
 
 const Def* Abi::join(const Def*& m, const Pass& pass, Defs pieces) {
     auto [_, s] = slot(m, size_of(pass.type));
     for (size_t i = 0; i != pieces.size(); ++i)
-        m = store(m, at(s, pass.pieces[i].offset), pieces[i]);
-    return load(m, s, pass.type);
+        m = store_leaves(&target_, m, at(s, pass.pieces[i].offset), pieces[i]);
+    // Lane by lane, since `«2; F64»` is also a struct whose fields are used one by one.
+    return load_leaves(&target_, m, s, pass.type, false);
 }
 
 /*
@@ -190,7 +148,7 @@ DefVec Abi::ret_args(const Pass& ret, Defs vals, const Def* sret) {
             for (auto piece : split(m, r, vals[j]))
                 res.emplace_back(piece);
         } else if (r.kind == Pass::Sret) {
-            m = store(m, sret, vals[j]);
+            m = store_leaves(&target_, m, sret, vals[j]);
             res.emplace_back(sret);
         } else {
             res.emplace_back(vals[j]);
@@ -221,7 +179,7 @@ Lam* Abi::unwrap(const std::vector<Pass>& passes, const Def* k, const Def* sret)
                 vals.emplace_back(join(m, p, pieces));
                 break;
             }
-            case Pass::Sret: vals.emplace_back(load(m, sret, p.type)), ++v; break;
+            case Pass::Sret: vals.emplace_back(load_leaves(&target_, m, sret, p.type, false)), ++v; break;
             default: std::unreachable();
         }
     }
@@ -258,7 +216,7 @@ const Def* Abi::rewrite_mut_Lam(Lam* old) {
                 vals.emplace_back(join(m, p, pieces));
                 break;
             }
-            case Pass::Ref: vals.emplace_back(load(m, fun->var(n, v++), p.type)); break;
+            case Pass::Ref: vals.emplace_back(load_leaves(&target_, m, fun->var(n, v++), p.type, false)); break;
             case Pass::Ret: {
                 // A call of the return continuation splits its values in place; any other use goes through a wrapper.
                 auto ret                           = fun->var(n, v++);
@@ -317,7 +275,7 @@ const Def* Abi::rewrite_imm_App(const App* app) {
                 break;
             case Pass::Ref: {
                 auto [_, s] = slot(m, size_of(p.type));
-                m           = store(m, s, old[i]);
+                m           = store_leaves(&target_, m, s, old[i]);
                 args.emplace_back(s);
                 break;
             }
