@@ -37,15 +37,18 @@ inline const Def* store_leaves(const Target* target, const Def* m, const Def* p,
 /// Loads a @p type from @p p after @p m by its scalars, and by the vectors of @p target if @p vectors.
 inline const Def* load_leaves(const Target* target, const Def*& m, const Def* p, const Def* type, bool vectors) {
     auto& w = type->world();
+    // A `Bool` is a byte, which isel loads as an `I8`.
+    if (type == w.type_bool())
+        return w.call(core::conv::u, w.lit_nat(2), load_leaves(target, m, p, w.type_i8(), vectors));
     if (!is_aggregate(type) || (vectors && target && target->is_vec(type))) {
         auto res = w.call<load>(type, Defs{m, p});
         m        = res->proj(2, 0);
         return res->proj(2, 1);
     }
-    auto n = Lit::as(type->arity());
-    auto l = core::layout(type->projs());
-    auto ops
-        = DefVec(n, [&](size_t i) { return load_leaves(target, m, at(p, l->offsets[i]), type->proj(n, i), vectors); });
+    auto n   = Lit::as(type->arity());
+    auto l   = core::layout(type->projs());
+    auto ops = DefVec(
+        size_t(n), [&](size_t i) { return load_leaves(target, m, at(p, l->offsets[i]), type->proj(n, i), vectors); });
     return w.tuple(type, ops);
 }
 

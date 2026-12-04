@@ -42,13 +42,32 @@ inline nat_t num_lanes(const Def* type) {
 /// Is @p type `math.F pe` or `«n; math.F pe»`?
 inline bool is_flanes(const Def* type) { return math::isa_f(lane(type)).has_value(); }
 
-/// The bits of `math.F pe` or `«n; math.F pe»`.
-inline u64 vec_width(const Def* type) { return num_lanes(type) * *math::isa_f(lane(type)); }
+/// The lane width `w` and the lane count `n` of `mach.Pred w n` with literal `w` and `n`.
+inline std::optional<std::pair<u64, u64>> isa_pred(const Def* type) {
+    if (auto pred = Axm::isa<Pred>(type))
+        if (auto w = Lit::isa<u64>(pred->decurry()->arg()), n = Lit::isa<u64>(pred->arg()); w && n)
+            return std::pair(*w, *n);
+    return {};
+}
+
+/// Does the `mach.Pred` @p type live in a mask register with a bit per lane, as an AVX-512 comparison of 512 bits
+/// yields it?
+inline bool is_mask_pred(const Def* type) {
+    auto p = isa_pred(type);
+    return p && p->first * p->second == 512;
+}
+
+/// The bits of `math.F pe`, `«n; math.F pe»`, or `mach.Pred w n`.
+inline u64 vec_width(const Def* type) {
+    if (auto p = isa_pred(type)) return u64(p->first * p->second);
+    return u64(num_lanes(type) * *math::isa_f(lane(type)));
+}
 
 /// The 8-byte frame slots that a value of @p type, or of `T` for a `mach.Spill T`, takes when spilled.
 inline size_t num_slots(const Def* type) {
     if (auto spill = Axm::isa<Spill>(type)) type = spill->arg();
-    if (auto w = math::isa_f(lane(type))) return size_t((num_lanes(type) * *w + 63) / 64);
+    if (is_mask_pred(type)) return 1;
+    if (isa_pred(type) || math::isa_f(lane(type))) return size_t((vec_width(type) + 63) / 64);
     return 1;
 }
 
@@ -76,6 +95,8 @@ inline void leaves(const Def* type, u64 offset, fe::Vector<Leaf>& res) {
 /// The format `(p, e)` of the lanes of @p type if it is `math.F pe` or `«n; math.F pe»` for a literal `pe`, else `{0,
 /// 0}`.
 inline Format lane_format(const Def* type) {
+    // A predicate's lanes are as wide as the floats it compared, whose instructions work on it bitwise.
+    if (auto p = isa_pred(type)) return p->first == 64 ? Format{52, 11} : Format{23, 8};
     if (auto f = Axm::isa<math::F>(lane(type)))
         if (auto [p, e] = f->arg()->projs<2>([](const Def* d) { return Lit::isa(d); }); p && e) return {u8(*p), u8(*e)};
     return {};
@@ -207,20 +228,27 @@ public:
     Class cls(const Def* def) const {
         auto type = def->type();
         if (Axm::isa<mach::Flags>(type)) return Flags;
-        if (Axm::isa<mach::Mask>(type)) return Mask;
+        if (Axm::isa<mach::Mask>(type) || is_mask_pred(type)) return Mask;
         if (Axm::isa<Spill>(type)) return Stack;
         return is_vec(type) ? Vec : Gpr;
     }
     /// The widest vector that a register of class `Vec` holds, in bits; 0 if it only holds a single float.
     virtual u64 vec_bits() const { return 0; }
+    /// Does the Target compare vectors of floats into a `mach.Pred` and select `mach.pzip`, `mach.pmap`, and
+    /// `mach.pbits`?
+    virtual bool has_preds() const { return false; }
     /// Does the encoding that the Target picks for the two-address instruction with the axiom base @p base need no tie?
     virtual bool untied(flags_t /*base*/) const { return false; }
-    /// Does a value of @p type live in one register of class `Vec`: `math.F pe`, or `«n; math.F pe»` of 128 bits up to
-    /// vec_bits()?
+    /// Does a value of @p type live in one register of class `Vec`: `math.F pe`, `«n; math.F pe»` of 128 bits up to
+    /// vec_bits(), or a `mach.Pred w n` of 128 or 256 bits?
     bool is_vec(const Def* type) const {
+        if (auto p = isa_pred(type)) {
+            auto bits = u64(p->first * p->second);
+            return bits >= 128 && bits < 512 && bits <= vec_bits() && std::has_single_bit(bits);
+        }
         auto w = math::isa_f(lane(type));
         if (!w) return false;
-        auto bits = num_lanes(type) * *w;
+        auto bits = u64(num_lanes(type) * *w);
         return bits == *w || (bits >= 128 && bits <= vec_bits() && std::has_single_bit(bits));
     }
     /// The number of values that @p def consists of: one for a vector, which a single register holds, else its
@@ -230,12 +258,13 @@ public:
         return type && is_vec(type) ? 1 : def->num_projs();
     }
     /// Is @p app an instruction of this backend, other than `mach.sched`, that belongs on a `mem.M 0` chain?
-    /// By default, an application of an axiom of the backend or of `mach` that is no `Pi`, `mach.in`, address, view, or
-    /// is_cond().
+    /// By default, an application of an axiom of the backend or of `mach` that is no `Pi`, type, `mach.in`, address,
+    /// view, or is_cond().
     virtual bool is_machine_insn(const App* app) const {
         auto axm = app->axm();
         return axm && (axm->plugin() == plugin_ || axm->plugin() == Plugin_Id) && !app->type()->isa<Pi>()
-            && !Axm::isa<mach::in>(app) && !Axm::isa<Addr>(app->type()) && !is_view(app) && !is_cond(app);
+            && !app->type()->isa<Type>() && !Axm::isa<mach::in>(app) && !Axm::isa<Addr>(app->type()) && !is_view(app)
+            && !is_cond(app);
     }
     /// Is @p app an instruction that belongs on a `mem.M 0` chain?
     bool is_insn(const App* app) const { return Axm::isa<sched>(app) || is_machine_insn(app); }

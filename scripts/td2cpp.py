@@ -181,7 +181,8 @@ def variant0(s: str) -> str:
             while depth:
                 depth += {"{": 1, "}": -1}.get(s[j], 0)
                 j += 1
-            out.append(variant0(s[i + 1 : j - 1].split("|")[0]))
+            # Variants do not nest, so a brace inside one is literal, as in `{${mask}} {z}`.
+            out.append(variant0(s[i + 1 : j - 1].split("|")[0].replace("{", "\\{").replace("}", "\\}")))
             i = j
         elif c == "\\" and i + 1 < len(s):
             out.append(s[i + 1])
@@ -322,9 +323,10 @@ def load(args) -> tuple[list[Opcode], dict]:
         if "Not64BitMode" in preds or any(p.startswith("Has") and p not in args.features for p in preds):
             continue
         outs, ins = dag_args(r["OutOperandList"]), dag_args(r["InOperandList"])
-        # Some APX opcodes are EVEX without a predicate, and isel uses no writemask.
+        # Some APX opcodes are EVEX without a predicate; of the writemasked ones, isel takes the register forms of 512 bits.
         evex = (r.get("OpEnc") or {}).get("def") == "EncEVEX"
-        if evex and (not X86_AVX512 & set(preds) or any(n == "mask" for _, n in ins)):
+        masked = any(n == "mask" for _, n in ins)
+        if evex and (not X86_AVX512 & set(preds) or (masked and not re.search(r"Zrri?kz?$", name))):
             continue
         res.append(
             Opcode(

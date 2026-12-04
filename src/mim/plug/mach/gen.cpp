@@ -292,7 +292,7 @@ std::optional<Want> address(const Def* type) {
 
 Want Table::classify(const Def* type) const {
     if (auto want = address(type)) return *want;
-    if (is_flanes(type)) return Want::FReg;
+    if (is_flanes(type) || Axm::isa<mach::Pred>(type)) return Want::FReg;
     auto& w = type->world();
     if (type == w.sigma({w.type_i64(), w.type_i2()})) return Want::Scaled;
     return Want::Reg;
@@ -496,7 +496,7 @@ std::vector<Table::Meta> Table::metas(const Rule* rule) {
             auto marked = [&](Want dflt) { return mark == marks_.end() ? dflt : mark->second; };
             if (Idx::isa(type)) {
                 want = marked(Want::Reg);
-            } else if (is_flanes(type)) {
+            } else if (is_flanes(type) || Axm::isa<mach::Pred>(type)) {
                 want = marked(Want::FReg);
             } else if (type->isa<Nat>() || Axm::isa<core::M>(type) || type->isa<Pi>()) {
                 want = Want::Param;
@@ -539,6 +539,9 @@ void Table::guard(const Def* g, std::vector<Meta>& metas) {
         set(imm->arg(), Want::Reg, Want::Imm);
     } else if (auto lit = isa_marker(gen_.annexes().lit, g)) {
         set(lit->arg(), Want::Param, Want::Lit);
+    } else if (Axm::isa<has_vec>(g)) {
+        // It folds in the World of isel, which has a Target.
+        checks_.emplace_back(g);
     } else if (auto [axm, curry, _] = Axm::get(g); axm && curry == 0 && axm->plugin() == gen_.backend_id()) {
         // The backend's normalizer decides it once isel has bound its meta variables to literals.
         auto any = false;
@@ -552,7 +555,8 @@ void Table::guard(const Def* g, std::vector<Meta>& metas) {
         if (!any) g->blame("{}: guard `{}` constrains no meta variable", gen_.isel(), g).bail();
         checks_.emplace_back(g);
     } else {
-        g->blame("{}: guard `{}` is no conjunction of `imm`, `lit`, and atoms of `{}`", gen_.isel(), g, gen_.backend())
+        g->blame("{}: guard `{}` is no conjunction of `imm`, `lit`, `mach.has_vec`, and atoms of `{}`", gen_.isel(), g,
+                 gen_.backend())
             .bail();
     }
 }

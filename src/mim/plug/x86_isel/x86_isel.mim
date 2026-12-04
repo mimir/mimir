@@ -100,7 +100,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 ///
 pub mod facts
     anx let tied0       = ();
-    anx let tied1       = (x86.fsel, x86.rsub);
+    anx let tied1       = (x86.fsel, x86.rsub, x86.mask);
     anx let commutes    = ();
     anx let keeps_flags = (mach.spill, mach.reload, mach.slot);
     anx let operands = (
@@ -230,7 +230,51 @@ pub mod facts
         (x86.finsert,  "ri",    math.f32, ("",         "",            "VINSERTF128rri",   "VINSERTF64X4Zrri")),
         (x86.finsert,  "ri",    math.f64, ("",         "",            "VINSERTF128rri",   "VINSERTF64X4Zrri")),
         (x86.fbcast,   "rr",    math.f32, ("",         "",            "VBROADCASTSSYrr",  "VBROADCASTSSZrr")),
-        (x86.fbcast,   "rr",    math.f64, ("",         "",            "VBROADCASTSDYrr",  "VBROADCASTSDZrr")));
+        (x86.fbcast,   "rr",    math.f64, ("",         "",            "VBROADCASTSDYrr",  "VBROADCASTSDZrr")),
+        (x86.fcmpp,    "ri",    math.f32, ("",         "CMPPSrri",    "VCMPPSYrri",       "VCMPPSZrri")),
+        (x86.fcmpp,    "ri",    math.f64, ("",         "CMPPDrri",    "VCMPPDYrri",       "VCMPPDZrri")),
+        (x86.pand,     "rr",    math.f32, ("",         "ANDPSrr",     "VANDPSYrr",        "KANDWkk")),
+        (x86.pand,     "rr",    math.f64, ("",         "ANDPDrr",     "VANDPDYrr",        "KANDBkk")),
+        (x86.por,      "rr",    math.f32, ("",         "ORPSrr",      "VORPSYrr",         "KORWkk")),
+        (x86.por,      "rr",    math.f64, ("",         "ORPDrr",      "VORPDYrr",         "KORBkk")),
+        (x86.pxor,     "rr",    math.f32, ("",         "XORPSrr",     "VXORPSYrr",        "KXORWkk")),
+        (x86.pxor,     "rr",    math.f64, ("",         "XORPDrr",     "VXORPDYrr",        "KXORBkk")),
+        (x86.pandn,    "rr",    math.f32, ("",         "ANDNPSrr",    "VANDNPSYrr",       "KANDNWkk")),
+        (x86.pandn,    "rr",    math.f64, ("",         "ANDNPDrr",    "VANDNPDYrr",       "KANDNBkk")),
+        (x86.movmsk,   "rr32",  math.f32, ("",         "MOVMSKPSrr",  "VMOVMSKPSYrr",     "KMOVWrk")),
+        (x86.movmsk,   "rr32",  math.f64, ("",         "MOVMSKPDrr",  "VMOVMSKPDYrr",     "KMOVBrk")),
+        (x86.blendv,   "rr",    math.f32, ("",         "VBLENDVPSrrr", "VBLENDVPSYrrr",   "")),
+        (x86.blendv,   "rr",    math.f64, ("",         "VBLENDVPDrrr", "VBLENDVPDYrrr",   "")),
+        (x86.kvec,     "rr",    math.f32, ("",         "",            "",                 "VPMOVM2DZrk")),
+        (x86.kvec,     "rr",    math.f64, ("",         "",            "",                 "VPMOVM2QZrk")),
+        (x86.pmovsx,   "rr",    math.f64, ("",         "PMOVSXDQrr",  "VPMOVSXDQYrr",     "")),
+        (x86.shufps,   "ri",    math.f32, ("",         "SHUFPSrri",   "VSHUFPSYrri",      "")),
+        (x86.permpd,   "ri",    math.f64, ("",         "",            "VPERMPDYri",       "")),
+        (x86.pmov2m,   "rr",    math.f32, ("",         "",            "",                 "VPMOVD2MZkr")),
+        (x86.pmov2m,   "rr",    math.f64, ("",         "",            "",                 "VPMOVQ2MZkr")),
+        (x86.kshr,     "ri",    math.f32, ("",         "",            "",                 "KSHIFTRWki")),
+        (x86.kshr,     "ri",    math.f64, ("",         "",            "",                 "KSHIFTRBki")),
+        (x86.kunpck,   "rr",    math.f32, ("",         "",            "",                 "KUNPCKBWkk")),
+        (x86.pfrombits, "rr32", math.f32, ("",         "MOVDI2PDIrr", "VPBROADCASTDYrr",  "KMOVWkr")),
+        (x86.pfrombits, "rr32", math.f64, ("",         "MOVDI2PDIrr", "VPBROADCASTQYrr",  "KMOVBkr")),
+        (x86.fadd,     "rrk",   math.f32, ("",         "",            "",                 "VADDPSZrrk")),
+        (x86.fadd,     "rrkz",  math.f32, ("",         "",            "",                 "VADDPSZrrkz")),
+        (x86.fadd,     "rrk",   math.f64, ("",         "",            "",                 "VADDPDZrrk")),
+        (x86.fadd,     "rrkz",  math.f64, ("",         "",            "",                 "VADDPDZrrkz")),
+        (x86.fsub,     "rrk",   math.f32, ("",         "",            "",                 "VSUBPSZrrk")),
+        (x86.fsub,     "rrkz",  math.f32, ("",         "",            "",                 "VSUBPSZrrkz")),
+        (x86.fsub,     "rrk",   math.f64, ("",         "",            "",                 "VSUBPDZrrk")),
+        (x86.fsub,     "rrkz",  math.f64, ("",         "",            "",                 "VSUBPDZrrkz")),
+        (x86.fmul,     "rrk",   math.f32, ("",         "",            "",                 "VMULPSZrrk")),
+        (x86.fmul,     "rrkz",  math.f32, ("",         "",            "",                 "VMULPSZrrkz")),
+        (x86.fmul,     "rrk",   math.f64, ("",         "",            "",                 "VMULPDZrrk")),
+        (x86.fmul,     "rrkz",  math.f64, ("",         "",            "",                 "VMULPDZrrkz")),
+        (x86.fdiv,     "rrk",   math.f32, ("",         "",            "",                 "VDIVPSZrrk")),
+        (x86.fdiv,     "rrkz",  math.f32, ("",         "",            "",                 "VDIVPSZrrkz")),
+        (x86.fdiv,     "rrk",   math.f64, ("",         "",            "",                 "VDIVPDZrrk")),
+        (x86.fdiv,     "rrkz",  math.f64, ("",         "",            "",                 "VDIVPDZrrkz")),
+        (x86.blendm,   "rr",    math.f32, ("",         "",            "",                 "VBLENDMPSZrrk")),
+        (x86.blendm,   "rr",    math.f64, ("",         "",            "",                 "VBLENDMPDZrrk")));
 end
 ///
 /// ## Rules
@@ -359,6 +403,79 @@ anx let fcomparisons = (
     fcmps  (math.cmp.ul, x86.fcmp.ul), fcmps  (math.cmp.ule, x86.fcmp.ule),
     fswaps (math.cmp.l,  x86.fcmp.g),  fswaps (math.cmp.le,  x86.fcmp.ge),
     fswaps (math.cmp.ug, x86.fcmp.ul), fswaps (math.cmp.uge, x86.fcmp.ule));
+///
+/// #### Predicates
+///
+/// `vfcmp` compares `n` lanes under the `cmpps` immediate `c` into a `mach.Pred`, `vfswap` the converse with swapped operands, so only `ne` and `ue` need VEX; a lane outside the mask is undefined.
+/// `vplogic` combines predicates of `n` lanes of `w` bits, `vpbits` reads their bits, and `vselect` blends by one; `mach.legalize` gives each predicate its width and introduces `mach.pzip`, `pmap`, `pbits`, and `pselect`.
+/// Without VEX, `vselect_sse` blends bitwise, since SSE4.1's `blendvps` reads its predicate from `xmm0`, which no operand can be fixed to.
+/// A predicate of 512 bits is a `k` mask, which `vselectk` spreads into a vector to blend with.
+///
+lam vfits (n: Nat, pe: «2; Nat»): Bool = core.bit2.or 0 (fills 128 (n, pe), fills 256 (n, pe));
+lam pfits (n: Nat, pe: «2; Nat»): Bool = core.bit2.or 0 (vfits (n, pe), fills 512 (n, pe));
+let BOp2   = Nat → {s: Nat} → «2; Idx s» → Idx s;
+let PInsn2 = {w n: Nat} → «2; mach.Pred w n» → mach.Pred w n;
+rule vfcmp  (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    mach.pzip (x86.lbits pe) (op k @pe) mask (a, b) when pfits (n, pe) => x86.fcmpp (a, b, c);
+rule vfswap (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    mach.pzip (x86.lbits pe) (op k @pe) mask (a, b) when pfits (n, pe) => x86.fcmpp (b, a, c);
+rule vplogic (w n: Nat) (op: BOp2, insn: PInsn2) (k: Nat, a b: mach.Pred w n): mach.pmap (op k @2) (a, b) => insn (a, b);
+rule vpbits  (w n: Nat) (p: mach.Pred w n): mach.pbits p => x86.movmsk p;
+rule vselect (n: Nat) {pe: «2; Nat»} (x y: «n; math.F pe», p: mach.Pred (x86.lbits pe) n):
+    mach.pselect (p, x, y) when core.bit2.and 0 (vfits (n, pe), mach.has_vec 256) => x86.blendv (x, y, p);
+rule vselect_sse (n: Nat) {pe: «2; Nat»} (x y: «n; math.F pe», p: mach.Pred (x86.lbits pe) n):
+    mach.pselect (p, x, y) when vfits (n, pe) =>
+    let P = mach.Pred (x86.lbits pe) n;
+    mach.view «n; math.F pe» (x86.por (x86.pand (p, mach.view P y), x86.pandn (p, mach.view P x)));
+rule vselectk (n: Nat) {pe: «2; Nat»} (x y: «n; math.F pe», p: mach.Pred (x86.lbits pe) n):
+    mach.pselect (p, x, y) when fills 512 (n, pe) => x86.blendm (x, y, p);
+rule vmask (n: Nat) (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», p: mach.Pred (x86.lbits pe) n, c a b: «n; math.F pe»):
+    mach.pselect (p, c, vec.mzip (op k @pe) mask (a, b)) when fills 512 (n, pe) => x86.mask insn (p, mach.view «x86.vec (n, pe); math.F (mach.fpe pe)» c, (a, b));
+rule vmaskz (n: Nat) (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», p: mach.Pred (x86.lbits pe) n, a b: «n; math.F pe»):
+    mach.pselect (p, ‹n; 0:(math.F pe)›, vec.mzip (op k @pe) mask (a, b)) when fills 512 (n, pe) => x86.maskz insn (p, (a, b));
+lam vmasks (n: Nat) (op: mach.FOp2, insn: VInsn2) = (vmaskz n (op, insn), vmask n (op, insn));
+lam vmaskss (n: Nat) = (
+    vmasks n (math.arith.add, x86.fadd), vmasks n (math.arith.sub, x86.fsub),
+    vmasks n (math.arith.mul, x86.fmul), vmasks n (math.arith.div, x86.fdiv));
+///
+/// `wid*` and `nar*` change the width of a predicate where `mach.legalize` found a direct conversion, `vpunbits` builds one from bits.
+///
+let P32 = mach.Pred 32;
+let P64 = mach.Pred 64;
+rule wid4   (p: P32 4):  mach.pwiden 64 4 0 p => mach.view (P64 4) (x86.pmovsx 4 (mach.view «4; math.F32» p));
+rule wid2lo (p: P32 4):  mach.pwiden 64 2 0 p => mach.view (P64 2) (x86.pmovsx 2 (mach.view «4; math.F32» p));
+rule wid2hi (p: P32 4):  mach.pwiden 64 2 1 p => mach.view (P64 2) (x86.pmovsx 2 (x86.pshufd (mach.view «4; math.F32» p, 238I8)));
+rule wid8lo (p: P32 8):  mach.pwiden 64 4 0 p => mach.view (P64 4) (x86.pmovsx 4 (mach.view «4; math.F32» p));
+rule wid8hi (p: P32 8):  mach.pwiden 64 4 1 p => mach.view (P64 4) (x86.pmovsx 4 (x86.fextract 4 (mach.view «8; math.F32» p, 1I8)));
+rule wid8k  (p: P32 8):  mach.pwiden 64 8 0 p => mach.view (P64 8) (x86.pmov2m (mach.view «16; math.F32» p));
+rule widklo (p: P32 16): mach.pwiden 64 8 0 p => mach.view (P64 8) p;
+rule widkhi (p: P32 16): mach.pwiden 64 8 1 p => mach.view (P64 8) (x86.kshr (p, 8I8));
+rule nar4   (a b: P64 2): mach.pnarrow 32 2 (a, b) =>
+    let V = «4; math.F32»;
+    mach.view (P32 4) (x86.shufps (mach.view V a, mach.view V b, 136I8));
+rule nar8   (a b: P64 4): mach.pnarrow 32 2 (a, b) =>
+    let V = «8; math.F32»;
+    mach.view (P32 8) (x86.permpd (mach.view «4; math.F64» (x86.shufps (mach.view V a, mach.view V b, 136I8)), 216I8));
+rule nar4y  (p: P64 4): mach.pnarrow 32 1 p =>
+    let V = «4; math.F32»;
+    mach.view (P32 4) (x86.shufps (mach.view V p, mach.view V (x86.fextract 2 (mach.view «4; math.F64» p, 1I8)), 136I8));
+rule nar8k  (p: P64 8): mach.pnarrow 32 1 p => mach.view (P32 8) (x86.kvec 16 math.f32 (mach.view (P32 16) p));
+rule nark   (a b: P64 8): mach.pnarrow 32 2 (a, b) => x86.kunpck (a, b);
+rule vpunbits (w n: Nat) (x: I32): mach.punbits w n x => x86.pfrombits w n x;
+lam vfcmps (n: Nat) = (
+    vfcmp n (math.cmp.e,   0I8), vfcmp n (math.cmp.l,   1I8), vfcmp n (math.cmp.le,  2I8), vfcmp n (math.cmp.u,  3I8),
+    vfcmp n (math.cmp.une, 4I8), vfcmp n (math.cmp.uge, 5I8), vfcmp n (math.cmp.ug,  6I8), vfcmp n (math.cmp.o,  7I8),
+    vfcmp n (math.cmp.ue,  8I8), vfcmp n (math.cmp.ne, 12I8),
+    vfswap n (math.cmp.g,  1I8), vfswap n (math.cmp.ge,  2I8), vfswap n (math.cmp.ul,  6I8), vfswap n (math.cmp.ule, 5I8));
+lam vplogics (w n: Nat) = (
+    vplogic (w, n) (core.bit2.and, x86.pand), vplogic (w, n) (core.bit2.or, x86.por), vplogic (w, n) (core.bit2.xor, x86.pxor),
+    vplogic (w, n) (core.bit2.nciff, x86.pandn), vpbits (w, n));
+anx let predicates = (
+    vfcmps 2, vfcmps 4, vfcmps 8, vfcmps 16,
+    vplogics (32, 4), vplogics (32, 8), vplogics (32, 16), vplogics (64, 2), vplogics (64, 4), vplogics (64, 8),
+    vselect 2, vselect 4, vselect 8, vselect_sse 2, vselect_sse 4, vselect_sse 8, vselectk 8, vselectk 16, vmaskss 8, vmaskss 16,
+    wid4, wid2lo, wid2hi, wid8lo, wid8hi, wid8k, widklo, widkhi, nar4, nar8, nar4y, nar8k, nark,
+    vpunbits (32, 4), vpunbits (32, 8), vpunbits (32, 16), vpunbits (64, 2), vpunbits (64, 4), vpunbits (64, 8));
 ///
 /// #### Selects, Loads, and Stores
 ///

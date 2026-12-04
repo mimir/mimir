@@ -88,3 +88,20 @@ let _  = refly.struc.e (m0, (4, ⊥:Nat));
 let _  = refly.struc.e (m1, ⊥:«2; Nat»);
 extern fun masked (c: Bool, a b: «2; Nat»): «2; Nat» = return (vec.mzip `+ (tt, c) ((1, 2), (3, 4)));
 // CHECK-DAG: vec.mzip {{.*}} (tt, c) ((1, 2), (3, 4))
+
+// `vec.select (c, x, y)` takes `y` where `c` holds.
+let s0 = vec.select ((tt, ff), (1, 2), (3, 4));
+let s1 = vec.select (‹2; tt›, (1, 2), (3, 4));
+let _  = refly.struc.e (s0, (3, 2));
+let _  = refly.struc.e (s1, (3, 4));
+extern fun select (c: Bool, x: «2; Nat»): «2; Nat» = return (vec.select ((c, tt), x, x));
+// CHECK-NOT: vec.select
+
+// `vec.bits` packs lane `i` into bit `i`, and `vec.unbits` unpacks.
+let b0 = vec.bits i8 (tt, ff, tt, tt);
+let u0 = vec.unbits 3 6I8;
+let _  = refly.struc.e (b0, 13I8);
+let _  = refly.struc.e (u0, (ff, tt, tt));
+extern fun roundtrip (c: «4; Bool»): «4; Bool» =
+    let _ = refly.struc.e (vec.unbits 4 (vec.bits i8 c), c);
+    return c;

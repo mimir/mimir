@@ -39,7 +39,7 @@ namespace {
 
 /// The width of the register that holds a value of @p type, as `x86.emit` picks the opcode.
 u64 width(const Def* type) {
-    if (auto w = math::isa_f(mach::lane(type))) return mach::num_lanes(type) * *w;
+    if (mach::isa_pred(type) || math::isa_f(mach::lane(type))) return mach::vec_width(type);
     return x86::reg_width(Idx::isa_lit(type).value_or(1_n << 64));
 }
 
@@ -126,7 +126,33 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         auto v = insn->arg(2, 0);
         return of("ri128", width(v->type()), fmt(base, v->type()));
     }
-    if (base == Annex::Base<x86::fbcast>) return of("rr", res_w(), fmt(base, res_type()));
+    if (base == Annex::Base<x86::fbcast> || base == Annex::Base<x86::pand> || base == Annex::Base<x86::por>
+        || base == Annex::Base<x86::pxor> || base == Annex::Base<x86::pandn> || base == Annex::Base<x86::blendv>
+        || base == Annex::Base<x86::kvec>)
+        return of("rr", res_w(), fmt(base, res_type()));
+    if (base == Annex::Base<x86::shufps> || base == Annex::Base<x86::permpd> || base == Annex::Base<x86::kshr>)
+        return of("ri", res_w(), fmt(base, res_type()));
+    if (base == Annex::Base<x86::pmovsx> || base == Annex::Base<x86::kunpck>)
+        return of("rr", res_w(), fmt(base, res_type()));
+    if (base == Annex::Base<x86::pfrombits>) return of("rr32", res_w(), fmt(base, res_type()));
+    if (base == Annex::Base<x86::blendm>) return of("rr", res_w(), fmt(base, res_type()));
+    if (base == Annex::Base<x86::mask> || base == Annex::Base<x86::maskz>) {
+        auto id = x86::op(insn);
+        return opcode_cost(names(id, base == Annex::Base<x86::mask> ? "rrk" : "rrkz", res_w(), fmt(id, res_type())),
+                           arch);
+    }
+    if (base == Annex::Base<x86::pmov2m>) {
+        auto v = insn->arg();
+        return of("rr", width(v->type()), fmt(base, v->type()));
+    }
+    if (base == Annex::Base<x86::movmsk>) {
+        auto p = insn->arg();
+        return of("rr32", width(p->type()), fmt(base, p->type()));
+    }
+    if (base == Annex::Base<x86::fcmpp>) {
+        auto v = insn->arg(3, 0);
+        return of("ri", width(v->type()), fmt(base, v->type()));
+    }
     if (base == Annex::Base<x86::cmovcc> || base == Annex::Base<x86::fsel>) return of("rr", res_w());
     // Comparisons and divisions are as wide as their operands.
     auto [a, b] = insn->args<2>();

@@ -16,6 +16,11 @@ namespace mim::plug::mach {
 /// A vector of floats wider than Target::vec_bits() becomes a tuple of the widest vectors that fit and the remaining
 /// lanes, and `vec.zip` over it a tuple of `vec.zip`s; a dynamic index into an array of more than two values becomes a
 /// tree of selects on the bits of the index.
+/// If the Target has predicates, a vector comparison of floats yields a `mach.Pred` with the width of their lanes, or
+/// one per chunk, as does a `bit2` over such predicates and `vec.select` blends by one; a block parameter takes the
+/// predicate type of the first jump to it, and coercion converts between widths by `mach.pwiden` and `mach.pnarrow` or
+/// through the `Bool`s (`mach.pbits`, `mach.punbits`).
+/// `vec.bits`, `vec.unbits`, and an `or` or `and` of lanes of a predicate become integer arithmetic on its bits.
 class Legalize : public RWPhase {
 public:
     /// Without a backend, nothing is a vector, as in `lit/mach/legalize_index.mim`.
@@ -25,12 +30,12 @@ public:
 
 private:
     /// The lane counts of the registers that the vector @p type splits into, if it is wider than the Target's.
-    std::optional<fe::Vector<nat_t>> chunks(const Def* type) const;
+    std::optional<fe::Vector<u64>> chunks(const Def* type) const;
     /// The lane @p j of the rewritten vector @p vec of @p n lanes, which chunks() splits into @p cs unless it is a
     /// parameter list.
-    static const Def* lane(const Def* vec, nat_t n, const fe::Vector<nat_t>& cs, nat_t j);
+    static const Def* lane(const Def* vec, u64 n, const fe::Vector<u64>& cs, u64 j);
     /// The vector of @p lanes, split into @p cs unless @p like has as many lanes.
-    static const Def* group(World&, Defs lanes, const fe::Vector<nat_t>& cs, const Def* like);
+    static const Def* group(World&, Defs lanes, const fe::Vector<u64>& cs, const Def* like);
 
     /// Are the rewritten @p args no type-level `Nat`s, such as a size bound by a Pi?
     bool is_value(const Def* args);
@@ -41,6 +46,28 @@ private:
 
     /// Short-circuits a branch on `a ∨ b` or `a ∧ b` into branches on `a` and `b`, so isel branches on their flags.
     const Def* split(const Def* cond, const Def* ff, const Def* tt, const Def* arg);
+    /// The type of a predicate on the lanes of the vector type @p vec of floats, if the Target has predicates: a
+    /// `mach.Pred` of their width, or a Sigma of one per chunk if chunks() splits @p vec, with a single lane as `Bool`.
+    const Def* pred_type(const Def* vec);
+    /// The lane counts of the chunks of a predicate of @p type that pred_type() made.
+    static std::optional<fe::Vector<u64>> pchunks(const Def* type);
+    /// The chunk @p c, at lane @p first, of the rewritten vector @p v of @p n lanes that splits into @p cs unless it is
+    /// a parameter list.
+    static const Def* chunk(const Def* v, u64 n, const fe::Vector<u64>& cs, size_t c, u64 first);
+    /// The lanes of the predicate @p p as `Bool`s.
+    DefVec bools(const Def* p);
+    /// The lanes @p bs as a predicate of @p type; a chunk of the predicate @p like with the same lanes and type stays,
+    /// and one of another width converts directly where repred() can.
+    const Def* pred(const Def* type, Defs bs, const Def* like = nullptr);
+    /// The `mach.Pred` of @p m lanes of @p bits bits from lane @p first on, by `mach.pwiden` or `mach.pnarrow` of the
+    /// chunks @p srcs of another width, the first at lane @p start, or `nullptr` if the Target has no such conversion.
+    const Def* repred(u64 bits, u64 m, u64 first, Defs srcs, u64 start);
+    /// The predicate or the `Bool`s @p v as an `Idx s`, lane `i` as bit `i`.
+    const Def* bits(const Def* v, const Def* s);
+    /// The predicate that @p zip yields, if it compares floats or combines predicates.
+    const Def* predicate(const App* zip);
+    /// The rewritten `vec.select` @p sel: blends by a predicate, or selects each lane.
+    const Def* select(const App* sel);
 
     std::array<const Def*, 2> rewrite_filter_body(Lam*, Lam*) final;
     const Def* rewrite_imm_Nat(const Nat*) final { return new_world().type_i64(); }
@@ -52,9 +79,12 @@ private:
     const Def* rewrite_imm_Pack(const Pack*) final;
     const Def* rewrite_imm_Tuple(const Tuple*) final;
     const Def* rewrite_imm_Insert(const Insert*) final;
+    const Def* rewrite_mut_Lam(Lam*) final;
     const Def* coerce_leaf(const Def*, const Def*) final;
 
     const Target* target_;
+    /// The rewritten argument of the first jump to each Lam that is not rewritten yet.
+    DefMap<const Def*> first_arg_;
 };
 
 } // namespace mim::plug::mach

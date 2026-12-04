@@ -31,6 +31,14 @@ axm Flags: *;
 ///
 axm Mask: Nat → *;
 ///
+/// ### Pred
+///
+/// A predicate of `n` lanes of `w` bits each in a vector register, all ones where it holds and zero elsewhere, as an SSE or AVX comparison yields it.
+/// One of 512 bits lives in a mask register instead, a bit per lane, as an AVX-512 comparison yields it.
+/// `mach.legalize` gives each `«n; Bool»` that a vector comparison yields the width of the compared lanes and propagates it.
+///
+axm Pred: [w: Nat] → [n: Nat] → *;
+///
 /// ### Spill
 ///
 /// A spill slot holding a value of type `T`.
@@ -62,6 +70,29 @@ axm zext: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_zext;
 /// Like `zext`, it is no instruction.
 ///
 axm view: {S: *} → [T: *] → S → T, normalize_view;
+///
+/// ### pbits
+///
+/// `pbits p` has bit `i` set where lane `i` of `p` holds, like `vec.bits i32` (`movmskps`, `kmovw`).
+///
+axm pbits: {w n: Nat} → Pred w n → I32;
+///
+/// ### punbits / pwiden / pnarrow
+///
+/// `punbits w n x` is the predicate whose lane `i` holds where bit `i` of `x` is set.
+/// `pwiden w m k p` is the lanes `k·m` to `k·m + m - 1` of `p` with `w` bits each, and `pnarrow w c ps` the lanes of the `c` predicates `ps` in order with `w` bits each.
+///
+axm punbits: [w: Nat] → [n: Nat] → I32 → Pred w n;
+axm pwiden: [w: Nat] → [m: Nat] → [k: Nat] → {v n: Nat} → Pred v n → Pred w m;
+axm pnarrow: [w: Nat] → [c: Nat] → {v n: Nat} → «c; Pred v n» → Pred w (core.nat.mul (c, n));
+///
+/// ### pzip / pmap / pselect
+///
+/// The predicate forms of `vec.mzip` and `vec.select`, which `mach.legalize` introduces: `pzip w f mask vs` is `vec.mzip f mask vs` as a `Pred w n`, `pmap f (a, b)` applies `f` lane-wise to two predicates, and `pselect (p, x, y)` is `vec.select` by `p`.
+///
+axm pzip: [w: Nat] → {ni n: Nat} → {Is: «ni; *»} → [f: «i: ni; Is#i» → Bool] → [mask: «n; Bool»] → [«i: ni; «n; Is#i»»] → Pred w n;
+axm pmap: {w n: Nat} → [f: «2; Bool» → Bool] → «2; Pred w n» → Pred w n;
+axm pselect: {w n: Nat} → {T: *} → [Pred w n, «n; T», «n; T»] → «n; T»;
 ///
 /// ## Instructions
 ///
@@ -196,6 +227,13 @@ anx let scale_8 = 3I2;
 /// The guard `lit x` of an isel rule holds if `x` is a literal.
 ///
 axm lit: {T: *} → T → Bool, normalize_lit;
+///
+/// ### has_vec
+///
+/// `has_vec b` reflects whether the vector registers of the Target hold `b` bits (`mach::Target::vec_bits`).
+/// It folds once the backend's plugin is loaded; `<backend>_isel.gen` only imports its `.mim`, so the guard of an isel rule keeps it for isel to decide.
+///
+axm has_vec: Nat → Bool, normalize_has_vec;
 ///
 ///
 /// ## Stub Facts table

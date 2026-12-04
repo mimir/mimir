@@ -26,7 +26,9 @@ bool Target::untied(flags_t base) const {
     return vex()
         && (base == Annex::Base<fadd> || base == Annex::Base<fsub> || base == Annex::Base<fmul>
             || base == Annex::Base<fdiv> || base == Annex::Base<funpckl> || base == Annex::Base<fmovlh>
-            || base == Annex::Base<fabs>);
+            || base == Annex::Base<fabs> || base == Annex::Base<fcmpp> || base == Annex::Base<pand>
+            || base == Annex::Base<por> || base == Annex::Base<pxor> || base == Annex::Base<pandn>
+            || base == Annex::Base<shufps>);
 }
 
 std::optional<std::string_view> Target::host_arch() const {

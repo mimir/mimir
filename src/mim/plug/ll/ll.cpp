@@ -1207,6 +1207,13 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, const std::string& name, co
             auto pred = icmp_pred(icmp_op.id());
             if (!pred) def->blame(MIM_LL_BE "unhandled zipped `core.icmp` id").bail();
             op = "icmp "s + pred;
+        } else if (auto bit2_op = Axm::isa<core::bit2, 1>(f)) {
+            switch (bit2_op.id()) {
+                case core::bit2::and_: op = "and"; break;
+                case core::bit2::or_: op = "or"; break;
+                case core::bit2::xor_: op = "xor"; break;
+                default: def->blame(MIM_LL_BE "unhandled zipped `core.bit2` id").bail();
+            }
         } else if (auto mcmp_op = Axm::isa<math::cmp, 1>(f)) {
             auto pred = fcmp_pred(mcmp_op.id());
             if (!pred) def->blame(MIM_LL_BE "unhandled zipped `math.cmp` id").bail();
@@ -1218,6 +1225,27 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, const std::string& name, co
         auto v1 = emit(inputs->proj(nat_ni, 0));
         auto v2 = emit(inputs->proj(nat_ni, 1));
         return bb.assign(name, "{} {} {}, {}", op, t_in, v1, v2);
+    } else if (auto sel = Axm::isa<vecp::select>(def)) {
+        auto [c, x, y] = sel->args<3>();
+        auto t         = convert(def->type());
+        return bb.assign(name, "select {} {}, {} {}, {} {}", convert(c->type()), emit(c), t, emit(y), t, emit(x));
+    } else if (auto bits = Axm::isa<vecp::bits>(def)) {
+        auto v   = bits->arg();
+        auto n   = Lit::expect(v->type()->arity(), "the `vec.bits` lane count");
+        auto t   = convert(def->type());
+        auto iN  = std::format("i{}", n);
+        auto raw = bb.assign(name + ".raw", "bitcast {} {} to {}", convert(v->type()), emit(v), iN);
+        if (iN == t) return raw;
+        return bb.assign(name, "{} {} {} to {}", n < idx_bitwidth(def->type()) ? "zext" : "trunc", iN, raw, t);
+    } else if (auto un = Axm::isa<vecp::unbits>(def)) {
+        auto x  = un->arg();
+        auto n  = Lit::expect(def->type()->arity(), "the `vec.unbits` lane count");
+        auto t  = convert(x->type());
+        auto iN = std::format("i{}", n);
+        auto v  = emit(x);
+        if (iN != t)
+            v = bb.assign(name + ".raw", "{} {} {} to {}", n < idx_bitwidth(x->type()) ? "trunc" : "zext", t, v, iN);
+        return bb.assign(name, "bitcast {} {} to {}", iN, v, convert(def->type()));
     }
     return std::nullopt;
 }
