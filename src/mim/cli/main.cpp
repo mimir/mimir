@@ -33,9 +33,12 @@ struct Opts {
     bool no_opt = false;
 };
 
-void emit_help(fe::Cli& cli, Driver& driver, const std::vector<std::string>& plugins, bool md) {
+int emit_help(fe::Cli& cli, Driver& driver, const std::vector<std::string>& plugins, bool md) {
     for (auto&& plugin : plugins) // a plugin declares its `-X` arguments in its shared library
         driver.load(plugin);
+
+    auto has_error = EXIT_SUCCESS;
+    if (driver.error().report() != 0) has_error = EXIT_FAILURE;
 
     if (!driver.known_args().empty()) {
         cli.section(md ? "Plugin Arguments {#xargs}" : "Plugin Arguments");
@@ -66,6 +69,7 @@ void emit_help(fe::Cli& cli, Driver& driver, const std::vector<std::string>& plu
         cli.markdown(std::cout);
     else
         std::cout << cli;
+    return has_error;
 }
 
 void emit_profile(Driver& driver, std::ostream& os) {
@@ -307,10 +311,7 @@ int main(int argc, char** argv) {
         for (auto&& path : opts.prefix_paths)
             driver.add_prefix_path(path);
 
-        if (show_help || show_help_md) {
-            emit_help(cli, driver, opts.plugins, show_help_md);
-            return EXIT_SUCCESS;
-        }
+        if (show_help || show_help_md) return emit_help(cli, driver, opts.plugins, show_help_md);
 
         for (auto&& pa : opts.plugin_args) {
             auto pos = pa.find(':');
