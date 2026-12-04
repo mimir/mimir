@@ -148,7 +148,9 @@ std::pair<Moves, Emitter::SlotMoves> Emitter::moves(Lam* target, const Def* arg)
         auto a = arg->proj(n, i);
         if (Target::is_mem(x)) continue;
         if (auto cls = target_.cls(x); cls == Target::Stack) {
-            if (auto from = spill_slot(a), to = spill_slot(x); from != to) slot_moves.emplace_back(to, from);
+            if (auto from = spill_slot(a), to = spill_slot(x); from != to)
+                for (size_t k = 0, e = mach::num_slots(x->type()); k != e; ++k)
+                    slot_moves.emplace_back(to + k, from + k);
         } else if (auto r = fe::lookup(regs_, x)) {
             if (auto src = source(a); src.imm || src.reg != Reg{*r, cls}) moves.emplace_back(Reg{*r, cls}, src);
         }
@@ -171,7 +173,7 @@ void Emitter::jump(Lam* target) {
 }
 
 std::array<size_t, Target::Num_Classes> Emitter::pass(const Def* arg, size_t num_args, const ParamRegs* conv) {
-    auto n     = arg->num_projs();
+    auto n     = target_.num_values(arg);
     auto locs  = arg_locs(target_, arg, n, num_args, conv);
     auto moves = Moves();
     auto num   = std::array<size_t, Target::Num_Classes>{};
@@ -196,12 +198,13 @@ void Emitter::call(Lam* callee, const Def* arg) {
     if (ret == ret_) return epilogue();
 
     auto k    = Lam::isa_mut_basicblock(ret);
-    auto m    = k->num_vars();
+    auto var  = k->var();
+    auto locs = ret_locs(target_, var);
     auto back = Moves();
-    for (size_t i = 0; i != m; ++i)
-        if (auto x = k->var(m, i); !Target::is_mem(x)) {
+    for (size_t i = 0, m = locs.size(); i != m; ++i)
+        if (auto x = var->proj(m, i); locs[i]) {
             auto cls = target_.cls(x);
-            if (auto r = fe::lookup(regs_, x)) back.emplace_back(Reg{*r, cls}, Src{.reg = {target_.ret_reg(cls), cls}});
+            if (auto r = fe::lookup(regs_, x)) back.emplace_back(Reg{*r, cls}, Src{.reg = {*locs[i], cls}});
         }
     parallel(std::move(back), {});
     jump(k);
@@ -239,12 +242,12 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
     auto callee = term->callee();
     if (callee == ret_) {
         auto moves = Moves();
-        for (auto a : term->args()) {
-            if (Target::is_mem(a)) continue;
-            auto cls = target_.cls(Target::strip(a));
-            moves.emplace_back(Reg{target_.ret_reg(cls), cls}, source(a));
-        }
-        if (moves.size() > 1) lam->blame("{} backend: `{}` returns more than one value", backend(), lam).bail();
+        auto locs  = ret_locs(target_, arg);
+        for (size_t i = 0, n = locs.size(); i != n; ++i)
+            if (auto a = arg->proj(n, i); locs[i]) {
+                auto cls = target_.cls(Target::strip(a));
+                moves.emplace_back(Reg{*locs[i], cls}, source(a));
+            }
         parallel(std::move(moves), {});
         epilogue();
     } else if (auto f = Lam::isa_mut_returning(callee)) {
@@ -280,7 +283,7 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
     } else if (bb) {
         // Another function or a bodyless one; this function's frame is dead from here on.
         auto conv = params(bb);
-        pass(arg, arg->num_projs(), conv);
+        pass(arg, target_.num_values(arg), conv);
         leave();
         jmp(symbol(bb));
     } else {
@@ -292,9 +295,12 @@ void Emitter::run(bool global) {
     auto live = Liveness(emit_, fun_);
     live_     = &live;
     for (const auto& group : slot_groups(target_, live)) {
-        for (auto v : group)
+        size_t n = 0;
+        for (auto v : group) {
             slots_[v] = num_slots_;
-        ++num_slots_;
+            n         = std::max(n, mach::num_slots(v->type()));
+        }
+        num_slots_ += n;
     }
 
     regs_ = collect(live);

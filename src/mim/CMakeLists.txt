@@ -29,7 +29,6 @@ target_sources(libmim
         phase/adce.cpp
         phase/lam_spec.cpp
         phase/optimize.cpp
-        phase/scalarize.cpp
         phase/static_arg_opt.cpp
         phase/beta_red.cpp
         phase/eta_conv.cpp

@@ -7,6 +7,7 @@ add_mim_plugin(mach
         gen.cpp
         isel.cpp
         layout.cpp
+        abi.cpp
         legalize.cpp
         libcall.cpp
         live.cpp

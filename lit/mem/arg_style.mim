@@ -8,6 +8,7 @@ use core.ops.u.w;
 
 let Tas = (I32, 0);
 
+// An extern with a memory token is a C function: only the peel that puts the token flat goes, so a nested group stays one aggregate parameter.
 // We want the functions to be extern.
 // Functions with argstyle might stay until code gen and can not be inlined in general.
 // Therefore, we need to handle them explicitely.
@@ -70,9 +71,9 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.
 // CHECK-DAG: define i32 @f2(i32 %{{[^,]+}})
 // CHECK-DAG: define i32 @g1(i32 %{{[^,]+}}, i32 %{{[^,]+}})
 // CHECK-DAG: define i32 @g2(i32 %{{[^,]+}}, i32 %{{[^,]+}})
-// CHECK-DAG: define i32 @g3(i32 %{{[^,]+}}, i32 %{{[^,]+}})
-// CHECK-DAG: define i32 @g4(i32 %{{[^,]+}}, i32 %{{[^,]+}})
+// CHECK-DAG: define i32 @g3(<2 x i32> %{{[^,]+}})
+// CHECK-DAG: define i32 @g4(<2 x i32> %{{[^,]+}})
 // CHECK-DAG: define i32 @h1(i32 %{{[^,]+}}, i32 addrspace(0)* %{{[^,]+}})
-// CHECK-DAG: define i32 @h2(i32 %{{[^,]+}}, i32 addrspace(0)* %{{[^,]+}})
+// CHECK-DAG: define i32 @h2({i32, i32 addrspace(0)*} %{{[^,]+}})
 // CHECK-DAG: define i32 @h3(i32 %{{[^,]+}}, i32 addrspace(0)* %{{[^,]+}})
-// CHECK-DAG: define i32 @h4(i32 %{{[^,]+}}, i32 addrspace(0)* %{{[^,]+}})
+// CHECK-DAG: define i32 @h4({i32, i32 addrspace(0)*} %{{[^,]+}})

@@ -15,6 +15,7 @@ using mach::reg_width;
 
 constexpr size_t Num_Regs = Annex::num<reg>();
 constexpr size_t Num_Xmm  = Annex::num<xmm>();
+constexpr size_t Num_Mask = Annex::num<kreg>();
 
 /// System V AMD64 ABI.
 // clang-format off
@@ -31,6 +32,12 @@ inline bool fits_i32(s64 x) { return INT32_MIN <= x && x <= INT32_MAX; }
 /// Does the literal @p val fit a sign-extended 32-bit immediate, if it is an `Idx size`?
 inline bool fits_imm(std::optional<nat_t> size, nat_t val) {
     return (size && reg_width(*size) < 64) || fits_i32(s64(val));
+}
+
+/// Is @p id generic in the lane count, so that `x86_isel.facts.vopcodes` names its opcodes?
+inline bool is_vinsn(flags_t id) {
+    return id == Annex::Base<fadd> || id == Annex::Base<fsub> || id == Annex::Base<fmul> || id == Annex::Base<fdiv>
+        || id == Annex::Base<fload> || id == Annex::Base<fstore>;
 }
 
 /// The operation `f` of the memory form `x86.rm f`, `x86.rm1 f`, or `x86.mr f` @p app.

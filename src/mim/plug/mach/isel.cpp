@@ -78,7 +78,11 @@ pbqp::Cost ISel::conv(Ty from, Want want) const { return cost(table_.chains[arch
 /// The non-terminal of @p def, which is no node: a literal, a floating-point register, or a general-purpose one.
 Ty ISel::leaf_ty(const Def* def) const {
     if (Lit::isa(def)) return Ty::Lit;
-    return target_.cls(def) == Target::Fpr ? Ty::FReg : Ty::Reg;
+    if ((def->isa<Pack>() || def->isa<Tuple>()) && target_.cls(def) == Target::Vec)
+        def->blame("{} backend: instruction selection cannot build the vector `{}` from its lanes yet", target_.name(),
+                   def)
+            .bail();
+    return target_.cls(def) == Target::Vec ? Ty::FReg : Ty::Reg;
 }
 
 /// The hole of type @p want that @p def fills: a RegImm or RegSh is an immediate if @p def is a literal that fits.

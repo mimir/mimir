@@ -9,9 +9,62 @@
 #include <mim/plug/math/math.h>
 #include <mim/plug/mem/mem.h>
 
+#include "mim/plug/mach/facts.h"
 #include "mim/plug/mach/mach.h"
 
 namespace mim::plug::mach {
+
+/// The lane type `T` of `«n; T»` for a literal `n`, otherwise @p type.
+inline const Def* lane(const Def* type) {
+    if (auto arr = type->isa<Arr>(); arr && Lit::isa(arr->arity())) return arr->body();
+    return type;
+}
+
+/// The number of lanes of @p type: `n` of `«n; T»` for a literal `n`, otherwise 1.
+inline nat_t num_lanes(const Def* type) {
+    if (auto arr = type->isa<Arr>())
+        if (auto n = Lit::isa(arr->arity())) return *n;
+    return 1;
+}
+
+/// Is @p type `math.F pe` or `«n; math.F pe»`?
+inline bool is_flanes(const Def* type) { return math::isa_f(lane(type)).has_value(); }
+
+/// The 8-byte frame slots that a value of @p type, or of `T` for a `mach.Spill T`, takes when spilled.
+inline size_t num_slots(const Def* type) {
+    if (auto spill = Axm::isa<Spill>(type)) type = spill->arg();
+    if (auto w = math::isa_f(lane(type))) return size_t((num_lanes(type) * *w + 63) / 64);
+    return 1;
+}
+
+/// A scalar of an aggregate at a byte offset.
+struct Leaf {
+    u64 offset;
+    const Def* type;
+};
+
+/// Appends the scalars of @p type, an `Idx s`, a `math.F pe`, or a Sigma or Arr of them, at @p offset to @p res.
+inline void leaves(const Def* type, u64 offset, fe::Vector<Leaf>& res) {
+    if (Idx::isa(type) || math::isa_f(type)) {
+        res.emplace_back(offset, type);
+    } else if (auto n = Lit::isa(type->arity()); n && (type->isa<Sigma>() || type->isa<Arr>())) {
+        auto fields = type->projs();
+        auto l      = core::layout(fields);
+        if (!l) type->blame("native backend: aggregate `{}` has no static layout", type).bail();
+        for (size_t i = 0; i != *n; ++i)
+            leaves(fields[i], offset + l->offsets[i], res);
+    } else {
+        type->blame("native backend: `{}` is no scalar of a C aggregate", type).bail();
+    }
+}
+
+/// The format `(p, e)` of the lanes of @p type if it is `math.F pe` or `«n; math.F pe»` for a literal `pe`, else `{0,
+/// 0}`.
+inline Format lane_format(const Def* type) {
+    if (auto f = Axm::isa<math::F>(lane(type)))
+        if (auto [p, e] = f->arg()->projs<2>([](const Def* d) { return Lit::isa(d); }); p && e) return {u8(*p), u8(*e)};
+    return {};
+}
 
 /// What an instruction on the chain prescribes about the registers of its operands; registers are hardware encodings.
 struct Constraint {
@@ -41,12 +94,13 @@ inline fe::Vector<std::pair<size_t, std::optional<size_t>>> copies(const Constra
 using ParamRegs = fe::Vector<std::optional<size_t>>;
 
 /// The machine facts of a native backend that the phases of `mach` need.
-/// A value's class is `Flags` for `mach.Flags`, `Stack` for `mach.Spill T`, `Fpr` for `math.F pe`, and `Gpr` otherwise.
-/// A backend derives from it and adds its instructions, register file, ABI, and constraints.
+/// A value's class is `Flags` for `mach.Flags`, `Mask` for `mach.Mask n`, `Stack` for `mach.Spill T`, `Vec` for `math.F
+/// pe` and `«n; math.F pe»`, and `Gpr` otherwise. A backend derives from it and adds its instructions, register file,
+/// ABI, and constraints.
 class Target : public mim::Target {
 public:
     /// The register classes; `Stack` values live in a spill slot and are unbounded.
-    enum Class : size_t { Gpr, Fpr, Flags, Stack, Num_Classes };
+    enum Class : size_t { Gpr, Vec, Mask, Flags, Stack, Num_Classes };
     /// @p plugin is the backend's plugin id.
     Target(std::string_view name, plugin_t plugin)
         : mim::Target(name)
@@ -86,7 +140,10 @@ public:
     virtual size_t num_arg_regs(Class cls) const         = 0;
     /// The register of the @p i-th argument of class @p cls.
     virtual size_t arg_reg(Class cls, size_t i) const = 0;
-    virtual size_t ret_reg(Class cls) const           = 0;
+    /// The number of registers of class @p cls that return values.
+    virtual size_t num_ret_regs(Class cls) const = 0;
+    /// The register of the @p i-th returned value of class @p cls.
+    virtual size_t ret_reg(Class cls, size_t i) const = 0;
     /// The number of registers of @p cls that register allocation may assign.
     size_t num_allocatable(Class cls) const {
         size_t n = 0;
@@ -103,14 +160,48 @@ public:
     }
     ///@}
 
+    /// @name C Aggregates
+    /// How the C ABI passes a struct or array by value; `mach.abi` lowers it to these pieces.
+    ///@{
+    /// The bytes from `offset` of an aggregate as a `type` in a register of class `cls`.
+    struct Piece {
+        Class cls;
+        u64 offset;
+        const Def* type;
+    };
+    /// The pieces in which the C ABI passes a value of the aggregate @p type in registers, or none if in memory.
+    virtual std::optional<fe::Vector<Piece>> pieces(const Def* type) const = 0;
+    /// Does the C ABI pass an aggregate that pieces() puts in memory by reference to a copy, not on the stack?
+    virtual bool big_by_reference() const = 0;
+    /// Does the C ABI return such an aggregate through a pointer that the caller passes as the first argument?
+    virtual bool sret_first_arg() const = 0;
+    ///@}
+
     /// @name Instructions
     ///@{
     /// The register class of the value @p def, from its type.
     Class cls(const Def* def) const {
         auto type = def->type();
         if (Axm::isa<mach::Flags>(type)) return Flags;
+        if (Axm::isa<mach::Mask>(type)) return Mask;
         if (Axm::isa<Spill>(type)) return Stack;
-        return math::isa_f(type) ? Fpr : Gpr;
+        return is_vec(type) ? Vec : Gpr;
+    }
+    /// The widest vector that a register of class `Vec` holds, in bits; 0 if it only holds a single float.
+    virtual u64 vec_bits() const { return 0; }
+    /// Does a value of @p type live in one register of class `Vec`: `math.F pe`, or `«n; math.F pe»` of 128 bits up to
+    /// vec_bits()?
+    bool is_vec(const Def* type) const {
+        auto w = math::isa_f(lane(type));
+        if (!w) return false;
+        auto bits = num_lanes(type) * *w;
+        return bits == *w || (bits >= 128 && bits <= vec_bits() && std::has_single_bit(bits));
+    }
+    /// The number of values that @p def consists of: one for a vector, which a single register holds, else its
+    /// projections.
+    size_t num_values(const Def* def) const {
+        auto type = def->type(); // Level has no type
+        return type && is_vec(type) ? 1 : def->num_projs();
     }
     /// Is @p app an instruction of this backend, other than `mach.sched`, that belongs on a `mem.M 0` chain?
     /// By default, an application of an axiom of the backend or of `mach` that is no `Pi`, `mach.in`, address, view, or
@@ -162,7 +253,8 @@ public:
     /// The @p j-th projection of the non-memory result of @p insn.
     static const Def* result(const App* insn, size_t j) {
         auto res = insn->proj(2, 1);
-        return res->proj(res->num_projs(), j);
+        // No instruction yields several floats, so lanes of floats are one vector.
+        return is_flanes(res->type()) ? res : res->proj(res->num_projs(), j);
     }
     /// @p insn continuing @p m with @p ops instead of its operands.
     static const App* rebuild(const App* insn, const Def* m, const DefVec& ops) {

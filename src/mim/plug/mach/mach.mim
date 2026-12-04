@@ -24,6 +24,12 @@ import compile;
 ///
 axm Flags: *;
 ///
+/// ### Mask
+///
+/// A predicate of `n` lanes in a mask register, such as an AVX-512 `k` register.
+///
+axm Mask: Nat → *;
+///
 /// ### Spill
 ///
 /// A spill slot holding a value of type `T`.
@@ -195,6 +201,7 @@ pub mod facts
     anx let results     = ();
     anx let clobbers    = ();
     anx let opcodes     = ();
+    anx let vopcodes    = ();
 end
 ///
 /// ## Phases
@@ -215,6 +222,13 @@ axm libcall: compile.Phase;
 /// Only address space 0 is supported.
 ///
 axm legalize: compile.Phase;
+///
+/// ### abi
+///
+/// Lowers the structs and arrays that a C function, an external or bodyless `Cn`, takes or returns by value to the registers of the backend's C ABI (see mim::plug::mach::Abi).
+/// It runs right after `legalize`.
+///
+axm abi: compile.Phase;
 ///
 /// ### schedule
 ///

@@ -17,15 +17,31 @@ public:
     static_assert((Annex::flags2sub(Annex::flags(cc::l)) ^ 1) == Annex::flags2sub(Annex::flags(cc::ge)));
 
     bool is_mem_insn(const App* app) const final;
+    /// SSE.
+    u64 vec_bits() const final { return 128; }
 
-    size_t num_regs(Class cls) const final { return cls == Gpr ? Num_Regs : cls == Fpr ? Num_Xmm : cls == Flags; }
-    bool reserved(Class cls, size_t r) const final { return cls == Gpr && x86::reserved(r); }
-    /// The XMM registers and the flags are all caller-saved.
+    size_t num_regs(Class cls) const final {
+        return cls == Gpr ? Num_Regs : cls == Vec ? Num_Xmm : cls == Mask ? Num_Mask : cls == Flags;
+    }
+    /// `k0` is no writemask.
+    bool reserved(Class cls, size_t r) const final {
+        return (cls == Gpr && x86::reserved(r)) || (cls == Mask && r == 0);
+    }
+    /// The vector and mask registers and the flags are all caller-saved.
     bool caller_saved(Class cls, size_t r) const final { return cls != Gpr || Caller_Saved[r]; }
     /// The XMM registers are their own argument registers.
-    size_t num_arg_regs(Class cls) const final { return cls == Gpr ? Arg_Regs.size() : cls == Fpr ? 8 : 0; }
+    size_t num_arg_regs(Class cls) const final { return cls == Gpr ? Arg_Regs.size() : cls == Vec ? 8 : 0; }
     size_t arg_reg(Class cls, size_t i) const final { return cls == Gpr ? Arg_Regs[i] : i; }
-    size_t ret_reg(Class cls) const final { return cls == Gpr ? encoding(reg::rax) : 0; }
+    size_t num_ret_regs(Class cls) const final { return cls == Gpr || cls == Vec ? 2 : 0; }
+    /// `rax`, `rdx` and `xmm0`, `xmm1`.
+    size_t ret_reg(Class cls, size_t i) const final {
+        return cls == Gpr ? (i == 0 ? encoding(reg::rax) : encoding(reg::rdx)) : i;
+    }
+    /// An aggregate of at most 16 bytes in eightbytes: in a general-purpose register if one of its scalars is an
+    /// integer, else in an XMM register.
+    std::optional<fe::Vector<Piece>> pieces(const Def* type) const final;
+    bool big_by_reference() const final { return false; }
+    bool sret_first_arg() const final { return true; }
 
     mach::Constraint constraint(const App* insn) const final;
     /// Swaps a commutative operation whose other operand dies and turns such a `sub` into an `rsub`.

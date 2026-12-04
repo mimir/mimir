@@ -1,6 +1,7 @@
 #include "mim/plug/x86_isel/gen.h"
 
 #include <mim/plug/mach/mach.h>
+#include <mim/plug/mach/target.h>
 #include <mim/plug/math/math.h>
 #include <mim/plug/x86/autogen.h>
 #include <mim/plug/x86/x86.h>
@@ -38,7 +39,7 @@ namespace {
 
 /// The width of the register that holds a value of @p type, as `x86.emit` picks the opcode.
 u64 width(const Def* type) {
-    if (auto w = math::isa_f(type)) return *w;
+    if (auto w = math::isa_f(mach::lane(type))) return mach::num_lanes(type) * *w;
     return x86::reg_width(Idx::isa_lit(type).value_or(1_n << 64));
 }
 
@@ -48,28 +49,35 @@ u64 wide(u64 w) { return std::max<u64>(w, 32); }
 
 /// The cost of the opcodes that `x86.emit` prints for @p insn, which isel sees before it knows immediates.
 u32 Gen::cost(const App* insn, size_t arch) const {
-    auto base  = insn->axm()->base();
-    auto names = [&](flags_t b, std::string_view form, u64 w) { return opcodes_or_bail(insn, b, form, w); };
-    auto of    = [&](std::string_view form, u64 w) { return opcode_cost(names(base, form, w), arch); };
+    auto base = insn->axm()->base();
+    // The format of the lanes of @p type if @p id takes its opcodes from `vopcodes`.
+    auto fmt = [](flags_t id, const Def* type) { return x86::is_vinsn(id) ? mach::lane_format(type) : mach::Format{}; };
+    auto names = [&](flags_t b, std::string_view form, u64 w, mach::Format f = {}) {
+        return opcodes_or_bail(insn, b, form, w, f);
+    };
+    auto of
+        = [&](std::string_view form, u64 w, mach::Format f = {}) { return opcode_cost(names(base, form, w, f), arch); };
     // A marked operand becomes an immediate where isel finds a literal that fits, one under `log2` always.
     auto either = [&](flags_t id, std::string_view reg, std::string_view imm, u64 w, const Def* b) {
-        if (Lit::isa(b) || Axm::isa<log2>(b)) return opcode_cost(names(id, imm, w), arch);
-        auto res = opcode_cost(names(id, reg, w), arch);
-        if (auto i = opcodes(id, imm, w); !i.empty() && (Axm::isa<reg_imm>(b) || Axm::isa<reg_sh>(b)))
+        auto f = fmt(id, b->type());
+        if (Lit::isa(b) || Axm::isa<log2>(b)) return opcode_cost(names(id, imm, w, f), arch);
+        auto res = opcode_cost(names(id, reg, w, f), arch);
+        if (auto i = opcodes(id, imm, w, f); !i.empty() && (Axm::isa<reg_imm>(b) || Axm::isa<reg_sh>(b)))
             res = std::min(res, opcode_cost(i, arch));
         return res;
     };
-    auto res_w = [&] {
-        return width(insn->type()->num_projs() == 2 && Axm::isa<mem::M>(insn->type()->proj(2, 0))
-                         ? insn->type()->proj(2, 1)
-                         : insn->type());
+    auto res_type = [&] {
+        return insn->type()->num_projs() == 2 && Axm::isa<mem::M>(insn->type()->proj(2, 0)) ? insn->type()->proj(2, 1)
+                                                                                            : insn->type();
     };
+    auto res_w = [&] { return width(res_type()); };
 
     if (Axm::isa<mach::Addr>(insn->type()) || base == Annex::Base<mach::index> || base == Annex::Base<mach::slot>)
         return 0;
     if (base == Annex::Base<x86::rm>) {
         auto [_, a, p] = insn->args<3>();
-        return opcode_cost(names(x86::op(insn), "rm", width(a->type())), arch);
+        auto id        = x86::op(insn);
+        return opcode_cost(names(id, "rm", width(a->type()), fmt(id, a->type())), arch);
     }
     if (base == Annex::Base<x86::mr>) {
         auto b = insn->arg(3, 2);
@@ -98,7 +106,8 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         if (ws >= wd && (base == Annex::Base<x86::movzx> || base == Annex::Base<x86::movsx>)) return mach::rules::Copy;
         return of(std::format("rr{}", wd), ws);
     }
-    if (base == Annex::Base<x86::load> || base == Annex::Base<x86::fload>) return of("rm", res_w());
+    if (base == Annex::Base<x86::load> || base == Annex::Base<x86::fload>)
+        return of("rm", res_w(), fmt(base, res_type()));
     if (base == Annex::Base<x86::store> || base == Annex::Base<x86::fstore>) {
         auto v = insn->arg(3, 2);
         return either(base, "mr", "mi", width(v->type()), v);

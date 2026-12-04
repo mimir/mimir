@@ -23,6 +23,7 @@
 #include <mim/plug/refly/refly.h>
 
 #include "mim/plug/mach/mach.h"
+#include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
 
@@ -280,7 +281,7 @@ std::optional<Want> address(const Def* type) {
 
 Want Table::classify(const Def* type) const {
     if (auto want = address(type)) return *want;
-    if (math::isa_f(type)) return Want::FReg;
+    if (is_flanes(type)) return Want::FReg;
     auto& w = type->world();
     if (type == w.sigma({w.type_i64(), w.type_i2()})) return Want::Scaled;
     return Want::Reg;
@@ -468,7 +469,7 @@ std::vector<Table::Meta> Table::metas(const Rule* rule) {
             auto marked = [&](Want dflt) { return mark == marks_.end() ? dflt : mark->second; };
             if (Idx::isa(type)) {
                 want = marked(Want::Reg);
-            } else if (math::isa_f(type)) {
+            } else if (is_flanes(type)) {
                 want = marked(Want::FReg);
             } else if (type->isa<Nat>() || Axm::isa<core::M>(type) || type->isa<Pi>()) {
                 want = Want::Param;
@@ -849,8 +850,11 @@ std::string Code::build_(u32 n) {
 
     // The holes determine the implicit arguments, which may differ from the rule's, e.g. `i` of a `mach.Addr i`.
     const auto& callee = node(x.kind == Kind::App ? x.ops[0] : n);
-    if (x.kind == Kind::App && callee.kind == Kind::App && (u64(callee.val) & Implicit)) {
-        auto f   = build_(callee.ops[0]);
+    if (x.kind == Kind::App && !(u64(x.val) & Implicit) && callee.kind == Kind::App && (u64(callee.val) & Implicit)) {
+        auto c = callee.ops[0];
+        while (node(c).kind == Kind::App && (u64(node(c).val) & Implicit))
+            c = node(c).ops[0];
+        auto f   = build_(c);
         auto a   = build_(x.ops[1]);
         auto res = fresh('b');
         line("auto {} = w.implicit_app({}, {});", res, f, a);
@@ -1166,6 +1170,16 @@ FactTables read_facts(Gen& gen) {
         for (size_t k = 0; k != 4; ++k)
             row.names[k] = tuple2str(ops->proj(4, k));
     }
+    for (auto entry : table(Annex::flags2sub(mach::facts::vopcodes))->projs()) {
+        auto [i, f, pe, ops] = entry->projs<4>();
+        auto& row            = res.opcodes.emplace_back(entry, insn(i, entry), tuple2str(f));
+        auto [p, e]          = pe->projs<2>([](const Def* d) { return Lit::isa(d); });
+        if (!p || !e || *p == 0 || *p > 255 || *e > 255)
+            entry->blame("{}: `{}` is no float format in `{}`", gen.isel(), pe, entry).bail();
+        row.format = {u8(*p), u8(*e)};
+        for (size_t k = 0; k != 4; ++k)
+            row.names[k] = tuple2str(ops->proj(4, k));
+    }
 
     std::ranges::sort(facts, {}, &Facts::base);
     std::ranges::stable_sort(fixed, {}, &Fixed::base);
@@ -1282,8 +1296,10 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
     auto catalog = gen.catalog();
     auto base    = row.axm->base();
     auto facts   = mach::lookup(t.facts, base);
+    // A lane of format `(p, e)` has `p + e + 1` bits.
+    auto lane = u64(row.format[0]) + row.format[1] + 1;
     for (size_t k = 0; k != 4; ++k) {
-        auto w     = u64(8) << k;
+        auto w     = row.format == Format{} ? u64(8) << k : k == 0 ? lane : u64(64) << k;
         auto names = std::string_view(row.names[k]);
         if (names.empty()) continue;
         auto fail = [&](std::string_view name, std::string_view what) {
@@ -1441,7 +1457,9 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
             std::print(os, "    {{{}, {}, {{", u128_lit(row.axm->base()), cstr(row.form));
             for (size_t k = 0; k != 4; ++k)
                 std::print(os, "{}{}", k == 0 ? "" : ", ", cstr(row.names[k]));
-            std::println(os, "}}}}, // {}", t.name(row.axm->base()));
+            std::print(os, "}}");
+            if (row.format != Format{}) std::print(os, ", {{{}, {}}}", row.format[0], row.format[1]);
+            std::println(os, "}}, // {}", t.name(row.axm->base()));
         }
         close(t.opcodes.size());
     }

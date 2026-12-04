@@ -56,6 +56,7 @@ std::string_view name(size_t r, u64 w) { return names[r][log_bytes(w)]; }
 /// An 8- or 16-bit write would merge with the stale upper bits, so whatever ignores them writes 32 bits.
 u64 wide(u64 w) { return std::max<u64>(w, 32); }
 std::string xmm(size_t r) { return std::format("%xmm{}", r); }
+std::string kreg(size_t r) { return std::format("%k{}", r); }
 /// The single/double suffix of a floating-point mnemonic.
 std::string_view fsz(u64 w) { return w == 64 ? "sd" : "ss"; }
 
@@ -70,7 +71,7 @@ using Operand = std::variant<size_t, std::string>;
 
 /// Width of the register holding a value of @p type; a spill slot is as wide as its value.
 u64 width(const Def* type) {
-    if (auto w = math::isa_f(type)) return *w;
+    if (auto w = math::isa_f(mach::lane(type))) return mach::num_lanes(type) * *w;
     if (auto spill = Axm::isa<mach::Spill>(type)) return width(spill->arg());
     return mach::reg_width_bits(Idx::expect_bitwidth(type, "an integer"));
 }
@@ -87,6 +88,11 @@ private:
     template<size_t N = 1>
     std::array<const mach::Opcode*, N> opcodes(flags_t id, std::string_view form, u64 w) const;
     const mach::Opcode& opcode(flags_t id, std::string_view form, u64 w) const { return *opcodes(id, form, w)[0]; }
+    /// The opcode of @p id in the form @p form on operands of @p type, from `vopcodes` if is_vinsn().
+    const mach::Opcode& opcode(flags_t id, std::string_view form, const Def* type) const {
+        auto f = is_vinsn(id) ? mach::lane_format(type) : mach::Format{};
+        return *mach::Emitter::opcodes<1>(insn::opcodes, insn::catalog, id, form, width(type), f)[0];
+    }
     /// Prints @p op with its outputs and then its inputs @p ops; a register's width is that of its operand kind.
     void print(const mach::Opcode& op, std::initializer_list<Operand> ops);
 
@@ -139,7 +145,7 @@ private:
     }
     void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>> num_args) final {
         // A variadic callee reads the number of vector registers used from `al`.
-        if (num_args) line("movl ${}, %eax", (*num_args)[Target::Fpr]);
+        if (num_args) line("movl ${}, %eax", (*num_args)[Target::Vec]);
         line("call {}", sym);
     }
     void prologue(std::ostream& os) final;
@@ -165,6 +171,7 @@ void Emitter::print(const mach::Opcode& op, std::initializer_list<Operand> ops) 
                     return o;
                 } else {
                     if (kind.starts_with("GR")) return std::string(name(o, std::stoull(std::string(kind.substr(2)))));
+                    if (kind.starts_with("VK")) return kreg(o);
                     return xmm(o);
                 }
             },
@@ -207,8 +214,10 @@ std::string Emitter::pool(u64 lo, u64 hi) {
 }
 
 void Emitter::move(Reg dst, Reg src) {
-    if (dst.cls == Target::Fpr)
+    if (dst.cls == Target::Vec)
         line("movaps {}, {}", xmm(src.num), xmm(dst.num));
+    else if (dst.cls == Target::Mask)
+        line("kmovq {}, {}", kreg(src.num), kreg(dst.num));
     else
         line("movq {}, {}", name(src.num, 64), name(dst.num, 64));
 }
@@ -216,6 +225,11 @@ void Emitter::move(Reg dst, Reg src) {
 /// Swaps the contents of @p a and @p b; the XMM registers have no `xchg`.
 void Emitter::swap(Reg a, Reg b) {
     if (a.cls == Target::Gpr) return line("xchgq {}, {}", name(a.num, 64), name(b.num, 64));
+    if (a.cls == Target::Mask) {
+        line("kxorq {}, {}, {}", kreg(b.num), kreg(a.num), kreg(a.num));
+        line("kxorq {}, {}, {}", kreg(a.num), kreg(b.num), kreg(b.num));
+        return line("kxorq {}, {}, {}", kreg(b.num), kreg(a.num), kreg(a.num));
+    }
     line("xorps {}, {}", xmm(a.num), xmm(b.num));
     line("xorps {}, {}", xmm(b.num), xmm(a.num));
     line("xorps {}, {}", xmm(a.num), xmm(b.num));
@@ -224,7 +238,7 @@ void Emitter::swap(Reg a, Reg b) {
 void Emitter::mov_imm(Reg dst, const Def* lit) {
     auto w = width(lit->type());
     auto l = *Lit::isa<u64>(lit);
-    if (dst.cls == Target::Fpr) {
+    if (dst.cls == Target::Vec) {
         if (w != 32 && w != 64) lit->blame("{} backend: `math.F` of {} bits is not supported", backend(), w).bail();
         return print(opcode(Annex::Base<fmov>, "rm", w), {dst.num, pool(l, w == 64 ? 0 : l)});
     }
@@ -279,7 +293,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         if (rs != rd) move(Reg{rd, Target::Gpr}, Reg{rs, Target::Gpr});
     };
 
-    if (is_alu(id) && !math::isa_f(res->type()))
+    if (is_alu(id) && !mach::is_flanes(res->type()))
         binary();
     else if (id == Annex::Base<div> || id == Annex::Base<idiv>)
         divide();
@@ -366,10 +380,9 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         print(opcode(id, "rr", w), {dst, dst, use_reg(b), std::string(ccs[axm->sub()])});
     } else if (is_alu(id)) {
         auto [a, b] = x->projs<2>();
-        auto w      = width(res->type());
         auto dst    = def_reg(res);
         assert(use_reg(a) == dst);
-        print(opcode(id, "rr", w), {dst, dst, use_reg(b)});
+        print(opcode(id, "rr", res->type()), {dst, dst, use_reg(b)});
     } else if (id == Annex::Base<fsqrt> || id == Annex::Base<i2f> || id == Annex::Base<f2i> || id == Annex::Base<f2u>
                || id == Annex::Base<f2f>) {
         unary(id, "rr", use_reg(x), width(x->type()), res);
@@ -380,7 +393,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         print(opcode(id, "rr", w), {dst, dst, abs_mask(w)});
     } else if (id == Annex::Base<fmov>) {
         if (!Lit::isa(x)) x->blame("{} backend: `x86.fmov` of `{}`, which is no literal", backend(), x).bail();
-        mov_imm(Reg{def_reg(res), Target::Fpr}, x);
+        mov_imm(Reg{def_reg(res), Target::Vec}, x);
     } else if (id == Annex::Base<fcmp>) {
         auto [a, b] = x->projs<2>();
         ucomi(axm->sub(), width(a->type()), "rr", use_reg(b), use_reg(a), def_reg(res));
@@ -453,6 +466,7 @@ void Emitter::step(const App* app) {
         auto insn      = op->decurry()->arg()->as<App>()->axm();
         if (insn->base() == Annex::Base<fcmp>) return ucomi(insn->sub(), w, "rm", addr(p), use_reg(a), dst);
         assert(use_reg(a) == dst);
+        if (is_vinsn(insn->base())) return print(opcode(insn->base(), "rm", a->type()), {dst, dst, addr(p)});
         return print(opcode(insn->base(), "rm", w), {dst, dst, addr(p)});
     }
 
@@ -480,12 +494,12 @@ void Emitter::step(const App* app) {
     if (Axm::isa<fload>(app)) {
         auto [_, p] = app->args<2>();
         auto res    = app->proj(2, 1);
-        return print(opcode(Annex::Base<fload>, "rm", width(res->type())), {def_reg(res), addr(p)});
+        return print(opcode(Annex::Base<fload>, "rm", res->type()), {def_reg(res), addr(p)});
     }
 
     if (Axm::isa<fstore>(app)) {
         auto [_, p, v] = app->args<3>();
-        return print(opcode(Annex::Base<fstore>, "mr", width(v->type())), {addr(p), use_reg(v)});
+        return print(opcode(Annex::Base<fstore>, "mr", v->type()), {addr(p), use_reg(v)});
     }
 
     auto [_, p, v] = app->args<3>();
@@ -494,32 +508,42 @@ void Emitter::step(const App* app) {
     print(opcode(Annex::Base<store>, "mr", w), {addr(p), use_reg(v)});
 }
 
+// A value of several slots starts at the address of its last one.
 void Emitter::spill(Src src, const Def* type, size_t i) {
-    if (src.reg.cls != Target::Fpr) {
-        auto s = src.imm ? imm(src.imm, 64) : std::string(name(src.reg.num, 64));
-        return line("movq {}, {}", s, slot(i));
-    }
     auto w = width(type);
-    if (src.imm) {
+    if (src.imm && w > 64)
+        src.imm->blame("{} backend: cannot spill the vector literal `{}`", backend(), src.imm).bail();
+    if (src.imm && src.reg.cls == Target::Vec) {
         auto l = *Lit::isa<u64>(src.imm);
         line("movl ${}, {}", u32(l), slot(i));
         if (w == 64) line("movl ${}, {}", u32(l >> 32), slot(i, 4));
+    } else if (src.imm || src.reg.cls == Target::Gpr) {
+        auto s = src.imm ? imm(src.imm, 64) : std::string(name(src.reg.num, 64));
+        line("movq {}, {}", s, slot(i));
+    } else if (src.reg.cls == Target::Mask) {
+        line("kmovq {}, {}", kreg(src.reg.num), slot(i));
     } else {
-        line("mov{} {}, {}", fsz(w), xmm(src.reg.num), slot(i));
+        line("{} {}, {}", w > 64 ? "movups"s : "mov"s + std::string(fsz(w)), xmm(src.reg.num),
+             slot(i + mach::num_slots(type) - 1));
     }
 }
 
 void Emitter::load_from(Reg dst, const Def* type, std::string_view src) {
-    if (dst.cls == Target::Fpr)
-        line("mov{} {}, {}", fsz(width(type)), src, xmm(dst.num));
+    auto w = width(type);
+    if (dst.cls == Target::Vec)
+        line("{} {}, {}", w > 64 ? "movups"s : "mov"s + std::string(fsz(w)), src, xmm(dst.num));
+    else if (dst.cls == Target::Mask)
+        line("kmovq {}, {}", src, kreg(dst.num));
     else
         line("movq {}, {}", src, name(dst.num, 64));
 }
 
-void Emitter::reload(Reg dst, const Def* type, size_t i) { load_from(dst, type, slot(i)); }
+void Emitter::reload(Reg dst, const Def* type, size_t i) { load_from(dst, type, slot(i + mach::num_slots(type) - 1)); }
 
 // Above `rbp` are the caller's `rbp` and the return address, then the arguments in 8-byte slots.
 void Emitter::load_arg(Reg dst, const Def* type, size_t i) {
+    if (mach::num_slots(type) != 1)
+        fun()->blame("{} backend: a vector argument on the stack is not supported", backend()).bail();
     load_from(dst, type, std::format("{}(%rbp)", 16 + 8 * i));
 }
 

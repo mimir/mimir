@@ -146,6 +146,26 @@ bool Target::shares_flags(const App* producer,
     });
 }
 
+std::optional<fe::Vector<mach::Target::Piece>> Target::pieces(const Def* type) const {
+    auto& w    = type->world();
+    auto size  = Lit::isa<u64>(core::op(core::trait::size, type));
+    auto parts = fe::Vector<mach::Leaf>();
+    mach::leaves(type, 0, parts);
+    if (!size || *size > 16) return {};
+    auto res = fe::Vector<Piece>();
+    for (u64 off = 0; off < *size; off += 8) {
+        bool any = false, integer = false;
+        for (auto [o, t] : parts)
+            if (off <= o && o < off + 8) any = true, integer |= Idx::isa(t) != nullptr;
+        if (!any) continue;
+        if (integer)
+            res.emplace_back(Gpr, off, w.type_i64());
+        else
+            res.emplace_back(Vec, off, w.app(w.annex<math::F>(), w.tuple({w.lit_nat(52), w.lit_nat(11)})));
+    }
+    return res;
+}
+
 bool Target::is_removable(const App* insn) const {
     return mach::Target::is_removable(insn) || Axm::isa<load>(insn) || Axm::isa<fload>(insn) || Axm::isa<rm>(insn)
         || Axm::isa<rm1>(insn);

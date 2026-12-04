@@ -25,7 +25,7 @@ void Live::visit(Lam* fun) {
     for (const auto& block : live.blocks())
         std::println(os, "  {}: params {{{}}} in {{{}}} out {{{}}} max {} fpr {} flags {}", block.lam,
                      str(block.params), str(block.live_in), str(block.live_out), block.max_live[Liveness::Gpr],
-                     block.max_live[Liveness::Fpr], block.max_live[Liveness::Flags]);
+                     block.max_live[Liveness::Vec], block.max_live[Liveness::Flags]);
 }
 
 } // namespace mim::plug::mach

@@ -66,7 +66,7 @@ std::string reg_text(std::string_view kind, size_t r) {
 }
 
 /// The prefix of a whole 64-bit register of class @p cls.
-char wide(Target::Class cls) { return cls == Target::Fpr ? 'd' : 'x'; }
+char wide(Target::Class cls) { return cls == Target::Vec ? 'd' : 'x'; }
 
 /// Writes one function in AArch64 syntax.
 class Emitter : public mach::Emitter {
@@ -106,7 +106,7 @@ private:
         if (dst != src) line("{} {}{}, {}{}", c == 'd' ? "fmov" : "mov", c, dst.num, c, src.num);
     }
     std::optional<Reg> scratch(Target::Class cls) const final {
-        return cls == Target::Fpr ? Reg{Fpr_Scratch, Target::Fpr} : Reg{Scratch};
+        return cls == Target::Vec ? Reg{Fpr_Scratch, Target::Vec} : Reg{Scratch};
     }
     void mov_imm(Reg dst, const Def* lit) final;
     /// Puts @p val into the general-purpose register @p dst.
@@ -178,7 +178,7 @@ size_t Emitter::operand(const Def* def, size_t scratch) {
 }
 
 void Emitter::mov_imm(Reg dst, const Def* lit) {
-    if (dst.cls == Target::Fpr) return fmov_imm(dst.num, lit);
+    if (dst.cls == Target::Vec) return fmov_imm(dst.num, lit);
     mov_int(dst.num, *Lit::isa<u64>(lit));
 }
 
@@ -295,7 +295,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
              || id == Annex::Base<f2f>)
         unary(std::format("rr{}", width(res->type())), width(x->type()));
     else if (id == Annex::Base<fmov>)
-        mov_imm(Reg{def_reg(res), Target::Fpr}, x);
+        mov_imm(Reg{def_reg(res), Target::Vec}, x);
     else if (id == Annex::Base<fcmp>) {
         auto [a, b] = x->projs<2>();
         print(opcode(id, "rr", width(a->type())), {use_reg(a), use_reg(b)});
@@ -375,7 +375,7 @@ void Emitter::slot_addr(size_t dst, size_t first, size_t) {
 
 fe::Vector<Reg> Emitter::saved_regs() const {
     auto regs = fe::Vector<Reg>();
-    for (auto cls : {Target::Gpr, Target::Fpr})
+    for (auto cls : {Target::Gpr, Target::Vec})
         for (auto r : saved(cls))
             regs.emplace_back(r, cls);
     return regs;

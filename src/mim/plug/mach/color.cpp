@@ -224,8 +224,10 @@ void Colorer::copies() {
         auto term   = block.lam->body()->as<App>();
         auto callee = term->callee();
         if (callee == fun_->ret_var()) {
-            for (auto a : term->args())
-                if (is_value(a)) prefer(a, target_.ret_reg(cls_));
+            auto arg  = term->arg();
+            auto locs = ret_locs(target_, arg);
+            for (size_t i = 0, n = locs.size(); i != n; ++i)
+                if (auto a = arg->proj(n, i); is_value(a) && locs[i]) prefer(a, *locs[i]);
         } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_.block(bb)) {
             jump(bb, term->arg());
         } else if (auto bb = Lam::isa_mut_basicblock(callee)) {
@@ -238,8 +240,10 @@ void Colorer::copies() {
                     if (auto cs = costs(v))
                         for (size_t r = 0; r != n_; ++r)
                             if (clobbered(target_, conv, cls_, r)) (*cs)[r] = pbqp::Cost::inf();
-                for (auto x : live_.params(*k))
-                    if (is_value(x)) prefer(x, target_.ret_reg(cls_));
+                auto var  = k->lam->var();
+                auto locs = ret_locs(target_, var);
+                for (size_t i = 0, n = locs.size(); i != n; ++i)
+                    if (auto x = var->proj(n, i); is_value(x) && locs[i]) prefer(x, *locs[i]);
             }
         }
     }
@@ -320,7 +324,7 @@ void Checker::walk(const Def* def, const Def* at) {
         return;
     }
     if (live_.local(def)) {
-        for (auto d : def->projs())
+        for (auto d : def->projs(target_.num_values(def)))
             if (is_value(d)) fail(at, std::format("`{}` is used without a register", d));
         return;
     }
@@ -382,18 +386,25 @@ Conv convention(const Target& target,
                 const DefMap<size_t>& regs) {
     auto res     = Conv{.params = param_regs(target, fun, regs), .clobbers = {}};
     auto& cl     = res.clobbers;
-    auto classes = {Liveness::Gpr, Liveness::Fpr};
+    auto classes = {Liveness::Gpr, Liveness::Vec};
     for (auto cls : classes) {
         cl[cls].resize(target.num_regs(cls));
-        if (!cl[cls].empty()) cl[cls][target.ret_reg(cls)] = true;
+        if (!cl[cls].empty()) cl[cls][target.ret_reg(cls, 0)] = true;
     }
-    cl[Liveness::Flags].assign(target.num_regs(Liveness::Flags), true);
+    for (auto cls : {Liveness::Mask, Liveness::Flags})
+        cl[cls].assign(target.num_regs(cls), true);
     for (auto [v, r] : regs)
         if (auto cls = target.cls(v); target.caller_saved(cls, r)) cl[cls][r] = true;
     for (size_t i = 0, n = fun->num_vars(); i != res.params.size(); ++i)
         if (auto r = res.params[i]) cl[target.cls(fun->var(n, i))][*r] = true;
 
     for (const auto& block : live.blocks()) {
+        if (auto term = block.lam->body()->as<App>(); term->callee() == fun->ret_var()) {
+            auto arg  = term->arg();
+            auto locs = ret_locs(target, arg);
+            for (size_t i = 0, n = locs.size(); i != n; ++i)
+                if (locs[i]) cl[target.cls(Target::strip(arg->proj(n, i)))][*locs[i]] = true;
+        }
         for (auto insn : block.insns) {
             auto c = target.constraint(insn);
             for (auto [_, r] : c.results)
@@ -418,7 +429,7 @@ void color_fun(const FunPhase& phase, Lam* fun, Liveness live, LamMap<Conv>& con
     auto known    = phase.known().contains(fun);
     if (prune(t, fun, live)) live = Liveness(phase, fun);
     auto regs = DefMap<size_t>();
-    for (auto cls : {Liveness::Gpr, Liveness::Fpr}) {
+    for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask}) {
         if (t.num_regs(cls) == 0) continue;
         auto colorer = Colorer(t, fun, live, convs, known, cls, dot);
         colorer.run();
@@ -428,7 +439,7 @@ void color_fun(const FunPhase& phase, Lam* fun, Liveness live, LamMap<Conv>& con
     rewrite_blocks(live, assign);
 
     live = Liveness(phase, fun);
-    for (auto cls : {Liveness::Gpr, Liveness::Fpr})
+    for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask})
         if (t.num_regs(cls) != 0) Checker(t, fun, live, convs, cls).run();
     if (known) convs[fun] = convention(t, fun, live, convs, regs);
 }

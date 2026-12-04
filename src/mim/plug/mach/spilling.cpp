@@ -514,7 +514,7 @@ void spill_fun(const FunPhase& phase, Lam* fun, const LamMap<Conv>& convs, std::
     const auto& t = phase.target();
     // Recomputing the flags lengthens the lives of their operands, which the other classes then see.
     if (auto n = t.num_allocatable(Liveness::Flags); n != 0) Spiller(phase, fun, convs, Liveness::Flags, n).run();
-    for (auto cls : {Liveness::Gpr, Liveness::Fpr})
+    for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask})
         if (t.num_regs(cls) != 0) Spiller(phase, fun, convs, cls, k.value_or(t.num_allocatable(cls))).run();
 }
 

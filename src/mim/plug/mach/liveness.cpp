@@ -102,7 +102,7 @@ void Liveness::values(const Def* def, DefVec& res, DefSet& done) const {
 
     if (local(def)) {
         if (target_->is_mem(def) || def->type()->isa<Pi>()) return;
-        if (auto n = def->num_projs(); n == 1)
+        if (auto n = target_->num_values(def); n == 1)
             res.emplace_back(def);
         else
             for (size_t i = 0; i != n; ++i)
@@ -197,6 +197,22 @@ fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size
     return res;
 }
 
+fe::Vector<std::optional<size_t>> ret_locs(const Target& target, const Def* arg) {
+    auto n    = target.num_values(arg);
+    auto res  = fe::Vector<std::optional<size_t>>(n);
+    auto regs = std::array<size_t, Target::Num_Classes>{};
+    for (size_t i = 0; i != n; ++i) {
+        auto x = Target::strip(arg->proj(n, i));
+        if (target.is_mem(x)) continue;
+        auto cls = target.cls(x);
+        if (regs[cls] == target.num_ret_regs(cls))
+            x->blame("{} backend: more than {} returned values of class {}", target.name(), regs[cls], size_t(cls))
+                .bail();
+        res[i] = target.ret_reg(cls, regs[cls]++);
+    }
+    return res;
+}
+
 ParamRegs param_regs(const Target& target, Lam* fun, const DefMap<size_t>& regs) {
     auto n     = fun->num_vars();
     auto res   = ParamRegs(num_params(fun));
@@ -245,13 +261,15 @@ const Def* Assign::rewrite(const Def* def) {
     if (live_.local(def)) {
         if (auto r = fe::lookup(regs_, def)) return live_.target().in(live_.target().cls(def), *r, raw(def));
         // A tuple of values, e.g. the whole variable of a block or an instruction, is used through its projections.
-        if (auto projs = def->projs(); projs.size() > 1 && std::ranges::any_of(projs, [&](const Def* d) {
-                                           return regs_.contains(d) || d->num_projs() > 1;
-                                       })) {
-            auto ops = DefVec();
-            for (auto d : projs)
-                ops.emplace_back(rewrite(d));
-            return w.tuple(ops);
+        if (auto n = live_.target().num_values(def); n > 1) {
+            auto projs = def->projs(n);
+            if (std::ranges::any_of(
+                    projs, [&](const Def* d) { return regs_.contains(d) || live_.target().num_values(d) > 1; })) {
+                auto ops = DefVec();
+                for (auto d : projs)
+                    ops.emplace_back(rewrite(d));
+                return w.tuple(ops);
+            }
         }
         return raw(def);
     }

@@ -12,10 +12,10 @@ namespace mim::plug::mach {
 namespace {
 
 /// The values that @p x consists of, down to projections that do not split any further.
-void flatten(const Def* x, DefVec& res) {
-    if (auto n = x->num_projs(); n > 1)
+void flatten(const Target& t, const Def* x, DefVec& res) {
+    if (auto n = t.num_values(x); n > 1)
         for (size_t i = 0; i != n; ++i)
-            flatten(x->proj(n, i), res);
+            flatten(t, x->proj(n, i), res);
     else
         res.emplace_back(x);
 }
@@ -80,7 +80,7 @@ void Closer::run(Lam* lam) {
 
 const Def* Closer::join(const Def* x) {
     if (auto y = lookup(x)) return y;
-    auto n = x->num_projs();
+    auto n = target_.num_values(x);
     return map(x, world().tuple(DefVec(n, [&](size_t i) { return join(x->proj(n, i)); })));
 }
 
@@ -198,11 +198,11 @@ void Close::visit(Lam* fun) {
         auto params = DefVec(n, [&](size_t i) { return lam->var(n, i); });
         auto parts  = DefVec();
         for (auto x : params)
-            flatten(x, parts);
+            flatten(t, x, parts);
         auto extra = DefVec(vs->begin(), vs->end());
         std::ranges::sort(extra, {}, &Def::gid);
         for (auto v : extra)
-            if (auto c = t.cls(v); c != Target::Gpr && c != Target::Fpr)
+            if (auto c = t.cls(v); c == Target::Flags || c == Target::Stack)
                 lam->blame("{} backend: `{}` of class {} would become a parameter of `{}`", t.name(), v, size_t(c), lam)
                     .bail();
 

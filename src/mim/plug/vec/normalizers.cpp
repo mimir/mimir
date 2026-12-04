@@ -19,6 +19,8 @@ std::optional<DefVec> elems(const Def* n, const Def* vec) {
     if (auto tuple = vec->isa<Tuple>()) return DefVec(tuple->ops().begin(), tuple->ops().end());
     if (auto seq = vec->isa<Seq>(); seq && !seq->shape().is_fused())
         if (auto a = Lit::isa(seq->arity())) return seq->projs(*a);
+    // A reduction over a short vector, like a parameter that Scalarize keeps whole, unrolls into its projections.
+    if (l && *l < vec->world().flags().scalarize_threshold) return vec->projs(*l);
     return {};
 }
 

@@ -104,13 +104,14 @@ protected:
     }
     void label_here(std::string_view label) { std::println(body_, "{}:", label); }
 
-    /// The @p N opcodes that @p table names for the instruction @p id in the form @p form at width @p w.
+    /// The @p N opcodes that @p table names for the instruction @p id in the form @p form at width @p w, for lanes of
+    /// format @p f if it has one.
     template<size_t N>
     std::array<const Opcode*, N>
-    opcodes(const auto& table, const auto& catalog, flags_t id, std::string_view form, u64 w) const {
+    opcodes(const auto& table, const auto& catalog, flags_t id, std::string_view form, u64 w, Format f = {}) const {
         auto res   = std::array<const Opcode*, N>{};
-        auto row   = mach::lookup(table, id, form);
-        auto names = row ? (*row)[reg_width_bits(w)] : std::string_view();
+        auto row   = mach::lookup(table, id, form, f);
+        auto names = row ? (*row)[f == Format{} ? reg_width_bits(w) : w] : std::string_view();
         auto i     = size_t(0);
         for (auto name : names | std::views::split('+'))
             if (i != N) res[i++] = mach::lookup(catalog, std::string_view(name));
@@ -152,12 +153,12 @@ protected:
     bool flags_clobbered() const { return flags_ == nullptr; }
 
     /// @name Frame
-    /// The frame holds 8-byte slots: spill slots and the areas of `slot` instructions.
+    /// The frame holds 8-byte slots: spill slots, num_slots() of them per value, and the areas of `slot` instructions.
     ///@{
     /// The slot of the spilled value @p def.
     size_t spill_slot(const Def* def) {
         auto [i, ins] = slots_.emplace(def, num_slots_);
-        if (ins) ++num_slots_;
+        if (ins) num_slots_ += mach::num_slots(def->type());
         return i->second;
     }
     /// Reserves @p bytes and yields the index of their first slot.

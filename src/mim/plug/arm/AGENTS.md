@@ -51,9 +51,11 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ### Floating point
 
-- `math.F pe` values live in `d0`–`d31` as `Target::Fpr`; the format picks the `s` or `d` name of a register, so a register always holds a whole 64-bit lane.
+- `math.F pe` values live in `d0`–`d31` as `Target::Vec` (`vec_bits` 0: no vector of several lanes yet, and no `Mask` registers until SVE); the format picks the `s` or `d` name of a register, so a register always holds a whole 64-bit lane.
 - `d0`–`d7` are the floating-point argument registers and `d0` the result, `d8`–`d15` callee-saved (only their low 64 bits under AAPCS64, which is all a `d` save holds), and `d31` the reserved copy-cycle scratch.
 - Only `math.f32` and `math.f64` are supported, checked by `mach.fpe`/`mach.fok`, which `x86` shares.
+- `Target::pieces` classifies a C aggregate by AAPCS64: up to four floats of one format each in a `d` register, anything else of at most 16 bytes in 8-byte pieces in `x` registers, and a larger argument by reference; a larger result goes through `x8`, which `mach.abi` does not support yet.
+  Results come back in `x0`/`x1` and `d0`–`d3`.
 - An operand is always a register: a float literal becomes one with `fmov dD, xzr` for `+0.0`, `fmov dD, #imm` for an 8-bit immediate, and `mov` of its bits into `x17` and `fmov dD, x17` (or the `w17`/`sD` form) otherwise.
 - AArch64 scalar FP has no memory operand, so no rule folds a load, and `mem.load`/`mem.store` of a float are `arm.fload`/`arm.fstore`.
 - `arm.fcmp` sets `NZCV` like `arm.cmp`, and each `math.cmp` predicate is an isel rule onto one `arm.cc` (`l` is `mi`, `ug` is `hi`, …); only `ne` (`mi` or `gt`) and `ue` (`eq` or `vs`) take two and an `orr`.

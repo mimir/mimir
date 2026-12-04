@@ -43,7 +43,7 @@ public:
         flags_t formats;      ///< The values of a family parameter of type `«2; Nat»`.
         flags_t sizes;        ///< The values of a family parameter of type `Nat`.
         /// The base of the backend's family `facts`: the tables `tied0`, `tied1`, `commutes`, `keeps_flags`,
-        /// `operands`, `results`, `clobbers`, and `opcodes`, in this order; see `x86_isel.mim`.
+        /// `operands`, `results`, `clobbers`, `opcodes`, and `vopcodes`, in this order; see `x86_isel.mim`.
         flags_t facts = 0;
     };
 
@@ -95,15 +95,16 @@ public:
         auto archs                                               = catalog().archs;
         return archs.empty() ? fe::View<std::string_view>(generic) : archs;
     }
-    /// The `+`-joined opcodes that the table `opcodes` names for @p base in the form @p form at width @p w, or empty.
-    std::string_view opcodes(flags_t base, std::string_view form, u64 w) const {
+    /// The `+`-joined opcodes that the table `opcodes`, or `vopcodes` for lanes of format @p f, names for @p base in
+    /// the form @p form at width @p w, or empty.
+    std::string_view opcodes(flags_t base, std::string_view form, u64 w, Format f = {}) const {
         for (const auto& row : opcodes_)
-            if (row.axm->base() == base && row.form == form) return row.names[std::countr_zero(w / 8)];
+            if (row.axm->base() == base && row.form == form && row.format == f) return row.names[column(f, w)];
         return {};
     }
     /// The `+`-joined opcodes of @p base in @p form at width @p w, bailing if the table has none.
-    std::string_view opcodes_or_bail(const App* insn, flags_t base, std::string_view form, u64 w) const {
-        auto res = opcodes(base, form, w);
+    std::string_view opcodes_or_bail(const App* insn, flags_t base, std::string_view form, u64 w, Format f = {}) const {
+        auto res = opcodes(base, form, w, f);
         if (res.empty())
             insn->blame("{}: `{}.facts.opcodes` has no form `{}` at {} bits for `{}`", isel(), isel(), form, w, insn)
                 .bail();
@@ -124,12 +125,13 @@ public:
     virtual bool is_reg(u8 /*reg*/, std::string_view /*llvm*/) const { return false; }
     ///@}
 
-    /// An entry `(insn, form, names)` of the table `opcodes`.
+    /// An entry `(insn, form, names)` of the table `opcodes` or `(insn, form, format, names)` of `vopcodes`.
     struct OpcodeRow {
         const Def* entry;
         const Axm* axm;
         std::string form;
         std::array<std::string, 4> names;
+        Format format = {};
     };
 
 private:

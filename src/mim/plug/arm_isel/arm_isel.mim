@@ -152,6 +152,7 @@ pub mod facts
         (arm.f2u, "rr64", ("", "", "FCVTZUUXSr", "FCVTZUUXDr")),
         (arm.f2f, "rr32", ("", "", "",        "FCVTSDr")),
         (arm.f2f, "rr64", ("", "", "FCVTDSr", "")));
+    anx let vopcodes = ();
 end
 ///
 /// ## Rules

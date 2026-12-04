@@ -14,6 +14,7 @@ plugin math;
 plugin mach;
 import compile;
 import mem;
+import vec;
 import x86;
 ///
 /// ## Guards
@@ -85,8 +86,10 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// | `results`        | `(insn, j, r)`   | result `j` lands in register `r`                                      |
 /// | `clobbers`       | `(insn, r)`      | it writes `r` while the operands still occupy theirs                  |
 /// | `opcodes`        | `(insn, f, ops)` | `x86.emit` prints `insn` in the form `f` as the LLVM opcodes `ops`    |
+/// | `vopcodes`       | `(insn, f, pe, ops)` | the same for the lanes of format `pe` of an instruction generic in the lane count |
 ///
 /// `ops` names the opcode for a register width of 8, 16, 32, and 64 bits, `""` for none, and `+` joins a sequence.
+/// In `vopcodes`, `ops` names it for one lane and for 128, 256, and 512 bits.
 /// `gen` checks each opcode against the catalog of LLVM's opcodes, `mim/plug/x86_isel/catalog.h`, and a single one also against the facts above.
 /// It derives `tied0`, `tied1`, `commutes`, and `keeps_flags` from the catalog for an instruction with `opcodes`, so these tables only list what a sequence or an instruction without opcodes needs.
 /// Which register holds which operand or result is no fact of an LLVM opcode, so `operands`, `results`, and `clobbers` stay explicit.
@@ -173,20 +176,10 @@ pub mod facts
         (x86.load,  "rm", ("MOVZX32rm8", "MOVZX32rm16", "MOV32rm", "MOV64rm")),
         (x86.store, "mr", ("MOV8mr",     "MOV16mr",     "MOV32mr", "MOV64mr")),
         (x86.store, "mi", ("MOV8mi",     "MOV16mi",     "MOV32mi", "MOV64mi32")),
-        (x86.fadd,  "rr", ("", "", "ADDSSrr", "ADDSDrr")),
-        (x86.fadd,  "rm", ("", "", "ADDSSrm", "ADDSDrm")),
-        (x86.fsub,  "rr", ("", "", "SUBSSrr", "SUBSDrr")),
-        (x86.fsub,  "rm", ("", "", "SUBSSrm", "SUBSDrm")),
-        (x86.fmul,  "rr", ("", "", "MULSSrr", "MULSDrr")),
-        (x86.fmul,  "rm", ("", "", "MULSSrm", "MULSDrm")),
-        (x86.fdiv,  "rr", ("", "", "DIVSSrr", "DIVSDrr")),
-        (x86.fdiv,  "rm", ("", "", "DIVSSrm", "DIVSDrm")),
         (x86.fsqrt, "rr", ("", "", "SQRTSSr", "SQRTSDr")),
         (x86.fsqrt, "rm", ("", "", "SQRTSSm", "SQRTSDm")),
         (x86.fabs,  "rr", ("", "", "ANDPSrm", "ANDPDrm")),
         (x86.fmov,  "rm", ("", "", "MOVSSrm", "MOVSDrm")),
-        (x86.fload, "rm", ("", "", "MOVSSrm", "MOVSDrm")),
-        (x86.fstore, "mr", ("", "", "MOVSSmr", "MOVSDmr")),
         (x86.fcmp.o, "rr", ("", "", "UCOMISSrr+SETCCr", "UCOMISDrr+SETCCr")),
         (x86.fcmp.o, "rm", ("", "", "UCOMISSrm+SETCCr", "UCOMISDrm+SETCCr")),
         (x86.fsel,  "rr", ("", "", "TEST8rr+JCC_1+MOVAPSrr", "TEST8rr+JCC_1+MOVAPSrr")),
@@ -206,6 +199,27 @@ pub mod facts
         (x86.f2f, "rr64", ("", "", "CVTSS2SDrr", "")),
         (x86.f2f, "rm32", ("", "", "",           "CVTSD2SSrm")),
         (x86.f2f, "rm64", ("", "", "CVTSS2SDrm", "")));
+    anx let vopcodes = (
+        (x86.fadd,   "rr", math.f32, ("ADDSSrr", "ADDPSrr",  "", "")),
+        (x86.fadd,   "rr", math.f64, ("ADDSDrr", "ADDPDrr",  "", "")),
+        (x86.fadd,   "rm", math.f32, ("ADDSSrm", "",         "", "")),
+        (x86.fadd,   "rm", math.f64, ("ADDSDrm", "",         "", "")),
+        (x86.fsub,   "rr", math.f32, ("SUBSSrr", "SUBPSrr",  "", "")),
+        (x86.fsub,   "rr", math.f64, ("SUBSDrr", "SUBPDrr",  "", "")),
+        (x86.fsub,   "rm", math.f32, ("SUBSSrm", "",         "", "")),
+        (x86.fsub,   "rm", math.f64, ("SUBSDrm", "",         "", "")),
+        (x86.fmul,   "rr", math.f32, ("MULSSrr", "MULPSrr",  "", "")),
+        (x86.fmul,   "rr", math.f64, ("MULSDrr", "MULPDrr",  "", "")),
+        (x86.fmul,   "rm", math.f32, ("MULSSrm", "",         "", "")),
+        (x86.fmul,   "rm", math.f64, ("MULSDrm", "",         "", "")),
+        (x86.fdiv,   "rr", math.f32, ("DIVSSrr", "DIVPSrr",  "", "")),
+        (x86.fdiv,   "rr", math.f64, ("DIVSDrr", "DIVPDrr",  "", "")),
+        (x86.fdiv,   "rm", math.f32, ("DIVSSrm", "",         "", "")),
+        (x86.fdiv,   "rm", math.f64, ("DIVSDrm", "",         "", "")),
+        (x86.fload,  "rm", math.f32, ("MOVSSrm", "MOVUPSrm", "", "")),
+        (x86.fload,  "rm", math.f64, ("MOVSDrm", "MOVUPSrm", "", "")),
+        (x86.fstore, "mr", math.f32, ("MOVSSmr", "MOVUPSmr", "", "")),
+        (x86.fstore, "mr", math.f64, ("MOVSDmr", "MOVUPSmr", "", "")));
 end
 ///
 /// ## Rules
@@ -284,11 +298,24 @@ let FCmp = {pe: «2; Nat»} → «2; math.F pe» → Idx (mach.fok pe 2);
 ///
 /// #### Arithmetic
 ///
-rule frm (op: mach.FOp2, insn: mach.FInsn2) {pe: «2; Nat»} (k: Nat, a: math.F pe, m: mem.M 0, p: I64): let (mm, v) = mach.load (math.F pe) (m, p); (mm, op k (a, v)) => x86.rm insn (m, a, addr p);
+/// `farith` maps a scalar `math` operation onto the instruction at one lane, `vfarith` a `vec.zip` of it over `n` lanes.
+/// Only a scalar folds a load: a packed legacy-SSE memory operand faults when unaligned.
+///
+/// `sse (n, pe)` holds if the `n` lanes of format `pe` fill an XMM register.
+///
+let VInsn2 = {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «x86.vec (n, pe); math.F (mach.fpe pe)»;
+lam sse (n: Nat, pe: «2; Nat»): Bool = let (p, e) = pe; core.ncmp.e (core.nat.mul (n, core.nat.add (core.nat.add (p, e), 1)), 128);
+rule farith          (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe):      op k (a, b)                => insn (a, b);
+rule vfarith (n: Nat) (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»): vec.zip (op k @pe) (a, b) when sse (n, pe) => insn (a, b);
+rule frm (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, a: math.F pe, m: mem.M 0, p: I64): let (mm, v) = mach.load (math.F pe) (m, p); (mm, op k (a, v)) => x86.rm (insn @1 @pe) (m, a, addr p);
 rule fsqrt_rm {pe: «2; Nat»} (k: Nat, m: mem.M 0, p: I64):                                 let (mm, v) = mach.load (math.F pe) (m, p); (mm, math.rt.sq k v) => x86.rm1 (x86.fsqrt @ pe) (m, addr p);
+lam vfariths (n: Nat) = (
+    vfarith n (math.arith.add, x86.fadd), vfarith n (math.arith.sub, x86.fsub),
+    vfarith n (math.arith.mul, x86.fmul), vfarith n (math.arith.div, x86.fdiv));
 anx let farithmetic = (
-    mach.farith (math.arith.add, x86.fadd), mach.farith (math.arith.sub, x86.fsub),
-    mach.farith (math.arith.mul, x86.fmul), mach.farith (math.arith.div, x86.fdiv),
+    farith (math.arith.add, x86.fadd), farith (math.arith.sub, x86.fsub),
+    farith (math.arith.mul, x86.fmul), farith (math.arith.div, x86.fdiv),
+    vfariths 2, vfariths 4,
     mach.funary (math.abs, x86.fabs),       mach.funary (math.rt.sq, x86.fsqrt),
     frm   (math.arith.add, x86.fadd), frm   (math.arith.sub, x86.fsub),
     frm   (math.arith.mul, x86.fmul), frm   (math.arith.div, x86.fdiv));
@@ -319,8 +346,11 @@ anx let fcomparisons = (
 /// #### Selects, Loads, and Stores
 ///
 rule fselect {pe: «2; Nat»} (x y: math.F pe, c: Bool):                           (x, y)#c            => x86.fsel (c, x, y);
-rule fload   {pe: «2; Nat»} (m: mem.M 0, p: I64):               mach.load (math.F pe) (m, p) => x86.fload pe (m, addr p);
-rule fstore  {pe: «2; Nat»} (m: mem.M 0, p: I64, x: math.F pe): mach.store (m, p, x)         => x86.fstore (m, addr p, x);
+rule fload           {pe: «2; Nat»} (m: mem.M 0, p: I64):                   mach.load (math.F pe) (m, p)   => x86.fload 1 pe (m, addr p);
+rule fstore          {pe: «2; Nat»} (m: mem.M 0, p: I64, x: math.F pe):     mach.store (m, p, x)           => x86.fstore (m, addr p, x);
+rule vfload  (n: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):                   mach.load «n; math.F pe» (m, p) when sse (n, pe) => x86.fload n pe (m, addr p);
+rule vfstore (n: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64, x: «n; math.F pe»): mach.store (m, p, x)           when sse (n, pe) => x86.fstore (m, addr p, x);
+anx let fvmemory = (vfload 2, vfload 4, vfstore 2, vfstore 4);
 ///
 /// #### Conversions
 ///
