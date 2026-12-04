@@ -6,12 +6,18 @@
 
 namespace mim {
 
+class Pi;
+
 class Axm : public Def, public Setters<Axm> {
 private:
     Axm(NormalizeFn, u8 curry, u8 trip, const Def* type, plugin_t, tag_t, sub_t);
 
 public:
     using Setters<Axm>::set;
+
+    /// The innermost Pi of the type of the instruction @p axm, whose domain are its operands.
+    /// @returns `nullptr` if its type is not a Pi.
+    const Pi* innermost_pi() const;
 
     /// @name Normalization
     /// @anchor curry_trip
@@ -157,7 +163,6 @@ public:
     static constexpr auto Node      = mim::Node::Axm;
     static constexpr size_t Num_Ops = 0;
 
-private:
     friend class World;
 };
 

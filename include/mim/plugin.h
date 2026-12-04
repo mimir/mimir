@@ -6,6 +6,7 @@
 #include <functional>
 #include <initializer_list>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -253,21 +254,33 @@ struct Annex {
     /// * Def::name() retrieves the full name as Sym.
     /// * Def::flags() retrieves the full name as Annex::mangle%d 128-bit integer.
     ///@{
+    /// The number of bits of the `sub` field, which the `tag` field follows.
+    static constexpr int Sub_Bits = std::numeric_limits<sub_t>::digits;
+
     /// Yields the `plugin` part of the name as integer.
     /// It consists of 96 relevant bits that are returned in the highest 12 bytes of a 128-bit integer.
     static constexpr plugin_t flags2plugin(flags_t f) { return f & Global_Plugin; }
 
     /// Yields the `tag` part of the name as integer.
-    static constexpr tag_t flags2tag(flags_t f) { return tag_t(f >> 16); }
+    static constexpr tag_t flags2tag(flags_t f) { return tag_t(f >> Sub_Bits); }
 
     /// Yields the `sub` part of the name as integer.
     static constexpr sub_t flags2sub(flags_t f) { return sub_t(f); }
 
+    /// Yields the `sub` part of the name of the annex @p id as integer.
+    template<class Id>
+    requires std::is_enum_v<Id> static constexpr sub_t flags2sub(Id id) {
+        return sub_t(std::to_underlying(id));
+    }
+
     /// Includes Axm::plugin() and Axm::tag() but **not** Axm::sub.
-    static constexpr flags_t flags2base(flags_t f) { return f & ~flags_t(0xffff); }
+    static constexpr flags_t flags2base(flags_t f) { return f & ~((flags_t(1) << Sub_Bits) - 1); }
 
     /// Assembles the full flags from its `plugin`, `tag`, and `sub` fields.
-    static constexpr flags_t flags(plugin_t p, tag_t t, sub_t s = 0) { return p | flags_t(t) << 16 | flags_t(s); }
+    static constexpr flags_t flags(plugin_t p, tag_t t, sub_t s = 0) { return p | flags_t(t) << Sub_Bits | flags_t(s); }
+
+    static_assert(sizeof(tag_t) + sizeof(sub_t) <= sizeof(u32),
+                  "an autogen annex enum holds only the `tag` and `sub` fields, in a `u32`");
 
     /// The full flags of the annex @p id; an annex enum only holds the `tag` and `sub` fields.
     template<class Id>

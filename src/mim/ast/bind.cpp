@@ -402,6 +402,8 @@ AnnexInfo* AST::name2annex(Scopes& s, Dbg dbg, sub_t* sub_id, const Expr* type) 
 
     if (sub_s) {
         if (sub_id) {
+            if (annex->subs.size() > std::numeric_limits<sub_t>::max())
+                error().e(dbg.loc(), "exceeded maximum number of subtags of annex `{}`", tag_s);
             *sub_id       = annex->subs.size();
             auto& aliases = annex->subs.emplace_back();
             aliases.emplace_back(sub_s);

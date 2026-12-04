@@ -39,6 +39,12 @@ public:
     const Def* codom() const { return op(1); }
     MIM_PROJ(dom, const)
     MIM_PROJ(codom, const)
+    const Pi* innermost() const {
+        auto pi = this;
+        while (auto codom = pi->codom()->isa<Pi>())
+            pi = codom;
+        return pi;
+    }
     ///@}
 
     /// @name Continuations
@@ -116,6 +122,12 @@ public:
     bool is_dependent() const { return type()->has_var() || dom()->has_var(); }
     MIM_PROJ(dom, const)
     MIM_PROJ(codom, const)
+    const Lam* innermost() const {
+        auto lam = this;
+        while (auto body = lam->body()->isa<Lam>())
+            lam = body;
+        return lam;
+    }
     ///@}
 
     /// @name Continuations
