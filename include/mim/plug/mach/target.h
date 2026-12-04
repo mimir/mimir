@@ -50,11 +50,10 @@ inline std::optional<std::pair<u64, u64>> isa_pred(const Def* type) {
     return {};
 }
 
-/// Does the `mach.Pred` @p type live in a mask register with a bit per lane, as an AVX-512 comparison of 512 bits
-/// yields it?
+/// Is @p type `mach.Pred 1 n`, which lives in a mask register with a bit per lane?
 inline bool is_mask_pred(const Def* type) {
     auto p = isa_pred(type);
-    return p && p->first * p->second == 512;
+    return p && p->first == 1;
 }
 
 /// The bits of `math.F pe`, `«n; math.F pe»`, or `mach.Pred w n`.
@@ -96,7 +95,7 @@ inline void leaves(const Def* type, u64 offset, fe::Vector<Leaf>& res) {
 /// 0}`.
 inline Format lane_format(const Def* type) {
     // A predicate's lanes are as wide as the floats it compared, whose instructions work on it bitwise.
-    if (auto p = isa_pred(type)) return p->first == 64 ? Format{52, 11} : Format{23, 8};
+    if (auto p = isa_pred(type)) return p->first == 1 ? Format{} : p->first == 64 ? Format{52, 11} : Format{23, 8};
     if (auto f = Axm::isa<math::F>(lane(type)))
         if (auto [p, e] = f->arg()->projs<2>([](const Def* d) { return Lit::isa(d); }); p && e) return {u8(*p), u8(*e)};
     return {};
@@ -130,9 +129,9 @@ inline fe::Vector<std::pair<size_t, std::optional<size_t>>> copies(const Constra
 using ParamRegs = fe::Vector<std::optional<size_t>>;
 
 /// The machine facts of a native backend that the phases of `mach` need.
-/// A value's class is `Flags` for `mach.Flags`, `Mask` for `mach.Mask n`, `Stack` for `mach.Spill T`, `Vec` for `math.F
-/// pe` and `«n; math.F pe»`, and `Gpr` otherwise. A backend derives from it and adds its instructions, register file,
-/// ABI, and constraints.
+/// A value's class is `Flags` for `mach.Flags`, `Mask` for `mach.Pred 1 n`, `Stack` for `mach.Spill T`, `Vec` for
+/// `math.F pe`, `«n; math.F pe»`, and another `mach.Pred w n`, and `Gpr` otherwise. A backend derives from it and adds
+/// its instructions, register file, ABI, and constraints.
 class Target : public mim::Target {
 public:
     /// The register classes; `Stack` values live in a spill slot and are unbounded.
@@ -228,7 +227,7 @@ public:
     Class cls(const Def* def) const {
         auto type = def->type();
         if (Axm::isa<mach::Flags>(type)) return Flags;
-        if (Axm::isa<mach::Mask>(type) || is_mask_pred(type)) return Mask;
+        if (is_mask_pred(type)) return Mask;
         if (Axm::isa<Spill>(type)) return Stack;
         return is_vec(type) ? Vec : Gpr;
     }
@@ -237,14 +236,16 @@ public:
     /// Does the Target compare vectors of floats into a `mach.Pred` and select `mach.pzip`, `mach.pmap`, and
     /// `mach.pbits`?
     virtual bool has_preds() const { return false; }
+    /// Do its predicates live in mask registers, as `mach.Pred 1 n`?
+    virtual bool mask_preds() const { return false; }
     /// Does the encoding that the Target picks for the two-address instruction with the axiom base @p base need no tie?
     virtual bool untied(flags_t /*base*/) const { return false; }
     /// Does a value of @p type live in one register of class `Vec`: `math.F pe`, `«n; math.F pe»` of 128 bits up to
-    /// vec_bits(), or a `mach.Pred w n` of 128 or 256 bits?
+    /// vec_bits(), or a `mach.Pred w n` of as many bits for `w ≠ 1`?
     bool is_vec(const Def* type) const {
         if (auto p = isa_pred(type)) {
             auto bits = u64(p->first * p->second);
-            return bits >= 128 && bits < 512 && bits <= vec_bits() && std::has_single_bit(bits);
+            return p->first != 1 && bits >= 128 && bits <= vec_bits() && std::has_single_bit(bits);
         }
         auto w = math::isa_f(lane(type));
         if (!w) return false;

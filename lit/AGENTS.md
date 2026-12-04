@@ -16,6 +16,7 @@
   `x86` emits AVX2 by default (`x86-64-v3`); a native leg of AVX-512 code (`-X x86:arch=znver4`) is `%if avx512`, a feature that `lit.cfg.py` reads from `/proc/cpuinfo` like `avx2`.
 - A FileCheck of code shape that spilling perturbs pins `-X x86:k=14` between `-p x86` and `-X x86:o=`, which keeps the sweep's k out of that run; the run lines compile again with the adjacent spelling (`lit/x86/emit_rotate.mim`).
 - Assembly checks spell external symbols `[[SYM]]main` and local labels `[[LBL]]` and pass `%asmdefs` to FileCheck, which defines both for the host's object format.
+- `mem.mslot (T, a) $ (m, size)` takes its size in bytes; `ll` allocates a `T` and ignores it, so a size too small only breaks the native legs.
 - New `main`s take a dependent `argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»`; read memory of unknown length from C through `mem.assume (p, n)` and pass C element pointers as `mem.decay p`.
 
 Mim surface gotchas:

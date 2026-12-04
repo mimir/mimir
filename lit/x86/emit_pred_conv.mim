@@ -35,7 +35,7 @@ let F  = math.F32;
 let D  = math.F64;
 
 /// `c` and `g` are predicates of 32 and 64 bits that meet in `h`, `s` one of `«8; F64»` that splits, and `r` blends by scalar `Bool`s.
-/// `zo` has 512 bits: a `k` mask on `znver4`, else split.
+/// `zo` has 512 bits: a `k` mask on `znver4`, else split; on `znver4`, every predicate is a `k` mask.
 /// `wide` blends `f64` lanes by predicates of `f32` comparisons and `narrow` the converse, which `pwiden`/`pnarrow` convert.
 extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
     let x      = math.conv.s2f math.f32 argc;
@@ -102,8 +102,12 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
 // ZMM-DAG: korw %k{{[1-7]}}, %k{{[1-7]}}, %k{{[1-7]}}
 // ZMM-DAG: kmovb %k{{[1-7]}}, %{{[re][a-z0-9]+}}
 // ZMM-DAG: kmovw %k{{[1-7]}}, %{{[re][a-z0-9]+}}
-// ZMM-DAG: vpmovm2d %k{{[1-7]}}, %zmm{{[0-9]+}}
+// ZMM-DAG: vcmpps $1, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}, %k{{[1-7]}}
+// ZMM-DAG: vcmppd $1, %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %k{{[1-7]}}
+// ZMM-DAG: kandb %k{{[1-7]}}, %k{{[1-7]}}, %k{{[1-7]}}
+// ZMM-DAG: kmovb %{{[re][a-z0-9]+}}, %k{{[1-7]}}
+// ZMM-DAG: vblendmpd %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %ymm{{[0-9]+}} {%k{{[1-7]}}}
+// ZMM-DAG: vblendmps %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %ymm{{[0-9]+}} {%k{{[1-7]}}}
 // ZMM-DAG: vblendmps %zmm{{[0-9]+}}, %zmm{{[0-9]+}}, %zmm{{[0-9]+}} {%k{{[1-7]}}}
 // ZMM-DAG: kshiftrw $8, %k{{[1-7]}}, %k{{[1-7]}}
 // ZMM-DAG: kunpckbw %k{{[1-7]}}, %k{{[1-7]}}, %k{{[1-7]}}
-// ZMM-DAG: vpmovd2m %zmm{{[0-9]+}}, %k{{[1-7]}}

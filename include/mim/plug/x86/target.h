@@ -25,6 +25,8 @@ public:
     /// Is every instruction in a `Vec` register VEX-encoded, as AVX allows, so that no legacy SSE one mixes with it?
     bool vex() const { return vec_bits() > 128; }
     bool has_preds() const final { return true; }
+    /// AVX-512 compares into its `k` registers.
+    bool mask_preds() const final { return vec_bits() == 512; }
     /// The SSE arithmetic of vex() is three-address.
     bool untied(flags_t base) const final;
 

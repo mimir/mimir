@@ -169,9 +169,9 @@ const Def* Legalize::pred_type(const Def* vec) {
     auto n    = arr ? Lit::isa<u64>(arr->arity()) : std::nullopt;
     auto bits = arr ? math::isa_f(arr->elem()) : std::nullopt;
     if (!target_ || !target_->has_preds() || !n || *n < 2 || !bits) return nullptr;
-    auto& w = new_world();
-    auto chunk
-        = [&](u64 k) { return k == 1 ? w.type_bool() : w.app(w.app(w.annex<Pred>(), w.lit_nat(*bits)), w.lit_nat(k)); };
+    auto& w    = new_world();
+    auto width = w.lit_nat(target_->mask_preds() ? 1 : *bits);
+    auto chunk = [&](u64 k) { return k == 1 ? w.type_bool() : w.app(w.app(w.annex<Pred>(), width), w.lit_nat(k)); };
     if (target_->is_vec(vec)) return chunk(*n);
     if (auto cs = chunks(vec)) return w.sigma(DefVec(cs->size(), [&](size_t c) { return chunk((*cs)[c]); }));
     return nullptr;
@@ -262,6 +262,15 @@ const Def* Legalize::repred(u64 bits, u64 m, u64 first, Defs srcs, u64 start) {
             ps.emplace_back(*p);
         else
             return nullptr;
+    // A mask's lanes are its bits, and an instruction on a byte or more of them ignores the bits above.
+    if (bits == 1) {
+        if (ps.size() == 1 && ps[0].first == 1 && m >= 8 && (first - start) % m == 0)
+            return w.call<pwiden>(w.lit_nat(1), w.lit_nat(m), w.lit_nat((first - start) / m), srcs[0]);
+        if (start == first && ps.size() == 2 && ps[1] == ps[0] && ps[0].first == 1 && ps[0].second >= 8
+            && 2 * ps[0].second == m)
+            return w.call<pnarrow>(w.lit_nat(1), w.lit_nat(2), w.tuple(srcs));
+        return nullptr;
+    }
     if (ps.size() == 1 && ps[0].first == 32 && bits == 64 && (first - start) % m == 0) {
         auto n = u64(ps[0].second);
         auto k = (first - start) / m;
@@ -303,7 +312,7 @@ const Def* Legalize::predicate(const App* zip) {
     if (Axm::isa<math::cmp, 1>(f)) {
         auto type = pred_type(a->type());
         if (!type) return nullptr;
-        auto bits = w.lit_nat(*math::isa_f(mach::lane(a->type())));
+        auto bits = w.lit_nat(target_->mask_preds() ? 1 : *math::isa_f(mach::lane(a->type())));
         auto m    = w.pack(*n, w.lit_tt());
         auto fn   = rewrite(f);
         auto x = rewrite(a), y = rewrite(b);

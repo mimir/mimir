@@ -41,10 +41,10 @@ inline bool is_vinsn(flags_t id) {
         || id == Annex::Base<fmovlh> || id == Annex::Base<pshufd> || id == Annex::Base<fextract>
         || id == Annex::Base<finsert> || id == Annex::Base<fbcast> || id == Annex::Base<fcmpp>
         || id == Annex::Base<pand> || id == Annex::Base<por> || id == Annex::Base<pxor> || id == Annex::Base<pandn>
-        || id == Annex::Base<movmsk> || id == Annex::Base<blendv> || id == Annex::Base<kvec>
-        || id == Annex::Base<pmovsx> || id == Annex::Base<shufps> || id == Annex::Base<permpd>
-        || id == Annex::Base<pmov2m> || id == Annex::Base<kshr> || id == Annex::Base<kunpck>
-        || id == Annex::Base<pfrombits> || id == Annex::Base<blendm>;
+        || id == Annex::Base<movmsk> || id == Annex::Base<blendv> || id == Annex::Base<pmovsx>
+        || id == Annex::Base<shufps> || id == Annex::Base<permpd> || id == Annex::Base<pfrombits>
+        || id == Annex::Base<kcmp> || id == Annex::Base<blendm> || id == Annex::Base<kfload>
+        || id == Annex::Base<kfloadz> || id == Annex::Base<kfstore>;
 }
 
 /// The operation `f` of the memory form `x86.rm f`, `x86.rm1 f`, or `x86.mr f` @p app.

@@ -1,0 +1,64 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 77
+// RUN: %t.ll.exe 1 ; test $? -eq 93
+// RUN: %t.ll.exe 1 2 ; test $? -eq 103
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:o=%t512.s
+// RUN: %FileCheck %s < %t512.s
+// RUN: %if avx2 %{ clang %t.s -o %t %}
+// RUN: %if avx2 %{ %t ; test $? -eq 77 %}
+// RUN: %if avx2 %{ %t 1 2 ; test $? -eq 103 %}
+// RUN: %if avx512 %{ clang %t512.s -o %t512 %}
+// RUN: %if avx512 %{ %t512 ; test $? -eq 77 %}
+// RUN: %if avx512 %{ %t512 1 ; test $? -eq 93 %}
+// RUN: %if avx512 %{ %t512 1 2 ; test $? -eq 103 %}
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+use math.ops.none;
+let lt  = math.cmp.l math.mode.none;
+let add = math.arith.add math.mode.none;
+let mul = math.arith.mul math.mode.none;
+let F   = math.F32;
+let D   = math.F64;
+/// On `znver4`, every predicate is a `k` mask of 128 or 256 bits: `r1` and `r2` are masked arithmetic, `l1` a zero-masked and `l2` a merge-masked load, and the store into `c` writes only the lanes where `pc` holds.
+/// The slots are indexed by `argc`, so that no load is forwarded from its store.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x      = math.conv.s2f math.f32 argc;
+    let y      = math.conv.s2f math.f64 argc;
+    let i      = core.conv.u 2 argc;
+    let f8     = (x, 1.0:F, 2.0:F, 3.0:F, 4.0:F, 5.0:F, 6.0:F, 7.0:F);
+    let d4     = (y, 2.0:D, 3.0:D, 0.5:D);
+    let f4     = (x, 0.5:F, 2.5:F, 1.5:F);
+    let p8     = vec.zip lt (f8, ‹8; 3.5:F›);
+    let pd     = vec.zip lt (d4, ‹4; 2.5:D›);
+    let pc     = vec.zip lt (f4, ‹4; 2.0:F›);
+    let r1     = vec.select (p8, f8, vec.zip add (f8, ‹8; x›));
+    let r2     = vec.select (pd, ‹4; 0.0:D›, vec.zip mul (d4, d4));
+    ret (m, a) = mem.mslot («2; «8; F»», 0) $ (m, 64);
+    ret (m, b) = mem.mslot («2; «4; D»», 0) $ (m, 64);
+    ret (m, c) = mem.mslot («2; «4; F»», 0) $ (m, 32);
+    let m      = mem.store (m, mem.lea (a, i), vec.zip mul (f8, ‹8; 2.0:F›));
+    let m      = mem.store (m, mem.lea (b, i), vec.zip add (d4, ‹4; 1.0:D›));
+    let m      = mem.store (m, mem.lea (c, i), vec.zip add (f4, ‹4; 4.0:F›));
+    let (m, va) = mem.load (m, mem.lea (a, i));
+    let l1     = vec.select (p8, ‹8; 0.0:F›, va);
+    let (m, vb) = mem.load (m, mem.lea (b, i));
+    let l2     = vec.select (pd, vec.zip mul (d4, ‹4; 3.0:D›), vb);
+    let (m, vc) = mem.load (m, mem.lea (c, i));
+    let m      = mem.store (m, mem.lea (c, i), vec.select (pc, vc, vec.zip mul (f4, f4)));
+    let (m, wc) = mem.load (m, mem.lea (c, i));
+    let fs     = lm (a b: F): F = a + b;
+    let ds     = lm (a b: D): D = a + b;
+    let sf     = vec.fold.l fs (0.0:F, r1) + vec.fold.l fs (0.0:F, l1) + vec.fold.l fs (0.0:F, wc);
+    let sd     = vec.fold.l ds (0.0:D, r2) + vec.fold.l ds (0.0:D, l2);
+    return (m, math.conv.f2s i32 (math.conv.f2f math.f64 sf + sd));
+
+// CHECK-DAG: vaddps %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %ymm{{[0-9]+}} {%k{{[1-7]}}}
+// CHECK-DAG: vmulpd %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %ymm{{[0-9]+}} {%k{{[1-7]}}} {z}
+// CHECK-DAG: vmovups {{.*}}, %ymm{{[0-9]+}} {%k{{[1-7]}}} {z}
+// CHECK-DAG: vmovupd {{.*}}, %ymm{{[0-9]+}} {%k{{[1-7]}}}
+// CHECK-DAG: vmovups %xmm{{[0-9]+}}, {{.*}} {%k{{[1-7]}}}

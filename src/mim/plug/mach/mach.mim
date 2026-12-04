@@ -25,17 +25,11 @@ import vec;
 ///
 axm Flags: *;
 ///
-/// ### Mask
-///
-/// A predicate of `n` lanes in a mask register, such as an AVX-512 `k` register.
-///
-axm Mask: Nat → *;
-///
 /// ### Pred
 ///
 /// A predicate of `n` lanes of `w` bits each in a vector register, all ones where it holds and zero elsewhere, as an SSE or AVX comparison yields it.
-/// One of 512 bits lives in a mask register instead, a bit per lane, as an AVX-512 comparison yields it.
-/// `mach.legalize` gives each `«n; Bool»` that a vector comparison yields the width of the compared lanes and propagates it.
+/// With `w = 1`, it lives in a mask register, a bit per lane, as an AVX-512 comparison yields it.
+/// `mach.legalize` gives each `«n; Bool»` that a vector comparison yields the width of the compared lanes, or 1 if the Target has mask registers, and propagates it.
 ///
 axm Pred: [w: Nat] → [n: Nat] → *;
 ///

@@ -346,10 +346,16 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto [a, b] = x->projs<2>();
         auto dst    = def_reg(res);
         print(opcode(id, "rr", res->type()), {dst, tied(id, a, dst), use_reg(b)});
+    } else if (id == Annex::Base<kand> || id == Annex::Base<kor> || id == Annex::Base<kxor>
+               || id == Annex::Base<kandn>) {
+        auto [a, b] = x->projs<2>();
+        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(a), use_reg(b)});
+    } else if (id == Annex::Base<kmovr>) {
+        print(opcode(id, "rr", x->type()), {def_reg(res), use_reg(x)});
+    } else if (id == Annex::Base<kmovk>) {
+        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(x)});
     } else if (id == Annex::Base<pmovsx>) {
         print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(x)});
-    } else if (id == Annex::Base<pmov2m>) {
-        print(opcode(id, "rr", x->type()), {def_reg(res), use_reg(x)});
     } else if (id == Annex::Base<shufps>) {
         auto [a, b, imm] = x->projs<3>();
         auto dst         = def_reg(res);
@@ -375,31 +381,28 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto [a, b, p] = x->projs<3>();
         print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(p), use_reg(a), use_reg(b)});
     } else if (id == Annex::Base<pfrombits>) {
-        auto dst = def_reg(res);
-        if (mach::is_mask_pred(res->type())) {
-            print(opcode(id, "rr32", res->type()), {dst, use_reg(x)});
+        auto dst    = def_reg(res);
+        auto [w, n] = *mach::isa_pred(res->type());
+        auto bits   = u64(w * n);
+        auto q      = w == 64 ? "q" : "d";
+        auto c      = lane_bits(u64(w), u64(n));
+        line("{} {}, {}", vx(vex(), "movd"), name(use_reg(x), 32), xmm(dst));
+        if (vex())
+            line("vpbroadcast{} {}, {}", q, xmm(dst), vreg(dst, bits));
+        else
+            line("pshufd ${}, {}, {}", w == 64 ? 0x44 : 0, xmm(dst), xmm(dst));
+        if (vex()) {
+            line("vpand {}, {}, {}", c, vreg(dst, bits), vreg(dst, bits));
+            line("vpcmpeq{} {}, {}, {}", q, c, vreg(dst, bits), vreg(dst, bits));
         } else {
-            auto [w, n] = *mach::isa_pred(res->type());
-            auto bits   = u64(w * n);
-            auto q      = w == 64 ? "q" : "d";
-            auto c      = lane_bits(u64(w), u64(n));
-            line("{} {}, {}", vx(vex(), "movd"), name(use_reg(x), 32), xmm(dst));
-            if (vex())
-                line("vpbroadcast{} {}, {}", q, xmm(dst), vreg(dst, bits));
-            else
-                line("pshufd ${}, {}, {}", w == 64 ? 0x44 : 0, xmm(dst), xmm(dst));
-            if (vex()) {
-                line("vpand {}, {}, {}", c, vreg(dst, bits), vreg(dst, bits));
-                line("vpcmpeq{} {}, {}, {}", q, c, vreg(dst, bits), vreg(dst, bits));
-            } else {
-                line("pand {}, {}", c, xmm(dst));
-                line("pcmpeq{} {}, {}", q, c, xmm(dst));
-            }
+            line("pand {}, {}", c, xmm(dst));
+            line("pcmpeq{} {}, {}", q, c, xmm(dst));
         }
     } else if (id == Annex::Base<movmsk>) {
         print(opcode(id, "rr32", x->type()), {def_reg(res), use_reg(x)});
-    } else if (id == Annex::Base<kvec>) {
-        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(x)});
+    } else if (id == Annex::Base<kcmp>) {
+        auto [a, b, c] = x->projs<3>();
+        print(opcode(id, "ri", a->type()), {def_reg(res), use_reg(a), use_reg(b), std::format("${}", Lit::as(c))});
     } else if (id == Annex::Base<fcmpp>) {
         auto [a, b, c] = x->projs<3>();
         auto dst       = def_reg(res);
@@ -626,6 +629,25 @@ void Emitter::step(const App* app) {
     if (Axm::isa<fstore>(app)) {
         auto [_, p, v] = app->args<3>();
         return print(opcode(Annex::Base<fstore>, "mr", v->type()), {addr(p), use_reg(v)});
+    }
+
+    if (Axm::isa<kfload>(app)) {
+        auto [_, p, k, c] = app->args<4>();
+        auto res          = app->proj(2, 1);
+        auto dst          = def_reg(res);
+        return print(opcode(Annex::Base<kfload>, "rmk", res->type()),
+                     {dst, tied(Annex::Base<kfload>, c, dst), use_reg(k), addr(p)});
+    }
+
+    if (Axm::isa<kfloadz>(app)) {
+        auto [_, p, k] = app->args<3>();
+        auto res       = app->proj(2, 1);
+        return print(opcode(Annex::Base<kfloadz>, "rmkz", res->type()), {def_reg(res), use_reg(k), addr(p)});
+    }
+
+    if (Axm::isa<kfstore>(app)) {
+        auto [_, p, k, v] = app->args<4>();
+        return print(opcode(Annex::Base<kfstore>, "mrk", v->type()), {addr(p), use_reg(k), use_reg(v)});
     }
 
     auto [_, p, v] = app->args<3>();

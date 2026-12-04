@@ -96,9 +96,9 @@ std::optional<rules::Other> root_of_lhs(const Def* def) {
 /// The conditions of the `refly.check`s in @p def, e.g. the one of `mach.fpe pe`.
 void checks(const Def* def, DefVec& conds, DefSet& done) {
     if (def->isa_mut() || !done.emplace(def).second) return;
-    if (auto check = Axm::isa<refly::check>(def)) conds.emplace_back(check->arg(3, 0));
     for (auto op : def->ops())
         checks(op, conds, done);
+    if (auto check = Axm::isa<refly::check>(def)) conds.emplace_back(check->arg(3, 0));
 }
 
 /// A ref with its owner, the node it is an operand of (0 for the root, `k + 1` for cover `k`).
@@ -367,7 +367,7 @@ void Table::family(Lam* lam) {
         for (auto cond : conds) {
             auto c = Lit::isa<bool>(VarRewriter(param, val).rewrite(cond));
             if (!c) undecided = cond;
-            ok &= c.value_or(true);
+            if (!(ok = c.value_or(true))) break;
         }
         // A check that a false one guards may fail to fold.
         if (ok && undecided)

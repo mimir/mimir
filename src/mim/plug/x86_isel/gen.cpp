@@ -39,6 +39,7 @@ namespace {
 
 /// The width of the register that holds a value of @p type, as `x86.emit` picks the opcode.
 u64 width(const Def* type) {
+    if (mach::is_mask_pred(type)) return mach::reg_width_bits(mach::vec_width(type));
     if (mach::isa_pred(type) || math::isa_f(mach::lane(type))) return mach::vec_width(type);
     return x86::reg_width(Idx::isa_lit(type).value_or(1_n << 64));
 }
@@ -128,7 +129,8 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     }
     if (base == Annex::Base<x86::fbcast> || base == Annex::Base<x86::pand> || base == Annex::Base<x86::por>
         || base == Annex::Base<x86::pxor> || base == Annex::Base<x86::pandn> || base == Annex::Base<x86::blendv>
-        || base == Annex::Base<x86::kvec>)
+        || base == Annex::Base<x86::kand> || base == Annex::Base<x86::kor> || base == Annex::Base<x86::kxor>
+        || base == Annex::Base<x86::kandn> || base == Annex::Base<x86::kmovk>)
         return of("rr", res_w(), fmt(base, res_type()));
     if (base == Annex::Base<x86::shufps> || base == Annex::Base<x86::permpd> || base == Annex::Base<x86::kshr>)
         return of("ri", res_w(), fmt(base, res_type()));
@@ -141,15 +143,18 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         return opcode_cost(names(id, base == Annex::Base<x86::mask> ? "rrk" : "rrkz", res_w(), fmt(id, res_type())),
                            arch);
     }
-    if (base == Annex::Base<x86::pmov2m>) {
-        auto v = insn->arg();
-        return of("rr", width(v->type()), fmt(base, v->type()));
+    if (base == Annex::Base<x86::kfload>) return of("rmk", res_w(), fmt(base, res_type()));
+    if (base == Annex::Base<x86::kfloadz>) return of("rmkz", res_w(), fmt(base, res_type()));
+    if (base == Annex::Base<x86::kfstore>) {
+        auto v = insn->arg(4, 3);
+        return of("mrk", width(v->type()), fmt(base, v->type()));
     }
+    if (base == Annex::Base<x86::kmovr>) return of("rr", width(insn->arg()->type()));
     if (base == Annex::Base<x86::movmsk>) {
         auto p = insn->arg();
         return of("rr32", width(p->type()), fmt(base, p->type()));
     }
-    if (base == Annex::Base<x86::fcmpp>) {
+    if (base == Annex::Base<x86::fcmpp> || base == Annex::Base<x86::kcmp>) {
         auto v = insn->arg(3, 0);
         return of("ri", width(v->type()), fmt(base, v->type()));
     }
@@ -159,8 +164,9 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     return either(base, "rr", "ri", width(a->type()), b);
 }
 
-/// `x86.rm f (m, a, addr)` overwrites `a` if `f` overwrites its first operand.
+/// `x86.rm f (m, a, addr)` overwrites `a` if `f` overwrites its first operand, and `x86.kfload` its pass-through.
 std::optional<size_t> Gen::tied(const App* insn) const {
+    if (Axm::isa<x86::kfload>(insn)) return 3;
     if (!Axm::isa<x86::rm>(insn)) return mach::Gen::tied(insn);
     auto f = facts(x86::op(insn));
     return f && f->tied == 0 ? std::optional<size_t>(1) : std::nullopt;

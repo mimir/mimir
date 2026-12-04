@@ -47,7 +47,8 @@ private:
     /// Short-circuits a branch on `a ∨ b` or `a ∧ b` into branches on `a` and `b`, so isel branches on their flags.
     const Def* split(const Def* cond, const Def* ff, const Def* tt, const Def* arg);
     /// The type of a predicate on the lanes of the vector type @p vec of floats, if the Target has predicates: a
-    /// `mach.Pred` of their width, or a Sigma of one per chunk if chunks() splits @p vec, with a single lane as `Bool`.
+    /// `mach.Pred` of their width (1 for Target::mask_preds), or a Sigma of one per chunk if chunks() splits @p vec,
+    /// with a single lane as `Bool`.
     const Def* pred_type(const Def* vec);
     /// The lane counts of the chunks of a predicate of @p type that pred_type() made.
     static std::optional<fe::Vector<u64>> pchunks(const Def* type);
@@ -60,7 +61,8 @@ private:
     /// and one of another width converts directly where repred() can.
     const Def* pred(const Def* type, Defs bs, const Def* like = nullptr);
     /// The `mach.Pred` of @p m lanes of @p bits bits from lane @p first on, by `mach.pwiden` or `mach.pnarrow` of the
-    /// chunks @p srcs of another width, the first at lane @p start, or `nullptr` if the Target has no such conversion.
+    /// chunks @p srcs of another width or size, the first at lane @p start, or `nullptr` if the Target has no such
+    /// conversion.
     const Def* repred(u64 bits, u64 m, u64 first, Defs srcs, u64 start);
     /// The predicate or the `Bool`s @p v as an `Idx s`, lane `i` as bit `i`.
     const Def* bits(const Def* v, const Def* s);
