@@ -35,7 +35,8 @@
   A comparison of lanes that no register holds as a vector, such as `«4; I64»` without AVX or on `arm`, is unrolled into scalar comparisons.
   `mach.pbits` and `mach.punbits` take an `I32`, or an `I64` beyond 32 lanes (`mach.pbsize`), which only a mask of 64 bytes needs.
 - A parallel copy passes each move the width of its value (`Src::bits`), since a register of class `Vec` may hold a scalar or a vector up to `vec_bits`; a swap takes the wider of its two.
-  `Emitter::widest_vec` is the widest value of class `Vec` in a register of the function, and `Emitter::to_abi` runs before an ABI call, the return of an ABI function, and a tail jump to one (x86's `vzeroupper`).
+  `Emitter::widest_vec` is the widest value of class `Vec` in a register of the function, and `Emitter::to_abi` runs before an ABI call, the return of an ABI function, and a tail jump to one (x86's `vzeroupper`, unless a wider value passes in a register).
+  Every move at a function's entry and after a call takes the width of its value too, not only those that `Emitter::source` builds.
 - `Target::untied` says that the encoding the Target picks for a two-address instruction needs no tie (x86's VEX); `Rewrite::tie` names the instruction behind `Rewrite::tied` (`Gen::tie`), so isel charges no copy for it then.
   `Gen::twin` names another encoding of an opcode that `insn_table.h` carries along for the emitter (x86's VEX form of an SSE opcode).
 - `Target::saves_part` marks a callee-saved register that keeps only part of a value as wide as a vector (AAPCS64's `v8`–`v15`; Win64's `xmm6`–`xmm15` under AVX would be another): `clobbered` takes the value's width (`Target::value_bits`), and the spiller evicts wide values at a call down to what survives at their width.

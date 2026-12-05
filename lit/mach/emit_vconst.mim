@@ -53,4 +53,4 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
         (exit, body)#(core.icmp.sl (i, argc)) ();
     ret v = head $ (0I32, (9I32, 8I32, 7I32, 6I32));
     let h = add (add (mul (v#0_4, 3I32), v#1_4), add (mul (v#2_4, 5I32), v#3_4));
-    return (m, add (h, math.conv.f2s i32 (w#1_4 + w#2_4)));
+    return (m, core.bit2.and 0 (add (h, math.conv.f2s i32 (w#1_4 + w#2_4)), 255I32));

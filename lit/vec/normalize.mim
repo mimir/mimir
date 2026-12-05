@@ -105,3 +105,7 @@ let _  = refly.struc.e (u0, (ff, tt, tt));
 extern fun roundtrip (c: «4; Bool»): «4; Bool» =
     let _ = refly.struc.e (vec.unbits 4 (vec.bits i8 c), c);
     return c;
+extern fun truncate (x: I8, y: Idx 16): I8 =
+    let _ = refly.struc.ne (vec.bits i8 (vec.unbits 4 x), x);
+    let _ = refly.struc.e (vec.bits 16 (vec.unbits 4 y), y);
+    return x;

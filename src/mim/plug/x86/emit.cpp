@@ -171,8 +171,9 @@ private:
     void prologue(std::ostream& os) final;
     void leave() final;
     /// Code that only knows the ABI may run legacy SSE, which stalls or depends on dirty upper halves.
-    void to_abi() final {
-        if (widest_vec() > 128) line("vzeroupper");
+    /// A wider value that it receives in a register lives in those upper halves.
+    void to_abi(u64 passed) final {
+        if (widest_vec() > 128 && passed <= 128) line("vzeroupper");
     }
     /// The move of a whole register or slot of @p w bits; a legacy SSE one would keep the upper bits of a wider
     /// register.

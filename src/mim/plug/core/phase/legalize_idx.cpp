@@ -46,16 +46,22 @@ const Def* add(World& w, nat_t s, const Def* a, const Def* b) {
 }
 
 /// The core.wrap @p id of the `I64` values @p a and @p b of `Idx s`, signed or zero-extended for @p sign, clamped to
-/// the range of `Idx s` as a widened `Idx s`; `I64` holds the unclamped result exactly.
+/// the range of `Idx s` as a widened `Idx s`.
 const Def* saturate(World& w, const App* op, wrap id, nat_t s, bool sign, const Def* a, const Def* b) {
-    if ((id == wrap::mul || id == wrap::shl) && s > 1_n << 32)
+    // Above `2^63`, an unsigned add or sub may wrap around `I64`, which the comparisons below catch.
+    auto huge = s > 1_n << 63;
+    if (((id == wrap::mul || id == wrap::shl) && s > 1_n << 32) || (sign && huge))
         op->blame("core.legalize_idx: saturating `{}` on `Idx {}` exceeds `I64`", op->axm()->sym(), s).bail();
     auto r = op64(w, id, a, b);
     if (sign) {
         r = w.call(extrema::smax, Defs{r, w.lit_i64(u64(0) - u64(s / 2))});
         return mod_s(w, s, w.call(extrema::smin, Defs{r, w.lit_i64(u64((s - 1) / 2))}));
     }
-    if (id == wrap::sub) r = w.call(extrema::smax, Defs{r, w.lit_i64(0)});
+    if (id == wrap::sub)
+        r = huge ? w.select(w.call(icmp::ul, Defs{a, b}), w.lit_i64(0), r)
+                 : w.call(extrema::smax, Defs{r, w.lit_i64(0)});
+    else if (id == wrap::add && huge)
+        r = w.select(w.call(icmp::ul, Defs{r, a}), w.lit_i64(u64(-1)), r);
     return narrow(w, s, w.call(extrema::umin, Defs{r, w.lit_i64(u64(s - 1))}));
 }
 

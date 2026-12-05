@@ -135,6 +135,8 @@ const Def* normalize_select(const Def* type, const Def* c, const Def* arg) {
 
 /// Does `Idx s` hold every `n` bits?
 static bool holds(nat_t s, nat_t n) { return s == 0 ? n <= 64 : n < 64 && s >= nat_t(1) << n; }
+/// Do `n` bits hold every `Idx s`?
+static bool fits(nat_t s, nat_t n) { return s == 0 ? n >= 64 : n >= 64 || s <= nat_t(1) << n; }
 
 const Def* normalize_bits(const Def* type, const Def* c, const Def* vec) {
     auto& w     = type->world();
@@ -143,7 +145,7 @@ const Def* normalize_bits(const Def* type, const Def* c, const Def* vec) {
     auto ln     = Lit::isa(n);
     if (auto un = Axm::isa<unbits>(vec)) {
         auto x = un->arg();
-        if (ls && ln && x->type() == type && holds(*ls, *ln)) return x;
+        if (ls && ln && x->type() == type && fits(*ls, *ln)) return x;
     }
     if (!ls || !ln || *ln > 64) return nullptr;
     u64 res = 0;

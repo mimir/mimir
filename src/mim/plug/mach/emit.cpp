@@ -193,7 +193,7 @@ void Emitter::call(Lam* callee, const Def* arg) {
     auto n    = arg->num_projs();
     auto conv = params(callee);
     auto num  = pass(arg, n - 1, conv);
-    if (!conv) to_abi();
+    if (!conv) to_abi(widest_vec(arg->type()));
     call_insn(symbol(callee), conv ? std::nullopt : std::optional(num));
     clobber_flags();
 
@@ -204,7 +204,8 @@ void Emitter::call(Lam* callee, const Def* arg) {
     auto back = Moves();
     for (auto [x, loc] : ret_locs(target_, k->var())) {
         auto cls = target_.cls(x);
-        if (auto r = fe::lookup(regs_, x)) back.emplace_back(Reg{*r, cls}, Src{.reg = {loc, cls}});
+        if (auto r = fe::lookup(regs_, x))
+            back.emplace_back(Reg{*r, cls}, Src{.reg = {loc, cls}, .bits = target_.value_bits(x)});
     }
     parallel(std::move(back), {});
     jump(k);
@@ -284,7 +285,7 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
         // Another function or a bodyless one; this function's frame is dead from here on.
         auto conv = params(bb);
         pass(arg, target_.num_values(arg), conv);
-        if (!conv) to_abi();
+        if (!conv) to_abi(widest_vec(arg->type()));
         leave();
         jmp(symbol(bb));
     } else {
@@ -344,7 +345,7 @@ void Emitter::run(bool global) {
         if (!r) continue;
         auto cls = target_.cls(x);
         if (auto a = locs[i].reg)
-            moves.emplace_back(Reg{*r, cls}, Src{.reg = {*a, cls}});
+            moves.emplace_back(Reg{*r, cls}, Src{.reg = {*a, cls}, .bits = target_.value_bits(x)});
         else if (auto s = locs[i].stack)
             loads.emplace_back(Reg{*r, cls}, x->type(), *s);
     }

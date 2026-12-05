@@ -27,4 +27,4 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     let h = core.shr.l (add (x, 250I8), 1I8);
     let r = add (core.conv.u i32 a, add (core.conv.s i32 b, core.conv.s i32 c));
     let s = add (core.conv.u i32 d, add (core.bit2.xor 0 (e, core.shr.l (e, 24I32)), core.conv.u i32 f));
-    return (m, add (add (r, s), core.conv.u i32 (add (g, h))));
+    return (m, core.bit2.and 0 (add (add (r, s), core.conv.u i32 (add (g, h))), 255I32));

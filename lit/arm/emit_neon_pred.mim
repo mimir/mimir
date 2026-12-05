@@ -65,7 +65,7 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
                + vec.fold.l fsum (0.0:F, vec.select (vec.zip gt (zd, ‹16; 4.5:D›), z, ‹16; 0.75:F›));
     let conv   = core.wrap.add 0 (math.conv.f2s i32 (math.conv.f2f math.f64 narrow + wide), 0I32);
     let sum    = core.wrap.add 0 (core.wrap.add 0 (core.wrap.add 0 (rs, ws), core.wrap.add 0 (hb, sb)), core.wrap.add 0 (flags, lanes));
-    return (m, core.wrap.add 0 (core.wrap.add 0 (sum, conv), core.wrap.add 0 (zs, zb)));
+    return (m, core.bit2.and 0 (core.wrap.add 0 (core.wrap.add 0 (sum, conv), core.wrap.add 0 (zs, zb)), 255I32));
 
 // CHECK: [[SYM]]main:
 // CHECK-DAG: ushr v{{[0-9]+}}.4s, v{{[0-9]+}}.4s, #31

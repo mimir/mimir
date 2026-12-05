@@ -97,7 +97,8 @@ protected:
     /// Tears down the frame that prologue() built.
     virtual void leave() = 0;
     /// Runs right before control passes to code that only knows the ABI: a call, return, or tail jump.
-    virtual void to_abi() {}
+    /// @p passed is the widest value of class `Vec` that it passes in a register.
+    virtual void to_abi(u64 /*passed*/) {}
     /// The argument of `.type`, e.g. `@function`.
     virtual std::string_view function_type() const { return "@function"; }
     ///@}
@@ -194,6 +195,16 @@ protected:
 
     /// The bits of the widest value in a register of class `Vec`.
     u64 widest_vec() const { return widest_vec_; }
+    /// The bits of the widest value of class `Vec` among the values of @p type.
+    u64 widest_vec(const Def* type) const {
+        if (target_.is_vec(type)) return vec_width(type);
+        auto n  = type->num_projs();
+        u64 res = 0;
+        if (n != 1)
+            for (size_t i = 0; i != n; ++i)
+                res = std::max(res, widest_vec(type->proj(n, i)));
+        return res;
+    }
 
     /// The bytes of the callee-saved registers, slots, and spill slots, rounded up to keep `sp` 16-byte aligned.
     size_t frame_size() const { return fe::pad(8 * (num_saved() + num_slots_), 16); }
@@ -231,7 +242,7 @@ private:
     const ParamRegs* params(Lam* lam);
     void call(Lam* callee, const Def* arg);
     void epilogue() {
-        if (!emit_.known().contains(fun_)) to_abi();
+        if (!emit_.known().contains(fun_)) to_abi(widest_vec(ret_->type()->as<Pi>()->dom()));
         leave();
         line("ret");
     }

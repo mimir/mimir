@@ -80,8 +80,9 @@ else:
         # `x86` emits AVX2 by default and AVX-512 for `-X x86:arch=` of a µarch that has it.
         with open('/proc/cpuinfo') as cpuinfo:
             flags = next((line.split()[2:] for line in cpuinfo if line.startswith('flags')), [])
-        for isa, flag in (('avx2', 'avx2'), ('avx512', 'avx512f')):
-            if flag in flags:
+        # `arch=znver4` emits AVX-512DQ, BW, and VL besides F.
+        for isa, need in (('avx2', ['avx2']), ('avx512', ['avx512f', 'avx512dq', 'avx512bw', 'avx512vl'])):
+            if all(f in flags for f in need):
                 config.available_features.add(isa)
     elif sys.platform in ('linux', 'darwin') and machine in ('aarch64', 'arm64'):
         native = 'arm'
