@@ -129,9 +129,6 @@ inline constexpr u32 Inf = u32(-1);
 inline constexpr size_t Num_Tys = 0 MIM_MACH_RULE_TYS(X);
 #undef X
 
-/// A register-to-register copy, which move elimination makes free of latency.
-inline constexpr u32 Copy = 1;
-
 constexpr u32 add(u32 a, u32 b) { return a == Inf || b == Inf ? Inf : a + b; }
 
 /// Is a meta variable that @p w wants bound to its rewrite rather than an operand?

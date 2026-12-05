@@ -284,7 +284,8 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         binary(fits_imm);
     else if (id == Annex::Base<and_> || id == Annex::Base<or_> || id == Annex::Base<xor_>)
         binary([](const Def* l) { return fits_mask(l); });
-    else if (id == Annex::Base<udiv> || id == Annex::Base<sdiv> || id == Annex::Base<eon>)
+    else if (id == Annex::Base<udiv> || id == Annex::Base<sdiv> || id == Annex::Base<eon> || id == Annex::Base<bic>
+             || id == Annex::Base<orn>)
         binary(none);
     else if (id == Annex::Base<mvn>)
         print(opcode(id, "rr", width(res->type())), {def_reg(res), Zr, use_reg(x)});

@@ -104,7 +104,8 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         || base == Annex::Base<x86::f2f>) {
         auto ws = width(insn->arg()->type());
         auto wd = res_w();
-        if (ws >= wd && (base == Annex::Base<x86::movzx> || base == Annex::Base<x86::movsx>)) return mach::rules::Copy;
+        if (ws >= wd && (base == Annex::Base<x86::movzx> || base == Annex::Base<x86::movsx>))
+            return copy_cost(mach::Target::Gpr, 0, arch);
         return of(std::format("rr{}", wd), ws);
     }
     if (base == Annex::Base<x86::load> || base == Annex::Base<x86::fload>)

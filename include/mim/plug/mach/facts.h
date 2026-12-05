@@ -46,6 +46,13 @@ constexpr size_t column(Format f, u64 w) {
     return w <= 64 ? 0 : std::countr_zero(w / 64);
 }
 
+/// The register copies that a backend's emit prints for the classes `Gpr`, `Vec`, and `Mask`, as the `vopcodes` of
+/// one lane and 128, 256, and 512 bits; `Gpr` and `Mask` take the first.
+using Copies = std::array<std::array<std::string_view, 4>, 3>;
+
+/// The column of Copies of a value of @p bits bits, `0` unless it is a vector (`Target::value_bits`).
+constexpr size_t copy_column(u64 bits) { return column({1, 0}, bits); }
+
 /// The LLVM opcodes that a backend's emit prints for an instruction in one form, per column(); empty for none, and `+`
 /// joins a sequence.
 struct Opcodes {

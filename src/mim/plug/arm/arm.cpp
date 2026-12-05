@@ -31,6 +31,5 @@ MIM_PLUGIN_ENTRY(arm) {
     plugin.register_phases      = reg_phases;
     plugin.args                 = known_args;
     plugin.num_args             = std::size(known_args);
-    plugin.target
-        = [](Driver& driver) -> mim::Target* { return new plug::arm::Target(driver, plug::arm::rules::table.archs); };
+    plugin.target               = [](Driver& driver) -> mim::Target* { return new plug::arm::Target(driver); };
 }

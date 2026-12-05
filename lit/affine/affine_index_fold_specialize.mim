@@ -49,5 +49,5 @@ extern lam _compile (): compile.Phase =
         compile.named "ll.emit",
     );
 
-// Each domain keeps the division its own extents do not justify folding.
-// CHECK: core.div.udiv
+// Each domain keeps the division by 4, a right shift, that its own extents do not justify folding.
+// CHECK: core.shr.l

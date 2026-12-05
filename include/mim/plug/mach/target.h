@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cassert>
+
 #include <algorithm>
 #include <optional>
 
@@ -11,6 +13,7 @@
 #include <mim/plug/math/math.h>
 #include <mim/plug/mem/mem.h>
 
+#include "mim/plug/mach/catalog.h"
 #include "mim/plug/mach/facts.h"
 #include "mim/plug/mach/mach.h"
 
@@ -187,12 +190,22 @@ class Target : public mim::Target {
 public:
     /// The register classes; `Stack` values live in a spill slot and are unbounded.
     enum Class : size_t { Gpr, Vec, Mask, Flags, Stack, Num_Classes };
-    /// @p plugin is the backend's plugin id and @p archs are the µarchs of its cost tables.
-    Target(Driver& driver, std::string_view name, plugin_t plugin, fe::View<std::string_view> archs)
+    /// @p plugin is the backend's plugin id, @p archs are the µarchs of its cost tables, and @p catalog, @p costs, and
+    /// @p copies are those of its `insn_table.h`.
+    Target(Driver& driver,
+           std::string_view name,
+           plugin_t plugin,
+           fe::View<std::string_view> archs,
+           fe::View<Opcode> catalog,
+           fe::View<Cost> costs,
+           const Copies& copies)
         : mim::Target(name)
         , driver_(driver)
         , plugin_(plugin)
-        , archs_(archs) {}
+        , archs_(archs)
+        , catalog_(catalog)
+        , costs_(costs)
+        , copies_(copies) {}
 
     /// The Target of the one loaded backend; every backend's Target is a mach::Target.
     static const Target& of(Driver& driver) { return static_cast<const Target&>(driver.target()); }
@@ -223,6 +236,12 @@ public:
         return *arch_;
     }
     std::string_view arch() const { return archs_[arch_index()]; }
+    /// The cost of copying a register of the class @p cls that holds a value of @p bits bits (value_bits()) on arch(),
+    /// in the unit of isel's costs.
+    u32 copy_cost(Class cls, u64 bits) const {
+        assert(cls == Gpr || cls == Vec || cls == Mask);
+        return opcode_cost(catalog_, costs_, archs_.size(), copies_[cls][copy_column(bits)], arch_index());
+    }
     Driver& driver() const { return driver_; }
 
     /// @name Register File and ABI
@@ -506,6 +525,9 @@ private:
     Driver& driver_;
     plugin_t plugin_;
     fe::View<std::string_view> archs_;
+    fe::View<Opcode> catalog_;
+    fe::View<Cost> costs_;
+    Copies copies_;
     // Resolved on first use, since the Driver may receive `-X` arguments after loading the plugin.
     mutable std::optional<size_t> arch_;
 };

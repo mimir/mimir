@@ -142,12 +142,12 @@ axm mov: {s: Nat} → Idx s → Idx s;
 ///
 axm (add, sub, and, or, xor, mul): {s: Nat} → «2; Idx s» → Idx s;
 ///
-/// ### mvn and eon
+/// ### mvn, eon, bic, and orn
 ///
-/// `mvn d, a` is `~a`, and `eon d, a, b` is `a ^ ~b`.
+/// `mvn d, a` is `~a`, `eon d, a, b` is `a ^ ~b`, `bic d, a, b` is `a & ~b`, and `orn d, a, b` is `a | ~b`.
 ///
 axm mvn: {s: Nat} → Idx s → Idx s;
-axm eon: {s: Nat} → «2; Idx s» → Idx s;
+axm (eon, bic, orn): {s: Nat} → «2; Idx s» → Idx s;
 ///
 /// ### madd
 ///

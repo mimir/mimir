@@ -9,8 +9,7 @@ namespace mim::plug::arm {
 /// The machine facts of the AArch64 backend; the ABI is AAPCS64.
 class Target : public mach::Target {
 public:
-    Target(Driver& driver, fe::View<std::string_view> archs)
-        : mach::Target(driver, "arm", Plugin_Id, archs) {}
+    explicit Target(Driver& driver);
 
     /// The hardware encoding pairs each condition code with its negation in bit 0.
     size_t negate_cc(size_t c) const final { return c ^ 1; }

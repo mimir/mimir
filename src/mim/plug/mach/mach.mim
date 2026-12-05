@@ -283,6 +283,7 @@ pub mod facts
     anx let clobbers    = ();
     anx let opcodes     = ();
     anx let vopcodes    = ();
+    anx let copies      = ();
 end
 ///
 /// ## Phases

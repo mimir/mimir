@@ -736,6 +736,15 @@ const Def* normalize_bit1(const Def* type, const Def* c, const Def* a) {
         if (auto la = Lit::isa(a)) return world.lit_idx_mod(*ls, ~*la);
     }
 
+    if constexpr (id == bit1::neg) {
+        if (auto n = Axm::isa(bit1::neg, a)) return n->arg();
+        if (auto cmp = Axm::isa<icmp>(a)) return world.call(negate(cmp.id()), cmp->arg());
+        if (auto cmp = Axm::isa<math::cmp>(a)) {
+            auto neg = Annex::id<math::cmp>(Annex::base<math::cmp>() | (cmp.sub() ^ 0b1111));
+            return world.call(neg, cmp->decurry()->decurry()->arg(), cmp->arg());
+        }
+    }
+
     return {};
 }
 
@@ -785,12 +794,27 @@ const Def* normalize_bit2(const Def* type, const Def* c, const Def* arg) {
         }
     }
 
-    // TODO rewrite using bit2
+    // A complement is a `bit1.neg` around `and`, `or`, or `xor`, which takes it out of its operands.
+    auto neg = [&](const Def* x) { return world.call(bit1::neg, mode, x); };
+    auto op  = [&](bit2 o, const Def* x, const Def* y) { return world.call(o, mode, Defs{x, y}); };
+    switch (id) {
+        case bit2::nand: return neg(op(bit2::and_, a, b));
+        case bit2:: nor: return neg(op(bit2:: or_, a, b));
+        case bit2::nxor: return neg(op(bit2::xor_, a, b));
+        case bit2:: iff: return op(bit2::or_,  neg(a), b);
+        case bit2::niff: return op(bit2::and_, a, neg(b));
+        case bit2::xor_:
+            if (auto n = Axm::isa(bit1::neg, a)) return neg(op(bit2::xor_, n->arg(), b));
+            if (auto n = Axm::isa(bit1::neg, b)) return neg(op(bit2::xor_, a, n->arg()));
+            break;
+        default: break;
+    }
+
     auto unary = [&](bool x, bool y, const Def* a) -> const Def* {
         if (!x && !y) return world.lit(type, 0);
         if ( x &&  y) return ls ? world.lit(type, *ls-1_u64) : nullptr;
         if (!x &&  y) return a;
-        if ( x && !y && id != bit2::xor_) return world.call(bit1::neg, mode, a);
+        if ( x && !y) return neg(a);
         return nullptr;
     };
     // clang-format on
@@ -1038,6 +1062,11 @@ const Def* normalize_wrap(const Def* type, const Def* c, const Def* arg) {
             return world.call(wrap::add, mode, Defs{a, world.lit_idx(*ls, idx_sub(*ls, 0, *lb))}); // a - lb -> a + (0 - lb)
         else if (id == wrap::shl && width && *lb >= *width)
             return world.bot(type);
+
+        // `a << k` is `a * 2^k` unless `2^k` is negative under `nsw`; a backend picks the shift.
+        if (auto lm = Lit::isa<Mode>(mode); id == wrap::shl && lm && !is_sat(*lm) && width && *lb < *width)
+            if (auto k = idx_pow2(int(*lb)); !fe::has_flag(*lm, Mode::nsw) || k <= idx_signed_max(*ls))
+                return world.call(wrap::mul, mode, Defs{a, world.lit(type, k)});
     }
 
     if (a == b) {
@@ -1088,6 +1117,12 @@ const Def* normalize_div(const Def* full_type, const Def*, const Def* arg) {
                 case div::urem: return make_res(world.lit(type, 0)); // a % 1 -> 0
             }
         }
+
+        if (fe::has_single_bit(*lb)) {
+            if (id == div::udiv)
+                return make_res(world.call(shr::l, Defs{a, world.lit(type, std::countr_zero(u64(*lb)))}));
+            if (id == div::urem) return make_res(world.call(bit2::and_, Mode::none, Defs{a, world.lit(type, *lb - 1)}));
+        }
     }
 
     if (a == b) {
@@ -1124,6 +1159,9 @@ const Def* normalize_conv(const Def* dst_t, const Def*, const Def* x) {
     if (ls && *ls == 1) return world.lit(d_t, 0);
     if (ld)
         if (auto res = fuse_sat_conv(*ld, x)) return res;
+    // A truncation into a divisor of the source size keeps the same residue, signed or not.
+    if constexpr (id == conv::s)
+        if (ls && ld && *ld < *ls && *ls % *ld == 0) return world.call(conv::u, d, x);
 
     if (auto l = Lit::isa(x); l && ls && ld) {
         if (*ld == 0) return world.bot(d_t); // `Idx 0` has no values
@@ -1133,11 +1171,11 @@ const Def* normalize_conv(const Def* dst_t, const Def*, const Def* x) {
     }
 
     if (ls && ld)
-        if (auto c1 = Axm::isa(id, x)) {
+        if (auto c1 = Axm::isa<conv>(x)) {
             auto x1 = c1->arg();
             if (auto ls1 = Lit::isa(x1->type()->as<App>()->arg()))
-                if (*ls > *ls1)                 // the intermediate conv is widening
-                    if (*ld == *ls1) return x1; // conv(conv(x)) -> x
+                if (*ls > *ls1 && (c1.id() == id || *ls % *ls1 == 0)) // the intermediate conv is widening
+                    if (*ld == *ls1) return x1;                       // conv(conv(x)) -> x
         }
 
     return {};
@@ -1184,6 +1222,7 @@ const Def* normalize_bitcast(const Def* dst_t, const Def*, const Def* src) {
 
     if (src->isa<Bot>()) return world.bot(dst_t);
     if (src_t == dst_t) return src;
+    if (auto d = Idx::isa(dst_t); d && Idx::isa(src_t)) return world.call(conv::u, d, src);
 
     if (auto other = Axm::isa<bitcast>(src))
         return other->arg()->type() == dst_t ? other->arg() : world.call<bitcast>(dst_t, other->arg());

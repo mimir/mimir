@@ -480,7 +480,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto dst = def_reg(res);
         auto c   = id == Annex::Base<pnot>
                      ? w.pack(width(t) / 64, w.lit_i64(~u64(0)))
-                     : w.pack(mach::num_lanes(t), w.lit(mach::lane(t), u64(1) << (mach::lane_bits(t) - 1)));
+                     : w.pack(u64(mach::num_lanes(t)), w.lit(mach::lane(t), u64(1) << (mach::lane_bits(t) - 1)));
         print(opcode(id, "rm", t), {dst, tied(id, x, dst), vpool(c)});
     } else if (id == Annex::Base<iblendv>) {
         auto [a, b, p] = x->projs<3>();

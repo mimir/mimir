@@ -391,8 +391,86 @@ const Def* Legalize::rewrite_mut_Lam(Lam* old_lam) {
     return rewrite_stub(old_lam, w.mut_lam(w.pi(w.sigma(dom), pi->codom(), pi->is_implicit())));
 }
 
+const Def* Legalize::mulrem(const App* mr) {
+    auto& w     = new_world();
+    auto d      = Lit::isa<u64>(mr->decurry()->arg());
+    auto [a, b] = mr->args<2>([this](const Def* x) { return core::zext(new_world(), rewrite(x)); });
+    if (!d || *d == 0) mr->blame("native backend: `core.mulrem` needs a literal, non-zero modulus").bail();
+    auto rem = [&](const Def* x) { return w.call<core::rem>(w.lit_nat(*d), x); };
+    auto res = [&](const Def* x) { return w.call(core::conv::u, rewrite(Idx::isa(mr->type())), x); };
+
+    // Operands below 2^32 multiply without overflow.
+    if (*d <= (u64(1) << 32)) return res(rem(w.call(core::wrap::mul, core::Mode::none, Defs{rem(a), rem(b)})));
+
+    // Doubles and adds along the bits of `b`, modulo `d`, since no native backend divides 128 bits.
+    auto add = [&](const Def* x, const Def* y) {
+        auto gap = w.call(core::wrap::sub, core::Mode::none, Defs{w.lit_i64(*d), y});
+        auto sum = w.call(core::wrap::add, core::Mode::none, Defs{x, y});
+        auto off = w.call(core::wrap::sub, core::Mode::none, Defs{x, gap});
+        return w.select(w.call(core::icmp::uge, Defs{x, gap}), off, sum);
+    };
+    a            = rem(a);
+    const Def* r = w.lit_i64(0);
+    for (int k = 63; k >= 0; --k) {
+        r        = add(r, r);
+        auto bit = w.call(core::conv::u, w.lit_nat(2), w.call(core::shr::l, Defs{b, w.lit_i64(k)}));
+        r        = w.select(bit, add(r, a), r);
+    }
+    return res(r);
+}
+
+const Def* Legalize::select_tree(DefVec level, const Def* i) {
+    auto& w = new_world();
+    auto j  = core::zext(w, index(i));
+    for (u64 b = 0; level.size() > 1; ++b) {
+        auto shifted = b == 0 ? j : w.call(core::shr::l, Defs{j, w.lit_i64(b)});
+        auto bit     = w.call(core::conv::u, w.lit_nat(2), shifted);
+        // An index beyond the array is undefined, so a missing partner is the leaf itself.
+        level = DefVec((level.size() + 1) / 2, [&](size_t k) {
+            auto x = level[2 * k];
+            return 2 * k + 1 < level.size() ? w.extract(w.tuple({x, level[2 * k + 1]}), bit) : x;
+        });
+    }
+    return level[0];
+}
+
+const Def* Legalize::extract(const Def* type, const Def* t, const Def* i) {
+    auto arr = type->isa_imm<Arr>();
+    auto n   = arr ? Lit::isa<u64>(arr->arity()) : std::nullopt;
+    auto cs  = chunks(type);
+    if (auto l = Lit::isa<u64>(i); l && cs) return lane(t, *n, *cs, *l);
+    if (!Lit::isa(i) && n && *n > 2 && (Idx::isa(arr->elem()) || math::isa_f(arr->elem())))
+        return select_tree(DefVec(*n, [&](size_t k) { return cs ? lane(t, *n, *cs, k) : t->proj(*n, k); }), i);
+    return new_world().extract(t, rewrite(i));
+}
+
+const Def* Legalize::extract(Defs types, const Def* t, Defs is) {
+    if (is.empty()) return t;
+    auto n = Lit::isa<u64>(types.front()->arity());
+    if (is.size() == 1 || Lit::isa(is.front()) || !n)
+        return extract(types.subspan(1), extract(types.front(), t, is.front()), is.subspan(1));
+    // A dynamic axis before others selects among their results, so no aggregate needs a register.
+    auto& o = old_world();
+    return select_tree(DefVec(*n,
+                              [&](size_t k) {
+                                  auto e = extract(types.front(), t, o.lit_idx(*n, k));
+                                  return extract(types.subspan(1), e, is.subspan(1));
+                              }),
+                       is.front());
+}
+
 const Def* Legalize::rewrite_imm_Extract(const Extract* ex) {
     auto& w = new_world();
+    // A fused index addresses the old shape, whose axes a split no longer lines up with, so it peels one at a time.
+    if (auto idx = ex->index(); !Idx::isa(idx->type()))
+        if (auto r = Lit::isa<u64>(idx->type()->arity()); r && *r > 1) {
+            auto types = DefVec{ex->tuple()->type()};
+            for (u64 k = 1; k != *r && types.back(); ++k)
+                types.emplace_back(types.back()->isa_imm<Arr>() ? types.back()->as<Arr>()->elem() : nullptr);
+            if (types.back() && types.back()->isa_imm<Arr>())
+                return extract(types, rewrite(ex->tuple()), idx->projs(*r));
+        }
+
     if (auto arr = ex->tuple()->type()->isa<Arr>(); arr && arr->elem() == old_world().type_bool())
         if (auto p = rewrite(ex->tuple()); pchunks(p->type())) {
             if (auto i = Lit::isa<u64>(ex->index())) return bools(p)[*i];
@@ -405,26 +483,12 @@ const Def* Legalize::rewrite_imm_Extract(const Extract* ex) {
         return w.extract(w.tuple(ops), rewrite(ex->index()));
     }
 
-    auto arr = ex->tuple()->type()->isa_imm<Arr>();
-    auto n   = arr ? Lit::isa<u64>(arr->arity()) : std::nullopt;
-    auto cs  = chunks(ex->tuple()->type());
-    if (auto i = Lit::isa<u64>(ex->index()); i && cs) return lane(rewrite(ex->tuple()), *n, *cs, *i);
-
-    if (!Lit::isa(ex->index()) && n && *n > 2 && (Idx::isa(arr->elem()) || math::isa_f(arr->elem()))) {
-        auto vec   = rewrite(ex->tuple());
-        auto i     = core::zext(w, index(ex->index()));
-        auto level = DefVec(*n, [&](size_t j) { return cs ? lane(vec, *n, *cs, j) : vec->proj(*n, j); });
-        for (u64 b = 0; level.size() > 1; ++b) {
-            auto shifted = b == 0 ? i : w.call(core::shr::l, Defs{i, w.lit_i64(b)});
-            auto bit     = w.call(core::conv::u, w.lit_nat(2), shifted);
-            // An index beyond the array is undefined, so a missing partner is the leaf itself.
-            level = DefVec((level.size() + 1) / 2, [&](size_t k) {
-                auto x = level[2 * k];
-                return 2 * k + 1 < level.size() ? w.extract(w.tuple({x, level[2 * k + 1]}), bit) : x;
-            });
-        }
-        return level[0];
-    }
+    auto type = ex->tuple()->type();
+    auto arr  = type->isa_imm<Arr>();
+    auto n    = arr ? Lit::isa<u64>(arr->arity()) : std::nullopt;
+    if (Lit::isa(ex->index()) ? chunks(type).has_value()
+                              : n && *n > 2 && (Idx::isa(arr->elem()) || math::isa_f(arr->elem())))
+        return extract(type, rewrite(ex->tuple()), ex->index());
     return RWPhase::rewrite_imm_Extract(ex);
 }
 
@@ -564,11 +628,18 @@ const Def* Legalize::uniform_shift(const App* zip) {
     if (!pack) return nullptr;
     auto shl = Axm::isa<core::wrap, 1>(f);
     auto shr = Axm::isa<core::shr, 1>(f);
-    if (!(shl && shl.id() == core::wrap::shl) && !shr) return nullptr;
+    // The normalizer turns a shift by a literal into a product with a power of two.
+    auto pow2 = Lit::isa(pack->body());
+    if (shl && shl.id() == core::wrap::mul) {
+        if (!pow2 || !fe::has_single_bit(*pow2) || core::may_sat(shl->as<App>()->decurry()->arg())) return nullptr;
+    } else if (!(shl && shl.id() == core::wrap::shl) && !shr) {
+        return nullptr;
+    }
     auto x     = rewrite(zip->arg()->proj(2, 0));
-    auto c     = rewrite(pack->body());
+    auto b     = rewrite(pack->body());
+    auto c     = shl && shl.id() == core::wrap::mul ? w.lit(b->type(), std::countr_zero(u64(*pow2))) : b;
     auto shift = [&](const Def* v) -> const Def* {
-        if (!v->type()->isa<Arr>()) return w.app(rewrite(f), w.tuple({v, c}));
+        if (!v->type()->isa<Arr>()) return w.app(rewrite(f), w.tuple({v, b}));
         if (shl) return w.call<vshl>(Defs{v, c});
         return shr.id() == core::shr::a ? w.call<vsar>(Defs{v, c}) : w.call<vshr>(Defs{v, c});
     };
@@ -755,6 +826,8 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         return w.call(core::conv::u, rewrite(Idx::isa(idx->type())), val(idx->arg()));
 
     if (auto i2n = Axm::isa<core::idx2nat>(app)) return core::zext(w, rewrite(i2n->arg()));
+
+    if (auto mr = Axm::isa<core::mulrem>(app); mr && target_) return mulrem(mr);
 
     if (auto cast = Axm::isa<core::bitcast>(app)) {
         auto type = rewrite(cast->type());

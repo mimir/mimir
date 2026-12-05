@@ -177,7 +177,10 @@ ISel::append(const rules::Rewrite& r, const Def* root, u32 swap, std::optional<u
         if (!r.check(new_world(), holes.data())) return {};
     }
     for (size_t i = 0; i != r.num_metas; ++i)
-        if (r.tied >> i & 1 && !target_.untied(r.tie) && overwritten(metas[i])) ++alt.copies;
+        if (r.tied >> i & 1 && !target_.untied(r.tie) && overwritten(metas[i])) {
+            ++alt.copies;
+            alt.copy_cost += target_.copy_cost(target_.cls(metas[i]), target_.value_bits(metas[i]));
+        }
     // Such a swap only differs from its rival in which operand it overwrites.
     if ((swap & r.copy_swaps) && !(rival && alt.copies < *rival)) return {};
     if (!holds(alt)) return {};
@@ -312,7 +315,7 @@ bool ISel::analyze() {
     for (auto def : nodes) {
         auto costs = pbqp::Costs();
         for (const auto& alt : alts_[def]) {
-            auto c = alt.rule ? pbqp::Cost(table_.cost(*alt.rule, arch_) + alt.copies * rules::Copy) : pbqp::Cost(0);
+            auto c = alt.rule ? pbqp::Cost(table_.cost(*alt.rule, arch_) + alt.copy_cost) : pbqp::Cost(0);
             if (alt.rule && escapes.contains(def)) c += conv(alt.rule->type, rules::reg_want(alt.rule->type));
             for (const auto& d : alt.demands)
                 if (!alts_.contains(key(d.def))) c += d.inner ? pbqp::Cost::inf() : leaf(d.def, d.want);

@@ -51,6 +51,15 @@ private:
     const Def* val(const Def* def);
     /// The rewritten array index @p i at register size.
     const Def* index(const Def* i);
+    /// `core.mulrem` @p mr on `I64`: a product and a remainder, or doubling and adding modulo a modulus beyond 2^32.
+    const Def* mulrem(const App* mr);
+    /// The element of the rewritten @p level at the old dynamic index @p i as a tree of selects.
+    const Def* select_tree(DefVec level, const Def* i);
+    /// `t#i` of the rewritten @p t of the old @p type at the old scalar index @p i: a lane of a split vector, a tree of
+    /// selects for a dynamic index into more than two scalars or lanes.
+    const Def* extract(const Def* type, const Def* t, const Def* i);
+    /// `t#(is…)` of the rewritten @p t along the axes of the old @p types.
+    const Def* extract(Defs types, const Def* t, Defs is);
 
     /// Short-circuits a branch on `a ∨ b` or `a ∧ b` into branches on `a` and `b`, so isel branches on their flags.
     const Def* split(const Def* cond, const Def* ff, const Def* tt, const Def* arg);

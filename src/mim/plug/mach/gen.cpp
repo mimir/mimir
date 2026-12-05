@@ -1144,6 +1144,8 @@ struct FactTables {
     std::vector<Facts> facts;
     std::vector<Fixed> fixed;
     std::vector<OpcodeRow> opcodes; ///< Sorted by base.
+    std::array<std::array<std::string, 4>, 3> copies;
+    const Def* copies_entry = nullptr;
     std::vector<std::pair<flags_t, std::string>> names;
 
     std::string_view name(flags_t base) const {
@@ -1225,6 +1227,12 @@ FactTables read_facts(Gen& gen) {
         row.format = {u8(*p), u8(*e)};
         for (size_t k = 0; k != 4; ++k)
             row.names[k] = tuple2str(ops->proj(4, k));
+    }
+    if (auto copies = table(Annex::flags2sub(mach::facts::copies)); copies->num_projs() != 0) {
+        res.copies_entry = copies;
+        for (size_t c = 0; c != 3; ++c)
+            for (size_t k = 0; k != 4; ++k)
+                res.copies[c][k] = tuple2str(copies->proj(3, c)->proj(4, k));
     }
 
     std::ranges::sort(facts, {}, &Facts::base);
@@ -1462,6 +1470,9 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
                     if (!part.empty()) names.emplace_back(part);
         for (size_t i = 0, e = names.size(); i != e; ++i)
             if (auto twin = gen.twin(*lookup(catalog.opcodes, names[i]))) names.emplace_back(twin->name);
+        for (const auto& row : t.copies)
+            for (const auto& n : row)
+                if (!n.empty()) names.emplace_back(n);
         std::ranges::sort(names);
         auto [end, _] = std::ranges::unique(names);
         names.erase(end, names.end());
@@ -1513,6 +1524,11 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
             std::println(os, "}}, // {}", t.name(row.axm->base()));
         }
         close(t.opcodes.size());
+        std::println(os);
+        std::println(os, "inline constexpr mach::Copies copies{{{{");
+        for (const auto& row : t.copies)
+            std::println(os, "    {{{}, {}, {}, {}}},", cstr(row[0]), cstr(row[1]), cstr(row[2]), cstr(row[3]));
+        std::println(os, "}}}};");
     }
     std::println(os, "// clang-format on");
     std::println(os);
@@ -1536,6 +1552,10 @@ void mim_mach_gen(Gen& gen) {
     derive(gen, facts);
     for (const auto& row : facts.opcodes)
         check(gen, facts, row);
+    for (const auto& names : facts.copies)
+        for (const auto& name : names)
+            if (!name.empty() && !lookup(gen.catalog().opcodes, name))
+                facts.copies_entry->blame("{}: `{}` is no opcode of the catalog", gen.isel(), name).bail();
     if (auto name = arg_value(gen.args(), "facts")) {
         auto out = Out(std::string(*name));
         write_facts(*out.os(), gen, facts);
@@ -1543,6 +1563,7 @@ void mim_mach_gen(Gen& gen) {
     gen.facts_   = std::move(facts.facts);
     gen.fixed_   = std::move(facts.fixed);
     gen.opcodes_ = std::move(facts.opcodes);
+    gen.copies_  = std::move(facts.copies);
 
     auto& w    = gen.world();
     auto table = Table(gen);

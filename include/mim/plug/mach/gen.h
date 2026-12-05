@@ -112,16 +112,14 @@ public:
                 .bail();
         return res;
     }
-    /// The cost of the `+`-joined opcodes @p names on the µarch @p arch: each one's `llvm-mca` latency plus one, so
-    /// of two equally fast covers the shorter wins.
+    /// The mach::opcode_cost of @p names on the µarch @p arch.
     u32 opcode_cost(std::string_view names, size_t arch) const {
         auto catalog = this->catalog();
-        u32 res      = 0;
-        for (auto name : names | std::views::split('+')) {
-            auto op = lookup(catalog.opcodes, std::string_view(name));
-            res += catalog.costs[size_t(op - catalog.opcodes.data()) * catalog.archs.size() + arch].latency + 1;
-        }
-        return res;
+        return mach::opcode_cost(catalog.opcodes, catalog.costs, catalog.archs.size(), names, arch);
+    }
+    /// The cost of copying a register of the class @p cls (`Gpr`, `Vec`, or `Mask`) that holds @p bits bits.
+    u32 copy_cost(size_t cls, u64 bits, size_t arch) const {
+        return opcode_cost(copies_[cls][copy_column(bits)], arch);
     }
     /// Is @p llvm, an LLVM register name, the register with the hardware encoding @p reg at some width?
     virtual bool is_reg(u8 /*reg*/, std::string_view /*llvm*/) const { return false; }
@@ -149,6 +147,7 @@ private:
     std::vector<Facts> facts_; ///< Sorted by base.
     std::vector<Fixed> fixed_;
     std::vector<OpcodeRow> opcodes_; ///< Sorted by base.
+    std::array<std::array<std::string, 4>, 3> copies_;
 };
 
 } // namespace mim::plug::mach

@@ -11,6 +11,9 @@
 
 namespace mim::plug::x86 {
 
+Target::Target(Driver& driver)
+    : mach::Target(driver, "x86", Plugin_Id, insn::archs, insn::catalog, insn::costs, insn::copies) {}
+
 u64 Target::find_vec_bits() const {
     auto avx512 = std::array<std::string_view, 3>{"sapphirerapids", "znver4", "znver5"};
     auto isa    = std::ranges::contains(avx512, arch()) ? u64(512) : u64(256);

@@ -87,9 +87,10 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// | `clobbers`       | `(insn, r)`      | it writes `r` while the operands still occupy theirs                  |
 /// | `opcodes`        | `(insn, f, ops)` | `x86.emit` prints `insn` in the form `f` as the LLVM opcodes `ops`    |
 /// | `vopcodes`       | `(insn, f, pe, ops)` | the same for the lanes of format `pe` of an instruction generic in the lane count, or `(0, w)` for integer lanes of `w` bits |
+/// | `copies`         | `(gpr, vec, mask)` | `x86.emit` copies a register of class `Gpr`, `Vec`, or `Mask` as the LLVM opcode in `ops` |
 ///
 /// `ops` names the opcode for a register width of 8, 16, 32, and 64 bits, `""` for none, and `+` joins a sequence.
-/// In `vopcodes`, `ops` names it for one lane and for 128, 256, and 512 bits.
+/// In `vopcodes` and `copies`, `ops` names it for one lane and for 128, 256, and 512 bits; a copy of class `Gpr` or `Mask` takes the first.
 /// `gen` checks each opcode against the catalog of LLVM's opcodes, `mim/plug/x86_isel/catalog.h`, and a single one also against the facts above.
 /// It derives `tied0`, `tied1`, `commutes`, and `keeps_flags` from the catalog for an instruction with `opcodes`, so these tables only list what a sequence or an instruction without opcodes needs.
 /// Which register holds which operand or result is no fact of an LLVM opcode, so `operands`, `results`, and `clobbers` stay explicit.
@@ -447,6 +448,10 @@ pub mod facts
         (x86.packss, "rr", (0, 8), ("", "PACKSSWBrr", "VPACKSSWBYrr", "")),
         (x86.pfrombits, "rr32", (0, 8), ("", "MOVDI2PDIrr", "VPBROADCASTDYrr", "")),
         (x86.pfrombits, "rr32", (0, 16), ("", "MOVDI2PDIrr", "VPBROADCASTWYrr", "")));
+    anx let copies = (
+        ("MOV64rr",  "",         "",           ""),
+        ("MOVAPSrr", "MOVAPSrr", "VMOVAPSYrr", "VMOVAPSZrr"),
+        ("KMOVQkk",  "",         "",           ""));
 end
 ///
 /// ## Rules
@@ -463,7 +468,7 @@ let mark = {s: Nat} → Idx s → Idx s;
 ///
 rule alu   (c: Nat → Nat) (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (c s)) (r: mark) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, r b);
 rule shift (op: {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (x86.gpr s))                (r: mark) {s: Nat} (        a b: Idx s): op (a, b)   => insn (a, r b);
-rule neg   (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (x86.logic s))        (r: mark) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => let x = insn (a, r b); x86.xor (x, core.bit1.t 0 x);
+rule not     {s: Nat} (m: Nat, a: Idx s): core.bit1.neg m a                       => x86.xor (a, core.bit1.t 0 a);
 rule inc     {s: Nat} (m: Nat, a: Idx s): core.wrap.add m (a, core.idx 0 s 1)   => x86.inc a;
 rule dec     {s: Nat} (m: Nat, a: Idx s): core.wrap.add m (a, core.bit1.t 0 a)  => x86.dec a;
 rule dec_sub {s: Nat} (m: Nat, a: Idx s): core.wrap.sub m (a, core.idx 0 s 1)   => x86.dec a;
@@ -486,16 +491,18 @@ rule rem64 (d: Nat, x: I64): core.rem d x => (x86.div (x, x86.mov (core.idx 0 i6
 ///
 /// `mach.legalize` leaves only register sizes; each family takes the source and the destination size.
 /// A conversion between sizes of the same register width truncates; `rank` is the register width of a size.
+/// `movsx` would read a `Bool` as `1`, so `bsext*` subtracts it from `0`.
 ///
 lam rank (s: Nat): Nat = (((1, 2)#(core.ncmp.e (s, i16)), 3)#(core.ncmp.e (s, i32)), 4)#(core.ncmp.e (s, i64));
 lam narrows (s d: Nat): Bool = core.bit2.and 0 (core.ncmp.ne (s, d), core.ncmp.le (rank d, rank s));
 lam widens (s d: Nat): Bool = core.ncmp.l (rank s, rank d);
-rule trunc      {s: Nat} {d: Nat} (x: Idx s): core.conv.u d x        when narrows (s, d) => x86.trunc d x;
-rule strunc     {s: Nat} {d: Nat} (x: Idx s): core.conv.s d x        when narrows (s, d) => x86.trunc d x;
-rule zext       {s: Nat} {d: Nat} (x: Idx s): core.conv.u d x        when widens  (s, d) => mach.zext d (zx x);
-rule sext       {s: Nat} {d: Nat} (x: Idx s): core.conv.s d x        when widens  (s, d) => x86.movsx s d x;
-rule cast_trunc {s: Nat} {d: Nat} (x: Idx s): core.bitcast (Idx d) x when narrows (s, d) => x86.trunc d x;
-rule cast_zext  {s: Nat} {d: Nat} (x: Idx s): core.bitcast (Idx d) x when widens  (s, d) => mach.zext d (zx x);
+rule trunc {s: Nat} {d: Nat} (x: Idx s): core.conv.u d x when narrows (s, d) => x86.trunc d x;
+rule zext  {s: Nat} {d: Nat} (x: Idx s): core.conv.u d x when widens  (s, d) => mach.zext d (zx x);
+rule sext  {s: Nat} {d: Nat} (x: Idx s): core.conv.s d x when core.bit2.and 0 (widens (s, d), core.ncmp.ne (s, i1)) => x86.movsx s d x;
+rule bsext8  (x: Bool): core.conv.s i8  x => x86.sub (x86.mov 0I8,  mach.zext i8  (zx x));
+rule bsext16 (x: Bool): core.conv.s i16 x => x86.sub (x86.mov 0I16, mach.zext i16 (zx x));
+rule bsext32 (x: Bool): core.conv.s i32 x => x86.sub (x86.mov 0I32, mach.zext i32 (zx x));
+rule bsext64 (x: Bool): core.conv.s i64 x => x86.sub (x86.mov 0I64, mach.zext i64 (zx x));
 ///
 /// ### Comparisons
 ///
@@ -968,11 +975,11 @@ rule mr (c: Nat → Nat) (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn:
 ///
 /// ### Addresses
 ///
-/// A product with 2, 4, or 8, or a left shift by 1, 2, or 3, is an index with its scale; an address takes any index as one, scaled by 1 if need be.
+/// A product with 2, 4, or 8 is an index with its scale; an address takes any index as one, scaled by 1 if need be.
 /// Of two matches that cost the same, isel keeps the first, so larger patterns come first.
 /// The `core.wrap.add` normalizer pulls a literal out of a nested sum, so a displacement sits outermost.
 ///
-rule scale (op: Nat → {s: Nat} → «2; Idx s» → Idx s, k: I64, sc: I2) (n: Nat, i: I64): op n (i, k) => (i, sc);
+rule scale (k: I64, sc: I2) (n: Nat, i: I64): core.wrap.mul n (i, k) => (i, sc);
 ///
 /// ### Non-Terminals
 ///
@@ -1007,7 +1014,7 @@ let icmps = (
     icmp2 (core.icmp.sg, x86.cc.g), icmp2 (core.icmp.sge, x86.cc.ge));
 ///
 /// `imul` has no 8-bit form, so `mul8` widens to `i32`; the logical instructions also take `Bool`.
-/// x86 has no negated logical instructions, so `nand`, `nor`, and `nxor` complement with an `xor`.
+/// A complement is an `xor` with all ones.
 ///
 anx let arithmetic = (
     alu x86.gpr   (core.wrap.add, x86.add)  reg_imm,
@@ -1018,9 +1025,7 @@ anx let arithmetic = (
     alu x86.logic (core.bit2.and, x86.and)  reg_imm,
     alu x86.logic (core.bit2.or,  x86.or)   reg_imm,
     alu x86.logic (core.bit2.xor, x86.xor)  reg_imm,
-    neg (core.bit2.nand, x86.and) reg_imm,
-    neg (core.bit2.nor,  x86.or)  reg_imm,
-    neg (core.bit2.nxor, x86.xor) reg_imm,
+    not,
     alu x86.gpr   (core.wrap.mul, x86.shl)  log2,
     alu x86.gpr   (core.wrap.shl, x86.shl)  reg_sh,
     shift (core.shr.l, x86.shr) reg_sh,
@@ -1041,8 +1046,7 @@ anx let division = (
     rem8, rem16, rem32, rem64);
 anx let nonterminals = (base, abs, mov, fmov math.f32, fmov math.f64, lea ff, lea tt, scale1, unscale, movz, zero i8, unzx i8);
 anx let addresses = (
-    scale (core.wrap.mul, 2I64, mach.scale_2), scale (core.wrap.mul, 4I64, mach.scale_4), scale (core.wrap.mul, 8I64, mach.scale_8),
-    scale (core.wrap.shl, 1I64, mach.scale_2), scale (core.wrap.shl, 2I64, mach.scale_4), scale (core.wrap.shl, 3I64, mach.scale_8),
+    scale (2I64, mach.scale_2), scale (4I64, mach.scale_4), scale (8I64, mach.scale_8),
     index_disp, base_index, disp, index);
 ///
 /// `imul` has no `op m, r` form.

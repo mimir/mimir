@@ -1,0 +1,20 @@
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 16
+// RUN: %t.ll.exe 1 ; test $? -eq 8
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 16 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 8 %}
+
+// An Extract at a fused index `t#(c, i)` into rows that `mach.legalize` splits into a vector and a lane indexes each axis
+// on its own and selects among the lanes of a dynamic leading axis.
+
+plugin core;
+plugin mem;
+
+extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let t = ((1I32, 2I32, 3I32, 4I32, 5I32), (6I32, 7I32, 8I32, 9I32, 10I32));
+    let c = core.icmp.e (argc, 1I32);
+    let i = core.conv.u 5 argc;
+    return (m, core.wrap.add 0 (t#(c, 1_5), core.wrap.add 0 (t#(0_2, i), t#(c, i))));
