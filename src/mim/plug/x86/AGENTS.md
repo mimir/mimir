@@ -391,7 +391,7 @@ AVX-512 means 512-bit vectors and `k` masks together: `-X x86:vec=256` on an AVX
 
 - Done: `mach.legalize` splits vectors wider than `Target::vec_bits`, so isel needs no guard on the Target for the rules of 256 and 512 bits.
 - Done: with AVX (`Target::vex`, `vec_bits` above 128), everything in a `Vec` register is VEX-encoded, scalars included, so no legacy SSE instruction mixes with VEX-256 or EVEX: `emit` prints the twin `V<opcode>` that `x86_isel::Gen::twin` puts into `insn_table.h`, a unary twin such as `vsqrtss` reuses the result register as its extra source, and the glue uses `vmovaps`/`vmovss`/`vxorps`.
-  `Target::untied` drops the tie of `fadd`/`fsub`/`fmul`/`fdiv`, `funpckl`, `fmovlh`, and `fabs` (also under `rm`), so `Target::constraint` and isel's copy charge (`Rewrite::tie`) see them three-address; `-X x86:vec=128` emits legacy SSE as before.
+  `Target::untied` drops the tie of an instruction whose tied legacy SSE opcodes all have an untied VEX twin in `insn_table.h` (merge-masked forms and sequences excepted; also under `rm`), so `Target::constraint` and isel's copy charge (`Rewrite::tie`) see them three-address; `-X x86:vec=128` emits legacy SSE as before.
   A move or swap copies the width of its value (`mach::Src::bits`), which a VEX `vmovaps %xmm` zero-extends.
   `vzeroupper` precedes every ABI call, the return of an ABI function, and a tail jump to one in a function that holds a value wider than 128 bits (`Emitter::to_abi`), since C may run legacy SSE.
 - Done: `catalog.h` keeps the EVEX opcodes of AVX-512F, DQ, BW, and VL without a writemask and the register and memory forms with one (`Z128rrk`, `Zrrkz`, `Z256rmk`, `Zmrk`, …).

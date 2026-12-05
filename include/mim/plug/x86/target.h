@@ -31,7 +31,7 @@ public:
     bool has_sat(core::sat id, bool, u64 bits) const final {
         return (id == core::sat::add || id == core::sat::sub) && (bits == 8 || bits == 16);
     }
-    /// The SSE arithmetic of vex() is three-address.
+    /// Under vex(), does every tied legacy SSE opcode of @p base have an untied VEX twin?
     bool untied(flags_t base) const final;
     bool is_unary(const Def* f) const final {
         auto axm = std::get<0>(Axm::get(f));

@@ -26,14 +26,20 @@ u64 Target::find_vec_bits() const {
 }
 
 bool Target::untied(flags_t base) const {
-    return vex()
-        && (base == Annex::Base<fadd> || base == Annex::Base<fsub> || base == Annex::Base<fmul>
-            || base == Annex::Base<fdiv> || base == Annex::Base<funpckl> || base == Annex::Base<fmovlh>
-            || base == Annex::Base<fabs> || base == Annex::Base<fcmpp> || base == Annex::Base<pand>
-            || base == Annex::Base<por> || base == Annex::Base<pxor> || base == Annex::Base<pandn>
-            || base == Annex::Base<shufps> || base == Annex::Base<pcmpeq> || base == Annex::Base<pcmpgt>
-            || base == Annex::Base<vflip> || base == Annex::Base<pnot> || base == Annex::Base<packss>
-            || is_ivalu(base));
+    if (!vex()) return false;
+    // A merge-masked form ties its passthrough whatever the encoding, and `x86.mask` has only the facts' tie.
+    auto any = false;
+    for (auto& row : std::ranges::equal_range(insn::opcodes, base, {}, &mach::Opcodes::base))
+        if (!row.form.ends_with('k'))
+            for (auto name : row.names)
+                if (!name.empty()) {
+                    if (name.contains('+')) return false;
+                    auto op = mach::lookup(insn::catalog, name);
+                    any     = true;
+                    if (op->tied < 0) continue;
+                    if (auto twin = vex_twin(insn::catalog, *op); !twin || twin->tied >= 0) return false;
+                }
+    return any;
 }
 
 std::optional<std::string_view> Target::host_arch() const {
