@@ -286,9 +286,9 @@ void Emitter::vconst(size_t dst, const Def* lit) {
 }
 
 void Emitter::mov_imm(Reg dst, const Def* lit) {
+    if (dst.cls == Target::Vec && mach::num_lanes(lit->type()) > 1) return vconst(dst.num, lit);
     auto w = width(lit->type());
     auto l = *Lit::isa<u64>(lit);
-    if (dst.cls == Target::Vec && mach::num_lanes(lit->type()) > 1) return vconst(dst.num, lit);
     if (dst.cls == Target::Vec) {
         if (w != 32 && w != 64) lit->blame("{} backend: `math.F` of {} bits is not supported", backend(), w).bail();
         return print(opcode(Annex::Base<fmov>, "rm", w), {dst.num, pool({l, w == 64 ? 0 : l})});
