@@ -45,11 +45,18 @@ inline bool is_ivalu(flags_t id) {
         || id == Annex::Base<vinsert>;
 }
 
+/// Does @p id take a single operand, which may be a vector, whose lanes are no operands of their own?
+inline bool is_unary(flags_t id) {
+    return id == Annex::Base<fabs> || id == Annex::Base<fsqrt> || id == Annex::Base<vflip> || id == Annex::Base<pnot>;
+}
+
 /// Is @p id an instruction on vectors of integers, whose opcodes `x86_isel.facts.vopcodes` names?
 inline bool is_ivinsn(flags_t id) {
     return is_ivalu(id) || id == Annex::Base<vload> || id == Annex::Base<vstore> || id == Annex::Base<vlane0>
         || id == Annex::Base<vextract> || id == Annex::Base<vmovd> || id == Annex::Base<iextract>
-        || id == Annex::Base<iinsert> || id == Annex::Base<ibcast>;
+        || id == Annex::Base<iinsert> || id == Annex::Base<ibcast> || id == Annex::Base<pcmpeq>
+        || id == Annex::Base<pcmpgt> || id == Annex::Base<vflip> || id == Annex::Base<iblendv>
+        || id == Annex::Base<kicmp> || id == Annex::Base<kicmpu> || id == Annex::Base<iblendm>;
 }
 
 /// Is @p id generic in the lane count, so that `x86_isel.facts.vopcodes` names its opcodes?
@@ -62,7 +69,8 @@ inline bool is_vinsn(flags_t id) {
         || id == Annex::Base<pxor> || id == Annex::Base<pandn> || id == Annex::Base<movmsk> || id == Annex::Base<blendv>
         || id == Annex::Base<pmovsx> || id == Annex::Base<shufps> || id == Annex::Base<permpd>
         || id == Annex::Base<pfrombits> || id == Annex::Base<kcmp> || id == Annex::Base<blendm>
-        || id == Annex::Base<kfload> || id == Annex::Base<kfloadz> || id == Annex::Base<kfstore> || is_ivinsn(id);
+        || id == Annex::Base<kfload> || id == Annex::Base<kfloadz> || id == Annex::Base<kfstore>
+        || id == Annex::Base<pnot> || id == Annex::Base<packss> || is_ivinsn(id);
 }
 
 /// The operation `f` of the memory form `x86.rm f`, `x86.rm1 f`, or `x86.mr f` @p app.

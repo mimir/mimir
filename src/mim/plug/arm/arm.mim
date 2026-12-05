@@ -243,9 +243,9 @@ anx lam vec (n: Nat, pe: «2; Nat»): Nat = vok (n, pe) n;
 ///
 /// ### fmov
 ///
-/// Materializes a floating-point constant via a general-purpose scratch register.
+/// Materializes a floating-point constant via a general-purpose scratch register, or a vector of literals from the constant pool; a vector of zeros or of ones takes no load.
 ///
-axm fmov: {pe: «2; Nat»} → math.F pe → math.F (mach.fpe pe);
+axm fmov: {T: *} → T → T;
 ///
 /// ### fload
 ///
@@ -292,11 +292,11 @@ axm vblend: {w n: Nat} → {pe: «2; Nat»} → [mach.Pred w n, «n; math.F pe»
 ///
 /// ### Predicate Conversions
 ///
-/// NEON has no `movmsk`: `pbits p` gathers the lanes of `p` into the low bits of an `I32` by shifts and accumulates in `v31`, and `pfrombits w n x` spreads them with `dup` and a `cmtst` against the lane bits, which it builds in `v31` through `x17`.
+/// NEON has no `movmsk`: `pbits p` gathers the lanes of `p` into the low bits of an `I32` by shifts and accumulates in `v31`, or for lanes of 8 and 16 bits by an `and` with the lane bits from the pool and pairwise sums, and `pfrombits w n x` spreads them with `dup` and a `cmtst` against the lane bits, which it builds in `v31` through `x17`.
 /// `psxtl hi p` widens the lower or upper half of a 32-bit predicate to 64 bits (`sxtl`, `sxtl2`), and `puzp1 (a, b)` narrows two 64-bit ones to 32 bits (`uzp1`).
 ///
-axm pbits: {w n: Nat} → mach.Pred w n → I32;
-axm pfrombits: [w: Nat] → [n: Nat] → I32 → mach.Pred w n;
+axm pbits: {w n: Nat} → mach.Pred w n → Idx (mach.pbsize n);
+axm pfrombits: [w: Nat] → [n: Nat] → Idx (mach.pbsize n) → mach.Pred w n;
 axm psxtl: [hi: Bool] → mach.Pred 32 4 → mach.Pred 64 2;
 axm puzp1: «2; mach.Pred 64 2» → mach.Pred 32 4;
 ///
@@ -324,9 +324,9 @@ axm f2f: [spe: «2; Nat»] → [dpe: «2; Nat»] → math.F spe → math.F (mach
 ///
 /// ## Integer Vector Instructions
 ///
-/// A NEON vector of integers `«n; Idx s»` of 128 bits with lanes of 8, 16, or 32 bits lives in a `v` register like a vector of floats; `ivec (n, s)` and `ivok (n, s) x` check it.
+/// A NEON vector of integers `«n; Idx s»` of 128 bits with lanes of 8, 16, or 32 bits lives in a `v` register like a vector of floats; `lbits s` is the width of a lane, and `ivec (n, s)` and `ivok (n, s) x` check it.
 ///
-lam lbits (s: Nat): Nat = (((0, 8)#(is (s, i8)), 16)#(is (s, i16)), 32)#(is (s, i32));
+anx lam lbits (s: Nat): Nat = (((0, 8)#(is (s, i8)), 16)#(is (s, i16)), 32)#(is (s, i32));
 anx lam is_ivec (n s: Nat): Bool = core.bit2.and 0 (core.ncmp.ne (lbits s, 0), is (core.nat.mul (n, lbits s), 128));
 anx lam ivok {T: *} (n s: Nat) (x: T): T = refly.check (is_ivec (n, s), x, "arm: a vector of integers must have lanes of 8, 16, or 32 bits and 128 bits");
 anx lam ivec (n s: Nat): Nat = ivok (n, s) n;
@@ -358,6 +358,14 @@ axm (vshl, vushr, vsshr): {n s: Nat} → [«n; Idx s», Idx s] → «ivec (n, s)
 axm vumov: {n s: Nat} → [«n; Idx s», I8] → Idx (ivok (n, s) s);
 axm vins: {n s: Nat} → [«n; Idx s», Idx s, I8] → «ivec (n, s); Idx s»;
 axm vdupr: [n: Nat] → {s: Nat} → Idx s → «ivec (n, s); Idx s»;
+///
+/// ### Comparisons
+///
+/// `vicmp.(eq, gt, ge, hi, hs) (a, b)` compares the lanes of `a` and `b` for equality, signed greater (or equal), and unsigned greater (or equal) into a `mach.Pred` of their width (`cmeq`, `cmgt`, `cmge`, `cmhi`, `cmhs`); the other predicates of `core.icmp` swap the operands or complement `eq`.
+/// `vbsl (p, x, y)` is `x` where `p` holds and `y` elsewhere (`bsl`, which overwrites `p`).
+///
+axm vicmp.(eq, gt, ge, hi, hs): {n s: Nat} → «2; «n; Idx s»» → mach.Pred (lbits s) (ivec (n, s));
+axm vbsl: {w n s: Nat} → [mach.Pred w n, «n; Idx s», «n; Idx s»] → «ivec (n, s); Idx s»;
 ///
 /// ## Phases
 ///

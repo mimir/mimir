@@ -80,12 +80,12 @@ inline bool is_unsigned(icmp id) {
 /// Neither core.wrap without unsigned wrap-around nor core.idx with a mode depends on it.
 /// core.conv.u into such an `Idx` does, but core.legalize_idx emits that itself for values in range.
 inline std::optional<nat_t> isa_odd_idx_op(const Def* def) {
-    auto mode = [](const App* op) { return Lit::isa(op->decurry()->decurry()->arg()); };
+    auto mode = [](const App* op) { return Lit::isa<Mode>(op->decurry()->decurry()->arg()); };
     if (auto op = Axm::isa<wrap>(def)) {
-        if (auto m = mode(op); m && (*m & std::to_underlying(Mode::nuw)) && !is_sat(Mode(*m))) return {};
+        if (auto m = mode(op); m && (std::to_underlying(*m) & std::to_underlying(Mode::nuw)) && !is_sat(*m)) return {};
         return isa_odd_idx(def->type());
     }
-    if (auto op = Axm::isa<idx>(def)) return mode(op) == 0 ? isa_odd_idx(def->type()) : std::nullopt;
+    if (auto op = Axm::isa<idx>(def)) return mode(op) == Mode::none ? isa_odd_idx(def->type()) : std::nullopt;
     if (Axm::isa<bitcast>(def)) return isa_odd_idx(def->type());
     if (auto op = Axm::isa<conv>(def); op && op.id() == conv::s)
         return isa_odd_idx(def->type()).or_else([&] { return isa_odd_idx(op->arg()->type()); });

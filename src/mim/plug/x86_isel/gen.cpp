@@ -128,6 +128,10 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         auto v = insn->arg(2, 0);
         return of("ri128", width(v->type()), fmt(base, v->type()));
     }
+    if (base == Annex::Base<x86::vflip> || base == Annex::Base<x86::pnot>)
+        return of("rm", res_w(), fmt(base, res_type()));
+    if (base == Annex::Base<x86::iblendv> || base == Annex::Base<x86::iblendm> || base == Annex::Base<x86::packss>)
+        return of("rr", res_w(), fmt(base, res_type()));
     if (base == Annex::Base<x86::fbcast> || base == Annex::Base<x86::pand> || base == Annex::Base<x86::por>
         || base == Annex::Base<x86::pxor> || base == Annex::Base<x86::pandn> || base == Annex::Base<x86::blendv>
         || base == Annex::Base<x86::kand> || base == Annex::Base<x86::kor> || base == Annex::Base<x86::kxor>
@@ -155,7 +159,8 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         auto p = insn->arg();
         return of("rr32", width(p->type()), fmt(base, p->type()));
     }
-    if (base == Annex::Base<x86::fcmpp> || base == Annex::Base<x86::kcmp>) {
+    if (base == Annex::Base<x86::fcmpp> || base == Annex::Base<x86::kcmp> || base == Annex::Base<x86::kicmp>
+        || base == Annex::Base<x86::kicmpu>) {
         auto v = insn->arg(3, 0);
         return of("ri", width(v->type()), fmt(base, v->type()));
     }
@@ -177,6 +182,8 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     if (base == Annex::Base<x86::cmovcc> || base == Annex::Base<x86::fsel>) return of("rr", res_w());
     // Comparisons and divisions are as wide as their operands.
     auto [a, b] = insn->args<2>();
+    if (base == Annex::Base<x86::pcmpeq> || base == Annex::Base<x86::pcmpgt>)
+        return of("rr", width(a->type()), fmt(base, a->type()));
     return either(base, "rr", "ri", width(a->type()), b);
 }
 

@@ -86,7 +86,7 @@ const Def* Peephole::origin(const Liveness& live, const Def* def) const {
 
 DefVec Peephole::origins(const Liveness& live, const App* insn) const {
     auto res = DefVec();
-    for (auto op : Target::operands(insn))
+    for (auto op : target_.operands(insn))
         res.emplace_back(origin(live, op));
     return res;
 }

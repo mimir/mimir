@@ -8,7 +8,7 @@
 namespace mim::plug::mach {
 
 const Def* normalize_lit(const Def* type, const Def*, const Def* arg) {
-    return Lit::isa(arg) ? type->world().lit_tt() : nullptr;
+    return is_lit(arg) ? type->world().lit_tt() : nullptr;
 }
 
 const Def* normalize_has_vec(const Def* type, const Def*, const Def* arg) {

@@ -73,7 +73,8 @@ char wide(Target::Class cls) { return cls == Target::Vec ? 'd' : 'x'; }
 class Emitter : public mach::Emitter {
 public:
     Emitter(std::ostream& os, Emit& emit, Lam* fun)
-        : mach::Emitter(emit.target(), os, emit, fun) {}
+        : mach::Emitter(emit.target(), os, emit, fun)
+        , emit_(emit) {}
 
 private:
     /// The frame address @p off bytes above `sp`, also while push_slot() moved `sp` down.
@@ -116,6 +117,15 @@ private:
     size_t operand(const Def* def, size_t scratch);
     void insn(const Def* res, const Def* f, const Def* x);
     void fmov_imm(size_t dst, const Def* lit);
+    /// Puts the vector literal @p lit into `v`@p dst: zero and all ones by `movi`, else from the pool via `x17`.
+    void vconst(size_t dst, const Def* lit);
+    /// Loads the vector literal @p lit from the pool into `q`@p dst via `x17`.
+    void ldr_pool(size_t dst, const Def* lit);
+    /// The 128 bits whose lanes of @p w bits hold `1 << i % w` in lane `i`, for @p w of 8 or 16.
+    static const Def* lane_bits(World& w, u64 bits) {
+        if (bits == 8) return w.pack(2, w.lit_i64(0x8040'2010'0804'0201));
+        return w.tuple({w.lit_i64(0x0008'0004'0002'0001), w.lit_i64(0x0080'0040'0020'0010)});
+    }
 
     void step(const App*) final;
     void move(Reg dst, Reg src, u64 bits) final {
@@ -149,8 +159,14 @@ private:
         line("bl {}", sym);
     }
     void spill(Src src, const Def* type, size_t i) final {
-        if (src.imm && width(type) > 64)
-            src.imm->blame("{} backend: cannot spill the vector literal `{}`", backend(), src.imm).bail();
+        if (src.imm && mach::num_lanes(type) > 1) {
+            auto words = mach::lit_words(src.imm);
+            for (size_t k = 0; k != words.size(); ++k) {
+                mov_int(Scratch2, words[k]);
+                line("str x{}, {}", Scratch2, slot(i + k));
+            }
+            return;
+        }
         if (src.imm) return line("str x{}, {}", operand(src.imm, Scratch2), slot(i));
         if (width(type) > 64) return qmem("str", src.reg.num, 8 * (num_saved() + i));
         line("str {}{}, {}", wide(src.reg.cls), src.reg.num, slot(i));
@@ -170,6 +186,7 @@ private:
     void leave() final;
     std::string_view function_type() const final { return "%function"; }
 
+    Emit& emit_;
     size_t pushed_ = 0;
 };
 
@@ -206,6 +223,7 @@ size_t Emitter::operand(const Def* def, size_t scratch) {
 }
 
 void Emitter::mov_imm(Reg dst, const Def* lit) {
+    if (dst.cls == Target::Vec && mach::num_lanes(lit->type()) > 1) return vconst(dst.num, lit);
     if (dst.cls == Target::Vec) return fmov_imm(dst.num, lit);
     mov_int(dst.num, *Lit::isa<u64>(lit));
 }
@@ -342,6 +360,14 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(b), use_reg(a)});
     } else if (id == Annex::Base<pnot>) {
         print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(x)});
+    } else if (id == Annex::Base<vicmp>) {
+        auto [a, b] = x->projs<2>();
+        print(opcode(id, vicmp_form(axm->sub()), a->type()), {def_reg(res), use_reg(a), use_reg(b)});
+    } else if (id == Annex::Base<vbsl>) {
+        auto [p, a, b] = x->projs<3>();
+        auto dst       = def_reg(res);
+        assert(use_reg(p) == dst);
+        print(opcode(id, "rr", res->type()), {dst, use_reg(p), use_reg(a), use_reg(b)});
     } else if (id == Annex::Base<vfcmp>) {
         auto [a, b] = x->projs<2>();
         print(opcode(id, vfcmp_form(axm->sub()), a->type()), {def_reg(res), use_reg(a), use_reg(b)});
@@ -394,6 +420,17 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
 // Shifts each lane's top bit down and accumulates neighbors into ever wider lanes of `v31`, down to the low bits.
 void Emitter::pbits(size_t dst, size_t p, const Def* type) {
     auto v = Fpr_Scratch;
+    // The lane bits sum pairwise into a byte per half, or into one halfword.
+    if (auto w = mach::isa_pred(type)->first; w == 8 || w == 16) {
+        ldr_pool(v, lane_bits(type->world(), w));
+        line("and v{}.16b, v{}.16b, v{}.16b", v, v, p);
+        if (w == 16)
+            line("addv h{}, v{}.8h", v, v);
+        else
+            for (int i = 0; i != 3; ++i)
+                line("addp v{}.16b, v{}.16b, v{}.16b", v, v, v);
+        return line("umov w{}, v{}.h[0]", dst, v);
+    }
     if (mach::isa_pred(type)->first == 32) {
         auto [ushr, usra, xtn, usrad, fmov] = opcodes<5>(Annex::Base<arm::pbits>, "rr32", type);
         print(*ushr, {v, p, Imm{31}});
@@ -411,7 +448,20 @@ void Emitter::pbits(size_t dst, size_t p, const Def* type) {
 
 // The lane bits `1 << i` go through `x17` into `v31`, against which `cmtst` tests the broadcast bits.
 void Emitter::pfrombits(size_t dst, size_t x, const Def* type) {
-    auto v        = Fpr_Scratch;
+    auto v = Fpr_Scratch;
+    if (auto w = mach::isa_pred(type)->first; w == 8 || w == 16) {
+        if (w == 16) {
+            line("dup v{}.8h, w{}", dst, x);
+        } else {
+            line("dup v{}.8b, w{}", dst, x);
+            line("lsr w{}, w{}, #8", Scratch2, x);
+            line("dup v{}.8b, w{}", v, Scratch2);
+            line("mov v{}.d[1], v{}.d[0]", dst, v);
+        }
+        ldr_pool(v, lane_bits(type->world(), w));
+        auto a = w == 8 ? "16b" : "8h";
+        return line("cmtst v{}.{}, v{}.{}, v{}.{}", dst, a, dst, a, v, a);
+    }
     auto w32      = mach::isa_pred(type)->first == 32;
     auto [lo, hi] = w32 ? std::pair<u64, u64>{0x2'0000'0001, 0x8'0000'0004} : std::pair<u64, u64>{1, 2};
     // The `mov`s are mov_int's; the others are `fmov`, `ins`, `dup`, and `cmtst`.
@@ -440,6 +490,24 @@ void Emitter::fmov_imm(size_t dst, const Def* lit) {
     }
     mov_int(Scratch2, bits);
     print(opcode(Annex::Base<fmov>, "rz", w), {dst, Scratch2});
+}
+
+void Emitter::vconst(size_t dst, const Def* lit) {
+    auto words = mach::lit_words(lit);
+    if (std::ranges::all_of(words, [](u64 q) { return q == 0; })) return line("movi v{}.2d, #0", dst);
+    if (std::ranges::all_of(words, [](u64 q) { return q == ~u64(0); }))
+        return line("movi v{}.2d, #0xffffffffffffffff", dst);
+    ldr_pool(dst, lit);
+}
+
+void Emitter::ldr_pool(size_t dst, const Def* lit) {
+    auto l = std::format("{}vpool{}", Target::local_prefix(), emit_.vpool(lit));
+    if (Target::is_elf()) {
+        line("adrp x{}, {}", Scratch2, l);
+        return line("ldr q{}, [x{}, :lo12:{}]", dst, Scratch2, l);
+    }
+    line("adrp x{}, {}@PAGE", Scratch2, l);
+    line("ldr q{}, [x{}, {}@PAGEOFF]", dst, Scratch2, l);
 }
 
 void Emitter::step(const App* app) {
@@ -531,5 +599,19 @@ void Emitter::leave() {
 } // namespace
 
 void Emit::emit(std::ostream& os, Lam* fun, bool global) { Emitter(os, *this, fun).emit(global); }
+
+void Emit::finish(std::ostream& os) {
+    if (vpool_.empty()) return;
+    std::println(os, "\t{}", Target::is_elf() ? ".section .rodata" : ".section __TEXT,__const");
+    std::println(os, "\t.p2align 4");
+    auto constants = DefVec(vpool_.size());
+    for (auto [c, i] : vpool_)
+        constants[i] = c;
+    for (size_t i = 0; i != constants.size(); ++i) {
+        std::println(os, "{}vpool{}:", Target::local_prefix(), i);
+        for (auto q : mach::lit_words(constants[i]))
+            std::println(os, "\t.quad 0x{:016x}", q);
+    }
+}
 
 } // namespace mim::plug::arm

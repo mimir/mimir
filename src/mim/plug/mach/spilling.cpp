@@ -216,7 +216,7 @@ bool Spiller::next_uses(size_t b) {
                 if (block(s).live_in.contains(v)) upd(v, s, next_use(s, v, 0));
     if (kind(b) == Term::Jump)
         for_each_param(b, [&, s = target(b)](const Def* x, const Def* a) {
-            if (member(a) && !Lit::isa(a)) upd(a, s, next_use(s, x, 0));
+            if (member(a) && !is_lit(a)) upd(a, s, next_use(s, x, 0));
         });
     auto changed = false;
     for (auto [v, x] : d) {
@@ -309,7 +309,7 @@ void Spiller::entry(size_t b) {
         for (auto v : cands) {
             auto i = size_t(std::ranges::find(vars, v) - vars.begin());
             auto a = i < n ? arg(p, b, i) : v;
-            if (!a || Lit::isa(a) || w_exit_[p].contains(a)) avail.emplace_back(v);
+            if (!a || is_lit(a) || w_exit_[p].contains(a)) avail.emplace_back(v);
         }
         fill(avail, k_);
     } else if (!node(b)->is_recursive()) {
@@ -388,7 +388,7 @@ void Spiller::walk(size_t b) {
         auto s = target(b);
         ++jumps_[s];
         for_each_param(b, [&](const Def* x, const Def* a) {
-            if (member(x) && (Lit::isa(a) || w_exit_[b].contains(a))) ++in_regs_[s][x];
+            if (member(x) && (is_lit(a) || w_exit_[b].contains(a))) ++in_regs_[s][x];
         });
     }
 }
@@ -398,7 +398,7 @@ void Spiller::couple() {
     for (size_t p = 0; p != n_; ++p) {
         if (kind(p) != Term::Jump) continue;
         for_each_param(p, [&, b = target(p)](const Def* x, const Def* a) {
-            if (!member(x) || Lit::isa(a)) return;
+            if (!member(x) || is_lit(a)) return;
             if (mphi_.contains(x)) {
                 if (!mphi_.contains(a)) spill_.emplace(a);
             } else if (w_entry_[b].contains(x) && next_use(b, x, 0) != Inf && !w_exit_[p].contains(a)) {
@@ -447,9 +447,9 @@ DefVec Spiller::args(size_t b, const Def2Def& cur) {
     for_each_param(b, [&, s = target(b)](const Def* x, const Def* a) {
         if (!mphi_.contains(x)) {
             // A parameter neither in a register nor in memory is dead and may receive anything.
-            auto dead = member(a) && !Lit::isa(a) && (!cur.contains(a) || !w_entry_[s].contains(x));
+            auto dead = member(a) && !is_lit(a) && (!cur.contains(a) || !w_entry_[s].contains(x));
             res.emplace_back(dead ? world_.lit(x->type(), 0) : subst(cur).rewrite(a));
-        } else if (Lit::isa(a)) {
+        } else if (is_lit(a)) {
             res.emplace_back(spill(a));
         } else {
             res.emplace_back(slot(a));

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <optional>
 
 #include <mim/driver.h>
@@ -59,10 +60,33 @@ inline bool is_ilanes(const Def* type) {
     return w && n * *w >= 128 && n != 2;
 }
 
+/// Is @p def a literal operand: a `Lit`, or a vector of floats or integers whose lanes are all `Lit`s?
+inline bool is_lit(const Def* def) {
+    if (Lit::isa(def)) return true;
+    auto type = def->type(); // Level has no type
+    if (!type || num_lanes(type) < 2 || !(is_flanes(type) || is_ilanes(type))) return false;
+    if (auto pack = def->isa_imm<Pack>()) return Lit::isa(pack->body()).has_value();
+    auto tuple = def->isa<Tuple>();
+    return tuple && std::ranges::all_of(tuple->ops(), [](const Def* op) { return Lit::isa(op).has_value(); });
+}
+
 /// The bits of a lane of `math.F pe` or of `«n; T»` of floats or integers.
 inline u64 lane_bits(const Def* type) {
     if (auto w = math::isa_f(lane(type))) return u64(*w);
     return *isa_ilane(lane(type));
+}
+
+/// The bits of the literal @p def of floats or integers (see is_lit()) in 64-bit words, lane 0 lowest.
+inline fe::Vector<u64> lit_words(const Def* def) {
+    auto n   = num_lanes(def->type());
+    auto w   = lane_bits(def->type());
+    auto res = fe::Vector<u64>(size_t((n * w + 63) / 64), 0);
+    for (u64 j = 0; j != n; ++j) {
+        auto l = Lit::as<u64>(n == 1 ? def : def->proj(n, j));
+        if (w < 64) l &= (u64(1) << w) - 1;
+        res[j * w / 64] |= l << (j * w % 64);
+    }
+    return res;
 }
 
 /// The lane width `w` and the lane count `n` of `mach.Pred w n` with literal `w` and `n`.
@@ -115,11 +139,14 @@ inline void leaves(const Def* type, u64 offset, fe::Vector<Leaf>& res) {
 }
 
 /// The format `(p, e)` of the lanes of @p type if it is `math.F pe` or `«n; math.F pe»` for a literal `pe`, `(0, w)`
-/// for a vector of integers of `w` bits each, else `{0, 0}`.
+/// for a vector of integers or a predicate of `w` bits each, `w` being 8 or 16 for the latter, else `{0, 0}`.
 inline Format lane_format(const Def* type) {
     if (is_ilanes(type)) return {0, u8(*isa_ilane(lane(type)))};
-    // A predicate's lanes are as wide as the floats it compared, whose instructions work on it bitwise.
-    if (auto p = isa_pred(type)) return p->first == 1 ? Format{} : p->first == 64 ? Format{52, 11} : Format{23, 8};
+    // A predicate's lanes are as wide as the lanes it compared, whose instructions work on it bitwise.
+    if (auto p = isa_pred(type)) {
+        if (p->first == 8 || p->first == 16) return {0, u8(p->first)};
+        return p->first == 1 ? Format{} : p->first == 64 ? Format{52, 11} : Format{23, 8};
+    }
     if (auto f = Axm::isa<math::F>(lane(type)))
         if (auto [p, e] = f->arg()->projs<2>([](const Def* d) { return Lit::isa(d); }); p && e) return {u8(*p), u8(*e)};
     return {};
@@ -145,7 +172,7 @@ inline fe::Vector<std::pair<size_t, std::optional<size_t>>> copies(const Constra
     if (c.tied && !copied(*c.tied) && live_after(c.ops[*c.tied])) res.emplace_back(*c.tied, std::nullopt);
     if (!c.clobbers.empty())
         for (size_t j = 0; j != c.ops.size(); ++j)
-            if (!Lit::isa(c.ops[j]) && !copied(j)) res.emplace_back(j, std::nullopt);
+            if (!is_lit(c.ops[j]) && !copied(j)) res.emplace_back(j, std::nullopt);
     return res;
 }
 
@@ -335,8 +362,12 @@ public:
             || axm->flags() == Annex::Base<store> || axm->flags() == Annex::Base<vshl>
             || axm->flags() == Annex::Base<vshr> || axm->flags() == Annex::Base<vsar>;
     }
+    /// Does the instruction @p f take its argument as one operand, which may be a vector of lanes?
+    /// A type cannot tell, since `«2; F64»` is both one vector and the operands of a binary scalar instruction.
+    virtual bool is_unary(const Def* /*f*/) const { return false; }
     /// The operands of @p insn: the argument of a `sched`'s instruction, otherwise the arguments including the memory.
-    static DefVec operands(const App* insn) {
+    DefVec operands(const App* insn) const {
+        if (Axm::isa<sched>(insn) && is_unary(sched_insn(insn))) return {insn->arg()};
         auto ops = Axm::isa<sched>(insn) ? insn->arg()->projs() : insn->args();
         return DefVec(ops.begin(), ops.end());
     }

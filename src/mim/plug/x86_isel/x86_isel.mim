@@ -200,8 +200,8 @@ pub mod facts
         (x86.kor,    "rr", ("KORBkk",     "KORWkk",     "KORDkk",     "KORQkk")),
         (x86.kxor,   "rr", ("KXORBkk",    "KXORWkk",    "KXORDkk",    "KXORQkk")),
         (x86.kandn,  "rr", ("KANDNBkk",   "KANDNWkk",   "KANDNDkk",   "KANDNQkk")),
-        (x86.kmovr,  "rr", ("KMOVBrk",    "KMOVWrk",    "KMOVDrk",    "")),
-        (x86.kmovk,  "rr", ("KMOVBkr",    "KMOVWkr",    "KMOVDkr",    "")),
+        (x86.kmovr,  "rr", ("KMOVBrk",    "KMOVWrk",    "KMOVDrk",    "KMOVQrk")),
+        (x86.kmovk,  "rr", ("KMOVBkr",    "KMOVWkr",    "KMOVDkr",    "KMOVQkr")),
         (x86.kshr,   "ri", ("KSHIFTRBki", "KSHIFTRWki", "KSHIFTRDki", "KSHIFTRQki")),
         (x86.kunpck, "rr", ("",           "KUNPCKBWkk", "KUNPCKWDkk", "KUNPCKDQkk")));
     anx let vopcodes = (
@@ -402,7 +402,51 @@ pub mod facts
         (x86.vinsert, "rix", (0, 64), ("", "PINSRQrri", "PINSRQrri", "PINSRQrri")),
         (x86.iextract, "rix", (0, 64), ("", "", "VEXTRACTI128rri", "VEXTRACTI32X4Zrri")),
         (x86.iinsert, "ri", (0, 64), ("", "", "VINSERTI128rri", "VINSERTI32X4Zrri")),
-        (x86.ibcast, "rr", (0, 64), ("", "VPBROADCASTQrr", "VPBROADCASTQYrr", "VPBROADCASTQZrr")));
+        (x86.ibcast, "rr", (0, 64), ("", "VPBROADCASTQrr", "VPBROADCASTQYrr", "VPBROADCASTQZrr")),
+        (x86.pcmpeq, "rr", (0, 8), ("", "PCMPEQBrr", "VPCMPEQBYrr", "")),
+        (x86.pcmpgt, "rr", (0, 8), ("", "PCMPGTBrr", "VPCMPGTBYrr", "")),
+        (x86.vflip, "rm", (0, 8), ("", "PXORrm", "VPXORYrm", "VPXORQZrm")),
+        (x86.iblendv, "rr", (0, 8), ("", "VPBLENDVBrrr", "VPBLENDVBYrrr", "")),
+        (x86.kicmp, "ri", (0, 8), ("", "VPCMPBZ128rri", "VPCMPBZ256rri", "VPCMPBZrri")),
+        (x86.kicmpu, "ri", (0, 8), ("", "VPCMPUBZ128rri", "VPCMPUBZ256rri", "VPCMPUBZrri")),
+        (x86.iblendm, "rr", (0, 8), ("", "VPBLENDMBZ128rrk", "VPBLENDMBZ256rrk", "VPBLENDMBZrrk")),
+        (x86.pcmpeq, "rr", (0, 16), ("", "PCMPEQWrr", "VPCMPEQWYrr", "")),
+        (x86.pcmpgt, "rr", (0, 16), ("", "PCMPGTWrr", "VPCMPGTWYrr", "")),
+        (x86.vflip, "rm", (0, 16), ("", "PXORrm", "VPXORYrm", "VPXORQZrm")),
+        (x86.iblendv, "rr", (0, 16), ("", "VPBLENDVBrrr", "VPBLENDVBYrrr", "")),
+        (x86.kicmp, "ri", (0, 16), ("", "VPCMPWZ128rri", "VPCMPWZ256rri", "VPCMPWZrri")),
+        (x86.kicmpu, "ri", (0, 16), ("", "VPCMPUWZ128rri", "VPCMPUWZ256rri", "VPCMPUWZrri")),
+        (x86.iblendm, "rr", (0, 16), ("", "VPBLENDMWZ128rrk", "VPBLENDMWZ256rrk", "VPBLENDMWZrrk")),
+        (x86.pcmpeq, "rr", (0, 32), ("", "PCMPEQDrr", "VPCMPEQDYrr", "")),
+        (x86.pcmpgt, "rr", (0, 32), ("", "PCMPGTDrr", "VPCMPGTDYrr", "")),
+        (x86.vflip, "rm", (0, 32), ("", "PXORrm", "VPXORYrm", "VPXORQZrm")),
+        (x86.iblendv, "rr", (0, 32), ("", "VPBLENDVBrrr", "VPBLENDVBYrrr", "")),
+        (x86.kicmp, "ri", (0, 32), ("", "VPCMPDZ128rri", "VPCMPDZ256rri", "VPCMPDZrri")),
+        (x86.kicmpu, "ri", (0, 32), ("", "VPCMPUDZ128rri", "VPCMPUDZ256rri", "VPCMPUDZrri")),
+        (x86.iblendm, "rr", (0, 32), ("", "VPBLENDMDZ128rrk", "VPBLENDMDZ256rrk", "VPBLENDMDZrrk")),
+        (x86.pcmpeq, "rr", (0, 64), ("", "PCMPEQQrr", "VPCMPEQQYrr", "")),
+        (x86.pcmpgt, "rr", (0, 64), ("", "PCMPGTQrr", "VPCMPGTQYrr", "")),
+        (x86.vflip, "rm", (0, 64), ("", "PXORrm", "VPXORYrm", "VPXORQZrm")),
+        (x86.iblendv, "rr", (0, 64), ("", "VPBLENDVBrrr", "VPBLENDVBYrrr", "")),
+        (x86.kicmp, "ri", (0, 64), ("", "VPCMPQZ128rri", "VPCMPQZ256rri", "VPCMPQZrri")),
+        (x86.kicmpu, "ri", (0, 64), ("", "VPCMPUQZ128rri", "VPCMPUQZ256rri", "VPCMPUQZrri")),
+        (x86.iblendm, "rr", (0, 64), ("", "VPBLENDMQZ128rrk", "VPBLENDMQZ256rrk", "VPBLENDMQZrrk")),
+        (x86.pand, "rr", (0, 8), ("", "PANDrr", "VPANDYrr", "")),
+        (x86.por, "rr", (0, 8), ("", "PORrr", "VPORYrr", "")),
+        (x86.pxor, "rr", (0, 8), ("", "PXORrr", "VPXORYrr", "")),
+        (x86.pandn, "rr", (0, 8), ("", "PANDNrr", "VPANDNYrr", "")),
+        (x86.pnot, "rm", (0, 8), ("", "PXORrm", "VPXORYrm", "")),
+        (x86.pand, "rr", (0, 16), ("", "PANDrr", "VPANDYrr", "")),
+        (x86.por, "rr", (0, 16), ("", "PORrr", "VPORYrr", "")),
+        (x86.pxor, "rr", (0, 16), ("", "PXORrr", "VPXORYrr", "")),
+        (x86.pandn, "rr", (0, 16), ("", "PANDNrr", "VPANDNYrr", "")),
+        (x86.pnot, "rm", (0, 16), ("", "PXORrm", "VPXORYrm", "")),
+        (x86.pnot, "rm", math.f32, ("", "XORPSrm", "VXORPSYrm", "")),
+        (x86.pnot, "rm", math.f64, ("", "XORPDrm", "VXORPDYrm", "")),
+        (x86.movmsk, "rr32", (0, 8), ("", "PMOVMSKBrr", "VPMOVMSKBYrr", "")),
+        (x86.packss, "rr", (0, 8), ("", "PACKSSWBrr", "VPACKSSWBYrr", "")),
+        (x86.pfrombits, "rr32", (0, 8), ("", "MOVDI2PDIrr", "VPBROADCASTDYrr", "")),
+        (x86.pfrombits, "rr32", (0, 16), ("", "MOVDI2PDIrr", "VPBROADCASTWYrr", "")));
 end
 ///
 /// ## Rules
@@ -575,7 +619,7 @@ rule nar8   (a b: P64 4): mach.pnarrow 32 2 (a, b) =>
 rule nar4y  (p: P64 4): mach.pnarrow 32 1 p =>
     let V = «4; math.F32»;
     mach.view (P32 4) (x86.shufps (mach.view V p, mach.view V (x86.fextract 2 (mach.view «4; math.F64» p, 1I8)), 136I8));
-rule vpunbits (w n: Nat) (x: I32): mach.punbits w n x => x86.pfrombits w n x;
+rule vpunbits (w n: Nat) (x: Idx (mach.pbsize n)): mach.punbits w n x => x86.pfrombits w n x;
 lam vfcmps (n: Nat) = (
     vfcmp n (math.cmp.e,   0I8), vfcmp n (math.cmp.l,   1I8), vfcmp n (math.cmp.le,  2I8), vfcmp n (math.cmp.u,  3I8),
     vfcmp n (math.cmp.une, 4I8), vfcmp n (math.cmp.uge, 5I8), vfcmp n (math.cmp.ug,  6I8), vfcmp n (math.cmp.o,  7I8),
@@ -583,10 +627,11 @@ lam vfcmps (n: Nat) = (
     vfswap n (math.cmp.g,  1I8), vfswap n (math.cmp.ge,  2I8), vfswap n (math.cmp.ul,  6I8), vfswap n (math.cmp.ule, 5I8));
 lam vplogics (w n: Nat) = (
     vplogic (w, n) (core.bit2.and, x86.pand), vplogic (w, n) (core.bit2.or, x86.por), vplogic (w, n) (core.bit2.xor, x86.pxor),
-    vplogic (w, n) (core.bit2.nciff, x86.pandn), vpbits (w, n));
+    vplogic (w, n) (core.bit2.nciff, x86.pandn));
 anx let predicates = (
     vfcmps 2, vfcmps 4, vfcmps 8,
     vplogics (32, 4), vplogics (32, 8), vplogics (64, 2), vplogics (64, 4),
+    vpbits (32, 4), vpbits (32, 8), vpbits (64, 2), vpbits (64, 4),
     vselect 2, vselect 4, vselect 8, vselect_sse 2, vselect_sse 4, vselect_sse 8,
     wid4, wid2lo, wid2hi, wid8lo, wid8hi, nar4, nar8, nar4y,
     vpunbits (32, 4), vpunbits (32, 8), vpunbits (64, 2), vpunbits (64, 4));
@@ -605,7 +650,7 @@ rule kfswap (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, mask: «n
     mach.pzip 1 (op k @pe) mask (a, b) when simd (n, pe) => x86.kcmp (b, a, c);
 rule kplogic (n: Nat) (op: BOp2, insn: KInsn2) (k: Nat, a b: K n): mach.pmap (op k @2) (a, b) => insn (a, b);
 rule kpbits   (n: Nat) (p: K n): mach.pbits p => x86.kmovr p;
-rule kpunbits (n: Nat) (x: I32): mach.punbits 1 n x => x86.kmovk n x;
+rule kpunbits (n: Nat) (x: Idx (mach.pbsize n)): mach.punbits 1 n x => x86.kmovk n x;
 rule kselect (n: Nat) {pe: «2; Nat»} (x y: «n; math.F pe», p: K n): mach.pselect (p, x, y) when simd (n, pe) => x86.blendm (x, y, p);
 rule kmask (n: Nat) (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», p: K n, c a b: «n; math.F pe»):
     mach.pselect (p, c, vec.mzip (op k @pe) mask (a, b)) when simd (n, pe) => x86.mask insn (p, mach.view «x86.vec (n, pe); math.F (mach.fpe pe)» c, (a, b));
@@ -827,6 +872,60 @@ anx let ilanes = (
     ilanex (16, i32, 8_16, 2I8, 0I8), ilanex (16, i32, 9_16, 2I8, 1I8), ilanex (16, i32, 10_16, 2I8, 2I8), ilanex (16, i32, 11_16, 2I8, 3I8), ilanex (16, i32, 12_16, 3I8, 0I8), ilanex (16, i32, 13_16, 3I8, 1I8),
     ilanex (16, i32, 14_16, 3I8, 2I8), ilanex (16, i32, 15_16, 3I8, 3I8), ilane0 (8, i64, 0_8), ilane (8, i64, 1_8, 1I8), ilanex (8, i64, 2_8, 1I8, 0I8), ilanex (8, i64, 3_8, 1I8, 1I8),
     ilanex (8, i64, 4_8, 2I8, 0I8), ilanex (8, i64, 5_8, 2I8, 1I8), ilanex (8, i64, 6_8, 3I8, 0I8), ilanex (8, i64, 7_8, 3I8, 1I8));
+///
+/// #### Integer Predicates
+///
+/// `vicmp` compares integer lanes with `pcmpeq` or `pcmpgt`, `viswap` with swapped operands, and `vinot` and `vinswap` complement these.
+/// An unsigned comparison compares flipped lanes (`viflip`, `vinflip`) or, for `ule` and `uge` where `pmaxu` and `pminu` exist, tests whether the maximum or minimum of `a` and `b` is `b` (`viminmax`).
+/// `viselect` blends integers with `vpblendvb`, `viselect_sse` bitwise, and `vpbits16` reads the bits of a predicate of words by packing it into bytes first.
+///
+lam ivfits (n s: Nat): Bool = core.bit2.and 0 (isimd (n, s), core.ncmp.le (core.nat.mul (n, x86.lbits s), 256));
+let IPInsn2 = {n s: Nat} → «2; «n; Idx s»» → mach.Pred (x86.lbits s) (x86.ivec (n, s));
+rule vicmp   (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => insn (a, b);
+rule viswap  (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => insn (b, a);
+rule vinot   (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => x86.pnot (insn (a, b));
+rule vinswap (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => x86.pnot (insn (b, a));
+rule viflip  (n: Nat) (op: ICmp, swap: Bool) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
+    mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => let (x, y) = ((a, b), (b, a))#swap; x86.pcmpgt (x86.vflip x, x86.vflip y);
+rule vinflip (n: Nat) (op: ICmp, swap: Bool) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
+    mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => let (x, y) = ((a, b), (b, a))#swap; x86.pnot (x86.pcmpgt (x86.vflip x, x86.vflip y));
+rule viminmax (n: Nat) (op: ICmp, insn: IInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
+    mach.pzip (x86.lbits s) (op @s) mask (a, b) when core.bit2.and 0 (ext (n, s), ivfits (n, s)) => x86.pcmpeq (mach.view «n; Idx s» (insn (a, b)), b);
+rule viselect (n: Nat) {s: Nat} (x y: «n; Idx s», p: mach.Pred (x86.lbits s) n):
+    mach.pselect (p, x, y) when core.bit2.and 0 (ivfits (n, s), mach.has_vec 256) => x86.iblendv (x, y, p);
+rule viselect_sse (n: Nat) {s: Nat} (x y: «n; Idx s», p: mach.Pred (x86.lbits s) n):
+    mach.pselect (p, x, y) when ivfits (n, s) =>
+    let P = mach.Pred (x86.lbits s) n;
+    mach.view «n; Idx s» (x86.por (x86.pand (p, mach.view P y), x86.pandn (p, mach.view P x)));
+rule vpbits16  (p: mach.Pred 16 8):  mach.pbits p => x86.and (x86.movmsk (x86.packss (p, p)), 255I32);
+rule vpbits16y (p: mach.Pred 16 16): mach.pbits p =>
+    x86.and (x86.movmsk (mach.view (mach.Pred 8 32) (x86.permpd (mach.view «4; math.F64» (x86.packss (p, p)), 216I8))), 65535I32);
+lam vicmps (n: Nat) = (
+    vicmp n (core.icmp.e,  x86.pcmpeq), vinot   n (core.icmp.ne,  x86.pcmpeq),
+    vicmp n (core.icmp.sg, x86.pcmpgt), viswap  n (core.icmp.sl,  x86.pcmpgt),
+    vinot n (core.icmp.sle, x86.pcmpgt), vinswap n (core.icmp.sge, x86.pcmpgt),
+    viflip n (core.icmp.ug, ff), viflip n (core.icmp.ul, tt), vinflip n (core.icmp.ule, ff), vinflip n (core.icmp.uge, tt),
+    viminmax n (core.icmp.ule, x86.vmaxu), viminmax n (core.icmp.uge, x86.vminu),
+    viselect n, viselect_sse n);
+anx let ipredicates = (
+    vicmps 4, vicmps 8, vicmps 16, vicmps 32,
+    vplogics (8, 16), vplogics (8, 32), vplogics (16, 8), vplogics (16, 16),
+    vpbits (8, 16), vpbits (8, 32), vpbits16, vpbits16y,
+    vpunbits (8, 16), vpunbits (8, 32), vpunbits (16, 8), vpunbits (16, 16));
+///
+/// With AVX-512, `kicmp` compares integer lanes into a mask under the `vpcmp` predicate `c`, signed or unsigned per `insn`, and `kiselect` blends by one.
+///
+let KIInsn = {n s: Nat} → [«n; Idx s», «n; Idx s», I8] → mach.Pred 1 (x86.ivec (n, s));
+rule kicmp (n: Nat) (op: ICmp, insn: KIInsn, c: I8) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip 1 (op @s) mask (a, b) when isimd (n, s) => insn (a, b, c);
+rule kiselect (n: Nat) {s: Nat} (x y: «n; Idx s», p: K n): mach.pselect (p, x, y) when isimd (n, s) => x86.iblendm (x, y, p);
+lam kicmps (n: Nat) = (
+    kicmp n (core.icmp.e,  x86.kicmp,  0I8), kicmp n (core.icmp.ne,  x86.kicmp,  4I8),
+    kicmp n (core.icmp.sl, x86.kicmp,  1I8), kicmp n (core.icmp.sle, x86.kicmp,  2I8),
+    kicmp n (core.icmp.sg, x86.kicmp,  6I8), kicmp n (core.icmp.sge, x86.kicmp,  5I8),
+    kicmp n (core.icmp.ul, x86.kicmpu, 1I8), kicmp n (core.icmp.ule, x86.kicmpu, 2I8),
+    kicmp n (core.icmp.ug, x86.kicmpu, 6I8), kicmp n (core.icmp.uge, x86.kicmpu, 5I8),
+    kiselect n);
+anx let imasks = (kicmps 4, kicmps 8, kicmps 16, kicmps 32, kicmps 64, kplogics 32, kplogics 64);
 ///
 /// #### Conversions
 ///

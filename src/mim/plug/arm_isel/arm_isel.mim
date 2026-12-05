@@ -291,7 +291,39 @@ pub mod facts
         (arm.vstore, "mrx", (0, 32), ("", "STRQroX", "", "")),
         (arm.vumov, "rix", (0, 32), ("", "UMOVvi32", "", "")),
         (arm.vins, "rix", (0, 32), ("", "INSvi32gpr", "", "")),
-        (arm.vdupr, "rrx", (0, 32), ("", "DUPv4i32gpr", "", "")));
+        (arm.vdupr, "rrx", (0, 32), ("", "DUPv4i32gpr", "", "")),
+        (arm.vicmp.eq, "eq", (0, 8), ("", "CMEQv16i8", "", "")),
+        (arm.vicmp.eq, "gt", (0, 8), ("", "CMGTv16i8", "", "")),
+        (arm.vicmp.eq, "ge", (0, 8), ("", "CMGEv16i8", "", "")),
+        (arm.vicmp.eq, "ugt", (0, 8), ("", "CMHIv16i8", "", "")),
+        (arm.vicmp.eq, "uge", (0, 8), ("", "CMHSv16i8", "", "")),
+        (arm.vbsl, "rr", (0, 8), ("", "BSLv16i8", "", "")),
+        (arm.vicmp.eq, "eq", (0, 16), ("", "CMEQv8i16", "", "")),
+        (arm.vicmp.eq, "gt", (0, 16), ("", "CMGTv8i16", "", "")),
+        (arm.vicmp.eq, "ge", (0, 16), ("", "CMGEv8i16", "", "")),
+        (arm.vicmp.eq, "ugt", (0, 16), ("", "CMHIv8i16", "", "")),
+        (arm.vicmp.eq, "uge", (0, 16), ("", "CMHSv8i16", "", "")),
+        (arm.vbsl, "rr", (0, 16), ("", "BSLv16i8", "", "")),
+        (arm.vicmp.eq, "eq", (0, 32), ("", "CMEQv4i32", "", "")),
+        (arm.vicmp.eq, "gt", (0, 32), ("", "CMGTv4i32", "", "")),
+        (arm.vicmp.eq, "ge", (0, 32), ("", "CMGEv4i32", "", "")),
+        (arm.vicmp.eq, "ugt", (0, 32), ("", "CMHIv4i32", "", "")),
+        (arm.vicmp.eq, "uge", (0, 32), ("", "CMHSv4i32", "", "")),
+        (arm.vbsl, "rr", (0, 32), ("", "BSLv16i8", "", "")),
+        (arm.pand, "rr", (0, 8), ("", "ANDv16i8", "", "")),
+        (arm.por, "rr", (0, 8), ("", "ORRv16i8", "", "")),
+        (arm.pxor, "rr", (0, 8), ("", "EORv16i8", "", "")),
+        (arm.pandn, "rr", (0, 8), ("", "BICv16i8", "", "")),
+        (arm.pnot, "rr", (0, 8), ("", "NOTv16i8", "", "")),
+        (arm.pand, "rr", (0, 16), ("", "ANDv16i8", "", "")),
+        (arm.por, "rr", (0, 16), ("", "ORRv16i8", "", "")),
+        (arm.pxor, "rr", (0, 16), ("", "EORv16i8", "", "")),
+        (arm.pandn, "rr", (0, 16), ("", "BICv16i8", "", "")),
+        (arm.pnot, "rr", (0, 16), ("", "NOTv16i8", "", "")),
+        (arm.pbits, "rr32", (0, 8), ("", "ADRP+LDRQui+ANDv16i8+ADDPv16i8+ADDPv16i8+ADDPv16i8+UMOVvi16", "", "")),
+        (arm.pbits, "rr32", (0, 16), ("", "ADRP+LDRQui+ANDv16i8+ADDVv8i16v+UMOVvi16", "", "")),
+        (arm.pfrombits, "rr32", (0, 8), ("", "DUPv8i8gpr+UBFMWri+DUPv8i8gpr+INSvi64lane+ADRP+LDRQui+CMTSTv16i8", "", "")),
+        (arm.pfrombits, "rr32", (0, 16), ("", "DUPv8i16gpr+ADRP+LDRQui+CMTSTv8i16", "", "")));
 end
 ///
 /// ## Rules
@@ -512,7 +544,7 @@ rule vfnor   (n: Nat) (op: mach.FPred, c d: VCmp) {pe: «2; Nat»} (k: Nat, mask
     mach.pzip (mach.lbits pe) (op k @pe) mask (a, b) when v128 (n, pe) => arm.pnot (arm.por (c (a, b), d (b, a)));
 rule vplogic (w n: Nat) (op: BOp2, insn: PInsn2) (k: Nat, a b: mach.Pred w n): mach.pmap (op k @2) (a, b) => insn (a, b);
 rule vpbits   (w n: Nat) (p: mach.Pred w n): mach.pbits p       => arm.pbits p;
-rule vpunbits (w n: Nat) (x: I32):            mach.punbits w n x => arm.pfrombits w n x;
+rule vpunbits (w n: Nat) (x: Idx (mach.pbsize n)): mach.punbits w n x => arm.pfrombits w n x;
 rule wid2lo (p: mach.Pred 32 4):     mach.pwiden 64 2 0 p    => arm.psxtl ff p;
 rule wid2hi (p: mach.Pred 32 4):     mach.pwiden 64 2 1 p    => arm.psxtl tt p;
 rule nar4   (a b: mach.Pred 64 2):   mach.pnarrow 32 2 (a, b) => arm.puzp1 (a, b);
@@ -594,6 +626,26 @@ anx let ilanes = (
     ilane (8, i16, 2_8, 2I8), ilane (8, i16, 3_8, 3I8), ilane (8, i16, 4_8, 4I8), ilane (8, i16, 5_8, 5I8), ilane (8, i16, 6_8, 6I8), ilane (8, i16, 7_8, 7I8),
     ilane (4, i32, 0_4, 0I8), ilane (4, i32, 1_4, 1I8), ilane (4, i32, 2_4, 2I8), ilane (4, i32, 3_4, 3I8));
 ///
+/// #### Integer Predicates
+///
+/// `vicmp` compares integer lanes with `c`, `viswap` with swapped operands, and `vinot` complements `cmeq` for `ne`; `viselect` blends integers by a predicate with `bsl`.
+///
+let VICmp = {n s: Nat} → «2; «n; Idx s»» → mach.Pred (arm.lbits s) (arm.ivec (n, s));
+rule vicmp  (n: Nat) (op: ICmp, c: VICmp) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (arm.lbits s) (op @s) mask (a, b) when isimd (n, s) => c (a, b);
+rule viswap (n: Nat) (op: ICmp, c: VICmp) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (arm.lbits s) (op @s) mask (a, b) when isimd (n, s) => c (b, a);
+rule vinot  (n: Nat) (op: ICmp, c: VICmp) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (arm.lbits s) (op @s) mask (a, b) when isimd (n, s) => arm.pnot (c (a, b));
+rule viselect (n: Nat) {s: Nat} (x y: «n; Idx s», p: mach.Pred (arm.lbits s) n): mach.pselect (p, x, y) when isimd (n, s) => arm.vbsl (p, y, x);
+lam vicmps (n: Nat) = (
+    vicmp n (core.icmp.e,   arm.vicmp.eq), vinot  n (core.icmp.ne,  arm.vicmp.eq),
+    vicmp n (core.icmp.sg,  arm.vicmp.gt), viswap n (core.icmp.sl,  arm.vicmp.gt),
+    vicmp n (core.icmp.sge, arm.vicmp.ge), viswap n (core.icmp.sle, arm.vicmp.ge),
+    vicmp n (core.icmp.ug,  arm.vicmp.hi), viswap n (core.icmp.ul,  arm.vicmp.hi),
+    vicmp n (core.icmp.uge, arm.vicmp.hs), viswap n (core.icmp.ule, arm.vicmp.hs),
+    viselect n);
+anx let ipredicates = (
+    vicmps 4, vicmps 8, vicmps 16, vplogics (8, 16), vplogics (16, 8),
+    vpbits (8, 16), vpbits (16, 8), vpunbits (8, 16), vpunbits (16, 8));
+///
 /// #### Conversions
 ///
 /// The integer size is a family parameter, since neither side determines it.
@@ -618,7 +670,7 @@ anx let fconversions = (
     f2s_trunc i8, f2s_trunc i16, f2u_trunc i8, f2u_trunc i16,
     f2f (math.f32, math.f64), f2f (math.f64, math.f32));
 ///
-/// A float literal becomes a register with `fmov`.
+/// A float literal or a vector of literals becomes a register with `fmov`.
 ///
 rule fmov {pe: «2; Nat»} (x: math.F pe): x when mach.lit x => arm.fmov x;
 ///

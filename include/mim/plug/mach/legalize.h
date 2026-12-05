@@ -17,11 +17,11 @@ namespace mim::plug::mach {
 /// A vector of floats wider than Target::vec_bits() becomes a tuple of the widest vectors that fit and the remaining
 /// lanes, and `vec.zip` over it a tuple of `vec.zip`s; a dynamic index into an array of more than two values becomes a
 /// tree of selects on the bits of the index.
-/// If the Target has predicates, a vector comparison of floats yields a `mach.Pred` with the width of their lanes, or
-/// one per chunk, as does a `bit2` over such predicates and `vec.select` blends by one; a block parameter takes the
-/// predicate type of the first jump to it, and coercion converts between widths by `mach.pwiden` and `mach.pnarrow` or
-/// through the `Bool`s (`mach.pbits`, `mach.punbits`).
-/// `vec.bits`, `vec.unbits`, and an `or` or `and` of lanes of a predicate become integer arithmetic on its bits.
+/// If the Target has predicates, a vector comparison of floats or integers yields a `mach.Pred` with the width of their
+/// lanes, or one per chunk, as does a `bit2` over such predicates and `vec.select` blends by one; a block parameter
+/// takes the predicate type of the first jump to it, and coercion converts between widths by `mach.pwiden` and
+/// `mach.pnarrow` or through the `Bool`s (`mach.pbits`, `mach.punbits`). `vec.bits`, `vec.unbits`, and an `or` or `and`
+/// of lanes of a predicate become integer arithmetic on its bits.
 class Legalize : public RWPhase {
 public:
     /// Without a backend, nothing is a vector, as in `lit/mach/legalize_index.mim`.
@@ -54,9 +54,9 @@ private:
 
     /// Short-circuits a branch on `a ∨ b` or `a ∧ b` into branches on `a` and `b`, so isel branches on their flags.
     const Def* split(const Def* cond, const Def* ff, const Def* tt, const Def* arg);
-    /// The type of a predicate on the lanes of the vector type @p vec of floats, if the Target has predicates: a
-    /// `mach.Pred` of their width (1 for Target::mask_preds), or a Sigma of one per chunk if chunks() splits @p vec,
-    /// with a single lane as `Bool`.
+    /// The type of a predicate on the lanes of the vector type @p vec of floats or integers, if the Target has
+    /// predicates: a `mach.Pred` of their width (1 for Target::mask_preds), or a Sigma of one per chunk if chunks()
+    /// splits @p vec, with a single lane as `Bool`.
     const Def* pred_type(const Def* vec);
     /// The lane counts of the chunks of a predicate of @p type that pred_type() made.
     static std::optional<fe::Vector<u64>> pchunks(const Def* type);
@@ -74,7 +74,7 @@ private:
     const Def* repred(u64 bits, u64 m, u64 first, Defs srcs, u64 start);
     /// The predicate or the `Bool`s @p v as an `Idx s`, lane `i` as bit `i`.
     const Def* bits(const Def* v, const Def* s);
-    /// The predicate that @p zip yields, if it compares floats or combines predicates.
+    /// The predicate that @p zip yields, if it compares floats or integers or combines predicates.
     const Def* predicate(const App* zip);
     /// The rewritten `vec.select` @p sel: blends by a predicate, or selects each lane.
     const Def* select(const App* sel);

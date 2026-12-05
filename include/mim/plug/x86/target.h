@@ -34,6 +34,10 @@ public:
     }
     /// The SSE arithmetic of vex() is three-address.
     bool untied(flags_t base) const final;
+    bool is_unary(const Def* f) const final {
+        auto axm = std::get<0>(Axm::get(f));
+        return axm && x86::is_unary(axm->base());
+    }
 
     size_t num_regs(Class cls) const final {
         return cls == Gpr ? Num_Regs : cls == Vec ? Num_Xmm : cls == Mask ? Num_Mask : cls == Flags;

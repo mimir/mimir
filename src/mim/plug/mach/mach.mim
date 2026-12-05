@@ -67,16 +67,17 @@ axm view: {S: *} → [T: *] → S → T, normalize_view;
 ///
 /// ### pbits
 ///
-/// `pbits p` has bit `i` set where lane `i` of `p` holds, like `vec.bits i32` (`movmskps`, `kmovw`).
+/// `pbits p` has bit `i` set where lane `i` of `p` holds, like `vec.bits` (`movmskps`, `kmovw`), in an `I32` or, beyond 32 lanes, an `I64` (`pbsize n`).
 ///
-axm pbits: {w n: Nat} → Pred w n → I32;
+anx lam pbsize (n: Nat): Nat = (i32, i64)#(core.ncmp.g (n, 32));
+axm pbits: {w n: Nat} → Pred w n → Idx (pbsize n);
 ///
 /// ### punbits / pwiden / pnarrow
 ///
 /// `punbits w n x` is the predicate whose lane `i` holds where bit `i` of `x` is set.
 /// `pwiden w m k p` is the lanes `k·m` to `k·m + m - 1` of `p` with `w` bits each, and `pnarrow w c ps` the lanes of the `c` predicates `ps` in order with `w` bits each.
 ///
-axm punbits: [w: Nat] → [n: Nat] → I32 → Pred w n;
+axm punbits: [w: Nat] → [n: Nat] → Idx (pbsize n) → Pred w n;
 axm pwiden: [w: Nat] → [m: Nat] → [k: Nat] → {v n: Nat} → Pred v n → Pred w m;
 axm pnarrow: [w: Nat] → [c: Nat] → {v n: Nat} → «c; Pred v n» → Pred w (core.nat.mul (c, n));
 ///

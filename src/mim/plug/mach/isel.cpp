@@ -78,7 +78,7 @@ std::optional<flags_t> ISel::root_of(const Def* def) const {
         return is_lanes(tuple->type()) ? other(rules::Other::Lane) : std::nullopt;
     }
     // A vector that is only ever the operands of axioms is no value.
-    if ((def->isa<Tuple>() || def->isa_imm<Pack>()) && is_lanes(def->type())
+    if ((def->isa<Tuple>() || def->isa_imm<Pack>()) && is_lanes(def->type()) && !is_lit(def)
         && (!operands(def) || uses(def) != operands(def)))
         return other(def->isa<Tuple>() ? rules::Other::Tuple : rules::Other::Pack);
     auto [axm, curry, _] = Axm::get(def);
@@ -91,7 +91,7 @@ pbqp::Cost ISel::conv(Ty from, Want want) const { return cost(table_.chains[arch
 
 /// The non-terminal of @p def, which is no node: a literal, a floating-point register, or a general-purpose one.
 Ty ISel::leaf_ty(const Def* def) const {
-    if (Lit::isa(def)) return Ty::Lit;
+    if (is_lit(def)) return Ty::Lit;
     return target_.cls(def) == Target::Vec ? Ty::FReg : Ty::Reg;
 }
 
@@ -163,7 +163,7 @@ ISel::append(const rules::Rewrite& r, const Def* root, u32 swap, std::optional<u
             }
             demands(o).emplace_back(Demand{def, Want::Reg, size_t(c) + 1});
         } else if (auto w = want_of(r, u.index); w == Want::Lit) {
-            if (!Lit::isa(metas[u.index])) return {};
+            if (!is_lit(metas[u.index])) return {};
         } else if (w != Want::Param) {
             auto def = metas[u.index];
             auto rw  = resolve(def, w);
@@ -384,7 +384,7 @@ bool ISel::analyze() {
     return false;
 }
 
-bool ISel::overwritten(const Def* def) const { return !Lit::isa(def) && !is_param_var(def) && uses(def) > 1; }
+bool ISel::overwritten(const Def* def) const { return !is_lit(def) && !is_param_var(def) && uses(def) > 1; }
 
 const App* ISel::sole_value(const Def* def) const {
     if (auto app = key(def)->isa<App>(); app != def && uses(def) == 1 && uses(app) == 2)
@@ -436,7 +436,7 @@ const Def* ISel::convert(const Def* x, Ty from, Want want) {
     auto& w = new_world();
     if (want == Want::Log2) return w.lit(x->type(), std::countr_zero(Lit::as<u64>(x)));
     if (rules::is_literal(want)) return x;
-    if (Lit::isa(x) && (from == Ty::Reg || from == Ty::FReg)) from = Ty::Lit;
+    if (is_lit(x) && (from == Ty::Reg || from == Ty::FReg)) from = Ty::Lit;
     auto to = table_.chains[arch_].target(from, want).first;
     for (auto t = from; t != to;) {
         auto c     = &table_.conversions[table_.chains[arch_].first[size_t(t)][size_t(to)]];

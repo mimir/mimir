@@ -28,7 +28,9 @@ bool Target::untied(flags_t base) const {
             || base == Annex::Base<fdiv> || base == Annex::Base<funpckl> || base == Annex::Base<fmovlh>
             || base == Annex::Base<fabs> || base == Annex::Base<fcmpp> || base == Annex::Base<pand>
             || base == Annex::Base<por> || base == Annex::Base<pxor> || base == Annex::Base<pandn>
-            || base == Annex::Base<shufps> || is_ivalu(base));
+            || base == Annex::Base<shufps> || base == Annex::Base<pcmpeq> || base == Annex::Base<pcmpgt>
+            || base == Annex::Base<vflip> || base == Annex::Base<pnot> || base == Annex::Base<packss>
+            || is_ivalu(base));
 }
 
 std::optional<std::string_view> Target::host_arch() const {

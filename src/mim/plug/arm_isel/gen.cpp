@@ -92,6 +92,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     if (base == Annex::Base<arm::vins>) return on("rix", res_t);
     if (base == Annex::Base<arm::vdupr>) return on("rrx", res_t);
     if (base == Annex::Base<arm::vfcmp>) return on(arm::vfcmp_form(insn->axm()->sub()), insn->arg(2, 0)->type());
+    if (base == Annex::Base<arm::vicmp>) return on(arm::vicmp_form(insn->axm()->sub()), insn->arg(2, 0)->type());
     if (base == Annex::Base<arm::vdup> || base == Annex::Base<arm::vlane>) return on("ri", res_t);
     if (base == Annex::Base<arm::pbits>) return on("rr32", insn->arg()->type());
     if (base == Annex::Base<arm::pfrombits>) return on("rr32", res_t);

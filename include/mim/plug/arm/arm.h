@@ -68,7 +68,7 @@ inline bool is_ivalu(flags_t id) {
 inline bool is_ivinsn(flags_t id) {
     return is_ivalu(id) || id == Annex::Base<vneg> || id == Annex::Base<vshl> || id == Annex::Base<vushr>
         || id == Annex::Base<vsshr> || id == Annex::Base<vload> || id == Annex::Base<vstore> || id == Annex::Base<vumov>
-        || id == Annex::Base<vins> || id == Annex::Base<vdupr>;
+        || id == Annex::Base<vins> || id == Annex::Base<vdupr> || id == Annex::Base<vicmp> || id == Annex::Base<vbsl>;
 }
 
 /// Is @p id generic in the lane count, so that `arm_isel.facts.vopcodes` names its opcodes?
@@ -85,6 +85,12 @@ inline bool is_vinsn(flags_t id) {
 /// The form of the `vopcodes` row of the `arm.vfcmp` subtag @p sub.
 constexpr std::string_view vfcmp_form(size_t sub) { return std::array<std::string_view, 3>{"e", "g", "ge"}[sub]; }
 static_assert(Annex::flags2sub(Annex::flags(vfcmp::ge)) == 2);
+
+/// The form of the `vopcodes` row of the `arm.vicmp` subtag @p sub.
+constexpr std::string_view vicmp_form(size_t sub) {
+    return std::array<std::string_view, 5>{"eq", "gt", "ge", "ugt", "uge"}[sub];
+}
+static_assert(Annex::flags2sub(Annex::flags(vicmp::hs)) == 4);
 
 /// Does `[base, #off]` address @p bytes bytes, as `ldr`/`str` or as `ldur`/`stur`?
 constexpr bool fits_disp(u64 bytes, s64 off) {

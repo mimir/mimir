@@ -120,8 +120,12 @@ private:
     std::string addr(const Def*) const;
     /// A 16-byte constant in the `.rodata` pool, by its two halves.
     std::string pool(u64 lo, u64 hi);
-    /// The 16- or 32-byte constant whose @p n lanes of @p w bits hold `1 << i` in lane `i`.
+    /// The 16- or 32-byte constant @p qs, of which the first @p bits count.
+    std::string pool(std::array<u64, 4> qs, u64 bits);
+    /// The 16- or 32-byte constant whose @p n lanes of @p w bits hold `1 << i % w` in lane `i`.
     std::string lane_bits(u64 w, u64 n);
+    /// The vector literal @p c in the pool of vectors.
+    std::string vpool(const Def* c);
     /// The `andps`/`andpd` mask that clears the sign bit of a value @p w bits wide.
     std::string abs_mask(u64 w) {
         return w == 64 ? pool(0x7fff'ffff'ffff'ffff, 0x7fff'ffff'ffff'ffff)
@@ -145,6 +149,8 @@ private:
     /// Swaps the contents of @p a and @p b; the XMM registers have no `xchg`.
     void swap(Reg a, Reg b, u64 bits) final;
     void mov_imm(Reg dst, const Def* lit) final;
+    /// Puts the vector literal @p lit into the register @p dst: zero and all ones by an idiom, else from the pool.
+    void vconst(size_t dst, const Def* lit);
     void push_slot(size_t i) final { line("pushq {}", slot(i)); }
     void pop_slot(size_t i) final { line("popq {}", slot(i)); }
     void spill(Src src, const Def* type, size_t i) final;
@@ -248,12 +254,20 @@ std::string Emitter::pool(u64 lo, u64 hi) {
     return std::format("{}pool{}(%rip)", target().local_prefix(), emit_.pool(lo, hi));
 }
 
+std::string Emitter::pool(std::array<u64, 4> qs, u64 bits) {
+    if (bits == 128) return pool(qs[0], qs[1]);
+    return std::format("{}ypool{}(%rip)", target().local_prefix(), emit_.pool32(qs));
+}
+
 std::string Emitter::lane_bits(u64 w, u64 n) {
     auto qs = std::array<u64, 4>{};
     for (u64 i = 0; i != n; ++i)
-        qs[i * w / 64] |= (u64(1) << i) << (i * w % 64);
-    if (w * n == 128) return pool(qs[0], qs[1]);
-    return std::format("{}ypool{}(%rip)", target().local_prefix(), emit_.pool32(qs));
+        qs[i * w / 64] |= (u64(1) << i % w) << (i * w % 64);
+    return pool(qs, w * n);
+}
+
+std::string Emitter::vpool(const Def* c) {
+    return std::format("{}vpool{}(%rip)", target().local_prefix(), emit_.vpool(c));
 }
 
 void Emitter::move(Reg dst, Reg src, u64 bits) {
@@ -285,9 +299,21 @@ void Emitter::swap(Reg a, Reg b, u64 bits) {
     line("{} {}, {}, {}", xor_, ra, rb, rb);
 }
 
+void Emitter::vconst(size_t dst, const Def* lit) {
+    auto w     = width(lit->type());
+    auto words = mach::lit_words(lit);
+    auto r     = vreg(dst, w);
+    if (std::ranges::all_of(words, [](u64 q) { return q == 0; }))
+        return vex() ? line("vxorps {}, {}, {}", xmm(dst), xmm(dst), xmm(dst)) : line("xorps {}, {}", r, r);
+    if (w <= 256 && std::ranges::all_of(words, [](u64 q) { return q == ~u64(0); }))
+        return vex() ? line("vpcmpeqd {}, {}, {}", r, r, r) : line("pcmpeqd {}, {}", r, r);
+    line("{} {}, {}", vmov(w), vpool(lit), r);
+}
+
 void Emitter::mov_imm(Reg dst, const Def* lit) {
     auto w = width(lit->type());
     auto l = *Lit::isa<u64>(lit);
+    if (dst.cls == Target::Vec && mach::num_lanes(lit->type()) > 1) return vconst(dst.num, lit);
     if (dst.cls == Target::Vec) {
         if (w != 32 && w != 64) lit->blame("{} backend: `math.F` of {} bits is not supported", backend(), w).bail();
         return print(opcode(Annex::Base<fmov>, "rm", w), {dst.num, pool(l, w == 64 ? 0 : l)});
@@ -413,13 +439,26 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto dst    = def_reg(res);
         auto [w, n] = *mach::isa_pred(res->type());
         auto bits   = u64(w * n);
-        auto q      = w == 64 ? "q" : "d";
+        auto q      = w == 64 ? "q" : w == 32 ? "d" : w == 16 ? "w" : "b";
         auto c      = lane_bits(u64(w), u64(n));
         line("{} {}, {}", vx(vex(), "movd"), name(use_reg(x), 32), xmm(dst));
-        if (vex())
+        if (w == 8) {
+            // Byte `i` of the predicate tests bit `i % 8` of byte `i / 8` of `x`.
+            auto sel = std::array<u64, 4>{0x0000'0000'0000'0000, 0x0101'0101'0101'0101, 0x0202'0202'0202'0202,
+                                          0x0303'0303'0303'0303};
+            if (bits == 256) line("vpbroadcastd {}, {}", xmm(dst), vreg(dst, bits));
+            if (vex())
+                line("vpshufb {}, {}, {}", pool(sel, bits), vreg(dst, bits), vreg(dst, bits));
+            else
+                line("pshufb {}, {}", pool(sel, bits), xmm(dst));
+        } else if (vex()) {
             line("vpbroadcast{} {}, {}", q, xmm(dst), vreg(dst, bits));
-        else
+        } else if (w == 16) {
+            line("pshuflw $0, {}, {}", xmm(dst), xmm(dst));
+            line("pshufd $0, {}, {}", xmm(dst), xmm(dst));
+        } else {
             line("pshufd ${}, {}, {}", w == 64 ? 0x44 : 0, xmm(dst), xmm(dst));
+        }
         if (vex()) {
             line("vpand {}, {}, {}", c, vreg(dst, bits), vreg(dst, bits));
             line("vpcmpeq{} {}, {}, {}", q, c, vreg(dst, bits), vreg(dst, bits));
@@ -427,6 +466,32 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
             line("pand {}, {}", c, xmm(dst));
             line("pcmpeq{} {}, {}", q, c, xmm(dst));
         }
+    } else if (id == Annex::Base<pcmpeq> || id == Annex::Base<pcmpgt>) {
+        auto [a, b] = x->projs<2>();
+        auto dst    = def_reg(res);
+        print(opcode(id, "rr", a->type()), {dst, tied(id, a, dst), use_reg(b)});
+    } else if (id == Annex::Base<packss>) {
+        auto [a, b] = x->projs<2>();
+        auto dst    = def_reg(res);
+        print(opcode(id, "rr", res->type()), {dst, tied(id, a, dst), use_reg(b)});
+    } else if (id == Annex::Base<vflip> || id == Annex::Base<pnot>) {
+        auto& w  = res->world();
+        auto t   = res->type();
+        auto dst = def_reg(res);
+        auto c   = id == Annex::Base<pnot>
+                     ? w.pack(width(t) / 64, w.lit_i64(~u64(0)))
+                     : w.pack(mach::num_lanes(t), w.lit(mach::lane(t), u64(1) << (mach::lane_bits(t) - 1)));
+        print(opcode(id, "rm", t), {dst, tied(id, x, dst), vpool(c)});
+    } else if (id == Annex::Base<iblendv>) {
+        auto [a, b, p] = x->projs<3>();
+        if (!vex()) f->blame("{} backend: `iblendv` needs AVX", backend()).bail();
+        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(a), use_reg(b), use_reg(p)});
+    } else if (id == Annex::Base<iblendm>) {
+        auto [a, b, p] = x->projs<3>();
+        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(p), use_reg(a), use_reg(b)});
+    } else if (id == Annex::Base<kicmp> || id == Annex::Base<kicmpu>) {
+        auto [a, b, c] = x->projs<3>();
+        print(opcode(id, "ri", a->type()), {def_reg(res), use_reg(a), use_reg(b), std::format("${}", Lit::as(c))});
     } else if (id == Annex::Base<movmsk>) {
         print(opcode(id, "rr32", x->type()), {def_reg(res), use_reg(x)});
     } else if (id == Annex::Base<kcmp>) {
@@ -554,7 +619,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto dst = def_reg(res);
         print(opcode(id, "rr", t), {dst, tied(id, x, dst), abs_mask(width(t->proj(Lit::as(t->arity()), 0)))});
     } else if (id == Annex::Base<fmov>) {
-        if (!Lit::isa(x)) x->blame("{} backend: `x86.fmov` of `{}`, which is no literal", backend(), x).bail();
+        if (!mach::is_lit(x)) x->blame("{} backend: `x86.fmov` of `{}`, which is no literal", backend(), x).bail();
         mov_imm(Reg{def_reg(res), Target::Vec}, x);
     } else if (id == Annex::Base<fcmp>) {
         auto [a, b] = x->projs<2>();
@@ -703,9 +768,13 @@ void Emitter::step(const App* app) {
 // A value of several slots starts at the address of its last one.
 void Emitter::spill(Src src, const Def* type, size_t i) {
     auto w = width(type);
-    if (src.imm && w > 64)
-        src.imm->blame("{} backend: cannot spill the vector literal `{}`", backend(), src.imm).bail();
-    if (src.imm && src.reg.cls == Target::Vec) {
+    if (src.imm && mach::num_lanes(type) > 1) {
+        auto words = mach::lit_words(src.imm);
+        for (size_t k = 0; k != words.size(); ++k) {
+            line("movl ${}, {}", u32(words[k]), slot(i + words.size() - 1, 8 * k));
+            line("movl ${}, {}", u32(words[k] >> 32), slot(i + words.size() - 1, 8 * k + 4));
+        }
+    } else if (src.imm && src.reg.cls == Target::Vec) {
         auto l = *Lit::isa<u64>(src.imm);
         line("movl ${}, {}", u32(l), slot(i));
         if (w == 64) line("movl ${}, {}", u32(l >> 32), slot(i, 4));
@@ -763,7 +832,7 @@ void Emitter::prologue(std::ostream& os) {
 void Emit::emit(std::ostream& os, Lam* fun, bool global) { Emitter(os, *this, fun).emit(global); }
 
 void Emit::finish(std::ostream& os) {
-    if (pool_.empty() && pool32_.empty()) return;
+    if (pool_.empty() && pool32_.empty() && vpool_.empty()) return;
     std::println(os, "\t{}", Target::is_elf() ? ".section .rodata" : ".section __TEXT,__const");
     if (!pool_.empty()) {
         auto constants = fe::Vector<std::pair<u64, u64>>(pool_.size());
@@ -786,6 +855,16 @@ void Emit::finish(std::ostream& os) {
             for (auto q : constants[i])
                 std::println(os, "\t.quad 0x{:016x}", q);
         }
+    }
+    auto constants = DefVec(vpool_.size());
+    for (auto [c, i] : vpool_)
+        constants[i] = c;
+    for (size_t i = 0; i != constants.size(); ++i) {
+        auto words = mach::lit_words(constants[i]);
+        std::println(os, "\t.p2align {}", std::countr_zero(8 * words.size()));
+        std::println(os, "{}vpool{}:", Target::local_prefix(), i);
+        for (auto q : words)
+            std::println(os, "\t.quad 0x{:016x}", q);
     }
 }
 

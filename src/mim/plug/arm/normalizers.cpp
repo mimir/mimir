@@ -39,7 +39,7 @@ const Def* normalize_disp(const Def* type, const Def*, const Def* arg) {
     if (!bits)
         if (auto size = Idx::isa_lit(t)) bits = Idx::size2bitwidth(*size);
     if (!o || !bits) return nullptr;
-    return type->world().lit_bool(fits_disp(std::max<u64>(*bits / 8, 1), std::bit_cast<s64>(u64(*o))));
+    return type->world().lit_bool(fits_disp(std::max<u64>(u64(*bits / 8), 1), std::bit_cast<s64>(u64(*o))));
 }
 
 template<csel id>
