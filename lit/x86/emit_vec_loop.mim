@@ -1,0 +1,33 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: %FileCheck %s < %t.s
+// RUN: clang %t.s -o %t
+// RUN: %t ; test $? -eq 19
+// RUN: %t 1 ; test $? -eq 21
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+plugin x86;
+
+use math.ops.none;
+
+let add = math.arith.add math.mode.none;
+
+/// Loop-carried vectors that `Scalarize` keeps whole: one under `vec.zip`, one indexed dynamically.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x = math.conv.s2f math.f32 argc;
+    let w = (x, 1.0:math.F32, 2.0:math.F32, 3.0:math.F32);
+    fun zip_head (i: I32, v: «4; math.F32»): math.F32 =
+        con body () = zip_head ((core.wrap.add 0 (i, 1I32), vec.zip add (v, w)), return);
+        con exit () = return (v#0_4 + v#3_4);
+        (exit, body)#(core.icmp.sl (i, 3I32)) ();
+    fun dyn_head (i: I32, u: «4; I32»): I32 =
+        con body () = dyn_head ((core.wrap.add 0 (i, 1I32), (u#1_4, u#2_4, u#3_4, u#0_4)), return);
+        con exit () = return u#(core.conv.u 4 argc);
+        (exit, body)#(core.icmp.sl (i, argc)) ();
+    ret s = zip_head $ (0I32, w);
+    ret t = dyn_head $ (0I32, (1I32, 2I32, 3I32, 4I32));
+    return (m, core.wrap.add 0 (math.conv.f2s i32 s, t));
+
+// CHECK-DAG: addps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}

@@ -43,7 +43,7 @@ extern lam wrap (x: I32): Tensor 0 () I32 = scalar x;
 extern lam unwrap (t: Tensor 0 () I32): I32 = item t;
 
 extern lam _compile (): compile.Phase = compile.phases ff (
-    compile.scalarize,
+    mem.scalarize,
     compile.phases tt (compile.beta_red, compile.eta_conv),
     mem.heap2stack,
     mem.seo,

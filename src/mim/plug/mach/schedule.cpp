@@ -101,7 +101,7 @@ void Schedule::chain(Lam* lam, size_t i) {
     if (auto cond = target_.isa_cond(lam->body()->as<App>()->callee())) {
         auto fl = cond->arg();
         if (sets_flags(fl) && !order.empty() && order.back() != fl) {
-            auto reads = [&](const Def* d) { return std::ranges::contains(Target::operands(d->as<App>()), fl); };
+            auto reads = [&](const Def* d) { return std::ranges::contains(target_.operands(d->as<App>()), fl); };
             if (!std::ranges::any_of(order, reads)) std::erase(order, fl);
             order.emplace_back(fl);
         }

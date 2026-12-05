@@ -95,9 +95,14 @@ struct Rewrite {
     u32 swaps;      ///< The swaps of `match` that may yield another match.
     u32 copy_swaps; ///< Those of `swaps` whose operands differ only as a RegImm or RegSh, which a literal never fills.
     u32 tied;       ///< The meta variables that a two-address instruction of the rhs overwrites.
+    flags_t tie;    ///< The instruction that overwrites them, which Target::untied may untie, or 0 for several.
     u8 maps;        ///< `k + 1` if the rhs replaces cover `k` as a whole, or 0.
     CheckFn check;  ///< The guard atoms left for isel, or `nullptr`.
 };
+
+/// The root of the rules whose lhs applies no axiom, in place of an axiom's flags: an Extract at a dynamic or at a
+/// literal index, a Tuple, or a Pack.
+enum class Other : u8 { Select, Lane, Tuple, Pack };
 
 /// The rewrites `rewrites[first, first + num)` with the root axiom @p flags; `roots` is sorted by it.
 struct Root {
@@ -123,9 +128,6 @@ inline constexpr u32 Inf = u32(-1);
 #define X(_) +1
 inline constexpr size_t Num_Tys = 0 MIM_MACH_RULE_TYS(X);
 #undef X
-
-/// A register-to-register copy, which move elimination makes free of latency.
-inline constexpr u32 Copy = 1;
 
 constexpr u32 add(u32 a, u32 b) { return a == Inf || b == Inf ? Inf : a + b; }
 

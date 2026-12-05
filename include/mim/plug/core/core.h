@@ -35,6 +35,11 @@ inline const Def* mode(World& w, VMode m) {
 }
 ///@}
 
+/// The core.wrap that core.sat @p id clamps.
+constexpr wrap wrapping(sat id) { return Annex::id<wrap>(Annex::base<wrap>() | flags_t(Annex::flags2sub(id))); }
+/// The core.sat that clamps core.wrap @p id.
+constexpr sat saturating(wrap id) { return Annex::id<sat>(Annex::base<sat>() | flags_t(Annex::flags2sub(id))); }
+
 /// The size of the smallest of `I8`, `I16`, `I32`, and `I64` that holds the values of `Idx s`.
 inline nat_t widen_idx(nat_t s) { return Idx::bitwidth2size(std::max<u64>(8, std::bit_ceil(Idx::size2bitwidth(s)))); }
 
@@ -73,7 +78,7 @@ inline std::optional<nat_t> isa_odd_idx_op(const Def* def) {
         return isa_odd_idx(def->type());
     }
     if (auto op = Axm::isa<idx>(def)) return mode(op) == 0 ? isa_odd_idx(def->type()) : std::nullopt;
-    if (Axm::isa<bitcast>(def)) return isa_odd_idx(def->type());
+    if (Axm::isa<bitcast>(def) || Axm::isa<sat>(def)) return isa_odd_idx(def->type());
     if (auto op = Axm::isa<conv>(def); op && op.id() == conv::s)
         return isa_odd_idx(def->type()).or_else([&] { return isa_odd_idx(op->arg()->type()); });
     if (auto op = Axm::isa<icmp>(def); op && !is_unsigned(op.id())) return isa_odd_idx(op->arg(2, 0)->type());
@@ -205,6 +210,7 @@ namespace mim {
 constexpr bool is_commutative(plug::core::nat  id) { return id == plug::core::nat ::add || id == plug::core::nat ::mul; }
 constexpr bool is_commutative(plug::core::ncmp id) { return id == plug::core::ncmp::  e || id == plug::core::ncmp:: ne; }
 constexpr bool is_commutative(plug::core::wrap id) { return id == plug::core::wrap::add || id == plug::core::wrap::mul; }
+constexpr bool is_commutative(plug::core::sat  id) { return id == plug::core::sat ::add || id == plug::core::sat ::mul; }
 constexpr bool is_commutative(plug::core::icmp id) { return id == plug::core::icmp::  e || id == plug::core::icmp:: ne; }
 // clang-format on
 

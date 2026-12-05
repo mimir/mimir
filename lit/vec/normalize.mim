@@ -78,4 +78,34 @@ lam sub (a: «2; Nat»): «2; Nat» = refly.struc.e (vec.zip `- (a, a), (0, 0));
 
 extern fun part (x: Nat): «2; Nat» = return (vec.zip `+ ((x, 1), (2, 3)));
 extern fun keep (a b: «4; Nat»): «4; Nat» = return (vec.zip `+ (a, b));
-// CHECK-COUNT-2: vec.zip
+// CHECK-DAG: vec.mzip {{.*}} ‹2; tt› ((x, 1), (2, 3))
+// CHECK-DAG: vec.mzip {{.*}} ‹4; tt›
+
+// A lane outside the mask is undefined, and a lane that the mask leaves open keeps the zip.
+let m0 = vec.mzip `+ (tt, ff) ((1, 2), (3, 4));
+let m1 = vec.mzip `+ ‹2; ff› ((1, 2), (3, 4));
+let _  = refly.struc.e (m0, (4, ⊥:Nat));
+let _  = refly.struc.e (m1, ⊥:«2; Nat»);
+extern fun masked (c: Bool, a b: «2; Nat»): «2; Nat» = return (vec.mzip `+ (tt, c) ((1, 2), (3, 4)));
+// CHECK-DAG: vec.mzip {{.*}} (tt, c) ((1, 2), (3, 4))
+
+// `vec.select (c, x, y)` takes `y` where `c` holds.
+let s0 = vec.select ((tt, ff), (1, 2), (3, 4));
+let s1 = vec.select (‹2; tt›, (1, 2), (3, 4));
+let _  = refly.struc.e (s0, (3, 2));
+let _  = refly.struc.e (s1, (3, 4));
+extern fun select (c: Bool, x: «2; Nat»): «2; Nat» = return (vec.select ((c, tt), x, x));
+// CHECK-NOT: vec.select
+
+// `vec.bits` packs lane `i` into bit `i`, and `vec.unbits` unpacks.
+let b0 = vec.bits i8 (tt, ff, tt, tt);
+let u0 = vec.unbits 3 6I8;
+let _  = refly.struc.e (b0, 13I8);
+let _  = refly.struc.e (u0, (ff, tt, tt));
+extern fun roundtrip (c: «4; Bool»): «4; Bool» =
+    let _ = refly.struc.e (vec.unbits 4 (vec.bits i8 c), c);
+    return c;
+extern fun truncate (x: I8, y: Idx 16): I8 =
+    let _ = refly.struc.ne (vec.bits i8 (vec.unbits 4 x), x);
+    let _ = refly.struc.e (vec.bits 16 (vec.unbits 4 y), y);
+    return x;

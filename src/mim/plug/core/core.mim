@@ -174,6 +174,19 @@ axm wrap.(add, sub, mul, shl): [m: Nat] → {s: Nat} → «2; Idx s» → Idx s,
 
 anx lam minus (m: Nat) {s: Nat} (a: Idx s): Idx s = wrap.sub m (idx 0 s 0, a);
 ///
+/// ### sat
+///
+/// Saturating integer operations: like `core.wrap`, but an overflowing result clamps to the bounds of the signed range if `signed`, else of the unsigned range, like `paddsb` and `paddusb`.
+///
+axm sat.(add, sub, mul, shl): [signed: Bool] → {s: Nat} → «2; Idx s» → Idx s, normalize_sat;
+///
+/// `sign.s` and `sign.u` spell `signed`, as in `core.sat.add core.sign.s (a, b)`.
+///
+pub mod sign
+    anx let s = tt;
+    anx let u = ff;
+end
+///
 /// ### div
 ///
 /// Signed and unsigned integer division/remainder.

@@ -162,6 +162,9 @@ struct ArgLoc {
 
 /// The ArgLoc%s of the first @p num of the @p n arguments in @p arg under @p conv, or the ABI if it is `nullptr`.
 fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamRegs* conv);
+/// Each of the Target::num_values of @p arg but the memory with its return register; @p arg is a return's argument or a
+/// return continuation's Var.
+fe::Vector<std::pair<const Def*, size_t>> ret_locs(const Target& target, const Def* arg);
 
 /// The convention of a known() function: its param_regs() and the registers a call of it clobbers, all caller-saved.
 struct Conv {
@@ -175,8 +178,10 @@ inline const Conv* callee_conv(const LamMap<Conv>& convs, const Liveness::Block&
     return f ? fe::lookup(convs, f) : nullptr;
 }
 
-/// Does a call of a function with the convention @p conv, or of an ABI function if there is none, clobber @p r?
-inline bool clobbered(const Target& target, const Conv* conv, Target::Class cls, size_t r) {
+/// Does a call of a function with the convention @p conv, or of an ABI function if there is none, clobber @p r for a
+/// value of @p bits bits?
+inline bool clobbered(const Target& target, const Conv* conv, Target::Class cls, size_t r, u64 bits = 0) {
+    if (target.saves_part(cls, r, bits)) return true;
     return conv ? conv->clobbers[cls][r] : target.caller_saved(cls, r);
 }
 

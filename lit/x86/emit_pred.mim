@@ -1,0 +1,50 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 36
+// RUN: %t.ll.exe 1 ; test $? -eq 30
+// RUN: %t.ll.exe 1 2 ; test $? -eq 56
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: %FileCheck %s < %t.s
+// RUN: %if avx2 %{ clang %t.s -o %t %}
+// RUN: %if avx2 %{ %t ; test $? -eq 36 %}
+// RUN: %if avx2 %{ %t 1 ; test $? -eq 30 %}
+// RUN: %if avx2 %{ %t 1 2 ; test $? -eq 56 %}
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+use math.ops.none;
+
+let lt = math.cmp.l math.mode.none;
+let gt = math.cmp.g math.mode.none;
+
+/// `e` is a `Pred 32 4` from two comparisons and an `or`, `c` a `Pred 64 4` in one YMM register.
+/// `k` takes a `Pred 32 4` from either branch, as the first jump to it passes one.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x      = math.conv.s2f math.f32 argc;
+    let y      = math.conv.s2f math.f64 argc;
+    ret (m, p) = mem.mslot («4; math.F32», 0) $ (m, 16);
+    ret (m, q) = mem.mslot («4; math.F64», 0) $ (m, 32);
+    let v      = (x, 2.0:math.F32, 3.0:math.F32, 0.5:math.F32);
+    let d      = (y, 2.0:math.F64, 3.0:math.F64, 0.5:math.F64);
+    let e      = vec.zip (core.bit2.or 0) (vec.zip lt (v, ‹4; x›), vec.zip gt (v, ‹4; 2.5:math.F32›));
+    let c      = vec.zip lt (d, ‹4; y›);
+    let m      = mem.store (m, q, vec.select (c, d, ‹4; 7.0:math.F64›));
+    con k (m: mem.M 0, f: «4; Bool») =
+        let m      = mem.store (m, p, vec.select (f, v, ‹4; 9.0:math.F32›));
+        let (m, a) = mem.load (m, p);
+        let (m, b) = mem.load (m, q);
+        let sf     = a#0_4 + a#1_4 + a#2_4 + a#3_4;
+        let sd     = b#0_4 + b#1_4 + b#2_4 + b#3_4;
+        return (m, math.conv.f2s i32 (sf + math.conv.f2f math.f32 sd));
+    con big  () = k (m, e);
+    con small () = k (m, vec.zip lt (v, ‹4; 1.5:math.F32›));
+    (small, big)#(core.icmp.sg (argc, 2I32)) ();
+
+// CHECK-DAG: vcmpps $1, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: vorps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: vblendvps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: vcmppd $1, %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %ymm{{[0-9]+}}
+// CHECK-DAG: vblendvpd %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %ymm{{[0-9]+}}

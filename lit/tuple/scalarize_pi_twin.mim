@@ -29,7 +29,7 @@ extern con main (m: mem.M 0, n: I32, return: Cn [mem.M 0, I32]) =
     use_pb (m, (id_pb, zero_pb)#(n < 3I32));
 
 // The default pipeline would specialize `use_pb` for its dispatch.
-extern lam _compile (): compile.Phase = compile.scalarize;
+extern lam _compile (): compile.Phase = mem.scalarize;
 
 // Both twins are one immutable Pi now, so the pullback continuation is flattened consistently:
 // `[mem.M 0, «2; I32»]` becomes `[mem.M 0, I32, I32]` at the binder *and* at both call sites

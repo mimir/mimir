@@ -1,0 +1,29 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 159 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 246 %}
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+let F = math.F32;
+let V = «8; F»;
+
+let add = vec.zip (math.arith.add 0);
+let mul = vec.zip (math.arith.mul 0);
+
+/// `sum` is recursive and so has the ABI: its vector argument and result move between whole registers, two per vector on `arm`.
+fun sum (m: mem.M 0, n: I32, a: V): [mem.M 0, V] =
+    con done () = return (m, a);
+    con more () =
+        ret (m, r) = sum $ (m, core.wrap.sub 0 (n, 1I32), mul (a, ‹8; 2.0:F›));
+        return (m, add (r, a));
+    (more, done)#(core.icmp.e (n, 0I32)) ();
+
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x = math.conv.s2f math.f32 argc;
+    let a = (x, 1.0:F, 2.0:F, 3.0:F, 4.0:F, 5.0:F, 6.0:F, 7.0:F);
+    ret (m, r) = sum $ (m, core.wrap.add 0 (argc, 1I32), a);
+    let s = vec.fold.l (lm (p q: F): F = math.arith.add 0 (p, q)) (0.0:F, mul (r, (1.0:F, 2.0:F, 3.0:F, 4.0:F, 5.0:F, 6.0:F, 7.0:F, 8.0:F)));
+    return (m, core.bit2.and 0 (math.conv.f2s i32 s, 255I32));

@@ -45,6 +45,26 @@ const Def* add(World& w, nat_t s, const Def* a, const Def* b) {
     return narrow(w, s, w.select(over, op64(w, wrap::sub, t, w.lit_i64(u64(s))), t));
 }
 
+/// The core.wrap @p id of the `I64` values @p a and @p b of `Idx s`, signed or zero-extended for @p sign, clamped to
+/// the range of `Idx s` as a widened `Idx s`.
+const Def* saturate(World& w, const App* op, wrap id, nat_t s, bool sign, const Def* a, const Def* b) {
+    // Above `2^63`, an unsigned add or sub may wrap around `I64`, which the comparisons below catch.
+    auto huge = s > 1_n << 63;
+    if (((id == wrap::mul || id == wrap::shl) && s > 1_n << 32) || (sign && huge))
+        op->blame("core.legalize_idx: saturating `{}` on `Idx {}` exceeds `I64`", op->axm()->sym(), s).bail();
+    auto r = op64(w, id, a, b);
+    if (sign) {
+        r = w.call(extrema::smax, Defs{r, w.lit_i64(u64(0) - u64(s / 2))});
+        return mod_s(w, s, w.call(extrema::smin, Defs{r, w.lit_i64(u64((s - 1) / 2))}));
+    }
+    if (id == wrap::sub)
+        r = huge ? w.select(w.call(icmp::ul, Defs{a, b}), w.lit_i64(0), r)
+                 : w.call(extrema::smax, Defs{r, w.lit_i64(0)});
+    else if (id == wrap::add && huge)
+        r = w.select(w.call(icmp::ul, Defs{r, a}), w.lit_i64(u64(-1)), r);
+    return narrow(w, s, w.call(extrema::umin, Defs{r, w.lit_i64(u64(s - 1))}));
+}
+
 const Def* sub(World& w, nat_t s, const Def* a, const Def* b) {
     auto d = op64(w, wrap::sub, a, b);
     return narrow(w, s, w.select(w.call(icmp::ul, Defs{a, b}), op64(w, wrap::add, d, w.lit_i64(u64(s))), d));
@@ -153,6 +173,12 @@ const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
             case wrap::mul: return mul(w, *s, a, b);
             case wrap::shl: return mul(w, *s, a, pow());
         }
+    } else if (auto op = Axm::isa<sat>(app)) {
+        auto [x, y] = op->args<2>();
+        auto id     = wrapping(op.id());
+        if (Lit::expect<bool>(op->decurry()->decurry()->arg(), "a `core.sat` signedness"))
+            return saturate(w, op, id, *s, true, sx(*s, x), id == wrap::shl ? zx(y) : sx(*s, y));
+        return saturate(w, op, id, *s, false, zx(x), zx(y));
     } else if (Axm::isa<bitcast>(app) || Axm::isa<idx>(app)) {
         return narrow(w, *s, mod_u(w, *s, bits(w, rewrite(app->arg()))));
     } else if (auto op = Axm::isa<conv>(app)) {

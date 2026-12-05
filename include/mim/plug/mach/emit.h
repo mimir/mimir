@@ -19,6 +19,7 @@
 #include "mim/plug/mach/facts.h"
 #include "mim/plug/mach/layout.h"
 #include "mim/plug/mach/liveness.h"
+#include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
 
@@ -39,6 +40,7 @@ struct Reg {
 struct Src {
     Reg reg        = {};
     const Def* imm = nullptr;
+    u64 bits       = 0; ///< The width of a value of class `Vec`, which a move has to copy.
 };
 
 using Moves = fe::Vector<std::pair<Reg, Src>>;
@@ -63,11 +65,12 @@ protected:
     /// @name Hooks
     ///@{
     /// Emits the instruction @p app on the chain.
-    virtual void step(const App* app)             = 0;
-    virtual void move(Reg dst, Reg src)           = 0;
+    virtual void step(const App* app) = 0;
+    /// Copies @p src to @p dst; a register of class `Vec` holds a value of @p bits.
+    virtual void move(Reg dst, Reg src, u64 bits) = 0;
     virtual void mov_imm(Reg dst, const Def* lit) = 0;
-    /// Exchanges two registers of one class; only called if there is no scratch().
-    virtual void swap(Reg, Reg) { std::unreachable(); }
+    /// Exchanges two registers of one class, whose values have at most @p bits; only called if there is no scratch().
+    virtual void swap(Reg, Reg, u64 /*bits*/) { std::unreachable(); }
     /// A register of class @p cls that breaks a copy cycle instead of swap(), if any.
     virtual std::optional<Reg> scratch(Target::Class) const { return {}; }
     /// Pushes the spill slot @p i; the pops come in reverse order.
@@ -93,6 +96,9 @@ protected:
     virtual void prologue(std::ostream& os) = 0;
     /// Tears down the frame that prologue() built.
     virtual void leave() = 0;
+    /// Runs right before control passes to code that only knows the ABI: a call, return, or tail jump.
+    /// @p passed is the widest value of class `Vec` that it passes in a register.
+    virtual void to_abi(u64 /*passed*/) {}
     /// The argument of `.type`, e.g. `@function`.
     virtual std::string_view function_type() const { return "@function"; }
     ///@}
@@ -104,13 +110,14 @@ protected:
     }
     void label_here(std::string_view label) { std::println(body_, "{}:", label); }
 
-    /// The @p N opcodes that @p table names for the instruction @p id in the form @p form at width @p w.
+    /// The @p N opcodes that @p table names for the instruction @p id in the form @p form at width @p w, for lanes of
+    /// format @p f if it has one.
     template<size_t N>
     std::array<const Opcode*, N>
-    opcodes(const auto& table, const auto& catalog, flags_t id, std::string_view form, u64 w) const {
+    opcodes(const auto& table, const auto& catalog, flags_t id, std::string_view form, u64 w, Format f = {}) const {
         auto res   = std::array<const Opcode*, N>{};
-        auto row   = mach::lookup(table, id, form);
-        auto names = row ? (*row)[reg_width_bits(w)] : std::string_view();
+        auto row   = mach::lookup(table, id, form, f);
+        auto names = row ? (*row)[f == Format{} ? reg_width_bits(w) : w] : std::string_view();
         auto i     = size_t(0);
         for (auto name : names | std::views::split('+'))
             if (i != N) res[i++] = mach::lookup(catalog, std::string_view(name));
@@ -120,6 +127,15 @@ protected:
                         backend(), backend(), N, form, w, fun()->world().annex(id))
                 .bail();
         return res;
+    }
+
+    /// The @p N opcodes of @p id in the form @p form on operands of @p type, for its lanes if is_vinsn().
+    template<size_t N>
+    std::array<const Opcode*, N>
+    opcodes(fe::View<Opcodes> table, const auto& catalog, flags_t id, std::string_view form, const Def* type) const {
+        auto f = is_vinsn(table, id) ? lane_format(type) : Format{};
+        auto w = has_vec_width(type) ? vec_width(type) : Idx::expect_bitwidth(type, "an integer");
+        return opcodes<N>(table, catalog, id, form, w, f);
     }
 
     const Target& target() const { return target_; }
@@ -140,24 +156,25 @@ protected:
     /// The register of the operand @p def, a Target::in, possibly under a Target::is_view.
     size_t use_reg(const Def* def) const {
         if (auto in = Target::unview(def); Target::is_in(in)) return Target::in_reg(in);
-        if (Lit::isa(def)) def->blame("{} backend: literal `{}` cannot be an operand here", backend(), def).bail();
+        if (is_lit(def)) def->blame("{} backend: literal `{}` cannot be an operand here", backend(), def).bail();
         def->blame("{} backend: `{}` is not in a register", backend(), def).bail();
     }
     Src source(const Def* def) const {
         auto cls = target_.cls(Target::strip(def));
-        return Lit::isa(def) ? Src{.reg = {0, cls}, .imm = def} : Src{.reg = {use_reg(def), cls}};
+        if (is_lit(def)) return Src{.reg = {0, cls}, .imm = def};
+        return Src{.reg = {use_reg(def), cls}, .bits = cls == Target::Vec ? vec_width(def->type()) : 0};
     }
 
     /// Do the flags hold no result that a later instruction may read?
     bool flags_clobbered() const { return flags_ == nullptr; }
 
     /// @name Frame
-    /// The frame holds 8-byte slots: spill slots and the areas of `slot` instructions.
+    /// The frame holds 8-byte slots: spill slots, num_slots() of them per value, and the areas of `slot` instructions.
     ///@{
     /// The slot of the spilled value @p def.
     size_t spill_slot(const Def* def) {
         auto [i, ins] = slots_.emplace(def, num_slots_);
-        if (ins) ++num_slots_;
+        if (ins) num_slots_ += mach::num_slots(def->type());
         return i->second;
     }
     /// Reserves @p bytes and yields the index of their first slot.
@@ -175,6 +192,19 @@ protected:
     ///@}
 
     std::ostringstream& body() { return body_; }
+
+    /// The bits of the widest value in a register of class `Vec`.
+    u64 widest_vec() const { return widest_vec_; }
+    /// The bits of the widest value of class `Vec` among the values of @p type.
+    u64 widest_vec(const Def* type) const {
+        if (target_.is_vec(type)) return vec_width(type);
+        auto n  = type->num_projs();
+        u64 res = 0;
+        if (n != 1)
+            for (size_t i = 0; i != n; ++i)
+                res = std::max(res, widest_vec(type->proj(n, i)));
+        return res;
+    }
 
     /// The bytes of the callee-saved registers, slots, and spill slots, rounded up to keep `sp` 16-byte aligned.
     size_t frame_size() const { return fe::pad(8 * (num_saved() + num_slots_), 16); }
@@ -212,6 +242,7 @@ private:
     const ParamRegs* params(Lam* lam);
     void call(Lam* callee, const Def* arg);
     void epilogue() {
+        if (!emit_.known().contains(fun_)) to_abi(widest_vec(ret_->type()->as<Pi>()->dom()));
         leave();
         line("ret");
     }
@@ -226,6 +257,7 @@ private:
     DefMap<size_t> regs_;
     DefMap<size_t> slots_;
     size_t num_slots_ = 0;
+    u64 widest_vec_   = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     Layout layout_;
     Lam* next_        = nullptr;

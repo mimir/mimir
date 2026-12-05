@@ -5,16 +5,22 @@
 // RUN: %t a ; test $? -eq 0
 // RUN: %t a b ; test $? -eq 0
 // RUN: %mim -p opt %s -o - | %FileCheck %s --implicit-check-not='core.rem @ 0 4'
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+// RUN: %if native %{ %t.native a ; test $? -eq 0 %}
+// RUN: %if native %{ %t.native a b ; test $? -eq 0 %}
 
 // Each component of `ops` depends on the modulus of `Idx 3` or `I2`.
 // Applied to a literal, the normalizers fold it; applied to a runtime value, it reaches the backend widened to `I8`.
+// The native backends multiply modulo `3000000000007` without dividing 128 bits.
 // main returns how many components disagree.
 
 // A power-of-two modulus reduces with bit-magic instead of `core.rem`; odd moduli keep it.
-// CHECK: core.bit2.and 0 @ i64 ({{[_a-z0-9]+}}, 3I64)
-// CHECK: core.bit2.and 0 @ i64 ({{[_a-z0-9]+}}, 3I64)
-// CHECK: core.rem @ i64 3
-// CHECK: core.rem @ i64 3000000000007
+// CHECK-DAG: core.bit2.and 0 @ i64 ({{[_a-z0-9]+}}, 3I64)
+// CHECK-DAG: core.bit2.and 0 @ i64 ({{[_a-z0-9]+}}, 3I64)
+// CHECK-DAG: core.rem @ i64 3 {{[_(]}}
+// CHECK-DAG: core.rem @ i64 3000000000007
 
 plugin core;
 plugin mem;

@@ -19,6 +19,8 @@ std::optional<DefVec> elems(const Def* n, const Def* vec) {
     if (auto tuple = vec->isa<Tuple>()) return DefVec(tuple->ops().begin(), tuple->ops().end());
     if (auto seq = vec->isa<Seq>(); seq && !seq->shape().is_fused())
         if (auto a = Lit::isa(seq->arity())) return seq->projs(*a);
+    // A reduction over a short vector, like a parameter that Scalarize keeps whole, unrolls into its projections.
+    if (l && *l < vec->world().flags().scalarize_threshold) return vec->projs(*l);
     return {};
 }
 
@@ -44,10 +46,11 @@ const Def* normalize_fold(const Def*, const Def* c, const Def* arg) {
 }
 
 const Def* normalize_zip(const Def* type, const Def* c, const Def* arg) {
-    auto& w           = type->world();
-    auto [ni_n, _, f] = App::uncurry_args<3>(c);
-    auto [ni, n]      = ni_n->projs<2>([](const Def* def) { return Lit::isa(def); });
+    auto& w                 = type->world();
+    auto [ni_n, _, f, mask] = App::uncurry_args<4>(c);
+    auto [ni, n]            = ni_n->projs<2>([](const Def* def) { return Lit::isa(def); });
 
+    if (auto pack = mask->isa_imm<Pack>(); pack && pack->body() == w.lit_ff()) return w.bot(type);
     if (!ni || !n) return {};
     if (ni >= w.flags().scalarize_threshold || n >= w.flags().scalarize_threshold) return {};
 
@@ -55,14 +58,115 @@ const Def* normalize_zip(const Def* type, const Def* c, const Def* arg) {
     auto tup = fe::Vector<const Def*, 32>(size_t(*ni));
 
     for (size_t j = 0; j != n; ++j) {
+        auto active = mask->proj(*n, j);
+        if (active == w.lit_ff()) {
+            res[j] = w.bot(type->proj(*n, j));
+            continue;
+        }
+        if (active != w.lit_tt()) return nullptr;
         for (size_t i = 0; i != ni; ++i)
             tup[i] = arg->proj(*ni, i)->proj(*n, j);
-
         res[j] = w.app(f, tup);
         if (res[j]->is_open()) return nullptr;
     }
 
     return w.tuple(res);
+}
+
+namespace {
+
+/// `vec.zip (core.bit2.and 0) (a, b)`, or `vec.zip (core.bit1.neg 0) a` if @p neg.
+const Def* lanes(const Def* n, const Def* a, bool neg, const Def* b = nullptr) {
+    auto& w  = a->world();
+    auto tt  = w.pack(n, w.lit_tt());
+    auto bit = neg ? w.call(core::bit1::neg, 0_n) : w.call(core::bit2::and_, 0_n);
+    // `¬¬a` is `a`.
+    if (auto z = Axm::isa<mzip>(a); neg && z && fn(z) == w.app(bit, w.lit_nat(2))) return z->arg();
+    return w.call<mzip>(w.app(bit, w.lit_nat(2)), tt, neg ? a : w.tuple({a, b}));
+}
+
+/// Is @p c the mask @p m or one of the conjuncts that lanes() made it of?
+bool implies(const Def* m, const Def* c) {
+    if (m == c) return true;
+    auto& w = m->world();
+    if (auto z = Axm::isa<mzip>(m); z && fn(z) == w.app(w.call(core::bit2::and_, 0_n), w.lit_nat(2))) {
+        auto [a, b] = z->arg()->projs<2>();
+        return implies(a, c) || implies(b, c);
+    }
+    return false;
+}
+
+/// @p vec with the mask of its `vec.mzip` narrowed to the lanes where @p c holds.
+const Def* narrow(const Def* n, const Def* vec, const Def* c) {
+    auto z = Axm::isa<mzip>(vec);
+    if (!z) return vec;
+    auto& w   = vec->world();
+    auto mask = z->decurry()->arg();
+    if (implies(mask, c)) return vec;
+    auto pack = mask->isa_imm<Pack>();
+    auto meet = pack && pack->body() == w.lit_tt() ? c : lanes(n, mask, false, c);
+    return w.call<mzip>(fn(z), meet, z->arg());
+}
+
+} // namespace
+
+const Def* normalize_select(const Def* type, const Def* c, const Def* arg) {
+    auto& w        = type->world();
+    auto [m, x, y] = arg->projs<3>();
+    if (x == y) return x;
+    if (auto pack = m->isa_imm<Pack>()) {
+        if (pack->body() == w.lit_tt()) return y;
+        if (pack->body() == w.lit_ff()) return x;
+    }
+    auto nn = c->as<App>()->decurry()->arg();
+    // Only the lanes that the select takes from a `vec.mzip` need to be active.
+    auto nx = Axm::isa<mzip>(x) ? narrow(nn, x, lanes(nn, m, true)) : x;
+    if (auto ny = narrow(nn, y, m); nx != x || ny != y) return w.call<select>(Defs{m, nx, ny});
+    auto n = Lit::isa(nn);
+    if (!n || *n >= w.flags().scalarize_threshold) return nullptr;
+    auto res = DefVec(size_t(*n));
+    for (size_t j = 0; j != *n; ++j) {
+        auto mj = m->proj(*n, j);
+        if (mj != w.lit_tt() && mj != w.lit_ff()) return nullptr;
+        res[j] = (mj == w.lit_tt() ? y : x)->proj(*n, j);
+    }
+    return w.tuple(res);
+}
+
+/// Does `Idx s` hold every `n` bits?
+static bool holds(nat_t s, nat_t n) { return s == 0 ? n <= 64 : n < 64 && s >= nat_t(1) << n; }
+/// Do `n` bits hold every `Idx s`?
+static bool fits(nat_t s, nat_t n) { return s == 0 ? n >= 64 : n >= 64 || s <= nat_t(1) << n; }
+
+const Def* normalize_bits(const Def* type, const Def* c, const Def* vec) {
+    auto& w     = type->world();
+    auto [s, n] = App::uncurry_args<2>(c);
+    auto ls     = Lit::isa(s);
+    auto ln     = Lit::isa(n);
+    if (auto un = Axm::isa<unbits>(vec)) {
+        auto x = un->arg();
+        if (ls && ln && x->type() == type && fits(*ls, *ln)) return x;
+    }
+    if (!ls || !ln || *ln > 64) return nullptr;
+    u64 res = 0;
+    for (size_t i = 0; i != *ln; ++i) {
+        auto b = Lit::isa(vec->proj(*ln, i));
+        if (!b) return nullptr;
+        res |= u64(*b) << i;
+    }
+    return w.lit(type, *ls == 0 ? res : res % *ls);
+}
+
+const Def* normalize_unbits(const Def* type, const Def* c, const Def* x) {
+    auto& w = type->world();
+    auto n  = Lit::isa(c->as<App>()->decurry()->arg());
+    if (auto b = Axm::isa<bits>(x)) {
+        auto v = b->arg();
+        if (auto s = Lit::isa(b->decurry()->decurry()->arg()); s && n && v->type() == type && holds(*s, *n)) return v;
+    }
+    auto l = Lit::isa(x);
+    if (!l || !n || *n > 64) return nullptr;
+    return w.tuple(DefVec(size_t(*n), [&](size_t i) { return w.lit_bool(i < 64 && (*l >> i) & 1); }));
 }
 
 template<scan id>

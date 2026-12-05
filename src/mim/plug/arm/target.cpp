@@ -11,6 +11,9 @@
 
 namespace mim::plug::arm {
 
+Target::Target(Driver& driver)
+    : mach::Target(driver, "arm", Plugin_Id, insn::archs, insn::catalog, insn::costs, insn::copies) {}
+
 std::optional<std::string_view> Target::host_arch() const {
 #if !defined(__aarch64__) && !defined(_M_ARM64)
     return {};
@@ -45,6 +48,21 @@ mach::Constraint Target::constraint(const App* insn) const {
     res.clobbers_flags = !f || !f->keeps_flags;
     if (f && f->tied >= 0) res.tied = size_t(f->tied);
     return res;
+}
+
+std::optional<fe::Vector<mach::Target::Piece>> Target::pieces(const Def* type) const {
+    auto parts = fe::Vector<mach::Leaf>();
+    mach::leaves(type, 0, parts);
+    // A homogeneous floating-point aggregate.
+    if (parts.size() <= 4 && std::ranges::all_of(parts, [&](mach::Leaf l) {
+            return math::isa_f(l.type) && l.type == parts.front().type;
+        })) {
+        auto res = fe::Vector<Piece>();
+        for (auto [o, t] : parts)
+            res.emplace_back(Vec, o, t);
+        return res;
+    }
+    return eightbytes(type, parts, false);
 }
 
 } // namespace mim::plug::arm

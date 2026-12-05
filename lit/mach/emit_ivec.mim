@@ -1,0 +1,94 @@
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs --check-prefix=ARM
+// RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s %asmdefs --check-prefix=X86
+// RUN: %mim -p opt %s -p x86 -X x86:vec=128 -X x86:o=- | %FileCheck %s %asmdefs --check-prefix=SSE
+// RUN: %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:o=- | %FileCheck %s %asmdefs --check-prefix=AVX512
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 115
+// RUN: %t.ll.exe 1 ; test $? -eq 128
+// RUN: %t.ll.exe 1 2 3 4 5 ; test $? -eq 70
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 115 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 128 %}
+// RUN: %if native %{ %t.native 1 2 3 4 5 ; test $? -eq 70 %}
+plugin core;
+plugin mem;
+plugin vec;
+
+let add = core.wrap.add 0;
+let mul = core.wrap.mul 0;
+
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x  = core.conv.u i8 argc;
+    let y  = core.conv.u i16 argc;
+    ret (m, p) = mem.mslot («16; I8», 0) $ (m, 16);
+    ret (m, q) = mem.mslot («8; I16», 0) $ (m, 16);
+    ret (m, r) = mem.mslot («8; I32», 0) $ (m, 32);
+    ret (m, o) = mem.mslot («4; I64», 0) $ (m, 32);
+    let m      = mem.store (m, p, (x, 250I8, 120I8, 136I8, 3I8, x, 9I8, 200I8, 1I8, 2I8, 3I8, 4I8, 5I8, 6I8, x, 127I8));
+    let m      = mem.store (m, q, (y, 65000I16, 32000I16, 33000I16, 7I16, y, 300I16, 3I16));
+    let m      = mem.store (m, r, (argc, 4294967290I32, 2147483640I32, 2147483657I32, 5I32, argc, 70000I32, 9I32));
+    let m      = mem.store (m, o, (core.conv.u i64 argc, 9I64, 1099511627776I64, 3I64));
+    let (m, a) = mem.load (m, p);
+    let (m, b) = mem.load (m, q);
+    let (m, c) = mem.load (m, r);
+    let (m, d) = mem.load (m, o);
+    /// x86 saturates bytes and words in one instruction and expands 32-bit lanes; NEON has all three.
+    let a1 = vec.zip (core.sat.add core.sign.u) (a, ‹16; 10I8›);
+    let a2 = vec.zip (core.sat.sub core.sign.s) (a1, ‹16; x›);
+    let a3 = vec.zip core.extrema.umin (a2, vec.zip (core.sat.add core.sign.s) (a, a));
+    let m  = mem.store (m, p, a3);
+    let b1 = vec.zip (core.sat.add core.sign.s) (b, b);
+    let b2 = vec.zip (core.sat.sub core.sign.u) (b1, ‹8; 1000I16›);
+    let b3 = vec.zip mul (b2, ‹8; y›);
+    let m  = mem.store (m, q, b3);
+    let c1 = vec.zip (core.sat.add core.sign.u) (c, ‹8; argc›);
+    let c2 = vec.zip (core.sat.add core.sign.s) (c1, c);
+    let c3 = vec.zip (core.sat.sub core.sign.s) (c2, ‹8; 2147483647I32›);
+    let c4 = vec.zip (core.sat.sub core.sign.u) (c3, ‹8; 100I32›);
+    let m  = mem.store (m, r, c4);
+    let d1 = vec.zip (core.wrap.shl 0) (vec.zip add (d, ‹4; core.conv.u i64 argc›), (1I64, 2I64, core.conv.u i64 (core.bit2.and 0 (argc, 7I32)), 4I64));
+    let d2 = vec.zip (core.shr.l) (d1, ‹4; 1I64›);
+    let m  = mem.store (m, o, d2);
+    /// A vector built from scalars and lanes of vectors in registers; the loads only read lanes, so they load scalars.
+    let e  = vec.zip mul ((argc, add (argc, 1I32), 3I32, add (argc, 7I32)), (c4#0_8, c4#1_8, c4#5_8, c4#7_8));
+    let (m, h) = mem.load (m, p);
+    let (m, k) = mem.load (m, q);
+    let (m, l) = mem.load (m, o);
+    let hash = add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (0I32, 31I32), core.conv.u i32 h#0_16), 31I32), core.conv.u i32 h#1_16), 31I32), core.conv.u i32 h#2_16), 31I32), core.conv.u i32 h#3_16), 31I32), core.conv.u i32 h#4_16), 31I32), core.conv.u i32 h#5_16), 31I32), core.conv.u i32 h#6_16), 31I32), core.conv.u i32 h#7_16), 31I32), core.conv.u i32 h#8_16), 31I32), core.conv.u i32 h#9_16), 31I32), core.conv.u i32 h#10_16), 31I32), core.conv.u i32 h#11_16), 31I32), core.conv.u i32 h#12_16), 31I32), core.conv.u i32 h#13_16), 31I32), core.conv.u i32 h#14_16), 31I32), core.conv.u i32 h#15_16), 31I32), core.conv.u i32 k#0_8), 31I32), core.conv.u i32 k#1_8), 31I32), core.conv.u i32 k#2_8), 31I32), core.conv.u i32 k#3_8), 31I32), core.conv.u i32 k#4_8), 31I32), core.conv.u i32 k#5_8), 31I32), core.conv.u i32 k#6_8), 31I32), core.conv.u i32 k#7_8), 31I32), core.conv.u i32 l#0_4), 31I32), core.conv.u i32 l#1_4), 31I32), core.conv.u i32 l#2_4), 31I32), core.conv.u i32 l#3_4), 31I32), e#0_4), 31I32), e#1_4), 31I32), e#2_4), 31I32), e#3_4), 31I32), core.conv.u i32 a3#9_16);
+    return (m, core.bit2.xor 0 (hash, core.shr.l (hash, 16I32)));
+
+// ARM-DAG: uqadd v{{[0-9]+}}.16b
+// ARM-DAG: sqsub v{{[0-9]+}}.16b
+// ARM-DAG: umin v{{[0-9]+}}.16b
+// ARM-DAG: sqadd v{{[0-9]+}}.8h
+// ARM-DAG: uqsub v{{[0-9]+}}.8h
+// ARM-DAG: mul v{{[0-9]+}}.8h
+// ARM-DAG: uqadd v{{[0-9]+}}.4s
+// ARM-DAG: sqsub v{{[0-9]+}}.4s
+// ARM-DAG: ins v{{[0-9]+}}.s[3], w{{[0-9]+}}
+// ARM-DAG: dup v{{[0-9]+}}.4s, w{{[0-9]+}}
+// ARM-DAG: mov w{{[0-9]+}}, v{{[0-9]+}}.s[{{[0-9]}}]
+
+// X86-DAG: vpaddusb
+// X86-DAG: vpsubsb
+// X86-DAG: vpminub
+// X86-DAG: vpaddsw
+// X86-DAG: vpsubusw
+// X86-DAG: vpmullw
+// X86-DAG: vpminud %ymm
+// X86-DAG: vpsllvq %ymm
+// X86-DAG: vpsrlq $1, %ymm
+// X86-DAG: vpinsrd $3
+// X86-DAG: vpextrd
+// X86-DAG: vextracti128 $1
+// X86-DAG: vpbroadcastb
+
+// SSE-NOT: ymm
+// SSE-DAG: paddusb
+// SSE-DAG: pminud
+// SSE-DAG: pinsrd $3
+
+// AVX512-DAG: vpaddusb
+// AVX512-DAG: vpsllvq %ymm

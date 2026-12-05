@@ -1,0 +1,56 @@
+// RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s %asmdefs --check-prefix=X86
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs --check-prefix=ARM
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 74
+// RUN: %t.ll.exe 1 ; test $? -eq 228
+// RUN: %t.ll.exe 1 2 3 ; test $? -eq 83
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 74 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 228 %}
+// RUN: %if native %{ %t.native 1 2 3 ; test $? -eq 83 %}
+// RUN: %if x86_64-linux %{ %mim -p opt %s -p x86 -X x86:vec=128 -X x86:o=%t128.s %}
+// RUN: %if x86_64-linux %{ clang %t128.s -o %t128 %}
+// RUN: %if x86_64-linux %{ %t128 ; test $? -eq 74 %}
+// RUN: %if x86_64-linux %{ %t128 1 ; test $? -eq 228 %}
+// RUN: %if x86_64-linux %{ %t128 1 2 3 ; test $? -eq 83 %}
+
+// X86-DAG: vxorps %xmm[[Z:[0-9]+]], %xmm[[Z]], %xmm[[Z]]
+// X86-DAG: vpcmpeqd %xmm[[O:[0-9]+]], %xmm[[O]], %xmm[[O]]
+// X86-DAG: vmovups [[LBL]]pool0(%rip)
+// X86-DAG: vmovups [[LBL]]pool4(%rip)
+// X86-NOT: [[LBL]]pool5:
+// ARM-DAG: movi v{{[0-9]+}}.2d, #0
+// ARM-DAG: movi v{{[0-9]+}}.2d, #0xffffffffffffffff
+// ARM-DAG: adrp x17, [[LBL]]pool3
+// ARM-NOT: [[LBL]]pool4:
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+use math.ops.none;
+
+let add = core.wrap.add 0;
+let mul = core.wrap.mul 0;
+let F   = math.F32;
+
+/// `k` is one pool constant for both uses, `z` and `o` take no load, `w` is a pool constant of floats, and `v` enters a loop as a literal vector.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    ret (m, p) = mem.mslot («4; I32», 0) $ (m, 16);
+    let m      = mem.store (m, p, (argc, add (argc, 5I32), mul (argc, 3I32), 7I32));
+    let (m, a) = mem.load (m, p);
+    let k      = (1I32, 2I32, 30000I32, 4I32);
+    let b      = vec.zip mul (vec.zip add (a, k), k);
+    let z      = vec.select (vec.zip core.icmp.sl (b, ‹4; 20I32›), b, ‹4; 0I32›);
+    let o      = vec.select (vec.zip core.icmp.e (z, ‹4; 0I32›), z, ‹4; 4294967295I32›);
+    let x      = math.conv.s2f math.f32 argc;
+    let w      = vec.zip (math.arith.mul math.mode.none) ((x, x, 2.0:F, x), (0.5:F, 1.5:F, 2.5:F, 3.5:F));
+    fun head (i: I32, v: «4; I32»): «4; I32» =
+        con body () = head ((add (i, 1I32), vec.zip add (v, o)), return);
+        con exit () = return v;
+        (exit, body)#(core.icmp.sl (i, argc)) ();
+    ret v = head $ (0I32, (9I32, 8I32, 7I32, 6I32));
+    let h = add (add (mul (v#0_4, 3I32), v#1_4), add (mul (v#2_4, 5I32), v#3_4));
+    return (m, core.bit2.and 0 (add (h, math.conv.f2s i32 (w#1_4 + w#2_4)), 255I32));

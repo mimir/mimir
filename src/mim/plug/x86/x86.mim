@@ -125,6 +125,21 @@ pub mod xmm
     anx let xmm15 = 15I4;
 end
 ///
+/// ### kreg
+///
+/// The AVX-512 mask registers in hardware encoding order, as the register `r` of `mach.in r v` for a `mach.Pred 1 n` value `v`; `k0` is no writemask and thus reserved.
+///
+pub mod kreg
+    anx let k0 = 0I3;
+    anx let k1 = 1I3;
+    anx let k2 = 2I3;
+    anx let k3 = 3I3;
+    anx let k4 = 4I3;
+    anx let k5 = 5I3;
+    anx let k6 = 6I3;
+    anx let k7 = 7I3;
+end
+///
 /// ## Instructions
 ///
 /// ### lea
@@ -265,35 +280,110 @@ axm cmovcc.(o, no, b, ae, e, ne, be, a, s, ns, p, np, l, ge, le, g): {s: Nat} �
 /// Floating-point values live in the XMM registers; the type `math.F pe` is one value, so its format depends on `pe`.
 /// An operand is never an immediate: a literal is materialized by `fmov` first.
 ///
+/// ### Vectors
+///
+/// An instruction generic in the lane count `n` takes `«n; math.F pe»`, which is `math.F pe` for `n = 1`: the scalar form (`addss`), otherwise the packed one (`addps`).
+/// `vec (n, pe)` is `n` if `n` is 1 or the `n` lanes fill 128, 256, or 512 bits; `vok (n, pe) x` is the same check for a codomain that does not name `n`.
+/// Which widths the Target encodes is no concern of these types.
+///
+lam is_vec (n: Nat, pe: «2; Nat»): Bool =
+    let (p, e) = pe;
+    let b      = core.nat.mul (n, core.nat.add (core.nat.add (p, e), 1));
+    core.bit2.or 0 (core.bit2.or 0 (is (n, 1), is (b, 128)), core.bit2.or 0 (is (b, 256), is (b, 512)));
+anx lam vok {T: *} (n: Nat, pe: «2; Nat») (x: T): T = refly.check (is_vec (n, pe), x, "x86: a vector must have one lane or 128, 256, or 512 bits");
+anx lam vec (n: Nat, pe: «2; Nat»): Nat = vok (n, pe) n;
+///
 /// ### fmov
 ///
-/// `mov r, imm` materializes a floating-point constant from the constant pool.
+/// `mov r, imm` materializes a floating-point constant or a vector of literals from the constant pool; a vector of zeros or of ones takes no load.
 ///
-axm fmov: {pe: «2; Nat»} → math.F pe → math.F (mach.fpe pe);
+axm fmov: {T: *} → T → T;
 ///
 /// ### fload
 ///
-/// `movss`/`movsd r, addr`.
+/// `movss`/`movsd`/`movups`/`vmovups r, addr`.
 ///
-axm fload: [pe: «2; Nat»] → {i: Bool} → [mem.M 0, mach.Addr i] → [mem.M 0, math.F (mach.fpe pe)];
+axm fload: [n: Nat] → [pe: «2; Nat»] → {i: Bool} → [mem.M 0, mach.Addr i] → [mem.M 0, «vec (n, pe); math.F (mach.fpe pe)»];
 ///
 /// ### fstore
 ///
-/// `movss`/`movsd addr, r`.
+/// `movss`/`movsd`/`movups`/`vmovups addr, r`.
 ///
-axm fstore: {pe: «2; Nat», i: Bool} → [mem.M 0, mach.Addr i, math.F pe] → mem.M (mach.fok pe 0);
+axm fstore: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr i, «n; math.F pe»] → mem.M (vok (n, pe) (mach.fok pe 0));
 ///
 /// ### Floating-Point Arithmetic
 ///
-/// Two-address arithmetic `op r, r`.
+/// Two-address arithmetic `op r, r` on `n` lanes; the VEX and EVEX forms of 256 and 512 bits are tied alike.
 ///
-axm (fadd, fsub, fmul, fdiv): {pe: «2; Nat»} → «2; math.F pe» → math.F (mach.fpe pe);
+axm (fadd, fsub, fmul, fdiv): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
+///
+/// ### Lanes
+///
+/// `funpckl (a, b)` interleaves the low halves of `a` and `b` (`unpcklps`/`unpcklpd`), and `fmovlh (a, b)` puts the low half of `b` above that of `a` (`movlhps`).
+/// `pshufd (v, imm)` takes each 32-bit lane of the result from the lane of `v` that two bits of `imm` name.
+/// `fextract m (v, k)` is the `k`-th group of `m` lanes of `v` (`vextractf128`/`vextractf32x4`), and `finsert (v, x, k)` is `v` with its `k`-th group of lanes replaced by `x` (`vinsertf128`/`vinsertf64x4`).
+/// `fbcast n x` puts `x` into each of `n` lanes (`vbroadcastss`/`vbroadcastsd`).
+/// With `mach.view`, they build a vector from scalars and extract a lane.
+///
+axm (funpckl, fmovlh): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
+axm pshufd: {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», I8] → «vec (n, pe); math.F (mach.fpe pe)»;
+axm fextract: [m: Nat] → {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», I8] → «vec (m, pe); math.F (mach.fpe pe)»;
+axm finsert: {n: Nat} → {m: Nat} → {pe: «2; Nat»} → [«n; math.F pe», «m; math.F pe», I8] → «vec (n, pe); math.F (mach.fpe pe)»;
+axm fbcast: [n: Nat] → {pe: «2; Nat»} → math.F pe → «vec (n, pe); math.F (mach.fpe pe)»;
+///
+/// ### Predicates
+///
+/// `fcmpp (a, b, c)` compares the lanes of `a` and `b` under the `cmpps` predicate `c`, an immediate, into a `mach.Pred` of their width; above 7, `c` needs VEX.
+/// `pand`, `por`, `pxor`, and `pandn` (`¬a ∧ b`) combine predicates bitwise (`andps`, …, `andnps`), and `movmsk p` has bit `i` set where lane `i` of `p` holds (`movmskps`).
+/// `blendv (x, y, p)` is `y` where `p` holds and `x` elsewhere (`vblendvps`, VEX only); the predicate comes last, since only the lanes determine `pe`.
+///
+axm fcmpp: {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», «n; math.F pe», I8] → mach.Pred (mach.lbits (mach.fpe pe)) (vec (n, pe));
+axm (pand, por, pxor, pandn): {w n: Nat} → «2; mach.Pred w n» → mach.Pred w n;
+axm movmsk: {w n: Nat} → mach.Pred w n → Idx (mach.pbsize n);
+axm blendv: {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», «n; math.F pe», mach.Pred (mach.lbits pe) n] → «vec (n, pe); math.F (mach.fpe pe)»;
+///
+/// A predicate changes its width with `pmovsx m v`, which sign-extends the low `m` 32-bit lanes of `v` (`vpmovsxdq`), `shufps (a, b, imm)` (`shufps $0x88` keeps the low half of each 64-bit lane), and `permpd (v, imm)` (`vpermpd`).
+/// `pfrombits w n x` is the predicate whose lane `i` holds where bit `i` of `x` is set: a broadcast compared with the bit of each lane.
+///
+axm pmovsx: [m: Nat] → «4; math.F32» → «m; math.F64»;
+axm shufps: {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», «n; math.F pe», I8] → «vec (n, pe); math.F (mach.fpe pe)»;
+axm permpd: [«4; math.F64», I8] → «4; math.F64»;
+axm pfrombits: [w: Nat] → [n: Nat] → Idx (mach.pbsize n) → mach.Pred w n;
+///
+/// ### AVX-512 Masks
+///
+/// A `mach.Pred 1 n` is a `k` mask with bit `i` for lane `i`; the bits above `n` are zero if `n < 8`, else no instruction reads them.
+/// `kcmp (a, b, c)` compares like `fcmpp` into a mask (`vcmpps …, %k`); `kand`, `kor`, `kxor`, and `kandn` combine masks (`kandb`, `kandw`, …), `kmovr p` reads one into a register and `kmovk n x` writes one (`kmovw`, `kmovq` beyond 32 lanes), `kshr (p, imm)` shifts one right (`kshiftrw`), and `kunpck (a, b)` puts the bits of `a` below those of `b` (`kunpckbw`).
+///
+axm kcmp: {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», «n; math.F pe», I8] → mach.Pred 1 (vec (n, pe));
+axm (kand, kor, kxor, kandn): {n: Nat} → «2; mach.Pred 1 n» → mach.Pred 1 n;
+axm kmovr: {n: Nat} → mach.Pred 1 n → Idx (mach.pbsize n);
+axm kmovk: [n: Nat] → Idx (mach.pbsize n) → mach.Pred 1 n;
+axm kshr: {n: Nat} → [mach.Pred 1 n, I8] → mach.Pred 1 n;
+axm kunpck: {n: Nat} → «2; mach.Pred 1 n» → mach.Pred 1 (core.nat.add (n, n));
+///
+/// `mask f (p, c, (a, b))` is `f (a, b)` in the lanes where the mask `p` holds and `c` elsewhere (`vaddps …, %zmm {%k1}`), tied to `c`; `maskz f (p, (a, b))` has zeros elsewhere (`{%k1} {z}`).
+/// `blendm (x, y, p)` is `y` where `p` holds and `x` elsewhere (`vblendmps`).
+/// `kfload (m, a, p, c)` loads the lanes where `p` holds and keeps `c` elsewhere, tied to `c`, `kfloadz (m, a, p)` has zeros elsewhere, and `kfstore (m, a, p, x)` stores only the lanes where `p` holds (`vmovups` with `{%k1}`).
+///
+axm mask: {T C: *} → {n: Nat} → («2; T» → C) → [mach.Pred 1 n, C, «2; T»] → C;
+axm maskz: {T C: *} → {n: Nat} → («2; T» → C) → [mach.Pred 1 n, «2; T»] → C;
+axm blendm: {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», «n; math.F pe», mach.Pred 1 n] → «vec (n, pe); math.F (mach.fpe pe)»;
+axm kfload: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr i, mach.Pred 1 n, «n; math.F pe»] → [mem.M 0, «vec (n, pe); math.F (mach.fpe pe)»];
+axm kfloadz: [n: Nat] → [pe: «2; Nat»] → {i: Bool} → [mem.M 0, mach.Addr i, mach.Pred 1 n] → [mem.M 0, «vec (n, pe); math.F (mach.fpe pe)»];
+axm kfstore: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr i, mach.Pred 1 n, «n; math.F pe»] → mem.M (vok (n, pe) (mach.fok pe 0));
+///
+/// ### Fused Multiply-Add
+///
+/// `fma (c, a, b)` is `c + a * b` (`vfmadd231ss`/`vfmadd231ps`), which overwrites `c`; x86-64-v3 has FMA.
+///
+axm fma: {n: Nat} → {pe: «2; Nat»} → «3; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
 /// ### Floating-Point Unary
 ///
-/// `sqrtss`/`sqrtsd` and `andps`/`andpd` with a mask clearing the sign bit.
+/// `sqrtss`/`sqrtps` and `andps` with a 128-bit pool mask clearing the sign bits, on `n` lanes.
 ///
-axm (fsqrt, fabs): {pe: «2; Nat»} → math.F pe → math.F (mach.fpe pe);
+axm (fsqrt, fabs): {n: Nat} → {pe: «2; Nat»} → «n; math.F pe» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
 /// ### fcmp
 ///
@@ -336,6 +426,78 @@ axm u2f: [s: Nat] → [pe: «2; Nat»] → Idx s → math.F (mach.fpe pe);
 axm f2i: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx (mach.fok pe s);
 axm f2u: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx (mach.fok pe s);
 axm f2f: [spe: «2; Nat»] → [dpe: «2; Nat»] → math.F spe → math.F (mach.fpe dpe);
+///
+/// ## Integer Vector Instructions
+///
+/// A vector of integers `«n; Idx s»` of lanes of 8, 16, 32, or 64 bits lives in an XMM, YMM, or ZMM register like a vector of floats.
+/// `lbits s` is the width of a lane of `Idx s`, `ivec (n, s)` is `n` if the `n` lanes of `Idx s` fill 128, 256, or 512 bits, and `ivok (n, s) x` is the same check for a codomain that does not name `n`.
+/// The two-address forms tie their first operand, the VEX and EVEX ones none.
+///
+anx lam lbits (s: Nat): Nat = ((((0, 8)#(is (s, i8)), 16)#(is (s, i16)), 32)#(is (s, i32)), 64)#(is (s, i64));
+anx lam is_ivec (n s: Nat): Bool =
+    let b = core.nat.mul (n, lbits s);
+    core.bit2.and 0 (core.ncmp.ne (lbits s, 0), core.bit2.or 0 (core.bit2.or 0 (is (b, 128), is (b, 256)), is (b, 512)));
+anx lam ivok {T: *} (n s: Nat) (x: T): T = refly.check (is_ivec (n, s), x, "x86: a vector of integers must have lanes of 8, 16, 32, or 64 bits and 128, 256, or 512 bits");
+anx lam ivec (n s: Nat): Nat = ivok (n, s) n;
+///
+/// ### vload, vstore
+///
+/// `movdqu`/`vmovdqu r, addr` and `movdqu`/`vmovdqu addr, r`.
+///
+axm vload: [n: Nat] → [s: Nat] → {i: Bool} → [mem.M 0, mach.Addr i] → [mem.M 0, «ivec (n, s); Idx s»];
+axm vstore: {n s: Nat} → {i: Bool} → [mem.M 0, mach.Addr i, «n; Idx s»] → mem.M (ivok (n, s) 0);
+///
+/// ### Arithmetic
+///
+/// Lane-wise `padd`, `psub`, and `pmull`, which has no 8-bit form and a 64-bit one only with AVX-512; `padds`/`paddus` and `psubs`/`psubus` saturate signed and unsigned lanes of 8 or 16 bits.
+/// `pand`, `por`, `pxor`, and `pandn` (`¬a ∧ b`), and the signed and unsigned minimum and maximum, `pmins`, `pminu`, `pmaxs`, and `pmaxu`, which have a 64-bit form only with AVX-512.
+///
+axm (vadd, vsub, vmul, vadds, vaddus, vsubs, vsubus, vand, vor, vxor, vandn, vmins, vminu, vmaxs, vmaxu):
+    {n s: Nat} → «2; «n; Idx s»» → «ivec (n, s); Idx s»;
+///
+/// ### Shifts
+///
+/// `psll`, `psrl`, and `psra` of each lane by the same immediate `c`; none has an 8-bit form, and `psra` a 64-bit one only with AVX-512.
+///
+axm (vshl, vshr, vsar): {n s: Nat} → [«n; Idx s», Idx s] → «ivec (n, s); Idx s»;
+///
+/// `vshlv`, `vshrv`, and `vsarv` shift each lane by its own count (`vpsllv`, `vpsrlv`, `vpsrav`): AVX2 has them for lanes of 32 and 64 bits except `vpsravq`, AVX-512 for all but bytes.
+///
+axm (vshlv, vshrv, vsarv): {n s: Nat} → «2; «n; Idx s»» → «ivec (n, s); Idx s»;
+///
+/// `vshlx`, `vshrx`, and `vsarx` shift each lane by the count in the low 64 bits of the second operand (`psll`, `psrl`, `psra` with a register).
+///
+axm (vshlx, vshrx, vsarx): {n s: Nat} → «2; «n; Idx s»» → «ivec (n, s); Idx s»;
+///
+/// ### Lanes
+///
+/// Each keeps the type of the whole vector, as an `«2; I64»` would be no vector.
+/// `vlane0 v` is lane 0 of `v` in a general-purpose register (`movd`/`movq`), and `vextract (v, i)` lane `i` of the low 128 bits (`pextrb`, …, `pextrq`).
+/// `vmovd n x` is the vector whose lane 0 is `x` and whose other lanes are zero (`movd`/`movq`), and `vinsert (v, x, i)` replaces lane `i` of the low 128 bits by `x` (`pinsrb`, …, `pinsrq`), which zeroes the bits above 128 under VEX.
+/// `iextract (v, k)` moves the `k`-th 128 bits of `v` to its low 128 bits (`vextracti128`/`vextracti32x4`), `iinsert (v, x, k)` replaces the `k`-th 128 bits of `v` by the low ones of `x` (`vinserti128`/`vinserti32x4`), and `ibcast v` puts lane 0 of `v` into each lane (`vpbroadcastb`, …).
+///
+axm vlane0: {n s: Nat} → «n; Idx s» → Idx (ivok (n, s) s);
+axm vextract: {n s: Nat} → [«n; Idx s», I8] → Idx (ivok (n, s) s);
+axm vmovd: [n: Nat] → {s: Nat} → Idx s → «ivec (n, s); Idx s»;
+axm vinsert: {n s: Nat} → [«n; Idx s», Idx s, I8] → «ivec (n, s); Idx s»;
+axm iextract: {n s: Nat} → [«n; Idx s», I8] → «ivec (n, s); Idx s»;
+axm iinsert: {n s: Nat} → [«n; Idx s», «n; Idx s», I8] → «ivec (n, s); Idx s»;
+axm ibcast: {n s: Nat} → «n; Idx s» → «ivec (n, s); Idx s»;
+///
+/// ### Comparisons
+///
+/// `pcmpeq (a, b)` and `pcmpgt (a, b)` compare the lanes of `a` and `b` for equality and for signed greater into a `mach.Pred` of their width (`pcmpeqb`, …, `pcmpgtq`).
+/// `vflip v` flips the sign bit of each lane, so that a signed comparison of flipped lanes is an unsigned one, and `pnot p` complements a predicate; both `pxor` a constant from the pool.
+/// `iblendv (x, y, p)` is `y` where `p` holds and `x` elsewhere (`vpblendvb`, VEX only), and `packss (a, b)` packs the lanes of two predicates of 16 bits into bytes within each 128 bits (`packsswb`).
+/// With AVX-512, `kicmp (a, b, c)` and `kicmpu (a, b, c)` compare signed and unsigned lanes under the `vpcmp` predicate `c` into a mask, and `iblendm (x, y, p)` blends by one (`vpblendmb`, …).
+///
+axm (pcmpeq, pcmpgt): {n s: Nat} → «2; «n; Idx s»» → mach.Pred (lbits s) (ivec (n, s));
+axm vflip: {n s: Nat} → «n; Idx s» → «ivec (n, s); Idx s»;
+axm pnot: {w n: Nat} → mach.Pred w n → mach.Pred w n;
+axm iblendv: {n s: Nat} → [«n; Idx s», «n; Idx s», mach.Pred (lbits s) n] → «ivec (n, s); Idx s»;
+axm packss: {n: Nat} → «2; mach.Pred 16 n» → mach.Pred 8 (core.nat.add (n, n));
+axm (kicmp, kicmpu): {n s: Nat} → [«n; Idx s», «n; Idx s», I8] → mach.Pred 1 (ivec (n, s));
+axm iblendm: {n s: Nat} → [«n; Idx s», «n; Idx s», mach.Pred 1 n] → «ivec (n, s); Idx s»;
 ///
 /// ## Phases
 ///

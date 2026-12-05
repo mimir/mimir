@@ -1,0 +1,113 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 98
+// RUN: %t.ll.exe 1 ; test $? -eq 115
+// RUN: %t.ll.exe 1 2 ; test $? -eq 113
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: %FileCheck %s --check-prefix=YMM < %t.s
+// RUN: %mim -p opt %s -p x86 -X x86:vec=128 -X x86:o=%t128.s
+// RUN: %FileCheck %s --check-prefix=SSE < %t128.s
+// RUN: %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:o=%t512.s
+// RUN: %FileCheck %s --check-prefix=ZMM < %t512.s
+// RUN: clang %t128.s -o %t128
+// RUN: %t128 ; test $? -eq 98
+// RUN: %t128 1 ; test $? -eq 115
+// RUN: %t128 1 2 ; test $? -eq 113
+// RUN: %if avx2 %{ clang %t.s -o %t %}
+// RUN: %if avx2 %{ %t ; test $? -eq 98 %}
+// RUN: %if avx2 %{ %t 1 ; test $? -eq 115 %}
+// RUN: %if avx2 %{ %t 1 2 ; test $? -eq 113 %}
+// RUN: %if avx512 %{ clang %t512.s -o %t512 %}
+// RUN: %if avx512 %{ %t512 ; test $? -eq 98 %}
+// RUN: %if avx512 %{ %t512 1 ; test $? -eq 115 %}
+// RUN: %if avx512 %{ %t512 1 2 ; test $? -eq 113 %}
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+use math.ops.none;
+
+let lt = math.cmp.l math.mode.none;
+let gt = math.cmp.g math.mode.none;
+let F  = math.F32;
+let D  = math.F64;
+
+/// `c` and `g` are predicates of 32 and 64 bits that meet in `h`, `s` one of `«8; F64»` that splits, and `r` blends by scalar `Bool`s.
+/// `zo` has 512 bits: a `k` mask on `znver4`, else split; on `znver4`, every predicate is a `k` mask.
+/// `wide` blends `f64` lanes by predicates of `f32` comparisons and `narrow` the converse, which `pwiden`/`pnarrow` convert.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x      = math.conv.s2f math.f32 argc;
+    let y      = math.conv.s2f math.f64 argc;
+    let v      = (x, 2.0:F, 3.0:F, 0.5:F);
+    let d      = (y, 2.0:D, 3.0:D, 0.5:D);
+    let e      = (y, 2.0:D, 3.0:D, 0.5:D, 1.5:D, y, 2.5:D, 4.0:D);
+    let c      = vec.zip lt (v, ‹4; 1.5:F›);
+    let g      = vec.zip gt (d, ‹4; 0.75:D›);
+    let h      = vec.zip (core.bit2.and 0) (c, g);
+    let s      = vec.zip lt (e, ‹8; 2.5:D›);
+    let bs     = (core.icmp.sg (argc, 1I32), core.icmp.sg (argc, 2I32), tt, core.icmp.e (argc, 2I32));
+    let r      = vec.select (bs, v, ‹4; 9.0:F›);
+    let rs     = math.conv.f2s i32 (r#0_4 + r#1_4 + r#2_4 + r#3_4);
+    let u      = vec.unbits 4 (core.conv.u i8 (core.wrap.mul 0 (argc, 5I32)));
+    let w      = vec.select (u, d, ‹4; 7.0:D›);
+    let ws     = math.conv.f2s i32 (w#0_4 + w#1_4 + w#2_4 + w#3_4);
+    let any    = vec.scan.exists (lm (b: Bool): Bool = b) s;
+    let all    = vec.scan.for_all (lm (b: Bool): Bool = b) g;
+    let dyn    = c#(core.conv.u 4 argc);
+    ret (m, p) = mem.mslot («4; Bool», 0) $ (m, 4);
+    let m      = mem.store (m, p, h);
+    let (m, q) = mem.load (m, p);
+    let lanes  = core.wrap.add 0 (core.conv.u i32 q#0_4, core.conv.u i32 q#3_4);
+    let hb     = core.conv.u i32 (vec.bits i8 h);
+    let sb     = core.conv.u i32 (vec.bits i8 s);
+    let flags  = core.wrap.add 0 (core.wrap.add 0 (core.conv.u i32 any, core.conv.u i32 all), core.conv.u i32 dyn);
+    let z      = (x, 1.0:F, 2.0:F, 3.0:F, 4.0:F, 5.0:F, 6.0:F, 7.0:F, 8.0:F, x, 0.5:F, 1.5:F, 2.5:F, 3.5:F, 7.5:F, 9.0:F);
+    let zo     = vec.zip (core.bit2.or 0) (vec.zip lt (z, ‹16; 2.5:F›), vec.zip gt (z, ‹16; 6.5:F›));
+    let zs     = math.conv.f2s i32 (vec.fold.l (lm (a b: F): F = a + b) (0.0:F, vec.select (zo, z, ‹16; 0.0:F›)));
+    let zb     = vec.bits i32 zo;
+    let f8     = (x, 1.0:F, 2.0:F, 3.0:F, 4.0:F, 5.0:F, 6.0:F, 7.0:F);
+    let c8     = vec.zip lt (f8, ‹8; 3.5:F›);
+    let zd     = (y, 1.0:D, 2.0:D, 3.0:D, 4.0:D, 5.0:D, 6.0:D, 7.0:D, 8.0:D, y, 0.5:D, 1.5:D, 2.5:D, 3.5:D, 7.5:D, 9.0:D);
+    let fsum   = lm (a b: F): F = a + b;
+    let dsum   = lm (a b: D): D = a + b;
+    let wide   = vec.fold.l dsum (0.0:D, vec.select (c, d, ‹4; 7.0:D›))
+               + vec.fold.l dsum (0.0:D, vec.select (c8, vec.zip (math.arith.add 0) (e, e), ‹8; 0.0:D›))
+               + vec.fold.l dsum (0.0:D, vec.select (zo, zd, ‹16; 0.25:D›));
+    let narrow = vec.fold.l fsum (0.0:F, vec.select (s, f8, ‹8; 0.5:F›))
+               + vec.fold.l fsum (0.0:F, vec.select (vec.zip gt (zd, ‹16; 4.5:D›), z, ‹16; 0.75:F›));
+    let conv   = core.wrap.add 0 (math.conv.f2s i32 (math.conv.f2f math.f64 narrow + wide), 0I32);
+    let sum    = core.wrap.add 0 (core.wrap.add 0 (core.wrap.add 0 (rs, ws), core.wrap.add 0 (hb, sb)), core.wrap.add 0 (flags, lanes));
+    return (m, core.wrap.add 0 (core.wrap.add 0 (sum, conv), core.wrap.add 0 (zs, zb)));
+
+// YMM-DAG: vmovmskps %xmm{{[0-9]+}}, %{{[re][a-z0-9]+}}
+// YMM-DAG: vmovmskpd %ymm{{[0-9]+}}, %{{[re][a-z0-9]+}}
+// YMM-DAG: vcmppd $1, %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %ymm{{[0-9]+}}
+// YMM-DAG: vorps %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %ymm{{[0-9]+}}
+// YMM-DAG: vblendvps %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %ymm{{[0-9]+}}
+// YMM-DAG: vpmovsxdq %xmm{{[0-9]+}}, %ymm{{[0-9]+}}
+// YMM-DAG: vpermpd $216, %ymm{{[0-9]+}}, %ymm{{[0-9]+}}
+// YMM-DAG: vpcmpeqq {{.*}}pool{{[0-9]+}}(%rip), %ymm{{[0-9]+}}, %ymm{{[0-9]+}}
+// SSE-DAG: cmppd $1, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// SSE-DAG: movmskpd %xmm{{[0-9]+}}, %{{[re][a-z0-9]+}}
+// SSE-DAG: andnps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// SSE-DAG: andnpd %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// SSE-DAG: pmovsxdq %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// SSE-DAG: shufps $136, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// SSE-DAG: pcmpeqq {{.*}}pool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}
+// SSE-NOT: blendv
+// ZMM-DAG: vcmppd $1, %zmm{{[0-9]+}}, %zmm{{[0-9]+}}, %k{{[1-7]}}
+// ZMM-DAG: vcmpps $1, %zmm{{[0-9]+}}, %zmm{{[0-9]+}}, %k{{[1-7]}}
+// ZMM-DAG: korw %k{{[1-7]}}, %k{{[1-7]}}, %k{{[1-7]}}
+// ZMM-DAG: kmovb %k{{[1-7]}}, %{{[re][a-z0-9]+}}
+// ZMM-DAG: kmovw %k{{[1-7]}}, %{{[re][a-z0-9]+}}
+// ZMM-DAG: vcmpps $1, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}, %k{{[1-7]}}
+// ZMM-DAG: vcmppd $1, %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %k{{[1-7]}}
+// ZMM-DAG: kandb %k{{[1-7]}}, %k{{[1-7]}}, %k{{[1-7]}}
+// ZMM-DAG: kmovb %{{[re][a-z0-9]+}}, %k{{[1-7]}}
+// ZMM-DAG: vblendmpd %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %ymm{{[0-9]+}} {%k{{[1-7]}}}
+// ZMM-DAG: vblendmps %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %ymm{{[0-9]+}} {%k{{[1-7]}}}
+// ZMM-DAG: vblendmps %zmm{{[0-9]+}}, %zmm{{[0-9]+}}, %zmm{{[0-9]+}} {%k{{[1-7]}}}
+// ZMM-DAG: kshiftrw $8, %k{{[1-7]}}, %k{{[1-7]}}
+// ZMM-DAG: kunpckbw %k{{[1-7]}}, %k{{[1-7]}}, %k{{[1-7]}}

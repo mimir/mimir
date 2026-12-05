@@ -1,0 +1,67 @@
+// RUN: %mim %s
+plugin core;
+plugin refly;
+
+/// Literals clamp to the range of their `Idx s`.
+let _ = refly.struc.e (core.sat.add core.sign.u (250I8,  10I8),  255I8);
+let _ = refly.struc.e (core.sat.add core.sign.u ( 25I8,  10I8),   35I8);
+let _ = refly.struc.e (core.sat.sub core.sign.u ( 10I8,  25I8),    0I8);
+let _ = refly.struc.e (core.sat.add core.sign.s (120I8,  10I8),  127I8);
+let _ = refly.struc.e (core.sat.add core.sign.s (-120I8, -10I8), -128I8);
+let _ = refly.struc.e (core.sat.sub core.sign.s (-120I8,  10I8), -128I8);
+let _ = refly.struc.e (core.sat.sub core.sign.s ( 120I8, -10I8),  127I8);
+let _ = refly.struc.e (core.sat.mul core.sign.s ( 20I8,  -7I8), -128I8);
+let _ = refly.struc.e (core.sat.mul core.sign.u ( 20I8,  13I8),  255I8);
+let _ = refly.struc.e (core.sat.shl core.sign.s (-3I8,  6I8), -128I8);
+let _ = refly.struc.e (core.sat.shl core.sign.u ( 3I8,  7I8),  255I8);
+let _ = refly.struc.e (core.sat.shl core.sign.u ( 3I8,  5I8),   96I8);
+/// The odd `Idx 10` clamps to `0..9` and `-5..4`.
+let _ = refly.struc.e (core.sat.add core.sign.u (7_10, 5_10), 9_10);
+let _ = refly.struc.e (core.sat.add core.sign.s (3_10, 3_10), 4_10);
+
+/// The idioms fuse into the saturating operation.
+lam usat_add (x y: I8): I8 = core.wrap.add 0 (core.extrema.umin (x, core.bit1.neg 0 y), y);
+lam usat_add_xor (x y: I8): I8 = core.wrap.add 0 (y, core.extrema.umin (core.bit2.xor 0 (y, 255I8), x));
+lam usat_add_lit (x: I8): I8 = core.wrap.add 0 (core.extrema.umin (x, 200I8), 55I8);
+lam usat_sub (x y: I8): I8 = core.wrap.sub 0 (core.extrema.umax (x, y), y);
+lam usat_sub_lit (x: I8): I8 = core.wrap.sub 0 (core.extrema.umax (x, 55I8), 55I8);
+lam usat_wide (x y: I8): I8 = core.conv.u i8 (core.extrema.umin (core.wrap.add 0 (core.conv.u i32 x, core.conv.u i32 y), 255I32));
+lam usat_wide_sub (x y: I16): I16 =
+    core.conv.u i16 (core.extrema.smin (core.extrema.smax (core.wrap.sub 0 (core.conv.u i32 x, core.conv.u i32 y), 0I32), 65535I32));
+lam ssat_wide (x y: I8): I8 =
+    core.conv.s i8 (core.extrema.smin (core.extrema.smax (core.wrap.add 0 (core.conv.s i16 x, core.conv.s i16 y), -128I16), 127I16));
+lam ssat_wide_rev (x y: I8): I8 =
+    core.conv.u i8 (core.extrema.smax (core.extrema.smin (core.wrap.sub 0 (core.conv.s i16 x, core.conv.s i16 y), 127I16), -128I16));
+lam ssat_wide_mul (x y: I16): I16 =
+    core.conv.s i16 (core.extrema.smin (core.extrema.smax (core.wrap.mul 0 (core.conv.s i32 x, core.conv.s i32 y), -32768I32), 32767I32));
+lam ssat_wide_lit (x: I8): I8 =
+    core.conv.s i8 (core.extrema.smin (core.extrema.smax (core.wrap.add 0 (core.conv.s i32 x, -100I32), -128I32), 127I32));
+
+let _ = refly.struc.e (usat_add,      lm (x y: I8): I8 = core.sat.add core.sign.u (x, y));
+let _ = refly.struc.e (usat_add_xor,  lm (x y: I8): I8 = core.sat.add core.sign.u (x, y));
+let _ = refly.struc.e (usat_add_lit,  lm (x: I8): I8 = core.sat.add core.sign.u (x, 55I8));
+let _ = refly.struc.e (usat_sub,      lm (x y: I8): I8 = core.sat.sub core.sign.u (x, y));
+let _ = refly.struc.e (usat_sub_lit,  lm (x: I8): I8 = core.sat.sub core.sign.u (x, 55I8));
+let _ = refly.struc.e (usat_wide,     lm (x y: I8): I8 = core.sat.add core.sign.u (x, y));
+let _ = refly.struc.e (usat_wide_sub, lm (x y: I16): I16 = core.sat.sub core.sign.u (x, y));
+let _ = refly.struc.e (ssat_wide,     lm (x y: I8): I8 = core.sat.add core.sign.s (x, y));
+let _ = refly.struc.e (ssat_wide_rev, lm (x y: I8): I8 = core.sat.sub core.sign.s (x, y));
+let _ = refly.struc.e (ssat_wide_mul, lm (x y: I16): I16 = core.sat.mul core.sign.s (x, y));
+let _ = refly.struc.e (ssat_wide_lit, lm (x: I8): I8 = core.sat.add core.sign.s (x, -100I8));
+
+/// A clamp that is too narrow, a sum that may wrap, the wrong extension, or a signed saturating difference does not fuse.
+lam narrow_clamp (x y: I8): I8 = core.conv.u i8 (core.extrema.umin (core.wrap.add 0 (core.conv.u i32 x, core.conv.u i32 y), 254I32));
+lam wraps (x y: I8): I8 = core.conv.u i8 (core.extrema.umin (core.wrap.mul 0 (core.conv.u 512 x, core.conv.u 512 y), 255_512));
+lam mixed (x y: I8): I8 =
+    core.conv.s i8 (core.extrema.smin (core.extrema.smax (core.wrap.add 0 (core.conv.u i16 x, core.conv.s i16 y), -128I16), 127I16));
+lam umin_sub (x y: I8): I8 = core.conv.u i8 (core.extrema.umin (core.wrap.sub 0 (core.conv.u i32 x, core.conv.u i32 y), 255I32));
+let _ = refly.struc.ne (narrow_clamp, lm (x y: I8): I8 = core.sat.add core.sign.u (x, y));
+let _ = refly.struc.ne (wraps,        lm (x y: I8): I8 = core.sat.mul core.sign.u (x, y));
+let _ = refly.struc.ne (mixed,        lm (x y: I8): I8 = core.sat.add core.sign.s (x, y));
+lam ssat_umax (x: I8): I8 = core.sat.sub core.sign.s (core.extrema.umax (x, 100I8), 100I8);
+let _ = refly.struc.ne (umin_sub,     lm (x y: I8): I8 = core.sat.sub core.sign.u (x, y));
+let _ = refly.struc.ne (ssat_umax,    lm (x: I8): I8 = core.sat.sub core.sign.u (x, 100I8));
+
+/// A `core.sat` does not reassociate with a `core.wrap`.
+lam nested (x: I8): I8 = core.wrap.add 0 (core.sat.add core.sign.u (x, 200I8), 100I8);
+let _ = refly.struc.ne (nested, lm (x: I8): I8 = core.wrap.add 0 (x, 44I8));

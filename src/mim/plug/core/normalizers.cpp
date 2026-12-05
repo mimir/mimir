@@ -195,6 +195,28 @@ constexpr bool fold_icmp_idx(u128 size, u128 a, u128 b) {
     return (std::to_underlying(id) & rel) != 0;
 }
 
+/// The bound that core.sat @p id clamps `a op b` to if it overflows, or none if it does not.
+template<sat id>
+std::optional<u128> idx_sat(u128 size, u128 a, u128 b, bool ssat) {
+    auto sa = idx_sign(size, a), sb = idx_sign(size, b);
+    auto clamp_s = [&](bool neg) { return neg ? idx_signed_min(size) : idx_signed_max(size); };
+    if constexpr (id == sat::add) {
+        if (ssat) return idx_add_nsw(size, a, b) ? std::optional(clamp_s(sa)) : std::nullopt;
+        return idx_add_nuw(size, a, b) ? std::optional(idx_unsigned_max(size)) : std::nullopt;
+    } else if constexpr (id == sat::sub) {
+        if (ssat) return idx_sub_nsw(size, a, b) ? std::optional(clamp_s(sa)) : std::nullopt;
+        return idx_sub_nuw(size, a, b) ? std::optional(u128(0)) : std::nullopt;
+    } else if constexpr (id == sat::mul) {
+        if (ssat) return idx_mul_nsw(size, a, b) ? std::optional(clamp_s(sa != sb)) : std::nullopt;
+        return idx_mul_nuw(size, a, b) ? std::optional(idx_unsigned_max(size)) : std::nullopt;
+    } else {
+        auto k = idx_shift_amount(size, b);
+        if (!k) return {};
+        if (ssat) return a != 0 && idx_shl_nsw(size, a, *k) ? std::optional(clamp_s(sa)) : std::nullopt;
+        return idx_shl_nuw(size, a, *k) ? std::optional(idx_unsigned_max(size)) : std::nullopt;
+    }
+}
+
 template<class Id, Id id>
 std::optional<u128> fold_idx(u128 size, u128 a, u128 b, [[maybe_unused]] bool nsw, [[maybe_unused]] bool nuw) {
     // Pre: a, b already in range for Idx size.
@@ -703,6 +725,15 @@ const Def* normalize_bit1(const Def* type, const Def* c, const Def* a) {
         if (auto la = Lit::isa(a)) return world.lit_idx_mod(*ls, ~*la);
     }
 
+    if constexpr (id == bit1::neg) {
+        if (auto n = Axm::isa(bit1::neg, a)) return n->arg();
+        if (auto cmp = Axm::isa<icmp>(a)) return world.call(negate(cmp.id()), cmp->arg());
+        if (auto cmp = Axm::isa<math::cmp>(a)) {
+            auto neg = Annex::id<math::cmp>(Annex::base<math::cmp>() | (cmp.sub() ^ 0b1111));
+            return world.call(neg, cmp->decurry()->decurry()->arg(), cmp->arg());
+        }
+    }
+
     return {};
 }
 
@@ -752,12 +783,27 @@ const Def* normalize_bit2(const Def* type, const Def* c, const Def* arg) {
         }
     }
 
-    // TODO rewrite using bit2
+    // A complement is a `bit1.neg` around `and`, `or`, or `xor`, which takes it out of its operands.
+    auto neg = [&](const Def* x) { return world.call(bit1::neg, mode, x); };
+    auto op  = [&](bit2 o, const Def* x, const Def* y) { return world.call(o, mode, Defs{x, y}); };
+    switch (id) {
+        case bit2::nand: return neg(op(bit2::and_, a, b));
+        case bit2:: nor: return neg(op(bit2:: or_, a, b));
+        case bit2::nxor: return neg(op(bit2::xor_, a, b));
+        case bit2:: iff: return op(bit2::or_,  neg(a), b);
+        case bit2::niff: return op(bit2::and_, a, neg(b));
+        case bit2::xor_:
+            if (auto n = Axm::isa(bit1::neg, a)) return neg(op(bit2::xor_, n->arg(), b));
+            if (auto n = Axm::isa(bit1::neg, b)) return neg(op(bit2::xor_, a, n->arg()));
+            break;
+        default: break;
+    }
+
     auto unary = [&](bool x, bool y, const Def* a) -> const Def* {
         if (!x && !y) return world.lit(type, 0);
         if ( x &&  y) return ls ? world.lit(type, *ls-1_u64) : nullptr;
         if (!x &&  y) return a;
-        if ( x && !y && id != bit2::xor_) return world.call(bit1::neg, mode, a);
+        if ( x && !y) return neg(a);
         return nullptr;
     };
     // clang-format on
@@ -827,17 +873,138 @@ const Def* normalize_shr(const Def* type, const Def* c, const Def* arg) {
     return world.raw_app(type, callee, {a, b});
 }
 
-template<wrap id>
-const Def* normalize_wrap(const Def* type, const Def* c, const Def* arg) {
-    auto& world = type->world();
-    auto callee = c->as<App>();
-    auto [a, b] = arg->projs<2>();
-    auto mode   = callee->decurry()->arg();
-    auto s      = Idx::isa(a->type());
-    auto ls     = Lit::isa(s);
-    auto width  = ls.transform(idx_shift_width);
+/// @name Saturation
+/// Idioms that clamp an operation to a range, which become core.sat.
+///@{
+/// Is @p n `s - 1 - y`, i.e. `~y` for a power of two `s`, in the `Idx s` of @p y?
+bool is_max_minus(const Def* n, const Def* y) {
+    auto s = Idx::isa_lit(y->type());
+    if (!s || *s < 2) return false;
+    if (auto ln = Lit::isa(n), ly = Lit::isa(y); ln && ly) return *ln == *s - 1 - *ly;
+    if (!fe::has_single_bit(*s)) return false;
+    if (auto neg = Axm::isa(bit1::neg, n)) return neg->arg() == y;
+    if (auto x = Axm::isa(bit2::xor_, n)) {
+        auto [p, q] = x->args<2>();
+        return p == y && Lit::isa(q) == *s - 1;
+    }
+    return false;
+}
 
-    if (auto result = fold<wrap, id>(world, type, a, b, mode)) return result;
+/// `umin(x, ~y) + y`, as LLVM canonicalizes `uadd.sat`, or `umax(x, l) + (0 - l)`, what `umax(x, l) - l` normalizes to.
+const Def* fuse_sat_add(const Def* a, const Def* b) {
+    auto& w = a->world();
+    for (auto [u, y] : {std::pair{a, b}, std::pair{b, a}}) {
+        if (auto mn = Axm::isa(extrema::umin, u)) {
+            auto [p, q] = mn->args<2>();
+            if (is_max_minus(q, y)) return w.call(sat::add, w.lit_ff(), Defs{p, y});
+            if (is_max_minus(p, y)) return w.call(sat::add, w.lit_ff(), Defs{q, y});
+        }
+        if (auto mx = Axm::isa(extrema::umax, u)) {
+            auto [p, q] = mx->args<2>();
+            auto s      = Idx::isa_lit(y->type());
+            if (auto lq = Lit::isa(q), ly = Lit::isa(y); s && lq && ly && *ly == idx_sub(*s, 0, *lq))
+                return w.call(sat::sub, w.lit_ff(), Defs{p, q});
+        }
+    }
+    return nullptr;
+}
+
+/// `umax(x, y) - y`.
+const Def* fuse_sat_sub(const Def* a, const Def* b) {
+    if (auto mx = Axm::isa(extrema::umax, a)) {
+        auto [p, q] = mx->args<2>();
+        auto& w     = a->world();
+        if (q == b) return w.call(sat::sub, w.lit_ff(), Defs{p, b});
+        if (p == b) return w.call(sat::sub, w.lit_ff(), Defs{q, b});
+    }
+    return nullptr;
+}
+
+/// The `x: Idx d` of `conv.s D x` (@p sign) or `conv.u D x`, or a literal @p e of `Idx D` that `Idx d` holds as well.
+const Def* narrow_operand(const Def* e, nat_t d, bool sign) {
+    auto& w = e->world();
+    if (auto c = Axm::isa<conv>(e); c && (c.id() == conv::s) == sign && Idx::isa_lit(c->arg()->type()) == d)
+        return c->arg();
+    auto l = Lit::isa(e);
+    auto D = Idx::isa_lit(e->type());
+    if (!l || !D) return nullptr;
+    if (!sign) return *l < d ? w.lit_idx(d, *l) : nullptr;
+    auto v = idx_sext(*D, *l);
+    if (v.mag <= (v.neg ? idx_signed_min_abs(d) : idx_signed_max(d))) return w.lit_idx(d, idx_from_signed(d, v));
+    return nullptr;
+}
+
+/// The signed literal @p def of `Idx D`, if it is one.
+std::optional<SInt> slit(const Def* def) {
+    auto l = Lit::isa(def);
+    auto D = Idx::isa_lit(def->type());
+    if (l && D) return idx_sext(*D, *l);
+    return {};
+}
+
+/// Is @p a the signed value @p b?
+constexpr bool is(std::optional<SInt> a, SInt b) { return a && a->mag == b.mag && (a->neg == b.neg || b.mag == 0); }
+
+/// `x` clamped to the range of `Idx d` and converted to it, where `x = a op b` is computed exactly in a wider `Idx D`
+/// on the extended `a` and `b`, becomes core.sat `a op b` in `Idx d`: e.g. `conv.u d (umin(conv.u D a + conv.u D
+/// b, d - 1))` and `conv.s d (smin(smax(conv.s D a + conv.s D b, -d/2), d/2 - 1))`.
+const Def* fuse_sat_conv(nat_t d, const Def* x) {
+    auto& w  = x->world();
+    auto D   = Idx::isa_lit(x->type());
+    auto bwd = Idx::size2bitwidth(d);
+    if (!D || d < 2 || *D <= d) return nullptr;
+
+    // The clamped value `e` and its signed bounds; `umin(e, h)` has the bound 0 below since `e` is no negative sum.
+    const Def* e = nullptr;
+    std::optional<SInt> lo, hi;
+    bool umin  = false;
+    auto bound = [&](const Def* def, bool smin) -> const Def* {
+        auto op = Axm::isa<extrema>(def);
+        if (!op || (op.id() != extrema::smin && op.id() != extrema::smax)) return nullptr;
+        auto [y, l] = op->args<2>();
+        auto v      = slit(l);
+        if (!v || (op.id() == extrema::smin) != smin) return nullptr;
+        (smin ? hi : lo) = v;
+        return y;
+    };
+    if (auto mn = Axm::isa(extrema::umin, x)) {
+        auto [y, l] = mn->args<2>();
+        if (auto lh = Lit::isa(l)) e = y, hi = SInt{false, *lh}, umin = true;
+    } else if (auto y = bound(x, true)) {
+        e = bound(y, false);
+    } else if (auto y = bound(x, false)) {
+        e = bound(y, true);
+        if (!e) e = y;
+    }
+    if (!e) return nullptr;
+
+    auto op = Axm::isa<wrap>(e);
+    if (!op || op.id() == wrap::shl) return nullptr;
+    auto bwD = Idx::size2bitwidth(*D);
+    if (op.id() == wrap::mul ? bwD < 2 * bwd : bwD <= bwd) return nullptr;
+
+    auto umax = SInt{false, idx_unsigned_max(d)};
+    for (bool sign : {true, false}) {
+        auto [p, q] = op->args<2>();
+        auto a      = narrow_operand(p, d, sign);
+        auto b      = narrow_operand(q, d, sign);
+        if (!a || !b) continue;
+        if (sign) {
+            if (umin || !is(lo, {true, idx_signed_min_abs(d)}) || !is(hi, {false, idx_signed_max(d)})) continue;
+            return w.call(saturating(op.id()), w.lit_tt(), Defs{a, b});
+        }
+        // `umin` sees a difference below zero as a large value.
+        if (umin ? op.id() == wrap::sub || !is(hi, umax) : !is(lo, {false, 0}) || (hi && !is(hi, umax))) continue;
+        return w.call(saturating(op.id()), w.lit_ff(), Defs{a, b});
+    }
+    return nullptr;
+}
+///@}
+
+/// `a op b` of core.wrap or core.sat @p id where a literal operand or `a == b` alone determines it.
+template<wrap id>
+const Def* trivial(World& world, const Def* type, const Def* a, const Def* b) {
+    auto width = Lit::isa(Idx::isa(type)).transform(idx_shift_width);
 
     // clang-format off
     if (auto la = Lit::isa(a)) {
@@ -869,26 +1036,73 @@ const Def* normalize_wrap(const Def* type, const Def* c, const Def* arg) {
         }
 
         if (*lb == 1 && id == wrap::mul) return a; // a * 1 -> a
-
-        if (auto lm = Lit::isa(mode); lm && ls && *lm == 0 && id == wrap::sub)
-            return world.call(wrap::add, mode, Defs{a, world.lit_idx(*ls, idx_sub(*ls, 0, *lb))}); // a - lb -> a + (0 - lb)
-        else if (id == wrap::shl && width && *lb >= *width)
-            return world.bot(type);
+        if (id == wrap::shl && width && *lb >= *width) return world.bot(type);
     }
 
-    if (a == b) {
-        switch (id) {
-            case wrap::add:
-                if (ls && (*ls == 0 || *ls > 2)) return world.call(wrap::mul, mode, Defs{a, world.lit(type, 2)}); // a + a -> a * 2
-                break;
-            case wrap::sub: return world.lit(type, 0);                                       // a - a -> 0
-            case wrap::mul: break;
-            case wrap::shl: break;
-        }
-    }
+    if (a == b && id == wrap::sub) return world.lit(type, 0); // a - a -> 0
     // clang-format on
 
+    return nullptr;
+}
+
+template<wrap id>
+const Def* normalize_wrap(const Def* type, const Def* c, const Def* arg) {
+    auto& world = type->world();
+    auto callee = c->as<App>();
+    auto [a, b] = arg->projs<2>();
+    auto mode   = callee->decurry()->arg();
+    auto ls     = Lit::isa(Idx::isa(a->type()));
+    auto width  = ls.transform(idx_shift_width);
+
+    if (auto result = fold<wrap, id>(world, type, a, b, mode)) return result;
+    if (auto res = trivial<id>(world, type, a, b)) return res;
+
+    if (auto lb = Lit::isa(b)) {
+        if (auto lm = Lit::isa(mode); lm && ls && *lm == 0 && id == wrap::sub)
+            return world.call(wrap::add, mode,
+                              Defs{a, world.lit_idx(*ls, idx_sub(*ls, 0, *lb))}); // a - lb -> a + (0 - lb)
+
+        // `a << k` is `a * 2^k` unless `2^k` is negative under `nsw`; a backend picks the shift.
+        if (auto lm = Lit::isa<Mode>(mode); id == wrap::shl && lm && width && *lb < *width)
+            if (auto k = idx_pow2(int(*lb)); !fe::has_flag(*lm, Mode::nsw) || k <= idx_signed_max(*ls))
+                return world.call(wrap::mul, mode, Defs{a, world.lit(type, k)});
+    }
+
+    if (a == b && id == wrap::add && ls && (*ls == 0 || *ls > 2))
+        return world.call(wrap::mul, mode, Defs{a, world.lit(type, 2)}); // a + a -> a * 2
+
+    if (id == wrap::add)
+        if (auto res = fuse_sat_add(a, b)) return res;
+    if (id == wrap::sub)
+        if (auto res = fuse_sat_sub(a, b)) return res;
     if (auto res = reassociate<wrap>(id, world, a, b)) return res;
+
+    return world.raw_app(type, callee, {a, b});
+}
+
+template<sat id>
+const Def* normalize_sat(const Def* type, const Def* c, const Def* arg) {
+    constexpr auto wid = wrapping(id);
+    auto& world        = type->world();
+    auto callee        = c->as<App>();
+    auto [a, b]        = arg->projs<2>();
+    auto sign          = callee->decurry()->arg();
+    auto ls            = Lit::isa(Idx::isa(type));
+
+    if (a->isa<Bot>() || b->isa<Bot>()) return world.bot(type);
+    auto la = Lit::isa(a), lb = Lit::isa(b);
+    if (auto lsign = Lit::isa<bool>(sign); la && lb && lsign && ls) {
+        if (*ls == 1) return world.lit(type, 0);
+        auto res = idx_sat<id>(*ls, *la, *lb, *lsign).or_else([&] {
+            return fold_idx<wrap, wid>(*ls, *la, *lb, false, false);
+        });
+        return res ? world.lit(type, *res) : world.bot(type);
+    }
+
+    if (is_commutative(id) && Def::commute(a, b)) std::swap(a, b);
+    if (auto res = trivial<wid>(world, type, a, b)) return res;
+    if (a == b && id == sat::add && ls && (*ls == 0 || *ls > 2))
+        return world.call(sat::mul, sign, Defs{a, world.lit(type, 2)}); // a + a -> a * 2
 
     return world.raw_app(type, callee, {a, b});
 }
@@ -917,6 +1131,12 @@ const Def* normalize_div(const Def* full_type, const Def*, const Def* arg) {
                 case div::srem: return make_res(world.lit(type, 0)); // a % 1 -> 0
                 case div::urem: return make_res(world.lit(type, 0)); // a % 1 -> 0
             }
+        }
+
+        if (fe::has_single_bit(*lb)) {
+            if (id == div::udiv)
+                return make_res(world.call(shr::l, Defs{a, world.lit(type, std::countr_zero(u64(*lb)))}));
+            if (id == div::urem) return make_res(world.call(bit2::and_, Mode::none, Defs{a, world.lit(type, *lb - 1)}));
         }
     }
 
@@ -952,6 +1172,11 @@ const Def* normalize_conv(const Def* dst_t, const Def*, const Def* x) {
     // its zero-width arithmetic out of the backend (a 1-extent loop dim would otherwise emit i0).
     if (ld && *ld == 1) return world.lit(d_t, 0);
     if (ls && *ls == 1) return world.lit(d_t, 0);
+    if (ld)
+        if (auto res = fuse_sat_conv(*ld, x)) return res;
+    // A truncation into a divisor of the source size keeps the same residue, signed or not.
+    if constexpr (id == conv::s)
+        if (ls && ld && *ld < *ls && *ls % *ld == 0) return world.call(conv::u, d, x);
 
     if (auto l = Lit::isa(x); l && ls && ld) {
         if (*ld == 0) return world.bot(d_t); // `Idx 0` has no values
@@ -961,11 +1186,11 @@ const Def* normalize_conv(const Def* dst_t, const Def*, const Def* x) {
     }
 
     if (ls && ld)
-        if (auto c1 = Axm::isa(id, x)) {
+        if (auto c1 = Axm::isa<conv>(x)) {
             auto x1 = c1->arg();
             if (auto ls1 = Lit::isa(x1->type()->as<App>()->arg()))
-                if (*ls > *ls1)                 // the intermediate conv is widening
-                    if (*ld == *ls1) return x1; // conv(conv(x)) -> x
+                if (*ls > *ls1 && (c1.id() == id || *ls % *ls1 == 0)) // the intermediate conv is widening
+                    if (*ld == *ls1) return x1;                       // conv(conv(x)) -> x
         }
 
     return {};
@@ -1012,6 +1237,7 @@ const Def* normalize_bitcast(const Def* dst_t, const Def*, const Def* src) {
 
     if (src->isa<Bot>()) return world.bot(dst_t);
     if (src_t == dst_t) return src;
+    if (auto d = Idx::isa(dst_t); d && Idx::isa(src_t)) return world.call(conv::u, d, src);
 
     if (auto other = Axm::isa<bitcast>(src))
         return other->arg()->type() == dst_t ? other->arg() : world.call<bitcast>(dst_t, other->arg());

@@ -80,6 +80,19 @@ constexpr const Opcode* lookup(fe::View<Opcode> opcodes, std::string_view name) 
     return i != opcodes.end() && i->name == name ? &*i : nullptr;
 }
 
+/// The cost of the `+`-joined opcodes @p names on the µarch @p arch, where @p costs holds a row of @p num_archs per
+/// opcode of @p opcodes: each one's `llvm-mca` latency plus one, so of two equally fast covers the shorter wins.
+inline u32
+opcode_cost(fe::View<Opcode> opcodes, fe::View<Cost> costs, size_t num_archs, std::string_view names, size_t arch) {
+    u32 res = 0;
+    for (auto name : names | std::views::split('+')) {
+        auto op = lookup(opcodes, std::string_view(name));
+        assert(op);
+        res += costs[size_t(op - opcodes.data()) * num_archs + arch].latency + 1;
+    }
+    return res;
+}
+
 /// The space-separated words of @p list.
 inline std::vector<std::string_view> words(std::string_view list) {
     auto res = std::vector<std::string_view>();
