@@ -1,6 +1,7 @@
 #include <mim/world.h>
 
 #include <mim/plug/mach/mach.h>
+#include <mim/plug/mach/target.h>
 #include <mim/plug/math/math.h>
 
 #include "mim/plug/arm/arm.h"
@@ -34,11 +35,11 @@ const Def* normalize_trunc(const Def* type, const Def*, const Def* x) { return m
 const Def* normalize_disp(const Def* type, const Def*, const Def* arg) {
     auto [t, off] = arg->projs<2>();
     auto o        = Lit::isa(off);
-    auto bits     = math::isa_f(t);
+    auto bits     = mach::is_flanes(t) || mach::is_ilanes(t) ? std::optional<nat_t>(mach::vec_width(t)) : std::nullopt;
     if (!bits)
         if (auto size = Idx::isa_lit(t)) bits = Idx::size2bitwidth(*size);
     if (!o || !bits) return nullptr;
-    return type->world().lit_bool(fits_disp(std::max<u64>(*bits / 8, 1), std::bit_cast<s64>(u64(*o))));
+    return type->world().lit_bool(fits_disp(std::max<u64>(u64(*bits / 8), 1), std::bit_cast<s64>(u64(*o))));
 }
 
 template<csel id>

@@ -156,6 +156,7 @@ int compile(Driver& driver, Opts& opts) {
 } // namespace
 
 int main(int argc, char** argv) {
+    fe::sys::headless();
     fe::term::resolve_mode(); // colors in std::format-ed output depend on Auto being resolved up front
     Driver driver;            // outlives the handlers below: an Error's Locs point into its SrcMap
 

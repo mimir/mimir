@@ -1,0 +1,37 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 8
+// RUN: %t.ll.exe 1 2 ; test $? -eq 40
+// RUN: %mim -p opt %s -p x86 -X x86:vec=128 -X x86:o=%t.s
+// RUN: %FileCheck %s < %t.s
+// RUN: clang %t.s -o %t
+// RUN: %t ; test $? -eq 8
+// RUN: %t 1 2 ; test $? -eq 40
+// RUN: %if avx2 %{ %mim -p opt %s -p x86 -X x86:o=%t256.s %}
+// RUN: %if avx2 %{ clang %t256.s -o %t256 %}
+// RUN: %if avx2 %{ %t256 ; test $? -eq 8 %}
+// RUN: %if avx2 %{ %t256 1 2 ; test $? -eq 40 %}
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+use math.ops.none;
+
+let add = math.arith.add math.mode.none;
+
+/// The odd lanes are undefined unless `argc > 1`, and `«8; F32»` splits into two halves at 128 bits, each with its half of the mask.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x      = math.conv.s2f math.f32 argc;
+    let c      = core.icmp.ug (argc, 1I32);
+    ret (m, p) = mem.mslot («8; math.F32», 0) $ (m, 32);
+    let v      = (x, 2.0:math.F32, x, 4.0:math.F32, x, 6.0:math.F32, x, 8.0:math.F32);
+    let m      = mem.store (m, p, vec.mzip add (tt, c, tt, c, tt, c, tt, c) (v, ‹8; x›));
+    let (m, a) = mem.load (m, p);
+    let s      = a#0_8 + a#2_8 + a#4_8 + a#6_8;
+    let t      = (0.0:math.F32, a#1_8 + a#7_8)#c;
+    return (m, math.conv.f2s i32 (s + t));
+
+// The instruction is the unmasked one, which computes the undefined lanes as well.
+// CHECK-COUNT-2: addps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}

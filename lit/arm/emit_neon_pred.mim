@@ -1,0 +1,81 @@
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 98
+// RUN: %t.ll.exe 1 ; test $? -eq 115
+// RUN: %t.ll.exe 1 2 ; test $? -eq 113
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 98 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 115 %}
+// RUN: %if native %{ %t.native 1 2 ; test $? -eq 113 %}
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+use math.ops.none;
+
+let lt = math.cmp.l math.mode.none;
+let gt = math.cmp.g math.mode.none;
+let F  = math.F32;
+let D  = math.F64;
+
+/// The program of `lit/x86/emit_pred_conv.mim`: `c` and `g` are predicates of 32 and 64 bits that meet in `h`, which `uzp1` narrows, and `r` and `u` blend by `Bool`s, which `dup` and `cmtst` spread.
+/// `vec.bits` and the scans gather lanes by `ushr`, `usra`, and `xtn`, and `wide` blends `f64` lanes by predicates of `f32` comparisons, which `sxtl`/`sxtl2` widen.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x      = math.conv.s2f math.f32 argc;
+    let y      = math.conv.s2f math.f64 argc;
+    let v      = (x, 2.0:F, 3.0:F, 0.5:F);
+    let d      = (y, 2.0:D, 3.0:D, 0.5:D);
+    let e      = (y, 2.0:D, 3.0:D, 0.5:D, 1.5:D, y, 2.5:D, 4.0:D);
+    let c      = vec.zip lt (v, ‹4; 1.5:F›);
+    let g      = vec.zip gt (d, ‹4; 0.75:D›);
+    let h      = vec.zip (core.bit2.and 0) (c, g);
+    let s      = vec.zip lt (e, ‹8; 2.5:D›);
+    let bs     = (core.icmp.sg (argc, 1I32), core.icmp.sg (argc, 2I32), tt, core.icmp.e (argc, 2I32));
+    let r      = vec.select (bs, v, ‹4; 9.0:F›);
+    let rs     = math.conv.f2s i32 (r#0_4 + r#1_4 + r#2_4 + r#3_4);
+    let u      = vec.unbits 4 (core.conv.u i8 (core.wrap.mul 0 (argc, 5I32)));
+    let w      = vec.select (u, d, ‹4; 7.0:D›);
+    let ws     = math.conv.f2s i32 (w#0_4 + w#1_4 + w#2_4 + w#3_4);
+    let any    = vec.scan.exists (lm (b: Bool): Bool = b) s;
+    let all    = vec.scan.for_all (lm (b: Bool): Bool = b) g;
+    let dyn    = c#(core.conv.u 4 argc);
+    ret (m, p) = mem.mslot («4; Bool», 0) $ (m, 4);
+    let m      = mem.store (m, p, h);
+    let (m, q) = mem.load (m, p);
+    let lanes  = core.wrap.add 0 (core.conv.u i32 q#0_4, core.conv.u i32 q#3_4);
+    let hb     = core.conv.u i32 (vec.bits i8 h);
+    let sb     = core.conv.u i32 (vec.bits i8 s);
+    let flags  = core.wrap.add 0 (core.wrap.add 0 (core.conv.u i32 any, core.conv.u i32 all), core.conv.u i32 dyn);
+    let z      = (x, 1.0:F, 2.0:F, 3.0:F, 4.0:F, 5.0:F, 6.0:F, 7.0:F, 8.0:F, x, 0.5:F, 1.5:F, 2.5:F, 3.5:F, 7.5:F, 9.0:F);
+    let zo     = vec.zip (core.bit2.or 0) (vec.zip lt (z, ‹16; 2.5:F›), vec.zip gt (z, ‹16; 6.5:F›));
+    let zs     = math.conv.f2s i32 (vec.fold.l (lm (a b: F): F = a + b) (0.0:F, vec.select (zo, z, ‹16; 0.0:F›)));
+    let zb     = vec.bits i32 zo;
+    let f8     = (x, 1.0:F, 2.0:F, 3.0:F, 4.0:F, 5.0:F, 6.0:F, 7.0:F);
+    let c8     = vec.zip lt (f8, ‹8; 3.5:F›);
+    let zd     = (y, 1.0:D, 2.0:D, 3.0:D, 4.0:D, 5.0:D, 6.0:D, 7.0:D, 8.0:D, y, 0.5:D, 1.5:D, 2.5:D, 3.5:D, 7.5:D, 9.0:D);
+    let fsum   = lm (a b: F): F = a + b;
+    let dsum   = lm (a b: D): D = a + b;
+    let wide   = vec.fold.l dsum (0.0:D, vec.select (c, d, ‹4; 7.0:D›))
+               + vec.fold.l dsum (0.0:D, vec.select (c8, vec.zip (math.arith.add 0) (e, e), ‹8; 0.0:D›))
+               + vec.fold.l dsum (0.0:D, vec.select (zo, zd, ‹16; 0.25:D›));
+    let narrow = vec.fold.l fsum (0.0:F, vec.select (s, f8, ‹8; 0.5:F›))
+               + vec.fold.l fsum (0.0:F, vec.select (vec.zip gt (zd, ‹16; 4.5:D›), z, ‹16; 0.75:F›));
+    let conv   = core.wrap.add 0 (math.conv.f2s i32 (math.conv.f2f math.f64 narrow + wide), 0I32);
+    let sum    = core.wrap.add 0 (core.wrap.add 0 (core.wrap.add 0 (rs, ws), core.wrap.add 0 (hb, sb)), core.wrap.add 0 (flags, lanes));
+    return (m, core.bit2.and 0 (core.wrap.add 0 (core.wrap.add 0 (sum, conv), core.wrap.add 0 (zs, zb)), 255I32));
+
+// CHECK: [[SYM]]main:
+// CHECK-DAG: ushr v{{[0-9]+}}.4s, v{{[0-9]+}}.4s, #31
+// CHECK-DAG: usra v{{[0-9]+}}.2d, v{{[0-9]+}}.2d, #31
+// CHECK-DAG: ushr v{{[0-9]+}}.2d, v{{[0-9]+}}.2d, #63
+// CHECK-DAG: xtn v{{[0-9]+}}.2s, v{{[0-9]+}}.2d
+// CHECK-DAG: usra d{{[0-9]+}}, d{{[0-9]+}}, #30
+// CHECK-DAG: fmov w{{[0-9]+}}, s{{[0-9]+}}
+// CHECK-DAG: cmtst v{{[0-9]+}}.4s, v{{[0-9]+}}.4s, v{{[0-9]+}}.4s
+// CHECK-DAG: cmtst v{{[0-9]+}}.2d, v{{[0-9]+}}.2d, v{{[0-9]+}}.2d
+// CHECK-DAG: sxtl v{{[0-9]+}}.2d, v{{[0-9]+}}.2s
+// CHECK-DAG: sxtl2 v{{[0-9]+}}.2d, v{{[0-9]+}}.4s
+// CHECK-DAG: uzp1 v{{[0-9]+}}.4s, v{{[0-9]+}}.4s, v{{[0-9]+}}.4s

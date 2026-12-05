@@ -1,34 +1,115 @@
 #pragma once
 
+#include <optional>
+
 #include <mim/phase.h>
+#include <mim/use.h>
+
+#include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
 
 /// Turns every `Nat` value and every pointer into an `I64`, so that instruction selection only sees register types.
 /// `Nat` literals stay `Nat` as type-level arguments and become `I64` only as values.
 /// `mem.lea` becomes a `core.wrap.add` of the byte offset by the layout of `core.trait`, `mem.load`/`mem.store` become
-/// `mach.load`/`mach.store`, `mem.mslot` becomes `mach.slot`, and the `Nat` operations become their `I64` counterparts.
+/// `mach.load`/`mach.store` of each scalar and vector, `mem.mslot` becomes `mach.slot`, and the `Nat` operations become
+/// their `I64` counterparts.
+/// A vector of floats wider than Target::vec_bits() becomes a tuple of the widest vectors that fit and the remaining
+/// lanes, and `vec.zip` over it a tuple of `vec.zip`s; a dynamic index into an array of more than two values becomes a
+/// tree of selects on the bits of the index.
+/// If the Target has predicates, a vector comparison of floats or integers yields a `mach.Pred` with the width of their
+/// lanes, or one per chunk, as does a `bit2` over such predicates and `vec.select` blends by one; a block parameter
+/// takes the predicate type of the first jump to it, and coercion converts between widths by `mach.pwiden` and
+/// `mach.pnarrow` or through the `Bool`s (`mach.pbits`, `mach.punbits`). `vec.bits`, `vec.unbits`, and an `or` or `and`
+/// of lanes of a predicate become integer arithmetic on its bits.
 class Legalize : public RWPhase {
 public:
-    using RWPhase::RWPhase;
+    /// Without a backend, nothing is a vector, as in `lit/mach/legalize_index.mim`.
+    Legalize(World& world, flags_t annex)
+        : RWPhase(world, annex)
+        , target_(static_cast<const Target*>(world.driver().isa_target())) {}
 
 private:
+    /// The lane counts of the registers that the vector @p type splits into, if it is wider than the Target's.
+    std::optional<fe::Vector<u64>> chunks(const Def* type) const;
+    /// The lane @p j of the rewritten vector @p vec of @p n lanes, which chunks() splits into @p cs unless it is a
+    /// parameter list.
+    static const Def* lane(const Def* vec, u64 n, const fe::Vector<u64>& cs, u64 j);
+    /// The vector of @p lanes, split into @p cs unless @p like has as many lanes.
+    static const Def* group(World&, Defs lanes, const fe::Vector<u64>& cs, const Def* like);
+
+    /// The core.sat @p id, signed if @p sign, of @p x and @p y, scalars or vectors of the old World, without
+    /// saturation.
+    const Def* desat(const Def* blame, core::sat id, bool sign, const Def* x, const Def* y);
+    /// The `vec.mzip` @p zip of a shift of integers by `‹n; c›` as `mach.vshl`, `mach.vshr`, or `mach.vsar` by `c`.
+    const Def* uniform_shift(const App* zip);
+    /// Does the old program only read lanes of the vector of integers that @p load yields, by literal indices?
+    /// Then it loads them one by one instead.
+    bool lanes_only(const App* load);
     /// Are the rewritten @p args no type-level `Nat`s, such as a size bound by a Pi?
     bool is_value(const Def* args);
     /// The rewritten @p def with a `Nat` literal as `I64`.
     const Def* val(const Def* def);
     /// The rewritten array index @p i at register size.
     const Def* index(const Def* i);
+    /// `core.mulrem` @p mr on `I64`: a product and a remainder, or doubling and adding modulo a modulus beyond 2^32.
+    const Def* mulrem(const App* mr);
+    /// The element of the rewritten @p level at the old dynamic index @p i as a tree of selects.
+    const Def* select_tree(DefVec level, const Def* i);
+    /// `t#i` of the rewritten @p t of the old @p type at the old scalar index @p i: a lane of a split vector, a tree of
+    /// selects for a dynamic index into more than two scalars or lanes.
+    const Def* extract(const Def* type, const Def* t, const Def* i);
+    /// `t#(is…)` of the rewritten @p t along the axes of the old @p types.
+    const Def* extract(Defs types, const Def* t, Defs is);
 
     /// Short-circuits a branch on `a ∨ b` or `a ∧ b` into branches on `a` and `b`, so isel branches on their flags.
     const Def* split(const Def* cond, const Def* ff, const Def* tt, const Def* arg);
+    /// The type of a predicate on the lanes of the vector type @p vec of floats or integers, if the Target has
+    /// predicates: a `mach.Pred` of their width (1 for Target::mask_preds), or a Sigma of one per chunk if chunks()
+    /// splits @p vec, with a single lane as `Bool`.
+    const Def* pred_type(const Def* vec);
+    /// The lane counts of the chunks of a predicate of @p type that pred_type() made.
+    static std::optional<fe::Vector<u64>> pchunks(const Def* type);
+    /// The chunk @p c, at lane @p first, of the rewritten vector @p v of @p n lanes that splits into @p cs unless it is
+    /// a parameter list.
+    static const Def* chunk(const Def* v, u64 n, const fe::Vector<u64>& cs, size_t c, u64 first);
+    /// The lanes of the predicate @p p as `Bool`s.
+    DefVec bools(const Def* p);
+    /// Lane @p i of the predicate or predicates @p p as a `Bool`.
+    const Def* bool_lane(const Def* p, u64 i);
+    /// Lane @p j of the chunk @p chunk, a `mach.Pred` or a `Bool`, as a `Bool`.
+    const Def* bool_of(const Def* chunk, u64 j);
+    /// The lanes @p bs as a predicate of @p type; a chunk of the predicate @p like with the same lanes and type stays,
+    /// and one of another width converts directly where repred() can.
+    const Def* pred(const Def* type, Defs bs, const Def* like = nullptr);
+    /// The `mach.Pred` of @p m lanes of @p bits bits from lane @p first on, by `mach.pwiden` or `mach.pnarrow` of the
+    /// chunks @p srcs of another width or size, the first at lane @p start, or `nullptr` if the Target has no such
+    /// conversion.
+    const Def* repred(u64 bits, u64 m, u64 first, Defs srcs, u64 start);
+    /// The predicate or the `Bool`s @p v as an `Idx s`, lane `i` as bit `i`.
+    const Def* bits(const Def* v, const Def* s);
+    /// The predicate that @p zip yields, if it compares floats or integers or combines predicates.
+    const Def* predicate(const App* zip);
+    /// The rewritten `vec.select` @p sel: blends by a predicate, or selects each lane.
+    const Def* select(const App* sel);
 
     std::array<const Def*, 2> rewrite_filter_body(Lam*, Lam*) final;
     const Def* rewrite_imm_Nat(const Nat*) final { return new_world().type_i64(); }
     const Def* rewrite_imm_Lit(const Lit*) final;
     const Def* rewrite_imm_App(const App*) final;
     const Def* rewrite_imm_Extract(const Extract*) final;
+    const Def* rewrite_imm_Arr(const Arr*) final;
+    const Def* rewrite_imm_Pi(const Pi*) final;
+    const Def* rewrite_imm_Pack(const Pack*) final;
+    const Def* rewrite_imm_Tuple(const Tuple*) final;
+    const Def* rewrite_imm_Insert(const Insert*) final;
+    const Def* rewrite_mut_Lam(Lam*) final;
     const Def* coerce_leaf(const Def*, const Def*) final;
+
+    const Target* target_;
+    std::optional<UseMap> uses_;
+    /// The rewritten argument of the first jump to each Lam that is not rewritten yet.
+    DefMap<const Def*> first_arg_;
 };
 
 } // namespace mim::plug::mach

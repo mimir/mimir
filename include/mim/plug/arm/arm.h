@@ -2,6 +2,7 @@
 
 #include <array>
 #include <bit>
+#include <string_view>
 
 #include <mim/plug/core/core.h>
 #include <mim/plug/mach/mach.h>
@@ -53,6 +54,25 @@ template<class Sel>
 constexpr flags_t cc_to(cc c) {
     return Annex::Base<Sel> | Annex::flags2sub(std::to_underlying(c));
 }
+
+/// Is @p id a binary instruction on vectors of integers?
+inline bool is_ivalu(flags_t id) {
+    return id == Annex::Base<vadd> || id == Annex::Base<vsub> || id == Annex::Base<vmul> || id == Annex::Base<vsqadd>
+        || id == Annex::Base<vuqadd> || id == Annex::Base<vsqsub> || id == Annex::Base<vuqsub>
+        || id == Annex::Base<vand> || id == Annex::Base<vorr> || id == Annex::Base<veor> || id == Annex::Base<vbic>
+        || id == Annex::Base<vsmin> || id == Annex::Base<vumin> || id == Annex::Base<vsmax> || id == Annex::Base<vumax>
+        || id == Annex::Base<vushl> || id == Annex::Base<vsshl>;
+}
+
+/// The form of the `vopcodes` row of the `arm.vfcmp` subtag @p sub.
+constexpr std::string_view vfcmp_form(size_t sub) { return std::array<std::string_view, 3>{"e", "g", "ge"}[sub]; }
+static_assert(Annex::flags2sub(Annex::flags(vfcmp::ge)) == 2);
+
+/// The form of the `vopcodes` row of the `arm.vicmp` subtag @p sub.
+constexpr std::string_view vicmp_form(size_t sub) {
+    return std::array<std::string_view, 5>{"eq", "gt", "ge", "ugt", "uge"}[sub];
+}
+static_assert(Annex::flags2sub(Annex::flags(vicmp::hs)) == 4);
 
 /// Does `[base, #off]` address @p bytes bytes, as `ldr`/`str` or as `ldur`/`stur`?
 constexpr bool fits_disp(u64 bytes, s64 off) {

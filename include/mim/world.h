@@ -242,7 +242,10 @@ public:
         /// The flags of the annex @p def, if it is one.
         const flags_t* flags(const Def* d) const { return d->is_annex() ? fe::lookup(def2flags_, d) : nullptr; }
         /// Like flags() but only for an Axm or a non-Lam mutable - whose identity phases must preserve.
-        const flags_t* opaque(const Def* d) const { return d->isa<Axm>() || !d->isa_mut<Lam>() ? flags(d) : nullptr; }
+        /// An immutable annex is hash-consed with every equal Def, so it has no identity to preserve.
+        const flags_t* opaque(const Def* d) const {
+            return d->isa<Axm>() || (d->isa_mut() && !d->isa_mut<Lam>()) ? flags(d) : nullptr;
+        }
         size_t size() const { return flags2entry_.size(); }
         ///@}
 

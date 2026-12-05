@@ -16,6 +16,7 @@ plugin math;
 import compile;
 import mem;
 plugin mach;
+import vec;
 import arm;
 ///
 /// ## Guards
@@ -64,7 +65,7 @@ axm reg_mask: {s: Nat} → Idx s → Idx s;
 ///
 /// The operations whose two operands a rule also matches swapped.
 ///
-anx let commutes = (core.wrap.add, core.wrap.mul, core.bit2.and, core.bit2.or, core.bit2.xor, core.bit2.nand, core.bit2.nor, core.bit2.nxor);
+anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul, core.bit2.and, core.bit2.or, core.bit2.xor, core.bit2.nand, core.bit2.nor, core.bit2.nxor);
 ///
 /// ## Machine Facts
 ///
@@ -75,6 +76,8 @@ anx let commutes = (core.wrap.add, core.wrap.mul, core.bit2.and, core.bit2.or, c
 /// The forms are `rr` and `ri` with `i` for an immediate operand, `rm` for a load and `mr` for a store, with a suffix `u` for `ldur`/`stur` and `x` for a register index; a conversion indexes `ops` by its source and appends the width of its destination to the form.
 /// `bf` is a bitfield move, whose immediates are a position and a width rather than an operand; `mov` has `ri` for `movz`, `rn` for `movn`, and `rk` for `movz` and `movk`, and `fmov` `ri` for an immediate and `rz` for a general-purpose register, `wzr` for `+0.0`.
 /// The 8- and 16-bit instructions work on `w` registers.
+/// `vopcodes` names the opcodes of an instruction generic in the lane count per float format, or `(0, w)` for integer lanes of `w` bits, for one lane and for 128 bits; `vfcmp` has a form per predicate.
+/// `copies` names the copy of a register of class `Gpr`, `Vec`, and `Mask` (none) the same way.
 ///
 pub mod facts
     anx let tied0       = (arm.trunc);
@@ -101,6 +104,8 @@ pub mod facts
         (arm.xor,  "ri", ("EORWri",   "EORWri",   "EORWri",   "EORXri")),
         (arm.mvn,  "rr", ("ORNWrs",   "ORNWrs",   "ORNWrs",   "ORNXrs")),
         (arm.eon,  "rr", ("EONWrs",   "EONWrs",   "EONWrs",   "EONXrs")),
+        (arm.bic,  "rr", ("BICWrs",   "BICWrs",   "BICWrs",   "BICXrs")),
+        (arm.orn,  "rr", ("ORNWrs",   "ORNWrs",   "ORNWrs",   "ORNXrs")),
         (arm.mul,  "rr", ("MADDWrrr", "MADDWrrr", "MADDWrrr", "MADDXrrr")),
         (arm.madd, "rr", ("MADDWrrr", "MADDWrrr", "MADDWrrr", "MADDXrrr")),
         (arm.udiv, "rr", ("UDIVWr",   "UDIVWr",   "UDIVWr",   "UDIVXr")),
@@ -126,18 +131,6 @@ pub mod facts
         (arm.store, "mr",  ("STRBBui",  "STRHHui",  "STRWui",  "STRXui")),
         (arm.store, "mru", ("STURBBi",  "STURHHi",  "STURWi",  "STURXi")),
         (arm.store, "mrx", ("STRBBroX", "STRHHroX", "STRWroX", "STRXroX")),
-        (arm.fload,  "rm",  ("", "", "LDRSui",  "LDRDui")),
-        (arm.fload,  "rmu", ("", "", "LDURSi",  "LDURDi")),
-        (arm.fload,  "rmx", ("", "", "LDRSroX", "LDRDroX")),
-        (arm.fstore, "mr",  ("", "", "STRSui",  "STRDui")),
-        (arm.fstore, "mru", ("", "", "STURSi",  "STURDi")),
-        (arm.fstore, "mrx", ("", "", "STRSroX", "STRDroX")),
-        (arm.fadd,  "rr", ("", "", "FADDSrr", "FADDDrr")),
-        (arm.fsub,  "rr", ("", "", "FSUBSrr", "FSUBDrr")),
-        (arm.fmul,  "rr", ("", "", "FMULSrr", "FMULDrr")),
-        (arm.fdiv,  "rr", ("", "", "FDIVSrr", "FDIVDrr")),
-        (arm.fsqrt, "rr", ("", "", "FSQRTSr", "FSQRTDr")),
-        (arm.fabs,  "rr", ("", "", "FABSSr",  "FABSDr")),
         (arm.fcmp,  "rr", ("", "", "FCMPSrr", "FCMPDrr")),
         (arm.fcsel.eq, "rr", ("", "", "FCSELSrrr", "FCSELDrrr")),
         (arm.fmov, "ri", ("", "", "FMOVSi",  "FMOVDi")),
@@ -152,6 +145,189 @@ pub mod facts
         (arm.f2u, "rr64", ("", "", "FCVTZUUXSr", "FCVTZUUXDr")),
         (arm.f2f, "rr32", ("", "", "",        "FCVTSDr")),
         (arm.f2f, "rr64", ("", "", "FCVTDSr", "")));
+    anx let vopcodes = (
+        (arm.fload,  "rm",  math.f32, ("LDRSui",  "LDRQui",  "", "")),
+        (arm.fload,  "rm",  math.f64, ("LDRDui",  "LDRQui",  "", "")),
+        (arm.fload,  "rmu", math.f32, ("LDURSi",  "LDURQi",  "", "")),
+        (arm.fload,  "rmu", math.f64, ("LDURDi",  "LDURQi",  "", "")),
+        (arm.fload,  "rmx", math.f32, ("LDRSroX", "LDRQroX", "", "")),
+        (arm.fload,  "rmx", math.f64, ("LDRDroX", "LDRQroX", "", "")),
+        (arm.fstore, "mr",  math.f32, ("STRSui",  "STRQui",  "", "")),
+        (arm.fstore, "mr",  math.f64, ("STRDui",  "STRQui",  "", "")),
+        (arm.fstore, "mru", math.f32, ("STURSi",  "STURQi",  "", "")),
+        (arm.fstore, "mru", math.f64, ("STURDi",  "STURQi",  "", "")),
+        (arm.fstore, "mrx", math.f32, ("STRSroX", "STRQroX", "", "")),
+        (arm.fstore, "mrx", math.f64, ("STRDroX", "STRQroX", "", "")),
+        (arm.fadd,   "rr",  math.f32, ("FADDSrr", "FADDv4f32", "", "")),
+        (arm.fadd,   "rr",  math.f64, ("FADDDrr", "FADDv2f64", "", "")),
+        (arm.fsub,   "rr",  math.f32, ("FSUBSrr", "FSUBv4f32", "", "")),
+        (arm.fsub,   "rr",  math.f64, ("FSUBDrr", "FSUBv2f64", "", "")),
+        (arm.fmul,   "rr",  math.f32, ("FMULSrr", "FMULv4f32", "", "")),
+        (arm.fmul,   "rr",  math.f64, ("FMULDrr", "FMULv2f64", "", "")),
+        (arm.fdiv,   "rr",  math.f32, ("FDIVSrr", "FDIVv4f32", "", "")),
+        (arm.fdiv,   "rr",  math.f64, ("FDIVDrr", "FDIVv2f64", "", "")),
+        (arm.fmadd,  "rr",  math.f32, ("FMADDSrrr", "", "", "")),
+        (arm.fmadd,  "rr",  math.f64, ("FMADDDrrr", "", "", "")),
+        (arm.fmla,   "rr",  math.f32, ("", "FMLAv4f32", "", "")),
+        (arm.fmla,   "rr",  math.f64, ("", "FMLAv2f64", "", "")),
+        (arm.fsqrt,  "rr",  math.f32, ("FSQRTSr", "FSQRTv4f32", "", "")),
+        (arm.fsqrt,  "rr",  math.f64, ("FSQRTDr", "FSQRTv2f64", "", "")),
+        (arm.fabs,   "rr",  math.f32, ("FABSSr",  "FABSv4f32",  "", "")),
+        (arm.fabs,   "rr",  math.f64, ("FABSDr",  "FABSv2f64",  "", "")),
+        (arm.vlane,  "ri",  math.f32, ("DUPi32",  "", "", "")),
+        (arm.vlane,  "ri",  math.f64, ("DUPi64",  "", "", "")),
+        (arm.vdup,   "ri",  math.f32, ("", "DUPv4i32lane", "", "")),
+        (arm.vdup,   "ri",  math.f64, ("", "DUPv2i64lane", "", "")),
+        (arm.vzip1,  "rr",  math.f32, ("", "ZIP1v4i32", "", "")),
+        (arm.vzip1,  "rr",  math.f64, ("", "ZIP1v2i64", "", "")),
+        (arm.vfcmp.e, "e",  math.f32, ("", "FCMEQv4f32", "", "")),
+        (arm.vfcmp.e, "e",  math.f64, ("", "FCMEQv2f64", "", "")),
+        (arm.vfcmp.e, "g",  math.f32, ("", "FCMGTv4f32", "", "")),
+        (arm.vfcmp.e, "g",  math.f64, ("", "FCMGTv2f64", "", "")),
+        (arm.vfcmp.e, "ge", math.f32, ("", "FCMGEv4f32", "", "")),
+        (arm.vfcmp.e, "ge", math.f64, ("", "FCMGEv2f64", "", "")),
+        (arm.pand,   "rr",  math.f32, ("", "ANDv16i8", "", "")),
+        (arm.pand,   "rr",  math.f64, ("", "ANDv16i8", "", "")),
+        (arm.por,    "rr",  math.f32, ("", "ORRv16i8", "", "")),
+        (arm.por,    "rr",  math.f64, ("", "ORRv16i8", "", "")),
+        (arm.pxor,   "rr",  math.f32, ("", "EORv16i8", "", "")),
+        (arm.pxor,   "rr",  math.f64, ("", "EORv16i8", "", "")),
+        (arm.pandn,  "rr",  math.f32, ("", "BICv16i8", "", "")),
+        (arm.pandn,  "rr",  math.f64, ("", "BICv16i8", "", "")),
+        (arm.pnot,   "rr",  math.f32, ("", "NOTv16i8", "", "")),
+        (arm.pnot,   "rr",  math.f64, ("", "NOTv16i8", "", "")),
+        (arm.vblend, "rr",  math.f32, ("", "BSLv16i8", "", "")),
+        (arm.vblend, "rr",  math.f64, ("", "BSLv16i8", "", "")),
+        (arm.pbits,  "rr32", math.f32, ("", "USHRv4i32_shift+USRAv2i64_shift+XTNv2i32+USRAd+FMOVSWr", "", "")),
+        (arm.pbits,  "rr32", math.f64, ("", "USHRv2i64_shift+XTNv2i32+USRAd+FMOVSWr", "", "")),
+        (arm.pfrombits, "rr32", math.f32, ("", "MOVZXi+MOVKXi+FMOVXDr+MOVZXi+MOVKXi+INSvi64gpr+DUPv4i32gpr+CMTSTv4i32", "", "")),
+        (arm.pfrombits, "rr32", math.f64, ("", "MOVZXi+FMOVXDr+MOVZXi+INSvi64gpr+DUPv2i64gpr+CMTSTv2i64", "", "")),
+        (arm.psxtl,  "rl",  math.f64, ("", "SSHLLv2i32_shift", "", "")),
+        (arm.psxtl,  "rh",  math.f64, ("", "SSHLLv4i32_shift", "", "")),
+        (arm.puzp1,  "rr",  math.f32, ("", "UZP1v4i32", "", "")),
+        (arm.vadd, "rr", (0, 8), ("", "ADDv16i8", "", "")),
+        (arm.vadd, "rr", (0, 16), ("", "ADDv8i16", "", "")),
+        (arm.vadd, "rr", (0, 32), ("", "ADDv4i32", "", "")),
+        (arm.vsub, "rr", (0, 8), ("", "SUBv16i8", "", "")),
+        (arm.vsub, "rr", (0, 16), ("", "SUBv8i16", "", "")),
+        (arm.vsub, "rr", (0, 32), ("", "SUBv4i32", "", "")),
+        (arm.vmul, "rr", (0, 8), ("", "MULv16i8", "", "")),
+        (arm.vmul, "rr", (0, 16), ("", "MULv8i16", "", "")),
+        (arm.vmul, "rr", (0, 32), ("", "MULv4i32", "", "")),
+        (arm.vsqadd, "rr", (0, 8), ("", "SQADDv16i8", "", "")),
+        (arm.vsqadd, "rr", (0, 16), ("", "SQADDv8i16", "", "")),
+        (arm.vsqadd, "rr", (0, 32), ("", "SQADDv4i32", "", "")),
+        (arm.vuqadd, "rr", (0, 8), ("", "UQADDv16i8", "", "")),
+        (arm.vuqadd, "rr", (0, 16), ("", "UQADDv8i16", "", "")),
+        (arm.vuqadd, "rr", (0, 32), ("", "UQADDv4i32", "", "")),
+        (arm.vsqsub, "rr", (0, 8), ("", "SQSUBv16i8", "", "")),
+        (arm.vsqsub, "rr", (0, 16), ("", "SQSUBv8i16", "", "")),
+        (arm.vsqsub, "rr", (0, 32), ("", "SQSUBv4i32", "", "")),
+        (arm.vuqsub, "rr", (0, 8), ("", "UQSUBv16i8", "", "")),
+        (arm.vuqsub, "rr", (0, 16), ("", "UQSUBv8i16", "", "")),
+        (arm.vuqsub, "rr", (0, 32), ("", "UQSUBv4i32", "", "")),
+        (arm.vsmin, "rr", (0, 8), ("", "SMINv16i8", "", "")),
+        (arm.vsmin, "rr", (0, 16), ("", "SMINv8i16", "", "")),
+        (arm.vsmin, "rr", (0, 32), ("", "SMINv4i32", "", "")),
+        (arm.vumin, "rr", (0, 8), ("", "UMINv16i8", "", "")),
+        (arm.vumin, "rr", (0, 16), ("", "UMINv8i16", "", "")),
+        (arm.vumin, "rr", (0, 32), ("", "UMINv4i32", "", "")),
+        (arm.vsmax, "rr", (0, 8), ("", "SMAXv16i8", "", "")),
+        (arm.vsmax, "rr", (0, 16), ("", "SMAXv8i16", "", "")),
+        (arm.vsmax, "rr", (0, 32), ("", "SMAXv4i32", "", "")),
+        (arm.vumax, "rr", (0, 8), ("", "UMAXv16i8", "", "")),
+        (arm.vumax, "rr", (0, 16), ("", "UMAXv8i16", "", "")),
+        (arm.vumax, "rr", (0, 32), ("", "UMAXv4i32", "", "")),
+        (arm.vushl, "rr", (0, 8), ("", "USHLv16i8", "", "")),
+        (arm.vushl, "rr", (0, 16), ("", "USHLv8i16", "", "")),
+        (arm.vushl, "rr", (0, 32), ("", "USHLv4i32", "", "")),
+        (arm.vsshl, "rr", (0, 8), ("", "SSHLv16i8", "", "")),
+        (arm.vsshl, "rr", (0, 16), ("", "SSHLv8i16", "", "")),
+        (arm.vsshl, "rr", (0, 32), ("", "SSHLv4i32", "", "")),
+        (arm.vneg, "rr", (0, 8), ("", "NEGv16i8", "", "")),
+        (arm.vneg, "rr", (0, 16), ("", "NEGv8i16", "", "")),
+        (arm.vneg, "rr", (0, 32), ("", "NEGv4i32", "", "")),
+        (arm.vand, "rr", (0, 8), ("", "ANDv16i8", "", "")),
+        (arm.vand, "rr", (0, 16), ("", "ANDv16i8", "", "")),
+        (arm.vand, "rr", (0, 32), ("", "ANDv16i8", "", "")),
+        (arm.vorr, "rr", (0, 8), ("", "ORRv16i8", "", "")),
+        (arm.vorr, "rr", (0, 16), ("", "ORRv16i8", "", "")),
+        (arm.vorr, "rr", (0, 32), ("", "ORRv16i8", "", "")),
+        (arm.veor, "rr", (0, 8), ("", "EORv16i8", "", "")),
+        (arm.veor, "rr", (0, 16), ("", "EORv16i8", "", "")),
+        (arm.veor, "rr", (0, 32), ("", "EORv16i8", "", "")),
+        (arm.vbic, "rr", (0, 8), ("", "BICv16i8", "", "")),
+        (arm.vbic, "rr", (0, 16), ("", "BICv16i8", "", "")),
+        (arm.vbic, "rr", (0, 32), ("", "BICv16i8", "", "")),
+        (arm.vshl, "ri", (0, 8), ("", "SHLv16i8_shift", "", "")),
+        (arm.vshl, "ri", (0, 16), ("", "SHLv8i16_shift", "", "")),
+        (arm.vshl, "ri", (0, 32), ("", "SHLv4i32_shift", "", "")),
+        (arm.vushr, "ri", (0, 8), ("", "USHRv16i8_shift", "", "")),
+        (arm.vushr, "ri", (0, 16), ("", "USHRv8i16_shift", "", "")),
+        (arm.vushr, "ri", (0, 32), ("", "USHRv4i32_shift", "", "")),
+        (arm.vsshr, "ri", (0, 8), ("", "SSHRv16i8_shift", "", "")),
+        (arm.vsshr, "ri", (0, 16), ("", "SSHRv8i16_shift", "", "")),
+        (arm.vsshr, "ri", (0, 32), ("", "SSHRv4i32_shift", "", "")),
+        (arm.vload, "rm", (0, 8), ("", "LDRQui", "", "")),
+        (arm.vload, "rmu", (0, 8), ("", "LDURQi", "", "")),
+        (arm.vload, "rmx", (0, 8), ("", "LDRQroX", "", "")),
+        (arm.vstore, "mr", (0, 8), ("", "STRQui", "", "")),
+        (arm.vstore, "mru", (0, 8), ("", "STURQi", "", "")),
+        (arm.vstore, "mrx", (0, 8), ("", "STRQroX", "", "")),
+        (arm.vumov, "rix", (0, 8), ("", "UMOVvi8", "", "")),
+        (arm.vins, "rix", (0, 8), ("", "INSvi8gpr", "", "")),
+        (arm.vdupr, "rrx", (0, 8), ("", "DUPv16i8gpr", "", "")),
+        (arm.vload, "rm", (0, 16), ("", "LDRQui", "", "")),
+        (arm.vload, "rmu", (0, 16), ("", "LDURQi", "", "")),
+        (arm.vload, "rmx", (0, 16), ("", "LDRQroX", "", "")),
+        (arm.vstore, "mr", (0, 16), ("", "STRQui", "", "")),
+        (arm.vstore, "mru", (0, 16), ("", "STURQi", "", "")),
+        (arm.vstore, "mrx", (0, 16), ("", "STRQroX", "", "")),
+        (arm.vumov, "rix", (0, 16), ("", "UMOVvi16", "", "")),
+        (arm.vins, "rix", (0, 16), ("", "INSvi16gpr", "", "")),
+        (arm.vdupr, "rrx", (0, 16), ("", "DUPv8i16gpr", "", "")),
+        (arm.vload, "rm", (0, 32), ("", "LDRQui", "", "")),
+        (arm.vload, "rmu", (0, 32), ("", "LDURQi", "", "")),
+        (arm.vload, "rmx", (0, 32), ("", "LDRQroX", "", "")),
+        (arm.vstore, "mr", (0, 32), ("", "STRQui", "", "")),
+        (arm.vstore, "mru", (0, 32), ("", "STURQi", "", "")),
+        (arm.vstore, "mrx", (0, 32), ("", "STRQroX", "", "")),
+        (arm.vumov, "rix", (0, 32), ("", "UMOVvi32", "", "")),
+        (arm.vins, "rix", (0, 32), ("", "INSvi32gpr", "", "")),
+        (arm.vdupr, "rrx", (0, 32), ("", "DUPv4i32gpr", "", "")),
+        (arm.vicmp.eq, "eq", (0, 8), ("", "CMEQv16i8", "", "")),
+        (arm.vicmp.eq, "gt", (0, 8), ("", "CMGTv16i8", "", "")),
+        (arm.vicmp.eq, "ge", (0, 8), ("", "CMGEv16i8", "", "")),
+        (arm.vicmp.eq, "ugt", (0, 8), ("", "CMHIv16i8", "", "")),
+        (arm.vicmp.eq, "uge", (0, 8), ("", "CMHSv16i8", "", "")),
+        (arm.vbsl, "rr", (0, 8), ("", "BSLv16i8", "", "")),
+        (arm.vicmp.eq, "eq", (0, 16), ("", "CMEQv8i16", "", "")),
+        (arm.vicmp.eq, "gt", (0, 16), ("", "CMGTv8i16", "", "")),
+        (arm.vicmp.eq, "ge", (0, 16), ("", "CMGEv8i16", "", "")),
+        (arm.vicmp.eq, "ugt", (0, 16), ("", "CMHIv8i16", "", "")),
+        (arm.vicmp.eq, "uge", (0, 16), ("", "CMHSv8i16", "", "")),
+        (arm.vbsl, "rr", (0, 16), ("", "BSLv16i8", "", "")),
+        (arm.vicmp.eq, "eq", (0, 32), ("", "CMEQv4i32", "", "")),
+        (arm.vicmp.eq, "gt", (0, 32), ("", "CMGTv4i32", "", "")),
+        (arm.vicmp.eq, "ge", (0, 32), ("", "CMGEv4i32", "", "")),
+        (arm.vicmp.eq, "ugt", (0, 32), ("", "CMHIv4i32", "", "")),
+        (arm.vicmp.eq, "uge", (0, 32), ("", "CMHSv4i32", "", "")),
+        (arm.vbsl, "rr", (0, 32), ("", "BSLv16i8", "", "")),
+        (arm.pand, "rr", (0, 8), ("", "ANDv16i8", "", "")),
+        (arm.por, "rr", (0, 8), ("", "ORRv16i8", "", "")),
+        (arm.pxor, "rr", (0, 8), ("", "EORv16i8", "", "")),
+        (arm.pandn, "rr", (0, 8), ("", "BICv16i8", "", "")),
+        (arm.pnot, "rr", (0, 8), ("", "NOTv16i8", "", "")),
+        (arm.pand, "rr", (0, 16), ("", "ANDv16i8", "", "")),
+        (arm.por, "rr", (0, 16), ("", "ORRv16i8", "", "")),
+        (arm.pxor, "rr", (0, 16), ("", "EORv16i8", "", "")),
+        (arm.pandn, "rr", (0, 16), ("", "BICv16i8", "", "")),
+        (arm.pnot, "rr", (0, 16), ("", "NOTv16i8", "", "")),
+        (arm.pbits, "rr32", (0, 8), ("", "ADRP+LDRQui+ANDv16i8+ADDPv16i8+ADDPv16i8+ADDPv16i8+UMOVvi16", "", "")),
+        (arm.pbits, "rr32", (0, 16), ("", "ADRP+LDRQui+ANDv16i8+ADDVv8i16v+UMOVvi16", "", "")),
+        (arm.pfrombits, "rr32", (0, 8), ("", "DUPv8i8gpr+UBFMWri+DUPv8i8gpr+INSvi64lane+ADRP+LDRQui+CMTSTv16i8", "", "")),
+        (arm.pfrombits, "rr32", (0, 16), ("", "DUPv8i16gpr+ADRP+LDRQui+CMTSTv8i16", "", "")));
+    anx let copies = (("ORRXrs", "", "", ""), ("FMOVDr", "ORRv16i8", "", ""), ("", "", "", ""));
 end
 ///
 /// ## Rules
@@ -160,25 +336,28 @@ end
 ///
 /// ### ALU
 ///
+lam narrow (s: Nat): Bool = core.bit2.or 0 (core.ncmp.e (s, i8), core.ncmp.e (s, i16));
+lam wide (s: Nat): Bool = core.bit2.or 0 (core.ncmp.e (s, i1), core.bit2.or 0 (core.ncmp.e (s, i32), core.ncmp.e (s, i64)));
 rule alu     (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, b);
 rule alu_imm (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, reg_imm b);
 rule alu_mask (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, reg_mask b);
 rule alu_sh  (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, reg_sh b);
-rule shift   (op: {s: Nat} → «2; Idx s» → Idx s,       insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (a b: Idx s):         op (a, b)   => insn (a, reg_sh b);
+rule shift   (op: {s: Nat} → «2; Idx s» → Idx s,       insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (a b: Idx s):         op (a, b)   when wide s => insn (a, reg_sh b);
 rule pow2    (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, log2 b);
 lam nonbool (s: Nat): Bool = core.ncmp.ne (s, i1);
-rule neg   (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) when nonbool s => arm.mvn (insn (a, b));
-rule neg1  (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) (m: Nat, a b: Bool):             op m (a, b)                => arm.xor (insn (a, b), 1_2);
-rule nxor  {s: Nat} (m: Nat, a b: Idx s): core.bit2.nxor m (a, b) when nonbool s => arm.eon (a, b);
+rule not  {s: Nat} (m: Nat, a: Idx s):          core.bit1.neg m a                                 when nonbool s => arm.mvn a;
+rule not1 (m: Nat, a: Bool):                    core.bit1.neg m a                                                => arm.xor (a, 1_2);
+rule nxor {s: Nat} (m n: Nat, a b: Idx s):      core.bit1.neg m (core.bit2.xor n (a, b))          when nonbool s => arm.eon (a, b);
+rule bic  {s: Nat} (m n: Nat, a b: Idx s):      core.bit2.and m (a, core.bit1.neg n b)                           => arm.bic (a, b);
+rule orn  {s: Nat} (m n: Nat, a b: Idx s):      core.bit2.or m (a, core.bit1.neg n b)             when nonbool s => arm.orn (a, b);
 ///
-/// `nand` and `nor` complement with an `mvn`, and `nxor` is an `eon`; a `Bool` stays `0` or `1`, so it complements with an `eor` of the bitmask `1` instead.
+/// A complement is an `mvn`, or with `xor`, `and`, or `or` an `eon`, `bic`, or `orn`; a `Bool` stays `0` or `1`, so it complements with an `eor` of the bitmask `1` instead, which `bic` needs not.
 /// A product with a power of two is a left shift.
 ///
 anx let arithmetic = (
     alu_imm (core.wrap.add, arm.add), alu_imm (core.wrap.sub, arm.sub), alu (core.wrap.mul, arm.mul), pow2 (core.wrap.mul, arm.shl), alu_sh (core.wrap.shl, arm.shl),
     alu_mask (core.bit2.and, arm.and), alu_mask (core.bit2.or,  arm.or),  alu_mask (core.bit2.xor, arm.xor),
-    neg (core.bit2.nand, arm.and), neg (core.bit2.nor, arm.or), nxor,
-    neg1 (core.bit2.nand, arm.and), neg1 (core.bit2.nor, arm.or), neg1 (core.bit2.nxor, arm.xor),
+    not, not1, nxor, bic, orn,
     shift (core.shr.l, arm.shr), shift (core.shr.a, arm.sar));
 ///
 /// A sum with a product that nothing else uses is one `madd`.
@@ -202,16 +381,15 @@ anx let division = (
 /// ### Conversions
 ///
 /// Each family takes the source and the destination size; `rank` orders the sizes by bit width.
+/// `trunc` leaves the upper bits undefined, which a `Bool` must not have, since `select` compares the whole register; `trunc1` masks them.
 ///
 lam rank (s: Nat): Nat = ((((0, 1)#(core.ncmp.e (s, i8)), 2)#(core.ncmp.e (s, i16)), 3)#(core.ncmp.e (s, i32)), 4)#(core.ncmp.e (s, i64));
 lam narrows (s d: Nat): Bool = core.ncmp.l (rank d, rank s);
 lam widens (s d: Nat): Bool = core.ncmp.l (rank s, rank d);
-rule trunc      {s: Nat} {d: Nat} (x: Idx s): core.conv.u d x        when narrows (s, d) => arm.trunc d x;
-rule strunc     {s: Nat} {d: Nat} (x: Idx s): core.conv.s d x        when narrows (s, d) => arm.trunc d x;
-rule zext       {s: Nat} {d: Nat} (x: Idx s): core.conv.u d x        when widens (s, d)  => mach.zext d (zx x);
-rule sext       {s: Nat} {d: Nat} (x: Idx s): core.conv.s d x        when widens (s, d)  => arm.sext d x;
-rule cast_trunc {s: Nat} {d: Nat} (x: Idx s): core.bitcast (Idx d) x when narrows (s, d) => arm.trunc d x;
-rule cast_zext  {s: Nat} {d: Nat} (x: Idx s): core.bitcast (Idx d) x when widens (s, d)  => mach.zext d (zx x);
+rule trunc {s: Nat} {d: Nat} (x: Idx s): core.conv.u d x when core.bit2.and 0 (narrows (s, d), nonbool d) => arm.trunc d x;
+rule trunc1 {s: Nat} (x: Idx s):         core.conv.u i1 x when nonbool s                               => arm.trunc i1 (arm.and (x, arm.mov (core.idx 0 s 1)));
+rule zext  {s: Nat} {d: Nat} (x: Idx s): core.conv.u d x when widens (s, d)  => mach.zext d (zx x);
+rule sext  {s: Nat} {d: Nat} (x: Idx s): core.conv.s d x when widens (s, d)  => arm.sext d x;
 ///
 /// ### Comparisons and Selects
 ///
@@ -220,8 +398,6 @@ rule cast_zext  {s: Nat} {d: Nat} (x: Idx s): core.bitcast (Idx d) x when widens
 /// `arm.cmp` compares whole `w` registers, whose upper bits an `i8` or `i16` result of arithmetic leaves undefined, so a narrow comparison widens both operands first: as a `Zx` for an unsigned or equality predicate (`icmp_zx`), sign-extended for a signed one (`icmp_sx`).
 /// A literal right operand that fits widens as it is (`icmp_zx_imm`, `icmp_sx_imm`), since `mach.zext` and `arm.sext` fold it.
 ///
-lam narrow (s: Nat): Bool = core.bit2.or 0 (core.ncmp.e (s, i8), core.ncmp.e (s, i16));
-lam wide (s: Nat): Bool = core.bit2.or 0 (core.ncmp.e (s, i1), core.bit2.or 0 (core.ncmp.e (s, i32), core.ncmp.e (s, i64)));
 let ICmp = {s: Nat} → «2; Idx s» → Bool;
 rule icmp        (p: ICmp, c: mach.Flags → Bool) {s: Nat} (a b: Idx s): p (a, b) when wide s   => c (arm.cmp (a, reg_imm b));
 rule icmp_zx     (p: ICmp, c: mach.Flags → Bool) {s: Nat} (a b: Idx s): p (a, b) when narrow s => c (arm.cmp (mach.zext i32 (zx a), mach.zext i32 (zx b)));
@@ -236,24 +412,29 @@ anx let compares = (
     scmps (core.icmp.sg, arm.cc.gt), scmps (core.icmp.sge, arm.cc.ge));
 rule select {s: Nat} (x y: Idx s, c: Bool): (x, y)#c => arm.csel.ne (arm.cmp (c, 0_2), x, y);
 ///
+/// A right shift of an `i8` or `i16` would shift the undefined upper bits in, so it shifts the operand as a `Zx` or sign-extended.
+///
+rule shr_zx     {s: Nat} (a b: Idx s): core.shr.l (a, b) when narrow s                          => arm.trunc s (arm.shr (mach.zext i32 (zx a), mach.zext i32 (zx b)));
+rule shr_zx_imm {s: Nat} (a b: Idx s): core.shr.l (a, b) when core.bit2.and 0 (narrow s, imm b) => arm.trunc s (arm.shr (mach.zext i32 (zx a), mach.zext i32 b));
+rule sar_sx     {s: Nat} (a b: Idx s): core.shr.a (a, b) when narrow s                          => arm.trunc s (arm.sar (arm.sext i32 a, mach.zext i32 (zx b)));
+rule sar_sx_imm {s: Nat} (a b: Idx s): core.shr.a (a, b) when core.bit2.and 0 (narrow s, imm b) => arm.trunc s (arm.sar (arm.sext i32 a, mach.zext i32 b));
+anx let narrow_shifts = (shr_zx, shr_zx_imm, sar_sx, sar_sx_imm);
+///
 /// ### Loads and Stores
 ///
 /// `mach.legalize` has turned every pointer into an `I64` and every `mem.load` and `mem.store` into a `mach.load` and `mach.store`.
 /// A load yields a `Zx`, as `ldrb`/`ldrh`/`ldr w` clear the rest of the register.
 /// An address is `[p]`, `[p, #c]` for an offset `c` that `arm.disp` admits for the access, `[p, i]`, or `[p, i, lsl #s]` with `1 << s` the access size, which `scaled` lists.
 ///
-let Wrap = Nat → {s: Nat} → «2; Idx s» → Idx s;
 rule load         {s: Nat} (m: mem.M 0, p: I64):                         mach.load (Idx s) (m, p)                                                          => let (mm, v) = arm.load s (m, mach.addr (0I64, p)); (mm, zx v);
 rule load_disp    {s: Nat} (k: Nat, m: mem.M 0, p c: I64):               mach.load (Idx s) (m, core.wrap.add k (p, c)) when arm.disp (Idx s, c)          => let (mm, v) = arm.load s (m, mach.addr (c, p)); (mm, zx v);
 rule load_index   {s: Nat} (k: Nat, m: mem.M 0, p i: I64):               mach.load (Idx s) (m, core.wrap.add k (p, i))                                     => let (mm, v) = arm.load s (m, mach.index (mach.addr (0I64, p)) (i, mach.scale_1)); (mm, zx v);
-rule load_scaled  (s: Nat, op: Wrap, f: I64, sc: I2) (k n: Nat, m: mem.M 0, p i: I64): mach.load (Idx s) (m, core.wrap.add k (p, op n (i, f)))    => let (mm, v) = arm.load s (m, mach.index (mach.addr (0I64, p)) (i, sc)); (mm, zx v);
+rule load_scaled  (s: Nat, f: I64, sc: I2) (k n: Nat, m: mem.M 0, p i: I64): mach.load (Idx s) (m, core.wrap.add k (p, core.wrap.mul n (i, f)))    => let (mm, v) = arm.load s (m, mach.index (mach.addr (0I64, p)) (i, sc)); (mm, zx v);
 rule store        (s: Nat, m: mem.M 0, p: I64, x: Idx s):                mach.store (m, p, x)                                                              => arm.store s (m, mach.addr (0I64, p), x);
 rule store_disp   {s: Nat} (k: Nat, m: mem.M 0, p c: I64, x: Idx s):     mach.store (m, core.wrap.add k (p, c), x) when arm.disp (Idx s, c)              => arm.store s (m, mach.addr (c, p), x);
 rule store_index  {s: Nat} (k: Nat, m: mem.M 0, p i: I64, x: Idx s):     mach.store (m, core.wrap.add k (p, i), x)                                         => arm.store s (m, mach.index (mach.addr (0I64, p)) (i, mach.scale_1), x);
-rule store_scaled (s: Nat, op: Wrap, f: I64, sc: I2) (k n: Nat, m: mem.M 0, p i: I64, x: Idx s): mach.store (m, core.wrap.add k (p, op n (i, f)), x) => arm.store s (m, mach.index (mach.addr (0I64, p)) (i, sc), x);
-lam scaled (s: Nat, f sh: I64, sc: I2) = (
-    load_scaled (s, core.wrap.mul, f, sc), load_scaled (s, core.wrap.shl, sh, sc),
-    store_scaled (s, core.wrap.mul, f, sc), store_scaled (s, core.wrap.shl, sh, sc));
+rule store_scaled (s: Nat, f: I64, sc: I2) (k n: Nat, m: mem.M 0, p i: I64, x: Idx s): mach.store (m, core.wrap.add k (p, core.wrap.mul n (i, f)), x) => arm.store s (m, mach.index (mach.addr (0I64, p)) (i, sc), x);
+lam scaled (s: Nat, f: I64, sc: I2) = (load_scaled (s, f, sc), store_scaled (s, f, sc));
 ///
 /// ### Floating Point
 ///
@@ -263,10 +444,24 @@ lam scaled (s: Nat, f sh: I64, sc: I2) = (
 ///
 /// #### Arithmetic
 ///
+/// `farith` and `vfarith` are those of `mach` at one lane and at 128 bits.
+///
+let farith  = mach.farith arm.vec;
+let vfarith = mach.vfarith (arm.vec, mach.fills 128);
+lam vfariths (n: Nat) = (
+    vfarith n (math.arith.add, arm.fadd), vfarith n (math.arith.sub, arm.fsub),
+    vfarith n (math.arith.mul, arm.fmul), vfarith n (math.arith.div, arm.fdiv));
+let vfunary = mach.vfunary (arm.vec, mach.fills 128);
+let vffma   = mach.vffma (arm.vec, mach.fills 128);
+let vffma_r = mach.vffma_r (arm.vec, mach.fills 128);
+lam vfunaries (n: Nat) = (vfunary n (math.abs, arm.fabs), vfunary n (math.rt.sq, arm.fsqrt));
 anx let farithmetic = (
-    mach.farith (math.arith.add, arm.fadd), mach.farith (math.arith.sub, arm.fsub),
-    mach.farith (math.arith.mul, arm.fmul), mach.farith (math.arith.div, arm.fdiv),
-    mach.funary (math.abs, arm.fabs), mach.funary (math.rt.sq, arm.fsqrt));
+    farith (math.arith.add, arm.fadd), farith (math.arith.sub, arm.fsub),
+    farith (math.arith.mul, arm.fmul), farith (math.arith.div, arm.fdiv),
+    vfariths 2, vfariths 4,
+    mach.funary arm.vec (math.abs, arm.fabs), mach.funary arm.vec (math.rt.sq, arm.fsqrt),
+    vfunaries 2, vfunaries 4,
+    mach.ffma arm.vec arm.fmadd, vffma 2 arm.fmla, vffma 4 arm.fmla, vffma_r 2 arm.fmla, vffma_r 4 arm.fmla);
 ///
 /// #### Comparisons
 ///
@@ -283,20 +478,166 @@ anx let fcomparisons = (
 /// #### Selects, Loads, and Stores
 ///
 rule fselect {pe: «2; Nat»} (x y: math.F pe, c: Bool):                           (x, y)#c            => arm.fcsel.ne (arm.cmp (c, 0_2), x, y);
-rule fload         {pe: «2; Nat»} (m: mem.M 0, p: I64):                         mach.load (math.F pe) (m, p)                                               => arm.fload pe (m, mach.addr (0I64, p));
-rule fload_disp    {pe: «2; Nat»} (k: Nat, m: mem.M 0, p c: I64):               mach.load (math.F pe) (m, core.wrap.add k (p, c)) when arm.disp (math.F pe, c) => arm.fload pe (m, mach.addr (c, p));
-rule fload_index   {pe: «2; Nat»} (k: Nat, m: mem.M 0, p i: I64):               mach.load (math.F pe) (m, core.wrap.add k (p, i))                          => arm.fload pe (m, mach.index (mach.addr (0I64, p)) (i, mach.scale_1));
-rule fload_scaled  (pe: «2; Nat», op: Wrap, f: I64, sc: I2) (k n: Nat, m: mem.M 0, p i: I64): mach.load (math.F pe) (m, core.wrap.add k (p, op n (i, f))) => arm.fload pe (m, mach.index (mach.addr (0I64, p)) (i, sc));
+rule fload         {pe: «2; Nat»} (m: mem.M 0, p: I64):                         mach.load (math.F pe) (m, p)                                               => arm.fload 1 pe (m, mach.addr (0I64, p));
+rule fload_disp    {pe: «2; Nat»} (k: Nat, m: mem.M 0, p c: I64):               mach.load (math.F pe) (m, core.wrap.add k (p, c)) when arm.disp (math.F pe, c) => arm.fload 1 pe (m, mach.addr (c, p));
+rule fload_index   {pe: «2; Nat»} (k: Nat, m: mem.M 0, p i: I64):               mach.load (math.F pe) (m, core.wrap.add k (p, i))                          => arm.fload 1 pe (m, mach.index (mach.addr (0I64, p)) (i, mach.scale_1));
+rule fload_scaled  (pe: «2; Nat», f: I64, sc: I2) (k n: Nat, m: mem.M 0, p i: I64): mach.load (math.F pe) (m, core.wrap.add k (p, core.wrap.mul n (i, f))) => arm.fload 1 pe (m, mach.index (mach.addr (0I64, p)) (i, sc));
 rule fstore        {pe: «2; Nat»} (m: mem.M 0, p: I64, x: math.F pe):           mach.store (m, p, x)                                                       => arm.fstore (m, mach.addr (0I64, p), x);
 rule fstore_disp   {pe: «2; Nat»} (k: Nat, m: mem.M 0, p c: I64, x: math.F pe): mach.store (m, core.wrap.add k (p, c), x) when arm.disp (math.F pe, c)     => arm.fstore (m, mach.addr (c, p), x);
 rule fstore_index  {pe: «2; Nat»} (k: Nat, m: mem.M 0, p i: I64, x: math.F pe): mach.store (m, core.wrap.add k (p, i), x)                                  => arm.fstore (m, mach.index (mach.addr (0I64, p)) (i, mach.scale_1), x);
-rule fstore_scaled (pe: «2; Nat», op: Wrap, f: I64, sc: I2) (k n: Nat, m: mem.M 0, p i: I64, x: math.F pe): mach.store (m, core.wrap.add k (p, op n (i, f)), x) => arm.fstore (m, mach.index (mach.addr (0I64, p)) (i, sc), x);
-lam fscaled (pe: «2; Nat», f sh: I64, sc: I2) = (
-    fload_scaled (pe, core.wrap.mul, f, sc), fload_scaled (pe, core.wrap.shl, sh, sc),
-    fstore_scaled (pe, core.wrap.mul, f, sc), fstore_scaled (pe, core.wrap.shl, sh, sc));
+rule fstore_scaled (pe: «2; Nat», f: I64, sc: I2) (k n: Nat, m: mem.M 0, p i: I64, x: math.F pe): mach.store (m, core.wrap.add k (p, core.wrap.mul n (i, f)), x) => arm.fstore (m, mach.index (mach.addr (0I64, p)) (i, sc), x);
+lam fscaled (pe: «2; Nat», f: I64, sc: I2) = (fload_scaled (pe, f, sc), fstore_scaled (pe, f, sc));
 anx let addresses = (
-    scaled (i16, 2I64, 1I64, mach.scale_2), scaled (i32, 4I64, 2I64, mach.scale_4), scaled (i64, 8I64, 3I64, mach.scale_8),
-    fscaled (math.f32, 4I64, 2I64, mach.scale_4), fscaled (math.f64, 8I64, 3I64, mach.scale_8));
+    scaled (i16, 2I64, mach.scale_2), scaled (i32, 4I64, mach.scale_4), scaled (i64, 8I64, mach.scale_8),
+    fscaled (math.f32, 4I64, mach.scale_4), fscaled (math.f64, 8I64, mach.scale_8));
+///
+/// A vector of 128 bits takes the same addresses but the scaled index, whose shift of 4 `mach.index` does not encode.
+///
+lam v128 (n: Nat, pe: «2; Nat»): Bool = mach.fills 128 (n, pe);
+rule vfload        (n: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):                             mach.load «n; math.F pe» (m, p)                          when v128 (n, pe) => arm.fload n pe (m, mach.addr (0I64, p));
+rule vfload_disp   (n: Nat) {pe: «2; Nat»} (k: Nat, m: mem.M 0, p c: I64):                   mach.load «n; math.F pe» (m, core.wrap.add k (p, c))     when core.bit2.and 0 (v128 (n, pe), arm.disp («n; math.F pe», c)) => arm.fload n pe (m, mach.addr (c, p));
+rule vfload_index  (n: Nat) {pe: «2; Nat»} (k: Nat, m: mem.M 0, p i: I64):                   mach.load «n; math.F pe» (m, core.wrap.add k (p, i))     when v128 (n, pe) => arm.fload n pe (m, mach.index (mach.addr (0I64, p)) (i, mach.scale_1));
+rule vfstore       (n: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64, x: «n; math.F pe»):           mach.store (m, p, x)                                     when v128 (n, pe) => arm.fstore (m, mach.addr (0I64, p), x);
+rule vfstore_disp  (n: Nat) {pe: «2; Nat»} (k: Nat, m: mem.M 0, p c: I64, x: «n; math.F pe»): mach.store (m, core.wrap.add k (p, c), x)                when core.bit2.and 0 (v128 (n, pe), arm.disp («n; math.F pe», c)) => arm.fstore (m, mach.addr (c, p), x);
+rule vfstore_index (n: Nat) {pe: «2; Nat»} (k: Nat, m: mem.M 0, p i: I64, x: «n; math.F pe»): mach.store (m, core.wrap.add k (p, i), x)                when v128 (n, pe) => arm.fstore (m, mach.index (mach.addr (0I64, p)) (i, mach.scale_1), x);
+lam vmems (n: Nat) = (vfload n, vfload_disp n, vfload_index n, vfstore n, vfstore_disp n, vfstore_index n);
+anx let vmemory = (vmems 2, vmems 4);
+///
+/// #### Lanes
+///
+/// `lane0` reads lane 0 of a vector as a scalar, `lane` another lane `i` by `vlane`, `vpack` broadcasts a scalar, and `vtuple2`/`vtuple4` build a vector from its lanes by `zip1`.
+///
+rule lane0 (n: Nat, i: Idx n)          {pe: «2; Nat»} (v: «n; math.F pe»): v#i when v128 (n, pe) => mach.view (math.F pe) v;
+rule lane  (n: Nat, i: Idx n, imm: I8) {pe: «2; Nat»} (v: «n; math.F pe»): v#i when v128 (n, pe) => arm.vlane (v, imm);
+rule vpack (n: Nat) {pe: «2; Nat»} (x: math.F pe): ‹n; x› when v128 (n, pe) => arm.vdup (mach.view «n; math.F pe» x, 0I8);
+rule vtuple2 {pe: «2; Nat»} (a b: math.F pe): (a, b) when v128 (2, pe) =>
+    let V = «2; math.F pe»;
+    arm.vzip1 (mach.view V a, mach.view V b);
+rule vtuple4 {pe: «2; Nat»} (a b c d: math.F pe): (a, b, c, d) when v128 (4, pe) =>
+    let V = «4; math.F pe»;
+    arm.vzip1 (arm.vzip1 (mach.view V a, mach.view V c), arm.vzip1 (mach.view V b, mach.view V d));
+anx let flanes = (
+    lane0 (2, 0_2), lane0 (4, 0_4), lane (2, 1_2, 1I8), lane (4, 1_4, 1I8), lane (4, 2_4, 2I8), lane (4, 3_4, 3I8),
+    vpack 2, vpack 4, vtuple2, vtuple4);
+///
+/// #### Predicates
+///
+/// `mach.legalize` compares vectors into a `mach.Pred` of the width of their lanes, which `vfcmp` computes with the `fcmeq`, `fcmgt`, or `fcmge` `c` and `vfswap` with swapped operands.
+/// `vfnot` and `vfnswap` complement them, and `vfor`/`vfnor` join `c (a, b)` and `d (b, a)` for `o`, `ne`, and their complements `u` and `ue`.
+/// `vplogic` combines predicates and `vselect` blends by one; `vpbits`, `vpunbits`, `wid*`, and `nar4` convert them where `mach.legalize` asks for it.
+///
+let VCmp   = {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», «n; math.F pe»] → mach.Pred (mach.lbits (mach.fpe pe)) (arm.vec (n, pe));
+let BOp2   = Nat → {s: Nat} → «2; Idx s» → Idx s;
+let PInsn2 = {w n: Nat} → «2; mach.Pred w n» → mach.Pred w n;
+rule vfcmp   (n: Nat) (op: mach.FPred, c: VCmp) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    mach.pzip (mach.lbits pe) (op k @pe) mask (a, b) when v128 (n, pe) => c (a, b);
+rule vfswap  (n: Nat) (op: mach.FPred, c: VCmp) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    mach.pzip (mach.lbits pe) (op k @pe) mask (a, b) when v128 (n, pe) => c (b, a);
+rule vfnot   (n: Nat) (op: mach.FPred, c: VCmp) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    mach.pzip (mach.lbits pe) (op k @pe) mask (a, b) when v128 (n, pe) => arm.pnot (c (a, b));
+rule vfnswap (n: Nat) (op: mach.FPred, c: VCmp) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    mach.pzip (mach.lbits pe) (op k @pe) mask (a, b) when v128 (n, pe) => arm.pnot (c (b, a));
+rule vfor    (n: Nat) (op: mach.FPred, c d: VCmp) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    mach.pzip (mach.lbits pe) (op k @pe) mask (a, b) when v128 (n, pe) => arm.por (c (a, b), d (b, a));
+rule vfnor   (n: Nat) (op: mach.FPred, c d: VCmp) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    mach.pzip (mach.lbits pe) (op k @pe) mask (a, b) when v128 (n, pe) => arm.pnot (arm.por (c (a, b), d (b, a)));
+rule vplogic (w n: Nat) (op: BOp2, insn: PInsn2) (k: Nat, a b: mach.Pred w n): mach.pmap (op k @2) (a, b) => insn (a, b);
+rule vpbits   (w n: Nat) (p: mach.Pred w n): mach.pbits p       => arm.pbits p;
+rule vpunbits (w n: Nat) (x: Idx (mach.pbsize n)): mach.punbits w n x => arm.pfrombits w n x;
+rule wid2lo (p: mach.Pred 32 4):     mach.pwiden 64 2 0 p    => arm.psxtl ff p;
+rule wid2hi (p: mach.Pred 32 4):     mach.pwiden 64 2 1 p    => arm.psxtl tt p;
+rule nar4   (a b: mach.Pred 64 2):   mach.pnarrow 32 2 (a, b) => arm.puzp1 (a, b);
+rule vselect (n: Nat) {pe: «2; Nat»} (x y: «n; math.F pe», p: mach.Pred (mach.lbits pe) n):
+    mach.pselect (p, x, y) when v128 (n, pe) => arm.vblend (p, y, x);
+lam vfcmps (n: Nat) = (
+    vfcmp   n (math.cmp.e,   arm.vfcmp.e), vfcmp   n (math.cmp.g,   arm.vfcmp.g), vfcmp   n (math.cmp.ge,  arm.vfcmp.ge),
+    vfswap  n (math.cmp.l,   arm.vfcmp.g), vfswap  n (math.cmp.le,  arm.vfcmp.ge),
+    vfnot   n (math.cmp.une, arm.vfcmp.e), vfnot   n (math.cmp.ul,  arm.vfcmp.ge), vfnot   n (math.cmp.ule, arm.vfcmp.g),
+    vfnswap n (math.cmp.ug,  arm.vfcmp.ge), vfnswap n (math.cmp.uge, arm.vfcmp.g),
+    vfor    n (math.cmp.o,   arm.vfcmp.ge, arm.vfcmp.g), vfor  n (math.cmp.ne, arm.vfcmp.g, arm.vfcmp.g),
+    vfnor   n (math.cmp.u,   arm.vfcmp.ge, arm.vfcmp.g), vfnor n (math.cmp.ue, arm.vfcmp.g, arm.vfcmp.g),
+    vselect n);
+lam vplogics (w n: Nat) = (
+    vplogic (w, n) (core.bit2.and, arm.pand), vplogic (w, n) (core.bit2.or, arm.por), vplogic (w, n) (core.bit2.xor, arm.pxor),
+    vplogic (w, n) (core.bit2.nciff, arm.pandn));
+anx let predicates = (
+    vfcmps 2, vfcmps 4, vplogics (32, 4), vplogics (64, 2),
+    vpbits (32, 4), vpbits (64, 2), vpunbits (32, 4), vpunbits (64, 2), wid2lo, wid2hi, nar4);
+///
+/// #### Integer Vectors
+///
+/// A `vec.mzip` of a `core` operation over the `n` lanes of `Idx s` that fill 128 bits maps onto a NEON instruction.
+/// `core.bit2.niff (a, b)` is `bic (a, b)`, a right shift by a vector is `ushl` or `sshl` by its negation, and `mach.vshl` and its siblings shift by an immediate or by a broadcast count.
+///
+let IInsn2  = mach.IInsn2 arm.ivec;
+let IShInsn = {n s: Nat} → [«n; Idx s», Idx s] → «arm.ivec (n, s); Idx s»;
+let MShift  = {n s: Nat} → [«n; Idx s», Idx s] → «n; Idx s»;
+lam isimd (n s: Nat): Bool = arm.is_ivec (n, s);
+let viarith = mach.viarith (arm.ivec, isimd);
+let visat   = mach.visat (arm.ivec, isimd);
+let vilogic = mach.vilogic (arm.ivec, isimd);
+let viext   = mach.viext (arm.ivec, isimd);
+rule vishrv (n: Nat) (op: mach.IExt, insn: IInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
+    vec.mzip (op @s) mask (a, b) when isimd (n, s) => insn (a, mach.view «n; Idx s» (arm.vneg b));
+rule vish  (n: Nat) (op: MShift, insn: IShInsn) {s: Nat} (a: «n; Idx s», c: Idx s): op (a, c) when core.bit2.and 0 (isimd (n, s), imm c) => insn (a, c);
+rule vishl (n: Nat) {s: Nat} (a: «n; Idx s», c: Idx s): mach.vshl (a, c) when isimd (n, s) => arm.vushl (a, mach.view «n; Idx s» (arm.vdupr n c));
+rule vishr (n: Nat) (op: MShift, insn: IInsn2) {s: Nat} (a: «n; Idx s», c: Idx s):
+    op (a, c) when isimd (n, s) => insn (a, mach.view «n; Idx s» (arm.vneg (mach.view «n; Idx s» (arm.vdupr n c))));
+lam viariths (n: Nat) = (
+    viarith n (core.wrap.add, arm.vadd), viarith n (core.wrap.sub, arm.vsub), viarith n (core.wrap.mul, arm.vmul),
+    visat n (core.sat.add, core.sign.s, arm.vsqadd), visat n (core.sat.add, core.sign.u, arm.vuqadd),
+    visat n (core.sat.sub, core.sign.s, arm.vsqsub), visat n (core.sat.sub, core.sign.u, arm.vuqsub),
+    vilogic n (core.bit2.and, arm.vand), vilogic n (core.bit2.or, arm.vorr), vilogic n (core.bit2.xor, arm.veor), vilogic n (core.bit2.niff, arm.vbic),
+    viext n (core.extrema.smin, arm.vsmin), viext n (core.extrema.umin, arm.vumin),
+    viext n (core.extrema.smax, arm.vsmax), viext n (core.extrema.umax, arm.vumax),
+    viarith n (core.wrap.shl, arm.vushl), vishrv n (core.shr.l, arm.vushl), vishrv n (core.shr.a, arm.vsshl),
+    vish n (mach.vshl, arm.vshl), vish n (mach.vshr, arm.vushr), vish n (mach.vsar, arm.vsshr),
+    vishl n, vishr n (mach.vshr, arm.vushl), vishr n (mach.vsar, arm.vsshl));
+///
+/// Integer vectors take the addresses of float vectors; `ilane` reads lane `i` by `umov`, `ibcast` broadcasts a scalar by `dup`, and `ituple*` builds a vector from its lanes by `dup` and `ins`.
+///
+rule viload        (n: Nat) {s: Nat} (m: mem.M 0, p: I64):                             mach.load «n; Idx s» (m, p)                          when isimd (n, s) => arm.vload n s (m, mach.addr (0I64, p));
+rule viload_disp   (n: Nat) {s: Nat} (k: Nat, m: mem.M 0, p c: I64):                   mach.load «n; Idx s» (m, core.wrap.add k (p, c))     when core.bit2.and 0 (isimd (n, s), arm.disp («n; Idx s», c)) => arm.vload n s (m, mach.addr (c, p));
+rule viload_index  (n: Nat) {s: Nat} (k: Nat, m: mem.M 0, p i: I64):                   mach.load «n; Idx s» (m, core.wrap.add k (p, i))     when isimd (n, s) => arm.vload n s (m, mach.index (mach.addr (0I64, p)) (i, mach.scale_1));
+rule vistore       (n: Nat) {s: Nat} (m: mem.M 0, p: I64, x: «n; Idx s»):              mach.store (m, p, x)                                 when isimd (n, s) => arm.vstore (m, mach.addr (0I64, p), x);
+rule vistore_disp  (n: Nat) {s: Nat} (k: Nat, m: mem.M 0, p c: I64, x: «n; Idx s»):    mach.store (m, core.wrap.add k (p, c), x)            when core.bit2.and 0 (isimd (n, s), arm.disp («n; Idx s», c)) => arm.vstore (m, mach.addr (c, p), x);
+rule vistore_index (n: Nat) {s: Nat} (k: Nat, m: mem.M 0, p i: I64, x: «n; Idx s»):    mach.store (m, core.wrap.add k (p, i), x)            when isimd (n, s) => arm.vstore (m, mach.index (mach.addr (0I64, p)) (i, mach.scale_1), x);
+lam vimems (n: Nat) = (viload n, viload_disp n, viload_index n, vistore n, vistore_disp n, vistore_index n);
+rule ilane  (n s: Nat, i: Idx n, j: I8) (v: «n; Idx s»): v#i => arm.vumov (v, j);
+rule ibcast (n: Nat) {s: Nat} (x: Idx s): ‹n; x› when isimd (n, s) => arm.vdupr n x;
+rule ituple16 (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15: I8): (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15) =>
+    arm.vins (arm.vins (arm.vins (arm.vins (arm.vins (arm.vins (arm.vins (arm.vins (arm.vins (arm.vins (arm.vins (arm.vins (arm.vins (arm.vins (arm.vins (arm.vdupr 16 x0, x1, 1I8), x2, 2I8), x3, 3I8), x4, 4I8), x5, 5I8), x6, 6I8), x7, 7I8), x8, 8I8), x9, 9I8), x10, 10I8), x11, 11I8), x12, 12I8), x13, 13I8), x14, 14I8), x15, 15I8);
+rule ituple8 (x0 x1 x2 x3 x4 x5 x6 x7: I16): (x0, x1, x2, x3, x4, x5, x6, x7) =>
+    arm.vins (arm.vins (arm.vins (arm.vins (arm.vins (arm.vins (arm.vins (arm.vdupr 8 x0, x1, 1I8), x2, 2I8), x3, 3I8), x4, 4I8), x5, 5I8), x6, 6I8), x7, 7I8);
+rule ituple4 (x0 x1 x2 x3: I32): (x0, x1, x2, x3) =>
+    arm.vins (arm.vins (arm.vins (arm.vdupr 4 x0, x1, 1I8), x2, 2I8), x3, 3I8);
+anx let ivectors = (viariths 4, viariths 8, viariths 16, vimems 4, vimems 8, vimems 16, ibcast 4, ibcast 8, ibcast 16, ituple16, ituple8, ituple4);
+anx let ilanes = (
+    ilane (16, i8, 0_16, 0I8), ilane (16, i8, 1_16, 1I8), ilane (16, i8, 2_16, 2I8), ilane (16, i8, 3_16, 3I8), ilane (16, i8, 4_16, 4I8), ilane (16, i8, 5_16, 5I8),
+    ilane (16, i8, 6_16, 6I8), ilane (16, i8, 7_16, 7I8), ilane (16, i8, 8_16, 8I8), ilane (16, i8, 9_16, 9I8), ilane (16, i8, 10_16, 10I8), ilane (16, i8, 11_16, 11I8),
+    ilane (16, i8, 12_16, 12I8), ilane (16, i8, 13_16, 13I8), ilane (16, i8, 14_16, 14I8), ilane (16, i8, 15_16, 15I8), ilane (8, i16, 0_8, 0I8), ilane (8, i16, 1_8, 1I8),
+    ilane (8, i16, 2_8, 2I8), ilane (8, i16, 3_8, 3I8), ilane (8, i16, 4_8, 4I8), ilane (8, i16, 5_8, 5I8), ilane (8, i16, 6_8, 6I8), ilane (8, i16, 7_8, 7I8),
+    ilane (4, i32, 0_4, 0I8), ilane (4, i32, 1_4, 1I8), ilane (4, i32, 2_4, 2I8), ilane (4, i32, 3_4, 3I8));
+///
+/// #### Integer Predicates
+///
+/// `vicmp` compares integer lanes with `c`, `viswap` with swapped operands, and `vinot` complements `cmeq` for `ne`; `viselect` blends integers by a predicate with `bsl`.
+///
+let VICmp = {n s: Nat} → «2; «n; Idx s»» → mach.Pred (arm.lbits s) (arm.ivec (n, s));
+rule vicmp  (n: Nat) (op: ICmp, c: VICmp) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (arm.lbits s) (op @s) mask (a, b) when isimd (n, s) => c (a, b);
+rule viswap (n: Nat) (op: ICmp, c: VICmp) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (arm.lbits s) (op @s) mask (a, b) when isimd (n, s) => c (b, a);
+rule vinot  (n: Nat) (op: ICmp, c: VICmp) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (arm.lbits s) (op @s) mask (a, b) when isimd (n, s) => arm.pnot (c (a, b));
+rule viselect (n: Nat) {s: Nat} (x y: «n; Idx s», p: mach.Pred (arm.lbits s) n): mach.pselect (p, x, y) when isimd (n, s) => arm.vbsl (p, y, x);
+lam vicmps (n: Nat) = (
+    vicmp n (core.icmp.e,   arm.vicmp.eq), vinot  n (core.icmp.ne,  arm.vicmp.eq),
+    vicmp n (core.icmp.sg,  arm.vicmp.gt), viswap n (core.icmp.sl,  arm.vicmp.gt),
+    vicmp n (core.icmp.sge, arm.vicmp.ge), viswap n (core.icmp.sle, arm.vicmp.ge),
+    vicmp n (core.icmp.ug,  arm.vicmp.hi), viswap n (core.icmp.ul,  arm.vicmp.hi),
+    vicmp n (core.icmp.uge, arm.vicmp.hs), viswap n (core.icmp.ule, arm.vicmp.hs),
+    viselect n);
+anx let ipredicates = (
+    vicmps 4, vicmps 8, vicmps 16, vplogics (8, 16), vplogics (16, 8),
+    vpbits (8, 16), vpbits (16, 8), vpunbits (8, 16), vpunbits (16, 8));
 ///
 /// #### Conversions
 ///
@@ -322,7 +663,7 @@ anx let fconversions = (
     f2s_trunc i8, f2s_trunc i16, f2u_trunc i8, f2u_trunc i16,
     f2f (math.f32, math.f64), f2f (math.f64, math.f32));
 ///
-/// A float literal becomes a register with `fmov`.
+/// A float literal or a vector of literals becomes a register with `fmov`.
 ///
 rule fmov {pe: «2; Nat»} (x: math.F pe): x when mach.lit x => arm.fmov x;
 ///

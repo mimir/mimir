@@ -164,6 +164,20 @@ const Def* Prod::cat(bool term, const Def* a, const Def* b) {
     return n && m ? cat(term, *n, *m, a, b) : nullptr;
 }
 
+void Prod::flatten(DefVec& ops, const Def* def, const std::function<bool(const Def*)>& split) {
+    if (!split(def)) {
+        ops.emplace_back(def);
+        return;
+    }
+    for (auto d : def->projs())
+        flatten(ops, d, split);
+}
+
+const Def* Prod::unflatten(const Def* type, Defs ops, size_t& i, const std::function<bool(const Def*)>& split) {
+    if (!split(type)) return ops[i++];
+    return type->world().tuple(type->projs([&](const Def* t) { return unflatten(t, ops, i, split); }));
+}
+
 const Def* tuple_of_types(const Def* t) {
     auto& world = t->world();
     if (auto sigma = t->isa<Sigma>()) return world.tuple(sigma->ops());

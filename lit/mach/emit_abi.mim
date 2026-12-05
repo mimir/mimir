@@ -1,0 +1,44 @@
+// Not in the k sweep (`output=` instead of `o=`): its calls pass more arguments than a small `k` has registers.
+// RUN: %if native %{ %mim %s -p %native -X %native:output=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_abi_aux.c -fno-stack-protector -o %t.native %}
+// RUN: %if native %{ %t.native %}
+
+plugin core;
+plugin mem;
+plugin math;
+
+use math.ops.none;
+
+/// A C function takes and returns structs by value: SysV passes `[I32, I32]` in one and `[I32, I8, I64]` in two general-purpose registers.
+extern fun sum_ii (m: mem.M 0, p: [I32, I32]): [mem.M 0, I32] =
+    let (a, b) = p;
+    return (m, core.wrap.add 0 (a, b));
+
+extern fun sum_icl (m: mem.M 0, p: [I32, I8, I64]): [mem.M 0, I64] =
+    let (a, c, l) = p;
+    return (m, core.wrap.add 0 (core.wrap.add 0 (core.conv.s i64 a, core.conv.s i64 c), l));
+
+/// Two doubles and four floats are two XMM registers on SysV and homogeneous aggregates on AArch64.
+extern fun dot_dd (m: mem.M 0, p q: «2; math.F64»): [mem.M 0, math.F64] =
+    let (px, py) = p;
+    let (qx, qy) = q;
+    return (m, px * qx + py * qy);
+
+extern fun scale_f4 (m: mem.M 0, v: «4; math.F32», s: math.F32): [mem.M 0, «4; math.F32»] =
+    let (a, b, c, d) = v;
+    return (m, (a * s, b * s, c * s, d * s));
+
+/// An integer and a double, also as a result.
+extern fun swap_ld (m: mem.M 0, p: [I64, math.F64]): [mem.M 0, [I64, math.F64]] =
+    let (l, d) = p;
+    return (m, (math.conv.f2s i64 d, math.conv.s2f math.f64 l));
+
+extern fun c_pair [mem.M 0, I32, I32]: [mem.M 0, [I32, I32]];
+extern fun c_dot [mem.M 0, «2; math.F64», «2; math.F64»]: [mem.M 0, math.F64];
+
+/// The same in the other direction: calls of C functions.
+extern fun call_c (m: mem.M 0, x: I32): [mem.M 0, I64] =
+    ret (m, p) = c_pair $ (m, x, core.wrap.add 0 (x, 1I32));
+    let (a, b) = p;
+    ret (m, d) = c_dot $ (m, (math.conv.s2f math.f64 a, 2.0:math.F64), (math.conv.s2f math.f64 b, 3.0:math.F64));
+    return (m, math.conv.f2s i64 d);

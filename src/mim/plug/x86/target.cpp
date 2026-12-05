@@ -3,12 +3,44 @@
 #include <cstring>
 
 #include <algorithm>
+#include <array>
 
 #include <fe/sys.h>
 
 #include "mim/plug/x86/facts.h"
 
 namespace mim::plug::x86 {
+
+Target::Target(Driver& driver)
+    : mach::Target(driver, "x86", Plugin_Id, insn::archs, insn::catalog, insn::costs, insn::copies) {}
+
+u64 Target::find_vec_bits() const {
+    auto avx512 = std::array<std::string_view, 3>{"sapphirerapids", "znver4", "znver5"};
+    auto isa    = std::ranges::contains(avx512, arch()) ? u64(512) : u64(256);
+    auto vec    = driver().arg_nat(name(), "vec");
+    if (!vec) return isa;
+    if (*vec != 128 && *vec != 256 && *vec != 512)
+        fe::throwf("x86: `-X x86:vec={}` is none of 128, 256, and 512", u64(*vec));
+    if (*vec > isa) fe::throwf("x86: `-X x86:vec={}` exceeds the {} bits of `{}`", u64(*vec), isa, arch());
+    return u64(*vec);
+}
+
+bool Target::untied(flags_t base) const {
+    if (!vex()) return false;
+    // A merge-masked form ties its passthrough whatever the encoding, and `x86.mask` has only the facts' tie.
+    auto any = false;
+    for (auto& row : std::ranges::equal_range(insn::opcodes, base, {}, &mach::Opcodes::base))
+        if (!row.form.ends_with('k'))
+            for (auto name : row.names)
+                if (!name.empty()) {
+                    if (name.contains('+')) return false;
+                    auto op = mach::lookup(insn::catalog, name);
+                    any     = true;
+                    if (op->tied < 0) continue;
+                    if (auto twin = vex_twin(insn::catalog, *op); !twin || twin->tied >= 0) return false;
+                }
+    return any;
+}
 
 std::optional<std::string_view> Target::host_arch() const {
     auto id = fe::sys::cpuid(0);
@@ -44,14 +76,18 @@ std::optional<std::string_view> Target::host_arch() const {
 
 bool Target::is_mem_insn(const App* app) const {
     return mach::Target::is_mem_insn(app) || Axm::isa<load>(app) || Axm::isa<store>(app) || Axm::isa<rm>(app)
-        || Axm::isa<mr>(app) || Axm::isa<rm1>(app) || Axm::isa<fload>(app) || Axm::isa<fstore>(app);
+        || Axm::isa<mr>(app) || Axm::isa<rm1>(app) || Axm::isa<fload>(app) || Axm::isa<fstore>(app)
+        || Axm::isa<kfload>(app) || Axm::isa<kfloadz>(app) || Axm::isa<kfstore>(app) || Axm::isa<vload>(app)
+        || Axm::isa<vstore>(app);
 }
 
 mach::Constraint Target::constraint(const App* insn) const {
     auto res = mach::Target::constraint(insn);
     if (!Axm::isa<mach::sched>(insn)) {
         res.clobbers_flags = !insn::keeps_flags(insn);
-        if (Axm::isa<rm>(insn)) res.tied = insn::tied(insn);
+        if (Axm::isa<rm>(insn) && !untied(op(insn))) res.tied = insn::tied(insn);
+        // The lanes outside the mask keep the pass-through operand.
+        if (Axm::isa<kfload>(insn)) res.tied = 3;
         return res;
     }
 
@@ -59,7 +95,7 @@ mach::Constraint Target::constraint(const App* insn) const {
     if (!axm) return res;
     auto id            = axm->base();
     res.clobbers_flags = !insn::keeps_flags(id);
-    res.tied           = insn::tied(id);
+    if (!untied(id)) res.tied = insn::tied(id);
     insn::fix(id, res);
     std::erase_if(res.fixed, [&](auto fixed) { return Lit::isa(res.ops[fixed.first]); });
     if (res.tied && Lit::isa(res.ops[*res.tied])) res.tied.reset();
@@ -146,9 +182,15 @@ bool Target::shares_flags(const App* producer,
     });
 }
 
+std::optional<fe::Vector<mach::Target::Piece>> Target::pieces(const Def* type) const {
+    auto parts = fe::Vector<mach::Leaf>();
+    mach::leaves(type, 0, parts);
+    return eightbytes(type, parts, true);
+}
+
 bool Target::is_removable(const App* insn) const {
     return mach::Target::is_removable(insn) || Axm::isa<load>(insn) || Axm::isa<fload>(insn) || Axm::isa<rm>(insn)
-        || Axm::isa<rm1>(insn);
+        || Axm::isa<rm1>(insn) || Axm::isa<kfload>(insn) || Axm::isa<kfloadz>(insn) || Axm::isa<vload>(insn);
 }
 
 } // namespace mim::plug::x86

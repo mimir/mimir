@@ -15,6 +15,7 @@ plugin mem;
 plugin math;
 plugin refly;
 import compile;
+import vec;
 ///
 /// ## Types
 ///
@@ -23,6 +24,14 @@ import compile;
 /// The condition flags that a comparison sets and a condition code tests.
 ///
 axm Flags: *;
+///
+/// ### Pred
+///
+/// A predicate of `n` lanes of `w` bits each in a vector register, all ones where it holds and zero elsewhere, as an SSE or AVX comparison yields it.
+/// With `w = 1`, it lives in a mask register, a bit per lane, as an AVX-512 comparison yields it.
+/// `mach.legalize` gives each `«n; Bool»` that a vector comparison yields the width of the compared lanes, or 1 if the Target has mask registers, and propagates it.
+///
+axm Pred: [w: Nat] → [n: Nat] → *;
 ///
 /// ### Spill
 ///
@@ -48,6 +57,44 @@ axm in: {n: Nat} → [r: Idx n] → {T: *} → T → T;
 /// It folds a literal, which a backend keeps as an operand.
 ///
 axm zext: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_zext;
+///
+/// ### view
+///
+/// `view T v` is the register of `v` read as a `T` of the same class: lane 0 of a vector as a scalar, or a scalar as a vector whose other lanes are undefined.
+/// Like `zext`, it is no instruction.
+///
+axm view: {S: *} → [T: *] → S → T, normalize_view;
+///
+/// ### pbits
+///
+/// `pbits p` has bit `i` set where lane `i` of `p` holds, like `vec.bits` (`movmskps`, `kmovw`), in an `I32` or, beyond 32 lanes, an `I64` (`pbsize n`).
+///
+anx lam pbsize (n: Nat): Nat = (i32, i64)#(core.ncmp.g (n, 32));
+axm pbits: {w n: Nat} → Pred w n → Idx (pbsize n);
+///
+/// ### punbits / pwiden / pnarrow
+///
+/// `punbits w n x` is the predicate whose lane `i` holds where bit `i` of `x` is set.
+/// `pwiden w m k p` is the lanes `k·m` to `k·m + m - 1` of `p` with `w` bits each, and `pnarrow w c ps` the lanes of the `c` predicates `ps` in order with `w` bits each.
+///
+axm punbits: [w: Nat] → [n: Nat] → Idx (pbsize n) → Pred w n;
+axm pwiden: [w: Nat] → [m: Nat] → [k: Nat] → {v n: Nat} → Pred v n → Pred w m;
+axm pnarrow: [w: Nat] → [c: Nat] → {v n: Nat} → «c; Pred v n» → Pred w (core.nat.mul (c, n));
+///
+/// ### pzip / pmap / pselect
+///
+/// The predicate forms of `vec.mzip` and `vec.select`, which `mach.legalize` introduces: `pzip w f mask vs` is `vec.mzip f mask vs` as a `Pred w n`, `pmap f (a, b)` applies `f` lane-wise to two predicates, and `pselect (p, x, y)` is `vec.select` by `p`.
+///
+axm pzip: [w: Nat] → {ni n: Nat} → {Is: «ni; *»} → [f: «i: ni; Is#i» → Bool] → [mask: «n; Bool»] → [«i: ni; «n; Is#i»»] → Pred w n;
+axm pmap: {w n: Nat} → [f: «2; Bool» → Bool] → «2; Pred w n» → Pred w n;
+axm pselect: {w n: Nat} → {T: *} → [Pred w n, «n; T», «n; T»] → «n; T»;
+///
+/// ### vshl / vshr / vsar
+///
+/// `vshl (v, c)` shifts each lane of `v` left by the same `c`, `vshr` logically right, and `vsar` arithmetically right.
+/// `mach.legalize` introduces them for a `vec.mzip` of a shift of integers by `‹n; c›`.
+///
+axm (vshl, vshr, vsar): {n s: Nat} → [«n; Idx s», Idx s] → «n; Idx s»;
 ///
 /// ## Instructions
 ///
@@ -125,13 +172,63 @@ anx lam fok {T: *} (pe: «2; Nat») (x: T): T = refly.check (is_fpe pe, x, "nati
 pub let FOp1   = Nat → {pe: «2; Nat»} → math.F pe → math.F pe;
 pub let FOp2   = Nat → {pe: «2; Nat»} → «2; math.F pe» → math.F pe;
 pub let FPred  = Nat → {pe: «2; Nat»} → «2; math.F pe» → Bool;
-pub let FInsn1 = {pe: «2; Nat»} → math.F pe → math.F (fpe pe);
-pub let FInsn2 = {pe: «2; Nat»} → «2; math.F pe» → math.F (fpe pe);
 ///
-/// A `math` operation `op` onto a backend's instruction `insn`.
+/// `VInsn1 v`, `VInsn2 v`, and `VInsn3 v` are a unary, a binary, and a ternary instruction generic in the lane count `n`, whose codomain checks `n` with the backend's `v`, such as `x86.vec`.
 ///
-rule farith (op: FOp2, insn: FInsn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => insn (a, b);
-rule funary (op: FOp1, insn: FInsn1) {pe: «2; Nat»} (k: Nat, x: math.F pe):   op k x      => insn x;
+pub lam VInsn1 (v: [Nat, «2; Nat»] → Nat): * = {n: Nat} → {pe: «2; Nat»} → «n; math.F pe» → «v (n, pe); math.F (fpe pe)»;
+pub lam VInsn2 (v: [Nat, «2; Nat»] → Nat): * = {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «v (n, pe); math.F (fpe pe)»;
+pub lam VInsn3 (v: [Nat, «2; Nat»] → Nat): * = {n: Nat} → {pe: «2; Nat»} → «3; «n; math.F pe»» → «v (n, pe); math.F (fpe pe)»;
+///
+/// ### Lanes
+///
+/// `lbits pe` is the width of a lane of format `pe`; `fills b (n, pe)` holds if `n` such lanes have 32 or 64 bits each and `b` bits together.
+///
+anx lam lbits (pe: «2; Nat»): Nat = let (p, e) = pe; core.nat.add (core.nat.add (p, e), 1);
+anx lam fills (b: Nat) (n: Nat, pe: «2; Nat»): Bool =
+    let w = lbits pe;
+    core.bit2.and 0 (core.ncmp.e (core.nat.mul (n, w), b), core.bit2.or 0 (core.ncmp.e (w, 32), core.ncmp.e (w, 64)));
+///
+/// `farith v` maps a scalar `math` operation `op` onto a backend's instruction `insn` at one lane, `vfarith (v, ok) n` a `vec.mzip` of it over `n` lanes where `ok (n, pe)` holds; `funary` and `vfunary` are the same for a unary one.
+/// A lane outside the mask is undefined, so the unmasked instruction serves any mask.
+///
+rule farith (v: [Nat, «2; Nat»] → Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => insn (a, b);
+rule vfarith (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    vec.mzip (op k @pe) mask (a, b) when ok (n, pe) => insn (a, b);
+rule funary (v: [Nat, «2; Nat»] → Nat) (op: FOp1, insn: VInsn1 v) {pe: «2; Nat»} (k: Nat, x: math.F pe): op k x => insn x;
+rule vfunary (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (op: FOp1, insn: VInsn1 v) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», x: «n; math.F pe»):
+    vec.mzip @(1, n) (op k @pe) mask x when ok (n, pe) => insn x;
+///
+/// `ffma v insn` fuses `a * b + c` into `insn (c, a, b)` if both operations' modes allow `math.mode.contract` (the guard `contracts k`), `vffma (v, ok) n insn` over `n` lanes; the vector rule takes either order of the addition, since `vec.mzip` does not commute.
+///
+axm contracts: Nat → Bool, normalize_contracts;
+lam contract2 (k l: Nat): Bool = core.bit2.and 0 (contracts k, contracts l);
+rule ffma (v: [Nat, «2; Nat»] → Nat) (insn: VInsn3 v) {pe: «2; Nat»} (k l: Nat, a b c: math.F pe):
+    math.arith.add k (math.arith.mul l (a, b), c) when contract2 (k, l) => insn (c, a, b);
+rule vffma (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (insn: VInsn3 v) {pe: «2; Nat»} (k l: Nat, m1 m2: «n; Bool», a b c: «n; math.F pe»):
+    vec.mzip (math.arith.add k @pe) m1 (vec.mzip (math.arith.mul l @pe) m2 (a, b), c) when core.bit2.and 0 (ok (n, pe), contract2 (k, l)) => insn (c, a, b);
+rule vffma_r (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (insn: VInsn3 v) {pe: «2; Nat»} (k l: Nat, m1 m2: «n; Bool», a b c: «n; math.F pe»):
+    vec.mzip (math.arith.add k @pe) m1 (c, vec.mzip (math.arith.mul l @pe) m2 (a, b)) when core.bit2.and 0 (ok (n, pe), contract2 (k, l)) => insn (c, a, b);
+///
+/// ### Integer Rules
+///
+/// `IInsn2 iv` is a binary instruction on `n` lanes of `Idx s`, whose codomain checks them with the backend's `iv`, such as `x86.ivec`.
+///
+pub let IOp2 = Nat → {s: Nat} → «2; Idx s» → Idx s;
+pub let ISat = Bool → {s: Nat} → «2; Idx s» → Idx s;
+pub let IExt = {s: Nat} → «2; Idx s» → Idx s;
+pub let IOk  = [Nat, Nat] → Bool;
+pub lam IInsn2 (iv: [Nat, Nat] → Nat): * = {n s: Nat} → «2; «n; Idx s»» → «iv (n, s); Idx s»;
+///
+/// `viarith (iv, ok) n` maps a `vec.mzip` of the `core.wrap` operation `op` of any mode over `n` lanes onto `insn` where `ok (n, s)` holds, `visat` one of `core.sat` with the signedness `sign`, `vilogic` a bitwise one of any mode, and `viext` one without a mode.
+///
+rule viarith (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IOp2, insn: IInsn2 iv) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
+    vec.mzip (op m @s) mask (a, b) when ok (n, s) => insn (a, b);
+rule visat (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: ISat, sign: Bool, insn: IInsn2 iv) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
+    vec.mzip (op sign @s) mask (a, b) when ok (n, s) => insn (a, b);
+rule vilogic (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IOp2, insn: IInsn2 iv) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
+    vec.mzip (op m @s) mask (a, b) when ok (n, s) => insn (a, b);
+rule viext (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IExt, insn: IInsn2 iv) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
+    vec.mzip (op @s) mask (a, b) when ok (n, s) => insn (a, b);
 ///
 /// ## Addresses
 ///
@@ -183,6 +280,13 @@ anx let scale_8 = 3I2;
 ///
 axm lit: {T: *} → T → Bool, normalize_lit;
 ///
+/// ### has_vec
+///
+/// `has_vec b` reflects whether the vector registers of the Target hold `b` bits (`mach::Target::vec_bits`).
+/// It folds once the backend's plugin is loaded; `<backend>_isel.gen` only imports its `.mim`, so the guard of an isel rule keeps it for isel to decide.
+///
+axm has_vec: Nat → Bool, normalize_has_vec;
+///
 ///
 /// ## Stub Facts table
 ///
@@ -195,6 +299,8 @@ pub mod facts
     anx let results     = ();
     anx let clobbers    = ();
     anx let opcodes     = ();
+    anx let vopcodes    = ();
+    anx let copies      = ();
 end
 ///
 /// ## Phases
@@ -215,6 +321,13 @@ axm libcall: compile.Phase;
 /// Only address space 0 is supported.
 ///
 axm legalize: compile.Phase;
+///
+/// ### abi
+///
+/// Lowers the structs and arrays that a C function, an external or bodyless `Cn`, takes or returns by value to the registers of the backend's C ABI (see mim::plug::mach::Abi).
+/// It runs right after `legalize`.
+///
+axm abi: compile.Phase;
 ///
 /// ### schedule
 ///

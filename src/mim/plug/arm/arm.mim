@@ -6,7 +6,7 @@
 ///
 /// The native AArch64 backend.
 /// Loading this plugin (`mim foo.mim -p arm`) appends instruction selection, register allocation, and emission to the compilation pipeline.
-/// Instruction selection rewrites a scalar subset of `core`, `mem`, and `math` into the axioms below and those of `mach`; register allocation is the phases of `mach`.
+/// Instruction selection rewrites a subset of `core`, `mem`, and `math` into the axioms below and those of `mach`; register allocation is the phases of `mach`.
 /// AArch64 is three-address, so no operand is tied to a result.
 /// Registers are no concern of these types; register allocation introduces them later.
 /// The schedule is the `mem.M 0` chain: memory instructions sit on it, and `mach.schedule` threads all other instructions onto it via `mach.sched`.
@@ -18,7 +18,14 @@ plugin mem;
 plugin math;
 plugin mach;
 plugin opt;
+plugin refly;
 import compile;
+///
+/// ## Shapes
+///
+/// `is (s, n)` holds if the literal `s` is `n`.
+///
+lam is (s n: Nat): Bool = core.ncmp.e (s, n);
 ///
 /// ## Registers
 ///
@@ -135,12 +142,12 @@ axm mov: {s: Nat} → Idx s → Idx s;
 ///
 axm (add, sub, and, or, xor, mul): {s: Nat} → «2; Idx s» → Idx s;
 ///
-/// ### mvn and eon
+/// ### mvn, eon, bic, and orn
 ///
-/// `mvn d, a` is `~a`, and `eon d, a, b` is `a ^ ~b`.
+/// `mvn d, a` is `~a`, `eon d, a, b` is `a ^ ~b`, `bic d, a, b` is `a & ~b`, and `orn d, a, b` is `a | ~b`.
 ///
 axm mvn: {s: Nat} → Idx s → Idx s;
-axm eon: {s: Nat} → «2; Idx s» → Idx s;
+axm (eon, bic, orn): {s: Nat} → «2; Idx s» → Idx s;
 ///
 /// ### madd
 ///
@@ -221,38 +228,83 @@ axm cc.(eq, ne, cs, cc, mi, pl, vs, vc, hi, ls, ge, lt, gt, le, al, nv): mach.Fl
 ///
 /// ## Floating-Point Instructions
 ///
-/// A `math.F pe` value is a whole `d` register, whatever its format; the instruction names the `s` or `d` form.
+/// A `math.F pe` value is a whole `d` register, whatever its format; the instruction names the `s`, `d`, or `v` form.
 /// An operand is always a register: a literal is materialized by `fmov` first.
+///
+/// ### Vectors
+///
+/// An instruction generic in the lane count `n` takes `«n; math.F pe»`, which is `math.F pe` for `n = 1`; otherwise it is a NEON vector of 128 bits.
+/// `vec (n, pe)` is `n` if `n` is 1 or the `n` lanes fill 128 bits; `vok (n, pe) x` is the same check for a codomain that does not name `n`.
+/// A narrower vector is no register value: `mach.legalize` splits it into scalars.
+///
+lam is_vec (n: Nat, pe: «2; Nat»): Bool = core.bit2.or 0 (is (n, 1), is (core.nat.mul (n, mach.lbits pe), 128));
+anx lam vok {T: *} (n: Nat, pe: «2; Nat») (x: T): T = refly.check (is_vec (n, pe), x, "arm: a vector must have one lane or 128 bits");
+anx lam vec (n: Nat, pe: «2; Nat»): Nat = vok (n, pe) n;
 ///
 /// ### fmov
 ///
-/// Materializes a floating-point constant via a general-purpose scratch register.
+/// Materializes a floating-point constant via a general-purpose scratch register, or a vector of literals from the constant pool; a vector of zeros or of ones takes no load.
 ///
-axm fmov: {pe: «2; Nat»} → math.F pe → math.F (mach.fpe pe);
+axm fmov: {T: *} → T → T;
 ///
 /// ### fload
 ///
-/// `ldr` of an `s` or `d` register.
+/// `ldr` of an `s`, `d`, or `q` register.
 ///
-axm fload: [pe: «2; Nat»] → {i: Bool} → [mem.M 0, mach.Addr i] → [mem.M 0, math.F (mach.fpe pe)];
+axm fload: [n: Nat] → [pe: «2; Nat»] → {i: Bool} → [mem.M 0, mach.Addr i] → [mem.M 0, «vec (n, pe); math.F (mach.fpe pe)»];
 ///
 /// ### fstore
 ///
-/// `str` of an `s` or `d` register.
+/// `str` of an `s`, `d`, or `q` register.
 ///
-axm fstore: {pe: «2; Nat», i: Bool} → [mem.M 0, mach.Addr i, math.F pe] → mem.M (mach.fok pe 0);
+axm fstore: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr i, «n; math.F pe»] → mem.M (vok (n, pe) (mach.fok pe 0));
 ///
 /// ### Floating-Point Arithmetic
 ///
-/// `fadd`, `fsub`, `fmul`, and `fdiv`.
+/// `fadd`, `fsub`, `fmul`, and `fdiv` on `n` lanes.
 ///
-axm (fadd, fsub, fmul, fdiv): {pe: «2; Nat»} → «2; math.F pe» → math.F (mach.fpe pe);
+axm (fadd, fsub, fmul, fdiv): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
+///
+/// `fmadd (c, a, b)` is `c + a * b` on one lane (`fmadd`), `fmla` on 128 bits, where it overwrites `c`.
+///
+axm (fmadd, fmla): {n: Nat} → {pe: «2; Nat»} → «3; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
+///
+/// ### Lanes
+///
+/// `vdup (v, i)` broadcasts lane `i` of `v` (`dup`); with `mach.view`, it broadcasts a scalar and reads a lane.
+/// `vlane (v, i)` reads lane `i` of `v` as a scalar (`mov s, v.s[i]`).
+/// `vzip1 (a, b)` interleaves the low halves of `a` and `b` (`zip1`), which builds a 128-bit vector from scalars.
+///
+axm vdup: {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», I8] → «vec (n, pe); math.F (mach.fpe pe)»;
+axm vlane: {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», I8] → math.F (vok (n, pe) (mach.fpe pe));
+axm vzip1: {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
+///
+/// ### Predicates
+///
+/// `vfcmp.(e, g, ge) (a, b)` compares the lanes of `a` and `b` into a `mach.Pred` of their width; the other predicates of `math.cmp` are built from these.
+/// `pand`, `por`, `pxor`, and `pandn` (`¬a ∧ b`) combine predicates bitwise, and `pnot` complements one.
+/// `vblend (p, x, y)` is `x` where `p` holds and `y` elsewhere (`bsl`, which overwrites `p`).
+///
+axm vfcmp.(e, g, ge): {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», «n; math.F pe»] → mach.Pred (mach.lbits (mach.fpe pe)) (vec (n, pe));
+axm (pand, por, pxor, pandn): {w n: Nat} → «2; mach.Pred w n» → mach.Pred w n;
+axm pnot: {w n: Nat} → mach.Pred w n → mach.Pred w n;
+axm vblend: {w n: Nat} → {pe: «2; Nat»} → [mach.Pred w n, «n; math.F pe», «n; math.F pe»] → «vec (n, pe); math.F (mach.fpe pe)»;
+///
+/// ### Predicate Conversions
+///
+/// NEON has no `movmsk`: `pbits p` gathers the lanes of `p` into the low bits of an `I32` by shifts and accumulates in `v31`, or for lanes of 8 and 16 bits by an `and` with the lane bits from the pool and pairwise sums, and `pfrombits w n x` spreads them with `dup` and a `cmtst` against the lane bits, which it builds in `v31` through `x17`.
+/// `psxtl hi p` widens the lower or upper half of a 32-bit predicate to 64 bits (`sxtl`, `sxtl2`), and `puzp1 (a, b)` narrows two 64-bit ones to 32 bits (`uzp1`).
+///
+axm pbits: {w n: Nat} → mach.Pred w n → Idx (mach.pbsize n);
+axm pfrombits: [w: Nat] → [n: Nat] → Idx (mach.pbsize n) → mach.Pred w n;
+axm psxtl: [hi: Bool] → mach.Pred 32 4 → mach.Pred 64 2;
+axm puzp1: «2; mach.Pred 64 2» → mach.Pred 32 4;
 ///
 /// ### Floating-Point Unary
 ///
-/// `fsqrt` and `fabs`.
+/// `fsqrt` and `fabs` on `n` lanes.
 ///
-axm (fsqrt, fabs): {pe: «2; Nat»} → math.F pe → math.F (mach.fpe pe);
+axm (fsqrt, fabs): {n: Nat} → {pe: «2; Nat»} → «n; math.F pe» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
 /// ### fcmp
 ///
@@ -270,11 +322,56 @@ axm f2i: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx (mach.fok pe s);
 axm f2u: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx (mach.fok pe s);
 axm f2f: [spe: «2; Nat»] → [dpe: «2; Nat»] → math.F spe → math.F (mach.fpe dpe);
 ///
+/// ## Integer Vector Instructions
+///
+/// A NEON vector of integers `«n; Idx s»` of 128 bits with lanes of 8, 16, or 32 bits lives in a `v` register like a vector of floats; `lbits s` is the width of a lane, and `ivec (n, s)` and `ivok (n, s) x` check it.
+///
+anx lam lbits (s: Nat): Nat = (((0, 8)#(is (s, i8)), 16)#(is (s, i16)), 32)#(is (s, i32));
+anx lam is_ivec (n s: Nat): Bool = core.bit2.and 0 (core.ncmp.ne (lbits s, 0), is (core.nat.mul (n, lbits s), 128));
+anx lam ivok {T: *} (n s: Nat) (x: T): T = refly.check (is_ivec (n, s), x, "arm: a vector of integers must have lanes of 8, 16, or 32 bits and 128 bits");
+anx lam ivec (n s: Nat): Nat = ivok (n, s) n;
+///
+/// ### vload, vstore
+///
+/// `ldr` and `str` of a `q` register.
+///
+axm vload: [n: Nat] → [s: Nat] → {i: Bool} → [mem.M 0, mach.Addr i] → [mem.M 0, «ivec (n, s); Idx s»];
+axm vstore: {n s: Nat} → {i: Bool} → [mem.M 0, mach.Addr i, «n; Idx s»] → mem.M (ivok (n, s) 0);
+///
+/// ### Arithmetic
+///
+/// Lane-wise `add`, `sub`, and `mul`, the saturating `sqadd`, `uqadd`, `sqsub`, and `uqsub`, `and`, `orr`, `eor`, and `bic` (`a ∧ ¬b`), and `smin`, `umin`, `smax`, and `umax`.
+/// `ushl` and `sshl` shift each lane of `a` by the signed low byte of the lane of `b`, left if it is positive, else right; `neg` negates each lane.
+///
+axm (vadd, vsub, vmul, vsqadd, vuqadd, vsqsub, vuqsub, vand, vorr, veor, vbic, vsmin, vumin, vsmax, vumax, vushl, vsshl):
+    {n s: Nat} → «2; «n; Idx s»» → «ivec (n, s); Idx s»;
+axm vneg: {n s: Nat} → «n; Idx s» → «ivec (n, s); Idx s»;
+///
+/// `vshl`, `vushr`, and `vsshr` shift each lane by the same immediate (`shl`, `ushr`, `sshr`).
+///
+axm (vshl, vushr, vsshr): {n s: Nat} → [«n; Idx s», Idx s] → «ivec (n, s); Idx s»;
+///
+/// ### Lanes
+///
+/// `vumov (v, i)` is lane `i` of `v` in a general-purpose register (`umov`), `vins (v, x, i)` replaces lane `i` of `v` by `x` (`ins`, which overwrites `v`), and `vdupr n x` puts `x` into each of `n` lanes (`dup`).
+///
+axm vumov: {n s: Nat} → [«n; Idx s», I8] → Idx (ivok (n, s) s);
+axm vins: {n s: Nat} → [«n; Idx s», Idx s, I8] → «ivec (n, s); Idx s»;
+axm vdupr: [n: Nat] → {s: Nat} → Idx s → «ivec (n, s); Idx s»;
+///
+/// ### Comparisons
+///
+/// `vicmp.(eq, gt, ge, hi, hs) (a, b)` compares the lanes of `a` and `b` for equality, signed greater (or equal), and unsigned greater (or equal) into a `mach.Pred` of their width (`cmeq`, `cmgt`, `cmge`, `cmhi`, `cmhs`); the other predicates of `core.icmp` swap the operands or complement `eq`.
+/// `vbsl (p, x, y)` is `x` where `p` holds and `y` elsewhere (`bsl`, which overwrites `p`).
+///
+axm vicmp.(eq, gt, ge, hi, hs): {n s: Nat} → «2; «n; Idx s»» → mach.Pred (lbits s) (ivec (n, s));
+axm vbsl: {w n s: Nat} → [mach.Pred w n, «n; Idx s», «n; Idx s»] → «ivec (n, s); Idx s»;
+///
 /// ## Phases
 ///
 /// ### isel
 ///
-/// Instruction selection for a scalar subset of `core`, `mem`, and `math` by the rules of `arm_isel`.
+/// Instruction selection for `core`, `mem`, and `math` by the rules of `arm_isel`.
 ///
 axm isel: compile.Phase;
 ///

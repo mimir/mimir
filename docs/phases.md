@@ -418,7 +418,7 @@ A phase that drops or reorders the components of a mutable [`Sigma`](@ref mim::S
 
 ### Coercion {#phases_coercion}
 
-An [`RWPhase`](@ref mim::RWPhase) may change how values are _represented_ - [`Scalarize`](@ref mim::Scalarize) flattens tuple parameters, [`SingleErasure`](@ref mim::SingleErasure) drops information-free components.
+An [`RWPhase`](@ref mim::RWPhase) may change how values are _represented_ - [`Scalarize`](@ref mim::plug::mem::phase::Scalarize) flattens tuple parameters, [`SingleErasure`](@ref mim::SingleErasure) drops information-free components.
 Such a phase cannot reshape everything: an [`Axm`](@ref mim::Axm)'s signature is fixed, since normalizers and backends match on it, and an interface `Lam` (an external, an annex, or a foreign declaration) has callers outside the phase's reach.
 
 So wherever a type is _checked_, every [`RWPhase`](@ref mim::RWPhase) [`coerce()`s](@ref mim::RWPhase::coerce) the rewritten value to the rewritten expected type:
@@ -432,7 +432,7 @@ Where nothing was reshaped, value and type are already [assignable](@ref mim::Ch
 
 This lets the phase decide its representation _per type_ instead of first pinning every shape that could meet a fixed one in an [`Analysis`](@ref mim::Analysis).
 To keep a shape fixed by its _position_, rewrite it with a [nested Rewriter](@ref rewriter_nested):
-[`Scalarize`](@ref mim::Scalarize) rewrites everything an interface `Lam`'s signature mentions with its `Keep` rewriter, where no `Pi` gets flattened.
+[`Scalarize`](@ref mim::plug::mem::phase::Scalarize) rewrites everything an interface `Lam`'s signature mentions with its `Keep` rewriter, where no `Pi` gets flattened.
 The very same `Pi` elsewhere is flattened in context `0`, and coercion bridges both wherever they meet.
 
 ### Typical Shape

@@ -23,6 +23,7 @@
 #include <mim/plug/refly/refly.h>
 
 #include "mim/plug/mach/mach.h"
+#include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
 
@@ -84,12 +85,20 @@ bool uses(const Def* def, const Def* meta, const Var* var) {
     return uses(def, meta, var, done);
 }
 
+/// The root of a lhs @p def that applies no axiom.
+std::optional<rules::Other> root_of_lhs(const Def* def) {
+    if (auto ex = def->isa<Extract>()) return Lit::isa(ex->index()) ? rules::Other::Lane : rules::Other::Select;
+    if (def->isa<Tuple>()) return rules::Other::Tuple;
+    if (def->isa_imm<Pack>()) return rules::Other::Pack;
+    return {};
+}
+
 /// The conditions of the `refly.check`s in @p def, e.g. the one of `mach.fpe pe`.
 void checks(const Def* def, DefVec& conds, DefSet& done) {
     if (def->isa_mut() || !done.emplace(def).second) return;
-    if (auto check = Axm::isa<refly::check>(def)) conds.emplace_back(check->arg(3, 0));
     for (auto op : def->ops())
         checks(op, conds, done);
+    if (auto check = Axm::isa<refly::check>(def)) conds.emplace_back(check->arg(3, 0));
 }
 
 /// A ref with its owner, the node it is an operand of (0 for the root, `k + 1` for cover `k`).
@@ -205,8 +214,9 @@ private:
         flags_t root;
         Ty type;
         u32 lhs, rhs;
-        u32 mapped; ///< The memory Extract the rhs replaces, or `u32(-1)`.
-        u32 tied;   ///< The meta variables that a two-address instruction of the rhs overwrites.
+        u32 mapped;  ///< The memory Extract the rhs replaces, or `u32(-1)`.
+        u32 tied;    ///< The meta variables that a two-address instruction of the rhs overwrites.
+        flags_t tie; ///< The instruction that overwrites them, or 0 for several.
         std::vector<Meta> metas;
         std::vector<u32> checks; ///< The guard atoms of the backend, which isel evaluates.
     };
@@ -237,18 +247,20 @@ private:
     }
 
     size_t num_metas() const { return metas_.size(); }
-    /// The meta variable @p def is, under its markers and a `mach.zext`, which reads its register.
+    /// The meta variable @p def is, under its markers and a view, which reads its register.
     std::optional<size_t> meta(const Def* def) const {
         for (;;) {
             auto [axm, curry, _] = Axm::get(def);
-            if (!axm || curry != 0 || (axm->plugin() != gen_.isel_id() && axm->flags() != Annex::base<mach::zext>()))
+            if (!axm || curry != 0
+                || (axm->plugin() != gen_.isel_id() && axm->flags() != Annex::base<mach::zext>()
+                    && axm->flags() != Annex::base<mach::view>()))
                 break;
             def = def->as<App>()->arg();
         }
         if (auto i = fe::lookup(meta_ids_, def)) return *i;
         return {};
     }
-    u32 tied(const Def* rhs) const;
+    std::pair<u32, flags_t> tied(const Def* rhs) const;
 
     const Gen& gen_;
     DefSet seen_;
@@ -280,7 +292,7 @@ std::optional<Want> address(const Def* type) {
 
 Want Table::classify(const Def* type) const {
     if (auto want = address(type)) return *want;
-    if (math::isa_f(type)) return Want::FReg;
+    if (is_flanes(type) || is_ilanes(type) || Axm::isa<mach::Pred>(type)) return Want::FReg;
     auto& w = type->world();
     if (type == w.sigma({w.type_i64(), w.type_i2()})) return Want::Scaled;
     return Want::Reg;
@@ -350,12 +362,16 @@ void Table::family(Lam* lam) {
     auto universe = dom == w.type_nat() ? &sizes_ : dom == w.arr(2, w.type_nat()) ? &formats_ : nullptr;
     if (!universe) lam->blame("{}: no values to instantiate `{}` of `{}` with", gen_.isel(), dom, lam).bail();
     for (auto val : *universe) {
-        auto ok = true;
+        auto ok        = true;
+        auto undecided = (const Def*)nullptr;
         for (auto cond : conds) {
             auto c = Lit::isa<bool>(VarRewriter(param, val).rewrite(cond));
-            if (!c) lam->blame("{}: cannot decide `{}` of `{}` at `{}`", gen_.isel(), cond, lam, val).bail();
-            ok &= *c;
+            if (!c) undecided = cond;
+            if (!(ok = c.value_or(true))) break;
         }
+        // A check that a false one guards may fail to fold.
+        if (ok && undecided)
+            lam->blame("{}: cannot decide `{}` of `{}` at `{}`", gen_.isel(), undecided, lam, val).bail();
         if (ok) collect(lam->reduce_body(val));
     }
 }
@@ -371,19 +387,22 @@ void Table::add(const Rule* rule, const Var* param) {
     var_ = rule->has_var();
     metas_.clear();
     meta_ids_.clear();
+    auto lhs    = rule->lhs();
+    auto vector = var_ && (is_flanes(var_->type()) || is_ilanes(var_->type())) && num_lanes(var_->type()) > 1;
+    // The lanes of a vector as a tuple η-collapse into the Var; otherwise, a vector is one meta variable.
+    auto lanes = vector && lhs == var_;
     if (param) metas_.emplace_back(param);
     if (var_) {
-        auto n = var_->num_projs();
+        auto n = vector && !lanes ? 1 : var_->num_projs();
         for (size_t i = 0; i != n; ++i)
             metas_.emplace_back(n == 1 ? var_ : var_->proj(n, i));
     }
     for (size_t i = 0; i != metas_.size(); ++i)
         meta_ids_[metas_[i]] = i;
     marks_.clear();
-    auto lhs    = rule->lhs();
     auto mapped = u32(-1);
     auto zx     = isa_marker(gen_.annexes().zx, lhs);
-    if (var_ && (lhs == var_ || (zx && zx->arg() == var_))) {
+    if (var_ && !lanes && (lhs == var_ || (zx && zx->arg() == var_))) {
         auto from = var_->type();
         if (!Idx::isa(from) && classify(from) == Want::Reg)
             rule->blame("{}: the meta variable of conversion `{}` must be a register or a non-terminal", gen_.isel(),
@@ -412,20 +431,24 @@ void Table::add(const Rule* rule, const Var* param) {
         lhs    = t->op(1);
     }
     auto [root, _, __] = Axm::get(lhs);
-    if (!root && !lhs->isa<Extract>())
-        rule->blame("{}: the lhs of `{}` must apply an axiom or extract", gen_.isel(), rule).bail();
+    auto other         = lanes ? std::optional(rules::Other::Tuple) : root_of_lhs(lhs);
+    if (!root && !other)
+        rule->blame("{}: the lhs of `{}` must apply an axiom, extract, or build a tuple or pack", gen_.isel(), rule)
+            .bail();
 
     // A family that takes the operation names all of its instances alike.
-    auto name = root ? std::format("{}({})", rule->sym().str(), root->sym().str()) : rule->sym().str();
+    auto name        = root ? std::format("{}({})", rule->sym().str(), root->sym().str()) : rule->sym().str();
+    auto [tied, tie] = this->tied(rule->rhs());
     rewrites_.emplace_back(Rewrite{.name   = std::move(name),
                                    .rho    = std::format("{} ↝ {}", rule->dom(), rule->codom()),
                                    .costs  = costs(rule->rhs()),
-                                   .root   = root ? root->flags() : 0,
+                                   .root   = root ? root->flags() : flags_t(u8(*other)),
                                    .type   = type(rule),
                                    .lhs    = node(lhs),
                                    .rhs    = node(rule->rhs()),
                                    .mapped = mapped,
-                                   .tied   = tied(rule->rhs()),
+                                   .tied   = tied,
+                                   .tie    = tie,
                                    .metas  = metas(rule),
                                    .checks = {}});
     for (auto c : checks_)
@@ -433,8 +456,9 @@ void Table::add(const Rule* rule, const Var* param) {
     var_ = nullptr;
 }
 
-u32 Table::tied(const Def* rhs) const {
+std::pair<u32, flags_t> Table::tied(const Def* rhs) const {
     u32 res   = 0;
+    auto tie  = std::optional<flags_t>();
     auto done = DefSet();
     auto todo = DefVec{rhs};
     while (!todo.empty()) {
@@ -444,12 +468,16 @@ u32 Table::tied(const Def* rhs) const {
         if (auto [axm, curry, _] = Axm::get(def); axm && curry == 0 && axm->plugin() == gen_.backend_id())
             if (auto i = gen_.tied(def->as<App>())) {
                 auto arg = def->as<App>()->arg();
-                if (auto m = meta(arg->proj(arg->num_projs(), *i))) res |= 1u << *m;
+                if (auto m = meta(arg->proj(arg->num_projs(), *i))) {
+                    res |= 1u << *m;
+                    auto base = gen_.tie(def->as<App>());
+                    tie       = !tie || *tie == base ? base : flags_t(0);
+                }
             }
         for (auto op : def->ops())
             todo.emplace_back(op);
     }
-    return res;
+    return {res, tie.value_or(0)};
 }
 
 std::vector<Table::Meta> Table::metas(const Rule* rule) {
@@ -468,7 +496,7 @@ std::vector<Table::Meta> Table::metas(const Rule* rule) {
             auto marked = [&](Want dflt) { return mark == marks_.end() ? dflt : mark->second; };
             if (Idx::isa(type)) {
                 want = marked(Want::Reg);
-            } else if (math::isa_f(type)) {
+            } else if (is_flanes(type) || is_ilanes(type) || Axm::isa<mach::Pred>(type)) {
                 want = marked(Want::FReg);
             } else if (type->isa<Nat>() || Axm::isa<core::M>(type) || type->isa<Pi>()) {
                 want = Want::Param;
@@ -511,8 +539,12 @@ void Table::guard(const Def* g, std::vector<Meta>& metas) {
         set(imm->arg(), Want::Reg, Want::Imm);
     } else if (auto lit = isa_marker(gen_.annexes().lit, g)) {
         set(lit->arg(), Want::Param, Want::Lit);
-    } else if (auto [axm, curry, _] = Axm::get(g); axm && curry == 0 && axm->plugin() == gen_.backend_id()) {
-        // The backend's normalizer decides it once isel has bound its meta variables to literals.
+    } else if (Axm::isa<has_vec>(g)) {
+        // It folds in the World of isel, which has a Target.
+        checks_.emplace_back(g);
+    } else if (auto [axm, curry, _] = Axm::get(g);
+               axm && curry == 0 && (axm->plugin() == gen_.backend_id() || Axm::isa<contracts>(g))) {
+        // The normalizer decides it once isel has bound its meta variables to literals.
         auto any = false;
         for (size_t i = 0; i != num_metas(); ++i)
             if (uses(g, metas_[i], var_)) {
@@ -524,7 +556,9 @@ void Table::guard(const Def* g, std::vector<Meta>& metas) {
         if (!any) g->blame("{}: guard `{}` constrains no meta variable", gen_.isel(), g).bail();
         checks_.emplace_back(g);
     } else {
-        g->blame("{}: guard `{}` is no conjunction of `imm`, `lit`, and atoms of `{}`", gen_.isel(), g, gen_.backend())
+        g->blame("{}: guard `{}` is no conjunction of `imm`, `lit`, `mach.has_vec`, `mach.contracts`, and atoms "
+                 "of `{}`",
+                 gen_.isel(), g, gen_.backend())
             .bail();
     }
 }
@@ -573,8 +607,8 @@ u32 Table::node_(const Def* def) {
         auto flags = core::isa_mem(ex) ? Mem : 0;
         return make({Kind::Extract, flags, {node(ex->tuple()), node(ex->index())}});
     }
-    if (auto pack = def->isa_imm<Pack>()) return make({Kind::Pack, 0, {node(pack->arity()), node(pack->body())}});
-    if (auto arr = def->isa_imm<Arr>()) return make({Kind::Arr, 0, {node(arr->arity()), node(arr->body())}});
+    if (auto pack = def->isa_imm<Pack>()) return make({Kind::Pack, 0, {node(pack->arity()), node(pack->elem())}});
+    if (auto arr = def->isa_imm<Arr>()) return make({Kind::Arr, 0, {node(arr->arity()), node(arr->elem())}});
     if (auto pi = def->isa_imm<Pi>()) return make({Kind::Pi, pi->is_implicit(), {node(pi->dom()), node(pi->codom())}});
     if (def->isa<Bot>()) return make({Kind::Bot, 0, {}});
 
@@ -788,7 +822,16 @@ void Code::match(u32 n, const std::string& e, bool spine) {
         }
         case Kind::Extract: {
             auto tuple = x.ops[0];
-            if (!inner(tuple)) return match2(n, e, "isa<Extract>()", "tuple", "index");
+            if (!inner(tuple)) {
+                auto ex = fresh('d');
+                line("auto {} = {}->isa<Extract>();", ex, e);
+                line("if (!{}) return false;", ex);
+                auto [t, i] = std::pair(fresh('d'), fresh('d'));
+                line("auto [{}, {}] = mim::plug::mach::unfuse({});", t, i, ex);
+                match(x.ops[0], t);
+                match(x.ops[1], i);
+                return;
+            }
             auto ex = fresh('d');
             line("auto {} = {}->isa<Extract>();", ex, e);
             line("if (!{}) return false;", ex);
@@ -797,8 +840,8 @@ void Code::match(u32 n, const std::string& e, bool spine) {
             match(x.ops[1], ex + "->index()");
             return;
         }
-        case Kind::Pack: return match2(n, e, "isa_imm<Pack>()", "arity", "body");
-        case Kind::Arr: return match2(n, e, "isa_imm<Arr>()", "arity", "body");
+        case Kind::Pack: return match2(n, e, "isa_imm<Pack>()", "arity", "elem");
+        case Kind::Arr: return match2(n, e, "isa_imm<Arr>()", "arity", "elem");
         case Kind::Pi: return match2(n, e, "isa_imm<Pi>()", "dom", "codom");
         case Kind::Bot: line("if (!{}->isa<Bot>()) return false;", e); return;
         case Kind::Sigma: {
@@ -849,8 +892,11 @@ std::string Code::build_(u32 n) {
 
     // The holes determine the implicit arguments, which may differ from the rule's, e.g. `i` of a `mach.Addr i`.
     const auto& callee = node(x.kind == Kind::App ? x.ops[0] : n);
-    if (x.kind == Kind::App && callee.kind == Kind::App && (u64(callee.val) & Implicit)) {
-        auto f   = build_(callee.ops[0]);
+    if (x.kind == Kind::App && !(u64(x.val) & Implicit) && callee.kind == Kind::App && (u64(callee.val) & Implicit)) {
+        auto c = callee.ops[0];
+        while (node(c).kind == Kind::App && (u64(node(c).val) & Implicit))
+            c = node(c).ops[0];
+        auto f   = build_(c);
         auto a   = build_(x.ops[1]);
         auto res = fresh('b');
         line("auto {} = w.implicit_app({}, {});", res, f, a);
@@ -917,6 +963,7 @@ void Table::dump(std::ostream& os) const {
     std::println(os, "#include <mim/world.h>");
     std::println(os);
     std::println(os, "#include <mim/plug/mach/rule_table.h>");
+    std::println(os, "#include <mim/plug/mach/target.h>");
     std::println(os);
     std::println(os, "#include \"mim/plug/{0}/{0}.h\"", gen_.backend());
     std::println(os);
@@ -1015,10 +1062,10 @@ void Table::dump(std::ostream& os) const {
             maps = k + 1;
         }
         auto check = r.checks.empty() ? std::string("nullptr") : std::format("&check_{}", i);
-        std::println(os,
-                     "    {{\"{}\", {}, Ty::{}, &matchers[{}], &build_{}, {}, {}, {:#x}, {:#x}, {:#x}, {}, {}}}, // {}",
-                     r.name, u128_lit(r.root), name(r.type), ids[i], r.rhs, first, r.metas.size(), swaps,
-                     swaps & ~reg_swaps, r.tied, maps, check, r.rho);
+        std::println(
+            os, "    {{\"{}\", {}, Ty::{}, &matchers[{}], &build_{}, {}, {}, {:#x}, {:#x}, {:#x}, {}, {}, {}}}, // {}",
+            r.name, u128_lit(r.root), name(r.type), ids[i], r.rhs, first, r.metas.size(), swaps, swaps & ~reg_swaps,
+            r.tied, u128_lit(r.tie), maps, check, r.rho);
         first += r.metas.size();
     }
     std::println(os, "}};");
@@ -1096,6 +1143,8 @@ struct FactTables {
     std::vector<Facts> facts;
     std::vector<Fixed> fixed;
     std::vector<OpcodeRow> opcodes; ///< Sorted by base.
+    std::array<std::array<std::string, 4>, 3> copies;
+    const Def* copies_entry = nullptr;
     std::vector<std::pair<flags_t, std::string>> names;
 
     std::string_view name(flags_t base) const {
@@ -1165,6 +1214,24 @@ FactTables read_facts(Gen& gen) {
         auto& row        = res.opcodes.emplace_back(entry, insn(i, entry), tuple2str(f));
         for (size_t k = 0; k != 4; ++k)
             row.names[k] = tuple2str(ops->proj(4, k));
+    }
+    for (auto entry : table(Annex::flags2sub(mach::facts::vopcodes))->projs()) {
+        auto [i, f, pe, ops] = entry->projs<4>();
+        auto& row            = res.opcodes.emplace_back(entry, insn(i, entry), tuple2str(f));
+        auto [p, e]          = pe->projs<2>([](const Def* d) { return Lit::isa(d); });
+        // `(0, w)` is a lane of an integer vector of `w` bits.
+        auto ilane = p == 0 && e && (*e == 8 || *e == 16 || *e == 32 || *e == 64);
+        if (!p || !e || (*p == 0 && !ilane) || *p > 255 || *e > 255)
+            entry->blame("{}: `{}` is no float or integer lane format in `{}`", gen.isel(), pe, entry).bail();
+        row.format = {u8(*p), u8(*e)};
+        for (size_t k = 0; k != 4; ++k)
+            row.names[k] = tuple2str(ops->proj(4, k));
+    }
+    if (auto copies = table(Annex::flags2sub(mach::facts::copies)); copies->num_projs() != 0) {
+        res.copies_entry = copies;
+        for (size_t c = 0; c != 3; ++c)
+            for (size_t k = 0; k != 4; ++k)
+                res.copies[c][k] = tuple2str(copies->proj(3, c)->proj(4, k));
     }
 
     std::ranges::sort(facts, {}, &Facts::base);
@@ -1282,8 +1349,10 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
     auto catalog = gen.catalog();
     auto base    = row.axm->base();
     auto facts   = mach::lookup(t.facts, base);
+    // A lane of format `(p, e)` has `p + e + 1` bits, one of `(0, w)` `w` bits.
+    auto lane = row.format[0] == 0 ? u64(row.format[1]) : u64(row.format[0]) + row.format[1] + 1;
     for (size_t k = 0; k != 4; ++k) {
-        auto w     = u64(8) << k;
+        auto w     = row.format == Format{} ? u64(8) << k : k == 0 ? lane : u64(64) << k;
         auto names = std::string_view(row.names[k]);
         if (names.empty()) continue;
         auto fail = [&](std::string_view name, std::string_view what) {
@@ -1326,10 +1395,13 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
                     fail(op->name, std::format("has no implicit register {} like the facts", f.reg));
             }
 
-        if (form.size() >= 2 && form[1] == 'i' && (ins.empty() || !ins.back().contains("imm")))
+        // AArch64's lane index and vector shift count are immediates, too.
+        auto is_imm = [](std::string_view k) {
+            return k.contains("imm") || k.starts_with("VectorIndex") || k.starts_with("vecshift");
+        };
+        if (form.size() >= 2 && form[1] == 'i' && std::ranges::none_of(ins, is_imm))
             fail(op->name, "takes no immediate");
-        if (form.starts_with("rr") && std::ranges::any_of(ins, [](auto k) { return k.contains("imm"); }))
-            fail(op->name, "takes an immediate");
+        if (form.starts_with("rr") && std::ranges::any_of(ins, is_imm)) fail(op->name, "takes an immediate");
         if (form.size() >= 2 && (form[0] == 'm' || form[1] == 'm')) {
             auto mem = std::ranges::find_if(regs, is_mem);
             if (mem == regs.end()) fail(op->name, "takes no memory operand");
@@ -1395,6 +1467,11 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
             for (const auto& n : row.names)
                 for (auto part : parts(n))
                     if (!part.empty()) names.emplace_back(part);
+        for (size_t i = 0, e = names.size(); i != e; ++i)
+            if (auto twin = gen.twin(*lookup(catalog.opcodes, names[i]))) names.emplace_back(twin->name);
+        for (const auto& row : t.copies)
+            for (const auto& n : row)
+                if (!n.empty()) names.emplace_back(n);
         std::ranges::sort(names);
         auto [end, _] = std::ranges::unique(names);
         names.erase(end, names.end());
@@ -1441,9 +1518,16 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
             std::print(os, "    {{{}, {}, {{", u128_lit(row.axm->base()), cstr(row.form));
             for (size_t k = 0; k != 4; ++k)
                 std::print(os, "{}{}", k == 0 ? "" : ", ", cstr(row.names[k]));
-            std::println(os, "}}}}, // {}", t.name(row.axm->base()));
+            std::print(os, "}}");
+            if (row.format != Format{}) std::print(os, ", {{{}, {}}}", row.format[0], row.format[1]);
+            std::println(os, "}}, // {}", t.name(row.axm->base()));
         }
         close(t.opcodes.size());
+        std::println(os);
+        std::println(os, "inline constexpr mach::Copies copies{{{{");
+        for (const auto& row : t.copies)
+            std::println(os, "    {{{}, {}, {}, {}}},", cstr(row[0]), cstr(row[1]), cstr(row[2]), cstr(row[3]));
+        std::println(os, "}}}};");
     }
     std::println(os, "// clang-format on");
     std::println(os);
@@ -1467,6 +1551,10 @@ void mim_mach_gen(Gen& gen) {
     derive(gen, facts);
     for (const auto& row : facts.opcodes)
         check(gen, facts, row);
+    for (const auto& names : facts.copies)
+        for (const auto& name : names)
+            if (!name.empty() && !lookup(gen.catalog().opcodes, name))
+                facts.copies_entry->blame("{}: `{}` is no opcode of the catalog", gen.isel(), name).bail();
     if (auto name = arg_value(gen.args(), "facts")) {
         auto out = Out(std::string(*name));
         write_facts(*out.os(), gen, facts);
@@ -1474,6 +1562,7 @@ void mim_mach_gen(Gen& gen) {
     gen.facts_   = std::move(facts.facts);
     gen.fixed_   = std::move(facts.fixed);
     gen.opcodes_ = std::move(facts.opcodes);
+    gen.copies_  = std::move(facts.copies);
 
     auto& w    = gen.world();
     auto table = Table(gen);

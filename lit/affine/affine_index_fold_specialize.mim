@@ -11,6 +11,7 @@
 plugin core;
 plugin affine;
 plugin mem;
+plugin mem;
 plugin compile;
 plugin ll;
 
@@ -37,7 +38,7 @@ extern lam _compile (): compile.Phase =
         compile.named "affine.lower_index",
         compile.named "cps.conv",
         compile.named "affine.lower_for",
-        compile.phases ff (compile.scalarize, compile.phases tt (compile.beta_red, compile.eta_conv),
+        compile.phases ff (mem.scalarize, compile.phases tt (compile.beta_red, compile.eta_conv),
                            compile.named "mem.seo", compile.adce),
         compile.lam_spec,
         compile.single_erasure,
@@ -48,5 +49,5 @@ extern lam _compile (): compile.Phase =
         compile.named "ll.emit",
     );
 
-// Each domain keeps the division its own extents do not justify folding.
-// CHECK: core.div.udiv
+// Each domain keeps the division by 4, a right shift, that its own extents do not justify folding.
+// CHECK: core.shr.l

@@ -1,0 +1,43 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p x86 -X x86:vec=128 -X x86:o=%t.s
+// RUN: %FileCheck %s < %t.s
+// RUN: clang %t.s -o %t
+// RUN: %t ; test $? -eq 54
+// RUN: %t 1 ; test $? -eq 226
+// RUN: %t 1 1 ; test $? -eq 20
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+plugin x86;
+
+use math.ops.none;
+
+let add = math.arith.add math.mode.none;
+let mul = math.arith.mul math.mode.none;
+
+/// `«8; F32»` is two XMM registers and `«3; F64»` one and a scalar; a dynamic index selects among the lanes.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x      = math.conv.s2f math.f32 argc;
+    let y      = math.conv.s2f math.f64 argc;
+    ret (m, p) = mem.mslot («8; math.F32», 0) $ (m, 32);
+    ret (m, r) = mem.mslot («3; math.F64», 0) $ (m, 24);
+    let v      = (x, x * 2.0:math.F32, x * 3.0:math.F32, x * 4.0:math.F32, x, x, x, x * 8.0:math.F32);
+    let d      = (y, y * 3.0:math.F64, y * 5.0:math.F64);
+    let m      = mem.store (m, p, vec.zip add (v, ‹8; x›));
+    let m      = mem.store (m, r, vec.zip mul (d, d));
+    let (m, a) = mem.load (m, p);
+    let (m, b) = mem.load (m, r);
+    let i      = core.conv.u 8 (core.wrap.add 0 (argc, 6I32));
+    let j      = core.conv.u 3 argc;
+    let sf     = math.conv.f2s i32 (a#0_8 + a#7_8 + a#i);
+    let sd     = math.conv.f2s i32 (b#2_3 + b#j);
+    return (m, core.wrap.add 0 (sf, sd));
+
+// CHECK-DAG: movups %xmm{{[0-9]+}}, ({{%[a-z0-9]+}})
+// CHECK-DAG: movups %xmm{{[0-9]+}}, 16({{%[a-z0-9]+}})
+// CHECK-DAG: movups 16({{%[a-z0-9]+}}), %xmm{{[0-9]+}}
+// CHECK-DAG: addps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: mulpd %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: mulsd %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: movsd %xmm{{[0-9]+}}, 16({{%[a-z0-9]+}})

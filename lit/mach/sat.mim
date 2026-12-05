@@ -1,0 +1,30 @@
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 192
+// RUN: %t.ll.exe 1 ; test $? -eq 67
+// RUN: %t.ll.exe 1 2 3 4 5 6 7 8 9 ; test $? -eq 138
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 192 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 67 %}
+// RUN: %if native %{ %t.native 1 2 3 4 5 6 7 8 9 ; test $? -eq 138 %}
+plugin core;
+plugin mem;
+
+let add = core.wrap.add 0;
+
+/// The native backends have no scalar saturating instructions; `mach.legalize` expands them.
+/// The signed ones shift a narrow value right, which `arm` sign- or zero-extends first.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x = core.conv.u i8 argc;
+    let a = core.sat.add core.sign.u (x, 254I8);
+    let b = core.sat.sub core.sign.s (core.bit2.xor 0 (x, 128I8), 3I8);
+    let c = core.sat.mul core.sign.s (core.conv.u i16 argc, 20000I16);
+    let d = core.sat.sub core.sign.u (core.conv.u i64 argc, 5I64);
+    let e = core.sat.shl core.sign.u (core.conv.u i32 argc, 30I32);
+    let f = core.sat.mul core.sign.u (x, 100I8);
+    let g = core.shr.a (add (x, 126I8), 7I8);
+    let h = core.shr.l (add (x, 250I8), 1I8);
+    let r = add (core.conv.u i32 a, add (core.conv.s i32 b, core.conv.s i32 c));
+    let s = add (core.conv.u i32 d, add (core.bit2.xor 0 (e, core.shr.l (e, 24I32)), core.conv.u i32 f));
+    return (m, core.bit2.and 0 (add (add (r, s), core.conv.u i32 (add (g, h))), 255I32));

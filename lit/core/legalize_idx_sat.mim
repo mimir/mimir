@@ -1,0 +1,29 @@
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 0
+// RUN: %t.ll.exe a b ; test $? -eq 0
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+// RUN: %if native %{ %t.native a b ; test $? -eq 0 %}
+plugin core;
+plugin mem;
+
+/// Above `2^63`, unsigned saturating `add` and `sub` of the odd `Idx S` wrap around `I64` before they clamp.
+/// main returns how many results disagree.
+let S = 18446744073709551615;
+
+lam big (x: I64): Idx S = core.conv.u S x;
+lam diff (x: Idx S, y: I64): I32 = (0I32, 1I32)#(core.icmp.ne (core.conv.u i64 x, y));
+
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let n    = core.conv.u i64 argc;
+    let half = 9223372036854775808I64;
+    let a    = big (core.wrap.add 0 (half, n));
+    let sub  = core.sat.sub core.sign.u (a, big n);
+    let over = core.sat.add core.sign.u (a, big half);
+    let add  = core.sat.add core.sign.u (big n, big 5I64);
+    let zero = core.sat.sub core.sign.u (big n, a);
+    let d    = core.wrap.add 0 (core.wrap.add 0 (diff (sub, half), diff (over, 18446744073709551614I64)),
+                                core.wrap.add 0 (diff (add, core.wrap.add 0 (n, 5I64)), diff (zero, 0I64)));
+    return (m, d);

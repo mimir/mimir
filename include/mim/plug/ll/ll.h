@@ -319,6 +319,14 @@ private:
     MIM_NOINLINE std::optional<std::string> emit_math(BB&, const std::string& name, const Def*);
     MIM_NOINLINE std::optional<std::string> emit_vec(BB&, const std::string& name, const Def*);
 
+    /// The core.sat @p id, signed if @p sign, of @p a and @p b of the (vector) type @p t.
+    std::string emit_sat(BB&,
+                         const std::string& name,
+                         core::sat id,
+                         bool sign,
+                         const std::string& t,
+                         const std::string& a,
+                         const std::string& b);
     /// An `extractelement`/`insertelement` lane index; LLVM wants a plain `i32`, not the `Idx` carrier.
     std::string emit_simd_index(BB&, const std::string& name, const Def* index);
     /// Converts the value @p v of @p type into its value (@p simd) or memory (`!simd`) representation.

@@ -1,0 +1,62 @@
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs --check-prefix=ARM
+// RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s %asmdefs --check-prefix=X86
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 63
+// RUN: %t.ll.exe 1 ; test $? -eq 141
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 63 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 141 %}
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+use math.ops.none;
+
+let cadd = math.arith.add math.mode.contract;
+let cmul = math.arith.mul math.mode.fast;
+
+/// `a * b + c` fuses only where both operations allow `math.mode.contract`, in either order of the addition.
+extern fun fma32 (m: mem.M 0, a b c: math.F32): [mem.M 0, math.F32] = return (m, cadd (cmul (a, b), c));
+extern fun fma64 (m: mem.M 0, a b c: math.F64): [mem.M 0, math.F64] = return (m, cadd (c, cmul (a, b)));
+extern fun plain (m: mem.M 0, a b c: math.F32): [mem.M 0, math.F32] = return (m, a * b + c);
+
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x      = math.conv.s2f math.f32 argc;
+    let y      = math.conv.s2f math.f64 argc;
+    ret (m, s) = fma32 $ (m, x, 3.0:math.F32, 4.0:math.F32);
+    ret (m, d) = fma64 $ (m, y, 5.0:math.F64, 6.0:math.F64);
+    ret (m, p) = plain $ (m, x, 2.0:math.F32, 1.0:math.F32);
+    let v      = (x, x * 2.0:math.F32, x * 3.0:math.F32, x * 4.0:math.F32);
+    let r      = vec.zip (cadd @math.f32) (vec.zip (cmul @math.f32) (v, ‹4; x + 1.0:math.F32›), v);
+    let e      = (y, y * 2.0:math.F64);
+    let q      = vec.zip (cadd @math.f64) (e, vec.zip (cmul @math.f64) (e, ‹2; y + 2.0:math.F64›));
+    let sf     = math.conv.f2s i32 (s + p + r#0_4 + r#1_4 + r#2_4 + r#3_4);
+    let sd     = math.conv.f2s i32 (d + q#0_2 + q#1_2);
+    return (m, core.wrap.add 0 (sf, sd));
+
+// ARM: [[SYM]]fma32:
+// ARM: fmadd s{{[0-9]+}}, s{{[0-9]+}}, s{{[0-9]+}}, s{{[0-9]+}}
+// ARM: [[SYM]]fma64:
+// ARM: fmadd d{{[0-9]+}}, d{{[0-9]+}}, d{{[0-9]+}}, d{{[0-9]+}}
+// ARM: [[SYM]]plain:
+// ARM-NOT: fmadd
+// ARM: fmul s
+// ARM: fadd s
+// ARM: [[SYM]]main:
+// ARM-DAG: fmla v{{[0-9]+}}.4s, v{{[0-9]+}}.4s, v{{[0-9]+}}.4s
+// ARM-DAG: fmla v{{[0-9]+}}.2d, v{{[0-9]+}}.2d, v{{[0-9]+}}.2d
+
+// X86: [[SYM]]fma32:
+// X86: vfmadd231ss %xmm{{[0-9]+}}, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// X86: [[SYM]]fma64:
+// X86: vfmadd231sd %xmm{{[0-9]+}}, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// X86: [[SYM]]plain:
+// X86-NOT: vfmadd
+// X86: vmulss
+// X86: vaddss
+// X86: [[SYM]]main:
+// X86-DAG: vfmadd231ps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// X86-DAG: vfmadd231pd %xmm{{[0-9]+}}, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}

@@ -1,0 +1,166 @@
+// RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s %asmdefs --check-prefix=X86
+// RUN: %mim -p opt %s -p x86 -X x86:vec=128 -X x86:o=- | %FileCheck %s %asmdefs --check-prefix=SSE
+// RUN: %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:o=- | %FileCheck %s %asmdefs --check-prefix=AVX512
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs --check-prefix=ARM
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 107
+// RUN: %t.ll.exe 1 ; test $? -eq 121
+// RUN: %t.ll.exe 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 ; test $? -eq 94
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 107 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 121 %}
+// RUN: %if native %{ %t.native 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 ; test $? -eq 94 %}
+// RUN: %if x86_64-linux %{ %mim -p opt %s -p x86 -X x86:vec=128 -X x86:o=%t128.s %}
+// RUN: %if x86_64-linux %{ clang %t128.s -o %t128 %}
+// RUN: %if x86_64-linux %{ %t128 ; test $? -eq 107 %}
+// RUN: %if x86_64-linux %{ %t128 1 ; test $? -eq 121 %}
+// RUN: %if x86_64-linux %{ %t128 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 ; test $? -eq 94 %}
+// RUN: %if avx512 %{ %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:o=%t512.s %}
+// RUN: %if avx512 %{ clang %t512.s -o %t512 %}
+// RUN: %if avx512 %{ %t512 ; test $? -eq 107 %}
+// RUN: %if avx512 %{ %t512 1 ; test $? -eq 121 %}
+// RUN: %if avx512 %{ %t512 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 ; test $? -eq 94 %}
+// X86-DAG: vpcmpgtb
+// X86-DAG: vpcmpeqw
+// X86-DAG: vpcmpgtq
+// X86-DAG: vpminud
+// X86-DAG: vpblendvb
+// X86-DAG: vpmovmskb
+// X86-DAG: vpacksswb
+// X86-DAG: vpshufb
+// X86-DAG: vpxor [[LBL]]pool
+// X86-DAG: vmovups [[LBL]]pool
+// SSE-DAG: pcmpgtb
+// SSE-DAG: pcmpeqd
+// SSE-DAG: pmaxub
+// SSE-DAG: pandn
+// SSE-DAG: pmovmskb
+// SSE-DAG: pshufb
+// AVX512-DAG: vpcmpub
+// AVX512-DAG: vpcmpq
+// AVX512-DAG: vpblendmb
+// AVX512-DAG: vpblendmw
+// ARM-DAG: cmhi
+// ARM-DAG: cmhs
+// ARM-DAG: cmge
+// ARM-DAG: bsl
+// ARM-DAG: addp
+// ARM-DAG: addv
+// ARM-DAG: cmtst
+// ARM-DAG: adrp x17, [[LBL]]pool
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+let add = core.wrap.add 0;
+let mul = core.wrap.mul 0;
+lam mix (h x: I32): I32 = add (mul (h, 31I32), x);
+
+/// Every predicate on lanes of each size, around the values where signed and unsigned differ; `argc` keeps them from folding.
+/// The selects blend integers by integer and float predicates and floats by an integer one.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x      = core.conv.u i8 argc;
+    let y      = core.conv.u i16 argc;
+    let q      = core.conv.u i64 argc;
+    ret (m, pa) = mem.mslot («16; I8», 0) $ (m, 16);
+    ret (m, pb) = mem.mslot («16; I8», 0) $ (m, 16);
+    ret (m, qa) = mem.mslot («8; I16», 0) $ (m, 16);
+    ret (m, qb) = mem.mslot («8; I16», 0) $ (m, 16);
+    ret (m, ra) = mem.mslot («8; I32», 0) $ (m, 32);
+    ret (m, rb) = mem.mslot («8; I32», 0) $ (m, 32);
+    ret (m, oa) = mem.mslot («4; I64», 0) $ (m, 32);
+    ret (m, ob) = mem.mslot («4; I64», 0) $ (m, 32);
+    let m      = mem.store (m, pa, (x, 0I8, 127I8, 128I8, 255I8, 1I8, x, 200I8, 3I8, 3I8, 64I8, 192I8, 5I8, x, 250I8, 7I8));
+    let m      = mem.store (m, pb, (1I8, 0I8, 128I8, 127I8, 1I8, 255I8, 2I8, 200I8, x, 4I8, 192I8, 64I8, x, 6I8, 7I8, 250I8));
+    let m      = mem.store (m, qa, (y, 32767I16, 32768I16, 65535I16, 7I16, y, 40000I16, 3I16));
+    let m      = mem.store (m, qb, (1I16, 32768I16, 32767I16, 1I16, 7I16, 2I16, 3I16, 40000I16));
+    let m      = mem.store (m, ra, (argc, 2147483647I32, 2147483648I32, 4294967295I32, 5I32, argc, 70000I32, 9I32));
+    let m      = mem.store (m, rb, (1I32, 2147483648I32, 2147483647I32, 1I32, 5I32, 2I32, 9I32, 70000I32));
+    let m      = mem.store (m, oa, (q, 9223372036854775807I64, 9223372036854775808I64, 18446744073709551615I64));
+    let m      = mem.store (m, ob, (1I64, 9223372036854775808I64, 9223372036854775807I64, q));
+    let (m, a8)  = mem.load (m, pa);
+    let (m, b8)  = mem.load (m, pb);
+    let (m, a16) = mem.load (m, qa);
+    let (m, b16) = mem.load (m, qb);
+    let (m, a32) = mem.load (m, ra);
+    let (m, b32) = mem.load (m, rb);
+    let (m, a64) = mem.load (m, oa);
+    let (m, b64) = mem.load (m, ob);
+    let c32    = (a32#0_8, a32#1_8, a32#2_8, a32#3_8);
+    let d32    = (b32#0_8, b32#1_8, b32#2_8, b32#3_8);
+    let h      = 0I32;
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.e (a8, b8))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ne (a8, b8))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ul (a8, b8))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ule (a8, b8))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ug (a8, b8))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.uge (a8, b8))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sl (a8, b8))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sle (a8, b8))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sg (a8, b8))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sge (a8, b8))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.e (a16, b16))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ne (a16, b16))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ul (a16, b16))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ule (a16, b16))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ug (a16, b16))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.uge (a16, b16))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sl (a16, b16))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sle (a16, b16))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sg (a16, b16))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sge (a16, b16))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.e (c32, d32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ne (c32, d32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ul (c32, d32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ule (c32, d32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ug (c32, d32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.uge (c32, d32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sl (c32, d32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sle (c32, d32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sg (c32, d32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sge (c32, d32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.e (a32, b32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ne (a32, b32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ul (a32, b32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ule (a32, b32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ug (a32, b32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.uge (a32, b32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sl (a32, b32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sle (a32, b32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sg (a32, b32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sge (a32, b32))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.e (a64, b64))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ne (a64, b64))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ul (a64, b64))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ule (a64, b64))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.ug (a64, b64))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.uge (a64, b64))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sl (a64, b64))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sle (a64, b64))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sg (a64, b64))));
+    let h  = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.sge (a64, b64))));
+    /// `min8` blends by a byte comparison, `max16` by a word comparison against a vector of literals, `fl` floats by an integer predicate, and `u8` and `u16` by bits.
+    let min8   = vec.select (vec.zip core.icmp.sl (a8, b8), b8, a8);
+    let max16  = vec.select (vec.zip core.icmp.ul (a16, (3I16, 1000I16, 65000I16, 2I16, 9I16, 1I16, 50000I16, 4I16)), a16, b16);
+    let f      = (math.conv.s2f math.f32 argc, 2.5:math.F32, -1.0:math.F32, 4.0:math.F32);
+    let fl     = vec.select (vec.zip core.icmp.ug (c32, d32), f, ‹4; 0.5:math.F32›);
+    let u8     = vec.select (vec.unbits 16 (core.conv.u i16 (mul (argc, 2731I32))), a8, b8);
+    let u16    = vec.select (vec.unbits 8 (core.conv.u i8 (mul (argc, 77I32))), a16, b16);
+    let h      = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.e (u8, a8))));
+    let h      = mix (h, core.conv.u i32 (vec.bits i64 (vec.zip core.icmp.e (u16, a16))));
+    let m      = mem.store (m, pa, min8);
+    let m      = mem.store (m, qa, max16);
+    let (m, s8)  = mem.load (m, pa);
+    let (m, s16) = mem.load (m, qa);
+    let h      = mix (h, core.conv.u i32 s8#0_16);
+    let h      = mix (h, core.conv.u i32 s8#3_16);
+    let h      = mix (h, core.conv.u i32 s8#13_16);
+    let h      = mix (h, core.conv.u i32 s16#0_8);
+    let h      = mix (h, core.conv.u i32 s16#2_8);
+    let h      = mix (h, core.conv.u i32 s16#6_8);
+    let h      = mix (h, math.conv.f2s i32 (math.arith.mul math.mode.none (fl#0_4, 10.0:math.F32)));
+    let h      = mix (h, math.conv.f2s i32 (math.arith.mul math.mode.none (fl#2_4, 10.0:math.F32)));
+    return (m, core.bit2.and 0 (core.bit2.xor 0 (h, core.shr.l (h, 16I32)), 255I32));

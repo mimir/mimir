@@ -1,0 +1,43 @@
+// RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s %asmdefs --check-prefix=X86
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs --check-prefix=ARM
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 0
+// RUN: %t.ll.exe 1 ; test $? -eq 0
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 0 %}
+
+// The negated logic normalizes to `bit1.neg` around `and`, `or`, and `xor`, and a `udiv` and `urem` by a power of two to a shift and a mask.
+// A `Bool` sign-extends to all ones, which `movsx` got wrong on x86.
+// main returns how many results differ from those of the same operations on literals.
+// X86-DAG: xorl $-1,
+// X86-DAG: shrl $3,
+// X86-DAG: andl $7,
+// ARM-DAG: bic w{{[0-9]+}}
+// ARM-DAG: orn w{{[0-9]+}}
+// ARM-DAG: eon w{{[0-9]+}}
+
+plugin core;
+plugin mem;
+
+lam ops (m: mem.M 0, x y: I32, b: Bool): [mem.M 0, «11; I32»] =
+    let (m, q) = core.div.udiv (m, (x, 8I32));
+    let (m, r) = core.div.urem (m, (x, 8I32));
+    (m, (core.bit2.nand 0 (x, y), core.bit2.nor 0 (x, y), core.bit2.nxor 0 (x, y), core.bit2.iff 0 (x, y), core.bit2.niff 0 (x, y),
+         core.bit1.neg 0 x, q, r, core.conv.s i32 b, core.conv.u i32 (core.conv.s i8 b),
+         core.conv.u i32 (core.bit2.nand 0 (b, core.icmp.ul (x, y)))));
+
+lam diff (got one two: «11; I32», c: Bool) (i: Idx 11): I32 = (0I32, 1I32)#(core.icmp.ne (got#i, (one#i, two#i)#c));
+
+extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x = core.wrap.add 0 (core.wrap.mul 0 (argc, 1000003I32), 77I32);
+    let y = core.wrap.mul 0 (argc, 12345I32);
+    let (m, got) = ops (m, x, y, core.icmp.e (argc, 1I32));
+    let (m, one) = ops (m, 1000080I32, 12345I32, tt);
+    let (m, two) = ops (m, 2000083I32, 24690I32, ff);
+    let d = diff (got, one, two, core.icmp.ne (argc, 1I32));
+    return (m, core.wrap.add 0 (d 0_11, core.wrap.add 0 (d 1_11, core.wrap.add 0 (d 2_11, core.wrap.add 0 (d 3_11,
+        core.wrap.add 0 (d 4_11, core.wrap.add 0 (d 5_11, core.wrap.add 0 (d 6_11, core.wrap.add 0 (d 7_11,
+        core.wrap.add 0 (d 8_11, core.wrap.add 0 (d 9_11, d 10_11)))))))))));
