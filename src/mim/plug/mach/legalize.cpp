@@ -559,7 +559,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         auto f    = rewrite(zip->decurry()->decurry()->arg());
         auto vecs = rewrite(zip->arg());
         if (auto cs = chunks(app->type())) {
-            auto ni = Lit::as<u64>(zip->arg()->type()->arity());
+            auto ni = vec::num_vecs(zip);
             for (size_t i = 0; i != ni; ++i)
                 if (chunks(zip->arg()->type()->proj(ni, i)) != cs)
                     app->blame("native backend: the vectors of `{}` split differently", app).bail();

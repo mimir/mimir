@@ -2,6 +2,7 @@
 
 #include <array>
 #include <bit>
+#include <string_view>
 
 #include <mim/plug/core/core.h>
 #include <mim/plug/mach/mach.h>
@@ -53,6 +54,20 @@ template<class Sel>
 constexpr flags_t cc_to(cc c) {
     return Annex::Base<Sel> | Annex::flags2sub(std::to_underlying(c));
 }
+
+/// Is @p id generic in the lane count, so that `arm_isel.facts.vopcodes` names its opcodes?
+inline bool is_vinsn(flags_t id) {
+    return id == Annex::Base<fadd> || id == Annex::Base<fsqrt> || id == Annex::Base<fabs> || id == Annex::Base<vlane>
+        || id == Annex::Base<fsub> || id == Annex::Base<fmul> || id == Annex::Base<fdiv> || id == Annex::Base<fload>
+        || id == Annex::Base<fstore> || id == Annex::Base<vdup> || id == Annex::Base<vzip1> || id == Annex::Base<vfcmp>
+        || id == Annex::Base<pand> || id == Annex::Base<por> || id == Annex::Base<pxor> || id == Annex::Base<pandn>
+        || id == Annex::Base<pnot> || id == Annex::Base<vblend> || id == Annex::Base<pbits>
+        || id == Annex::Base<pfrombits> || id == Annex::Base<psxtl> || id == Annex::Base<puzp1>;
+}
+
+/// The form of the `vopcodes` row of the `arm.vfcmp` subtag @p sub.
+constexpr std::string_view vfcmp_form(size_t sub) { return std::array<std::string_view, 3>{"e", "g", "ge"}[sub]; }
+static_assert(Annex::flags2sub(Annex::flags(vfcmp::ge)) == 2);
 
 /// Does `[base, #off]` address @p bytes bytes, as `ldr`/`str` or as `ldur`/`stur`?
 constexpr bool fits_disp(u64 bytes, s64 off) {

@@ -10,6 +10,8 @@
 
 #include <mim/plugin.h>
 
+#include <mim/plug/vec/vec.h>
+
 namespace mim::plug::mach {
 
 namespace {
@@ -241,7 +243,9 @@ bool ISel::analyze() {
                 lanes.emplace(lane);
     };
     for (auto def : defs)
-        if (auto app = def->isa<App>(); app && app->axm()) {
+        if (auto zip = Axm::isa<vec::mzip>(def); zip && vec::num_vecs(zip) == 1) {
+            continue;
+        } else if (auto app = def->isa<App>(); app && app->axm()) {
             ++operands_[app->arg()];
             operand(app->arg());
         } else if (auto ex = def->isa<Extract>(); ex && !Lit::isa(ex->index())) {

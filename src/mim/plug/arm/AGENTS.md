@@ -5,7 +5,7 @@ It is the AArch64 sibling of `../x86/` and shares everything target-independent 
 
 ## Goal
 
-A native AArch64 backend for the scalar subset of integers and `f32`/`f64` floats, enough to run the programs that `x86` runs.
+A native AArch64 backend for integers, `f32`/`f64` floats, and NEON vectors of them, enough to run the programs that `x86` runs.
 Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ## Decisions
@@ -51,7 +51,8 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ### Floating point
 
-- `math.F pe` values live in `d0`–`d31` as `Target::Vec` (`vec_bits` 0: no vector of several lanes yet, and no `Mask` registers until SVE); the format picks the `s` or `d` name of a register, so a register always holds a whole 64-bit lane.
+- `math.F pe` values live in `d0`–`d31` as `Target::Vec`; the format picks the `s` or `d` name of a register, and a scalar register always holds a whole 64-bit lane.
+- A vector of 128 bits (`vec_bits`, `«4; F32»` or `«2; F64»`) is the whole `v`/`q` register, and a `mach.Pred` of either width lives in one too (`has_preds`, no `Mask` registers until SVE); `mach.legalize` splits anything wider or narrower.
 - `d0`–`d7` are the floating-point argument registers and `d0` the result, `d8`–`d15` callee-saved (only their low 64 bits under AAPCS64, which is all a `d` save holds), and `d31` the reserved copy-cycle scratch.
 - Only `math.f32` and `math.f64` are supported, checked by `mach.fpe`/`mach.fok`, which `x86` shares.
 - `Target::pieces` classifies a C aggregate by AAPCS64: up to four floats of one format each in a `d` register, anything else of at most 16 bytes in 8-byte pieces in `x` registers, and a larger argument by reference; a larger result goes through `x8`, which `mach.abi` does not support yet.
@@ -70,7 +71,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ### Shared with x86
 
-- The plugin `mach` holds `Flags`, `Spill`, `in`, `slot`, `spill`, `reload`, the float format checks `fpe`/`fok`, the float rule types and the families `farith`/`funary`, the isel guard `lit`, and the phases `spilling`, `constrain`, `color`, and `live`, which take the target from the `Driver`; `arm.mim` only adds its registers, instructions, and condition codes.
+- The plugin `mach` holds `Flags`, `Spill`, `in`, `slot`, `spill`, `reload`, the float format checks `fpe`/`fok`, the float rule types, `lbits`/`fills`, and the families `farith`/`vfarith`/`funary`/`vfunary`, the isel guard `lit`, and the phases `spilling`, `constrain`, `color`, and `live`, which take the target from the `Driver`; `arm.mim` only adds its registers, instructions, and condition codes.
 - `mach::Target` (`include/mim/plug/mach/target.h`) holds the register classes, the register file and ABI per class, and `constraint`, and implements what `mach` determines, so `arm::Target` (`include/mim/plug/arm/target.h`) is just the register file, ABI, and memory instructions; `Plugin::target` creates it, and the Driver owns it.
 - `mach.legalize` and `mach.schedule` are `mach` phases; `mach.schedule` takes the target from the `Driver` via `mach::hook`.
 - The plugin `mach` (`src/mim/plug/mach/`) holds the phases parametrized by a Target: `mach::ISel` (PBQP over a generated `rules::Table`), `mach::RegAlloc` (spilling, constrain, and PBQP coloring with its checker, per function), `mach::Spilling`, `mach::Constrain`, `mach::Live`, and `mach::Emitter` (blocks, jumps, calls, returns, parallel copies, `mach.slot`/`spill`/`reload` via hooks, frame bookkeeping), plus `mach::Liveness`, `AsmEmit`, and `mach::Gen`, the rule generator behind `arm_isel.gen`.
@@ -81,31 +82,39 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 Done:
 
 - `arm` plugin (`src/mim/plug/arm/`), with `ll.drop_hints`, `mem.add_mem`, `core.legalize_dyn_idx`, `mach.legalize`, `arm.isel`, `mach.schedule`, `mach.close`, `mach.regalloc`, and `arm.emit` at the end of the default pipeline in `opt.mim`; `mach.live` prints `Liveness` (`-X arm:live=<file>`).
-- `arm.mim`: the modules `reg` (`x0`…`x30`) and `fpr` (`d0`…`d31`), `load`, `store`, the guard `disp`, `add`/`sub`/`and`/`or`/`xor`/`mul`, `mvn`, `eon`, `madd`, `shl`/`shr`/`sar`, `udiv`/`sdiv`, `zero`, `sext`/`trunc`, `cmp`, the families `cc`, `csel`, and `fcsel`, `fmov`, `fload`/`fstore`, `fadd`/`fsub`/`fmul`/`fdiv`, `fsqrt`/`fabs`, `fcmp`, `i2f`/`u2f`/`f2i`/`f2u`/`f2f`, and the phases `isel` and `emit`.
+- `arm.mim`: the modules `reg` (`x0`…`x30`) and `fpr` (`d0`…`d31`), `load`, `store`, the guard `disp`, `add`/`sub`/`and`/`or`/`xor`/`mul`, `mvn`, `eon`, `madd`, `shl`/`shr`/`sar`, `udiv`/`sdiv`, `zero`, `sext`/`trunc`, `cmp`, the families `cc`, `csel`, and `fcsel`, `fmov`, `fload`/`fstore` and `fadd`/`fsub`/`fmul`/`fdiv` generic in the lane count (`vec`/`vok`), the lane instructions `vdup`/`vzip1`, the predicates `vfcmp.(e, g, ge)`, `pand`/`por`/`pxor`/`pandn`/`pnot`, `vblend`, and their conversions `pbits`/`pfrombits`/`psxtl`/`puzp1`, `fsqrt`/`fabs`, `fcmp`, `i2f`/`u2f`/`f2i`/`f2u`/`f2f`, and the phases `isel` and `emit`.
 - `arm_isel.mim` (`src/mim/plug/arm_isel/`) holds the rules: `core.wrap` (add/sub/mul/shl), `core.bit2` (and/or/xor with a bitmask immediate, nand/nor with an `mvn`, nxor as an `eon`, and on a `Bool` all three with an `eor` of `#1`, which keeps it `0` or `1`), a product with a power of two as a left shift (the marker `log2`, `Want::Log2`), `core.shr`, `madd` for a sum with a sole product, `core.div` (quotient and remainder via a `mul` and a `sub`), `core.rem` by a literal, `core.icmp`, `core.conv`, an integer `core.bitcast`, `mem.load`/`mem.store` of integers with their address modes, and a select `(x, y)#c`.
   The `f`-prefixed float rules convert `math`'s arithmetic, unary operations, comparisons, loads/stores, selects, and integer↔float conversions into the `arm` axioms, and `fmov` turns a float literal into a register.
+  NEON: `vec.mzip` of `math.arith.add`/`sub`/`mul`/`div` (`mach.vfarith`) and of `math.abs`/`math.rt.sq` (`mach.vfunary`, `fabs`/`fsqrt`) at 128 bits, vector loads and stores with `[p]`, `[p, #c]`, and `[p, i]` (`ldr q`, `ldur q`), lane 0 as a view and lane `i` by `mov s, v.s[i]` (`vlane`), a broadcast by `dup`, a vector from its lanes by `zip1` (three for four lanes), the fourteen predicates of `math.cmp` under `mach.pzip` from `fcmeq`/`fcmgt`/`fcmge` (swapped, complemented by `not`, or two joined by `orr` for `o`, `ne`, `u`, `ue`), `mach.pmap` of `and`/`or`/`xor`/`nciff` (`and`, `orr`, `eor`, `bic`), `mach.pselect` as `bsl`, which overwrites its predicate, `mach.pbits` by `ushr`, `usra`, `xtn`, `usra`, and `fmov` in `v31`, `mach.punbits` by a `dup` and a `cmtst` against the lane bits built in `v31` through `x17`, and `mach.pwiden`/`pnarrow` by `sxtl`/`sxtl2` and `uzp1`.
+  The table `vopcodes` names their opcodes per format, for one lane and for 128 bits (`arm::is_vinsn`); `vfcmp` has a form per predicate (`arm::vfcmp_form`), as a family member stands for its whole family.
   `arm.isel` is `mach::ISel` over them; anything else in `core`/`mem`/`math` is an error naming the axiom.
   A rule costs per µarch the summed `arm_isel::Gen::cost` of its rhs: the `llvm-mca` latency plus one of each opcode that the table `arm_isel.facts.opcodes` names for the instruction's form and width, as in `x86` (*Pattern Database* in `../x86/AGENTS.md`).
-  `gen` checks each opcode against `include/mim/plug/arm_isel/catalog.h`, which `scripts/td2cpp.py --target AArch64` writes from `AArch64.td` at Armv8.2-A without SVE, about 2.7k opcodes and the 246 aliases that LLVM's printer prefers (`mach::Alias`).
+  `td2cpp.py` drops LLVM's Apple NEON aliases (`sxtl.2d v0, v1`), which put the arrangement on the mnemonic and which GNU as rejects.
+  `gen` checks each opcode against `include/mim/plug/arm_isel/catalog.h`, which `scripts/td2cpp.py --target AArch64` writes from `AArch64.td` at Armv8.2-A without SVE, about 2.7k opcodes and the 234 aliases that LLVM's printer prefers (`mach::Alias`).
   `gen` derives `keeps_flags` from `NZCV` for every instruction with `opcodes` (all but `cmp`/`fcmp`), and the table lists only `trunc` and `mach.spill`/`reload`/`slot`; `Target::constraint` reads it; `tied0` has `trunc`, so its result takes its operand's register and costs only isel's copy where the operand stays live (it emitted a `mov` wherever coloring happened to split them).
   The forms are `rr`, `ri`, `rm`/`mr` with the suffix `u` for `ldur`/`stur` and `x` for a register index, `bf` for a bitfield move (`sbfx`, `ubfx`), `rr<w>` for a conversion to `w` bits, `ri`/`rn`/`rk`/`rl` for `mov` (`movz`, `movn`, `movz`+`movk`, `orr`), and `ri`/`rz` for `fmov`; a `reg_imm`/`reg_sh`/`reg_mask` operand takes the cheaper of `rr` and `ri`, and `mov`/`fmov` are priced by their immediate form.
   `-X arm:arch=` picks the µarch (`generic` by default, `cortex-a72`, `neoverse-n1`, `neoverse-n2`, `neoverse-v2`, `apple-m1`); `native` takes `apple-m1` on Apple and otherwise the part number in `/proc/cpuinfo` (`Target::host_arch`), untested, since no AArch64 host ran it yet.
   The switch from the hand-written latencies (`insn.h`, gone) changed no instruction over lit and extra at the default `k` and at `k = 4` on any of these µarchs; explicit constants then cut the corpus from 14205 to 14087 instructions at the default `k`, and on 2026-12-01 address modes from 13829 to 13066 and logical immediates to 12632.
 - `mach.regalloc` brings each function down to `k` registers of each class (26 integer and 31 float by default, `-X arm:k=<n>`), assigns them by PBQP, and checks the result; its constrain step finds nothing to split on AArch64; see `../x86/AGENTS.md`.
 - `arm.emit` (`emit.cpp`) writes GAS AArch64 syntax to `<world>.s` (`-X arm:o=<file>`) on top of `mach::Emitter`, whose flag tracking makes a clobbered condition an error.
+  A 128-bit value moves by `mov v.16b`, and spills to two frame slots as a `q` register: `str q` at a multiple of 16, `stur q` below 256, and otherwise through `x17`.
   It prints every instruction of an axiom from the catalog template of the opcode that `opcodes` names, through the alias of the highest priority whose fixed operands match (`mach::print`: `mul` is `madd` with `wzr`, `cset` `csinc` under the negated condition), as LLVM's printer does; `lsl #n` and `ubfx` of a width other than 8 or 16 bits stay `ubfm`, which LLVM prints by custom code.
   This was byte-identical in machine code over lit and extra at the default `k` and at `k = 4`; only its glue (moves, spills, the frame, branches, calls) stays hand-written.
   A float literal is an `fmov` immediate or goes through a general-purpose register; another float format than `f32`/`f64` is an error.
 - On an Apple host the output is Mach-O (`Target::format`): external symbols take the `_` prefix, local labels the `L` prefix, and `mach::Emitter`/`AsmEmit` omit the ELF `.type`, `.size`, and `.note.GNU-stack` directives.
-- Tests: `lit/arm/emit_arith.mim` (arithmetic, literals, shifts, remainder, bitcast), `lit/arm/emit_cf.mim` (a loop with a parameter swap, a branch condition, a select, a call), `lit/arm/emit_mem.mim` (slot, store, load, a pointer argument), `lit/arm/emit_float.mim` (float arithmetic on both formats, the three literal forms, conversions including `i8`/`i16`, a load/store, `fcsel` on a `Bool` and fused with an integer or float comparison), `lit/arm/emit_float_cmp.mim` (the condition code of each `math.cmp` predicate, including NaN), `lit/arm/emit_float_call.mim` (float and mixed arguments across a call, the swap through `d31`, a float in a saved `d8`–`d15` across a call), `lit/arm/isel_fold.mim` (`madd`, a shared product, `nand`), `lit/arm/emit_imm.mim` (`movz`/`movn`/`movk`, bitmask immediates and an `orr` `mov`, a product with a power of two, `eon`, a `Bool` `nand`, the divisor of `core.rem`), `lit/arm/emit_addr.mim` (a scaled and an unscaled index, a field offset), `lit/arm/disp.mim` (`arm.disp`), `lit/arm/emit_cmp_narrow.mim` (an `i8` comparison widened per signedness), `lit/arm/emit_zx.mim` (a load with several users widened without a `ubfx`), `lit/arm/spill.mim` (spills and memory φs at `k = 2`), `lit/arm/spill_eta.mim` (a spill between an `add` and the `load` whose argument η-collapsed into it, at `k = 4`).
-  They check the emitted assembly with FileCheck only.
+- Tests: `lit/arm/emit_arith.mim` (arithmetic, literals, shifts, remainder, bitcast), `lit/arm/emit_cf.mim` (a loop with a parameter swap, a branch condition, a select, a call), `lit/arm/emit_mem.mim` (slot, store, load, a pointer argument), `lit/arm/emit_float.mim` (float arithmetic on both formats, the three literal forms, conversions including `i8`/`i16`, a load/store, `fcsel` on a `Bool` and fused with an integer or float comparison), `lit/arm/emit_float_cmp.mim` (the condition code of each `math.cmp` predicate, including NaN), `lit/arm/emit_float_call.mim` (float and mixed arguments across a call, the swap through `d31`, a float in a saved `d8`–`d15` across a call), `lit/arm/isel_fold.mim` (`madd`, a shared product, `nand`), `lit/arm/emit_imm.mim` (`movz`/`movn`/`movk`, bitmask immediates and an `orr` `mov`, a product with a power of two, `eon`, a `Bool` `nand`, the divisor of `core.rem`), `lit/arm/emit_addr.mim` (a scaled and an unscaled index, a field offset), `lit/arm/disp.mim` (`arm.disp`), `lit/arm/emit_cmp_narrow.mim` (an `i8` comparison widened per signedness), `lit/arm/emit_zx.mim` (a load with several users widened without a `ubfx`), `lit/arm/spill.mim` (spills and memory φs at `k = 2`), `lit/arm/spill_eta.mim` (a spill between an `add` and the `load` whose argument η-collapsed into it, at `k = 4`), `lit/arm/emit_neon.mim` (vector arithmetic, `zip1`, `dup`, lane reads, `q` loads and stores), `lit/arm/emit_neon_unary.mim` (vector `fabs`/`fsqrt` of both formats and lane reads, also on x86, against `ll`), `lit/arm/emit_neon_cmp.mim` (each `math.cmp` predicate on `f32` and `f64` vectors with NaN lanes, through `bsl`), `lit/arm/emit_neon_pred.mim` (`pbits`, `pfrombits`, `sxtl`/`sxtl2`, `uzp1`, scans, and predicates across a block parameter, from `lit/x86/emit_pred_conv.mim`), `lit/arm/emit_neon_call.mim` (vectors spilled as `q` around a call while a scalar stays in `d8`).
+  They check the emitted assembly with FileCheck; the NEON ones also run their `ll` and `%native` legs.
   The shared `%if native` RUN lines in `lit/` compile, assemble, and run the same backend on an AArch64 host.
   By hand, all 48 programs of the `x86` allowlist that link without libc (plus `atoi`) give the same exit code under `qemu-aarch64` as natively on `x86`, also at `k = 3` and `k = 2`; the float tests were run the same way under `qemu-aarch64` with a hand-written `_start`, but not yet since `fcsel`, the flag-based `fcmp`, the `fmov` immediates, the `i8`/`i16` conversions, and the callee-saved `d` registers.
   On 2026-11-29, every `%t.native` run of `lit/` that links against a freestanding `_start` and `strlen` (90 of 102, all of `lit/regex/`) gave the expected exit code under `qemu-aarch64`.
 
-Known gaps and bugs, as of 2026-11-29:
+Known gaps and bugs, as of 2026-12-05:
 
-- No vectors and no aggregates.
+- No vector stays in a register across a call: AAPCS64 preserves only the low 64 bits of `v8`–`v15` (`Target::saves_part`), and every other `v` register is caller-saved.
+- `pbits` takes five instructions and `pfrombits` six to eight, as NEON has neither `movmsk` nor a constant pool here; an `addv` over lane bits from a pool would be shorter.
+- `bsl` reads three registers, so a `vec.select` needs `k ≥ 3` (`lit/arm/emit_neon_cmp.mim` stops at `k = 2`, as `vblendvps` does on x86).
+- No vector rule for `fma`, integer lanes, an `Insert` other than the lane tuple, or a `[p, i, lsl #4]` index, which `mach.index` cannot scale.
+- A vector from four lanes takes three `zip1`.
 - The calls of `mach.libcall` and of `malloc`/`free` (`lit/mach/libcall.mim`, `lit/mem/strlen.mim`, `lit/mem/malloc_load_store.mim`) are verified on x86 hosts only; on an AArch64 host they run the same native legs, but no one has yet.
 - Only `math.f32`/`math.f64` floats; no `f16`, no `bf16`. A float always occupies a whole `d` register, frame slot, and spill slot, whatever its format.
 - Saved registers go one `str`/`ldr` each, not paired with `stp`/`ldp`.
@@ -126,9 +135,9 @@ Known gaps and bugs, as of 2026-11-29:
 - `arm.mov` is priced as one `movz`, whatever its literal needs; only a literal that no immediate takes needs more, so no cover competes with it.
 - `mach.schedule` rematerializes a `mov` before each use, so a divisor beyond 16 bits is two `movz`/`movk` pairs in `core.rem`.
 - No `tst`, `bic`, `orn` with an immediate, or shifted register operands (`add x, y, z, lsl #2`).
-- `arm.reg`, `arm.fpr`, `arm.cc`, `arm.csel`, and `arm.fcsel` must stay in hardware encoding order; C++ reads registers and condition codes off the subtag and nothing checks it.
 
 ## Next Steps
 
-1. Shifted-register operands (`add x, y, z, lsl #s`) and the extended index (`[p, w, sxtw]`).
-2. `stp`/`ldp` for the saved registers and adjacent accesses.
+1. `fmla`/`fmadd` for a multiply-add, and integer lanes.
+2. Shifted-register operands (`add x, y, z, lsl #s`) and the extended index (`[p, w, sxtw]`).
+3. `stp`/`ldp` for the saved registers and adjacent accesses.

@@ -178,8 +178,10 @@ inline const Conv* callee_conv(const LamMap<Conv>& convs, const Liveness::Block&
     return f ? fe::lookup(convs, f) : nullptr;
 }
 
-/// Does a call of a function with the convention @p conv, or of an ABI function if there is none, clobber @p r?
-inline bool clobbered(const Target& target, const Conv* conv, Target::Class cls, size_t r) {
+/// Does a call of a function with the convention @p conv, or of an ABI function if there is none, clobber @p r for a
+/// value of @p bits bits?
+inline bool clobbered(const Target& target, const Conv* conv, Target::Class cls, size_t r, u64 bits = 0) {
+    if (target.saves_part(cls, r, bits)) return true;
     return conv ? conv->clobbers[cls][r] : target.caller_saved(cls, r);
 }
 

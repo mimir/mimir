@@ -1383,10 +1383,11 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
                     fail(op->name, std::format("has no implicit register {} like the facts", f.reg));
             }
 
-        if (form.size() >= 2 && form[1] == 'i' && (ins.empty() || !ins.back().contains("imm")))
+        // AArch64's lane index is an immediate, too.
+        auto is_imm = [](std::string_view k) { return k.contains("imm") || k.starts_with("VectorIndex"); };
+        if (form.size() >= 2 && form[1] == 'i' && (ins.empty() || !is_imm(ins.back())))
             fail(op->name, "takes no immediate");
-        if (form.starts_with("rr") && std::ranges::any_of(ins, [](auto k) { return k.contains("imm"); }))
-            fail(op->name, "takes an immediate");
+        if (form.starts_with("rr") && std::ranges::any_of(ins, is_imm)) fail(op->name, "takes an immediate");
         if (form.size() >= 2 && (form[0] == 'm' || form[1] == 'm')) {
             auto mem = std::ranges::find_if(regs, is_mem);
             if (mem == regs.end()) fail(op->name, "takes no memory operand");

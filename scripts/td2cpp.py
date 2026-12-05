@@ -251,6 +251,9 @@ def load_aliases(args, records, ops: list[Opcode]) -> list[Alias]:
         preds = [p["def"] for p in r.get("Predicates") or []]
         if prio <= 0 or not op or not op.canonical or any(p.startswith("Has") and p not in args.features for p in preds):
             continue
+        # Apple's NEON syntax puts the arrangement on the mnemonic (`sxtl.2d`), which GNU as rejects.
+        if re.match(r"\S+\.\d+[bhsdq]\b", r["AsmString"]):
+            continue
         kinds = [k for k, _ in op.outs + op.ins]
         if len(dag["args"]) != len(kinds):
             continue

@@ -164,13 +164,30 @@ anx lam fok {T: *} (pe: «2; Nat») (x: T): T = refly.check (is_fpe pe, x, "nati
 pub let FOp1   = Nat → {pe: «2; Nat»} → math.F pe → math.F pe;
 pub let FOp2   = Nat → {pe: «2; Nat»} → «2; math.F pe» → math.F pe;
 pub let FPred  = Nat → {pe: «2; Nat»} → «2; math.F pe» → Bool;
-pub let FInsn1 = {pe: «2; Nat»} → math.F pe → math.F (fpe pe);
-pub let FInsn2 = {pe: «2; Nat»} → «2; math.F pe» → math.F (fpe pe);
 ///
-/// A `math` operation `op` onto a backend's instruction `insn`.
+/// `VInsn1 v` and `VInsn2 v` are a unary and a binary instruction generic in the lane count `n`, whose codomain checks `n` with the backend's `v`, such as `x86.vec`.
 ///
-rule farith (op: FOp2, insn: FInsn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => insn (a, b);
-rule funary (op: FOp1, insn: FInsn1) {pe: «2; Nat»} (k: Nat, x: math.F pe):   op k x      => insn x;
+pub lam VInsn1 (v: [Nat, «2; Nat»] → Nat): * = {n: Nat} → {pe: «2; Nat»} → «n; math.F pe» → «v (n, pe); math.F (fpe pe)»;
+pub lam VInsn2 (v: [Nat, «2; Nat»] → Nat): * = {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «v (n, pe); math.F (fpe pe)»;
+///
+/// ### Lanes
+///
+/// `lbits pe` is the width of a lane of format `pe`; `fills b (n, pe)` holds if `n` such lanes have 32 or 64 bits each and `b` bits together.
+///
+anx lam lbits (pe: «2; Nat»): Nat = let (p, e) = pe; core.nat.add (core.nat.add (p, e), 1);
+anx lam fills (b: Nat) (n: Nat, pe: «2; Nat»): Bool =
+    let w = lbits pe;
+    core.bit2.and 0 (core.ncmp.e (core.nat.mul (n, w), b), core.bit2.or 0 (core.ncmp.e (w, 32), core.ncmp.e (w, 64)));
+///
+/// `farith v` maps a scalar `math` operation `op` onto a backend's instruction `insn` at one lane, `vfarith (v, ok) n` a `vec.mzip` of it over `n` lanes where `ok (n, pe)` holds; `funary` and `vfunary` are the same for a unary one.
+/// A lane outside the mask is undefined, so the unmasked instruction serves any mask.
+///
+rule farith (v: [Nat, «2; Nat»] → Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => insn (a, b);
+rule vfarith (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    vec.mzip (op k @pe) mask (a, b) when ok (n, pe) => insn (a, b);
+rule funary (v: [Nat, «2; Nat»] → Nat) (op: FOp1, insn: VInsn1 v) {pe: «2; Nat»} (k: Nat, x: math.F pe): op k x => insn x;
+rule vfunary (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (op: FOp1, insn: VInsn1 v) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», x: «n; math.F pe»):
+    vec.mzip @(1, n) (op k @pe) mask x when ok (n, pe) => insn x;
 ///
 /// ## Addresses
 ///

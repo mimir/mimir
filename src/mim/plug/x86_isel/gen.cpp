@@ -88,7 +88,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         auto id = x86::op(insn);
         auto ws = width(insn->callee()->as<App>()->arg()->type()->as<Pi>()->dom());
         auto wd = res_w();
-        if (id == Annex::Base<x86::fsqrt>) return opcode_cost(names(id, "rm", wd), arch);
+        if (id == Annex::Base<x86::fsqrt>) return opcode_cost(names(id, "rm", wd, fmt(id, res_type())), arch);
         return opcode_cost(names(id, std::format("rm{}", id == Annex::Base<x86::movsx> ? wide(wd) : wd), ws), arch);
     }
     if (base == Annex::Base<x86::trunc>) {
@@ -117,9 +117,10 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     if (base == Annex::Base<x86::add3> || base == Annex::Base<x86::fmov>) return of("rm", res_w());
     if (base == Annex::Base<x86::mov>) return of("ri", res_w());
     if (base == Annex::Base<x86::imul3>) return of("ri", res_w());
-    if (base == Annex::Base<x86::zero> || base == Annex::Base<x86::inc> || base == Annex::Base<x86::dec>
-        || base == Annex::Base<x86::fsqrt> || base == Annex::Base<x86::fabs>)
+    if (base == Annex::Base<x86::zero> || base == Annex::Base<x86::inc> || base == Annex::Base<x86::dec>)
         return of("rr", width(insn->arg()->type()));
+    if (base == Annex::Base<x86::fsqrt> || base == Annex::Base<x86::fabs>)
+        return of("rr", width(insn->arg()->type()), fmt(base, insn->arg()->type()));
     if (base == Annex::Base<x86::cc>) return of("rr", 8);
     if (base == Annex::Base<x86::pshufd> || base == Annex::Base<x86::finsert>)
         return of("ri", res_w(), fmt(base, res_type()));

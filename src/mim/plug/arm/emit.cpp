@@ -37,9 +37,10 @@ constexpr size_t Zr = 31;
 /// `x17` holds a literal operand; `x16` holds a second one, breaks a copy cycle, or carries a spill slot.
 constexpr size_t Scratch = encoding(reg::x16), Scratch2 = encoding(reg::x17);
 
-/// The bit width of the register holding a value of @p type.
+/// The bit width of the register holding a value of @p type; a spill slot is as wide as its value.
 u64 width(const Def* type) {
-    if (auto w = math::isa_f(type)) return *w;
+    if (mach::isa_pred(type) || mach::is_flanes(type)) return mach::vec_width(type);
+    if (auto spill = Axm::isa<mach::Spill>(type)) return width(spill->arg());
     return Idx::expect_bitwidth(type, "an integer");
 }
 
@@ -84,6 +85,18 @@ private:
     template<size_t N = 1>
     std::array<const mach::Opcode*, N> opcodes(flags_t id, std::string_view form, u64 w) const;
     const mach::Opcode& opcode(flags_t id, std::string_view form, u64 w) const { return *opcodes(id, form, w)[0]; }
+    /// The opcode of @p id in the form @p form on operands of @p type, from `vopcodes` if is_vinsn().
+    const mach::Opcode& opcode(flags_t id, std::string_view form, const Def* type) const {
+        return *opcodes<1>(id, form, type)[0];
+    }
+    template<size_t N>
+    std::array<const mach::Opcode*, N> opcodes(flags_t id, std::string_view form, const Def* type) const {
+        auto f = is_vinsn(id) ? mach::lane_format(type) : mach::Format{};
+        return mach::Emitter::opcodes<N>(insn::opcodes, insn::catalog, id, form, width(type), f);
+    }
+    /// The `mach.Pred` @p type gathered into or spread from a general-purpose register @p r by pbits/pfrombits.
+    void pbits(size_t dst, size_t p, const Def* type);
+    void pfrombits(size_t dst, size_t x, const Def* type);
     /// Prints @p op with its outputs and then its inputs @p ops; a register's name is that of its operand kind.
     void print(const mach::Opcode& op, fe::View<Operand> ops);
     void print(const mach::Opcode& op, std::initializer_list<Operand> ops) {
@@ -92,8 +105,12 @@ private:
     /// Appends the operands of the address @p a of an access of @p bytes bytes to @p ops and yields the suffix of its
     /// form: `""` for `[base, #off]` as `ldr`/`str`, `u` for it as `ldur`/`stur`, and `x` for `[base, i, lsl #s]`.
     std::string_view address(const Def* a, u64 bytes, std::vector<Operand>& ops);
-    /// Prints the load or store @p id of @p w bits in the form @p form from @p first and the operands of @p addr.
-    void mem(flags_t id, std::string_view form, u64 w, Operand first, const Def* addr);
+    /// Prints the load or store @p id of a value of @p type in the form @p form from @p first and the operands of
+    /// @p addr.
+    void mem(flags_t id, std::string_view form, const Def* type, Operand first, const Def* addr);
+    /// The `ldr` or `str` @p op of the `q` register @p r at @p off bytes above `sp`, which `ldr` only takes in steps of
+    /// 16.
+    void qmem(std::string_view op, size_t r, size_t off);
 
     /// The register of the operand @p def; a literal goes into @p scratch.
     size_t operand(const Def* def, size_t scratch);
@@ -101,9 +118,11 @@ private:
     void fmov_imm(size_t dst, const Def* lit);
 
     void step(const App*) final;
-    void move(Reg dst, Reg src, u64) final {
+    void move(Reg dst, Reg src, u64 bits) final {
         auto c = wide(dst.cls);
-        if (dst != src) line("{} {}{}, {}{}", c == 'd' ? "fmov" : "mov", c, dst.num, c, src.num);
+        if (dst == src) return;
+        if (bits > 64) return line("mov v{}.16b, v{}.16b", dst.num, src.num);
+        line("{} {}{}, {}{}", c == 'd' ? "fmov" : "mov", c, dst.num, c, src.num);
     }
     std::optional<Reg> scratch(Target::Class cls) const final {
         return cls == Target::Vec ? Reg{Fpr_Scratch, Target::Vec} : Reg{Scratch};
@@ -129,13 +148,21 @@ private:
     void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>>) final {
         line("bl {}", sym);
     }
-    void spill(Src src, const Def*, size_t i) final {
+    void spill(Src src, const Def* type, size_t i) final {
+        if (src.imm && width(type) > 64)
+            src.imm->blame("{} backend: cannot spill the vector literal `{}`", backend(), src.imm).bail();
         if (src.imm) return line("str x{}, {}", operand(src.imm, Scratch2), slot(i));
+        if (width(type) > 64) return qmem("str", src.reg.num, 8 * (num_saved() + i));
         line("str {}{}, {}", wide(src.reg.cls), src.reg.num, slot(i));
     }
-    void reload(Reg dst, const Def*, size_t i) final { line("ldr {}{}, {}", wide(dst.cls), dst.num, slot(i)); }
+    void reload(Reg dst, const Def* type, size_t i) final {
+        if (width(type) > 64) return qmem("ldr", dst.num, 8 * (num_saved() + i));
+        line("ldr {}{}, {}", wide(dst.cls), dst.num, slot(i));
+    }
     /// Above `x29` are the caller's `x29` and `x30`, then the arguments in 8-byte slots (AAPCS64, not Apple's).
-    void load_arg(Reg dst, const Def*, size_t i) final {
+    void load_arg(Reg dst, const Def* type, size_t i) final {
+        if (mach::num_slots(type) != 1)
+            fun()->blame("{} backend: a vector argument on the stack is not supported", backend()).bail();
         line("ldr {}{}, [x29, #{}]", wide(dst.cls), dst.num, 16 + 8 * i);
     }
     void slot_addr(size_t dst, size_t first, size_t) final;
@@ -165,6 +192,7 @@ void Emitter::print(const mach::Opcode& op, fe::View<Operand> os) {
         if (kind == "ccode") return std::string(ccs[n]);
         if (kind == "inv_ccode") return std::string(ccs[n ^ 1]);
         if (kind.starts_with("ro_Xextend")) return std::format("lsl #{}", n);
+        if (kind.starts_with("VectorIndex")) return std::format("[{}]", n);
         if (kind == "simm9") return std::format("#{}", std::bit_cast<s64>(n));
         return std::format("#{}", n);
     };
@@ -285,12 +313,42 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto ra        = operand(a, Scratch2);
         auto rb        = operand(b, Lit::isa(a) ? Scratch : Scratch2);
         print(opcode(id, "rr", width(res->type())), {def_reg(res), rb, ra, Imm{axm->sub()}});
-    } else if (id == Annex::Base<fadd> || id == Annex::Base<fsub> || id == Annex::Base<fmul>
-               || id == Annex::Base<fdiv>) {
+    } else if (id == Annex::Base<fadd> || id == Annex::Base<fsub> || id == Annex::Base<fmul> || id == Annex::Base<fdiv>
+               || id == Annex::Base<vzip1> || id == Annex::Base<pand> || id == Annex::Base<por>
+               || id == Annex::Base<pxor>) {
         auto [a, b] = x->projs<2>();
-        print(opcode(id, "rr", width(res->type())), {def_reg(res), use_reg(a), use_reg(b)});
+        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(a), use_reg(b)});
+    } else if (id == Annex::Base<pandn>) {
+        // `bic` clears the bits of its second operand.
+        auto [a, b] = x->projs<2>();
+        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(b), use_reg(a)});
+    } else if (id == Annex::Base<pnot>) {
+        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(x)});
+    } else if (id == Annex::Base<vfcmp>) {
+        auto [a, b] = x->projs<2>();
+        print(opcode(id, vfcmp_form(axm->sub()), a->type()), {def_reg(res), use_reg(a), use_reg(b)});
+    } else if (id == Annex::Base<vlane>) {
+        auto [v, i] = x->projs<2>();
+        print(opcode(id, "ri", res->type()), {def_reg(res), use_reg(v), imm(u64(nat(i)))});
+    } else if (id == Annex::Base<vdup>) {
+        auto [v, i] = x->projs<2>();
+        print(opcode(id, "ri", res->type()), {def_reg(res), use_reg(v), imm(u64(nat(i)))});
+    } else if (id == Annex::Base<arm::pbits>) {
+        pbits(def_reg(res), use_reg(x), x->type());
+    } else if (id == Annex::Base<arm::pfrombits>) {
+        pfrombits(def_reg(res), use_reg(x), res->type());
+    } else if (id == Annex::Base<psxtl>) {
+        print(opcode(id, Lit::as(f->as<App>()->arg()) ? "rh" : "rl", res->type()), {def_reg(res), use_reg(x), imm(0)});
+    } else if (id == Annex::Base<puzp1>) {
+        auto [a, b] = x->projs<2>();
+        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(a), use_reg(b)});
+    } else if (id == Annex::Base<vblend>) {
+        auto [p, a, b] = x->projs<3>();
+        auto dst       = def_reg(res);
+        assert(use_reg(p) == dst);
+        print(opcode(id, "rr", res->type()), {dst, use_reg(p), use_reg(a), use_reg(b)});
     } else if (id == Annex::Base<fsqrt> || id == Annex::Base<fabs>)
-        unary("rr", width(res->type()));
+        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(x)});
     else if (id == Annex::Base<i2f> || id == Annex::Base<u2f> || id == Annex::Base<f2i> || id == Annex::Base<f2u>
              || id == Annex::Base<f2f>)
         unary(std::format("rr{}", width(res->type())), width(x->type()));
@@ -305,6 +363,43 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     } else {
         f->blame("{} backend: cannot emit `{}`", backend(), axm).bail();
     }
+}
+
+// Shifts each lane's top bit down and accumulates neighbors into ever wider lanes of `v31`, down to the low bits.
+void Emitter::pbits(size_t dst, size_t p, const Def* type) {
+    auto v = Fpr_Scratch;
+    if (mach::isa_pred(type)->first == 32) {
+        auto [ushr, usra, xtn, usrad, fmov] = opcodes<5>(Annex::Base<arm::pbits>, "rr32", type);
+        print(*ushr, {v, p, Imm{31}});
+        print(*usra, {v, v, v, Imm{31}});
+        print(*xtn, {v, v});
+        print(*usrad, {v, v, v, Imm{30}});
+        return print(*fmov, {dst, v});
+    }
+    auto [ushr, xtn, usrad, fmov] = opcodes<4>(Annex::Base<arm::pbits>, "rr32", type);
+    print(*ushr, {v, p, Imm{63}});
+    print(*xtn, {v, v});
+    print(*usrad, {v, v, v, Imm{31}});
+    print(*fmov, {dst, v});
+}
+
+// The lane bits `1 << i` go through `x17` into `v31`, against which `cmtst` tests the broadcast bits.
+void Emitter::pfrombits(size_t dst, size_t x, const Def* type) {
+    auto v        = Fpr_Scratch;
+    auto w32      = mach::isa_pred(type)->first == 32;
+    auto [lo, hi] = w32 ? std::pair<u64, u64>{0x2'0000'0001, 0x8'0000'0004} : std::pair<u64, u64>{1, 2};
+    // The `mov`s are mov_int's; the others are `fmov`, `ins`, `dup`, and `cmtst`.
+    auto spread = [&](const auto& ops) {
+        auto n = ops.size();
+        mov_int(Scratch2, lo);
+        print(*ops[w32 ? 2 : 1], {v, Scratch2});
+        mov_int(Scratch2, hi);
+        print(*ops[n - 3], {v, v, Imm{1}, Scratch2});
+        print(*ops[n - 2], {dst, x});
+        print(*ops[n - 1], {dst, dst, v});
+    };
+    if (w32) return spread(opcodes<8>(Annex::Base<arm::pfrombits>, "rr32", type));
+    spread(opcodes<6>(Annex::Base<arm::pfrombits>, "rr32", type));
 }
 
 void Emitter::fmov_imm(size_t dst, const Def* lit) {
@@ -328,13 +423,13 @@ void Emitter::step(const App* app) {
         auto [_, p] = app->args<2>();
         auto res    = app->proj(2, 1);
         auto id     = app->axm()->base();
-        return mem(id, "rm", width(res->type()), def_reg(res), p);
+        return mem(id, "rm", res->type(), def_reg(res), p);
     }
 
     if (Axm::isa<store>(app) || Axm::isa<fstore>(app)) {
         auto [_, p, v] = app->args<3>();
         auto id        = app->axm()->base();
-        return mem(id, "mr", width(v->type()), operand(v, Scratch2), p);
+        return mem(id, "mr", v->type(), operand(v, Scratch2), p);
     }
 
     app->blame("{} backend: cannot emit `{}`", backend(), app).bail();
@@ -360,10 +455,18 @@ std::string_view Emitter::address(const Def* a, u64 bytes, std::vector<Operand>&
     return "u";
 }
 
-void Emitter::mem(flags_t id, std::string_view form, u64 w, Operand first, const Def* addr) {
+void Emitter::mem(flags_t id, std::string_view form, const Def* type, Operand first, const Def* addr) {
     auto ops    = std::vector<Operand>{first};
-    auto suffix = address(addr, std::max<u64>(w / 8, 1), ops);
-    print(opcode(id, std::format("{}{}", form, suffix), w), ops);
+    auto suffix = address(addr, std::max<u64>(width(type) / 8, 1), ops);
+    print(opcode(id, std::format("{}{}", form, suffix), type), ops);
+}
+
+void Emitter::qmem(std::string_view op, size_t r, size_t off) {
+    off += pushed_;
+    if (off % 16 == 0 && off / 16 < 4096) return line("{} q{}, [sp, #{}]", op, r, off);
+    if (off < 256) return line("{}ur q{}, [sp, #{}]", op.substr(0, 2), r, off);
+    line("add x{}, sp, #{}", Scratch2, off);
+    line("{} q{}, [x{}]", op, r, Scratch2);
 }
 
 void Emitter::slot_addr(size_t dst, size_t first, size_t) {

@@ -337,11 +337,10 @@ axm fbcast: [n: Nat] → {pe: «2; Nat»} → math.F pe → «vec (n, pe); math.
 /// `pand`, `por`, `pxor`, and `pandn` (`¬a ∧ b`) combine predicates bitwise (`andps`, …, `andnps`), and `movmsk p` has bit `i` set where lane `i` of `p` holds (`movmskps`).
 /// `blendv (x, y, p)` is `y` where `p` holds and `x` elsewhere (`vblendvps`, VEX only); the predicate comes last, since only the lanes determine `pe`.
 ///
-anx lam lbits (pe: «2; Nat»): Nat = let (p, e) = pe; core.nat.add (core.nat.add (p, e), 1);
-axm fcmpp: {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», «n; math.F pe», I8] → mach.Pred (lbits (mach.fpe pe)) (vec (n, pe));
+axm fcmpp: {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», «n; math.F pe», I8] → mach.Pred (mach.lbits (mach.fpe pe)) (vec (n, pe));
 axm (pand, por, pxor, pandn): {w n: Nat} → «2; mach.Pred w n» → mach.Pred w n;
 axm movmsk: {w n: Nat} → mach.Pred w n → I32;
-axm blendv: {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», «n; math.F pe», mach.Pred (lbits pe) n] → «vec (n, pe); math.F (mach.fpe pe)»;
+axm blendv: {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», «n; math.F pe», mach.Pred (mach.lbits pe) n] → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
 /// A predicate changes its width with `pmovsx m v`, which sign-extends the low `m` 32-bit lanes of `v` (`vpmovsxdq`), `shufps (a, b, imm)` (`shufps $0x88` keeps the low half of each 64-bit lane), and `permpd (v, imm)` (`vpermpd`).
 /// `pfrombits w n x` is the predicate whose lane `i` holds where bit `i` of `x` is set: a broadcast compared with the bit of each lane.
@@ -376,9 +375,9 @@ axm kfstore: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr
 ///
 /// ### Floating-Point Unary
 ///
-/// `sqrtss`/`sqrtsd` and `andps`/`andpd` with a mask clearing the sign bit.
+/// `sqrtss`/`sqrtps` and `andps` with a 128-bit pool mask clearing the sign bits, on `n` lanes.
 ///
-axm (fsqrt, fabs): {pe: «2; Nat»} → math.F pe → math.F (mach.fpe pe);
+axm (fsqrt, fabs): {n: Nat} → {pe: «2; Nat»} → «n; math.F pe» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
 /// ### fcmp
 ///

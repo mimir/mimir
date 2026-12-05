@@ -1159,6 +1159,19 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, const std::string& name, co
         auto t_in   = convert(inputs->proj(nat_ni, 0)->type());
         auto t_out  = convert(def->type()); // <n x T>
 
+        if (nat_ni == 1) {
+            std::string fn;
+            if (Axm::isa<math::abs, 1>(f))
+                fn = "llvm.fabs";
+            else if (auto rt = Axm::isa<math::rt, 1>(f); rt && rt.id() == math::rt::sq)
+                fn = "llvm.sqrt";
+            else
+                f->blame(MIM_LL_BE "unhandled unary `vec.zip` operation").bail();
+            fn += std::format(".v{}{}", nat_n, detail::llvm_suffix(def->type()->proj(nat_n, 0)) + 1);
+            declare("{} @{}({})", t_out, fn, t_out);
+            return bb.assign(name, "tail call {} @{}({} {})", t_out, fn, t_out, emit(inputs));
+        }
+
         std::string op;
 
         if (auto nat_op = Axm::isa<core::nat, 1>(f)) {

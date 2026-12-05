@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <limits>
 #include <ranges>
 
@@ -81,14 +82,16 @@ private:
         std::erase_if(values, [&](const Def* v) { return !member(v); });
         return values;
     }
-    /// How many values of this class may stay in a register across the call at the end of @p b.
-    size_t survivors(size_t b) const {
+    /// How many values of this class and of @p bits bits may stay in a register across the call at the end of @p b.
+    size_t survivors(size_t b, u64 bits = 0) const {
         auto conv = callee_conv(convs_, block(b));
         auto lost = size_t(0);
         for (size_t r = 0, e = target_.num_regs(cls_); r != e; ++r)
-            lost += !target_.reserved(cls_, r) && clobbered(target_, conv, cls_, r);
+            lost += !target_.reserved(cls_, r) && clobbered(target_, conv, cls_, r, bits);
         return k_ > lost ? k_ - lost : 0;
     }
+    /// Evicts the values of @p w that are wider than the callee saves beyond what survive the call at the end of @p b.
+    void limit_wide(size_t b, DefSet& w, size_t pos) const;
     const App* term(size_t b) const { return block(b).lam->body()->as<App>(); }
     size_t index(Lam* lam) const { return size_t(live_.block(lam) - live_.blocks().data()); }
     Term kind(size_t b) const;
@@ -239,6 +242,27 @@ void Spiller::limit(size_t b, DefSet& w, size_t m, size_t pos) const {
     }
 }
 
+void Spiller::limit_wide(size_t b, DefSet& w, size_t pos) const {
+    auto narrow = survivors(b);
+    auto widths = fe::Vector<u64>();
+    for (auto v : w)
+        if (auto bits = target_.value_bits(v); !std::ranges::contains(widths, bits)) widths.emplace_back(bits);
+    std::ranges::sort(widths);
+    for (auto bits : widths) {
+        auto m = survivors(b, bits);
+        if (m >= narrow) continue;
+        auto wide = DefSet();
+        for (auto v : w)
+            if (target_.value_bits(v) >= bits) wide.emplace(v);
+        limit(b, wide, m, pos);
+        auto evicted = DefVec();
+        for (auto v : w)
+            if (target_.value_bits(v) >= bits && !wide.contains(v)) evicted.emplace_back(v);
+        for (auto v : evicted)
+            w.erase(v);
+    }
+}
+
 void Spiller::reload(size_t b, size_t pos, const Def* v) {
     auto& rs = reloads_[b][pos];
     if (std::ranges::contains(rs, v)) return;
@@ -355,7 +379,10 @@ void Spiller::walk(size_t b) {
 
     auto t = kind(b);
     if (t != Term::Jump) use(members(live_.term_uses(block(b))), n, 0, term(b));
-    if (t == Term::Call) limit(b, w, survivors(b), n + 1);
+    if (t == Term::Call) {
+        limit_wide(b, w, n + 1);
+        limit(b, w, survivors(b), n + 1);
+    }
     w_exit_[b] = std::move(w);
     if (t == Term::Jump) {
         auto s = target(b);

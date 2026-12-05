@@ -517,9 +517,9 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
                || id == Annex::Base<f2f>) {
         unary(id, "rr", use_reg(x), width(x->type()), res);
     } else if (id == Annex::Base<fabs>) {
-        auto w   = width(res->type());
+        auto t   = res->type();
         auto dst = def_reg(res);
-        print(opcode(id, "rr", w), {dst, tied(id, x, dst), abs_mask(w)});
+        print(opcode(id, "rr", t), {dst, tied(id, x, dst), abs_mask(width(t->proj(Lit::as(t->arity()), 0)))});
     } else if (id == Annex::Base<fmov>) {
         if (!Lit::isa(x)) x->blame("{} backend: `x86.fmov` of `{}`, which is no literal", backend(), x).bail();
         mov_imm(Reg{def_reg(res), Target::Vec}, x);
@@ -576,7 +576,7 @@ void Emitter::unary(flags_t id, std::string_view form, Operand src, u64 ws, cons
     auto dst = def_reg(res);
     if (id == Annex::Base<movsx>)
         return print(opcode(id, std::format("{}{}", form, wide(wr)), ws), {dst, std::move(src)});
-    if (id == Annex::Base<fsqrt>) return print(opcode(id, form, wr), {dst, std::move(src)});
+    if (id == Annex::Base<fsqrt>) return print(opcode(id, form, res->type()), {dst, std::move(src)});
     if (id == Annex::Base<f2u> && wr == 64)
         res->blame("{} backend: `x86.f2u` to `i64` is not supported yet", backend()).bail();
     if (id != Annex::Base<f2u>) return print(opcode(id, std::format("{}{}", form, wr), ws), {dst, std::move(src)});

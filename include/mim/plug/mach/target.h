@@ -181,7 +181,10 @@ public:
     /// Is @p r never available to register allocation?
     virtual bool reserved(Class cls, size_t r) const     = 0;
     virtual bool caller_saved(Class cls, size_t r) const = 0;
-    virtual size_t num_arg_regs(Class cls) const         = 0;
+    /// Does a callee that saves register @p r preserve only part of a value of @p bits bits in it, so that the value
+    /// does not survive a call there?
+    virtual bool saves_part(Class /*cls*/, size_t /*r*/, u64 /*bits*/) const { return false; }
+    virtual size_t num_arg_regs(Class cls) const = 0;
     /// The register of the @p i-th argument of class @p cls.
     virtual size_t arg_reg(Class cls, size_t i) const = 0;
     /// The number of registers of class @p cls that return values.
@@ -252,6 +255,8 @@ public:
         auto bits = u64(num_lanes(type) * *w);
         return bits == *w || (bits >= 128 && bits <= vec_bits() && std::has_single_bit(bits));
     }
+    /// The width of the value @p def if it lives in a register of class `Vec`, else 0.
+    u64 value_bits(const Def* def) const { return cls(def) == Vec ? vec_width(def->type()) : 0; }
     /// The number of values that @p def consists of: one for a vector, which a single register holds, else its
     /// projections.
     size_t num_values(const Def* def) const {

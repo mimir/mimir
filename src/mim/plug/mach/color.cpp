@@ -239,7 +239,7 @@ void Colorer::copies() {
                 for (auto v : k->live_in)
                     if (auto cs = costs(v))
                         for (size_t r = 0; r != n_; ++r)
-                            if (clobbered(target_, conv, cls_, r)) (*cs)[r] = pbqp::Cost::inf();
+                            if (clobbered(target_, conv, cls_, r, target_.value_bits(v))) (*cs)[r] = pbqp::Cost::inf();
                 auto var  = k->lam->var();
                 auto locs = ret_locs(target_, var);
                 for (size_t i = 0, n = locs.size(); i != n; ++i)
@@ -374,7 +374,8 @@ void Checker::run() {
             });
         if (auto k = call_cont(live_, fun_, block))
             for (auto v : k->live_in)
-                if (auto r = reg(v); r && clobbered(target_, callee_conv(convs_, block), cls_, *r))
+                if (auto r = reg(v);
+                    r && clobbered(target_, callee_conv(convs_, block), cls_, *r, target_.value_bits(v)))
                     fail(block.lam, std::format("`{}` lives across a call in a clobbered register", v));
     }
 }

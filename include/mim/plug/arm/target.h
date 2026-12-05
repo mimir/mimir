@@ -25,13 +25,20 @@ public:
             || Axm::isa<fstore>(app);
     }
 
-    /// No SVE predicate registers yet.
+    /// A NEON `q` register; no SVE predicate registers, so a `mach.Pred` of several lanes lives in a `Vec` one.
+    u64 vec_bits() const final { return 128; }
+    bool has_preds() const final { return true; }
+
     size_t num_regs(Class cls) const final { return cls == Gpr ? Num_Regs : cls == Vec ? Num_Fpr : cls == Flags; }
     bool reserved(Class cls, size_t r) const final {
         return cls == Gpr ? arm::reserved(r) : cls == Vec && r == Fpr_Scratch;
     }
     bool caller_saved(Class cls, size_t r) const final {
         return cls == Gpr ? Caller_Saved[r] : cls != Vec || arm::caller_saved_fpr(r);
+    }
+    /// AAPCS64 preserves only the low 64 bits of `v8`–`v15`.
+    bool saves_part(Class cls, size_t r, u64 bits) const final {
+        return cls == Vec && bits > 64 && !caller_saved(cls, r);
     }
     size_t num_arg_regs(Class cls) const final {
         return cls == Gpr ? Arg_Regs.size() : cls == Vec ? Fpr_Arg_Regs.size() : 0;
