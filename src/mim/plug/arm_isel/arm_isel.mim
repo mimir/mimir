@@ -64,7 +64,7 @@ axm reg_mask: {s: Nat} → Idx s → Idx s;
 ///
 /// The operations whose two operands a rule also matches swapped.
 ///
-anx let commutes = (core.wrap.add, core.wrap.mul, core.bit2.and, core.bit2.or, core.bit2.xor, core.bit2.nand, core.bit2.nor, core.bit2.nxor);
+anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul, core.bit2.and, core.bit2.or, core.bit2.xor, core.bit2.nand, core.bit2.nor, core.bit2.nxor);
 ///
 /// ## Machine Facts
 ///
@@ -162,6 +162,10 @@ pub mod facts
         (arm.fmul,   "rr",  math.f64, ("FMULDrr", "FMULv2f64", "", "")),
         (arm.fdiv,   "rr",  math.f32, ("FDIVSrr", "FDIVv4f32", "", "")),
         (arm.fdiv,   "rr",  math.f64, ("FDIVDrr", "FDIVv2f64", "", "")),
+        (arm.fmadd,  "rr",  math.f32, ("FMADDSrrr", "", "", "")),
+        (arm.fmadd,  "rr",  math.f64, ("FMADDDrrr", "", "", "")),
+        (arm.fmla,   "rr",  math.f32, ("", "FMLAv4f32", "", "")),
+        (arm.fmla,   "rr",  math.f64, ("", "FMLAv2f64", "", "")),
         (arm.fsqrt,  "rr",  math.f32, ("FSQRTSr", "FSQRTv4f32", "", "")),
         (arm.fsqrt,  "rr",  math.f64, ("FSQRTDr", "FSQRTv2f64", "", "")),
         (arm.fabs,   "rr",  math.f32, ("FABSSr",  "FABSv4f32",  "", "")),
@@ -316,13 +320,16 @@ lam vfariths (n: Nat) = (
     vfarith n (math.arith.add, arm.fadd), vfarith n (math.arith.sub, arm.fsub),
     vfarith n (math.arith.mul, arm.fmul), vfarith n (math.arith.div, arm.fdiv));
 let vfunary = mach.vfunary (arm.vec, mach.fills 128);
+let vffma   = mach.vffma (arm.vec, mach.fills 128);
+let vffma_r = mach.vffma_r (arm.vec, mach.fills 128);
 lam vfunaries (n: Nat) = (vfunary n (math.abs, arm.fabs), vfunary n (math.rt.sq, arm.fsqrt));
 anx let farithmetic = (
     farith (math.arith.add, arm.fadd), farith (math.arith.sub, arm.fsub),
     farith (math.arith.mul, arm.fmul), farith (math.arith.div, arm.fdiv),
     vfariths 2, vfariths 4,
     mach.funary arm.vec (math.abs, arm.fabs), mach.funary arm.vec (math.rt.sq, arm.fsqrt),
-    vfunaries 2, vfunaries 4);
+    vfunaries 2, vfunaries 4,
+    mach.ffma arm.vec arm.fmadd, vffma 2 arm.fmla, vffma 4 arm.fmla, vffma_r 2 arm.fmla, vffma_r 4 arm.fmla);
 ///
 /// #### Comparisons
 ///

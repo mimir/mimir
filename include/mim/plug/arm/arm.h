@@ -57,12 +57,13 @@ constexpr flags_t cc_to(cc c) {
 
 /// Is @p id generic in the lane count, so that `arm_isel.facts.vopcodes` names its opcodes?
 inline bool is_vinsn(flags_t id) {
-    return id == Annex::Base<fadd> || id == Annex::Base<fsqrt> || id == Annex::Base<fabs> || id == Annex::Base<vlane>
-        || id == Annex::Base<fsub> || id == Annex::Base<fmul> || id == Annex::Base<fdiv> || id == Annex::Base<fload>
-        || id == Annex::Base<fstore> || id == Annex::Base<vdup> || id == Annex::Base<vzip1> || id == Annex::Base<vfcmp>
-        || id == Annex::Base<pand> || id == Annex::Base<por> || id == Annex::Base<pxor> || id == Annex::Base<pandn>
-        || id == Annex::Base<pnot> || id == Annex::Base<vblend> || id == Annex::Base<pbits>
-        || id == Annex::Base<pfrombits> || id == Annex::Base<psxtl> || id == Annex::Base<puzp1>;
+    return id == Annex::Base<fadd> || id == Annex::Base<fmadd> || id == Annex::Base<fmla> || id == Annex::Base<fsqrt>
+        || id == Annex::Base<fabs> || id == Annex::Base<vlane> || id == Annex::Base<fsub> || id == Annex::Base<fmul>
+        || id == Annex::Base<fdiv> || id == Annex::Base<fload> || id == Annex::Base<fstore> || id == Annex::Base<vdup>
+        || id == Annex::Base<vzip1> || id == Annex::Base<vfcmp> || id == Annex::Base<pand> || id == Annex::Base<por>
+        || id == Annex::Base<pxor> || id == Annex::Base<pandn> || id == Annex::Base<pnot> || id == Annex::Base<vblend>
+        || id == Annex::Base<pbits> || id == Annex::Base<pfrombits> || id == Annex::Base<psxtl>
+        || id == Annex::Base<puzp1>;
 }
 
 /// The form of the `vopcodes` row of the `arm.vfcmp` subtag @p sub.

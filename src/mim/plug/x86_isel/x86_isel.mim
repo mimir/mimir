@@ -225,6 +225,8 @@ pub mod facts
         (x86.fload,    "rm",    math.f64, ("MOVSDrm",  "MOVUPSrm",    "VMOVUPSYrm",       "VMOVUPSZrm")),
         (x86.fstore,   "mr",    math.f32, ("MOVSSmr",  "MOVUPSmr",    "VMOVUPSYmr",       "VMOVUPSZmr")),
         (x86.fstore,   "mr",    math.f64, ("MOVSDmr",  "MOVUPSmr",    "VMOVUPSYmr",       "VMOVUPSZmr")),
+        (x86.fma,      "rr",    math.f32, ("VFMADD231SSr", "VFMADD231PSr", "VFMADD231PSYr",  "VFMADD231PSZr")),
+        (x86.fma,      "rr",    math.f64, ("VFMADD231SDr", "VFMADD231PDr", "VFMADD231PDYr",  "VFMADD231PDZr")),
         (x86.fsqrt,    "rr",    math.f32, ("SQRTSSr",  "SQRTPSr",     "VSQRTPSYr",        "VSQRTPSZr")),
         (x86.fsqrt,    "rr",    math.f64, ("SQRTSDr",  "SQRTPDr",     "VSQRTPDYr",        "VSQRTPDZr")),
         (x86.fsqrt,    "rm",    math.f32, ("SQRTSSm",  "",            "",                 "")),
@@ -377,6 +379,9 @@ let farith  = mach.farith x86.vec;
 let vfarith = mach.vfarith (x86.vec, simd);
 let vfunary = mach.vfunary (x86.vec, simd);
 let vfabs   = mach.vfunary (x86.vec, mach.fills 128);
+let vffma   = mach.vffma (x86.vec, simd);
+let vffma_r = mach.vffma_r (x86.vec, simd);
+lam vffmas (n: Nat) = (vffma n x86.fma, vffma_r n x86.fma);
 rule frm (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, a: math.F pe, m: mem.M 0, p: I64): let (mm, v) = mach.load (math.F pe) (m, p); (mm, op k (a, v)) => x86.rm (insn @1 @pe) (m, a, addr p);
 rule fsqrt_rm {pe: «2; Nat»} (k: Nat, m: mem.M 0, p: I64):                                 let (mm, v) = mach.load (math.F pe) (m, p); (mm, math.rt.sq k v) => x86.rm1 (x86.fsqrt @1 @pe) (m, addr p);
 lam vfariths (n: Nat) = (
@@ -389,6 +394,7 @@ anx let farithmetic = (
     mach.funary x86.vec (math.abs, x86.fabs), mach.funary x86.vec (math.rt.sq, x86.fsqrt),
     vfunary 2 (math.rt.sq, x86.fsqrt), vfunary 4 (math.rt.sq, x86.fsqrt), vfunary 8 (math.rt.sq, x86.fsqrt), vfunary 16 (math.rt.sq, x86.fsqrt),
     vfabs 2 (math.abs, x86.fabs), vfabs 4 (math.abs, x86.fabs),
+    mach.ffma x86.vec x86.fma, vffmas 2, vffmas 4, vffmas 8, vffmas 16,
     frm   (math.arith.add, x86.fadd), frm   (math.arith.sub, x86.fsub),
     frm   (math.arith.mul, x86.fmul), frm   (math.arith.div, x86.fdiv));
 ///

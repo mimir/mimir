@@ -516,6 +516,10 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     } else if (id == Annex::Base<fsqrt> || id == Annex::Base<i2f> || id == Annex::Base<f2i> || id == Annex::Base<f2u>
                || id == Annex::Base<f2f>) {
         unary(id, "rr", use_reg(x), width(x->type()), res);
+    } else if (id == Annex::Base<fma>) {
+        auto [c, a, b] = x->projs<3>();
+        auto dst       = def_reg(res);
+        print(opcode(id, "rr", res->type()), {dst, tied(id, c, dst), use_reg(a), use_reg(b)});
     } else if (id == Annex::Base<fabs>) {
         auto t   = res->type();
         auto dst = def_reg(res);

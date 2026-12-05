@@ -373,6 +373,12 @@ axm kfload: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr 
 axm kfloadz: [n: Nat] → [pe: «2; Nat»] → {i: Bool} → [mem.M 0, mach.Addr i, mach.Pred 1 n] → [mem.M 0, «vec (n, pe); math.F (mach.fpe pe)»];
 axm kfstore: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr i, mach.Pred 1 n, «n; math.F pe»] → mem.M (vok (n, pe) (mach.fok pe 0));
 ///
+/// ### Fused Multiply-Add
+///
+/// `fma (c, a, b)` is `c + a * b` (`vfmadd231ss`/`vfmadd231ps`), which overwrites `c`; x86-64-v3 has FMA.
+///
+axm fma: {n: Nat} → {pe: «2; Nat»} → «3; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
+///
 /// ### Floating-Point Unary
 ///
 /// `sqrtss`/`sqrtps` and `andps` with a 128-bit pool mask clearing the sign bits, on `n` lanes.

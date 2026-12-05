@@ -36,12 +36,12 @@ inline bool fits_imm(std::optional<nat_t> size, nat_t val) {
 
 /// Is @p id generic in the lane count, so that `x86_isel.facts.vopcodes` names its opcodes?
 inline bool is_vinsn(flags_t id) {
-    return id == Annex::Base<fadd> || id == Annex::Base<fsqrt> || id == Annex::Base<fabs> || id == Annex::Base<fsub>
-        || id == Annex::Base<fmul> || id == Annex::Base<fdiv> || id == Annex::Base<fload> || id == Annex::Base<fstore>
-        || id == Annex::Base<funpckl> || id == Annex::Base<fmovlh> || id == Annex::Base<pshufd>
-        || id == Annex::Base<fextract> || id == Annex::Base<finsert> || id == Annex::Base<fbcast>
-        || id == Annex::Base<fcmpp> || id == Annex::Base<pand> || id == Annex::Base<por> || id == Annex::Base<pxor>
-        || id == Annex::Base<pandn> || id == Annex::Base<movmsk> || id == Annex::Base<blendv>
+    return id == Annex::Base<fadd> || id == Annex::Base<fma> || id == Annex::Base<fsqrt> || id == Annex::Base<fabs>
+        || id == Annex::Base<fsub> || id == Annex::Base<fmul> || id == Annex::Base<fdiv> || id == Annex::Base<fload>
+        || id == Annex::Base<fstore> || id == Annex::Base<funpckl> || id == Annex::Base<fmovlh>
+        || id == Annex::Base<pshufd> || id == Annex::Base<fextract> || id == Annex::Base<finsert>
+        || id == Annex::Base<fbcast> || id == Annex::Base<fcmpp> || id == Annex::Base<pand> || id == Annex::Base<por>
+        || id == Annex::Base<pxor> || id == Annex::Base<pandn> || id == Annex::Base<movmsk> || id == Annex::Base<blendv>
         || id == Annex::Base<pmovsx> || id == Annex::Base<shufps> || id == Annex::Base<permpd>
         || id == Annex::Base<pfrombits> || id == Annex::Base<kcmp> || id == Annex::Base<blendm>
         || id == Annex::Base<kfload> || id == Annex::Base<kfloadz> || id == Annex::Base<kfstore>;

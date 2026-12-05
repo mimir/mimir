@@ -327,6 +327,14 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     } else if (id == Annex::Base<vfcmp>) {
         auto [a, b] = x->projs<2>();
         print(opcode(id, vfcmp_form(axm->sub()), a->type()), {def_reg(res), use_reg(a), use_reg(b)});
+    } else if (id == Annex::Base<fmadd>) {
+        auto [c, a, b] = x->projs<3>();
+        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(a), use_reg(b), use_reg(c)});
+    } else if (id == Annex::Base<fmla>) {
+        auto [c, a, b] = x->projs<3>();
+        auto dst       = def_reg(res);
+        assert(use_reg(c) == dst);
+        print(opcode(id, "rr", res->type()), {dst, use_reg(c), use_reg(a), use_reg(b)});
     } else if (id == Annex::Base<vlane>) {
         auto [v, i] = x->projs<2>();
         print(opcode(id, "ri", res->type()), {def_reg(res), use_reg(v), imm(u64(nat(i)))});
