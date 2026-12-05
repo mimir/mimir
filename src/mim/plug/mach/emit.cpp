@@ -262,8 +262,12 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
         auto [e, t] = targets->projs<2>([](const Def* d) { return Lam::isa_mut_basicblock(d); });
         if (!e || !t) lam->blame("{} backend: `{}` branches to something other than blocks", backend(), lam).bail();
         auto c = ex->index();
-        // Branch away from the block that comes next.
-        auto flip  = forward(t) == next_ && forward(e) != next_;
+        // Branch away from the block that comes next, else into the deeper loop, whose iterations skip the jump.
+        auto depth = [&](Lam* bb) {
+            auto b = live_->block(forward(bb));
+            return b ? b->node->loop_depth() : 0;
+        };
+        auto flip  = forward(t) == next_ ? forward(e) != next_ : forward(e) != next_ && depth(e) > depth(t);
         auto taken = label(forward(flip ? e : t));
         if (auto cond = target_.isa_cond(callee)) {
             use_flags(cond->arg());
