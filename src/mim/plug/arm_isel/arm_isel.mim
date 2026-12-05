@@ -566,7 +566,7 @@ anx let predicates = (
 ///
 /// #### Integer Vectors
 ///
-/// A `vec.mzip` of a `core` operation over the `n` lanes of `Idx s` that fill 128 bits maps onto a NEON instruction; the plain `core.wrap` rules need the guard `mach.wraps`, since a saturating mode is no wrap-around.
+/// A `vec.mzip` of a `core` operation over the `n` lanes of `Idx s` that fill 128 bits maps onto a NEON instruction.
 /// `core.bit2.niff (a, b)` is `bic (a, b)`, a right shift by a vector is `ushl` or `sshl` by its negation, and `mach.vshl` and its siblings shift by an immediate or by a broadcast count.
 ///
 let IInsn2  = mach.IInsn2 arm.ivec;
@@ -585,8 +585,8 @@ rule vishr (n: Nat) (op: MShift, insn: IInsn2) {s: Nat} (a: «n; Idx s», c: Idx
     op (a, c) when isimd (n, s) => insn (a, mach.view «n; Idx s» (arm.vneg (mach.view «n; Idx s» (arm.vdupr n c))));
 lam viariths (n: Nat) = (
     viarith n (core.wrap.add, arm.vadd), viarith n (core.wrap.sub, arm.vsub), viarith n (core.wrap.mul, arm.vmul),
-    visat n (core.wrap.add, core.mode.ssat, arm.vsqadd), visat n (core.wrap.add, core.mode.usat, arm.vuqadd),
-    visat n (core.wrap.sub, core.mode.ssat, arm.vsqsub), visat n (core.wrap.sub, core.mode.usat, arm.vuqsub),
+    visat n (core.sat.add, core.sign.s, arm.vsqadd), visat n (core.sat.add, core.sign.u, arm.vuqadd),
+    visat n (core.sat.sub, core.sign.s, arm.vsqsub), visat n (core.sat.sub, core.sign.u, arm.vuqsub),
     vilogic n (core.bit2.and, arm.vand), vilogic n (core.bit2.or, arm.vorr), vilogic n (core.bit2.xor, arm.veor), vilogic n (core.bit2.niff, arm.vbic),
     viext n (core.extrema.smin, arm.vsmin), viext n (core.extrema.umin, arm.vumin),
     viext n (core.extrema.smax, arm.vsmax), viext n (core.extrema.umax, arm.vumax),

@@ -23,11 +23,6 @@ const Def* normalize_contracts(const Def* type, const Def*, const Def* k) {
     return l ? type->world().lit_bool(u64(*l) & u64(math::Mode::contract)) : nullptr;
 }
 
-const Def* normalize_wraps(const Def* type, const Def*, const Def* m) {
-    auto l = Lit::isa<core::Mode>(m);
-    return l ? type->world().lit_bool(!core::is_sat(*l)) : nullptr;
-}
-
 const Def* normalize_zext(const Def* type, const Def*, const Def* x) { return fold_ext(type, x, false); }
 
 const Def* normalize_view(const Def* type, const Def*, const Def* x) {

@@ -22,20 +22,7 @@ enum class Mode : u64 {
     nsw  = 1 << 0, ///< No Signed Wrap around.
     nuw  = 1 << 1, ///< No Unsigned Wrap around.
     nsuw = nsw | nuw,
-    ssat = 1 << 2, ///< Clamp to the signed range.
-    usat = 1 << 3, ///< Clamp to the unsigned range.
 };
-
-/// Does @p m clamp an overflowing result to its range instead of wrapping around?
-constexpr bool is_sat(Mode m) {
-    return (std::to_underlying(m) & (std::to_underlying(Mode::ssat) | std::to_underlying(Mode::usat))) != 0;
-}
-
-/// Does the mode @p mode of a core.wrap saturate, or may it, if it is no literal?
-inline bool may_sat(const Def* mode) {
-    auto m = Lit::isa<Mode>(mode);
-    return !m || is_sat(*m);
-}
 
 /// Give Mode as mim::plug::core::Mode, mim::nat_t or const Def*.
 using VMode = std::variant<Mode, nat_t, const Def*>;
@@ -47,6 +34,11 @@ inline const Def* mode(World& w, VMode m) {
     return w.lit_nat(std::to_underlying(std::get<Mode>(m)));
 }
 ///@}
+
+/// The core.wrap that core.sat @p id clamps.
+constexpr wrap wrapping(sat id) { return Annex::id<wrap>(Annex::base<wrap>() | flags_t(Annex::flags2sub(id))); }
+/// The core.sat that clamps core.wrap @p id.
+constexpr sat saturating(wrap id) { return Annex::id<sat>(Annex::base<sat>() | flags_t(Annex::flags2sub(id))); }
 
 /// The size of the smallest of `I8`, `I16`, `I32`, and `I64` that holds the values of `Idx s`.
 inline nat_t widen_idx(nat_t s) { return Idx::bitwidth2size(std::max<u64>(8, std::bit_ceil(Idx::size2bitwidth(s)))); }
@@ -80,13 +72,13 @@ inline bool is_unsigned(icmp id) {
 /// Neither core.wrap without unsigned wrap-around nor core.idx with a mode depends on it.
 /// core.conv.u into such an `Idx` does, but core.legalize_idx emits that itself for values in range.
 inline std::optional<nat_t> isa_odd_idx_op(const Def* def) {
-    auto mode = [](const App* op) { return Lit::isa<Mode>(op->decurry()->decurry()->arg()); };
+    auto mode = [](const App* op) { return Lit::isa(op->decurry()->decurry()->arg()); };
     if (auto op = Axm::isa<wrap>(def)) {
-        if (auto m = mode(op); m && (std::to_underlying(*m) & std::to_underlying(Mode::nuw)) && !is_sat(*m)) return {};
+        if (auto m = mode(op); m && (*m & std::to_underlying(Mode::nuw))) return {};
         return isa_odd_idx(def->type());
     }
-    if (auto op = Axm::isa<idx>(def)) return mode(op) == Mode::none ? isa_odd_idx(def->type()) : std::nullopt;
-    if (Axm::isa<bitcast>(def)) return isa_odd_idx(def->type());
+    if (auto op = Axm::isa<idx>(def)) return mode(op) == 0 ? isa_odd_idx(def->type()) : std::nullopt;
+    if (Axm::isa<bitcast>(def) || Axm::isa<sat>(def)) return isa_odd_idx(def->type());
     if (auto op = Axm::isa<conv>(def); op && op.id() == conv::s)
         return isa_odd_idx(def->type()).or_else([&] { return isa_odd_idx(op->arg()->type()); });
     if (auto op = Axm::isa<icmp>(def); op && !is_unsigned(op.id())) return isa_odd_idx(op->arg(2, 0)->type());
@@ -218,6 +210,7 @@ namespace mim {
 constexpr bool is_commutative(plug::core::nat  id) { return id == plug::core::nat ::add || id == plug::core::nat ::mul; }
 constexpr bool is_commutative(plug::core::ncmp id) { return id == plug::core::ncmp::  e || id == plug::core::ncmp:: ne; }
 constexpr bool is_commutative(plug::core::wrap id) { return id == plug::core::wrap::add || id == plug::core::wrap::mul; }
+constexpr bool is_commutative(plug::core::sat  id) { return id == plug::core::sat ::add || id == plug::core::sat ::mul; }
 constexpr bool is_commutative(plug::core::icmp id) { return id == plug::core::icmp::  e || id == plug::core::icmp:: ne; }
 // clang-format on
 

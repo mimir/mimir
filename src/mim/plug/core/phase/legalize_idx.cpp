@@ -45,9 +45,9 @@ const Def* add(World& w, nat_t s, const Def* a, const Def* b) {
     return narrow(w, s, w.select(over, op64(w, wrap::sub, t, w.lit_i64(u64(s))), t));
 }
 
-/// The saturating core.wrap @p id of the `I64` values @p a and @p b of `Idx s`, signed or zero-extended for @p sign,
-/// clamped to the range of `Idx s` as a widened `Idx s`; `I64` holds the unclamped result exactly.
-const Def* sat(World& w, const App* op, wrap id, nat_t s, bool sign, const Def* a, const Def* b) {
+/// The core.wrap @p id of the `I64` values @p a and @p b of `Idx s`, signed or zero-extended for @p sign, clamped to
+/// the range of `Idx s` as a widened `Idx s`; `I64` holds the unclamped result exactly.
+const Def* saturate(World& w, const App* op, wrap id, nat_t s, bool sign, const Def* a, const Def* b) {
     if ((id == wrap::mul || id == wrap::shl) && s > 1_n << 32)
         op->blame("core.legalize_idx: saturating `{}` on `Idx {}` exceeds `I64`", op->axm()->sym(), s).bail();
     auto r = op64(w, id, a, b);
@@ -161,19 +161,18 @@ const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
     if (auto op = Axm::isa<wrap>(app)) {
         auto [a, b] = op->args<2>([this](const Def* d) { return rewrite(d); });
         auto pow    = [&] { return narrow(w, *s, mod_u(w, *s, op64(w, wrap::shl, w.lit_i64(1), zext(w, b)))); };
-        if (auto m = Lit::isa<Mode>(op->decurry()->decurry()->arg()); m && is_sat(*m)) {
-            auto sign = fe::has_flag(*m, Mode::ssat);
-            auto x    = op->arg(2, 0);
-            auto y    = op->arg(2, 1);
-            if (sign) return sat(w, op, op.id(), *s, true, sx(*s, x), op.id() == wrap::shl ? zx(y) : sx(*s, y));
-            return sat(w, op, op.id(), *s, false, zx(x), zx(y));
-        }
         switch (op.id()) {
             case wrap::add: return add(w, *s, zext(w, a), zext(w, b));
             case wrap::sub: return sub(w, *s, zext(w, a), zext(w, b));
             case wrap::mul: return mul(w, *s, a, b);
             case wrap::shl: return mul(w, *s, a, pow());
         }
+    } else if (auto op = Axm::isa<sat>(app)) {
+        auto [x, y] = op->args<2>();
+        auto id     = wrapping(op.id());
+        if (Lit::expect<bool>(op->decurry()->decurry()->arg(), "a `core.sat` signedness"))
+            return saturate(w, op, id, *s, true, sx(*s, x), id == wrap::shl ? zx(y) : sx(*s, y));
+        return saturate(w, op, id, *s, false, zx(x), zx(y));
     } else if (Axm::isa<bitcast>(app) || Axm::isa<idx>(app)) {
         return narrow(w, *s, mod_u(w, *s, bits(w, rewrite(app->arg()))));
     } else if (auto op = Axm::isa<conv>(app)) {

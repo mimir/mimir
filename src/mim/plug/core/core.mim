@@ -86,16 +86,11 @@ axm ncmp.(gle = f, glE =  e, gLe =  l, gLE = le,
 /// All operations that may overflow take a leading parameter `m` - [mode](@ref mim::plug::core::Mode) - of type `Nat` that determines the exact desired behavior in the case of an overflow.
 /// It comes first so that currying it - `core.wrap.add 0` - still yields a value polymorphic in `s`.
 ///
-/// `ssat` and `usat` clamp an overflowing result to the bounds of the signed and unsigned range instead, like `paddsb` and `paddusb`; a mode has at most one of them, and with one the other bits do not matter.
-/// Unlike the others, a consumer that ignores them is wrong, not just less precise.
-///
 pub mod mode
-    anx let us   = 0b0000; // wrap around - both signed and unsigned
-    anx let uS   = 0b0001; // no   signed wrap around
-    anx let Us   = 0b0010; // no unsigned wrap around
-    anx let US   = 0b0011; // neither signed nor unsigned wrap around
-    anx let ssat = 0b0100; // saturate to the signed range
-    anx let usat = 0b1000; // saturate to the unsigned range
+    anx let us = 0b00; // wrap around - both signed and unsigned
+    anx let uS = 0b01; // no   signed wrap around
+    anx let Us = 0b10; // no unsigned wrap around
+    anx let US = 0b11; // neither signed nor unsigned wrap around
     anx nsw  = uS;
     anx nuw  = Us;
     anx nsuw = US;
@@ -178,6 +173,19 @@ axm shr.(a, l): {s: Nat} → «2; Idx s» → Idx s, normalize_shr;
 axm wrap.(add, sub, mul, shl): [m: Nat] → {s: Nat} → «2; Idx s» → Idx s, normalize_wrap;
 
 anx lam minus (m: Nat) {s: Nat} (a: Idx s): Idx s = wrap.sub m (idx 0 s 0, a);
+///
+/// ### sat
+///
+/// Saturating integer operations: like `core.wrap`, but an overflowing result clamps to the bounds of the signed range if `signed`, else of the unsigned range, like `paddsb` and `paddusb`.
+///
+axm sat.(add, sub, mul, shl): [signed: Bool] → {s: Nat} → «2; Idx s» → Idx s, normalize_sat;
+///
+/// `sign.s` and `sign.u` spell `signed`, as in `core.sat.add core.sign.s (a, b)`.
+///
+pub mod sign
+    anx let s = tt;
+    anx let u = ff;
+end
 ///
 /// ### div
 ///

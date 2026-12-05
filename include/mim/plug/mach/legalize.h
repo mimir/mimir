@@ -38,8 +38,9 @@ private:
     /// The vector of @p lanes, split into @p cs unless @p like has as many lanes.
     static const Def* group(World&, Defs lanes, const fe::Vector<u64>& cs, const Def* like);
 
-    /// The saturating core.wrap @p id of @p x and @p y, scalars or vectors of the old World, without saturation.
-    const Def* desat(const Def* blame, core::wrap id, core::Mode mode, const Def* x, const Def* y);
+    /// The core.sat @p id, signed if @p sign, of @p x and @p y, scalars or vectors of the old World, without
+    /// saturation.
+    const Def* desat(const Def* blame, core::sat id, bool sign, const Def* x, const Def* y);
     /// The `vec.mzip` @p zip of a shift of integers by `‹n; c›` as `mach.vshl`, `mach.vshr`, or `mach.vsar` by `c`.
     const Def* uniform_shift(const App* zip);
     /// Does the old program only read lanes of the vector of integers that @p load yields, by literal indices?

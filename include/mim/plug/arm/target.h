@@ -29,8 +29,8 @@ public:
     bool has_preds() const final { return true; }
     bool has_ivecs() const final { return true; }
     /// `sqadd`, `uqadd`, `sqsub`, and `uqsub` on lanes of up to 32 bits.
-    bool has_sat(core::wrap id, bool, u64 bits) const final {
-        return (id == core::wrap::add || id == core::wrap::sub) && bits <= 32;
+    bool has_sat(core::sat id, bool, u64 bits) const final {
+        return (id == core::sat::add || id == core::sat::sub) && bits <= 32;
     }
 
     size_t num_regs(Class cls) const final { return cls == Gpr ? Num_Regs : cls == Vec ? Num_Fpr : cls == Flags; }

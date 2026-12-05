@@ -756,7 +756,7 @@ anx let flanes = (
 /// #### Integer Vectors
 ///
 /// A `vec.mzip` of a `core` operation over `n` lanes of `Idx s` maps onto an integer vector instruction where `ok (n, s)` holds: `isimd` for any lanes that fill a register, `no8` without bytes, and `mul` and `ext` for the instructions whose 64-bit form needs AVX-512.
-/// The plain `core.wrap` rules need the guard `mach.wraps`, since a saturating mode is no wrap-around; `mach.legalize` expands the saturating operations that `padds`, `paddus`, `psubs`, and `psubus` do not cover.
+/// `mach.legalize` expands the `core.sat` operations that `padds`, `paddus`, `psubs`, and `psubus` do not cover.
 /// `core.bit2.niff (a, b)` is `a ∧ ¬b`, so `pandn` takes its operands swapped; `mach.vshl` and its siblings shift by an immediate or by the count in an XMM register.
 ///
 let IInsn2  = mach.IInsn2 x86.ivec;
@@ -781,8 +781,8 @@ rule vish  (ok: IOk) (n: Nat) (op: MShift, insn: IShInsn) {s: Nat} (a: «n; Idx 
 rule vishx (ok: IOk) (n: Nat) (op: MShift, insn: IInsn2) {s: Nat} (a: «n; Idx s», c: Idx s): op (a, c) when ok (n, s) => insn (a, mach.view «n; Idx s» (x86.vmovd n (zx c)));
 lam viariths (n: Nat) = (
     viarith isimd n (core.wrap.add, x86.vadd), viarith isimd n (core.wrap.sub, x86.vsub), viarith mul n (core.wrap.mul, x86.vmul),
-    visat n (core.wrap.add, core.mode.ssat, x86.vadds), visat n (core.wrap.add, core.mode.usat, x86.vaddus),
-    visat n (core.wrap.sub, core.mode.ssat, x86.vsubs), visat n (core.wrap.sub, core.mode.usat, x86.vsubus),
+    visat n (core.sat.add, core.sign.s, x86.vadds), visat n (core.sat.add, core.sign.u, x86.vaddus),
+    visat n (core.sat.sub, core.sign.s, x86.vsubs), visat n (core.sat.sub, core.sign.u, x86.vsubus),
     vilogic n (core.bit2.and, x86.vand), vilogic n (core.bit2.or, x86.vor), vilogic n (core.bit2.xor, x86.vxor), viandn n,
     viext ext n (core.extrema.smin, x86.vmins), viext ext n (core.extrema.umin, x86.vminu),
     viext ext n (core.extrema.smax, x86.vmaxs), viext ext n (core.extrema.umax, x86.vmaxu),

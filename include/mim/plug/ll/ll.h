@@ -319,11 +319,11 @@ private:
     MIM_NOINLINE std::optional<std::string> emit_math(BB&, const std::string& name, const Def*);
     MIM_NOINLINE std::optional<std::string> emit_vec(BB&, const std::string& name, const Def*);
 
-    /// The saturating core.wrap @p id with the mode @p mode of @p a and @p b of the (vector) type @p t.
+    /// The core.sat @p id, signed if @p sign, of @p a and @p b of the (vector) type @p t.
     std::string emit_sat(BB&,
                          const std::string& name,
-                         core::wrap id,
-                         core::Mode mode,
+                         core::sat id,
+                         bool sign,
                          const std::string& t,
                          const std::string& a,
                          const std::string& b);

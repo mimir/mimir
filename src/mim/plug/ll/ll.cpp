@@ -554,21 +554,20 @@ static std::string intrinsic_suffix(const std::string& t) {
 
 std::string Emitter::emit_sat(BB& bb,
                               const std::string& name,
-                              core::wrap id,
-                              core::Mode mode,
+                              core::sat id,
+                              bool sign,
                               const std::string& t,
                               const std::string& a,
                               const std::string& b) {
-    auto s  = fe::has_flag(mode, core::Mode::ssat) ? "s" : "u";
-    auto fn = std::string("llvm.") + s;
+    auto fn = std::string(sign ? "llvm.s" : "llvm.u");
     switch (id) {
-        case core::wrap::add: fn += "add.sat"; break;
-        case core::wrap::sub: fn += "sub.sat"; break;
-        case core::wrap::mul: fn += "mul.fix.sat"; break;
-        case core::wrap::shl: fn += "shl.sat"; break;
+        case core::sat::add: fn += "add.sat"; break;
+        case core::sat::sub: fn += "sub.sat"; break;
+        case core::sat::mul: fn += "mul.fix.sat"; break;
+        case core::sat::shl: fn += "shl.sat"; break;
     }
     fn += intrinsic_suffix(t);
-    if (id == core::wrap::mul) {
+    if (id == core::sat::mul) {
         declare("{} @{}({}, {}, i32)", t, fn, t, t);
         return bb.assign(name, "tail call {} @{}({} {}, {} {}, i32 0)", t, fn, t, a, t, b);
     }
@@ -772,11 +771,15 @@ std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, c
 
         op = wrap_insn(wrap.id());
 
-        if (core::is_sat(lmode)) return emit_sat(bb, name, wrap.id(), lmode, t, a, b);
         if (fe::has_flag(lmode, core::Mode::nuw)) op += " nuw";
         if (fe::has_flag(lmode, core::Mode::nsw)) op += " nsw";
 
         return bb.assign(name, "{} {} {}, {}", op, t, a, b);
+    } else if (auto sat = Axm::isa<core::sat>(def)) {
+        auto [sign, _, ab] = sat->uncurry_args<3>();
+        auto [a, b]        = ab->projs<2>([this](auto def) { return emit(def); });
+        auto lsign         = Lit::expect<bool>(sign, "a `core.sat` signedness");
+        return emit_sat(bb, name, sat.id(), lsign, convert(sat->type()), a, b);
     } else if (auto div = Axm::isa<core::div>(def)) {
         auto [m, xy] = div->args<2>();
         auto [x, y]  = xy->projs<2>();
@@ -1258,13 +1261,12 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, const std::string& name, co
             if (!pred) def->blame(MIM_LL_BE "unhandled zipped `core.icmp` id").bail();
             op = "icmp "s + pred;
         } else if (auto wrap_op = Axm::isa<core::wrap, 1>(f)) {
-            auto lmode = Lit::expect<core::Mode>(f->as<App>()->decurry()->arg(), "a `core.wrap` mode");
-            if (core::is_sat(lmode)) {
-                auto v1 = emit(inputs->proj(nat_ni, 0));
-                auto v2 = emit(inputs->proj(nat_ni, 1));
-                return emit_sat(bb, name, wrap_op.id(), lmode, t_in, v1, v2);
-            }
             op = wrap_insn(wrap_op.id());
+        } else if (auto sat_op = Axm::isa<core::sat, 1>(f)) {
+            auto sign = Lit::expect<bool>(f->as<App>()->decurry()->arg(), "a `core.sat` signedness");
+            auto v1   = emit(inputs->proj(nat_ni, 0));
+            auto v2   = emit(inputs->proj(nat_ni, 1));
+            return emit_sat(bb, name, sat_op.id(), sign, t_in, v1, v2);
         } else if (auto extr_op = Axm::isa<core::extrema, 1>(f)) {
             std::string fn = "llvm.";
             switch (extr_op.id()) {

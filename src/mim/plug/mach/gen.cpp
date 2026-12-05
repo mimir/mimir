@@ -543,8 +543,7 @@ void Table::guard(const Def* g, std::vector<Meta>& metas) {
         // It folds in the World of isel, which has a Target.
         checks_.emplace_back(g);
     } else if (auto [axm, curry, _] = Axm::get(g);
-               axm && curry == 0
-               && (axm->plugin() == gen_.backend_id() || Axm::isa<contracts>(g) || Axm::isa<wraps>(g))) {
+               axm && curry == 0 && (axm->plugin() == gen_.backend_id() || Axm::isa<contracts>(g))) {
         // The normalizer decides it once isel has bound its meta variables to literals.
         auto any = false;
         for (size_t i = 0; i != num_metas(); ++i)
@@ -557,8 +556,8 @@ void Table::guard(const Def* g, std::vector<Meta>& metas) {
         if (!any) g->blame("{}: guard `{}` constrains no meta variable", gen_.isel(), g).bail();
         checks_.emplace_back(g);
     } else {
-        g->blame("{}: guard `{}` is no conjunction of `imm`, `lit`, `mach.has_vec`, `mach.contracts`, `mach.wraps`, "
-                 "and atoms of `{}`",
+        g->blame("{}: guard `{}` is no conjunction of `imm`, `lit`, `mach.has_vec`, `mach.contracts`, and atoms "
+                 "of `{}`",
                  gen_.isel(), g, gen_.backend())
             .bail();
     }

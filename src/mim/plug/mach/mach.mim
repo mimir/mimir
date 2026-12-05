@@ -201,10 +201,6 @@ rule vfunary (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: 
 /// `ffma v insn` fuses `a * b + c` into `insn (c, a, b)` if both operations' modes allow `math.mode.contract` (the guard `contracts k`), `vffma (v, ok) n insn` over `n` lanes; the vector rule takes either order of the addition, since `vec.mzip` does not commute.
 ///
 axm contracts: Nat → Bool, normalize_contracts;
-///
-/// The guard `wraps m` holds if the `core.wrap` mode `m` wraps around rather than saturates, so a rule for the plain instruction serves it.
-///
-axm wraps: Nat → Bool, normalize_wraps;
 lam contract2 (k l: Nat): Bool = core.bit2.and 0 (contracts k, contracts l);
 rule ffma (v: [Nat, «2; Nat»] → Nat) (insn: VInsn3 v) {pe: «2; Nat»} (k l: Nat, a b c: math.F pe):
     math.arith.add k (math.arith.mul l (a, b), c) when contract2 (k, l) => insn (c, a, b);
@@ -218,16 +214,17 @@ rule vffma_r (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: 
 /// `IInsn2 iv` is a binary instruction on `n` lanes of `Idx s`, whose codomain checks them with the backend's `iv`, such as `x86.ivec`.
 ///
 pub let IOp2 = Nat → {s: Nat} → «2; Idx s» → Idx s;
+pub let ISat = Bool → {s: Nat} → «2; Idx s» → Idx s;
 pub let IExt = {s: Nat} → «2; Idx s» → Idx s;
 pub let IOk  = [Nat, Nat] → Bool;
 pub lam IInsn2 (iv: [Nat, Nat] → Nat): * = {n s: Nat} → «2; «n; Idx s»» → «iv (n, s); Idx s»;
 ///
-/// `viarith (iv, ok) n` maps a `vec.mzip` of the wrapping `core` operation `op` over `n` lanes onto `insn` where `ok (n, s)` holds, `visat` one of the saturating `mode`, `vilogic` a bitwise one of any mode, and `viext` one without a mode.
+/// `viarith (iv, ok) n` maps a `vec.mzip` of the `core.wrap` operation `op` of any mode over `n` lanes onto `insn` where `ok (n, s)` holds, `visat` one of `core.sat` with the signedness `sign`, `vilogic` a bitwise one of any mode, and `viext` one without a mode.
 ///
 rule viarith (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IOp2, insn: IInsn2 iv) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (op m @s) mask (a, b) when core.bit2.and 0 (ok (n, s), wraps m) => insn (a, b);
-rule visat (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IOp2, mode: Nat, insn: IInsn2 iv) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (op mode @s) mask (a, b) when ok (n, s) => insn (a, b);
+    vec.mzip (op m @s) mask (a, b) when ok (n, s) => insn (a, b);
+rule visat (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: ISat, sign: Bool, insn: IInsn2 iv) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
+    vec.mzip (op sign @s) mask (a, b) when ok (n, s) => insn (a, b);
 rule vilogic (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IOp2, insn: IInsn2 iv) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
     vec.mzip (op m @s) mask (a, b) when ok (n, s) => insn (a, b);
 rule viext (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IExt, insn: IInsn2 iv) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
