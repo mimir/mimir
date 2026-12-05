@@ -162,9 +162,9 @@ struct ArgLoc {
 
 /// The ArgLoc%s of the first @p num of the @p n arguments in @p arg under @p conv, or the ABI if it is `nullptr`.
 fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamRegs* conv);
-/// The return register of each of the Target::num_values of @p arg, a return's argument or a return continuation's Var;
-/// none for the memory.
-fe::Vector<std::optional<size_t>> ret_locs(const Target& target, const Def* arg);
+/// Each of the Target::num_values of @p arg but the memory with its return register; @p arg is a return's argument or a
+/// return continuation's Var.
+fe::Vector<std::pair<const Def*, size_t>> ret_locs(const Target& target, const Def* arg);
 
 /// The convention of a known() function: its param_regs() and the registers a call of it clobbers, all caller-saved.
 struct Conv {

@@ -569,21 +569,15 @@ anx let predicates = (
 /// A `vec.mzip` of a `core` operation over the `n` lanes of `Idx s` that fill 128 bits maps onto a NEON instruction; the plain `core.wrap` rules need the guard `mach.wraps`, since a saturating mode is no wrap-around.
 /// `core.bit2.niff (a, b)` is `bic (a, b)`, a right shift by a vector is `ushl` or `sshl` by its negation, and `mach.vshl` and its siblings shift by an immediate or by a broadcast count.
 ///
-let IOp2    = Nat → {s: Nat} → «2; Idx s» → Idx s;
-let IExt    = {s: Nat} → «2; Idx s» → Idx s;
-let IInsn2  = {n s: Nat} → «2; «n; Idx s»» → «arm.ivec (n, s); Idx s»;
+let IInsn2  = mach.IInsn2 arm.ivec;
 let IShInsn = {n s: Nat} → [«n; Idx s», Idx s] → «arm.ivec (n, s); Idx s»;
 let MShift  = {n s: Nat} → [«n; Idx s», Idx s] → «n; Idx s»;
 lam isimd (n s: Nat): Bool = arm.is_ivec (n, s);
-rule viarith (n: Nat) (op: IOp2, insn: IInsn2) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (op m @s) mask (a, b) when core.bit2.and 0 (isimd (n, s), mach.wraps m) => insn (a, b);
-rule visat (n: Nat) (op: IOp2, mode: Nat, insn: IInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (op mode @s) mask (a, b) when isimd (n, s) => insn (a, b);
-rule vilogic (n: Nat) (op: IOp2, insn: IInsn2) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (op m @s) mask (a, b) when isimd (n, s) => insn (a, b);
-rule viext (n: Nat) (op: IExt, insn: IInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (op @s) mask (a, b) when isimd (n, s) => insn (a, b);
-rule vishrv (n: Nat) (op: IExt, insn: IInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
+let viarith = mach.viarith (arm.ivec, isimd);
+let visat   = mach.visat (arm.ivec, isimd);
+let vilogic = mach.vilogic (arm.ivec, isimd);
+let viext   = mach.viext (arm.ivec, isimd);
+rule vishrv (n: Nat) (op: mach.IExt, insn: IInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
     vec.mzip (op @s) mask (a, b) when isimd (n, s) => insn (a, mach.view «n; Idx s» (arm.vneg b));
 rule vish  (n: Nat) (op: MShift, insn: IShInsn) {s: Nat} (a: «n; Idx s», c: Idx s): op (a, c) when core.bit2.and 0 (isimd (n, s), imm c) => insn (a, c);
 rule vishl (n: Nat) {s: Nat} (a: «n; Idx s», c: Idx s): mach.vshl (a, c) when isimd (n, s) => arm.vushl (a, mach.view «n; Idx s» (arm.vdupr n c));

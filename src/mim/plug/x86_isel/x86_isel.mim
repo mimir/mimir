@@ -759,11 +759,9 @@ anx let flanes = (
 /// The plain `core.wrap` rules need the guard `mach.wraps`, since a saturating mode is no wrap-around; `mach.legalize` expands the saturating operations that `padds`, `paddus`, `psubs`, and `psubus` do not cover.
 /// `core.bit2.niff (a, b)` is `a ∧ ¬b`, so `pandn` takes its operands swapped; `mach.vshl` and its siblings shift by an immediate or by the count in an XMM register.
 ///
-let IOp2   = Nat → {s: Nat} → «2; Idx s» → Idx s;
-let IExt   = {s: Nat} → «2; Idx s» → Idx s;
-let IInsn2 = {n s: Nat} → «2; «n; Idx s»» → «x86.ivec (n, s); Idx s»;
+let IInsn2  = mach.IInsn2 x86.ivec;
 let IShInsn = {n s: Nat} → [«n; Idx s», Idx s] → «x86.ivec (n, s); Idx s»;
-let IOk    = [Nat, Nat] → Bool;
+let IOk     = mach.IOk;
 lam isimd (n s: Nat): Bool = x86.is_ivec (n, s);
 lam no8   (n s: Nat): Bool = core.bit2.and 0 (isimd (n, s), core.ncmp.ne (s, i8));
 lam sat   (n s: Nat): Bool = core.bit2.and 0 (isimd (n, s), core.bit2.or 0 (core.ncmp.e (s, i8), core.ncmp.e (s, i16)));
@@ -772,16 +770,12 @@ lam mul   (n s: Nat): Bool = core.bit2.and 0 (no8 (n, s), q512 (n, s));
 lam ext   (n s: Nat): Bool = core.bit2.and 0 (isimd (n, s), q512 (n, s));
 lam shv   (n s: Nat): Bool = core.bit2.and 0 (no8 (n, s), mach.has_vec ((512, 256)#(core.bit2.or 0 (core.ncmp.e (s, i32), core.ncmp.e (s, i64)))));
 lam sav   (n s: Nat): Bool = core.bit2.and 0 (no8 (n, s), mach.has_vec ((512, 256)#(core.ncmp.e (s, i32))));
-rule viarith (ok: IOk) (n: Nat) (op: IOp2, insn: IInsn2) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (op m @s) mask (a, b) when core.bit2.and 0 (ok (n, s), mach.wraps m) => insn (a, b);
-rule visat (n: Nat) (op: IOp2, mode: Nat, insn: IInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (op mode @s) mask (a, b) when sat (n, s) => insn (a, b);
-rule vilogic (n: Nat) (op: IOp2, insn: IInsn2) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (op m @s) mask (a, b) when isimd (n, s) => insn (a, b);
+lam viarith (ok: IOk) = mach.viarith (x86.ivec, ok);
+lam viext   (ok: IOk) = mach.viext (x86.ivec, ok);
+let visat   = mach.visat (x86.ivec, sat);
+let vilogic = mach.vilogic (x86.ivec, isimd);
 rule viandn (n: Nat) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
     vec.mzip (core.bit2.niff m @s) mask (a, b) when isimd (n, s) => x86.vandn (b, a);
-rule viext (ok: IOk) (n: Nat) (op: IExt, insn: IInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (op @s) mask (a, b) when ok (n, s) => insn (a, b);
 let MShift  = {n s: Nat} → [«n; Idx s», Idx s] → «n; Idx s»;
 rule vish  (ok: IOk) (n: Nat) (op: MShift, insn: IShInsn) {s: Nat} (a: «n; Idx s», c: Idx s): op (a, c) when core.bit2.and 0 (ok (n, s), imm c) => insn (a, c);
 rule vishx (ok: IOk) (n: Nat) (op: MShift, insn: IInsn2) {s: Nat} (a: «n; Idx s», c: Idx s): op (a, c) when ok (n, s) => insn (a, mach.view «n; Idx s» (x86.vmovd n (zx c)));

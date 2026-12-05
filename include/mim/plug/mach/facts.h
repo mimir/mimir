@@ -65,6 +65,12 @@ struct Opcodes {
     constexpr std::string_view operator[](u64 w) const { return names[column(format, w)]; }
 };
 
+/// Is @p base generic in the lane count, i.e., has a row of @p opcodes, which are sorted by base, a format?
+inline bool is_vinsn(fe::View<Opcodes> opcodes, flags_t base) {
+    auto rows = std::ranges::equal_range(opcodes, base, {}, &Opcodes::base);
+    return std::ranges::any_of(rows, [](const Opcodes& row) { return row.format != Format{}; });
+}
+
 /// The Opcodes of @p base in the form @p form for lanes of format @p f in @p opcodes, which are sorted by base.
 inline const Opcodes* lookup(fe::View<Opcodes> opcodes, flags_t base, std::string_view form, Format f = {}) {
     for (auto i = std::ranges::lower_bound(opcodes, base, {}, &Opcodes::base); i != opcodes.end() && i->base == base;

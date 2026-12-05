@@ -74,6 +74,10 @@ private:
     static const Def* chunk(const Def* v, u64 n, const fe::Vector<u64>& cs, size_t c, u64 first);
     /// The lanes of the predicate @p p as `Bool`s.
     DefVec bools(const Def* p);
+    /// Lane @p i of the predicate or predicates @p p as a `Bool`.
+    const Def* bool_lane(const Def* p, u64 i);
+    /// Lane @p j of the chunk @p chunk, a `mach.Pred` or a `Bool`, as a `Bool`.
+    const Def* bool_of(const Def* chunk, u64 j);
     /// The lanes @p bs as a predicate of @p type; a chunk of the predicate @p like with the same lanes and type stays,
     /// and one of another width converts directly where repred() can.
     const Def* pred(const Def* type, Defs bs, const Def* like = nullptr);

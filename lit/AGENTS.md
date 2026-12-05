@@ -8,6 +8,7 @@
   The `eta_` prefix exists only in Debug builds: match it as `{{(eta_)?}}`.
 - `(! %mim …)` inverts valgrind's exit code too; a diagnostic test that must exit 0 follows `lit/error/warn_decl_arg.mim`.
 - Never write output to `/dev/null` (hangs Windows CI); use `-` as in `lit/annex.mim`.
+- A test's `main` returns at most 255 (mask a hash with `and 255`): Windows keeps all 32 bits of an exit code, and MSYS bash reports one that looks like an NTSTATUS error as 127.
 - lit's internal shell knows neither `$?` nor `VAR=value`, so don't add more RUN lines that need the external one.
 - The `ll` backend cannot emit runtime-size packs: leave `-p ll` off such tests.
 - Backend-independent runs are guarded by `%if native %{ … %}` with `-p %native -X %native:o=%t.s`; `native` / `%native` select `x86` or `arm` from the host (`lit/lit.cfg.py`).

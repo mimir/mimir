@@ -12,6 +12,8 @@ namespace mim::plug::mach {
 
 namespace {
 
+u64 total(fe::View<u64> cs) { return std::ranges::fold_left(cs, u64(0), std::plus<>()); }
+
 core::icmp unsigned_cmp(core::ncmp id) {
     switch (id) {
         case core::ncmp::e: return core::icmp::e;
@@ -22,11 +24,6 @@ core::icmp unsigned_cmp(core::ncmp id) {
         case core::ncmp::ge: return core::icmp::uge;
         default: std::unreachable(); // `f` and `t` normalize to literals.
     }
-}
-
-u64 trait(core::trait t, const Def* type) {
-    if (auto n = Lit::isa<u64>(core::op(t, type))) return *n;
-    type->blame("type `{}` has no static size or alignment", type).bail();
 }
 
 /// The byte offset of field @p i of @p sigma.
@@ -80,7 +77,7 @@ const Def* Legalize::lane(const Def* vec, u64 n, const fe::Vector<u64>& cs, u64 
     while (j >= cs[c])
         j -= cs[c++];
     auto chunk = vec->proj(cs.size(), c);
-    return cs[c] == 1 ? chunk : chunk->proj(cs[c], j);
+    return chunk->proj(cs[c], j);
 }
 
 const Def* Legalize::group(World& w, Defs lanes, const fe::Vector<u64>& cs, const Def* like) {
@@ -90,7 +87,7 @@ const Def* Legalize::group(World& w, Defs lanes, const fe::Vector<u64>& cs, cons
         auto n     = size_t(cs[c]);
         auto chunk = lanes.subspan(first, n);
         first += n;
-        return chunk.size() == 1 ? chunk[0] : w.tuple(chunk);
+        return w.tuple(chunk);
     }));
 }
 
@@ -157,11 +154,10 @@ const Def* Legalize::coerce_leaf(const Def* type, const Def* val) {
     auto from = pchunks(val->type());
     if (auto to = pchunks(type)) {
         if (from) return pred(type, bools(val), val);
-        auto n = std::ranges::fold_left(*to, u64(0), std::plus<>());
+        auto n = total(*to);
         if (val->type() == w.arr(u64(n), w.type_bool())) return pred(type, val->projs(n));
     }
-    if (from && type == w.arr(std::ranges::fold_left(*from, u64(0), std::plus<>()), w.type_bool()))
-        return w.tuple(bools(val));
+    if (from && type == w.arr(total(*from), w.type_bool())) return w.tuple(bools(val));
     return nullptr;
 }
 
@@ -202,23 +198,28 @@ const Def* Legalize::chunk(const Def* v, u64 n, const fe::Vector<u64>& cs, size_
     return v->world().tuple(DefVec(cs[c], [&](size_t j) { return v->proj(n, first + j); }));
 }
 
+const Def* Legalize::bool_of(const Def* chunk, u64 j) {
+    if (!isa_pred(chunk->type())) return chunk;
+    auto& w      = new_world();
+    auto b       = w.call<pbits>(chunk);
+    auto shifted = j == 0 ? b : w.call(core::shr::l, Defs{b, w.lit(b->type(), j)});
+    return w.call(core::conv::u, w.lit_nat(2), shifted);
+}
+
 DefVec Legalize::bools(const Def* p) {
-    auto& w  = new_world();
     auto cs  = *pchunks(p->type());
     auto res = DefVec();
-    for (size_t c = 0; c != cs.size(); ++c) {
-        auto chunk = cs.size() == 1 ? p : p->proj(cs.size(), c);
-        if (!isa_pred(chunk->type())) {
-            res.emplace_back(chunk);
-            continue;
-        }
-        auto b = w.call<pbits>(chunk);
-        for (u64 j = 0; j != cs[c]; ++j) {
-            auto shifted = j == 0 ? b : w.call(core::shr::l, Defs{b, w.lit(b->type(), j)});
-            res.emplace_back(w.call(core::conv::u, w.lit_nat(2), shifted));
-        }
-    }
+    for (size_t c = 0; c != cs.size(); ++c)
+        for (u64 j = 0; j != cs[c]; ++j)
+            res.emplace_back(bool_of(p->proj(cs.size(), c), j));
     return res;
+}
+
+const Def* Legalize::bool_lane(const Def* p, u64 i) {
+    auto cs = *pchunks(p->type());
+    auto c  = size_t(0);
+    for (; i >= cs[c]; i -= cs[c++]) {}
+    return bool_of(p->proj(cs.size(), c), i);
 }
 
 const Def* Legalize::pred(const Def* type, Defs bs, const Def* like) {
@@ -233,13 +234,13 @@ const Def* Legalize::pred(const Def* type, Defs bs, const Def* like) {
         for (size_t d = 0, o = 0; d != from->size(); o += (*from)[d++]) {
             if (o + (*from)[d] <= first || o >= first + k) continue;
             if (res.empty()) start = o;
-            res.emplace_back(from->size() == 1 ? like : like->proj(from->size(), d));
+            res.emplace_back(like->proj(from->size(), d));
         }
         return std::pair(res, start);
     };
     auto parts = DefVec();
     for (size_t c = 0, first = 0; c != cs.size(); first += cs[c++]) {
-        auto t             = cs.size() == 1 ? type : type->proj(cs.size(), c);
+        auto t             = type->proj(cs.size(), c);
         auto lanes         = bs.subspan(first, cs[c]);
         auto [srcs, start] = sources(first, cs[c]);
         if (srcs.size() == 1 && start == first && srcs[0]->type() == t) {
@@ -253,7 +254,7 @@ const Def* Legalize::pred(const Def* type, Defs bs, const Def* like) {
             parts.emplace_back(lanes[0]);
         }
     }
-    return parts.size() == 1 ? parts[0] : w.tuple(parts);
+    return w.tuple(parts);
 }
 
 const Def* Legalize::repred(u64 bits, u64 m, u64 first, Defs srcs, u64 start) {
@@ -296,7 +297,7 @@ const Def* Legalize::bits(const Def* v, const Def* s) {
     auto cs        = pcs.value_or(fe::Vector<u64>(size_t(Lit::as(v->type()->arity())), 1));
     const Def* acc = nullptr;
     for (size_t c = 0, off = 0; c != cs.size(); off += cs[c++]) {
-        auto chunk = cs.size() == 1 ? v : v->proj(cs.size(), c);
+        auto chunk = v->proj(cs.size(), c);
         auto x     = core::zext(w, isa_pred(chunk->type()) ? w.call<pbits>(chunk) : chunk);
         if (off != 0) x = w.call(core::wrap::shl, core::Mode::none, Defs{x, w.lit_i64(off)});
         acc = acc ? w.call(core::bit2::or_, 0_n, Defs{acc, x}) : x;
@@ -305,11 +306,11 @@ const Def* Legalize::bits(const Def* v, const Def* s) {
 }
 
 const Def* Legalize::predicate(const App* zip) {
-    auto& w   = new_world();
-    auto n    = Lit::isa<u64>(zip->type()->arity());
-    auto ni_n = zip->decurry()->decurry()->decurry()->decurry()->arg();
-    if (!target_ || !n || *n < 2 || Lit::isa(ni_n->proj(2, 0)) != 2) return nullptr;
-    auto f      = zip->decurry()->decurry()->arg();
+    auto& w = new_world();
+    auto n  = Lit::isa<u64>(zip->type()->arity());
+    auto z  = Axm::as<vec::mzip>(zip);
+    if (!target_ || !n || *n < 2 || Lit::isa(vec::shape(z)->proj(2, 0)) != 2) return nullptr;
+    auto f      = vec::fn(z);
     auto [a, b] = zip->arg()->projs<2>();
     if (Axm::isa<math::cmp, 1>(f) || Axm::isa<core::icmp, 1>(f)) {
         auto type = pred_type(a->type());
@@ -383,7 +384,7 @@ const Def* Legalize::rewrite_mut_Lam(Lam* old_lam) {
         auto t  = pi->dom()->proj(n, i);
         auto a  = arg->proj(n, i)->type();
         auto cs = pchunks(a);
-        if (!cs || t != w.arr(std::ranges::fold_left(*cs, u64(0), std::plus<>()), w.type_bool())) return t;
+        if (!cs || t != w.arr(total(*cs), w.type_bool())) return t;
         changed = true;
         return a;
     });
@@ -473,7 +474,7 @@ const Def* Legalize::rewrite_imm_Extract(const Extract* ex) {
 
     if (auto arr = ex->tuple()->type()->isa<Arr>(); arr && arr->elem() == old_world().type_bool())
         if (auto p = rewrite(ex->tuple()); pchunks(p->type())) {
-            if (auto i = Lit::isa<u64>(ex->index())) return bools(p)[*i];
+            if (auto i = Lit::isa<u64>(ex->index())) return bool_lane(p, *i);
             auto i = core::zext(w, index(ex->index()));
             return w.call(core::conv::u, w.lit_nat(2), w.call(core::shr::l, Defs{bits(p, w.lit_nat(1_n << 64)), i}));
         }
@@ -497,7 +498,7 @@ const Def* Legalize::rewrite_imm_Arr(const Arr* arr) {
     if (!cs) return RWPhase::rewrite_imm_Arr(arr);
     auto& w   = new_world();
     auto body = rewrite(arr->elem());
-    return w.sigma(DefVec(cs->size(), [&](size_t c) { return (*cs)[c] == 1 ? body : w.arr((*cs)[c], body); }));
+    return w.sigma(DefVec(cs->size(), [&](size_t c) { return w.arr((*cs)[c], body); }));
 }
 
 const Def* Legalize::rewrite_imm_Pi(const Pi* pi) {
@@ -513,7 +514,7 @@ const Def* Legalize::rewrite_imm_Pack(const Pack* pack) {
     if (!cs) return RWPhase::rewrite_imm_Pack(pack);
     auto& w   = new_world();
     auto body = rewrite(pack->elem());
-    return w.tuple(DefVec(cs->size(), [&](size_t c) { return (*cs)[c] == 1 ? body : w.pack((*cs)[c], body); }));
+    return w.tuple(DefVec(cs->size(), [&](size_t c) { return w.pack((*cs)[c], body); }));
 }
 
 const Def* Legalize::rewrite_imm_Tuple(const Tuple* tuple) {
@@ -620,7 +621,7 @@ const Def* Legalize::desat(const Def* blame, core::wrap id, core::Mode mode, con
 
 const Def* Legalize::uniform_shift(const App* zip) {
     auto& w = new_world();
-    auto f  = zip->decurry()->decurry()->arg();
+    auto f  = vec::fn(Axm::as<vec::mzip>(zip));
     auto n  = Lit::isa<u64>(zip->type()->arity());
     if (!n || !target_->has_ivecs() || !is_ilanes(zip->type()) || vec::num_vecs(Axm::as<vec::mzip>(zip)) != 2)
         return nullptr;
@@ -726,7 +727,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         auto mask        = u64(0);
         if (join_lanes(b2.id(), app, tuple, mask) && std::popcount(mask) > 1)
             if (auto p = rewrite(tuple); pchunks(p->type())) {
-                auto n    = std::ranges::fold_left(*pchunks(p->type()), u64(0), std::plus<>());
+                auto n    = total(*pchunks(p->type()));
                 auto bs   = bits(p, w.lit_nat(1_n << 64));
                 auto all  = n >= 64 ? ~u64(0) : (u64(1) << n) - 1;
                 auto some = mask == all ? bs : w.call(core::bit2::and_, 0_n, Defs{bs, w.lit_i64(mask)});

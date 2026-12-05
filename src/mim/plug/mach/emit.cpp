@@ -201,14 +201,11 @@ void Emitter::call(Lam* callee, const Def* arg) {
     if (ret == ret_) return epilogue();
 
     auto k    = Lam::isa_mut_basicblock(ret);
-    auto var  = k->var();
-    auto locs = ret_locs(target_, var);
     auto back = Moves();
-    for (size_t i = 0, m = locs.size(); i != m; ++i)
-        if (auto x = var->proj(m, i); locs[i]) {
-            auto cls = target_.cls(x);
-            if (auto r = fe::lookup(regs_, x)) back.emplace_back(Reg{*r, cls}, Src{.reg = {*locs[i], cls}});
-        }
+    for (auto [x, loc] : ret_locs(target_, k->var())) {
+        auto cls = target_.cls(x);
+        if (auto r = fe::lookup(regs_, x)) back.emplace_back(Reg{*r, cls}, Src{.reg = {loc, cls}});
+    }
     parallel(std::move(back), {});
     jump(k);
 }
@@ -245,12 +242,8 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
     auto callee = term->callee();
     if (callee == ret_) {
         auto moves = Moves();
-        auto locs  = ret_locs(target_, arg);
-        for (size_t i = 0, n = locs.size(); i != n; ++i)
-            if (auto a = arg->proj(n, i); locs[i]) {
-                auto cls = target_.cls(Target::strip(a));
-                moves.emplace_back(Reg{*locs[i], cls}, source(a));
-            }
+        for (auto [a, loc] : ret_locs(target_, arg))
+            moves.emplace_back(Reg{loc, target_.cls(Target::strip(a))}, source(a));
         parallel(std::move(moves), {});
         epilogue();
     } else if (auto f = Lam::isa_mut_returning(callee)) {
@@ -357,8 +350,11 @@ void Emitter::run(bool global) {
     }
     parallel(std::move(moves), {});
     // The argument registers are free once their parameters are in place.
-    for (auto [dst, type, i] : loads)
+    for (auto [dst, type, i] : loads) {
+        if (mach::num_slots(type) != 1)
+            fun()->blame("{} backend: a vector argument on the stack is not supported", backend()).bail();
         load_arg(dst, type, i);
+    }
 
     const auto& order = layout_.order;
     for (size_t i = 0; i != order.size(); ++i) {

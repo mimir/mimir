@@ -14,6 +14,7 @@
 #include "mim/plug/mach/catalog.h"
 #include "mim/plug/mach/facts.h"
 #include "mim/plug/mach/rule_table.h"
+#include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
 
@@ -103,6 +104,23 @@ public:
         for (const auto& row : opcodes_)
             if (row.axm->base() == base && row.form == form && row.format == f) return row.names[column(f, w)];
         return {};
+    }
+    /// Is @p base generic in the lane count, i.e., has a row of `vopcodes`?
+    bool is_vinsn(flags_t base) const {
+        return std::ranges::any_of(
+            opcodes_, [base](const OpcodeRow& row) { return row.axm->base() == base && row.format != Format{}; });
+    }
+    /// The format of the lanes of @p type if @p base takes its opcodes from `vopcodes`.
+    Format format(flags_t base, const Def* type) const { return is_vinsn(base) ? lane_format(type) : Format{}; }
+    /// The width of the register that holds a value of @p type, as the backend's emit picks the opcode.
+    static u64 width(const Def* type) {
+        if (is_mask_pred(type)) return reg_width_bits(vec_width(type));
+        if (has_vec_width(type)) return vec_width(type);
+        return reg_width(Idx::isa_lit(type).value_or(1_n << 64));
+    }
+    /// The value of @p type, which is `[mem.M 0, T]` for a load.
+    static const Def* value(const Def* type) {
+        return type->num_projs() == 2 && Axm::isa<mem::M>(type->proj(2, 0)) ? type->proj(2, 1) : type;
     }
     /// The `+`-joined opcodes of @p base in @p form at width @p w, bailing if the table has none.
     std::string_view opcodes_or_bail(const App* insn, flags_t base, std::string_view form, u64 w, Format f = {}) const {

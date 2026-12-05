@@ -12,6 +12,8 @@ namespace mim::plug::core {
 
 namespace {
 
+const Def* wrap_mode(const App* op) { return op->decurry()->decurry()->arg(); }
+
 // A signed value of `Idx size` is its sign and magnitude, since `I64` has values beyond `s64`.
 struct SInt {
     bool neg;
@@ -371,7 +373,7 @@ const Def* reassociate(Id id, World& world, const Def* a, const Def* b) {
     auto inner = [id](const Def* def) {
         auto op = Axm::isa<Id>(id, def);
         if constexpr (std::is_same_v<Id, wrap>)
-            if (op && may_sat(op->decurry()->decurry()->arg())) return decltype(op)();
+            if (op && may_sat(wrap_mode(op))) return decltype(op)();
         return op;
     };
     auto xy     = inner(a);
@@ -469,7 +471,7 @@ std::optional<Range> isa_range(const LitCmp& c, bool neg) {
     auto w  = id == icmp::ule ? lit : lit - 1;
     auto lo = u128(0);
     // `x - lo` normalizes to `x + (0 - lo)`.
-    if (auto add = Axm::isa(wrap::add, y); add && !may_sat(add->decurry()->decurry()->arg()))
+    if (auto add = Axm::isa(wrap::add, y); add && !may_sat(wrap_mode(add)))
         if (auto [x, k] = add->args<2>(); auto lk = Lit::isa(k)) y = x, lo = idx_sub(size, 0, *lk);
     if (lo > idx_unsigned_max(size) - w) return {};
     return Range{y, lo, w};
@@ -887,8 +889,6 @@ const Def* normalize_shr(const Def* type, const Def* c, const Def* arg) {
 /// @name Saturation
 /// Idioms that clamp an operation to a range, which become the saturating core.wrap.
 ///@{
-const Def* wrap_mode(const App* op) { return op->decurry()->decurry()->arg(); }
-
 /// Is @p n `s - 1 - y`, i.e. `~y` for a power of two `s`, in the `Idx s` of @p y?
 bool is_max_minus(const Def* n, const Def* y) {
     auto s = Idx::isa_lit(y->type());
@@ -1056,8 +1056,6 @@ const Def* normalize_wrap(const Def* type, const Def* c, const Def* arg) {
 
         if (*lb == 1 && id == wrap::mul) return a; // a * 1 -> a
 
-        if (id == wrap::sub)
-            if (auto res = fuse_sat_sub(a, b)) return res;
         if (auto lm = Lit::isa(mode); lm && ls && *lm == 0 && id == wrap::sub)
             return world.call(wrap::add, mode, Defs{a, world.lit_idx(*ls, idx_sub(*ls, 0, *lb))}); // a - lb -> a + (0 - lb)
         else if (id == wrap::shl && width && *lb >= *width)

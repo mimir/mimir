@@ -8,6 +8,12 @@
 
 namespace mim::plug::mach {
 
+/// The static size or alignment @p t of @p type in bytes.
+inline u64 trait(core::trait t, const Def* type) {
+    if (auto n = Lit::isa<u64>(core::op(t, type))) return *n;
+    type->blame("native backend: type `{}` has no static size or alignment", type).bail();
+}
+
 /// Is @p type a struct or array of scalars?
 inline bool is_aggregate(const Def* type) {
     auto n = Lit::isa(type->arity());
@@ -25,7 +31,7 @@ inline const Def* at(const Def* p, u64 off) {
 /// Stores @p val to @p p after @p m by its scalars and the vectors of @p target that are no tuple of their lanes.
 inline const Def* store_leaves(const Target* target, const Def* m, const Def* p, const Def* val) {
     auto type = val->type();
-    if (!is_aggregate(type) || (target && target->is_vec(type) && !val->isa<Tuple>() && !val->isa<Pack>()))
+    if ((target && target->is_vec(type) && !val->isa<Tuple>() && !val->isa<Pack>()) || !is_aggregate(type))
         return type->world().call<store>(Defs{m, p, val});
     auto n = Lit::as(type->arity());
     auto l = core::layout(type->projs());
@@ -40,7 +46,7 @@ inline const Def* load_leaves(const Target* target, const Def*& m, const Def* p,
     // A `Bool` is a byte, which isel loads as an `I8`.
     if (type == w.type_bool())
         return w.call(core::conv::u, w.lit_nat(2), load_leaves(target, m, p, w.type_i8(), vectors));
-    if (!is_aggregate(type) || (vectors && target && target->is_vec(type))) {
+    if ((vectors && target && target->is_vec(type)) || !is_aggregate(type)) {
         auto res = w.call<load>(type, Defs{m, p});
         m        = res->proj(2, 0);
         return res->proj(2, 1);

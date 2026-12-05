@@ -58,15 +58,14 @@ const Def* normalize_zip(const Def* type, const Def* c, const Def* arg) {
     auto tup = fe::Vector<const Def*, 32>(size_t(*ni));
 
     for (size_t j = 0; j != n; ++j) {
-        for (size_t i = 0; i != ni; ++i)
-            tup[i] = arg->proj(*ni, i)->proj(*n, j);
-
         auto active = mask->proj(*n, j);
         if (active == w.lit_ff()) {
             res[j] = w.bot(type->proj(*n, j));
             continue;
         }
         if (active != w.lit_tt()) return nullptr;
+        for (size_t i = 0; i != ni; ++i)
+            tup[i] = arg->proj(*ni, i)->proj(*n, j);
         res[j] = w.app(f, tup);
         if (res[j]->is_open()) return nullptr;
     }
@@ -82,8 +81,7 @@ const Def* lanes(const Def* n, const Def* a, bool neg, const Def* b = nullptr) {
     auto tt  = w.pack(n, w.lit_tt());
     auto bit = neg ? w.call(core::bit1::neg, 0_n) : w.call(core::bit2::and_, 0_n);
     // `¬¬a` is `a`.
-    if (auto z = Axm::isa<mzip>(a); neg && z && z->decurry()->decurry()->arg() == w.app(bit, w.lit_nat(2)))
-        return z->arg();
+    if (auto z = Axm::isa<mzip>(a); neg && z && fn(z) == w.app(bit, w.lit_nat(2))) return z->arg();
     return w.call<mzip>(w.app(bit, w.lit_nat(2)), tt, neg ? a : w.tuple({a, b}));
 }
 
@@ -91,8 +89,7 @@ const Def* lanes(const Def* n, const Def* a, bool neg, const Def* b = nullptr) {
 bool implies(const Def* m, const Def* c) {
     if (m == c) return true;
     auto& w = m->world();
-    if (auto z = Axm::isa<mzip>(m);
-        z && z->decurry()->decurry()->arg() == w.app(w.call(core::bit2::and_, 0_n), w.lit_nat(2))) {
+    if (auto z = Axm::isa<mzip>(m); z && fn(z) == w.app(w.call(core::bit2::and_, 0_n), w.lit_nat(2))) {
         auto [a, b] = z->arg()->projs<2>();
         return implies(a, c) || implies(b, c);
     }
@@ -108,7 +105,7 @@ const Def* narrow(const Def* n, const Def* vec, const Def* c) {
     if (implies(mask, c)) return vec;
     auto pack = mask->isa_imm<Pack>();
     auto meet = pack && pack->body() == w.lit_tt() ? c : lanes(n, mask, false, c);
-    return w.call<mzip>(z->decurry()->decurry()->arg(), meet, z->arg());
+    return w.call<mzip>(fn(z), meet, z->arg());
 }
 
 } // namespace

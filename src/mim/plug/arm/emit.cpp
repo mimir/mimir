@@ -39,7 +39,7 @@ constexpr size_t Scratch = encoding(reg::x16), Scratch2 = encoding(reg::x17);
 
 /// The bit width of the register holding a value of @p type; a spill slot is as wide as its value.
 u64 width(const Def* type) {
-    if (mach::isa_pred(type) || mach::is_flanes(type) || mach::is_ilanes(type)) return mach::vec_width(type);
+    if (mach::has_vec_width(type)) return mach::vec_width(type);
     if (auto spill = Axm::isa<mach::Spill>(type)) return width(spill->arg());
     return Idx::expect_bitwidth(type, "an integer");
 }
@@ -86,14 +86,13 @@ private:
     template<size_t N = 1>
     std::array<const mach::Opcode*, N> opcodes(flags_t id, std::string_view form, u64 w) const;
     const mach::Opcode& opcode(flags_t id, std::string_view form, u64 w) const { return *opcodes(id, form, w)[0]; }
-    /// The opcode of @p id in the form @p form on operands of @p type, from `vopcodes` if is_vinsn().
+    /// The opcode of @p id in the form @p form on operands of @p type, for its lanes if mach::is_vinsn().
     const mach::Opcode& opcode(flags_t id, std::string_view form, const Def* type) const {
         return *opcodes<1>(id, form, type)[0];
     }
     template<size_t N>
     std::array<const mach::Opcode*, N> opcodes(flags_t id, std::string_view form, const Def* type) const {
-        auto f = is_vinsn(id) ? mach::lane_format(type) : mach::Format{};
-        return mach::Emitter::opcodes<N>(insn::opcodes, insn::catalog, id, form, width(type), f);
+        return mach::Emitter::opcodes<N>(insn::opcodes, insn::catalog, id, form, type);
     }
     /// The `mach.Pred` @p type gathered into or spread from a general-purpose register @p r by pbits/pfrombits.
     void pbits(size_t dst, size_t p, const Def* type);
@@ -119,13 +118,8 @@ private:
     void fmov_imm(size_t dst, const Def* lit);
     /// Puts the vector literal @p lit into `v`@p dst: zero and all ones by `movi`, else from the pool via `x17`.
     void vconst(size_t dst, const Def* lit);
-    /// Loads the vector literal @p lit from the pool into `q`@p dst via `x17`.
-    void ldr_pool(size_t dst, const Def* lit);
-    /// The 128 bits whose lanes of @p w bits hold `1 << i % w` in lane `i`, for @p w of 8 or 16.
-    static const Def* lane_bits(World& w, u64 bits) {
-        if (bits == 8) return w.pack(2, w.lit_i64(0x8040'2010'0804'0201));
-        return w.tuple({w.lit_i64(0x0008'0004'0002'0001), w.lit_i64(0x0080'0040'0020'0010)});
-    }
+    /// Loads the constant of @p words from the pool into `q`@p dst via `x17`.
+    void ldr_pool(size_t dst, fe::View<u64> words);
 
     void step(const App*) final;
     void move(Reg dst, Reg src, u64 bits) final {
@@ -176,9 +170,7 @@ private:
         line("ldr {}{}, {}", wide(dst.cls), dst.num, slot(i));
     }
     /// Above `x29` are the caller's `x29` and `x30`, then the arguments in 8-byte slots (AAPCS64, not Apple's).
-    void load_arg(Reg dst, const Def* type, size_t i) final {
-        if (mach::num_slots(type) != 1)
-            fun()->blame("{} backend: a vector argument on the stack is not supported", backend()).bail();
+    void load_arg(Reg dst, const Def*, size_t i) final {
         line("ldr {}{}, [x29, #{}]", wide(dst.cls), dst.num, 16 + 8 * i);
     }
     void slot_addr(size_t dst, size_t first, size_t) final;
@@ -334,13 +326,11 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         print(opcode(id, "rr", width(res->type())), {def_reg(res), rb, ra, Imm{axm->sub()}});
     } else if (id == Annex::Base<fadd> || id == Annex::Base<fsub> || id == Annex::Base<fmul> || id == Annex::Base<fdiv>
                || id == Annex::Base<vzip1> || id == Annex::Base<pand> || id == Annex::Base<por>
-               || id == Annex::Base<pxor>) {
+               || id == Annex::Base<pxor> || id == Annex::Base<puzp1> || is_ivalu(id)) {
         auto [a, b] = x->projs<2>();
         print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(a), use_reg(b)});
-    } else if (is_ivalu(id)) {
-        auto [a, b] = x->projs<2>();
-        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(a), use_reg(b)});
-    } else if (id == Annex::Base<vneg>) {
+    } else if (id == Annex::Base<vneg> || id == Annex::Base<pnot> || id == Annex::Base<fsqrt>
+               || id == Annex::Base<fabs>) {
         print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(x)});
     } else if (id == Annex::Base<vshl> || id == Annex::Base<vushr> || id == Annex::Base<vsshr>) {
         auto [a, c] = x->projs<2>();
@@ -359,12 +349,10 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         // `bic` clears the bits of its second operand.
         auto [a, b] = x->projs<2>();
         print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(b), use_reg(a)});
-    } else if (id == Annex::Base<pnot>) {
-        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(x)});
     } else if (id == Annex::Base<vicmp>) {
         auto [a, b] = x->projs<2>();
         print(opcode(id, vicmp_form(axm->sub()), a->type()), {def_reg(res), use_reg(a), use_reg(b)});
-    } else if (id == Annex::Base<vbsl>) {
+    } else if (id == Annex::Base<vbsl> || id == Annex::Base<vblend>) {
         auto [p, a, b] = x->projs<3>();
         auto dst       = def_reg(res);
         assert(use_reg(p) == dst);
@@ -380,10 +368,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto dst       = def_reg(res);
         assert(use_reg(c) == dst);
         print(opcode(id, "rr", res->type()), {dst, use_reg(c), use_reg(a), use_reg(b)});
-    } else if (id == Annex::Base<vlane>) {
-        auto [v, i] = x->projs<2>();
-        print(opcode(id, "ri", res->type()), {def_reg(res), use_reg(v), imm(u64(nat(i)))});
-    } else if (id == Annex::Base<vdup>) {
+    } else if (id == Annex::Base<vlane> || id == Annex::Base<vdup>) {
         auto [v, i] = x->projs<2>();
         print(opcode(id, "ri", res->type()), {def_reg(res), use_reg(v), imm(u64(nat(i)))});
     } else if (id == Annex::Base<arm::pbits>) {
@@ -392,18 +377,8 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         pfrombits(def_reg(res), use_reg(x), res->type());
     } else if (id == Annex::Base<psxtl>) {
         print(opcode(id, Lit::as(f->as<App>()->arg()) ? "rh" : "rl", res->type()), {def_reg(res), use_reg(x), imm(0)});
-    } else if (id == Annex::Base<puzp1>) {
-        auto [a, b] = x->projs<2>();
-        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(a), use_reg(b)});
-    } else if (id == Annex::Base<vblend>) {
-        auto [p, a, b] = x->projs<3>();
-        auto dst       = def_reg(res);
-        assert(use_reg(p) == dst);
-        print(opcode(id, "rr", res->type()), {dst, use_reg(p), use_reg(a), use_reg(b)});
-    } else if (id == Annex::Base<fsqrt> || id == Annex::Base<fabs>)
-        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(x)});
-    else if (id == Annex::Base<i2f> || id == Annex::Base<u2f> || id == Annex::Base<f2i> || id == Annex::Base<f2u>
-             || id == Annex::Base<f2f>)
+    } else if (id == Annex::Base<i2f> || id == Annex::Base<u2f> || id == Annex::Base<f2i> || id == Annex::Base<f2u>
+               || id == Annex::Base<f2f>)
         unary(std::format("rr{}", width(res->type())), width(x->type()));
     else if (id == Annex::Base<fmov>)
         mov_imm(Reg{def_reg(res), Target::Vec}, x);
@@ -423,7 +398,7 @@ void Emitter::pbits(size_t dst, size_t p, const Def* type) {
     auto v = Fpr_Scratch;
     // The lane bits sum pairwise into a byte per half, or into one halfword.
     if (auto w = mach::isa_pred(type)->first; w == 8 || w == 16) {
-        ldr_pool(v, lane_bits(type->world(), w));
+        ldr_pool(v, mach::lane_bit_words(w, 128 / w));
         line("and v{}.16b, v{}.16b, v{}.16b", v, v, p);
         if (w == 16)
             line("addv h{}, v{}.8h", v, v);
@@ -459,7 +434,7 @@ void Emitter::pfrombits(size_t dst, size_t x, const Def* type) {
             line("dup v{}.8b, w{}", v, Scratch2);
             line("mov v{}.d[1], v{}.d[0]", dst, v);
         }
-        ldr_pool(v, lane_bits(type->world(), w));
+        ldr_pool(v, mach::lane_bit_words(w, 128 / w));
         auto a = w == 8 ? "16b" : "8h";
         return line("cmtst v{}.{}, v{}.{}, v{}.{}", dst, a, dst, a, v, a);
     }
@@ -498,11 +473,11 @@ void Emitter::vconst(size_t dst, const Def* lit) {
     if (std::ranges::all_of(words, [](u64 q) { return q == 0; })) return line("movi v{}.2d, #0", dst);
     if (std::ranges::all_of(words, [](u64 q) { return q == ~u64(0); }))
         return line("movi v{}.2d, #0xffffffffffffffff", dst);
-    ldr_pool(dst, lit);
+    ldr_pool(dst, words);
 }
 
-void Emitter::ldr_pool(size_t dst, const Def* lit) {
-    auto l = std::format("{}vpool{}", Target::local_prefix(), emit_.vpool(lit));
+void Emitter::ldr_pool(size_t dst, fe::View<u64> words) {
+    auto l = emit_.pool(words);
     if (Target::is_elf()) {
         line("adrp x{}, {}", Scratch2, l);
         return line("ldr q{}, [x{}, :lo12:{}]", dst, Scratch2, l);
@@ -600,19 +575,5 @@ void Emitter::leave() {
 } // namespace
 
 void Emit::emit(std::ostream& os, Lam* fun, bool global) { Emitter(os, *this, fun).emit(global); }
-
-void Emit::finish(std::ostream& os) {
-    if (vpool_.empty()) return;
-    std::println(os, "\t{}", Target::is_elf() ? ".section .rodata" : ".section __TEXT,__const");
-    std::println(os, "\t.p2align 4");
-    auto constants = DefVec(vpool_.size());
-    for (auto [c, i] : vpool_)
-        constants[i] = c;
-    for (size_t i = 0; i != constants.size(); ++i) {
-        std::println(os, "{}vpool{}:", Target::local_prefix(), i);
-        for (auto q : mach::lit_words(constants[i]))
-            std::println(os, "\t.quad 0x{:016x}", q);
-    }
-}
 
 } // namespace mim::plug::arm

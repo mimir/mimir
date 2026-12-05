@@ -30,8 +30,8 @@
 // X86-DAG: vpmovmskb
 // X86-DAG: vpacksswb
 // X86-DAG: vpshufb
-// X86-DAG: vpxor [[LBL]]vpool
-// X86-DAG: vmovups [[LBL]]vpool
+// X86-DAG: vpxor [[LBL]]pool
+// X86-DAG: vmovups [[LBL]]pool
 // SSE-DAG: pcmpgtb
 // SSE-DAG: pcmpeqd
 // SSE-DAG: pmaxub
@@ -49,7 +49,7 @@
 // ARM-DAG: addp
 // ARM-DAG: addv
 // ARM-DAG: cmtst
-// ARM-DAG: adrp x17, [[LBL]]vpool
+// ARM-DAG: adrp x17, [[LBL]]pool
 plugin core;
 plugin mem;
 plugin math;
@@ -163,4 +163,4 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     let h      = mix (h, core.conv.u i32 s16#6_8);
     let h      = mix (h, math.conv.f2s i32 (math.arith.mul math.mode.none (fl#0_4, 10.0:math.F32)));
     let h      = mix (h, math.conv.f2s i32 (math.arith.mul math.mode.none (fl#2_4, 10.0:math.F32)));
-    return (m, core.bit2.xor 0 (h, core.shr.l (h, 16I32)));
+    return (m, core.bit2.and 0 (core.bit2.xor 0 (h, core.shr.l (h, 16I32)), 255I32));

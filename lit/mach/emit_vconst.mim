@@ -18,13 +18,13 @@
 
 // X86-DAG: vxorps %xmm[[Z:[0-9]+]], %xmm[[Z]], %xmm[[Z]]
 // X86-DAG: vpcmpeqd %xmm[[O:[0-9]+]], %xmm[[O]], %xmm[[O]]
-// X86-DAG: vmovups [[LBL]]vpool0(%rip)
-// X86-DAG: vmovups [[LBL]]vpool3(%rip)
-// X86-NOT: [[LBL]]vpool4:
+// X86-DAG: vmovups [[LBL]]pool0(%rip)
+// X86-DAG: vmovups [[LBL]]pool4(%rip)
+// X86-NOT: [[LBL]]pool5:
 // ARM-DAG: movi v{{[0-9]+}}.2d, #0
 // ARM-DAG: movi v{{[0-9]+}}.2d, #0xffffffffffffffff
-// ARM-DAG: adrp x17, [[LBL]]vpool3
-// ARM-NOT: [[LBL]]vpool4:
+// ARM-DAG: adrp x17, [[LBL]]pool3
+// ARM-NOT: [[LBL]]pool4:
 plugin core;
 plugin mem;
 plugin math;

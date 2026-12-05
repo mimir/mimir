@@ -213,6 +213,26 @@ rule vffma (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Na
 rule vffma_r (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (insn: VInsn3 v) {pe: «2; Nat»} (k l: Nat, m1 m2: «n; Bool», a b c: «n; math.F pe»):
     vec.mzip (math.arith.add k @pe) m1 (c, vec.mzip (math.arith.mul l @pe) m2 (a, b)) when core.bit2.and 0 (ok (n, pe), contract2 (k, l)) => insn (c, a, b);
 ///
+/// ### Integer Rules
+///
+/// `IInsn2 iv` is a binary instruction on `n` lanes of `Idx s`, whose codomain checks them with the backend's `iv`, such as `x86.ivec`.
+///
+pub let IOp2 = Nat → {s: Nat} → «2; Idx s» → Idx s;
+pub let IExt = {s: Nat} → «2; Idx s» → Idx s;
+pub let IOk  = [Nat, Nat] → Bool;
+pub lam IInsn2 (iv: [Nat, Nat] → Nat): * = {n s: Nat} → «2; «n; Idx s»» → «iv (n, s); Idx s»;
+///
+/// `viarith (iv, ok) n` maps a `vec.mzip` of the wrapping `core` operation `op` over `n` lanes onto `insn` where `ok (n, s)` holds, `visat` one of the saturating `mode`, `vilogic` a bitwise one of any mode, and `viext` one without a mode.
+///
+rule viarith (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IOp2, insn: IInsn2 iv) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
+    vec.mzip (op m @s) mask (a, b) when core.bit2.and 0 (ok (n, s), wraps m) => insn (a, b);
+rule visat (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IOp2, mode: Nat, insn: IInsn2 iv) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
+    vec.mzip (op mode @s) mask (a, b) when ok (n, s) => insn (a, b);
+rule vilogic (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IOp2, insn: IInsn2 iv) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
+    vec.mzip (op m @s) mask (a, b) when ok (n, s) => insn (a, b);
+rule viext (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IExt, insn: IInsn2 iv) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
+    vec.mzip (op @s) mask (a, b) when ok (n, s) => insn (a, b);
+///
 /// ## Addresses
 ///
 /// ### Addr

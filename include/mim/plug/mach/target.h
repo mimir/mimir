@@ -92,6 +92,14 @@ inline fe::Vector<u64> lit_words(const Def* def) {
     return res;
 }
 
+/// The words of at least 128 bits whose @p n lanes of @p w bits hold `1 << i % w` in lane `i`, lowest first.
+inline fe::Vector<u64> lane_bit_words(u64 w, u64 n) {
+    auto res = fe::Vector<u64>(size_t(std::max<u64>(w * n, 128) / 64), 0);
+    for (u64 i = 0; i != n; ++i)
+        res[i * w / 64] |= (u64(1) << i % w) << (i * w % 64);
+    return res;
+}
+
 /// The lane width `w` and the lane count `n` of `mach.Pred w n` with literal `w` and `n`.
 inline std::optional<std::pair<u64, u64>> isa_pred(const Def* type) {
     if (auto pred = Axm::isa<Pred>(type))
@@ -112,12 +120,13 @@ inline u64 vec_width(const Def* type) {
     return u64(num_lanes(type) * lane_bits(type));
 }
 
+/// Does @p type have a vec_width(): `math.F pe`, `«n; math.F pe»`, a vector of integers, or a `mach.Pred w n`?
+inline bool has_vec_width(const Def* type) { return isa_pred(type) || is_flanes(type) || is_ilanes(type); }
+
 /// The 8-byte frame slots that a value of @p type, or of `T` for a `mach.Spill T`, takes when spilled.
 inline size_t num_slots(const Def* type) {
     if (auto spill = Axm::isa<Spill>(type)) type = spill->arg();
-    if (is_mask_pred(type)) return 1;
-    if (isa_pred(type) || math::isa_f(lane(type)) || is_ilanes(type)) return size_t((vec_width(type) + 63) / 64);
-    return 1;
+    return has_vec_width(type) ? size_t((vec_width(type) + 63) / 64) : 1;
 }
 
 /// A scalar of an aggregate at a byte offset.
@@ -288,6 +297,25 @@ public:
     };
     /// The pieces in which the C ABI passes a value of the aggregate @p type in registers, or none if in memory.
     virtual std::optional<fe::Vector<Piece>> pieces(const Def* type) const = 0;
+    /// The 8-byte chunks of @p type with the scalars @p parts if it has at most 16 bytes: an `I64` in a `Gpr` or, for
+    /// @p floats, an `F64` in a `Vec` if the chunk holds only floats and none if it holds no scalar.
+    static std::optional<fe::Vector<Piece>> eightbytes(const Def* type, fe::View<Leaf> parts, bool floats) {
+        auto size = Lit::isa<u64>(core::op(core::trait::size, type));
+        if (!size || *size > 16) return {};
+        auto& w  = type->world();
+        auto res = fe::Vector<Piece>();
+        for (u64 off = 0; off < *size; off += 8) {
+            bool any = !floats, integer = !floats;
+            for (auto [o, t] : parts)
+                if (off <= o && o < off + 8) any = true, integer |= Idx::isa(t) != nullptr;
+            if (!any) continue;
+            if (integer)
+                res.emplace_back(Gpr, off, w.type_i64());
+            else
+                res.emplace_back(Vec, off, w.annex<math::F64>());
+        }
+        return res;
+    }
     /// Does the C ABI pass an aggregate that pieces() puts in memory by reference to a copy, not on the stack?
     virtual bool big_by_reference() const = 0;
     /// Does the C ABI return such an aggregate through a pointer that the caller passes as the first argument?
@@ -327,7 +355,7 @@ public:
         auto w = math::isa_f(lane(type));
         if (!w) return false;
         auto bits = u64(num_lanes(type) * *w);
-        return bits == *w || (bits >= 128 && bits <= vec_bits() && std::has_single_bit(bits));
+        return bits == *w || fits(bits);
     }
     /// The width of the value @p def if it lives in a register of class `Vec`, else 0.
     u64 value_bits(const Def* def) const { return cls(def) == Vec ? vec_width(def->type()) : 0; }

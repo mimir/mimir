@@ -252,10 +252,8 @@ void Colorer::copies() {
         auto callee = term->callee();
         auto freq   = frequency(block);
         if (callee == fun_->ret_var()) {
-            auto arg  = term->arg();
-            auto locs = ret_locs(target_, arg);
-            for (size_t i = 0, n = locs.size(); i != n; ++i)
-                if (auto a = arg->proj(n, i); is_value(a) && locs[i]) prefer(a, *locs[i], freq);
+            for (auto [a, loc] : ret_locs(target_, term->arg()))
+                if (is_value(a)) prefer(a, loc, freq);
         } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_.block(bb)) {
             // An edge runs at most as often as either end.
             jump(bb, term->arg(), std::min(freq, frequency(*live_.block(bb))));
@@ -269,10 +267,8 @@ void Colorer::copies() {
                     if (auto cs = costs(v))
                         for (size_t r = 0; r != n_; ++r)
                             if (clobbered(target_, conv, cls_, r, target_.value_bits(v))) (*cs)[r] = pbqp::Cost::inf();
-                auto var  = k->lam->var();
-                auto locs = ret_locs(target_, var);
-                for (size_t i = 0, n = locs.size(); i != n; ++i)
-                    if (auto x = var->proj(n, i); is_value(x) && locs[i]) prefer(x, *locs[i], freq);
+                for (auto [x, loc] : ret_locs(target_, k->lam->var()))
+                    if (is_value(x)) prefer(x, loc, freq);
             }
         }
     }
@@ -429,12 +425,9 @@ Conv convention(const Target& target,
         if (auto r = res.params[i]) cl[target.cls(fun->var(n, i))][*r] = true;
 
     for (const auto& block : live.blocks()) {
-        if (auto term = block.lam->body()->as<App>(); term->callee() == fun->ret_var()) {
-            auto arg  = term->arg();
-            auto locs = ret_locs(target, arg);
-            for (size_t i = 0, n = locs.size(); i != n; ++i)
-                if (locs[i]) cl[target.cls(Target::strip(arg->proj(n, i)))][*locs[i]] = true;
-        }
+        if (auto term = block.lam->body()->as<App>(); term->callee() == fun->ret_var())
+            for (auto [a, loc] : ret_locs(target, term->arg()))
+                cl[target.cls(Target::strip(a))][loc] = true;
         for (auto insn : block.insns) {
             auto c = target.constraint(insn);
             for (auto [_, r] : c.results)

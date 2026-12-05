@@ -49,7 +49,7 @@ let _ = refly.struc.e (ssat_wide_rev, lm (x y: I8): I8 = core.wrap.sub core.mode
 let _ = refly.struc.e (ssat_wide_mul, lm (x y: I16): I16 = core.wrap.mul core.mode.ssat (x, y));
 let _ = refly.struc.e (ssat_wide_lit, lm (x: I8): I8 = core.wrap.add core.mode.ssat (x, -100I8));
 
-/// A clamp that is too narrow, a sum that may wrap, or the wrong extension does not fuse.
+/// A clamp that is too narrow, a sum that may wrap, the wrong extension, or a signed saturating difference does not fuse.
 lam narrow_clamp (x y: I8): I8 = core.conv.u i8 (core.extrema.umin (core.wrap.add 0 (core.conv.u i32 x, core.conv.u i32 y), 254I32));
 lam wraps (x y: I8): I8 = core.conv.u i8 (core.extrema.umin (core.wrap.mul 0 (core.conv.u 512 x, core.conv.u 512 y), 255_512));
 lam mixed (x y: I8): I8 =
@@ -58,7 +58,9 @@ lam umin_sub (x y: I8): I8 = core.conv.u i8 (core.extrema.umin (core.wrap.sub 0 
 let _ = refly.struc.ne (narrow_clamp, lm (x y: I8): I8 = core.wrap.add core.mode.usat (x, y));
 let _ = refly.struc.ne (wraps,        lm (x y: I8): I8 = core.wrap.mul core.mode.usat (x, y));
 let _ = refly.struc.ne (mixed,        lm (x y: I8): I8 = core.wrap.add core.mode.ssat (x, y));
+lam ssat_umax (x: I8): I8 = core.wrap.sub core.mode.ssat (core.extrema.umax (x, 100I8), 100I8);
 let _ = refly.struc.ne (umin_sub,     lm (x y: I8): I8 = core.wrap.sub core.mode.usat (x, y));
+let _ = refly.struc.ne (ssat_umax,    lm (x: I8): I8 = core.wrap.sub core.mode.usat (x, 100I8));
 
 /// A saturating sum does not reassociate.
 lam nested (x: I8): I8 = core.wrap.add 0 (core.wrap.add core.mode.usat (x, 200I8), 100I8);

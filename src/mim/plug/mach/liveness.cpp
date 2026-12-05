@@ -197,18 +197,19 @@ fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size
     return res;
 }
 
-fe::Vector<std::optional<size_t>> ret_locs(const Target& target, const Def* arg) {
+fe::Vector<std::pair<const Def*, size_t>> ret_locs(const Target& target, const Def* arg) {
     auto n    = target.num_values(arg);
-    auto res  = fe::Vector<std::optional<size_t>>(n);
+    auto res  = fe::Vector<std::pair<const Def*, size_t>>();
     auto regs = std::array<size_t, Target::Num_Classes>{};
     for (size_t i = 0; i != n; ++i) {
-        auto x = Target::strip(arg->proj(n, i));
+        auto a = arg->proj(n, i);
+        auto x = Target::strip(a);
         if (target.is_mem(x)) continue;
         auto cls = target.cls(x);
         if (regs[cls] == target.num_ret_regs(cls))
             x->blame("{} backend: more than {} returned values of class {}", target.name(), regs[cls], size_t(cls))
                 .bail();
-        res[i] = target.ret_reg(cls, regs[cls]++);
+        res.emplace_back(a, target.ret_reg(cls, regs[cls]++));
     }
     return res;
 }

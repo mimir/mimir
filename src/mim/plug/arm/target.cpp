@@ -51,23 +51,18 @@ mach::Constraint Target::constraint(const App* insn) const {
 }
 
 std::optional<fe::Vector<mach::Target::Piece>> Target::pieces(const Def* type) const {
-    auto& w    = type->world();
-    auto size  = Lit::isa<u64>(core::op(core::trait::size, type));
     auto parts = fe::Vector<mach::Leaf>();
     mach::leaves(type, 0, parts);
-    auto res = fe::Vector<Piece>();
     // A homogeneous floating-point aggregate.
     if (parts.size() <= 4 && std::ranges::all_of(parts, [&](mach::Leaf l) {
             return math::isa_f(l.type) && l.type == parts.front().type;
         })) {
+        auto res = fe::Vector<Piece>();
         for (auto [o, t] : parts)
             res.emplace_back(Vec, o, t);
         return res;
     }
-    if (!size || *size > 16) return {};
-    for (u64 off = 0; off < *size; off += 8)
-        res.emplace_back(Gpr, off, w.type_i64());
-    return res;
+    return eightbytes(type, parts, false);
 }
 
 } // namespace mim::plug::arm

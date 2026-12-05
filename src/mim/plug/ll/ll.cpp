@@ -92,6 +92,16 @@ static const char* ncmp_pred(core::ncmp id) {
     }
 }
 
+static const char* wrap_insn(core::wrap id) {
+    switch (id) {
+        case core::wrap::add: return "add";
+        case core::wrap::sub: return "sub";
+        case core::wrap::mul: return "mul";
+        case core::wrap::shl: return "shl";
+    }
+    std::unreachable();
+}
+
 static const char* icmp_pred(core::icmp id) {
     switch (id) {
             // clang-format off
@@ -760,12 +770,7 @@ std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, c
         auto t             = convert(wrap->type());
         auto lmode         = Lit::expect<core::Mode>(mode, "a `core.wrap` mode");
 
-        switch (wrap.id()) {
-            case core::wrap::add: op = "add"; break;
-            case core::wrap::sub: op = "sub"; break;
-            case core::wrap::mul: op = "mul"; break;
-            case core::wrap::shl: op = "shl"; break;
-        }
+        op = wrap_insn(wrap.id());
 
         if (core::is_sat(lmode)) return emit_sat(bb, name, wrap.id(), lmode, t, a, b);
         if (fe::has_flag(lmode, core::Mode::nuw)) op += " nuw";
@@ -1183,10 +1188,10 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, const std::string& name, co
         return emit(nv->arg());
     } else if (auto zip = Axm::isa<vecp::mzip>(def)) {
         // The lanes outside the mask are undefined, so they compute anyway.
-        auto ni_n   = zip->decurry()->decurry()->decurry()->decurry()->arg();
+        auto ni_n   = vecp::shape(zip);
         auto nat_ni = Lit::expect(ni_n->proj(2, 0), "the `vec.zip` inputs count");
         auto nat_n  = Lit::expect(ni_n->proj(2, 1), "the `vec.zip` lane count");
-        auto f      = zip->decurry()->decurry()->arg();
+        auto f      = vecp::fn(zip);
         auto inputs = zip->arg();
         auto t_in   = convert(inputs->proj(nat_ni, 0)->type());
         auto t_out  = convert(def->type()); // <n x T>
@@ -1254,16 +1259,12 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, const std::string& name, co
             op = "icmp "s + pred;
         } else if (auto wrap_op = Axm::isa<core::wrap, 1>(f)) {
             auto lmode = Lit::expect<core::Mode>(f->as<App>()->decurry()->arg(), "a `core.wrap` mode");
-            auto v1    = emit(inputs->proj(nat_ni, 0));
-            auto v2    = emit(inputs->proj(nat_ni, 1));
-            if (core::is_sat(lmode)) return emit_sat(bb, name, wrap_op.id(), lmode, t_in, v1, v2);
-            switch (wrap_op.id()) {
-                case core::wrap::add: op = "add"; break;
-                case core::wrap::sub: op = "sub"; break;
-                case core::wrap::mul: op = "mul"; break;
-                case core::wrap::shl: op = "shl"; break;
+            if (core::is_sat(lmode)) {
+                auto v1 = emit(inputs->proj(nat_ni, 0));
+                auto v2 = emit(inputs->proj(nat_ni, 1));
+                return emit_sat(bb, name, wrap_op.id(), lmode, t_in, v1, v2);
             }
-            return bb.assign(name, "{} {} {}, {}", op, t_in, v1, v2);
+            op = wrap_insn(wrap_op.id());
         } else if (auto extr_op = Axm::isa<core::extrema, 1>(f)) {
             std::string fn = "llvm.";
             switch (extr_op.id()) {

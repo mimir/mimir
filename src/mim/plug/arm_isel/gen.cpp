@@ -33,28 +33,12 @@ Gen::Gen(World& world, flags_t annex)
                     .facts    = Annex::base<arm_isel::facts>(),
                 }) {}
 
-namespace {
-
-/// The width of the register that holds a value of @p type, as `arm.emit` picks the opcode.
-u64 width(const Def* type) {
-    if (mach::isa_pred(type) || mach::is_flanes(type) || mach::is_ilanes(type)) return mach::vec_width(type);
-    return mach::reg_width(Idx::isa_lit(type).value_or(1_n << 64));
-}
-
-/// The value of @p type, which is `[mem.M 0, T]` for a load.
-const Def* value(const Def* type) {
-    return type->num_projs() == 2 && Axm::isa<mem::M>(type->proj(2, 0)) ? type->proj(2, 1) : type;
-}
-
-} // namespace
-
 /// The cost of the opcodes that `arm.emit` prints for @p insn.
 u32 Gen::cost(const App* insn, size_t arch) const {
     auto base = insn->axm()->base();
     // The opcodes of an instruction generic in the lane count depend on the format of the lanes of @p type.
     auto on = [&](std::string_view form, const Def* type) {
-        auto f = arm::is_vinsn(base) ? mach::lane_format(type) : mach::Format{};
-        return opcode_cost(opcodes_or_bail(insn, base, form, width(type), f), arch);
+        return opcode_cost(opcodes_or_bail(insn, base, form, width(type), format(base, type)), arch);
     };
     auto of    = [&](std::string_view form, u64 w) { return opcode_cost(opcodes_or_bail(insn, base, form, w), arch); };
     auto res_t = value(insn->type());
@@ -97,7 +81,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     if (base == Annex::Base<arm::pbits>) return on("rr32", insn->arg()->type());
     if (base == Annex::Base<arm::pfrombits>) return on("rr32", res_t);
     if (base == Annex::Base<arm::psxtl>) return on(Lit::as(insn->decurry()->arg()) ? "rh" : "rl", res_t);
-    if (arm::is_vinsn(base)) return on("rr", res_t);
+    if (is_vinsn(base)) return on("rr", res_t);
     if (base == Annex::Base<arm::fcmp>) return of("rr", width(insn->arg(2, 0)->type()));
     if (base == Annex::Base<arm::fmov>) return of("ri", res_w);
     if (base == Annex::Base<arm::i2f> || base == Annex::Base<arm::u2f> || base == Annex::Base<arm::f2i>

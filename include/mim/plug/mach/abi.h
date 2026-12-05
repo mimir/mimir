@@ -41,8 +41,8 @@ private:
     /// The parameter types of what @p passes describe.
     DefVec lower(const std::vector<Pass>& passes);
 
-    /// The stack slot of @p bytes after @p m.
-    std::pair<const Def*, const Def*> slot(const Def*& m, u64 bytes);
+    /// The address of a stack slot of @p bytes after @p m.
+    const Def* slot(const Def*& m, u64 bytes);
     /// The pieces of @p val, by way of a slot.
     DefVec split(const Def*& m, const Pass& pass, const Def* val);
     /// The value of the pieces @p pieces, by way of a slot.

@@ -19,6 +19,7 @@
 #include "mim/plug/mach/facts.h"
 #include "mim/plug/mach/layout.h"
 #include "mim/plug/mach/liveness.h"
+#include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
 
@@ -125,6 +126,15 @@ protected:
                         backend(), backend(), N, form, w, fun()->world().annex(id))
                 .bail();
         return res;
+    }
+
+    /// The @p N opcodes of @p id in the form @p form on operands of @p type, for its lanes if is_vinsn().
+    template<size_t N>
+    std::array<const Opcode*, N>
+    opcodes(fe::View<Opcodes> table, const auto& catalog, flags_t id, std::string_view form, const Def* type) const {
+        auto f = is_vinsn(table, id) ? lane_format(type) : Format{};
+        auto w = has_vec_width(type) ? vec_width(type) : Idx::expect_bitwidth(type, "an integer");
+        return opcodes<N>(table, catalog, id, form, w, f);
     }
 
     const Target& target() const { return target_; }

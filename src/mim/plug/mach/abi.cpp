@@ -12,11 +12,6 @@ namespace {
 
 bool is_mem(const Def* type) { return Axm::isa<core::M>(type); }
 
-u64 size_of(const Def* type) {
-    if (auto size = Lit::isa<u64>(core::op(core::trait::size, type))) return *size;
-    type->blame("native backend: aggregate `{}` has no static size", type).bail();
-}
-
 bool has(const std::vector<Abi::Pass>& passes, Abi::Pass::Kind kind) {
     return std::ranges::any_of(passes, [kind](const Abi::Pass& p) { return p.kind == kind; });
 }
@@ -58,7 +53,7 @@ std::vector<Abi::Pass> Abi::plan(Defs types, bool ret, const Def* at) {
                 p.kind = Pass::Ref;
             } else {
                 at->blame("{} backend: {} the aggregate `{}` of {} bytes in memory is not supported yet",
-                          target_.name(), ret ? "returning" : "passing", t, size_of(t))
+                          target_.name(), ret ? "returning" : "passing", t, trait(core::trait::size, t))
                     .bail();
             }
         }
@@ -107,24 +102,24 @@ DefVec Abi::lower(const std::vector<Pass>& passes) {
  * Memory
  */
 
-std::pair<const Def*, const Def*> Abi::slot(const Def*& m, u64 bytes) {
+const Def* Abi::slot(const Def*& m, u64 bytes) {
     auto& w = new_world();
     auto s  = w.call<mach::slot>(w.lit_nat(fe::pad(bytes, 8)), m);
     m       = s->proj(2, 0);
-    return {m, s->proj(2, 1)};
+    return s->proj(2, 1);
 }
 
 DefVec Abi::split(const Def*& m, const Pass& pass, const Def* val) {
-    auto [_, s] = slot(m, size_of(pass.type));
-    m           = store_leaves(&target_, m, s, val);
-    auto res    = DefVec();
+    auto s   = slot(m, trait(core::trait::size, pass.type));
+    m        = store_leaves(&target_, m, s, val);
+    auto res = DefVec();
     for (const auto& piece : pass.pieces)
         res.emplace_back(load_leaves(&target_, m, at(s, piece.offset), piece.type, false));
     return res;
 }
 
 const Def* Abi::join(const Def*& m, const Pass& pass, Defs pieces) {
-    auto [_, s] = slot(m, size_of(pass.type));
+    auto s = slot(m, trait(core::trait::size, pass.type));
     for (size_t i = 0; i != pieces.size(); ++i)
         m = store_leaves(&target_, m, at(s, pass.pieces[i].offset), pieces[i]);
     // Lane by lane, since `«2; F64»` is also a struct whose fields are used one by one.
@@ -163,9 +158,7 @@ Lam* Abi::unwrap(const std::vector<Pass>& passes, const Def* k, const Def* sret)
     auto types = lower(passes);
     auto kw    = w.mut_con(types);
     auto n     = types.size();
-    auto m     = static_cast<const Def*>(nullptr);
-    for (size_t i = 0; i != n; ++i)
-        if (is_mem(types[i])) m = kw->var(n, i);
+    auto m     = core::mem_var(kw);
 
     auto vals = DefVec();
     auto mem  = size_t(0);
@@ -199,9 +192,7 @@ const Def* Abi::rewrite_mut_Lam(Lam* old) {
 
     auto n    = types.size();
     auto sret = has_sret(*passes) ? fun->var(n, sret_pos(types)) : nullptr;
-    auto m    = static_cast<const Def*>(nullptr);
-    for (size_t i = 0; i != n; ++i)
-        if (is_mem(types[i])) m = fun->var(n, i);
+    auto m    = core::mem_var(fun);
 
     auto vals = DefVec();
     auto mem  = size_t(0);
@@ -260,7 +251,7 @@ const Def* Abi::rewrite_imm_App(const App* app) {
         for (const auto& p : *passes)
             if (p.kind == Pass::Ret)
                 for (const auto& r : p.ret)
-                    if (r.kind == Pass::Sret) sret = slot(m, size_of(r.type)).second;
+                    if (r.kind == Pass::Sret) sret = slot(m, trait(core::trait::size, r.type));
 
     auto args = DefVec();
     auto mem  = size_t(0);
@@ -274,8 +265,8 @@ const Def* Abi::rewrite_imm_App(const App* app) {
                     args.emplace_back(piece);
                 break;
             case Pass::Ref: {
-                auto [_, s] = slot(m, size_of(p.type));
-                m           = store_leaves(&target_, m, s, old[i]);
+                auto s = slot(m, trait(core::trait::size, p.type));
+                m      = store_leaves(&target_, m, s, old[i]);
                 args.emplace_back(s);
                 break;
             }
