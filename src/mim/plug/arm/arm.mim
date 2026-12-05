@@ -322,6 +322,43 @@ axm f2i: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx (mach.fok pe s);
 axm f2u: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx (mach.fok pe s);
 axm f2f: [spe: «2; Nat»] → [dpe: «2; Nat»] → math.F spe → math.F (mach.fpe dpe);
 ///
+/// ## Integer Vector Instructions
+///
+/// A NEON vector of integers `«n; Idx s»` of 128 bits with lanes of 8, 16, or 32 bits lives in a `v` register like a vector of floats; `ivec (n, s)` and `ivok (n, s) x` check it.
+///
+lam lbits (s: Nat): Nat = (((0, 8)#(is (s, i8)), 16)#(is (s, i16)), 32)#(is (s, i32));
+anx lam is_ivec (n s: Nat): Bool = core.bit2.and 0 (core.ncmp.ne (lbits s, 0), is (core.nat.mul (n, lbits s), 128));
+anx lam ivok {T: *} (n s: Nat) (x: T): T = refly.check (is_ivec (n, s), x, "arm: a vector of integers must have lanes of 8, 16, or 32 bits and 128 bits");
+anx lam ivec (n s: Nat): Nat = ivok (n, s) n;
+///
+/// ### vload, vstore
+///
+/// `ldr` and `str` of a `q` register.
+///
+axm vload: [n: Nat] → [s: Nat] → {i: Bool} → [mem.M 0, mach.Addr i] → [mem.M 0, «ivec (n, s); Idx s»];
+axm vstore: {n s: Nat} → {i: Bool} → [mem.M 0, mach.Addr i, «n; Idx s»] → mem.M (ivok (n, s) 0);
+///
+/// ### Arithmetic
+///
+/// Lane-wise `add`, `sub`, and `mul`, the saturating `sqadd`, `uqadd`, `sqsub`, and `uqsub`, `and`, `orr`, `eor`, and `bic` (`a ∧ ¬b`), and `smin`, `umin`, `smax`, and `umax`.
+/// `ushl` and `sshl` shift each lane of `a` by the signed low byte of the lane of `b`, left if it is positive, else right; `neg` negates each lane.
+///
+axm (vadd, vsub, vmul, vsqadd, vuqadd, vsqsub, vuqsub, vand, vorr, veor, vbic, vsmin, vumin, vsmax, vumax, vushl, vsshl):
+    {n s: Nat} → «2; «n; Idx s»» → «ivec (n, s); Idx s»;
+axm vneg: {n s: Nat} → «n; Idx s» → «ivec (n, s); Idx s»;
+///
+/// `vshl`, `vushr`, and `vsshr` shift each lane by the same immediate (`shl`, `ushr`, `sshr`).
+///
+axm (vshl, vushr, vsshr): {n s: Nat} → [«n; Idx s», Idx s] → «ivec (n, s); Idx s»;
+///
+/// ### Lanes
+///
+/// `vumov (v, i)` is lane `i` of `v` in a general-purpose register (`umov`), `vins (v, x, i)` replaces lane `i` of `v` by `x` (`ins`, which overwrites `v`), and `vdupr n x` puts `x` into each of `n` lanes (`dup`).
+///
+axm vumov: {n s: Nat} → [«n; Idx s», I8] → Idx (ivok (n, s) s);
+axm vins: {n s: Nat} → [«n; Idx s», Idx s, I8] → «ivec (n, s); Idx s»;
+axm vdupr: [n: Nat] → {s: Nat} → Idx s → «ivec (n, s); Idx s»;
+///
 /// ## Phases
 ///
 /// ### isel

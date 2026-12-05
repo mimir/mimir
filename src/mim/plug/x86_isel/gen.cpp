@@ -40,7 +40,7 @@ namespace {
 /// The width of the register that holds a value of @p type, as `x86.emit` picks the opcode.
 u64 width(const Def* type) {
     if (mach::is_mask_pred(type)) return mach::reg_width_bits(mach::vec_width(type));
-    if (mach::isa_pred(type) || math::isa_f(mach::lane(type))) return mach::vec_width(type);
+    if (mach::isa_pred(type) || math::isa_f(mach::lane(type)) || mach::is_ilanes(type)) return mach::vec_width(type);
     return x86::reg_width(Idx::isa_lit(type).value_or(1_n << 64));
 }
 
@@ -159,6 +159,21 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         auto v = insn->arg(3, 0);
         return of("ri", width(v->type()), fmt(base, v->type()));
     }
+    if (base == Annex::Base<x86::vload>) return of("rm", res_w(), fmt(base, res_type()));
+    if (base == Annex::Base<x86::vstore>) {
+        auto v = insn->arg(3, 2);
+        return of("mr", width(v->type()), fmt(base, v->type()));
+    }
+    if (base == Annex::Base<x86::vshl> || base == Annex::Base<x86::vshr> || base == Annex::Base<x86::vsar>)
+        return of("ri", res_w(), fmt(base, res_type()));
+    if (base == Annex::Base<x86::vmovd>) return of("rrx", res_w(), fmt(base, res_type()));
+    if (base == Annex::Base<x86::vlane0>) return of("rrx", width(insn->arg()->type()), fmt(base, insn->arg()->type()));
+    if (base == Annex::Base<x86::vinsert> || base == Annex::Base<x86::iextract> || base == Annex::Base<x86::vextract>) {
+        auto v = insn->arg(insn->num_args(), 0);
+        return of("rix", width(v->type()), fmt(base, v->type()));
+    }
+    if (base == Annex::Base<x86::iinsert>) return of("ri", res_w(), fmt(base, res_type()));
+    if (x86::is_ivalu(base) || base == Annex::Base<x86::ibcast>) return of("rr", res_w(), fmt(base, res_type()));
     if (base == Annex::Base<x86::cmovcc> || base == Annex::Base<x86::fsel>) return of("rr", res_w());
     // Comparisons and divisions are as wide as their operands.
     auto [a, b] = insn->args<2>();

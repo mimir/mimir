@@ -3,6 +3,7 @@
 #include <optional>
 
 #include <mim/phase.h>
+#include <mim/use.h>
 
 #include "mim/plug/mach/target.h"
 
@@ -37,6 +38,13 @@ private:
     /// The vector of @p lanes, split into @p cs unless @p like has as many lanes.
     static const Def* group(World&, Defs lanes, const fe::Vector<u64>& cs, const Def* like);
 
+    /// The saturating core.wrap @p id of @p x and @p y, scalars or vectors of the old World, without saturation.
+    const Def* desat(const Def* blame, core::wrap id, core::Mode mode, const Def* x, const Def* y);
+    /// The `vec.mzip` @p zip of a shift of integers by `‹n; c›` as `mach.vshl`, `mach.vshr`, or `mach.vsar` by `c`.
+    const Def* uniform_shift(const App* zip);
+    /// Does the old program only read lanes of the vector of integers that @p load yields, by literal indices?
+    /// Then it loads them one by one instead.
+    bool lanes_only(const App* load);
     /// Are the rewritten @p args no type-level `Nat`s, such as a size bound by a Pi?
     bool is_value(const Def* args);
     /// The rewritten @p def with a `Nat` literal as `I64`.
@@ -85,6 +93,7 @@ private:
     const Def* coerce_leaf(const Def*, const Def*) final;
 
     const Target* target_;
+    std::optional<UseMap> uses_;
     /// The rewritten argument of the first jump to each Lam that is not rewritten yet.
     DefMap<const Def*> first_arg_;
 };

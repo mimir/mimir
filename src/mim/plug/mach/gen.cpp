@@ -292,7 +292,7 @@ std::optional<Want> address(const Def* type) {
 
 Want Table::classify(const Def* type) const {
     if (auto want = address(type)) return *want;
-    if (is_flanes(type) || Axm::isa<mach::Pred>(type)) return Want::FReg;
+    if (is_flanes(type) || is_ilanes(type) || Axm::isa<mach::Pred>(type)) return Want::FReg;
     auto& w = type->world();
     if (type == w.sigma({w.type_i64(), w.type_i2()})) return Want::Scaled;
     return Want::Reg;
@@ -388,7 +388,7 @@ void Table::add(const Rule* rule, const Var* param) {
     metas_.clear();
     meta_ids_.clear();
     auto lhs    = rule->lhs();
-    auto vector = var_ && is_flanes(var_->type()) && num_lanes(var_->type()) > 1;
+    auto vector = var_ && (is_flanes(var_->type()) || is_ilanes(var_->type())) && num_lanes(var_->type()) > 1;
     // The lanes of a vector as a tuple η-collapse into the Var; otherwise, a vector is one meta variable.
     auto lanes = vector && lhs == var_;
     if (param) metas_.emplace_back(param);
@@ -496,7 +496,7 @@ std::vector<Table::Meta> Table::metas(const Rule* rule) {
             auto marked = [&](Want dflt) { return mark == marks_.end() ? dflt : mark->second; };
             if (Idx::isa(type)) {
                 want = marked(Want::Reg);
-            } else if (is_flanes(type) || Axm::isa<mach::Pred>(type)) {
+            } else if (is_flanes(type) || is_ilanes(type) || Axm::isa<mach::Pred>(type)) {
                 want = marked(Want::FReg);
             } else if (type->isa<Nat>() || Axm::isa<core::M>(type) || type->isa<Pi>()) {
                 want = Want::Param;
@@ -543,7 +543,8 @@ void Table::guard(const Def* g, std::vector<Meta>& metas) {
         // It folds in the World of isel, which has a Target.
         checks_.emplace_back(g);
     } else if (auto [axm, curry, _] = Axm::get(g);
-               axm && curry == 0 && (axm->plugin() == gen_.backend_id() || Axm::isa<contracts>(g))) {
+               axm && curry == 0
+               && (axm->plugin() == gen_.backend_id() || Axm::isa<contracts>(g) || Axm::isa<wraps>(g))) {
         // The normalizer decides it once isel has bound its meta variables to literals.
         auto any = false;
         for (size_t i = 0; i != num_metas(); ++i)
@@ -556,9 +557,9 @@ void Table::guard(const Def* g, std::vector<Meta>& metas) {
         if (!any) g->blame("{}: guard `{}` constrains no meta variable", gen_.isel(), g).bail();
         checks_.emplace_back(g);
     } else {
-        g->blame(
-             "{}: guard `{}` is no conjunction of `imm`, `lit`, `mach.has_vec`, `mach.contracts`, and atoms of `{}`",
-             gen_.isel(), g, gen_.backend())
+        g->blame("{}: guard `{}` is no conjunction of `imm`, `lit`, `mach.has_vec`, `mach.contracts`, `mach.wraps`, "
+                 "and atoms of `{}`",
+                 gen_.isel(), g, gen_.backend())
             .bail();
     }
 }
@@ -1217,8 +1218,10 @@ FactTables read_facts(Gen& gen) {
         auto [i, f, pe, ops] = entry->projs<4>();
         auto& row            = res.opcodes.emplace_back(entry, insn(i, entry), tuple2str(f));
         auto [p, e]          = pe->projs<2>([](const Def* d) { return Lit::isa(d); });
-        if (!p || !e || *p == 0 || *p > 255 || *e > 255)
-            entry->blame("{}: `{}` is no float format in `{}`", gen.isel(), pe, entry).bail();
+        // `(0, w)` is a lane of an integer vector of `w` bits.
+        auto ilane = p == 0 && e && (*e == 8 || *e == 16 || *e == 32 || *e == 64);
+        if (!p || !e || (*p == 0 && !ilane) || *p > 255 || *e > 255)
+            entry->blame("{}: `{}` is no float or integer lane format in `{}`", gen.isel(), pe, entry).bail();
         row.format = {u8(*p), u8(*e)};
         for (size_t k = 0; k != 4; ++k)
             row.names[k] = tuple2str(ops->proj(4, k));
@@ -1339,8 +1342,8 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
     auto catalog = gen.catalog();
     auto base    = row.axm->base();
     auto facts   = mach::lookup(t.facts, base);
-    // A lane of format `(p, e)` has `p + e + 1` bits.
-    auto lane = u64(row.format[0]) + row.format[1] + 1;
+    // A lane of format `(p, e)` has `p + e + 1` bits, one of `(0, w)` `w` bits.
+    auto lane = row.format[0] == 0 ? u64(row.format[1]) : u64(row.format[0]) + row.format[1] + 1;
     for (size_t k = 0; k != 4; ++k) {
         auto w     = row.format == Format{} ? u64(8) << k : k == 0 ? lane : u64(64) << k;
         auto names = std::string_view(row.names[k]);
@@ -1385,9 +1388,11 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
                     fail(op->name, std::format("has no implicit register {} like the facts", f.reg));
             }
 
-        // AArch64's lane index is an immediate, too.
-        auto is_imm = [](std::string_view k) { return k.contains("imm") || k.starts_with("VectorIndex"); };
-        if (form.size() >= 2 && form[1] == 'i' && (ins.empty() || !is_imm(ins.back())))
+        // AArch64's lane index and vector shift count are immediates, too.
+        auto is_imm = [](std::string_view k) {
+            return k.contains("imm") || k.starts_with("VectorIndex") || k.starts_with("vecshift");
+        };
+        if (form.size() >= 2 && form[1] == 'i' && std::ranges::none_of(ins, is_imm))
             fail(op->name, "takes no immediate");
         if (form.starts_with("rr") && std::ranges::any_of(ins, is_imm)) fail(op->name, "takes an immediate");
         if (form.size() >= 2 && (form[0] == 'm' || form[1] == 'm')) {

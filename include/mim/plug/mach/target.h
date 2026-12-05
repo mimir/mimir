@@ -42,6 +42,29 @@ inline nat_t num_lanes(const Def* type) {
 /// Is @p type `math.F pe` or `«n; math.F pe»`?
 inline bool is_flanes(const Def* type) { return math::isa_f(lane(type)).has_value(); }
 
+/// The bits of @p type if it is an `I8`, `I16`, `I32`, or `I64`, the lane of a vector of integers.
+inline std::optional<u64> isa_ilane(const Def* type) {
+    if (auto s = Idx::isa_lit(type)) {
+        auto w = Idx::size2bitwidth(*s);
+        if (w >= 8 && w <= 64 && std::has_single_bit(w) && Idx::bitwidth2size(w) == *s) return w;
+    }
+    return {};
+}
+
+/// Is @p type `«n; Idx s»` of such lanes and at least 128 bits, which is a vector of integers if it fits a register?
+/// `«2; I64»` is none, since it is also the quotient and remainder that a division instruction yields.
+inline bool is_ilanes(const Def* type) {
+    auto n = num_lanes(type);
+    auto w = isa_ilane(lane(type));
+    return w && n * *w >= 128 && n != 2;
+}
+
+/// The bits of a lane of `math.F pe` or of `«n; T»` of floats or integers.
+inline u64 lane_bits(const Def* type) {
+    if (auto w = math::isa_f(lane(type))) return u64(*w);
+    return *isa_ilane(lane(type));
+}
+
 /// The lane width `w` and the lane count `n` of `mach.Pred w n` with literal `w` and `n`.
 inline std::optional<std::pair<u64, u64>> isa_pred(const Def* type) {
     if (auto pred = Axm::isa<Pred>(type))
@@ -59,14 +82,14 @@ inline bool is_mask_pred(const Def* type) {
 /// The bits of `math.F pe`, `«n; math.F pe»`, or `mach.Pred w n`.
 inline u64 vec_width(const Def* type) {
     if (auto p = isa_pred(type)) return u64(p->first * p->second);
-    return u64(num_lanes(type) * *math::isa_f(lane(type)));
+    return u64(num_lanes(type) * lane_bits(type));
 }
 
 /// The 8-byte frame slots that a value of @p type, or of `T` for a `mach.Spill T`, takes when spilled.
 inline size_t num_slots(const Def* type) {
     if (auto spill = Axm::isa<Spill>(type)) type = spill->arg();
     if (is_mask_pred(type)) return 1;
-    if (isa_pred(type) || math::isa_f(lane(type))) return size_t((vec_width(type) + 63) / 64);
+    if (isa_pred(type) || math::isa_f(lane(type)) || is_ilanes(type)) return size_t((vec_width(type) + 63) / 64);
     return 1;
 }
 
@@ -91,9 +114,10 @@ inline void leaves(const Def* type, u64 offset, fe::Vector<Leaf>& res) {
     }
 }
 
-/// The format `(p, e)` of the lanes of @p type if it is `math.F pe` or `«n; math.F pe»` for a literal `pe`, else `{0,
-/// 0}`.
+/// The format `(p, e)` of the lanes of @p type if it is `math.F pe` or `«n; math.F pe»` for a literal `pe`, `(0, w)`
+/// for a vector of integers of `w` bits each, else `{0, 0}`.
 inline Format lane_format(const Def* type) {
+    if (is_ilanes(type)) return {0, u8(*isa_ilane(lane(type)))};
     // A predicate's lanes are as wide as the floats it compared, whose instructions work on it bitwise.
     if (auto p = isa_pred(type)) return p->first == 1 ? Format{} : p->first == 64 ? Format{52, 11} : Format{23, 8};
     if (auto f = Axm::isa<math::F>(lane(type)))
@@ -241,15 +265,19 @@ public:
     virtual bool has_preds() const { return false; }
     /// Do its predicates live in mask registers, as `mach.Pred 1 n`?
     virtual bool mask_preds() const { return false; }
+    /// Does a register of class `Vec` hold vectors of integers, see is_ilanes()?
+    virtual bool has_ivecs() const { return false; }
+    /// Does the Target saturate the core.wrap @p id on vectors of @p bits-bit integers, signed if @p sign, in one
+    /// instruction? `mach.legalize` expands the others.
+    virtual bool has_sat(core::wrap /*id*/, bool /*sign*/, u64 /*bits*/) const { return false; }
     /// Does the encoding that the Target picks for the two-address instruction with the axiom base @p base need no tie?
     virtual bool untied(flags_t /*base*/) const { return false; }
-    /// Does a value of @p type live in one register of class `Vec`: `math.F pe`, `«n; math.F pe»` of 128 bits up to
-    /// vec_bits(), or a `mach.Pred w n` of as many bits for `w ≠ 1`?
+    /// Does a value of @p type live in one register of class `Vec`: `math.F pe`, `«n; math.F pe»` or a vector of
+    /// integers (has_ivecs()) of 128 bits up to vec_bits(), or a `mach.Pred w n` of as many bits for `w ≠ 1`?
     bool is_vec(const Def* type) const {
-        if (auto p = isa_pred(type)) {
-            auto bits = u64(p->first * p->second);
-            return p->first != 1 && bits >= 128 && bits <= vec_bits() && std::has_single_bit(bits);
-        }
+        auto fits = [this](u64 bits) { return bits >= 128 && bits <= vec_bits() && std::has_single_bit(bits); };
+        if (auto p = isa_pred(type)) return p->first != 1 && fits(u64(p->first * p->second));
+        if (is_ilanes(type)) return has_ivecs() && fits(vec_width(type));
         auto w = math::isa_f(lane(type));
         if (!w) return false;
         auto bits = u64(num_lanes(type) * *w);
@@ -300,11 +328,12 @@ public:
     /// Does the literal @p lit fit a hole of type `Want::Mask`?
     virtual bool fits_mask(const Def*) const { return false; }
     /// Is @p axm an operation that instruction selection must have replaced?
-    /// An axiom of `core`, `mem`, or `math`, or `mach.load`/`mach.store`.
+    /// An axiom of `core`, `mem`, or `math`, `mach.load`/`mach.store`, or a shift of vector lanes.
     static bool is_lowered(const Axm* axm) {
         auto p = axm->plugin();
-        return p == core::Plugin_Id || p == mem::Plugin_Id || p == math::Plugin_Id
-            || axm->flags() == Annex::Base<load> || axm->flags() == Annex::Base<store>;
+        return p == core::Plugin_Id || p == mem::Plugin_Id || p == math::Plugin_Id || axm->flags() == Annex::Base<load>
+            || axm->flags() == Annex::Base<store> || axm->flags() == Annex::Base<vshl>
+            || axm->flags() == Annex::Base<vshr> || axm->flags() == Annex::Base<vsar>;
     }
     /// The operands of @p insn: the argument of a `sched`'s instruction, otherwise the arguments including the memory.
     static DefVec operands(const App* insn) {
@@ -314,8 +343,8 @@ public:
     /// The @p j-th projection of the non-memory result of @p insn.
     static const Def* result(const App* insn, size_t j) {
         auto res = insn->proj(2, 1);
-        // No instruction yields several floats, so lanes of floats are one vector.
-        return is_flanes(res->type()) ? res : res->proj(res->num_projs(), j);
+        // No instruction yields several floats or integers other than a division's pair, so lanes are one vector.
+        return is_flanes(res->type()) || is_ilanes(res->type()) ? res : res->proj(res->num_projs(), j);
     }
     /// @p insn continuing @p m with @p ops instead of its operands.
     static const App* rebuild(const App* insn, const Def* m, const DefVec& ops) {

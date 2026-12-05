@@ -535,6 +535,37 @@ void Emitter::emit_slot_gep(BB& bb,
                t_tup, name, gep_i);
 }
 
+/// The overload suffix of an LLVM intrinsic on @p t: `.i32` or `.v4i32` for `<4 x i32>`.
+static std::string intrinsic_suffix(const std::string& t) {
+    if (!t.starts_with('<')) return "." + t;
+    auto x = t.find(" x ");
+    return std::format(".v{}{}", t.substr(1, x - 1), t.substr(x + 3, t.size() - x - 4));
+}
+
+std::string Emitter::emit_sat(BB& bb,
+                              const std::string& name,
+                              core::wrap id,
+                              core::Mode mode,
+                              const std::string& t,
+                              const std::string& a,
+                              const std::string& b) {
+    auto s  = fe::has_flag(mode, core::Mode::ssat) ? "s" : "u";
+    auto fn = std::string("llvm.") + s;
+    switch (id) {
+        case core::wrap::add: fn += "add.sat"; break;
+        case core::wrap::sub: fn += "sub.sat"; break;
+        case core::wrap::mul: fn += "mul.fix.sat"; break;
+        case core::wrap::shl: fn += "shl.sat"; break;
+    }
+    fn += intrinsic_suffix(t);
+    if (id == core::wrap::mul) {
+        declare("{} @{}({}, {}, i32)", t, fn, t, t);
+        return bb.assign(name, "tail call {} @{}({} {}, {} {}, i32 0)", t, fn, t, a, t, b);
+    }
+    declare("{} @{}({}, {})", t, fn, t, t);
+    return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, fn, t, a, t, b);
+}
+
 std::string Emitter::emit_simd_index(BB& bb, const std::string& name, const Def* index) {
     auto v_i = emit(index);
     if (Lit::isa(index)) return v_i;
@@ -736,6 +767,7 @@ std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, c
             case core::wrap::shl: op = "shl"; break;
         }
 
+        if (core::is_sat(lmode)) return emit_sat(bb, name, wrap.id(), lmode, t, a, b);
         if (fe::has_flag(lmode, core::Mode::nuw)) op += " nuw";
         if (fe::has_flag(lmode, core::Mode::nsw)) op += " nsw";
 
@@ -1220,6 +1252,32 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, const std::string& name, co
             auto pred = icmp_pred(icmp_op.id());
             if (!pred) def->blame(MIM_LL_BE "unhandled zipped `core.icmp` id").bail();
             op = "icmp "s + pred;
+        } else if (auto wrap_op = Axm::isa<core::wrap, 1>(f)) {
+            auto lmode = Lit::expect<core::Mode>(f->as<App>()->decurry()->arg(), "a `core.wrap` mode");
+            auto v1    = emit(inputs->proj(nat_ni, 0));
+            auto v2    = emit(inputs->proj(nat_ni, 1));
+            if (core::is_sat(lmode)) return emit_sat(bb, name, wrap_op.id(), lmode, t_in, v1, v2);
+            switch (wrap_op.id()) {
+                case core::wrap::add: op = "add"; break;
+                case core::wrap::sub: op = "sub"; break;
+                case core::wrap::mul: op = "mul"; break;
+                case core::wrap::shl: op = "shl"; break;
+            }
+            return bb.assign(name, "{} {} {}, {}", op, t_in, v1, v2);
+        } else if (auto extr_op = Axm::isa<core::extrema, 1>(f)) {
+            std::string fn = "llvm.";
+            switch (extr_op.id()) {
+                case core::extrema::Sm: fn += "smin"; break;
+                case core::extrema::SM: fn += "smax"; break;
+                case core::extrema::sm: fn += "umin"; break;
+                case core::extrema::sM: fn += "umax"; break;
+            }
+            fn += intrinsic_suffix(t_in);
+            declare("{} @{}({}, {})", t_in, fn, t_in, t_in);
+            return bb.assign(name, "tail call {} @{}({} {}, {} {})", t_in, fn, t_in, emit(inputs->proj(nat_ni, 0)),
+                             t_in, emit(inputs->proj(nat_ni, 1)));
+        } else if (auto shr_op = Axm::isa<core::shr, 1>(f)) {
+            op = shr_op.id() == core::shr::a ? "ashr" : "lshr";
         } else if (auto bit2_op = Axm::isa<core::bit2, 1>(f)) {
             switch (bit2_op.id()) {
                 case core::bit2::and_: op = "and"; break;

@@ -74,7 +74,7 @@ using Operand = std::variant<size_t, std::string>;
 
 /// Width of the register holding a value of @p type; a spill slot is as wide as its value.
 u64 width(const Def* type) {
-    if (mach::isa_pred(type) || math::isa_f(mach::lane(type))) return mach::vec_width(type);
+    if (mach::isa_pred(type) || math::isa_f(mach::lane(type)) || mach::is_ilanes(type)) return mach::vec_width(type);
     if (auto spill = Axm::isa<mach::Spill>(type)) return width(spill->arg());
     return mach::reg_width_bits(Idx::expect_bitwidth(type, "an integer"));
 }
@@ -342,7 +342,36 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         if (rs != rd) move(Reg{rd, Target::Gpr}, Reg{rs, Target::Gpr}, 0);
     };
 
-    if (id == Annex::Base<pand> || id == Annex::Base<por> || id == Annex::Base<pxor> || id == Annex::Base<pandn>) {
+    auto lit = [](const Def* c) { return std::format("${}", Lit::as(c)); };
+    if (id == Annex::Base<vshl> || id == Annex::Base<vshr> || id == Annex::Base<vsar>) {
+        auto [a, c] = x->projs<2>();
+        auto dst    = def_reg(res);
+        print(opcode(id, "ri", res->type()), {dst, tied(id, a, dst), lit(c)});
+    } else if (is_ivalu(id) && id != Annex::Base<vinsert>) {
+        auto [a, b] = x->projs<2>();
+        auto dst    = def_reg(res);
+        print(opcode(id, "rr", res->type()), {dst, tied(id, a, dst), use_reg(b)});
+    } else if (id == Annex::Base<vinsert>) {
+        auto [v, y, i] = x->projs<3>();
+        auto dst       = def_reg(res);
+        print(opcode(id, "rix", v->type()), {dst, tied(id, v, dst), use_reg(y), lit(i)});
+    } else if (id == Annex::Base<vlane0>) {
+        print(opcode(id, "rrx", x->type()), {def_reg(res), use_reg(x)});
+    } else if (id == Annex::Base<vextract>) {
+        auto [v, i] = x->projs<2>();
+        print(opcode(id, "rix", v->type()), {def_reg(res), use_reg(v), lit(i)});
+    } else if (id == Annex::Base<vmovd>) {
+        print(opcode(id, "rrx", res->type()), {def_reg(res), use_reg(x)});
+    } else if (id == Annex::Base<ibcast>) {
+        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(x)});
+    } else if (id == Annex::Base<iextract>) {
+        auto [v, k] = x->projs<2>();
+        print(opcode(id, "rix", v->type()), {def_reg(res), use_reg(v), lit(k)});
+    } else if (id == Annex::Base<iinsert>) {
+        auto [v, y, k] = x->projs<3>();
+        print(opcode(id, "ri", res->type()), {def_reg(res), use_reg(v), use_reg(y), lit(k)});
+    } else if (id == Annex::Base<pand> || id == Annex::Base<por> || id == Annex::Base<pxor>
+               || id == Annex::Base<pandn>) {
         auto [a, b] = x->projs<2>();
         auto dst    = def_reg(res);
         print(opcode(id, "rr", res->type()), {dst, tied(id, a, dst), use_reg(b)});
@@ -628,6 +657,17 @@ void Emitter::step(const App* app) {
         auto [_, p] = app->args<2>();
         auto res    = app->proj(2, 1);
         return print(opcode(Annex::Base<fload>, "rm", res->type()), {def_reg(res), addr(p)});
+    }
+
+    if (Axm::isa<vload>(app)) {
+        auto [_, p] = app->args<2>();
+        auto res    = app->proj(2, 1);
+        return print(opcode(Annex::Base<vload>, "rm", res->type()), {def_reg(res), addr(p)});
+    }
+
+    if (Axm::isa<vstore>(app)) {
+        auto [_, p, v] = app->args<3>();
+        return print(opcode(Annex::Base<vstore>, "mr", v->type()), {addr(p), use_reg(v)});
     }
 
     if (Axm::isa<fstore>(app)) {

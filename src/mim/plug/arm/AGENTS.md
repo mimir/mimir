@@ -87,6 +87,8 @@ Done:
   The `f`-prefixed float rules convert `math`'s arithmetic, unary operations, comparisons, loads/stores, selects, and integer↔float conversions into the `arm` axioms, and `fmov` turns a float literal into a register.
   NEON: `vec.mzip` of `math.arith.add`/`sub`/`mul`/`div` (`mach.vfarith`) and of `math.abs`/`math.rt.sq` (`mach.vfunary`, `fabs`/`fsqrt`) at 128 bits, `a * b + c` as `fmadd` and, at 128 bits, `fmla` where both modes allow `math.mode.contract` (`mach.ffma`/`vffma`), vector loads and stores with `[p]`, `[p, #c]`, and `[p, i]` (`ldr q`, `ldur q`), lane 0 as a view and lane `i` by `mov s, v.s[i]` (`vlane`), a broadcast by `dup`, a vector from its lanes by `zip1` (three for four lanes), the fourteen predicates of `math.cmp` under `mach.pzip` from `fcmeq`/`fcmgt`/`fcmge` (swapped, complemented by `not`, or two joined by `orr` for `o`, `ne`, `u`, `ue`), `mach.pmap` of `and`/`or`/`xor`/`nciff` (`and`, `orr`, `eor`, `bic`), `mach.pselect` as `bsl`, which overwrites its predicate, `mach.pbits` by `ushr`, `usra`, `xtn`, `usra`, and `fmov` in `v31`, `mach.punbits` by a `dup` and a `cmtst` against the lane bits built in `v31` through `x17`, and `mach.pwiden`/`pnarrow` by `sxtl`/`sxtl2` and `uzp1`.
   The table `vopcodes` names their opcodes per format, for one lane and for 128 bits (`arm::is_vinsn`); `vfcmp` has a form per predicate (`arm::vfcmp_form`), as a family member stands for its whole family.
+  Integer NEON on lanes of 8, 16, and 32 bits (`lit/mach/emit_ivec.mim`): `add`, `sub`, `mul`, `sqadd`/`uqadd`/`sqsub`/`uqsub` (so `mach.legalize` expands no saturating add or sub of these lanes), `and`/`orr`/`eor`/`bic`, `smin`/`umin`/`smax`/`umax`, `shl`/`ushr`/`sshr` by an immediate, `ushl`/`sshl` by a vector or a `dup` of the count (negated by `neg` for a right shift), `ldr q`/`str q` with the float vectors' addresses, `umov`, `dup`, and `ins`; their rows have the format `(0, w)`.
+  A right shift of an `i8` or `i16` shifts it as a `Zx` or sign-extended (`shr_zx`, `sar_sx`); before, `lsr`/`asr` shifted the undefined upper bits in.
   `arm.isel` is `mach::ISel` over them; anything else in `core`/`mem`/`math` is an error naming the axiom.
   A rule costs per µarch the summed `arm_isel::Gen::cost` of its rhs: the `llvm-mca` latency plus one of each opcode that the table `arm_isel.facts.opcodes` names for the instruction's form and width, as in `x86` (*Pattern Database* in `../x86/AGENTS.md`).
   `td2cpp.py` drops LLVM's Apple NEON aliases (`sxtl.2d v0, v1`), which put the arrangement on the mnemonic and which GNU as rejects.
@@ -113,7 +115,8 @@ Known gaps and bugs, as of 2026-12-05:
 - No vector stays in a register across a call: AAPCS64 preserves only the low 64 bits of `v8`–`v15` (`Target::saves_part`), and every other `v` register is caller-saved.
 - `pbits` takes five instructions and `pfrombits` six to eight, as NEON has neither `movmsk` nor a constant pool here; an `addv` over lane bits from a pool would be shorter.
 - `bsl` reads three registers, so a `vec.select` needs `k ≥ 3` (`lit/arm/emit_neon_cmp.mim` stops at `k = 2`, as `vblendvps` does on x86).
-- No `fmsub`/`fmls`/`fnmadd` for `c - a * b` and its negations; no vector rule for integer lanes, an `Insert` other than the lane tuple, or a `[p, i, lsl #4]` index, which `mach.index` cannot scale.
+- No `fmsub`/`fmls`/`fnmadd` for `c - a * b` and its negations; no vector rule for an `Insert` other than the lane tuple or a `[p, i, lsl #4]` index, which `mach.index` cannot scale.
+- No 64-bit integer lanes, since `«2; I64»` is no vector (see `../mach/AGENTS.md`), and no comparison or `vec.select` of integer lanes; a vector from lanes takes a `dup` and an `ins` per lane.
 - A vector from four lanes takes three `zip1`.
 - The calls of `mach.libcall` and of `malloc`/`free` (`lit/mach/libcall.mim`, `lit/mem/strlen.mim`, `lit/mem/malloc_load_store.mim`) are verified on x86 hosts only; on an AArch64 host they run the same native legs, but no one has yet.
 - Only `math.f32`/`math.f64` floats; no `f16`, no `bf16`. A float always occupies a whole `d` register, frame slot, and spill slot, whatever its format.
@@ -138,6 +141,6 @@ Known gaps and bugs, as of 2026-12-05:
 
 ## Next Steps
 
-1. Integer lanes.
+1. Comparisons of integer lanes (`cmeq`, `cmgt`, `cmhi`) into a `mach.Pred`.
 2. Shifted-register operands (`add x, y, z, lsl #s`) and the extended index (`[p, w, sxtw]`).
 3. `stp`/`ldp` for the saved registers and adjacent accesses.

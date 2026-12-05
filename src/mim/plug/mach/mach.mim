@@ -88,6 +88,13 @@ axm pzip: [w: Nat] → {ni n: Nat} → {Is: «ni; *»} → [f: «i: ni; Is#i» �
 axm pmap: {w n: Nat} → [f: «2; Bool» → Bool] → «2; Pred w n» → Pred w n;
 axm pselect: {w n: Nat} → {T: *} → [Pred w n, «n; T», «n; T»] → «n; T»;
 ///
+/// ### vshl / vshr / vsar
+///
+/// `vshl (v, c)` shifts each lane of `v` left by the same `c`, `vshr` logically right, and `vsar` arithmetically right.
+/// `mach.legalize` introduces them for a `vec.mzip` of a shift of integers by `‹n; c›`.
+///
+axm (vshl, vshr, vsar): {n s: Nat} → [«n; Idx s», Idx s] → «n; Idx s»;
+///
 /// ## Instructions
 ///
 /// ### sched
@@ -193,6 +200,10 @@ rule vfunary (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: 
 /// `ffma v insn` fuses `a * b + c` into `insn (c, a, b)` if both operations' modes allow `math.mode.contract` (the guard `contracts k`), `vffma (v, ok) n insn` over `n` lanes; the vector rule takes either order of the addition, since `vec.mzip` does not commute.
 ///
 axm contracts: Nat → Bool, normalize_contracts;
+///
+/// The guard `wraps m` holds if the `core.wrap` mode `m` wraps around rather than saturates, so a rule for the plain instruction serves it.
+///
+axm wraps: Nat → Bool, normalize_wraps;
 lam contract2 (k l: Nat): Bool = core.bit2.and 0 (contracts k, contracts l);
 rule ffma (v: [Nat, «2; Nat»] → Nat) (insn: VInsn3 v) {pe: «2; Nat»} (k l: Nat, a b c: math.F pe):
     math.arith.add k (math.arith.mul l (a, b), c) when contract2 (k, l) => insn (c, a, b);

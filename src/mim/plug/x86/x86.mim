@@ -427,6 +427,63 @@ axm f2i: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx (mach.fok pe s);
 axm f2u: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx (mach.fok pe s);
 axm f2f: [spe: «2; Nat»] → [dpe: «2; Nat»] → math.F spe → math.F (mach.fpe dpe);
 ///
+/// ## Integer Vector Instructions
+///
+/// A vector of integers `«n; Idx s»` of lanes of 8, 16, 32, or 64 bits lives in an XMM, YMM, or ZMM register like a vector of floats.
+/// `ivec (n, s)` is `n` if the `n` lanes of `Idx s` fill 128, 256, or 512 bits; `ivok (n, s) x` is the same check for a codomain that does not name `n`.
+/// The two-address forms tie their first operand, the VEX and EVEX ones none.
+///
+lam lbits (s: Nat): Nat = ((((0, 8)#(is (s, i8)), 16)#(is (s, i16)), 32)#(is (s, i32)), 64)#(is (s, i64));
+anx lam is_ivec (n s: Nat): Bool =
+    let b = core.nat.mul (n, lbits s);
+    core.bit2.and 0 (core.ncmp.ne (lbits s, 0), core.bit2.or 0 (core.bit2.or 0 (is (b, 128), is (b, 256)), is (b, 512)));
+anx lam ivok {T: *} (n s: Nat) (x: T): T = refly.check (is_ivec (n, s), x, "x86: a vector of integers must have lanes of 8, 16, 32, or 64 bits and 128, 256, or 512 bits");
+anx lam ivec (n s: Nat): Nat = ivok (n, s) n;
+///
+/// ### vload, vstore
+///
+/// `movdqu`/`vmovdqu r, addr` and `movdqu`/`vmovdqu addr, r`.
+///
+axm vload: [n: Nat] → [s: Nat] → {i: Bool} → [mem.M 0, mach.Addr i] → [mem.M 0, «ivec (n, s); Idx s»];
+axm vstore: {n s: Nat} → {i: Bool} → [mem.M 0, mach.Addr i, «n; Idx s»] → mem.M (ivok (n, s) 0);
+///
+/// ### Arithmetic
+///
+/// Lane-wise `padd`, `psub`, and `pmull`, which has no 8-bit form and a 64-bit one only with AVX-512; `padds`/`paddus` and `psubs`/`psubus` saturate signed and unsigned lanes of 8 or 16 bits.
+/// `pand`, `por`, `pxor`, and `pandn` (`¬a ∧ b`), and the signed and unsigned minimum and maximum, `pmins`, `pminu`, `pmaxs`, and `pmaxu`, which have a 64-bit form only with AVX-512.
+///
+axm (vadd, vsub, vmul, vadds, vaddus, vsubs, vsubus, vand, vor, vxor, vandn, vmins, vminu, vmaxs, vmaxu):
+    {n s: Nat} → «2; «n; Idx s»» → «ivec (n, s); Idx s»;
+///
+/// ### Shifts
+///
+/// `psll`, `psrl`, and `psra` of each lane by the same immediate `c`; none has an 8-bit form, and `psra` a 64-bit one only with AVX-512.
+///
+axm (vshl, vshr, vsar): {n s: Nat} → [«n; Idx s», Idx s] → «ivec (n, s); Idx s»;
+///
+/// `vshlv`, `vshrv`, and `vsarv` shift each lane by its own count (`vpsllv`, `vpsrlv`, `vpsrav`): AVX2 has them for lanes of 32 and 64 bits except `vpsravq`, AVX-512 for all but bytes.
+///
+axm (vshlv, vshrv, vsarv): {n s: Nat} → «2; «n; Idx s»» → «ivec (n, s); Idx s»;
+///
+/// `vshlx`, `vshrx`, and `vsarx` shift each lane by the count in the low 64 bits of the second operand (`psll`, `psrl`, `psra` with a register).
+///
+axm (vshlx, vshrx, vsarx): {n s: Nat} → «2; «n; Idx s»» → «ivec (n, s); Idx s»;
+///
+/// ### Lanes
+///
+/// Each keeps the type of the whole vector, as an `«2; I64»` would be no vector.
+/// `vlane0 v` is lane 0 of `v` in a general-purpose register (`movd`/`movq`), and `vextract (v, i)` lane `i` of the low 128 bits (`pextrb`, …, `pextrq`).
+/// `vmovd n x` is the vector whose lane 0 is `x` and whose other lanes are zero (`movd`/`movq`), and `vinsert (v, x, i)` replaces lane `i` of the low 128 bits by `x` (`pinsrb`, …, `pinsrq`), which zeroes the bits above 128 under VEX.
+/// `iextract (v, k)` moves the `k`-th 128 bits of `v` to its low 128 bits (`vextracti128`/`vextracti32x4`), `iinsert (v, x, k)` replaces the `k`-th 128 bits of `v` by the low ones of `x` (`vinserti128`/`vinserti32x4`), and `ibcast v` puts lane 0 of `v` into each lane (`vpbroadcastb`, …).
+///
+axm vlane0: {n s: Nat} → «n; Idx s» → Idx (ivok (n, s) s);
+axm vextract: {n s: Nat} → [«n; Idx s», I8] → Idx (ivok (n, s) s);
+axm vmovd: [n: Nat] → {s: Nat} → Idx s → «ivec (n, s); Idx s»;
+axm vinsert: {n s: Nat} → [«n; Idx s», Idx s, I8] → «ivec (n, s); Idx s»;
+axm iextract: {n s: Nat} → [«n; Idx s», I8] → «ivec (n, s); Idx s»;
+axm iinsert: {n s: Nat} → [«n; Idx s», «n; Idx s», I8] → «ivec (n, s); Idx s»;
+axm ibcast: {n s: Nat} → «n; Idx s» → «ivec (n, s); Idx s»;
+///
 /// ## Phases
 ///
 /// ### isel

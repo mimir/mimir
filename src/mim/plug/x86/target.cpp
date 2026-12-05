@@ -28,7 +28,7 @@ bool Target::untied(flags_t base) const {
             || base == Annex::Base<fdiv> || base == Annex::Base<funpckl> || base == Annex::Base<fmovlh>
             || base == Annex::Base<fabs> || base == Annex::Base<fcmpp> || base == Annex::Base<pand>
             || base == Annex::Base<por> || base == Annex::Base<pxor> || base == Annex::Base<pandn>
-            || base == Annex::Base<shufps>);
+            || base == Annex::Base<shufps> || is_ivalu(base));
 }
 
 std::optional<std::string_view> Target::host_arch() const {
@@ -66,7 +66,8 @@ std::optional<std::string_view> Target::host_arch() const {
 bool Target::is_mem_insn(const App* app) const {
     return mach::Target::is_mem_insn(app) || Axm::isa<load>(app) || Axm::isa<store>(app) || Axm::isa<rm>(app)
         || Axm::isa<mr>(app) || Axm::isa<rm1>(app) || Axm::isa<fload>(app) || Axm::isa<fstore>(app)
-        || Axm::isa<kfload>(app) || Axm::isa<kfloadz>(app) || Axm::isa<kfstore>(app);
+        || Axm::isa<kfload>(app) || Axm::isa<kfloadz>(app) || Axm::isa<kfstore>(app) || Axm::isa<vload>(app)
+        || Axm::isa<vstore>(app);
 }
 
 mach::Constraint Target::constraint(const App* insn) const {
@@ -192,7 +193,7 @@ std::optional<fe::Vector<mach::Target::Piece>> Target::pieces(const Def* type) c
 
 bool Target::is_removable(const App* insn) const {
     return mach::Target::is_removable(insn) || Axm::isa<load>(insn) || Axm::isa<fload>(insn) || Axm::isa<rm>(insn)
-        || Axm::isa<rm1>(insn) || Axm::isa<kfload>(insn) || Axm::isa<kfloadz>(insn);
+        || Axm::isa<rm1>(insn) || Axm::isa<kfload>(insn) || Axm::isa<kfloadz>(insn) || Axm::isa<vload>(insn);
 }
 
 } // namespace mim::plug::x86

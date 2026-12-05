@@ -22,12 +22,17 @@ public:
 
     bool is_mem_insn(const App* app) const final {
         return mach::Target::is_mem_insn(app) || Axm::isa<load>(app) || Axm::isa<store>(app) || Axm::isa<fload>(app)
-            || Axm::isa<fstore>(app);
+            || Axm::isa<fstore>(app) || Axm::isa<vload>(app) || Axm::isa<vstore>(app);
     }
 
     /// A NEON `q` register; no SVE predicate registers, so a `mach.Pred` of several lanes lives in a `Vec` one.
     u64 vec_bits() const final { return 128; }
     bool has_preds() const final { return true; }
+    bool has_ivecs() const final { return true; }
+    /// `sqadd`, `uqadd`, `sqsub`, and `uqsub` on lanes of up to 32 bits.
+    bool has_sat(core::wrap id, bool, u64 bits) const final {
+        return (id == core::wrap::add || id == core::wrap::sub) && bits <= 32;
+    }
 
     size_t num_regs(Class cls) const final { return cls == Gpr ? Num_Regs : cls == Vec ? Num_Fpr : cls == Flags; }
     bool reserved(Class cls, size_t r) const final {
@@ -61,7 +66,8 @@ public:
     mach::Constraint constraint(const App* insn) const final;
 
     bool is_removable(const App* insn) const final {
-        return mach::Target::is_removable(insn) || Axm::isa<load>(insn) || Axm::isa<fload>(insn);
+        return mach::Target::is_removable(insn) || Axm::isa<load>(insn) || Axm::isa<fload>(insn)
+            || Axm::isa<vload>(insn);
     }
 };
 

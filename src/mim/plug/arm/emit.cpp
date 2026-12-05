@@ -39,7 +39,7 @@ constexpr size_t Scratch = encoding(reg::x16), Scratch2 = encoding(reg::x17);
 
 /// The bit width of the register holding a value of @p type; a spill slot is as wide as its value.
 u64 width(const Def* type) {
-    if (mach::isa_pred(type) || mach::is_flanes(type)) return mach::vec_width(type);
+    if (mach::isa_pred(type) || mach::is_flanes(type) || mach::is_ilanes(type)) return mach::vec_width(type);
     if (auto spill = Axm::isa<mach::Spill>(type)) return width(spill->arg());
     return Idx::expect_bitwidth(type, "an integer");
 }
@@ -318,6 +318,24 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
                || id == Annex::Base<pxor>) {
         auto [a, b] = x->projs<2>();
         print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(a), use_reg(b)});
+    } else if (is_ivalu(id)) {
+        auto [a, b] = x->projs<2>();
+        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(a), use_reg(b)});
+    } else if (id == Annex::Base<vneg>) {
+        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(x)});
+    } else if (id == Annex::Base<vshl> || id == Annex::Base<vushr> || id == Annex::Base<vsshr>) {
+        auto [a, c] = x->projs<2>();
+        print(opcode(id, "ri", res->type()), {def_reg(res), use_reg(a), imm(u64(nat(c)))});
+    } else if (id == Annex::Base<vumov>) {
+        auto [v, i] = x->projs<2>();
+        print(opcode(id, "rix", v->type()), {def_reg(res), use_reg(v), imm(u64(nat(i)))});
+    } else if (id == Annex::Base<vins>) {
+        auto [v, y, i] = x->projs<3>();
+        auto dst       = def_reg(res);
+        assert(use_reg(v) == dst);
+        print(opcode(id, "rix", res->type()), {dst, use_reg(v), imm(u64(nat(i))), operand(y, Scratch2)});
+    } else if (id == Annex::Base<vdupr>) {
+        print(opcode(id, "rrx", res->type()), {def_reg(res), operand(x, Scratch2)});
     } else if (id == Annex::Base<pandn>) {
         // `bic` clears the bits of its second operand.
         auto [a, b] = x->projs<2>();
@@ -427,14 +445,14 @@ void Emitter::fmov_imm(size_t dst, const Def* lit) {
 void Emitter::step(const App* app) {
     if (Axm::isa<mach::sched>(app)) return insn(Target::sched_res(app), Target::sched_insn(app), app->arg());
 
-    if (Axm::isa<load>(app) || Axm::isa<fload>(app)) {
+    if (Axm::isa<load>(app) || Axm::isa<fload>(app) || Axm::isa<vload>(app)) {
         auto [_, p] = app->args<2>();
         auto res    = app->proj(2, 1);
         auto id     = app->axm()->base();
         return mem(id, "rm", res->type(), def_reg(res), p);
     }
 
-    if (Axm::isa<store>(app) || Axm::isa<fstore>(app)) {
+    if (Axm::isa<store>(app) || Axm::isa<fstore>(app) || Axm::isa<vstore>(app)) {
         auto [_, p, v] = app->args<3>();
         auto id        = app->axm()->base();
         return mem(id, "mr", v->type(), operand(v, Scratch2), p);

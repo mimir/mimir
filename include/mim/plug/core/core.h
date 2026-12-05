@@ -22,7 +22,20 @@ enum class Mode : u64 {
     nsw  = 1 << 0, ///< No Signed Wrap around.
     nuw  = 1 << 1, ///< No Unsigned Wrap around.
     nsuw = nsw | nuw,
+    ssat = 1 << 2, ///< Clamp to the signed range.
+    usat = 1 << 3, ///< Clamp to the unsigned range.
 };
+
+/// Does @p m clamp an overflowing result to its range instead of wrapping around?
+constexpr bool is_sat(Mode m) {
+    return (std::to_underlying(m) & (std::to_underlying(Mode::ssat) | std::to_underlying(Mode::usat))) != 0;
+}
+
+/// Does the mode @p mode of a core.wrap saturate, or may it, if it is no literal?
+inline bool may_sat(const Def* mode) {
+    auto m = Lit::isa<Mode>(mode);
+    return !m || is_sat(*m);
+}
 
 /// Give Mode as mim::plug::core::Mode, mim::nat_t or const Def*.
 using VMode = std::variant<Mode, nat_t, const Def*>;
@@ -69,7 +82,7 @@ inline bool is_unsigned(icmp id) {
 inline std::optional<nat_t> isa_odd_idx_op(const Def* def) {
     auto mode = [](const App* op) { return Lit::isa(op->decurry()->decurry()->arg()); };
     if (auto op = Axm::isa<wrap>(def)) {
-        if (auto m = mode(op); m && (*m & std::to_underlying(Mode::nuw))) return {};
+        if (auto m = mode(op); m && (*m & std::to_underlying(Mode::nuw)) && !is_sat(Mode(*m))) return {};
         return isa_odd_idx(def->type());
     }
     if (auto op = Axm::isa<idx>(def)) return mode(op) == 0 ? isa_odd_idx(def->type()) : std::nullopt;

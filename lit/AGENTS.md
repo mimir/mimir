@@ -14,6 +14,7 @@
   `--param qemu=arm` (opt-in) makes them `arm` on any host: it rewrites `clang %t.s … -o %t.native` into a static cross link against `lit/qemu_rt.c` and `%t.native` into a run under `qemu-aarch64`, so keep those spellings; a leg that needs libm is `%if native-libm`.
   Keep `-p %native -X %native:o=` adjacent, since `--param x86_k=<n>`/`arm_k=<n>` (`scripts/mach_ksweep.sh`) hooks into that spelling on the matching host; `lit/x86/` uses the same pattern with the literal `x86` and `// REQUIRES: x86_64-linux`.
   `x86` emits AVX2 by default (`x86-64-v3`); a native leg of AVX-512 code (`-X x86:arch=znver4`) is `%if avx512`, a feature that `lit.cfg.py` reads from `/proc/cpuinfo` like `avx2`.
+- `scripts/mach_ksweep.sh` at `k = 2` has known failures, all "needs more than 2 registers" or "takes more than 2 register arguments" (about 22 on x86, 7 on arm as of 2026-12-05); compare a sweep against HEAD's failure set, not against zero.
 - A FileCheck of code shape that spilling perturbs pins `-X x86:k=14` between `-p x86` and `-X x86:o=`, which keeps the sweep's k out of that run; the run lines compile again with the adjacent spelling (`lit/x86/emit_rotate.mim`).
 - Assembly checks spell external symbols `[[SYM]]main` and local labels `[[LBL]]` and pass `%asmdefs` to FileCheck, which defines both for the host's object format.
 - `mem.mslot (T, a) $ (m, size)` takes its size in bytes; `ll` allocates a `T` and ignores it, so a size too small only breaks the native legs.

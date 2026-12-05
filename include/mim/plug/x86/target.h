@@ -27,6 +27,11 @@ public:
     bool has_preds() const final { return true; }
     /// AVX-512 compares into its `k` registers.
     bool mask_preds() const final { return vec_bits() == 512; }
+    bool has_ivecs() const final { return true; }
+    /// `padds`, `paddus`, `psubs`, and `psubus` on lanes of 8 or 16 bits.
+    bool has_sat(core::wrap id, bool, u64 bits) const final {
+        return (id == core::wrap::add || id == core::wrap::sub) && (bits == 8 || bits == 16);
+    }
     /// The SSE arithmetic of vex() is three-address.
     bool untied(flags_t base) const final;
 

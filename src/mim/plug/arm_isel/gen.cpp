@@ -37,7 +37,7 @@ namespace {
 
 /// The width of the register that holds a value of @p type, as `arm.emit` picks the opcode.
 u64 width(const Def* type) {
-    if (mach::isa_pred(type) || mach::is_flanes(type)) return mach::vec_width(type);
+    if (mach::isa_pred(type) || mach::is_flanes(type) || mach::is_ilanes(type)) return mach::vec_width(type);
     return mach::reg_width(Idx::isa_lit(type).value_or(1_n << 64));
 }
 
@@ -82,8 +82,15 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     if (base == Annex::Base<arm::load>) return of(std::format("rm{}", x(insn->arg(2, 1))), res_w);
     if (base == Annex::Base<arm::store>)
         return of(std::format("mr{}", x(insn->arg(3, 1))), width(insn->arg(3, 2)->type()));
-    if (base == Annex::Base<arm::fload>) return on(std::format("rm{}", x(insn->arg(2, 1))), res_t);
-    if (base == Annex::Base<arm::fstore>) return on(std::format("mr{}", x(insn->arg(3, 1))), insn->arg(3, 2)->type());
+    if (base == Annex::Base<arm::fload> || base == Annex::Base<arm::vload>)
+        return on(std::format("rm{}", x(insn->arg(2, 1))), res_t);
+    if (base == Annex::Base<arm::fstore> || base == Annex::Base<arm::vstore>)
+        return on(std::format("mr{}", x(insn->arg(3, 1))), insn->arg(3, 2)->type());
+    if (base == Annex::Base<arm::vshl> || base == Annex::Base<arm::vushr> || base == Annex::Base<arm::vsshr>)
+        return on("ri", res_t);
+    if (base == Annex::Base<arm::vumov>) return on("rix", insn->arg(2, 0)->type());
+    if (base == Annex::Base<arm::vins>) return on("rix", res_t);
+    if (base == Annex::Base<arm::vdupr>) return on("rrx", res_t);
     if (base == Annex::Base<arm::vfcmp>) return on(arm::vfcmp_form(insn->axm()->sub()), insn->arg(2, 0)->type());
     if (base == Annex::Base<arm::vdup> || base == Annex::Base<arm::vlane>) return on("ri", res_t);
     if (base == Annex::Base<arm::pbits>) return on("rr32", insn->arg()->type());

@@ -59,6 +59,7 @@ std::optional<fe::Vector<u64>> Legalize::chunks(const Def* type) const {
     if (!arr) return {};
     auto n    = Lit::isa<u64>(arr->arity());
     auto bits = math::isa_f(arr->elem());
+    if (target_ && target_->has_ivecs() && is_ilanes(type)) bits = *isa_ilane(arr->elem());
     if (!n || !bits || !target_ || target_->is_vec(type)) return {};
     auto v     = target_->vec_bits();
     auto res   = fe::Vector<u64>();
@@ -477,6 +478,115 @@ const Def* Legalize::rewrite_imm_Insert(const Insert* ins) {
     return group(w, lanes, *cs, vec);
 }
 
+const Def* Legalize::desat(const Def* blame, core::wrap id, core::Mode mode, const Def* x, const Def* y) {
+    auto& w   = old_world();
+    auto type = x->type();
+    auto n    = type->isa<Arr>() ? std::optional(num_lanes(type)) : std::nullopt;
+    auto lt   = mach::lane(type);
+    auto s    = Idx::isa(lt);
+    auto bw   = Idx::size2bitwidth(Lit::as(s));
+    auto sign = fe::has_flag(mode, core::Mode::ssat);
+    if (!isa_ilane(lt))
+        blame->blame("native backend: saturating `{}` needs lanes of 8, 16, 32, or 64 bits", blame).bail();
+
+    auto lit = [&](u64 v) -> const Def* { return n ? w.pack(*n, w.lit(lt, v)) : w.lit(lt, v); };
+    auto zip = [&](const Def* f, const Def* a, const Def* b) -> const Def* {
+        return n ? w.call<vec::mzip>(f, w.pack(*n, w.lit_tt()), w.tuple({a, b})) : w.app(f, w.tuple({a, b}));
+    };
+    auto moded = [&](auto op) { return w.app(w.app(w.annex(op), w.lit_nat_0()), s); };
+    auto op    = [&](auto id, const Def* a, const Def* b) -> const Def* {
+        if constexpr (std::is_same_v<decltype(id), core::wrap> || std::is_same_v<decltype(id), core::bit2>)
+            return zip(moded(id), a, b);
+        else
+            return zip(w.app(w.annex(id), s), a, b);
+    };
+    auto umax = bw == 64 ? ~u64(0) : (u64(1) << bw) - 1;
+    auto smax = umax >> 1;
+    auto sel  = [&](const Def* c, const Def* t, const Def* f) -> const Def* {
+        return n ? w.call<vec::select>(Defs{c, f, t}) : w.select(c, t, f);
+    };
+    auto lanes = [&] {
+        return w.tuple(DefVec(*n, [&](size_t j) { return w.call(id, mode, Defs{x->proj(*n, j), y->proj(*n, j)}); }));
+    };
+    // `r ^ ((r ^ sat) & m)` with `m` all ones where `x op y` overflows signed, which `ovf` has in its sign bit.
+    auto ssat = [&](const Def* r, const Def* ovf) -> const Def* {
+        auto sat = op(core::bit2::xor_, op(core::shr::a, x, lit(bw - 1)), lit(smax));
+        auto m   = op(core::shr::a, ovf, lit(bw - 1));
+        return op(core::bit2::xor_, r, op(core::bit2::and_, op(core::bit2::xor_, r, sat), m));
+    };
+
+    switch (id) {
+        case core::wrap::add: {
+            auto r = op(core::wrap::add, x, y);
+            if (sign) return ssat(r, op(core::bit2::and_, op(core::bit2::xor_, x, r), op(core::bit2::xor_, y, r)));
+            if (n) return op(core::wrap::add, x, op(core::extrema::umin, y, op(core::bit2::xor_, x, lit(umax))));
+            return sel(w.call(core::icmp::ul, Defs{r, x}), lit(umax), r);
+        }
+        case core::wrap::sub: {
+            auto r = op(core::wrap::sub, x, y);
+            if (sign) return ssat(r, op(core::bit2::and_, op(core::bit2::xor_, x, y), op(core::bit2::xor_, x, r)));
+            if (n) return op(core::wrap::sub, op(core::extrema::umax, x, y), y);
+            return sel(w.call(core::icmp::ul, Defs{x, y}), lit(0), r);
+        }
+        case core::wrap::mul: {
+            if (n) return lanes();
+            if (bw == 64) blame->blame("native backend: no saturating `{}` on `{}`", blame, type).bail();
+            auto D    = w.lit_nat(Idx::bitwidth2size(2 * bw));
+            auto conv = sign ? core::conv::s : core::conv::u;
+            auto r    = w.call(core::wrap::mul, core::Mode::none, Defs{w.call(conv, D, x), w.call(conv, D, y)});
+            auto t    = r->type();
+            auto lo   = sign ? w.lit(t, Idx::bitwidth2size(2 * bw) - (smax + 1)) : nullptr;
+            auto hi   = w.lit(t, sign ? smax : umax);
+            auto cmp  = sign ? core::icmp::sg : core::icmp::ug;
+            r         = w.select(w.call(cmp, Defs{r, hi}), hi, r);
+            if (sign) r = w.select(w.call(core::icmp::sl, Defs{r, lo}), lo, r);
+            return w.call(core::conv::u, s, r);
+        }
+        case core::wrap::shl: {
+            if (n) return lanes();
+            auto r    = op(core::wrap::shl, x, y);
+            auto back = op(sign ? core::shr::a : core::shr::l, r, y);
+            auto sat  = sign ? op(core::bit2::xor_, op(core::shr::a, x, lit(bw - 1)), lit(smax)) : lit(umax);
+            return sel(w.call(core::icmp::ne, Defs{back, x}), sat, r);
+        }
+    }
+    std::unreachable();
+}
+
+const Def* Legalize::uniform_shift(const App* zip) {
+    auto& w = new_world();
+    auto f  = zip->decurry()->decurry()->arg();
+    auto n  = Lit::isa<u64>(zip->type()->arity());
+    if (!n || !target_->has_ivecs() || !is_ilanes(zip->type()) || vec::num_vecs(Axm::as<vec::mzip>(zip)) != 2)
+        return nullptr;
+    auto pack = zip->arg()->proj(2, 1)->isa<Pack>();
+    if (!pack) return nullptr;
+    auto shl = Axm::isa<core::wrap, 1>(f);
+    auto shr = Axm::isa<core::shr, 1>(f);
+    if (!(shl && shl.id() == core::wrap::shl) && !shr) return nullptr;
+    auto x     = rewrite(zip->arg()->proj(2, 0));
+    auto c     = rewrite(pack->body());
+    auto shift = [&](const Def* v) -> const Def* {
+        if (!v->type()->isa<Arr>()) return w.app(rewrite(f), w.tuple({v, c}));
+        if (shl) return w.call<vshl>(Defs{v, c});
+        return shr.id() == core::shr::a ? w.call<vsar>(Defs{v, c}) : w.call<vshr>(Defs{v, c});
+    };
+    auto cs = chunks(zip->type());
+    if (!cs && !target_->is_vec(zip->type())) return nullptr;
+    if (!cs) return shift(x);
+    return w.tuple(DefVec(cs->size(), [&](size_t k) { return shift(x->proj(cs->size(), k)); }));
+}
+
+bool Legalize::lanes_only(const App* load) {
+    if (!target_ || !target_->has_ivecs() || !is_ilanes(load->type()->proj(2, 1))) return false;
+    if (!uses_) uses_ = UseMap(old_world());
+    auto lane = [](Use u) { return u->isa<Extract>() && u.index() == 0 && Lit::isa(u->op(1)); };
+    for (auto u : uses_->uses(load))
+        if (auto ex = u->isa<Extract>(); ex && Lit::isa(ex->index()) == 1)
+            return std::ranges::all_of(uses_->uses(ex), lane);
+    return true;
+}
+
 const Def* Legalize::rewrite_imm_App(const App* app) {
     auto& w = new_world();
     if (Axm::isa<core::Ptr>(app)) return w.type_i64();
@@ -511,7 +621,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         auto [m, p] = load->args<2>();
         check_addr_space(app, a);
         auto mem = rewrite(m);
-        auto val = load_leaves(target_, mem, rewrite(p), rewrite(T), true);
+        auto val = load_leaves(target_, mem, rewrite(p), rewrite(T), !lanes_only(load));
         return w.tuple({mem, val});
     }
 
@@ -553,9 +663,43 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
             }
     }
 
+    // No backend has a scalar minimum or maximum of integers.
+    if (auto ex = Axm::isa<core::extrema>(app); ex && target_ && Idx::isa(app->type())) {
+        auto [x, y] = ex->args<2>([this](const Def* d) { return rewrite(d); });
+        auto less = ex.id() == core::extrema::smin || ex.id() == core::extrema::smax ? core::icmp::sl : core::icmp::ul;
+        auto min  = ex.id() == core::extrema::smin || ex.id() == core::extrema::umin;
+        auto lt   = w.call(less, Defs{x, y});
+        return min ? w.select(lt, x, y) : w.select(lt, y, x);
+    }
+
+    if (auto wrap = Axm::isa<core::wrap>(app); wrap && target_)
+        if (auto m = Lit::isa<core::Mode>(wrap->decurry()->decurry()->arg()); m && core::is_sat(*m)) {
+            auto [x, y] = wrap->args<2>();
+            return rewrite(desat(app, wrap.id(), *m, x, y));
+        }
+
     // No rule reads a mask yet, so zips that differ only in their masks become one.
     if (auto zip = Axm::isa<vec::mzip>(app); zip && target_) {
         if (auto p = predicate(zip)) return p;
+        if (auto wrap = Axm::isa<core::wrap, 1>(zip->decurry()->decurry()->arg()))
+            if (auto m = Lit::isa<core::Mode>(wrap->as<App>()->decurry()->arg()); m && core::is_sat(*m))
+                if (auto lb = isa_ilane(mach::lane(app->type()));
+                    lb && !target_->has_sat(wrap.id(), fe::has_flag(*m, core::Mode::ssat), *lb)) {
+                    auto [x, y] = zip->arg()->projs<2>();
+                    return rewrite(desat(app, wrap.id(), *m, x, y));
+                }
+        if (auto res = uniform_shift(zip)) return res;
+        // Lanes that no register holds as a vector, not even in part, are scalars.
+        if (auto n = Lit::isa<u64>(app->type()->arity());
+            n && !chunks(app->type()) && !target_->is_vec(app->type())
+            && (isa_ilane(mach::lane(app->type())) || is_flanes(app->type()))) {
+            auto& o = old_world();
+            auto f  = zip->decurry()->decurry()->arg();
+            auto ni = vec::num_vecs(zip);
+            return rewrite(o.tuple(DefVec(*n, [&](size_t j) {
+                return o.app(f, o.tuple(DefVec(ni, [&](size_t i) { return zip->arg()->proj(ni, i)->proj(*n, j); })));
+            })));
+        }
         auto f    = rewrite(zip->decurry()->decurry()->arg());
         auto vecs = rewrite(zip->arg());
         if (auto cs = chunks(app->type())) {
