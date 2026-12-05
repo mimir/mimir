@@ -1,0 +1,3 @@
+[skip:Prod]
+    // Both take out-parameters (a DefVec to append to, a position to advance), which nanobind passes by copy.
+    flatten unflatten

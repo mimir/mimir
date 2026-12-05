@@ -11,15 +11,6 @@ namespace mim::plug::mach {
 
 namespace {
 
-/// The values that @p x consists of, down to projections that do not split any further.
-void flatten(const Target& t, const Def* x, DefVec& res) {
-    if (auto n = t.num_values(x); n > 1)
-        for (size_t i = 0; i != n; ++i)
-            flatten(t, x->proj(n, i), res);
-    else
-        res.emplace_back(x);
-}
-
 /// The part of @p arg that a jump passes for @p e, if @p e is @p var or a projection of it.
 const Def* part(const Def* var, const Def* arg, const Def* e) {
     if (e == var) return arg;
@@ -198,7 +189,7 @@ void Close::visit(Lam* fun) {
         auto params = DefVec(n, [&](size_t i) { return lam->var(n, i); });
         auto parts  = DefVec();
         for (auto x : params)
-            flatten(t, x, parts);
+            Prod::flatten(parts, x, [&](const Def* d) { return t.num_values(d) > 1; });
         auto extra = DefVec(vs->begin(), vs->end());
         std::ranges::sort(extra, {}, &Def::gid);
         for (auto v : extra)

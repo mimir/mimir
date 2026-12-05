@@ -16,6 +16,8 @@ namespace mim::plug::mach {
 /// continuation; a call of a C function does the converse.
 /// A large aggregate goes by reference to a copy or, as a result, through a pointer that the caller passes first, if
 /// the Target's ABI does so.
+/// Any other function or continuation takes a parameter that needs several registers, such as a vector that
+/// mach::Legalize split, as one parameter per register, which liveness, spilling, and coloring see as values.
 class Abi : public RWPhase {
 public:
     Abi(World& world, flags_t annex, const Target& target)
@@ -34,6 +36,15 @@ private:
     const Def* rewrite_mut_Lam(Lam*) final;
     const Def* rewrite_imm_App(const App*) final;
 
+    /// Is @p def of the old World a C function or the return continuation of one?
+    static bool is_c(const Def* def);
+    /// Does a parameter of the rewritten @p type need several registers?
+    bool splits(const Def* type) const;
+    /// Appends the types of the registers that pass a value of the rewritten @p type to @p res.
+    void flatten(const Def* type, DefVec& res);
+    /// The values in the registers that pass the rewritten @p args.
+    DefVec flatten_vals(Defs args) const;
+
     /// How the C function @p lam passes its parameters, or none if it takes no aggregate.
     const std::vector<Pass>* plan(Lam* lam);
     /// How the C ABI passes the values @p types; @p ret if they are results.
@@ -50,10 +61,9 @@ private:
     /// The pieces of the values @p vals that the return continuation @p ret takes; @p sret is the pointer of a large
     /// result.
     DefVec ret_args(const Pass& ret, Defs vals, const Def* sret);
-    /// A continuation of the lowered type @p passes that rebuilds the values of the continuation @p k from their
-    /// pieces;
-    /// @p sret is the slot of a large result.
-    Lam* unwrap(const std::vector<Pass>& passes, const Def* k, const Def* sret);
+    /// A continuation of the lowered type @p passes that rebuilds the values of the continuation @p k, rewritten from
+    /// @p old_k, from their pieces; @p sret is the slot of a large result.
+    Lam* unwrap(const std::vector<Pass>& passes, const Def* old_k, const Def* k, const Def* sret);
 
     /// A return continuation of an external with its lowered successor, how it is passed, and the pointer of a large
     /// result.

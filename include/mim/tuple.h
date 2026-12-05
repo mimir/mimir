@@ -3,6 +3,7 @@
 #include <concepts>
 
 #include <algorithm>
+#include <functional>
 #include <span>
 
 #include "mim/def.h"
@@ -29,6 +30,15 @@ public:
     static const Def* cat(bool term, const Def* a, const Def* b);
     /// The spliced components themselves - for when you want to build something other than a Prod from them.
     static DefVec cat_projs(nat_t n, nat_t m, const Def* a, const Def* b);
+    ///@}
+
+    /// @name Flattening
+    ///@{
+    /// Appends the components of @p def, a term or a type, to @p ops, recursively splitting each one for which @p split
+    /// holds.
+    static void flatten(DefVec& ops, const Def* def, const std::function<bool(const Def*)>& split);
+    /// The Tuple of @p type that Prod::flatten split by @p split into @p ops, taken from @p i on.
+    static const Def* unflatten(const Def* type, Defs ops, size_t& i, const std::function<bool(const Def*)>& split);
     ///@}
 
     static constexpr size_t Num_Ops = std::dynamic_extent;

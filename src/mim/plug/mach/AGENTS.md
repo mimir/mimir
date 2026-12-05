@@ -57,6 +57,7 @@
   An external rebuilds an aggregate from its pieces through a `slot` and returns through its continuation's split; a call does the converse, and a large result goes through a hidden pointer (`Target::sret_first_arg`), a large argument by reference on AArch64 (`Target::big_by_reference`).
   The register phases thus only see scalars; a return passes several values per class (`Target::num_ret_regs`, `ret_locs`).
   A direct call of an external's return continuation is lowered in place: a wrapper continuation would be a join with an aggregate parameter, and a vector parameter there is one value that nothing built from its lanes.
+  Every other function and continuation takes a parameter that needs several registers, such as a vector that `legalize` split, as one parameter per register (`Prod::flatten`), and every call of it passes them so; the register phases and the emitter only look at a function's top-level parameters and a call's top-level arguments.
 - After `legalize`, no `core.Ptr` is left: pointers are `I64` and memory goes through `load`/`store`, which isel must replace (`Target::is_lowered`).
 - After `mach.close`, every join is closed over its values, and every other block has a single predecessor and is nested in it, so liveness is one sweep over each tree of nested blocks; don't build analyses that propagate values across jumps.
   `mach.close` is the one place that computes liveness to a fixed point; a later phase that adds blocks must keep them closed or give them a single predecessor.

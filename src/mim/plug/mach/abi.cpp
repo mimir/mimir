@@ -32,6 +32,42 @@ size_t sret_pos(Defs types) {
 } // namespace
 
 /*
+ * Flatten
+ */
+
+bool Abi::is_c(const Def* def) {
+    if (auto ex = def->isa<Extract>()) def = ex->tuple();
+    if (auto var = def->isa<Var>()) def = var->binder();
+    auto lam = def->isa_mut<Lam>();
+    return lam && (lam->is_external() || !lam->is_set());
+}
+
+bool Abi::splits(const Def* type) const {
+    if (target_.is_vec(type) || !(type->isa<Sigma>() || type->isa<Arr>()) || type->num_tprojs() < 2) return false;
+    return std::ranges::all_of(type->tprojs(), [this](const Def* t) {
+        return splits(t) || Idx::isa(t) || math::isa_f(t) || target_.is_vec(t) || isa_pred(t);
+    });
+}
+
+void Abi::flatten(const Def* type, DefVec& res) {
+    if (auto cn = Pi::isa_cn(type)) {
+        auto dom = DefVec();
+        for (auto t : cn->doms())
+            flatten(t, dom);
+        res.emplace_back(new_world().cn(dom));
+    } else {
+        Prod::flatten(res, type, [this](const Def* t) { return splits(t); });
+    }
+}
+
+DefVec Abi::flatten_vals(Defs args) const {
+    auto res = DefVec();
+    for (auto a : args)
+        Prod::flatten(res, a, [this](const Def* v) { return splits(v->type()); });
+    return res;
+}
+
+/*
  * Plan
  */
 
@@ -153,7 +189,7 @@ DefVec Abi::ret_args(const Pass& ret, Defs vals, const Def* sret) {
     return res;
 }
 
-Lam* Abi::unwrap(const std::vector<Pass>& passes, const Def* k, const Def* sret) {
+Lam* Abi::unwrap(const std::vector<Pass>& passes, const Def* old_k, const Def* k, const Def* sret) {
     auto& w    = new_world();
     auto types = lower(passes);
     auto kw    = w.mut_con(types);
@@ -177,14 +213,30 @@ Lam* Abi::unwrap(const std::vector<Pass>& passes, const Def* k, const Def* sret)
         }
     }
     vals[mem] = m;
-    return kw->set(false, w.app(k, w.tuple(vals)));
+    return kw->set(false, w.app(k, w.tuple(is_c(old_k) ? vals : flatten_vals(vals))));
 }
 
 const Def* Abi::rewrite_mut_Lam(Lam* old) {
+    auto& w     = new_world();
     auto passes = plan(old);
-    if (!passes) return RWPhase::rewrite_mut_Lam(old);
+    if (!passes) {
+        auto cn = is_c(old) ? nullptr : Pi::isa_cn(rewrite(old->type()));
+        if (!cn) return RWPhase::rewrite_mut_Lam(old);
+        auto doms  = cn->doms();
+        auto types = DefVec();
+        for (auto t : doms)
+            flatten(t, types);
+        if (std::ranges::equal(types, doms)) return RWPhase::rewrite_mut_Lam(old);
+        auto lam   = w.mut_lam(w.cn(types))->set(old->dbg_key());
+        auto vars  = lam->vars(types.size());
+        auto i     = size_t(0);
+        auto split = [this](const Def* t) { return splits(t); };
+        map(old, lam);
+        map(old->var(),
+            w.tuple(DefVec(doms.size(), [&](size_t j) { return Prod::unflatten(doms[j], vars, i, split); })));
+        return rewrite_stub(old, lam);
+    }
 
-    auto& w    = new_world();
     auto types = lower(*passes);
     auto fun   = w.mut_lam(w.cn(types))->set(old->dbg_key());
     map(old, fun);
@@ -234,11 +286,19 @@ const Def* Abi::rewrite_imm_App(const App* app) {
         return w.app(r->ret, w.tuple(ret_args(*r->pass, old, r->sret)));
     }
 
+    auto& w     = new_world();
     auto lam    = app->callee()->isa_mut<Lam>();
     auto passes = lam ? plan(lam) : nullptr;
-    if (!passes) return RWPhase::rewrite_imm_App(app);
+    if (!passes) {
+        auto cn = Pi::isa_cn(app->callee_type());
+        if (!cn || is_c(app->callee())) return RWPhase::rewrite_imm_App(app);
+        auto n    = cn->num_doms();
+        auto args = DefVec(n, [&](size_t i) { return rewrite(app->arg()->proj(n, i)); });
+        auto flat = flatten_vals(args);
+        if (std::ranges::equal(flat, args)) return RWPhase::rewrite_imm_App(app);
+        return w.app(rewrite(app->callee()), w.tuple(flat));
+    }
 
-    auto& w     = new_world();
     auto callee = rewrite(lam);
     auto n      = passes->size();
     auto old    = DefVec(n, [&](size_t i) { return rewrite(app->arg()->proj(n, i)); });
@@ -270,7 +330,7 @@ const Def* Abi::rewrite_imm_App(const App* app) {
                 args.emplace_back(s);
                 break;
             }
-            case Pass::Ret: args.emplace_back(unwrap(p.ret, old[i], sret)); break;
+            case Pass::Ret: args.emplace_back(unwrap(p.ret, app->arg()->proj(n, i), old[i], sret)); break;
             default: std::unreachable();
         }
     }
