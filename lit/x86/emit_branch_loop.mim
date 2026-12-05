@@ -7,10 +7,13 @@
 // RUN: %t.x86; test $? -eq 0
 
 // Where neither target of a branch comes next, it branches into the deeper loop and jumps to the exit.
-// CHECK:      [[LBL]]take_state_0_to_state_0{{.*}}:
-// CHECK:      cmpq
-// CHECK-NEXT: jne [[LBL]]not_end_state_0
-// CHECK-NEXT: jmp [[LBL]]match_regex_cont
+// CHECK:      jmp [[LBL]][[HEAD:[a-z_0-9]+]]
+// CHECK-NEXT: [[LBL]][[BODY:[a-z_0-9]+]]:
+// CHECK:      [[LBL]][[EXIT:[a-z_]*cont_[0-9]+]]:
+// CHECK:      [[LBL]][[HEAD]]:
+// CHECK-NEXT: cmpq
+// CHECK-NEXT: jne [[LBL]][[BODY]]{{$}}
+// CHECK-NEXT: jmp [[LBL]][[EXIT]]{{$}}
 
 plugin mem;
 plugin core;

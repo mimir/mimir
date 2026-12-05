@@ -6,6 +6,7 @@
   Spell the expected side without the axioms under test, or it re-normalizes and the check passes vacuously.
 - Top-level Lams dump in no portable order: use `CHECK-DAG` across Lams and tie a body to its header with a captured name, not `CHECK-NEXT`.
   The `eta_` prefix exists only in Debug builds: match it as `{{(eta_)?}}`.
+  Likewise, names that phases or normalizers give generated Defs (e.g. regex's `take_state_*`) are Debug-only; capture such labels in assembly checks instead of matching them by name.
 - `(! %mim …)` inverts valgrind's exit code too; a diagnostic test that must exit 0 follows `lit/error/warn_decl_arg.mim`.
 - Never write output to `/dev/null` (hangs Windows CI); use `-` as in `lit/annex.mim`.
 - A test's `main` returns at most 255 (mask a hash with `and 255`): Windows keeps all 32 bits of an exit code, and MSYS bash reports one that looks like an NTSTATUS error as 127.
