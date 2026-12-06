@@ -27,7 +27,7 @@ constexpr std::array<size_t, 6> Arg_Regs = {
 };
 // clang-format on
 constexpr std::array<bool, Num_Regs> Caller_Saved = {1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0};
-constexpr bool reserved(size_t r) { return r == encoding(reg::rsp) || r == encoding(reg::rbp); }
+constexpr bool reserved(size_t r) { return r == encoding(reg::rsp); }
 
 inline bool fits_i32(s64 x) { return INT32_MIN <= x && x <= INT32_MAX; }
 

@@ -22,8 +22,6 @@ extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
 
 // `f` is known: `x` arrives where `f` computes on it, and `a` lives across both calls in a register `f` leaves alone.
 // CHECK: [[F:f_[0-9]+]]:
-// CHECK-NEXT: pushq %rbp
-// CHECK-NEXT: movq %rsp, %rbp
 // CHECK-NEXT: imull $3, %eax
 // CHECK-LABEL: main:
 // CHECK-NOT: {{%rbx|%r12|%r13|%r14|%r15}}

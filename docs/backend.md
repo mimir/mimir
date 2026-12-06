@@ -64,12 +64,9 @@ extern fun f(a b: I64): I64 = return ((a + b) * 3I64);
 
 ```
 f:
-	pushq %rbp
-	movq %rsp, %rbp
 	movq %rdi, %rax
 	addq %rsi, %rax
-	imulq $3, %rax
-	leave
+	imulq $3, %rax, %rax
 	ret
 ```
 
@@ -454,7 +451,7 @@ There is no copy instruction: a live-range split is a jump, and a jump is a para
 
 The last step builds one PBQP per function and register class, following Buchwald, Zwinkau, Bersch, *SSA-based Register Allocation with PBQP* (CC 2011):
 
-- Each value is a node with one option per register; reserved registers (`rsp`, `rbp`, `x16`–`x18`, `x29`, `x30`) cost ∞, callee-saved ones a little.
+- Each value is a node with one option per register; reserved registers (`rsp`, `x16`–`x18`, `x29`, `x30`) cost ∞, callee-saved ones a little.
 - Interfering values get ∞ on the diagonal, a two-address result and its tied operand ∞ off it.
 - Fixed operands and results are precolored, clobbers and values live across a call cost ∞ on the affected registers.
 - Copies are preferences: a jump argument and its parameter, an entry parameter and its ABI argument register (a known function has none), a call argument and its callee's parameter register, a returned value and the result register.
@@ -521,7 +518,10 @@ The condition flags (`EFLAGS` on x86, `NZCV` on AArch64) are a value like any ot
 - **Blocks** are laid out by chasing each block's last jump, so a block falls through to its successor where possible.
 - **Jumps, calls, returns, and the entry are parallel copies**, which is where SSA destruction happens: spill slots first, then register moves in dependency order, breaking cycles with `xchg` (x86) or a scratch register (AArch64), then immediates.
   A call copies its arguments into the ABI registers or a known callee's parameter registers, and its return continuation's parameter out of the result register.
-- **The frame** holds the callee-saved registers in use, one slot per `mach.Spill` value, and the `mach.slot` areas, keeping the stack 16-byte aligned at calls.
+- **The frame** holds the callee-saved registers in use, the spill slots, and the `mach.slot` areas, keeping the stack 16-byte aligned at calls.
+  Spilled values that do not interfere share slots, and a vector of 16, 32, or 64 bytes gets a slot aligned to its size.
+  x86 addresses the frame from `rsp` without a frame pointer, keeps a leaf's slots in the red zone, and realigns `rsp` with `andq` for a wider slot.
+  AArch64 builds the frame record of `x29` and `x30` only in a function that calls.
 - **Flags** are emitted where scheduling and spilling placed the comparison; see [Flags](#backend_flags).
 - **Float literals** come from a `.rodata` constant pool (x86) or an `fmov` immediate or a general-purpose register (AArch64).
 
@@ -531,7 +531,7 @@ The condition flags (`EFLAGS` on x86, `NZCV` on AArch64) are a value like any ot
 | - | ----- | ----- |
 | ABI | System V | AAPCS64; Mach-O syntax on Apple hosts |
 | Assembly | GAS, AT&T syntax | GAS |
-| Registers | 14 general-purpose (`rsp`, `rbp` reserved), 16 XMM, all caller-saved | 26 general-purpose (`x16`–`x18`, `x29`, `x30` reserved), `d0`–`d30` (`d31` reserved) |
+| Registers | 15 general-purpose (`rsp` reserved), 16 XMM, all caller-saved | 26 general-purpose (`x16`–`x18`, `x29`, `x30` reserved), `d0`–`d30` (`d31` reserved) |
 | Operand form | two-address, so the constraint step ties results | three-address, so no constraints |
 | Immediates | chosen by isel per use (`Imm`, `x86.mov`) | chosen by isel per use (`Imm`, `arm.mov` as `movz`/`movn`/`movk`) |
 | Address modes | `Base`/`Index` non-terminals, folded loads (`rm`, `mr`) | `[xN]` and `[sp, #off]` only |

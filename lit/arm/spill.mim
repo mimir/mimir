@@ -25,5 +25,5 @@ extern con sum (m: mem.M 0, n: I32, return: Cn [mem.M 0, I32]) =
 // A memory φ is a parallel copy between slots through the stack.
 // CHECK: str x16, [sp, #-16]!
 // CHECK: ldr x16, [sp], #16
-// CHECK: ldp x29, x30, [sp], #16
+// CHECK: add sp, sp, #{{[0-9]+}}
 // CHECK-NEXT: ret

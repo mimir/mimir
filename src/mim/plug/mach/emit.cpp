@@ -1,5 +1,6 @@
 #include "mim/plug/mach/emit.h"
 
+#include <bit>
 #include <ranges>
 
 #include "mim/plug/mach/liveness.h"
@@ -8,8 +9,11 @@ namespace mim::plug::mach {
 
 namespace {
 
-/// Groups the spilled values that may share a slot: a memory φ joins its argument unless their groups interfere.
-fe::Vector<DefVec> slot_groups(const Target& target, const Liveness& live) {
+/// Assigns each spilled value its first slot and yields how many slots they take and the widest alignment in bytes.
+/// A memory φ shares its argument's slot unless their groups interfere.
+/// Groups take the lowest free slots in definition order, which is optimal on the chordal graph of single-slot values.
+/// A group of 2, 4, or 8 slots starts at a multiple of its size.
+std::tuple<DefMap<size_t>, size_t, size_t> spill_slots(const Target& target, const Liveness& live) {
     auto keep      = [&](const Def* v) { return target.cls(v) == Target::Stack; };
     auto interfere = DefMap<DefSet>();
     for (const auto& block : live.blocks())
@@ -42,11 +46,11 @@ fe::Vector<DefVec> slot_groups(const Target& target, const Liveness& live) {
     };
 
     for (const auto& block : live.blocks()) {
+        for (auto x : block.params)
+            if (keep(x)) find(x);
         for (auto insn : block.insns)
             for (auto d : live.defs(insn))
                 if (keep(d)) find(d);
-        for (auto x : block.params)
-            if (keep(x)) find(x);
         auto term = block.lam->body()->as<App>();
         for_each_succ(term, [&](Lam* s) {
             auto n = s->num_vars();
@@ -56,10 +60,35 @@ fe::Vector<DefVec> slot_groups(const Target& target, const Liveness& live) {
         });
     }
 
-    auto res = fe::Vector<DefVec>();
-    for (auto v : order)
-        if (auto ms = fe::lookup(members, v)) res.emplace_back(std::move(*ms));
-    return res;
+    auto slots   = DefMap<size_t>();
+    size_t num   = 0;
+    size_t align = 16;
+    auto used    = fe::Vector<std::pair<size_t, size_t>>();
+    for (auto v : order) {
+        auto ms = fe::lookup(members, v);
+        if (!ms) continue;
+        size_t size = 0;
+        used.clear();
+        for (auto x : *ms) {
+            size = std::max(size, mach::num_slots(x->type()));
+            if (auto is = fe::lookup(interfere, x))
+                for (auto y : *is)
+                    if (auto first = fe::lookup(slots, y))
+                        used.emplace_back(*first, *first + mach::num_slots(y->type()));
+        }
+        auto al = std::has_single_bit(size) ? size : 1;
+        align   = std::max(align, 8 * al);
+        std::ranges::sort(used);
+        size_t first = 0;
+        for (auto [b, e] : used) {
+            if (first + size <= b) break;
+            if (first < e) first = size_t(fe::pad(e, al));
+        }
+        for (auto x : *ms)
+            slots[x] = first;
+        num = std::max(num, first + size);
+    }
+    return {std::move(slots), num, align};
 }
 
 void collect(const Def* def, DefSet& done, DefMap<size_t>& regs) {
@@ -219,8 +248,7 @@ void Emitter::insn(const App* app) {
         if (Axm::isa<mach::reload, 1>(f))
             return reload(Reg{def_reg(res), target_.cls(res)}, res->type(), spill_slot(app->arg()));
     } else if (Axm::isa<slot>(app)) {
-        auto first = alloc_slots(nat(app->callee()->as<App>()->arg()));
-        return slot_addr(def_reg(app->proj(2, 1)), first, num_slots_ - first);
+        return slot_addr(def_reg(app->proj(2, 1)), fe::assert_lookup(areas_, app));
     }
 
     auto c = target_.constraint(app);
@@ -294,15 +322,18 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
 }
 
 void Emitter::run(bool global) {
-    auto live = Liveness(target_, fun_);
-    live_     = &live;
-    for (const auto& group : slot_groups(target_, live)) {
-        size_t n = 0;
-        for (auto v : group) {
-            slots_[v] = num_slots_;
-            n         = std::max(n, mach::num_slots(v->type()));
+    auto live                                 = Liveness(target_, fun_);
+    live_                                     = &live;
+    std::tie(slots_, num_slots_, slot_align_) = spill_slots(target_, live);
+    for (const auto& b : live.blocks()) {
+        for (auto insn : b.insns) {
+            if (!Axm::isa<slot>(insn)) continue;
+            auto n = size_t((nat(insn->callee()->as<App>()->arg()) + 7) / 8);
+            if (n > 1) num_slots_ = size_t(fe::pad(num_slots_, 2));
+            areas_[insn] = num_slots_;
+            num_slots_ += n;
         }
-        num_slots_ += n;
+        if (Lam::isa_mut_returning(b.lam->body()->as<App>()->callee())) calls_ = true;
     }
 
     regs_ = collect(live);
