@@ -383,6 +383,8 @@ const Def* LowerIndex::rewrite_imm_App(const App* app) {
             map(f_lam->var(), idx_map_lam->var(2, 1));
             for (size_t i = 0; i != f_lam->num_vars(); ++i)
                 map(f_lam->var(f_lam->num_vars(), i), idx_map_lam->var(2, 1)->proj(f_lam->num_vars(), i));
+            // FIXME: a closed Lam that f_lam calls (filter ff) is rewritten only once, under this mem_.
+            // A division in it then leaks this mem_ into every other caller, which is open over it.
             mem_ = idx_map_lam->var(2, 0);
 
             auto n           = sin->num_projs();
