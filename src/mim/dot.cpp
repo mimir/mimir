@@ -47,10 +47,11 @@ constexpr auto DARK_FG = "#c9d1d9";
 
 class Dot {
 public:
-    Dot(std::ostream& ostream, DotConfig cfg, const Def* root = nullptr)
+    Dot(std::ostream& ostream, DotConfig cfg, const Def* root, const Nest* nest)
         : os_(ostream)
         , cfg_(cfg)
-        , root_(root) {}
+        , root_(root)
+        , nest_(nest) {}
 
     void prologue() {
         std::println(os_, "{}digraph {{", tab_);
@@ -59,18 +60,21 @@ public:
         if (cfg_.dark) {
             std::println(os_, "{}bgcolor=\"transparent\";", tab_);
             std::println(os_, "{}edge [color=\"{}\"];", tab_, DARK_FG);
+            std::println(os_, "{}node [fontcolor=\"{}\"];", tab_, DARK_FG);
         }
         std::println(os_, "{}ordering=out;", tab_);
-        std::println(os_, "{}splines=ortho;", tab_);
         std::println(os_, "{}newrank=true;", tab_);
         std::println(os_, "{}margin=0;", tab_);
-        // inline mode is meant for small graphs, so we tighten the spacing.
-        std::println(os_, "{}nodesep={};", tab_, cfg_.inline_consts ? "0.25" : "0.6");
-        std::println(os_, "{}ranksep={};", tab_, cfg_.inline_consts ? "0.4" : "1.2");
-        std::println(os_, "{}node [shape=box,style=filled,fontname=\"monospace\"];", tab_);
+        std::println(os_, "{}nodesep=0.3;", tab_);
+        std::println(os_, "{}ranksep=0.4;", tab_);
+        std::println(
+            os_, "{}node [shape=box,style=\"filled,rounded\",fontname=\"monospace\",fontsize=11,margin=\"0.08,0.04\"];",
+            tab_);
+        std::println(os_, "{}edge [arrowsize=0.6];", tab_);
     }
 
     void epilogue() {
+        if (nest_) cluster(nest_->root());
         --tab_;
         std::println(os_, "{}}}", tab_);
     }
@@ -81,137 +85,168 @@ public:
         epilogue();
     }
 
-    /// Emits a single node with id @p nid for @p def.
-    /// The same @p def may be emitted under several ids when inline_ duplicates shared leaves.
-    void emit_node(std::string_view nid, const Def* def) {
-        std::print(os_, "{}{}[", tab_, nid);
-
-        if (def->isa_mut())
-            if (def == root_)
-                std::print(os_, "style=\"filled,diagonals,bold\",");
-            else
-                std::print(os_, "style=\"filled,diagonals\",penwidth=2,");
-        else if (def == root_)
-            std::print(os_, "style=\"filled,bold\",");
-
-        label(def);
-        color(def);
-        // Pin closed defs to the top row.
-        // In inline mode only mutables are pinned, so shared leaves flow next to their users instead of piling up in a
-        // detached row.
-        if (def->is_closed() && (!cfg_.inline_consts || def->isa_mut())) std::print(os_, "rank=min,");
-        tooltip(def);
-        std::println(os_, "];");
-    }
-
     void recurse(const Def* def, int max) {
         if (max == 0 || !done_.emplace(def).second) return;
 
-        emit_node(std::format("_{}", def->gid()), def);
+        auto [fill, line] = colors(def);
+        std::print(os_, "{}_{}[", tab_, def->gid());
+        if (def->isa_mut() && !cfg_.lean_labels) {
+            std::print(os_, "shape=plain,");
+        } else {
+            std::print(os_, "fillcolor=\"{}\",color=\"{}\",", fill, line);
+            if (def->isa_mut()) std::print(os_, "peripheries=2,");
+            if (def == root_) std::print(os_, "penwidth=2.5,");
+        }
+        label(def, line, fill);
+        if (def->isa_mut() && def->is_closed()) std::print(os_, "rank=min,");
+        tooltip(def);
+        std::println(os_, "];");
+        if (nest_) place(def);
 
-        if (def->is_set()) {
-            for (size_t i = 0, e = def->num_ops(); i != e; ++i) {
-                auto op = def->op(i);
-                // By default hide a Lam::filter() that still carries its kind's default: continuations default to ff,
-                // direct-style functions to tt.
-                if (!cfg_.default_filter && i == 0)
-                    if (auto lam = def->isa<Lam>();
-                        lam && lam->filter() == (Lam::isa_cn(lam) ? lam->world().lit_ff() : lam->world().lit_tt()))
-                        continue;
-
-                // Literals and axioms are heavily shared, so by default we detach their edges (invisible and
-                // non-constraining) to keep the layout readable. With inline_ we instead duplicate such a leaf per use:
-                // each reference gets its own local node, which avoids a star of long shared edges - handy for small
-                // graphs.
-                if (cfg_.inline_consts && (op->isa<Lit>() || op->isa<Axm>())) {
-                    auto dup = std::format("_{}_{}", def->gid(), i);
-                    emit_node(dup, op);
-                    std::println(os_, "{}{} -> {};", tab_, tail(def, i), dup);
-                    type_edge(dup, op, max - 1);
-                } else {
-                    recurse(op, max - 1);
-                    bool detach
-                        = !cfg_.inline_consts && (op->isa<Lit>() || op->isa<Axm>() || op->isa<Nat>() || op->isa<Idx>());
-                    if (detach) {
-                        // Detached edges are transparent by default to keep the layout readable (xdot still
-                        // highlights them on hover). With show_hidden we render them statically in a subtle gray.
-                        auto edge_color = cfg_.show_hidden ? "gray" : "#00000000";
-                        std::println(os_, "{}{} -> _{}[color=\"{}\",constraint=false];", tab_, tail(def, i), op->gid(),
-                                     edge_color);
-                    } else
-                        std::println(os_, "{}{} -> _{};", tab_, tail(def, i), op->gid());
-                }
-            }
+        for (size_t i = 0, e = num_ops(def); i != e; ++i) {
+            auto op = def->op(i);
+            if (hidden(def, i) || embed(op)) continue;
+            recurse(op, max - 1);
+            // Leaves are heavily shared, so a lean label detaches their edges to keep the layout readable.
+            if (leaf(op))
+                detached(tail(def, i), op);
+            else
+                std::println(os_, "{}{} -> _{};", tab_, tail(def, i), op->gid());
         }
 
         if (auto var = def->isa<Var>()) {
             recurse(var->binder(), max - 1);
-            std::println(os_, "{}_{} -> _{}[color=\"{}\",constraint=false];", tab_, def->gid(), var->binder()->gid(),
-                         cfg_.show_hidden ? "gray" : "#00000000");
+            detached(std::format("_{}", def->gid()), var->binder(), "style=dotted,");
         }
 
-        type_edge(std::format("_{}", def->gid()), def, max - 1);
-    }
-
-    /// Recurses into @p def's Def::type() and wires a type edge from node @p nid to it if DotConfig::follow_types.
-    /// Shared by the normal and the inline_consts duplication path so both honor follow_types uniformly.
-    void type_edge(std::string_view nid, const Def* def, int max) {
-        if (auto t = def->type(); t && cfg_.follow_types) {
-            recurse(t, max);
-            auto edge_color = cfg_.show_hidden ? "gray" : "#00000000";
-            std::println(os_, "{}{} -> _{}[color=\"{}\",constraint=false,style=dashed];", tab_, nid, t->gid(),
-                         edge_color);
+        if (auto t = def->type(); t && cfg_.follow_types && !embed(t)) {
+            recurse(t, max - 1);
+            detached(std::format("_{}", def->gid()), t, "style=dashed,");
         }
     }
 
-    /// One port per op, so an edge docks under the very op it stands for.
-    void label(const Def* def) {
+private:
+    void detached(std::string_view from, const Def* to, std::string_view style = {}) {
+        std::println(os_, "{}{} -> _{}[color=\"{}\",{}constraint=false];", tab_, from, to->gid(),
+                     cfg_.show_hidden ? "gray" : "#00000000", style);
+    }
+
+    /// Graphviz puts a node already defined into each cluster that mentions it, so clustering adds no more than this.
+    void place(const Def* def) {
+        auto mut  = def->isa_mut();
+        auto node = mut ? (*nest_)[mut] : nullptr;
+        if (!node) node = nest_->inest(def);
+        members_[node].emplace_back(def);
+        for (auto n = node; n && populated_.emplace(n).second; n = n->inest()) {}
+    }
+
+    void cluster(const Nest::Node* node, bool framed = false) {
+        if (!populated_.contains(node)) return;
+        auto i   = members_.find(node);
+        auto num = i == members_.end() ? 0 : i->second.size();
+        auto box = node->mut() && (num > 1 || std::ranges::any_of(node->children().nodes(), [&](auto n) {
+                                       return populated_.contains(n);
+                                   }));
+        if (box) {
+            std::println(os_, "{}subgraph cluster_{} {{", tab_, node->mut()->gid());
+            ++tab_;
+            std::println(os_, "{}style=\"rounded,dashed\";color=\"{}\";label=\"\";", tab_, dim());
+        }
+        // Outside of every frame, a mention changes nothing.
+        if (num != 0 && (framed || box))
+            for (auto def : i->second)
+                std::println(os_, "{}_{};", tab_, def->gid());
+        for (const auto& scc : node->topo())
+            for (auto child : *scc)
+                cluster(child, framed || box);
+        if (box) {
+            --tab_;
+            std::println(os_, "{}}}", tab_);
+        }
+    }
+
+    static size_t num_ops(const Def* def) { return def->is_set() ? def->num_ops() : 0; }
+
+    /// Literals, axioms, and other op-less immutables carry no structure worth an edge.
+    static bool leaf(const Def* def) { return !def->isa_mut() && !def->isa<Var>() && def->num_ops() == 0; }
+
+    /// A leaf is printed into the operand cell it occupies.
+    bool embed(const Def* def) const { return !cfg_.lean_labels && leaf(def); }
+
+    /// By default hide a Lam::filter() that still carries its kind's default: `ff` for continuations, `tt` otherwise.
+    bool hidden(const Def* def, size_t i) const {
+        if (auto lam = def->isa<Lam>(); lam && i == 0 && !cfg_.default_filter)
+            return lam->filter() == (Lam::isa_cn(lam) ? lam->world().lit_ff() : lam->world().lit_tt());
+        return false;
+    }
+
+    std::string caption(const Def* def) const {
+        auto res = leaf(def) ? std::format("{}", def) : std::string(def->node_name());
+        if (auto t = def->type(); t && cfg_.follow_types && embed(t)) res += std::format(": {}", t);
+        return res;
+    }
+
+    /// Leaves don't own their names: a hash-consed `2` is called after whichever binding first made it.
+    std::string subtitle(const Def* def) const { return leaf(def) ? std::string() : def->unique_name(); }
+
+    void label(const Def* def, std::string_view line, std::string_view fill) {
+        auto cap = caption(def);
+        auto sub = subtitle(def);
         if (cfg_.lean_labels) {
-            std::print(os_, "label=\"{}\",", quote(std::format("{} {}", caption(def), def->unique_name())));
+            std::print(os_, "label=\"{}\",", quote(sub.empty() ? cap : std::format("{} {}", cap, sub)));
             return;
         }
 
-        auto n = def->is_set() ? def->num_ops() : size_t(0);
-        if (n > 0) {
-            std::print(os_, "label=<<table border=\"0\" cellspacing=\"0\" cellpadding=\"0\"><tr><td colspan=\"{}\">",
-                       n);
-            emit_name(def);
-            std::print(os_, "</td></tr><tr>");
-            for (size_t i = 0; i < n; ++i)
-                std::print(os_, "<td port=\"{}\" height=\"1\" width=\"8\"></td>", i);
-            std::print(os_, "</tr></table>>,");
-        } else {
-            std::print(os_, "label=<");
-            emit_name(def);
-            std::print(os_, ">,");
+        std::string cells;
+        size_t n = 0;
+        for (size_t i = 0, e = num_ops(def); i != e; ++i) {
+            if (hidden(def, i)) continue;
+            ++n;
+            auto op      = def->op(i);
+            auto content = embed(op) ? std::format("<font point-size=\"9\">{}</font>", html(std::format("{}", op)))
+                                     : std::format("<font color=\"{}\">•</font>", dim());
+            cells += std::format("<td port=\"{}\" sides=\"t\">{}</td>", i, content);
         }
+
+        auto mut   = def->isa_mut();
+        auto title = std::format("<b>{}</b>", html(cap));
+        if (!sub.empty())
+            title += std::format(" <font point-size=\"8\"{}>{}</font>", mut ? "" : std::format(" color=\"{}\"", dim()),
+                                 html(sub));
+        // A mutable binds a Var, so it gets a title bar like a scope.
+        if (mut)
+            std::print(os_,
+                       "label=<<table border=\"{}\" style=\"rounded\" color=\"{}\" bgcolor=\"{}\" cellborder=\"1\" "
+                       "cellspacing=\"2\" cellpadding=\"1\"><tr><td colspan=\"{}\" border=\"0\" style=\"rounded\" "
+                       "bgcolor=\"{}\"><font color=\"{}\">{}</font></td></tr>",
+                       def == root_ ? 3 : 1, line, fill, std::max(n, size_t(1)), line, cfg_.dark ? "#0d1117" : "white",
+                       title);
+        else
+            std::print(os_,
+                       "label=<<table border=\"0\" color=\"{}\" cellborder=\"1\" cellspacing=\"2\" "
+                       "cellpadding=\"1\"><tr><td colspan=\"{}\" border=\"0\">{}</td></tr>",
+                       dim(), std::max(n, size_t(1)), title);
+        if (!cells.empty()) std::print(os_, "<tr>{}</tr>", cells);
+        std::print(os_, "</table>>,");
     }
 
-    /// A Lit shows its value where every other Def shows its node name.
-    std::string caption(const Def* def) {
-        auto lit = def->isa<Lit>();
-        return lit ? std::format("{}", lit) : std::string(def->node_name());
+    const char* dim() const { return cfg_.dark ? "#8b949e" : "#57606a"; }
+
+    std::string tail(const Def* def, size_t i) const {
+        return cfg_.lean_labels ? std::format("_{}", def->gid()) : std::format("_{}:{}:s", def->gid(), i);
     }
 
-    void emit_name(const Def* def) {
-        std::print(os_, "{}<br/><font point-size=\"9\">{}</font>", html(caption(def)), html(def->unique_name()));
-    }
-
-    /// Without the port cells of a full label there is nothing to dock at but the node itself.
-    std::string tail(const Def* def, size_t i) {
-        return cfg_.lean_labels ? std::format("_{}", def->gid()) : std::format("_{}:{}", def->gid(), i);
-    }
-
-    void color(const Def* def) {
+    std::pair<std::string, std::string> colors(const Def* def) const {
         float hue;
         // clang-format off
         if      (def->is_form())  hue = 0.60f; // blue   - type formation
         else if (def->is_intro()) hue = 0.35f; // green  - introduction
         else if (def->is_elim())  hue = 0.00f; // red    - elimination
-        else if (def->is_meta())  hue = 0.15f; // yellow - universe/meta
+        else if (def->is_meta())  hue = 0.13f; // yellow - universe/meta
         else                      hue = 0.80f; // purple - Hole
         // clang-format on
-        std::print(os_, "fillcolor=\"{} 0.5 0.75\",", hue);
+        if (cfg_.dark) return {std::format("{} 0.55 0.32", hue), std::format("{} 0.45 0.75", hue)};
+        return {std::format("{} 0.18 1", hue), std::format("{} 0.6 0.55", hue)};
     }
 
     /// A tooltip is plain text - markup would show up verbatim in xdot and in the browser alike.
@@ -241,10 +276,12 @@ public:
         std::print(os_, "tooltip=\"{}\",", quote(s));
     }
 
-private:
     std::ostream& os_;
     DotConfig cfg_;
     const Def* root_;
+    const Nest* nest_;
+    GIDMap<const Nest::Node*, DefVec> members_;
+    GIDSet<const Nest::Node*> populated_;
     fe::Tab tab_ = fe::Tab::spaces();
     DefSet done_;
 };
@@ -258,14 +295,20 @@ void dot_to(const T& t, const char* file, DotConfig cfg) {
 
 } // namespace
 
-void Def::dot(std::ostream& ostream, DotConfig cfg) const { Dot(ostream, cfg, this).run(this, cfg.max); }
+void Def::dot(std::ostream& ostream, DotConfig cfg) const {
+    auto mut  = cfg.no_nest ? nullptr : isa_mut();
+    auto nest = mut ? std::make_optional<Nest>(mut, Nest::Place::Early) : std::nullopt;
+    Dot(ostream, cfg, this, nest ? &*nest : nullptr).run(this, cfg.max);
+}
 
 void Def::dot(const char* file, DotConfig cfg) const { dot_to(*this, file, cfg); }
 
 void World::dot(const char* file, DotConfig cfg) const { dot_to(*this, file, cfg); }
 
 void World::dot(std::ostream& os, DotConfig cfg) const {
-    Dot dot(os, cfg);
+    // Computing the Nest up front means a broken World fails before any output, not halfway through it.
+    auto nest = cfg.no_nest ? std::nullopt : std::make_optional<Nest>(const_cast<World&>(*this), Nest::Place::Early);
+    Dot dot(os, cfg, nullptr, nest ? &*nest : nullptr);
     dot.prologue();
     for (auto external : externals().muts())
         dot.recurse(external, cfg.max);
