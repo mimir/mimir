@@ -46,7 +46,8 @@ Since both backends register the same target-independent machinery, loading `x86
 
 The full lists are generated from the plugins: [`-X x86:<arg>`](@ref xarg_x86) and [`-X arm:<arg>`](@ref xarg_arm).
 
-The backends exist only if the build can run the `mim` it builds (`MIM_NATIVE_BACKENDS`), because generating the rule tables needs it; static builds (`MIM_STATIC_PLUGINS`) and cross builds (`MIM_NATIVE_MIM`) have none.
+The backends exist whenever the build has a `mim` that can generate the rule tables (`MIM_NATIVE_BACKENDS`): its own, or a native one given by `MIM_NATIVE_MIM`.
+A native static build runs a dedicated `mim_aux` executable that links the build-only isel plugins without the backends they generate rules for; a cross build uses `MIM_NATIVE_MIM`.
 
 ### Example
 
@@ -189,6 +190,7 @@ edge [color="#555555", fontname="Helvetica", fontsize=9];
 ### The Isel Plugin {#backend_isel_plugin}
 
 `x86_isel.mim` and `arm_isel.mim` are plugins of their own that only the build loads; the compiler never does, so they can import `x86` without loading its library, which is built from their output.
+They are declared `BOOTSTRAP`, so they are documented but neither installed nor linked into a static `mim`.
 Each is organized in the same sections:
 
 | Section | Contents |

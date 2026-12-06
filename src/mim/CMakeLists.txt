@@ -89,14 +89,6 @@ install(
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mim
 )
 install(
-    DIRECTORY ${PROJECT_SOURCE_DIR}/include/mim
-    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-    PATTERN "*.in" EXCLUDE
-    # They need automaton, which is linked into the regex plugin only.
-    PATTERN "dfa2matcher.h" EXCLUDE
-    PATTERN "regex2nfa.h" EXCLUDE
-)
-install(
     DIRECTORY ${PROJECT_SOURCE_DIR}/include/pbqp
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
@@ -109,5 +101,19 @@ configure_file(
 )
 set(mim_DIR "${CMAKE_BINARY_DIR}")
 add_subdirectory(plug)
+
+set(MIM_INCLUDE_EXCLUDES "")
+foreach(PLUGIN IN LISTS MIM_BOOTSTRAP_PLUGIN_LIST)
+    list(APPEND MIM_INCLUDE_EXCLUDES PATTERN "plug/${PLUGIN}" EXCLUDE)
+endforeach()
+install(
+    DIRECTORY ${PROJECT_SOURCE_DIR}/include/mim
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    PATTERN "*.in" EXCLUDE
+    # They need automaton, which is linked into the regex plugin only.
+    PATTERN "dfa2matcher.h" EXCLUDE
+    PATTERN "regex2nfa.h" EXCLUDE
+    ${MIM_INCLUDE_EXCLUDES}
+)
 
 add_dependencies(mim_all libmim)

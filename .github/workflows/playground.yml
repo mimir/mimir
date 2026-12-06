@@ -60,6 +60,7 @@ jobs:
           override_cache_key: ${{runner.os}}-ccache-wasm
 
       # A cross build cannot run the `mim` it just built, but bootstrapping a plugin needs one.
+      # The native plugins are needed too: they generate the rule tables of the native backends.
       - name: Build the native bootstrap compiler
         run: |
           CC=gcc-15 CXX=g++-15                \
@@ -68,7 +69,7 @@ jobs:
                 -DCMAKE_BUILD_TYPE=Release    \
                 -DBUILD_TESTING=OFF           \
                 -DMIM_BUILD_PYTHON=OFF
-          cmake --build build-native --target mim
+          cmake --build build-native --target mim mim_all_plugins
 
       - name: Configure
         run: |

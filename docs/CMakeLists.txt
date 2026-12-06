@@ -7,7 +7,7 @@ set(SVG_COLOR_SCHEME "${CMAKE_CURRENT_SOURCE_DIR}/svg-color-scheme.cmake")
 
 # A plugin declares its -X arguments in its shared library, so all of them have to be loaded to be listed.
 set(CLI_HELP_PLUGINS "")
-foreach(PLUGIN IN LISTS MIM_PLUGIN_LIST)
+foreach(PLUGIN IN LISTS MIM_PUBLIC_PLUGIN_LIST)
     list(APPEND CLI_HELP_PLUGINS -p ${PLUGIN})
 endforeach()
 
@@ -30,7 +30,7 @@ set(MIM_DOC_EXAMPLES sq count dep iter)
 
 # The tour graphs are small and fit on the page, so we render them to *static* SVGs
 # (embedded via @image html) for tight margins.
-set(DOC_GRAPH_FLAGS --dot-inline-consts --dot-show-hidden)
+set(DOC_GRAPH_FLAGS --dot-show-hidden)
 
 # A graph's colors are baked by the compiler, so each one needs its own dark rendering; `dotgraph.css` picks.
 set(DOC_GRAPH_SVGS "")

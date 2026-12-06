@@ -8,9 +8,10 @@ cmake_dependent_option(
     OFF "NOT EMSCRIPTEN" ON # a wasm build has no dlopen
 )
 # A cross build cannot run the mim it just built.
-set(MIM_NATIVE_MIM "" CACHE FILEPATH "Native mim executable that bootstraps the plugins.")
-# A native backend compiles in the rule table that the mim it builds generates with its isel plugin loaded as a module.
-if(MIM_STATIC_PLUGINS OR MIM_NATIVE_MIM)
+set(MIM_NATIVE_MIM "" CACHE FILEPATH "Native mim executable that bootstraps the plugins and generates the native rule tables.")
+# A native backend compiles in the rule table that the build generates with its isel plugin.
+# A native build runs mim or, when static, an auxiliary generator that links the build-only plugin; a cross build runs MIM_NATIVE_MIM.
+if(CMAKE_CROSSCOMPILING AND NOT MIM_NATIVE_MIM)
     set(MIM_NATIVE_BACKENDS OFF)
 else()
     set(MIM_NATIVE_BACKENDS ON)
@@ -66,7 +67,8 @@ endfunction()
 ## \code{.cmake}
 ## add_mim_plugin(<plugin-name>
 ##     [SOURCES <source>...]
-##     [PRIVATE <private-item>...])
+##     [PRIVATE <private-item>...]
+##     [BOOTSTRAP])
 ## \endcode
 ##
 ## `<plugin-name>` may only contain letters, digits, and underscores, and must
@@ -84,7 +86,10 @@ endfunction()
 ## `SOURCES` lists the source files that are compiled into the loadable plugin.
 ## `PRIVATE` lists additional private link dependencies.
 ##
-## The plugin module, its `.mim` file, and the generated `autogen.h` are installed.
+## `BOOTSTRAP` marks a plugin that only the build loads, such as the instruction-selection rules of a native backend.
+## It is built and documented, but not installed and not linked into a `MIM_STATIC_PLUGINS` binary; its documentation appears under *Bootstrap Plugins* rather than *Plugins*.
+##
+## Unless `BOOTSTRAP`, the plugin module, its `.mim` file, and the generated `autogen.h` are installed.
 ## The export name `mim-targets` must be exported accordingly; see CMake's
 ## `install(EXPORT ...)` documentation.
 ##
@@ -105,7 +110,7 @@ function(add_mim_plugin)
     cmake_parse_arguments(
         PARSE_ARGV 1        # skip first arg
         PARSED              # prefix of output variables
-        ""                  # options (none)
+        "BOOTSTRAP"         # options
         ""                  # one-value keywords (none)
         "SOURCES;PRIVATE"   # multi-value keywords
     )
@@ -173,10 +178,19 @@ function(add_mim_plugin)
     endif()
 
     list(APPEND MIM_PLUGIN_LIST "${PLUGIN}")
-    string(APPEND MIM_PLUGIN_LAYOUT "<tab type=\"user\" url=\"@ref ${PLUGIN}\" title=\"${PLUGIN}\"/>")
+    if(PARSED_BOOTSTRAP)
+        list(APPEND MIM_BOOTSTRAP_PLUGIN_LIST "${PLUGIN}")
+        string(APPEND MIM_BOOTSTRAP_LAYOUT "<tab type=\"user\" url=\"@ref ${PLUGIN}\" title=\"${PLUGIN}\"/>")
+    else()
+        list(APPEND MIM_PUBLIC_PLUGIN_LIST "${PLUGIN}")
+        string(APPEND MIM_PLUGIN_LAYOUT "<tab type=\"user\" url=\"@ref ${PLUGIN}\" title=\"${PLUGIN}\"/>")
+    endif()
 
-    set(MIM_PLUGIN_LIST   "${MIM_PLUGIN_LIST}"   CACHE INTERNAL "MIM_PLUGIN_LIST")
-    set(MIM_PLUGIN_LAYOUT "${MIM_PLUGIN_LAYOUT}" CACHE INTERNAL "MIM_PLUGIN_LAYOUT")
+    set(MIM_PLUGIN_LIST           "${MIM_PLUGIN_LIST}"           CACHE INTERNAL "MIM_PLUGIN_LIST")
+    set(MIM_PUBLIC_PLUGIN_LIST    "${MIM_PUBLIC_PLUGIN_LIST}"    CACHE INTERNAL "MIM_PUBLIC_PLUGIN_LIST")
+    set(MIM_BOOTSTRAP_PLUGIN_LIST "${MIM_BOOTSTRAP_PLUGIN_LIST}" CACHE INTERNAL "MIM_BOOTSTRAP_PLUGIN_LIST")
+    set(MIM_PLUGIN_LAYOUT         "${MIM_PLUGIN_LAYOUT}"         CACHE INTERNAL "MIM_PLUGIN_LAYOUT")
+    set(MIM_BOOTSTRAP_LAYOUT      "${MIM_BOOTSTRAP_LAYOUT}"      CACHE INTERNAL "MIM_BOOTSTRAP_LAYOUT")
 
     if(MIM_STATIC_PLUGINS)
         add_library(mim_${PLUGIN} STATIC)
@@ -215,28 +229,30 @@ function(add_mim_plugin)
             LIBRARY_OUTPUT_DIRECTORY "${MIM_PLUGIN_DIR}$<0:>"
     )
 
-    install(
-        TARGETS
-            mim_${PLUGIN}
-        EXPORT mim-targets
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/mim
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/mim
-        RUNTIME DESTINATION ${CMAKE_INSTALL_LIBDIR}/mim
-        INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mim
-    )
-    install(
-        FILES ${OUT_PLUGIN_MIM}
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/mim
-    )
-    install(
-        FILES ${AUTOGEN_H}
-        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mim/plug/${PLUGIN}
-    )
-    if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/include")
+    if(NOT PARSED_BOOTSTRAP)
         install(
-            DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/include/"
-            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            TARGETS
+                mim_${PLUGIN}
+            EXPORT mim-targets
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/mim
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/mim
+            RUNTIME DESTINATION ${CMAKE_INSTALL_LIBDIR}/mim
+            INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mim
         )
+        install(
+            FILES ${OUT_PLUGIN_MIM}
+            DESTINATION ${CMAKE_INSTALL_LIBDIR}/mim
+        )
+        install(
+            FILES ${AUTOGEN_H}
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mim/plug/${PLUGIN}
+        )
+        if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/include")
+            install(
+                DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/include/"
+                DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            )
+        endif()
     endif()
 endfunction()
 

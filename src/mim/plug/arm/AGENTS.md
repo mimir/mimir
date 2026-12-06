@@ -76,7 +76,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 - `mach::Target` (`include/mim/plug/mach/target.h`) holds the register classes, the register file and ABI per class, and `constraint`, and implements what `mach` determines, so `arm::Target` (`include/mim/plug/arm/target.h`) is just the register file, ABI, and memory instructions; `Plugin::target` creates it, and the Driver owns it.
 - `mach.legalize` and `mach.schedule` are `mach` phases; `mach.schedule` takes the target from the `Driver` via `mach::hook`.
 - The plugin `mach` (`src/mim/plug/mach/`) holds the phases parametrized by a Target: `mach::ISel` (PBQP over a generated `rules::Table`), `mach::RegAlloc` (spilling, constrain, and PBQP coloring with its checker, per function), `mach::Spilling`, `mach::Constrain`, `mach::Live`, and `mach::Emitter` (blocks, jumps, calls, returns, parallel copies, `mach.slot`/`spill`/`reload` via hooks, frame bookkeeping), plus `mach::Liveness`, `AsmEmit`, and `mach::Gen`, the rule generator behind `arm_isel.gen`.
-- Since `arm.isel` compiles in the table that the `mim` it builds generates, `arm` and `arm_isel` exist only if `MIM_NATIVE_BACKENDS`, like `x86`.
+- Since `arm.isel` compiles in the table that the build generates, `arm` and `arm_isel` exist only if `MIM_NATIVE_BACKENDS`, like `x86`; a native static build runs `mim_aux`, and a cross build runs `MIM_NATIVE_MIM`.
 
 ## Status
 

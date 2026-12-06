@@ -552,7 +552,8 @@ Conditions come from a small fixed vocabulary instead of arbitrary predicates pe
   The guards say what no instruction type can: a conversion narrows or widens (`narrows`, `widens`), `select8` takes `Bool` and `i8`, and `rm`/`mr` take what `x86.load` takes (`x86.is_gpr`), since their folded load is not in their rhs.
   An implicit family parameter that neither a check nor the guard mentions becomes the first meta variable of the rule instead (`Table::add`'s `param`), which normalizer rules generic in their sizes will need.
   Every float instruction checks its format in its codomain, with `mach.fpe pe` where the codomain names it and `mach.fok pe n` on a `Nat` inside it otherwise (`Idx (fok pe 2)` for `fcmp`, `mem.M (fok pe 0)` for `fstore`); so every float family takes `{pe}` but `f2f`, whose two explicit pairs leave out the same-format ones.
-- The build runs `mim` with `x86_isel` loaded as a module, so `x86` and `x86_isel` exist only if `MIM_NATIVE_BACKENDS` (neither `MIM_STATIC_PLUGINS` nor `MIM_NATIVE_MIM`); lit then excludes `lit/x86/` and drops the `x86_64-linux` feature.
+- The build runs `x86_isel.gen` with the plugin loaded, so `x86` and `x86_isel` exist only if `MIM_NATIVE_BACKENDS`: a native static build runs a dedicated `mim_aux` executable that links `x86_isel` without `x86`, and a cross build runs `MIM_NATIVE_MIM`.
+  Without a native backend, lit excludes `lit/x86/` and drops the `x86_64-linux` feature.
   Generating needs `x86.mim` but not `libmim_x86`.
 
 ### Open points

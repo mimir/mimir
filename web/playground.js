@@ -15,7 +15,7 @@ const example = name => fetch(`examples/${name}.mim`)
     .then(text => loaded = text.replace(/^\/\/ (RUN|CHECK[\w-]*):.*\n/gm, '').trim() + '\n');
 
 // Only terminate() stops a wasm loop that never returns, and only a Worker can be terminated.
-const LOAD_TIMEOUT = 60_000; // the first run also pays for the 2.4MB download
+const LOAD_TIMEOUT = 60_000; // the first run also pays for downloading the compiler
 const RUN_TIMEOUT  = 10_000;
 
 let worker = null;
@@ -65,6 +65,40 @@ const graphvizReady = Graphviz.load();
 let running = false;
 let queued = false;
 
+// A process loads exactly one native backend, so x86 and arm need a compile each.
+const NATIVE = ['x86', 'arm'];
+const nativeSeen = new Set(); // a backend whose tab was opened; every run then refreshes it
+const nativeSource = {};      // the source a native pane was last compiled for
+
+function nativeArgs(arch) {
+    return ['/in.mim', '-P', '/mim', '-X', `${arch}:o=/out.${arch}`, '-X', `${arch}:arch=${$(`${arch}-arch`).value}`, '-p', 'opt', '-p', arch];
+}
+
+async function refreshNative(arch, src, log) {
+    status.className = '';
+    status.textContent = `${arch}…`;
+    if (!$('optimize').checked) {
+        showCode(arch, null, `(enable "optimize" to run the ${arch} backend)`);
+    } else {
+        showCode(arch, null, `compiling ${arch}…`);
+        try {
+            const res = await compile(src, nativeArgs(arch));
+            if (res.code === 0) {
+                showCode(arch, null, res.out?.[arch] || `(the ${arch} backend produced no output)`);
+            } else {
+                log.push(...res.log);
+                if (res.error) log.push(res.error);
+                showCode(arch, null, `(the ${arch} backend failed - see Log)`);
+            }
+        } catch (e) {
+            log.push(`the ${arch} backend: ${String(e?.message ?? e)}`);
+            showCode(arch, null, `(the ${arch} backend failed - see Log)`);
+        }
+    }
+    // Even a failure counts as handled, or clicking the tab would retry the same compile forever.
+    nativeSource[arch] = src;
+}
+
 async function run() {
     clearTimeout(timer);
     if (running) { queued = true; return; }
@@ -74,6 +108,7 @@ async function run() {
     status.className = '';
     status.textContent = 'running…';
 
+    const src = getSource();
     const args = ['/in.mim', '-P', '/mim', '--output-dot', '/out.dot', '--output-nest', '/out.nest', '--output-ast', '/out.ast', '-o', '/out.mim'];
     for (const box of document.querySelectorAll('#dot-opts input:checked')) args.push(`--dot-${box.dataset.dot}`);
     if (dark) args.push('--dot-dark');
@@ -88,7 +123,7 @@ async function run() {
     let why = 'failed - see Log';
 
     try {
-        const res = await compile(getSource(), args);
+        const res = await compile(src, args);
         ({ code, log } = res);
         if (res.error) log.push((why = res.error));
         showCode('mim', MimCode, res.out?.mim);
@@ -100,9 +135,10 @@ async function run() {
     } catch (e) {
         log.push((why = String(e?.message ?? e)));
     }
+    const ms = Math.round(performance.now() - t0);
+    if (code === 0) for (const arch of NATIVE) if (nativeSeen.has(arch)) await refreshNative(arch, src, log);
 
     showLog(log.join('\n') || '(no diagnostics)');
-    const ms = Math.round(performance.now() - t0);
     const failed = code !== 0;
     status.className = failed ? 'error' : '';
     status.textContent = failed ? `${why} (${ms} ms)` : `ok (${ms} ms)`;
@@ -431,8 +467,19 @@ $('vi').onchange = toggleVi;
 $('optimize').onchange = run;
 $('dot-opts').onchange = run;
 $('mim-opts').onchange = run;
+for (const arch of NATIVE) $(`${arch}-arch`).onchange = run;
 for (const tab of document.querySelectorAll('#tabs button'))
-    tab.onclick = () => select(userPane = tab.dataset.pane);
+    tab.onclick = () => {
+        const pane = tab.dataset.pane;
+        select(userPane = pane);
+        if (NATIVE.includes(pane)) {
+            nativeSeen.add(pane);
+            if (nativeSource[pane] !== getSource()) {
+                if (running) queued = true;
+                else run();
+            }
+        }
+    };
 
 // darkmode-toggle.js owns the preference and the <html> class; the graph is baked by the compiler, so a
 // theme change - by click or by the system flipping underneath us - has to recompile.
