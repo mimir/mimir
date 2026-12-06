@@ -9,8 +9,8 @@ define _xdot_run
     # see https://stackoverflow.com/a/6889615
     shell echo set \$tmp=\"$(mktemp)\" >/tmp/tmp.gdb
     source /tmp/tmp.gdb
-    # mim::DotConfig is {max, follow_types, default_filter, show_hidden, dark, no_tooltip, lean_labels, no_nest};
-    call $arg0->dot($tmp, (mim::DotConfig){0x7FFFFFFF, $arg1, 0, 0, 0, 0, 0, 1})
+    # mim::DotConfig is {max, follow_types, show_hidden, dark, no_tooltip, lean_labels, no_nest};
+    call $arg0->dot($tmp, (mim::DotConfig){0x7FFFFFFF, $arg1, 0, 0, 0, 0, 1})
     eval "shell xdot %s 2&> /dev/null &", $tmp
 end
 

@@ -224,7 +224,6 @@ int main(int argc, char** argv) {
             .opt(opts.outs[PY].name()      , "file"      , ""  , "--output-py"           , "Emits a Python enum to be used to interface with a plugin in Python.")
             .grp("DOT Output")
             .opt(opts.dot.dark             , ""          , ""  , "--dot-dark"            , "Drops the white background of the DOT output and lightens its edges, so that it embeds into a dark backdrop.")
-            .opt(opts.dot.default_filter   , ""          , ""  , "--dot-default-filter"  , "Always shows a lambda's filter in DOT output - even if it is the default one (`ff` for continuations, `tt` for direct-style functions).")
             .opt(opts.dot.follow_types     , ""          , ""  , "--dot-follow-types"    , "Follows type dependencies in DOT output.")
             .opt(opts.dot.lean_labels      , ""          , ""  , "--dot-lean-labels"     , "Labels a DOT node `<node_name> <unique_name>` instead of the HTML table; this drops the per-op cells, so an edge no longer docks under the op it stands for and literals/axioms become nodes of their own.")
             .opt(opts.dot.no_nest          , ""          , ""  , "--dot-no-nest"         , "Doesn't group DOT nodes into nested clusters, one per mutable, by where the Nest places them; computing the Nest may fail on a broken World.")

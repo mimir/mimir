@@ -4,7 +4,6 @@
 #include <print>
 
 #include "mim/def.h"
-#include "mim/lam.h"
 #include "mim/nest.h"
 #include "mim/world.h"
 
@@ -106,7 +105,7 @@ public:
 
         for (size_t i = 0, e = num_ops(def); i != e; ++i) {
             auto op = def->op(i);
-            if (hidden(def, i) || embed(op)) continue;
+            if (embed(op)) continue;
             recurse(op, max - 1);
             // Leaves are heavily shared, so a lean label detaches their edges to keep the layout readable.
             if (leaf(op))
@@ -174,13 +173,6 @@ private:
     /// A leaf is printed into the operand cell it occupies.
     bool embed(const Def* def) const { return !cfg_.lean_labels && leaf(def); }
 
-    /// By default hide a Lam::filter() that still carries its kind's default: `ff` for continuations, `tt` otherwise.
-    bool hidden(const Def* def, size_t i) const {
-        if (auto lam = def->isa<Lam>(); lam && i == 0 && !cfg_.default_filter)
-            return lam->filter() == (Lam::isa_cn(lam) ? lam->world().lit_ff() : lam->world().lit_tt());
-        return false;
-    }
-
     std::string caption(const Def* def) const {
         auto res = leaf(def) ? std::format("{}", def) : std::string(def->node_name());
         if (auto t = def->type(); t && cfg_.follow_types && embed(t)) res += std::format(": {}", t);
@@ -199,10 +191,8 @@ private:
         }
 
         std::string cells;
-        size_t n = 0;
-        for (size_t i = 0, e = num_ops(def); i != e; ++i) {
-            if (hidden(def, i)) continue;
-            ++n;
+        auto n = num_ops(def);
+        for (size_t i = 0; i != n; ++i) {
             auto op      = def->op(i);
             auto content = embed(op) ? std::format("<font point-size=\"9\">{}</font>", html(std::format("{}", op)))
                                      : std::format("<font color=\"{}\">•</font>", dim());

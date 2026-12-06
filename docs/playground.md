@@ -105,7 +105,6 @@ The **Graph** tab lays out `--output-dot` with [Graphviz](https://graphviz.org/)
 
 | Checkbox       | Flag                   |
 | -------------- | ---------------------- |
-| default filter | `--dot-default-filter` |
 | type edges     | `--dot-follow-types`   |
 | no nest        | `--dot-no-nest`        |
 | hidden edges   | `--dot-show-hidden`    |
