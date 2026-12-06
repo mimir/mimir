@@ -294,7 +294,7 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
 }
 
 void Emitter::run(bool global) {
-    auto live = Liveness(emit_, fun_);
+    auto live = Liveness(target_, fun_);
     live_     = &live;
     for (const auto& group : slot_groups(target_, live)) {
         size_t n = 0;

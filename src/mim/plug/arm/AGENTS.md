@@ -12,7 +12,8 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ### Everything stays in MimIR
 
-- Legalize, isel, scheduling, spilling, coloring, and emission are all phases on the World; only `core.legalize_dyn_idx`, `mach.legalize`, and `arm.isel` change types (`RWPhase`), the others rewrite each function in place.
+- Legalize, isel, scheduling, spilling, coloring, and emission are all phases on the World; only `core.legalize_dyn_idx`, `mach.legalize`, and `arm.isel` change types.
+  The phases after isel are `RWPhase`s that change no types.
 - Dumping, `-o` round-trip, lit tests, and the type checker work at every backend stage.
 
 ### Instruction types

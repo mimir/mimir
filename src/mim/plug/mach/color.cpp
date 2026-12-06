@@ -40,6 +40,7 @@ public:
         , dead_(dead) {}
 
     const Def* rewrite(const Def* def) final {
+        if (auto new_mut = def->isa_mut() ? lookup(def) : nullptr) return new_mut;
         if (def->isa_mut() || def->is_closed()) return def;
         if (auto ex = def->isa<Extract>(); ex && target_.is_mem(def))
             if (auto app = ex->tuple()->isa<App>(); app && dead_.contains(app)) return rewrite(target_.prev_mem(app));
@@ -51,16 +52,8 @@ private:
     const DefSet& dead_;
 };
 
-/// Removes dead instructions; returns whether there were any, which makes @p live stale.
-bool prune(const Target& target, Lam* fun, const Liveness& live) {
-    // Rewriting a jump in place must not inline its target, e.g., once pruning made both targets of a branch equal.
-    for (const auto& block : live.blocks()) {
-        if (auto lam = block.lam; lam->filter() != fun->world().lit_ff()) {
-            auto body = lam->body();
-            lam->unset()->set(false, body);
-        }
-    }
-
+/// Removes dead instructions; returns the new version of @p fun, or @p fun itself if there were none.
+Lam* prune(const Target& target, Lam* fun, const Liveness& live) {
     auto count = DefMap<size_t>();
     for_each_use(live, [&](const Def* u) { ++count[u]; });
 
@@ -83,11 +76,10 @@ bool prune(const Target& target, Lam* fun, const Liveness& live) {
             }
         }
     }
-    if (dead.empty()) return false;
+    if (dead.empty()) return fun;
 
     auto p = Prune(target, fun->world(), dead);
-    rewrite_blocks(live, p);
-    return true;
+    return rewrite_blocks(live, p);
 }
 
 class Colorer {
@@ -447,31 +439,32 @@ Conv convention(const Target& target,
 
 } // namespace
 
-void color_fun(const FunPhase& phase, Lam* fun, Liveness live, LamMap<Conv>& convs, std::ostream* dot) {
-    const auto& t = phase.target();
-    auto known    = phase.known().contains(fun);
-    if (prune(t, fun, live)) live = Liveness(phase, fun);
+Lam* color_fun(const Target& t, Lam* fun, Liveness live, LamMap<Conv>& convs, Lam* known, std::ostream* dot) {
+    if (auto pruned = prune(t, fun, live); pruned != fun) fun = pruned, live = Liveness(t, fun);
     auto regs = DefMap<size_t>();
     for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask}) {
         if (t.num_regs(cls) == 0) continue;
-        auto colorer = Colorer(t, fun, live, convs, known, cls, dot);
+        auto colorer = Colorer(t, fun, live, convs, known != nullptr, cls, dot);
         colorer.run();
         regs.insert(colorer.regs().begin(), colorer.regs().end());
     }
+    if (known) convs[known] = convention(t, fun, live, convs, regs);
     auto assign = Assign(fun->world(), live, regs);
-    rewrite_blocks(live, assign);
+    fun         = rewrite_blocks(live, assign);
 
-    live = Liveness(phase, fun);
+    live = Liveness(t, fun);
     for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask})
         if (t.num_regs(cls) != 0) Checker(t, fun, live, convs, cls).run();
-    if (known) convs[fun] = convention(t, fun, live, convs, regs);
+    return fun;
 }
 
-void RegAlloc::visit(Lam* fun) {
-    spill_fun(*this, fun, convs_, k_);
-    auto live = Liveness(*this, fun);
-    if (constrain_fun(live)) live = Liveness(*this, fun);
-    color_fun(*this, fun, std::move(live), convs_, dot());
+Lam* RegAlloc::visit(Lam* fun) {
+    const auto& t = target();
+    auto version  = spill_fun(t, fun, convs_, k_);
+    auto live     = Liveness(t, version);
+    if (auto constrained = constrain_fun(live); constrained != version)
+        version = constrained, live = Liveness(t, version);
+    return color_fun(t, version, std::move(live), convs_, known().contains(fun) ? fun : nullptr, dot());
 }
 
 std::ostream* RegAlloc::dot() {

@@ -20,9 +20,9 @@ extern con f (m: mem.M 0, a b c n x: I32, return: Cn [mem.M 0, I32]) =
 extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.close, mach.spilling, mach.live);
 
 // `b` and `c` are used last, so they are spilled at the entry, passed around the loop in memory, and reloaded only after it.
-// ENTRY:      (mach.spill @ I32) m b;
-// ENTRY-NEXT: (mach.spill @ I32) {{.*}} c;
-// ENTRY-NEXT: head ({{_[0-9]+}}#ff, 0I32, 0I32, n, a, {{_[0-9]+}}#tt, {{_[0-9]+}}#tt, x);
+// ENTRY:      [[B:_[0-9]+]] = mach.sched {{.*}} (mach.spill @ I32) m b;
+// ENTRY-NEXT: [[C:_[0-9]+]] = mach.sched {{.*}} (mach.spill @ I32) {{.*}} c;
+// ENTRY-NEXT: head ([[C]]#ff, 0I32, 0I32, {{.*}}[[B]]#tt, [[C]]#tt{{.*}});
 // BODY:       con body
 // BODY-NEXT:  (x86.add @ i32)
 // BODY-NEXT:  (x86.add @ i32)

@@ -15,7 +15,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 ### Everything stays in MimIR
 
 - Isel, scheduling, spilling, register allocation, and SSA destruction are all phases on the World.
-  Isel changes types and is an `RWPhase`; scheduling and spilling rewrite each function in place, and spilling creates a new Lam only for a block whose signature changes.
+  Isel changes types and is an `RWPhase`; scheduling and the register phases are `RWPhase`s too but change no types; each step of the register phases builds a new version of the function.
 - Dumping, `-o` round-trip, lit tests, and the type checker work at every backend stage.
 - The schedule becomes an explicit edge in the graph (libFirm keeps it as a side list in the node info instead, which would not survive `-o`).
 
@@ -101,7 +101,8 @@ Done (on `feature/x86`):
   The World fuses the lane of a chunk, `(v#c)#j`, into `v#(c, j)`, and the vector of a nested Pack into `‹2, 4; x›`, so `mach::unfuse` splits such an index for the generated matchers and `root_of`, and isel selects the inner vector of a fused Pack.
   `ll.drop_hints` removes the loop hints `ll.vec`/`ll.novec` before (`opt.mim`).
   Any other `core`/`mem`/`math` operation or `mach.load`/`mach.store` left in the selected world is an error naming the axiom.
-- `mach.schedule` (`src/mim/plug/mach/schedule.cpp`) is a `NestPhase` that rewrites each function in place (it changes no types): it places every instruction of a function once with `Scheduler::smart` (as late as possible, but out of loops) and threads each continuation's instructions onto its `mem.M 0` chain in topological order.
+- `mach.schedule` (`src/mim/plug/mach/schedule.cpp`) is an `RWPhase` that changes no types: it plans each continuation in the old World and threads the instructions onto its `mem.M 0` chain when rewriting that continuation into the new one.
+  It places every instruction of a function once with `Scheduler::smart` (as late as possible, but out of loops) in topological order.
   Memory instructions are rethreaded, existing `sched`s re-placed (so the phase is idempotent), all others wrapped in `mach.sched`; every other use of a memory token gets the end of the chain.
   A closed instruction has no place of its own (`Scheduler::is_remat`): it gets a fresh copy right before each use.
   So does a `cc` used as a value; a branch's `cc` stays unscheduled (`mach::Target::is_cond`): it is no instruction, and the branch uses its flags.
@@ -122,7 +123,7 @@ Done (on `feature/x86`):
 - `mach.regalloc` (`mach::RegAlloc`, `src/mim/plug/mach/color.cpp`) runs the three steps below for one function after the other, callees first, so a caller is spilled and colored against the actual clobber set of a known callee.
   Each `Liveness` builds the late Nest of the function as it is now, so the blocks the spiller replaced and the segments `constrain_fun` split off need no bookkeeping.
   `mach.spilling` and `mach.constrain` run one step alone (ABI at every call) and are testing aids.
-- Spilling (`spill_fun`, `src/mim/plug/mach/spilling.cpp`) first keeps at most one flags value live, turning an `add` that would clobber live flags into an `add3` (`Target::keep_flags`) and recomputing a `cmp`/`test` after any other instruction that clobbers them (`Constraint::clobbers_flags`), and then brings MaxLive of the general-purpose class down to `k` (14 by default, `-X x86:k=<n>`) and then the floating-point class down to `k` (16 by default) in a second, independent pass over the function, per function and in place (Braun & Hack, CC 2009):
+- Spilling (`spill_fun`, `src/mim/plug/mach/spilling.cpp`) first keeps at most one flags value live, turning an `add` that would clobber live flags into an `add3` (`Target::keep_flags`) and recomputing a `cmp`/`test` after any other instruction that clobbers them (`Constraint::clobbers_flags`), and then brings MaxLive of the general-purpose class down to `k` (14 by default, `-X x86:k=<n>`) and then the floating-point class down to `k` (16 by default) in a second, independent pass over the function, per function (Braun & Hack, CC 2009):
   - Global next-use distances as a summary per block at its end, plus `2^20` across an edge into a smaller loop depth: a block follows the blocks nested in it and the joins it jumps to forward (reverse `Nest::Node::topo`), and only a recursive SCC repeats until stable; loop depths come from the late `Nest`.
   - `W_entry`: a block nested in the one block that jumps to it takes the candidates in a register at the end of that block; a join takes the candidates that all jumps to it pass in registers first, then those of some, by next use, as each jump counts what it passes in registers and all forward jumps come first in the walk; a loop header takes the candidates used in the loop first, then live-through ones only as far as the loop's MaxLive leaves room.
   - Per instruction: reload missing operands, `limit(W, k − extra)` (`div`/`idiv` need `rdx`), `limit(W, k − #defs)` after it; a call keeps at most `k − 9` general-purpose values across it (five callee-saved registers at `k = 14`) and no floating-point one, since every XMM register is caller-saved.
@@ -141,7 +142,7 @@ Done (on `feature/x86`):
   The fixed operands, tied operands, and fixed results come from the tables `x86_isel.facts` via `insn_table.h` into `x86::Target::constraint` (`src/mim/plug/x86/target.cpp`), shared with the spiller, the colorer, and `emit`.
   Every operand of an instruction with clobbers is copied as well (`div`'s divisor, which must avoid `rdx`), so its restriction does not reach back to its definition, where the other values live then may hold every other register.
   `mach.spilling` counts these copies as `extra` registers; if an instruction would then need more than `k`, the operands to copy leave their registers at it instead and are reloaded at their next use.
-- Coloring (`color_fun`, `src/mim/plug/mach/color.cpp`) runs after constrain, per function and in place:
+- Coloring (`color_fun`, `src/mim/plug/mach/color.cpp`) runs after constrain, per function:
   - It first drops chain instructions none of whose results is used (to a fixpoint), so a result without a use is one whose register its instruction implies (`div`'s remainder); and it sets every block's filter to `ff`, since rebuilding a jump must not inline its target (pruning can make both targets of a branch α-equal, and the World then folds the branch).
   - One PBQP per register class with 16 options: `rsp` and `rbp` are ∞ and callee-saved registers cost 1 in the general-purpose one, all XMM registers are caller-saved and reserved ones do not exist in the floating-point one.
     A dead parameter is no node.
@@ -348,7 +349,7 @@ Pitfalls already hit (fixed, but each is a rule for any new backend phase):
 - `scripts/td2cpp.py` read a brace inside a variant of an asm string as a nested variant, which turned `{${mask}} {z}` and `{1to8}` into `${mask} z` and `1to8`; variants do not nest in TableGen.
 - A legacy SSE move (`movaps`, `xorps`) keeps the upper bits of its destination, so it copies only the low 128 bits of a `ymm`/`zmm` value; a parallel copy passes each move the width of its value.
 - A jump whose argument is a whole instruction (η-reduced `k i` for `k (i#0, i#1)`) has to be rewritten per projection (`Subst::rewrite_args`), or its memory skips what was placed before the jump; this put the reload of a branch condition off the chain at `k = 2`.
-- Rewriting a block in place must not let `World::app` inline a `tt`-filtered target or fold a branch whose targets became α-equal; freeze the filters to `ff` first.
+- Rebuilding a block must not let `World::app` inline a `tt`-filtered target or fold a branch whose targets became α-equal; a fresh block gets the filter `ff`.
 - A callee that is a known block is a jump only if it is a basic block: the function itself is block 0 of its `Liveness`, so a self-recursive call looked like a jump to the spiller and escaped the caller-saved limit.
 - An instruction off the chain is invisible to `Liveness`; `mach.regalloc`'s checker now rejects any it reaches.
 - A builder of `x86_isel.gen` drops an implicit argument for `World::implicit_app`, so `(x86.f2i @ pe) s` lost `pe` where no operand determines it; write such a parameter explicitly in the axiom.
@@ -602,7 +603,7 @@ axm in: {n: Nat} → [r: Idx n] → {T: *} → T → T; // mach.in
 Use-wrapping is def-annotation:
 
 - A value has one register for its whole live range; live ranges split only at jumps.
-- Each value is a distinct Def (its chain token), so all its uses share one hash-consed `in r v`; wrapping the uses is the substitution `v ↦ in r v` over the function body, in place per block and without type changes.
+- Each value is a distinct Def (its chain token), so all its uses share one hash-consed `in r v`; wrapping the uses is the substitution `v ↦ in r v` over the function body, per block and without type changes.
 - The output register of an instruction is recorded only there, as is the register of a block parameter; "where does `v` live" is a per-function map collected from the `in` nodes, and the graph stays the source of truth.
 - A result nobody uses has no record of its register, so dead pure instructions are dropped before coloring; a dead result of a fixed-register instruction (`div`'s remainder) is a clobber known from the instruction itself.
 

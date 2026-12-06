@@ -7,9 +7,9 @@
 
 #include <mim/def.h>
 #include <mim/lam.h>
+#include <mim/nest.h>
 #include <mim/rewrite.h>
 
-#include "mim/plug/mach/phase.h"
 #include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
@@ -61,8 +61,6 @@ public:
     /// Bails unless the blocks of the function @p fun are closed; with @p solve, it iterates to the fixed point
     /// instead.
     Liveness(const Target& target, Lam* fun, bool solve = false);
-    Liveness(const FunPhase& phase, Lam* fun, bool solve = false)
-        : Liveness(phase.target(), fun, solve) {}
 
     /// The late Nest of the function as it is now.
     const Nest& nest() const { return *nest_; }
@@ -88,6 +86,14 @@ public:
         return no_reads_;
     }
     bool is_read(const Def* value) const { return readers_.contains(value); }
+    /// The position of @p value among the params() and defs() of all blocks(), which orders values by their definition.
+    size_t index(const Def* value) const { return fe::assert_lookup(value2index_, value); }
+    /// Sorts @p values by index().
+    DefVec sorted(auto&& values) const {
+        auto res = DefVec(values.begin(), values.end());
+        std::ranges::sort(res, {}, [this](const Def* v) { return index(v); });
+        return res;
+    }
 
 private:
     void order(const Nest::Node*, const LamSet& reach, size_t parent);
@@ -107,6 +113,7 @@ private:
     LamMap<size_t> lam2block_;
     DefMap<std::pair<size_t, size_t>> insn2block_; ///< Block and position.
     DefMap<fe::Vector<Read>> readers_;
+    DefMap<size_t> value2index_;
     fe::Vector<Read> no_reads_;
 };
 
@@ -126,8 +133,25 @@ void for_each_use(const Liveness& live, auto f) {
     }
 }
 
-/// Rewrites the filter and body of each block of @p live in place.
-void rewrite_blocks(const Liveness& live, Rewriter& rw);
+/// Gives @p new_lam the names of @p lam and its parameters.
+inline Lam* renamed(Lam* new_lam, Lam* lam) {
+    new_lam->set(lam->dbg_key());
+    if (auto var = lam->has_var()) {
+        auto n = lam->num_vars();
+        new_lam->var()->set(var->dbg_key());
+        for (size_t i = 0; i != n; ++i)
+            new_lam->var(n, i)->set(lam->var(n, i)->dbg_key());
+    }
+    return new_lam;
+}
+/// An unset Lam of @p lam's type with the names of @p lam and its parameters.
+inline Lam* renew(Lam* lam) { return renamed(lam->world().mut_lam(lam->type()), lam); }
+/// An unset continuation of the domain @p dom with the names of @p lam and its parameters.
+inline Lam* renew(Lam* lam, Defs dom) { return renamed(lam->world().mut_con(dom), lam); }
+
+/// Rewrites the body of each block of @p live into a fresh block, which @p rw maps the old block to.
+/// Returns the new version of the function.
+Lam* rewrite_blocks(const Liveness& live, Rewriter& rw);
 
 /// Wraps every use of a value that @p regs assigns a register in `in`.
 class Assign : public Rewriter {

@@ -27,6 +27,13 @@ Liveness::Liveness(const Target& target, Lam* fun, bool solve)
         chain(i, fun);
     for (size_t i = 0; i != blocks_.size(); ++i)
         values(i);
+    for (const auto& block : blocks_) {
+        for (auto p : block.params)
+            value2index_.emplace(p, value2index_.size());
+        for (const auto& ds : block.defs)
+            for (auto d : ds)
+                value2index_.emplace(d, value2index_.size());
+    }
 
     // A block with live-ins comes after the one block that jumps to it, so one backward pass is exact.
     for (bool todo = true; todo; todo &= solve) {
@@ -243,17 +250,25 @@ ParamRegs param_regs(const Target& target, Lam* fun, const DefMap<size_t>& regs)
     return res;
 }
 
-void rewrite_blocks(const Liveness& live, Rewriter& rw) {
+Lam* rewrite_blocks(const Liveness& live, Rewriter& rw) {
+    auto& w    = rw.world();
+    auto fresh = fe::Vector<Lam*>();
     for (const auto& block : live.blocks()) {
-        auto lam    = block.lam;
-        auto filter = rw.rewrite(lam->filter());
-        auto body   = rw.rewrite(lam->body());
-        lam->unset()->set(filter, body);
+        auto lam     = block.lam;
+        auto new_lam = renew(lam);
+        rw.map(lam, new_lam);
+        if (auto var = lam->has_var()) rw.map(var, new_lam->var());
+        fresh.emplace_back(new_lam);
     }
+    // A jump to a block whose filter is not ff would inline it, e.g., once pruning made both targets of a branch equal.
+    for (size_t b = 0; b != fresh.size(); ++b)
+        fresh[b]->set(w.lit_ff(), rw.rewrite(live.blocks()[b].lam->body()));
+    return fresh.front();
 }
 
 const Def* Assign::rewrite(const Def* def) {
     auto& w = world();
+    if (auto new_mut = def->isa_mut() ? lookup(def) : nullptr) return new_mut;
     if (def->isa_mut() || def->is_closed()) return def;
     if (live_.target().is_in(def)) {
         auto app = def->as<App>();
@@ -279,7 +294,6 @@ const Def* Assign::rewrite(const Def* def) {
 
 const Def* Assign::raw(const Def* def) {
     if (auto ex = def->isa<Extract>()) return world().extract(raw(ex->tuple()), ex->index());
-    if (def->isa<Var>()) return def;
     return Rewriter::rewrite(def);
 }
 

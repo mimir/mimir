@@ -124,13 +124,13 @@ The backend phases run at the end of the default pipeline, after the usual optim
 | `core.legalize_dyn_idx` | rewrite | Turns each `Idx n` with a dynamic `n` into `I64`. |
 | `mach.legalize` | rewrite | Turns every `Nat` value and every pointer into `I64`, every `mem.lea` into a `core.wrap.add` of its byte offset, `mem.load`/`store` into `mach.load`/`store`, and every literal-sized `mem.mslot` into `mach.slot`, so isel only sees register types. |
 | `<backend>.isel` | `RWPhase` | Covers `core`/`mach`/`math` operations with machine instructions by PBQP. |
-| `mach.schedule` | in place | Places every instruction and threads it onto its block's `mem.M` chain. |
-| `mach.close` | in place | Closes every join over the values it uses, so liveness is local to a tree of nested blocks. |
-| `mach.regalloc` | in place | Per function, callees first: spills, splits live ranges, and assigns registers by PBQP. |
+| `mach.schedule` | rewrite | Places every instruction and threads it onto its block's `mem.M` chain. |
+| `mach.close` | rewrite | Closes every join over the values it uses, so liveness is local to a tree of nested blocks. |
+| `mach.regalloc` | rewrite | Per function, callees first: spills, splits live ranges, and assigns registers by PBQP. |
 | `mach.peephole` | rewrite | Rewrites short instruction sequences where the target allows it, e.g. drops a `cmp` whose flags an earlier instruction already left (x86 only so far). |
 | `<backend>.emit` | output | Writes the assembly. |
 
-Only `core.legalize_dyn_idx`, `mach.legalize`, and isel change types; the later phases rewrite each function (see [Closed Blocks and Functions](#backend_funs)) in place and create a new continuation only where a block's signature changes or a live range is split.
+Only `core.legalize_dyn_idx`, `mach.legalize`, and isel change types; the later phases build a new version of each function (see [Closed Blocks and Functions](#backend_funs)) and then rebuild the whole World with it, without changing types.
 
 ## Instructions as Axioms {#backend_insns}
 
@@ -401,6 +401,7 @@ The backend phases work per *function*: a closed `Cn` with a body, with or witho
 
 - A block that can still return refers to its function's return continuation, so it stays nested in its function; only a block that never returns, e.g. one that ends in `exit`, may be closed and thus a function of its own, like a `[[noreturn]]` function in C.
 - `mach::FunPhase` visits the functions bottom-up, each before the functions that call or jump to it, in reverse [`Nest::pre_order`](@ref mim::Nest::pre_order); `mach::AsmEmit` emits them in the same order.
+  Each visit builds a new version of the function in the old World, and the rewrite into the new World puts it in place of the function everywhere.
 - A jump to another function or to a bodyless `Cn` passes its arguments like a call, drops the frame, and jumps to the symbol.
 - A function that is neither external nor recursive and is only ever called or jumped to is *known*: it has no ABI but a convention of its own (`mach::Conv`).
   Its parameters arrive where it computes on them, in caller-saved registers, and a call of it clobbers only the registers it actually writes (interprocedural register allocation).

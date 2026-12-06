@@ -5,12 +5,12 @@ namespace mim::plug::mach {
 const Def* Subst::rewrite(const Def* def) {
     if (target_.is_mem(def)) return m_;
     if (auto new_def = fe::lookup(map_, def)) return new_def;
-    if (auto lam = def->isa_mut<Lam>(); lam && lams_)
-        if (auto new_lam = fe::lookup(*lams_, lam)) return new_lam;
+    if (auto lam = def->isa_mut<Lam>())
+        if (auto new_lam = fe::lookup(lams_, lam)) return new_lam;
     // The rebuilt Lam appends φs to its Var, so a use of the whole old Var - e.g. after η-reduction - takes its prefix.
-    if (auto var = def->isa<Var>(); var && lams_)
+    if (auto var = def->isa<Var>())
         if (auto lam = var->binder()->isa_mut<Lam>())
-            if (auto new_lam = fe::lookup(*lams_, lam)) {
+            if (auto new_lam = fe::lookup(lams_, lam)) {
                 auto n = lam->num_vars(), new_n = new_lam->num_vars();
                 return world().tuple(DefVec(n, [&](size_t i) -> const Def* {
                     auto p = lam->var(n, i);

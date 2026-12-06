@@ -63,8 +63,11 @@
   `mach.close` is the one place that computes liveness to a fixed point; a later phase that adds blocks must keep them closed or give them a single predecessor.
   It also splits a join's tuple parameters into values and lets a return continuation forward its live-ins to a closed block, so a value's life, and with it the restriction to callee-saved registers, ends at the call.
 - The backend compiles function by function, where a function is a closed `Cn` with a body; a block that can still return refers to the return continuation and stays nested in its function, so only a block that never returns may be closed and thus a function of its own, like a `[[noreturn]]` function in C.
-  `FunPhase` takes one `Nest(world, Nest::Place::Early)`, whose root has exactly the closed mutables as children, and visits the functions in reverse `reverse_topo()` order, so callees come first; `AsmEmit` emits them in that order too, so a caller finds the `param_regs` of a known callee already emitted.
+  `Funs` takes one `Nest(world, Nest::Place::Early)`, whose root has exactly the closed mutables as children, and lists the functions in reverse `reverse_topo()` order, so callees come first; `AsmEmit` emits them in that order too, so a caller finds the `param_regs` of a known callee already emitted.
   A function's sibling SCC in that Nest also decides `known()`, since recursion through another closed function also disqualifies a function; a `UseMap` of the World finds the uses other than as a callee.
+  `FunPhase` is an `RWPhase`: `visit` returns a new version of the function, built in the old World, and the rewrite replaces every reference to the function by it, so calls and recursion need no bookkeeping; `FunWalk` (`Live`, `AsmEmit`) only reads.
+  A step (`spill_fun`, `constrain_fun`, `color_fun`, `rewrite_blocks`) takes a version and returns the next one, giving every block a fresh Lam (`renew`); a callee's version is not visible to its callers, so `Conv`s stay keyed by the original function.
+  Order values by definition (`Liveness::index`), never by gid, which each rebuild reshuffles: a join's parameters and the spiller's ties do.
   `Liveness` stops at any other closed block and orders the blocks by `Nest(fun, Nest::Place::Late)`, the function as it is now, so a phase that replaces or adds blocks inside a function needs no bookkeeping.
   A jump to another function or to a bodyless `Cn` passes its arguments like a call, drops the frame (`Emitter::leave`), and jumps to the symbol.
 - A function that is neither external nor recursive and is only ever called or jumped to (`known()`) has no ABI but a `Conv`: `mach.regalloc` colors it without argument-register preferences, and its callers, spilled and colored after it, pass its arguments in its `param_regs` and keep values across a call of it in any register outside its clobber set.
@@ -72,7 +75,7 @@
   The clobber set lives in `RegAlloc` only, which is why spilling, constrain, and coloring are one phase that handles a function at a time; whereas `Emitter` reads `param_regs` back from the callee's `in`s: what one phase tells a later one is in the IR, a table within one phase is fine.
 - A register copy costs `Target::copy_cost`, the catalog cost of the opcode that the backend's `facts.copies` names for its class and width on `Target::arch`, in isel's unit (`mach::opcode_cost`): isel charges it for an overwritten tied operand, and the coloring for a copy at a jump, call, or return, times `8^d` at loop depth `d` (capped, since `pbqp::Cost` saturates to `inf`).
   The emitters print copies themselves, so a change there has to change `copies` too.
-- Inside a class derived from `Emitter` or `FunPhase`, a bare `target()` is the base's accessor; pass the Target to the base constructor explicitly (`Target::of(driver)`, or `AsmEmit::target` for an `Emitter`).
+- Inside a class derived from `Emitter`, `FunPhase`, or `FunWalk`, a bare `target()` is the base's accessor; pass the Target to the base constructor explicitly (`Target::of(driver)`, or `AsmEmit::target` for an `Emitter`).
 
 ## Plan: flags
 
