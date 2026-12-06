@@ -19,7 +19,7 @@ using Tag = Tok::Tag;
 
 Ptr<File> Parser::parse_file() {
     auto track = tracker();
-    auto decls = parse_decls();
+    auto decls = parse_decls(Tag::EoF);
     bool where = ahead().isa(Tag::K_where);
     expect(Tag::EoF, "file");
     auto file = ptr<File>(track, ast().scope(), ast().copy(decls));
@@ -245,7 +245,7 @@ Ptr<Expr> Parser::parse_infix_expr(Tracker track, Ptr<Expr> lhs, Prec curr_prec,
         if (ahead().isa(Tag::K_where)) {
             if (should_reduce(curr_prec, Prec::Where)) return lhs;
             lex();
-            auto decls = parse_decls();
+            auto decls = parse_decls(Tag::K_end);
             lhs        = ptr<DeclExpr>(track, lhs, true, decls);
 
             bool where = ahead().tag() == Tag::K_where;
@@ -395,7 +395,7 @@ Ptr<Expr> Parser::parse_seq_or_single_expr() {
 
 Ptr<Expr> Parser::parse_decl_expr() {
     auto track = tracker();
-    auto decls = parse_decls();
+    auto decls = parse_decls(Tag::Nil);
     auto expr  = parse_expr("final expression of a declaration expression");
     return ptr<DeclExpr>(track, expr, false, decls);
 }
@@ -659,7 +659,7 @@ void Parser::check_no_extern(const Mods& mods, fe::Cite entity) {
     if (mods.is_extern) error().e(curr_, "`extern` is only meaningful on a function declaration, not a {}", entity);
 }
 
-Ptrs<ValDecl> Parser::parse_decls(Mods group) {
+Ptrs<ValDecl> Parser::parse_decls(Tag stop_token, Mods group) {
     Ptrs<ValDecl> decls;
     while (true) {
         auto track = tracker();
@@ -686,8 +686,31 @@ Ptrs<ValDecl> Parser::parse_decls(Mods group) {
                 }
                 [[fallthrough]];
             default:
-                if (own.any()) error().e(curr_, "expected a declaration after a modifier");
-                return decls;
+                if (stop_token == Tag::Nil || ahead().isa(stop_token) || ahead().isa(Tag::EoF)
+                    || ahead().isa(Tag::K_where)) {
+                    if (own.any()) error().e(curr_, "expected a declaration after a modifier");
+                    return decls;
+                }
+                if (own.any())
+                    error().e(curr_, "expected a declaration after a modifier");
+                else
+                    error().e(ahead().loc(), "expected a declaration, got `{}`", ahead());
+                for (bool syncing = true; syncing && !ahead().isa(stop_token) && !ahead().isa(Tag::EoF);) {
+                    switch (ahead().tag()) {
+                        case Tag::T_semicolon:
+                            lex();
+                            syncing = false;
+                            break;
+                        case Tag::C_DECL:
+                        case Tag::K_priv:
+                        case Tag::K_pub:
+                        case Tag::K_extern:
+                        case Tag::K_anx:
+                        case Tag::K_where: syncing = false; break;
+                        default: lex(); break;
+                    }
+                }
+                break;
         }
     }
 }
@@ -768,7 +791,7 @@ Ptr<ValDecl> Parser::parse_mod_decl(Tracker track, Mods mods) {
     auto vis = mods.vis.value_or(Vis::Priv);
     eat(Tag::K_mod);
     auto dbg   = parse_id("name of a module");
-    auto decls = parse_decls();
+    auto decls = parse_decls(Tag::K_end);
     expect(Tag::K_end, "end of a module");
     return ptr<ModDecl>(track, vis, dbg, ast().scope(), ast().copy(decls));
 }
@@ -815,7 +838,7 @@ Ptr<RecDecl> Parser::parse_rec_decl(Tracker track, Mods mods) {
 Ptr<ValDecl> Parser::parse_mutual_decl(Tracker track, Mods mods) {
     eat(Tag::K_mutual);
     Ptrs<RecDecl> decls;
-    for (auto decl : parse_decls(mods))
+    for (auto decl : parse_decls(Tag::K_end, mods))
         if (auto rec = decl->isa<RecDecl>())
             decls.emplace_back(rec);
         else
