@@ -107,7 +107,7 @@ The **Graph** tab lays out `--output-dot` with [Graphviz](https://graphviz.org/)
 | -------------- | ---------------------- |
 | default filter | `--dot-default-filter` |
 | type edges     | `--dot-follow-types`   |
-| inline consts  | `--dot-inline-consts`  |
+| no nest        | `--dot-no-nest`        |
 | hidden edges   | `--dot-show-hidden`    |
 | no tooltips    | `--dot-no-tooltip`     |
 | lean labels    | `--dot-lean-labels`    |
@@ -116,7 +116,7 @@ See @ref cli for what each one does.
 Since they are compile-time flags, toggling one re-runs the compiler.
 
 Layout happens on the page, so a graph beyond 512 KB of DOT is refused rather than attempted.
-The last two checkboxes are the ones that buy room — on an optimized `ackermann.mim` the tooltips are two fifths of the file and the labels another third, and the two together take it from 30 KB to 7 KB.
+The last two checkboxes are the ones that buy room — on an optimized `ackermann.mim` the tooltips are a third of the file and the labels more than half of the rest, and the two together take it from 31 KB to 8 KB.
 They are what a refused graph needs; the price is the hover text and the ports an edge docks at.
 
 ### Navigating

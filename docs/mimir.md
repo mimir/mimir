@@ -177,8 +177,10 @@ This is the graph MimIR builds for `count`:
 
 @note **Reading the graphs.**
 Each box is a [`Def`](@ref mim::Def) — one node of the program graph — labelled with its kind.
-Boxes drawn with a clipped, **diagonal corner** are _mutable_ binders (functions and other recursive nodes); plain boxes are _immutable_, [hash-consed](https://en.wikipedia.org/wiki/Hash_consing) expressions.
-Edges run from a node to its operands.
+Boxes with a solid **title bar** are _mutable_ binders (functions and other recursive nodes); rounded boxes are _immutable_, [hash-consed](https://en.wikipedia.org/wiki/Hash_consing) expressions.
+The bottom row of a box holds one slot per operand: an edge leaves a `•` slot for its operand, whereas a literal or axiom is printed right into its slot.
+A dotted edge leads from a variable back to its binder.
+The dashed frames group the nodes by binder; they are not part of the graph, see @ref mimir_scopeless.
 
 @note `extern` marks `count` as a root of the program graph.
 Without it, MimIR's sea-of-nodes cleanup would prune the unused function away.
@@ -189,7 +191,7 @@ And here is MimIR's twist.
 Like traditional basic blocks — which float in the CFG, reached by label rather than by lexical position — **every** MimIR binder is _floating_ and _scopeless_.
 The Mim source nests `body` and `exit` inside `loop` with `where`, but that nesting exists **only in the surface syntax**:
 in the graph there is no containment — `body` and `exit` are ordinary nodes the branch indexes into, and `loop`'s back-edge is just an edge from `loop` to itself.
-That cycle is well-formed because binders like `loop` are **mutable** nodes (drawn with the diagonal corner); everything else stays an acyclic, [hash-consed](https://en.wikipedia.org/wiki/Hash_consing) DAG — the [sweet spot](@ref mut) MimIR hits between a fully mutable and a fully immutable IR.
+That cycle is well-formed because binders like `loop` are **mutable** nodes (drawn with a title bar); everything else stays an acyclic, [hash-consed](https://en.wikipedia.org/wiki/Hash_consing) DAG — the [sweet spot](@ref mut) MimIR hits between a fully mutable and a fully immutable IR.
 
 This is where MimIR diverges from other functional IRs.
 In a scoped IR a binder lives at a specific point in the nesting, and transformations must keep every variable properly scoped — so the compiler spends real effort moving binders around.
@@ -246,6 +248,8 @@ And this is not limited to continuations: in MimIR **every** binder is scopeless
 What is more, there is **no control-flow graph and no dominator tree**.
 The natural worry is _then how do you run any analysis?_ — SSA leans on dominance for φ-placement, GVN, code motion, etc.
 MimIR replaces the dominator tree with the **nesting tree** induced by free variables, and answers liveness/scoping questions by querying a `Def`'s free-variable set directly — computed lazily and memoized.
+The dashed frames in the graphs are exactly this tree: an analysis ([`Nest`](@ref mim::Nest)) computes it _after the fact_ from the free variables, and the graph output draws each node inside the innermost binder whose variable it uses.
+The IR itself stores no such containment, so nothing has to keep it up to date when a transformation rewrites the graph.
 These queries are always correct, even for higher-order code, and the standard SSA optimizations carry over; the construction, its complexity bounds, and its metatheory are spelled out in [_SSA without Dominance for Higher-Order Programs_](https://doi.org/10.48550/arXiv.2604.09961).
 
 ## Polymorphic Iteration {#mimir_iter}
@@ -286,6 +290,7 @@ The graph MimIR keeps is therefore just `iter` itself:
 @image html iter-dark.svg "The MimIR graph of `iter` — only the `extern` root survives (type edges elided)"
 
 The two branches `alt` and `cons` are **floating functions**: MimIR references them as ordinary nodes selected by `cond` instead of nesting them inside `iter`, and the recursive call simply points straight back at the `iter` node.
+They are drawn inside `iter`'s frames only because they use `iter`'s variables `n`, `x`, and `f`; the frames come from the [nesting tree](@ref mimir_scopeless), not from the IR.
 This is MimIR's sea-of-nodes representation in action — the same machinery that expressed the counting loop above, now carrying a higher-order, polymorphic, direct-style function.
 
 You **cannot** represent this program directly in [LLVM](https://en.wikipedia.org/wiki/LLVM) or [MLIR](<https://en.wikipedia.org/wiki/MLIR_(software)>): `iter` is polymorphic over `T` _and_ takes a first-class function as an argument, neither of which those IRs model natively.
