@@ -133,32 +133,46 @@ void for_each_use(const Liveness& live, auto f) {
     }
 }
 
-/// Gives @p new_lam the names of @p lam and its parameters.
-inline Lam* renamed(Lam* new_lam, Lam* lam) {
-    new_lam->set(lam->dbg_key());
-    if (auto var = lam->has_var()) {
-        auto n = lam->num_vars();
-        new_lam->var()->set(var->dbg_key());
-        for (size_t i = 0; i != n; ++i)
-            new_lam->var(n, i)->set(lam->var(n, i)->dbg_key());
-    }
-    return new_lam;
-}
-/// An unset Lam of @p lam's type with the names of @p lam and its parameters.
-inline Lam* renew(Lam* lam) { return renamed(lam->world().mut_lam(lam->type()), lam); }
-/// An unset continuation of the domain @p dom with the names of @p lam and its parameters.
-inline Lam* renew(Lam* lam, Defs dom) { return renamed(lam->world().mut_con(dom), lam); }
+/// Rewrites the blocks of a scheduled function into fresh blocks, which replace them everywhere and are set only once.
+class BlockRewriter : public Rewriter {
+public:
+    explicit BlockRewriter(const Liveness& live)
+        : Rewriter(live.blocks().front().lam->world())
+        , live_(live) {}
 
-/// Rewrites the body of each block of @p live into a fresh block, which @p rw maps the old block to.
-/// Returns the new version of the function.
-Lam* rewrite_blocks(const Liveness& live, Rewriter& rw);
+    const Liveness& live() const { return live_; }
+    const Target& target() const { return live_.target(); }
+    /// An unset Lam of @p lam's type with the names of @p lam and its parameters.
+    Lam* renew(Lam* lam) { return renamed(lam, world().mut_lam(lam->type())); }
+    /// An unset continuation of the domain @p dom with the names of @p lam and its parameters.
+    Lam* renew(Lam* lam, Defs dom) { return renamed(lam, world().mut_con(dom)); }
+    Lam* fresh(Lam* lam) const { return fe::assert_lookup(fresh_, lam); }
+    /// The filter is ff, since a jump would inline the block otherwise, e.g., once both targets of a branch are equal.
+    Lam* set(Lam* lam, const Def* body) { return fresh(lam)->set(world().lit_ff(), body); }
+    /// The new version of the function.
+    Lam* fun() const { return fresh(live_.blocks().front().lam); }
+    /// renew()s every block and sets it to its rewritten body; returns fun().
+    Lam* rewrite_blocks();
+
+    const Def* rewrite(const Def*) override;
+
+protected:
+    [[noreturn]] void unavailable(const Def* insn) const {
+        insn->blame("{} backend: instruction `{}` is not available here", target().name(), insn).bail();
+    }
+
+private:
+    Lam* renamed(Lam* lam, Lam* new_lam);
+
+    const Liveness& live_;
+    LamMap<Lam*> fresh_;
+};
 
 /// Wraps every use of a value that @p regs assigns a register in `in`.
-class Assign : public Rewriter {
+class Assign : public BlockRewriter {
 public:
-    Assign(World& world, const Liveness& live, const DefMap<size_t>& regs)
-        : Rewriter(world)
-        , live_(live)
+    Assign(const Liveness& live, const DefMap<size_t>& regs)
+        : BlockRewriter(live)
         , regs_(regs) {}
 
     const Def* rewrite(const Def*) final;
@@ -167,7 +181,6 @@ private:
     /// @p def, a parameter, an instruction, or a projection thereof, without wrapping it.
     const Def* raw(const Def* def);
 
-    const Liveness& live_;
     const DefMap<size_t>& regs_;
 };
 

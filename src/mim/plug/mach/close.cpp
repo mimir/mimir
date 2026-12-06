@@ -19,21 +19,14 @@ const Def* part(const Def* var, const Def* arg, const Def* e) {
     return nullptr;
 }
 
-/// Rewrites a block and the blocks nested in it into their fresh or closed versions.
-class Closer : public Rewriter {
+/// Rewrites each block into its closed version if it has one, else its fresh version.
+class Closer : public BlockRewriter {
 public:
-    Closer(const Liveness& live,
-           Lam* fun,
-           const LamMap<DefVec>& sigs,
-           const LamMap<Lam*>& lams,
-           const LamMap<Lam*>& fresh)
-        : Rewriter(fun->world())
-        , target_(live.target())
-        , live_(live)
+    Closer(const Liveness& live, Lam* fun, const LamMap<DefVec>& sigs, const LamMap<Lam*>& lams)
+        : BlockRewriter(live)
         , fun_(fun)
         , sigs_(sigs)
-        , lams_(lams)
-        , fresh_(fresh) {}
+        , lams_(lams) {}
 
     void run(Lam* lam);
 
@@ -49,22 +42,20 @@ private:
     const Def* jump(const App* term, fe::Vector<Lam*>& nested);
     /// The arguments of @p term for the closed @p bb; a value that @p bb does not use is dead.
     DefVec args(Lam* bb, const App* term);
-    /// The closed version of @p lam if it has one, else its fresh version.
     Lam* closed(Lam* lam) const {
         if (auto new_lam = fe::lookup(lams_, lam)) return new_lam;
-        return fe::assert_lookup(fresh_, lam);
+        return fresh(lam);
     }
 
-    const Target& target_;
-    const Liveness& live_;
     Lam* fun_;
     const LamMap<DefVec>& sigs_;
     const LamMap<Lam*>& lams_;
-    const LamMap<Lam*>& fresh_; ///< Blocks that keep their signature, and the forwarding return continuations.
     DefSet owned_;
 };
 
 void Closer::run(Lam* lam) {
+    reset();
+    owned_.clear();
     if (auto new_lam = fe::lookup(lams_, lam)) {
         const auto& sig = sigs_.find(lam)->second;
         auto m          = sig.size();
@@ -77,21 +68,16 @@ void Closer::run(Lam* lam) {
 
 const Def* Closer::join(const Def* x) {
     if (auto y = lookup(x)) return y;
-    auto n = target_.num_values(x);
+    auto n = target().num_values(x);
     return map(x, world().tuple(DefVec(n, [&](size_t i) { return join(x->proj(n, i)); })));
 }
 
 void Closer::tree(Lam* old_lam) {
-    auto new_lam = fe::lookup(lams_, old_lam);
-    if (!new_lam) {
-        new_lam = fe::assert_lookup(fresh_, old_lam);
-        if (auto var = old_lam->has_var()) map(var, new_lam->var());
-    }
-    auto b = live_.block(old_lam);
+    auto b = live().block(old_lam);
     owned_.insert(b->insns.begin(), b->insns.end());
     auto nested = fe::Vector<Lam*>();
-    new_lam->set(world().lit_ff(), jump(old_lam->body()->as<App>(), nested));
-    if (auto k = call_cont(live_, fun_, *b)) nested.emplace_back(k->lam);
+    closed(old_lam)->set(world().lit_ff(), jump(old_lam->body()->as<App>(), nested));
+    if (auto k = call_cont(live(), fun_, *b)) nested.emplace_back(k->lam);
     for (auto bb : nested)
         if (lams_.contains(bb))
             forward(bb);
@@ -100,22 +86,16 @@ void Closer::tree(Lam* old_lam) {
 }
 
 void Closer::forward(Lam* k) {
-    auto new_k = fe::assert_lookup(fresh_, k);
-    map(k->var(), new_k->var());
     auto args = DefVec();
     for (auto e : fe::assert_lookup(sigs_, k))
         args.emplace_back(rewrite(e));
-    new_k->set(world().lit_ff(), world().app(fe::assert_lookup(lams_, k), world().tuple(args)));
+    set(k, world().app(fe::assert_lookup(lams_, k), world().tuple(args)));
 }
 
 const Def* Closer::rewrite(const Def* def) {
     if (auto new_def = lookup(def)) return new_def;
-    if (auto lam = def->isa_mut<Lam>())
-        if (auto new_lam = fe::lookup(fresh_, lam)) return new_lam;
-    if (def->isa_mut() || def->is_closed() || def->isa<Var>()) return def;
-    if (auto app = def->isa<App>(); app && target_.prev_mem(app) && !owned_.contains(app))
-        def->blame("{} backend: instruction `{}` is not available here", target_.name(), def).bail();
-    return Rewriter::rewrite(def);
+    if (auto app = def->isa<App>(); app && target().prev_mem(app) && !owned_.contains(app)) unavailable(def);
+    return BlockRewriter::rewrite(def);
 }
 
 const Def* Closer::jump(const App* term, fe::Vector<Lam*>& nested) {
@@ -129,7 +109,7 @@ const Def* Closer::jump(const App* term, fe::Vector<Lam*>& nested) {
 
 DefVec Closer::args(Lam* bb, const App* term) {
     auto res         = DefVec();
-    const auto& used = live_.block(bb)->live_in;
+    const auto& used = live().block(bb)->live_in;
     for (auto e : sigs_.find(bb)->second)
         if (auto a = part(bb->var(), term->arg(), e))
             res.emplace_back(rewrite(a));
@@ -219,17 +199,17 @@ Lam* Close::visit(Lam* fun) {
         lams[lam] = new_lam;
     }
 
-    auto fresh = LamMap<Lam*>();
+    auto closer = Closer(live, fun, sigs, lams);
     for (const auto& b : blocks)
-        if (!lams.contains(b.lam)) fresh[b.lam] = renew(b.lam);
+        if (!lams.contains(b.lam)) closer.renew(b.lam);
     for (auto k : forwards)
-        fresh[k] = renew(k);
+        closer.renew(k);
 
     for (auto k : forwards)
-        Closer(live, fun, sigs, lams, fresh).run(k);
+        closer.run(k);
     for (const auto& b : blocks)
-        if (!nested.contains(b.lam)) Closer(live, fun, sigs, lams, fresh).run(b.lam);
-    return fresh[fun];
+        if (!nested.contains(b.lam)) closer.run(b.lam);
+    return closer.fun();
 }
 
 } // namespace mim::plug::mach

@@ -57,32 +57,31 @@ Lam* constrain_fun(const Liveness& live) {
                             [](const auto& s) { return !s.untied && s.pre.empty() && s.post.empty(); }))
         return live.blocks().front().lam;
 
-    auto& w   = live.blocks().front().lam->world();
-    auto map  = Def2Def();
-    auto lams = LamMap<Lam*>();
+    auto subst = Subst(live);
+    auto& w    = subst.world();
+    auto map   = Def2Def();
     for (const auto& block : live.blocks()) {
         auto lam     = block.lam;
-        auto new_lam = renew(lam);
+        auto new_lam = subst.renew(lam);
         auto n       = lam->num_vars();
         for (size_t i = 0; i != n; ++i)
             map[lam->var(n, i)] = new_lam->var(n, i);
-        lams[lam] = new_lam;
     }
     // A block comes after the block it is nested in, so a value is rebuilt before any block nested in its own.
     for (size_t b = 0; b != live.blocks().size(); ++b) {
         const auto& block = live.blocks()[b];
         auto lam          = block.lam;
         auto term         = lam->body()->as<App>();
-        auto seg          = lams[lam];
+        auto seg          = subst.fresh(lam);
         auto m            = core::mem_var(seg);
 
         for (size_t i = 0; i != block.insns.size(); ++i) {
-            auto insn  = block.insns[i];
-            auto src   = all[b][i].untied ? all[b][i].untied : insn;
-            auto subst = Subst(t, w, map, m, lams);
-            auto ops   = t.operands(src);
+            auto insn = block.insns[i];
+            auto src  = all[b][i].untied ? all[b][i].untied : insn;
+            auto& at  = subst.at(map, m);
+            auto ops  = t.operands(src);
             for (auto& op : ops)
-                op = subst.rewrite(op);
+                op = at.rewrite(op);
 
             if (const auto& cps = all[b][i].pre; !cps.empty()) {
                 auto dom  = DefVec{m->type()};
@@ -126,9 +125,9 @@ Lam* constrain_fun(const Liveness& live) {
                     map[Target::result(insn, j)] = next->var(n, ++k);
             }
         }
-        seg->set(w.lit_ff(), Subst(t, w, map, m, lams).rewrite_args(term));
+        seg->set(w.lit_ff(), subst.at(map, m).rewrite_args(term));
     }
-    return lams[live.blocks().front().lam];
+    return subst.fun();
 }
 
 Lam* Constrain::visit(Lam* fun) { return constrain_fun(Liveness(target(), fun)); }

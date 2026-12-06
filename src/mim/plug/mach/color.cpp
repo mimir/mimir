@@ -32,23 +32,19 @@ Rep frequency(uint32_t loop_depth) {
 
 Rep frequency(const Liveness::Block& block) { return frequency(block.node->loop_depth()); }
 
-class Prune : public Rewriter {
+class Prune : public BlockRewriter {
 public:
-    Prune(const Target& target, World& world, const DefSet& dead)
-        : Rewriter(world)
-        , target_(target)
+    Prune(const Liveness& live, const DefSet& dead)
+        : BlockRewriter(live)
         , dead_(dead) {}
 
     const Def* rewrite(const Def* def) final {
-        if (auto new_mut = def->isa_mut() ? lookup(def) : nullptr) return new_mut;
-        if (def->isa_mut() || def->is_closed()) return def;
-        if (auto ex = def->isa<Extract>(); ex && target_.is_mem(def))
-            if (auto app = ex->tuple()->isa<App>(); app && dead_.contains(app)) return rewrite(target_.prev_mem(app));
-        return Rewriter::rewrite(def);
+        if (auto ex = def->isa<Extract>(); ex && target().is_mem(def))
+            if (auto app = ex->tuple()->isa<App>(); app && dead_.contains(app)) return rewrite(target().prev_mem(app));
+        return BlockRewriter::rewrite(def);
     }
 
 private:
-    const Target& target_;
     const DefSet& dead_;
 };
 
@@ -78,8 +74,7 @@ Lam* prune(const Target& target, Lam* fun, const Liveness& live) {
     }
     if (dead.empty()) return fun;
 
-    auto p = Prune(target, fun->world(), dead);
-    return rewrite_blocks(live, p);
+    return Prune(live, dead).rewrite_blocks();
 }
 
 class Colorer {
@@ -449,8 +444,7 @@ Lam* color_fun(const Target& t, Lam* fun, Liveness live, LamMap<Conv>& convs, La
         regs.insert(colorer.regs().begin(), colorer.regs().end());
     }
     if (known) convs[known] = convention(t, fun, live, convs, regs);
-    auto assign = Assign(fun->world(), live, regs);
-    fun         = rewrite_blocks(live, assign);
+    fun = Assign(live, regs).rewrite_blocks();
 
     live = Liveness(t, fun);
     for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask})

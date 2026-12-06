@@ -46,6 +46,7 @@ public:
         , world_(fun->world())
         , fun_(fun)
         , live_(target, fun)
+        , subst_(live_)
         , convs_(convs)
         , cls_(cls)
         , k_(k)
@@ -70,7 +71,7 @@ public:
             walk(b);
         couple();
         build();
-        return new_lams_[fun_];
+        return subst_.fun();
     }
 
 private:
@@ -122,7 +123,7 @@ private:
     void couple();
     void build();
     void build(size_t b);
-    Subst subst(const Def2Def& cur) const { return Subst(target_, world_, cur, m_, new_lams_); }
+    Subst& subst(const Def2Def& cur) { return subst_.at(cur, m_); }
     const Def* sched(const Def* f, const Def* x);
     const Def* spill(const Def* x);
     const Def* slot(const Def* v) const {
@@ -134,6 +135,7 @@ private:
     World& world_;
     Lam* fun_;
     Liveness live_;
+    Subst subst_;
     const LamMap<Conv>& convs_;
     Liveness::Class cls_;
     size_t k_;
@@ -152,7 +154,6 @@ private:
     DefMap<const App*> twins_;               ///< Instructions replaced by an equivalent that keeps the flags.
     DefSet mphi_;                            ///< Parameters that become memory φs.
 
-    LamMap<Lam*> new_lams_;
     DefMap<const Def*> stack_; ///< The spill slot of a value.
     fe::Vector<Def2Def> exit_; ///< The current version of each value at the end of a rebuilt block.
     const Def* m_ = nullptr;
@@ -432,7 +433,7 @@ void Spiller::build() {
             auto x = lam->var(n, i);
             dom.emplace_back(mphi_.contains(x) ? Target::spill_type(x->type()) : x->type());
         }
-        new_lams_[lam] = renew(lam, dom);
+        subst_.renew(lam, dom);
     }
 
     for (size_t b = 0; b != n_; ++b)
@@ -460,7 +461,7 @@ DefVec Spiller::args(size_t b, const Def2Def& cur) {
 
 void Spiller::build(size_t b) {
     auto old     = block(b).lam;
-    auto new_lam = new_lams_[old];
+    auto new_lam = subst_.fresh(old);
     auto n       = old->num_vars();
     auto m       = new_lam->num_vars();
     auto cur     = Def2Def();
@@ -515,7 +516,7 @@ void Spiller::build(size_t b) {
     else
         body = subst(cur).rewrite_args(t);
 
-    new_lam->set(world_.lit_ff(), body);
+    subst_.set(old, body);
     exit_[b] = std::move(cur);
 }
 
