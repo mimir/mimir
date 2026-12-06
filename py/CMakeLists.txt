@@ -251,6 +251,10 @@ file(CONFIGURE
     CONTENT "Metadata-Version: 2.1\nName: mim\nVersion: ${_mim_py_version}\n"
 )
 
+set(_mim_py_excludes "")
+foreach(PLUGIN IN LISTS MIM_BOOTSTRAP_PLUGIN_LIST)
+    list(APPEND _mim_py_excludes PATTERN "_plugins/${PLUGIN}.py" EXCLUDE)
+endforeach()
 install(
     DIRECTORY "${_mim_py_pkg}/"
     DESTINATION "${_mim_py_install_pkg}"
@@ -259,6 +263,7 @@ install(
     PATTERN "*.pyd" EXCLUDE
     PATTERN "*.dll" EXCLUDE
     PATTERN "__pycache__" EXCLUDE
+    ${_mim_py_excludes}
 )
 install(TARGETS pymim LIBRARY DESTINATION "${_mim_py_install_pkg}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/METADATA" DESTINATION "${MIM_PY_INSTALL_DIR}/mim-${_mim_py_version}.dist-info")

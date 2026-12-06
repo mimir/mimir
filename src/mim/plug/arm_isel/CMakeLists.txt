@@ -1,4 +1,5 @@
 add_mim_plugin(arm_isel
+    BOOTSTRAP
     SOURCES
         arm_isel.cpp
         gen.cpp

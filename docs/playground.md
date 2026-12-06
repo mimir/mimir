@@ -39,6 +39,7 @@ source ~/emsdk/emsdk_env.sh
 ### A native `mim` first
 
 A cross build cannot run the `mim` it just built, but bootstrapping a plugin needs one, so `MIM_NATIVE_MIM` points at a native binary — the `wasm` preset uses an ordinary `build/bin/mim`.
+The native backends also take their rule tables from it, so its `x86_isel` and `arm_isel` plugins must be built; a full build does that.
 Bring it up to date first:
 
 ```sh
@@ -79,6 +80,8 @@ If a freshly built compiler seems to behave like the old one, reload while bypas
 
 The editor compiles on every keystroke, half a second after you stop typing; **Compile** turns into **Stop** while a compile is in flight and kills a program that does not terminate.
 _optimize_ runs the [opt](@ref opt) pipeline and the [ll](@ref ll) backend; without it the program is only parsed and emitted again.
+The **x86** and **ARM** tabs run the native backends and need _optimize_, too; a compile loads one native backend, so each tab is a separate run, made when the tab is first opened and refreshed with every run after that.
+Each tab's _µarch_ box is `-X x86:arch=` or `-X arm:arch=`; `native` is left out, since the browser has no host to detect.
 The **Mim** tab's _typed lets_ box is `--mim-typed-let`; see @ref cli for what it does.
 _ASCII_ is `-a`, which is a global flag rather than a Mim-only one: it swaps the UTF-8 spellings out of every output, the graph's labels included.
 

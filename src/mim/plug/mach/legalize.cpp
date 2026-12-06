@@ -1,5 +1,7 @@
 #include "mim/plug/mach/legalize.h"
 
+#include <vector>
+
 #include <mim/plug/core/core.h>
 #include <mim/plug/math/math.h>
 #include <mim/plug/mem/mem.h>
@@ -259,7 +261,7 @@ const Def* Legalize::pred(const Def* type, Defs bs, const Def* like) {
 
 const Def* Legalize::repred(u64 bits, u64 m, u64 first, Defs srcs, u64 start) {
     auto& w = new_world();
-    auto ps = fe::Vector<std::pair<nat_t, nat_t>>();
+    auto ps = std::vector<std::pair<nat_t, nat_t>>();
     for (auto src : srcs)
         if (auto p = isa_pred(src->type()))
             ps.emplace_back(*p);

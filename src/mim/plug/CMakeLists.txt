@@ -51,7 +51,24 @@ foreach(PLUGIN IN LISTS MIM_PLUGIN_LIST)
 endforeach()
 
 if(MIM_STATIC_PLUGINS)
-    mim_static_plugin_registry(mim_static_plugins ${MIM_PLUGIN_LIST})
+    mim_static_plugin_registry(mim_static_plugins ${MIM_PUBLIC_PLUGIN_LIST})
+endif()
+
+# The mim that loads the build-only plugins; a backend depends on the rules it generates, so it cannot link one.
+set(MIM_AUX_PLUGINS ${MIM_PLUGIN_LIST})
+list(REMOVE_ITEM MIM_AUX_PLUGINS arm x86)
+if(MIM_NATIVE_MIM)
+    set(MIM_AUX "${MIM_NATIVE_MIM}")
+    set(MIM_AUX_DEP "${MIM_NATIVE_MIM}")
+elseif(MIM_STATIC_PLUGINS AND MIM_BOOTSTRAP_PLUGIN_LIST)
+    mim_static_plugin_registry(mim_aux_plugins ${MIM_AUX_PLUGINS})
+    add_executable(mim_aux ${PROJECT_SOURCE_DIR}/src/mim/cli/main.cpp)
+    target_link_libraries(mim_aux PRIVATE libmim mim_aux_plugins)
+    set(MIM_AUX $<TARGET_FILE:mim_aux> -P "${MIM_PLUGIN_DIR}")
+    set(MIM_AUX_DEP mim_aux)
+else()
+    set(MIM_AUX $<TARGET_FILE:mim> -P "${MIM_PLUGIN_DIR}")
+    set(MIM_AUX_DEP mim)
 endif()
 
 add_dependencies(mim_all mim_all_plugins)
@@ -65,13 +82,11 @@ function(mim_isel_rules BACKEND ISEL)
     file(GENERATE OUTPUT "${GEN}" CONTENT
         "plugin compile;\nplugin ${ISEL};\nextern lam _compile (): compile.Phase = ${ISEL}.gen;\n"
     )
-    set(PLUGINS ${MIM_PLUGIN_LIST})
-    list(REMOVE_ITEM PLUGINS arm x86)
-    list(TRANSFORM PLUGINS PREPEND "mim_")
+    list(TRANSFORM MIM_AUX_PLUGINS PREPEND "mim_" OUTPUT_VARIABLE PLUGINS)
     add_custom_command(
         OUTPUT "${RULES}" "${FACTS}"
-        COMMAND $<TARGET_FILE:mim> "${GEN}" -P "${MIM_PLUGIN_DIR}" -X "${ISEL}:o=${RULES}" -X "${ISEL}:facts=${FACTS}"
-        DEPENDS mim ${PLUGINS} mim_internal_${BACKEND} "${MIM_PLUGIN_DIR}/${BACKEND}.mim" "${MIM_PLUGIN_DIR}/${ISEL}.mim"
+        COMMAND ${MIM_AUX} "${GEN}" -X "${ISEL}:o=${RULES}" -X "${ISEL}:facts=${FACTS}"
+        DEPENDS ${MIM_AUX_DEP} ${PLUGINS} mim_internal_${BACKEND} "${MIM_PLUGIN_DIR}/${BACKEND}.mim" "${MIM_PLUGIN_DIR}/${ISEL}.mim"
         COMMENT "Generating the ${BACKEND} instruction-selection rules"
         VERBATIM
     )
@@ -97,15 +112,22 @@ if(MIM_VERIFY_PLUGINS)
 
     set(MIM_VERIFY_STAMPS "")
     foreach(PLUGIN IN LISTS MIM_PLUGIN_LIST)
+        if(PLUGIN IN_LIST MIM_BOOTSTRAP_PLUGIN_LIST)
+            set(VERIFY_MIM ${MIM_AUX})
+            set(VERIFY_DEP ${MIM_AUX_DEP})
+        else()
+            set(VERIFY_MIM $<TARGET_FILE:mim> -P "${MIM_PLUGIN_DIR}")
+            set(VERIFY_DEP mim)
+        endif()
         set(MIM_VERIFY_MAIN  "${CMAKE_CURRENT_BINARY_DIR}/verify/${PLUGIN}.mim")
         set(MIM_VERIFY_STAMP "${CMAKE_CURRENT_BINARY_DIR}/verify/${PLUGIN}.stamp")
         # `plugin <p>;` loads libmim_<p> first, then parses <p>.mim; running <p>.mim directly would not.
         file(GENERATE OUTPUT "${MIM_VERIFY_MAIN}" CONTENT "plugin ${PLUGIN};\n")
         add_custom_command(
             OUTPUT "${MIM_VERIFY_STAMP}"
-            COMMAND $<TARGET_FILE:mim> "${MIM_VERIFY_MAIN}" -P "${MIM_PLUGIN_DIR}" --no-opt
+            COMMAND ${VERIFY_MIM} "${MIM_VERIFY_MAIN}" --no-opt
             COMMAND ${CMAKE_COMMAND} -E touch "${MIM_VERIFY_STAMP}"
-            DEPENDS mim mim_all_plugins ${MIM_STAGED_MIMS}
+            DEPENDS ${VERIFY_DEP} mim_all_plugins ${MIM_STAGED_MIMS}
             COMMENT "Verifying MimIR plugin '${PLUGIN}'"
             VERBATIM
         )

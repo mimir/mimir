@@ -39,6 +39,8 @@
             <button role="tab" data-pane="graph" aria-selected="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.5 6h7M7.2 8.2l3.6 7.6M16.8 8.2l-3.6 7.6"/></svg>Graph</button>
             <button role="tab" data-pane="nest"  aria-selected="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M10.9 8.2l-3.8 7.6M13.1 8.2l3.8 7.6"/></svg>Nest</button>
             <button role="tab" data-pane="ll"    aria-selected="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/><path d="M19 5 5 19"/></svg>LLVM</button>
+            <button role="tab" data-pane="x86"   aria-selected="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>x86</button>
+            <button role="tab" data-pane="arm"   aria-selected="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 12 5l7 14M8 14h8"/></svg>ARM</button>
         </div>
         <div id="panes">
             <div class="pane" id="pane-log"  hidden><pre></pre></div>
@@ -65,6 +67,32 @@
                 <div class="graph" id="nest" tabindex="0"></div>
             </div>
             <div class="pane" id="pane-ll"   hidden><pre></pre></div>
+            <div class="pane" id="pane-x86"  hidden>
+                <div class="opts">
+                    <label title="Lets isel minimize the costs of this µarch and legalize split vectors at its width.">µarch <select id="x86-arch">
+                        <option>x86-64-v3</option>
+                        <option>skylake</option>
+                        <option>alderlake</option>
+                        <option>sapphirerapids</option>
+                        <option>znver4</option>
+                        <option>znver5</option>
+                    </select></label>
+                </div>
+                <pre></pre>
+            </div>
+            <div class="pane" id="pane-arm"  hidden>
+                <div class="opts">
+                    <label title="Lets isel minimize the costs of this µarch.">µarch <select id="arm-arch">
+                        <option>generic</option>
+                        <option>cortex-a72</option>
+                        <option>neoverse-n1</option>
+                        <option>neoverse-n2</option>
+                        <option>neoverse-v2</option>
+                        <option>apple-m1</option>
+                    </select></label>
+                </div>
+                <pre></pre>
+            </div>
         </div>
     </div>
 </main>
