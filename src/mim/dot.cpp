@@ -1,4 +1,5 @@
 #include <fstream>
+#include <memory>
 #include <ostream>
 #include <print>
 
@@ -297,8 +298,8 @@ void dot_to(const T& t, const char* file, DotConfig cfg) {
 
 void Def::dot(std::ostream& ostream, DotConfig cfg) const {
     auto mut  = cfg.no_nest ? nullptr : isa_mut();
-    auto nest = mut ? std::make_optional<Nest>(mut, Nest::Place::Early) : std::nullopt;
-    Dot(ostream, cfg, this, nest ? &*nest : nullptr).run(this, cfg.max);
+    auto nest = mut ? std::make_unique<Nest>(mut, Nest::Place::Early) : nullptr;
+    Dot(ostream, cfg, this, nest.get()).run(this, cfg.max);
 }
 
 void Def::dot(const char* file, DotConfig cfg) const { dot_to(*this, file, cfg); }
@@ -307,8 +308,8 @@ void World::dot(const char* file, DotConfig cfg) const { dot_to(*this, file, cfg
 
 void World::dot(std::ostream& os, DotConfig cfg) const {
     // Computing the Nest up front means a broken World fails before any output, not halfway through it.
-    auto nest = cfg.no_nest ? std::nullopt : std::make_optional<Nest>(const_cast<World&>(*this), Nest::Place::Early);
-    Dot dot(os, cfg, nullptr, nest ? &*nest : nullptr);
+    auto nest = cfg.no_nest ? nullptr : std::make_unique<Nest>(const_cast<World&>(*this), Nest::Place::Early);
+    Dot dot(os, cfg, nullptr, nest.get());
     dot.prologue();
     for (auto external : externals().muts())
         dot.recurse(external, cfg.max);
