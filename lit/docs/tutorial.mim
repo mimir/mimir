@@ -313,6 +313,25 @@ extern fun fact (n: I32): I32 =
 ///
 /// Every plugin declares its own `-X` arguments; see [Plugin Arguments](@ref clipluginargs).
 ///
+/// ## Native x86-64 and AArch64
+///
+/// Besides LLVM, MimIR has two native backends that emit GNU assembler text directly: [`x86`](@ref x86) for x86-64 and [`arm`](@ref arm) for AArch64.
+/// Load one of them and name the output file:
+///
+/// ```sh
+/// mim myprogram.mim -p x86 -X x86:o=myprogram.s
+/// clang myprogram.s -o myprogram
+/// mim myprogram.mim -p arm -X arm:o=myprogram.s
+/// clang myprogram.s -o myprogram
+/// ```
+///
+/// As with `ll`, `-p` loads the backend and appends its phases to the pipeline.
+/// Without `-X <backend>:o=`, the assembly goes to `<world>.s`, and `-` is stdout.
+/// The AArch64 assembly needs at least an AArch64 `as` (or a cross `clang`), and running it needs an AArch64 machine or an emulator such as `qemu-aarch64`.
+/// Loading `x86` together with `arm` is an error, since both register the same target-independent phases.
+///
+/// Every backend has its own `-X` arguments; see [`-X x86:<arg>`](@ref xarg_x86), [`-X arm:<arg>`](@ref xarg_arm), and [Native Backends](@ref backend).
+///
 /// <div class="section_buttons">
 ///
 /// | Previous                      |                               Next |
