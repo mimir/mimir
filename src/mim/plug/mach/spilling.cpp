@@ -560,7 +560,8 @@ Lam* load_args(const Target& t, Lam* fun, Liveness::Class cls, size_t k, bool kn
     return new_fun;
 }
 
-/// Stores the non-literal arguments that a call passes on the stack by `mach.put`s right before it.
+/// Stores the non-literal arguments that a call passes on the stack by `mach.put`s right after their definitions.
+/// Only the call at the end of a block reads the outgoing area, so a put may go anywhere in that block.
 Lam* store_args(const Target& t, Lam* fun, const LamMap<Conv>& convs) {
     auto live   = Liveness(t, fun);
     auto stores = [&](const Liveness::Block& block) {
@@ -576,26 +577,55 @@ Lam* store_args(const Target& t, Lam* fun, const LamMap<Conv>& convs) {
     };
     if (std::ranges::none_of(live.blocks(), [&](const auto& block) { return !stores(block).empty(); })) return fun;
 
-    auto& w = fun->world();
-    auto rw = BlockRewriter(live);
+    auto& w  = fun->world();
+    auto rw  = BlockRewriter(live);
+    auto put = [&](const Def* m, const Def* x, size_t s) {
+        return w.app(w.app(w.app(w.annex<mach::put>(), x->type()), w.lit_nat(s)), {m, rw.rewrite(x)});
+    };
+    auto outs = [](const Def* m) { return Target::is_mem(m) ? m : m->proj(2, 0); };
     for (const auto& block : live.blocks())
         rw.renew(block.lam);
     for (const auto& block : live.blocks()) {
-        auto body = rw.rewrite(block.lam->body());
-        if (auto puts = stores(block); !puts.empty()) {
-            auto app  = body->as<App>();
-            auto n    = app->num_args();
-            auto args = DefVec(n, [&](size_t i) { return app->arg(n, i); });
-            auto mem  = std::ranges::find_if(args, [](const Def* a) { return Target::is_mem(a); });
-            if (mem == args.end()) block.lam->blame("{} backend: `{}` has no memory", t.name(), block.lam).bail();
-            for (auto [i, s] : puts) {
-                auto put = w.app(w.app(w.annex<mach::put>(), args[i]->type()), w.lit_nat(s));
-                *mem     = w.app(put, {*mem, args[i]});
-                args[i]  = w.bot(args[i]->type());
-            }
-            body = w.app(app->callee(), args);
+        auto puts = stores(block);
+        if (puts.empty()) {
+            rw.set(block.lam, rw.rewrite(block.lam->body()));
+            continue;
         }
-        rw.set(block.lam, body);
+
+        auto term = block.lam->body()->as<App>();
+        auto n    = term->num_args();
+        // The position after which each put goes: 0 at the entry, j + 1 after the j-th instruction, npos at the call.
+        auto at = DefMap<size_t>();
+        for (size_t j = 0; j != block.insns.size(); ++j)
+            for (auto d : live.defs(block.insns[j]))
+                at[d] = j + 1;
+        auto vars = block.lam->vars();
+        auto mem  = std::ranges::find_if(vars, [](const Def* x) { return Target::is_mem(x); });
+        auto pos  = [&](const Def* x) {
+            if (auto j = fe::lookup(at, x)) return *j;
+            if (mem != vars.end() && (block.live_in.contains(x) || std::ranges::contains(block.params, x))) return 0uz;
+            return Liveness::npos;
+        };
+        auto chain = [&](size_t p, const Def* old_m, const Def* new_m) {
+            for (auto [i, s] : puts)
+                if (pos(term->arg(n, i)) == p) new_m = put(new_m, term->arg(n, i), s);
+            rw.map(old_m, new_m);
+        };
+
+        if (mem != vars.end()) chain(0, *mem, rw.rewrite(*mem));
+        for (size_t j = 0; j != block.insns.size(); ++j) {
+            auto insn = block.insns[j];
+            chain(j + 1, outs(insn), outs(rw.rewrite(insn)));
+        }
+
+        auto args = DefVec(n, [&](size_t i) { return rw.rewrite(term->arg(n, i)); });
+        auto m    = std::ranges::find_if(args, [](const Def* a) { return Target::is_mem(a); });
+        if (m == args.end()) block.lam->blame("{} backend: `{}` has no memory", t.name(), block.lam).bail();
+        for (auto [i, s] : puts) {
+            if (pos(term->arg(n, i)) == Liveness::npos) *m = put(*m, term->arg(n, i), s);
+            args[i] = w.bot(args[i]->type());
+        }
+        rw.set(block.lam, w.app(rw.rewrite(term->callee()), args));
     }
     return rw.fun();
 }
@@ -616,7 +646,8 @@ Lam* spill_fun(const Target& t, Lam* fun, const LamMap<Conv>& convs, std::option
     if (auto n = t.num_allocatable(Liveness::Flags); n != 0) fun = Spiller(t, fun, convs, Liveness::Flags, n).run();
     for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask}) {
         if (t.num_regs(cls) == 0) continue;
-        auto kc = k.value_or(t.num_allocatable(cls));
+        auto n  = t.num_allocatable(cls);
+        auto kc = std::min(k.value_or(n), n);
         fun     = Spiller(t, load_args(t, fun, cls, kc, known), convs, cls, kc).run();
     }
     return fun;

@@ -26,7 +26,7 @@ private:
 /// Expects the output of Close: a reload is a new version within its block, and a jump passes the current one.
 /// A block nested in the one block that jumps to it starts from the versions at the end of that block.
 /// Across a call of a function with a Conv in @p convs, only its clobber set is lost, else the caller-saved registers.
-/// `k` is `-X <backend>:k=<n>` or the number of allocatable registers of a class.
+/// `k` is `-X <backend>:k=<n>`, at most the number of allocatable registers of a class, or that number.
 /// Parameters beyond `k` at the entry become `mach.arg`s: any of a @p known function, else those on the ABI's stack.
 /// Returns the new version of @p fun.
 Lam* spill_fun(const Target&, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k, bool known = false);
