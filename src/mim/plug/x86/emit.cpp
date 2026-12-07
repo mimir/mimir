@@ -183,6 +183,22 @@ private:
     void reload(Reg dst, const Def* type, size_t i) final;
     void load_arg(Reg dst, const Def* type, size_t i) final;
     void store_arg(Src src, const Def* type, size_t i) final { put(src, type, s64(8 * i)); }
+    /// The offset from `rsp` of the @p i-th incoming stack argument.
+    s64 in_off(size_t i) const { return s64(locals() + 8 * saved(Target::Gpr).size() + 8 + 8 * i); }
+    void store_tail_arg(Src src, const Def* type, size_t i) final { put(src, type, in_arg(i)); }
+    /// Copies memory to memory, since nothing tells which register is free there.
+    void copy_tail_arg(size_t i) final {
+        line("pushq {}", rsp(s64(8 * i)));
+        line("popq {}", rsp(in_arg(i)));
+    }
+    s64 in_arg(size_t i) const {
+        if (realigns())
+            fun()
+                ->blame("{} backend: a tail jump with stack arguments from a realigned frame is not supported yet",
+                        backend())
+                .bail();
+        return in_off(i);
+    }
     void load_from(Reg dst, const Def* type, std::string_view src);
     void slot_addr(size_t dst, size_t first) final { line("leaq {}, {}", slot(first), name(dst, 64)); }
     void jmp(std::string_view label) final { line("jmp {}", label); }
@@ -790,7 +806,7 @@ void Emitter::reload(Reg dst, const Def* type, size_t i) { load_from(dst, type, 
 // Above the pushed registers and the return address are the arguments in 8-byte slots.
 void Emitter::load_arg(Reg dst, const Def* type, size_t i) {
     auto off = 8 * saved(Target::Gpr).size() + 8 + 8 * i;
-    if (!realigns()) return load_from(dst, type, rsp(s64(locals() + off)));
+    if (!realigns()) return load_from(dst, type, rsp(in_off(i)));
     auto gpr = dst.cls == Target::Gpr;
     auto r   = gpr ? dst.num : encoding(reg::rax);
     if (!gpr) save(r, 0);
@@ -816,7 +832,7 @@ size_t Emitter::padded() const {
 size_t Emitter::locals() const {
     if (realigns()) return size_t(fe::pad(out() + 8 * num_slots() + 8, slot_align()));
     auto n = padded();
-    return calls() || n > 128 ? n : 0;
+    return calls() || out() != 0 || n > 128 ? n : 0;
 }
 
 size_t Emitter::red_zone() const { return calls() || realigns() || num_slots() == 0 || locals() != 0 ? 0 : padded(); }

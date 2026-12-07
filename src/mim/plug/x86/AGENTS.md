@@ -265,7 +265,8 @@ Spilling:
 - Calls are modeled only as "at most `k − 9` values live across"; all arguments must be in registers at the call, and nothing reloads an argument directly into its argument register.
 - A call keeps no floating-point value in a register, since every XMM register is caller-saved: a float alive across a call costs a slot even at `k = 16`.
 - A function's parameters beyond the argument registers arrive on the stack (right above the return address, one 8-byte slot each in parameter order across both classes); `Emitter::load_arg` loads them at the entry, or a `mach.arg` where they are used.
-  A call's arguments beyond the argument registers go to the bottom of the frame: `spill_fun` stores each by a `mach.put` right after its definition in the calling block, or at its entry (`store_arg`), which passes `⊥` in its place, so it needs a register only at its `put`; `pass` stores a literal itself; a tail jump with stack arguments is an error, as it would overwrite the caller's incoming ones.
+  A call's arguments beyond the argument registers go to the bottom of the frame: `spill_fun` stores each by a `mach.put` right after its definition in the calling block, or at its entry (`store_arg`), which passes `⊥` in its place, so it needs a register only at its `put`; `pass` stores a literal itself.
+  A tail jump copies them into its incoming slots by `pushq`/`popq`, which need no register, and so keeps a frame below `rsp` instead of the red zone (`locals`); with more than it received, it calls and returns instead (`lit/mach/emit_tail_stack_args.mim`).
 - More register arguments or operands than `k` at a function entry, a return continuation, a call, or an instruction is an error, not a fallback: at `k < 6`, a function or call with six arguments fails, and at `k = 2` a `div` (three registers) fails; three allowlist programs hit the latter, and `lit/tensor/fc_exec.mim`, `free_temps.mim`, and `reduce_exec.mim` fail at `k = 2` for their parameters or a `div`.
   Arguments on the stack are the exception: at a call, they need no register (`mach.put`), and at the entry, `spill_fun` replaces the last parameters beyond `k` that arrive on the stack (any of a known function's) by `mach.arg`, a load of the incoming argument that the spiller never keeps in a register but rematerializes at each use.
 - A dead parameter takes neither a register nor a slot, and a jump passes it a literal `0`, so its argument does not stay live for it; a value that a loop only carries around is such a parameter.
@@ -309,7 +310,7 @@ Emission:
   `vblendvps` and a merge-masked `vaddps` read three registers, so `lit/x86/emit_pred.mim`, `emit_pred_conv.mim`, `emit_mask.mim`, and `emit_mask_mem.mim` fail at `k = 2`.
 - A vector of more than 16 bytes as a C parameter or result is a struct for `mach.abi`, as `«2; F64»` is, since `«n; F pe»` is both an array and a vector; a `__m256`/`__m512` in a `ymm`/`zmm` register would need a C type that `extern` declarations can name.
 - The `ll` backend passes an aggregate as an LLVM aggregate (`<2 x i32>`, `{i32, ptr}`), which is not the C ABI; clang coerces it in its frontend, which `ll` does not.
-- `x86.emit` handles neither switches with more than two targets, indirect calls, a tail jump with arguments on the stack, nor `movsx`/`trunc` to non-power-of-two `Idx` sizes; it does not prefix symbols for Mach-O.
+- `x86.emit` handles neither switches with more than two targets, indirect calls, a tail jump with arguments on the stack from a realigned frame, nor `movsx`/`trunc` to non-power-of-two `Idx` sizes; it does not prefix symbols for Mach-O.
 
 Instruction selection:
 

@@ -194,6 +194,13 @@ ParamLocs param_locs(const Target& target, const Liveness& live, const DefMap<si
 
 /// The ArgLoc%s of the first @p num of the @p n arguments in @p arg under @p conv, or the ABI if it is `nullptr`.
 fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamLocs* conv);
+/// The stack slots that the ArgLoc%s @p locs take.
+inline size_t num_stack(fe::View<ArgLoc> locs) {
+    size_t n = 0;
+    for (const auto& loc : locs)
+        if (loc.stack) n = std::max(n, *loc.stack + 1);
+    return n;
+}
 /// Each of the Target::num_values of @p arg but the memory with its return register; @p arg is a return's argument or a
 /// return continuation's Var.
 fe::Vector<std::pair<const Def*, size_t>> ret_locs(const Target& target, const Def* arg);
@@ -207,6 +214,12 @@ struct Conv {
 /// The function that @p block calls at its end, if any.
 inline Lam* called(const Liveness::Block& block) {
     return Lam::isa_mut_returning(block.lam->body()->as<App>()->callee());
+}
+
+/// The other function or bodyless continuation that @p block jumps to at its end, if any.
+inline Lam* tail_callee(const Liveness& live, const Liveness::Block& block) {
+    auto bb = Lam::isa_mut_basicblock(block.lam->body()->as<App>()->callee());
+    return bb && !live.block(bb) ? bb : nullptr;
 }
 
 /// The Conv of the callee that the call at the end of @p block returns from, if it has one.

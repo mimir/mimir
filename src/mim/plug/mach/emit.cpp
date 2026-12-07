@@ -253,13 +253,13 @@ Emitter::pass(const Def* arg, size_t num_args, const ParamLocs* conv, bool tail)
         auto cls = target_.cls(Target::strip(x));
         if (auto r = locs[i].reg) moves.emplace_back(Reg{*r, cls}, source(x)), ++res[cls];
         if (auto s = locs[i].stack) {
-            if (tail)
-                arg->blame("{} backend: a tail call with arguments on the stack is not supported yet", backend())
-                    .bail();
             if (mach::num_slots(x->type()) != 1)
                 x->blame("{} backend: a vector argument on the stack is not supported", backend()).bail();
-            // A `mach.put` has stored it already.
-            if (!x->isa<Bot>()) store_arg(source(x), x->type(), *s);
+            // A `mach.put` has stored it in the outgoing area already.
+            if (!x->isa<Bot>())
+                tail ? store_tail_arg(source(x), x->type(), *s) : store_arg(source(x), x->type(), *s);
+            else if (tail)
+                copy_tail_arg(*s);
         }
     }
     parallel(std::move(moves));
@@ -366,6 +366,14 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
         } else {
             jump(bb);
         }
+    } else if (bb && untail_.contains(lam)) {
+        auto conv = params(bb);
+        auto args = pass(arg, target_.num_values(arg), conv);
+        if (!conv) to_abi(widest_vec(arg->type()));
+        call_insn(symbol(bb), conv ? std::nullopt : std::optional(args));
+        // Should it return anyway, it returns to this function's caller, as after a tail jump.
+        leave();
+        line("ret");
     } else if (bb) {
         // Another function or a bodyless one; this function's frame is dead from here on.
         auto conv = params(bb);
@@ -382,15 +390,6 @@ void Emitter::run(bool global) {
     auto live = Liveness(target_, fun_);
     live_     = &live;
     lay_out(live);
-    for (const auto& b : live.blocks()) {
-        if (!called(b)) continue;
-        calls_    = true;
-        auto term = b.lam->body()->as<App>();
-        auto n    = term->num_args();
-        auto locs = arg_locs(target_, term->arg(), n, n - 1, params(Lam::isa_mut_returning(term->callee())));
-        auto num  = size_t(std::ranges::count_if(locs, [](const ArgLoc& loc) { return loc.stack.has_value(); }));
-        out_      = std::max(out_, size_t(fe::pad(8 * num, std::max(size_t(16), slot_align()))));
-    }
 
     regs_ = collect(live);
     for (const auto& b : live.blocks())
@@ -424,6 +423,19 @@ void Emitter::run(bool global) {
             moves.emplace_back(Reg{*r, cls}, Src{.reg = {*a, cls}, .bits = target_.value_bits(x)});
         else if (auto s = locs_[i].stack)
             stack_args_.emplace_back(Reg{*r, cls}, x->type(), *s);
+    }
+
+    auto num_in = num_stack(locs_);
+    for (const auto& b : live.blocks()) {
+        auto tail = tail_callee(live, b);
+        if (!called(b) && !tail) continue;
+        auto term = b.lam->body()->as<App>();
+        auto n    = target_.num_values(term->arg());
+        auto num  = num_stack(arg_locs(target_, term->arg(), n, tail ? n : n - 1, params(tail ? tail : called(b))));
+        // A call that leaves this frame in place until the callee returns is as good.
+        if (tail && num > num_in) untail_.emplace(b.lam), tail = nullptr;
+        calls_ |= !tail;
+        out_ = std::max(out_, size_t(fe::pad(8 * num, std::max(size_t(16), slot_align()))));
     }
 
     temp_       = num_slots_;

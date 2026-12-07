@@ -561,17 +561,19 @@ Lam* load_args(const Target& t, Lam* fun, Liveness::Class cls, size_t k, bool kn
 }
 
 /// Stores the non-literal arguments that a call passes on the stack by `mach.put`s right after their definitions.
-/// Only the call at the end of a block reads the outgoing area, so a put may go anywhere in that block.
+/// Only the call or tail jump at the end of a block reads the outgoing area, so a put may go anywhere in that block.
 Lam* store_args(const Target& t, Lam* fun, const LamMap<Conv>& convs) {
     auto live   = Liveness(t, fun);
     auto stores = [&](const Liveness::Block& block) {
-        auto res = fe::Vector<std::pair<size_t, size_t>>();
-        if (!called(block)) return res;
+        auto res  = fe::Vector<std::pair<size_t, size_t>>();
+        auto tail = tail_callee(live, block);
+        if (!called(block) && !tail) return res;
         auto term = block.lam->body()->as<App>();
-        auto n    = term->num_args();
-        auto conv = callee_conv(convs, block);
-        auto locs = arg_locs(t, term->arg(), n, n - 1, conv ? &conv->params : nullptr);
-        for (size_t i = 0; i != n - 1; ++i)
+        auto n    = t.num_values(term->arg());
+        auto num  = tail ? n : n - 1;
+        auto conv = tail ? fe::lookup(convs, tail) : callee_conv(convs, block);
+        auto locs = arg_locs(t, term->arg(), n, num, conv ? &conv->params : nullptr);
+        for (size_t i = 0; i != num; ++i)
             if (auto s = locs[i].stack; s && !term->arg(n, i)->is_closed()) res.emplace_back(i, *s);
         return res;
     };

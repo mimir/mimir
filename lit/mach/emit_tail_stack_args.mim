@@ -1,0 +1,52 @@
+// RUN: %if native %{ %mim %s -p %native -X %native:output=%t.s %}
+// RUN: %if native %{ %FileCheck %s --check-prefix=%native < %t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_tail_stack_args_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native %}
+// At `k = 8`, the stack arguments are loaded where used and stored right after.
+// RUN: %if native %{ %mim %s -p %native -X %native:k=8 -X %native:output=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_tail_stack_args_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+/// A C function that returns, which goes straight back to the caller of the function that jumps to it.
+extern con sink [m: mem.M 0, a b c d e f g h i j: I64];
+
+/// Swaps the arguments in registers with those on the stack, so the incoming ones are read before they are replaced.
+extern con swap10 (m: mem.M 0, a b c d e f g h i j: I64) = sink (m, j, i, h, g, f, e, d, c, b + j, a * i);
+
+/// A literal on the stack.
+extern con lit10 (m: mem.M 0, a b c d e f g h i j: I64) = sink (m, a, b, c, d, e, f, g, h, 4886718345I64, j - i);
+
+/// Receives fewer arguments on the stack than `sink` takes, so it calls `sink` and returns.
+extern con grow (m: mem.M 0, a b c d e f: I64) = sink (m, f, e, d, c, b, a, a + b, a, b, 7I64);
+
+// Functions come out callees first.
+// x86-LABEL: grow:
+// x86: subq $
+// x86: call sink
+// x86-NEXT: addq
+// x86-NEXT: ret
+// x86-LABEL: lit10:
+// x86: movl $591751049, {{[0-9]+}}(%rsp)
+// x86: jmp sink
+// x86-LABEL: swap10:
+// x86-NOT: call
+// x86: pushq (%rsp)
+// x86-NEXT: popq {{[0-9]+}}(%rsp)
+// x86: jmp sink
+// arm-LABEL: grow:
+// arm: stp x29, x30
+// arm: bl sink
+// arm: ldp x29, x30
+// arm-NEXT: ret
+// arm-LABEL: lit10:
+// arm: b sink
+// arm-LABEL: swap10:
+// arm-NOT: bl
+// arm: ldr x16, [sp, #0]
+// arm-NEXT: str x16, [sp, #{{[0-9]+}}]
+// arm: b sink

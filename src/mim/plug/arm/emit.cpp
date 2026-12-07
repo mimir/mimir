@@ -174,9 +174,13 @@ private:
         line("ldr {}{}, {}", wide(dst.cls), dst.num, slot(i));
     }
     /// Above the frame and the frame record are the arguments in 8-byte slots (AAPCS64, not Apple's).
-    void load_arg(Reg dst, const Def*, size_t i) final {
-        line("ldr {}{}, {}", wide(dst.cls), dst.num, at(frame_size() + (calls() ? 16 : 0) + 8 * i));
+    size_t in_off(size_t i) const { return frame_size() + (calls() ? 16 : 0) + 8 * i; }
+    void store_tail_arg(Src src, const Def* type, size_t i) final { put(src, type, in_off(i)); }
+    void copy_tail_arg(size_t i) final {
+        line("ldr x{}, {}", Scratch, at(8 * i));
+        line("str x{}, {}", Scratch, at(in_off(i)));
     }
+    void load_arg(Reg dst, const Def*, size_t i) final { line("ldr {}{}, {}", wide(dst.cls), dst.num, at(in_off(i))); }
     void slot_addr(size_t dst, size_t first) final;
     void prologue(std::ostream& os) final;
     void leave() final;
