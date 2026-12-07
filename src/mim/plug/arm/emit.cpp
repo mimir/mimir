@@ -81,7 +81,9 @@ private:
     static std::string at(size_t off) { return std::format("[sp, #{}]", off); }
     std::string slot(size_t i) const { return at(slot_off(i)); }
     /// The slots lie above the saved registers, from a multiple of slot_align() above `sp`.
-    size_t slot_off(size_t i) const { return size_t(fe::pad(8 * num_saved(), slot_align())) + 8 * i; }
+    size_t slot_off(size_t i) const { return save_off(0) + size_t(fe::pad(8 * num_saved(), slot_align())) + 8 * i; }
+    /// The saved registers lie above the out() bytes for the arguments of calls.
+    size_t save_off(size_t i) const { return out() + 8 * i; }
     size_t frame_size() const { return size_t(fe::pad(slot_off(num_slots()), 16)); }
     /// The saved registers in frame order.
     fe::Vector<Reg> saved_regs() const;
@@ -167,7 +169,6 @@ private:
     }
     void spill(Src src, const Def* type, size_t i) final { put(src, type, slot_off(i)); }
     void store_arg(Src src, const Def* type, size_t i) final { put(src, type, 8 * i); }
-    void reserve_args(size_t bytes, bool release) final { line("{} sp, sp, #{}", release ? "add" : "sub", bytes); }
     void reload(Reg dst, const Def* type, size_t i) final {
         if (width(type) > 64) return qmem("ldr", dst.num, slot_off(i));
         line("ldr {}{}, {}", wide(dst.cls), dst.num, slot(i));
@@ -565,13 +566,13 @@ void Emitter::prologue(std::ostream& os) {
     if (frame != 0) std::println(os, "\tsub sp, sp, #{}", frame);
     auto regs = saved_regs();
     for (size_t i = 0; i != regs.size(); ++i)
-        std::println(os, "\tstr {}{}, {}", wide(regs[i].cls), regs[i].num, at(8 * i));
+        std::println(os, "\tstr {}{}, {}", wide(regs[i].cls), regs[i].num, at(save_off(i)));
 }
 
 void Emitter::leave() {
     auto regs = saved_regs();
     for (size_t i = 0; i != regs.size(); ++i)
-        line("ldr {}{}, {}", wide(regs[i].cls), regs[i].num, at(8 * i));
+        line("ldr {}{}, {}", wide(regs[i].cls), regs[i].num, at(save_off(i)));
     if (auto frame = frame_size()) line("add sp, sp, #{}", frame);
     if (calls()) line("ldp x29, x30, [sp], #16");
 }

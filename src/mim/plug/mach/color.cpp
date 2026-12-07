@@ -397,7 +397,7 @@ Conv convention(const Target& target,
                 const Liveness& live,
                 const LamMap<Conv>& convs,
                 const DefMap<size_t>& regs) {
-    auto res     = Conv{.params = param_regs(target, fun, regs), .clobbers = {}};
+    auto res     = Conv{.params = param_locs(target, live, regs), .clobbers = {}};
     auto& cl     = res.clobbers;
     auto classes = {Liveness::Gpr, Liveness::Vec};
     for (auto cls : classes) {
@@ -409,7 +409,7 @@ Conv convention(const Target& target,
     for (auto [v, r] : regs)
         if (auto cls = target.cls(v); target.caller_saved(cls, r)) cl[cls][r] = true;
     for (size_t i = 0, n = fun->num_vars(); i != res.params.size(); ++i)
-        if (auto r = res.params[i]) cl[target.cls(fun->var(n, i))][*r] = true;
+        if (auto r = res.params[i].reg) cl[target.cls(fun->var(n, i))][*r] = true;
 
     for (const auto& block : live.blocks()) {
         if (auto term = block.lam->body()->as<App>(); term->callee() == fun->ret_var())
@@ -454,7 +454,7 @@ Lam* color_fun(const Target& t, Lam* fun, Liveness live, LamMap<Conv>& convs, La
 
 Lam* RegAlloc::visit(Lam* fun) {
     const auto& t = target();
-    auto version  = spill_fun(t, fun, convs_, k_);
+    auto version  = spill_fun(t, fun, convs_, k_, known().contains(fun));
     auto live     = Liveness(t, version);
     if (auto constrained = constrain_fun(live); constrained != version)
         version = constrained, live = Liveness(t, version);

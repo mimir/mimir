@@ -187,25 +187,20 @@ private:
 /// The parameters of @p lam without its return continuation.
 inline size_t num_params(Lam* lam) { return lam->num_vars() - (lam->ret_pi() ? 1 : 0); }
 
-/// Where the known() function @p fun receives its parameters, given the registers @p regs that Color assigned to them.
+/// Where the known() function of @p live receives its parameters, given the registers @p regs that Color assigned.
 /// A parameter in a callee-saved register arrives in a free caller-saved one, so the callee clobbers only those.
-ParamRegs param_regs(const Target& target, Lam* fun, const DefMap<size_t>& regs);
-
-/// Where an argument goes: a register of its class, an incoming stack slot, or neither (memory or a dead parameter).
-struct ArgLoc {
-    std::optional<size_t> reg;
-    std::optional<size_t> stack;
-};
+/// Without a free one, it arrives on the stack, as does one that a `mach.arg` loads.
+ParamLocs param_locs(const Target& target, const Liveness& live, const DefMap<size_t>& regs);
 
 /// The ArgLoc%s of the first @p num of the @p n arguments in @p arg under @p conv, or the ABI if it is `nullptr`.
-fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamRegs* conv);
+fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamLocs* conv);
 /// Each of the Target::num_values of @p arg but the memory with its return register; @p arg is a return's argument or a
 /// return continuation's Var.
 fe::Vector<std::pair<const Def*, size_t>> ret_locs(const Target& target, const Def* arg);
 
-/// The convention of a known() function: its param_regs() and the registers a call of it clobbers, all caller-saved.
+/// The convention of a known() function: its param_locs() and the registers a call of it clobbers, all caller-saved.
 struct Conv {
-    ParamRegs params;
+    ParamLocs params;
     std::array<fe::Vector<bool>, Target::Num_Classes> clobbers;
 };
 

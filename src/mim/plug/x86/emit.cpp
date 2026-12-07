@@ -112,8 +112,9 @@ private:
     /// Prints @p op with its outputs and then its inputs @p ops; a register's width is that of its operand kind.
     void print(const mach::Opcode& op, std::initializer_list<Operand> ops);
 
-    /// The slots lie upwards from `rsp`, or from red_zone() bytes below it.
-    std::string slot(size_t i, size_t off = 0) const { return rsp(s64(8 * i + off) - s64(red_zone())); }
+    /// The slots lie upwards from out() bytes above `rsp`, or from red_zone() bytes below it.
+    s64 slot_off(size_t i) const { return s64(out() + 8 * i) - s64(red_zone()); }
+    std::string slot(size_t i, size_t off = 0) const { return rsp(slot_off(i) + s64(off)); }
     static std::string rsp(s64 off) { return off == 0 ? "(%rsp)" : std::format("{}(%rsp)", off); }
     /// Does the frame realign `rsp` beyond 16 bytes, which keeps the caller's `rsp` in the slot after the others?
     bool realigns() const { return slot_align() > 16; }
@@ -178,10 +179,9 @@ private:
     }
     /// Stores @p src, a value of @p type, at @p off bytes above `rsp`.
     void put(Src src, const Def* type, s64 off);
-    void spill(Src src, const Def* type, size_t i) final { put(src, type, s64(8 * i) - s64(red_zone())); }
+    void spill(Src src, const Def* type, size_t i) final { put(src, type, slot_off(i)); }
     void reload(Reg dst, const Def* type, size_t i) final;
     void load_arg(Reg dst, const Def* type, size_t i) final;
-    void reserve_args(size_t bytes, bool release) final { line("{} ${}, %rsp", release ? "addq" : "subq", bytes); }
     void store_arg(Src src, const Def* type, size_t i) final { put(src, type, s64(8 * i)); }
     void load_from(Reg dst, const Def* type, std::string_view src);
     void slot_addr(size_t dst, size_t first) final { line("leaq {}, {}", slot(first), name(dst, 64)); }
@@ -810,11 +810,11 @@ size_t Emitter::saves(const App* insn) const {
 // The return address and the pushed registers count towards the 16-byte alignment of `rsp` at a call.
 size_t Emitter::padded() const {
     auto pushed = 8 * saved(Target::Gpr).size() + 8;
-    return size_t(fe::pad(8 * num_slots() + pushed, 16)) - pushed;
+    return size_t(fe::pad(out() + 8 * num_slots() + pushed, 16)) - pushed;
 }
 
 size_t Emitter::locals() const {
-    if (realigns()) return size_t(fe::pad(8 * num_slots() + 8, slot_align()));
+    if (realigns()) return size_t(fe::pad(out() + 8 * num_slots() + 8, slot_align()));
     auto n = padded();
     return calls() || n > 128 ? n : 0;
 }

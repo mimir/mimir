@@ -2,6 +2,8 @@
 
 #include <ranges>
 
+#include <fe/bitset.h>
+
 #include <mim/tuple.h>
 #include <mim/world.h>
 
@@ -187,7 +189,7 @@ void Liveness::sweep(Block& block) {
     }
 }
 
-fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamRegs* conv) {
+fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamLocs* conv) {
     auto res   = fe::Vector<ArgLoc>(num);
     auto regs  = std::array<size_t, Target::Num_Classes>{};
     auto stack = size_t(0);
@@ -195,7 +197,7 @@ fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size
         auto x = Target::strip(arg->proj(n, i));
         if (target.is_mem(x)) continue;
         if (conv)
-            res[i].reg = (*conv)[i];
+            res[i] = (*conv)[i];
         else if (auto cls = target.cls(x); regs[cls] != target.num_arg_regs(cls))
             res[i].reg = target.arg_reg(cls, regs[cls]++);
         else
@@ -221,9 +223,15 @@ fe::Vector<std::pair<const Def*, size_t>> ret_locs(const Target& target, const D
     return res;
 }
 
-ParamRegs param_regs(const Target& target, Lam* fun, const DefMap<size_t>& regs) {
+ParamLocs param_locs(const Target& target, const Liveness& live, const DefMap<size_t>& regs) {
+    auto fun   = live.blocks().front().lam;
     auto n     = fun->num_vars();
-    auto res   = ParamRegs(num_params(fun));
+    auto res   = ParamLocs(num_params(fun));
+    auto stack = fe::Bitset();
+    for (const auto& block : live.blocks())
+        for (auto insn : block.insns)
+            if (Axm::isa<sched>(insn) && Axm::isa<mach::arg, 1>(Target::sched_insn(insn)))
+                stack.set(Lit::as<size_t>(insn->arg()));
     auto taken = std::array<fe::Vector<bool>, Target::Num_Classes>{};
     for (size_t c = 0; c != Target::Num_Classes; ++c)
         taken[c].resize(target.num_regs(Target::Class(c)));
@@ -233,7 +241,7 @@ ParamRegs param_regs(const Target& target, Lam* fun, const DefMap<size_t>& regs)
         auto x = fun->var(n, i);
         if (auto r = fe::lookup(regs, x); r && !target.is_mem(x)) {
             if (auto cls = target.cls(x); target.caller_saved(cls, *r))
-                res[i] = *r, taken[cls][*r] = true;
+                res[i].reg = *r, taken[cls][*r] = true;
             else
                 moved.emplace_back(i);
         }
@@ -244,9 +252,13 @@ ParamRegs param_regs(const Target& target, Lam* fun, const DefMap<size_t>& regs)
         auto r   = size_t(0);
         while (r != t.size() && (t[r] || !target.caller_saved(cls, r) || target.reserved(cls, r)))
             ++r;
-        if (r == t.size()) fun->blame("{} backend: too many arguments are not supported yet", target.name()).bail();
-        res[i] = r, t[r] = true;
+        if (r == t.size())
+            stack.set(i);
+        else
+            res[i].reg = r, t[r] = true;
     }
+    for (size_t i = 0, s = 0; i != res.size(); ++i)
+        if (stack.test(i)) res[i].stack = s++;
     return res;
 }
 

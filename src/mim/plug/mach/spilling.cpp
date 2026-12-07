@@ -31,6 +31,8 @@ const Def* reroot(const Def* value, const Def* old_app, const Def* new_app) {
     return value->world().extract(reroot(ex->tuple(), old_app, new_app), ex->index());
 }
 
+bool is_arg(const App* insn) { return Axm::isa<sched>(insn) && Axm::isa<mach::arg, 1>(Target::sched_insn(insn)); }
+
 /// A closed instruction and the flags are recomputed instead of reloaded.
 bool is_remat(const Def* value) {
     if (auto app = root(value); app && Axm::isa<sched>(app))
@@ -299,7 +301,7 @@ void Spiller::entry(size_t b) {
 
     // These parameters cannot become memory φs; a dead one needs no register at all.
     auto fixed = b == 0 || ret_cont_[b];
-    if (fixed) take = params;
+    if (fixed) std::ranges::copy_if(params, std::back_inserter(take), [&](const Def* x) { return next(x) != Inf; });
     if (take.size() > k_)
         lam->blame("{} backend: `{}` takes more than {} register arguments", target_.name(), lam, k_).bail();
     std::erase_if(params, [&](const Def* x) { return std::ranges::contains(take, x) || next(x) == Inf; });
@@ -378,7 +380,8 @@ void Spiller::walk(size_t b) {
         if (ds.size() > k_)
             insn->blame("{} backend: `{}` defines more than {} registers", target_.name(), insn, k_).bail();
         limit(b, w, k_ - ds.size(), i + 1);
-        w.insert(ds.begin(), ds.end());
+        // A use loads an incoming argument as cheaply as a reload.
+        if (!is_arg(insn)) w.insert(ds.begin(), ds.end());
     }
 
     auto t = kind(b);
@@ -520,6 +523,83 @@ void Spiller::build(size_t b) {
     exit_[b] = std::move(cur);
 }
 
+/// Replaces the last parameters of @p cls that may arrive on the stack by `mach.arg`s until at most @p k remain.
+Lam* load_args(const Target& t, Lam* fun, Liveness::Class cls, size_t k, bool known) {
+    auto n      = fun->num_vars();
+    auto num    = num_params(fun);
+    auto params = fe::Vector<size_t>();
+    for (size_t i = 0; i != num; ++i)
+        if (is_value(fun->var(n, i), cls, t)) params.emplace_back(i);
+    if (params.size() <= k) return fun;
+
+    auto abi  = arg_locs(t, fun->var(), n, num, nullptr);
+    auto args = fe::Vector<size_t>();
+    for (auto i : params | std::views::reverse)
+        if (args.size() + k < params.size() && (known || abi[i].stack)) args.emplace_back(i);
+    if (args.empty()) return fun;
+
+    auto live = Liveness(t, fun);
+    auto rw   = BlockRewriter(live);
+    for (const auto& block : live.blocks())
+        rw.renew(block.lam);
+    auto& w      = fun->world();
+    auto new_fun = rw.fun();
+    auto vars    = fun->vars();
+    auto mem     = std::ranges::find_if(vars, [](const Def* x) { return Target::is_mem(x); });
+    if (mem == vars.end()) fun->blame("{} backend: `{}` has no memory", t.name(), fun).bail();
+    auto m = new_fun->var(n, size_t(mem - vars.begin()));
+    for (auto i : args | std::views::reverse) {
+        auto x   = fun->var(n, i);
+        auto res = w.call<mach::sched>(Target::arg(x->type()), m, w.lit_nat(i));
+        m        = res->proj(2, 0);
+        rw.map(x, res->proj(2, 1));
+    }
+    rw.map(*mem, m);
+    for (const auto& block : live.blocks())
+        rw.set(block.lam, rw.rewrite(block.lam->body()));
+    return new_fun;
+}
+
+/// Stores the non-literal arguments that a call passes on the stack by `mach.put`s right before it.
+Lam* store_args(const Target& t, Lam* fun, const LamMap<Conv>& convs) {
+    auto live   = Liveness(t, fun);
+    auto stores = [&](const Liveness::Block& block) {
+        auto res = fe::Vector<std::pair<size_t, size_t>>();
+        if (!called(block)) return res;
+        auto term = block.lam->body()->as<App>();
+        auto n    = term->num_args();
+        auto conv = callee_conv(convs, block);
+        auto locs = arg_locs(t, term->arg(), n, n - 1, conv ? &conv->params : nullptr);
+        for (size_t i = 0; i != n - 1; ++i)
+            if (auto s = locs[i].stack; s && !term->arg(n, i)->is_closed()) res.emplace_back(i, *s);
+        return res;
+    };
+    if (std::ranges::none_of(live.blocks(), [&](const auto& block) { return !stores(block).empty(); })) return fun;
+
+    auto& w = fun->world();
+    auto rw = BlockRewriter(live);
+    for (const auto& block : live.blocks())
+        rw.renew(block.lam);
+    for (const auto& block : live.blocks()) {
+        auto body = rw.rewrite(block.lam->body());
+        if (auto puts = stores(block); !puts.empty()) {
+            auto app  = body->as<App>();
+            auto n    = app->num_args();
+            auto args = DefVec(n, [&](size_t i) { return app->arg(n, i); });
+            auto mem  = std::ranges::find_if(args, [](const Def* a) { return Target::is_mem(a); });
+            if (mem == args.end()) block.lam->blame("{} backend: `{}` has no memory", t.name(), block.lam).bail();
+            for (auto [i, s] : puts) {
+                auto put = w.app(w.app(w.annex<mach::put>(), args[i]->type()), w.lit_nat(s));
+                *mem     = w.app(put, {*mem, args[i]});
+                args[i]  = w.bot(args[i]->type());
+            }
+            body = w.app(app->callee(), args);
+        }
+        rw.set(block.lam, body);
+    }
+    return rw.fun();
+}
+
 } // namespace
 
 std::optional<size_t> arg_k(Driver& driver, const Target& target) {
@@ -530,11 +610,15 @@ std::optional<size_t> arg_k(Driver& driver, const Target& target) {
     return {};
 }
 
-Lam* spill_fun(const Target& t, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k) {
+Lam* spill_fun(const Target& t, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k, bool known) {
+    fun = store_args(t, fun, convs);
     // Recomputing the flags lengthens the lives of their operands, which the other classes then see.
     if (auto n = t.num_allocatable(Liveness::Flags); n != 0) fun = Spiller(t, fun, convs, Liveness::Flags, n).run();
-    for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask})
-        if (t.num_regs(cls) != 0) fun = Spiller(t, fun, convs, cls, k.value_or(t.num_allocatable(cls))).run();
+    for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask}) {
+        if (t.num_regs(cls) == 0) continue;
+        auto kc = k.value_or(t.num_allocatable(cls));
+        fun     = Spiller(t, load_args(t, fun, cls, kc, known), convs, cls, kc).run();
+    }
     return fun;
 }
 

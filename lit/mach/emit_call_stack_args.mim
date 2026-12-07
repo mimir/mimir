@@ -1,6 +1,10 @@
-// Not in the k sweep (`output=` instead of `o=`): its calls pass more arguments than a small `k` has registers.
+// Not in the k sweep (`output=` instead of `o=`): the externals take six register arguments from C, more than a small `k` has.
 // RUN: %if native %{ %mim %s -p %native -X %native:output=%t.s %}
 // RUN: %if native %{ %FileCheck %s --check-prefix=%native < %t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_call_stack_args_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native %}
+// At `k = 8`, the entries and calls with more arguments load and store them on the stack where they use them.
+// RUN: %if native %{ %mim %s -p %native -X %native:k=8 -X %native:output=%t.s %}
 // RUN: %if native %{ clang %t.s %S/emit_call_stack_args_aux.c -o %t.native %}
 // RUN: %if native %{ %t.native %}
 
@@ -16,6 +20,7 @@ let F32 = math.F32;
 
 extern fun ints8 [m: mem.M 0, a b c d e f g h: I64]: [mem.M 0, I64];
 extern fun ints7 [m: mem.M 0, a b c d e f: I64, g: I32]: [mem.M 0, I64];
+extern fun ints20 [m: mem.M 0, a b c d e f g h i j k l n o s t u v w z: I64]: [mem.M 0, I64];
 extern fun mixed [m: mem.M 0, a b c d e f g h: I64, x0 x1 x2 x3 x4 x5 x6 x7: F64, i: I64, x8: F64, y: F32]: [mem.M 0, F64];
 
 /// Called by itself through the ABI, so it takes and passes arguments on the stack.
@@ -30,28 +35,48 @@ extern fun run (m: mem.M 0, p q: I64, x: F64): [mem.M 0, I64] =
     ret (m, d)  = mixed $ (m, p, q, 1I64, 2I64, 3I64, 4I64, r3, -1I64, x, x, x, x, x, x, x, 2.5:F64, q, x, 1.5:F32);
     return (m, r1 + r2 + r3 + p + q + math.conv.f2s i64 d);
 
+/// More parameters than registers at the entry, so it loads the last ones from the stack only where it uses them.
+extern fun own20 (m: mem.M 0, a b c d e f g h i j k l n o s t u v w z: I64): [mem.M 0, I64] =
+    return (m, a + 2I64 * b + 3I64 * c + 4I64 * d + 5I64 * e + 6I64 * f + 7I64 * g + 8I64 * h + 9I64 * i + 10I64 * j + 11I64 * k + 12I64 * l + 13I64 * n + 14I64 * o + 15I64 * s + 16I64 * t + 17I64 * u + 18I64 * v + 19I64 * w + 20I64 * z);
+
+/// A known function with more parameters than registers, which passes them all on to C.
+con many (m: mem.M 0, a b c d e f g h i j k l n o s t u v w z: I64, return: Cn [mem.M 0, I64]) =
+    ret (m, r) = ints20 $ (m, a, b, c, d, e, f, g, h, i, j, k, l, n, o, s, t, u, v, w, z);
+    return (m, r + a + 2I64 * b + 3I64 * c + 4I64 * d + 5I64 * e + 6I64 * f + 7I64 * g + 8I64 * h + 9I64 * i + 10I64 * j + 11I64 * k + 12I64 * l + 13I64 * n + 14I64 * o + 15I64 * s + 16I64 * t + 17I64 * u + 18I64 * v + 19I64 * w + 20I64 * z);
+
+/// Distinct arguments that are no literals, so that the optimizer neither specializes nor inlines `many`.
+extern con run_known (m: mem.M 0, p q: I64, return: Cn [mem.M 0, I64]) =
+    con k1 (m: mem.M 0, r: I64) =
+        con k2 (m: mem.M 0, s: I64) = return (m, r + s);
+        many (m, r, r + 1I64, r + 2I64, r + 3I64, r + 4I64, r + 5I64, r + 6I64, r + 7I64, r + 8I64, r + 9I64, r + 10I64, r + 11I64, r + 12I64, r + 13I64, r + 14I64, r + 15I64, r + 16I64, r + 17I64, r + 18I64, r + 19I64, k2);
+    many (m, p, q, p + 1I64, q + 1I64, p + 2I64, q + 2I64, p + 3I64, q + 3I64, p + 4I64, q + 4I64, p + 5I64, q + 5I64, p + 6I64, q + 6I64, p + 7I64, q + 7I64, p + 8I64, q + 8I64, p + 9I64, q + 9I64, k1);
+
+// The arguments on the stack go to the bottom of the frame, which no call moves.
 // x86-LABEL: run:
+// x86: subq $64, %rsp
 // x86: movl $591751049, 8(%rsp)
 // x86-NEXT: movl $1, 12(%rsp)
+// x86-NOT: %rsp
 // x86: call ints8
-// x86-NEXT: addq $16, %rsp
-// x86: subq $16, %rsp
-// x86-NEXT: movl $4294967291, (%rsp)
+// x86: movl $4294967291, (%rsp)
 // x86-NEXT: movl $0, 4(%rsp)
-// x86: call ints7
-// x86-NEXT: addq $16, %rsp
-// x86: subq $32, %rsp
+// x86-NOT: subq
 // x86: movq $7, 24(%rsp)
+// x86-NOT: subq
 // x86: call own
-// x86-NEXT: addq $32, %rsp
-// x86: subq $48, %rsp
+// x86-NOT: subq
 // x86: call mixed
-// x86-NEXT: addq $48, %rsp
+// x86-NOT: subq
+// x86: addq $64, %rsp
+// x86-NEXT: popq
 // arm-LABEL: run:
-// arm: sub sp, sp, #16
 // arm: str x{{[0-9]+}}, [sp, #8]
+// arm-NOT: sub sp
 // arm: bl own
-// arm-NEXT: add sp, sp, #16
-// arm: sub sp, sp, #32
+// arm-NOT: sub sp
 // arm: bl mixed
-// arm-NEXT: add sp, sp, #32
+// x86-LABEL: run_known:
+// x86: call many
+// x86-NOT: %rsp
+// x86: movq %{{[a-z0-9]+}}, {{[0-9]*}}(%rsp)
+// x86: call many
