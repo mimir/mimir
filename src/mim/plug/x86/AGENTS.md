@@ -157,13 +157,13 @@ Done (on `feature/x86`):
 - `x86.emit` (`src/mim/plug/x86/emit.cpp`) writes GAS text in AT&T syntax to `<world>.s` (`-X x86:o=<file>`) on the registers of `mach.regalloc`:
   - It walks each function's blocks with their chains from `Liveness` and reads "where does `v` live" off the `mach.in` nodes (plus the implied registers of fixed results); an operand that is no `mach.in` and no literal is an error.
   - Instructions use the registers directly; a two-address result is in the register of its tied operand, which `assert`s check.
-  - A jump, a call (arguments into the SysV registers, then the results from `rax`/`rdx` and `xmm0`/`xmm1` into the return continuation's parameters), a return (into the same registers), and the entry (from the SysV registers into the parameters) are parallel copies: spill slots first via `push`/`pop` (memory φs, cycles included), then register moves in dependency order with `xchg` for cycles (three `xorps` for XMM ones), then immediates; a dead parameter receives nothing.
+  - A jump, a call (arguments into the SysV registers, then the results from `rax`/`rdx` and `xmm0`/`xmm1` into the return continuation's parameters), a return (into the same registers), and the entry (from the SysV registers into the parameters) are parallel copies: spill slots first through `rax`, which a save slot keeps meanwhile (memory φs, in dependency order with a slot that breaks cycles, `mach::Emitter::sequence`), then register moves in dependency order with `xchg` for cycles (three `xorps` for XMM ones), then immediates; a dead parameter receives nothing.
   - Flags are emitted where `mach.schedule` placed the `cmp`/`test`; `mach::Emitter` tracks which result the flags hold, clears them at an instruction whose `Constraint::clobbers_flags` is set (`x86_isel.facts.keeps_flags`), and rejects a consumer whose flags something clobbered in between.
     It keeps them into a block they live into, as `mach.constrain` may split a block between a `cmp` and its `cmov` (`lit/x86/emit_cmov_split.mim`, `lit/x86/emit_flags_clobber.mim`); a call clobbers them.
   - The frame is `rsp`-based and has no frame pointer, so `rbp` is an ordinary callee-saved register: the callee-saved general-purpose registers that hold values are pushed, and `subq` makes room for the spill slots and `mach.slot` areas upwards from `rsp`, so that `rsp` is a multiple of 16 at calls; a leaf without slots or saved registers has no prologue at all.
-    A leaf keeps up to 128 bytes of slots in SysV's red zone below `rsp` without a `subq` (`Emitter::red_zone`); a `push` would overwrite it, so `grow` moves `rsp` below the slots with a `leaq` before the first one and `shrink` back after the last `pop` (`lit/x86/emit_red_zone.mim`).
-    A spilled vector of 16, 32, or 64 bytes takes a slot aligned to its size and moves with `movaps`/`vmovaps`; beyond 16 bytes, the prologue realigns `rsp` with `andq` and keeps the caller's `rsp` in the slot after the others, through `rax`, which it pushes and restores, since no register is free there; the epilogue reloads `rsp` from that slot, and `load_arg` finds the stack arguments through it (`Emitter::realigns`, `lit/x86/emit_stack_args.mim`).
-    `mach::Emitter::run` lays out the whole frame before the body, since `leave` is emitted inline; the emitter offsets slot addresses by what `push`/`pop` moved `rsp`.
+    A leaf keeps up to 128 bytes of slots in SysV's red zone below `rsp` without a `subq` (`Emitter::red_zone`), since nothing in the body pushes (`lit/x86/emit_red_zone.mim`).
+    A spilled vector of 16, 32, or 64 bytes takes a slot aligned to its size and moves with `movaps`/`vmovaps`; beyond 16 bytes, the prologue realigns `rsp` with `andq` and keeps the caller's `rsp` in the slot after the others, through `rax`, which it pushes and restores, since no register is free there yet; the epilogue reloads `rsp` from that slot, and `load_arg` finds the stack arguments through it (`Emitter::realigns`, `lit/x86/emit_stack_args.mim`).
+    `mach::Emitter::run` lays out the whole frame before the body, since `leave` is emitted inline: spill slots and `mach.slot` areas by first fit (`lay_out`, an area interferes with everything), the cycle slot, and the save slots that `Emitter::saves` asks for.
   - A float literal is a 16-byte-aligned constant in one `.rodata` pool per output file (`f64` uses both halves, `f32` the low one), loaded RIP-relative by `fmov`; `fabs` takes its mask from the same pool and `u2f`/`f2u` their 2^32.
     A vector literal goes into the same pool (`mach::AsmEmit::pool`, keyed by its words and aligned to its width), which `fmov` loads with `movups`; `vflip` and `pnot` take their operand from it.
   - A float comparison is `ucomiss`/`ucomisd` plus `setcc`; an unordered one sets ZF, PF, and CF, so `e`, `l`, `le`, `ug`, `uge`, and `une` need a `jnp` over a fixup, and `f`/`t` are a constant.
@@ -176,7 +176,7 @@ Done (on `feature/x86`):
   - A branch whose then target comes next branches on the negated condition (`Target::negate_cc`, or `branch_if` with `unless`) to its else target.
   - A loop whose header branches out of it and has exactly one latch, which can fall through to it, is rotated: the chain enters at the header's in-loop target, the latch comes right before the header, and the exit follows it; the loop is entered by a `jmp` to its header (`lit/x86/emit_rotate.mim`).
   - Any other block that is only a test and a branch (`Layout::dup`) is emitted in place by each jump to it that cannot fall through, which saves a taken `jmp` per edge; a DFA state of `lit/regex/match_mail.mim` has one predecessor per edge, and rotating such states instead cost up to 45% (`lit/x86/emit_dup_test.mim`).
-  - A non-power-of-two `trunc` is a `div` with `rax`, `rcx`, and `rdx` saved around it by `push`/`pop`, as nothing reserves them.
+  - A non-power-of-two `trunc` is a `div` with `rax`, `rcx`, and `rdx` saved around it in save slots, as nothing reserves them.
   - A non-external callee is emitted as a local function `<name>_<gid>`; an external declaration is called by its symbol.
 - `x86.cmovcc.l (f, x, y)` yields `y` if `l` holds, like `(x, y)#cond`.
 - `x86.isel` follows *Instruction Selection with PBQP*: the rules are data, the `rules::Rewrite` rows of `x86_isel` (see *Staging*).
@@ -261,7 +261,7 @@ Spilling:
 
 - Spill placement is "right after the definition", so a value defined in a loop and reloaded after it is spilled on every iteration.
 - Rematerialization covers closed instructions only; a `reload` is never folded into a memory operand (`x86.rm`).
-- A `trunc` to a non-power-of-two size (a `div` in `emit`) has no constraint and no `extra` registers; `emit` saves `rax`, `rcx`, and `rdx` around it with `push`/`pop` instead.
+- A `trunc` to a non-power-of-two size (a `div` in `emit`) has no constraint and no `extra` registers; `emit` saves `rax`, `rcx`, and `rdx` around it in save slots instead.
 - Calls are modeled only as "at most `k − 9` values live across"; all arguments must be in registers at the call, and nothing reloads an argument directly into its argument register.
 - A call keeps no floating-point value in a register, since every XMM register is caller-saved: a float alive across a call costs a slot even at `k = 16`.
 - A function's parameters beyond the argument registers arrive on the stack, and `Emitter::load_arg` loads them at the entry (right above the return address, one 8-byte slot each in parameter order across both classes), so they still count as registers there.
@@ -339,7 +339,7 @@ Testing and tooling:
 
 - Only `emit_cf.mim`, `constrain.mim`, and `color.mim` run at a small `k` by default; `scripts/mach_ksweep.sh` runs the whole allowlist at `k = 2`, `3`, `4`, and `6` via `--param x86_k=<n>` against each test's expected exit codes, but no CI job runs it yet.
   At `k = 2`, sixteen tests stop with "needs more than 2 registers" or "takes more than 2 register arguments", the error without fallback described under *Spilling*.
-- No lit test pins the parallel-copy cases directly (an `xchg` cycle, a memory-φ `push`/`pop`, callee-saved saves, the `trunc` division); only the manual sweep exercises them, at small `k`.
+- No lit test pins the parallel-copy cases directly (an `xchg` cycle, a cycle of memory φs, callee-saved saves, the `trunc` division); only the manual sweep exercises them, at small `k`.
 - The emit tests match registers by pattern now; they check the chosen instructions and address modes, not the assignment.
 - Re-running the full pipeline on backend output is not meaningful (`core.legalize_idx` η-wraps `x86.trunc` to `Idx 4`); round-trip backend dumps with `--no-opt`.
 - Loading `plugin x86` in a source file pulls `x86.emit` into the default pipeline; tests of isel or scheduling alone use a local `_compile` with just those phases, starting with `mach.legalize` (and `core.legalize_dyn_idx` before it for dynamic `Idx` sizes), and load `plugin mach` to name the `mach` phases.
@@ -678,7 +678,7 @@ The explosion is in forms (widths, register/memory/immediate operands, VEX/EVEX)
   The `.td` files come from an LLVM source tree, which only the script needs, not the build; the header names the versions of the `.td` files and of `llvm-mca`, which may differ.
   The costs come from `llvm-mca` alone, one source per µarch table; uops.info would only be a later cross-check, and it has per-flag read/write, which `EFLAGS` as a whole lacks.
 - **`x86_isel.gen` joins both**: it fails the build on a mismatch between `opcodes` and the catalog (`Gen::catalog`) and writes the named opcodes' rows and cost rows per µarch to `insn_table.h` (`insn::catalog`, `insn::costs`, `insn::opcodes`), which is all `libmim_x86` sees.
-  `emit` prints every instruction of an axiom from these templates (`Emitter::print` fills `$name` by operand kind, so `GR32` prints `%eax`); only its glue (moves, spills, `push`/`pop`, prologue, branches, calls, the `jnp` fixup of `fcmp`) stays hand-written.
+  `emit` prints every instruction of an axiom from these templates (`Emitter::print` fills `$name` by operand kind, so `GR32` prints `%eax`); only its glue (moves, spills, slot copies, prologue, branches, calls, the `jnp` fixup of `fcmp`) stays hand-written.
   This was byte-identical in machine code over lit at the default k and k=4; the text changed to LLVM's spelling (`imull $3, %eax, %eax`, `cmovel`, `cvtsi2ss` without `l`).
   The cost formula stays latency plus one (see *Open points* under *Instruction Selection with PBQP*); the default µarch waits for a workload that `native_ab.sh` can tell apart.
 - **Semantics (hand-written, small)**: one Mim `lam` per iclass, written over `core`/`math`/`mem` and parametric in width.

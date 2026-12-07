@@ -45,9 +45,9 @@ extern con realigned (m: mem.M 0, a b c d e f g h: I64, x0 x1 x2 x3 x4 x5 x6 x7 
 // CHECK: andq $-32, %rsp
 // CHECK: movq [[BASE:[0-9]+]](%rsp), %[[R:[a-z0-9]+]]
 // CHECK-NEXT: movq 24(%[[R]]), %[[R]]
-// CHECK: pushq %rax
-// CHECK-NEXT: movq {{[0-9]+}}(%rsp), %rax
+// CHECK: movq %rax, [[SAVE:[0-9]+]](%rsp)
+// CHECK-NEXT: movq [[BASE]](%rsp), %rax
 // CHECK-NEXT: movsd 32(%rax), %xmm{{[0-9]+}}
-// CHECK-NEXT: popq %rax
+// CHECK-NEXT: movq [[SAVE]](%rsp), %rax
 // CHECK: vmovaps %ymm{{[0-9]+}}, {{[0-9]*}}(%rsp)
 // CHECK: movq [[BASE]](%rsp), %rsp

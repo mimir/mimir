@@ -9,12 +9,44 @@ namespace mim::plug::mach {
 
 namespace {
 
-/// Assigns each spilled value its first slot and yields how many slots they take and the widest alignment in bytes.
-/// A memory φ shares its argument's slot unless their groups interfere.
-/// Groups take the lowest free slots in definition order, which is optimal on the chordal graph of single-slot values.
-/// A group of 2, 4, or 8 slots starts at a multiple of its size.
-std::tuple<DefMap<size_t>, size_t, size_t> spill_slots(const Target& target, const Liveness& live) {
-    auto keep      = [&](const Def* v) { return target.cls(v) == Target::Stack; };
+void collect(const Def* def, DefSet& done, DefMap<size_t>& regs) {
+    if (def->isa_mut() || def->is_closed() || Target::is_mem(def) || !done.emplace(def).second) return;
+    if (Target::is_in(def)) {
+        regs.emplace(Target::strip(def), Target::in_reg(def));
+        return;
+    }
+    for (auto op : def->ops())
+        collect(op, done, regs);
+}
+
+DefMap<size_t> collect(const Liveness& live) {
+    auto regs = DefMap<size_t>();
+    auto done = DefSet();
+    for (const auto& b : live.blocks()) {
+        for (auto insn : b.insns) {
+            collect(insn->callee(), done, regs);
+            collect(insn->arg(), done, regs);
+        }
+        collect(b.lam->body(), done, regs);
+    }
+    return regs;
+}
+
+} // namespace
+
+const ParamRegs* Emitter::params(Lam* lam) {
+    if (!emit_.known().contains(lam)) return nullptr;
+    auto res = fe::lookup(emit_.params(), lam);
+    assert(res && "a known function is emitted before its callers");
+    return res;
+}
+
+// A memory φ shares its argument's slot unless their groups interfere.
+// Groups take the lowest free slots in definition order, which is optimal on the chordal graph of single-slot values.
+// A group of 2, 4, or 8 slots starts at a multiple of its size, an area of several slots at a multiple of 2.
+// Nothing tells how long an area's address lives, so it interferes with everything.
+void Emitter::lay_out(const Liveness& live) {
+    auto keep      = [&](const Def* v) { return target_.cls(v) == Target::Stack; };
     auto interfere = DefMap<DefSet>();
     for (const auto& block : live.blocks())
         interferences(live, block, keep, [&](const Def* a, const Def* b) {
@@ -48,9 +80,11 @@ std::tuple<DefMap<size_t>, size_t, size_t> spill_slots(const Target& target, con
     for (const auto& block : live.blocks()) {
         for (auto x : block.params)
             if (keep(x)) find(x);
-        for (auto insn : block.insns)
+        for (auto insn : block.insns) {
+            if (Axm::isa<slot>(insn)) order.emplace_back(insn);
             for (auto d : live.defs(insn))
                 if (keep(d)) find(d);
+        }
         auto term = block.lam->body()->as<App>();
         for_each_succ(term, [&](Lam* s) {
             auto n = s->num_vars();
@@ -60,76 +94,68 @@ std::tuple<DefMap<size_t>, size_t, size_t> spill_slots(const Target& target, con
         });
     }
 
-    auto slots   = DefMap<size_t>();
-    size_t num   = 0;
-    size_t align = 16;
-    auto used    = fe::Vector<std::pair<size_t, size_t>>();
-    for (auto v : order) {
-        auto ms = fe::lookup(members, v);
-        if (!ms) continue;
-        size_t size = 0;
-        used.clear();
-        for (auto x : *ms) {
-            size = std::max(size, mach::num_slots(x->type()));
-            if (auto is = fe::lookup(interfere, x))
-                for (auto y : *is)
-                    if (auto first = fe::lookup(slots, y))
-                        used.emplace_back(*first, *first + mach::num_slots(y->type()));
-        }
-        auto al = std::has_single_bit(size) ? size : 1;
-        align   = std::max(align, 8 * al);
-        std::ranges::sort(used);
+    auto all   = fe::Vector<std::pair<size_t, size_t>>();
+    auto areas = fe::Vector<std::pair<size_t, size_t>>();
+    auto busy  = fe::Vector<bool>();
+    auto mark  = [&](std::pair<size_t, size_t> range) {
+        if (busy.size() < range.second) busy.resize(range.second);
+        std::fill(busy.begin() + range.first, busy.begin() + range.second, true);
+    };
+    auto fit = [&](size_t size, size_t al) {
         size_t first = 0;
-        for (auto [b, e] : used) {
-            if (first + size <= b) break;
-            if (first < e) first = size_t(fe::pad(e, al));
+        while (std::any_of(busy.begin() + std::min(first, busy.size()),
+                           busy.begin() + std::min(first + size, busy.size()), std::identity()))
+            first += al;
+        slot_align_ = std::max(slot_align_, 8 * al);
+        num_slots_  = std::max(num_slots_, first + size);
+        all.emplace_back(first, first + size);
+        return first;
+    };
+    for (auto v : order) {
+        busy.assign(num_slots_, false);
+        if (auto area = Axm::isa<slot>(v)) {
+            auto size = size_t((nat(area->callee()->as<App>()->arg()) + 7) / 8);
+            std::ranges::for_each(all, mark);
+            areas_[v] = fit(size, size > 1 ? 2 : 1);
+            areas.emplace_back(all.back());
+        } else if (auto ms = fe::lookup(members, v)) {
+            size_t size = 0;
+            std::ranges::for_each(areas, mark);
+            for (auto x : *ms) {
+                size = std::max(size, mach::num_slots(x->type()));
+                if (auto is = fe::lookup(interfere, x))
+                    for (auto y : *is)
+                        if (auto first = fe::lookup(slots_, y)) mark({*first, *first + mach::num_slots(y->type())});
+            }
+            auto first = fit(size, std::has_single_bit(size) ? size : 1);
+            for (auto x : *ms)
+                slots_[x] = first;
         }
-        for (auto x : *ms)
-            slots[x] = first;
-        num = std::max(num, first + size);
     }
-    return {std::move(slots), num, align};
 }
 
-void collect(const Def* def, DefSet& done, DefMap<size_t>& regs) {
-    if (def->isa_mut() || def->is_closed() || Target::is_mem(def) || !done.emplace(def).second) return;
-    if (Target::is_in(def)) {
-        regs.emplace(Target::strip(def), Target::in_reg(def));
-        return;
-    }
-    for (auto op : def->ops())
-        collect(op, done, regs);
-}
-
-DefMap<size_t> collect(const Liveness& live) {
-    auto regs = DefMap<size_t>();
-    auto done = DefSet();
-    for (const auto& b : live.blocks()) {
-        for (auto insn : b.insns) {
-            collect(insn->callee(), done, regs);
-            collect(insn->arg(), done, regs);
+Emitter::SlotMoves Emitter::sequence(SlotMoves moves) {
+    std::erase_if(moves, [](auto m) { return m.first == m.second; });
+    auto res  = SlotMoves();
+    auto read = [&](size_t s) { return std::ranges::any_of(moves, [s](auto m) { return m.second == s; }); };
+    while (!moves.empty()) {
+        if (auto i = std::ranges::find_if(moves, [&](auto m) { return !read(m.first); }); i != moves.end()) {
+            res.emplace_back(*i);
+            moves.erase(i);
+        } else {
+            // Every slot that a move overwrites is still read, so the moves form cycles.
+            auto to = moves.front().first;
+            res.emplace_back(*temp_, to);
+            for (auto& m : moves)
+                if (m.second == to) m.second = *temp_;
         }
-        collect(b.lam->body(), done, regs);
     }
-    return regs;
-}
-
-} // namespace
-
-const ParamRegs* Emitter::params(Lam* lam) {
-    if (!emit_.known().contains(lam)) return nullptr;
-    auto res = fe::lookup(emit_.params(), lam);
-    assert(res && "a known function is emitted before its callers");
     return res;
 }
 
 /// Sequentializes the parallel copies @p moves between registers and @p slot_moves between spill slots.
-void Emitter::parallel(Moves moves, fe::Vector<std::pair<size_t, size_t>> slot_moves) {
-    std::erase_if(slot_moves, [](auto m) { return m.first == m.second; });
-    for (auto [_, from] : slot_moves)
-        push_slot(from);
-    for (auto [to, _] : slot_moves | std::views::reverse)
-        pop_slot(to);
+void Emitter::parallel(Moves moves, SlotMoves slot_moves) {
+    if (auto copies = sequence(std::move(slot_moves)); !copies.empty()) copy_slots(copies);
 
     auto imms = Moves();
     for (auto& m : moves)
@@ -322,19 +348,11 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
 }
 
 void Emitter::run(bool global) {
-    auto live                                 = Liveness(target_, fun_);
-    live_                                     = &live;
-    std::tie(slots_, num_slots_, slot_align_) = spill_slots(target_, live);
-    for (const auto& b : live.blocks()) {
-        for (auto insn : b.insns) {
-            if (!Axm::isa<slot>(insn)) continue;
-            auto n = size_t((nat(insn->callee()->as<App>()->arg()) + 7) / 8);
-            if (n > 1) num_slots_ = size_t(fe::pad(num_slots_, 2));
-            areas_[insn] = num_slots_;
-            num_slots_ += n;
-        }
-        if (Lam::isa_mut_returning(b.lam->body()->as<App>()->callee())) calls_ = true;
-    }
+    auto live = Liveness(target_, fun_);
+    live_     = &live;
+    lay_out(live);
+    for (const auto& b : live.blocks())
+        if (called(b)) calls_ = true;
 
     regs_ = collect(live);
     for (const auto& b : live.blocks())
@@ -353,6 +371,27 @@ void Emitter::run(bool global) {
         for (size_t r = 0; r != used[c].size(); ++r)
             if (used[c][r] && !target_.caller_saved(cls, r) && !target_.reserved(cls, r)) saved_[c].emplace_back(r);
     }
+
+    temp_       = num_slots_;
+    auto cycles = false;
+    for (const auto& b : live.blocks()) {
+        auto term = b.lam->body()->as<App>();
+        if (auto bb = Lam::isa_mut_basicblock(term->callee()); bb && live.block(bb)) {
+            auto copies = sequence(this->moves(bb, term->arg()).second);
+            copies_ |= !copies.empty();
+            cycles |= std::ranges::contains(copies, *temp_, &std::pair<size_t, size_t>::first);
+        }
+    }
+    if (cycles)
+        ++num_slots_;
+    else
+        temp_.reset();
+    auto num_saves = saves();
+    for (const auto& b : live.blocks())
+        for (auto insn : b.insns)
+            num_saves = std::max(num_saves, saves(insn));
+    saves_ = num_slots_;
+    num_slots_ += num_saves;
 
     auto skip = LamSet();
     for (const auto& b : live.blocks() | std::views::drop(1)) {

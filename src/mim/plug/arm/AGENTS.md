@@ -49,7 +49,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 - `x0`–`x7` are the argument registers, `x0` the result register, `x19`–`x28` callee-saved, `x29`/`x30` the frame and link register.
   `x16`, `x17`, and `x18` are reserved: `x17` holds a literal operand that isel did not put into a register, `x16` a second one, the save that breaks a copy cycle, or a spill slot in transit.
-- A spill slot is 8 bytes and holds a whole `x` register; a memory φ is a parallel copy between slots through the stack (`str x16, [sp, #-16]!`, `ldr x16, [sp], #16`), and the emitter offsets slot addresses by what it pushed.
+- A spill slot is 8 bytes and holds a whole `x` register; a memory φ is a parallel copy between slots through `x16` (`ldr`, `str`).
 
 ### Floating point
 
@@ -67,7 +67,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ### Frame
 
-- Prologue: in a function that calls (`mach::Emitter::calls`, which x86 shares), the frame record `stp x29, x30, [sp, #-16]!`, `mov x29, sp`; then `sub sp, sp, #frame` for the callee-saved registers (the used `x` ones, then the used `d` ones), spill slots from the next multiple of 16 bytes, and `mach.slot` areas, which are addressed positively from `sp`, as are the stack arguments.
+- Prologue: in a function that calls (`mach::Emitter::calls`, which x86 shares), the frame record `stp x29, x30, [sp, #-16]!`, `mov x29, sp`; then `sub sp, sp, #frame` for the callee-saved registers (the used `x` ones, then the used `d` ones), spill slots and `mach.slot` areas from the next multiple of `slot_align` (16 bytes only for a `q` spill or an area of several words), the whole frame a multiple of 16 bytes, which are addressed positively from `sp`, as are the stack arguments.
   A leaf keeps its return address in `x30` and builds no frame record, which Apple's ABI also allows; `x29` stays reserved, since Apple requires it to address a valid frame record.
 - Epilogue: reload the saved registers from `[sp, #off]`, `add sp, sp, #frame`, the `ldp x29, x30, [sp], #16` of the frame record, `ret`.
 - Calls keep `sp` 16-byte aligned; at most eight arguments are supported.

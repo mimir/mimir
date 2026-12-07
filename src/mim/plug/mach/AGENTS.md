@@ -75,6 +75,8 @@
   The clobber set lives in `RegAlloc` only, which is why spilling, constrain, and coloring are one phase that handles a function at a time; whereas `Emitter` reads `param_regs` back from the callee's `in`s: what one phase tells a later one is in the IR, a table within one phase is fine.
 - A register copy costs `Target::copy_cost`, the catalog cost of the opcode that the backend's `facts.copies` names for its class and width on `Target::arch`, in isel's unit (`mach::opcode_cost`): isel charges it for an overwritten tied operand, and the coloring for a copy at a jump, call, or return, times `8^d` at loop depth `d` (capped, since `pbqp::Cost` saturates to `inf`).
   The emitters print copies themselves, so a change there has to change `copies` too.
+- `Emitter::run` lays out the whole frame before the body: `lay_out` gives spilled values and `mach.slot` areas slots by first fit in definition order, so values that do not interfere share them, and an area interferes with everything, since nothing tells how long its address lives.
+  A jump copies between slots in the order of `Emitter::sequence`, through one more slot for a cycle, and the backend's `copy_slots` moves each word through a register; a backend without a free one borrows it and keeps it in a save slot (`Emitter::saves`), so nothing pushes, which x86's red zone relies on.
 - Inside a class derived from `Emitter`, `FunPhase`, or `FunWalk`, a bare `target()` is the base's accessor; pass the Target to the base constructor explicitly (`Target::of(driver)`, or `AsmEmit::target` for an `Emitter`).
 
 ## Plan: flags

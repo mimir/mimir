@@ -73,9 +73,12 @@ protected:
     virtual void swap(Reg, Reg, u64 /*bits*/) { std::unreachable(); }
     /// A register of class @p cls that breaks a copy cycle instead of swap(), if any.
     virtual std::optional<Reg> scratch(Target::Class) const { return {}; }
-    /// Pushes the spill slot @p i; the pops come in reverse order.
-    virtual void push_slot(size_t i) = 0;
-    virtual void pop_slot(size_t i)  = 0;
+    /// Copies the spill slots `from` to `to` of @p copies, `(to, from)` pairs, in order.
+    virtual void copy_slots(fe::View<std::pair<size_t, size_t>> copies) = 0;
+    /// The registers that the backend borrows around @p insn, which it keeps in save_slot()s meanwhile.
+    virtual size_t saves(const App* /*insn*/) const { return 0; }
+    /// The registers that the backend borrows elsewhere, such as in copy_slots() if copies().
+    virtual size_t saves() const { return 0; }
     /// Stores @p src, a value of @p type, into the spill slot @p i.
     virtual void spill(Src src, const Def* type, size_t i) = 0;
     /// Loads the spill slot @p i, a value of @p type, into @p dst.
@@ -170,7 +173,8 @@ protected:
 
     /// @name Frame
     /// The frame holds 8-byte slots upwards from an address aligned to slot_align(): spill slots, num_slots() of them
-    /// per value, and the areas of `slot` instructions; all of it is final before the body is emitted.
+    /// per value, the areas of `slot` instructions, a slot that breaks a cycle of copies, and the save_slot()s.
+    /// All of it is final before the body is emitted.
     ///@{
     /// The first slot of the spilled value @p def.
     size_t spill_slot(const Def* def) const {
@@ -178,9 +182,13 @@ protected:
         def->blame("{} backend: `{}` has no spill slot", backend(), def).bail();
     }
     size_t num_slots() const { return num_slots_; }
-    /// The alignment in bytes of the first slot: 16, or the size of a wider spilled vector, which then never splits a
-    /// cache line.
+    /// The alignment in bytes of the first slot: 8, 16 for an area or a spilled vector of 16 bytes, or the size of a
+    /// wider spilled vector, which then never splits a cache line.
     size_t slot_align() const { return slot_align_; }
+    /// The slot that keeps the @p i-th register that saves() or `saves(insn)` borrows.
+    size_t save_slot(size_t i) const { return saves_ + i; }
+    /// Does a jump copy between spill slots?
+    bool copies() const { return copies_; }
     /// Does the function call another, which needs `sp` aligned to 16 bytes there?
     bool calls() const { return calls_; }
     /// The callee-saved registers of class @p cls that hold values.
@@ -207,6 +215,7 @@ protected:
 
 private:
     friend void mim_mach_emit(Emitter&, bool);
+    using SlotMoves = fe::Vector<std::pair<size_t, size_t>>;
 
     /// @name Flags
     ///@{
@@ -222,9 +231,12 @@ private:
     ///@}
 
     void run(bool global);
+    /// Lays out spill slots and areas by first fit, so that values that do not interfere share slots.
+    void lay_out(const Liveness& live);
+    /// Orders the parallel copies @p moves between slots, breaking a cycle through temp_.
+    SlotMoves sequence(SlotMoves moves);
     void insn(const App*);
     void block(Lam* lam, const fe::Vector<const App*>& insns);
-    using SlotMoves = fe::Vector<std::pair<size_t, size_t>>;
 
     void parallel(Moves moves, SlotMoves slot_moves);
     /// The register and slot moves that a jump with @p arg to @p target needs.
@@ -254,9 +266,12 @@ private:
     DefMap<size_t> slots_;
     DefMap<size_t> areas_; ///< The first slot of each `slot` instruction.
     size_t num_slots_  = 0;
-    size_t slot_align_ = 16;
-    bool calls_        = false;
-    u64 widest_vec_    = 0;
+    size_t slot_align_ = 8;
+    size_t saves_      = 0;
+    std::optional<size_t> temp_;
+    bool calls_     = false;
+    bool copies_    = false;
+    u64 widest_vec_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     Layout layout_;
     Lam* next_        = nullptr;

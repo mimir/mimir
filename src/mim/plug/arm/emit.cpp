@@ -77,12 +77,12 @@ public:
         , emit_(emit) {}
 
 private:
-    /// The frame address @p off bytes above `sp`, also while push_slot() moved `sp` down.
-    std::string at(size_t off) const { return std::format("[sp, #{}]", off + pushed_); }
+    /// The frame address @p off bytes above `sp`.
+    static std::string at(size_t off) { return std::format("[sp, #{}]", off); }
     std::string slot(size_t i) const { return at(slot_off(i)); }
-    /// The slots lie above the saved registers, from a multiple of 16 bytes above `sp`.
-    size_t slot_off(size_t i) const { return size_t(fe::pad(8 * num_saved(), 16)) + 8 * i; }
-    size_t frame_size() const { return slot_off(0) + size_t(fe::pad(8 * num_slots(), 16)); }
+    /// The slots lie above the saved registers, from a multiple of slot_align() above `sp`.
+    size_t slot_off(size_t i) const { return size_t(fe::pad(8 * num_saved(), slot_align())) + 8 * i; }
+    size_t frame_size() const { return size_t(fe::pad(slot_off(num_slots()), 16)); }
     /// The saved registers in frame order.
     fe::Vector<Reg> saved_regs() const;
     /// The opcodes that `arm_isel.facts.opcodes` names for the instruction @p id in the form @p form at width @p w.
@@ -137,15 +137,11 @@ private:
     void mov_imm(Reg dst, const Def* lit) final;
     /// Puts @p val into the general-purpose register @p dst.
     void mov_int(size_t dst, u64 val);
-    void push_slot(size_t i) final {
-        line("ldr x{}, {}", Scratch, slot(i));
-        line("str x{}, [sp, #-16]!", Scratch);
-        pushed_ += 16;
-    }
-    void pop_slot(size_t i) final {
-        line("ldr x{}, [sp], #16", Scratch);
-        pushed_ -= 16;
-        line("str x{}, {}", Scratch, slot(i));
+    void copy_slots(fe::View<std::pair<size_t, size_t>> copies) final {
+        for (auto [to, from] : copies) {
+            line("ldr x{}, {}", Scratch, slot(from));
+            line("str x{}, {}", Scratch, slot(to));
+        }
     }
     void jmp(std::string_view label) final { line("b {}", label); }
     void branch_cc(size_t cc, std::string_view label) final { line("b.{} {}", ccs[cc], label); }
@@ -182,7 +178,6 @@ private:
     std::string_view function_type() const final { return "%function"; }
 
     Emit& emit_;
-    size_t pushed_ = 0;
 };
 
 template<size_t N>
@@ -535,7 +530,6 @@ void Emitter::mem(flags_t id, std::string_view form, const Def* type, Operand fi
 }
 
 void Emitter::qmem(std::string_view op, size_t r, size_t off) {
-    off += pushed_;
     if (off % 16 == 0 && off / 16 < 4096) return line("{} q{}, [sp, #{}]", op, r, off);
     if (off < 256) return line("{}ur q{}, [sp, #{}]", op.substr(0, 2), r, off);
     line("add x{}, sp, #{}", Scratch2, off);

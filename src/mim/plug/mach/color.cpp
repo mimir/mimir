@@ -422,7 +422,7 @@ Conv convention(const Target& target,
             for (auto r : c.clobbers)
                 cl[Liveness::Gpr][r] = true;
         }
-        if (Lam::isa_mut_returning(block.lam->body()->as<App>()->callee())) {
+        if (called(block)) {
             auto conv = callee_conv(convs, block);
             for (auto cls : classes)
                 for (size_t r = 0; r != cl[cls].size(); ++r)

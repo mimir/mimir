@@ -112,8 +112,8 @@ private:
     /// Prints @p op with its outputs and then its inputs @p ops; a register's width is that of its operand kind.
     void print(const mach::Opcode& op, std::initializer_list<Operand> ops);
 
-    /// The slots lie upwards from `rsp`, also while push() moved it down, or from red_zone() bytes below it.
-    std::string slot(size_t i, size_t off = 0) const { return rsp(s64(8 * i + off + pushed_) - s64(red_zone())); }
+    /// The slots lie upwards from `rsp`, or from red_zone() bytes below it.
+    std::string slot(size_t i, size_t off = 0) const { return rsp(s64(8 * i + off) - s64(red_zone())); }
     static std::string rsp(s64 off) { return off == 0 ? "(%rsp)" : std::format("{}(%rsp)", off); }
     /// Does the frame realign `rsp` beyond 16 bytes, which keeps the caller's `rsp` in the slot after the others?
     bool realigns() const { return slot_align() > 16; }
@@ -123,26 +123,11 @@ private:
     size_t padded() const;
     /// The bytes below `rsp` that hold the slots of a leaf, which SysV's red zone of 128 bytes keeps intact.
     size_t red_zone() const;
-    /// Moves `rsp` below the red zone before the first push, which would overwrite it.
-    void grow() {
-        if (pushed_ != 0 || red_zone() == 0) return;
-        line("leaq -{}(%rsp), %rsp", red_zone());
-        pushed_ = red_zone();
-    }
-    void shrink() {
-        if (pushed_ != red_zone() || red_zone() == 0) return;
-        line("leaq {}(%rsp), %rsp", red_zone());
-        pushed_ = 0;
-    }
-    void push(std::string_view src) {
-        grow();
-        line("pushq {}", src);
-        pushed_ += 8;
-    }
-    void pop(std::string_view dst) {
-        pushed_ -= 8;
-        line("popq {}", dst);
-        shrink();
+    /// Keeps @p r in the save_slot() @p i, or with @p restore, takes it back.
+    void save(size_t r, size_t i, bool restore = false) {
+        auto [reg, mem] = std::pair(std::string(name(r, 64)), slot(save_slot(i)));
+        if (restore) return line("movq {}, {}", mem, reg);
+        line("movq {}, {}", reg, mem);
     }
     std::string imm(const Def* lit, u64 w) const;
     std::string addr(const Def*) const;
@@ -175,16 +160,18 @@ private:
     void mov_imm(Reg dst, const Def* lit) final;
     /// Puts the vector literal @p lit into the register @p dst: zero and all ones by an idiom, else from the pool.
     void vconst(size_t dst, const Def* lit);
-    // `push` addresses its operand before it moves `rsp`, `pop` after.
-    void push_slot(size_t i) final {
-        grow();
-        push(slot(i));
+    /// Copies through `rax`, which no register allocation keeps free.
+    void copy_slots(fe::View<std::pair<size_t, size_t>> copies) final {
+        save(encoding(reg::rax), 0);
+        for (auto [to, from] : copies) {
+            line("movq {}, %rax", slot(from));
+            line("movq %rax, {}", slot(to));
+        }
+        save(encoding(reg::rax), 0, true);
     }
-    void pop_slot(size_t i) final {
-        pushed_ -= 8;
-        line("popq {}", slot(i));
-        shrink();
-    }
+    size_t saves(const App* insn) const final;
+    /// A realigned frame borrows `rax` to load an argument into another class.
+    size_t saves() const final { return copies() || realigns() ? 1 : 0; }
     void spill(Src src, const Def* type, size_t i) final;
     void reload(Reg dst, const Def* type, size_t i) final;
     void load_arg(Reg dst, const Def* type, size_t i) final;
@@ -216,8 +203,7 @@ private:
     }
 
     Emit& emit_;
-    size_t sel_    = 0;
-    size_t pushed_ = 0;
+    size_t sel_ = 0;
 };
 
 template<size_t N>
@@ -556,18 +542,18 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
             auto [ext, zero, mov_, div_, copy] = opcodes<5>(id, "rem", wx);
             auto [rax, rcx, rdx]               = std::tuple(encoding(reg::rax), encoding(reg::rcx), encoding(reg::rdx));
             // Nothing reserves rax, rcx, and rdx for the division, so save them around it.
-            auto save = fe::Vector<size_t>();
+            auto kept = fe::Vector<size_t>();
             for (auto r : {rax, rcx, rdx})
-                if (r != rd) save.emplace_back(r);
-            for (auto r : save)
-                push(name(r, 64));
+                if (r != rd) kept.emplace_back(r);
+            for (size_t i = 0; i != kept.size(); ++i)
+                save(kept[i], i);
             print(*ext, {rax, rs});
             print(*zero, {rdx, rdx, rdx});
             print(*mov_, {rcx, std::format("${}", n)});
             print(*div_, {rcx});
             if (rd != rdx) print(*copy, {rd, rdx});
-            for (auto r : save | std::views::reverse)
-                pop(name(r, 64));
+            for (size_t i = 0; i != kept.size(); ++i)
+                save(kept[i], i, true);
         } else {
             auto [copy, mask] = opcodes<2>(id, "rr", w);
             if (rs != rd) print(*copy, {rd, rs});
@@ -793,13 +779,21 @@ void Emitter::reload(Reg dst, const Def* type, size_t i) { load_from(dst, type, 
 // Above the pushed registers and the return address are the arguments in 8-byte slots.
 void Emitter::load_arg(Reg dst, const Def* type, size_t i) {
     auto off = 8 * saved(Target::Gpr).size() + 8 + 8 * i;
-    if (!realigns()) return load_from(dst, type, rsp(s64(locals() + off + pushed_)));
-    auto gpr  = dst.cls == Target::Gpr;
-    auto base = name(gpr ? dst.num : encoding(reg::rax), 64);
-    if (!gpr) push("%rax");
-    line("movq {}, {}", slot(num_slots()), base);
-    load_from(dst, type, std::format("{}({})", off, base));
-    if (!gpr) pop("%rax");
+    if (!realigns()) return load_from(dst, type, rsp(s64(locals() + off)));
+    auto gpr = dst.cls == Target::Gpr;
+    auto r   = gpr ? dst.num : encoding(reg::rax);
+    if (!gpr) save(r, 0);
+    line("movq {}, {}", slot(num_slots()), name(r, 64));
+    load_from(dst, type, std::format("{}({})", off, name(r, 64)));
+    if (!gpr) save(r, 0, true);
+}
+
+// A `trunc` to a size that is no power of two divides in `rax`, `rcx`, and `rdx`.
+size_t Emitter::saves(const App* insn) const {
+    if (!Axm::isa<mach::sched>(insn)) return 0;
+    auto axm = std::get<0>(Axm::get(Target::sched_insn(insn)));
+    auto n   = Idx::isa_lit(Target::sched_res(insn)->type());
+    return axm && axm->base() == Annex::Base<trunc> && n && !fe::has_single_bit(*n) ? 3 : 0;
 }
 
 // The return address and the pushed registers count towards the 16-byte alignment of `rsp` at a call.

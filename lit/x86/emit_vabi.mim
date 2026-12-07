@@ -36,11 +36,11 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
 // CHECK-NEXT: leaq 8(%rsp), %rax
 // CHECK-NEXT: andq $-32, %rsp
 // CHECK-NEXT: subq $96, %rsp
-// CHECK-NEXT: movq %rax, 64(%rsp)
+// CHECK-NEXT: movq %rax, [[BASE:[0-9]+]](%rsp)
 // CHECK-NEXT: movq -8(%rax), %rax
 // CHECK-DAG: vmovaps %ymm{{[0-9]+}}, (%rsp)
 // CHECK-DAG: vmovaps %ymm{{[0-9]+}}, 32(%rsp)
-// CHECK: movq 64(%rsp), %rsp
+// CHECK: movq [[BASE]](%rsp), %rsp
 // CHECK-NOT: vzeroupper
 // CHECK: [[SYM]]main:
 // CHECK: vzeroupper

@@ -15,7 +15,7 @@ Lam* fall_through(const Liveness::Block& block, const Def* ret) {
     auto term   = block.lam->body()->as<App>();
     auto callee = term->callee();
     if (callee == ret) return nullptr;
-    if (Lam::isa_mut_returning(callee)) {
+    if (called(block)) {
         auto k = term->arg(term->num_args(), term->num_args() - 1);
         return k == ret ? nullptr : Lam::isa_mut_basicblock(k);
     }

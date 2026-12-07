@@ -209,9 +209,14 @@ struct Conv {
     std::array<fe::Vector<bool>, Target::Num_Classes> clobbers;
 };
 
+/// The function that @p block calls at its end, if any.
+inline Lam* called(const Liveness::Block& block) {
+    return Lam::isa_mut_returning(block.lam->body()->as<App>()->callee());
+}
+
 /// The Conv of the callee that the call at the end of @p block returns from, if it has one.
 inline const Conv* callee_conv(const LamMap<Conv>& convs, const Liveness::Block& block) {
-    auto f = Lam::isa_mut_returning(block.lam->body()->as<App>()->callee());
+    auto f = called(block);
     return f ? fe::lookup(convs, f) : nullptr;
 }
 
@@ -225,7 +230,7 @@ inline bool clobbered(const Target& target, const Conv* conv, Target::Class cls,
 /// The block that a call at the end of @p block returns to, if any.
 inline const Liveness::Block* call_cont(const Liveness& live, Lam* fun, const Liveness::Block& block) {
     auto term = block.lam->body()->as<App>();
-    if (term->callee() == fun->ret_var() || !Lam::isa_mut_returning(term->callee())) return nullptr;
+    if (term->callee() == fun->ret_var() || !called(block)) return nullptr;
     if (auto k = Lam::isa_mut_basicblock(term->arg(term->num_args(), term->num_args() - 1))) return live.block(k);
     return nullptr;
 }

@@ -27,11 +27,7 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     return (m, core.bit2.and 0 (r, 255I32));
 
 // CHECK: {{^}}[[SYM]]sum:
-// CHECK-NOT: subq
 // CHECK: movq ${{[0-9]+}}, -{{[0-9]+}}(%rsp)
-// A copy between slots pushes, so `rsp` first moves below the slots and back after.
-// CHECK: leaq -[[N:[0-9]+]](%rsp), %rsp
-// CHECK-NEXT: pushq
-// CHECK: popq
-// CHECK-NEXT: leaq [[N]](%rsp), %rsp
+// A copy between slots goes through `rax`, which a slot keeps meanwhile, so nothing moves `rsp`.
+// CHECK-NOT: {{push|pop|subq|addq .*%rsp|leaq .*%rsp$}}
 // CHECK: {{^}}[[SYM]]main:
