@@ -67,10 +67,10 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ### Frame
 
-- Prologue: in a function that calls (`mach::Emitter::calls`, which x86 shares), the frame record `stp x29, x30, [sp, #-16]!`, `mov x29, sp`; then `sub sp, sp, #frame` for the callee-saved registers (the used `x` ones, then the used `d` ones), spill slots and `mach.slot` areas from the next multiple of `slot_align` (16 bytes only for a `q` spill or an area of several words), the whole frame a multiple of 16 bytes, which are addressed positively from `sp`, as are the stack arguments.
+- Prologue: in a function that calls (`mach::Emitter::calls`, which x86 shares), the frame record `stp x29, x30, [sp, #-16]!`, `mov x29, sp`; then `sub sp, sp, #frame` for the outgoing stack arguments of calls at the bottom (`Emitter::out`), the callee-saved registers (the used `x` ones, then the used `d` ones), spill slots and `mach.slot` areas from the next multiple of `slot_align` (16 bytes only for a `q` spill or an area of several words), the whole frame a multiple of 16 bytes, which are addressed positively from `sp`, as are the stack arguments.
   A leaf keeps its return address in `x30` and builds no frame record, which Apple's ABI also allows; `x29` stays reserved, since Apple requires it to address a valid frame record.
 - Epilogue: reload the saved registers from `[sp, #off]`, `add sp, sp, #frame`, the `ldp x29, x30, [sp], #16` of the frame record, `ret`.
-- Calls keep `sp` 16-byte aligned; at most eight arguments are supported.
+- Calls keep `sp` 16-byte aligned, as the frame does not move between them.
 
 ### Shared with x86
 
@@ -130,11 +130,12 @@ Known gaps and bugs, as of 2026-12-05:
 - `i1` has no conversion to or from a float.
 - No lit test reaches `ldur`/`stur`, since Mim lays out fields aligned; `arm.disp` admits them and `lit/arm/disp.mim` checks the guard.
 - A frame larger than 4095 bytes materializes a `mach.slot` offset in `x17`, but saved registers, spill slots, and loads/stores still assume an encodable offset.
-- Incoming stack arguments are read as 8-byte slots above the frame and the frame record (`Emitter::load_arg`), as AAPCS64 lays them out; this is untested, since no arm host runs `lit/x86/emit_stack_args.mim`.
+- Incoming stack arguments are read as 8-byte slots above the frame and the frame record (`Emitter::load_arg`), as AAPCS64 lays them out, and a call stores its outgoing ones in such slots at the bottom of the frame (`mach.put`, `store_arg`); `lit/mach/emit_call_stack_args.mim` covers both under QEMU, also at `k = 8`, only integer ones incoming.
+  A tail jump copies its outgoing ones into its incoming slots through `x16` (`lit/mach/emit_tail_stack_args.mim`).
 - Apple's arm64 ABI is not implemented beyond the Mach-O syntax: Apple packs stack arguments by their size, which `load_arg` does not know; a call to C does not sign- or zero-extend an `i1`/`i8`/`i16` argument to 32 bits, and variadic arguments go in registers instead of on the stack.
   The extension needs the C parameter's signedness, which an `Idx` does not carry, so an `extern` declaration would have to record it.
   No allowlist test passes either to C yet.
-- At most eight arguments per call or entry; a `csel` with both operands literal uses both scratch registers.
+- A `csel` with both operands literal uses both scratch registers.
 - A conversion or bitcast only has rules between the register sizes `i1`, `i8`, `i16`, `i32`, `i64`.
 - Only a load and `arm.zero` yield a `Zx`; a `cset` writes `0`/`1` to a whole `w` register but still gets a `ubfx` before a widening.
 - `lit/arm/` checks assembly with FileCheck; the shared allowlist's `%if native` runs need an AArch64 host or the opt-in `--param qemu=arm` (`scripts/mach_ksweep.sh --qemu`), which links them against the freestanding `lit/qemu_rt.c` and runs them under `qemu-aarch64`, without the legs that need libm.

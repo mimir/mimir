@@ -86,6 +86,12 @@ protected:
     virtual void reload(Reg dst, const Def* type, size_t i) = 0;
     /// Loads the @p i-th argument that the caller passed on the stack, a value of @p type, into @p dst.
     virtual void load_arg(Reg dst, const Def* type, size_t i) = 0;
+    /// Stores @p src, a value of @p type, as the @p i-th argument of a call on the stack, in the out() bytes above it.
+    virtual void store_arg(Src src, const Def* type, size_t i) = 0;
+    /// Stores @p src, a value of @p type, as the @p i-th incoming stack argument, for a tail jump.
+    virtual void store_tail_arg(Src src, const Def* type, size_t i) = 0;
+    /// Copies the @p i-th outgoing stack argument into the @p i-th incoming slot for a tail jump.
+    virtual void copy_tail_arg(size_t i) = 0;
     /// Puts the address of the slot @p first into the register @p dst.
     virtual void slot_addr(size_t dst, size_t first) = 0;
     virtual void jmp(std::string_view label)         = 0;
@@ -194,6 +200,8 @@ protected:
     const auto& stack_args() const { return stack_args_; }
     /// Does the function call another, which needs `sp` aligned to 16 bytes there?
     bool calls() const { return calls_; }
+    /// The bytes at the bottom of the frame for the arguments that calls pass on the stack.
+    size_t out() const { return out_; }
     /// The callee-saved registers of class @p cls that hold values.
     const fe::Vector<size_t>& saved(Target::Class cls) const { return saved_[cls]; }
     size_t num_saved() const {
@@ -251,9 +259,11 @@ private:
     Lam* forward(Lam* target) const { return layout_.target(target); }
     void jump(Lam* target);
     /// Moves the first @p num_args arguments in @p arg to the registers @p conv or the argument registers.
-    std::array<size_t, Target::Num_Classes> pass(const Def* arg, size_t num_args, const ParamRegs* conv);
-    /// The param_regs() of @p lam if it is a known() function.
-    const ParamRegs* params(Lam* lam);
+    /// The rest go to the stack, into the incoming slots for a @p tail jump; returns the registers per class.
+    std::array<size_t, Target::Num_Classes>
+    pass(const Def* arg, size_t num_args, const ParamLocs* conv, bool tail = false);
+    /// The param_locs() of @p lam if it is a known() function.
+    const ParamLocs* params(Lam* lam);
     void call(Lam* callee, const Def* arg);
     void epilogue() {
         if (!emit_.known().contains(fun_)) to_abi(widest_vec(ret_->type()->as<Pi>()->dom()));
@@ -276,9 +286,12 @@ private:
     size_t saves_      = 0;
     std::optional<size_t> temp_;
     bool calls_   = false;
+    size_t out_   = 0;
     bool borrows_ = false;
     fe::Vector<bool> used_; ///< The general-purpose registers that hold values.
     fe::Vector<std::tuple<Reg, const Def*, size_t>> stack_args_;
+    fe::Vector<ArgLoc> locs_;
+    LamSet untail_; ///< The blocks that call the function they jump to, which needs more stack arguments than this one.
     u64 widest_vec_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     Layout layout_;

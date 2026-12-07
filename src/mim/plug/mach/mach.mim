@@ -142,6 +142,20 @@ axm spill: {T: *} → T → Spill T;
 ///
 axm reload: {T: *} → Spill T → T;
 ///
+/// ### arg
+///
+/// `arg i` loads the `i`-th parameter of the function from the stack, where it arrives in place of a register.
+/// `mach.spilling` puts it in place of the parameters that do not fit into `k` registers at the entry; it rematerializes like a closed instruction.
+///
+axm arg: {T: *} → Nat → T;
+///
+/// ### put
+///
+/// `put s (m, x)` stores `x` as the argument in the `s`-th stack slot of the next call, which passes `⊥` in its place.
+/// `mach.spilling` puts it right after the definition of `x` in the block that ends in the call, so `x` needs no register from there on.
+///
+axm put: {T: *} → Nat → [mem.M 0, T] → mem.M 0;
+///
 /// ## Floating-Point Formats
 ///
 /// A backend supports `math.f32` and `math.f64` only; its float instructions check the format in their codomain.

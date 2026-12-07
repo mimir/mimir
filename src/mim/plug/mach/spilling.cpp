@@ -31,6 +31,8 @@ const Def* reroot(const Def* value, const Def* old_app, const Def* new_app) {
     return value->world().extract(reroot(ex->tuple(), old_app, new_app), ex->index());
 }
 
+bool is_arg(const App* insn) { return Axm::isa<sched>(insn) && Axm::isa<mach::arg, 1>(Target::sched_insn(insn)); }
+
 /// A closed instruction and the flags are recomputed instead of reloaded.
 bool is_remat(const Def* value) {
     if (auto app = root(value); app && Axm::isa<sched>(app))
@@ -299,7 +301,7 @@ void Spiller::entry(size_t b) {
 
     // These parameters cannot become memory φs; a dead one needs no register at all.
     auto fixed = b == 0 || ret_cont_[b];
-    if (fixed) take = params;
+    if (fixed) std::ranges::copy_if(params, std::back_inserter(take), [&](const Def* x) { return next(x) != Inf; });
     if (take.size() > k_)
         lam->blame("{} backend: `{}` takes more than {} register arguments", target_.name(), lam, k_).bail();
     std::erase_if(params, [&](const Def* x) { return std::ranges::contains(take, x) || next(x) == Inf; });
@@ -378,7 +380,8 @@ void Spiller::walk(size_t b) {
         if (ds.size() > k_)
             insn->blame("{} backend: `{}` defines more than {} registers", target_.name(), insn, k_).bail();
         limit(b, w, k_ - ds.size(), i + 1);
-        w.insert(ds.begin(), ds.end());
+        // A use loads an incoming argument as cheaply as a reload.
+        if (!is_arg(insn)) w.insert(ds.begin(), ds.end());
     }
 
     auto t = kind(b);
@@ -520,6 +523,115 @@ void Spiller::build(size_t b) {
     exit_[b] = std::move(cur);
 }
 
+/// Replaces the last parameters of @p cls that may arrive on the stack by `mach.arg`s until at most @p k remain.
+Lam* load_args(const Target& t, Lam* fun, Liveness::Class cls, size_t k, bool known) {
+    auto n      = fun->num_vars();
+    auto num    = num_params(fun);
+    auto params = fe::Vector<size_t>();
+    for (size_t i = 0; i != num; ++i)
+        if (is_value(fun->var(n, i), cls, t)) params.emplace_back(i);
+    if (params.size() <= k) return fun;
+
+    auto abi  = arg_locs(t, fun->var(), n, num, nullptr);
+    auto args = fe::Vector<size_t>();
+    for (auto i : params | std::views::reverse)
+        if (args.size() + k < params.size() && (known || abi[i].stack)) args.emplace_back(i);
+    if (args.empty()) return fun;
+
+    auto live = Liveness(t, fun);
+    auto rw   = BlockRewriter(live);
+    for (const auto& block : live.blocks())
+        rw.renew(block.lam);
+    auto& w      = fun->world();
+    auto new_fun = rw.fun();
+    auto vars    = fun->vars();
+    auto mem     = std::ranges::find_if(vars, [](const Def* x) { return Target::is_mem(x); });
+    if (mem == vars.end()) fun->blame("{} backend: `{}` has no memory", t.name(), fun).bail();
+    auto m = new_fun->var(n, size_t(mem - vars.begin()));
+    for (auto i : args | std::views::reverse) {
+        auto x   = fun->var(n, i);
+        auto res = w.call<mach::sched>(Target::arg(x->type()), m, w.lit_nat(i));
+        m        = res->proj(2, 0);
+        rw.map(x, res->proj(2, 1));
+    }
+    rw.map(*mem, m);
+    for (const auto& block : live.blocks())
+        rw.set(block.lam, rw.rewrite(block.lam->body()));
+    return new_fun;
+}
+
+/// Stores the non-literal arguments that a call passes on the stack by `mach.put`s right after their definitions.
+/// Only the call or tail jump at the end of a block reads the outgoing area, so a put may go anywhere in that block.
+Lam* store_args(const Target& t, Lam* fun, const LamMap<Conv>& convs) {
+    auto live   = Liveness(t, fun);
+    auto stores = [&](const Liveness::Block& block) {
+        auto res  = fe::Vector<std::pair<size_t, size_t>>();
+        auto tail = tail_callee(live, block);
+        if (!called(block) && !tail) return res;
+        auto term = block.lam->body()->as<App>();
+        auto n    = t.num_values(term->arg());
+        auto num  = tail ? n : n - 1;
+        auto conv = tail ? fe::lookup(convs, tail) : callee_conv(convs, block);
+        auto locs = arg_locs(t, term->arg(), n, num, conv ? &conv->params : nullptr);
+        for (size_t i = 0; i != num; ++i)
+            if (auto s = locs[i].stack; s && !term->arg(n, i)->is_closed()) res.emplace_back(i, *s);
+        return res;
+    };
+    if (std::ranges::none_of(live.blocks(), [&](const auto& block) { return !stores(block).empty(); })) return fun;
+
+    auto& w  = fun->world();
+    auto rw  = BlockRewriter(live);
+    auto put = [&](const Def* m, const Def* x, size_t s) {
+        return w.app(w.app(w.app(w.annex<mach::put>(), x->type()), w.lit_nat(s)), {m, rw.rewrite(x)});
+    };
+    auto outs = [](const Def* m) { return Target::is_mem(m) ? m : m->proj(2, 0); };
+    for (const auto& block : live.blocks())
+        rw.renew(block.lam);
+    for (const auto& block : live.blocks()) {
+        auto puts = stores(block);
+        if (puts.empty()) {
+            rw.set(block.lam, rw.rewrite(block.lam->body()));
+            continue;
+        }
+
+        auto term = block.lam->body()->as<App>();
+        auto n    = term->num_args();
+        // The position after which each put goes: 0 at the entry, j + 1 after the j-th instruction, npos at the call.
+        auto at = DefMap<size_t>();
+        for (size_t j = 0; j != block.insns.size(); ++j)
+            for (auto d : live.defs(block.insns[j]))
+                at[d] = j + 1;
+        auto vars = block.lam->vars();
+        auto mem  = std::ranges::find_if(vars, [](const Def* x) { return Target::is_mem(x); });
+        auto pos  = [&](const Def* x) {
+            if (auto j = fe::lookup(at, x)) return *j;
+            if (mem != vars.end() && (block.live_in.contains(x) || std::ranges::contains(block.params, x))) return 0uz;
+            return Liveness::npos;
+        };
+        auto chain = [&](size_t p, const Def* old_m, const Def* new_m) {
+            for (auto [i, s] : puts)
+                if (pos(term->arg(n, i)) == p) new_m = put(new_m, term->arg(n, i), s);
+            rw.map(old_m, new_m);
+        };
+
+        if (mem != vars.end()) chain(0, *mem, rw.rewrite(*mem));
+        for (size_t j = 0; j != block.insns.size(); ++j) {
+            auto insn = block.insns[j];
+            chain(j + 1, outs(insn), outs(rw.rewrite(insn)));
+        }
+
+        auto args = DefVec(n, [&](size_t i) { return rw.rewrite(term->arg(n, i)); });
+        auto m    = std::ranges::find_if(args, [](const Def* a) { return Target::is_mem(a); });
+        if (m == args.end()) block.lam->blame("{} backend: `{}` has no memory", t.name(), block.lam).bail();
+        for (auto [i, s] : puts) {
+            if (pos(term->arg(n, i)) == Liveness::npos) *m = put(*m, term->arg(n, i), s);
+            args[i] = w.bot(args[i]->type());
+        }
+        rw.set(block.lam, w.app(rw.rewrite(term->callee()), args));
+    }
+    return rw.fun();
+}
+
 } // namespace
 
 std::optional<size_t> arg_k(Driver& driver, const Target& target) {
@@ -530,11 +642,16 @@ std::optional<size_t> arg_k(Driver& driver, const Target& target) {
     return {};
 }
 
-Lam* spill_fun(const Target& t, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k) {
+Lam* spill_fun(const Target& t, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k, bool known) {
+    fun = store_args(t, fun, convs);
     // Recomputing the flags lengthens the lives of their operands, which the other classes then see.
     if (auto n = t.num_allocatable(Liveness::Flags); n != 0) fun = Spiller(t, fun, convs, Liveness::Flags, n).run();
-    for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask})
-        if (t.num_regs(cls) != 0) fun = Spiller(t, fun, convs, cls, k.value_or(t.num_allocatable(cls))).run();
+    for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask}) {
+        if (t.num_regs(cls) == 0) continue;
+        auto n  = t.num_allocatable(cls);
+        auto kc = std::min(k.value_or(n), n);
+        fun     = Spiller(t, load_args(t, fun, cls, kc, known), convs, cls, kc).run();
+    }
     return fun;
 }
 

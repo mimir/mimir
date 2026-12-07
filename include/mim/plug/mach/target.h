@@ -188,8 +188,14 @@ inline fe::Vector<std::pair<size_t, std::optional<size_t>>> copies(const Constra
     return res;
 }
 
-/// The register per parameter of a function with a convention of its own, or none if it is unused.
-using ParamRegs = fe::Vector<std::optional<size_t>>;
+/// Where an argument goes: a register of its class, an incoming stack slot, or neither (memory or a dead parameter).
+struct ArgLoc {
+    std::optional<size_t> reg;
+    std::optional<size_t> stack;
+};
+
+/// The ArgLoc per parameter of a function with a convention of its own.
+using ParamLocs = fe::Vector<ArgLoc>;
 
 /// The machine facts of a native backend that the phases of `mach` need.
 /// A value's class is `Flags` for `mach.Flags`, `Mask` for `mach.Pred 1 n`, `Stack` for `mach.Spill T`, `Vec` for
@@ -377,8 +383,8 @@ public:
     /// Is @p app an instruction that belongs on a `mem.M 0` chain?
     bool is_insn(const App* app) const { return Axm::isa<sched>(app) || is_machine_insn(app); }
     /// Is @p app an instruction that takes the `mem.M 0` it continues as its first argument?
-    /// `mach.slot`; a backend adds its loads and stores.
-    virtual bool is_mem_insn(const App* app) const { return Axm::isa<slot>(app); }
+    /// `mach.slot` and `mach.put`; a backend adds its loads and stores.
+    virtual bool is_mem_insn(const App* app) const { return Axm::isa<slot>(app) || Axm::isa<put>(app); }
     /// May @p insn go if nothing uses its results, e.g. a load?
     /// A `mach.sched` and `mach.slot`; a backend adds its loads.
     virtual bool is_removable(const App* insn) const { return Axm::isa<sched>(insn) || Axm::isa<slot>(insn); }
@@ -440,6 +446,7 @@ public:
     static const Def* spill(const Def* type) { return type->world().app(type->world().annex<mach::spill>(), type); }
     /// The instruction that reloads a value of @p type from its spill slot.
     static const Def* reload(const Def* type) { return type->world().app(type->world().annex<mach::reload>(), type); }
+    static const Def* arg(const Def* type) { return type->world().app(type->world().annex<mach::arg>(), type); }
     /// The type of the spill slot of a value of @p type.
     static const Def* spill_type(const Def* type) { return type->world().app(type->world().annex<Spill>(), type); }
     ///@}

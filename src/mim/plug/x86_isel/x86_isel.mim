@@ -103,7 +103,7 @@ pub mod facts
     anx let tied0       = ();
     anx let tied1       = (x86.fsel, x86.rsub, x86.mask);
     anx let commutes    = ();
-    anx let keeps_flags = (mach.spill, mach.reload, mach.slot);
+    anx let keeps_flags = (mach.spill, mach.reload, mach.arg, mach.put, mach.slot);
     anx let operands = (
         (x86.div, 0, x86.reg.rax), (x86.idiv, 0, x86.reg.rax),
         (x86.shl, 1, x86.reg.rcx), (x86.shr, 1, x86.reg.rcx), (x86.sar, 1, x86.reg.rcx));
