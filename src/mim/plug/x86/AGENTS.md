@@ -294,7 +294,8 @@ Emission:
   The cheap version is the `affine.For` lowering emitting a do-while where `begin < end` folds; a general phase pays off only with propagation of dominating branch conditions (see *Scheduling*), which would also cover guarded loops.
   On the branch-dense loop of `lit/regex/match_mail.mim`, cycle counts swing by ±25% with code placement alone (Zen 5): aligning every label to 16 bytes made the fastest variant, aligning only backward-jump targets did not help.
 - `setcc`, `shr`/`sar`, and an 8- or 16-bit `rm` still write partial registers and merge with the stale upper bits; only a load, `mov`, and `x86.zero` yield a `Zx`.
-- There is no frame pointer and no CFI, so debuggers and profilers cannot unwind through native code; every call of an ABI function sets `eax` to the number of XMM arguments, even for a non-variadic callee.
+- There is no frame pointer and no CFI, so debuggers and profilers cannot unwind through native code.
+- C variadic functions are not supported: a call never sets `al` to the number of vector registers that pass arguments, which a variadic callee such as `printf` reads.
 - A known function still returns in the ABI's return register.
 - `mach.abi` passes a C aggregate of more than 16 bytes as a result only; as an argument it would go on the stack, which no call supports yet.
 - `mach.abi` stores and loads an aggregate lane by lane through its slot, since `«2; F64»` is also a struct whose fields are used one by one; a vector parameter used whole thus costs four loads and a build where one `movups` would do (`lit/x86/emit_vec_abi.mim`).
@@ -374,6 +375,7 @@ Pitfalls already hit (fixed, but each is a rule for any new backend phase):
 3. **Floating point**: `f32`/`f64` run through every phase; next are `i64`↔float (an unsigned convert needs the 2^63 split), pool constants as memory operands, callee-saved XMM registers, `f16`/`bf16` (with the VEX zeroing of the upper halves), and calling libm for the transcendentals.
 4. **Machine facts and flags** (see *Pattern Database* and *Plan: flags* in `../mach/AGENTS.md`): the constraints in `x86_isel.facts` with `insn_table.h` are done, byte-identical in isel and assembly, as are flags steps 1–4 and `catalog.h`; as are the opcode mapping per axiom, checked against the catalog, from which `emit` prints, and isel's costs from `llvm-mca` with `-X x86:arch=`; `arm` has the same (see `../arm/AGENTS.md`).
 5. **SIMD**: see *Plan: SIMD*.
+6. **C variadic calls**: an `extern` declaration would have to mark a callee as variadic, and only a call of such a callee would set `al` (`movl $n, %eax`, after the argument moves, since `rax` is no argument register).
 
 Possible direction: a base pointer in a realigned frame.
 A frame that a spilled `ymm`/`zmm` realigns now keeps the caller's `rsp` in a slot through a borrowed `rax`, and a float stack argument goes through a save slot (`Emitter::realigns`).

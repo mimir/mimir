@@ -93,9 +93,7 @@ protected:
     virtual void branch_cc(size_t cc, std::string_view label) = 0;
     /// Branches to @p label if the `Bool` in register @p r is set, or with @p unless, if it is clear.
     virtual void branch_if(size_t r, std::string_view label, bool unless = false) = 0;
-    /// Calls @p sym with @p num_args arguments per register class in the ABI's argument registers.
-    /// A known() callee has no @p num_args: it is not variadic and its parameters may be in any register.
-    virtual void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>> num_args) = 0;
+    virtual void call_insn(std::string_view sym)                                  = 0;
     /// The code between the function's label and its body; slots() and saved() are final by then.
     virtual void prologue(std::ostream& os) = 0;
     /// Tears down the frame that prologue() built.
@@ -251,7 +249,7 @@ private:
     Lam* forward(Lam* target) const { return layout_.target(target); }
     void jump(Lam* target);
     /// Moves the first @p num_args arguments in @p arg to the registers @p conv or the argument registers.
-    std::array<size_t, Target::Num_Classes> pass(const Def* arg, size_t num_args, const ParamRegs* conv);
+    void pass(const Def* arg, size_t num_args, const ParamRegs* conv);
     /// The param_regs() of @p lam if it is a known() function.
     const ParamRegs* params(Lam* lam);
     void call(Lam* callee, const Def* arg);

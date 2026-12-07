@@ -148,9 +148,7 @@ private:
     void branch_if(size_t r, std::string_view label, bool unless) final {
         line("{} w{}, {}", unless ? "cbz" : "cbnz", r, label);
     }
-    void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>>) final {
-        line("bl {}", sym);
-    }
+    void call_insn(std::string_view sym) final { line("bl {}", sym); }
     void spill(Src src, const Def* type, size_t i) final {
         if (src.imm && mach::num_lanes(type) > 1) {
             auto words = mach::lit_words(src.imm);

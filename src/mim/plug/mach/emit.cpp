@@ -242,27 +242,25 @@ void Emitter::jump(Lam* target) {
     if (target != next_) jmp(label(target));
 }
 
-std::array<size_t, Target::Num_Classes> Emitter::pass(const Def* arg, size_t num_args, const ParamRegs* conv) {
+void Emitter::pass(const Def* arg, size_t num_args, const ParamRegs* conv) {
     auto n     = target_.num_values(arg);
     auto locs  = arg_locs(target_, arg, n, num_args, conv);
     auto moves = Moves();
-    auto num   = std::array<size_t, Target::Num_Classes>{};
     for (size_t i = 0; i != num_args; ++i) {
         auto x   = arg->proj(n, i);
         auto cls = target_.cls(Target::strip(x));
         if (locs[i].stack) arg->blame("{} backend: too many arguments are not supported yet", backend()).bail();
-        if (auto r = locs[i].reg) moves.emplace_back(Reg{*r, cls}, source(x)), ++num[cls];
+        if (auto r = locs[i].reg) moves.emplace_back(Reg{*r, cls}, source(x));
     }
     parallel(std::move(moves));
-    return num;
 }
 
 void Emitter::call(Lam* callee, const Def* arg) {
     auto n    = arg->num_projs();
     auto conv = params(callee);
-    auto num  = pass(arg, n - 1, conv);
+    pass(arg, n - 1, conv);
     if (!conv) to_abi(widest_vec(arg->type()));
-    call_insn(symbol(callee), conv ? std::nullopt : std::optional(num));
+    call_insn(symbol(callee));
     clobber_flags();
 
     auto ret = arg->proj(n, n - 1);

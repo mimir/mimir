@@ -188,11 +188,7 @@ private:
         line("testb {}, {}", n, n);
         line("{} {}", unless ? "je" : "jne", label);
     }
-    void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>> num_args) final {
-        // A variadic callee reads the number of vector registers used from `al`.
-        if (num_args) line("movl ${}, %eax", (*num_args)[Target::Vec]);
-        line("call {}", sym);
-    }
+    void call_insn(std::string_view sym) final { line("call {}", sym); }
     void prologue(std::ostream& os) final;
     void leave() final;
     /// Code that only knows the ABI may run legacy SSE, which stalls or depends on dirty upper halves.
