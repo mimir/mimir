@@ -18,6 +18,7 @@ A build of the current `master` is live at <https://mimir.github.io/playground/>
 | `code.js`            | `docs/code.js`, staged; the lexer machinery the page and the docs share.                          |
 | `mim-code.js`        | `docs/mim.js`, staged; the Mim lexer, renamed out of Emscripten's `mim.js` way.                   |
 | `llvm-code.js`       | `docs/llvm.js`, staged; the LLVM lexer of the **LLVM** tab.                                       |
+| `asm-code.js`        | The GNU assembly lexer of the **x86** and **ARM** tabs.                                            |
 | `share-link.js`      | `docs/share-link.js`, staged; compresses a program into a `#z=` fragment and back.                |
 | `darkmode-toggle.js` | `doxygen-awesome-darkmode-toggle.js`, staged; the very toggle these docs use.                     |
 | `examples/*.mim`     | `lit/docs/*.mim`, staged; the examples are the ones the lit suite covers.                         |

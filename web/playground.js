@@ -84,7 +84,7 @@ async function refreshNative(arch, src, log) {
         try {
             const res = await compile(src, nativeArgs(arch));
             if (res.code === 0) {
-                showCode(arch, null, res.out?.[arch] || `(the ${arch} backend produced no output)`);
+                showCode(arch, AsmCode, res.out?.[arch] || `(the ${arch} backend produced no output)`);
             } else {
                 log.push(...res.log);
                 if (res.error) log.push(res.error);
