@@ -130,7 +130,7 @@ Known gaps and bugs, as of 2026-12-05:
 - `i1` has no conversion to or from a float.
 - No lit test reaches `ldur`/`stur`, since Mim lays out fields aligned; `arm.disp` admits them and `lit/arm/disp.mim` checks the guard.
 - A frame larger than 4095 bytes materializes a `mach.slot` offset in `x17`, but saved registers, spill slots, and loads/stores still assume an encodable offset.
-- Incoming stack arguments are read as 8-byte slots above the frame and the frame record (`Emitter::load_arg`), as AAPCS64 lays them out; this is untested, since no arm host runs `lit/x86/emit_stack_args.mim`.
+- Incoming stack arguments are read as 8-byte slots above the frame and the frame record (`Emitter::load_arg`), as AAPCS64 lays them out, and a call stores its outgoing ones in such slots below `sp` after `sub sp, sp, #n` (`reserve_args`); `lit/mach/emit_call_stack_args.mim` covers both under QEMU, only integer ones incoming.
 - Apple's arm64 ABI is not implemented beyond the Mach-O syntax: Apple packs stack arguments by their size, which `load_arg` does not know; a call to C does not sign- or zero-extend an `i1`/`i8`/`i16` argument to 32 bits, and variadic arguments go in registers instead of on the stack.
   The extension needs the C parameter's signedness, which an `Idx` does not carry, so an `extern` declaration would have to record it.
   No allowlist test passes either to C yet.

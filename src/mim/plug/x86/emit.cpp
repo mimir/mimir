@@ -176,9 +176,13 @@ private:
         auto other = std::ranges::any_of(stack_args(), [](const auto& a) { return std::get<0>(a).cls != Target::Gpr; });
         return borrows() || (realigns() && other) ? 1 : 0;
     }
-    void spill(Src src, const Def* type, size_t i) final;
+    /// Stores @p src, a value of @p type, at @p off bytes above `rsp`.
+    void put(Src src, const Def* type, s64 off);
+    void spill(Src src, const Def* type, size_t i) final { put(src, type, s64(8 * i) - s64(red_zone())); }
     void reload(Reg dst, const Def* type, size_t i) final;
     void load_arg(Reg dst, const Def* type, size_t i) final;
+    void reserve_args(size_t bytes, bool release) final { line("{} ${}, %rsp", release ? "addq" : "subq", bytes); }
+    void store_arg(Src src, const Def* type, size_t i) final { put(src, type, s64(8 * i)); }
     void load_from(Reg dst, const Def* type, std::string_view src);
     void slot_addr(size_t dst, size_t first) final { line("leaq {}, {}", slot(first), name(dst, 64)); }
     void jmp(std::string_view label) final { line("jmp {}", label); }
@@ -745,25 +749,28 @@ void Emitter::step(const App* app) {
     print(opcode(Annex::Base<store>, "mr", w), {addr(p), use_reg(v)});
 }
 
-void Emitter::spill(Src src, const Def* type, size_t i) {
-    auto w = width(type);
-    if (src.imm && mach::num_lanes(type) > 1) {
-        auto words = mach::lit_words(src.imm);
-        for (size_t k = 0; k != words.size(); ++k) {
-            line("movl ${}, {}", u32(words[k]), slot(i + k));
-            line("movl ${}, {}", u32(words[k] >> 32), slot(i + k, 4));
+void Emitter::put(Src src, const Def* type, s64 off) {
+    auto w     = width(type);
+    auto words = [&](fe::View<u64> ws, bool half = false) {
+        for (size_t k = 0; k != ws.size(); ++k) {
+            line("movl ${}, {}", u32(ws[k]), rsp(off + s64(8 * k)));
+            if (!half) line("movl ${}, {}", u32(ws[k] >> 32), rsp(off + s64(8 * k + 4)));
         }
-    } else if (src.imm && src.reg.cls == Target::Vec) {
+    };
+    if (src.imm && mach::num_lanes(type) > 1) {
+        words(mach::lit_words(src.imm));
+    } else if (src.imm) {
         auto l = *Lit::isa<u64>(src.imm);
-        line("movl ${}, {}", u32(l), slot(i));
-        if (w == 64) line("movl ${}, {}", u32(l >> 32), slot(i, 4));
-    } else if (src.imm || src.reg.cls == Target::Gpr) {
-        auto s = src.imm ? imm(src.imm, 64) : std::string(name(src.reg.num, 64));
-        line("movq {}, {}", s, slot(i));
+        if (src.reg.cls == Target::Gpr && fits_i32(std::bit_cast<s64>(l)))
+            line("movq ${}, {}", std::bit_cast<s64>(l), rsp(off));
+        else
+            words({l}, src.reg.cls == Target::Vec && w != 64);
+    } else if (src.reg.cls == Target::Gpr) {
+        line("movq {}, {}", name(src.reg.num, 64), rsp(off));
     } else if (src.reg.cls == Target::Mask) {
-        line("kmovq {}, {}", kreg(src.reg.num), slot(i));
+        line("kmovq {}, {}", kreg(src.reg.num), rsp(off));
     } else {
-        line("{} {}, {}", vmov(w, std::has_single_bit(w)), vreg(src.reg.num, w), slot(i));
+        line("{} {}, {}", vmov(w, std::has_single_bit(w)), vreg(src.reg.num, w), rsp(off));
     }
 }
 

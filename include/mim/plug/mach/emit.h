@@ -86,6 +86,10 @@ protected:
     virtual void reload(Reg dst, const Def* type, size_t i) = 0;
     /// Loads the @p i-th argument that the caller passed on the stack, a value of @p type, into @p dst.
     virtual void load_arg(Reg dst, const Def* type, size_t i) = 0;
+    /// Moves the stack pointer down by @p bytes for the arguments of a call, or with @p release, back up.
+    virtual void reserve_args(size_t bytes, bool release = false) = 0;
+    /// Stores @p src, a value of @p type, as the @p i-th argument of a call on the stack, above reserve_args().
+    virtual void store_arg(Src src, const Def* type, size_t i) = 0;
     /// Puts the address of the slot @p first into the register @p dst.
     virtual void slot_addr(size_t dst, size_t first) = 0;
     virtual void jmp(std::string_view label)         = 0;
@@ -250,8 +254,13 @@ private:
     void copy(Lam* target, const Def* arg);
     Lam* forward(Lam* target) const { return layout_.target(target); }
     void jump(Lam* target);
-    /// Moves the first @p num_args arguments in @p arg to the registers @p conv or the argument registers.
-    std::array<size_t, Target::Num_Classes> pass(const Def* arg, size_t num_args, const ParamRegs* conv);
+    struct Passed {
+        std::array<size_t, Target::Num_Classes> regs = {};
+        size_t stack_bytes                           = 0;
+    };
+    /// Moves the first @p num_args arguments in @p arg to the registers @p conv or the argument registers, and the
+    /// rest to the stack, unless it is a @p tail jump.
+    Passed pass(const Def* arg, size_t num_args, const ParamRegs* conv, bool tail = false);
     /// The param_regs() of @p lam if it is a known() function.
     const ParamRegs* params(Lam* lam);
     void call(Lam* callee, const Def* arg);

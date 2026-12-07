@@ -1,0 +1,57 @@
+// Not in the k sweep (`output=` instead of `o=`): its calls pass more arguments than a small `k` has registers.
+// RUN: %if native %{ %mim %s -p %native -X %native:output=%t.s %}
+// RUN: %if native %{ %FileCheck %s --check-prefix=%native < %t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_call_stack_args_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native %}
+
+plugin core;
+plugin mem;
+plugin math;
+
+use core.ops.u.w;
+use math.ops.none;
+
+let F64 = math.F64;
+let F32 = math.F32;
+
+extern fun ints8 [m: mem.M 0, a b c d e f g h: I64]: [mem.M 0, I64];
+extern fun ints7 [m: mem.M 0, a b c d e f: I64, g: I32]: [mem.M 0, I64];
+extern fun mixed [m: mem.M 0, a b c d e f g h: I64, x0 x1 x2 x3 x4 x5 x6 x7: F64, i: I64, x8: F64, y: F32]: [mem.M 0, F64];
+
+/// Called by itself through the ABI, so it takes and passes arguments on the stack.
+extern fun own (m: mem.M 0, a b c d e f g h i j: I64): [mem.M 0, I64] =
+    return (m, a + 2I64 * b + 3I64 * c + 4I64 * d + 5I64 * e + 6I64 * f + 7I64 * g + 8I64 * h + 9I64 * i + 10I64 * j);
+
+/// Literals on the stack, one beyond 32 bits, an odd number of stack arguments, and values live across the calls.
+extern fun run (m: mem.M 0, p q: I64, x: F64): [mem.M 0, I64] =
+    ret (m, r1) = ints8 $ (m, p, q, 3I64, 4I64, 5I64, 6I64, p + q, 4886718345I64);
+    ret (m, r2) = ints7 $ (m, p, q, p, q, p, q, -5I32);
+    ret (m, r3) = own $ (m, r1, r2, p, q, r1, r2, p, q, r1, 7I64);
+    ret (m, d)  = mixed $ (m, p, q, 1I64, 2I64, 3I64, 4I64, r3, -1I64, x, x, x, x, x, x, x, 2.5:F64, q, x, 1.5:F32);
+    return (m, r1 + r2 + r3 + p + q + math.conv.f2s i64 d);
+
+// x86-LABEL: run:
+// x86: movl $591751049, 8(%rsp)
+// x86-NEXT: movl $1, 12(%rsp)
+// x86: call ints8
+// x86-NEXT: addq $16, %rsp
+// x86: subq $16, %rsp
+// x86-NEXT: movl $4294967291, (%rsp)
+// x86-NEXT: movl $0, 4(%rsp)
+// x86: call ints7
+// x86-NEXT: addq $16, %rsp
+// x86: subq $32, %rsp
+// x86: movq $7, 24(%rsp)
+// x86: call own
+// x86-NEXT: addq $32, %rsp
+// x86: subq $48, %rsp
+// x86: call mixed
+// x86-NEXT: addq $48, %rsp
+// arm-LABEL: run:
+// arm: sub sp, sp, #16
+// arm: str x{{[0-9]+}}, [sp, #8]
+// arm: bl own
+// arm-NEXT: add sp, sp, #16
+// arm: sub sp, sp, #32
+// arm: bl mixed
+// arm-NEXT: add sp, sp, #32

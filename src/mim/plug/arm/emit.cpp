@@ -151,19 +151,23 @@ private:
     void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>>) final {
         line("bl {}", sym);
     }
-    void spill(Src src, const Def* type, size_t i) final {
+    /// Stores @p src, a value of @p type, at @p off bytes above `sp`.
+    void put(Src src, const Def* type, size_t off) {
         if (src.imm && mach::num_lanes(type) > 1) {
             auto words = mach::lit_words(src.imm);
             for (size_t k = 0; k != words.size(); ++k) {
                 mov_int(Scratch2, words[k]);
-                line("str x{}, {}", Scratch2, slot(i + k));
+                line("str x{}, {}", Scratch2, at(off + 8 * k));
             }
             return;
         }
-        if (src.imm) return line("str x{}, {}", operand(src.imm, Scratch2), slot(i));
-        if (width(type) > 64) return qmem("str", src.reg.num, slot_off(i));
-        line("str {}{}, {}", wide(src.reg.cls), src.reg.num, slot(i));
+        if (src.imm) return line("str x{}, {}", operand(src.imm, Scratch2), at(off));
+        if (width(type) > 64) return qmem("str", src.reg.num, off);
+        line("str {}{}, {}", wide(src.reg.cls), src.reg.num, at(off));
     }
+    void spill(Src src, const Def* type, size_t i) final { put(src, type, slot_off(i)); }
+    void store_arg(Src src, const Def* type, size_t i) final { put(src, type, 8 * i); }
+    void reserve_args(size_t bytes, bool release) final { line("{} sp, sp, #{}", release ? "add" : "sub", bytes); }
     void reload(Reg dst, const Def* type, size_t i) final {
         if (width(type) > 64) return qmem("ldr", dst.num, slot_off(i));
         line("ldr {}{}, {}", wide(dst.cls), dst.num, slot(i));

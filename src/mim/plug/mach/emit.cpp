@@ -242,28 +242,43 @@ void Emitter::jump(Lam* target) {
     if (target != next_) jmp(label(target));
 }
 
-std::array<size_t, Target::Num_Classes> Emitter::pass(const Def* arg, size_t num_args, const ParamRegs* conv) {
+Emitter::Passed Emitter::pass(const Def* arg, size_t num_args, const ParamRegs* conv, bool tail) {
     auto n     = target_.num_values(arg);
     auto locs  = arg_locs(target_, arg, n, num_args, conv);
     auto moves = Moves();
-    auto num   = std::array<size_t, Target::Num_Classes>{};
+    auto res   = Passed();
+    auto stack = fe::Vector<std::pair<const Def*, size_t>>();
     for (size_t i = 0; i != num_args; ++i) {
         auto x   = arg->proj(n, i);
         auto cls = target_.cls(Target::strip(x));
-        if (locs[i].stack) arg->blame("{} backend: too many arguments are not supported yet", backend()).bail();
-        if (auto r = locs[i].reg) moves.emplace_back(Reg{*r, cls}, source(x)), ++num[cls];
+        if (auto r = locs[i].reg) moves.emplace_back(Reg{*r, cls}, source(x)), ++res.regs[cls];
+        if (auto s = locs[i].stack) {
+            if (tail)
+                arg->blame("{} backend: a tail call with arguments on the stack is not supported yet", backend())
+                    .bail();
+            if (mach::num_slots(x->type()) != 1)
+                x->blame("{} backend: a vector argument on the stack is not supported", backend()).bail();
+            stack.emplace_back(x, *s);
+        }
+    }
+    if (!stack.empty()) {
+        res.stack_bytes = size_t(fe::pad(8 * stack.size(), 16));
+        reserve_args(res.stack_bytes);
+        for (auto [x, s] : stack)
+            store_arg(source(x), x->type(), s);
     }
     parallel(std::move(moves));
-    return num;
+    return res;
 }
 
 void Emitter::call(Lam* callee, const Def* arg) {
     auto n    = arg->num_projs();
     auto conv = params(callee);
-    auto num  = pass(arg, n - 1, conv);
+    auto args = pass(arg, n - 1, conv);
     if (!conv) to_abi(widest_vec(arg->type()));
-    call_insn(symbol(callee), conv ? std::nullopt : std::optional(num));
+    call_insn(symbol(callee), conv ? std::nullopt : std::optional(args.regs));
     clobber_flags();
+    if (args.stack_bytes != 0) reserve_args(args.stack_bytes, true);
 
     auto ret = arg->proj(n, n - 1);
     if (ret == ret_) return epilogue();
@@ -351,7 +366,7 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
     } else if (bb) {
         // Another function or a bodyless one; this function's frame is dead from here on.
         auto conv = params(bb);
-        pass(arg, target_.num_values(arg), conv);
+        pass(arg, target_.num_values(arg), conv, true);
         if (!conv) to_abi(widest_vec(arg->type()));
         leave();
         jmp(symbol(bb));
