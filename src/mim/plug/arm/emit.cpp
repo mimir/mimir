@@ -137,7 +137,7 @@ private:
     void mov_imm(Reg dst, const Def* lit) final;
     /// Puts @p val into the general-purpose register @p dst.
     void mov_int(size_t dst, u64 val);
-    void copy_slots(fe::View<std::pair<size_t, size_t>> copies) final {
+    void copy_slots(fe::View<std::pair<size_t, size_t>> copies, std::optional<size_t>) final {
         for (auto [to, from] : copies) {
             line("ldr x{}, {}", Scratch, slot(from));
             line("str x{}, {}", Scratch, slot(to));

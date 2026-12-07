@@ -153,10 +153,22 @@ Emitter::SlotMoves Emitter::sequence(SlotMoves moves) {
     return res;
 }
 
-/// Sequentializes the parallel copies @p moves between registers and @p slot_moves between spill slots.
-void Emitter::parallel(Moves moves, SlotMoves slot_moves) {
-    if (auto copies = sequence(std::move(slot_moves)); !copies.empty()) copy_slots(copies);
+std::optional<size_t> Emitter::free_gpr(Lam* target, const Moves& moves) const {
+    auto free = used_;
+    for (auto v : live_->block(target)->live_in)
+        if (auto r = fe::lookup(regs_, v); r && target_.cls(v) == Target::Gpr) free[*r] = false;
+    // A parameter may already be in its register, which no move then names.
+    for (size_t i = 0, n = target->num_vars(); i != n; ++i)
+        if (auto x = target->var(n, i); target_.cls(x) == Target::Gpr)
+            if (auto r = fe::lookup(regs_, x)) free[*r] = false;
+    for (const auto& [_, src] : moves)
+        if (!src.imm && src.reg.cls == Target::Gpr) free[src.reg.num] = false;
+    if (auto i = std::ranges::find(free, true); i != free.end()) return size_t(i - free.begin());
+    return {};
+}
 
+/// Sequentializes the parallel copies @p moves between registers.
+void Emitter::parallel(Moves moves) {
     auto imms = Moves();
     for (auto& m : moves)
         if (m.second.imm) imms.emplace_back(m);
@@ -217,7 +229,8 @@ std::pair<Moves, Emitter::SlotMoves> Emitter::moves(Lam* target, const Def* arg)
 
 void Emitter::copy(Lam* target, const Def* arg) {
     auto [moves, slot_moves] = this->moves(target, arg);
-    parallel(std::move(moves), std::move(slot_moves));
+    if (auto copies = sequence(std::move(slot_moves)); !copies.empty()) copy_slots(copies, free_gpr(target, moves));
+    parallel(std::move(moves));
 }
 
 void Emitter::enter(const Liveness::Block& block) {
@@ -240,7 +253,7 @@ std::array<size_t, Target::Num_Classes> Emitter::pass(const Def* arg, size_t num
         if (locs[i].stack) arg->blame("{} backend: too many arguments are not supported yet", backend()).bail();
         if (auto r = locs[i].reg) moves.emplace_back(Reg{*r, cls}, source(x)), ++num[cls];
     }
-    parallel(std::move(moves), {});
+    parallel(std::move(moves));
     return num;
 }
 
@@ -262,7 +275,7 @@ void Emitter::call(Lam* callee, const Def* arg) {
         if (auto r = fe::lookup(regs_, x))
             back.emplace_back(Reg{*r, cls}, Src{.reg = {loc, cls}, .bits = target_.value_bits(x)});
     }
-    parallel(std::move(back), {});
+    parallel(std::move(back));
     jump(k);
 }
 
@@ -299,7 +312,7 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
         auto moves = Moves();
         for (auto [a, loc] : ret_locs(target_, arg))
             moves.emplace_back(Reg{loc, target_.cls(Target::strip(a))}, source(a));
-        parallel(std::move(moves), {});
+        parallel(std::move(moves));
         epilogue();
     } else if (auto f = Lam::isa_mut_returning(callee)) {
         call(f, arg);
@@ -371,14 +384,31 @@ void Emitter::run(bool global) {
         for (size_t r = 0; r != used[c].size(); ++r)
             if (used[c][r] && !target_.caller_saved(cls, r) && !target_.reserved(cls, r)) saved_[c].emplace_back(r);
     }
+    used_ = std::move(used[Target::Gpr]);
+
+    auto n     = fun_->num_vars();
+    auto moves = Moves();
+    if (emit_.known().contains(fun_)) emit_.params()[fun_] = param_regs(target_, fun_, regs_);
+    auto locs = arg_locs(target_, fun_->var(), n, num_params(fun_), params(fun_));
+    for (size_t i = 0; i != locs.size(); ++i) {
+        auto x = fun_->var(n, i);
+        auto r = fe::lookup(regs_, x);
+        if (!r) continue;
+        auto cls = target_.cls(x);
+        if (auto a = locs[i].reg)
+            moves.emplace_back(Reg{*r, cls}, Src{.reg = {*a, cls}, .bits = target_.value_bits(x)});
+        else if (auto s = locs[i].stack)
+            stack_args_.emplace_back(Reg{*r, cls}, x->type(), *s);
+    }
 
     temp_       = num_slots_;
     auto cycles = false;
     for (const auto& b : live.blocks()) {
         auto term = b.lam->body()->as<App>();
         if (auto bb = Lam::isa_mut_basicblock(term->callee()); bb && live.block(bb)) {
-            auto copies = sequence(this->moves(bb, term->arg()).second);
-            copies_ |= !copies.empty();
+            auto [reg_moves, slot_moves] = this->moves(bb, term->arg());
+            auto copies                  = sequence(std::move(slot_moves));
+            borrows_ |= !copies.empty() && !free_gpr(bb, reg_moves);
             cycles |= std::ranges::contains(copies, *temp_, &std::pair<size_t, size_t>::first);
         }
     }
@@ -404,24 +434,9 @@ void Emitter::run(bool global) {
     }
     layout_ = layout(live, skip);
 
-    auto n     = fun_->num_vars();
-    auto moves = Moves();
-    if (emit_.known().contains(fun_)) emit_.params()[fun_] = param_regs(target_, fun_, regs_);
-    auto locs  = arg_locs(target_, fun_->var(), n, num_params(fun_), params(fun_));
-    auto loads = fe::Vector<std::tuple<Reg, const Def*, size_t>>();
-    for (size_t i = 0; i != locs.size(); ++i) {
-        auto x = fun_->var(n, i);
-        auto r = fe::lookup(regs_, x);
-        if (!r) continue;
-        auto cls = target_.cls(x);
-        if (auto a = locs[i].reg)
-            moves.emplace_back(Reg{*r, cls}, Src{.reg = {*a, cls}, .bits = target_.value_bits(x)});
-        else if (auto s = locs[i].stack)
-            loads.emplace_back(Reg{*r, cls}, x->type(), *s);
-    }
-    parallel(std::move(moves), {});
+    parallel(std::move(moves));
     // The argument registers are free once their parameters are in place.
-    for (auto [dst, type, i] : loads) {
+    for (auto [dst, type, i] : stack_args_) {
         if (mach::num_slots(type) != 1)
             fun()->blame("{} backend: a vector argument on the stack is not supported", backend()).bail();
         load_arg(dst, type, i);

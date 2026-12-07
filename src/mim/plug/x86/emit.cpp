@@ -160,18 +160,22 @@ private:
     void mov_imm(Reg dst, const Def* lit) final;
     /// Puts the vector literal @p lit into the register @p dst: zero and all ones by an idiom, else from the pool.
     void vconst(size_t dst, const Def* lit);
-    /// Copies through `rax`, which no register allocation keeps free.
-    void copy_slots(fe::View<std::pair<size_t, size_t>> copies) final {
-        save(encoding(reg::rax), 0);
+    /// Copies through @p free, or else through `rax`, which a save slot keeps meanwhile.
+    void copy_slots(fe::View<std::pair<size_t, size_t>> copies, std::optional<size_t> free) final {
+        auto r = free.value_or(encoding(reg::rax));
+        if (!free) save(r, 0);
         for (auto [to, from] : copies) {
-            line("movq {}, %rax", slot(from));
-            line("movq %rax, {}", slot(to));
+            line("movq {}, {}", slot(from), name(r, 64));
+            line("movq {}, {}", name(r, 64), slot(to));
         }
-        save(encoding(reg::rax), 0, true);
+        if (!free) save(r, 0, true);
     }
     size_t saves(const App* insn) const final;
     /// A realigned frame borrows `rax` to load an argument into another class.
-    size_t saves() const final { return copies() || realigns() ? 1 : 0; }
+    size_t saves() const final {
+        auto other = std::ranges::any_of(stack_args(), [](const auto& a) { return std::get<0>(a).cls != Target::Gpr; });
+        return borrows() || (realigns() && other) ? 1 : 0;
+    }
     void spill(Src src, const Def* type, size_t i) final;
     void reload(Reg dst, const Def* type, size_t i) final;
     void load_arg(Reg dst, const Def* type, size_t i) final;

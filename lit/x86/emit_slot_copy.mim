@@ -1,0 +1,38 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p x86 -X x86:k=2 -X x86:output=%t.s
+// RUN: %FileCheck %s %asmdefs < %t.s
+// RUN: clang %t.s -o %t
+// RUN: %t ; test $? -eq 2
+// RUN: %t 1 ; test $? -eq 3
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+/// At `k = 2`, `i` and `n` occupy both registers at the jump, so the cycle of memory φs borrows `rax`.
+extern fun rot (m: mem.M 0, n: I32): [mem.M 0, I32] =
+    loop (m, 0I32, 1I32, 2I32, 3I32)
+    where
+        con loop (m: mem.M 0, i a b c: I32) =
+            (exit, body)#(i < n) m
+            where
+                con body (m: mem.M 0) = loop (m, i + 1I32, b, c, a);
+                con exit (m: mem.M 0) = return (m, a);
+            end
+    end;
+
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    ret (m, r) = rot $ (m, argc + 3I32);
+    return (m, r);
+
+// CHECK: {{^}}[[SYM]]rot:
+// CHECK-NOT: {{push|pop|subq}}
+// CHECK: movq %rax, [[SAVE:-[0-9]+]](%rsp)
+// CHECK-NEXT: movq [[A:-[0-9]+]](%rsp), %rax
+// CHECK-NEXT: movq %rax, [[TEMP:-[0-9]+]](%rsp)
+// CHECK: movq [[TEMP]](%rsp), %rax
+// CHECK-NEXT: movq %rax, -{{[0-9]+}}(%rsp)
+// CHECK-NEXT: movq [[SAVE]](%rsp), %rax
+// CHECK-NEXT: {{^}}[[LBL]]loop
+// CHECK: {{^}}[[SYM]]main:

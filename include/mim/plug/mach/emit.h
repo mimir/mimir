@@ -74,10 +74,11 @@ protected:
     /// A register of class @p cls that breaks a copy cycle instead of swap(), if any.
     virtual std::optional<Reg> scratch(Target::Class) const { return {}; }
     /// Copies the spill slots `from` to `to` of @p copies, `(to, from)` pairs, in order.
-    virtual void copy_slots(fe::View<std::pair<size_t, size_t>> copies) = 0;
+    /// @p free is a general-purpose register that the function uses but nothing occupies there, if any.
+    virtual void copy_slots(fe::View<std::pair<size_t, size_t>> copies, std::optional<size_t> free) = 0;
     /// The registers that the backend borrows around @p insn, which it keeps in save_slot()s meanwhile.
     virtual size_t saves(const App* /*insn*/) const { return 0; }
-    /// The registers that the backend borrows elsewhere, such as in copy_slots() if copies().
+    /// The registers that the backend borrows elsewhere, such as in copy_slots() if borrows().
     virtual size_t saves() const { return 0; }
     /// Stores @p src, a value of @p type, into the spill slot @p i.
     virtual void spill(Src src, const Def* type, size_t i) = 0;
@@ -187,8 +188,10 @@ protected:
     size_t slot_align() const { return slot_align_; }
     /// The slot that keeps the @p i-th register that saves() or `saves(insn)` borrows.
     size_t save_slot(size_t i) const { return saves_ + i; }
-    /// Does a jump copy between spill slots?
-    bool copies() const { return copies_; }
+    /// Does a jump copy between slots where no register is free?
+    bool borrows() const { return borrows_; }
+    /// The registers, types, and stack positions of the parameters that the caller passes on the stack.
+    const auto& stack_args() const { return stack_args_; }
     /// Does the function call another, which needs `sp` aligned to 16 bytes there?
     bool calls() const { return calls_; }
     /// The callee-saved registers of class @p cls that hold values.
@@ -238,7 +241,10 @@ private:
     void insn(const App*);
     void block(Lam* lam, const fe::Vector<const App*>& insns);
 
-    void parallel(Moves moves, SlotMoves slot_moves);
+    void parallel(Moves moves);
+    /// A general-purpose register that the function uses but that holds nothing across the jump to @p target with the
+    /// register @p moves, which the copies between slots may take.
+    std::optional<size_t> free_gpr(Lam* target, const Moves& moves) const;
     /// The register and slot moves that a jump with @p arg to @p target needs.
     std::pair<Moves, SlotMoves> moves(Lam* target, const Def* arg);
     void copy(Lam* target, const Def* arg);
@@ -269,8 +275,10 @@ private:
     size_t slot_align_ = 8;
     size_t saves_      = 0;
     std::optional<size_t> temp_;
-    bool calls_     = false;
-    bool copies_    = false;
+    bool calls_   = false;
+    bool borrows_ = false;
+    fe::Vector<bool> used_; ///< The general-purpose registers that hold values.
+    fe::Vector<std::tuple<Reg, const Def*, size_t>> stack_args_;
     u64 widest_vec_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     Layout layout_;
