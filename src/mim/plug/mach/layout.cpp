@@ -78,8 +78,15 @@ Layout layout(const Liveness& live, const LamSet& skip) {
 
     auto placed   = LamSet();
     auto deferred = LamSet(), redirected = LamSet();
+    auto rets  = fe::Vector<const Liveness::Block*>();
     auto queue = fe::VectorQueue<Lam*>();
     for (queue.push(live.blocks().front().lam); !queue.empty(); queue.pop()) {
+        // A block that returns ends its chain; scheduled last, a chain that branches to it can fall through.
+        if (auto b = live.block(queue.front()); !placed.contains(queue.front()) && !fall_through(*b, ret)) {
+            placed.emplace(queue.front());
+            rets.emplace_back(b);
+            continue;
+        }
         for (auto lam = queue.front(); lam && !placed.contains(lam);) {
             auto loop = fe::lookup(loops, lam);
             if (loop && deferred.emplace(lam).second) {
@@ -100,6 +107,8 @@ Layout layout(const Liveness& live, const LamSet& skip) {
             if (lam) lam = live.block(lam) ? res.target(lam) : nullptr;
         }
     }
+    for (auto b : rets)
+        res.order.emplace_back(b);
     return res;
 }
 
