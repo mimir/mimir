@@ -2,6 +2,7 @@
 
 #include <sstream>
 #include <string>
+#include <string_view>
 
 #include <fe/cli.h>
 #include <fe/sys.h>
@@ -175,7 +176,7 @@ int main(int argc, char** argv) {
         std::vector<uint32_t> breakpoints, watchpoints;
 #endif
 
-        auto loc_style = [&](const std::string& t) -> std::string {
+        auto loc_style = [&](std::string_view t) -> std::string {
             // clang-format off
             if      (t == "full"  ) diag.loc_style = fe::Loc::Style::Full;
             else if (t == "rowcol") diag.loc_style = fe::Loc::Style::RowCol;
@@ -186,7 +187,7 @@ int main(int argc, char** argv) {
             return {};
         };
 
-        auto profile = [&](const std::string& t) -> std::string {
+        auto profile = [&](std::string_view t) -> std::string {
             // clang-format off
             if      (t == "summary") flags.profile = Flags::Profile::Summary;
             else if (t == "tree"   ) flags.profile = Flags::Profile::Tree;
