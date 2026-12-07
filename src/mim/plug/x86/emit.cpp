@@ -119,6 +119,8 @@ private:
     bool realigns() const { return slot_align() > 16; }
     /// The bytes that the prologue subtracts from `rsp` after pushing the callee-saved registers.
     size_t locals() const;
+    /// The bytes of the slots, padded so that they end where `rsp` is a multiple of 16.
+    size_t padded() const;
     /// The bytes below `rsp` that hold the slots of a leaf, which SysV's red zone of 128 bytes keeps intact.
     size_t red_zone() const;
     /// Moves `rsp` below the red zone before the first push, which would overwrite it.
@@ -186,7 +188,7 @@ private:
     void spill(Src src, const Def* type, size_t i) final;
     void reload(Reg dst, const Def* type, size_t i) final;
     void load_arg(Reg dst, const Def* type, size_t i) final;
-    void load_from(Reg dst, const Def* type, std::string_view src, bool aligned = false);
+    void load_from(Reg dst, const Def* type, std::string_view src);
     void slot_addr(size_t dst, size_t first) final { line("leaq {}, {}", slot(first), name(dst, 64)); }
     void jmp(std::string_view label) final { line("jmp {}", label); }
     void branch_cc(size_t cc, std::string_view label) final { line("j{} {}", ccs[cc], label); }
@@ -775,20 +777,18 @@ void Emitter::spill(Src src, const Def* type, size_t i) {
     }
 }
 
-void Emitter::load_from(Reg dst, const Def* type, std::string_view src, bool aligned) {
+// A spilled vector's slot is aligned to its size, and a stack argument is never a vector.
+void Emitter::load_from(Reg dst, const Def* type, std::string_view src) {
     auto w = width(type);
     if (dst.cls == Target::Vec)
-        line("{} {}, {}", vmov(w, aligned), src, vreg(dst.num, w));
+        line("{} {}, {}", vmov(w, std::has_single_bit(w)), src, vreg(dst.num, w));
     else if (dst.cls == Target::Mask)
         line("kmovq {}, {}", src, kreg(dst.num));
     else
         line("movq {}, {}", src, name(dst.num, 64));
 }
 
-// A spilled vector's slot is aligned to its size.
-void Emitter::reload(Reg dst, const Def* type, size_t i) {
-    load_from(dst, type, slot(i), std::has_single_bit(width(type)));
-}
+void Emitter::reload(Reg dst, const Def* type, size_t i) { load_from(dst, type, slot(i)); }
 
 // Above the pushed registers and the return address are the arguments in 8-byte slots.
 void Emitter::load_arg(Reg dst, const Def* type, size_t i) {
@@ -803,21 +803,18 @@ void Emitter::load_arg(Reg dst, const Def* type, size_t i) {
 }
 
 // The return address and the pushed registers count towards the 16-byte alignment of `rsp` at a call.
-size_t Emitter::locals() const {
-    auto slots = 8 * num_slots();
-    if (realigns()) return size_t(fe::pad(slots + 8, slot_align()));
-    if (slots == 0 && !calls()) return 0;
+size_t Emitter::padded() const {
     auto pushed = 8 * saved(Target::Gpr).size() + 8;
-    auto n      = size_t(fe::pad(slots + pushed, 16)) - pushed;
+    return size_t(fe::pad(8 * num_slots() + pushed, 16)) - pushed;
+}
+
+size_t Emitter::locals() const {
+    if (realigns()) return size_t(fe::pad(8 * num_slots() + 8, slot_align()));
+    auto n = padded();
     return calls() || n > 128 ? n : 0;
 }
 
-size_t Emitter::red_zone() const {
-    if (calls() || realigns() || num_slots() == 0) return 0;
-    auto pushed = 8 * saved(Target::Gpr).size() + 8;
-    auto n      = size_t(fe::pad(8 * num_slots() + pushed, 16)) - pushed;
-    return n <= 128 ? n : 0;
-}
+size_t Emitter::red_zone() const { return calls() || realigns() || num_slots() == 0 || locals() != 0 ? 0 : padded(); }
 
 void Emitter::leave() {
     if (realigns())
