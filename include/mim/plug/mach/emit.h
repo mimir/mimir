@@ -73,18 +73,22 @@ protected:
     virtual void swap(Reg, Reg, u64 /*bits*/) { std::unreachable(); }
     /// A register of class @p cls that breaks a copy cycle instead of swap(), if any.
     virtual std::optional<Reg> scratch(Target::Class) const { return {}; }
-    /// Pushes the spill slot @p i; the pops come in reverse order.
-    virtual void push_slot(size_t i) = 0;
-    virtual void pop_slot(size_t i)  = 0;
+    /// Copies the spill slots `from` to `to` of @p copies, `(to, from)` pairs, in order.
+    /// @p free is a general-purpose register that the function uses but nothing occupies there, if any.
+    virtual void copy_slots(fe::View<std::pair<size_t, size_t>> copies, std::optional<size_t> free) = 0;
+    /// The registers that the backend borrows around @p insn, which it keeps in save_slot()s meanwhile.
+    virtual size_t saves(const App* /*insn*/) const { return 0; }
+    /// The registers that the backend borrows elsewhere, such as in copy_slots() if borrows().
+    virtual size_t saves() const { return 0; }
     /// Stores @p src, a value of @p type, into the spill slot @p i.
     virtual void spill(Src src, const Def* type, size_t i) = 0;
     /// Loads the spill slot @p i, a value of @p type, into @p dst.
     virtual void reload(Reg dst, const Def* type, size_t i) = 0;
     /// Loads the @p i-th argument that the caller passed on the stack, a value of @p type, into @p dst.
     virtual void load_arg(Reg dst, const Def* type, size_t i) = 0;
-    /// Puts the address of the @p n slots from @p first on into the register @p dst.
-    virtual void slot_addr(size_t dst, size_t first, size_t n) = 0;
-    virtual void jmp(std::string_view label)                   = 0;
+    /// Puts the address of the slot @p first into the register @p dst.
+    virtual void slot_addr(size_t dst, size_t first) = 0;
+    virtual void jmp(std::string_view label)         = 0;
     /// Branches to @p label if the condition code @p cc holds.
     virtual void branch_cc(size_t cc, std::string_view label) = 0;
     /// Branches to @p label if the `Bool` in register @p r is set, or with @p unless, if it is clear.
@@ -169,21 +173,27 @@ protected:
     bool flags_clobbered() const { return flags_ == nullptr; }
 
     /// @name Frame
-    /// The frame holds 8-byte slots: spill slots, num_slots() of them per value, and the areas of `slot` instructions.
+    /// The frame holds 8-byte slots upwards from an address aligned to slot_align(): spill slots, num_slots() of them
+    /// per value, the areas of `slot` instructions, a slot that breaks a cycle of copies, and the save_slot()s.
+    /// All of it is final before the body is emitted.
     ///@{
-    /// The slot of the spilled value @p def.
-    size_t spill_slot(const Def* def) {
-        auto [i, ins] = slots_.emplace(def, num_slots_);
-        if (ins) num_slots_ += mach::num_slots(def->type());
-        return i->second;
-    }
-    /// Reserves @p bytes and yields the index of their first slot.
-    size_t alloc_slots(nat_t bytes) {
-        auto res = num_slots_;
-        num_slots_ += size_t((bytes + 7) / 8);
-        return res;
+    /// The first slot of the spilled value @p def.
+    size_t spill_slot(const Def* def) const {
+        if (auto i = fe::lookup(slots_, def)) return *i;
+        def->blame("{} backend: `{}` has no spill slot", backend(), def).bail();
     }
     size_t num_slots() const { return num_slots_; }
+    /// The alignment in bytes of the first slot: 8, 16 for an area or a spilled vector of 16 bytes, or the size of a
+    /// wider spilled vector, which then never splits a cache line.
+    size_t slot_align() const { return slot_align_; }
+    /// The slot that keeps the @p i-th register that saves() or `saves(insn)` borrows.
+    size_t save_slot(size_t i) const { return saves_ + i; }
+    /// Does a jump copy between slots where no register is free?
+    bool borrows() const { return borrows_; }
+    /// The registers, types, and stack positions of the parameters that the caller passes on the stack.
+    const auto& stack_args() const { return stack_args_; }
+    /// Does the function call another, which needs `sp` aligned to 16 bytes there?
+    bool calls() const { return calls_; }
     /// The callee-saved registers of class @p cls that hold values.
     const fe::Vector<size_t>& saved(Target::Class cls) const { return saved_[cls]; }
     size_t num_saved() const {
@@ -206,11 +216,9 @@ protected:
         return res;
     }
 
-    /// The bytes of the callee-saved registers, slots, and spill slots, rounded up to keep `sp` 16-byte aligned.
-    size_t frame_size() const { return fe::pad(8 * (num_saved() + num_slots_), 16); }
-
 private:
     friend void mim_mach_emit(Emitter&, bool);
+    using SlotMoves = fe::Vector<std::pair<size_t, size_t>>;
 
     /// @name Flags
     ///@{
@@ -226,11 +234,17 @@ private:
     ///@}
 
     void run(bool global);
+    /// Lays out spill slots and areas by first fit, so that values that do not interfere share slots.
+    void lay_out(const Liveness& live);
+    /// Orders the parallel copies @p moves between slots, breaking a cycle through temp_.
+    SlotMoves sequence(SlotMoves moves);
     void insn(const App*);
     void block(Lam* lam, const fe::Vector<const App*>& insns);
-    using SlotMoves = fe::Vector<std::pair<size_t, size_t>>;
 
-    void parallel(Moves moves, SlotMoves slot_moves);
+    void parallel(Moves moves);
+    /// A general-purpose register that the function uses but that holds nothing across the jump to @p target with the
+    /// register @p moves, which the copies between slots may take.
+    std::optional<size_t> free_gpr(Lam* target, const Moves& moves) const;
     /// The register and slot moves that a jump with @p arg to @p target needs.
     std::pair<Moves, SlotMoves> moves(Lam* target, const Def* arg);
     void copy(Lam* target, const Def* arg);
@@ -256,8 +270,16 @@ private:
     std::ostringstream body_;
     DefMap<size_t> regs_;
     DefMap<size_t> slots_;
-    size_t num_slots_ = 0;
-    u64 widest_vec_   = 0;
+    DefMap<size_t> areas_; ///< The first slot of each `slot` instruction.
+    size_t num_slots_  = 0;
+    size_t slot_align_ = 8;
+    size_t saves_      = 0;
+    std::optional<size_t> temp_;
+    bool calls_   = false;
+    bool borrows_ = false;
+    fe::Vector<bool> used_; ///< The general-purpose registers that hold values.
+    fe::Vector<std::tuple<Reg, const Def*, size_t>> stack_args_;
+    u64 widest_vec_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     Layout layout_;
     Lam* next_        = nullptr;

@@ -27,6 +27,13 @@ Liveness::Liveness(const Target& target, Lam* fun, bool solve)
         chain(i, fun);
     for (size_t i = 0; i != blocks_.size(); ++i)
         values(i);
+    for (const auto& block : blocks_) {
+        for (auto p : block.params)
+            value2index_.emplace(p, value2index_.size());
+        for (const auto& ds : block.defs)
+            for (auto d : ds)
+                value2index_.emplace(d, value2index_.size());
+    }
 
     // A block with live-ins comes after the one block that jumps to it, so one backward pass is exact.
     for (bool todo = true; todo; todo &= solve) {
@@ -243,29 +250,51 @@ ParamRegs param_regs(const Target& target, Lam* fun, const DefMap<size_t>& regs)
     return res;
 }
 
-void rewrite_blocks(const Liveness& live, Rewriter& rw) {
-    for (const auto& block : live.blocks()) {
-        auto lam    = block.lam;
-        auto filter = rw.rewrite(lam->filter());
-        auto body   = rw.rewrite(lam->body());
-        lam->unset()->set(filter, body);
+Lam* BlockRewriter::renamed(Lam* lam, Lam* new_lam) {
+    new_lam->set(lam->dbg_key());
+    if (auto var = lam->has_var()) {
+        auto n = lam->num_vars();
+        new_lam->var()->set(var->dbg_key());
+        for (size_t i = 0; i != n; ++i)
+            new_lam->var(n, i)->set(lam->var(n, i)->dbg_key());
     }
+    return fresh_[lam] = new_lam;
+}
+
+Lam* BlockRewriter::rewrite_blocks() {
+    for (const auto& block : live().blocks())
+        renew(block.lam);
+    for (const auto& block : live().blocks())
+        set(block.lam, rewrite(block.lam->body()));
+    return fun();
+}
+
+const Def* BlockRewriter::rewrite(const Def* def) {
+    if (auto lam = def->isa_mut<Lam>())
+        if (auto new_lam = fe::lookup(fresh_, lam)) return new_lam;
+    if (auto var = def->isa<Var>()) {
+        if (auto lam = var->binder()->isa_mut<Lam>())
+            if (auto new_lam = fe::lookup(fresh_, lam)) return new_lam->var();
+        return def;
+    }
+    if (def->isa_mut() || def->is_closed()) return def;
+    return Rewriter::rewrite(def);
 }
 
 const Def* Assign::rewrite(const Def* def) {
     auto& w = world();
-    if (def->isa_mut() || def->is_closed()) return def;
-    if (live_.target().is_in(def)) {
+    if (def->isa_mut() || def->is_closed()) return BlockRewriter::rewrite(def);
+    if (target().is_in(def)) {
         auto app = def->as<App>();
         return w.app(rewrite(app->callee()), raw(app->arg()));
     }
-    if (live_.local(def)) {
-        if (auto r = fe::lookup(regs_, def)) return live_.target().in(live_.target().cls(def), *r, raw(def));
+    if (live().local(def)) {
+        if (auto r = fe::lookup(regs_, def)) return target().in(target().cls(def), *r, raw(def));
         // A tuple of values, e.g. the whole variable of a block or an instruction, is used through its projections.
-        if (auto n = live_.target().num_values(def); n > 1) {
+        if (auto n = target().num_values(def); n > 1) {
             auto projs = def->projs(n);
-            if (std::ranges::any_of(
-                    projs, [&](const Def* d) { return regs_.contains(d) || live_.target().num_values(d) > 1; })) {
+            if (std::ranges::any_of(projs,
+                                    [&](const Def* d) { return regs_.contains(d) || target().num_values(d) > 1; })) {
                 auto ops = DefVec();
                 for (auto d : projs)
                     ops.emplace_back(rewrite(d));
@@ -274,13 +303,12 @@ const Def* Assign::rewrite(const Def* def) {
         }
         return raw(def);
     }
-    return Rewriter::rewrite(def);
+    return BlockRewriter::rewrite(def);
 }
 
 const Def* Assign::raw(const Def* def) {
     if (auto ex = def->isa<Extract>()) return world().extract(raw(ex->tuple()), ex->index());
-    if (def->isa<Var>()) return def;
-    return Rewriter::rewrite(def);
+    return BlockRewriter::rewrite(def);
 }
 
 } // namespace mim::plug::mach

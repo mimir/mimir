@@ -25,7 +25,7 @@ extern con st8 (m: mem.M 0, p: mem.Ptr0 I8, x: I8, q: mem.Ptr0 I16, return: Cn [
 // CHECK: add x[[P:[0-9]+]], sp, #0
 // CHECK: str {{w[0-9]+}}, [x[[P]]]
 // CHECK: ldr {{w[0-9]+}}, [x[[P]]]
-// CHECK: ldp x29, x30, [sp], #16
+// CHECK: add sp, sp, #16
 // CHECK-NEXT: ret
 // CHECK: .globl [[SYM]]st8
 // CHECK: strb w{{[0-9]+}}, [x{{[0-9]+}}]

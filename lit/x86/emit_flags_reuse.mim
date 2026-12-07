@@ -42,4 +42,4 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
 // CHECK-NEXT: movl
 // CHECK-NEXT: cmovll {{.*}}, %[[X]]
 // CHECK-NOT: cmpl
-// CHECK: leave
+// CHECK: ret

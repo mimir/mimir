@@ -112,8 +112,22 @@ private:
     /// Prints @p op with its outputs and then its inputs @p ops; a register's width is that of its operand kind.
     void print(const mach::Opcode& op, std::initializer_list<Operand> ops);
 
-    std::string slot(size_t i, size_t off = 0) const {
-        return std::format("{}(%rbp)", int64_t(off) - int64_t(8 * (saved(Target::Gpr).size() + i + 1)));
+    /// The slots lie upwards from `rsp`, or from red_zone() bytes below it.
+    std::string slot(size_t i, size_t off = 0) const { return rsp(s64(8 * i + off) - s64(red_zone())); }
+    static std::string rsp(s64 off) { return off == 0 ? "(%rsp)" : std::format("{}(%rsp)", off); }
+    /// Does the frame realign `rsp` beyond 16 bytes, which keeps the caller's `rsp` in the slot after the others?
+    bool realigns() const { return slot_align() > 16; }
+    /// The bytes that the prologue subtracts from `rsp` after pushing the callee-saved registers.
+    size_t locals() const;
+    /// The bytes of the slots, padded so that they end where `rsp` is a multiple of 16.
+    size_t padded() const;
+    /// The bytes below `rsp` that hold the slots of a leaf, which SysV's red zone of 128 bytes keeps intact.
+    size_t red_zone() const;
+    /// Keeps @p r in the save_slot() @p i, or with @p restore, takes it back.
+    void save(size_t r, size_t i, bool restore = false) {
+        auto [reg, mem] = std::pair(std::string(name(r, 64)), slot(save_slot(i)));
+        if (restore) return line("movq {}, {}", mem, reg);
+        line("movq {}, {}", reg, mem);
     }
     std::string imm(const Def* lit, u64 w) const;
     std::string addr(const Def*) const;
@@ -146,16 +160,27 @@ private:
     void mov_imm(Reg dst, const Def* lit) final;
     /// Puts the vector literal @p lit into the register @p dst: zero and all ones by an idiom, else from the pool.
     void vconst(size_t dst, const Def* lit);
-    void push_slot(size_t i) final { line("pushq {}", slot(i)); }
-    void pop_slot(size_t i) final { line("popq {}", slot(i)); }
+    /// Copies through @p free, or else through `rax`, which a save slot keeps meanwhile.
+    void copy_slots(fe::View<std::pair<size_t, size_t>> copies, std::optional<size_t> free) final {
+        auto r = free.value_or(encoding(reg::rax));
+        if (!free) save(r, 0);
+        for (auto [to, from] : copies) {
+            line("movq {}, {}", slot(from), name(r, 64));
+            line("movq {}, {}", name(r, 64), slot(to));
+        }
+        if (!free) save(r, 0, true);
+    }
+    size_t saves(const App* insn) const final;
+    /// A realigned frame borrows `rax` to load an argument into another class.
+    size_t saves() const final {
+        auto other = std::ranges::any_of(stack_args(), [](const auto& a) { return std::get<0>(a).cls != Target::Gpr; });
+        return borrows() || (realigns() && other) ? 1 : 0;
+    }
     void spill(Src src, const Def* type, size_t i) final;
     void reload(Reg dst, const Def* type, size_t i) final;
     void load_arg(Reg dst, const Def* type, size_t i) final;
     void load_from(Reg dst, const Def* type, std::string_view src);
-    /// The area grows down from `rbp`, so its address is that of its last slot.
-    void slot_addr(size_t dst, size_t first, size_t n) final {
-        line("leaq {}, {}", slot(first + n - 1), name(dst, 64));
-    }
+    void slot_addr(size_t dst, size_t first) final { line("leaq {}, {}", slot(first), name(dst, 64)); }
     void jmp(std::string_view label) final { line("jmp {}", label); }
     void branch_cc(size_t cc, std::string_view label) final { line("j{} {}", ccs[cc], label); }
     void branch_if(size_t r, std::string_view label, bool unless) final {
@@ -177,7 +202,9 @@ private:
     }
     /// The move of a whole register or slot of @p w bits; a legacy SSE one would keep the upper bits of a wider
     /// register.
-    std::string vmov(u64 w) const { return vx(vex(), w > 64 ? "movups" : w == 64 ? "movsd" : "movss"); }
+    std::string vmov(u64 w, bool aligned = false) const {
+        return vx(vex(), w > 64 ? (aligned ? "movaps" : "movups") : w == 64 ? "movsd" : "movss");
+    }
 
     Emit& emit_;
     size_t sel_ = 0;
@@ -519,18 +546,18 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
             auto [ext, zero, mov_, div_, copy] = opcodes<5>(id, "rem", wx);
             auto [rax, rcx, rdx]               = std::tuple(encoding(reg::rax), encoding(reg::rcx), encoding(reg::rdx));
             // Nothing reserves rax, rcx, and rdx for the division, so save them around it.
-            auto save = fe::Vector<size_t>();
+            auto kept = fe::Vector<size_t>();
             for (auto r : {rax, rcx, rdx})
-                if (r != rd) save.emplace_back(r);
-            for (auto r : save)
-                line("pushq {}", name(r, 64));
+                if (r != rd) kept.emplace_back(r);
+            for (size_t i = 0; i != kept.size(); ++i)
+                save(kept[i], i);
             print(*ext, {rax, rs});
             print(*zero, {rdx, rdx, rdx});
             print(*mov_, {rcx, std::format("${}", n)});
             print(*div_, {rcx});
             if (rd != rdx) print(*copy, {rd, rdx});
-            for (auto r : save | std::views::reverse)
-                line("popq {}", name(r, 64));
+            for (size_t i = 0; i != kept.size(); ++i)
+                save(kept[i], i, true);
         } else {
             auto [copy, mask] = opcodes<2>(id, "rr", w);
             if (rs != rd) print(*copy, {rd, rs});
@@ -718,14 +745,13 @@ void Emitter::step(const App* app) {
     print(opcode(Annex::Base<store>, "mr", w), {addr(p), use_reg(v)});
 }
 
-// A value of several slots starts at the address of its last one.
 void Emitter::spill(Src src, const Def* type, size_t i) {
     auto w = width(type);
     if (src.imm && mach::num_lanes(type) > 1) {
         auto words = mach::lit_words(src.imm);
         for (size_t k = 0; k != words.size(); ++k) {
-            line("movl ${}, {}", u32(words[k]), slot(i + words.size() - 1, 8 * k));
-            line("movl ${}, {}", u32(words[k] >> 32), slot(i + words.size() - 1, 8 * k + 4));
+            line("movl ${}, {}", u32(words[k]), slot(i + k));
+            line("movl ${}, {}", u32(words[k] >> 32), slot(i + k, 4));
         }
     } else if (src.imm && src.reg.cls == Target::Vec) {
         auto l = *Lit::isa<u64>(src.imm);
@@ -737,45 +763,80 @@ void Emitter::spill(Src src, const Def* type, size_t i) {
     } else if (src.reg.cls == Target::Mask) {
         line("kmovq {}, {}", kreg(src.reg.num), slot(i));
     } else {
-        line("{} {}, {}", vmov(w), vreg(src.reg.num, w), slot(i + mach::num_slots(type) - 1));
+        line("{} {}, {}", vmov(w, std::has_single_bit(w)), vreg(src.reg.num, w), slot(i));
     }
 }
 
+// A spilled vector's slot is aligned to its size, and a stack argument is never a vector.
 void Emitter::load_from(Reg dst, const Def* type, std::string_view src) {
     auto w = width(type);
     if (dst.cls == Target::Vec)
-        line("{} {}, {}", vmov(w), src, vreg(dst.num, w));
+        line("{} {}, {}", vmov(w, std::has_single_bit(w)), src, vreg(dst.num, w));
     else if (dst.cls == Target::Mask)
         line("kmovq {}, {}", src, kreg(dst.num));
     else
         line("movq {}, {}", src, name(dst.num, 64));
 }
 
-void Emitter::reload(Reg dst, const Def* type, size_t i) { load_from(dst, type, slot(i + mach::num_slots(type) - 1)); }
+void Emitter::reload(Reg dst, const Def* type, size_t i) { load_from(dst, type, slot(i)); }
 
-// Above `rbp` are the caller's `rbp` and the return address, then the arguments in 8-byte slots.
+// Above the pushed registers and the return address are the arguments in 8-byte slots.
 void Emitter::load_arg(Reg dst, const Def* type, size_t i) {
-    load_from(dst, type, std::format("{}(%rbp)", 16 + 8 * i));
+    auto off = 8 * saved(Target::Gpr).size() + 8 + 8 * i;
+    if (!realigns()) return load_from(dst, type, rsp(s64(locals() + off)));
+    auto gpr = dst.cls == Target::Gpr;
+    auto r   = gpr ? dst.num : encoding(reg::rax);
+    if (!gpr) save(r, 0);
+    line("movq {}, {}", slot(num_slots()), name(r, 64));
+    load_from(dst, type, std::format("{}({})", off, name(r, 64)));
+    if (!gpr) save(r, 0, true);
 }
 
+// A `trunc` to a size that is no power of two divides in `rax`, `rcx`, and `rdx`.
+size_t Emitter::saves(const App* insn) const {
+    if (!Axm::isa<mach::sched>(insn)) return 0;
+    auto axm = std::get<0>(Axm::get(Target::sched_insn(insn)));
+    auto n   = Idx::isa_lit(Target::sched_res(insn)->type());
+    return axm && axm->base() == Annex::Base<trunc> && n && !fe::has_single_bit(*n) ? 3 : 0;
+}
+
+// The return address and the pushed registers count towards the 16-byte alignment of `rsp` at a call.
+size_t Emitter::padded() const {
+    auto pushed = 8 * saved(Target::Gpr).size() + 8;
+    return size_t(fe::pad(8 * num_slots() + pushed, 16)) - pushed;
+}
+
+size_t Emitter::locals() const {
+    if (realigns()) return size_t(fe::pad(8 * num_slots() + 8, slot_align()));
+    auto n = padded();
+    return calls() || n > 128 ? n : 0;
+}
+
+size_t Emitter::red_zone() const { return calls() || realigns() || num_slots() == 0 || locals() != 0 ? 0 : padded(); }
+
 void Emitter::leave() {
-    if (saved(Target::Gpr).empty()) {
-        line("leave");
-    } else {
-        line("leaq -{}(%rbp), %rsp", 8 * saved(Target::Gpr).size());
-        for (auto r : saved(Target::Gpr) | std::views::reverse)
-            line("popq {}", name(r, 64));
-        line("popq %rbp");
-    }
+    if (realigns())
+        line("movq {}, %rsp", slot(num_slots()));
+    else if (auto n = locals())
+        line("addq ${}, %rsp", n);
+    for (auto r : saved(Target::Gpr) | std::views::reverse)
+        line("popq {}", name(r, 64));
 }
 
 void Emitter::prologue(std::ostream& os) {
-    auto frame = frame_size() - 8 * saved(Target::Gpr).size();
-    std::println(os, "\tpushq %rbp");
-    std::println(os, "\tmovq %rsp, %rbp");
     for (auto r : saved(Target::Gpr))
         std::println(os, "\tpushq {}", name(r, 64));
-    if (frame != 0) std::println(os, "\tsubq ${}, %rsp", frame);
+    if (realigns()) {
+        // `rax` carries the caller's `rsp` past the realignment and is restored, since it may hold an argument.
+        std::println(os, "\tpushq %rax");
+        std::println(os, "\tleaq 8(%rsp), %rax");
+        std::println(os, "\tandq $-{}, %rsp", slot_align());
+        std::println(os, "\tsubq ${}, %rsp", locals());
+        std::println(os, "\tmovq %rax, {}", slot(num_slots()));
+        std::println(os, "\tmovq -8(%rax), %rax");
+    } else if (auto n = locals()) {
+        std::println(os, "\tsubq ${}, %rsp", n);
+    }
 }
 
 } // namespace

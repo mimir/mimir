@@ -21,9 +21,9 @@ namespace mim::plug::mach {
 
 /// The `emit` Phase of a native backend: writes GNU assembler code for each external function and each function it
 /// calls. The output goes to `<world>.s` (or `a.s` if the World is unnamed), or to `<file>` of `-X <plugin>:o=<file>`.
-class AsmEmit : public FunPhase {
+class AsmEmit : public FunWalk {
 public:
-    using FunPhase::FunPhase;
+    using FunWalk::FunWalk;
 
     /// The assembler symbol of @p lam.
     static std::string symbol(Lam* lam) {
@@ -54,7 +54,7 @@ private:
             if (!mut->isa<Lam>()) mut->blame("{} backend: cannot emit `{}`", target().name(), mut).bail();
 
         std::println(*os_, "\t.text");
-        FunPhase::start();
+        FunWalk::start();
         finish(*os_);
         if (Target::is_elf()) std::println(*os_, "\t.section .note.GNU-stack,\"\",@progbits");
         os_ = nullptr;

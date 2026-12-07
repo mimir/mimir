@@ -23,4 +23,4 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
 // CHECK: .globl main
 // CHECK-NOT: cmp{{[bwlq]}} $0,
 // CHECK: test{{[bwlq]}} %[[R:[a-z0-9]+]], %[[R]]
-// CHECK: leave
+// CHECK: ret

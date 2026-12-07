@@ -31,6 +31,17 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     return (m, core.bit2.and 0 (math.conv.f2s i32 s, 255I32));
 
 // CHECK-NOT: vzeroupper
+// A spilled `ymm` takes a slot aligned to 32 bytes, so `rsp` is realigned and the caller's `rsp` kept after the slots.
+// CHECK: pushq %rax
+// CHECK-NEXT: leaq 8(%rsp), %rax
+// CHECK-NEXT: andq $-32, %rsp
+// CHECK-NEXT: subq $96, %rsp
+// CHECK-NEXT: movq %rax, [[BASE:[0-9]+]](%rsp)
+// CHECK-NEXT: movq -8(%rax), %rax
+// CHECK-DAG: vmovaps %ymm{{[0-9]+}}, (%rsp)
+// CHECK-DAG: vmovaps %ymm{{[0-9]+}}, 32(%rsp)
+// CHECK: movq [[BASE]](%rsp), %rsp
+// CHECK-NOT: vzeroupper
 // CHECK: [[SYM]]main:
 // CHECK: vzeroupper
-// CHECK-NEXT: leave
+// CHECK-NEXT: {{addq|movq|popq|ret}}

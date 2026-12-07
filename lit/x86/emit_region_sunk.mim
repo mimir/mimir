@@ -24,8 +24,6 @@ extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
 
 // CHECK-LABEL: main:
 // CHECK-NOT: fail_{{[0-9]+}}:
-// CHECK: leave
-// CHECK-NEXT: ret
-// CHECK: leave
-// CHECK-NEXT: jmp exit
+// CHECK: ret
+// CHECK: jmp exit
 // CHECK-NOT: fail_{{[0-9]+}}:

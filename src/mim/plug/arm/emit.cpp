@@ -77,9 +77,12 @@ public:
         , emit_(emit) {}
 
 private:
-    /// The frame address @p off bytes above `sp`, also while push_slot() moved `sp` down.
-    std::string at(size_t off) const { return std::format("[sp, #{}]", off + pushed_); }
-    std::string slot(size_t i) const { return at(8 * (num_saved() + i)); }
+    /// The frame address @p off bytes above `sp`.
+    static std::string at(size_t off) { return std::format("[sp, #{}]", off); }
+    std::string slot(size_t i) const { return at(slot_off(i)); }
+    /// The slots lie above the saved registers, from a multiple of slot_align() above `sp`.
+    size_t slot_off(size_t i) const { return size_t(fe::pad(8 * num_saved(), slot_align())) + 8 * i; }
+    size_t frame_size() const { return size_t(fe::pad(slot_off(num_slots()), 16)); }
     /// The saved registers in frame order.
     fe::Vector<Reg> saved_regs() const;
     /// The opcodes that `arm_isel.facts.opcodes` names for the instruction @p id in the form @p form at width @p w.
@@ -134,15 +137,11 @@ private:
     void mov_imm(Reg dst, const Def* lit) final;
     /// Puts @p val into the general-purpose register @p dst.
     void mov_int(size_t dst, u64 val);
-    void push_slot(size_t i) final {
-        line("ldr x{}, {}", Scratch, slot(i));
-        line("str x{}, [sp, #-16]!", Scratch);
-        pushed_ += 16;
-    }
-    void pop_slot(size_t i) final {
-        line("ldr x{}, [sp], #16", Scratch);
-        pushed_ -= 16;
-        line("str x{}, {}", Scratch, slot(i));
+    void copy_slots(fe::View<std::pair<size_t, size_t>> copies, std::optional<size_t>) final {
+        for (auto [to, from] : copies) {
+            line("ldr x{}, {}", Scratch, slot(from));
+            line("str x{}, {}", Scratch, slot(to));
+        }
     }
     void jmp(std::string_view label) final { line("b {}", label); }
     void branch_cc(size_t cc, std::string_view label) final { line("b.{} {}", ccs[cc], label); }
@@ -162,24 +161,23 @@ private:
             return;
         }
         if (src.imm) return line("str x{}, {}", operand(src.imm, Scratch2), slot(i));
-        if (width(type) > 64) return qmem("str", src.reg.num, 8 * (num_saved() + i));
+        if (width(type) > 64) return qmem("str", src.reg.num, slot_off(i));
         line("str {}{}, {}", wide(src.reg.cls), src.reg.num, slot(i));
     }
     void reload(Reg dst, const Def* type, size_t i) final {
-        if (width(type) > 64) return qmem("ldr", dst.num, 8 * (num_saved() + i));
+        if (width(type) > 64) return qmem("ldr", dst.num, slot_off(i));
         line("ldr {}{}, {}", wide(dst.cls), dst.num, slot(i));
     }
-    /// Above `x29` are the caller's `x29` and `x30`, then the arguments in 8-byte slots (AAPCS64, not Apple's).
+    /// Above the frame and the frame record are the arguments in 8-byte slots (AAPCS64, not Apple's).
     void load_arg(Reg dst, const Def*, size_t i) final {
-        line("ldr {}{}, [x29, #{}]", wide(dst.cls), dst.num, 16 + 8 * i);
+        line("ldr {}{}, {}", wide(dst.cls), dst.num, at(frame_size() + (calls() ? 16 : 0) + 8 * i));
     }
-    void slot_addr(size_t dst, size_t first, size_t) final;
+    void slot_addr(size_t dst, size_t first) final;
     void prologue(std::ostream& os) final;
     void leave() final;
     std::string_view function_type() const final { return "%function"; }
 
     Emit& emit_;
-    size_t pushed_ = 0;
 };
 
 template<size_t N>
@@ -532,15 +530,14 @@ void Emitter::mem(flags_t id, std::string_view form, const Def* type, Operand fi
 }
 
 void Emitter::qmem(std::string_view op, size_t r, size_t off) {
-    off += pushed_;
     if (off % 16 == 0 && off / 16 < 4096) return line("{} q{}, [sp, #{}]", op, r, off);
     if (off < 256) return line("{}ur q{}, [sp, #{}]", op.substr(0, 2), r, off);
     line("add x{}, sp, #{}", Scratch2, off);
     line("{} q{}, [x{}]", op, r, Scratch2);
 }
 
-void Emitter::slot_addr(size_t dst, size_t first, size_t) {
-    auto off = 8 * (num_saved() + first);
+void Emitter::slot_addr(size_t dst, size_t first) {
+    auto off = slot_off(first);
     if (off <= 4095) return line("add x{}, sp, #{}", dst, off);
     mov_int(Scratch2, off);
     line("add x{}, sp, x{}", dst, Scratch2);
@@ -554,10 +551,13 @@ fe::Vector<Reg> Emitter::saved_regs() const {
     return regs;
 }
 
+// A leaf keeps its return address in `x30` and needs no frame record.
 void Emitter::prologue(std::ostream& os) {
     auto frame = frame_size();
-    std::println(os, "\tstp x29, x30, [sp, #-16]!");
-    std::println(os, "\tmov x29, sp");
+    if (calls()) {
+        std::println(os, "\tstp x29, x30, [sp, #-16]!");
+        std::println(os, "\tmov x29, sp");
+    }
     if (frame != 0) std::println(os, "\tsub sp, sp, #{}", frame);
     auto regs = saved_regs();
     for (size_t i = 0; i != regs.size(); ++i)
@@ -568,8 +568,8 @@ void Emitter::leave() {
     auto regs = saved_regs();
     for (size_t i = 0; i != regs.size(); ++i)
         line("ldr {}{}, {}", wide(regs[i].cls), regs[i].num, at(8 * i));
-    line("mov sp, x29");
-    line("ldp x29, x30, [sp], #16");
+    if (auto frame = frame_size()) line("add sp, sp, #{}", frame);
+    if (calls()) line("ldp x29, x30, [sp], #16");
 }
 
 } // namespace

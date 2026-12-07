@@ -48,40 +48,40 @@ Splits splits(const Liveness& live, const Liveness::Block& block) {
 
 } // namespace
 
-bool constrain_fun(const Liveness& live) {
+Lam* constrain_fun(const Liveness& live) {
     const auto& t = live.target();
     auto all      = fe::Vector<Splits>();
     for (const auto& block : live.blocks())
         all.emplace_back(splits(live, block));
     if (std::ranges::all_of(all | std::views::join,
                             [](const auto& s) { return !s.untied && s.pre.empty() && s.post.empty(); }))
-        return false;
+        return live.blocks().front().lam;
 
-    auto& w  = live.blocks().front().lam->world();
-    auto map = Def2Def();
+    auto subst = Subst(live);
+    auto& w    = subst.world();
+    auto map   = Def2Def();
+    for (const auto& block : live.blocks()) {
+        auto lam     = block.lam;
+        auto new_lam = subst.renew(lam);
+        auto n       = lam->num_vars();
+        for (size_t i = 0; i != n; ++i)
+            map[lam->var(n, i)] = new_lam->var(n, i);
+    }
     // A block comes after the block it is nested in, so a value is rebuilt before any block nested in its own.
     for (size_t b = 0; b != live.blocks().size(); ++b) {
         const auto& block = live.blocks()[b];
         auto lam          = block.lam;
-        auto filter       = lam->filter();
         auto term         = lam->body()->as<App>();
-        auto seg          = lam;
-        auto m            = core::mem_var(lam);
-
-        auto finish = [&](const Def* body) {
-            if (seg != lam)
-                seg->set(w.lit_ff(), body);
-            else if (body != lam->body())
-                lam->unset()->set(filter, body);
-        };
+        auto seg          = subst.fresh(lam);
+        auto m            = core::mem_var(seg);
 
         for (size_t i = 0; i != block.insns.size(); ++i) {
-            auto insn  = block.insns[i];
-            auto src   = all[b][i].untied ? all[b][i].untied : insn;
-            auto subst = Subst(t, w, map, m);
-            auto ops   = t.operands(src);
+            auto insn = block.insns[i];
+            auto src  = all[b][i].untied ? all[b][i].untied : insn;
+            auto& at  = subst.at(map, m);
+            auto ops  = t.operands(src);
             for (auto& op : ops)
-                op = subst.rewrite(op);
+                op = at.rewrite(op);
 
             if (const auto& cps = all[b][i].pre; !cps.empty()) {
                 auto dom  = DefVec{m->type()};
@@ -91,7 +91,7 @@ bool constrain_fun(const Liveness& live) {
                     args.emplace_back(ops[j]);
                 }
                 auto pre = w.mut_con(dom)->set(lam->dbg());
-                finish(w.app(pre, args));
+                seg->set(w.lit_ff(), w.app(pre, args));
 
                 auto n = dom.size();
                 seg    = pre;
@@ -116,7 +116,7 @@ bool constrain_fun(const Liveness& live) {
                     args.emplace_back(t.in(Target::Gpr, reg, v));
                 }
                 auto next = w.mut_con(dom)->set(lam->dbg());
-                finish(w.app(next, args));
+                seg->set(w.lit_ff(), w.app(next, args));
 
                 auto n = dom.size();
                 seg    = next;
@@ -125,11 +125,11 @@ bool constrain_fun(const Liveness& live) {
                     map[Target::result(insn, j)] = next->var(n, ++k);
             }
         }
-        finish(Subst(t, w, map, m).rewrite_args(term));
+        seg->set(w.lit_ff(), subst.at(map, m).rewrite_args(term));
     }
-    return true;
+    return subst.fun();
 }
 
-void Constrain::visit(Lam* fun) { constrain_fun(Liveness(*this, fun)); }
+Lam* Constrain::visit(Lam* fun) { return constrain_fun(Liveness(target(), fun)); }
 
 } // namespace mim::plug::mach

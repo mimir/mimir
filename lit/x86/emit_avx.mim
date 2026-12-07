@@ -69,7 +69,7 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
 // NOSSE-NOT:    {{^}}	{{(add|sub|mul|div|mov|cvt|xor|ucomi|unpck|pshuf)[a-z0-9]* .*%xmm}}
 // VEX:          vcvtsi2ss %e{{[a-z]+}}, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
 // VEX:          vzeroupper
-// VEX-NEXT:     {{leave|leaq}}
+// VEX-NEXT:     {{addq|movq|popq|ret}}
 
 // SSE-NOT: {{^}}	v
 // SSE-NOT: vzeroupper

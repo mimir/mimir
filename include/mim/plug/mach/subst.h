@@ -1,29 +1,28 @@
 #pragma once
 
-#include <mim/rewrite.h>
 #include <mim/world.h>
 
-#include "mim/plug/mach/target.h"
+#include "mim/plug/mach/liveness.h"
 
 namespace mim::plug::mach {
 
-/// Rewrites a value of a block under reconstruction: memory becomes @p m; @p map and @p lams replace values and blocks.
-/// `mach.spilling` and `mach.constrain` rebuild a block in place, which neither Rewriter nor VarRewriter can do:
-/// - The keys are no Var%s: @p map holds the current version of each value, instructions and projections alike.
+/// Rewrites the values of the blocks that `mach.spilling` and `mach.constrain` rebuild instruction by instruction.
+/// - The keys are no Var%s: at() holds the current version of each value, instructions and projections alike.
 ///   After reloads, splits, and SSA reconstruction, a value has several definitions.
-/// - Every `mem.M` becomes @p m, the block's current chain end.
+/// - Every `mem.M` becomes the block's current chain end.
 /// - It never builds an instruction itself, since the chain places them one by one; reaching an unmapped one bails.
-///   Closed Def%s and mutables pass through as they are.
-/// - The substitution changes after every instruction, as @p map and @p m move on.
-///   A memo shared across instructions would be wrong, so each instruction gets a Subst of its own.
-class Subst : public Rewriter {
+/// - The substitution changes after every instruction, so at() starts a new memo.
+class Subst : public BlockRewriter {
 public:
-    Subst(const Target& target, World& world, const Def2Def& map, const Def* m, const LamMap<Lam*>* lams = nullptr)
-        : Rewriter(world)
-        , target_(target)
-        , map_(map)
-        , lams_(lams)
-        , m_(m) {}
+    using BlockRewriter::BlockRewriter;
+
+    /// Substitutes @p map and the memory @p m from now on.
+    Subst& at(const Def2Def& map, const Def* m) {
+        reset();
+        map_ = &map;
+        m_   = m;
+        return *this;
+    }
 
     const Def* rewrite(const Def* def) final;
 
@@ -37,10 +36,8 @@ public:
     }
 
 private:
-    const Target& target_;
-    const Def2Def& map_;
-    const LamMap<Lam*>* lams_;
-    const Def* m_;
+    const Def2Def* map_ = nullptr;
+    const Def* m_       = nullptr;
 };
 
 } // namespace mim::plug::mach

@@ -12,7 +12,8 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ### Everything stays in MimIR
 
-- Legalize, isel, scheduling, spilling, coloring, and emission are all phases on the World; only `core.legalize_dyn_idx`, `mach.legalize`, and `arm.isel` change types (`RWPhase`), the others rewrite each function in place.
+- Legalize, isel, scheduling, spilling, coloring, and emission are all phases on the World; only `core.legalize_dyn_idx`, `mach.legalize`, and `arm.isel` change types.
+  The phases after isel are `RWPhase`s that change no types.
 - Dumping, `-o` round-trip, lit tests, and the type checker work at every backend stage.
 
 ### Instruction types
@@ -48,7 +49,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 - `x0`–`x7` are the argument registers, `x0` the result register, `x19`–`x28` callee-saved, `x29`/`x30` the frame and link register.
   `x16`, `x17`, and `x18` are reserved: `x17` holds a literal operand that isel did not put into a register, `x16` a second one, the save that breaks a copy cycle, or a spill slot in transit.
-- A spill slot is 8 bytes and holds a whole `x` register; a memory φ is a parallel copy between slots through the stack (`str x16, [sp, #-16]!`, `ldr x16, [sp], #16`), and the emitter offsets slot addresses by what it pushed.
+- A spill slot is 8 bytes and holds a whole `x` register; a memory φ is a parallel copy between slots through `x16` (`ldr`, `str`).
 
 ### Floating point
 
@@ -66,8 +67,9 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ### Frame
 
-- Prologue: `stp x29, x30, [sp, #-16]!`, `mov x29, sp`, then `sub sp, sp, #frame` for the callee-saved registers (the used `x` ones, then the used `d` ones), spill slots, and `mach.slot` areas, which are addressed positively from `sp`.
-- Epilogue: reload the saved registers from `[sp, #off]`, `mov sp, x29`, `ldp x29, x30, [sp], #16`, `ret`.
+- Prologue: in a function that calls (`mach::Emitter::calls`, which x86 shares), the frame record `stp x29, x30, [sp, #-16]!`, `mov x29, sp`; then `sub sp, sp, #frame` for the callee-saved registers (the used `x` ones, then the used `d` ones), spill slots and `mach.slot` areas from the next multiple of `slot_align` (16 bytes only for a `q` spill or an area of several words), the whole frame a multiple of 16 bytes, which are addressed positively from `sp`, as are the stack arguments.
+  A leaf keeps its return address in `x30` and builds no frame record, which Apple's ABI also allows; `x29` stays reserved, since Apple requires it to address a valid frame record.
+- Epilogue: reload the saved registers from `[sp, #off]`, `add sp, sp, #frame`, the `ldp x29, x30, [sp], #16` of the frame record, `ret`.
 - Calls keep `sp` 16-byte aligned; at most eight arguments are supported.
 
 ### Shared with x86
@@ -101,7 +103,7 @@ Done:
   The switch from the hand-written latencies (`insn.h`, gone) changed no instruction over lit and extra at the default `k` and at `k = 4` on any of these µarchs; explicit constants then cut the corpus from 14205 to 14087 instructions at the default `k`, and on 2026-12-01 address modes from 13829 to 13066 and logical immediates to 12632.
 - `mach.regalloc` brings each function down to `k` registers of each class (26 integer and 31 float by default, `-X arm:k=<n>`), assigns them by PBQP, and checks the result; its constrain step finds nothing to split on AArch64; see `../x86/AGENTS.md`.
 - `arm.emit` (`emit.cpp`) writes GAS AArch64 syntax to `<world>.s` (`-X arm:o=<file>`) on top of `mach::Emitter`, whose flag tracking makes a clobbered condition an error.
-  A 128-bit value moves by `mov v.16b`, and spills to two frame slots as a `q` register: `str q` at a multiple of 16, `stur q` below 256, and otherwise through `x17`.
+  A 128-bit value moves by `mov v.16b`, and spills to two frame slots aligned to 16 bytes as a `q` register: `str q`, or through `x17` beyond its offset range.
   It prints every instruction of an axiom from the catalog template of the opcode that `opcodes` names, through the alias of the highest priority whose fixed operands match (`mach::print`: `mul` is `madd` with `wzr`, `cset` `csinc` under the negated condition), as LLVM's printer does; `lsl #n` and `ubfx` of a width other than 8 or 16 bits stay `ubfm`, which LLVM prints by custom code.
   This was byte-identical in machine code over lit and extra at the default `k` and at `k = 4`; only its glue (moves, spills, the frame, branches, calls) stays hand-written.
   A float literal is an `fmov` immediate or goes through a general-purpose register; another float format than `f32`/`f64` is an error.
@@ -128,7 +130,7 @@ Known gaps and bugs, as of 2026-12-05:
 - `i1` has no conversion to or from a float.
 - No lit test reaches `ldur`/`stur`, since Mim lays out fields aligned; `arm.disp` admits them and `lit/arm/disp.mim` checks the guard.
 - A frame larger than 4095 bytes materializes a `mach.slot` offset in `x17`, but saved registers, spill slots, and loads/stores still assume an encodable offset.
-- Incoming stack arguments are read as 8-byte slots above `x29` (`Emitter::load_arg`), as AAPCS64 lays them out; this is untested, since no arm host runs `lit/x86/emit_stack_args.mim`.
+- Incoming stack arguments are read as 8-byte slots above the frame and the frame record (`Emitter::load_arg`), as AAPCS64 lays them out; this is untested, since no arm host runs `lit/x86/emit_stack_args.mim`.
 - Apple's arm64 ABI is not implemented beyond the Mach-O syntax: Apple packs stack arguments by their size, which `load_arg` does not know; a call to C does not sign- or zero-extend an `i1`/`i8`/`i16` argument to 32 bits, and variadic arguments go in registers instead of on the stack.
   The extension needs the C parameter's signedness, which an `Idx` does not carry, so an `extern` declaration would have to record it.
   No allowlist test passes either to C yet.

@@ -41,11 +41,12 @@ bool is_remat(const Def* value) {
 
 class Spiller {
 public:
-    Spiller(const FunPhase& phase, Lam* fun, const LamMap<Conv>& convs, Liveness::Class cls, size_t k)
-        : target_(phase.target())
+    Spiller(const Target& target, Lam* fun, const LamMap<Conv>& convs, Liveness::Class cls, size_t k)
+        : target_(target)
         , world_(fun->world())
         , fun_(fun)
-        , live_(phase, fun)
+        , live_(target, fun)
+        , subst_(live_)
         , convs_(convs)
         , cls_(cls)
         , k_(k)
@@ -57,7 +58,8 @@ public:
             if (auto k = call_cont(live_, fun_, block(p))) ret_cont_[index(k->lam)] = true;
     }
 
-    void run() {
+    /// Returns the new version of the function.
+    Lam* run() {
         w_entry_.resize(n_);
         w_exit_.resize(n_);
         jumps_.resize(n_);
@@ -69,6 +71,7 @@ public:
             walk(b);
         couple();
         build();
+        return subst_.fun();
     }
 
 private:
@@ -120,7 +123,7 @@ private:
     void couple();
     void build();
     void build(size_t b);
-    Subst subst(const Def2Def& cur) const { return Subst(target_, world_, cur, m_, &new_lams_); }
+    Subst& subst(const Def2Def& cur) { return subst_.at(cur, m_); }
     const Def* sched(const Def* f, const Def* x);
     const Def* spill(const Def* x);
     const Def* slot(const Def* v) const {
@@ -132,6 +135,7 @@ private:
     World& world_;
     Lam* fun_;
     Liveness live_;
+    Subst subst_;
     const LamMap<Conv>& convs_;
     Liveness::Class cls_;
     size_t k_;
@@ -150,7 +154,6 @@ private:
     DefMap<const App*> twins_;               ///< Instructions replaced by an equivalent that keeps the flags.
     DefSet mphi_;                            ///< Parameters that become memory φs.
 
-    LamMap<Lam*> new_lams_;
     DefMap<const Def*> stack_; ///< The spill slot of a value.
     fe::Vector<Def2Def> exit_; ///< The current version of each value at the end of a rebuilt block.
     const Def* m_ = nullptr;
@@ -236,8 +239,8 @@ size_t Spiller::next_use(size_t b, const Def* v, size_t pos) const {
 
 void Spiller::limit(size_t b, DefSet& w, size_t m, size_t pos) const {
     while (w.size() > m) {
-        auto victim
-            = *std::ranges::max_element(w, {}, [&](const Def* v) { return std::pair(next_use(b, v, pos), v->gid()); });
+        auto victim = *std::ranges::max_element(
+            w, {}, [&](const Def* v) { return std::pair(next_use(b, v, pos), live_.index(v)); });
         w.erase(victim);
     }
 }
@@ -279,9 +282,10 @@ void Spiller::entry(size_t b) {
         if (auto x = lam->var(n, i); member(x)) params.emplace_back(x);
     auto next = [&](const Def* v) { return next_use(b, v, 0); };
 
-    auto take = DefVec();
-    auto by_use
-        = [&](DefVec& vs) { std::ranges::sort(vs, {}, [&](const Def* v) { return std::pair(next(v), v->gid()); }); };
+    auto take   = DefVec();
+    auto by_use = [&](DefVec& vs) {
+        std::ranges::sort(vs, {}, [&](const Def* v) { return std::pair(next(v), live_.index(v)); });
+    };
     auto fill = [&](DefVec vs, size_t cap) {
         by_use(vs);
         for (auto v : vs)
@@ -418,12 +422,10 @@ const Def* Spiller::spill(const Def* x) { return sched(Target::spill(x->type()),
 
 void Spiller::build() {
     exit_.resize(n_);
-    for (size_t b = 1; b != n_; ++b) {
-        auto lam  = block(b).lam;
-        auto n    = lam->num_vars();
-        auto mems = std::ranges::count_if(lam->vars(), [&](const Def* x) { return mphi_.contains(x); });
-        if (mems == 0) continue;
-        if (ret_cont_[b])
+    for (size_t b = 0; b != n_; ++b) {
+        auto lam = block(b).lam;
+        auto n   = lam->num_vars();
+        if (ret_cont_[b] && std::ranges::any_of(lam->vars(), [&](const Def* x) { return mphi_.contains(x); }))
             lam->blame("{} backend: return continuation `{}` would need new parameters", target_.name(), lam).bail();
 
         auto dom = DefVec();
@@ -431,11 +433,7 @@ void Spiller::build() {
             auto x = lam->var(n, i);
             dom.emplace_back(mphi_.contains(x) ? Target::spill_type(x->type()) : x->type());
         }
-        auto new_lam = world_.mut_con(dom);
-        new_lam->set(lam->dbg());
-        for (size_t i = 0; i != n; ++i)
-            new_lam->var(n, i)->set(lam->var(n, i)->sym());
-        new_lams_[lam] = new_lam;
+        subst_.renew(lam, dom);
     }
 
     for (size_t b = 0; b != n_; ++b)
@@ -463,12 +461,11 @@ DefVec Spiller::args(size_t b, const Def2Def& cur) {
 
 void Spiller::build(size_t b) {
     auto old     = block(b).lam;
-    auto new_lam = fe::lookup(new_lams_, old);
-    if (!new_lam) new_lam = old;
-    auto n   = old->num_vars();
-    auto m   = new_lam->num_vars();
-    auto cur = Def2Def();
-    m_       = nullptr;
+    auto new_lam = subst_.fresh(old);
+    auto n       = old->num_vars();
+    auto m       = new_lam->num_vars();
+    auto cur     = Def2Def();
+    m_           = nullptr;
 
     for (size_t i = 0; i != n; ++i) {
         auto x = old->var(n, i);
@@ -519,11 +516,7 @@ void Spiller::build(size_t b) {
     else
         body = subst(cur).rewrite_args(t);
 
-    auto filter = old->filter();
-    if (new_lam == old)
-        old->unset()->set(subst(cur).rewrite(filter), body);
-    else
-        new_lam->set(filter->is_closed() ? filter : world_.lit_ff(), body);
+    subst_.set(old, body);
     exit_[b] = std::move(cur);
 }
 
@@ -537,14 +530,14 @@ std::optional<size_t> arg_k(Driver& driver, const Target& target) {
     return {};
 }
 
-void spill_fun(const FunPhase& phase, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k) {
-    const auto& t = phase.target();
+Lam* spill_fun(const Target& t, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k) {
     // Recomputing the flags lengthens the lives of their operands, which the other classes then see.
-    if (auto n = t.num_allocatable(Liveness::Flags); n != 0) Spiller(phase, fun, convs, Liveness::Flags, n).run();
+    if (auto n = t.num_allocatable(Liveness::Flags); n != 0) fun = Spiller(t, fun, convs, Liveness::Flags, n).run();
     for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask})
-        if (t.num_regs(cls) != 0) Spiller(phase, fun, convs, cls, k.value_or(t.num_allocatable(cls))).run();
+        if (t.num_regs(cls) != 0) fun = Spiller(t, fun, convs, cls, k.value_or(t.num_allocatable(cls))).run();
+    return fun;
 }
 
-void Spilling::visit(Lam* fun) { spill_fun(*this, fun, {}, k_); }
+Lam* Spilling::visit(Lam* fun) { return spill_fun(target(), fun, {}, k_); }
 
 } // namespace mim::plug::mach

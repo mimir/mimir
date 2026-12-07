@@ -64,12 +64,9 @@ extern fun f(a b: I64): I64 = return ((a + b) * 3I64);
 
 ```
 f:
-	pushq %rbp
-	movq %rsp, %rbp
 	movq %rdi, %rax
 	addq %rsi, %rax
-	imulq $3, %rax
-	leave
+	imulq $3, %rax, %rax
 	ret
 ```
 
@@ -124,13 +121,13 @@ The backend phases run at the end of the default pipeline, after the usual optim
 | `core.legalize_dyn_idx` | rewrite | Turns each `Idx n` with a dynamic `n` into `I64`. |
 | `mach.legalize` | rewrite | Turns every `Nat` value and every pointer into `I64`, every `mem.lea` into a `core.wrap.add` of its byte offset, `mem.load`/`store` into `mach.load`/`store`, and every literal-sized `mem.mslot` into `mach.slot`, so isel only sees register types. |
 | `<backend>.isel` | `RWPhase` | Covers `core`/`mach`/`math` operations with machine instructions by PBQP. |
-| `mach.schedule` | in place | Places every instruction and threads it onto its block's `mem.M` chain. |
-| `mach.close` | in place | Closes every join over the values it uses, so liveness is local to a tree of nested blocks. |
-| `mach.regalloc` | in place | Per function, callees first: spills, splits live ranges, and assigns registers by PBQP. |
+| `mach.schedule` | rewrite | Places every instruction and threads it onto its block's `mem.M` chain. |
+| `mach.close` | rewrite | Closes every join over the values it uses, so liveness is local to a tree of nested blocks. |
+| `mach.regalloc` | rewrite | Per function, callees first: spills, splits live ranges, and assigns registers by PBQP. |
 | `mach.peephole` | rewrite | Rewrites short instruction sequences where the target allows it, e.g. drops a `cmp` whose flags an earlier instruction already left (x86 only so far). |
 | `<backend>.emit` | output | Writes the assembly. |
 
-Only `core.legalize_dyn_idx`, `mach.legalize`, and isel change types; the later phases rewrite each function (see [Closed Blocks and Functions](#backend_funs)) in place and create a new continuation only where a block's signature changes or a live range is split.
+Only `core.legalize_dyn_idx`, `mach.legalize`, and isel change types; the later phases build a new version of each function (see [Closed Blocks and Functions](#backend_funs)) and then rebuild the whole World with it, without changing types.
 
 ## Instructions as Axioms {#backend_insns}
 
@@ -401,6 +398,7 @@ The backend phases work per *function*: a closed `Cn` with a body, with or witho
 
 - A block that can still return refers to its function's return continuation, so it stays nested in its function; only a block that never returns, e.g. one that ends in `exit`, may be closed and thus a function of its own, like a `[[noreturn]]` function in C.
 - `mach::FunPhase` visits the functions bottom-up, each before the functions that call or jump to it, in reverse [`Nest::pre_order`](@ref mim::Nest::pre_order); `mach::AsmEmit` emits them in the same order.
+  Each visit builds a new version of the function in the old World, and the rewrite into the new World puts it in place of the function everywhere.
 - A jump to another function or to a bodyless `Cn` passes its arguments like a call, drops the frame, and jumps to the symbol.
 - A function that is neither external nor recursive and is only ever called or jumped to is *known*: it has no ABI but a convention of its own (`mach::Conv`).
   Its parameters arrive where it computes on them, in caller-saved registers, and a call of it clobbers only the registers it actually writes (interprocedural register allocation).
@@ -453,7 +451,7 @@ There is no copy instruction: a live-range split is a jump, and a jump is a para
 
 The last step builds one PBQP per function and register class, following Buchwald, Zwinkau, Bersch, *SSA-based Register Allocation with PBQP* (CC 2011):
 
-- Each value is a node with one option per register; reserved registers (`rsp`, `rbp`, `x16`–`x18`, `x29`, `x30`) cost ∞, callee-saved ones a little.
+- Each value is a node with one option per register; reserved registers (`rsp`, `x16`–`x18`, `x29`, `x30`) cost ∞, callee-saved ones a little.
 - Interfering values get ∞ on the diagonal, a two-address result and its tied operand ∞ off it.
 - Fixed operands and results are precolored, clobbers and values live across a call cost ∞ on the affected registers.
 - Copies are preferences: a jump argument and its parameter, an entry parameter and its ABI argument register (a known function has none), a call argument and its callee's parameter register, a returned value and the result register.
@@ -520,7 +518,10 @@ The condition flags (`EFLAGS` on x86, `NZCV` on AArch64) are a value like any ot
 - **Blocks** are laid out by chasing each block's last jump, so a block falls through to its successor where possible.
 - **Jumps, calls, returns, and the entry are parallel copies**, which is where SSA destruction happens: spill slots first, then register moves in dependency order, breaking cycles with `xchg` (x86) or a scratch register (AArch64), then immediates.
   A call copies its arguments into the ABI registers or a known callee's parameter registers, and its return continuation's parameter out of the result register.
-- **The frame** holds the callee-saved registers in use, one slot per `mach.Spill` value, and the `mach.slot` areas, keeping the stack 16-byte aligned at calls.
+- **The frame** holds the callee-saved registers in use, the spill slots, and the `mach.slot` areas, keeping the stack 16-byte aligned at calls.
+  Spilled values that do not interfere share slots, and a vector of 16, 32, or 64 bytes gets a slot aligned to its size.
+  x86 addresses the frame from `rsp` without a frame pointer, keeps a leaf's slots in the red zone, and realigns `rsp` with `andq` for a wider slot.
+  AArch64 builds the frame record of `x29` and `x30` only in a function that calls.
 - **Flags** are emitted where scheduling and spilling placed the comparison; see [Flags](#backend_flags).
 - **Float literals** come from a `.rodata` constant pool (x86) or an `fmov` immediate or a general-purpose register (AArch64).
 
@@ -530,7 +531,7 @@ The condition flags (`EFLAGS` on x86, `NZCV` on AArch64) are a value like any ot
 | - | ----- | ----- |
 | ABI | System V | AAPCS64; Mach-O syntax on Apple hosts |
 | Assembly | GAS, AT&T syntax | GAS |
-| Registers | 14 general-purpose (`rsp`, `rbp` reserved), 16 XMM, all caller-saved | 26 general-purpose (`x16`–`x18`, `x29`, `x30` reserved), `d0`–`d30` (`d31` reserved) |
+| Registers | 15 general-purpose (`rsp` reserved), 16 XMM, all caller-saved | 26 general-purpose (`x16`–`x18`, `x29`, `x30` reserved), `d0`–`d30` (`d31` reserved) |
 | Operand form | two-address, so the constraint step ties results | three-address, so no constraints |
 | Immediates | chosen by isel per use (`Imm`, `x86.mov`) | chosen by isel per use (`Imm`, `arm.mov` as `movz`/`movn`/`movk`) |
 | Address modes | `Base`/`Index` non-terminals, folded loads (`rm`, `mr`) | `[xN]` and `[sp, #off]` only |

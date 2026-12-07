@@ -8,6 +8,7 @@
 plugin core;
 plugin mem;
 plugin math;
+plugin vec;
 plugin x86;
 
 use core.ops.u.w;
@@ -20,8 +21,33 @@ extern con ints (m: mem.M 0, a b c d e f g h: I64, return: Cn [mem.M 0, I64]) =
 extern con floats (m: mem.M 0, x0 x1 x2 x3 x4 x5 x6 x7 x8: math.F64, return: Cn [mem.M 0, math.F64]) =
     return (m, math.arith.sub 0 (x8, x0));
 
+let F   = math.F32;
+let mul = vec.zip (math.arith.mul 0);
+
+extern fun twice [m: mem.M 0, x: I64]: [mem.M 0, I64];
+
+/// A vector of 32 bytes lives across the call, so its slot realigns the frame, which then finds the arguments through
+/// the caller's `rsp`.
+extern con realigned (m: mem.M 0, a b c d e f g h: I64, x0 x1 x2 x3 x4 x5 x6 x7 x8: math.F64, return: Cn [mem.M 0, I64]) =
+    let y = math.conv.f2f math.f32 x8;
+    let v = mul ((y, y, y, y, y, y, y, y), (1.0:F, 2.0:F, 3.0:F, 4.0:F, 5.0:F, 6.0:F, 7.0:F, 8.0:F));
+    ret (m, r) = twice $ (m, h + math.conv.f2s i64 (v#7_8));
+    let z = math.conv.s2f math.f32 r;
+    let s = vec.fold.l (lm (p q: F): F = math.arith.add 0 (p, q)) (0.0:F, mul (v, (z, z, z, z, z, z, z, z)));
+    return (m, math.conv.f2s i64 s + a);
+
 // CHECK-LABEL: floats:
-// CHECK: movsd 16(%rbp), %xmm{{[0-9]+}}
+// CHECK: movsd 8(%rsp), %xmm{{[0-9]+}}
 // CHECK-LABEL: ints:
-// CHECK-DAG: movq 16(%rbp), %{{[a-z0-9]+}}
-// CHECK-DAG: movq 24(%rbp), %{{[a-z0-9]+}}
+// CHECK-DAG: movq 8(%rsp), %{{[a-z0-9]+}}
+// CHECK-DAG: movq 16(%rsp), %{{[a-z0-9]+}}
+// CHECK-LABEL: realigned:
+// CHECK: andq $-32, %rsp
+// CHECK: movq [[BASE:[0-9]+]](%rsp), %[[R:[a-z0-9]+]]
+// CHECK-NEXT: movq 24(%[[R]]), %[[R]]
+// CHECK: movq %rax, [[SAVE:[0-9]+]](%rsp)
+// CHECK-NEXT: movq [[BASE]](%rsp), %rax
+// CHECK-NEXT: movsd 32(%rax), %xmm{{[0-9]+}}
+// CHECK-NEXT: movq [[SAVE]](%rsp), %rax
+// CHECK: vmovaps %ymm{{[0-9]+}}, {{[0-9]*}}(%rsp)
+// CHECK: movq [[BASE]](%rsp), %rsp
