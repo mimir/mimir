@@ -6,14 +6,23 @@
 // RUN: %t.x86 "g1 "; test $? -eq 1
 // RUN: %t.x86; test $? -eq 0
 
-// Where neither target of a branch comes next, it branches into the deeper loop and jumps to the exit.
+// Where a select's continuing target comes next, it falls through and the one that ends its chain is branched to;
+// the loop head falls through to the loop's exit.
+// CHECK:      jbe [[LBL]][[EXIT:[a-z_0-9]+]]
+// CHECK-NEXT: [[LBL]][[ARG:[a-z_0-9]+]]:
 // CHECK:      jmp [[LBL]][[HEAD:[a-z_0-9]+]]
-// CHECK-NEXT: [[LBL]][[BODY:[a-z_0-9]+]]:
-// CHECK:      [[LBL]][[EXIT:[a-z_]*cont_[0-9]+]]:
 // CHECK:      [[LBL]][[HEAD]]:
 // CHECK-NEXT: cmpq
-// CHECK-NEXT: jne [[LBL]][[BODY]]{{$}}
-// CHECK-NEXT: jmp [[LBL]][[EXIT]]{{$}}
+// CHECK-NEXT: jne [[LBL]][[NOT_END:[a-z_0-9]+]]{{$}}
+// CHECK-NOT:  jmp
+// CHECK:      [[LBL]][[CONT:[a-z_]*regex_cont_[0-9]+]]:
+// CHECK-NEXT: movl $1, %eax
+// CHECK-NEXT: popq
+// CHECK-NEXT: ret
+// CHECK:      [[LBL]][[EXIT]]:
+// CHECK-NEXT: xorl %eax, %eax
+// CHECK-NEXT: popq
+// CHECK-NEXT: ret
 
 plugin mem;
 plugin core;
