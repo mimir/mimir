@@ -77,6 +77,9 @@
   The emitters print copies themselves, so a change there has to change `copies` too.
 - `Emitter::run` lays out the whole frame before the body: `lay_out` gives spilled values and `mach.slot` areas slots by first fit in definition order, so values that do not interfere share them, and an area interferes with everything, since nothing tells how long its address lives.
   A jump copies between slots in the order of `Emitter::sequence`, through one more slot for a cycle, and the backend's `copy_slots` moves each word through a register: `free_gpr` finds one that the function uses and that holds nothing across the jump (a used one, since a known function's clobber set covers only those), else a backend without a scratch register borrows one and keeps it in a save slot (`Emitter::borrows`, `Emitter::saves`), so nothing pushes, which x86's red zone relies on.
+- Possible direction: the block layout's greedy choice at a select is frequency-blind: it ranks by chain continuation and loop depth, so it can scatter the rest of a state's test cascade, which costs taken branches and op-cache misses on `match_mail`'s separators (+4.9 % cyc/call on Zen5, while mail_long improves by 1.3 %).
+  Preferring a select-terminated target at the select cannot fix this: the scattered block is claimed by another chain before the select is scheduled, so no local ranking reaches it.
+  A chain builder ordered by edge weights could, derived statically (a loop back-edge, a chain ender, a test-cascade continuation) or from profiling, of which the current greedy is the weight-1 special case.
 - Inside a class derived from `Emitter`, `FunPhase`, or `FunWalk`, a bare `target()` is the base's accessor; pass the Target to the base constructor explicitly (`Target::of(driver)`, or `AsmEmit::target` for an `Emitter`).
 
 ## Plan: flags

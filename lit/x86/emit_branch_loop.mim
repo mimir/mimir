@@ -15,7 +15,7 @@
 // CHECK-NEXT: cmpq
 // CHECK-NEXT: jne [[LBL]][[NOT_END:[a-z_0-9]+]]{{$}}
 // CHECK-NOT:  jmp
-// CHECK:      [[LBL]][[CONT:[a-z_]*regex_cont_[0-9]+]]:
+// CHECK:      [[LBL]][[CONT:[a-z_]*cont_[0-9]+]]:
 // CHECK-NEXT: movl $1, %eax
 // CHECK-NEXT: popq
 // CHECK-NEXT: ret
