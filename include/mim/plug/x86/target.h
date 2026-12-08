@@ -44,7 +44,6 @@ public:
         }
         return false;
     }
-    bool expands_ieee754() const final { return true; }
     bool is_unary(const Def* f) const final {
         auto axm = std::get<0>(Axm::get(f));
         return axm && x86::is_unary(axm->base());

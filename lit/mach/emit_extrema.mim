@@ -1,0 +1,133 @@
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs --check-prefix=ARM
+// RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s %asmdefs --check-prefix=X86
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 255
+// RUN: %t.ll.exe a ; test $? -eq 255
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 255 %}
+// RUN: %if native %{ %t.native a ; test $? -eq 255 %}
+
+// `ieee754min`/`ieee754max` needs `min (a, b) + (min (b, a) - min (a, b))` on x86, which propagates a NaN of either
+// operand; `arm` has `fmin`/`fmax` for it. No such scalar instruction matches `fmin`/`fmax`, so x86 selects it only
+// under `math.mode.nnan` (`arm` maps it to `fminnm`/`fmaxnm` in any mode); `lit/mach/libcall.mim` covers the libm call.
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+use math.ops.none;
+
+let mn  = math.extrema.ieee754min math.mode.none;
+let mx  = math.extrema.ieee754max math.mode.none;
+let fmn = math.extrema.fmin math.mode.nnan;
+let fmx = math.extrema.fmax math.mode.nnan;
+let eq  = math.cmp.e math.mode.none;
+let uo  = math.cmp.u math.mode.none;
+let and = core.bit2.and 0;
+let add = core.wrap.add 0;
+let mul = core.wrap.mul 0;
+let u   = core.conv.u i32;
+
+extern fun mn32 (m: mem.M 0, x y: math.F32): [mem.M 0, math.F32] = return (m, mn (x, y));
+extern fun mx32 (m: mem.M 0, x y: math.F32): [mem.M 0, math.F32] = return (m, mx (x, y));
+extern fun mn64 (m: mem.M 0, x y: math.F64): [mem.M 0, math.F64] = return (m, mn (x, y));
+extern fun mx64 (m: mem.M 0, x y: math.F64): [mem.M 0, math.F64] = return (m, mx (x, y));
+
+extern fun nnan_min (m: mem.M 0, x y: math.F32): [mem.M 0, math.F32] = return (m, fmn (x, y));
+extern fun nnan_max (m: mem.M 0, x y: math.F32): [mem.M 0, math.F32] = return (m, fmx (x, y));
+
+/// The mask of `vec.mzip` leaves lanes 0 and 2 undefined, which the unmasked instruction computes anyway.
+extern fun vec4 (m: mem.M 0, x: math.F32): [mem.M 0, I32] =
+    let n = math.nan math.f32;
+    let v = (x, n, 0.0:math.F32, 2.0:math.F32);
+    let w = (2.0:math.F32, x, x, n);
+    let a = vec.zip mn (v, w);
+    let b = vec.mzip mn (ff, tt, ff, tt) (w, v);
+    let c = vec.zip mx (v, w);
+    let hi = and (uo (a#1_4, a#1_4), uo (a#3_4, a#3_4));
+    let lo = and (uo (b#1_4, b#1_4), uo (c#3_4, c#3_4));
+    return (m, add (mul (u hi, 32I32), mul (u lo, 64I32)));
+
+extern fun vec2 (m: mem.M 0, y: math.F64): [mem.M 0, I32] =
+    let n = math.nan math.f64;
+    let a = vec.zip mn ((y, n), (n, y));
+    let b = vec.zip mx ((y, n), (n, y));
+    let h = and (uo (a#0_2, a#0_2), and (uo (a#1_2, a#1_2), uo (b#0_2, b#0_2)));
+    return (m, mul (u h, 128I32));
+
+/// `x` is `argc`, `n` a NaN: the result is a NaN in either operand order, `x` if both are equal.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x  = math.conv.s2f math.f32 argc;
+    let y  = math.conv.s2f math.f64 argc;
+    let n  = math.nan math.f32;
+    let q  = math.nan math.f64;
+    ret (m, a) = mn32 $ (m, n, x);
+    ret (m, b) = mn32 $ (m, x, n);
+    ret (m, c) = mx32 $ (m, n, x);
+    ret (m, d) = mx32 $ (m, x, n);
+    ret (m, e) = mn64 $ (m, q, y);
+    ret (m, f) = mx64 $ (m, q, y);
+    ret (m, g) = mn32 $ (m, x, x);
+    ret (m, h) = mx32 $ (m, x, x);
+    ret (m, i) = mn32 $ (m, x, 0.0:math.F32);
+    ret (m, j) = mx32 $ (m, x, 0.0:math.F32);
+    ret (m, k) = nnan_min $ (m, x, 3.0:math.F32);
+    ret (m, l) = nnan_max $ (m, x, 3.0:math.F32);
+    ret (m, p) = vec4 $ (m, x);
+    ret (m, r) = vec2 $ (m, y);
+    let nan = and (and (uo (a, a), uo (b, b)), and (uo (c, c), uo (d, d)));
+    let f64 = and (uo (e, e), uo (f, f));
+    let ord = and (and (eq (g, x), eq (h, x)), and (eq (i, 0.0:math.F32), eq (j, x)));
+    let nnm = and (eq (k, x), eq (l, 3.0:math.F32));
+    return (m, add (add (add (mul (u nan, 3I32), mul (u ord, 8I32)), add (mul (u f64, 4I32), mul (u nnm, 16I32))),
+                     add (p, r)));
+
+// The functions may be emitted in any order, so one DAG group of independent checks matches them all.
+// ARM-DAG: .globl [[SYM]]mn32
+// ARM-DAG: .globl [[SYM]]mx32
+// ARM-DAG: .globl [[SYM]]mn64
+// ARM-DAG: .globl [[SYM]]mx64
+// ARM-DAG: .globl [[SYM]]nnan_min
+// ARM-DAG: .globl [[SYM]]nnan_max
+// ARM-DAG: .globl [[SYM]]vec4
+// ARM-DAG: .globl [[SYM]]vec2
+// ARM-DAG: fmin s{{[0-9]+}}, s{{[0-9]+}}, s{{[0-9]+}}
+// ARM-DAG: fmax s{{[0-9]+}}, s{{[0-9]+}}, s{{[0-9]+}}
+// ARM-DAG: fmin d{{[0-9]+}}, d{{[0-9]+}}, d{{[0-9]+}}
+// ARM-DAG: fmax d{{[0-9]+}}, d{{[0-9]+}}, d{{[0-9]+}}
+// ARM-DAG: fminnm s{{[0-9]+}}, s{{[0-9]+}}, s{{[0-9]+}}
+// ARM-DAG: fmaxnm s{{[0-9]+}}, s{{[0-9]+}}, s{{[0-9]+}}
+// ARM-DAG: fmin v{{[0-9]+}}.4s
+// ARM-DAG: fmin v{{[0-9]+}}.4s
+// ARM-DAG: fmax v{{[0-9]+}}.4s
+// ARM-DAG: fmin v{{[0-9]+}}.2d
+// ARM-DAG: fmax v{{[0-9]+}}.2d
+
+// X86-DAG: .globl [[SYM]]mn32
+// X86-DAG: .globl [[SYM]]mx32
+// X86-DAG: .globl [[SYM]]mn64
+// X86-DAG: .globl [[SYM]]mx64
+// X86-DAG: .globl [[SYM]]nnan_min
+// X86-DAG: .globl [[SYM]]nnan_max
+// X86-DAG: .globl [[SYM]]vec4
+// X86-DAG: .globl [[SYM]]vec2
+// X86-DAG: minss %xmm[[S1:[0-9]+]], %xmm[[S2:[0-9]+]], %xmm{{[0-9]+}}
+// X86-DAG: minss %xmm[[S2]], %xmm[[S1]], %xmm{{[0-9]+}}
+// X86-DAG: maxss %xmm[[T1:[0-9]+]], %xmm[[T2:[0-9]+]], %xmm{{[0-9]+}}
+// X86-DAG: maxss %xmm[[T2]], %xmm[[T1]], %xmm{{[0-9]+}}
+// X86-DAG: minsd %xmm[[U1:[0-9]+]], %xmm[[U2:[0-9]+]], %xmm{{[0-9]+}}
+// X86-DAG: minsd %xmm[[U2]], %xmm[[U1]], %xmm{{[0-9]+}}
+// X86-DAG: maxsd %xmm[[V1:[0-9]+]], %xmm[[V2:[0-9]+]], %xmm{{[0-9]+}}
+// X86-DAG: maxsd %xmm[[V2]], %xmm[[V1]], %xmm{{[0-9]+}}
+// X86-DAG: minss %xmm{{[0-9]+}}, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// X86-DAG: maxss %xmm{{[0-9]+}}, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// X86-DAG: minps %xmm[[P1:[0-9]+]], %xmm[[P2:[0-9]+]], %xmm{{[0-9]+}}
+// X86-DAG: minps %xmm[[P2]], %xmm[[P1]], %xmm{{[0-9]+}}
+// X86-DAG: maxps %xmm[[Q1:[0-9]+]], %xmm[[Q2:[0-9]+]], %xmm{{[0-9]+}}
+// X86-DAG: maxps %xmm[[Q2]], %xmm[[Q1]], %xmm{{[0-9]+}}
+// X86-DAG: minpd %xmm[[R1:[0-9]+]], %xmm[[R2:[0-9]+]], %xmm{{[0-9]+}}
+// X86-DAG: minpd %xmm[[R2]], %xmm[[R1]], %xmm{{[0-9]+}}
+// X86-DAG: maxpd %xmm[[W1:[0-9]+]], %xmm[[W2:[0-9]+]], %xmm{{[0-9]+}}
+// X86-DAG: maxpd %xmm[[W2]], %xmm[[W1]], %xmm{{[0-9]+}}

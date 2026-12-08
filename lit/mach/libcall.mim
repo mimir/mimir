@@ -11,6 +11,7 @@ plugin math;
 plugin mem;
 
 let fast = math.mode.fast;
+let none = math.mode.none;
 
 // OPT: math.exp
 // CHECK-DAG: {{call|bl}} [[SYM]]logf
@@ -21,5 +22,6 @@ extern con main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.P
     let n = math.conv.s2f math.f32 argc;
     let l = math.exp.log fast (math.arith.div fast (42.0:math.F32, n));
     let e = math.exp.exp fast (math.conv.f2f math.f64 l);
-    let r = math.round.r fast (math.extrema.fmax fast (e, 1.0:math.F64));
+    // `x86` selects `maxsd` for `fmax` only under `nnan`.
+    let r = math.round.r fast (math.extrema.fmax none (e, 1.0:math.F64));
     return (m, math.conv.f2s i32 r);

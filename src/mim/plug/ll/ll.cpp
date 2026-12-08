@@ -1283,6 +1283,18 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, cons
             declare("{} @{}({}, {})", t_in, fn, t_in, t_in);
             return bb.assign(name, "tail call {} @{}({} {}, {} {})", t_in, fn, t_in, emit(inputs->proj(nat_ni, 0)),
                              t_in, emit(inputs->proj(nat_ni, 1)));
+        } else if (auto extr_op = Axm::isa<math::extrema, 1>(f)) {
+            std::string fn = "llvm.";
+            switch (extr_op.id()) {
+                case math::extrema::fmin: fn += "minnum"; break;
+                case math::extrema::fmax: fn += "maxnum"; break;
+                case math::extrema::ieee754min: fn += "minimum"; break;
+                case math::extrema::ieee754max: fn += "maximum"; break;
+            }
+            fn += intrinsic_suffix(t_in);
+            declare("{} @{}({}, {})", t_in, fn, t_in, t_in);
+            return bb.assign(name, "tail call {} @{}({} {}, {} {})", t_in, fn, t_in, emit(inputs->proj(nat_ni, 0)),
+                             t_in, emit(inputs->proj(nat_ni, 1)));
         } else if (auto shr_op = Axm::isa<core::shr, 1>(f)) {
             op = shr_op.id() == core::shr::a ? "ashr" : "lshr";
         } else if (auto bit2_op = Axm::isa<core::bit2, 1>(f)) {

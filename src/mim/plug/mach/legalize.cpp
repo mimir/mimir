@@ -738,25 +738,6 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
             }
     }
 
-    // No x86 instruction yields the IEEE 754-2019 minimum/maximum alone; `minss`/`maxss` return their second operand if
-    // unordered or equal, so `min (a, b) + (min (b, a) - min (a, b))` propagates a NaN of either operand.
-    if (auto ex = Axm::isa<math::extrema>(app);
-        ex && target_ && target_->expands_ieee754()
-        && (ex.id() == math::extrema::ieee754min || ex.id() == math::extrema::ieee754max)) {
-        auto [a, b] = ex->args<2>([this](const Def* d) { return rewrite(d); });
-        auto mn     = ex.id() == math::extrema::ieee754min ? math::extrema::fmin : math::extrema::fmax;
-        auto nnan   = w.lit_nat(u64(math::Mode::nnan));
-        auto none   = w.lit_nat(u64(math::Mode::none));
-        auto m      = w.call(mn, nnan, Defs{a, b})->as<App>();
-        auto [x, y] = m->arg()->projs<2>();
-        auto n      = w.raw_app(m->type(), m->callee(), Defs{y, x})->as<App>();
-        auto [p, q] = n->arg()->projs<2>();
-        w.log().i("extrema {}: a={} b={} m={} m.arg={} ({},{}) n={} n.arg={} ({},{}) same={}", u64(ex.id()), a->gid(),
-                  b->gid(), m->gid(), m->arg()->gid(), x->gid(), y->gid(), n->gid(), n->arg()->gid(), p->gid(),
-                  q->gid(), m == n);
-        return w.call(math::arith::add, none, Defs{m, w.call(math::arith::sub, none, Defs{n, m})});
-    }
-
     // No backend has a scalar minimum or maximum of integers.
     if (auto ex = Axm::isa<core::extrema>(app); ex && target_ && Idx::isa(app->type())) {
         auto [x, y] = ex->args<2>([this](const Def* d) { return rewrite(d); });
