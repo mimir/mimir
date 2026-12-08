@@ -1,16 +1,22 @@
 // RUN: (! %mim %s 2>&1) | %FileCheck %s
 
+let a = (let x = 1; x);
 bogus_top
-mod m
-    pub bogus_mod;
-    bogus_in_mod
-end
-bogus_end
-pub let x = undef;
+let b = a;
 
-// CHECK: error: expected a declaration, got `bogus_top`
+mod m
+    pub bogus_one bogus_two;
+    pub let c = b;
+end
+
+let d = m.c;
+
+mod unclosed
+    let e = 1;
+
+// CHECK: error: ignoring stray `bogus_top` while parsing file
 // CHECK: error: expected a declaration after a modifier
-// CHECK: error: expected a declaration, got `bogus_in_mod`
-// CHECK: error: expected a declaration, got `bogus_end`
-// CHECK: error: identifier `undef` not found
-// CHECK: 5 error(s) encountered
+// CHECK: error: ignoring 2 stray tokens starting with `bogus_one` while parsing module
+// CHECK: error: expected `end`, got `<end of file>` while parsing end of a module
+// CHECK: note: to match this `mod`
+// CHECK: 4 error(s) encountered
