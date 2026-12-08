@@ -25,12 +25,15 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
 // CHECK-LABEL: main:
 // CHECK: [[HEAD:\.L[a-z_0-9]+]]:
 // CHECK-NEXT: cmpl {{%[a-z0-9]+}}, {{%[a-z0-9]+}}
+// CHECK-NEXT: jge [[DONE:\.L[a-z_0-9]+]]
+// CHECK-NOT: jmp
+// CHECK: cmpl {{%[a-z0-9]+}}, {{%[a-z0-9]+}}
 // CHECK-NEXT: jl [[BODY:\.L[a-z_0-9]+]]
-// CHECK-NOT: jmp [[HEAD]]
+// CHECK-NEXT: jmp [[DONE]]
+// CHECK-NOT: jmp
 // CHECK: cmpl {{%[a-z0-9]+}}, {{%[a-z0-9]+}}
 // CHECK-NEXT: jl [[BODY]]
-// CHECK-NOT: jmp [[HEAD]]
-// CHECK: cmpl {{%[a-z0-9]+}}, {{%[a-z0-9]+}}
-// CHECK-NEXT: jl [[BODY]]
-// CHECK-NOT: jmp [[HEAD]]
+// CHECK-NOT: jmp
+// CHECK: [[DONE]]:
+// CHECK-NEXT: ret
 // CHECK: .size main

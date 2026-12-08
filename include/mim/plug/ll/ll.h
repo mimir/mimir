@@ -10,6 +10,7 @@
 #include <ranges>
 #include <set>
 #include <string>
+#include <string_view>
 
 #include <fe/term.h>
 
@@ -301,36 +302,36 @@ private:
 
     // Case groups of emit_bb_impl, split so one recursion level only pays the frame of the group it hits.
     MIM_NOINLINE std::string emit_lit(const Def*);
-    MIM_NOINLINE std::string emit_tuple(BB&, const std::string& name, const Def* tuple);
+    MIM_NOINLINE std::string emit_tuple(BB&, std::string_view name, const Def* tuple);
     /// The typed GEP operands of @p index; a multi-index yields one per axis.
-    MIM_NOINLINE std::string emit_gep_index(BB&, const std::string& name, const Def* index);
+    MIM_NOINLINE std::string emit_gep_index(BB&, std::string_view name, const Def* index);
     /// Allocates the stack slot @p slot of @p type in the entry block, so that a loop does not allocate it again.
     /// A non-zero @p align overrides the ABI alignment of @p type.
-    void entry_alloca(const std::string& slot, const std::string& type, nat_t align = 0) {
+    void entry_alloca(std::string_view slot, std::string_view type, nat_t align = 0) {
         auto& os = lam2bb_[root()].body().emplace_front();
         std::print(os, "{} = alloca {}", slot, type);
         if (align != 0) std::print(os, ", align {}", align);
     }
     /// Stores the tuple @p v of type @p t in `name.alloca` and points `name.gep` at its element @p index.
-    void emit_slot_gep(BB&, const std::string& name, const std::string& t, const std::string& v, const Def* index);
-    MIM_NOINLINE std::optional<std::string> emit_builtin(BB&, const std::string& name, const Def*);
-    MIM_NOINLINE std::optional<std::string> emit_core(BB&, const std::string& name, const Def*);
-    MIM_NOINLINE std::optional<std::string> emit_mem(BB&, const std::string& name, const Def*);
-    MIM_NOINLINE std::optional<std::string> emit_math(BB&, const std::string& name, const Def*);
-    MIM_NOINLINE std::optional<std::string> emit_vec(BB&, const std::string& name, const Def*);
+    void emit_slot_gep(BB&, std::string_view name, std::string_view t, std::string_view v, const Def* index);
+    MIM_NOINLINE std::optional<std::string> emit_builtin(BB&, std::string_view name, const Def*);
+    MIM_NOINLINE std::optional<std::string> emit_core(BB&, std::string_view name, const Def*);
+    MIM_NOINLINE std::optional<std::string> emit_mem(BB&, std::string_view name, const Def*);
+    MIM_NOINLINE std::optional<std::string> emit_math(BB&, std::string_view name, const Def*);
+    MIM_NOINLINE std::optional<std::string> emit_vec(BB&, std::string_view name, const Def*);
 
     /// The core.sat @p id, signed if @p sign, of @p a and @p b of the (vector) type @p t.
     std::string emit_sat(BB&,
-                         const std::string& name,
+                         std::string_view name,
                          core::sat id,
                          bool sign,
-                         const std::string& t,
-                         const std::string& a,
-                         const std::string& b);
+                         std::string_view t,
+                         std::string_view a,
+                         std::string_view b);
     /// An `extractelement`/`insertelement` lane index; LLVM wants a plain `i32`, not the `Idx` carrier.
-    std::string emit_simd_index(BB&, const std::string& name, const Def* index);
+    std::string emit_simd_index(BB&, std::string_view name, const Def* index);
     /// Converts the value @p v of @p type into its value (@p simd) or memory (`!simd`) representation.
-    std::string repack(BB&, const std::string& name, const Def* type, const std::string& v, bool simd);
+    std::string repack(BB&, std::string_view name, const Def* type, std::string_view v, bool simd);
     const Def* find_common_simd_src(const App*) const;
 
     decltype(&mim_ll_convert) convert_             = nullptr;

@@ -7,6 +7,7 @@
 #include <iostream>
 #include <optional>
 #include <ranges>
+#include <string_view>
 
 #include <fe/dl.h>
 #include <fe/sys.h>
@@ -148,7 +149,7 @@ bool Driver::load(std::string_view spec, Loc loc) {
     auto get_info = decltype(&mim_get_plugin){};
 
     // `foo/bar` looks below the `foo` of each search path, so that both halves stay together.
-    auto find = [&, this](const std::string& file, auto&& accept) {
+    auto find = [&, this](std::string_view file, auto&& accept) {
         for (const auto& search : plugin_paths())
             if (std::error_code ec; fs::is_regular_file(search / sub / file, ec) && accept(search / sub / file))
                 return search / sub;
