@@ -19,7 +19,7 @@ using Tag = Tok::Tag;
 
 Ptr<File> Parser::parse_file() {
     auto track = tracker();
-    auto decls = parse_decls();
+    auto decls = parse_decls("file");
     bool where = ahead().isa(Tag::K_where);
     expect(Tag::EoF, "file");
     auto file = ptr<File>(track, ast().scope(), ast().copy(decls));
@@ -244,8 +244,8 @@ Ptr<Expr> Parser::parse_infix_expr(Tracker track, Ptr<Expr> lhs, Prec curr_prec,
         // `where` trails a whole declaration block instead of an expression, and closes the expression for good.
         if (ahead().isa(Tag::K_where)) {
             if (should_reduce(curr_prec, Prec::Where)) return lhs;
-            lex();
-            auto decls = parse_decls();
+            auto _     = anchor(lex(), Tag::K_end);
+            auto decls = parse_decls("where declaration block");
             lhs        = ptr<DeclExpr>(track, lhs, true, decls);
 
             bool where = ahead().tag() == Tag::K_where;
@@ -395,7 +395,7 @@ Ptr<Expr> Parser::parse_seq_or_single_expr() {
 
 Ptr<Expr> Parser::parse_decl_expr() {
     auto track = tracker();
-    auto decls = parse_decls();
+    auto decls = parse_decls({});
     auto expr  = parse_expr("final expression of a declaration expression");
     return ptr<DeclExpr>(track, expr, false, decls);
 }
@@ -659,7 +659,7 @@ void Parser::check_no_extern(const Mods& mods, fe::Cite entity) {
     if (mods.is_extern) error().e(curr_, "`extern` is only meaningful on a function declaration, not a {}", entity);
 }
 
-Ptrs<ValDecl> Parser::parse_decls(Mods group) {
+Ptrs<ValDecl> Parser::parse_decls(fe::Cite ctxt, Mods group) {
     Ptrs<ValDecl> decls;
     while (true) {
         auto track = tracker();
@@ -687,7 +687,15 @@ Ptrs<ValDecl> Parser::parse_decls(Mods group) {
                 [[fallthrough]];
             default:
                 if (own.any()) error().e(curr_, "expected a declaration after a modifier");
-                return decls;
+                if (!ctxt || ahead().isa(Tag::EoF) || ahead().isa(Tag::K_where) || is_anchored(ahead().tag()))
+                    return decls;
+                Super::recover(
+                    [](Tag t) {
+                        return t != Tag::EoF && t != Tag::T_semicolon && t != Tag::K_where && !ISA(t, C_DECL)
+                            && !ISA(t, C_MOD);
+                    },
+                    ctxt);
+                break;
         }
     }
 }
@@ -765,10 +773,10 @@ Ptr<ValDecl> Parser::parse_mod_decl(Tracker track, Mods mods) {
     // a mod is pure AST grouping, not a single value, so neither `extern` nor `anx` apply to it
     check_no_extern(mods, "module");
     if (mods.is_anx) error().e(curr_, "`anx` doesn't apply to a module - it groups declarations, not a single value");
-    auto vis = mods.vis.value_or(Vis::Priv);
-    eat(Tag::K_mod);
+    auto vis   = mods.vis.value_or(Vis::Priv);
+    auto _     = anchor(eat(Tag::K_mod), Tag::K_end);
     auto dbg   = parse_id("name of a module");
-    auto decls = parse_decls();
+    auto decls = parse_decls("module");
     expect(Tag::K_end, "end of a module");
     return ptr<ModDecl>(track, vis, dbg, ast().scope(), ast().copy(decls));
 }
@@ -813,9 +821,9 @@ Ptr<RecDecl> Parser::parse_rec_decl(Tracker track, Mods mods) {
 }
 
 Ptr<ValDecl> Parser::parse_mutual_decl(Tracker track, Mods mods) {
-    eat(Tag::K_mutual);
+    auto _ = anchor(eat(Tag::K_mutual), Tag::K_end);
     Ptrs<RecDecl> decls;
-    for (auto decl : parse_decls(mods))
+    for (auto decl : parse_decls("mutual block", mods))
         if (auto rec = decl->isa<RecDecl>())
             decls.emplace_back(rec);
         else
