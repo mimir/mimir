@@ -60,7 +60,7 @@ const Def* AddMem::rewrite(const Def* old_def) {
         if (is_mem(old_def)) return splice(new_def) ? curr_mem_ : new_def;
 
         // An η-reduced result of a memory operation carries its memory along.
-        if (auto type = old_def->type(); type && type->isa<Sigma>() && has_mem_ty(type)) {
+        if (auto type = old_def->type(); type && type->isa<Sigma>() && has_mem_ty(type) && new_def->type()->is_set()) {
             auto n = new_def->num_projs();
             return new_world().tuple(DefVec(n, [&](size_t i) {
                 auto proj = new_def->proj(n, i);
