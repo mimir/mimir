@@ -33,6 +33,18 @@ public:
     }
     /// Under vex(), does every tied legacy SSE opcode of @p base have an untied VEX twin?
     bool untied(flags_t base) const final;
+    /// `minss`/`maxss` return their second operand if unordered or equal, so they serve `extrema.fmin`/`fmax` only
+    /// under `math.mode.nnan`; the IEEE 754-2019 `minimum`/`maximum` of `ieee754min`/`ieee754max` needs no such guard.
+    bool has_extrema(math::extrema id, std::optional<math::Mode> mode) const final {
+        switch (id) {
+            case math::extrema::fmin:
+            case math::extrema::fmax: return mode && (u64(*mode) & u64(math::Mode::nnan));
+            case math::extrema::ieee754min:
+            case math::extrema::ieee754max: return true;
+        }
+        return false;
+    }
+    bool expands_ieee754() const final { return true; }
     bool is_unary(const Def* f) const final {
         auto axm = std::get<0>(Axm::get(f));
         return axm && x86::is_unary(axm->base());

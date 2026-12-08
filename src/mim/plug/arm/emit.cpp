@@ -321,8 +321,9 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto rb        = operand(b, Lit::isa(a) ? Scratch : Scratch2);
         print(opcode(id, "rr", width(res->type())), {def_reg(res), rb, ra, Imm{axm->sub()}});
     } else if (id == Annex::Base<fadd> || id == Annex::Base<fsub> || id == Annex::Base<fmul> || id == Annex::Base<fdiv>
-               || id == Annex::Base<vzip1> || id == Annex::Base<pand> || id == Annex::Base<por>
-               || id == Annex::Base<pxor> || id == Annex::Base<puzp1> || is_ivalu(id)) {
+               || id == Annex::Base<fmin> || id == Annex::Base<fmax> || id == Annex::Base<ieee754min>
+               || id == Annex::Base<ieee754max> || id == Annex::Base<vzip1> || id == Annex::Base<pand>
+               || id == Annex::Base<por> || id == Annex::Base<pxor> || id == Annex::Base<puzp1> || is_ivalu(id)) {
         auto [a, b] = x->projs<2>();
         print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(a), use_reg(b)});
     } else if (id == Annex::Base<vneg> || id == Annex::Base<pnot> || id == Annex::Base<fsqrt>

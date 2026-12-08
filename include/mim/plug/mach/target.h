@@ -344,6 +344,12 @@ public:
     /// Does the Target saturate the core.wrap @p id on vectors of @p bits-bit integers, signed if @p sign, in one
     /// instruction? `mach.legalize` expands the others.
     virtual bool has_sat(core::sat /*id*/, bool /*sign*/, u64 /*bits*/) const { return false; }
+    /// Does the Target select the `math.extrema` @p id in @p mode with a native instruction, so `mach.libcall` leaves
+    /// it? A null @p mode is no literal, so only a Target that has the instruction in every mode can select it.
+    virtual bool has_extrema(math::extrema /*id*/, std::optional<math::Mode> /*mode*/) const { return false; }
+    /// Does `mach.legalize` lower `math.extrema.ieee754min`/`ieee754max` into a sequence of `math.extrema.fmin`/`fmax`
+    /// and arithmetic, because no instruction of the Target computes the IEEE 754-2019 minimum/maximum alone (x86)?
+    virtual bool expands_ieee754() const { return false; }
     /// Does the encoding that the Target picks for the two-address instruction with the axiom base @p base need no tie?
     virtual bool untied(flags_t /*base*/) const { return false; }
     /// Does a value of @p type live in one register of class `Vec`: `math.F pe`, `«n; math.F pe»` or a vector of

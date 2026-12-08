@@ -83,6 +83,7 @@ pub mod facts
     anx let tied0       = (arm.trunc);
     anx let tied1       = ();
     anx let commutes    = ();
+    anx let noncommutes = ();
     anx let keeps_flags = (arm.trunc, mach.spill, mach.reload, mach.slot);
     anx let operands    = ();
     anx let results     = ();
@@ -166,6 +167,14 @@ pub mod facts
         (arm.fmul,   "rr",  math.f64, ("FMULDrr", "FMULv2f64", "", "")),
         (arm.fdiv,   "rr",  math.f32, ("FDIVSrr", "FDIVv4f32", "", "")),
         (arm.fdiv,   "rr",  math.f64, ("FDIVDrr", "FDIVv2f64", "", "")),
+        (arm.fmin,   "rr",  math.f32, ("FMINNMSrr", "FMINNMv4f32", "", "")),
+        (arm.fmin,   "rr",  math.f64, ("FMINNMDrr", "FMINNMv2f64", "", "")),
+        (arm.fmax,   "rr",  math.f32, ("FMAXNMSrr", "FMAXNMv4f32", "", "")),
+        (arm.fmax,   "rr",  math.f64, ("FMAXNMDrr", "FMAXNMv2f64", "", "")),
+        (arm.ieee754min, "rr", math.f32, ("FMINSrr", "FMINv4f32", "", "")),
+        (arm.ieee754min, "rr", math.f64, ("FMINDrr", "FMINv2f64", "", "")),
+        (arm.ieee754max, "rr", math.f32, ("FMAXSrr", "FMAXv4f32", "", "")),
+        (arm.ieee754max, "rr", math.f64, ("FMAXDrr", "FMAXv2f64", "", "")),
         (arm.fmadd,  "rr",  math.f32, ("FMADDSrrr", "", "", "")),
         (arm.fmadd,  "rr",  math.f64, ("FMADDDrrr", "", "", "")),
         (arm.fmla,   "rr",  math.f32, ("", "FMLAv4f32", "", "")),
@@ -444,13 +453,15 @@ lam scaled (s: Nat, f: I64, sc: I2) = (load_scaled (s, f, sc), store_scaled (s, 
 ///
 /// #### Arithmetic
 ///
-/// `farith` and `vfarith` are those of `mach` at one lane and at 128 bits.
+/// `farith` and `vfarith` are those of `mach` at one lane and at 128 bits, including `math.extrema` in every mode.
 ///
 let farith  = mach.farith arm.vec;
 let vfarith = mach.vfarith (arm.vec, mach.fills 128);
 lam vfariths (n: Nat) = (
     vfarith n (math.arith.add, arm.fadd), vfarith n (math.arith.sub, arm.fsub),
-    vfarith n (math.arith.mul, arm.fmul), vfarith n (math.arith.div, arm.fdiv));
+    vfarith n (math.arith.mul, arm.fmul), vfarith n (math.arith.div, arm.fdiv),
+    vfarith n (math.extrema.fmin, arm.fmin), vfarith n (math.extrema.fmax, arm.fmax),
+    vfarith n (math.extrema.ieee754min, arm.ieee754min), vfarith n (math.extrema.ieee754max, arm.ieee754max));
 let vfunary = mach.vfunary (arm.vec, mach.fills 128);
 let vffma   = mach.vffma (arm.vec, mach.fills 128);
 let vffma_r = mach.vffma_r (arm.vec, mach.fills 128);
@@ -458,6 +469,8 @@ lam vfunaries (n: Nat) = (vfunary n (math.abs, arm.fabs), vfunary n (math.rt.sq,
 anx let farithmetic = (
     farith (math.arith.add, arm.fadd), farith (math.arith.sub, arm.fsub),
     farith (math.arith.mul, arm.fmul), farith (math.arith.div, arm.fdiv),
+    farith (math.extrema.fmin, arm.fmin), farith (math.extrema.fmax, arm.fmax),
+    farith (math.extrema.ieee754min, arm.ieee754min), farith (math.extrema.ieee754max, arm.ieee754max),
     vfariths 2, vfariths 4,
     mach.funary arm.vec (math.abs, arm.fabs), mach.funary arm.vec (math.rt.sq, arm.fsqrt),
     vfunaries 2, vfunaries 4,

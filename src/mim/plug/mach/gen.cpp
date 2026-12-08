@@ -543,7 +543,8 @@ void Table::guard(const Def* g, std::vector<Meta>& metas) {
         // It folds in the World of isel, which has a Target.
         checks_.emplace_back(g);
     } else if (auto [axm, curry, _] = Axm::get(g);
-               axm && curry == 0 && (axm->plugin() == gen_.backend_id() || Axm::isa<contracts>(g))) {
+               axm && curry == 0
+               && (axm->plugin() == gen_.backend_id() || Axm::isa<contracts>(g) || Axm::isa<nnan>(g))) {
         // The normalizer decides it once isel has bound its meta variables to literals.
         auto any = false;
         for (size_t i = 0; i != num_metas(); ++i)
@@ -556,8 +557,8 @@ void Table::guard(const Def* g, std::vector<Meta>& metas) {
         if (!any) g->blame("{}: guard `{}` constrains no meta variable", gen_.isel(), g).bail();
         checks_.emplace_back(g);
     } else {
-        g->blame("{}: guard `{}` is no conjunction of `imm`, `lit`, `mach.has_vec`, `mach.contracts`, and atoms "
-                 "of `{}`",
+        g->blame("{}: guard `{}` is no conjunction of `imm`, `lit`, `mach.has_vec`, `mach.contracts`, `mach.nnan`, "
+                 "and atoms of `{}`",
                  gen_.isel(), g, gen_.backend())
             .bail();
     }
@@ -1142,7 +1143,8 @@ using OpcodeRow = Gen::OpcodeRow;
 struct FactTables {
     std::vector<Facts> facts;
     std::vector<Fixed> fixed;
-    std::vector<OpcodeRow> opcodes; ///< Sorted by base.
+    std::vector<OpcodeRow> opcodes;   ///< Sorted by base.
+    std::vector<flags_t> noncommutes; ///< Instructions the catalog marks Commutes although they do not commute.
     std::array<std::array<std::string, 4>, 3> copies;
     const Def* copies_entry = nullptr;
     std::vector<std::pair<flags_t, std::string>> names;
@@ -1193,6 +1195,8 @@ FactTables read_facts(Gen& gen) {
     }
     for (auto commutes = table(Annex::flags2sub(mach::facts::commutes)); auto op : commutes->projs())
         row(insn(op, commutes)).commutes = true;
+    for (auto noncommutes = table(Annex::flags2sub(mach::facts::noncommutes)); auto op : noncommutes->projs())
+        res.noncommutes.emplace_back(insn(op, noncommutes)->base());
     for (auto keeps = table(Annex::flags2sub(mach::facts::keeps_flags)); auto op : keeps->projs())
         row(insn(op, keeps)).keeps_flags = true;
     for (auto f : {mach::facts::operands, mach::facts::results}) {
@@ -1340,7 +1344,8 @@ void derive(const Gen& gen, FactTables& t) {
         }
         f->keeps_flags |= keeps;
         if (f->tied < 0) f->tied = tied;
-        f->commutes |= rr && commutes && f->tied >= 0 && n == 2 && !flags_at(0) && !flags_at(1);
+        auto noncommutes = std::ranges::find(t.noncommutes, axm->base()) != t.noncommutes.end();
+        f->commutes |= rr && commutes && !noncommutes && f->tied >= 0 && n == 2 && !flags_at(0) && !flags_at(1);
     }
 }
 

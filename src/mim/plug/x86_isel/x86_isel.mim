@@ -81,6 +81,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// |------------------|------------------|-----------------------------------------------------------------------|
 /// | `tied0`, `tied1` | `insn`           | the result takes the register of operand 0 or 1                       |
 /// | `commutes`       | `insn`           | a two-address instruction computes the same with its operands swapped |
+/// | `noncommutes`    | `insn`           | it does not, although its opcode is marked `Commutes`                 |
 /// | `keeps_flags`    | `insn`           | it leaves the flags alone; every other instruction clobbers them      |
 /// | `operands`       | `(insn, i, r)`   | operand `i` has to be in register `r`                                 |
 /// | `results`        | `(insn, j, r)`   | result `j` lands in register `r`                                      |
@@ -93,6 +94,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// In `vopcodes` and `copies`, `ops` names it for one lane and for 128, 256, and 512 bits; a copy of class `Gpr` or `Mask` takes the first.
 /// `gen` checks each opcode against the catalog of LLVM's opcodes, `mim/plug/x86_isel/catalog.h`, and a single one also against the facts above.
 /// It derives `tied0`, `tied1`, `commutes`, and `keeps_flags` from the catalog for an instruction with `opcodes`, so these tables only list what a sequence or an instruction without opcodes needs.
+/// `noncommutes` overrides a catalog `Commutes`: `minss`/`maxss` return their second operand if unordered or equal, so they do not.
 /// Which register holds which operand or result is no fact of an LLVM opcode, so `operands`, `results`, and `clobbers` stay explicit.
 /// The forms of a binary instruction are `rr`, `ri`, `rm`, `mr`, and `mi`, with `m` for a memory and `i` for an immediate operand; a unary one has `rr` and `rm`.
 /// A conversion indexes `ops` by its source and appends the width of its destination to the form; one to a register no wider is a copy.
@@ -103,6 +105,7 @@ pub mod facts
     anx let tied0       = ();
     anx let tied1       = (x86.fsel, x86.rsub, x86.mask);
     anx let commutes    = ();
+    anx let noncommutes = (x86.fmin, x86.fmax);
     anx let keeps_flags = (mach.spill, mach.reload, mach.slot);
     anx let operands = (
         (x86.div, 0, x86.reg.rax), (x86.idiv, 0, x86.reg.rax),
@@ -222,6 +225,10 @@ pub mod facts
         (x86.fdiv,     "rr",    math.f64, ("DIVSDrr",  "DIVPDrr",     "VDIVPDYrr",        "VDIVPDZrr")),
         (x86.fdiv,     "rm",    math.f32, ("DIVSSrm",  "",            "",                 "")),
         (x86.fdiv,     "rm",    math.f64, ("DIVSDrm",  "",            "",                 "")),
+        (x86.fmin,     "rr",    math.f32, ("MINSSrr",  "MINPSrr",     "VMINPSYrr",        "VMINPSZrr")),
+        (x86.fmin,     "rr",    math.f64, ("MINSDrr",  "MINPDrr",     "VMINPDYrr",        "VMINPDZrr")),
+        (x86.fmax,     "rr",    math.f32, ("MAXSSrr",  "MAXPSrr",     "VMAXPSYrr",        "VMAXPSZrr")),
+        (x86.fmax,     "rr",    math.f64, ("MAXSDrr",  "MAXPDrr",     "VMAXPDYrr",        "VMAXPDZrr")),
         (x86.fload,    "rm",    math.f32, ("MOVSSrm",  "MOVUPSrm",    "VMOVUPSYrm",       "VMOVUPSZrm")),
         (x86.fload,    "rm",    math.f64, ("MOVSDrm",  "MOVUPSrm",    "VMOVUPSYrm",       "VMOVUPSZrm")),
         (x86.fstore,   "mr",    math.f32, ("MOVSSmr",  "MOVUPSmr",    "VMOVUPSYmr",       "VMOVUPSZmr")),
@@ -532,7 +539,7 @@ let FCmp = {pe: «2; Nat»} → «2; math.F pe» → Idx (mach.fok pe 2);
 ///
 /// #### Arithmetic
 ///
-/// `farith` and `vfarith` are those of `mach`, see `mach.vfarith`; `vfabs` covers 128 bits only, the width of its pool mask.
+/// `farith`, `vfarith`, `farith_nnan`, and `vfarith_nnan` are those of `mach`; `vfabs` covers 128 bits only, the width of its pool mask.
 /// Only a scalar folds a load: a packed legacy-SSE memory operand faults when unaligned.
 ///
 /// `simd (n, pe)` holds if the `n` lanes of format `pe` fill an XMM, YMM, or ZMM register (`mach.fills`).
@@ -540,8 +547,10 @@ let FCmp = {pe: «2; Nat»} → «2; math.F pe» → Idx (mach.fok pe 2);
 ///
 let VInsn2 = mach.VInsn2 x86.vec;
 lam simd (n: Nat, pe: «2; Nat»): Bool = core.bit2.or 0 (mach.fills 128 (n, pe), core.bit2.or 0 (mach.fills 256 (n, pe), mach.fills 512 (n, pe)));
-let farith  = mach.farith x86.vec;
-let vfarith = mach.vfarith (x86.vec, simd);
+let farith       = mach.farith x86.vec;
+let vfarith      = mach.vfarith (x86.vec, simd);
+let farith_nnan  = mach.farith_nnan x86.vec;
+let vfarith_nnan = mach.vfarith_nnan (x86.vec, simd);
 let vfunary = mach.vfunary (x86.vec, simd);
 let vfabs   = mach.vfunary (x86.vec, mach.fills 128);
 let vffma   = mach.vffma (x86.vec, simd);
@@ -552,10 +561,14 @@ rule fsqrt_rm {pe: «2; Nat»} (k: Nat, m: mem.M 0, p: I64):                    
 lam vfariths (n: Nat) = (
     vfarith n (math.arith.add, x86.fadd), vfarith n (math.arith.sub, x86.fsub),
     vfarith n (math.arith.mul, x86.fmul), vfarith n (math.arith.div, x86.fdiv));
+lam vfarith_nnans (n: Nat) = (
+    vfarith_nnan n (math.extrema.fmin, x86.fmin), vfarith_nnan n (math.extrema.fmax, x86.fmax));
 anx let farithmetic = (
     farith (math.arith.add, x86.fadd), farith (math.arith.sub, x86.fsub),
     farith (math.arith.mul, x86.fmul), farith (math.arith.div, x86.fdiv),
+    farith_nnan (math.extrema.fmin, x86.fmin), farith_nnan (math.extrema.fmax, x86.fmax),
     vfariths 2, vfariths 4, vfariths 8, vfariths 16,
+    vfarith_nnans 2, vfarith_nnans 4, vfarith_nnans 8, vfarith_nnans 16,
     mach.funary x86.vec (math.abs, x86.fabs), mach.funary x86.vec (math.rt.sq, x86.fsqrt),
     vfunary 2 (math.rt.sq, x86.fsqrt), vfunary 4 (math.rt.sq, x86.fsqrt), vfunary 8 (math.rt.sq, x86.fsqrt), vfunary 16 (math.rt.sq, x86.fsqrt),
     vfabs 2 (math.abs, x86.fabs), vfabs 4 (math.abs, x86.fabs),

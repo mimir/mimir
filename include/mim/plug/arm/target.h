@@ -32,6 +32,9 @@ public:
     bool has_sat(core::sat id, bool, u64 bits) const final {
         return (id == core::sat::add || id == core::sat::sub) && bits <= 32;
     }
+    /// `fminnm`/`fmaxnm` are libm's `fmin`/`fmax`, and `fmin`/`fmax` is IEEE 754-2019 `minimum`/`maximum`, in every
+    /// mode.
+    bool has_extrema(math::extrema, std::optional<math::Mode>) const final { return true; }
 
     size_t num_regs(Class cls) const final { return cls == Gpr ? Num_Regs : cls == Vec ? Num_Fpr : cls == Flags; }
     bool reserved(Class cls, size_t r) const final {

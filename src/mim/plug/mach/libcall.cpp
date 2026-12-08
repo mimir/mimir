@@ -4,6 +4,7 @@
 #include <mim/plug/mem/mem.h>
 
 #include "mim/plug/mach/mach.h"
+#include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
 
@@ -71,8 +72,16 @@ const Def* LibCall::rewrite_imm_App(const App* app) {
             return call(w.sym(malloc ? "malloc" : "free"), app, rewrite(app->args()));
         }
 
+        auto width = math::isa_f(app->type());
+        if (width == 32 || width == 64)
+            if (auto extrema = Axm::isa<math::extrema>(app)) {
+                auto mode = Lit::isa<math::Mode>(app->decurry()->decurry()->arg());
+                if (auto target = static_cast<const Target*>(driver().isa_target());
+                    target && target->has_extrema(extrema.id(), mode))
+                    return DS2CPS::rewrite_imm_App(app);
+            }
+
         auto [name, n] = libm(app);
-        auto width     = math::isa_f(app->type());
         if (!name.empty() && (width == 32 || width == 64)) {
             auto args = DefVec(n, [&](size_t i) { return rewrite(app->arg(n, i)); });
             return call(w.sym(*width == 32 ? name + "f" : name), app, args);

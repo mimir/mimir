@@ -317,6 +317,10 @@ axm fstore: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr 
 ///
 axm (fadd, fsub, fmul, fdiv): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
+/// `fmin`/`fmax` is `minss`/`maxss`, which return their second operand if unordered or equal.
+///
+axm (fmin, fmax): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
+///
 /// ### Lanes
 ///
 /// `funpckl (a, b)` interleaves the low halves of `a` and `b` (`unpcklps`/`unpcklpd`), and `fmovlh (a, b)` puts the low half of `b` above that of `a` (`movlhps`).
