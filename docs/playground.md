@@ -12,13 +12,13 @@ A build of the current `master` is live at <https://mimir.github.io/playground/>
 | `graph.html`         | The pop-out window: the graph, and nothing else.                                                  |
 | `playground.css`     | Styling, including the light/dark palette and the log's terminal colors.                          |
 | `playground.js`      | Editor, tabs, run loop, Graphviz layout.                                                          |
-| `graphview.js`       | Pan, zoom and highlight over a laid-out graph; the **Graph** tab and the pop-out share one.        |
+| `graphview.js`       | Pan, zoom and highlight over a laid-out graph; the **Graph** tab and the pop-out share one.       |
 | `popout.js`          | The pop-out's glue: it renders the SVG the page sends over.                                       |
 | `mim-worker.js`      | Runs `mim` in a Worker, so a program that never terminates can be killed.                         |
 | `code.js`            | `docs/code.js`, staged; the lexer machinery the page and the docs share.                          |
 | `mim-code.js`        | `docs/mim.js`, staged; the Mim lexer, renamed out of Emscripten's `mim.js` way.                   |
 | `llvm-code.js`       | `docs/llvm.js`, staged; the LLVM lexer of the **LLVM** tab.                                       |
-| `asm-code.js`        | The GNU assembly lexer of the **x86** and **ARM** tabs.                                            |
+| `asm-code.js`        | The GNU assembly lexer of the **x86** and **ARM** tabs.                                           |
 | `share-link.js`      | `docs/share-link.js`, staged; compresses a program into a `#z=` fragment and back.                |
 | `darkmode-toggle.js` | `doxygen-awesome-darkmode-toggle.js`, staged; the very toggle these docs use.                     |
 | `examples/*.mim`     | `lit/docs/*.mim`, staged; the examples are the ones the lit suite covers.                         |
@@ -104,13 +104,13 @@ Every Mim snippet in these docs is a link of that kind: hover it and the ▶ but
 
 The **Graph** tab lays out `--output-dot` with [Graphviz](https://graphviz.org/), and its checkboxes are exactly the CLI's `--dot-*` switches:
 
-| Checkbox       | Flag                   |
-| -------------- | ---------------------- |
-| type edges     | `--dot-follow-types`   |
-| no nest        | `--dot-no-nest`        |
-| hidden edges   | `--dot-show-hidden`    |
-| no tooltips    | `--dot-no-tooltip`     |
-| lean labels    | `--dot-lean-labels`    |
+| Checkbox     | Flag                 |
+| ------------ | -------------------- |
+| type edges   | `--dot-follow-types` |
+| no nest      | `--dot-no-nest`      |
+| hidden edges | `--dot-show-hidden`  |
+| no tooltips  | `--dot-no-tooltip`   |
+| lean labels  | `--dot-lean-labels`  |
 
 See @ref cli for what each one does.
 Since they are compile-time flags, toggling one re-runs the compiler.
@@ -144,3 +144,11 @@ A tag deploys into `playground/<tag>/` instead, and every playground deploy rewr
 Dispatching `playground.yml` by hand with a tag input rebuilds an older release whose tagged workflow predates this layout, such as `v0.4`.
 The docs deploy sweeps the site root, so `playground/` only survives by being listed in that script's `FOREIGN_DIRS`.
 Both workflows push to the same repository from their own concurrency group and rely on the script's rebase retry; they never write the same paths.
+
+<div class="section_buttons">
+
+| Previous                       |
+| :----------------------------- |
+| [Python Bindings](@ref python) |
+
+</div>
