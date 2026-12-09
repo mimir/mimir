@@ -307,8 +307,10 @@ axm abs: {s a: Nat} → [M a, Idx s] → [M a, Idx s], normalize_abs;
 ///
 /// Conversion between index types - both signed and unsigned - of different sizes.
 ///
-/// - `conv.u` preserves the unsigned representative modulo the destination carrier.
-/// - `conv.s` preserves the signed representative modulo the destination carrier.
+/// - `conv.u` zero-extends or truncates the unsigned representative.
+/// - `conv.s` sign-extends or truncates the signed representative.
+///
+/// A conversion that narrows is undefined behavior if the value does not fit into the destination.
 ///
 axm conv.(s, u): {ss: Nat} → [ds: Nat] → Idx ss → Idx ds, normalize_conv;
 ///
@@ -323,7 +325,7 @@ axm idx2nat: {s: Nat} → Idx s → Nat, normalize_idx2nat;
 ///
 /// Bitcast to reinterpret a value as another type.
 /// Can be used for pointer / integer conversions as well as integer / nat conversions.
-/// A value that does not fit into a target `Idx s` is truncated modulo `s`.
+/// A value that does not fit into a target `Idx s` is undefined behavior; it truncates to the carrier of `s`.
 ///
 axm bitcast: {S: *} → [D: *] → S → D, normalize_bitcast;
 ///

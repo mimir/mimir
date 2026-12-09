@@ -13,10 +13,14 @@ extern lam dyn (n: Nat, p: mem.Ptr0 «n; I32», x: I64): mem.Ptr0 I32 = mem.lea 
 // CHECK-NOT: core.conv.u
 // CHECK: core.wrap.mul 0 @ i64 (x{{(_[0-9]+)?}}, 4I64)
 
-// An index into an odd size is a remainder, by an `and` for a power of two.
+// An index is trusted to be in range of the size it indexes, so `core.conv.u` only retypes it.
 extern lam odd (p: mem.Ptr0 «3; I32», x: I8): mem.Ptr0 I32 = mem.lea (p, core.conv.u 3 x);
 // CHECK-LABEL: odd
-// CHECK: core.rem @ i8 3 x{{(_[0-9]+)?}}
+// CHECK-NOT: core.rem
+// CHECK: core.conv.u @ i8 i64 x
+// CHECK: core.wrap.mul 0 @ i64 ({{[_a-z0-9]+}}, 4I64)
 extern lam pow2 (p: mem.Ptr0 «4; I32», x: I8): mem.Ptr0 I32 = mem.lea (p, core.conv.u 4 x);
 // CHECK-LABEL: pow2
-// CHECK: core.bit2.and 0 @ i8 (x{{(_[0-9]+)?}}, 3I8)
+// CHECK-NOT: core.bit2.and
+// CHECK: core.conv.u @ i8 i64 x{{(_[0-9]+)?}}
+// CHECK: core.wrap.mul 0 @ i64 ({{[_a-z0-9]+}}, 4I64)

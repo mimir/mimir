@@ -170,7 +170,6 @@ private:
         }
         if (!free) save(r, 0, true);
     }
-    size_t saves(const App* insn) const final;
     /// A realigned frame borrows `rax` to load an argument into another class.
     size_t saves() const final {
         auto other = std::ranges::any_of(stack_args(), [](const auto& a) { return std::get<0>(a).cls != Target::Gpr; });
@@ -532,33 +531,14 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
                                   : std::format("({},{})", ra, name(use_reg(b), 64));
         print(opcode(id, "rm", w), {def_reg(res), src});
     } else if (id == Annex::Base<trunc>) {
-        auto w    = width(res->type());
-        auto rs   = use_reg(x);
-        auto rd   = def_reg(res);
-        auto n    = *Idx::isa_lit(res->type());
-        auto full = 1_n << w;
-        if (!fe::has_single_bit(n)) {
-            auto wx                            = width(x->type());
-            auto [ext, zero, mov_, div_, copy] = opcodes<5>(id, "rem", wx);
-            auto [rax, rcx, rdx]               = std::tuple(encoding(reg::rax), encoding(reg::rcx), encoding(reg::rdx));
-            // Nothing reserves rax, rcx, and rdx for the division, so save them around it.
-            auto kept = fe::Vector<size_t>();
-            for (auto r : {rax, rcx, rdx})
-                if (r != rd) kept.emplace_back(r);
-            for (size_t i = 0; i != kept.size(); ++i)
-                save(kept[i], i);
-            print(*ext, {rax, rs});
-            print(*zero, {rdx, rdx, rdx});
-            print(*mov_, {rcx, std::format("${}", n)});
-            print(*div_, {rcx});
-            if (rd != rdx) print(*copy, {rd, rdx});
-            for (size_t i = 0; i != kept.size(); ++i)
-                save(kept[i], i, true);
-        } else {
-            auto [copy, mask] = opcodes<2>(id, "rr", w);
-            if (rs != rd) print(*copy, {rd, rs});
-            if (n != full) print(*mask, {rd, rd, std::format("${}", n - 1)});
-        }
+        auto w            = width(res->type());
+        auto rs           = use_reg(x);
+        auto rd           = def_reg(res);
+        auto n            = *Idx::isa_lit(res->type());
+        auto full         = 1_n << w;
+        auto [copy, mask] = opcodes<2>(id, "rr", w);
+        if (rs != rd) print(*copy, {rd, rs});
+        if (fe::has_single_bit(n) && n != full) print(*mask, {rd, rd, std::format("${}", n - 1)});
     } else if (id == Annex::Base<cmp> || id == Annex::Base<test>) {
         auto [a, b] = x->projs<2>();
         auto w      = width(a->type());
@@ -786,14 +766,6 @@ void Emitter::load_arg(Reg dst, const Def* type, size_t i) {
     line("movq {}, {}", slot(num_slots()), name(r, 64));
     load_from(dst, type, std::format("{}({})", off, name(r, 64)));
     if (!gpr) save(r, 0, true);
-}
-
-// A `trunc` to a size that is no power of two divides in `rax`, `rcx`, and `rdx`.
-size_t Emitter::saves(const App* insn) const {
-    if (!Axm::isa<mach::sched>(insn)) return 0;
-    auto axm = std::get<0>(Axm::get(Target::sched_insn(insn)));
-    auto n   = Idx::isa_lit(Target::sched_res(insn)->type());
-    return axm && axm->base() == Annex::Base<trunc> && n && !fe::has_single_bit(*n) ? 3 : 0;
 }
 
 // The return address and the pushed registers count towards the 16-byte alignment of `rsp` at a call.

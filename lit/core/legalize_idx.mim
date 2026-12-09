@@ -17,10 +17,12 @@
 // main returns how many components disagree.
 
 // A power-of-two modulus reduces with bit-magic instead of `core.rem`; odd moduli keep it.
-// CHECK-DAG: core.bit2.and 0 @ i64 ({{[_a-z0-9]+}}, 3I64)
-// CHECK-DAG: core.bit2.and 0 @ i64 ({{[_a-z0-9]+}}, 3I64)
+// CHECK-DAG: core.bit2.and 0 @ i32 ({{[_a-z0-9]+}}, 3I32)
+// CHECK-DAG: core.rem @ i32 3 {{[_(]}}
 // CHECK-DAG: core.rem @ i64 3 {{[_(]}}
+// CHECK-DAG: core.mulrem @ i8 3
 // CHECK-DAG: core.rem @ i64 3000000000007
+// CHECK-DAG: core.mulrem @ i64 3000000000007
 
 plugin core;
 plugin mem;
@@ -31,16 +33,16 @@ lam u (v: Idx 3): I32 = core.conv.u i32 v;
 lam s (v: Idx 3): I32 = core.conv.s i32 v;
 
 lam ops (x: I32): «17; I32» =
-    let a = core.conv.u 3 x;
-    let b = core.conv.u 3 (core.wrap.mul 0 (x, 5I32));
-    let c = core.conv.u 4 (core.wrap.mul 0 (x, 3I32));
+    let a = core.conv.u 3 (core.rem 3 x);
+    let b = core.conv.u 3 (core.rem 3 (core.wrap.mul 0 (x, 5I32)));
+    let c = core.conv.u 4 (core.rem 4 (core.wrap.mul 0 (x, 3I32)));
     let one = core.conv.u 3 1I32;
     let one4 = core.conv.u 4 1I32;
-    let e   = core.conv.u 3000000000007 (core.wrap.mul 0 (core.conv.u i64 x, 1000000007I64));
+    let e   = core.conv.u 3000000000007 (core.rem 3000000000007 (core.wrap.mul 0 (core.conv.u i64 x, 1000000007I64)));
     (u (core.wrap.add 0 (a, b)), u (core.wrap.sub 0 (a, b)), u (core.wrap.mul 0 (a, b)), u (core.wrap.shl 0 (a, one)),
      (0I32, 1I32)#(core.icmp.sl (a, b)), (0I32, 1I32)#(core.icmp.ul (a, b)), s a, s (core.shr.a (a, one)),
      s (core.extrema.smax (a, b)), core.conv.u i32 (core.wrap.add 0 (c, c)), core.conv.u i32 (core.wrap.mul 0 (c, c)),
-     core.conv.s i32 c, s (core.conv.s 3 (core.wrap.sub 0 (0I32, x))), core.conv.u i32 (core.bitcast I2 x),
+     core.conv.s i32 c, s (core.conv.s 3 (core.rem 3 x)), core.conv.u i32 (core.rem 4 x),
      u (core.idx 0 3 (core.idx2nat x)), core.conv.u i32 (core.wrap.mul 0 (e, e)),
      core.conv.u i32 (core.wrap.add 2 (core.shr.l (c, one4), one4)));
 

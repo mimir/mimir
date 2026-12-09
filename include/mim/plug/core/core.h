@@ -68,9 +68,9 @@ inline bool is_unsigned(icmp id) {
     }
 }
 
-/// The isa_odd_idx size whose modulus the core operation @p def depends on.
+/// The isa_odd_idx size whose modulus the core operation @p def depends on, or that its result carries.
 /// Neither core.wrap without unsigned wrap-around nor core.idx with a mode depends on it.
-/// core.conv.u into such an `Idx` does, but core.legalize_idx emits that itself for values in range.
+/// core.conv.u into such an `Idx` does not either, since it truncates and trusts the value to fit.
 inline std::optional<nat_t> isa_odd_idx_op(const Def* def) {
     auto mode = [](const App* op) { return Lit::isa(op->decurry()->decurry()->arg()); };
     if (auto op = Axm::isa<wrap>(def)) {

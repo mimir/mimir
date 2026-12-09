@@ -1248,7 +1248,11 @@ const Def* normalize_bitcast(const Def* dst_t, const Def*, const Def* src) {
     if (auto l = Lit::isa(src)) {
         if (dst_t->isa<Nat>()) return world.lit(dst_t, *l);
         if (auto size = Idx::isa(dst_t)) {
-            if (auto s = Lit::isa(size)) return world.lit_idx_mod(*s, *l);
+            // A value that does not fit is UB; the backend truncates it to the carrier.
+            if (auto s = Lit::isa(size)) {
+                if (*s == 0) return world.lit(dst_t, 0);
+                if (*l >= *s) return {};
+            }
             return world.lit(dst_t, *l);
         }
     }
