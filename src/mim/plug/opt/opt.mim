@@ -102,6 +102,7 @@ extern lam _default_compile (): compile.Phase =
         compile.cond "nvptx" compile.ret_wrap,
         mem.free_locals,
         mem.alloc2malloc_repl,
+        mem.hoist_slots,
         compile.named "refly.remove_dbg_repl",
         compile.named "gpu.check_addr_spaces_repl",
 
