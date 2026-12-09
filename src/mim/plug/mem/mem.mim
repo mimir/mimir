@@ -138,6 +138,12 @@ axm free_locals: compile.Phase;
 ///
 axm heap2stack: compile.Phase;
 ///
+/// ### hoist_slots
+///
+/// Hoists every `mem.mslot` to the entry of its function, so that a slot in a loop is taken once (see mim::plug::mem::phase::HoistSlots).
+///
+axm hoist_slots: compile.Phase;
+///
 /// ### seo
 ///
 /// Symbolic Expression Optimization — SSA construction, expression propagation, and GVN in one fixed point (see mim::plug::mem::phase::SEO).

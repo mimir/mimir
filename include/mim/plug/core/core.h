@@ -152,19 +152,35 @@ inline Lam* mut_con(const Def* dom) {
 /// If @p def is a `core.M`-typed value, yields its memory type `core.M a`; otherwise `nullptr`.
 inline const App* isa_mem(const Def* def) { return Axm::isa<M>(def->type()); }
 
-/// Returns @p def if it is a `core.M a`, or else its first projection that is.
-/// A memory is never nested deeper, which also keeps this from unfolding a recursive type.
-inline const Def* mem_def(const Def* def) {
-    if (isa_mem(def)) return def;
+namespace detail {
+inline const Def* mem_def(const Def* def, auto is_mem) {
+    if (is_mem(def)) return def;
     if (def->isa<Arr>() || def->type()->isa<Arr>()) return {}; // don't look into possibly gigantic arrays
     if (def->num_projs() > 1)
         for (auto proj : def->projs())
-            if (isa_mem(proj)) return proj;
+            if (is_mem(proj)) return proj;
     return {};
+}
+} // namespace detail
+
+/// Returns @p def if it is a `core.M a`, or else its first projection that is.
+/// A memory is never nested deeper, which also keeps this from unfolding a recursive type.
+inline const Def* mem_def(const Def* def) {
+    return detail::mem_def(def, [](const Def* d) { return isa_mem(d) != nullptr; });
+}
+
+/// As above, but only a `core.M` of address space @p a.
+inline const Def* mem_def(const Def* def, const Def* a) {
+    return detail::mem_def(def, [a](const Def* d) {
+        auto m = isa_mem(d);
+        return m && m->arg() == a;
+    });
 }
 
 /// Returns the memory argument of a function if it has one.
 inline const Def* mem_var(Lam* lam) { return mem_def(lam->var()); }
+/// Returns the memory argument of a function in address space @p a if it has one.
+inline const Def* mem_var(Lam* lam, const Def* a) { return mem_def(lam->var(), a); }
 
 /// Is @p type `core.M` or a Sigma with a `core.M` component?
 inline bool has_mem_ty(const Def* type) {

@@ -1,0 +1,33 @@
+// RUN: %mim -p opt %s -o - | %FileCheck %s
+
+// A slot hoists through the memory of its address space, which need not be the function's first one.
+
+plugin core;
+plugin mem;
+
+extern fun dont_know[m: mem.M 0]: [mem.M 0, Bool];
+extern fun take_addr[m: mem.M 1, mem.Ptr (Nat, 1)]: [mem.M 1];
+
+extern fun f(m0: mem.M 0, m1: mem.M 1): [mem.M 0, mem.M 1] =
+    head (m0, m1) where
+        con head(m0: mem.M 0, m1: mem.M 1) =
+            ret (m0, cond) = dont_know $ m0;
+
+            (exit, body)#cond (m0, m1) where
+                con body(m0: mem.M 0, m1: mem.M 1) =
+                    ret (m1, p) = mem.slot (Nat, 1) $ m1;
+                    ret m1      = take_addr $ (m1, p);
+                    head (m0, m1);
+
+                con exit(m0: mem.M 0, m1: mem.M 1) = return (m0, m1);
+            end
+    end;
+
+// CHECK-LABEL: extern con f (
+// CHECK-SAME: : core.M 0, [[M1:[[:alnum:]_]+]]: core.M 1,
+// CHECK-NOT: mem.mslot
+// CHECK: con slot (
+// CHECK-NOT: mem.mslot
+// CHECK: con head (
+// CHECK-NOT: mem.mslot
+// CHECK: mem.mslot (Nat, 1) (([[M1]], 8), slot);
