@@ -265,7 +265,7 @@ axm fstore: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr 
 ///
 axm (fadd, fsub, fmul, fdiv): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
-/// `fmin`/`fmax` is `fminnm`/`fmaxnm` (IEEE maxNum/minNum), `ieee754min`/`ieee754max` is `fmin`/`fmax` (IEEE 754-2019 minimum/maximum) on `n` lanes.
+/// `fmin`/`fmax` emit `fminnm`/`fmaxnm` (IEEE maxNum/minNum, also `minimumNumber`/`maximumNumber`); `ieee754min`/`ieee754max` emit `fmin`/`fmax` (IEEE 754-2019 `minimum`/`maximum`).
 ///
 axm (fmin, fmax, ieee754min, ieee754max): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///

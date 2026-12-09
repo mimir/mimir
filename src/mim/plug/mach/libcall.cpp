@@ -73,13 +73,12 @@ const Def* LibCall::rewrite_imm_App(const App* app) {
         }
 
         auto width = math::isa_f(app->type());
-        if (width == 32 || width == 64)
-            if (auto extrema = Axm::isa<math::extrema>(app)) {
-                auto mode = Lit::isa<math::Mode>(app->decurry()->decurry()->arg());
-                if (auto target = static_cast<const Target*>(driver().isa_target());
-                    target && target->has_extrema(extrema.id(), mode))
-                    return DS2CPS::rewrite_imm_App(app);
-            }
+        if (auto extrema = Axm::isa<math::extrema>(app); extrema && (width == 32 || width == 64)) {
+            auto mode = Lit::isa<math::Mode>(app->decurry()->decurry()->arg());
+            if (auto target = static_cast<const Target*>(driver().isa_target());
+                target && target->has_extrema(extrema.id(), mode))
+                return DS2CPS::rewrite_imm_App(app);
+        }
 
         auto [name, n] = libm(app);
         if (!name.empty() && (width == 32 || width == 64)) {

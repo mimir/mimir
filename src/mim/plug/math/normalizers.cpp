@@ -199,20 +199,21 @@ std::optional<u64> fold_binary_lit(u64 a, u64 b) {
         else static_assert(false, "missing sub tag");
         // clang-format on
     } else if constexpr (std::is_same_v<Id, math::extrema>) {
+        constexpr bool min = id == extrema::fmin || id == extrema::ieee754min || id == extrema::ieee754minnumber;
         T result;
 
         if (x == T(0) && y == T(0) && std::signbit(x) != std::signbit(y)) {
-            bool min = id == extrema::fmin || id == extrema::ieee754min;
-            result   = min == std::signbit(x) ? x : y;
-        } else if constexpr (id == extrema::fmin || id == extrema::fmax) {
-            result = id == extrema::fmin ? std::fmin(x, y) : std::fmax(x, y);
+            result = min == std::signbit(x) ? x : y;
+        } else if constexpr (id == extrema::fmin || id == extrema::fmax || id == extrema::ieee754minnumber
+                             || id == extrema::ieee754maxnumber) {
+            result = min ? std::fmin(x, y) : std::fmax(x, y);
         } else if constexpr (id == extrema::ieee754min || id == extrema::ieee754max) {
             if (std::isnan(x))
                 result = x;
             else if (std::isnan(y))
                 result = y;
             else
-                result = id == extrema::ieee754min ? std::fmin(x, y) : std::fmax(x, y);
+                result = min ? std::fmin(x, y) : std::fmax(x, y);
         } else {
             static_assert(false, "missing sub tag");
         }
@@ -420,10 +421,19 @@ const Def* normalize_extrema(const Def* type, const Def* c, const Def* arg) {
 
     if (auto lit = fold<extrema, id>(world, type, a, b)) return lit;
 
-    if (lm && fe::has_flag(*lm, Mode::nnan | Mode::nsz)) {
+    // Without NaNs, `minimum` is `minimumNumber`; without signed zeros, `minimumNumber` is libm's `fmin`.
+    if (lm && fe::has_flag(*lm, Mode::nnan)) {
         switch (id) {
-            case extrema::ieee754min: return world.call(extrema::fmin, m, Defs{a, b});
-            case extrema::ieee754max: return world.call(extrema::fmax, m, Defs{a, b});
+            case extrema::ieee754min: return world.call(extrema::ieee754minnumber, m, Defs{a, b});
+            case extrema::ieee754max: return world.call(extrema::ieee754maxnumber, m, Defs{a, b});
+            default: break;
+        }
+    }
+
+    if (lm && fe::has_flag(*lm, Mode::nsz)) {
+        switch (id) {
+            case extrema::ieee754minnumber: return world.call(extrema::fmin, m, Defs{a, b});
+            case extrema::ieee754maxnumber: return world.call(extrema::fmax, m, Defs{a, b});
             default: break;
         }
     }

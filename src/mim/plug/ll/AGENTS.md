@@ -6,3 +6,4 @@
 - `core.Union` prints as `[size/align x i(8·align)]` from `core.trait`; an aggregate `core.bitcast` goes through an entry-block stack slot.
 - `ll` rejects whatever `core::isa_odd_idx_op` still matches after `core.legalize_idx`.
 - `vec.zip` of `core.wrap`, `core.sat`, `core.extrema`, `core.shr`, and `math.extrema` lowers to the vector instructions and intrinsics of the scalar ones (`Emitter::emit_sat`).
+  `math.extrema` uses the `llvm.minnum`, `llvm.minimum`, and `llvm.minimumnum` families for the six subtags.

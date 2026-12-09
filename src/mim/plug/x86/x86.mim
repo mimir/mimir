@@ -317,7 +317,7 @@ axm fstore: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr 
 ///
 axm (fadd, fsub, fmul, fdiv): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
-/// `fmin`/`fmax` is `minss`/`maxss`, which return their second operand if unordered or equal.
+/// `fmin`/`fmax` are `minss`/`maxss`, which return their second operand on a NaN or a tie.
 ///
 axm (fmin, fmax): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///

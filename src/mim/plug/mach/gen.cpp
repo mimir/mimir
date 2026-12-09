@@ -1342,9 +1342,9 @@ void derive(const Gen& gen, FactTables& t) {
             if (!keeps && tied < 0) continue;
             f = t.facts.insert(std::ranges::upper_bound(t.facts, axm->base(), {}, &Facts::base), {axm->base()});
         }
+        auto noncommutes = std::ranges::find(t.noncommutes, axm->base()) != t.noncommutes.end();
         f->keeps_flags |= keeps;
         if (f->tied < 0) f->tied = tied;
-        auto noncommutes = std::ranges::find(t.noncommutes, axm->base()) != t.noncommutes.end();
         f->commutes |= rr && commutes && !noncommutes && f->tied >= 0 && n == 2 && !flags_at(0) && !flags_at(1);
     }
 }

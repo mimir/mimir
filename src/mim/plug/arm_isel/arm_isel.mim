@@ -461,7 +461,8 @@ lam vfariths (n: Nat) = (
     vfarith n (math.arith.add, arm.fadd), vfarith n (math.arith.sub, arm.fsub),
     vfarith n (math.arith.mul, arm.fmul), vfarith n (math.arith.div, arm.fdiv),
     vfarith n (math.extrema.fmin, arm.fmin), vfarith n (math.extrema.fmax, arm.fmax),
-    vfarith n (math.extrema.ieee754min, arm.ieee754min), vfarith n (math.extrema.ieee754max, arm.ieee754max));
+    vfarith n (math.extrema.ieee754min, arm.ieee754min), vfarith n (math.extrema.ieee754max, arm.ieee754max),
+    vfarith n (math.extrema.ieee754minnumber, arm.fmin), vfarith n (math.extrema.ieee754maxnumber, arm.fmax));
 let vfunary = mach.vfunary (arm.vec, mach.fills 128);
 let vffma   = mach.vffma (arm.vec, mach.fills 128);
 let vffma_r = mach.vffma_r (arm.vec, mach.fills 128);
@@ -471,6 +472,7 @@ anx let farithmetic = (
     farith (math.arith.mul, arm.fmul), farith (math.arith.div, arm.fdiv),
     farith (math.extrema.fmin, arm.fmin), farith (math.extrema.fmax, arm.fmax),
     farith (math.extrema.ieee754min, arm.ieee754min), farith (math.extrema.ieee754max, arm.ieee754max),
+    farith (math.extrema.ieee754minnumber, arm.fmin), farith (math.extrema.ieee754maxnumber, arm.fmax),
     vfariths 2, vfariths 4,
     mach.funary arm.vec (math.abs, arm.fabs), mach.funary arm.vec (math.rt.sq, arm.fsqrt),
     vfunaries 2, vfunaries 4,

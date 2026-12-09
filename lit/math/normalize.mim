@@ -33,6 +33,30 @@ mod fold
     let _ = refly.struc.e (math.conv.f2u i32 (math.conv.u2f math.f64 171I32 / f64_4), 42I32);
 end
 
+mod extrema
+    let n   = math.nan math.f32;
+    let mz  = 0x80000000:math.F32;
+    let pz  = 0.0:math.F32;
+    let one = math.conv.u2f math.f32 1I32;
+    let rmn = math.extrema.ieee754minnumber math.mode.none;
+    let mn  = math.extrema.ieee754min math.mode.none;
+
+    let _ = refly.struc.e (rmn (n, one), one);
+    let _ = refly.struc.e (rmn (one, n), one);
+    let _ = refly.struc.e (rmn (mz, pz), mz);
+    let _ = refly.struc.e (math.extrema.ieee754maxnumber math.mode.none (mz, pz), pz);
+    let _ = refly.struc.e (mn (n, one), n);
+    let _ = refly.struc.e (mn (one, n), n);
+
+    // The fast-math bits promote to the cheapest exact variant.
+    lam nnan_min (a b: math.F32): math.F32 =
+        refly.struc.e (math.extrema.ieee754min math.mode.nnan (a, b), math.extrema.ieee754minnumber math.mode.nnan (a, b));
+    lam nsz_min (a b: math.F32): math.F32 =
+        refly.struc.e (math.extrema.ieee754minnumber math.mode.nsz (a, b), math.extrema.fmin math.mode.nsz (a, b));
+    lam fast_max (a b: math.F32): math.F32 =
+        refly.struc.e (math.extrema.ieee754max math.mode.fast (a, b), math.extrema.fmax math.mode.fast (a, b));
+end
+
 mod fast
     use math.ops.fast;
 

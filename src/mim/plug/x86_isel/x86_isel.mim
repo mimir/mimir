@@ -545,12 +545,19 @@ let FCmp = {pe: «2; Nat»} → «2; math.F pe» → Idx (mach.fok pe 2);
 /// `simd (n, pe)` holds if the `n` lanes of format `pe` fill an XMM, YMM, or ZMM register (`mach.fills`).
 /// `mach.legalize` leaves no vector wider than `-X x86:vec=`, so the rules of 256 and 512 bits need no guard on the Target.
 ///
-/// `fieee754` and `vfieee754` lower `ieee754min`/`ieee754max` to `min (a, b) + (min (b, a) - min (a, b))`, since `minss` returns its second operand on a NaN and thus propagates only one of them.
-/// Their two results must not be commuted, which is why `x86.fmin` and `x86.fmax` are `facts.noncommutes`; the `+0`/`-0` tie may yield `+0`.
+/// `fieee754` and `vfieee754` lower `ieee754min`/`ieee754max` and `ieee754minnumber`/`ieee754maxnumber` to a select around `min`/`max`, since those return their second operand on a NaN.
+/// `s = a + b` is a NaN if either operand is.
+/// `s == a` together with `s == b` holds at a zero tie, where `s * a * b` is the disjunction of the signs for `min` and `s` the conjunction for `max`.
+/// With `prop`, a NaN operand propagates through `s`; otherwise each operand selects the other one.
+/// `fextrema` and `vfextrema` are the exact `fmin`/`fmax`: `mn (b, a)` returns `a` on a NaN, so selecting `b` iff `a` compares unordered with itself returns the non-NaN operand.
+/// Only `x86` instructions may appear below, since isel rewrites bottom-up and does not revisit what a rule builds.
+/// A vector of 512 bits has neither `blendv` nor a bitwise `pand`, so it blends with a `k` mask instead.
+/// `x86.fmin` and `x86.fmax` are `facts.noncommutes`, since `MINSS` and `MAXSS` return their second operand on a NaN or a tie.
 /// `mach.view` retypes an instruction's result, which `normalize_view` folds away once gen makes `pe` literal.
 ///
 let VInsn2 = mach.VInsn2 x86.vec;
-lam simd (n: Nat, pe: «2; Nat»): Bool = core.bit2.or 0 (mach.fills 128 (n, pe), core.bit2.or 0 (mach.fills 256 (n, pe), mach.fills 512 (n, pe)));
+lam simd   (n: Nat, pe: «2; Nat»): Bool = core.bit2.or 0 (mach.fills 128 (n, pe), core.bit2.or 0 (mach.fills 256 (n, pe), mach.fills 512 (n, pe)));
+lam not512 (n: Nat, pe: «2; Nat»): Bool = core.bit2.niff 0 (tt, mach.fills 512 (n, pe));
 let farith       = mach.farith x86.vec;
 let vfarith      = mach.vfarith (x86.vec, simd);
 let farith_nnan  = mach.farith_nnan x86.vec;
@@ -567,25 +574,119 @@ lam vfariths (n: Nat) = (
     vfarith n (math.arith.mul, x86.fmul), vfarith n (math.arith.div, x86.fdiv));
 lam vfarith_nnans (n: Nat) = (
     vfarith_nnan n (math.extrema.fmin, x86.fmin), vfarith_nnan n (math.extrema.fmax, x86.fmax));
-rule fieee754 (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe):
+rule fieee754 (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2; Nat»} (k: Nat, a b: math.F pe):
     op k (a, b) =>
     let T = math.F pe;
-    let m = mn @1 @pe (a, b);
-    x86.fadd @1 @pe (mach.view T m, mach.view T (x86.fsub @1 @pe (mach.view T (mn @1 @pe (b, a)), mach.view T m)));
-rule vfieee754 (n: Nat) (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    vec.mzip (op k @pe) mask (a, b) when simd (n, pe) =>
+    let s = mach.view T (x86.fadd @1 @pe (a, b));
+    let t = (s, mach.view T (x86.fmul @1 @pe (s, mach.view T (x86.fmul @1 @pe (a, b)))))#mul;
+    let m = mach.view T (mn @1 @pe (a, b));
+    let eqa = mach.view Bool (x86.fcmp.e @pe (s, a));
+    let eqb = mach.view Bool (x86.fcmp.e @pe (s, b));
+    let tie = x86.and (eqa, eqb);
+    let r = mach.view T (x86.fsel @pe (tie, m, t));
+    let un_a = mach.view Bool (x86.fcmp.u @pe (a, a));
+    let un_b = mach.view Bool (x86.fcmp.u @pe (b, b));
+    let un   = mach.view Bool (x86.fcmp.u @pe (a, b));
+    let rp   = mach.view T (x86.fsel @pe (un, r, s));
+    let rn   = mach.view T (x86.fsel @pe (un_b, r, a));
+    let rn   = mach.view T (x86.fsel @pe (un_a, rn, b));
+    (rn, rp)#prop;
+rule fextrema (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe):
+    op k (a, b) =>
+    let T = math.F pe;
+    let un = mach.view Bool (x86.fcmp.u @pe (a, a));
+    let m = mach.view T (mn @1 @pe (b, a));
+    mach.view T (x86.fsel @pe (un, m, b));
+rule vfieee754_512 (n: Nat) (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (mach.fills 512 (n, pe), mach.has_vec 512) =>
     let T = «n; math.F pe»;
-    let m = mn @n @pe (a, b);
-    x86.fadd @n @pe (mach.view T m, mach.view T (x86.fsub @n @pe (mach.view T (mn @n @pe (b, a)), mach.view T m)));
+    let K = mach.Pred 1 n;
+    let s = mach.view T (x86.fadd @n @pe (a, b));
+    let t = (s, mach.view T (x86.fmul @n @pe (s, mach.view T (x86.fmul @n @pe (a, b)))))#mul;
+    let m = mach.view T (mn @n @pe (a, b));
+    let tie = x86.kand (mach.view K (x86.kcmp (s, a, 0I8)), mach.view K (x86.kcmp (s, b, 0I8)));
+    let r = mach.view T (x86.blendm (m, t, tie));
+    let un_a = mach.view K (x86.kcmp (a, a, 3I8));
+    let un_b = mach.view K (x86.kcmp (b, b, 3I8));
+    let un   = mach.view K (x86.kcmp (a, b, 3I8));
+    let rp   = mach.view T (x86.blendm (r, s, un));
+    let rn   = mach.view T (x86.blendm (r, a, un_b));
+    let rn   = mach.view T (x86.blendm (rn, b, un_a));
+    (rn, rp)#prop;
+rule vfieee754_avx (n: Nat) (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (not512 (n, pe), core.bit2.and 0 (simd (n, pe), mach.has_vec 256)) =>
+    let T = «n; math.F pe»;
+    let P = mach.Pred (mach.lbits pe) n;
+    let s = mach.view T (x86.fadd @n @pe (a, b));
+    let t = (s, mach.view T (x86.fmul @n @pe (s, mach.view T (x86.fmul @n @pe (a, b)))))#mul;
+    let m = mach.view T (mn @n @pe (a, b));
+    let tie = x86.pand (mach.view P (x86.fcmpp (s, a, 0I8)), mach.view P (x86.fcmpp (s, b, 0I8)));
+    let r = mach.view T (x86.blendv (m, t, tie));
+    let un_a = mach.view P (x86.fcmpp (a, a, 3I8));
+    let un_b = mach.view P (x86.fcmpp (b, b, 3I8));
+    let un   = mach.view P (x86.fcmpp (a, b, 3I8));
+    let rp   = mach.view T (x86.blendv (r, s, un));
+    let rn   = mach.view T (x86.blendv (r, a, un_b));
+    let rn   = mach.view T (x86.blendv (rn, b, un_a));
+    (rn, rp)#prop;
+rule vfieee754_sse (n: Nat) (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (not512 (n, pe), simd (n, pe)) =>
+    let T = «n; math.F pe»;
+    let P = mach.Pred (mach.lbits pe) n;
+    let s = mach.view T (x86.fadd @n @pe (a, b));
+    let t = (s, mach.view T (x86.fmul @n @pe (s, mach.view T (x86.fmul @n @pe (a, b)))))#mul;
+    let m = mach.view T (mn @n @pe (a, b));
+    let tie = x86.pand (mach.view P (x86.fcmpp (s, a, 0I8)), mach.view P (x86.fcmpp (s, b, 0I8)));
+    let r = mach.view T (x86.por (x86.pand (tie, mach.view P t), x86.pandn (tie, mach.view P m)));
+    let un_a = mach.view P (x86.fcmpp (a, a, 3I8));
+    let un_b = mach.view P (x86.fcmpp (b, b, 3I8));
+    let un   = mach.view P (x86.fcmpp (a, b, 3I8));
+    let rp   = mach.view T (x86.por (x86.pand (un, mach.view P s), x86.pandn (un, mach.view P r)));
+    let rn   = mach.view T (x86.por (x86.pand (un_b, mach.view P a), x86.pandn (un_b, mach.view P r)));
+    let rn   = mach.view T (x86.por (x86.pand (un_a, mach.view P b), x86.pandn (un_a, mach.view P rn)));
+    (rn, rp)#prop;
+rule vfextrema_512 (n: Nat) (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (mach.fills 512 (n, pe), mach.has_vec 512) =>
+    let T = «n; math.F pe»;
+    let K = mach.Pred 1 n;
+    let un = mach.view K (x86.kcmp (a, a, 3I8));
+    let m = mach.view T (mn @n @pe (b, a));
+    mach.view T (x86.blendm (m, b, un));
+rule vfextrema_avx (n: Nat) (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (not512 (n, pe), core.bit2.and 0 (simd (n, pe), mach.has_vec 256)) =>
+    let T = «n; math.F pe»;
+    let P = mach.Pred (mach.lbits pe) n;
+    let un = mach.view P (x86.fcmpp (a, a, 3I8));
+    let m = mach.view T (mn @n @pe (b, a));
+    mach.view T (x86.blendv (m, b, un));
+rule vfextrema_sse (n: Nat) (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (not512 (n, pe), simd (n, pe)) =>
+    let T = «n; math.F pe»;
+    let P = mach.Pred (mach.lbits pe) n;
+    let un = mach.view P (x86.fcmpp (a, a, 3I8));
+    let m = mach.view T (mn @n @pe (b, a));
+    mach.view T (x86.por (x86.pand (un, mach.view P b), x86.pandn (un, mach.view P m)));
 lam vfieee754s (n: Nat) = (
-    vfieee754 n (math.extrema.ieee754min, x86.fmin), vfieee754 n (math.extrema.ieee754max, x86.fmax));
+    vfieee754_512 n (math.extrema.ieee754min, x86.fmin, tt, tt), vfieee754_512 n (math.extrema.ieee754max, x86.fmax, ff, tt),
+    vfieee754_512 n (math.extrema.ieee754minnumber, x86.fmin, tt, ff), vfieee754_512 n (math.extrema.ieee754maxnumber, x86.fmax, ff, ff),
+    vfieee754_avx n (math.extrema.ieee754min, x86.fmin, tt, tt), vfieee754_avx n (math.extrema.ieee754max, x86.fmax, ff, tt),
+    vfieee754_avx n (math.extrema.ieee754minnumber, x86.fmin, tt, ff), vfieee754_avx n (math.extrema.ieee754maxnumber, x86.fmax, ff, ff),
+    vfieee754_sse n (math.extrema.ieee754min, x86.fmin, tt, tt), vfieee754_sse n (math.extrema.ieee754max, x86.fmax, ff, tt),
+    vfieee754_sse n (math.extrema.ieee754minnumber, x86.fmin, tt, ff), vfieee754_sse n (math.extrema.ieee754maxnumber, x86.fmax, ff, ff));
+lam vfextremas (n: Nat) = (
+    vfextrema_512 n (math.extrema.fmin, x86.fmin), vfextrema_512 n (math.extrema.fmax, x86.fmax),
+    vfextrema_avx n (math.extrema.fmin, x86.fmin), vfextrema_avx n (math.extrema.fmax, x86.fmax),
+    vfextrema_sse n (math.extrema.fmin, x86.fmin), vfextrema_sse n (math.extrema.fmax, x86.fmax));
 anx let farithmetic = (
     farith (math.arith.add, x86.fadd), farith (math.arith.sub, x86.fsub),
     farith (math.arith.mul, x86.fmul), farith (math.arith.div, x86.fdiv),
     farith_nnan (math.extrema.fmin, x86.fmin), farith_nnan (math.extrema.fmax, x86.fmax),
-    fieee754 (math.extrema.ieee754min, x86.fmin), fieee754 (math.extrema.ieee754max, x86.fmax),
+    fextrema (math.extrema.fmin, x86.fmin), fextrema (math.extrema.fmax, x86.fmax),
+    fieee754 (math.extrema.ieee754min, x86.fmin, tt, tt), fieee754 (math.extrema.ieee754max, x86.fmax, ff, tt),
+    fieee754 (math.extrema.ieee754minnumber, x86.fmin, tt, ff), fieee754 (math.extrema.ieee754maxnumber, x86.fmax, ff, ff),
     vfariths 2, vfariths 4, vfariths 8, vfariths 16,
     vfarith_nnans 2, vfarith_nnans 4, vfarith_nnans 8, vfarith_nnans 16,
+    vfextremas 2, vfextremas 4, vfextremas 8, vfextremas 16,
     vfieee754s 2, vfieee754s 4, vfieee754s 8, vfieee754s 16,
     mach.funary x86.vec (math.abs, x86.fabs), mach.funary x86.vec (math.rt.sq, x86.fsqrt),
     vfunary 2 (math.rt.sq, x86.fsqrt), vfunary 4 (math.rt.sq, x86.fsqrt), vfunary 8 (math.rt.sq, x86.fsqrt), vfunary 16 (math.rt.sq, x86.fsqrt),
