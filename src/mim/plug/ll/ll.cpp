@@ -1079,6 +1079,8 @@ std::optional<std::string> Emitter::emit_math(BB& bb, std::string_view name, con
             case math::extrema::fmax: f += "maxnum"; break;
             case math::extrema::ieee754min: f += "minimum"; break;
             case math::extrema::ieee754max: f += "maximum"; break;
+            case math::extrema::ieee754minnumber: f += "minimumnum"; break;
+            case math::extrema::ieee754maxnumber: f += "maximumnum"; break;
         }
         f += detail::llvm_suffix(extrema->type());
 
@@ -1278,6 +1280,21 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, cons
                 case core::extrema::SM: fn += "smax"; break;
                 case core::extrema::sm: fn += "umin"; break;
                 case core::extrema::sM: fn += "umax"; break;
+            }
+            fn += intrinsic_suffix(t_in);
+            declare("{} @{}({}, {})", t_in, fn, t_in, t_in);
+            return bb.assign(name, "tail call {} @{}({} {}, {} {})", t_in, fn, t_in, emit(inputs->proj(nat_ni, 0)),
+                             t_in, emit(inputs->proj(nat_ni, 1)));
+        } else if (auto extr_op = Axm::isa<math::extrema, 1>(f)) {
+            // FIXME: repeats the `emit_math` name mapping; factor it out together with the other duplicated switches.
+            std::string fn = "llvm.";
+            switch (extr_op.id()) {
+                case math::extrema::fmin: fn += "minnum"; break;
+                case math::extrema::fmax: fn += "maxnum"; break;
+                case math::extrema::ieee754min: fn += "minimum"; break;
+                case math::extrema::ieee754max: fn += "maximum"; break;
+                case math::extrema::ieee754minnumber: fn += "minimumnum"; break;
+                case math::extrema::ieee754maxnumber: fn += "maximumnum"; break;
             }
             fn += intrinsic_suffix(t_in);
             declare("{} @{}({}, {})", t_in, fn, t_in, t_in);

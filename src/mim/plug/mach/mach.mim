@@ -190,10 +190,16 @@ anx lam fills (b: Nat) (n: Nat, pe: «2; Nat»): Bool =
 ///
 /// `farith v` maps a scalar `math` operation `op` onto a backend's instruction `insn` at one lane, `vfarith (v, ok) n` a `vec.mzip` of it over `n` lanes where `ok (n, pe)` holds; `funary` and `vfunary` are the same for a unary one.
 /// A lane outside the mask is undefined, so the unmasked instruction serves any mask.
+/// `farith_nnan` and `vfarith_nnan` are the same for an extrema operation that the instruction matches exactly only under `math.mode.nnan` (the guard `nnan k`).
 ///
 rule farith (v: [Nat, «2; Nat»] → Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => insn (a, b);
 rule vfarith (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
     vec.mzip (op k @pe) mask (a, b) when ok (n, pe) => insn (a, b);
+axm nnan: Nat → Bool, normalize_nnan;
+rule farith_nnan (v: [Nat, «2; Nat»] → Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, a b: math.F pe):
+    op k (a, b) when nnan k => insn (a, b);
+rule vfarith_nnan (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (ok (n, pe), nnan k) => insn (a, b);
 rule funary (v: [Nat, «2; Nat»] → Nat) (op: FOp1, insn: VInsn1 v) {pe: «2; Nat»} (k: Nat, x: math.F pe): op k x => insn x;
 rule vfunary (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (op: FOp1, insn: VInsn1 v) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», x: «n; math.F pe»):
     vec.mzip @(1, n) (op k @pe) mask x when ok (n, pe) => insn x;
@@ -294,6 +300,7 @@ pub mod facts
     anx let tied0       = ();
     anx let tied1       = ();
     anx let commutes    = ();
+    anx let noncommutes = ();
     anx let keeps_flags = ();
     anx let operands    = ();
     anx let results     = ();
