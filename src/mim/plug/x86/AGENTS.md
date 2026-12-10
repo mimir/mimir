@@ -177,7 +177,7 @@ Done (on `feature/x86`):
   - A branch whose then target comes next branches on the negated condition (`Target::negate_cc`, or `branch_if` with `unless`) to its else target.
   - A loop whose header branches out of it and has exactly one latch, which can fall through to it, is rotated: the chain enters at the header's in-loop target, the latch comes right before the header, and the exit follows it; the loop is entered by a `jmp` to its header (`lit/x86/emit_rotate.mim`).
   - Any other block that is only a test and a branch (`Layout::dup`) is emitted in place by each jump to it that cannot fall through, which saves a taken `jmp` per edge; a DFA state of `lit/regex/match_mail.mim` has one predecessor per edge, and rotating such states instead cost up to 45% (`lit/x86/emit_dup_test.mim`).
-  - A non-power-of-two `trunc` is a `div` with `rax`, `rcx`, and `rdx` saved around it in save slots, as nothing reserves them.
+  - A `trunc` masks only for a power-of-two size below the register width; any other size is a copy, since the value is in range of its `Idx` by construction.
   - A non-external callee is emitted as a local function `<name>_<gid>`; an external declaration is called by its symbol.
 - `x86.cmovcc.l (f, x, y)` yields `y` if `l` holds, like `(x, y)#cond`.
 - `x86.isel` follows *Instruction Selection with PBQP*: the rules are data, the `rules::Rewrite` rows of `x86_isel` (see *Staging*).
@@ -217,7 +217,7 @@ Done (on `feature/x86`):
 - `<op>_rm` folds a sole load into `add`/`sub`/`and`/`or`/`xor`/`imul` (and `frm`/`fcmp_rm` into the float arithmetic and comparisons) as `x86.rm f (m, a, addr)` (`op r, addr`): the user moves to the load's place in the memory order, so its other operand must be in scope of the load's block and must not depend on the load.
   `mr` folds a store right behind the load (the load's memory has no other user) of an operation on the loaded value to the same address into `x86.mr f (m, addr, b)` (`op addr, r/imm`; not `imul`).
   `cmp`/`test` do not fold since spilling may recompute them, and `div` does not since `cltd` clobbers the index register.
-- `x86.div`/`idiv` yield quotient and remainder as a pair, so a quotient and a remainder of the same operands share one instruction; `mach.slot n` reserves `n` frame bytes on the `mem.M` chain; `trunc` to a non-power-of-two size is an unsigned remainder.
+- `x86.div`/`idiv` yield quotient and remainder as a pair, so a quotient and a remainder of the same operands share one instruction; `mach.slot n` reserves `n` frame bytes on the `mem.M` chain.
 - The rules `inc`, `dec`, and `dec_sub` turn `a + 1` and `a - 1` (as `a + ⊤`, or a `core.wrap.sub` with a mode) into `inc`/`dec`; they tie with `add $1` and come first, and `keep_flags` makes them an `add3` like `add` (`lit/x86/emit_inc.mim`).
   There is no memory form `incl (mem)` yet.
 - The rules `mul8`, `udiv8`/`sdiv8`, `rem8`, and `select8` widen 8-bit operations to `i32` (a `Zx` view or `movsx`, the instruction, `trunc`), since `imul`, `div`, `idiv`, and `cmovcc` have no 8-bit form.
@@ -262,7 +262,6 @@ Spilling:
 
 - Spill placement is "right after the definition", so a value defined in a loop and reloaded after it is spilled on every iteration.
 - Rematerialization covers closed instructions only; a `reload` is never folded into a memory operand (`x86.rm`).
-- A `trunc` to a non-power-of-two size (a `div` in `emit`) has no constraint and no `extra` registers; `emit` saves `rax`, `rcx`, and `rdx` around it in save slots instead.
 - Calls are modeled only as "at most `k − 9` values live across"; all arguments must be in registers at the call, and nothing reloads an argument directly into its argument register.
 - A call keeps no floating-point value in a register, since every XMM register is caller-saved: a float alive across a call costs a slot even at `k = 16`.
 - A function's parameters beyond the argument registers arrive on the stack, and `Emitter::load_arg` loads them at the entry (right above the return address, one 8-byte slot each in parameter order across both classes), so they still count as registers there.
@@ -309,7 +308,7 @@ Emission:
   `vblendvps` and a merge-masked `vaddps` read three registers, so `lit/x86/emit_pred.mim`, `emit_pred_conv.mim`, `emit_mask.mim`, and `emit_mask_mem.mim` fail at `k = 2`.
 - A vector of more than 16 bytes as a C parameter or result is a struct for `mach.abi`, as `«2; F64»` is, since `«n; F pe»` is both an array and a vector; a `__m256`/`__m512` in a `ymm`/`zmm` register would need a C type that `extern` declarations can name.
 - The `ll` backend passes an aggregate as an LLVM aggregate (`<2 x i32>`, `{i32, ptr}`), which is not the C ABI; clang coerces it in its frontend, which `ll` does not.
-- `x86.emit` handles neither switches with more than two targets, indirect calls, a call with more than six general-purpose or eight floating-point arguments (no outgoing stack arguments), nor `movsx`/`trunc` to non-power-of-two `Idx` sizes; it does not prefix symbols for Mach-O.
+- `x86.emit` handles neither switches with more than two targets, indirect calls, a call with more than six general-purpose or eight floating-point arguments (no outgoing stack arguments), nor `movsx` to a non-power-of-two `Idx` size; it does not prefix symbols for Mach-O.
 
 Instruction selection:
 

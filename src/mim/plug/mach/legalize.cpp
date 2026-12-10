@@ -107,13 +107,11 @@ const Def* Legalize::val(const Def* def) {
     return res;
 }
 
-/// A literal odd `n` of `conv.u n y` is a remainder, a dynamic one is ignored.
+/// A `conv.u` into an odd `Idx` only retypes its operand; the value is in range of the destination by construction.
+/// Into any other size it truncates, which an index still needs.
 const Def* Legalize::index(const Def* i) {
-    if (auto conv = Axm::isa(core::conv::u, i)) {
-        if (!Idx::isa_lit(i->type())) return rewrite(conv->arg());
-        if (auto n = core::isa_odd_idx(i->type()))
-            return new_world().call<core::rem>(new_world().lit_nat(*n), rewrite(conv->arg()));
-    }
+    if (auto conv = Axm::isa(core::conv::u, i))
+        if (!Idx::isa_lit(i->type()) || core::isa_odd_idx(i->type())) return rewrite(conv->arg());
     return rewrite(i);
 }
 

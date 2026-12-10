@@ -139,13 +139,8 @@ const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
     if (auto op = Axm::isa<idx>(app); op && dyn_idx(app->type()))
         return w.app(w.app(rewrite(op->callee()->as<App>()->callee()), size(app->type())), rewrite(op->arg()));
 
-    if (auto op = Axm::isa<conv>(app); op && op.id() == conv::u) {
-        auto x = op->arg();
-        if (auto d = odd(app->type())) {
-            if (auto src = Idx::isa_lit(x->type()); src && *src != 0 && *src <= *d) return narrow(w, *d, rewrite(x));
-            return narrow(w, *d, mod_u(w, *d, zx(x)));
-        }
-    }
+    if (auto op = Axm::isa<conv>(app); op && op.id() == conv::u)
+        if (auto d = odd(app->type())) return narrow(w, *d, rewrite(op->arg()));
 
     auto s = odd_op(app);
     if (!s) {
@@ -179,14 +174,13 @@ const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
         if (Lit::expect<bool>(op->decurry()->decurry()->arg(), "a `core.sat` signedness"))
             return saturate(w, op, id, *s, true, sx(*s, x), id == wrap::shl ? zx(y) : sx(*s, y));
         return saturate(w, op, id, *s, false, zx(x), zx(y));
-    } else if (Axm::isa<bitcast>(app) || Axm::isa<idx>(app)) {
+    } else if (Axm::isa<bitcast>(app)) {
+        return narrow(w, *s, bits(w, rewrite(app->arg())));
+    } else if (Axm::isa<idx>(app)) {
         return narrow(w, *s, mod_u(w, *s, bits(w, rewrite(app->arg()))));
     } else if (auto op = Axm::isa<conv>(app)) {
         auto x = op->arg();
-        if (auto d = odd(app->type())) {
-            auto src = odd(x->type());
-            return mod_s(w, *d, src ? sx(*src, x) : w.call(conv::s, w.lit_i64(), rewrite(x)));
-        }
+        if (auto d = odd(app->type())) return narrow(w, *d, rewrite(x));
         return w.call(conv::s, size(app->type()), sx(*s, x));
     } else if (auto op = Axm::isa<icmp>(app)) {
         auto [a, b] = op->args<2>([&](const Def* x) { return sx(*s, x); });
