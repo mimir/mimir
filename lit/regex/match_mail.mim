@@ -86,7 +86,7 @@ extern con main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.P
             let (m, to_match)     = mem.load (m, mem.lea (argv, core.idx 0 (core.idx2nat argc) 1));
             ret (m, n, to_match)  = mem.cstr $ (m, to_match);
             let (m, matched, pos) = re (m, to_match, regex.pos n 0);
-            let rest              = core.wrap.sub i32 (core.bitcast I32 n, core.conv.u i32 pos);
+            let rest              = core.wrap.sub i32 (core.bitcast I32 n, core.conv.u 0 i32 pos);
             exit (m, (core.idx 0 i32 255, rest)#matched);
     end;
 

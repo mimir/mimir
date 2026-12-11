@@ -694,13 +694,15 @@ const Def* normalize_extrema(const Def* type, const Def* c, const Def* arg) {
     return world.raw_app(type, callee, {a, b});
 }
 
-const Def* normalize_abs(const Def* type, const Def*, const Def* arg) {
-    auto& world           = type->world();
-    auto [mem, a]         = arg->projs<2>();
-    auto [_, actual_type] = type->projs<2>();
-    auto make_res         = [&, mem = mem](const Def* res) { return world.tuple({mem, res}); };
+const Def* normalize_abs(const Def* type, const Def* c, const Def* a) {
+    auto& world = type->world();
+    auto mode   = c->as<App>()->decurry()->arg();
 
-    if (auto result = fold<abs>(world, actual_type, a)) return make_res(result);
+    if (auto ls = Lit::isa(Idx::isa(type)), la = Lit::isa(a); ls && la && *ls % 2 == 0 && *la == idx_signed_min(*ls)) {
+        if (!Lit::isa(mode)) return {};
+        if (has_flag(mode, Mode::nsw)) return world.bot(type);
+    }
+    if (auto result = fold<abs>(world, type, a)) return result;
     return {};
 }
 
@@ -868,6 +870,8 @@ const Def* normalize_shr(const Def* type, const Def* c, const Def* arg) {
         if (width && *lb >= *width) return world.bot(type);
 
         if (*lb == 0) return a;
+        // `a >> k` is `a / 2^k`; a backend picks the shift.
+        if (id == shr::l && ls) return world.call(divnz::udiv, Defs{a, world.lit(type, idx_pow2(int(*lb)))});
     }
 
     return world.raw_app(type, callee, {a, b});
@@ -1116,54 +1120,61 @@ const Def* normalize_div(const Def* full_type, const Def*, const Def* arg) {
     auto make_res  = [&, mem = mem](const Def* res) { return world.tuple({mem, res}); };
 
     if (auto result = fold<div, id>(world, type, a, b)) return make_res(result);
-
-    if (auto la = Lit::isa(a)) {
-        if (*la == 0) return make_res(a); // 0 / b -> 0 and 0 % b -> 0
-    }
-
+    if (Lit::isa(a) == 0) return make_res(a); // 0 / b -> 0 and 0 % b -> 0
     if (auto lb = Lit::isa(b)) {
         if (*lb == 0) return make_res(world.bot(type)); // a / 0 -> ⊥ and a % 0 -> ⊥
-
-        if (*lb == 1) {
-            switch (id) {
-                case div::sdiv: return make_res(a);                  // a / 1 -> a
-                case div::udiv: return make_res(a);                  // a / 1 -> a
-                case div::srem: return make_res(world.lit(type, 0)); // a % 1 -> 0
-                case div::urem: return make_res(world.lit(type, 0)); // a % 1 -> 0
-            }
-        }
-
-        if (fe::has_single_bit(*lb)) {
-            if (id == div::udiv)
-                return make_res(world.call(shr::l, Defs{a, world.lit(type, std::countr_zero(u64(*lb)))}));
-            if (id == div::urem) return make_res(world.call(bit2::and_, Mode::none, Defs{a, world.lit(type, *lb - 1)}));
-        }
+        // A literal divisor that is not `0` leaves nothing to trap on, since core.divnz folds `-1`.
+        return make_res(world.call(nontrapping(id), Defs{a, b}));
     }
 
     if (a == b) {
-        switch (id) {
-            case div::sdiv:
-            case div::udiv:
-                if (auto ls = Lit::isa(Idx::isa(type)); ls && *ls != 1)
-                    return make_res(world.lit(type, 1)); // a / a -> 1
-                break;
-            case div::srem: return make_res(world.lit(type, 0)); // a % a -> 0
-            case div::urem: return make_res(world.lit(type, 0)); // a % a -> 0
-        }
+        if (id == div::srem || id == div::urem) return make_res(world.lit(type, 0));                 // a % a -> 0
+        if (auto ls = Lit::isa(Idx::isa(type)); ls && *ls != 1) return make_res(world.lit(type, 1)); // a / a -> 1
     }
 
     return {};
 }
 
+template<divnz id>
+const Def* normalize_divnz(const Def* type, const Def* c, const Def* arg) {
+    auto& world = type->world();
+    auto [a, b] = arg->projs<2>();
+
+    if (auto result = fold<div, trapping(id)>(world, type, a, b)) return result;
+    if (Lit::isa(a) == 0) return a; // 0 / b -> 0 and 0 % b -> 0
+    if (auto lb = Lit::isa(b)) {
+        if (*lb == 0) return world.bot(type); // a / 0 -> ⊥ and a % 0 -> ⊥
+        if (*lb == 1) return id == divnz::udiv || id == divnz::sdiv ? a : world.lit(type, 0);
+        // A backend's division may trap on `-1`, so no literal divisor needs a guard.
+        if (auto ls = Lit::isa(Idx::isa(type)); ls && *lb == *ls - 1) {
+            if (id == divnz::sdiv)
+                return world.call(wrap::sub, Mode::none, Defs{world.lit(type, 0), a}); // a / -1 -> 0 - a
+            if (id == divnz::srem) return world.lit(type, 0);                          // a % -1 -> 0
+        }
+        if (id == divnz::urem && fe::has_single_bit(*lb))
+            return world.call(bit2::and_, Mode::none, Defs{a, world.lit(type, *lb - 1)}); // a % 2^k -> a & (2^k - 1)
+    }
+
+    if (a == b) {
+        if (id == divnz::srem || id == divnz::urem) return world.lit(type, 0);             // a % a -> 0
+        if (auto ls = Lit::isa(Idx::isa(type)); ls && *ls != 1) return world.lit(type, 1); // a / a -> 1
+    }
+
+    return world.raw_app(type, c, {a, b});
+}
+
 template<conv id>
-const Def* normalize_conv(const Def* dst_t, const Def*, const Def* x) {
+const Def* normalize_conv(const Def* dst_t, const Def* c, const Def* x) {
     auto& world = dst_t->world();
+    auto callee = c->as<App>();
+    auto mode   = callee->decurry()->decurry()->arg();
     auto s_t    = x->type()->as<App>();
     auto d_t    = dst_t->as<App>();
     auto s      = s_t->arg();
     auto d      = d_t->arg();
     auto ls     = Lit::isa(s);
     auto ld     = Lit::isa(d);
+    auto lm     = Lit::isa<Mode>(mode);
 
     if (s_t == d_t) return x;
     if (x->isa<Bot>()) return world.bot(d_t);
@@ -1174,15 +1185,22 @@ const Def* normalize_conv(const Def* dst_t, const Def*, const Def* x) {
     if (ls && *ls == 1) return world.lit(d_t, 0);
     if (ld)
         if (auto res = fuse_sat_conv(*ld, x)) return res;
+
+    // Every value fits into a wider `Idx`, so the mode does not matter.
+    if (ls && ld && *ls <= *ld && lm != Mode::none) return world.call(id, Mode::none, d, x);
     // A truncation into a divisor of the source size keeps the same residue, signed or not.
     if constexpr (id == conv::s)
-        if (ls && ld && *ld < *ls && *ls % *ld == 0) return world.call(conv::u, d, x);
+        if (lm == Mode::none && ls && ld && *ld != 0 && *ld < *ls && *ls % *ld == 0)
+            return world.call(conv::u, Mode::none, d, x);
 
-    if (auto l = Lit::isa(x); l && ls && ld) {
+    if (auto l = Lit::isa(x); l && ls && ld && lm) {
         if (*ld == 0) return world.bot(d_t); // `Idx 0` has no values
+        auto v = idx_sext(*ls, *l);
+        if (fe::has_flag(*lm, Mode::nuw) && *l >= *ld) return world.bot(d_t);
+        if (fe::has_flag(*lm, Mode::nsw) && v.mag > (v.neg ? idx_signed_min_abs(*ld) : idx_signed_max(*ld)))
+            return world.bot(d_t);
         if constexpr (id == conv::u) return world.lit(d_t, *l % *ld);
-
-        return world.lit(d_t, idx_from_signed_mod(*ld, idx_sext(*ls, *l)));
+        return world.lit(d_t, idx_from_signed_mod(*ld, v));
     }
 
     if (ls && ld)
@@ -1193,19 +1211,6 @@ const Def* normalize_conv(const Def* dst_t, const Def*, const Def* x) {
                     if (*ld == *ls1) return x1;                       // conv(conv(x)) -> x
         }
 
-    return {};
-}
-
-const Def* normalize_rem(const Def* type, const Def* callee, const Def* x) {
-    auto& world = type->world();
-    auto d      = Lit::isa(callee->as<App>()->arg());
-    if (!d || *d == 0) return {};
-
-    if (x->isa<Bot>()) return world.bot(type);
-    if (auto l = Lit::isa(x)) return world.lit(type, *l % *d);
-    if (auto s = Idx::isa_lit(type); s && *s <= *d) return x;
-    // x % 2^k keeps the low k bits.
-    if (fe::has_single_bit(*d)) return world.call(bit2::and_, Mode::none, Defs{x, world.lit(type, *d - 1)});
     return {};
 }
 
@@ -1237,7 +1242,7 @@ const Def* normalize_bitcast(const Def* dst_t, const Def*, const Def* src) {
 
     if (src->isa<Bot>()) return world.bot(dst_t);
     if (src_t == dst_t) return src;
-    if (auto d = Idx::isa(dst_t); d && Idx::isa(src_t)) return world.call(conv::u, d, src);
+    if (auto d = Idx::isa(dst_t); d && Idx::isa(src_t)) return world.call(conv::u, Mode::nuw, d, src);
 
     if (auto other = Axm::isa<bitcast>(src))
         return other->arg()->type() == dst_t ? other->arg() : world.call<bitcast>(dst_t, other->arg());
@@ -1248,11 +1253,7 @@ const Def* normalize_bitcast(const Def* dst_t, const Def*, const Def* src) {
     if (auto l = Lit::isa(src)) {
         if (dst_t->isa<Nat>()) return world.lit(dst_t, *l);
         if (auto size = Idx::isa(dst_t)) {
-            // A value that does not fit is UB; the backend truncates it to the carrier.
-            if (auto s = Lit::isa(size)) {
-                if (*s == 0) return world.lit(dst_t, 0);
-                if (*l >= *s) return {};
-            }
+            if (auto s = Lit::isa(size); s && *l >= *s) return world.bot(dst_t);
             return world.lit(dst_t, *l);
         }
     }

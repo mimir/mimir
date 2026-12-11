@@ -17,7 +17,7 @@ extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.P
     let (m, c) = mem.load (m, s);
     let x = c * 3I8;
     let z = c + 1I8;
-    return (m, core.conv.u i32 x + core.conv.u i32 c + core.conv.u i32 z);
+    return (m, core.conv.u 0 i32 x + core.conv.u 0 i32 c + core.conv.u 0 i32 z);
 
 // CHECK: movzbl ({{%[a-z0-9]+}}), %e[[C:[a-z0-9]+]]
 // CHECK-NOT: movzbl %{{[a-z0-9]+}}, %e[[C]]

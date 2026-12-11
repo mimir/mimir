@@ -8,6 +8,7 @@
 #include <mim/plugin.h>
 
 #include <mim/plug/core/core.h>
+#include <mim/plug/core/phase/guard_div.h>
 
 namespace mim::plug::ll {
 
@@ -46,6 +47,7 @@ public:
         if (auto o = arg_value(args(), "o", "output")) path = *o;
         auto rt = arg_rt(args());
 
+        core::phase::GuardDiv(world()).run();
         auto out     = Out(path);
         auto emitter = Emitter(world(), "llvm_emitter", *out.os());
         emitter.rt_mode(rt);
@@ -98,6 +100,16 @@ static const char* wrap_insn(core::wrap id) {
         case core::wrap::sub: return "sub";
         case core::wrap::mul: return "mul";
         case core::wrap::shl: return "shl";
+    }
+    std::unreachable();
+}
+
+static const char* div_insn(core::div id) {
+    switch (id) {
+        case core::div::sdiv: return "sdiv";
+        case core::div::udiv: return "udiv";
+        case core::div::srem: return "srem";
+        case core::div::urem: return "urem";
     }
     std::unreachable();
 }
@@ -787,18 +799,13 @@ std::optional<std::string> Emitter::emit_core(BB& bb, std::string_view name, con
         emit_unsafe(m);
         auto a = emit(x);
         auto b = emit(y);
-
-        switch (div.id()) {
-            case core::div::sdiv: op = "sdiv"; break;
-            case core::div::udiv: op = "udiv"; break;
-            case core::div::srem: op = "srem"; break;
-            case core::div::urem: op = "urem"; break;
-        }
-
-        return bb.assign(name, "{} {} {}, {}", op, t, a, b);
-    } else if (auto rem = Axm::isa<core::rem>(def)) {
-        auto d = Lit::expect(rem->decurry()->arg(), "a literal `core.rem` modulus");
-        return bb.assign(name, "urem {} {}, {}", convert(rem->type()), emit(rem->arg()), d);
+        return bb.assign(name, "{} {} {}, {}", div_insn(div.id()), t, a, b);
+    } else if (auto div = Axm::isa<core::divnz>(def)) {
+        auto [x, y] = div->args<2>();
+        auto t      = convert(x->type());
+        auto a      = emit(x);
+        auto b      = emit(y);
+        return bb.assign(name, "{} {} {}, {}", div_insn(core::trapping(div.id())), t, a, b);
     } else if (auto mulrem = Axm::isa<core::mulrem>(def)) {
         auto d      = Lit::expect(mulrem->decurry()->arg(), "a literal `core.mulrem` modulus");
         auto [a, b] = mulrem->args<2>([this](auto def) { return emit(def); });
@@ -836,13 +843,13 @@ std::optional<std::string> Emitter::emit_core(BB& bb, std::string_view name, con
         declare("{} @{}({}, {})", t, f, t, t);
         return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, f, t, a, t, b);
     } else if (auto abs = Axm::isa<core::abs>(def)) {
-        auto [m, x] = abs->args<2>();
-        emit_unsafe(m);
-        auto t        = convert(x->type());
-        auto a        = emit(x);
-        std::string f = "llvm.abs." + t;
+        auto [mode, _, x] = abs->uncurry_args<3>();
+        auto t            = convert(x->type());
+        auto a            = emit(x);
+        auto poison       = core::has_flag(mode, core::Mode::nsw);
+        std::string f     = "llvm.abs." + t;
         declare("{} @{}({}, {})", t, f, t, "i1");
-        return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, f, t, a, "i1", "1");
+        return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, f, t, a, "i1", poison ? "1" : "0");
     } else if (auto conv = Axm::isa<core::conv>(def)) {
         auto v_src = emit(conv->arg());
         auto t_src = convert(conv->arg()->type());
@@ -856,6 +863,11 @@ std::optional<std::string> Emitter::emit_core(BB& bb, std::string_view name, con
         switch (conv.id()) {
             case core::conv::s: op = w_src < w_dst ? "sext" : "trunc"; break;
             case core::conv::u: op = w_src < w_dst ? "zext" : "trunc"; break;
+        }
+        if (w_src > w_dst) {
+            auto mode = core::conv_mode(conv);
+            if (core::has_flag(mode, core::Mode::nuw)) op += " nuw";
+            if (core::has_flag(mode, core::Mode::nsw)) op += " nsw";
         }
 
         return bb.assign(name, "{} {} {} to {}", op, t_src, v_src, t_dst);
@@ -1071,9 +1083,11 @@ std::optional<std::string> Emitter::emit_math(BB& bb, std::string_view name, con
         declare("{} @{}({})", t, f, t);
         return bb.assign(name, "tail call {} @{}({} {})", t, f, t, a);
     } else if (auto extrema = Axm::isa<math::extrema>(def)) {
-        auto [a, b]   = extrema->args<2>([this](auto def) { return emit(def); });
-        auto t        = convert(extrema->type());
-        std::string f = "llvm.";
+        auto [mode, _, ab] = extrema->uncurry_args<3>();
+        auto [a, b]        = ab->projs<2>([this](auto def) { return emit(def); });
+        auto t             = convert(extrema->type());
+        auto lmode         = Lit::expect<math::Mode>(mode, "a `math.extrema` mode");
+        std::string f      = "llvm.";
         switch (extrema.id()) {
             case math::extrema::fmin: f += "minnum"; break;
             case math::extrema::fmax: f += "maxnum"; break;
@@ -1085,7 +1099,7 @@ std::optional<std::string> Emitter::emit_math(BB& bb, std::string_view name, con
         f += detail::llvm_suffix(extrema->type());
 
         declare("{} @{}({}, {})", t, f, t, t);
-        return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, f, t, a, t, b);
+        return bb.assign(name, "tail call{} {} @{}({} {}, {} {})", fmath_flags(lmode), t, f, t, a, t, b);
     } else if (auto pow = Axm::isa<math::pow>(def)) {
         auto [a, b]   = pow->args<2>([this](auto def) { return emit(def); });
         auto t        = convert(pow->type());
@@ -1286,6 +1300,8 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, cons
             return bb.assign(name, "tail call {} @{}({} {}, {} {})", t_in, fn, t_in, emit(inputs->proj(nat_ni, 0)),
                              t_in, emit(inputs->proj(nat_ni, 1)));
         } else if (auto extr_op = Axm::isa<math::extrema, 1>(f)) {
+            auto lmode = Lit::expect<math::Mode>(f->expect<App>("a zipped `math.extrema`")->decurry()->arg(),
+                                                 "a `math.extrema` mode");
             // FIXME: repeats the `emit_math` name mapping; factor it out together with the other duplicated switches.
             std::string fn = "llvm.";
             switch (extr_op.id()) {
@@ -1298,8 +1314,8 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, cons
             }
             fn += intrinsic_suffix(t_in);
             declare("{} @{}({}, {})", t_in, fn, t_in, t_in);
-            return bb.assign(name, "tail call {} @{}({} {}, {} {})", t_in, fn, t_in, emit(inputs->proj(nat_ni, 0)),
-                             t_in, emit(inputs->proj(nat_ni, 1)));
+            return bb.assign(name, "tail call{} {} @{}({} {}, {} {})", fmath_flags(lmode), t_in, fn, t_in,
+                             emit(inputs->proj(nat_ni, 0)), t_in, emit(inputs->proj(nat_ni, 1)));
         } else if (auto shr_op = Axm::isa<core::shr, 1>(f)) {
             op = shr_op.id() == core::shr::a ? "ashr" : "lshr";
         } else if (auto bit2_op = Axm::isa<core::bit2, 1>(f)) {

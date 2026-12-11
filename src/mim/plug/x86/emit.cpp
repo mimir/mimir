@@ -504,7 +504,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         if (w <= 32 || rs != rd) print(opcode(id, "rr", w), {rd, rs});
     } else if (id == Annex::Base<lea>) {
         print(opcode(id, "rm", 64), {def_reg(res), addr(x)});
-    } else if (id == Annex::Base<inc> || id == Annex::Base<dec>) {
+    } else if (id == Annex::Base<inc> || id == Annex::Base<dec> || id == Annex::Base<neg>) {
         auto dst = def_reg(res);
         assert(use_reg(x) == dst);
         print(opcode(id, "rr", width(res->type())), {dst, dst});
@@ -546,6 +546,13 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         print(opcode(id, "rr", w), {use_reg(a), use_reg(b)});
     } else if (id == Annex::Base<cc>) {
         print(opcode(id, "rr", 8), {def_reg(res), std::string(ccs[axm->sub()])});
+    } else if (id == Annex::Base<adc>) {
+        auto [_, a, b] = x->projs<3>();
+        auto w         = width(res->type());
+        auto dst       = def_reg(res);
+        assert(use_reg(a) == dst);
+        if (Lit::isa(b)) return print(opcode(id, "ri", w), {dst, dst, imm(b, w)});
+        print(opcode(id, "rr", w), {dst, dst, use_reg(b)});
     } else if (id == Annex::Base<cmovcc>) {
         auto [_, a, b] = x->projs<3>();
         auto w         = width(res->type());

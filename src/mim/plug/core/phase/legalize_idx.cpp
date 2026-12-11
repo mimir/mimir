@@ -18,9 +18,15 @@ const Def* sext(World& w, nat_t s, const Def* x) {
 }
 
 /// The `I64` @p y, which is below @p s, as a widened `Idx s`.
-const Def* narrow(World& w, nat_t s, const Def* y) { return w.call(conv::u, w.lit_nat(widen_idx(s)), y); }
+const Def* narrow(World& w, nat_t s, const Def* y) { return w.call(conv::u, Mode::nuw, w.lit_nat(widen_idx(s)), y); }
 
-const Def* mod_u(World& w, nat_t s, const Def* y) { return w.call<rem>(w.lit_nat(s), y); }
+const Def* mod_u(World& w, nat_t s, const Def* y) { return w.call(divnz::urem, Defs{y, w.lit(y->type(), s)}); }
+
+/// The signed `I64` @p y, which lies in `[-s, s)`, as a widened `Idx s`.
+const Def* from_signed(World& w, nat_t s, const Def* y) {
+    auto neg = w.call(icmp::sl, Defs{y, w.lit_i64(0)});
+    return narrow(w, s, w.select(neg, op64(w, wrap::add, y, w.lit_i64(u64(s))), y));
+}
 
 /// The signed `I64` @p y modulo @p s as a widened `Idx s`.
 const Def* mod_s(World& w, nat_t s, const Def* y) {
@@ -29,12 +35,6 @@ const Def* mod_s(World& w, nat_t s, const Def* y) {
     auto m    = mod_u(w, s, w.select(neg, op64(w, wrap::sub, zero, y), y));
     auto flip = w.select(w.call(icmp::e, Defs{m, zero}), zero, op64(w, wrap::sub, w.lit_i64(u64(s)), m));
     return narrow(w, s, w.select(neg, flip, m));
-}
-
-/// The `[M, I64]` result @p r of a signed effectful op with its value reduced modulo @p s.
-const Def* mod_s_mem(World& w, nat_t s, const Def* r) {
-    auto [m, v] = r->projs<2>();
-    return w.tuple({m, mod_s(w, s, v)});
 }
 
 const Def* add(World& w, nat_t s, const Def* a, const Def* b) {
@@ -55,7 +55,7 @@ const Def* saturate(World& w, const App* op, wrap id, nat_t s, bool sign, const 
     auto r = op64(w, id, a, b);
     if (sign) {
         r = w.call(extrema::smax, Defs{r, w.lit_i64(u64(0) - u64(s / 2))});
-        return mod_s(w, s, w.call(extrema::smin, Defs{r, w.lit_i64(u64((s - 1) / 2))}));
+        return from_signed(w, s, w.call(extrema::smin, Defs{r, w.lit_i64(u64((s - 1) / 2))}));
     }
     if (id == wrap::sub)
         r = huge ? w.select(w.call(icmp::ul, Defs{a, b}), w.lit_i64(0), r)
@@ -82,8 +82,8 @@ flags_t base_of(const App* app) {
 bool in_range(const App* app) {
     auto base = base_of(app);
     return base == Annex::base<wrap>() || base == Annex::base<icmp>() || base == Annex::base<shr>()
-        || base == Annex::base<extrema>() || base == Annex::base<div>() || base == Annex::base<conv>()
-        || base == Annex::base<idx2nat>();
+        || base == Annex::base<extrema>() || base == Annex::base<div>() || base == Annex::base<divnz>()
+        || base == Annex::base<conv>() || base == Annex::base<idx2nat>();
 }
 
 /// The size of the `Idx` @p type, unless it is a literal.
@@ -139,8 +139,13 @@ const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
     if (auto op = Axm::isa<idx>(app); op && dyn_idx(app->type()))
         return w.app(w.app(rewrite(op->callee()->as<App>()->callee()), size(app->type())), rewrite(op->arg()));
 
-    if (auto op = Axm::isa<conv>(app); op && op.id() == conv::u)
-        if (auto d = odd(app->type())) return narrow(w, *d, rewrite(op->arg()));
+    if (auto op = Axm::isa<conv>(app); op && op.id() == conv::u) {
+        if (auto d = odd(app->type())) {
+            auto x = op->arg();
+            if (conv_fits(op, Mode::nuw, *d)) return narrow(w, *d, rewrite(x));
+            return narrow(w, *d, mod_u(w, *d, zx(x)));
+        }
+    }
 
     auto s = odd_op(app);
     if (!s) {
@@ -152,7 +157,7 @@ const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
                 return w.implicit_app(rewrite(c->callee()), rewrite(app->arg()));
         }
         if (auto op = Axm::isa<conv>(app); op && (dyn_idx(app->type()) || dyn_idx(op->arg()->type())))
-            return w.call(op.id(), size(app->type()), rewrite(op->arg()));
+            return w.call(op.id(), rewrite(conv_mode(op)), size(app->type()), rewrite(op->arg()));
         // An op that keeps `Idx s` yields its value in range but still has to widen it like everything else.
         auto res = RWPhase::rewrite_imm_App(app);
         if (auto type = rewrite(app->type()); type != res->type() && !type->isa<Pi>()) return coerce(type, res);
@@ -179,25 +184,40 @@ const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
     } else if (Axm::isa<idx>(app)) {
         return narrow(w, *s, mod_u(w, *s, bits(w, rewrite(app->arg()))));
     } else if (auto op = Axm::isa<conv>(app)) {
-        auto x = op->arg();
-        if (auto d = odd(app->type())) return narrow(w, *d, rewrite(x));
-        return w.call(conv::s, size(app->type()), sx(*s, x));
+        auto x    = op->arg();
+        auto mode = conv_mode(op);
+        if (auto d = odd(app->type())) {
+            auto src = odd(x->type());
+            auto fit = conv_fits(op, Mode::nsw, *d);
+            // A negative value of `Idx src` that fits moves by `d - src` at once.
+            if (src && fit) {
+                auto z   = zx(x);
+                auto neg = w.call(icmp::ug, Defs{z, w.lit_i64(u64((*src - 1) / 2))});
+                return narrow(w, *d, w.select(neg, op64(w, wrap::add, z, w.lit_i64(u64(*d) - u64(*src))), z));
+            }
+            auto y = src ? sx(*src, x) : w.call(conv::s, Mode::none, w.lit_i64(), rewrite(x));
+            return fit ? from_signed(w, *d, y) : mod_s(w, *d, y);
+        }
+        return w.call(conv::s, rewrite(mode), size(app->type()), sx(*s, x));
     } else if (auto op = Axm::isa<icmp>(app)) {
         auto [a, b] = op->args<2>([&](const Def* x) { return sx(*s, x); });
         return w.call(op.id(), Defs{a, b});
     } else if (auto op = Axm::isa<shr>(app)) {
         auto [a, b] = op->args<2>();
-        return mod_s(w, *s, w.call(shr::a, Defs{sx(*s, a), zx(b)}));
+        return from_signed(w, *s, w.call(shr::a, Defs{sx(*s, a), zx(b)}));
     } else if (auto op = Axm::isa<extrema>(app)) {
         auto [a, b] = op->args<2>();
-        return mod_s(w, *s, w.call(op.id(), Defs{sx(*s, a), sx(*s, b)}));
+        return from_signed(w, *s, w.call(op.id(), Defs{sx(*s, a), sx(*s, b)}));
     } else if (auto op = Axm::isa<abs>(app)) {
-        auto [m, x] = op->args<2>();
-        return mod_s_mem(w, *s, w.call<abs>(Defs{rewrite(m), sx(*s, x)}));
+        return from_signed(w, *s, w.call<abs>(Mode::none, sx(*s, op->arg())));
     } else if (auto op = Axm::isa<div>(app)) {
         auto [m, xy] = op->args<2>();
         auto [x, y]  = xy->projs<2>();
-        return mod_s_mem(w, *s, w.call(op.id(), Defs{rewrite(m), w.tuple({sx(*s, x), sx(*s, y)})}));
+        auto [mm, v] = w.call(op.id(), Defs{rewrite(m), w.tuple({sx(*s, x), sx(*s, y)})})->projs<2>();
+        return w.tuple({mm, from_signed(w, *s, v)});
+    } else if (auto op = Axm::isa<divnz>(app)) {
+        auto [x, y] = op->args<2>();
+        return from_signed(w, *s, w.call(op.id(), Defs{sx(*s, x), sx(*s, y)}));
     }
     std::unreachable();
 }
@@ -224,7 +244,7 @@ const Def* LegalizeIdx::rewrite_imm_Insert(const Insert* insert) {
 
 const Def* LegalizeIdx::coerce_leaf(const Def* type, const Def* val) {
     if (auto size = Idx::isa(type); size && Idx::isa(val->type()) && (odd(type) || odd(val->type()) || dyn_idx(type)))
-        return new_world().call(conv::u, size, val);
+        return new_world().call(conv::u, Mode::nuw, size, val);
     return nullptr;
 }
 

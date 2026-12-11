@@ -45,7 +45,7 @@ inline const Def* load_leaves(const Target* target, const Def*& m, const Def* p,
     auto& w = type->world();
     // A `Bool` is a byte, which isel loads as an `I8`.
     if (type == w.type_bool())
-        return w.call(core::conv::u, w.lit_nat(2), load_leaves(target, m, p, w.type_i8(), vectors));
+        return w.call(core::conv::u, core::Mode::none, w.lit_nat(2), load_leaves(target, m, p, w.type_i8(), vectors));
     if ((vectors && target && target->is_vec(type)) || !is_aggregate(type)) {
         auto res = w.call<load>(type, Defs{m, p});
         m        = res->proj(2, 0);

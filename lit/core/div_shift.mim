@@ -1,0 +1,17 @@
+// RUN: %mim %s -o - | %FileCheck %s --implicit-check-not=core.shr.l
+
+plugin core;
+
+// A logical right shift by a literal is a quotient by a power of two, which isel selects as the shift.
+extern lam shr (x: I8): I8 = core.shr.l (x, 3I8);
+// CHECK-DAG: core.divnz.udiv @ i8 (x{{(_[0-9]+)?}}, 8I8)
+
+// The quotient by a power of two stays one; the remainder masks.
+extern lam quot (x: I32): I32 = core.divnz.udiv (x, 16I32);
+// CHECK-DAG: core.divnz.udiv @ i32 (x{{(_[0-9]+)?}}, 16I32)
+extern lam rem (x: I32): I32 = core.divnz.urem (x, 16I32);
+// CHECK-DAG: core.bit2.and 0 @ i32 (x{{(_[0-9]+)?}}, 15I32)
+
+// An arithmetic shift rounds toward -∞, unlike `sdiv`, so it stays a shift.
+extern lam sar (x: I8): I8 = core.shr.a (x, 3I8);
+// CHECK-DAG: core.shr.a @ i8 (x{{(_[0-9]+)?}}, 3I8)

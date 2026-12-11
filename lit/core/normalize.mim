@@ -314,23 +314,35 @@ mod extrema
 end
 
 mod conv
-    let _ = refly.struc.e (core.conv.u i16 255I8, 255I16);
-    let _ = refly.struc.e (core.conv.s i16 255I8, 65535I16);
-    let _ = refly.struc.e (core.conv.u i8 65535I16, 255I8);
-    let _ = refly.struc.e (core.conv.s i8 65535I16, 255I8);
-    let _ = refly.struc.e (core.conv.u 10 4₅, 4₁₀);
-    let _ = refly.struc.e (core.conv.s 10 4₅, 9₁₀);
-    let _ = refly.struc.e (core.conv.s 10 3₅, 8₁₀);
-    let _ = refly.struc.e (core.conv.u 3 4₅, 1₃);
-    let _ = refly.struc.e (core.conv.s 3 4₅, 2₃);
-    let _ = refly.struc.e (core.conv.s 3 3₅, 1₃);
+    let _ = refly.struc.e (core.conv.u 0 i16 255I8, 255I16);
+    let _ = refly.struc.e (core.conv.s 0 i16 255I8, 65535I16);
+    let _ = refly.struc.e (core.conv.u 0 i8 65535I16, 255I8);
+    let _ = refly.struc.e (core.conv.s 0 i8 65535I16, 255I8);
+    let _ = refly.struc.e (core.conv.u 0 10 4₅, 4₁₀);
+    let _ = refly.struc.e (core.conv.s 0 10 4₅, 9₁₀);
+    let _ = refly.struc.e (core.conv.s 0 10 3₅, 8₁₀);
+    let _ = refly.struc.e (core.conv.u 0 3 4₅, 1₃);
+    let _ = refly.struc.e (core.conv.s 0 3 4₅, 2₃);
+    let _ = refly.struc.e (core.conv.s 0 3 3₅, 1₃);
+
+    // A mode rules out a representative that does not fit.
+    let _ = refly.check_bot (core.conv.u core.mode.nuw i8 65535I16);
+    let _ = refly.struc.e (core.conv.s core.mode.nsw i8 65535I16, 255I8);
+    let _ = refly.check_bot (core.conv.s core.mode.nsw i8 128I16);
+    let _ = refly.struc.e (core.conv.u core.mode.nuw i8 128I16, 128I8);
+    let _ = refly.check_bot (core.conv.u core.mode.nuw 3 4₅);
+    let _ = refly.struc.e (core.conv.s core.mode.nsw 3 4₅, 2₃);
+    let _ = refly.check_bot (core.conv.s core.mode.nsw 3 3₅);
+
+    // Every value fits into a wider `Idx`, so the mode is irrelevant there.
+    lam widen (x: Idx 5): Idx 10 = refly.struc.e (core.conv.s core.mode.nsuw 10 x, core.conv.s 0 10 x);
 
     // Widening then narrowing back to the original size is the identity; literal chains already fold above.
-    lam uu_widen  (x: I8):    I8    = refly.struc.e (core.conv.u i8 (core.conv.u i16 x), x);
-    lam ss_widen  (x: I8):    I8    = refly.struc.e (core.conv.s i8 (core.conv.s i16 x), x);
-    lam uu_to_i64 (x: I8):    I8    = refly.struc.e (core.conv.u i8 (core.conv.u i64 x), x);
-    lam uu_idx5   (x: Idx 5): Idx 5 = refly.struc.e (core.conv.u 5 (core.conv.u i16 x), x);
-    lam ss_idx5   (x: Idx 5): Idx 5 = refly.struc.e (core.conv.s 5 (core.conv.s i16 x), x);
+    lam uu_widen  (x: I8):    I8    = refly.struc.e (core.conv.u 0 i8 (core.conv.u 0 i16 x), x);
+    lam ss_widen  (x: I8):    I8    = refly.struc.e (core.conv.s 0 i8 (core.conv.s 0 i16 x), x);
+    lam uu_to_i64 (x: I8):    I8    = refly.struc.e (core.conv.u 0 i8 (core.conv.u 0 i64 x), x);
+    lam uu_idx5   (x: Idx 5): Idx 5 = refly.struc.e (core.conv.u 0 5 (core.conv.u 0 i16 x), x);
+    lam ss_idx5   (x: Idx 5): Idx 5 = refly.struc.e (core.conv.s 0 5 (core.conv.s 0 i16 x), x);
 end
 
 lam div_rem (m: mem.M 0): mem.M 0 =
@@ -381,13 +393,61 @@ lam div_rem (m: mem.M 0): mem.M 0 =
     let _ = refly.check_bot r;
     let _ = refly.check_bot s;
 
-    let (m, _) = refly.struc.e (core.abs (m, 0I8), (m, 0I8));
-    let (m, _) = refly.struc.e (core.abs (m, 255I8), (m, 1I8));
-    let (m, _) = refly.struc.e (core.abs (m, 128I8), (m, 128I8));
-    let (m, _) = refly.struc.e (core.abs (m, 0₁), (m, 0₁));
-    let (m, _) = refly.struc.e (core.abs (m, 4₅), (m, 1₅));
-    let (m, _) = refly.struc.e (core.abs (m, 3₅), (m, 2₅));
-    let (m, _) = refly.struc.e (core.abs (m, 9₁₀), (m, 1₁₀));
-    let (m, _) = refly.struc.e (core.abs (m, 5₁₀), (m, 5₁₀));
-    let (m, _) = refly.struc.e (core.abs (m, 9223372036854775808I64), (m, 9223372036854775808I64));
     m;
+
+mod divnz
+    let _ = refly.struc.e (core.divnz.udiv (7I8, 2I8), 3I8);
+    let _ = refly.struc.e (core.divnz.udiv (255I8, 2I8), 127I8);
+    let _ = refly.struc.e (core.divnz.udiv (0I8, 7I8), 0I8);
+    let _ = refly.check_bot (core.divnz.udiv (7I8, 0I8));
+
+    let _ = refly.struc.e (core.divnz.urem (7I8, 2I8), 1I8);
+    let _ = refly.struc.e (core.divnz.urem (255I8, 2I8), 1I8);
+    let _ = refly.struc.e (core.divnz.urem (8I8, 2I8), 0I8);
+    let _ = refly.check_bot (core.divnz.urem (7I8, 0I8));
+
+    let _ = refly.struc.e (core.divnz.sdiv (254I8, 2I8), 255I8);
+    let _ = refly.struc.e (core.divnz.sdiv (255I8, 2I8), 0I8);
+    let _ = refly.struc.e (core.divnz.sdiv (127I8, 255I8), 129I8);
+    let _ = refly.check_bot (core.divnz.sdiv (7I8, 0I8));
+    let _ = refly.check_bot (core.divnz.sdiv (128I8, 255I8));
+
+    let _ = refly.struc.e (core.divnz.srem (254I8, 2I8), 0I8);
+    let _ = refly.struc.e (core.divnz.srem (255I8, 2I8), 255I8);
+    let _ = refly.struc.e (core.divnz.srem (127I8, 255I8), 0I8);
+    let _ = refly.check_bot (core.divnz.srem (7I8, 0I8));
+    let _ = refly.check_bot (core.divnz.srem (128I8, 255I8));
+
+    let _ = refly.struc.e (core.divnz.udiv (9₁₀, 2₁₀), 4₁₀);
+    let _ = refly.struc.e (core.divnz.urem (9₁₀, 2₁₀), 1₁₀);
+    let _ = refly.struc.e (core.divnz.udiv (4₅, 2₅), 2₅);
+    let _ = refly.struc.e (core.divnz.urem (4₅, 3₅), 1₅);
+
+    let _ = refly.check_bot (core.divnz.udiv (0₁, 0₁));
+    let _ = refly.check_bot (core.divnz.urem (0₁, 0₁));
+    let _ = refly.check_bot (core.divnz.sdiv (0₁, 0₁));
+    let _ = refly.check_bot (core.divnz.srem (0₁, 0₁));
+
+    let _ = refly.check_bot (core.divnz.sdiv (9223372036854775808I64, 18446744073709551615I64));
+    let _ = refly.check_bot (core.divnz.srem (9223372036854775808I64, 18446744073709551615I64));
+
+    // Without a literal divisor of `0` or `-1`, no backend has to guard against a trap.
+    lam by0 (x: I8): I8 = refly.check_bot (core.divnz.udiv (x, 0I8));
+    lam by_minus1 (x: I8): I8 = refly.struc.e (core.divnz.sdiv (x, 255I8), core.wrap.sub 0 (0I8, x));
+    lam rem_minus1 (x: I8): I8 = refly.struc.e (core.divnz.srem (x, 255I8), 0I8);
+end
+
+mod abs
+    let _ = refly.struc.e (core.abs 0 0I8, 0I8);
+    let _ = refly.struc.e (core.abs 0 255I8, 1I8);
+    let _ = refly.struc.e (core.abs 0 128I8, 128I8);
+    let _ = refly.check_bot (core.abs core.mode.nsw 128I8);
+    let _ = refly.struc.e (core.abs 0 0₁, 0₁);
+    let _ = refly.struc.e (core.abs 0 4₅, 1₅);
+    let _ = refly.struc.e (core.abs 0 3₅, 2₅);
+    let _ = refly.struc.e (core.abs core.mode.nsw 3₅, 2₅);
+    let _ = refly.struc.e (core.abs 0 9₁₀, 1₁₀);
+    let _ = refly.struc.e (core.abs 0 5₁₀, 5₁₀);
+    let _ = refly.check_bot (core.abs core.mode.nsw 5₁₀);
+    let _ = refly.struc.e (core.abs 0 9223372036854775808I64, 9223372036854775808I64);
+end

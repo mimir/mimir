@@ -1,0 +1,13 @@
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs --implicit-check-not=csel --implicit-check-not=cmp
+
+plugin core;
+plugin mem;
+
+/// A `Nat` quotient by `0` is `0` and a remainder `a`, which `udiv` and the `mul` and `sub` around it yield anyway.
+extern con quot (m: mem.M 0, x y: I64, return: Cn [mem.M 0, I64]) =
+    return (m, core.idx 0 i64 (core.nat.div (core.idx2nat x, core.idx2nat y)));
+extern con rem (m: mem.M 0, x y: I64, return: Cn [mem.M 0, I64]) =
+    return (m, core.idx 0 i64 (core.nat.rem (core.idx2nat x, core.idx2nat y)));
+// CHECK-DAG: udiv x{{[0-9]+}}, x{{[0-9]+}}, x{{[0-9]+}}
+// CHECK-DAG: udiv x{{[0-9]+}}, x{{[0-9]+}}, x{{[0-9]+}}
+// CHECK-DAG: mul x{{[0-9]+}}, x{{[0-9]+}}, x{{[0-9]+}}

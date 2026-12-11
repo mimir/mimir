@@ -18,6 +18,15 @@ const Def* normalize_has_vec(const Def* type, const Def*, const Def* arg) {
     return t && b ? w.lit_bool(t->vec_bits() >= *b) : nullptr;
 }
 
+const Def* normalize_sched(const Def*, const Def* c, const Def* x) {
+    auto callee = c->as<App>();
+    if (auto ex = callee->arg()->isa<Extract>(); ex && Lit::isa(ex->index()) == 0)
+        if (auto prev = Axm::isa<sched>(ex->tuple());
+            prev && prev->arg() == x && prev->callee()->as<App>()->callee() == callee->callee())
+            return prev;
+    return nullptr;
+}
+
 const Def* normalize_contracts(const Def* type, const Def*, const Def* k) {
     auto l = Lit::isa(k);
     return l ? type->world().lit_bool(u64(*l) & u64(math::Mode::contract)) : nullptr;
