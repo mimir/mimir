@@ -38,8 +38,6 @@ extern lam _compile (): compile.Phase = x86_isel.gen;
 // CHECK:          Want::Param, Want::Zx, Want::RegImm, // mul8(core.wrap.mul): I8 ↝ I8
 // A product with a scale yields its factor as a `Scaled`.
 // CHECK:          Want::Param, Want::Reg, // scale(core.wrap.mul): I64 ↝ [I64, I2]
-// The divisor of `core.rem` is a parameter.
-// CHECK:          Want::Param, Want::Reg, // rem16(core.rem): I16 ↝ I16
 // A memory is a parameter and an `I64` under `addr` an address.
 // CHECK:          Want::Param, Want::Addr, // load(mach.load): [core.M 0, I64] ↝ [core.M 0, I64]
 // A size that an operand's type mentions is a parameter.

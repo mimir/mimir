@@ -210,6 +210,13 @@ void ISel::match(const Def* def, Alts& alts) {
 }
 
 const App* ISel::sole(const Def* parent, const Def* def) const {
+    if (auto ex = parent->isa<Extract>()) {
+        auto [tuple, index] = unfuse(ex);
+        auto in_tuple       = tuple == ex->tuple() && Lit::isa(tuple->arity()) && uses(tuple) == 1
+                                ? std::ranges::count(tuple->projs(), def)
+                                : 0;
+        return (index == def) + in_tuple == 1 && uses(def) == 1 ? def->isa<App>() : nullptr;
+    }
     auto app = parent->isa<App>();
     if (!app || !root_of(app) || uses(app->arg()) != 1) return nullptr;
     if (std::ranges::count(app->arg()->projs(), def) != 1) return nullptr;

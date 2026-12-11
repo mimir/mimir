@@ -203,9 +203,13 @@ axm imul3: {s: Nat} → «2; Idx s» → Idx (gpr16 s);
 ///
 /// ### inc, dec
 ///
-/// `inc r` and `dec r`, i.e., `a + 1` and `a - 1` in place.
+/// `inc r`, `dec r`, and `neg r`, i.e., `a + 1`, `a - 1`, and `0 - a` in place.
 ///
-axm (inc, dec): {s: Nat} → Idx s → Idx (gpr s);
+axm (inc, dec, neg): {s: Nat} → Idx s → Idx (gpr s);
+///
+/// `adc r, r/imm`: `adc (f, a, b)` is `a + b` plus the carry flag of `f`.
+///
+axm adc: {s: Nat} → [mach.Flags, Idx s, Idx s] → Idx (gpr s);
 ///
 /// ### Division
 ///

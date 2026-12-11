@@ -20,8 +20,8 @@ let add = core.wrap.add 0;
 let mul = core.wrap.mul 0;
 
 extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
-    let x  = core.conv.u i8 argc;
-    let y  = core.conv.u i16 argc;
+    let x  = core.conv.u 0 i8 argc;
+    let y  = core.conv.u 0 i16 argc;
     ret (m, p) = mem.mslot («16; I8», 0) $ (m, 16);
     ret (m, q) = mem.mslot («8; I16», 0) $ (m, 16);
     ret (m, r) = mem.mslot («8; I32», 0) $ (m, 32);
@@ -29,7 +29,7 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     let m      = mem.store (m, p, (x, 250I8, 120I8, 136I8, 3I8, x, 9I8, 200I8, 1I8, 2I8, 3I8, 4I8, 5I8, 6I8, x, 127I8));
     let m      = mem.store (m, q, (y, 65000I16, 32000I16, 33000I16, 7I16, y, 300I16, 3I16));
     let m      = mem.store (m, r, (argc, 4294967290I32, 2147483640I32, 2147483657I32, 5I32, argc, 70000I32, 9I32));
-    let m      = mem.store (m, o, (core.conv.u i64 argc, 9I64, 1099511627776I64, 3I64));
+    let m      = mem.store (m, o, (core.conv.u 0 i64 argc, 9I64, 1099511627776I64, 3I64));
     let (m, a) = mem.load (m, p);
     let (m, b) = mem.load (m, q);
     let (m, c) = mem.load (m, r);
@@ -48,7 +48,7 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     let c3 = vec.zip (core.sat.sub core.sign.s) (c2, ‹8; 2147483647I32›);
     let c4 = vec.zip (core.sat.sub core.sign.u) (c3, ‹8; 100I32›);
     let m  = mem.store (m, r, c4);
-    let d1 = vec.zip (core.wrap.shl 0) (vec.zip add (d, ‹4; core.conv.u i64 argc›), (1I64, 2I64, core.conv.u i64 (core.bit2.and 0 (argc, 7I32)), 4I64));
+    let d1 = vec.zip (core.wrap.shl 0) (vec.zip add (d, ‹4; core.conv.u 0 i64 argc›), (1I64, 2I64, core.conv.u 0 i64 (core.bit2.and 0 (argc, 7I32)), 4I64));
     let d2 = vec.zip (core.shr.l) (d1, ‹4; 1I64›);
     let m  = mem.store (m, o, d2);
     /// A vector built from scalars and lanes of vectors in registers; the loads only read lanes, so they load scalars.
@@ -56,7 +56,7 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     let (m, h) = mem.load (m, p);
     let (m, k) = mem.load (m, q);
     let (m, l) = mem.load (m, o);
-    let hash = add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (0I32, 31I32), core.conv.u i32 h#0_16), 31I32), core.conv.u i32 h#1_16), 31I32), core.conv.u i32 h#2_16), 31I32), core.conv.u i32 h#3_16), 31I32), core.conv.u i32 h#4_16), 31I32), core.conv.u i32 h#5_16), 31I32), core.conv.u i32 h#6_16), 31I32), core.conv.u i32 h#7_16), 31I32), core.conv.u i32 h#8_16), 31I32), core.conv.u i32 h#9_16), 31I32), core.conv.u i32 h#10_16), 31I32), core.conv.u i32 h#11_16), 31I32), core.conv.u i32 h#12_16), 31I32), core.conv.u i32 h#13_16), 31I32), core.conv.u i32 h#14_16), 31I32), core.conv.u i32 h#15_16), 31I32), core.conv.u i32 k#0_8), 31I32), core.conv.u i32 k#1_8), 31I32), core.conv.u i32 k#2_8), 31I32), core.conv.u i32 k#3_8), 31I32), core.conv.u i32 k#4_8), 31I32), core.conv.u i32 k#5_8), 31I32), core.conv.u i32 k#6_8), 31I32), core.conv.u i32 k#7_8), 31I32), core.conv.u i32 l#0_4), 31I32), core.conv.u i32 l#1_4), 31I32), core.conv.u i32 l#2_4), 31I32), core.conv.u i32 l#3_4), 31I32), e#0_4), 31I32), e#1_4), 31I32), e#2_4), 31I32), e#3_4), 31I32), core.conv.u i32 a3#9_16);
+    let hash = add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (add (mul (0I32, 31I32), core.conv.u 0 i32 h#0_16), 31I32), core.conv.u 0 i32 h#1_16), 31I32), core.conv.u 0 i32 h#2_16), 31I32), core.conv.u 0 i32 h#3_16), 31I32), core.conv.u 0 i32 h#4_16), 31I32), core.conv.u 0 i32 h#5_16), 31I32), core.conv.u 0 i32 h#6_16), 31I32), core.conv.u 0 i32 h#7_16), 31I32), core.conv.u 0 i32 h#8_16), 31I32), core.conv.u 0 i32 h#9_16), 31I32), core.conv.u 0 i32 h#10_16), 31I32), core.conv.u 0 i32 h#11_16), 31I32), core.conv.u 0 i32 h#12_16), 31I32), core.conv.u 0 i32 h#13_16), 31I32), core.conv.u 0 i32 h#14_16), 31I32), core.conv.u 0 i32 h#15_16), 31I32), core.conv.u 0 i32 k#0_8), 31I32), core.conv.u 0 i32 k#1_8), 31I32), core.conv.u 0 i32 k#2_8), 31I32), core.conv.u 0 i32 k#3_8), 31I32), core.conv.u 0 i32 k#4_8), 31I32), core.conv.u 0 i32 k#5_8), 31I32), core.conv.u 0 i32 k#6_8), 31I32), core.conv.u 0 i32 k#7_8), 31I32), core.conv.u 0 i32 l#0_4), 31I32), core.conv.u 0 i32 l#1_4), 31I32), core.conv.u 0 i32 l#2_4), 31I32), core.conv.u 0 i32 l#3_4), 31I32), e#0_4), 31I32), e#1_4), 31I32), e#2_4), 31I32), e#3_4), 31I32), core.conv.u 0 i32 a3#9_16);
     return (m, core.bit2.xor 0 (hash, core.shr.l (hash, 16I32)));
 
 // ARM-DAG: uqadd v{{[0-9]+}}.16b

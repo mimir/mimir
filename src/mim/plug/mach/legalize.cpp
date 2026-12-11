@@ -107,11 +107,17 @@ const Def* Legalize::val(const Def* def) {
     return res;
 }
 
-/// A `conv.u` into an odd `Idx` only retypes its operand; the value is in range of the destination by construction.
-/// Into any other size it truncates, which an index still needs.
+/// A `conv.u` into a dynamic `Idx n` only retypes its operand, as does one into an odd `n` whose operand fits.
 const Def* Legalize::index(const Def* i) {
-    if (auto conv = Axm::isa(core::conv::u, i))
-        if (!Idx::isa_lit(i->type()) || core::isa_odd_idx(i->type())) return rewrite(conv->arg());
+    if (auto conv = Axm::isa(core::conv::u, i)) {
+        auto x = conv->arg();
+        if (!Idx::isa_lit(i->type())) return rewrite(x);
+        if (auto n = core::isa_odd_idx(i->type())) {
+            if (core::conv_fits(conv, core::Mode::nuw, *n)) return rewrite(x);
+            auto y = core::zext(new_world(), rewrite(x));
+            return new_world().call(core::divnz::urem, Defs{y, new_world().lit_i64(u64(*n))});
+        }
+    }
     return rewrite(i);
 }
 
@@ -203,7 +209,7 @@ const Def* Legalize::bool_of(const Def* chunk, u64 j) {
     auto& w      = new_world();
     auto b       = w.call<pbits>(chunk);
     auto shifted = j == 0 ? b : w.call(core::shr::l, Defs{b, w.lit(b->type(), j)});
-    return w.call(core::conv::u, w.lit_nat(2), shifted);
+    return w.call(core::conv::u, core::Mode::none, w.lit_nat(2), shifted);
 }
 
 DefVec Legalize::bools(const Def* p) {
@@ -290,8 +296,9 @@ const Def* Legalize::repred(u64 bits, u64 m, u64 first, Defs srcs, u64 start) {
 }
 
 const Def* Legalize::bits(const Def* v, const Def* s) {
-    auto& w  = new_world();
-    auto to  = [&](const Def* x) { return x->type() == w.type_idx(s) ? x : w.call(core::conv::u, s, x); };
+    auto& w = new_world();
+    auto to
+        = [&](const Def* x) { return x->type() == w.type_idx(s) ? x : w.call(core::conv::u, core::Mode::none, s, x); };
     auto pcs = pchunks(v->type());
     if (pcs && pcs->size() == 1) return to(w.call<pbits>(v));
     auto cs        = pcs.value_or(fe::Vector<u64>(size_t(Lit::as(v->type()->arity())), 1));
@@ -397,8 +404,8 @@ const Def* Legalize::mulrem(const App* mr) {
     auto d      = Lit::isa<u64>(mr->decurry()->arg());
     auto [a, b] = mr->args<2>([this](const Def* x) { return core::zext(new_world(), rewrite(x)); });
     if (!d || *d == 0) mr->blame("native backend: `core.mulrem` needs a literal, non-zero modulus").bail();
-    auto rem = [&](const Def* x) { return w.call<core::rem>(w.lit_nat(*d), x); };
-    auto res = [&](const Def* x) { return w.call(core::conv::u, rewrite(Idx::isa(mr->type())), x); };
+    auto rem = [&](const Def* x) { return w.call(core::divnz::urem, Defs{x, w.lit_i64(*d)}); };
+    auto res = [&](const Def* x) { return w.call(core::conv::u, core::Mode::nuw, rewrite(Idx::isa(mr->type())), x); };
 
     // Operands below 2^32 multiply without overflow.
     if (*d <= (u64(1) << 32)) return res(rem(w.call(core::wrap::mul, core::Mode::none, Defs{rem(a), rem(b)})));
@@ -414,10 +421,14 @@ const Def* Legalize::mulrem(const App* mr) {
     const Def* r = w.lit_i64(0);
     for (int k = 63; k >= 0; --k) {
         r        = add(r, r);
-        auto bit = w.call(core::conv::u, w.lit_nat(2), w.call(core::shr::l, Defs{b, w.lit_i64(k)}));
+        auto bit = w.call(core::conv::u, core::Mode::none, w.lit_nat(2), w.call(core::shr::l, Defs{b, w.lit_i64(k)}));
         r        = w.select(bit, add(r, a), r);
     }
     return res(r);
+}
+
+const Def* Legalize::guard_div(core::divnz id, const Def* a, const Def* b) {
+    return guards_div(b) ? core::guard_div(new_world(), id, a, b) : new_world().call(id, Defs{a, b});
 }
 
 const Def* Legalize::select_tree(DefVec level, const Def* i) {
@@ -425,7 +436,7 @@ const Def* Legalize::select_tree(DefVec level, const Def* i) {
     auto j  = core::zext(w, index(i));
     for (u64 b = 0; level.size() > 1; ++b) {
         auto shifted = b == 0 ? j : w.call(core::shr::l, Defs{j, w.lit_i64(b)});
-        auto bit     = w.call(core::conv::u, w.lit_nat(2), shifted);
+        auto bit     = w.call(core::conv::u, core::Mode::none, w.lit_nat(2), shifted);
         // An index beyond the array is undefined, so a missing partner is the leaf itself.
         level = DefVec((level.size() + 1) / 2, [&](size_t k) {
             auto x = level[2 * k];
@@ -476,7 +487,8 @@ const Def* Legalize::rewrite_imm_Extract(const Extract* ex) {
         if (auto p = rewrite(ex->tuple()); pchunks(p->type())) {
             if (auto i = Lit::isa<u64>(ex->index())) return bool_lane(p, *i);
             auto i = core::zext(w, index(ex->index()));
-            return w.call(core::conv::u, w.lit_nat(2), w.call(core::shr::l, Defs{bits(p, w.lit_nat(1_n << 64)), i}));
+            return w.call(core::conv::u, core::Mode::none, w.lit_nat(2),
+                          w.call(core::shr::l, Defs{bits(p, w.lit_nat(1_n << 64)), i}));
         }
     // A select of `Nat`s is a value, so its literals become `I64`.
     if (auto tuple = ex->tuple()->isa<Tuple>(); tuple && ex->type()->isa<Nat>() && !Lit::isa(ex->index())) {
@@ -599,14 +611,15 @@ const Def* Legalize::desat(const Def* blame, core::sat id, bool sign, const Def*
             if (bw == 64) blame->blame("native backend: no saturating `{}` on `{}`", blame, type).bail();
             auto D    = w.lit_nat(Idx::bitwidth2size(2 * bw));
             auto conv = sign ? core::conv::s : core::conv::u;
-            auto r    = w.call(core::wrap::mul, core::Mode::none, Defs{w.call(conv, D, x), w.call(conv, D, y)});
+            auto ext  = [&](const Def* v) { return w.call(conv, core::Mode::none, D, v); };
+            auto r    = w.call(core::wrap::mul, core::Mode::none, Defs{ext(x), ext(y)});
             auto t    = r->type();
             auto lo   = sign ? w.lit(t, Idx::bitwidth2size(2 * bw) - (smax + 1)) : nullptr;
             auto hi   = w.lit(t, sign ? smax : umax);
             auto cmp  = sign ? core::icmp::sg : core::icmp::ug;
             r         = w.select(w.call(cmp, Defs{r, hi}), hi, r);
             if (sign) r = w.select(w.call(core::icmp::sl, Defs{r, lo}), lo, r);
-            return w.call(core::conv::u, s, r);
+            return w.call(core::conv::u, core::Mode::nuw, s, r);
         }
         case core::sat::shl: {
             if (n) return lanes();
@@ -716,7 +729,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
             auto x = rewrite(un->arg());
             return w.tuple(DefVec(*n, [&](size_t j) {
                 auto shifted = j == 0 ? x : w.call(core::shr::l, Defs{x, w.lit(x->type(), j)});
-                return w.call(core::conv::u, w.lit_nat(2), shifted);
+                return w.call(core::conv::u, core::Mode::none, w.lit_nat(2), shifted);
             }));
         }
 
@@ -743,6 +756,14 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         auto min  = ex.id() == core::extrema::smin || ex.id() == core::extrema::umin;
         auto lt   = w.call(less, Defs{x, y});
         return min ? w.select(lt, x, y) : w.select(lt, y, x);
+    }
+
+    // Nor an absolute value.
+    if (auto abs = Axm::isa<core::abs>(app); abs && target_ && Idx::isa(app->type())) {
+        auto x = rewrite(abs->arg());
+        auto t = x->type();
+        return w.select(w.call(core::icmp::sl, Defs{x, w.lit(t, 0)}),
+                        w.call(core::wrap::sub, core::Mode::none, Defs{w.lit(t, 0), x}), x);
     }
 
     if (auto sat = Axm::isa<core::sat>(app); sat && target_) {
@@ -802,9 +823,10 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
 
     if (auto nat = Axm::isa<core::nat>(app); nat && is_value(nat->arg())) {
         auto [a, b] = nat->args<2>([this](const Def* def) { return val(def); });
-        auto div    = [&](core::div op) {
-            auto m = w.bot(w.call<core::M>(w.lit_nat_0()));
-            return w.call(op, Defs{m, w.tuple({a, b})})->proj(2, 1);
+        // `Nat` divides by zero into `0` and its remainder into `a`, which a backend whose division yields that folds.
+        auto div = [&](core::divnz op, const Def* by0) -> const Def* {
+            if (auto lb = Lit::isa(b)) return *lb == 0 ? by0 : w.call(op, Defs{a, b});
+            return w.select(w.call(core::icmp::e, Defs{b, w.lit_i64(0)}), by0, guard_div(op, a, b));
         };
         switch (nat.id()) {
             case core::nat::add: return w.call(core::wrap::add, core::Mode::none, Defs{a, b});
@@ -813,8 +835,8 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
                 auto diff = w.call(core::wrap::sub, core::Mode::none, Defs{a, b});
                 return w.extract(w.tuple({diff, w.lit_i64(0)}), w.call(core::icmp::ul, Defs{a, b}));
             }
-            case core::nat::div: return div(core::div::udiv);
-            case core::nat::rem: return div(core::div::urem);
+            case core::nat::div: return div(core::divnz::udiv, w.lit_i64(0));
+            case core::nat::rem: return div(core::divnz::urem, a);
         }
     }
 
@@ -824,11 +846,23 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
     }
 
     if (auto idx = Axm::isa<core::idx>(app); idx && is_value(idx->arg()))
-        return w.call(core::conv::u, rewrite(Idx::isa(idx->type())), val(idx->arg()));
+        return w.call(core::conv::u, core::Mode::none, rewrite(Idx::isa(idx->type())), val(idx->arg()));
 
     if (auto i2n = Axm::isa<core::idx2nat>(app)) return core::zext(w, rewrite(i2n->arg()));
 
     if (auto mr = Axm::isa<core::mulrem>(app); mr && target_) return mulrem(mr);
+
+    if (auto div = Axm::isa<core::divnz>(app); div && Idx::isa(app->type())) {
+        auto [a, b] = div->args<2>([this](const Def* x) { return rewrite(x); });
+        return guard_div(div.id(), a, b);
+    }
+
+    // Without a trap, a division needs no place in the memory order.
+    if (auto div = Axm::isa<core::div>(app); div && target_ && !target_->traps_div()) {
+        auto [m, ab] = div->args<2>();
+        auto [a, b]  = ab->projs<2>([this](const Def* x) { return rewrite(x); });
+        return w.tuple({rewrite(m), w.call(core::nontrapping(div.id()), Defs{a, b})});
+    }
 
     if (auto cast = Axm::isa<core::bitcast>(app)) {
         auto type = rewrite(cast->type());

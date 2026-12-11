@@ -19,7 +19,7 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.
     where
         con for_body (i: I32, acc: [I32, I64], continue: Cn [[I32, I64]]) =
             let a: I32 = i + acc#ff;
-            let b: I64 = core.conv.u i64 i + acc#tt;
+            let b: I64 = core.conv.u 0 i64 i + acc#tt;
             continue (a, b);
         con for_exit (acc: [I32, I64]) = return (m, acc#tt);
     end;

@@ -102,8 +102,9 @@ axm (vshl, vshr, vsar): {n s: Nat} → [«n; Idx s», Idx s] → «n; Idx s»;
 ///
 /// Places the pure instruction `f x` on the `mem.M 0` chain right after `m`: `let (m, y) = mach.sched x86.add m (a, b)`.
 /// The chain token makes each placement a distinct Def, so copies, spills, and reloads at different points never merge.
+/// A placement right after the same one is that one, so a quotient and a remainder that a trapping division keeps in order share it.
 ///
-axm sched: {D C: *} → (D → C) → mem.M 0 → D → [mem.M 0, C];
+axm sched: {D C: *} → (D → C) → mem.M 0 → D → [mem.M 0, C], normalize_sched;
 ///
 /// ### flagged
 ///

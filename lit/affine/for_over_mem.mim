@@ -18,12 +18,12 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
         con for_body (i: I32, (m: mem.M 0, acc_a acc_b: I32), continue: Cn [mem.M 0, I32, I32]) =
             let a   = i + acc_a;
             let b   = i - acc_b;
-            let lea = mem.lea (ptr, core.conv.u n i);
+            let lea = mem.lea (ptr, core.conv.u 0 n i);
             let m = mem.store (m, lea, a);
             continue (m, a, b);
 
         con for_exit (m: mem.M 0, _: I32, _: I32) =
-            let lea = mem.lea (ptr, core.conv.u n (argc - 4I32));
+            let lea = mem.lea (ptr, core.conv.u 0 n (argc - 4I32));
             return (mem.load (m, lea));
     end;
 

@@ -11,14 +11,14 @@ use core.ops.u.w;
 
 /// `g` would overwrite `f`, which the `xor` still needs, so it is a `leal`.
 extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
-    let a = core.conv.u i64 argc * 3I64;
+    let a = core.conv.u 0 i64 argc * 3I64;
     let b = a + 1I64;
     let c = argc * 5I32;
     let d = c - 1I32;
     let e = core.wrap.sub core.mode.nsw (argc * 7I32, 1I32);
     let f = argc * 9I32;
     let g = f + 1I32;
-    let x = core.bit2.xor 0 (core.bit2.xor 0 (core.conv.u i32 b, d), core.bit2.xor 0 (e, core.bit2.xor 0 (g, f)));
+    let x = core.bit2.xor 0 (core.bit2.xor 0 (core.conv.u 0 i32 b, d), core.bit2.xor 0 (e, core.bit2.xor 0 (g, f)));
     return (m, x);
 
 // CHECK-DAG: incq {{%[a-z0-9]+}}

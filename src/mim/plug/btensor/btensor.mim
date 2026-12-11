@@ -380,7 +380,7 @@ anx lam mr_nest (ro rr: Nat, Sr: «ro + rr; Nat», To U: *) (s: Sched)
         // row per output row, fold whole rows in lockstep, then write the row back cell by cell.
         con vectorized (m: mem.M 0, u: U, done: Cn [mem.M 0, U])@tt =
             let Sv = Sr#(core.idx 0 r vd);
-            let vi_of = lm (pref: «r; I32»): Idx Sv = core.conv.u Sv (pref#(core.idx 0 r vd));
+            let vi_of = lm (pref: «r; I32»): Idx Sv = core.conv.u core.mode.nuw Sv (pref#(core.idx 0 r vd));
             let (m, row) = buffer.alloc (1, Sv, To) m;
             con done_row (m: mem.M 0, u: U) =
                 let m = buffer.free (1, Sv, To) (m, row);
@@ -425,7 +425,7 @@ anx lam mr_nest (ro rr: Nat, Sr: «ro + rr; Nat», To U: *) (s: Sched)
             let Sv = Sr#(core.idx 0 r sd_c);
             let Np = Sp * Sv;
             let vi_of = lm (pref: «r; I32»): Idx Np =
-                core.conv.u Np (core.wrap.add 0
+                core.conv.u core.mode.nuw Np (core.wrap.add 0
                     (core.wrap.mul 0 (pref#(core.idx 0 r pd_c), core.bitcast I32 Sv),
                      pref#(core.idx 0 r sd_c)));
             let (m, panel) = buffer.alloc (1, Np, To) m;
@@ -489,7 +489,7 @@ anx lam mr_nest (ro rr: Nat, Sr: «ro + rr; Nat», To U: *) (s: Sched)
                 core.wrap.add 0 (core.wrap.mul 0 (acc, core.bitcast I32 (Sr_rv#(core.idx 0 r d))),
                                   pref#(core.idx 0 r d));
             let bi_of = lm (pref: «r; I32»): Idx Sb =
-                core.conv.u Sb (vec.fold.r @(I32, Nat) @rv_j (rv_lin pref) (rv_ds, 0I32));
+                core.conv.u core.mode.nuw Sb (vec.fold.r @(I32, Nat) @rv_j (rv_lin pref) (rv_ds, 0I32));
             let (m, panel) = buffer.alloc (1, Sb, To) m;
             con done_panel (m: mem.M 0, u: U) =
                 let m = buffer.free (1, Sb, To) (m, panel);
@@ -543,11 +543,11 @@ priv anx lam map_reduce_post_impl {nis nps: Nat}
     // Explicit runtime parameters keep upstream memory expressions outside the loop builders.
     fun run (m: mem.M 0, dst: Output)@tt: [mem.M 0, Output] =
         con cell (m: mem.M 0, acc: To, ivs: «Rn; I32», k: Cn [mem.M 0, To])@tt =
-            let indices = ‹d: Rn; core.conv.u (Sr#d) (ivs#d)›;
+            let indices = ‹d: Rn; core.conv.u core.mode.nuw (Sr#d) (ivs#d)›;
             con combine (m: mem.M 0, values: «i: nis; Tis#i»)@tt = f ((m, acc, values), k);
             read_inputs ((m, indices), combine);
         con wb (m: mem.M 0, output: Output, acc: To, ivs: «Rn; I32», k: Cn [mem.M 0, Output])@tt =
-            let indices = ‹d: Rn; core.conv.u (Sr#d) (ivs#d, 0I32)#(Ro <= core.bitcast Nat d)›;
+            let indices = ‹d: Rn; core.conv.u core.mode.nuw (Sr#d) (ivs#d, 0I32)#(Ro <= core.bitcast Nat d)›;
             let (m, coords) = affine.map @(Ro, Rn) @(Sr, So) map_out indices @0 m;
             con write (m: mem.M 0, value: Tp)@tt =
                 con written (m: mem.M 0)@tt = k (m, output);

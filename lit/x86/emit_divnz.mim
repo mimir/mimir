@@ -1,0 +1,25 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: %FileCheck %s < %t.s
+// RUN: clang %t.s -o %t
+// RUN: %t ; test $? -eq 0
+// RUN: %t 1 ; test $? -eq 28
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 0
+// RUN: %t.ll.exe 1 ; test $? -eq 28
+plugin core;
+plugin mem;
+
+/// `div` traps on `0`, which `core.divnz` makes ⊥, so `cmp $1` and `adc $0` turn a divisor of `0` into `1`.
+// CHECK-LABEL: quot:
+// CHECK: cmpl $1, [[Y:%[a-z0-9]+]]
+// CHECK-NEXT: adcl $0, [[Y]]
+// CHECK: divl [[Y]]
+extern con quot (m: mem.M 0, x y: I32, return: Cn [mem.M 0, I32]) = return (m, core.divnz.udiv (x, y));
+
+/// The quotient is speculated, but its ⊥ is discarded where the divisor is `0`.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let y = core.wrap.sub 0 (argc, 1I32);
+    let q = core.divnz.udiv (core.wrap.mul 0 (argc, 14I32), y);
+    return (m, core.select (core.icmp.e (y, 0I32), 0I32, q));

@@ -10,7 +10,7 @@ extern con print_i32 [m: mem.M 0, val: I32, return: Cn [mem.M 0]];
 
 con init (m: mem.M 0, arr: mem.Ptr («4; I32», 0), return: Cn [mem.M 0]) =
     con loop_body (m: mem.M 0, i: I32, continue: Cn mem.M 0) =
-        let lea = mem.lea (arr, core.conv.u 4 (core.rem 4 i));
+        let lea = mem.lea (arr, core.bitcast (Idx 4) i);
         continue(mem.store (m, lea, i));
 
     con loop_head (m: mem.M 0, i: I32) =
@@ -35,9 +35,9 @@ con outer (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) =
     let mem_assign_pb_anchor = mem.store (alloc_pb_mem, lea_pb, finish_pb_trace);
 
     con loop_body (m: mem.M 0, i: I32, continue: Cn mem.M 0) =
-        let a_lea = mem.lea (a_arr, core.conv.u 4 (core.rem 4 i));
-        let b_lea = mem.lea (b_arr, core.conv.u 4 (core.rem 4 i));
-        let c_lea = mem.lea (c_arr, core.conv.u 4 (core.rem 4 i));
+        let a_lea = mem.lea (a_arr, core.bitcast (Idx 4) i);
+        let b_lea = mem.lea (b_arr, core.bitcast (Idx 4) i);
+        let c_lea = mem.lea (c_arr, core.bitcast (Idx 4) i);
 
         let (a_load_mem, a_val) = mem.load (m, a_lea);
         let (b_load_mem, b_val) = mem.load (a_load_mem, a_lea);
@@ -47,9 +47,9 @@ con outer (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) =
         let c_store_mem = mem.store (b_load_mem, c_lea, prod);
 
         con pb (m: mem.M 0, return: Cn mem.M 0) =
-            let ad_lea = mem.lea (ad_arr, core.conv.u 4 (core.rem 4 i));
-            let bd_lea = mem.lea (bd_arr, core.conv.u 4 (core.rem 4 i));
-            let cd_lea = mem.lea (cd_arr, core.conv.u 4 (core.rem 4 i));
+            let ad_lea = mem.lea (ad_arr, core.bitcast (Idx 4) i);
+            let bd_lea = mem.lea (bd_arr, core.bitcast (Idx 4) i);
+            let cd_lea = mem.lea (cd_arr, core.bitcast (Idx 4) i);
 
             let (cd_load_mem, cd_val) = mem.load (m, cd_lea);
             let cd_store_mem = mem.store (cd_load_mem, cd_lea, 0I32);

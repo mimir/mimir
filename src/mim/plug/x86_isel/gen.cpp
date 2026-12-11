@@ -109,7 +109,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     if (base == Annex::Base<x86::add3> || base == Annex::Base<x86::fmov>) return of("rm", res_w);
     if (base == Annex::Base<x86::mov> || base == Annex::Base<x86::imul3>) return of("ri", res_w);
     if (base == Annex::Base<x86::zero> || base == Annex::Base<x86::inc> || base == Annex::Base<x86::dec>
-        || base == Annex::Base<x86::kmovr>)
+        || base == Annex::Base<x86::neg> || base == Annex::Base<x86::kmovr>)
         return of("rr", width(insn->arg()->type()));
     if (base == Annex::Base<x86::fsqrt> || base == Annex::Base<x86::fabs>) return on("rr", insn->arg()->type());
     if (base == Annex::Base<x86::cc>) return of("rr", 8);
@@ -144,6 +144,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     if (base == Annex::Base<x86::vmovd>) return on("rrx", res_t);
     if (base == Annex::Base<x86::vlane0>) return on("rrx", insn->arg()->type());
     if (base == Annex::Base<x86::cmovcc> || base == Annex::Base<x86::fsel>) return of("rr", res_w);
+    if (base == Annex::Base<x86::adc>) return either(base, "rr", "ri", res_w, insn->arg(3, 2));
     // Comparisons and divisions are as wide as their operands.
     auto [a, b] = insn->args<2>();
     if (base == Annex::Base<x86::pcmpeq> || base == Annex::Base<x86::pcmpgt>) return on("rr", a->type());

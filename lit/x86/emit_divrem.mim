@@ -1,0 +1,21 @@
+// RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s --implicit-check-not=div
+
+plugin core;
+plugin mem;
+
+/// A quotient and a remainder of the same `core.div` operands, side by side on the memory chain, share one `div`, in either order.
+extern con qr (m: mem.M 0, x y: I32, return: Cn [mem.M 0, I32]) =
+    let (m, q) = core.div.udiv (m, (x, y));
+    let (m, r) = core.div.urem (m, (x, y));
+    return (m, core.wrap.add 0 (q, r));
+extern con rq (m: mem.M 0, x y: I64, return: Cn [mem.M 0, I64]) =
+    let (m, r) = core.div.srem (m, (x, y));
+    let (m, q) = core.div.sdiv (m, (x, y));
+    return (m, core.wrap.mul 0 (q, r));
+extern con qr8 (m: mem.M 0, x y: I8, return: Cn [mem.M 0, I8]) =
+    let (m, q) = core.div.udiv (m, (x, y));
+    let (m, r) = core.div.urem (m, (x, y));
+    return (m, core.wrap.add 0 (q, r));
+// CHECK-DAG: divl
+// CHECK-DAG: divl
+// CHECK-DAG: idivq
