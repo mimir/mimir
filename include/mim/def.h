@@ -385,6 +385,7 @@ public:
     ///
     /// MimIR assumes that a mutable is *final*, when its last operand is set.
     /// Then, Def::check() will be invoked.
+    /// Once Def::is_sealed(), ops and type are final, except that a mutable type may become its immutabilized twin.
     ///@{
     /// Yields `true` if empty or the last op is set.
     bool is_set() const {
@@ -394,6 +395,8 @@ public:
                && "the last operand is set but others in front of it aren't");
         return result;
     }
+    /// Is this a set mutable other than a Hole, none of whose Def::deps has a Hole?
+    bool is_sealed() const;
     Def* set(size_t i, const Def*); ///< Successively set from left to right.
     Def* set(Defs ops);             ///< Set @p ops all at once (no Def::unset necessary beforehand).
     Def* unset();                   ///< Unsets all Def::ops; works even, if not set at all or only partially set.

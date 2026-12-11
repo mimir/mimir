@@ -166,7 +166,13 @@ Def* Def::finalize() {
     return this;
 }
 
+bool Def::is_sealed() const {
+    if (!isa_mut() || mut_node() == MutNode::Hole || !is_set()) return false;
+    return std::ranges::none_of(deps(), [](const Def* dep) { return dep->has_hole(); });
+}
+
 Def* Def::set(Defs ops) {
+    assert(!is_sealed() && "a sealed mutable is final");
     watch();
     invalidate();
 
@@ -197,12 +203,17 @@ Def* Def::set(size_t i, const Def* def) {
 }
 
 Def* Def::set_type(const Def* type) {
+    assert((!is_sealed()
+            || (type_->isa_mut() && !type->isa_mut() && type->node() == type_->node()
+                && std::ranges::equal(type->ops(), type_->ops())))
+           && "a sealed mutable only trades its mutable type for its immutabilized twin");
     invalidate();
     type_ = type;
     return this;
 }
 
 Def* Def::unset() {
+    assert(!is_sealed() && "a sealed mutable is final");
     invalidate();
 #ifndef NDEBUG
     curr_op_ = 0;

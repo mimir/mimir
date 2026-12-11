@@ -22,7 +22,8 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - `World::annex(flags)` throws when the plugin is not loaded; `World::reduce(var, arg, i)` must not guard on the whole mutable being set, since the frontend projects out of a mutable it is still filling.
 - Don't mutate a mutable in place (`unset()`, re-`set()`): set it once while building it, to tie the knot for its Var and recursion, and build a new one for a changed body.
   This keeps the door open for hash-consing mutables; a phase rewrites with `RWPhase`, and a per-function step builds a new version (see `plug/mach/AGENTS.md`).
-  The frontend, `Hole`s (zonking), and the core library still mutate in place; don't add more.
+  Debug builds assert that a `Def::is_sealed()` mutable (set, not a Hole, no dep with a Hole) is final; the only exception is trading a mutable type for its immutabilized twin (`LamDecl::emit_body`).
+  Only zonking (`Zonker::rewire_mut`, `Hole::find`, `Check::check(Seq*, …)`) and hole rewriting in `LamDecl::emit_body` still mutate in place, all before sealing; don't add more.
 
 ## Rules (`rule.h`, `rule.cpp`)
 

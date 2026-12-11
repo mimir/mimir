@@ -1096,13 +1096,8 @@ void LamDecl::emit_body(Emitter& e) const {
         if (auto cod = pi->codom(); cod && cod->has_hole()) pi->set(pi->dom(), rw.rewrite(cod));
     }
 
-    for (auto dom : doms() | std::views::reverse) {
-        if (auto imm = dom->pi_->immutabilize()) {
-            auto f = dom->lam_->filter();
-            auto b = dom->lam_->body();
-            dom->lam_->unset()->set_type(imm)->as<Lam>()->set(f, b);
-        }
-    }
+    for (auto dom : doms() | std::views::reverse)
+        if (auto imm = dom->pi_->immutabilize()) dom->lam_->set_type(imm);
 
     if (is_extern()) {
         auto lam = doms().front()->lam_;

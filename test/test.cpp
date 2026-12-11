@@ -380,7 +380,7 @@ TEST_CASE("free vars: fixed point") {
     // con a(cond) = b ();
     // con b() = branch (cond, t, f);
     // con t() = n vt;
-    // con f() = n vf;
+    // con f() = n ?;
     auto a  = w.mut_con(Bool)->set("a");
     auto b  = w.mut_con(Defs{})->set("b");
     auto f  = w.mut_con(Defs{})->set("f");
@@ -396,16 +396,17 @@ TEST_CASE("free vars: fixed point") {
     a->app(false, b, Defs{});
     b->branch(false, cond, t, f);
     t->app(false, n, vt);
-    f->app(false, n, vf);
+    auto hole = w.mut_hole(Nat);
+    f->app(false, n, hole);
 
     auto vt_vf      = w.vars().create({vt, vf});
     auto cond_vt    = w.vars().create({vt, cond});
     auto cond_vt_vf = w.vars().insert(vt_vf, cond);
 
-    CHECK(a->free_vars() == vt_vf);
-    CHECK(b->free_vars() == cond_vt_vf);
+    CHECK(a->free_vars() == Vars(vt));
+    CHECK(b->free_vars() == cond_vt);
     CHECK(t->free_vars() == Vars(vt));
-    CHECK(f->free_vars() == Vars(vf));
+    CHECK(f->free_vars() == Vars());
 
     auto mark = a->mark();
     CHECK(b->mark() == mark);
@@ -413,8 +414,8 @@ TEST_CASE("free vars: fixed point") {
     CHECK(t->mark() == mark);
     CHECK(n->mark() == mark);
 
-    // invalidate f by killing its FVs: con f(y) = n 23;
-    f->unset()->app(false, n, w.lit_nat(23));
+    // A sealed mutable is final, so only resolving a Hole invalidates: con f() = n vf;
+    hole->set(vf);
 
     CHECK(a->mark() == 0);
     CHECK(b->mark() == 0);
@@ -422,10 +423,10 @@ TEST_CASE("free vars: fixed point") {
     CHECK(t->mark() == mark);
     CHECK(n->mark() == mark);
 
-    CHECK(a->free_vars() == Vars(vt));
-    CHECK(b->free_vars() == cond_vt);
+    CHECK(a->free_vars() == vt_vf);
+    CHECK(b->free_vars() == cond_vt_vf);
     CHECK(t->free_vars() == Vars(vt));
-    CHECK(f->free_vars() == Vars());
+    CHECK(f->free_vars() == Vars(vf));
 
     CHECK(a->mark() == mark + 2);
     CHECK(b->mark() == mark + 2);
@@ -474,7 +475,9 @@ TEST_CASE("free vars: SSA without dominance, Table 1") {
     bi->app(false, hj, i1);
     bj->app(false, hj, j2);
     xi->app(false, ret, i1);
-    xj->app(false, hi, j2);
+    // xj's argument stays open, since only resolving a Hole may invalidate a cache.
+    auto hole = w.mut_hole(nat);
+    xj->app(false, hi, hole);
 
     CHECK(f_->mark() == 0);
     CHECK(hi->mark() == 0);
@@ -510,9 +513,9 @@ TEST_CASE("free vars: SSA without dominance, Table 1") {
     CHECK(bi->free_vars() == vf_i1);
     CHECK(bj->free_vars() == vf_j1);
     CHECK(xi->free_vars() == vf_i1);
-    CHECK(xj->free_vars() == vf_j1);
+    CHECK(xj->free_vars() == Vars(vf));
 
-    xj->unset();
+    hole->set(i2);
     CHECK(w.curr_run() == run + 6);
     CHECK(f_->mark() == 0);
     CHECK(hi->mark() == 0);
@@ -523,7 +526,6 @@ TEST_CASE("free vars: SSA without dominance, Table 1") {
     CHECK(xi->mark() == run + 2);
     CHECK(xi->free_vars() == vf_i1);
 
-    xj->app(false, hi, i2);
     f_->free_vars();
     CHECK(w.curr_run() == run + 10);
     CHECK(f_->mark() == run + 10);
