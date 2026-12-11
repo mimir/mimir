@@ -504,7 +504,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         if (w <= 32 || rs != rd) print(opcode(id, "rr", w), {rd, rs});
     } else if (id == Annex::Base<lea>) {
         print(opcode(id, "rm", 64), {def_reg(res), addr(x)});
-    } else if (id == Annex::Base<inc> || id == Annex::Base<dec>) {
+    } else if (id == Annex::Base<inc> || id == Annex::Base<dec> || id == Annex::Base<neg>) {
         auto dst = def_reg(res);
         assert(use_reg(x) == dst);
         print(opcode(id, "rr", width(res->type())), {dst, dst});

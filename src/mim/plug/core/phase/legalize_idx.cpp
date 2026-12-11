@@ -141,10 +141,8 @@ const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
 
     if (auto op = Axm::isa<conv>(app); op && op.id() == conv::u) {
         if (auto d = odd(app->type())) {
-            auto x   = op->arg();
-            auto src = Idx::isa_lit(x->type());
-            if (has_flag(conv_mode(op), Mode::nuw) || (src && *src != 0 && *src <= *d))
-                return narrow(w, *d, rewrite(x));
+            auto x = op->arg();
+            if (conv_fits(op, Mode::nuw, *d)) return narrow(w, *d, rewrite(x));
             return narrow(w, *d, mod_u(w, *d, zx(x)));
         }
     }
@@ -190,8 +188,7 @@ const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
         auto mode = conv_mode(op);
         if (auto d = odd(app->type())) {
             auto src = odd(x->type());
-            auto ls  = Idx::isa_lit(x->type());
-            auto fit = has_flag(mode, Mode::nsw) || (ls && *ls != 0 && *ls <= *d);
+            auto fit = conv_fits(op, Mode::nsw, *d);
             // A negative value of `Idx src` that fits moves by `d - src` at once.
             if (src && fit) {
                 auto z   = zx(x);

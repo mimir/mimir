@@ -18,4 +18,5 @@
 - Plugin-local free functions (e.g. `reg_phases`) must be `static`: `MIM_STATIC_PLUGINS` links all plugins into one binary.
 - Cross-plugin symbol lookup goes through `Plugin::syms` (`PluginSym`), not `dlsym`.
 - Layout decisions (sizes, niches) are the backend's call; keep them symbolic in the IR until late.
+- As a rule of thumb, prefer a normalizer over an isel rule: a canonical form settled at construction serves every backend and `ll` at once, and the rules then match only that form.
 - A normalizer puts a literal operand right: a commutative one orders its operands with `Def::commute`, a comparison swaps a literal left operand under the converse predicate, and `reassociate` pulls literals outward to the right; the native backends' rules rely on this and have no swapped forms.

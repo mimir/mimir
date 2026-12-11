@@ -126,6 +126,7 @@ pub mod facts
         (arm.cmp,  "ri", ("SUBSWri", "SUBSWri", "SUBSWri", "SUBSXri")),
         (arm.cc.eq,   "rr", ("CSINCWr", "",       "",       "")),
         (arm.csel.eq, "rr", ("CSELWr",  "CSELWr", "CSELWr", "CSELXr")),
+        (arm.cneg.eq, "rr", ("CSNEGWr", "CSNEGWr", "CSNEGWr", "CSNEGXr")),
         (arm.load,  "rm",  ("LDRBBui",  "LDRHHui",  "LDRWui",  "LDRXui")),
         (arm.load,  "rmu", ("LDURBBi",  "LDURHHi",  "LDURWi",  "LDURXi")),
         (arm.load,  "rmx", ("LDRBBroX", "LDRHHroX", "LDRWroX", "LDRXroX")),
@@ -377,19 +378,18 @@ rule madd {s: Nat} (m n: Nat, a b c: Idx s): core.wrap.add m (core.wrap.mul n (a
 /// ### Division
 ///
 /// `udiv`/`sdiv` yield the quotient only; a remainder is a `mul` and a `sub` around them.
-/// Neither traps, so core.div and core.divnz are the same to them, and `mach.legalize` guards no divisor.
+/// Neither traps, so `mach.legalize` turns core.div into core.divnz and guards no divisor.
+/// A quotient by `0` is `0` and a remainder `a`, which is what `mach.legalize` selects for `Nat`.
 ///
-let MDiv = {s a: Nat} → [mem.M a, «2; Idx s»] → [mem.M a, Idx s];
 let Insn = {s: Nat} → «2; Idx s» → Idx s;
-rule mquot      (op: MDiv, insn: Insn) {s: Nat} (m: mem.M 0, a b: Idx s): op (m, (a, b)) => (m, insn (a, b));
-rule mremainder (op: MDiv, insn: Insn) {s: Nat} (m: mem.M 0, a b: Idx s): op (m, (a, b)) => (m, arm.sub (a, arm.mul (insn (a, b), b)));
 rule quot       (op: Insn, insn: Insn) {s: Nat} (a b: Idx s): op (a, b) => insn (a, b);
 rule remainder  (op: Insn, insn: Insn) {s: Nat} (a b: Idx s): op (a, b) => arm.sub (a, arm.mul (insn (a, b), b));
+rule uquot0     {s: Nat} (a b: Idx s): (core.divnz.udiv (a, b), core.idx 0 s 0)#(core.icmp.e (b, core.idx 0 s 0)) => arm.udiv (a, b);
+rule urem0      {s: Nat} (a b: Idx s): (core.divnz.urem (a, b), a)#(core.icmp.e (b, core.idx 0 s 0))               => arm.sub (a, arm.mul (arm.udiv (a, b), b));
 anx let division = (
-    mquot (core.div.udiv, arm.udiv), mquot (core.div.sdiv, arm.sdiv),
-    mremainder (core.div.urem, arm.udiv), mremainder (core.div.srem, arm.sdiv),
     quot (core.divnz.udiv, arm.udiv), quot (core.divnz.sdiv, arm.sdiv),
-    remainder (core.divnz.urem, arm.udiv), remainder (core.divnz.srem, arm.sdiv));
+    remainder (core.divnz.urem, arm.udiv), remainder (core.divnz.srem, arm.sdiv),
+    uquot0, urem0);
 ///
 /// ### Conversions
 ///
@@ -424,15 +424,16 @@ anx let compares = (
     ucmps (core.icmp.ug, arm.cc.hi), ucmps (core.icmp.uge, arm.cc.cs), scmps (core.icmp.sl, arm.cc.lt), scmps (core.icmp.sle, arm.cc.le),
     scmps (core.icmp.sg, arm.cc.gt), scmps (core.icmp.sge, arm.cc.ge));
 rule select {s: Nat} (x y: Idx s, c: Bool): (x, y)#c => arm.csel.ne (arm.cmp (c, 0_2), x, y);
+/// The select that `mach.legalize` makes of core.abs negates `x` where it is negative.
+rule iabs {s: Nat} (m: Nat, x: Idx s): (x, core.wrap.sub m (core.idx 0 s 0, x))#(core.icmp.sl (x, core.idx 0 s 0)) when wide s => arm.cneg.lt (arm.cmp (x, core.idx 0 s 0), x);
 ///
 /// A right shift of an `i8` or `i16` would shift the undefined upper bits in, so it shifts the operand as a `Zx` or sign-extended.
 ///
 rule shr_zx     {s: Nat} (a b: Idx s): core.shr.l (a, b) when narrow s                          => arm.trunc s (arm.shr (mach.zext i32 (zx a), mach.zext i32 (zx b)));
-rule shr_zx_imm {s: Nat} (a b: Idx s): core.shr.l (a, b) when core.bit2.and 0 (narrow s, imm b) => arm.trunc s (arm.shr (mach.zext i32 (zx a), mach.zext i32 b));
 rule udiv_zx_pow2 {s: Nat} (a b: Idx s): core.divnz.udiv (a, b) when narrow s                    => arm.trunc s (arm.shr (mach.zext i32 (zx a), mach.zext i32 (log2 b)));
 rule sar_sx     {s: Nat} (a b: Idx s): core.shr.a (a, b) when narrow s                          => arm.trunc s (arm.sar (arm.sext i32 a, mach.zext i32 (zx b)));
 rule sar_sx_imm {s: Nat} (a b: Idx s): core.shr.a (a, b) when core.bit2.and 0 (narrow s, imm b) => arm.trunc s (arm.sar (arm.sext i32 a, mach.zext i32 b));
-anx let narrow_shifts = (shr_zx, shr_zx_imm, udiv_zx_pow2, sar_sx, sar_sx_imm);
+anx let narrow_shifts = (shr_zx, udiv_zx_pow2, sar_sx, sar_sx_imm);
 ///
 /// ### Loads and Stores
 ///

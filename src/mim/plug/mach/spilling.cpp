@@ -366,7 +366,8 @@ void Spiller::walk(size_t b) {
         if (c.tied && !member(c.ops[*c.tied])) c.tied.reset();
         auto live = [&](const Def* v) { return next_use(b, v, i + 1) != Inf; };
         // An instruction reads the flags before it clobbers them (`adc`), so flags that die at it make room.
-        if (cls_ == Liveness::Flags && std::ranges::any_of(us, [&](const Def* v) { return !live(v); })) clobbers = 0;
+        if (clobbers != 0 && cls_ == Liveness::Flags && std::ranges::any_of(us, [&](const Def* v) { return !live(v); }))
+            clobbers = 0;
         auto cp = DefVec();
         for (auto [j, _] : copies(c, live))
             if (live(c.ops[j])) cp.emplace_back(c.ops[j]);

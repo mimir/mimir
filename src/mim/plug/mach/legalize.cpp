@@ -113,8 +113,7 @@ const Def* Legalize::index(const Def* i) {
         auto x = conv->arg();
         if (!Idx::isa_lit(i->type())) return rewrite(x);
         if (auto n = core::isa_odd_idx(i->type())) {
-            auto src = Idx::isa_lit(x->type());
-            if (core::has_flag(core::conv_mode(conv), core::Mode::nuw) || (src && *src <= *n)) return rewrite(x);
+            if (core::conv_fits(conv, core::Mode::nuw, *n)) return rewrite(x);
             auto y = core::zext(new_world(), rewrite(x));
             return new_world().call(core::divnz::urem, Defs{y, new_world().lit_i64(u64(*n))});
         }
@@ -429,18 +428,7 @@ const Def* Legalize::mulrem(const App* mr) {
 }
 
 const Def* Legalize::guard_div(core::divnz id, const Def* a, const Def* b) {
-    auto& w = new_world();
-    if (!target_ || !target_->traps_div() || Lit::isa(b)) return w.call(id, Defs{a, b});
-    auto t   = b->type();
-    auto one = w.lit(t, 1);
-    if (id == core::divnz::udiv || id == core::divnz::urem)
-        return w.call(id, Defs{a, w.call(core::extrema::umax, Defs{b, one})});
-    // Both `0` and `-1` become `1`, and `a / -1` is `0 - a`.
-    auto neg1 = w.call(core::icmp::e, Defs{b, w.call(core::bit1::t, 0_n, b)});
-    auto low  = w.call(core::icmp::ule, Defs{w.call(core::wrap::add, core::Mode::none, Defs{b, one}), one});
-    auto res  = w.call(id, Defs{a, w.select(low, one, b)});
-    if (id == core::divnz::srem) return res;
-    return w.select(neg1, w.call(core::wrap::sub, core::Mode::none, Defs{w.lit(t, 0), a}), res);
+    return guards_div(b) ? core::guard_div(new_world(), id, a, b) : new_world().call(id, Defs{a, b});
 }
 
 const Def* Legalize::select_tree(DefVec level, const Def* i) {
@@ -835,11 +823,10 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
 
     if (auto nat = Axm::isa<core::nat>(app); nat && is_value(nat->arg())) {
         auto [a, b] = nat->args<2>([this](const Def* def) { return val(def); });
-        // `Nat` divides by zero into `0` and its remainder into `a`, as the divisions that do not trap do anyway.
+        // `Nat` divides by zero into `0` and its remainder into `a`, which a backend whose division yields that folds.
         auto div = [&](core::divnz op, const Def* by0) -> const Def* {
-            if (!target_ || !target_->traps_div() || Lit::isa(b)) return w.call(op, Defs{a, b});
-            auto zero = w.call(core::icmp::e, Defs{b, w.lit_i64(0)});
-            return w.select(zero, by0, w.call(op, Defs{a, w.call(core::extrema::umax, Defs{b, w.lit_i64(1)})}));
+            if (auto lb = Lit::isa(b)) return *lb == 0 ? by0 : w.call(op, Defs{a, b});
+            return w.select(w.call(core::icmp::e, Defs{b, w.lit_i64(0)}), by0, guard_div(op, a, b));
         };
         switch (nat.id()) {
             case core::nat::add: return w.call(core::wrap::add, core::Mode::none, Defs{a, b});
@@ -868,6 +855,13 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
     if (auto div = Axm::isa<core::divnz>(app); div && Idx::isa(app->type())) {
         auto [a, b] = div->args<2>([this](const Def* x) { return rewrite(x); });
         return guard_div(div.id(), a, b);
+    }
+
+    // Without a trap, a division needs no place in the memory order.
+    if (auto div = Axm::isa<core::div>(app); div && target_ && !target_->traps_div()) {
+        auto [m, ab] = div->args<2>();
+        auto [a, b]  = ab->projs<2>([this](const Def* x) { return rewrite(x); });
+        return w.tuple({rewrite(m), w.call(core::nontrapping(div.id()), Defs{a, b})});
     }
 
     if (auto cast = Axm::isa<core::bitcast>(app)) {

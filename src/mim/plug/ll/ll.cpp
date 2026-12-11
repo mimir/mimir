@@ -8,6 +8,7 @@
 #include <mim/plugin.h>
 
 #include <mim/plug/core/core.h>
+#include <mim/plug/core/phase/guard_div.h>
 
 namespace mim::plug::ll {
 
@@ -46,6 +47,7 @@ public:
         if (auto o = arg_value(args(), "o", "output")) path = *o;
         auto rt = arg_rt(args());
 
+        core::phase::GuardDiv(world()).run();
         auto out     = Out(path);
         auto emitter = Emitter(world(), "llvm_emitter", *out.os());
         emitter.rt_mode(rt);
@@ -98,6 +100,16 @@ static const char* wrap_insn(core::wrap id) {
         case core::wrap::sub: return "sub";
         case core::wrap::mul: return "mul";
         case core::wrap::shl: return "shl";
+    }
+    std::unreachable();
+}
+
+static const char* div_insn(core::div id) {
+    switch (id) {
+        case core::div::sdiv: return "sdiv";
+        case core::div::udiv: return "udiv";
+        case core::div::srem: return "srem";
+        case core::div::urem: return "urem";
     }
     std::unreachable();
 }
@@ -787,40 +799,13 @@ std::optional<std::string> Emitter::emit_core(BB& bb, std::string_view name, con
         emit_unsafe(m);
         auto a = emit(x);
         auto b = emit(y);
-
-        switch (div.id()) {
-            case core::div::sdiv: op = "sdiv"; break;
-            case core::div::udiv: op = "udiv"; break;
-            case core::div::srem: op = "srem"; break;
-            case core::div::urem: op = "urem"; break;
-        }
-
-        return bb.assign(name, "{} {} {}, {}", op, t, a, b);
+        return bb.assign(name, "{} {} {}, {}", div_insn(div.id()), t, a, b);
     } else if (auto div = Axm::isa<core::divnz>(def)) {
         auto [x, y] = div->args<2>();
         auto t      = convert(x->type());
         auto a      = emit(x);
         auto b      = emit(y);
-        auto sign   = div.id() == core::divnz::sdiv || div.id() == core::divnz::srem;
-
-        switch (div.id()) {
-            case core::divnz::sdiv: op = "sdiv"; break;
-            case core::divnz::udiv: op = "udiv"; break;
-            case core::divnz::srem: op = "srem"; break;
-            case core::divnz::urem: op = "urem"; break;
-        }
-
-        if (Lit::isa(y)) return bb.assign(name, "{} {} {}, {}", op, t, a, b);
-        // core.div yields ⊥ where LLVM's division is immediate UB, so the divisor avoids `0` and, if signed, `-1`.
-        auto low = sign ? bb.assign(std::format("{}.lo", name), "icmp ule {} {}, 1", t,
-                                    bb.assign(std::format("{}.inc", name), "add {} {}, 1", t, b))
-                        : bb.assign(std::format("{}.lo", name), "icmp eq {} {}, 0", t, b);
-        auto by  = bb.assign(std::format("{}.by", name), "select i1 {}, {} 1, {} {}", low, t, t, b);
-        if (div.id() != core::divnz::sdiv) return bb.assign(name, "{} {} {}, {}", op, t, a, by);
-        auto q   = bb.assign(std::format("{}.q", name), "sdiv {} {}, {}", t, a, by);
-        auto neg = bb.assign(std::format("{}.neg", name), "sub {} 0, {}", t, a);
-        auto m1  = bb.assign(std::format("{}.m1", name), "icmp eq {} {}, -1", t, b);
-        return bb.assign(name, "select i1 {}, {} {}, {} {}", m1, t, neg, t, q);
+        return bb.assign(name, "{} {} {}, {}", div_insn(core::trapping(div.id())), t, a, b);
     } else if (auto mulrem = Axm::isa<core::mulrem>(def)) {
         auto d      = Lit::expect(mulrem->decurry()->arg(), "a literal `core.mulrem` modulus");
         auto [a, b] = mulrem->args<2>([this](auto def) { return emit(def); });
@@ -858,11 +843,11 @@ std::optional<std::string> Emitter::emit_core(BB& bb, std::string_view name, con
         declare("{} @{}({}, {})", t, f, t, t);
         return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, f, t, a, t, b);
     } else if (auto abs = Axm::isa<core::abs>(def)) {
-        auto x        = abs->arg();
-        auto t        = convert(x->type());
-        auto a        = emit(x);
-        auto poison   = core::has_flag(abs->decurry()->decurry()->arg(), core::Mode::nsw);
-        std::string f = "llvm.abs." + t;
+        auto [mode, _, x] = abs->uncurry_args<3>();
+        auto t            = convert(x->type());
+        auto a            = emit(x);
+        auto poison       = core::has_flag(mode, core::Mode::nsw);
+        std::string f     = "llvm.abs." + t;
         declare("{} @{}({}, {})", t, f, t, "i1");
         return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, f, t, a, "i1", poison ? "1" : "0");
     } else if (auto conv = Axm::isa<core::conv>(def)) {

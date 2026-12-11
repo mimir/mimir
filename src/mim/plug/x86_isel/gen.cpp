@@ -109,7 +109,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     if (base == Annex::Base<x86::add3> || base == Annex::Base<x86::fmov>) return of("rm", res_w);
     if (base == Annex::Base<x86::mov> || base == Annex::Base<x86::imul3>) return of("ri", res_w);
     if (base == Annex::Base<x86::zero> || base == Annex::Base<x86::inc> || base == Annex::Base<x86::dec>
-        || base == Annex::Base<x86::kmovr>)
+        || base == Annex::Base<x86::neg> || base == Annex::Base<x86::kmovr>)
         return of("rr", width(insn->arg()->type()));
     if (base == Annex::Base<x86::fsqrt> || base == Annex::Base<x86::fabs>) return on("rr", insn->arg()->type());
     if (base == Annex::Base<x86::cc>) return of("rr", 8);

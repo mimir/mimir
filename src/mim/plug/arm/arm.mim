@@ -214,6 +214,12 @@ axm cmp: {s: Nat} → «2; Idx s» → mach.Flags;
 ///
 axm csel.(eq, ne, cs, cc, mi, pl, vs, vc, hi, ls, ge, lt, gt, le, al, nv): {s: Nat} → [mach.Flags, Idx s, Idx s] → Idx s, normalize_csel;
 ///
+/// ### cneg
+///
+/// `cneg.<c> (f, x)` yields `0 - x` if `<c>` holds on `f`, else `x`.
+///
+axm cneg.(eq, ne, cs, cc, mi, pl, vs, vc, hi, ls, ge, lt, gt, le, al, nv): {s: Nat} → [mach.Flags, Idx s] → Idx s;
+///
 /// ### fcsel
 ///
 /// `fcsel.<c> (f, x, y)` yields `y` if `<c>` holds on `f`, else `x`, and normalizes like `csel`.

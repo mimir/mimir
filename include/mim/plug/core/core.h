@@ -66,6 +66,25 @@ inline bool has_flag(const Def* mode, Mode flag) {
     return m && (std::to_underlying(*m) & std::to_underlying(flag)) == std::to_underlying(flag);
 }
 
+/// Does every value of the core.conv @p op fit into `Idx d`, by its mode's @p flag or by its source size?
+inline bool conv_fits(const Def* op, Mode flag, nat_t d) {
+    auto src = Idx::isa_lit(op->as<App>()->arg()->type());
+    return has_flag(conv_mode(op), flag) || (src && *src != 0 && *src <= d);
+}
+
+/// `a / b` or `a % b` of @p id that a hardware division does not trap on: a divisor `0` or, if signed, `-1` becomes
+/// `1`. `a / -1` is `0 - a`, which also serves for the ⊥ of `a / 0`.
+inline const Def* guard_div(World& w, divnz id, const Def* a, const Def* b) {
+    if (Lit::isa(b)) return w.call(id, Defs{a, b});
+    auto t   = b->type();
+    auto one = w.lit(t, 1);
+    if (id == divnz::udiv || id == divnz::urem) return w.call(id, Defs{a, w.call(extrema::umax, Defs{b, one})});
+    auto low = w.call(icmp::ule, Defs{w.call(wrap::add, Mode::none, Defs{b, one}), one});
+    auto res = w.call(id, Defs{a, w.select(low, one, b)});
+    if (id == divnz::srem) return res;
+    return w.select(low, w.call(wrap::sub, Mode::none, Defs{w.lit(t, 0), a}), res);
+}
+
 /// Does core.icmp @p id give the same result on the canonical values of any `Idx s`?
 inline bool is_unsigned(icmp id) {
     switch (id) {

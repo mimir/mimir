@@ -699,9 +699,8 @@ const Def* normalize_abs(const Def* type, const Def* c, const Def* a) {
     auto mode   = c->as<App>()->decurry()->arg();
 
     if (auto ls = Lit::isa(Idx::isa(type)), la = Lit::isa(a); ls && la && *ls % 2 == 0 && *la == idx_signed_min(*ls)) {
-        auto lm = Lit::isa<Mode>(mode);
-        if (!lm) return {};
-        if (fe::has_flag(*lm, Mode::nsw)) return world.bot(type);
+        if (!Lit::isa(mode)) return {};
+        if (has_flag(mode, Mode::nsw)) return world.bot(type);
     }
     if (auto result = fold<abs>(world, type, a)) return result;
     return {};
@@ -1142,17 +1141,19 @@ const Def* normalize_divnz(const Def* type, const Def* c, const Def* arg) {
     auto [a, b] = arg->projs<2>();
 
     if (auto result = fold<div, trapping(id)>(world, type, a, b)) return result;
-    if (Lit::isa(a) == 0) return a;               // 0 / b -> 0 and 0 % b -> 0
-    if (Lit::isa(b) == 0) return world.bot(type); // a / 0 -> ⊥ and a % 0 -> ⊥
-    if (Lit::isa(b) == 1) return id == divnz::udiv || id == divnz::sdiv ? a : world.lit(type, 0);
-    // A backend's division may trap on `-1`, so no literal divisor needs a guard.
-    if (auto ls = Lit::isa(Idx::isa(type)); ls && Lit::isa(b) == *ls - 1) {
-        if (id == divnz::sdiv) return world.call(wrap::sub, Mode::none, Defs{world.lit(type, 0), a}); // a / -1 -> 0 - a
-        if (id == divnz::srem) return world.lit(type, 0);                                             // a % -1 -> 0
+    if (Lit::isa(a) == 0) return a; // 0 / b -> 0 and 0 % b -> 0
+    if (auto lb = Lit::isa(b)) {
+        if (*lb == 0) return world.bot(type); // a / 0 -> ⊥ and a % 0 -> ⊥
+        if (*lb == 1) return id == divnz::udiv || id == divnz::sdiv ? a : world.lit(type, 0);
+        // A backend's division may trap on `-1`, so no literal divisor needs a guard.
+        if (auto ls = Lit::isa(Idx::isa(type)); ls && *lb == *ls - 1) {
+            if (id == divnz::sdiv)
+                return world.call(wrap::sub, Mode::none, Defs{world.lit(type, 0), a}); // a / -1 -> 0 - a
+            if (id == divnz::srem) return world.lit(type, 0);                          // a % -1 -> 0
+        }
+        if (id == divnz::urem && fe::has_single_bit(*lb))
+            return world.call(bit2::and_, Mode::none, Defs{a, world.lit(type, *lb - 1)}); // a % 2^k -> a & (2^k - 1)
     }
-
-    if (auto lb = Lit::isa(b); lb && fe::has_single_bit(*lb) && id == divnz::urem)
-        return world.call(bit2::and_, Mode::none, Defs{a, world.lit(type, *lb - 1)}); // a % 2^k -> a & (2^k - 1)
 
     if (a == b) {
         if (id == divnz::srem || id == divnz::urem) return world.lit(type, 0);             // a % a -> 0

@@ -6,12 +6,18 @@
 // RUN: %if native %{ clang %t.s -o %t.native %}
 // RUN: %if native %{ %t.native ; test $? -eq 9 %}
 // RUN: %if native %{ %t.native 1 2 3 4 5 6 7 ; test $? -eq 12 %}
+// RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s --check-prefix=X86
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s --check-prefix=ARM
 
 plugin core;
 plugin mem;
 
-/// `mach.legalize` lowers `core.abs` to a comparison and a select, which no backend has as one instruction.
+/// `mach.legalize` lowers `core.abs` to a comparison and a select, which x86 selects as `neg` and `cmovs`, whose `test` the flags of `neg` replace, and arm as `cmp` and `cneg`.
+/// An `i8` takes the plain select.
 extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
     let x = core.wrap.sub 0 (argc, 4I32);
     let y = core.conv.u 0 i8 (core.wrap.mul 0 (x, 2I32));
     return (m, core.wrap.add 0 (core.abs 0 x, core.conv.u 0 i32 (core.abs 0 y)));
+// X86:      negl [[N:%e[a-z0-9]+]]
+// X86-NEXT: cmovsl {{%e[a-z0-9]+}}, [[N]]
+// ARM: csneg {{w[0-9]+}}, [[X:w[0-9]+]], [[X]], ge

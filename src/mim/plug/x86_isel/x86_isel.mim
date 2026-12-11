@@ -147,6 +147,7 @@ pub mod facts
         (x86.imul, "rm", ("",         "IMUL16rm", "IMUL32rm", "IMUL64rm")),
         (x86.inc,  "rr", ("INC32r",   "INC32r",   "INC32r",   "INC64r")),
         (x86.dec,  "rr", ("DEC32r",   "DEC32r",   "DEC32r",   "DEC64r")),
+        (x86.neg,  "rr", ("NEG32r",   "NEG32r",   "NEG32r",   "NEG64r")),
         (x86.imul3, "ri", ("",        "IMUL32rri", "IMUL32rri", "IMUL64rri32")),
         (x86.add3, "rm", ("LEA64_32r", "LEA64_32r", "LEA64_32r", "LEA64r")),
         (x86.rsub, "rr", ("NEG32r+ADD32rr", "NEG32r+ADD32rr", "NEG32r+ADD32rr", "NEG64r+ADD64rr")),
@@ -486,14 +487,14 @@ rule mul8  (m: Nat, a b: I8): core.wrap.mul m (a, b) => x86.trunc i8 (x86.imul (
 /// ### Division
 ///
 /// `div` and `idiv` yield both the quotient and the remainder at `i`; they have no 8-bit form, so `i8` widens to `i32`.
-/// They trap like core.div; `mach.legalize` guards the divisor of a core.divnz, an unsigned one as `umax (b, 1)`, which `cmp b, 1` sets the carry for and `adc b, 0` adds.
+/// They trap like core.div, whose rules hence place them with `mach.sched` on its `M`; `mach.legalize` guards the divisor of a core.divnz, an unsigned one as `umax (b, 1)`, which `cmp b, 1` sets the carry for and `adc b, 0` adds.
 ///
 let MDiv = {s a: Nat} → [mem.M a, «2; Idx s»] → [mem.M a, Idx s];
 let Div  = {s: Nat} → «2; Idx s» → Idx s;
 let Insn = {s: Nat} → «2; Idx s» → «2; Idx (x86.gpr16 s)»;
-rule mdiv   (op: MDiv, insn: Insn, i: Idx 2) {s: Nat} (m: mem.M 0, a b: Idx s): op (m, (a, b)) => (m, (insn (a, b))#i);
-rule mudiv8 (op: MDiv,             i: Idx 2)          (m: mem.M 0, a b: I8   ): op (m, (a, b)) => (m, x86.trunc i8 (x86.div (mach.zext i32 (zx a), mach.zext i32 (zx b)))#i);
-rule msdiv8 (op: MDiv,             i: Idx 2)          (m: mem.M 0, a b: I8   ): op (m, (a, b)) => (m, x86.trunc i8 (x86.idiv (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#i);
+rule mdiv   (op: MDiv, insn: Insn, i: Idx 2) {s: Nat} (m: mem.M 0, a b: Idx s): op (m, (a, b)) => ((mach.sched insn m (a, b))#0_2, ((mach.sched insn m (a, b))#1_2)#i);
+rule mudiv8 (op: MDiv,             i: Idx 2)          (m: mem.M 0, a b: I8   ): op (m, (a, b)) => ((mach.sched x86.div m (mach.zext i32 (zx a), mach.zext i32 (zx b)))#0_2, x86.trunc i8 ((mach.sched x86.div m (mach.zext i32 (zx a), mach.zext i32 (zx b)))#1_2)#i);
+rule msdiv8 (op: MDiv,             i: Idx 2)          (m: mem.M 0, a b: I8   ): op (m, (a, b)) => ((mach.sched x86.idiv m (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#0_2, x86.trunc i8 ((mach.sched x86.idiv m (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#1_2)#i);
 rule div    (op: Div,  insn: Insn, i: Idx 2) {s: Nat} (a b: Idx s): op (a, b) => (insn (a, b))#i;
 rule udiv8  (op: Div,              i: Idx 2)          (a b: I8   ): op (a, b) => x86.trunc i8 (x86.div (mach.zext i32 (zx a), mach.zext i32 (zx b)))#i;
 rule sdiv8  (op: Div,              i: Idx 2)          (a b: I8   ): op (a, b) => x86.trunc i8 (x86.idiv (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#i;
@@ -530,6 +531,8 @@ lam icmp2 (p: ICmp, c: mach.Flags → Bool) = (icmp0 (p, c), icmp (p, c));
 ///
 /// `x86.cmovcc`'s normalizer fuses a condition code into it; `i8` and `Bool`, which it has no form for, go through `i32`.
 ///
+/// The select that `mach.legalize` makes of core.abs keeps `x` where `neg` yields a negative value.
+rule iabs    {s: Nat} (m: Nat, x: Idx s): (x, core.wrap.sub m (core.idx 0 s 0, x))#(core.icmp.sl (x, core.idx 0 s 0)) => x86.cmovcc.s (x86.test (x86.neg x, x86.neg x), mach.view (Idx s) (x86.neg x), x);
 rule select  {s: Nat} (x y: Idx s, c: Bool): (x, y)#c                                                 => x86.cmovcc.ne (x86.test (c, c), x, y);
 rule select8 {s: Nat} (x y: Idx s, c: Bool): (x, y)#c when core.bit2.or 0 (core.ncmp.e (s, i1), core.ncmp.e (s, i8)) => x86.trunc s (x86.cmovcc.ne (x86.test (c, c), mach.zext i32 (zx x), mach.zext i32 (zx y)));
 ///

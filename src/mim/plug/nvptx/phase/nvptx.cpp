@@ -11,6 +11,7 @@
 #include <mim/lam.h>
 
 #include <mim/plug/core/core.h>
+#include <mim/plug/core/phase/guard_div.h>
 #include <mim/plug/gpu/gpu.h>
 #include <mim/plug/mem/mem.h>
 
@@ -723,6 +724,7 @@ std::optional<std::string> DeviceEmitter::isa_targetspecific_intrinsic(ll::BB& b
 }
 
 void emit_host(World& world, std::ostream& ostream, std::optional<std::string> device_fatbin_file, ll::Emitter::Rt rt) {
+    core::phase::GuardDiv(world).run();
     HostEmitter emitter(world, ostream, device_fatbin_file);
     emitter.rt_mode(rt);
     // Same one-liner the `ll` backend uses; each backend just names its own runtime module.
@@ -731,6 +733,7 @@ void emit_host(World& world, std::ostream& ostream, std::optional<std::string> d
 }
 
 DeviceEmitFlags emit_device(World& world, std::ostream& ostream) {
+    core::phase::GuardDiv(world).run();
     DeviceEmitter emitter(world, ostream);
     emitter.run();
 
