@@ -22,8 +22,16 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - `World::annex(flags)` throws when the plugin is not loaded; `World::reduce(var, arg, i)` must not guard on the whole mutable being set, since the frontend projects out of a mutable it is still filling.
 - Don't mutate a mutable in place (`unset()`, re-`set()`): set it once while building it, to tie the knot for its Var and recursion, and build a new one for a changed body.
   This keeps the door open for hash-consing mutables; a phase rewrites with `RWPhase`, and a per-function step builds a new version (see `plug/mach/AGENTS.md`).
-  Debug builds assert that a `Def::is_sealed()` mutable (set, not a Hole, no dep with a Hole) is final; the only exception is trading a mutable type for its immutabilized twin (`LamDecl::emit_body`).
+  The `Sealer` (`seal.h`) groups open mutables that reference each other and, once each member `Def::is_complete()` (set, no dep with a Hole), seals the group SCC by SCC; Debug builds assert that a `Def::is_sealed()` mutable stays final.
+  The frontend holds `Sealer::defer()` during `File::emit`, since `LamDecl::emit_body` swaps a Lam's mutable type for its immutabilized twin after the body.
   Only zonking (`Zonker::rewire_mut`, `Check::check(Seq*, …)`) and hole rewriting in `LamDecl::emit_body` still mutate in place, all before sealing; don't add more.
+  `Sealer::seal_extern` declares a never-set mutable final: an `extern` declaration without body, and every copy `rewrite_stub` makes of an unset mutable.
+  A dep with a Hole, even a solved one, keeps its group open until zonking rewires it in place, which `Check::alpha` does on demand.
+  Making solved Holes transparent to the Sealer was tried: sealed mutables then miss the in-place zonk and its `Zonker` map, which broke `tensor` type checks and ran `mem/seo/lea_arr_big.mim` out of memory.
+- The `Sealer` counts a Var as a reference to its binder, so an SCC is closed under the binders of its free Vars and a lower SCC is an atom.
+  Each sealed SCC is hash-consed (`Sealer::dedup`): an α-invariant hash, confirmed by an isomorphism check, forwards its members to an earlier twin via `Def::find`; externals, annexes, and unset mutables are skipped.
+  About 60% of all sealed SCCs over lit are duplicates, mostly dependent Sigmas; it costs about 4% instructions, since immutables are not canonical modulo `find()` and must be walked structurally.
+  `Check::alpha` takes two sealed mutables with one representative as equal after binding them; a free-Var rule `binder->find()` equality was tried and is wrong: `test_alpha(λz.x, λw.y)` must stay false.
 - `Def::find` is the one union-find for all equivalences (solved Holes now; deduplicated mutables and e-classes later): it follows and path-compresses `Def::repr_`, never an op.
   A Hole still keeps its solution as its op, set once, so that `deps()`, `free_vars`, and the dumper see it.
   `repr_` costs 8 bytes per Def (≈9% peak RSS on `vgg16`/`hlo`), accepted since e-classes need it on immutables too.

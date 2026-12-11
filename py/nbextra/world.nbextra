@@ -19,3 +19,7 @@
     .def("app", [](World& self, const Def* callee, std::vector<const Def*> args) {
         return self.app(callee, Defs(args));
     }, nb::rv_policy::reference_internal)
+
+[skip:World]
+    // Internal bookkeeping of which mutables are final; Python has no use for the Sealer itself.
+    sealer

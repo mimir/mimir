@@ -20,6 +20,7 @@
 #include "mim/axm.h"
 #include "mim/flags.h"
 #include "mim/rewrite.h"
+#include "mim/seal.h"
 
 #include "mim/util/dbg.h"
 
@@ -290,6 +291,7 @@ public:
     Externals& externals() { return move_.externals; }
 
     Annexes& annexes() { return move_.annexes; }
+    Sealer& sealer() { return move_.sealer; }
     const Annexes& annexes() const { return move_.annexes; }
 
     /// Lookup annex by Sym.
@@ -875,8 +877,10 @@ private:
         if (breakpoints().contains(def->gid())) fe::breakpoint();
 #endif
         fe::assert_emplace(move_.sea, def);
-        if constexpr (!std::is_same_v<T, Var>)
-            if (!def->mut_) def->collect_locals();
+        if (def->mut_)
+            move_.sealer.open(def);
+        else if constexpr (!std::is_same_v<T, Var>)
+            def->collect_locals();
         return def;
     }
 
@@ -968,6 +972,7 @@ private:
         fe::Patricia<const Var, DefKey> vars;
         ankerl::unordered_dense::map<std::pair<const Var*, const Def*>, Reduct*> substs;
         fe::Vector<LevelEq> levels;
+        Sealer sealer;
 
         friend void swap(Move& m1, Move& m2) noexcept {
             using std::swap;
@@ -981,6 +986,7 @@ private:
             swap(m1.externals,    m2.externals);
             swap(m1.annexes,      m2.annexes);
             swap(m1.levels,       m2.levels);
+            swap(m1.sealer,       m2.sealer);
             // clang-format on
         }
     } move_;

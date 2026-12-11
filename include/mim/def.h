@@ -385,7 +385,7 @@ public:
     ///
     /// MimIR assumes that a mutable is *final*, when its last operand is set.
     /// Then, Def::check() will be invoked.
-    /// Once Def::is_sealed(), ops and type are final, except that a mutable type may become its immutabilized twin.
+    /// Once Def::is_sealed(), ops and type are final.
     ///@{
     /// Yields `true` if empty or the last op is set.
     bool is_set() const {
@@ -396,7 +396,9 @@ public:
         return result;
     }
     /// Is this a set mutable other than a Hole, none of whose Def::deps has a Hole?
-    bool is_sealed() const;
+    bool is_complete() const;
+    /// Has the Sealer sealed this mutable together with its strongly connected component?
+    bool is_sealed() const { return sealed_; }
     Def* set(size_t i, const Def*); ///< Successively set from left to right.
     Def* set(Defs ops);             ///< Set @p ops all at once (no Def::unset necessary beforehand).
     Def* unset();                   ///< Unsets all Def::ops; works even, if not set at all or only partially set.
@@ -817,7 +819,8 @@ private:
     bool external_      : 1;
     mutable bool annex_ : 1;
     bool has_hole_      : 1;
-    bool                : 4; // free for future flags
+    bool sealed_        : 1;
+    bool                : 3; // free for future flags
     u32 mark_ = 0;
     u32 gid_;
     u32 num_ops_;
@@ -834,6 +837,7 @@ private:
     mutable const Def* type_; ///< Must stay last: Def::ops_ptr places the operands behind it.
 
     friend struct DefKey;
+    friend class Sealer;
     friend class World;
     friend void swap(World&, World&) noexcept;
     friend std::ostream& operator<<(std::ostream&, const Def*);

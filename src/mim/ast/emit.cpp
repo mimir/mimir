@@ -201,6 +201,7 @@ private:
 
 void File::emit(AST& ast) const {
     auto emitter = Emitter(ast);
+    auto _       = emitter.world().sealer().defer();
     emit(emitter);
 }
 
@@ -1067,7 +1068,8 @@ void LamDecl::emit_decl(Emitter& e) const {
 }
 
 void LamDecl::emit_body(Emitter& e) const {
-    if (!body()) return; // extern forward declaration: the implementation lives in a native translation unit
+    // extern forward declaration: the implementation lives in a native translation unit
+    if (!body()) return e.world().sealer().seal_extern(doms().back()->lam_);
 
     auto _ = e.world().push(loc());
     {

@@ -268,7 +268,7 @@ const Def* Rewriter::rewrite_mut_Seq(Seq* seq) {
 
 const Def* Rewriter::rewrite_stub(Def* old_mut, Def* new_mut) {
     map(old_mut, new_mut);
-    if (!old_mut->is_set()) return new_mut;
+    if (!old_mut->is_set()) return copy_unset(old_mut, new_mut);
 
     auto _ = enter(old_mut);
     for (size_t i = 0, e = old_mut->num_ops(); i != e; ++i)
@@ -280,13 +280,18 @@ const Def* Rewriter::rewrite_stub(Def* old_mut, Def* new_mut) {
 const Def* Rewriter::rewrite_stub(Def* old_mut, Def* new_mut, fe::View<size_t> new2old) {
     assert(new_mut->num_ops() == new2old.size());
     map(old_mut, new_mut);
-    if (!old_mut->is_set()) return new_mut;
+    if (!old_mut->is_set()) return copy_unset(old_mut, new_mut);
 
     auto _ = enter(old_mut);
     for (size_t i = 0, e = new2old.size(); i != e; ++i)
         new_mut->set(i, rewrite(old_mut->op(new2old[i])));
 
     return seal(old_mut, new_mut);
+}
+
+const Def* Rewriter::copy_unset(Def*, Def* new_mut) {
+    world().sealer().seal_extern(new_mut); // nothing ever fills the copy of an unset mutable
+    return new_mut;
 }
 
 const Def* Rewriter::seal(Def* old_mut, Def* new_mut) {

@@ -435,6 +435,88 @@ TEST_CASE("free vars: fixed point") {
     CHECK(n->mark() == mark);
 }
 
+TEST_CASE("Sealer") {
+    Driver driver;
+    World& w = driver.world();
+    auto nat = w.type_nat();
+    auto f   = w.mut_con(nat);
+    auto g   = w.mut_con(nat);
+
+    SUBCASE("an SCC seals once all of its members are set") {
+        f->app(false, g, f->var());
+        CHECK(!f->is_sealed());
+        g->app(false, f, g->var());
+        CHECK(f->is_sealed());
+        CHECK(g->is_sealed());
+    }
+
+    SUBCASE("a user waits for the open mutable it references") {
+        f->app(false, g, f->var());
+        CHECK(!f->is_sealed());
+        g->app(false, g, g->var());
+        CHECK(f->is_sealed());
+        CHECK(g->is_sealed());
+    }
+
+    SUBCASE("defer postpones sealing") {
+        {
+            auto _ = w.sealer().defer();
+            f->app(false, f, f->var());
+            CHECK(!f->is_sealed());
+        }
+        CHECK(f->is_sealed());
+    }
+
+    SUBCASE("a Hole keeps its user open until zonking removes it") {
+        auto hole = w.mut_hole(nat);
+        f->app(false, f, hole);
+        CHECK(!f->is_sealed());
+        hole->set(w.lit_nat(23));
+        CHECK(!f->is_sealed());
+        f->zonk_mut();
+        CHECK(f->is_sealed());
+        CHECK(!hole->is_sealed());
+    }
+
+    SUBCASE("an extern declaration seals without a body") {
+        f->app(false, g, f->var());
+        w.sealer().seal_extern(g);
+        CHECK(f->is_sealed());
+        CHECK(g->is_sealed());
+        CHECK(!g->is_set());
+    }
+
+    SUBCASE("isomorphic SCCs share their representatives") {
+        f->app(false, g, f->var());
+        g->app(false, f, w.lit_nat(0));
+        auto f2 = w.mut_con(nat);
+        auto g2 = w.mut_con(nat);
+        g2->app(false, f2, w.lit_nat(0));
+        f2->app(false, g2, f2->var());
+        CHECK(f2->find() == f);
+        CHECK(g2->find() == g);
+        CHECK(Check::alpha<Check::T>(f2, f));
+    }
+
+    SUBCASE("a nested mutable shares the SCC of the binder whose Var it uses") {
+        f->app(false, g, f->var());
+        g->app(false, g, f->var());
+        auto f2 = w.mut_con(nat);
+        auto g2 = w.mut_con(nat);
+        f2->app(false, g2, f2->var());
+        g2->app(false, g2, f2->var());
+        CHECK(f2->find() == f);
+        CHECK(g2->find() == g);
+    }
+
+    SUBCASE("different bodies keep their own representatives") {
+        f->app(false, f, w.lit_nat(1));
+        g->app(false, g, w.lit_nat(2));
+        CHECK(f->find() == f);
+        CHECK(g->find() == g);
+    }
+}
+
 // The example from Table 1 in "SSA without Dominance for Higher-Order Programs".
 TEST_CASE("free vars: SSA without dominance, Table 1") {
     Driver driver;

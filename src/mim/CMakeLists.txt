@@ -16,6 +16,7 @@ target_sources(libmim
         rewrite.cpp
         rule.cpp
         schedule.cpp
+        seal.cpp
         tuple.cpp
         use.cpp
         world.cpp

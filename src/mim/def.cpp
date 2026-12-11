@@ -34,6 +34,7 @@ Def::Def(World* world, Node node, const Def* type, Defs ops, flags_t flags)
     , external_(false)
     , annex_(false)
     , has_hole_(false)
+    , sealed_(false)
     , num_ops_(ops.size())
     , type_(type) {
     if (node == Node::Level) {
@@ -98,6 +99,7 @@ Def::Def(Node node, const Def* type, size_t num_ops, flags_t flags)
     , external_(false)
     , annex_(false)
     , has_hole_(node == Node::Hole)
+    , sealed_(false)
     , num_ops_(num_ops)
     , type_(type) {
     var_ = nullptr;
@@ -112,6 +114,7 @@ Def::Def(Node node, Def* binder)
     , external_(false)
     , annex_(false)
     , has_hole_(false)
+    , sealed_(false)
     , num_ops_(0)
     , type_(nullptr) {
     vars_ = Vars(as<Var>());
@@ -180,7 +183,7 @@ const Def* Def::find() const {
     return root;
 }
 
-bool Def::is_sealed() const {
+bool Def::is_complete() const {
     if (!isa_mut() || mut_node() == MutNode::Hole || !is_set()) return false;
     return std::ranges::none_of(deps(), [](const Def* dep) { return dep->has_hole(); });
 }
@@ -202,7 +205,9 @@ Def* Def::set(Defs ops) {
     curr_op_ = n;
 #endif
 
-    return finalize();
+    finalize();
+    world().sealer().update(this);
+    return this;
 }
 
 Def* Def::set(size_t i, const Def* def) {
@@ -212,17 +217,18 @@ Def* Def::set(size_t i, const Def* def) {
     assert(def && !op(i) && curr_op_++ == i);
     ops_ptr()[i] = def;
 
-    if (i + 1 == num_ops()) return finalize(); // set last op, so check kind
+    if (i + 1 == num_ops()) { // set last op, so check kind
+        finalize();
+        world().sealer().update(this);
+    }
     return this;
 }
 
 Def* Def::set_type(const Def* type) {
-    assert((!is_sealed()
-            || (type_->isa_mut() && !type->isa_mut() && type->node() == type_->node()
-                && std::ranges::equal(type->ops(), type_->ops())))
-           && "a sealed mutable only trades its mutable type for its immutabilized twin");
+    assert(!is_sealed() && "a sealed mutable is final");
     invalidate();
     type_ = type;
+    world().sealer().update(this);
     return this;
 }
 
@@ -233,6 +239,7 @@ Def* Def::unset() {
     curr_op_ = 0;
 #endif
     std::fill_n(ops_ptr(), num_ops(), nullptr);
+    world().sealer().update(this);
     return this;
 }
 

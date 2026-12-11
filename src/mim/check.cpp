@@ -257,6 +257,8 @@ bool Check::alpha_impl_(const Def* d1, const Def* d2) {
             return true;
         }
 
+        if (mut1 && mut2 && mut1->is_sealed() && mut2->is_sealed() && mut1->find() == mut2->find()) return true;
+
         auto t1 = d1->type();
         auto t2 = d2->type();
         if (t1 && t2 && !alpha_<mode>(t1, t2)) return fail<mode>();

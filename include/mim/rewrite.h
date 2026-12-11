@@ -148,6 +148,9 @@ protected:
     fe::Vector<Scope> scopes_;
 
 private:
+    /// The tail of rewrite_stub for an unset @p old_mut: an `extern` declaration stays one in its copy @p new_mut.
+    const Def* copy_unset(Def* old_mut, Def* new_mut);
+
     World* world_;
     Def* curr_mut_ = nullptr;
 
