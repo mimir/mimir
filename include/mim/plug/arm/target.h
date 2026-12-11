@@ -28,6 +28,7 @@ public:
     u64 vec_bits() const final { return 128; }
     bool has_preds() const final { return true; }
     bool has_ivecs() const final { return true; }
+    bool traps_div() const final { return false; }
     /// `sqadd`, `uqadd`, `sqsub`, and `uqsub` on lanes of up to 32 bits.
     bool has_sat(core::sat id, bool, u64 bits) const final {
         return (id == core::sat::add || id == core::sat::sub) && bits <= 32;

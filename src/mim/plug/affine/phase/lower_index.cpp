@@ -110,17 +110,17 @@ std::optional<LowerIndex::Range> LowerIndex::range_of(const Def* d) const {
         auto i = Lit::isa<size_t>(ex->index());
         if (ex->tuple() == dom_.idxs && i && *i < dom_.extents.size())
             if (auto n = dom_.extents[*i]; n && *n > 0) return Range{0, *n - 1};
+    }
 
-        if (auto div = Axm::isa<core::div>(ex->tuple()); div && i == 1) {
-            // `core.div` takes `(mem, (x, c))`.
-            auto [x, c] = div->arg(2, 1)->projs<2>();
-            auto k      = const_val(c);
-            if (!k || *k <= 0) return {};
-            // `urem` is bounded by its divisor whatever its operand; `udiv` only by a non-negative operand's range.
-            if (div.id() == core::div::urem) return Range{0, *k - 1};
-            if (auto l = range_of(x); l && l->lo >= 0 && div.id() == core::div::udiv)
-                return Range{l->lo / *k, l->hi / *k};
-        }
+    // Only a literal divisor bounds the result, and a `core.div` by one normalizes to `core.divnz`.
+    if (auto div = Axm::isa<core::divnz>(d)) {
+        auto [x, c] = div->args<2>();
+        auto k      = const_val(c);
+        if (!k || *k <= 0) return {};
+        // `urem` is bounded by its divisor whatever its operand; `udiv` only by a non-negative operand's range.
+        if (div.id() == core::divnz::urem) return Range{0, *k - 1};
+        if (auto l = range_of(x); l && l->lo >= 0 && div.id() == core::divnz::udiv)
+            return Range{l->lo / *k, l->hi / *k};
     }
 
     if (auto wrap = Axm::isa<core::wrap>(d)) {
@@ -348,11 +348,10 @@ const Def* LowerIndex::rewrite_imm_App(const App* app) {
         auto [mn, sinout, f, idxs, _] = app->callee()->as<App>()->uncurry_args<5>();
         auto [sin, sout]              = sinout->projs<2>();
 
-        auto __  = fe::Restore(mem_);
-        auto mem = rewrite(app->arg()); // the `affine.map`'s mem operand
-        auto lifted
-            = w.tuple(rewrite(idxs)->projs([&](const Def* i) { return w.call(core::conv::u, w.lit_i64(), i); }));
-        auto f_lam = f->isa_mut<Lam>();
+        auto __     = fe::Restore(mem_);
+        auto mem    = rewrite(app->arg()); // the `affine.map`'s mem operand
+        auto lifted = w.tuple(rewrite(idxs)->projs([&](const Def* i) { return core::zext(w, i); }));
+        auto f_lam  = f->isa_mut<Lam>();
         // An η-reduced map, e.g. `affine.op.add` itself, has no body to inline, so its η-expansion stands in for it.
         if (!f_lam) {
             auto& eta = etas_[f];
@@ -405,8 +404,9 @@ const Def* LowerIndex::rewrite_imm_App(const App* app) {
 
         auto sout_n   = rewrite(sout);
         auto n_out    = sout_n->num_projs();
-        auto narrowed = w.tuple(DefVec(
-            n_out, [&](size_t j) { return w.call(core::conv::u, sout_n->proj(n_out, j), out_idxs->proj(n_out, j)); }));
+        auto narrowed = w.tuple(DefVec(n_out, [&](size_t j) {
+            return w.call(core::conv::u, core::Mode::nuw, sout_n->proj(n_out, j), out_idxs->proj(n_out, j));
+        }));
 
         return w.tuple({out_mem, narrowed});
     }

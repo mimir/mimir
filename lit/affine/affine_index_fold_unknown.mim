@@ -18,8 +18,8 @@ use core.ops.u.w;
 lam f (i j: affine.Index): «2; affine.Index» = (affine.semiop.floordiv (affine.semiop.mul (i, 3), 3), j);
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
-    let (m, (q, j)) = affine.map @(2, 2) @((i64, 4), (i64, 4)) f (core.conv.u i64 argc, core.conv.u 4 argc) m;
+    let (m, (q, j)) = affine.map @(2, 2) @((i64, 4), (i64, 4)) f (core.conv.u 0 i64 argc, core.conv.u 0 4 argc) m;
     let w32 = 4294967296;
-    return (m, core.conv.u w32 q + core.conv.u w32 j);
+    return (m, core.conv.u 0 w32 q + core.conv.u 0 w32 j);
 
-// CHECK: core.div.udiv
+// CHECK: core.divnz.udiv

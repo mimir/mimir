@@ -14,8 +14,8 @@ plugin tensor;
 
 // Flatten 2x3 -> 6: out[k] = input[(k / 3) % 2][k % 3].
 // CHECK-DAG: extern con flatten
-// CHECK-DAG: core.div.udiv
-// CHECK-DAG: core.div.urem
+// CHECK-DAG: core.divnz.udiv
+// CHECK-DAG: core.divnz.urem
 extern fun flatten (input: tensor.Tensor 2 (2, 3) I32): tensor.Tensor 1 6 I32 =
     return (tensor.reshape (2, 3) 6 (input));
 

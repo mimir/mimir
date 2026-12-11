@@ -353,6 +353,7 @@ rule alu_mask (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} �
 rule alu_sh  (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, reg_sh b);
 rule shift   (op: {s: Nat} → «2; Idx s» → Idx s,       insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (a b: Idx s):         op (a, b)   when wide s => insn (a, reg_sh b);
 rule pow2    (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, log2 b);
+rule upow2   {s: Nat} (a b: Idx s): core.divnz.udiv (a, b) when wide s => arm.shr (a, log2 b);
 lam nonbool (s: Nat): Bool = core.ncmp.ne (s, i1);
 rule not  {s: Nat} (m: Nat, a: Idx s):          core.bit1.neg m a                                 when nonbool s => arm.mvn a;
 rule not1 (m: Nat, a: Bool):                    core.bit1.neg m a                                                => arm.xor (a, 1_2);
@@ -361,13 +362,13 @@ rule bic  {s: Nat} (m n: Nat, a b: Idx s):      core.bit2.and m (a, core.bit1.ne
 rule orn  {s: Nat} (m n: Nat, a b: Idx s):      core.bit2.or m (a, core.bit1.neg n b)             when nonbool s => arm.orn (a, b);
 ///
 /// A complement is an `mvn`, or with `xor`, `and`, or `or` an `eon`, `bic`, or `orn`; a `Bool` stays `0` or `1`, so it complements with an `eor` of the bitmask `1` instead, which `bic` needs not.
-/// A product with a power of two is a left shift.
+/// A product with a power of two is a left shift, a quotient by one a right shift.
 ///
 anx let arithmetic = (
     alu_imm (core.wrap.add, arm.add), alu_imm (core.wrap.sub, arm.sub), alu (core.wrap.mul, arm.mul), pow2 (core.wrap.mul, arm.shl), alu_sh (core.wrap.shl, arm.shl),
     alu_mask (core.bit2.and, arm.and), alu_mask (core.bit2.or,  arm.or),  alu_mask (core.bit2.xor, arm.xor),
     not, not1, nxor, bic, orn,
-    shift (core.shr.l, arm.shr), shift (core.shr.a, arm.sar));
+    shift (core.shr.l, arm.shr), shift (core.shr.a, arm.sar), upow2);
 ///
 /// A sum with a product that nothing else uses is one `madd`.
 ///
@@ -376,16 +377,19 @@ rule madd {s: Nat} (m n: Nat, a b c: Idx s): core.wrap.add m (core.wrap.mul n (a
 /// ### Division
 ///
 /// `udiv`/`sdiv` yield the quotient only; a remainder is a `mul` and a `sub` around them.
-/// `core.rem` has a literal divisor, which `mov` puts into a register.
+/// Neither traps, so core.div and core.divnz are the same to them, and `mach.legalize` guards no divisor.
 ///
-let Div  = {s a: Nat} → [mem.M a, «2; Idx s»] → [mem.M a, Idx s];
+let MDiv = {s a: Nat} → [mem.M a, «2; Idx s»] → [mem.M a, Idx s];
 let Insn = {s: Nat} → «2; Idx s» → Idx s;
-rule quot      (op: Div, insn: Insn) {s: Nat} (m: mem.M 0, a b: Idx s): op (m, (a, b)) => (m, insn (a, b));
-rule remainder (op: Div, insn: Insn) {s: Nat} (m: mem.M 0, a b: Idx s): op (m, (a, b)) => (m, arm.sub (a, arm.mul (insn (a, b), b)));
-rule modulo {s: Nat} (d: Nat, x: Idx s): core.rem d x => let y = arm.mov (core.idx 0 s d); arm.sub (x, arm.mul (arm.udiv (x, y), y));
+rule mquot      (op: MDiv, insn: Insn) {s: Nat} (m: mem.M 0, a b: Idx s): op (m, (a, b)) => (m, insn (a, b));
+rule mremainder (op: MDiv, insn: Insn) {s: Nat} (m: mem.M 0, a b: Idx s): op (m, (a, b)) => (m, arm.sub (a, arm.mul (insn (a, b), b)));
+rule quot       (op: Insn, insn: Insn) {s: Nat} (a b: Idx s): op (a, b) => insn (a, b);
+rule remainder  (op: Insn, insn: Insn) {s: Nat} (a b: Idx s): op (a, b) => arm.sub (a, arm.mul (insn (a, b), b));
 anx let division = (
-    quot (core.div.udiv, arm.udiv), quot (core.div.sdiv, arm.sdiv),
-    remainder (core.div.urem, arm.udiv), remainder (core.div.srem, arm.sdiv));
+    mquot (core.div.udiv, arm.udiv), mquot (core.div.sdiv, arm.sdiv),
+    mremainder (core.div.urem, arm.udiv), mremainder (core.div.srem, arm.sdiv),
+    quot (core.divnz.udiv, arm.udiv), quot (core.divnz.sdiv, arm.sdiv),
+    remainder (core.divnz.urem, arm.udiv), remainder (core.divnz.srem, arm.sdiv));
 ///
 /// ### Conversions
 ///
@@ -395,10 +399,10 @@ anx let division = (
 lam rank (s: Nat): Nat = ((((0, 1)#(core.ncmp.e (s, i8)), 2)#(core.ncmp.e (s, i16)), 3)#(core.ncmp.e (s, i32)), 4)#(core.ncmp.e (s, i64));
 lam narrows (s d: Nat): Bool = core.ncmp.l (rank d, rank s);
 lam widens (s d: Nat): Bool = core.ncmp.l (rank s, rank d);
-rule trunc {s: Nat} {d: Nat} (x: Idx s): core.conv.u d x when core.bit2.and 0 (narrows (s, d), nonbool d) => arm.trunc d x;
-rule trunc1 {s: Nat} (x: Idx s):         core.conv.u i1 x when nonbool s                               => arm.trunc i1 (arm.and (x, arm.mov (core.idx 0 s 1)));
-rule zext  {s: Nat} {d: Nat} (x: Idx s): core.conv.u d x when widens (s, d)  => mach.zext d (zx x);
-rule sext  {s: Nat} {d: Nat} (x: Idx s): core.conv.s d x when widens (s, d)  => arm.sext d x;
+rule trunc {s: Nat} {d: Nat} (m: Nat, x: Idx s): core.conv.u m d x when core.bit2.and 0 (narrows (s, d), nonbool d) => arm.trunc d x;
+rule trunc1 {s: Nat} (m: Nat, x: Idx s):         core.conv.u m i1 x when nonbool s                               => arm.trunc i1 (arm.and (x, arm.mov (core.idx 0 s 1)));
+rule zext  {s: Nat} {d: Nat} (x: Idx s): core.conv.u 0 d x when widens (s, d)  => mach.zext d (zx x);
+rule sext  {s: Nat} {d: Nat} (x: Idx s): core.conv.s 0 d x when widens (s, d)  => arm.sext d x;
 ///
 /// ### Comparisons and Selects
 ///
@@ -425,9 +429,10 @@ rule select {s: Nat} (x y: Idx s, c: Bool): (x, y)#c => arm.csel.ne (arm.cmp (c,
 ///
 rule shr_zx     {s: Nat} (a b: Idx s): core.shr.l (a, b) when narrow s                          => arm.trunc s (arm.shr (mach.zext i32 (zx a), mach.zext i32 (zx b)));
 rule shr_zx_imm {s: Nat} (a b: Idx s): core.shr.l (a, b) when core.bit2.and 0 (narrow s, imm b) => arm.trunc s (arm.shr (mach.zext i32 (zx a), mach.zext i32 b));
+rule udiv_zx_pow2 {s: Nat} (a b: Idx s): core.divnz.udiv (a, b) when narrow s                    => arm.trunc s (arm.shr (mach.zext i32 (zx a), mach.zext i32 (log2 b)));
 rule sar_sx     {s: Nat} (a b: Idx s): core.shr.a (a, b) when narrow s                          => arm.trunc s (arm.sar (arm.sext i32 a, mach.zext i32 (zx b)));
 rule sar_sx_imm {s: Nat} (a b: Idx s): core.shr.a (a, b) when core.bit2.and 0 (narrow s, imm b) => arm.trunc s (arm.sar (arm.sext i32 a, mach.zext i32 b));
-anx let narrow_shifts = (shr_zx, shr_zx_imm, sar_sx, sar_sx_imm);
+anx let narrow_shifts = (shr_zx, shr_zx_imm, udiv_zx_pow2, sar_sx, sar_sx_imm);
 ///
 /// ### Loads and Stores
 ///

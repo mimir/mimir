@@ -86,6 +86,10 @@ axm ncmp.(gle = f, glE =  e, gLe =  l, gLE = le,
 /// All operations that may overflow take a leading parameter `m` - [mode](@ref mim::plug::core::Mode) - of type `Nat` that determines the exact desired behavior in the case of an overflow.
 /// It comes first so that currying it - `core.wrap.add 0` - still yields a value polymorphic in `s`.
 ///
+/// An overflow that the mode rules out yields ⊥, as does any other undefined result of an operation without an `M` (core.divnz).
+/// Such a ⊥ is poison, not a trap: the operation may still be speculated, and the backend must not trap on it.
+/// Reducing a value of an `Idx s` whose `s` is no register size costs a remainder, which `nuw` (or `nsuw`) avoids.
+///
 pub mod mode
     anx let us = 0b00; // wrap around - both signed and unsigned
     anx let uS = 0b01; // no   signed wrap around
@@ -189,20 +193,20 @@ end
 ///
 /// ### div
 ///
-/// Signed and unsigned integer division/remainder.
+/// Signed and unsigned integer division/remainder, rounding toward zero.
 ///
-/// @warning Division by zero is *undefined behavior* and a visible side effect.
-/// For this reason, these axioms expect an `M`.
+/// @warning Division by zero and, for `sdiv`/`srem`, the lowest value divided by `-1` are *undefined behavior* and may trap, which is why this axiom expects an `M`.
+/// It maps directly to a hardware division; core.divnz is the variant that may be speculated.
 ///
-axm div.(sdiv, udiv, srem, urem):
-    {s a: Nat} → [M a, «2; Idx s»] → [M a, Idx s], normalize_div;
+axm div.(sdiv, udiv, srem, urem): {s a: Nat} → [M a, «2; Idx s»] → [M a, Idx s], normalize_div;
 ///
-/// ### rem
+/// ### divnz
 ///
-/// Unsigned remainder of `x` by the literal, non-zero `d`.
-/// Unlike core.div.urem it cannot divide by zero, so it needs no `M`.
+/// Like core.div, but pure: division by zero and, for `sdiv`/`srem`, the lowest value divided by `-1` yield ⊥.
+/// A backend whose division traps guards a divisor that is no literal, which costs a few instructions.
+/// A core.div by a literal that cannot trap normalizes to it.
 ///
-axm rem: {s: Nat} → [d: Nat] → Idx s → Idx s, normalize_rem;
+axm divnz.(sdiv, udiv, srem, urem): {s: Nat} → «2; Idx s» → Idx s, normalize_divnz;
 ///
 /// ### mulrem
 ///
@@ -296,10 +300,9 @@ axm extrema.(sm = umin, sM = umax, Sm = smin, SM = smax): {s: Nat} → «2; Idx 
 /// ### abs
 ///
 /// Absolute value of an integer.
+/// The absolute value of the lowest value is the lowest value itself, or ⊥ under `nsw`.
 ///
-/// @warning Computing the absolute value of the lowest possible value leads to *undefined behavior*, which is why this axiom expects an `M`.
-///
-axm abs: {s a: Nat} → [M a, Idx s] → [M a, Idx s], normalize_abs;
+axm abs: [m: Nat] → {s: Nat} → Idx s → Idx s, normalize_abs;
 ///
 /// ## Conversions
 ///
@@ -307,12 +310,13 @@ axm abs: {s a: Nat} → [M a, Idx s] → [M a, Idx s], normalize_abs;
 ///
 /// Conversion between index types - both signed and unsigned - of different sizes.
 ///
-/// - `conv.u` zero-extends or truncates the unsigned representative.
-/// - `conv.s` sign-extends or truncates the signed representative.
+/// - `conv.u` preserves the unsigned representative modulo the destination size.
+/// - `conv.s` preserves the signed representative modulo the destination size.
 ///
-/// A conversion that narrows is undefined behavior if the value does not fit into the destination.
+/// The mode `m` makes the conversion ⊥ if the representative does not fit into `Idx ds`: `nuw` checks the unsigned one, `nsw` the signed one.
+/// A narrowing conversion into a size that is no register size thus only retypes under `nuw` (`conv.u`) or `nsw` (`conv.s`).
 ///
-axm conv.(s, u): {ss: Nat} → [ds: Nat] → Idx ss → Idx ds, normalize_conv;
+axm conv.(s, u): [m: Nat] → {ss: Nat} → [ds: Nat] → Idx ss → Idx ds, normalize_conv;
 ///
 /// ### idx2nat
 ///
@@ -325,7 +329,7 @@ axm idx2nat: {s: Nat} → Idx s → Nat, normalize_idx2nat;
 ///
 /// Bitcast to reinterpret a value as another type.
 /// Can be used for pointer / integer conversions as well as integer / nat conversions.
-/// A value that does not fit into a target `Idx s` is undefined behavior; it truncates to the carrier of `s`.
+/// Between two `Idx` types, it is `conv.u` under `nuw`, so a value that does not fit is ⊥.
 ///
 axm bitcast: {S: *} → [D: *] → S → D, normalize_bitcast;
 ///
@@ -403,7 +407,6 @@ axm legalize_dyn_idx: compile.Phase;
 /// | `core.ops.u.nw` | unsigned `Idx s`, `core.mode.nuw`          |
 ///
 /// `core.ops.s`/`core.ops.u` offer only those operators that don't depend on the mode.
-/// `Idx s` has no `/` and `%`, since core.div expects an `M`.
 ///
 pub mod ops
     pub mod n
@@ -428,6 +431,8 @@ pub mod ops
     mod signed
         pub use eq;
         pub let `>> = shr.a;
+        pub let `/  = divnz.sdiv;
+        pub let `%  = divnz.srem;
         pub let `<  = icmp.sl;
         pub let `<= = icmp.sle;
         pub let `>  = icmp.sg;
@@ -437,6 +442,8 @@ pub mod ops
     mod unsigned
         pub use eq;
         pub let `>> = shr.l;
+        pub let `/  = divnz.udiv;
+        pub let `%  = divnz.urem;
         pub let `<  = icmp.ul;
         pub let `<= = icmp.ule;
         pub let `>  = icmp.ug;

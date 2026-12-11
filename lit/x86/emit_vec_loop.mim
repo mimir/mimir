@@ -24,7 +24,7 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
         (exit, body)#(core.icmp.sl (i, 3I32)) ();
     fun dyn_head (i: I32, u: «4; I32»): I32 =
         con body () = dyn_head ((core.wrap.add 0 (i, 1I32), (u#1_4, u#2_4, u#3_4, u#0_4)), return);
-        con exit () = return u#(core.conv.u 4 argc);
+        con exit () = return u#(core.conv.u 0 4 argc);
         (exit, body)#(core.icmp.sl (i, argc)) ();
     ret s = zip_head $ (0I32, w);
     ret t = dyn_head $ (0I32, (1I32, 2I32, 3I32, 4I32));

@@ -1,0 +1,20 @@
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs --implicit-check-not=udiv
+
+plugin core;
+plugin mem;
+
+/// A quotient by a power of two, also a logical right shift by a literal, is a right shift; `i8` and `i16` shift their zero-extension.
+extern con quot8 (m: mem.M 0, x: I8, return: Cn [mem.M 0, I8]) = return (m, core.shr.l (x, 3I8));
+extern con quot16 (m: mem.M 0, x: I16, return: Cn [mem.M 0, I16]) = return (m, core.divnz.udiv (x, 4I16));
+extern con quot32 (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) = return (m, core.divnz.udiv (x, 16I32));
+extern con quot64 (m: mem.M 0, x: I64, return: Cn [mem.M 0, I64]) = return (m, core.shr.l (x, 5I64));
+// CHECK-DAG: uxtb [[B:w[0-9]+]], w{{[0-9]+}}
+// CHECK-DAG: lsr w{{[0-9]+}}, [[B]], #3
+// CHECK-DAG: uxth [[H:w[0-9]+]], w{{[0-9]+}}
+// CHECK-DAG: lsr w{{[0-9]+}}, [[H]], #2
+// CHECK-DAG: lsr w{{[0-9]+}}, w{{[0-9]+}}, #4
+// CHECK-DAG: lsr x{{[0-9]+}}, x{{[0-9]+}}, #5
+
+/// `udiv` does not trap, so a divisor that may be `0` needs no guard.
+extern con dyn (m: mem.M 0, x y: I32, return: Cn [mem.M 0, I32]) = return (m, core.divnz.udiv (x, y));
+// CHECK-DAG: udiv w{{[0-9]+}}, w{{[0-9]+}}, w{{[0-9]+}}

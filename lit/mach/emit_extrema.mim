@@ -34,7 +34,7 @@ let uo  = math.cmp.u math.mode.none;
 let and = core.bit2.and 0;
 let add = core.wrap.add 0;
 let mul = core.wrap.mul 0;
-let u   = core.conv.u i32;
+let u   = core.conv.u 0 i32;
 
 extern fun mn32 (m: mem.M 0, x y: math.F32): [mem.M 0, math.F32] = return (m, mn (x, y));
 extern fun mx32 (m: mem.M 0, x y: math.F32): [mem.M 0, math.F32] = return (m, mx (x, y));

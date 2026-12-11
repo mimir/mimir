@@ -207,6 +207,10 @@ axm imul3: {s: Nat} → «2; Idx s» → Idx (gpr16 s);
 ///
 axm (inc, dec): {s: Nat} → Idx s → Idx (gpr s);
 ///
+/// `adc r, r/imm`: `adc (f, a, b)` is `a + b` plus the carry flag of `f`.
+///
+axm adc: {s: Nat} → [mach.Flags, Idx s, Idx s] → Idx (gpr s);
+///
 /// ### Division
 ///
 /// `div`/`idiv` yield the quotient (`rax`) and the remainder (`rdx`).

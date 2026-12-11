@@ -25,11 +25,12 @@ lam round_trip (o: «4; affine.Index»): «4; affine.Index» =
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
     // Derived from `argc` so nothing constant-folds; the `core.conv.u` targets are what bound each index.
-    let idxs = (core.conv.u 10 argc, core.conv.u 64 argc, core.conv.u 224 argc, core.conv.u 224 argc);
+    let nuw  = core.mode.nuw;
+    let idxs = (core.conv.u nuw 10 argc, core.conv.u nuw 64 argc, core.conv.u nuw 224 argc, core.conv.u nuw 224 argc);
     let (m, (n, c, h, w)) = affine.map @(4, 4) @(shape, shape) round_trip idxs m;
     let w32 = 4294967296;
     // The round trip is the identity, so the sum is 4 * argc.
-    return (m, core.conv.u w32 n + core.conv.u w32 c + core.conv.u w32 h + core.conv.u w32 w);
+    return (m, core.conv.u 0 w32 n + core.conv.u 0 w32 c + core.conv.u 0 w32 h + core.conv.u 0 w32 w);
 
 // The whole round trip must lower without a single division.
 // CHECK-NOT: core.div

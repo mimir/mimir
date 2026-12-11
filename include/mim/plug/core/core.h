@@ -39,6 +39,10 @@ inline const Def* mode(World& w, VMode m) {
 constexpr wrap wrapping(sat id) { return Annex::id<wrap>(Annex::base<wrap>() | flags_t(Annex::flags2sub(id))); }
 /// The core.sat that clamps core.wrap @p id.
 constexpr sat saturating(wrap id) { return Annex::id<sat>(Annex::base<sat>() | flags_t(Annex::flags2sub(id))); }
+/// The core.div that may trap where core.divnz @p id yields ⊥.
+constexpr div trapping(divnz id) { return Annex::id<div>(Annex::base<div>() | flags_t(Annex::flags2sub(id))); }
+/// The core.divnz that yields ⊥ where core.div @p id may trap.
+constexpr divnz nontrapping(div id) { return Annex::id<divnz>(Annex::base<divnz>() | flags_t(Annex::flags2sub(id))); }
 
 /// The size of the smallest of `I8`, `I16`, `I32`, and `I64` that holds the values of `Idx s`.
 inline nat_t widen_idx(nat_t s) { return Idx::bitwidth2size(std::max<u64>(8, std::bit_ceil(Idx::size2bitwidth(s)))); }
@@ -50,8 +54,17 @@ inline std::optional<nat_t> isa_odd_idx(const Def* type) {
 }
 
 inline const Def* zext(World& w, const Def* x) {
-    return w.call(conv::u, w.lit_i64(), x);
+    return w.call(conv::u, Mode::none, w.lit_i64(), x);
 } ///< Zero-extends @p x to `I64`.
+
+/// The mode of the core.conv @p op.
+inline const Def* conv_mode(const Def* op) { return op->as<App>()->decurry()->decurry()->decurry()->arg(); }
+
+/// Is @p mode a literal that has @p flag?
+inline bool has_flag(const Def* mode, Mode flag) {
+    auto m = Lit::isa<Mode>(mode);
+    return m && (std::to_underlying(*m) & std::to_underlying(flag)) == std::to_underlying(flag);
+}
 
 /// Does core.icmp @p id give the same result on the canonical values of any `Idx s`?
 inline bool is_unsigned(icmp id) {
@@ -68,9 +81,9 @@ inline bool is_unsigned(icmp id) {
     }
 }
 
-/// The isa_odd_idx size whose modulus the core operation @p def depends on, or that its result carries.
+/// The isa_odd_idx size whose modulus the core operation @p def depends on.
 /// Neither core.wrap without unsigned wrap-around nor core.idx with a mode depends on it.
-/// core.conv.u into such an `Idx` does not either, since it truncates and trusts the value to fit.
+/// core.legalize_idx handles core.conv.u into such an `Idx` before it asks.
 inline std::optional<nat_t> isa_odd_idx_op(const Def* def) {
     auto mode = [](const App* op) { return Lit::isa(op->decurry()->decurry()->arg()); };
     if (auto op = Axm::isa<wrap>(def)) {
@@ -85,9 +98,11 @@ inline std::optional<nat_t> isa_odd_idx_op(const Def* def) {
     if (auto op = Axm::isa<shr>(def); op && op.id() == shr::a) return isa_odd_idx(def->type());
     if (auto op = Axm::isa<extrema>(def); op && (op.id() == extrema::smin || op.id() == extrema::smax))
         return isa_odd_idx(def->type());
-    if (auto op = Axm::isa<abs>(def)) return isa_odd_idx(op->arg(2, 1)->type());
+    if (Axm::isa<abs>(def)) return isa_odd_idx(def->type());
     if (auto op = Axm::isa<div>(def); op && (op.id() == div::sdiv || op.id() == div::srem))
         return isa_odd_idx(op->arg(2, 1)->proj(2, 0)->type());
+    if (auto op = Axm::isa<divnz>(def); op && (op.id() == divnz::sdiv || op.id() == divnz::srem))
+        return isa_odd_idx(def->type());
     return {};
 }
 

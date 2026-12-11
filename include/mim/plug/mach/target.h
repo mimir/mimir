@@ -344,6 +344,8 @@ public:
     /// Does the Target saturate the core.wrap @p id on vectors of @p bits-bit integers, signed if @p sign, in one
     /// instruction? `mach.legalize` expands the others.
     virtual bool has_sat(core::sat /*id*/, bool /*sign*/, u64 /*bits*/) const { return false; }
+    /// Does its division trap on a zero divisor or the lowest value divided by `-1`, both of which core.div makes ⊥?
+    virtual bool traps_div() const { return true; }
     /// Does the Target select the `math.extrema` @p id in @p mode natively, so `mach.libcall` leaves it?
     /// A null @p mode is no literal, so only a Target that has the instruction in every mode can select it.
     virtual bool has_extrema(math::extrema /*id*/, std::optional<math::Mode> /*mode*/) const { return false; }

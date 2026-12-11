@@ -8,19 +8,25 @@ import compile;
 extern lam _compile (): compile.Phase = mach.legalize;
 
 // An index into a dynamic size ignores the modulus.
-extern lam dyn (n: Nat, p: mem.Ptr0 «n; I32», x: I64): mem.Ptr0 I32 = mem.lea (p, core.conv.u n x);
+extern lam dyn (n: Nat, p: mem.Ptr0 «n; I32», x: I64): mem.Ptr0 I32 = mem.lea (p, core.conv.u 0 n x);
 // CHECK-LABEL: dyn
 // CHECK-NOT: core.conv.u
 // CHECK: core.wrap.mul 0 @ i64 (x{{(_[0-9]+)?}}, 4I64)
 
-// An index is trusted to be in range of the size it indexes, so `core.conv.u` only retypes it.
-extern lam odd (p: mem.Ptr0 «3; I32», x: I8): mem.Ptr0 I32 = mem.lea (p, core.conv.u 3 x);
+// An index into an odd size that wraps is a remainder, by an `and` for a power of two; under `nuw`, it fits and only retypes.
+extern lam odd (p: mem.Ptr0 «3; I32», x: I8): mem.Ptr0 I32 = mem.lea (p, core.conv.u 0 3 x);
 // CHECK-LABEL: odd
-// CHECK-NOT: core.rem
-// CHECK: core.conv.u @ i8 i64 x
+// CHECK: core.divnz.urem @ i64 ({{[_a-z0-9]+}}, 3I64)
+extern lam odd_nuw (p: mem.Ptr0 «3; I32», x: I8): mem.Ptr0 I32 = mem.lea (p, core.conv.u core.mode.nuw 3 x);
+// CHECK-LABEL: odd_nuw
+// CHECK-NOT: core.divnz.urem
+// CHECK: core.conv.u 0 @ i8 i64 x
 // CHECK: core.wrap.mul 0 @ i64 ({{[_a-z0-9]+}}, 4I64)
-extern lam pow2 (p: mem.Ptr0 «4; I32», x: I8): mem.Ptr0 I32 = mem.lea (p, core.conv.u 4 x);
+extern lam pow2 (p: mem.Ptr0 «4; I32», x: I8): mem.Ptr0 I32 = mem.lea (p, core.conv.u 0 4 x);
 // CHECK-LABEL: pow2
+// CHECK: core.bit2.and 0 @ i64 ({{[_a-z0-9]+}}, 3I64)
+extern lam pow2_nuw (p: mem.Ptr0 «4; I32», x: I8): mem.Ptr0 I32 = mem.lea (p, core.conv.u core.mode.nuw 4 x);
+// CHECK-LABEL: pow2_nuw
 // CHECK-NOT: core.bit2.and
-// CHECK: core.conv.u @ i8 i64 x{{(_[0-9]+)?}}
+// CHECK: core.conv.u 0 @ i8 i64 x
 // CHECK: core.wrap.mul 0 @ i64 ({{[_a-z0-9]+}}, 4I64)

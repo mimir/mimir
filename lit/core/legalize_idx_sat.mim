@@ -13,11 +13,11 @@ plugin mem;
 /// main returns how many results disagree.
 let S = 18446744073709551615;
 
-lam big (x: I64): Idx S = core.conv.u S x;
-lam diff (x: Idx S, y: I64): I32 = (0I32, 1I32)#(core.icmp.ne (core.conv.u i64 x, y));
+lam big (x: I64): Idx S = core.conv.u core.mode.nuw S x;
+lam diff (x: Idx S, y: I64): I32 = (0I32, 1I32)#(core.icmp.ne (core.conv.u 0 i64 x, y));
 
 extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
-    let n    = core.conv.u i64 argc;
+    let n    = core.conv.u 0 i64 argc;
     let half = 9223372036854775808I64;
     let a    = big (core.wrap.add 0 (half, n));
     let sub  = core.sat.sub core.sign.u (a, big n);

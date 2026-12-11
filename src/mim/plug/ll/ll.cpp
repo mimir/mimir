@@ -796,9 +796,31 @@ std::optional<std::string> Emitter::emit_core(BB& bb, std::string_view name, con
         }
 
         return bb.assign(name, "{} {} {}, {}", op, t, a, b);
-    } else if (auto rem = Axm::isa<core::rem>(def)) {
-        auto d = Lit::expect(rem->decurry()->arg(), "a literal `core.rem` modulus");
-        return bb.assign(name, "urem {} {}, {}", convert(rem->type()), emit(rem->arg()), d);
+    } else if (auto div = Axm::isa<core::divnz>(def)) {
+        auto [x, y] = div->args<2>();
+        auto t      = convert(x->type());
+        auto a      = emit(x);
+        auto b      = emit(y);
+        auto sign   = div.id() == core::divnz::sdiv || div.id() == core::divnz::srem;
+
+        switch (div.id()) {
+            case core::divnz::sdiv: op = "sdiv"; break;
+            case core::divnz::udiv: op = "udiv"; break;
+            case core::divnz::srem: op = "srem"; break;
+            case core::divnz::urem: op = "urem"; break;
+        }
+
+        if (Lit::isa(y)) return bb.assign(name, "{} {} {}, {}", op, t, a, b);
+        // core.div yields ⊥ where LLVM's division is immediate UB, so the divisor avoids `0` and, if signed, `-1`.
+        auto low = sign ? bb.assign(std::format("{}.lo", name), "icmp ule {} {}, 1", t,
+                                    bb.assign(std::format("{}.inc", name), "add {} {}, 1", t, b))
+                        : bb.assign(std::format("{}.lo", name), "icmp eq {} {}, 0", t, b);
+        auto by  = bb.assign(std::format("{}.by", name), "select i1 {}, {} 1, {} {}", low, t, t, b);
+        if (div.id() != core::divnz::sdiv) return bb.assign(name, "{} {} {}, {}", op, t, a, by);
+        auto q   = bb.assign(std::format("{}.q", name), "sdiv {} {}, {}", t, a, by);
+        auto neg = bb.assign(std::format("{}.neg", name), "sub {} 0, {}", t, a);
+        auto m1  = bb.assign(std::format("{}.m1", name), "icmp eq {} {}, -1", t, b);
+        return bb.assign(name, "select i1 {}, {} {}, {} {}", m1, t, neg, t, q);
     } else if (auto mulrem = Axm::isa<core::mulrem>(def)) {
         auto d      = Lit::expect(mulrem->decurry()->arg(), "a literal `core.mulrem` modulus");
         auto [a, b] = mulrem->args<2>([this](auto def) { return emit(def); });
@@ -836,13 +858,13 @@ std::optional<std::string> Emitter::emit_core(BB& bb, std::string_view name, con
         declare("{} @{}({}, {})", t, f, t, t);
         return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, f, t, a, t, b);
     } else if (auto abs = Axm::isa<core::abs>(def)) {
-        auto [m, x] = abs->args<2>();
-        emit_unsafe(m);
+        auto x        = abs->arg();
         auto t        = convert(x->type());
         auto a        = emit(x);
+        auto poison   = core::has_flag(abs->decurry()->decurry()->arg(), core::Mode::nsw);
         std::string f = "llvm.abs." + t;
         declare("{} @{}({}, {})", t, f, t, "i1");
-        return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, f, t, a, "i1", "1");
+        return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, f, t, a, "i1", poison ? "1" : "0");
     } else if (auto conv = Axm::isa<core::conv>(def)) {
         auto v_src = emit(conv->arg());
         auto t_src = convert(conv->arg()->type());
@@ -856,6 +878,11 @@ std::optional<std::string> Emitter::emit_core(BB& bb, std::string_view name, con
         switch (conv.id()) {
             case core::conv::s: op = w_src < w_dst ? "sext" : "trunc"; break;
             case core::conv::u: op = w_src < w_dst ? "zext" : "trunc"; break;
+        }
+        if (w_src > w_dst) {
+            auto mode = core::conv_mode(conv);
+            if (core::has_flag(mode, core::Mode::nuw)) op += " nuw";
+            if (core::has_flag(mode, core::Mode::nsw)) op += " nsw";
         }
 
         return bb.assign(name, "{} {} {} to {}", op, t_src, v_src, t_dst);

@@ -16,5 +16,5 @@ plugin mem;
 extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
     let t = ((1I32, 2I32, 3I32, 4I32, 5I32), (6I32, 7I32, 8I32, 9I32, 10I32));
     let c = core.icmp.e (argc, 1I32);
-    let i = core.conv.u 5 argc;
+    let i = core.conv.u core.mode.nuw 5 argc;
     return (m, core.wrap.add 0 (t#(c, 1_5), core.wrap.add 0 (t#(0_2, i), t#(c, i))));

@@ -54,6 +54,8 @@ private:
     const Def* index(const Def* i);
     /// `core.mulrem` @p mr on `I64`: a product and a remainder, or doubling and adding modulo a modulus beyond 2^32.
     const Def* mulrem(const App* mr);
+    /// `a / b` or `a % b` of @p id that does not trap where the Target's division does.
+    const Def* guard_div(core::divnz id, const Def* a, const Def* b);
     /// The element of the rewritten @p level at the old dynamic index @p i as a tree of selects.
     const Def* select_tree(DefVec level, const Def* i);
     /// `t#i` of the rewritten @p t of the old @p type at the old scalar index @p i: a lane of a split vector, a tree of

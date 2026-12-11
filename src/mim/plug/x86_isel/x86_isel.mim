@@ -116,6 +116,8 @@ pub mod facts
     anx let clobbers = ((x86.div, x86.reg.rdx), (x86.idiv, x86.reg.rdx));
     anx let opcodes = (
         (x86.add,  "rr", ("ADD32rr",  "ADD32rr",  "ADD32rr",  "ADD64rr")),
+        (x86.adc,  "rr", ("ADC32rr",  "ADC32rr",  "ADC32rr",  "ADC64rr")),
+        (x86.adc,  "ri", ("ADC32ri",  "ADC32ri",  "ADC32ri",  "ADC64ri32")),
         (x86.add,  "ri", ("ADD32ri",  "ADD32ri",  "ADD32ri",  "ADD64ri32")),
         (x86.add,  "rm", ("ADD8rm",   "ADD16rm",  "ADD32rm",  "ADD64rm")),
         (x86.add,  "mr", ("ADD8mr",   "ADD16mr",  "ADD32mr",  "ADD64mr")),
@@ -484,15 +486,18 @@ rule mul8  (m: Nat, a b: I8): core.wrap.mul m (a, b) => x86.trunc i8 (x86.imul (
 /// ### Division
 ///
 /// `div` and `idiv` yield both the quotient and the remainder at `i`; they have no 8-bit form, so `i8` widens to `i32`.
-/// `core.rem` puts its divisor into a register with `x86.mov`, whose result type only folds for a literal size.
+/// They trap like core.div; `mach.legalize` guards the divisor of a core.divnz, an unsigned one as `umax (b, 1)`, which `cmp b, 1` sets the carry for and `adc b, 0` adds.
 ///
-rule div   (op: {s a: Nat} → [mem.M a, «2; Idx s»] → [mem.M a, Idx s], insn: {s: Nat} → «2; Idx s» → «2; Idx (x86.gpr16 s)», i: Idx 2) {s: Nat} (m: mem.M 0, a b: Idx s): op (m, (a, b)) => (m, (insn (a, b))#i);
-rule udiv8 (op: {s a: Nat} → [mem.M a, «2; Idx s»] → [mem.M a, Idx s],                                                       i: Idx 2)          (m: mem.M 0, a b: I8   ): op (m, (a, b)) => (m, x86.trunc i8 (x86.div (mach.zext i32 (zx a), mach.zext i32 (zx b)))#i);
-rule sdiv8 (op: {s a: Nat} → [mem.M a, «2; Idx s»] → [mem.M a, Idx s],                                                       i: Idx 2)          (m: mem.M 0, a b: I8   ): op (m, (a, b)) => (m, x86.trunc i8 (x86.idiv (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#i);
-rule rem8  (d: Nat, x: I8):  core.rem d x => x86.trunc i8 (x86.div (mach.zext i32 (zx x), x86.mov (core.idx 0 i32 d)))#1_2;
-rule rem16 (d: Nat, x: I16): core.rem d x => (x86.div (x, x86.mov (core.idx 0 i16 d)))#1_2;
-rule rem32 (d: Nat, x: I32): core.rem d x => (x86.div (x, x86.mov (core.idx 0 i32 d)))#1_2;
-rule rem64 (d: Nat, x: I64): core.rem d x => (x86.div (x, x86.mov (core.idx 0 i64 d)))#1_2;
+let MDiv = {s a: Nat} → [mem.M a, «2; Idx s»] → [mem.M a, Idx s];
+let Div  = {s: Nat} → «2; Idx s» → Idx s;
+let Insn = {s: Nat} → «2; Idx s» → «2; Idx (x86.gpr16 s)»;
+rule mdiv   (op: MDiv, insn: Insn, i: Idx 2) {s: Nat} (m: mem.M 0, a b: Idx s): op (m, (a, b)) => (m, (insn (a, b))#i);
+rule mudiv8 (op: MDiv,             i: Idx 2)          (m: mem.M 0, a b: I8   ): op (m, (a, b)) => (m, x86.trunc i8 (x86.div (mach.zext i32 (zx a), mach.zext i32 (zx b)))#i);
+rule msdiv8 (op: MDiv,             i: Idx 2)          (m: mem.M 0, a b: I8   ): op (m, (a, b)) => (m, x86.trunc i8 (x86.idiv (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#i);
+rule div    (op: Div,  insn: Insn, i: Idx 2) {s: Nat} (a b: Idx s): op (a, b) => (insn (a, b))#i;
+rule udiv8  (op: Div,              i: Idx 2)          (a b: I8   ): op (a, b) => x86.trunc i8 (x86.div (mach.zext i32 (zx a), mach.zext i32 (zx b)))#i;
+rule sdiv8  (op: Div,              i: Idx 2)          (a b: I8   ): op (a, b) => x86.trunc i8 (x86.idiv (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#i;
+rule nonzero {s: Nat} (b: Idx s): core.extrema.umax (b, core.idx 0 s 1) => x86.adc (x86.cmp (b, core.idx 0 s 1), b, core.idx 0 s 0);
 ///
 /// ### Conversions
 ///
@@ -503,13 +508,13 @@ rule rem64 (d: Nat, x: I64): core.rem d x => (x86.div (x, x86.mov (core.idx 0 i6
 lam rank (s: Nat): Nat = (((1, 2)#(core.ncmp.e (s, i16)), 3)#(core.ncmp.e (s, i32)), 4)#(core.ncmp.e (s, i64));
 lam narrows (s d: Nat): Bool = core.bit2.and 0 (core.ncmp.ne (s, d), core.ncmp.le (rank d, rank s));
 lam widens (s d: Nat): Bool = core.ncmp.l (rank s, rank d);
-rule trunc {s: Nat} {d: Nat} (x: Idx s): core.conv.u d x when narrows (s, d) => x86.trunc d x;
-rule zext  {s: Nat} {d: Nat} (x: Idx s): core.conv.u d x when widens  (s, d) => mach.zext d (zx x);
-rule sext  {s: Nat} {d: Nat} (x: Idx s): core.conv.s d x when core.bit2.and 0 (widens (s, d), core.ncmp.ne (s, i1)) => x86.movsx s d x;
-rule bsext8  (x: Bool): core.conv.s i8  x => x86.sub (x86.mov 0I8,  mach.zext i8  (zx x));
-rule bsext16 (x: Bool): core.conv.s i16 x => x86.sub (x86.mov 0I16, mach.zext i16 (zx x));
-rule bsext32 (x: Bool): core.conv.s i32 x => x86.sub (x86.mov 0I32, mach.zext i32 (zx x));
-rule bsext64 (x: Bool): core.conv.s i64 x => x86.sub (x86.mov 0I64, mach.zext i64 (zx x));
+rule trunc {s: Nat} {d: Nat} (m: Nat, x: Idx s): core.conv.u m d x when narrows (s, d) => x86.trunc d x;
+rule zext  {s: Nat} {d: Nat} (x: Idx s): core.conv.u 0 d x when widens  (s, d) => mach.zext d (zx x);
+rule sext  {s: Nat} {d: Nat} (x: Idx s): core.conv.s 0 d x when core.bit2.and 0 (widens (s, d), core.ncmp.ne (s, i1)) => x86.movsx s d x;
+rule bsext8  (x: Bool): core.conv.s 0 i8  x => x86.sub (x86.mov 0I8,  mach.zext i8  (zx x));
+rule bsext16 (x: Bool): core.conv.s 0 i16 x => x86.sub (x86.mov 0I16, mach.zext i16 (zx x));
+rule bsext32 (x: Bool): core.conv.s 0 i32 x => x86.sub (x86.mov 0I32, mach.zext i32 (zx x));
+rule bsext64 (x: Bool): core.conv.s 0 i64 x => x86.sub (x86.mov 0I64, mach.zext i64 (zx x));
 ///
 /// ### Comparisons
 ///
@@ -1090,7 +1095,7 @@ anx let fconversions = (
 ///
 rule load  {s: Nat} (m: mem.M 0, p: I64):          mach.load (Idx s) (m, p) => let (mm, v) = x86.load s (m, addr p); (mm, zx v);
 rule store (s: Nat, m: mem.M 0, p: I64, x: Idx s): mach.store (m, p, x)     => x86.store (m, addr p, reg_imm x);
-rule sext_rm {s: Nat} {d: Nat} (m: mem.M 0, p: I64): let (mm, v) = mach.load (Idx s) (m, p); (mm, core.conv.s d v) when core.bit2.and 0 (widens (s, d), x86.is_gpr s) => x86.rm1 (x86.movsx s d) (m, addr p);
+rule sext_rm {s: Nat} {d: Nat} (m: mem.M 0, p: I64): let (mm, v) = mach.load (Idx s) (m, p); (mm, core.conv.s 0 d v) when core.bit2.and 0 (widens (s, d), x86.is_gpr s) => x86.rm1 (x86.movsx s d) (m, addr p);
 ///
 /// ### Memory Operands
 ///
@@ -1156,7 +1161,8 @@ anx let arithmetic = (
     alu x86.gpr   (core.wrap.mul, x86.shl)  log2,
     alu x86.gpr   (core.wrap.shl, x86.shl)  reg_sh,
     shift (core.shr.l, x86.shr) reg_sh,
-    shift (core.shr.a, x86.sar) reg_sh);
+    shift (core.shr.a, x86.sar) reg_sh,
+    shift (core.divnz.udiv, x86.shr) log2);
 ///
 /// A closed rule is an annex of its own, so the address forms follow `arithmetic` to lose a tie against its `add`.
 ///
@@ -1166,11 +1172,15 @@ rule disp       (m: Nat, p c: I64):     core.wrap.add m (p, c)                  
 rule index      (m: Nat, p i: I64):     core.wrap.add m (p, i)                                 => mach.index (mach.addr (0I64, p)) (scaled i);
 anx let compares = icmps;
 anx let division = (
-    udiv8 (core.div.udiv, 0_2), div (core.div.udiv, x86.div, 0_2),
-    udiv8 (core.div.urem, 1_2), div (core.div.urem, x86.div, 1_2),
-    sdiv8 (core.div.sdiv, 0_2), div (core.div.sdiv, x86.idiv, 0_2),
-    sdiv8 (core.div.srem, 1_2), div (core.div.srem, x86.idiv, 1_2),
-    rem8, rem16, rem32, rem64);
+    mudiv8 (core.div.udiv, 0_2), mdiv (core.div.udiv, x86.div, 0_2),
+    mudiv8 (core.div.urem, 1_2), mdiv (core.div.urem, x86.div, 1_2),
+    msdiv8 (core.div.sdiv, 0_2), mdiv (core.div.sdiv, x86.idiv, 0_2),
+    msdiv8 (core.div.srem, 1_2), mdiv (core.div.srem, x86.idiv, 1_2),
+    udiv8 (core.divnz.udiv, 0_2), div (core.divnz.udiv, x86.div, 0_2),
+    udiv8 (core.divnz.urem, 1_2), div (core.divnz.urem, x86.div, 1_2),
+    sdiv8 (core.divnz.sdiv, 0_2), div (core.divnz.sdiv, x86.idiv, 0_2),
+    sdiv8 (core.divnz.srem, 1_2), div (core.divnz.srem, x86.idiv, 1_2),
+    nonzero);
 anx let nonterminals = (base, abs, mov, fmov math.f32, fmov math.f64, lea ff, lea tt, scale1, unscale, movz, zero i8, unzx i8);
 anx let addresses = (
     scale (2I64, mach.scale_2), scale (4I64, mach.scale_4), scale (8I64, mach.scale_8),
