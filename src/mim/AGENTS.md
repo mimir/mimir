@@ -23,7 +23,10 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - Don't mutate a mutable in place (`unset()`, re-`set()`): set it once while building it, to tie the knot for its Var and recursion, and build a new one for a changed body.
   This keeps the door open for hash-consing mutables; a phase rewrites with `RWPhase`, and a per-function step builds a new version (see `plug/mach/AGENTS.md`).
   Debug builds assert that a `Def::is_sealed()` mutable (set, not a Hole, no dep with a Hole) is final; the only exception is trading a mutable type for its immutabilized twin (`LamDecl::emit_body`).
-  Only zonking (`Zonker::rewire_mut`, `Hole::find`, `Check::check(Seq*, …)`) and hole rewriting in `LamDecl::emit_body` still mutate in place, all before sealing; don't add more.
+  Only zonking (`Zonker::rewire_mut`, `Check::check(Seq*, …)`) and hole rewriting in `LamDecl::emit_body` still mutate in place, all before sealing; don't add more.
+- `Def::find` is the one union-find for all equivalences (solved Holes now; deduplicated mutables and e-classes later): it follows and path-compresses `Def::repr_`, never an op.
+  A Hole still keeps its solution as its op, set once, so that `deps()`, `free_vars`, and the dumper see it.
+  `repr_` costs 8 bytes per Def (≈9% peak RSS on `vgg16`/`hlo`), accepted since e-classes need it on immutables too.
 
 ## Rules (`rule.h`, `rule.cpp`)
 

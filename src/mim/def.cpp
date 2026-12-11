@@ -166,6 +166,20 @@ Def* Def::finalize() {
     return this;
 }
 
+const Def* Def::find() const {
+    auto root = this;
+    while (root->repr_)
+        root = root->repr_;
+
+    for (auto def = this; def != root;) {
+        auto next  = def->repr_;
+        def->repr_ = root;
+        def        = next;
+    }
+
+    return root;
+}
+
 bool Def::is_sealed() const {
     if (!isa_mut() || mut_node() == MutNode::Hole || !is_set()) return false;
     return std::ranges::none_of(deps(), [](const Def* dep) { return dep->has_hole(); });

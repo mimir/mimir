@@ -24,9 +24,10 @@ const Def* Def::zonk() const {
 }
 
 const Def* Def::zonk_mut() const {
-    if (auto hole = isa_mut<Hole>()) {
-        auto [last, op] = hole->find();
-        if (op) return op->zonk();
+    if (isa_mut<Hole>()) {
+        auto root = find();
+        auto last = Hole::isa_unset(root);
+        if (!last) return root->zonk();
         // The Hole is still unset, but its *type* may mention Hole%s that have been resolved in the meantime.
         // Refresh it; otherwise e.g. an `«?n; T»` type won't collapse to `T` after `?n` has been unified with `1`.
         if (auto t = last->type())
@@ -54,29 +55,6 @@ DefVec Def::zonk(Defs defs) {
 /*
  * Hole
  */
-
-std::pair<Hole*, const Def*> Hole::find() {
-    auto def  = Def::op(0);
-    auto last = this;
-
-    while (def) {
-        auto h = def->isa_mut<Hole>();
-        if (!h) break;
-        def  = h->op();
-        last = h;
-    }
-
-    auto root = def ? def : last;
-
-    // path compression
-    for (auto h = this; h != last;) {
-        auto next = h->op()->as_mut<Hole>();
-        h->set(root);
-        h = next;
-    }
-
-    return {last, def};
-}
 
 const Def* Hole::tuplefy(nat_t n) {
     if (is_set()) return this;

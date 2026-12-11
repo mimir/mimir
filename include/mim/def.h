@@ -407,6 +407,12 @@ public:
     Def* set_type(const Def*);
     ///@}
 
+    /// @name Union-Find
+    /// Each Def links to the representative of its equivalence class; a solved Hole, e.g., links to its solution.
+    ///@{
+    const Def* find() const; ///< The representative of this Def's class; path-compresses along the way.
+    ///@}
+
     /// @name deps
     /// All *dependencies* of a Def and includes:
     /// * Def::type() (if not `nullptr`) and
@@ -775,6 +781,8 @@ protected:
     void set_dbg_key_(DbgKey, bool ow) const; ///< Backs Def::set(DbgKey).
     ///@}
 
+    void unite(const Def* repr) const { repr_ = repr; } ///< Makes @p repr the representative of this Def's class.
+
 private:
     Defs reduce_(const Def* arg) const;
 
@@ -814,8 +822,9 @@ private:
     u32 gid_;
     u32 num_ops_;
     size_t hash_;
-    Vars vars_; // Mutable: local vars; Immutable: free vars.
-    Muts muts_; // Immutable: local_muts; Mutable: users;
+    Vars vars_;                         // Mutable: local vars; Immutable: free vars.
+    Muts muts_;                         // Immutable: local_muts; Mutable: users;
+    mutable const Def* repr_ = nullptr; // nullptr: this Def is its own representative; @see Def::find
     /// Handle into the Driver's Dbg table rather than a full Dbg: this keeps `sizeof(Def)` down by
     /// 20 bytes on *every* node, and Dbg%s are shared roughly 10:1 in practice.
     mutable DbgKey dbg_;

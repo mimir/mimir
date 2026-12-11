@@ -11,7 +11,7 @@ class Seq;
 
 /// This node is a hole in the IR that is inferred by its context later on.
 /// It is modelled as a *mutable* Def.
-/// If inference was successful, it's Hole::op will be set to the inferred Def.
+/// A successful inference sets Hole::op to the inferred Def, which also becomes its Def::find representative.
 /// @note Hole%s are not type-checked as they are used during type-checking - causing a chicken-and-egg problem.
 class Hole : public Def, public Setters<Hole> {
 private:
@@ -21,23 +21,15 @@ private:
 public:
     using Setters<Hole>::set;
 
-    /// @name op
-    ///@{
     const Def* op() const { return Def::op(0); }
 
-    /// Transitively walks up Hole%s until the last one while path-compressing everything.
-    /// @returns the final Hole in the chain and final op() (if any).
-    std::pair<Hole*, const Def*> find();
-    ///@}
-
-    /// @name set/unset
-    ///@{
+    /// Solves this Hole with @p op; set only once, since Def::find path-compresses instead.
     Hole* set(const Def* op) {
         assert(op != this);
-        return Def::set({op})->as<Hole>();
+        Def::set({op});
+        unite(op);
+        return this;
     }
-    Hole* unset() { return Def::unset()->as<Hole>(); }
-    ///@}
 
     /// If unset, explode to Tuple.
     /// @returns the new Tuple, or `this` if unsuccessful.
@@ -53,15 +45,6 @@ public:
     static Hole* isa_unset(const Def* def) {
         if (auto hole = def->isa_mut<Hole>(); hole && !hole->is_set()) return hole;
         return nullptr;
-    }
-
-    /// If @p def is a Hole, find last in chain, otherwise yields @p def again.
-    static const Def* find(const Def* def) {
-        if (auto hole = def->isa_mut<Hole>()) {
-            auto [last, op] = hole->find();
-            return op ? op : last;
-        }
-        return def;
     }
     ///@}
 

@@ -233,8 +233,9 @@ const Def* Rewriter::rewrite_imm_Extract(const Extract* ex) {
 }
 
 const Def* Rewriter::rewrite_mut_Hole(Hole* hole) {
-    auto [last, op] = hole->find();
-    return op ? rewrite(op) : rewrite_stub(last, world().mut_hole(rewrite(last->type())));
+    auto root = hole->find();
+    if (auto last = Hole::isa_unset(root)) return rewrite_stub(last, world().mut_hole(rewrite(last->type())));
+    return rewrite(root);
 }
 
 #endif
@@ -329,10 +330,7 @@ const Def* Zonker::lookup(const Def* old_def) {
 }
 
 const Def* Zonker::rewrite(const Def* def) {
-    if (auto hole = def->isa_mut<Hole>()) {
-        auto [last, op] = hole->find();
-        def             = op ? op : last;
-    }
+    if (def->isa_mut<Hole>()) def = def->find();
 
     return def->needs_zonk() ? Rewriter::rewrite(def) : def;
 }
