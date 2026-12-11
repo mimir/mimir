@@ -770,6 +770,14 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         return min ? w.select(lt, x, y) : w.select(lt, y, x);
     }
 
+    // Nor an absolute value.
+    if (auto abs = Axm::isa<core::abs>(app); abs && target_ && Idx::isa(app->type())) {
+        auto x = rewrite(abs->arg());
+        auto t = x->type();
+        return w.select(w.call(core::icmp::sl, Defs{x, w.lit(t, 0)}),
+                        w.call(core::wrap::sub, core::Mode::none, Defs{w.lit(t, 0), x}), x);
+    }
+
     if (auto sat = Axm::isa<core::sat>(app); sat && target_) {
         auto [x, y] = sat->args<2>();
         auto sign   = Lit::expect<bool>(sat->decurry()->decurry()->arg(), "a `core.sat` signedness");

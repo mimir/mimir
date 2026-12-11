@@ -30,7 +30,7 @@ con run (v: V, k: Cn I32) =
         | C        => k 100I32;
 
 extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
-    let v = pick (core.conv.u 0 3 (argc - 1I32), argc + 10I32);
+    let v = pick (core.conv.u core.mode.nuw 3 (argc - 1I32), argc + 10I32);
     ret r = run $ v;
     return (m, score v + r);
 

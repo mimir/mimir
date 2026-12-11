@@ -27,7 +27,7 @@ extern con main (m: mem.M 0, return: Cn [mem.M 0, mem.Ptr (D, 0)]) =
             con inner (j: I32, m: mem.M 0) =
                 con next (m: mem.M 0) = outer (core.wrap.add 0 (i, 1I32), m, u);
                 con body (m: mem.M 0) =
-                    let (m, _) = mem.load (m, mem.lea (q, core.conv.u 0 4 j));
+                    let (m, _) = mem.load (m, mem.lea (q, core.conv.u core.mode.nuw 4 j));
                     inner (core.wrap.add 0 (j, 1I32), m);
                 (next, body)#(core.icmp.ul (j, 4I32)) m;
             con enter (m: mem.M 0) = inner (0I32, m);

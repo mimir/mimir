@@ -190,10 +190,16 @@ const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
         auto mode = conv_mode(op);
         if (auto d = odd(app->type())) {
             auto src = odd(x->type());
-            auto y   = src ? sx(*src, x) : w.call(conv::s, Mode::none, w.lit_i64(), rewrite(x));
-            if (auto ls = Idx::isa_lit(x->type()); has_flag(mode, Mode::nsw) || (ls && *ls != 0 && *ls <= *d))
-                return from_signed(w, *d, y);
-            return mod_s(w, *d, y);
+            auto ls  = Idx::isa_lit(x->type());
+            auto fit = has_flag(mode, Mode::nsw) || (ls && *ls != 0 && *ls <= *d);
+            // A negative value of `Idx src` that fits moves by `d - src` at once.
+            if (src && fit) {
+                auto z   = zx(x);
+                auto neg = w.call(icmp::ug, Defs{z, w.lit_i64(u64((*src - 1) / 2))});
+                return narrow(w, *d, w.select(neg, op64(w, wrap::add, z, w.lit_i64(u64(*d) - u64(*src))), z));
+            }
+            auto y = src ? sx(*src, x) : w.call(conv::s, Mode::none, w.lit_i64(), rewrite(x));
+            return fit ? from_signed(w, *d, y) : mod_s(w, *d, y);
         }
         return w.call(conv::s, rewrite(mode), size(app->type()), sx(*s, x));
     } else if (auto op = Axm::isa<icmp>(app)) {

@@ -55,7 +55,7 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     let ws     = math.conv.f2s i32 (w#0_4 + w#1_4 + w#2_4 + w#3_4);
     let any    = vec.scan.exists (lm (b: Bool): Bool = b) s;
     let all    = vec.scan.for_all (lm (b: Bool): Bool = b) g;
-    let dyn    = c#(core.conv.u 0 4 argc);
+    let dyn    = c#(core.conv.u core.mode.nuw 4 argc);
     ret (m, p) = mem.mslot («4; Bool», 0) $ (m, 4);
     let m      = mem.store (m, p, h);
     let (m, q) = mem.load (m, p);

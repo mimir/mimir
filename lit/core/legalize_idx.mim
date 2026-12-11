@@ -51,6 +51,6 @@ lam diff (x y: I32): I32 = (0I32, 1I32)#(core.icmp.ne (x, y));
 
 extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
     let got  = ops (argc + 4I32);
-    let want = (ops 5I32, ops 6I32, ops 7I32)#(core.conv.u 0 3 (argc - 1I32));
+    let want = (ops 5I32, ops 6I32, ops 7I32)#(core.conv.u core.mode.nuw 3 (argc - 1I32));
     let d    = ‹i: 20; diff (got#i, want#i)›;
     return (m, d#0_20 + d#1_20 + d#2_20 + d#3_20 + d#4_20 + d#5_20 + d#6_20 + d#7_20 + d#8_20 + d#9_20 + d#10_20 + d#11_20 + d#12_20 + d#13_20 + d#14_20 + d#15_20 + d#16_20 + d#17_20 + d#18_20 + d#19_20);

@@ -20,7 +20,7 @@ fun map (f: Fn I32 → I32) (m: mem.M 0, p: mem.Ptr0 Arr): mem.M 0 =
             (exit, body)#(i < 4I32) m
             where
                 con body m: mem.M 0 =
-                    let q = mem.lea (p, core.conv.u 0 4 i);
+                    let q = mem.lea (p, core.conv.u core.mode.nuw 4 i);
                     let (m, x) = mem.load (m, q);
                     ret y = f $ x;
                     let m = mem.store (m, q, y);
@@ -36,7 +36,7 @@ fun sum (m: mem.M 0, p: mem.Ptr0 Arr): [mem.M 0, I32] =
             (exit, body)#(i < 4I32) m
             where
                 con body m: mem.M 0 =
-                    let (m, x) = mem.load (m, mem.lea (p, core.conv.u 0 4 i));
+                    let (m, x) = mem.load (m, mem.lea (p, core.conv.u core.mode.nuw 4 i));
                     loop (m, 1I32 + i, acc + x);
                 con exit(m: mem.M 0) = return (m, acc);
             end

@@ -59,6 +59,6 @@ extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.P
     let v      = (V#B (core.icmp.e (argc, 2I32)), V#P p)#(core.icmp.e (argc, 3I32));
     ret res    = deref $ (m, v);
     let (m, r) = res;
-    let x      = oob_code (oob (core.conv.u 0 3 (argc - 1I32)));
+    let x      = oob_code (oob (core.conv.u core.mode.nuw 3 (argc - 1I32)));
     let y      = ab_code (ab (core.icmp.e (argc, 2I32), core.icmp.e (argc, 3I32)));
     return (m, x + y + r);
