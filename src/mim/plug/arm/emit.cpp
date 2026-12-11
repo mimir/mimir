@@ -323,7 +323,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     } else if (id == Annex::Base<cneg>) {
         // `cneg` is `csneg` of the operand twice under the negated condition.
         auto rx = operand(x->proj(2, 1), Scratch2);
-        print(opcode(id, "rr", width(res->type())), {def_reg(res), rx, rx, Imm{axm->sub() ^ 1}});
+        print(opcode(id, "rr", width(res->type())), {def_reg(res), rx, rx, Imm{u64(axm->sub() ^ 1)}});
     } else if (id == Annex::Base<fadd> || id == Annex::Base<fsub> || id == Annex::Base<fmul> || id == Annex::Base<fdiv>
                || id == Annex::Base<fmin> || id == Annex::Base<fmax> || id == Annex::Base<ieee754min>
                || id == Annex::Base<ieee754max> || id == Annex::Base<vzip1> || id == Annex::Base<pand>
