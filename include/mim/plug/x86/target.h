@@ -33,9 +33,9 @@ public:
     }
     /// Under vex(), does every tied legacy SSE opcode of @p base have an untied VEX twin?
     bool untied(flags_t base) const final;
-    /// `minss`/`maxss` return their second operand on a NaN or a tie, so the other extrema select around them:
-    /// `fmin`/`fmax`, and IEEE 754-2019 `minimumNumber`/`maximumNumber` of `ieee754minnumber`/`ieee754maxnumber`, which
-    /// also fix up a zero tie, and `minimum`/`maximum` of `ieee754min`/`ieee754max`, which propagate a NaN.
+    /// `minss`/`maxss` return their second operand on a NaN or a tie, so the other extrema select around them.
+    /// `fmin`/`fmax` select the non-NaN operand, and `ieee754minnumber`/`ieee754maxnumber` also fix up a zero tie.
+    /// `ieee754min`/`ieee754max` propagate a NaN.
     bool has_extrema(math::extrema, std::optional<math::Mode>) const final { return true; }
     bool is_unary(const Def* f) const final {
         auto axm = std::get<0>(Axm::get(f));

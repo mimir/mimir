@@ -1071,9 +1071,11 @@ std::optional<std::string> Emitter::emit_math(BB& bb, std::string_view name, con
         declare("{} @{}({})", t, f, t);
         return bb.assign(name, "tail call {} @{}({} {})", t, f, t, a);
     } else if (auto extrema = Axm::isa<math::extrema>(def)) {
-        auto [a, b]   = extrema->args<2>([this](auto def) { return emit(def); });
-        auto t        = convert(extrema->type());
-        std::string f = "llvm.";
+        auto [mode, _, ab] = extrema->uncurry_args<3>();
+        auto [a, b]        = ab->projs<2>([this](auto def) { return emit(def); });
+        auto t             = convert(extrema->type());
+        auto lmode         = Lit::expect<math::Mode>(mode, "a `math.extrema` mode");
+        std::string f      = "llvm.";
         switch (extrema.id()) {
             case math::extrema::fmin: f += "minnum"; break;
             case math::extrema::fmax: f += "maxnum"; break;
@@ -1085,7 +1087,7 @@ std::optional<std::string> Emitter::emit_math(BB& bb, std::string_view name, con
         f += detail::llvm_suffix(extrema->type());
 
         declare("{} @{}({}, {})", t, f, t, t);
-        return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, f, t, a, t, b);
+        return bb.assign(name, "tail call{} {} @{}({} {}, {} {})", fmath_flags(lmode), t, f, t, a, t, b);
     } else if (auto pow = Axm::isa<math::pow>(def)) {
         auto [a, b]   = pow->args<2>([this](auto def) { return emit(def); });
         auto t        = convert(pow->type());
@@ -1286,6 +1288,8 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, cons
             return bb.assign(name, "tail call {} @{}({} {}, {} {})", t_in, fn, t_in, emit(inputs->proj(nat_ni, 0)),
                              t_in, emit(inputs->proj(nat_ni, 1)));
         } else if (auto extr_op = Axm::isa<math::extrema, 1>(f)) {
+            auto lmode = Lit::expect<math::Mode>(f->expect<App>("a zipped `math.extrema`")->decurry()->arg(),
+                                                 "a `math.extrema` mode");
             // FIXME: repeats the `emit_math` name mapping; factor it out together with the other duplicated switches.
             std::string fn = "llvm.";
             switch (extr_op.id()) {
@@ -1298,8 +1302,8 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, cons
             }
             fn += intrinsic_suffix(t_in);
             declare("{} @{}({}, {})", t_in, fn, t_in, t_in);
-            return bb.assign(name, "tail call {} @{}({} {}, {} {})", t_in, fn, t_in, emit(inputs->proj(nat_ni, 0)),
-                             t_in, emit(inputs->proj(nat_ni, 1)));
+            return bb.assign(name, "tail call{} {} @{}({} {}, {} {})", fmath_flags(lmode), t_in, fn, t_in,
+                             emit(inputs->proj(nat_ni, 0)), t_in, emit(inputs->proj(nat_ni, 1)));
         } else if (auto shr_op = Axm::isa<core::shr, 1>(f)) {
             op = shr_op.id() == core::shr::a ? "ashr" : "lshr";
         } else if (auto bit2_op = Axm::isa<core::bit2, 1>(f)) {

@@ -548,6 +548,7 @@ let FCmp = {pe: «2; Nat»} → «2; math.F pe» → Idx (mach.fok pe 2);
 /// `fieee754` and `vfieee754` lower `ieee754min`/`ieee754max` and `ieee754minnumber`/`ieee754maxnumber` to a select around `min`/`max`, since those return their second operand on a NaN.
 /// `s = a + b` is a NaN if either operand is.
 /// `s == a` together with `s == b` holds at a zero tie, where `s * a * b` is the disjunction of the signs for `min` and `s` the conjunction for `max`.
+/// This sign arithmetic assumes the default MXCSR: round-to-nearest and no denormals-are-zero.
 /// With `prop`, a NaN operand propagates through `s`; otherwise each operand selects the other one.
 /// `fextrema` and `vfextrema` are the exact `fmin`/`fmax`: `mn (b, a)` returns `a` on a NaN, so selecting `b` iff `a` compares unordered with itself returns the non-NaN operand.
 /// Only `x86` instructions may appear below, since isel rewrites bottom-up and does not revisit what a rule builds.
