@@ -137,7 +137,8 @@ scripts/lit.sh -- --param x86_k=3   # options after `--` go to lit
 
 ### Round-Trip Tests
 
-These check that re-reading the output of `mim -o` and `mim --output-ast` for each `lit` input reproduces it byte for byte:
+These check that re-reading the output of `mim -o` and `mim --output-ast` for each `lit` input reproduces it.
+`--output-ast` must match byte for byte; `-o` up to a consistent renaming of plain names, since merged binders print with the names of their representative:
 
 ```sh
 cmake --build build --target test-roundtrip   # or test-roundtrip-mim / test-roundtrip-ast

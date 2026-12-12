@@ -10,11 +10,35 @@ import lit.TestRunner
 import lit.util
 
 
-class MimRoundTripTest(lit.formats.FileBasedTest):
-    """Checks that re-emitting an input's `mim <flags>` output reproduces it byte for byte."""
+# Names - a dotted annex name as one token -, whitespace, and single characters.
+_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*|\s+|.", re.S)
 
-    def __init__(self, *flags):
+
+def _is_plain_name(tok):
+    return (tok[0].isalpha() or tok[0] == "_") and "." not in tok
+
+
+def same_up_to_renaming(t1, t2):
+    """Do t1 and t2 differ only by a consistent renaming of plain (undotted) names?"""
+    toks1, toks2 = _TOKEN.findall(t1), _TOKEN.findall(t2)
+    if len(toks1) != len(toks2):
+        return False
+    fwd, bwd = {}, {}
+    for a, b in zip(toks1, toks2):
+        if not (_is_plain_name(a) and _is_plain_name(b)):
+            if a != b:
+                return False
+        elif fwd.setdefault(a, b) != b or bwd.setdefault(b, a) != a:
+            return False
+    return True
+
+
+class MimRoundTripTest(lit.formats.FileBasedTest):
+    """Checks that re-emitting an input's `mim <flags>` output reproduces it byte for byte or, with @p rename, up to a consistent renaming."""
+
+    def __init__(self, *flags, rename=False):
         self.flags = list(flags)
+        self.rename = rename
 
     def run(self, cmd, cwd, timeout):
         try:
@@ -58,8 +82,12 @@ class MimRoundTripTest(lit.formats.FileBasedTest):
         if b1 == b2:
             return lit.Test.Result(lit.Test.PASS)
 
-        l1 = b1.decode("utf-8", "replace").splitlines(keepends=True)
-        l2 = b2.decode("utf-8", "replace").splitlines(keepends=True)
+        t1, t2 = b1.decode("utf-8", "replace"), b2.decode("utf-8", "replace")
+        if self.rename and same_up_to_renaming(t1, t2):
+            return lit.Test.Result(lit.Test.PASS)
+
+        l1 = t1.splitlines(keepends=True)
+        l2 = t2.splitlines(keepends=True)
         limit = 100
         diff = list(itertools.islice(difflib.unified_diff(l1, l2, outs[0], outs[1]), limit + 1))
         if len(diff) > limit:

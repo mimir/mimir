@@ -126,7 +126,7 @@ const Def* ctype(World& w, Defs doms, const Def* env_type) {
         sigma->set(0_u64, w.type());
         sigma->set(1_u64, ctype(w, doms, sigma->var(3, 0)));
         sigma->set(2_u64, sigma->var(3, 0));
-        return sigma;
+        return sigma->find();
     }
     return w.cn(DefVec(doms.size() + 1,
                        [&](auto i) { return clos_insert_env(ep, i, env_type, [&](auto j) { return doms[j]; }); }));

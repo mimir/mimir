@@ -38,6 +38,18 @@ public:
     /// Declares @p mut final although it is not set, as an `extern` declaration has no body.
     /// Afterwards, `mut->is_sealed() && !mut->is_set()` identifies it.
     void seal_extern(Def* mut);
+    /// Keeps @p mut out of the hash-consing, as it is about to become an external, whose identity counts.
+    void keep(Def* mut) { keep_.emplace(mut); }
+
+    /// Was @p def forwarded, or does it reach a forwarded mutable or Var?
+    static bool is_stale(const Def* def) {
+        return (def->repr_ && def->node_ != Node::Hole)
+            || (!def->settled_ && def->fresh_ != epoch_ && reaches_stale(def));
+    }
+    /// Records that @p def is not stale, since it was just built from ops that are not.
+    static void freshen(const Def* def) { def->fresh_ = epoch_; }
+    /// @p def over the representatives of the mutables and Var%s it reaches.
+    static const Def* canon(const Def* def);
 
     friend void swap(Sealer& s1, Sealer& s2) noexcept {
         using std::swap;
@@ -49,9 +61,16 @@ public:
         swap(s1.canons_, s2.canons_);
         swap(s1.scc_ids_, s2.scc_ids_);
         swap(s1.num_sccs_, s2.num_sccs_);
+        swap(s1.keep_, s2.keep_);
     }
 
 private:
+    class Canonicalizer;
+
+    /// Has every mutable that @p def reaches been sealed, so that none forwards anymore?
+    static bool is_final(const Def* def);
+    static bool reaches_stale(const Def* def);
+
     struct Group {
         u32 parent;
         u32 num_incomplete;
@@ -82,6 +101,7 @@ private:
     };
 
     void dedup(const fe::Vector<Def*>& scc);
+    bool involves(const Def* def) const; ///< Does @p def reference a member of the current SCC or its Var?
     bool is_member(const Def* mut) const;
     size_t hash(const Def* def);
     size_t hash_body(Def* mut);
@@ -97,11 +117,15 @@ private:
     ankerl::unordered_dense::map<size_t, u32> canon_heads_; ///< SCC hash to the first of its canons_.
     fe::Vector<Canon> canons_;
     MutMap<u32> scc_ids_; ///< SCC of each member of a non-singleton SCC in canons_.
-    u32 num_sccs_ = 0;
+    MutSet keep_;
+    u32 num_sccs_            = 0;
+    static inline u32 epoch_ = 0; ///< Counts the forwards of all World%s; only a forward makes a Def stale.
 
     // Scratch space of dedup; most SCCs are singletons and need no set of members.
     std::span<Def* const> scc_;
     MutSet scc_set_;
+    Muts scc_muts_;
+    Vars scc_vars_;
     DefMap<size_t> hash_memo_;
     fe::Vector<size_t> hashes_;
     Canon old_;

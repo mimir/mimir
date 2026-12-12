@@ -28,7 +28,7 @@ const Def* Conv::convert(Lam* old_lam) {
         sigma->set(0, new_dom); // the codom may project sigma->var(2, 0), which needs its type
         sigma->var();
         {
-            auto _ = scoped({}, Vars(sigma->has_var()));
+            auto _ = scoped(Vars(old_var), Vars(sigma->has_var()));
             map(old_var, sigma->var(2, 0));
             sigma->set(1, w.cn(rewrite(old_pi->codom())));
         }

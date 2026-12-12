@@ -413,6 +413,8 @@ public:
     /// Each Def links to the representative of its equivalence class; a solved Hole, e.g., links to its solution.
     ///@{
     const Def* find() const; ///< The representative of this Def's class; path-compresses along the way.
+    /// Def::find, but a solved Hole stays until zonking substitutes it.
+    static const Def* canonical(const Def* def) { return def->repr_ && def->node_ != Node::Hole ? def->find() : def; }
     ///@}
 
     /// @name deps
@@ -815,12 +817,13 @@ protected:
 
 private:
     Node node_; // node_t is u8; the flags below fill the remaining byte of this word
-    bool mut_           : 1;
-    bool external_      : 1;
-    mutable bool annex_ : 1;
-    bool has_hole_      : 1;
-    bool sealed_        : 1;
-    bool                : 3; // free for future flags
+    bool mut_             : 1;
+    bool external_        : 1;
+    mutable bool annex_   : 1;
+    bool has_hole_        : 1;
+    bool sealed_          : 1;
+    mutable bool settled_ : 1; // an immutable that no forward can make stale; @see Sealer::is_stale
+    bool                  : 2; // free for future flags
     u32 mark_ = 0;
     u32 gid_;
     u32 num_ops_;
@@ -831,8 +834,9 @@ private:
     /// Handle into the Driver's Dbg table rather than a full Dbg: this keeps `sizeof(Def)` down by
     /// 20 bytes on *every* node, and Dbg%s are shared roughly 10:1 in practice.
     mutable DbgKey dbg_;
+    mutable u32 fresh_ = 0; // Sealer::epoch in which this Def was last found not stale; shares dbg_'s 8-byte slot
 #ifndef NDEBUG
-    u32 curr_op_ = 0; // an operand index, so u32 suffices (num_ops_ is u32 too); shares dbg_'s 8-byte slot
+    u32 curr_op_ = 0; // an operand index, so u32 suffices (num_ops_ is u32 too)
 #endif
     mutable const Def* type_; ///< Must stay last: Def::ops_ptr places the operands behind it.
 

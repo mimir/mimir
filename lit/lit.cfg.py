@@ -25,7 +25,8 @@ if roundtrip:
     if roundtrip not in flags:
         lit_config.fatal(f"unknown roundtrip mode '{roundtrip}'; expected one of: {', '.join(flags)}")
     config.name = f'mim roundtrip-{roundtrip}'
-    config.test_format = MimRoundTripTest(*flags[roundtrip])
+    # Merged binders carry the names of their representative, which re-reading may pick differently.
+    config.test_format = MimRoundTripTest(*flags[roundtrip], rename=roundtrip == 'mim')
     config.test_exec_root = os.path.join(config.my_obj_root, 'roundtrip', roundtrip)
     # `UNSUPPORTED: roundtrip` opts out an input that only compiles with flags from its RUN lines.
     config.available_features.add('roundtrip')

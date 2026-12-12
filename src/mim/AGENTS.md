@@ -29,9 +29,19 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   A dep with a Hole, even a solved one, keeps its group open until zonking rewires it in place, which `Check::alpha` does on demand.
   Making solved Holes transparent to the Sealer was tried: sealed mutables then miss the in-place zonk and its `Zonker` map, which broke `tensor` type checks and ran `mem/seo/lea_arr_big.mim` out of memory.
 - The `Sealer` counts a Var as a reference to its binder, so an SCC is closed under the binders of its free Vars and a lower SCC is an atom.
-  Each sealed SCC is hash-consed (`Sealer::dedup`): an α-invariant hash, confirmed by an isomorphism check, forwards its members to an earlier twin via `Def::find`; externals, annexes, and unset mutables are skipped.
-  About 60% of all sealed SCCs over lit are duplicates, mostly dependent Sigmas; it costs about 4% instructions, since immutables are not canonical modulo `find()` and must be walked structurally.
-  `Check::alpha` takes two sealed mutables with one representative as equal after binding them; a free-Var rule `binder->find()` equality was tried and is wrong: `test_alpha(λz.x, λw.y)` must stay false.
+  Each sealed SCC of type formers is hash-consed (`Sealer::dedup`): an α-invariant hash, confirmed by an isomorphism check, forwards its members and their Vars to an earlier twin via `Def::find`; externals, annexes, and unset mutables are skipped.
+  Terms (Lam, Pack, Rule) are not merged yet, although merged binders rightly merge their Vars (`λz.x` and `λw.y` become α-equal once `λx.x` and `λy.y` merge).
+  With them merged, EtaConv's wrapper per occurrence of an unknown Lam merges back into the Lam once β-reduced (`lit/prec.mim`), so `compile.phases tt` never settles; 24 lit tests fail that way or by FileCheck.
+  A phase that builds a fresh copy must continue from its representative (`mach::BlockRewriter::fun`, `Rewriter::seal`), and a stub of an external stays out of the hash-consing (`Sealer::keep`), since `RWPhase` externalizes it only after it is sealed.
+  A Var forwards with its binder, since terms outside a dependent Pi use its Var (`lit/bug/cps_dep_codom_proj.mim`); `Check::alpha` compares free Vars and sealed mutables via `Def::canonical`.
+  New Defs hold canonical ops: `World::unify` first replaces each stale op (a forwarded one, or one that reaches a forwarded mutable or Var) via `Sealer::canon`, and `Def::set` does the same.
+  `Sealer::is_stale` is an inline check of `repr_`, `Def::settled_` (reaches only sealed, canonical mutables, which no later forward can change), and `Def::fresh_` (the forward epoch in which it was last found clean; it sits in padding).
+  Without the epoch, rescans of unsettled ops cost about 6% instructions on `vgg16`; canonicalizing in the Def ctor instead cost about 1.5%.
+  `Sealer::canon` unites each rebuilt Def with its twin, which memoizes across the nested canonicalizations, and rebuilds an App raw, since renormalizing a large regex DAG ran out of memory.
+  An `Axm` is never rebuilt, since its flags identify it; a stale type of an Axm (a forwarded implicit Pi) stays and settles its users once their rebuild is a fixpoint.
+  A builder that returns a fresh mutable may hand out a forwarded duplicate, whose ops still mention its own Var: return `mut->find()` (`clos::ctype`).
+  Merging binders makes the representative's Var names show up everywhere, so dumps show the other twin's names (`SchedT` vs. `TSched`); this is accepted, and `test-roundtrip` compares `-o` up to a consistent renaming.
+  `Def::immutabilize` only detects direct self-recursion, so `alpha` on mutually recursive Sigmas `[Nat, t]`/`[s, Nat]` recurses forever.
 - `Def::find` is the one union-find for all equivalences (solved Holes now; deduplicated mutables and e-classes later): it follows and path-compresses `Def::repr_`, never an op.
   A Hole still keeps its solution as its op, set once, so that `deps()`, `free_vars`, and the dumper see it.
   `repr_` costs 8 bytes per Def (≈9% peak RSS on `vgg16`/`hlo`), accepted since e-classes need it on immutables too.
@@ -67,7 +77,8 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   "Simplify" is measured in net lines.
 - A Nom is just `(key, op)`: don't add arguments or provenance to simplify the dumper.
 - Rejected after analysis, don't re-propose: one exclusive `DefMap<Place>`, a binder-shape pre-pass, a `printed_deps` assertion or dry-run printer.
-- `-o` and `--output-ast` are byte fixpoints over lit (`test-roundtrip`): plain names are picked in output order, traversal is structural (never pointer- or loc-ordered), and only `printed_deps` are walked.
+- `--output-ast` is a byte fixpoint over lit (`test-roundtrip`), `-o` one up to a consistent renaming of plain names: plain names are picked in output order, traversal is structural (never pointer- or loc-ordered), and only `printed_deps` are walked.
+- Lams may share one Pi, so each Lam header rebinds the alias of the Pi's Var, and names through such an alias are not memoized.
 - The dumper runs on a frozen World by design: frozen queries return `nullptr`, and it must degrade gracefully.
 - `extern` forward declarations are deliberately no World externals.
 - Verify any change with the 5-mode byte oracle (`-o -`, `--no-opt -o -`, `--mim-typed-let -o -`, `--no-opt -a -o -`, `--no-opt --output-dot -` over all lit/extra `.mim`; stdout, stderr, and exit code) plus `test-roundtrip`.

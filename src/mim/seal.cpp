@@ -3,6 +3,8 @@
 #include <algorithm>
 
 #include "mim/check.h"
+#include "mim/rewrite.h"
+#include "mim/world.h"
 
 namespace mim {
 namespace {
@@ -122,6 +124,8 @@ fe::Vector<Def*> Sealer::succs(Def* mut, u32 group) {
 void Sealer::close(u32 group) {
     group = find(group);
     if (groups_[group].num_incomplete != 0 || groups_[group].members.empty()) return;
+    // dedup may create Defs, so the Tarjan state must not see their groups close.
+    auto _ = defer();
 
     struct Node {
         u32 index;
@@ -192,10 +196,12 @@ void Sealer::close(u32 group) {
 void Sealer::seal(fe::Vector<Def*>& scc) {
     for (auto mut : scc) {
         assert((mut->is_complete() || open_[mut].is_extern) && "only a complete mutable may be sealed");
-        mut->sealed_ = true;
         open_.erase(mut);
     }
     dedup(scc);
+    // Only now, since Sealer::is_stale settles a Def that reaches sealed mutables only.
+    for (auto mut : scc)
+        mut->sealed_ = true;
 }
 
 /*
@@ -203,6 +209,9 @@ void Sealer::seal(fe::Vector<Def*>& scc) {
  */
 
 namespace {
+
+// Phases still rely on distinct copies of α-equivalent Lams, e.g., EtaConv's wrapper per occurrence of an unknown Lam.
+bool is_term(const Def* mut) { return mut->isa<Lam>() || mut->isa<Pack>() || mut->isa<Rule>(); }
 
 // Keeps a small container's capacity, but drops a large one, since clearing costs its capacity.
 template<class C>
@@ -215,6 +224,60 @@ void reset(C& c) {
 
 } // namespace
 
+bool Sealer::is_final(const Def* def) {
+    return std::ranges::all_of(def->local_muts(), [](Def* mut) { return mut->is_sealed(); })
+        && std::ranges::all_of(def->local_vars(), [](const Var* var) { return var->binder()->is_sealed(); });
+}
+
+bool Sealer::reaches_stale(const Def* def) {
+    // Only its own forward makes one of these stale; an Axm's flags identify it.
+    if (def->isa_mut() || def->isa<Var>() || def->isa<Axm>()) {
+        def->settled_ = true;
+        return false;
+    }
+    auto settled = true;
+    for (auto mut : def->local_muts()) {
+        if (Def::canonical(mut) != mut) return true;
+        settled &= mut->is_sealed();
+    }
+    for (auto var : def->local_vars()) {
+        if (Def::canonical(var) != var) return true;
+        settled &= var->binder()->is_sealed();
+    }
+    def->settled_ = settled; // only a sealed SCC forwards, so it never forwards later
+    def->fresh_   = epoch_;
+    return false;
+}
+
+/// Rebuilds an immutable over the representatives of its forwarded mutables and Var%s.
+class Sealer::Canonicalizer : public Rewriter {
+public:
+    using Rewriter::Rewriter;
+
+    // Uniting each rebuilt Def with its twin memoizes across the nested Canonicalizers that World::unify starts.
+    const Def* rewrite(const Def* def) final {
+        def = Def::canonical(def);
+        if (def->isa_mut() || !Sealer::is_stale(def)) return def;
+        auto repr = Rewriter::rewrite(def);
+        if (repr != def)
+            def->unite(repr);
+        else // what stays stale is out of reach, e.g., the type of an Axm
+            def->settled_ = Sealer::is_final(def);
+        return repr;
+    }
+
+    // The App is normalized already, and renormalizing a large regex, e.g., takes forever.
+    const Def* rewrite_imm_App(const App* app) final {
+        return world().raw_app(rewrite(app->type()), rewrite(app->callee()), rewrite(app->arg()));
+    }
+};
+
+const Def* Sealer::canon(const Def* def) { return Canonicalizer(def->world()).rewrite(def); }
+
+bool Sealer::involves(const Def* def) const {
+    return def->local_muts().has_intersection(scc_muts_) || def->local_vars().has_intersection(scc_vars_);
+}
+
 bool Sealer::is_member(const Def* mut) const {
     return scc_.size() == 1 ? scc_.front() == mut : scc_set_.contains(const_cast<Def*>(mut));
 }
@@ -223,8 +286,9 @@ bool Sealer::is_member(const Def* mut) const {
 size_t Sealer::hash(const Def* def) {
     if (def->is_ground()) return def->hash();
     if (auto mut = def->isa_mut()) return is_member(mut) ? 1 : fe::hash_combine(2, mut->find()->gid());
-    if (auto var = def->isa<Var>()) return is_member(var->binder()) ? 3 : fe::hash_combine(4, var->gid());
+    if (auto var = def->isa<Var>()) return is_member(var->binder()) ? 3 : Def::canonical(var)->hash();
     if (auto i = hash_memo_.find(def); i != hash_memo_.end()) return i->second;
+    if (!involves(def)) return hash_memo_[def] = canon(def)->hash();
 
     auto h = fe::hash_combine(fe::hash_combine(size_t(def->node()), def->flags()), def->num_ops());
     if (auto type = def->type()) h = fe::hash_combine(h, hash(type));
@@ -242,12 +306,23 @@ size_t Sealer::hash_body(Def* mut) {
 }
 
 void Sealer::dedup(const fe::Vector<Def*>& scc) {
+    auto kept = false;
     for (auto mut : scc)
-        if (mut->is_external() || mut->is_annex() || !mut->is_set()) return;
+        kept |= keep_.erase(mut) != 0;
+    if (kept) return;
+    for (auto mut : scc)
+        if (mut->is_external() || mut->is_annex() || !mut->is_set() || is_term(mut)) return;
 
     scc_ = scc;
     reset(scc_set_);
-    if (scc.size() != 1) scc_set_.insert(scc.begin(), scc.end());
+    scc_muts_   = {};
+    scc_vars_   = {};
+    auto& world = scc.front()->world();
+    for (auto mut : scc) {
+        if (scc.size() != 1) scc_set_.emplace(mut);
+        scc_muts_ = world.muts().insert(scc_muts_, mut);
+        if (auto var = mut->has_var()) scc_vars_ = world.vars().insert(scc_vars_, var);
+    }
     reset(hash_memo_);
     hashes_.clear();
 
@@ -258,8 +333,11 @@ void Sealer::dedup(const fe::Vector<Def*>& scc) {
     auto [i, _] = canon_heads_.emplace(h, None);
     for (auto c = i->second; c != None; c = canons_[c].next) {
         if (canons_[c].hash != hashes_.front() || !iso_scc(scc.front(), canons_[c])) continue;
-        for (auto [n, o] : iso_map_)
+        ++epoch_;
+        for (auto [n, o] : iso_map_) {
             n->unite(o);
+            if (auto var = n->has_var()) var->unite(o->var());
+        }
         return;
     }
 
@@ -318,11 +396,13 @@ bool Sealer::iso(const Def* n, const Def* o) {
 
     if (auto var = n->isa<Var>()) {
         auto other = o->isa<Var>();
-        return other && is_member(var->binder()) && iso(var->binder(), other->binder());
+        if (!is_member(var->binder())) return Def::canonical(n) == Def::canonical(o);
+        return other && iso(var->binder(), other->binder());
     }
 
     if (o->isa_mut() || o->isa<Var>()) return false;
     if (auto i = iso_memo_.find(n); i != iso_memo_.end()) return i->second == o;
+    if (!involves(n)) return canon(n) == canon(o);
     if (n->node() != o->node() || n->flags() != o->flags() || n->num_ops() != o->num_ops()) return false;
     if (auto t = n->type(); t && !iso(t, o->type())) return false;
     for (size_t i = 0, e = n->num_ops(); i != e; ++i)

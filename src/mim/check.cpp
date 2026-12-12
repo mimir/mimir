@@ -319,7 +319,7 @@ bool Check::alpha_impl_(const Def* d1, const Def* d2) {
         if (auto i = binders_.find(var1->binder()); i != binders_.end()) return i->second == var2->binder();
         if (binders_.contains(var2->binder())) return fail<mode>(); // var2 is bound
         // both var1 and var2 are free: OK, when they are the same or in Check mode
-        return var1 == var2 || mode == C;
+        return Def::canonical(var1) == Def::canonical(var2) || mode == C;
     }
 
     for (size_t i = 0, e = d1->num_ops(); i != e; ++i)

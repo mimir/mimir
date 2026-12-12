@@ -806,8 +806,47 @@ private:
 #endif
     }
 
+    template<class A>
+    static constexpr bool Is_Def_Ptr = std::is_pointer_v<A> && std::is_const_v<std::remove_pointer_t<A>>
+                                    && std::is_base_of_v<Def, std::remove_cv_t<std::remove_pointer_t<A>>>;
+
+    template<class A>
+    static bool is_stale_arg(const A& arg) {
+        if constexpr (Is_Def_Ptr<A>)
+            return arg && Sealer::is_stale(arg);
+        else if constexpr (std::is_convertible_v<const A&, Defs> && !std::is_pointer_v<A>)
+            return std::ranges::any_of(Defs(arg), [](const Def* def) { return def && Sealer::is_stale(def); });
+        else
+            return false;
+    }
+
+    template<class A>
+    static decltype(auto) canon_arg(A&& arg) {
+        using D = std::remove_cvref_t<A>;
+        if constexpr (Is_Def_Ptr<D>) {
+            if (!arg) return D(arg);
+            auto res = Sealer::canon(arg);
+            assert(res->node() == arg->node());
+            return static_cast<D>(res);
+        } else if constexpr (std::is_convertible_v<const D&, Defs> && !std::is_pointer_v<D>) {
+            auto res = DefVec();
+            for (auto def : Defs(arg))
+                res.emplace_back(def ? Sealer::canon(def) : def);
+            return res;
+        } else {
+            return std::forward<A>(arg);
+        }
+    }
+
     template<class T, class... Args>
     const T* unify(Args&&... args) {
+        if (!is_frozen() && (is_stale_arg(args) || ...)) [[unlikely]]
+            return unify_<T>(canon_arg(std::forward<Args>(args))...);
+        return unify_<T>(std::forward<Args>(args)...);
+    }
+
+    template<class T, class... Args>
+    const T* unify_(Args&&... args) {
         auto num_ops = T::Num_Ops;
         if constexpr (T::Num_Ops == std::dynamic_extent) {
             auto&& last = std::get<sizeof...(Args) - 1>(std::forward_as_tuple(std::forward<Args>(args)...));
@@ -835,8 +874,10 @@ private:
 
         if (auto [i, ins] = move_.sea.emplace(def); !ins) {
             deallocate<T>(state, def);
+            Sealer::freshen(*i);
             return static_cast<const T*>(*i);
         }
+        Sealer::freshen(def);
         // Most constructions are hash-cons hits, so only a fresh node pays for its local Vars and Muts.
         if constexpr (!std::is_same_v<T, Var>) def->collect_locals();
 

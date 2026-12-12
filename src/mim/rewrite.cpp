@@ -268,6 +268,7 @@ const Def* Rewriter::rewrite_mut_Seq(Seq* seq) {
 
 const Def* Rewriter::rewrite_stub(Def* old_mut, Def* new_mut) {
     map(old_mut, new_mut);
+    if (old_mut->is_external()) world().sealer().keep(new_mut);
     if (!old_mut->is_set()) return copy_unset(old_mut, new_mut);
 
     auto _ = enter(old_mut);
@@ -280,6 +281,7 @@ const Def* Rewriter::rewrite_stub(Def* old_mut, Def* new_mut) {
 const Def* Rewriter::rewrite_stub(Def* old_mut, Def* new_mut, fe::View<size_t> new2old) {
     assert(new_mut->num_ops() == new2old.size());
     map(old_mut, new_mut);
+    if (old_mut->is_external()) world().sealer().keep(new_mut);
     if (!old_mut->is_set()) return copy_unset(old_mut, new_mut);
 
     auto _ = enter(old_mut);
@@ -298,6 +300,8 @@ const Def* Rewriter::seal(Def* old_mut, Def* new_mut) {
     // A stub that something already captured must stay, or the capture and its users disagree on which Def it is.
     if (new_mut->users().empty() && new_mut->is_immutabilizable())
         if (auto new_imm = new_mut->immutabilize()) return map(old_mut, new_imm);
+    // Sealing may have forwarded new_mut to an α-equivalent twin.
+    if (auto repr = new_mut->find(); repr != new_mut) return map(old_mut, repr);
     return new_mut;
 }
 

@@ -159,10 +159,7 @@ std::string name(Ctx* ctx, const Def* def) {
     if (ctx) {
         if (auto n = fe::lookup(ctx->names, def)) return *n;
         if (auto alias = fe::lookup(ctx->aliases, def)) return name(ctx, alias);
-        if (auto proj = alias_proj(ctx, def)) {
-            auto res = name(ctx, proj);
-            return ctx->names.emplace(def, std::move(res)).first->second;
-        }
+        if (auto proj = alias_proj(ctx, def)) return name(ctx, proj); // not memoized, as each header rebinds the alias
         if (auto ex = def->isa<Extract>())
             if (auto i = fe::lookup(ctx->ret_projs, ex->tuple()); i && Lit::isa(ex->index()) == *i) return "return"s;
         if (ctx->plain) return pick_name(ctx, def);
@@ -513,7 +510,8 @@ void lam_ptrn(std::ostream& os, Ctx* ctx, Lam* lam, bool fun, bool con, bool las
     // A parameter list only comes apart if every parameter is there to be named - unless a `fun` hides its `ret`.
     auto parts = limit != num || (limit != 0 && split(ctx, var, lam->dom(), num));
     if (ctx && var) {
-        if (auto pi_var = lam->type()->has_var()) ctx->aliases.emplace(pi_var, var);
+        // Lams may share their Pi, so each header rebinds its Var.
+        if (auto pi_var = lam->type()->has_var()) ctx->aliases[pi_var] = var;
         // Kept whole, the domain prints as a Sigma that binds its Var itself.
         if (parts) alias_sigma(ctx, lam->dom(), var);
     }

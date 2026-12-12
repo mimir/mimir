@@ -35,6 +35,7 @@ Def::Def(World* world, Node node, const Def* type, Defs ops, flags_t flags)
     , annex_(false)
     , has_hole_(false)
     , sealed_(false)
+    , settled_(false)
     , num_ops_(ops.size())
     , type_(type) {
     if (node == Node::Level) {
@@ -100,8 +101,9 @@ Def::Def(Node node, const Def* type, size_t num_ops, flags_t flags)
     , annex_(false)
     , has_hole_(node == Node::Hole)
     , sealed_(false)
+    , settled_(false)
     , num_ops_(num_ops)
-    , type_(type) {
+    , type_(type ? canonical(type) : nullptr) {
     var_ = nullptr;
     std::fill_n(ops_ptr(), num_ops, nullptr);
 }
@@ -115,6 +117,7 @@ Def::Def(Node node, Def* binder)
     , annex_(false)
     , has_hole_(false)
     , sealed_(false)
+    , settled_(false)
     , num_ops_(0)
     , type_(nullptr) {
     vars_ = Vars(as<Var>());
@@ -165,7 +168,7 @@ void Def::watch() const {
 }
 
 Def* Def::finalize() {
-    if (auto t = check()->zonk(); t != type()) type_ = t;
+    if (auto t = check()->zonk(); t != type()) type_ = Sealer::canon(t);
     return this;
 }
 
@@ -199,7 +202,7 @@ Def* Def::set(Defs ops) {
     for (size_t i = 0; i != n; ++i) {
         auto def = check(i, ops[i]);
         assert(def);
-        ops_ptr()[i] = def;
+        ops_ptr()[i] = Sealer::canon(def);
     }
 #ifndef NDEBUG
     curr_op_ = n;
@@ -215,7 +218,7 @@ Def* Def::set(size_t i, const Def* def) {
     invalidate();
     def = check(i, def);
     assert(def && !op(i) && curr_op_++ == i);
-    ops_ptr()[i] = def;
+    ops_ptr()[i] = Sealer::canon(def);
 
     if (i + 1 == num_ops()) { // set last op, so check kind
         finalize();
@@ -227,7 +230,7 @@ Def* Def::set(size_t i, const Def* def) {
 Def* Def::set_type(const Def* type) {
     assert(!is_sealed() && "a sealed mutable is final");
     invalidate();
-    type_ = type;
+    type_ = Sealer::canon(type);
     world().sealer().update(this);
     return this;
 }

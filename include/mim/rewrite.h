@@ -85,8 +85,11 @@ public:
     /// Lookup `old_def` by searching in reverse through the stack of maps.
     /// @returns `nullptr` if nothing was found.
     virtual const Def* lookup(const Def* old_def) {
-        for (const auto& scope : scopes_ | std::views::reverse)
+        for (const auto& scope : scopes_ | std::views::reverse) {
             if (auto new_def = fe::lookup(scope.old2new, old_def)) return new_def;
+            // A scope that rebinds an old Var shadows what an outer scope mapped over it.
+            if (&scope != &scopes_.front() && old_def->has_free_vars_in(scope.old_vars)) return nullptr;
+        }
         return nullptr;
     }
     ///@}

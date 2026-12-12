@@ -487,32 +487,47 @@ TEST_CASE("Sealer") {
     }
 
     SUBCASE("isomorphic SCCs share their representatives") {
-        f->app(false, g, f->var());
-        g->app(false, f, w.lit_nat(0));
-        auto f2 = w.mut_con(nat);
-        auto g2 = w.mut_con(nat);
-        g2->app(false, f2, w.lit_nat(0));
-        f2->app(false, g2, f2->var());
-        CHECK(f2->find() == f);
-        CHECK(g2->find() == g);
-        CHECK(Check::alpha<Check::T>(f2, f));
+        auto mk = [&]() {
+            auto s = w.mut_sigma(2);
+            auto t = w.mut_sigma(2);
+            s->set({nat, t});
+            t->set({s, nat});
+            return std::pair{s, t};
+        };
+        auto [s1, t1] = mk();
+        auto [s2, t2] = mk();
+        CHECK(s2->find() == s1);
+        CHECK(t2->find() == t1);
     }
 
     SUBCASE("a nested mutable shares the SCC of the binder whose Var it uses") {
-        f->app(false, g, f->var());
-        g->app(false, g, f->var());
-        auto f2 = w.mut_con(nat);
-        auto g2 = w.mut_con(nat);
-        f2->app(false, g2, f2->var());
-        g2->app(false, g2, f2->var());
-        CHECK(f2->find() == f);
-        CHECK(g2->find() == g);
+        auto mk = [&]() {
+            auto s = w.mut_sigma(2);
+            auto t = w.mut_sigma(2);
+            s->set(0, nat);
+            t->set({w.arr(s->var(2, 0), nat), nat});
+            s->set(1, t);
+            return std::pair{s, t};
+        };
+        auto [s1, t1] = mk();
+        auto [s2, t2] = mk();
+        CHECK(s2->find() == s1);
+        CHECK(t2->find() == t1);
+        CHECK(s2->var()->find() == s1->var());
     }
 
     SUBCASE("different bodies keep their own representatives") {
-        f->app(false, f, w.lit_nat(1));
-        g->app(false, g, w.lit_nat(2));
-        CHECK(f->find() == f);
+        auto s = w.mut_sigma(2);
+        auto t = w.mut_sigma(2);
+        s->set({nat, s});
+        t->set({w.type_bool(), t});
+        CHECK(s->find() == s);
+        CHECK(t->find() == t);
+    }
+
+    SUBCASE("terms keep their own representatives") {
+        f->app(false, f, f->var());
+        g->app(false, g, g->var());
         CHECK(g->find() == g);
     }
 }
