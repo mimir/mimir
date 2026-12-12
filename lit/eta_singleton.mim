@@ -9,7 +9,7 @@ lam g3 (_: Nat)@ff: Nat   = 3;
 lam take0 (f: [] → Nat)@ff: Nat    = f ();
 lam take1 (f: Idx 1 → Nat)@ff: Nat = f 0₁;
 lam take2 (f: «23» → Nat)@ff: Nat  = f ‹23›;
-lam take3 (f: «23» → Nat)@ff: Nat  = f ‹23›;
+lam take3 (f: «23» → Nat)@ff: Nat  = f ‹23›; // the same as take2, which it is hash-consed with
 
 extern lam foo(): «4; Nat» =
     let a = take0 (lm _: [] = g0 ());
@@ -21,4 +21,4 @@ extern lam foo(): «4; Nat» =
 extern lam _compile(): compile.Phase =
     compile.eta_conv;
 
-// CHECK: (take0 g0, take1 g1, take2 g2, take3 {{[[:alnum:]_]+}});
+// CHECK: (take0 g0, take1 g1, take2 g2, take2 {{[[:alnum:]_]+}});

@@ -82,6 +82,8 @@ void FreeLocals::place(const Nest::Node* home, const Nest::Node* node, const Def
     auto deads        = DefVec();
     for (auto target : chain.targets)
         if (dead(home, target, alloc)) deads.emplace_back(target);
+    // A callee returns into the continuations it is passed, so it is no exit while one of them is live.
+    if (deads.size() != chain.targets.size()) std::erase(deads, chain.tail->callee());
 
     if (deads.size() == chain.targets.size())
         frees_[chain.tail].emplace_back(alloc);

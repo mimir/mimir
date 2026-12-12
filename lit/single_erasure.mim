@@ -26,7 +26,7 @@ extern lam ins (t: [I32, «23», I32], v: I32): [I32, «23», I32] = t#2₃ ← 
 // A lone case is isomorphic to its payload.
 rec Box = | Box: Nat;
 extern lam unbox (b: Box): Nat = match b with | Box n => n;
-// CHECK-DAG: extern lam unbox (b: Nat): Nat =
+// CHECK-DAG: extern lam unbox ({{[[:alnum:]_]+}}: Nat): Nat =
 extern lam mkbox (n: Nat): Box = Box#Box n;
 // CHECK-DAG: extern lam mkbox (n: Nat): Nat =
 

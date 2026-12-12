@@ -49,10 +49,9 @@ void RetWrap::visit(const Def* def, Lattice l) {
 
 const Def* RetWrap::rewrite(const Def* old_def) {
     if (lattice(old_def) == Eta) {
-        auto [i, ins] = def2eta_.emplace(old_def, nullptr);
-        if (ins) i->second = Lam::eta_expand(rewrite_no_eta(old_def));
-        log().d("eta-expand {} → {}", old_def, i->second);
-        return i->second;
+        auto eta = eta_split_(rewrite_no_eta(old_def));
+        log().d("eta-expand {} → {}", old_def, eta);
+        return eta;
     }
     return RWPhase::rewrite(old_def);
 }

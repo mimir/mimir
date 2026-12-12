@@ -36,7 +36,7 @@ private:
 
     DefSet analyzed_;
     DefMap<Lattice> def2lattice_;
-    DefMap<const Def*> def2eta_;
+    EtaSplit eta_split_;
     VarMap<const Def*> var2def_; // vars that contain a ret_var
     LamSet split_;
 };

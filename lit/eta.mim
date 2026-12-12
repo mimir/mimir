@@ -1,13 +1,14 @@
 // RUN: %mim %s -o - | %FileCheck %s
 plugin compile;
 
-lam f_known     (x: Nat)@ff: Nat = x;
-lam f_unknown_1 (x: Nat)@ff: Nat = x;
-lam f_unknown_2 (x: Nat)@ff: Nat = x;
-lam f_both      (x: Nat)@ff: Nat = x;
+// The bodies differ, or the Lams would be hash-consed into one.
+lam f_known     (_: Nat)@ff: Nat = 0;
+lam f_unknown_1 (_: Nat)@ff: Nat = 1;
+lam f_unknown_2 (_: Nat)@ff: Nat = 2;
+lam f_both      (_: Nat)@ff: Nat = 3;
 
 lam take1 (f: Nat → Nat)@ff: Nat = f 23;
-lam take2 (f: Nat → Nat)@ff: Nat = f 23;
+lam take2 (f: Nat → Nat)@ff: Nat = f 24;
 
 extern lam foo(): «6; Nat» =
     let a = f_known 42;
@@ -21,14 +22,11 @@ extern lam foo(): «6; Nat» =
 extern lam _compile(): compile.Phase =
     compile.eta_conv;
 
+// A Lam used only as a value stays bare; one used both ways gets one wrapper for all of its uses as a value.
 // CHECK-NOT:  eta_f_known
-// CHECK-NOT:  eta_f_unknown_1
-// CHECK-DAG:  (f_known 42, take1 f_unknown_1, take1 [[ETA1:[[:alnum:]_]+]], take2 [[ETA2:[[:alnum:]_]+]], [[FBOTH:[[:alnum:]_]+]] 42, take1 [[ETAB:[[:alnum:]_]+]]);
-// CHECK-DAG:  lam [[ETA1]] ([[V1:[[:alnum:]_]+]]: Nat): Nat =
-// CHECK-DAG:  f_unknown_2 [[V1]];
-// CHECK-DAG:  lam [[ETA2]] ([[V2:[[:alnum:]_]+]]: Nat): Nat =
-// CHECK-DAG:  f_unknown_2 [[V2]];
+// CHECK-NOT:  eta_f_unknown
+// CHECK-DAG:  (f_known 42, take1 f_unknown_1, take1 f_unknown_2, take2 f_unknown_2, [[FBOTH:[[:alnum:]_]+]] 42, take1 [[ETAB:[[:alnum:]_]+]]);
 // CHECK-DAG:  lam [[ETAB]] ([[V3:[[:alnum:]_]+]]: Nat): Nat =
 // CHECK-DAG:  [[FBOTH]] [[V3]];
 // CHECK-NOT:  eta_f_known
-// CHECK-NOT:  eta_f_unknown_1
+// CHECK-NOT:  eta_f_unknown

@@ -286,7 +286,7 @@ It returns the call in the abstract domain via [`abstract_app()`](@ref mim::Anal
 
 A subclass detects the call in `rewrite_imm_App` - typically [`Lam::isa_rewritable`](@ref mim::Lam::isa_rewritable) on the _abstract_ callee, so a branch that folds to one target counts as known - and overrides [`join_args()`](@ref mim::Analysis::join_args) with its own lattice:
 SCCP propagates each argument, ADCE assumes a parameter dead until proven live, and `mem.seo` adds GVN and the φs of promoted slots.
-[`join_args()`](@ref mim::Analysis::join_args) may also canonicalize the arguments, e.g. `mem.seo` strips EtaConv's per-occurrence wrappers.
+[`join_args()`](@ref mim::Analysis::join_args) may also canonicalize the arguments, e.g. `mem.seo` strips η-wrappers.
 
 ### Unknown Lams {#phases_unknown_lams}
 

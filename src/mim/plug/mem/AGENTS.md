@@ -16,5 +16,5 @@
   An interface's other params are spread and reassembled where used whole (`mem.store`, `core.bitcast`).
   It lives in `mem` to recognize a memory token, like `mem.sink_args`.
 - `Scheduler` stays in libmim, since `ll`, `mem.add_mem`, and `mach.schedule` use it and plugins never link each other.
-- Gap: `mem.free_locals` was seen to `free` an allocation too early; there is no reproducer yet.
-  Ruled out so far: the Nest placement (Late moves the `free` in `lit/mem/free_locals.mim` later, not earlier) and a closed join receiving the pointer (escape analysis treats the hand-over as escaping).
+- `mem.free_locals` freed an allocation on the edge into a called closed function although control returns through a live continuation, which double-freed it there (`lit/tensor/reduce_exec.mim` once hash-consing made a function shared by two calls); a callee is now no exit while one of the continuations it is passed is live.
+  This may have been the early `free` seen before without a reproducer; ruled out back then: the Nest placement and a closed join receiving the pointer.

@@ -8,14 +8,8 @@ bool EtaConv::analyze() {
     return false; // no fixed-point necessary
 }
 
-// Such an immutable is unfolded into a tree up to the next App or mutable, so each occurrence gets its own wrappers.
-static bool is_incarnated(const Def* def) {
-    return !def->isa_mut() && !def->isa<App>() && !def->isa<Var>() && !def->local_muts().empty();
-}
-
 void EtaConv::analyze(const Def* def) {
-    if (def->local_muts().empty()) return;
-    if (!is_incarnated(def) && !analyzed_.emplace(def).second) return;
+    if (def->local_muts().empty() || !analyzed_.emplace(def).second) return;
 
     if (auto app = def->isa<App>()) return analyze_app(app);
     auto lam = def->isa_mut<Lam>();
@@ -23,14 +17,14 @@ void EtaConv::analyze(const Def* def) {
         if (auto app = lam && d == lam->body() ? d->isa<App>() : nullptr)
             analyze_app(app);
         else
-            visit(d, Lattice::Unknown_1);
+            visit(d, Lattice::Unknown);
 }
 
 void EtaConv::analyze_app(const App* app) {
     // clang-format off
-    visit(app->type(),   Lattice::Unknown_1);
+    visit(app->type(),   Lattice::Unknown);
     visit(app->callee(), Lattice::Known);
-    visit(app->arg(),    Lattice::Unknown_1);
+    visit(app->arg(),    Lattice::Unknown);
     // clang-format on
 }
 
@@ -42,23 +36,18 @@ void EtaConv::visit(const Def* def, Lattice l) {
     analyze(def);
 }
 
-const Def* EtaConv::lookup(const Def* old_def) {
-    if (is_incarnated(old_def) && !old_world().annexes().opaque(old_def)) return nullptr;
-    return RWPhase::lookup(old_def);
-}
-
 const Def* EtaConv::rewrite(const Def* old_def) {
     if (auto lam = old_def->isa<Lam>()) {
         if (auto f = Lam::eta_reduce(lam)) {
             // η-redex `λx.f x`: reduce unless `f` wants to stay expanded.
             if (!expand(f)) return rewrite_no_exp(lam);
-            // Keep it - but as a *fresh* expansion wrapper (with a `tt` filter), so that a
-            // pre-existing wrapper's stale filter does not leak downstream and every occurrence gets its own.
-            return Lam::eta_expand(rewrite_no_eta(f));
+            // Keep it as f's wrapper with a `tt` filter, so that a pre-existing wrapper's stale filter does not leak
+            // downstream.
+            return eta_split_(rewrite_no_eta(f));
         } else if (expand(lam)) {
-            // bare Lam used in an unknown position more than once or in both positions: η-expand.
+            // bare Lam used in both positions: η-split.
             profile_count("η-expansion");
-            auto eta = Lam::eta_expand(rewrite_no_eta(lam));
+            auto eta = eta_split_(rewrite_no_eta(lam));
             log().d("eta-expand {} → {}", lam, eta);
             invalidate();
             return eta;
@@ -66,13 +55,6 @@ const Def* EtaConv::rewrite(const Def* old_def) {
     }
 
     return RWPhase::rewrite(old_def);
-}
-
-// Two Lams with the same body App must not share its wrappers, or the wrappers become critical edges.
-std::array<const Def*, 2> EtaConv::rewrite_filter_body(Lam* old_lam, Lam*) {
-    auto body     = old_lam->body();
-    auto new_body = body->isa<App>() ? rewrite_imm(body)->set(body->dbg_key()) : rewrite(body);
-    return {rewrite(old_lam->filter()), new_body};
 }
 
 const Def* EtaConv::rewrite_no_exp(const Def* old_def) {

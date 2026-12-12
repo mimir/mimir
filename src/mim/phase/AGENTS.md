@@ -1,8 +1,8 @@
 # Phases
 
-- EtaConv gives every occurrence of an unknown Lam its own fresh `eta_` wrapper, like a per-call-site join point; the missing `map` on those paths is intended.
-- EtaConv unfolds an immutable that contains a mutable (other than an App or a Var) into a tree up to the next App or mutable: it is analyzed and rewritten once per occurrence, so a hash-consed branch tuple shared by several Apps gets wrappers per App and no critical edge arises.
-  A Lam's body App counts as its own occurrence too, so Lams with the same body (`lit/eta_shared_body.mim`) get separate wrappers; analysis and rewrite must agree on this, or the `compile.phases tt` loop never converges.
+- EtaConv η-splits only a Lam that is both called and used as a value, with one wrapper for all of its uses as a value (`EtaSplit` in `lam.h`); a Lam only used as a value stays bare, since its wrapper would be its only caller, which BetaRed inlines, so the `compile.phases tt` loop never converged.
+  It used to give every occurrence its own wrapper, which split critical edges; such copies are α-equivalent and merge once terms are hash-consed.
+  `mem.sink_args` sinks only a target that occurs in no other place (`SinkArgs::is_private`) and wraps the others per Dispatch.
 - After EtaConv, every Lam is either *unknown* (used as a value) or *well-known* (all uses are calls or jumps); use these words, not "escaping".
 - StaticArgOpt seeds with the rightmost Pi-typed domain, freezes the sites forwarding it, and pools every other domain static across them; per-site routing is mandatory (sites outside the class call the wrapper).
 - A phase scanning the World is written like `beta_red.cpp`: an `analyze(const Def*)` member guarded by a `DefSet`, recursing into `deps()`; use `Nest` only when you need scope, dominance, or SCCs.

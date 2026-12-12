@@ -251,6 +251,7 @@ ParamRegs param_regs(const Target& target, Lam* fun, const DefMap<size_t>& regs)
 }
 
 Lam* BlockRewriter::renamed(Lam* lam, Lam* new_lam) {
+    Sealer::keep_copy(lam, new_lam);
     new_lam->set(lam->dbg_key());
     if (auto var = lam->has_var()) {
         auto n = lam->num_vars();

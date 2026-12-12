@@ -224,6 +224,21 @@ using LamSet  = GIDSet<Lam*>;
 using Lam2Lam = LamMap<Lam*>;
 ///@}
 
+/// η-splits Def%s used as values: each gets one wrapper `λx.f x` that takes all of those uses, so that `f` itself is
+/// only called. One wrapper per `f` rather than per use, since hash-consing would merge such copies anyway.
+class EtaSplit {
+public:
+    /// The wrapper of @p f.
+    Lam* operator()(const Def* f) {
+        auto [i, ins] = f2eta_.emplace(f, nullptr);
+        if (ins) i->second = Lam::eta_expand(f);
+        return i->second;
+    }
+
+private:
+    DefMap<Lam*> f2eta_;
+};
+
 class App : public Def, public Setters<App> {
 private:
     App(const Axm* axm, u8 curry, u8 trip, const Def* type, const Def* callee, const Def* arg)

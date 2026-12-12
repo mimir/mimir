@@ -256,6 +256,7 @@ TEST_CASE("Check: alpha") {
             CHECK(Check::test_alpha(l2, l1) == non_infer_res);
         };
 
+        // λx.x and λy.y merge, and so do their Vars x and y.
         check(lxx, lxx, true, true);
         check(lxx, lyy, true, true);
         check(lxx, lzx, false, false);
@@ -274,20 +275,20 @@ TEST_CASE("Check: alpha") {
         check(lyy, l_1, false, false);
 
         check(lzx, lzx, true, true);
-        check(lzx, lwy, true, false);
+        check(lzx, lwy, true, true);
         check(lzx, l_x, true, true);
-        check(lzx, l_y, true, false);
+        check(lzx, l_y, true, true);
         check(lzx, l_0, false, false);
         check(lzx, l_1, false, false);
 
         check(lwy, lwy, true, true);
-        check(lwy, l_x, true, false);
+        check(lwy, l_x, true, true);
         check(lwy, l_y, true, true);
         check(lwy, l_0, false, false);
         check(lwy, l_1, false, false);
 
         check(l_x, l_x, true, true);
-        check(l_x, l_y, true, false);
+        check(l_x, l_y, true, true);
         check(l_x, l_0, false, false);
         check(l_x, l_1, false, false);
 
@@ -525,10 +526,11 @@ TEST_CASE("Sealer") {
         CHECK(t->find() == t);
     }
 
-    SUBCASE("terms keep their own representatives") {
+    SUBCASE("isomorphic terms share their representatives") {
         f->app(false, f, f->var());
         g->app(false, g, g->var());
-        CHECK(g->find() == g);
+        CHECK(g->find() == f);
+        CHECK(g->var()->find() == f->var());
     }
 }
 

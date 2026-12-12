@@ -1,7 +1,7 @@
 // RUN: %mim %s -o - | %FileCheck %s
 
 // Re-reading a dump gives each `match` arms of its own, so arms that two of them share are spelled out in each.
-// A case prints as `_i`, which selects it even where the variant names it, as `option.Opt` does.
+// A case prints as `_i`, which selects it even where the variant names it, as `option.Opt` does; one without payload prints as its index `i`, which binds nothing.
 
 plugin core;
 plugin option;
@@ -22,7 +22,7 @@ extern fun e (v: AB): Nat = return (code v);
 extern fun g (i b: Bool): Nat = return (code ((AB#A b, AB#B b)#i));
 
 // CHECK: extern fun h
-// CHECK: | _0 => 1
+// CHECK: | 0 => 1
 extern fun h (o: option.Opt@(option.Opt@Bool)): Nat =
     return (match o with
         | None   => 1

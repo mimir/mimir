@@ -729,9 +729,10 @@ void full(std::ostream& os, Full d) {
         ++tab;
         for (size_t i = 0; auto arm : match->arms()) {
             auto dom = arm->type()->as<Pi>()->dom();
-            // The arms are the constructors, in order; a constructor without payload binds nothing.
-            std::print(os, "\n{}| _{}", tab, i++);
+            // The arms are the constructors, in order; `_i` with a payload selects case `i`.
+            // Without a payload, `_i` would bind a name and shadow an outer `_i`, so the index selects it.
             auto binds = dom != d->world().sigma();
+            std::print(os, "\n{}| {}{}", tab, binds ? "_" : "", i++);
             if (binds) os << ' ';
             if (d.ctx()->arms.contains(arm)) {
                 auto lam = arm->as_mut<Lam>();

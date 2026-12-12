@@ -35,7 +35,7 @@ const Def* SinkArgs::sink(const Dispatch& dispatch, const Sieve& sieve) {
 
     auto targets = DefVec(dispatch.num_targets(), [&](size_t t) -> const Def* {
         auto target = dispatch.target(t);
-        if (auto lam = target->isa_mut<Lam>(); lam && lam->is_set()) {
+        if (auto lam = target->isa_mut<Lam>(); lam && lam->is_set() && is_private(lam, dispatch)) {
             if (auto stub = lookup(lam)) return stub; // the same target again
             auto stub = w.mut_con(dom)->set(lam->dbg());
             map(lam, stub);
@@ -52,6 +52,14 @@ const Def* SinkArgs::sink(const Dispatch& dispatch, const Sieve& sieve) {
     profile_count("sink-args");
     invalidate();
     return w.app(w.extract(w.tuple(targets), rewrite(dispatch.index())), mems);
+}
+
+bool SinkArgs::is_private(const Lam* lam, const Dispatch& dispatch) const {
+    auto only = [this](const Def* def, const Def* user) {
+        return std::ranges::all_of(uses_[def], [user](Use use) { return use.def() == user; });
+    };
+    return only(lam, dispatch.tuple()) && only(dispatch.tuple(), dispatch.extract())
+        && only(dispatch.extract(), dispatch.app());
 }
 
 } // namespace mim::plug::mem::phase

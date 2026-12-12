@@ -53,6 +53,10 @@ void Sealer::update(Def* mut) {
         close(group);
 }
 
+void Sealer::keep_copy(Def* orig, Def* copy) {
+    if (orig->is_external() || orig->world().sealer().is_kept(orig)) copy->world().sealer().keep(copy);
+}
+
 void Sealer::seal_extern(Def* mut) {
     if (auto i = open_.find(mut); i != open_.end()) {
         i->second.is_extern = true;
@@ -210,9 +214,6 @@ void Sealer::seal(fe::Vector<Def*>& scc) {
 
 namespace {
 
-// Phases still rely on distinct copies of α-equivalent Lams, e.g., EtaConv's wrapper per occurrence of an unknown Lam.
-bool is_term(const Def* mut) { return mut->isa<Lam>() || mut->isa<Pack>() || mut->isa<Rule>(); }
-
 // Keeps a small container's capacity, but drops a large one, since clearing costs its capacity.
 template<class C>
 void reset(C& c) {
@@ -306,12 +307,8 @@ size_t Sealer::hash_body(Def* mut) {
 }
 
 void Sealer::dedup(const fe::Vector<Def*>& scc) {
-    auto kept = false;
     for (auto mut : scc)
-        kept |= keep_.erase(mut) != 0;
-    if (kept) return;
-    for (auto mut : scc)
-        if (mut->is_external() || mut->is_annex() || !mut->is_set() || is_term(mut)) return;
+        if (mut->is_external() || mut->is_annex() || !mut->is_set() || keep_.contains(mut)) return;
 
     scc_ = scc;
     reset(scc_set_);
@@ -333,6 +330,9 @@ void Sealer::dedup(const fe::Vector<Def*>& scc) {
     auto [i, _] = canon_heads_.emplace(h, None);
     for (auto c = i->second; c != None; c = canons_[c].next) {
         if (canons_[c].hash != hashes_.front() || !iso_scc(scc.front(), canons_[c])) continue;
+        // A twin may have become an external or annex after it was sealed, and those keep their identity.
+        if (std::ranges::any_of(iso_map_, [](auto p) { return p.second->is_external() || p.second->is_annex(); }))
+            continue;
         ++epoch_;
         for (auto [n, o] : iso_map_) {
             n->unite(o);

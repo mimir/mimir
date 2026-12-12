@@ -23,5 +23,6 @@
 // HOST-DAG: call i32 @cuCtxDestroy
 // HOST: ret i32
 
-// DEVICE: define ptx_kernel void @{{.*}}([[GL_PTR_T:.*]] addrspace(1)* %[[GL_PTR:[0-9_a-zA-Z]+]])
-// DEVICE: store i32 42, [[GL_PTR_T]] addrspace(1)* %[[GL_PTR]]
+// Both kernels share their body, so the store may sit in a device function that they call.
+// DEVICE: define ptx_kernel void @{{.*}}([[GL_PTR_T:.*]] addrspace(1)* %{{[0-9_a-zA-Z]+}})
+// DEVICE: store i32 42, [[GL_PTR_T]] addrspace(1)* %{{[0-9_a-zA-Z]+}}

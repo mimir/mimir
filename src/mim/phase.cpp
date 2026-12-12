@@ -346,6 +346,7 @@ const Def* RWPhase::rewrite_stub(Def* old_mut, Def* new_mut) {
     if (!old_lam || !new_lam || !old_lam->is_set()) return Rewriter::rewrite_stub(old_mut, new_mut);
 
     map(old_mut, new_mut);
+    Sealer::keep_copy(old_mut, new_mut);
     auto _  = enter(old_mut);
     auto pi = new_lam->type();
     // Creating the Var just to reduce a non-dependent codomain would mark it as used.

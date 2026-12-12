@@ -326,7 +326,7 @@ const Def* SEO::Analysis::apply_known(Lam* known, DefVec abstr_targs) {
 
 DefVec SEO::Analysis::join_args(Lam* known, DefVec& abstr_targs) {
     auto n = abstr_targs.size();
-    // Strips EtaConv's per-occurrence wrappers so that call sites passing the same continuation still agree.
+    // Strips η-wrappers so that call sites passing the same continuation, bare or wrapped, still agree.
     for (auto& arg : abstr_targs)
         if (auto f = Lam::eta_reduce(arg)) profile_count("seo.eta.canonicalized"), arg = f;
 

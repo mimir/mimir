@@ -40,6 +40,9 @@ public:
     void seal_extern(Def* mut);
     /// Keeps @p mut out of the hash-consing, as it is about to become an external, whose identity counts.
     void keep(Def* mut) { keep_.emplace(mut); }
+    bool is_kept(Def* mut) const { return keep_.contains(mut); }
+    /// Keeps @p copy if @p orig is an external or kept, as a copy of it may become its next version.
+    static void keep_copy(Def* orig, Def* copy);
 
     /// Was @p def forwarded, or does it reach a forwarded mutable or Var?
     static bool is_stale(const Def* def) {
