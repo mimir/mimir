@@ -1,0 +1,10 @@
+// RUN: %mim %s -o - | %FileCheck %s
+
+// The type of each element of `⊥`/`⊤` of a dependent Sigma depends on the elements before it.
+extern lam lo (): [T: *, Cn T] = ⊥:[T: *, Cn T];
+extern lam hi (): [n: Nat, Idx n] = ⊤:[n: Nat, Idx n];
+
+// CHECK-LABEL: extern lam hi (): [n: Nat, Idx n] =
+// CHECK-NEXT:  (⊤:Nat, ⊤:(Idx ⊤:Nat));
+// CHECK-LABEL: extern lam lo (): [T: *, Cn T] =
+// CHECK-NEXT:  (⊥:*, ⊥:(Cn ⊥:*));

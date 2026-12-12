@@ -54,7 +54,6 @@ const Def* normalize_reflect(const Def*, const Def*, const Def* arg) {
     return {};
 }
 
-const Def* normalize_type(const Def*, const Def*, const Def* arg) { return arg->type(); }
 const Def* normalize_gid(const Def*, const Def*, const Def* arg) { return arg->world().lit_nat(arg->gid()); }
 
 template<struc id>
@@ -73,16 +72,16 @@ const Def* normalize_alpha(const Def*, const Def*, const Def* arg) {
     return a;
 }
 
-const Def* normalize_check_bot(const Def*, const Def* c, const Def* arg) {
-    if (!arg->isa<Bot>()) c->blame("'{}' is not bottom", arg).bail();
-    return arg;
+const Def* normalize_check_bot(const Def* type, const Def* c, const Def* arg) {
+    if (auto res = normalize_check_bot_rules(type, c, arg)) return res;
+    c->blame("'{}' is not bottom", arg).bail();
 }
 
-const Def* normalize_check(const Def* type, const Def*, const Def* arg) {
-    auto& w               = type->world();
-    auto [cond, val, msg] = arg->projs<3>();
+const Def* normalize_check(const Def* type, const Def* callee, const Def* arg) {
+    if (auto res = normalize_check_rules(type, callee, arg)) return res;
 
-    if (cond == w.lit_tt()) return val;
+    auto& w             = type->world();
+    auto [cond, _, msg] = arg->projs<3>();
     if (cond == w.lit_ff()) {
         auto s = tuple2str(msg);
         if (s.empty()) s = "unknown error"s;
