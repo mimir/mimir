@@ -374,18 +374,15 @@ public:
 
     /// @name Setting Ops (Mutables Only)
     /// @anchor set_ops
-    /// You can set and change the Def::ops of a mutable after construction.
-    /// However, you have to obey the following rules:
-    /// If Def::is_set() is ...
-    ///     * `false`, [set](@ref Def::set) the [operands](@ref Def::ops) from left to right.
-    ///     * `true`, Def::unset() the operands first and then start over:
-    ///       ```
-    ///       mut->unset()->set({a, b, c});
-    ///       ```
-    ///
-    /// MimIR assumes that a mutable is *final*, when its last operand is set.
-    /// Then, Def::check() will be invoked.
+    /// A mutable is *open* after construction.
+    /// [Set](@ref Def::set) its [operands](@ref Def::ops) from left to right or all at once.
+    /// Setting the last operand invokes Def::check().
+    /// While open, Def::unset() lets you start over: `mut->unset()->set({a, b, c});`
+    /// The Sealer seals it as soon as it and all open mutables it references are Def::is_complete.
+    /// A Sealer::Defer postpones this, whereas a complete type former may be sealed before the rest of its group.
     /// Once Def::is_sealed(), ops and type are final.
+    /// Sealing may forward this mutable via Def::find to an isomorphic twin or to its Def::immutabilize%d version.
+    /// Externals, annexes, and mutables passed to Sealer::keep are exempt.
     ///@{
     /// Yields `true` if empty or the last op is set.
     bool is_set() const {

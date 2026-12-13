@@ -251,7 +251,7 @@ int main(int argc, char** argv) {
 #ifdef MIM_ENABLE_CHECKS
             .grp("Developer Options")
             .opt(breakpoints               , "gid"       , "-b", "--break"               , "Triggers a breakpoint when a node with this global id is created.")
-            .opt(flags.break_on_alpha      , ""          , ""  , "--break-on-alpha"      , "Triggers a breakpoint as soon as two expressions turn out not to be alpha-equivalent.")
+            .opt(flags.break_on_unify      , ""          , ""  , "--break-on-unify"      , "Triggers a breakpoint as soon as two expressions fail to unify.")
             .opt(flags.break_on_error      , ""          , ""  , "--break-on-error"      , "Triggers a breakpoint on an error log.")
             .opt(flags.break_on_warn       , ""          , ""  , "--break-on-warn"       , "Triggers a breakpoint on a warning log.")
             .opt(flags.reeval_breakpoints  , ""          , ""  , "--reeval-breakpoints"  , "Triggers a breakpoint even upon unifying a node that has already been built.")

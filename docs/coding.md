@@ -541,7 +541,7 @@ You can tell `mim` to trigger a breakpoint when certain events happen:
 ```sh
 mim test.mim -b 1234            # Break if the node with gid 1234 is created.
 mim test.mim -w 1234            # Break if the node with gid 1234 sets one of its operands.
-mim test.mim --break-on-alpha   # Break if a check for alpha-equivalence fails.
+mim test.mim --break-on-unify   # Break if two expressions fail to unify.
 ```
 
 See the [Command-Line Reference](@ref cli) for the full list of flags.

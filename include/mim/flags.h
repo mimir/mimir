@@ -32,7 +32,7 @@ struct Flags {
     bool trace_gids         = false;
     bool break_on_error     = false;
     bool break_on_warn      = false;
-    bool break_on_alpha     = false;
+    bool break_on_unify     = false;
 #endif
 };
 

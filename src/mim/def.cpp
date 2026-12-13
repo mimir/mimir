@@ -217,6 +217,7 @@ Def* Def::set(Defs ops) {
 }
 
 Def* Def::set(size_t i, const Def* def) {
+    assert(!is_sealed() && "a sealed mutable is final");
     watch();
     invalidate();
     def = check(i, def);

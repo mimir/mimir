@@ -222,7 +222,7 @@ TEST_CASE("Type: level") {
     CHECK(Lit::as(pi->type()->isa<Type>()->level()) == 8);
 }
 
-TEST_CASE("Check: alpha") {
+TEST_CASE("Check: alpha and unify") {
     Driver driver;
     World& w = driver.world();
     auto pi  = w.pi(w.type_nat(), w.type_nat());

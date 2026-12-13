@@ -48,7 +48,7 @@ cmake --build build -j$(nproc)   # binaries land in build/bin (mim, mim-test, mi
 - Navigate C++ with clangd (`build/compile_commands.json`): find-references and go-to-definition beat grepping overloaded names like `proj`, `rebuild`, or `isa`.
 - Format a range in `std::format`/`DLOG` with `fe::Join(range, sep)`; there is no `{, }` specifier.
 - Docs prose and `///` doc comments: one complete sentence per line; don't hard-wrap at 80 columns.
-- Debugging: from GDB, `call def->dump()` / `call world().dump()` print IR directly and `p world().gid2def(n)` recovers a `Def` by gid; `source scripts/xdot.gdb` from `~/.gdbinit` adds DOT graph commands. CLI: each `-V` raises the log level; `-b <gid>`/`-w <gid>` break when the node is created / sets an operand; `--break-on-alpha`; `--profile {summary,tree,trace}` for phase timing.
+- Debugging: from GDB, `call def->dump()` / `call world().dump()` print IR directly and `p world().gid2def(n)` recovers a `Def` by gid; `source scripts/xdot.gdb` from `~/.gdbinit` adds DOT graph commands. CLI: each `-V` raises the log level; `-b <gid>`/`-w <gid>` break when the node is created / sets an operand; `--break-on-unify`; `--profile {summary,tree,trace}` for phase timing.
 
 ## Architecture quick facts
 

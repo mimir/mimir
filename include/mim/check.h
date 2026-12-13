@@ -132,7 +132,7 @@ private:
     Binders binders_;
     Vars bound_; ///< Var%s of all binders_; these are the Var%s subject to renaming.
     ankerl::unordered_dense::set<u64> memo_;
-    ankerl::unordered_dense::set<u64> assumed_; ///< memo_key%s of mutables without Var%s assumed α-equivalent.
+    ankerl::unordered_dense::set<u64> assumed_; ///< memo_key%s of mutables without Var%s assumed to unify.
     bool pair(const Def* d1, const Def* d2);    ///< Pairs two binders; `false` if they were paired already.
     bool is_paired(const Def* b1, const Def* b2);
 

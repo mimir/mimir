@@ -85,7 +85,7 @@ const Def* Hole::tuplefy(nat_t n) {
 #ifdef MIM_ENABLE_CHECKS
 template<class R>
 R Check::fail() {
-    if (world().flags().break_on_alpha) fe::breakpoint();
+    if (world().flags().break_on_unify) fe::breakpoint();
     return {};
 }
 #endif
@@ -206,7 +206,7 @@ static Hole* isa_flex_rank(const Def* def) {
     return nullptr;
 }
 
-// These may be α-equivalent to a Def with a different Node or Def::flags(); see unify_impl_.
+// These may unify with a Def of a different Node or Def::flags(); see unify_impl_.
 static bool is_flex(const Def* def) {
     auto n = def->node();
     return n == Node::Hole || Prod::isa_node(n) || Seq::isa_node(n);
@@ -280,8 +280,7 @@ bool Check::unify_impl_(const Def* d1, const Def* d2) {
         if (t1 && t2 && !unify_(t1, t2)) return fail();
 
         // Def::arity of a flex-rank Seq is its first extent, which needs the rank pinned down first.
-        // Only a statically known rank on the *other* side pins it down; two dynamic ranks unify
-        // their shapes structurally further below.
+        // Only a static rank on the *other* side pins it down; two dynamic ranks unify their shapes further below.
         if (auto rank = isa_flex_rank(d1); rank && known_rank(d2)) {
             if (!check_rank(d1->as<Seq>(), rank, d2)) return fail();
             todo = true;
