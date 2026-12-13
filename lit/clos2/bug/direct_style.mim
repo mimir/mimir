@@ -1,0 +1,30 @@
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll -o - | %FileCheck %s
+// RUN: clang %t.ll -o %t -Wno-override-module
+// RUN: %t ; test $? -eq 7
+// RUN: %t a b ; test $? -eq 45
+// XFAIL: !roundtrip
+
+// A direct-style higher-order function receives a direct-style function chosen at runtime; `cps.conv` has to turn both into CPS before clos2 converts the closure.
+// TODO(clos2): not a clos2 bug; `cps.conv` fails on the selection between the two direct-style functions with "argument is not assignable to callee's domain" (expected `?`, got `I32 → *`), so the closures never reach clos2.
+
+plugin core;
+plugin mem;
+plugin clos2;
+plugin cps;
+
+use core.ops.u.w;
+
+let F = Cn [mem.M 0, I32, Cn [mem.M 0, I32]];
+
+extern con apply (m: mem.M 0, f: F, x: I32, return: Cn [mem.M 0, I32]) = f (m, x, return);
+
+lam twice_ds (f: I32 → I32, x: I32): I32 = f (f x);
+
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
+    lam add_argc (x: I32): I32 = x + argc;
+    lam mul_argc (x: I32): I32 = x * argc;
+    return (m, twice_ds ((mul_argc, add_argc)#(argc == 1I32), 5I32));
+
+// CHECK-NOT: clos2.{{anno|Env|unsafe_cast}}
+// CHECK: con {{.*}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, x{{[_0-9]*}}: I32,
+// CHECK-NOT: clos2.{{anno|Env|unsafe_cast}}

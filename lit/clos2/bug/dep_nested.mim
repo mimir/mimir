@@ -1,0 +1,23 @@
+// RUN: %mim -p opt %s -o - | %FileCheck %s
+// UNSUPPORTED: roundtrip
+// XFAIL: *
+
+// `inner`'s type mentions `k` from `outer` and `n` from `store_outer`.
+// TODO(clos2): not a clos2 bug; the type checker rejects storing a value whose type is a dependent telescope through a pointer to an α-equivalent telescope
+// ("argument is not assignable to callee's domain"), before any phase runs (also with `--no-opt`).
+
+plugin core;
+plugin mem;
+plugin clos2;
+
+lam Inner (n k: Nat): * = Cn [mem.M 0, Idx k, Cn [mem.M 0, [Idx n, Idx k]]];
+lam Outer (n: Nat):   * = Cn [mem.M 0, k: Nat, Cn [mem.M 0, Inner (n, k)]];
+
+extern con store_outer (m: mem.M 0, n: Nat, x: Idx n, out: mem.Ptr0 (Outer n), return: Cn [mem.M 0]) =
+    con outer (m: mem.M 0, k: Nat, cont: Cn [mem.M 0, Inner (n, k)]) =
+        con inner (m: mem.M 0, y: Idx k, c: Cn [mem.M 0, [Idx n, Idx k]]) = c (m, (x, y));
+        cont (m, inner);
+    return (mem.store (m, out, outer));
+
+// every abstract closure must be eliminated by clos2.absclos_elim
+// CHECK-NOT: clos2.anno

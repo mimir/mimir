@@ -1,25 +1,248 @@
-// RUN: %mim -p opt %s -o - | %FileCheck %s
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll -o - | %FileCheck %s --implicit-check-not=clos2.anno --implicit-check-not=clos2.Env --implicit-check-not=clos2.unsafe_cast --implicit-check-not=clos2.setjmp '--implicit-check-not=core.Ptr (I8, 0), {{[^:]*}}: core.M 0, ret_cont_y'
+// RUN: clang %t.ll %S/dep.c -o %t -Wno-override-module
+// RUN: %t | %FileCheck %s --check-prefix=OUT --match-full-lines
 
-// Dependent types across an extern boundary: in an argument, in a return type, and in a local continuation whose domain mentions the captured `m`.
+// Dependent types: captured values whose types mention other captured values (telescopes), and closure types that mention free variables,
+// which lowering lifts into extra leading `Nat` parameters.
+// dep.c runs every case for the `argc` values listed in its OUT line. Most cases get `n` and arrays from C, so that MimIR cannot specialize them.
 
 plugin core;
+plugin mem;
 plugin clos2;
 
-use core.ops.s.w;
+use core.ops.u.w;
 
-// test dependent types in the argument
-extern fun get (m:Nat, x: Idx m) : I32 = return (core.bitcast I32 x);
+let F = Cn [mem.M 0, I32, Cn [mem.M 0, I32]];
 
-// also for the return continuation type, TODO: which is currently not allowed for the ret ... $ ... syntax ?
-extern fun get_wr (m:Nat) : Idx m = return (core.idx 0 m 1984);
+extern con apply (m: mem.M 0, f: F, x: I32, return: Cn [mem.M 0, I32]) = f (m, x, return);
 
-// just use every of the above functions
-extern fun test(m:Nat): I32 =
-    con k (y: Idx m) =
-        ret x = get $ (m, y);
-        return x;
+lam Getter (n: Nat): * = Cn [mem.M 0, Idx n, Cn [mem.M 0, I32]];
 
-    get_wr (m, k);
+// The closure returns a value of type `Idx n` for a captured `n`.
+// OUT: dep_dependent_result 36 38
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: Nat, {{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, dependent_result_y{{[_0-9]*}}:
 
-// every abstract closure must be eliminated by clos2.absclos_elim
-// CHECK-NOT: clos2.anno
+extern con apply_r (m: mem.M 0, n: Nat, f: Cn [mem.M 0, I32, Cn [mem.M 0, Idx n]], x: I32, return: Cn [mem.M 0, Idx n]) = f (m, x, return);
+
+extern con dep_dependent_result_run (m: mem.M 0, n: Nat, x: I32, return: Cn [mem.M 0, I32]) =
+    con wrap (m: mem.M 0, dependent_result_y: I32, k: Cn [mem.M 0, Idx n]) = k (m, core.conv.u 0 n dependent_result_y);
+    apply_r (m, n, wrap, x, cn (m: mem.M 0, r: Idx n) = return (m, core.conv.u 0 i32 r + 30I32));
+
+extern con dep_dependent_result (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    dep_dependent_result_run (m, 10, argc + 5I32, return);
+
+// The closure's result type `Idx k` depends on its own argument `k`.
+// OUT: dep_arg_dependent_result 2 6
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, arg_dependent_k{{[_0-9]*}}:
+
+let T = Cn [mem.M 0, k: Nat, Cn [mem.M 0, Idx k]];
+
+extern con apply_t (m: mem.M 0, f: T, x: I32, return: Cn [mem.M 0, I32]) =
+    f (m, 16, cn (m: mem.M 0, r: Idx 16) = return (m, core.conv.u 0 i32 r + x));
+
+extern con dep_arg_dependent_result (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    con pick_k (m: mem.M 0, arg_dependent_k: Nat, c: Cn [mem.M 0, Idx arg_dependent_k]) = c (m, core.conv.u 0 arg_dependent_k argc);
+    apply_t (m, pick_k, argc, return);
+
+// The closure takes a telescope: its second argument has the type `Idx n` of its first argument `n`.
+// OUT: dep_telescope_arg 11 33
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, telescope_arg_n{{[_0-9]*}}:
+
+let Tel = Cn [mem.M 0, n: Nat, Idx n, Cn [mem.M 0, I32]];
+
+extern con apply_tel (m: mem.M 0, f: Tel, x: I32, return: Cn [mem.M 0, I32]) = f (m, 6, core.conv.u 0 6 x, return);
+
+extern con dep_telescope_arg (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    con g (m: mem.M 0, telescope_arg_n: Nat, i: Idx telescope_arg_n, k: Cn [mem.M 0, I32]) = k (m, core.conv.u 0 i32 i + argc * 10I32);
+    apply_tel (m, g, argc, return);
+
+// The closure is created in a function with an implicit `{n: Nat}` that only shows up in the type of a captured value.
+// OUT: dep_implicit 51 53
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, implicit_x{{[_0-9]*}}:
+
+con with_arr {n: Nat} (m: mem.M 0, a: mem.Ptr0 «n; I32», return: Cn [mem.M 0, I32]) =
+    con get (m: mem.M 0, implicit_x: I32, k: Cn [mem.M 0, I32]) =
+        let (m, v) = mem.load (m, core.bitcast (mem.Ptr0 I32) a);
+        k (m, v + implicit_x);
+    apply (m, get, 50I32, return);
+
+extern con dep_implicit_run (m: mem.M 0, n: Nat, a: mem.Ptr0 «n; I32», return: Cn [mem.M 0, I32]) = with_arr (m, a, return);
+
+extern con dep_implicit (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let (m, a) = mem.alloc («9; I32», 0) m;
+    let m      = mem.store (m, mem.lea (a, 0₉), argc);
+    dep_implicit_run (m, 9, a, return);
+
+// The closure's own type `Cn [mem.M 0, Idx n, …]` mentions the free variable `n`, which lowering lifts into an extra parameter.
+// OUT: dep_lifted_var 11 33
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: Nat, {{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, lifted_var_j{{[_0-9]*}}:
+
+extern con apply_at (m: mem.M 0, n: Nat, f: Cn [mem.M 0, Idx n, Cn [mem.M 0, I32]], i: Idx n, return: Cn [mem.M 0, I32]) = f (m, i, return);
+
+extern con dep_lifted_var_run (m: mem.M 0, n: Nat, arr: mem.Ptr0 «n; I32», i: Idx n, return: Cn [mem.M 0, I32]) =
+    con get (m: mem.M 0, lifted_var_j: Idx n, k: Cn [mem.M 0, I32]) =
+        let (m, v) = mem.load (m, mem.lea (arr, lifted_var_j));
+        k (m, v);
+    apply_at (m, n, get, i, return);
+
+// The closure's type mentions two free variables, `n` and `k`; closure type, procedure and call site have to lift them in the same order.
+// OUT: dep_two_lifted_vars 13 35
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: Nat, {{[^:]*}}: Nat, {{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, two_lifted_a{{[_0-9]*}}:
+
+extern con apply2 (m: mem.M 0, n k: Nat, f: Cn [mem.M 0, Idx n, Idx k, Cn [mem.M 0, I32]], i: Idx n, j: Idx k, return: Cn [mem.M 0, I32]) =
+    f (m, i, j, return);
+
+extern con dep_two_lifted_vars_run (m: mem.M 0, n k: Nat, i: Idx n, j: Idx k, return: Cn [mem.M 0, I32]) =
+    con mix (m: mem.M 0, two_lifted_a: Idx n, b: Idx k, kk: Cn [mem.M 0, I32]) = kk (m, core.conv.u 0 i32 two_lifted_a * 10I32 + core.conv.u 0 i32 b);
+    apply2 (m, n, k, mix, i, j, return);
+
+// Two closures of the same dependent type `Cn [mem.M 0, I32, Cn [mem.M 0, Idx n]]` with different bodies are passed to the same higher-order function.
+// OUT: dep_same_type_two_envs 43 69
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: Nat, {{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, two_envs_x{{[_0-9]*}}:
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: Nat, {{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, two_envs_y{{[_0-9]*}}:
+
+extern con apply_g (m: mem.M 0, n: Nat, f: Cn [mem.M 0, I32, Cn [mem.M 0, Idx n]], x: I32, return: Cn [mem.M 0, I32]) =
+    f (m, x, cn (m: mem.M 0, r: Idx n) = return (m, core.conv.u 0 i32 r));
+
+extern con dep_same_type_two_envs_run (m: mem.M 0, n: Nat, a: I32, return: Cn [mem.M 0, I32]) =
+    con get1 (m: mem.M 0, two_envs_x: I32, k: Cn [mem.M 0, Idx n]) = k (m, core.conv.u 0 n (two_envs_x + a));
+    con get2 (m: mem.M 0, two_envs_y: I32, k: Cn [mem.M 0, Idx n]) = k (m, core.conv.u 0 n (two_envs_y * a));
+    apply_g (m, n, get1, 3I32, cn (m: mem.M 0, r1: I32) =
+        apply_g (m, n, get2, 3I32, cn (m: mem.M 0, r2: I32) = return (m, r1 * 10I32 + r2)));
+
+// A closure of the dependent type `Getter n` is returned through a return continuation whose type depends on the creator's argument `n`.
+// OUT: dep_returned_dependent 11 33
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: Nat, {{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, returned_i{{[_0-9]*}}:
+
+extern con make_getter (m: mem.M 0, n: Nat, arr: mem.Ptr0 «n; I32», return: Cn [mem.M 0, Getter n]) =
+    con get (m: mem.M 0, returned_i: Idx n, k: Cn [mem.M 0, I32]) = k (mem.load (m, mem.lea (arr, returned_i)));
+    return (m, get);
+
+extern con dep_returned_dependent_run (m: mem.M 0, n: Nat, arr: mem.Ptr0 «n; I32», i: Idx n, return: Cn [mem.M 0, I32]) =
+    make_getter (m, n, arr, cn (m: mem.M 0, g: Getter n) = g (m, i, return));
+
+// A closure of the dependent type `Getter n` is stored by one extern and loaded and called by another; nothing but the caller relates the two `n`.
+// OUT: dep_across_externs 11 33
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: Nat, {{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, across_j{{[_0-9]*}}:
+
+extern con put (m: mem.M 0, n: Nat, arr: mem.Ptr0 «n; I32», out: mem.Ptr0 (Getter n), return: Cn [mem.M 0]) =
+    con get (m: mem.M 0, across_j: Idx n, k: Cn [mem.M 0, I32]) = k (mem.load (m, mem.lea (arr, across_j)));
+    return (mem.store (m, out, get));
+
+extern con take (m: mem.M 0, n: Nat, slot: mem.Ptr0 (Getter n), i: Idx n, return: Cn [mem.M 0, I32]) =
+    let (m, g) = mem.load (m, slot);
+    g (m, i, return);
+
+// A closure of a dependent type is stored, loaded back and called within the same function,
+// so a telescope reaches the closure call through a value that came out of `mem.load`.
+// OUT: dep_roundtrip 11 33
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: Nat, {{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, roundtrip_j{{[_0-9]*}}:
+
+extern con dep_roundtrip_run (m: mem.M 0, n: Nat, arr: mem.Ptr0 «n; I32», i: Idx n, return: Cn [mem.M 0, I32]) =
+    let (m, slot) = mem.alloc (Getter n, 0) m;
+    con get (m: mem.M 0, roundtrip_j: Idx n, k: Cn [mem.M 0, I32]) = k (mem.load (m, mem.lea (arr, roundtrip_j)));
+    let m      = mem.store (m, slot, get);
+    let (m, g) = mem.load (m, slot);
+    g (m, i, return);
+
+// `ident` has no free value vars; `n` only occurs in its type, so the procedure lifts `n` and has an empty environment.
+// The same closure passed to a known function is inlined before clos2 runs.
+// OUT: dep_type_only_fv 11 33
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: Nat, {{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, type_only_j{{[_0-9]*}}:
+
+lam IdxFn (n: Nat): * = Cn [mem.M 0, Idx n, Cn [mem.M 0, Idx n]];
+
+con apply_idx {n: Nat} (m: mem.M 0, f: IdxFn n, i: Idx n, return: Cn [mem.M 0, Idx n]) = f (m, i, return);
+
+extern con store_ident (m: mem.M 0, n: Nat, out: mem.Ptr0 (IdxFn n), return: Cn [mem.M 0]) =
+    con ident (m: mem.M 0, type_only_j: Idx n, k: Cn [mem.M 0, Idx n]) = k (m, type_only_j);
+    return (mem.store (m, out, ident));
+
+extern con call_stored_ident (m: mem.M 0, n: Nat, slot: mem.Ptr0 (IdxFn n), i: Idx n, return: Cn [mem.M 0, Idx n]) =
+    let (m, f) = mem.load (m, slot);
+    f (m, i, return);
+
+extern con call_ident (m: mem.M 0, n: Nat, i: Idx n, return: Cn [mem.M 0, Idx n]) =
+    con ident (m: mem.M 0, j: Idx n, k: Cn [mem.M 0, Idx n]) = k (m, j);
+    apply_idx (m, ident, i, return);
+
+// The captured array has the computed type `«n + 1; I32»`, so `n` only occurs inside normalized type-level arithmetic.
+// OUT: dep_computed_type 121 123
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, computed_x{{[_0-9]*}}: I32,
+
+extern con dep_computed_type_run (m: mem.M 0, n: Nat, arr: mem.Ptr0 «core.nat.add (n, 1); I32», return: Cn [mem.M 0, I32]) =
+    con last (m: mem.M 0, computed_x: I32, k: Cn [mem.M 0, I32]) =
+        let i      = core.conv.u 0 (core.nat.add (n, 1)) (core.bitcast I32 n);
+        let (m, v) = mem.load (m, mem.lea (arr, i));
+        k (m, v + computed_x);
+    apply (m, last, 100I32, return);
+
+// The closure's type `Cn [mem.M 0, Idx n, Cn [mem.M 0, Idx (n * 2)]]` mentions `n` only inside normalized type-level arithmetic.
+// OUT: dep_computed_closure_type 7 21
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: Nat, {{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, computed_i{{[_0-9]*}}:
+
+lam Dbl (n: Nat): * = Cn [mem.M 0, Idx n, Cn [mem.M 0, Idx (core.nat.mul (n, 2))]];
+
+extern con store_dbl (m: mem.M 0, n: Nat, out: mem.Ptr0 (Dbl n), return: Cn [mem.M 0]) =
+    con dbl (m: mem.M 0, computed_i: Idx n, k: Cn [mem.M 0, Idx (core.nat.mul (n, 2))]) =
+        k (m, core.conv.u 0 (core.nat.mul (n, 2)) computed_i);
+    return (mem.store (m, out, dbl));
+
+extern con call_dbl (m: mem.M 0, n: Nat, slot: mem.Ptr0 (Dbl n), i: Idx n, return: Cn [mem.M 0, Idx (core.nat.mul (n, 2))]) =
+    let (m, f) = mem.load (m, slot);
+    f (m, i, return);
+
+// The environment is a telescope: `a` and `b` have types that mention `n`, which the body never uses as a value.
+// The body reads the first element of each through a pointer cast, so no `Idx n` occurs.
+// OUT: dep_env_telescope 102 106
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, env_telescope_x{{[_0-9]*}}:
+
+extern con dep_env_telescope_run (m: mem.M 0, n: Nat, a: mem.Ptr0 «n; I32», b: mem.Ptr0 «n; I32», return: Cn [mem.M 0, I32]) =
+    con get (m: mem.M 0, env_telescope_x: I32, k: Cn [mem.M 0, I32]) =
+        let (m, u) = mem.load (m, core.bitcast (mem.Ptr0 I32) a);
+        let (m, v) = mem.load (m, core.bitcast (mem.Ptr0 I32) b);
+        k (m, u + v + env_telescope_x);
+    apply (m, get, 100I32, return);
+
+// The closure captures `argv`, whose type mentions `argc`, so the environment is a dependent telescope over both.
+// OUT: dep_argv 65 98
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, argv_i{{[_0-9]*}}:
+
+extern con dep_argv_run (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
+    con char_at (m: mem.M 0, argv_i: I32, k: Cn [mem.M 0, I32]) =
+        let (m, s) = mem.load (m, mem.lea (argv, core.conv.u 0 (core.idx2nat argc) argv_i));
+        let (m, c) = mem.load (m, s);
+        k (m, core.conv.u 0 i32 c);
+    apply (m, char_at, argc - 1I32, return);
+
+// A return continuation whose domain `Idx n` depends on a parameter is only called, never first class,
+// so clos2 must leave it alone; the RUN line's implicit check forbids a procedure with the parameter `ret_cont_y`.
+// OUT: dep_ret_cont_dependent 41 43
+
+extern con get_idx (m: mem.M 0, n: Nat, x: I32, return: Cn [mem.M 0, Idx n]) = return (m, core.conv.u 0 n x);
+
+extern con dep_ret_cont_dependent_run (m: mem.M 0, n: Nat, x: I32, return: Cn [mem.M 0, I32]) =
+    con k (m: mem.M 0, ret_cont_y: Idx n) = return (m, core.conv.u 0 i32 ret_cont_y + 40I32);
+    get_idx (m, n, x, k);
+
+// A recursive loop and a per-element closure, both capturing `arr` whose type depends on `n`.
+// OUT: dep_loop 40 120
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, scale_x{{[_0-9]*}}: I32,
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, scale_twice_x{{[_0-9]*}}: I32,
+
+con map (m: mem.M 0, n: Nat, arr: mem.Ptr0 «n; I32», f: F, return: Cn [mem.M 0]) =
+    con loop (m: mem.M 0, i: I32) =
+        con body (m: mem.M 0) =
+            let lea    = mem.lea (arr, core.conv.u 0 n i);
+            let (m, v) = mem.load (m, lea);
+            f (m, v, cn (m: mem.M 0, w: I32) = loop (mem.store (m, lea, w), i + 1I32));
+        (return, body)#(i < core.bitcast I32 n) m;
+    loop (m, 0I32);
+
+extern con scale (m: mem.M 0, n: Nat, arr: mem.Ptr0 «n; I32», factor: I32, return: Cn [mem.M 0]) =
+    con mul (m: mem.M 0, scale_x: I32, k: Cn [mem.M 0, I32]) = k (m, scale_x * factor);
+    map (m, n, arr, mul, return);
+
+extern con scale_twice (m: mem.M 0, n: Nat, arr: mem.Ptr0 «n; I32», factor: I32, return: Cn [mem.M 0]) =
+    con mul (m: mem.M 0, scale_twice_x: I32, k: Cn [mem.M 0, I32]) = k (m, scale_twice_x * factor);
+    map (m, n, arr, mul, cn (m: mem.M 0) = map (m, n, arr, mul, return));

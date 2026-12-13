@@ -49,8 +49,8 @@ optimize → … → cps.conv → affine.lower_for
 | 4 | Return continuations are only called; other uses go through a wrapper | `compile.ret_wrap` | raw `Cn` in a closure position is ill-typed |
 | 5 | Every lam has a `mem.M` as its first parameter | `mem.add_mem` | `hoist_up` blames a captured memory without one; sjlj and lowering cannot sequence memory |
 | 6 | A captured return continuation is used at most once and only while its binder's frame is live | not checked | `longjmp` into a dead frame |
-| 7 | No polymorphic closures: environments live in `*` | `hoist_up` blames a captured type | `new/dep_poly.mim` is `XFAIL` |
-| 8 | Externals are not used as first-class values | not checked | `absclos_elim` changes extern ABIs; `new2/extern_boundary.mim` documents it |
+| 7 | No polymorphic closures: environments live in `*` | `hoist_up` blames a captured type | `restrict_*.mim` expect the diagnostic; `bug/dep_poly.mim` is `XFAIL` |
+| 8 | Externals are not used as first-class values | not checked | `absclos_elim` changes extern ABIs; `call.mim` (`call_eta_wrapper`, `call_extern_first_class`) and `shape.mim` check extern signatures |
 | 9 | Free variables are created in dependency order | MimIR GID order | environment telescope out of order |
 | 10 | `clos2.anno` only comes from `hoist_up` | phase order | `absclos_to_sjlj`/`absclos_elim` blame |
 
@@ -114,7 +114,7 @@ optimize → … → cps.conv → affine.lower_for
 - The procedure loads its environment at entry; the environment type is the immutabilized form when it is not dependent, so that pointer cast, load and the creation's store have the same type.
   For a dependent environment, a lifted free var takes precedence over its copy in the environment.
 - A single captured value is the environment itself (singleton tuples collapse), so `num_projs()` of the environment is not the number of captured values: a single captured closure has 2.
-  `rewrite_procedure` therefore loads a closure-typed environment as one value; split, its parts `Cn [α, A']` and `clos2.Env` would not be lowered, because only the whole closure type is (`new3/env/captured_closure`).
+  `rewrite_procedure` therefore loads a closure-typed environment as one value; split, its parts `Cn [α, A']` and `clos2.Env` would not be lowered, because only the whole closure type is (case `env_captured_closure` in `env.mim`).
 - A call to a closure that never returns passes `⊥ : Cn [mem.M 0]`; `ll` emits `call void` followed by `unreachable`.
 - `ll` lowers `clos2.JmpBuf` (to `i8`), `alloc_jmpbuf`, `setjmp` and `longjmp` itself; `clos2.Env` and `clos2.unsafe_cast` must not reach `ll`.
 - `JmpBuf` is an opaque `anx nom`; as a non-Lam annex it survives `nom_erasure`.
@@ -135,7 +135,8 @@ optimize → … → cps.conv → affine.lower_for
 Undecided, to be settled with the main developer: which dependent types an environment (and a payload) may have, and which phase legalizes them.
 
 - A dynamic `Idx` is not expected to reach clos2, but nothing enforces that yet.
-  So `new3/dep/env_telescope`, `dep/implicit` and `sjlj/dependent_payload` depend on `n` only through packs (`mem.Ptr0 «n; I32»`); with an `Idx n` they failed in `ll` with "unhandled def of type `Nat`".
+  So the cases `dep_env_telescope`, `dep_implicit` (`dep.mim`) and `sjlj_dependent_payload` (`sjlj.mim`) depend on `n` only through packs (`mem.Ptr0 «n; I32»`); with an `Idx n` they failed in `ll` with "unhandled def of type `Nat`".
+  `bug/dep_dependent_pair.mim` captures an `Idx n` and fails that way.
 - `lowering` allocates an environment with the creator's type (`rewrite_packing`: `mem::op_alloc(env->type(), …)`), e.g. `[Nat, Ptr «n; I32», Idx n]` with a runtime `n`.
   `absclos_to_sjlj` allocates the payload slot of a `return: Cn [mem.M 0, Idx n]` as `Idx n`.
 - `core.trait.size` (`normalize_trait` in `src/mim/plug/core/normalizers.cpp`) sizes `Nat` as 8 but an `Idx` only with a literal size (`Idx::isa_lit`), so the size of `Idx n`, and of every Sigma containing it, stays unevaluated.
@@ -156,15 +157,21 @@ Undecided, to be settled with the main developer: which dependent types an envir
 ## Tests
 
 - lit: `lit/clos2/`; every test runs the default pipeline (`// RUN: %mim -p opt %s …`) and loads the plugin with `plugin clos2;`.
-  `new3/` is the complete suite that will replace `new/` and `new2/`, grouped by topic (`env/`, `call/`, `branch/`, `sjlj/`, `rec/`, `mem/`, `dep/`, `extern/`, `restrict/`, `shape/`).
-  Run it with `scripts/lit.sh clos2/new3/` or one test with `cd lit && ../scripts/probe.sh clos2/new3/<dir>/<test>.mim`.
-- Tests in `new3/` may fail while clos2 has bugs; a `// FINDING:` comment below the description says what goes wrong, and says so when the culprit is another phase.
-  Remove the comment together with the bug.
-- Most `new3/` tests compile with `-p ll`, link with `clang` and check exit codes for two `argc` values, so that nothing folds to a constant.
-  `restrict/` tests expect a diagnostic for input that breaks an assumption above, not a crash or a silent miscompile.
+  One file per topic: `env`, `call`, `branch` (blocks that stay basic blocks), `branch_values` (closures among branch targets), `sjlj`, `dep`, `memory`, `rec`,
+  and `shape` (only compiled, not run); `restrict_*.mim` expect a diagnostic for input that breaks an assumption above, not a crash or a silent miscompile.
+  Run them with `scripts/lit.sh clos2/` or one file with `cd lit && ../scripts/probe.sh clos2/<file>.mim`.
+  Do not name a test file after a plugin: a `mem.mim` next to the test shadows `plugin mem;` when `mim` runs in that directory.
+- Each case of a runtime test is an `extern` named `<file>_<case>` with the signature of `main` without `argv`, plus helpers prefixed the same way.
+  The C driver `<file>.c` calls every case with the `argc` values of its `// OUT:` line through `RUN` from `driver.h` and prints `<case> <result>…`,
+  which FileCheck matches with `--match-full-lines`. Only C calls the cases, so the optimizer cannot inline one case into another,
+  and cases that need data MimIR must not see (a runtime `n`, arrays) get it from a C wrapper of the same name.
+  IR checks are `CHECK-DAG` lines, one per expected procedure; the RUN line forbids leftovers with `--implicit-check-not` (`clos2.anno`, `clos2.Env`, `clos2.unsafe_cast`, and `clos2.setjmp` where no case escapes).
+- `bug/` holds one reproducer per open bug, marked `// XFAIL: !roundtrip` (roundtrip modes ignore RUN lines), so a fix shows up as an unexpected pass.
+  A `// TODO(clos2):` line below the description says what goes wrong, and says so when the culprit is another phase; move the test back into a topic file together with the fix.
+  Only deterministic failures are marked `XFAIL`: `bug/sjlj_o2.mim` depends on the clang version and is `UNSUPPORTED: always`.
 - The optimizer runs before clos2, so build each input such that the closure under test survives it (e.g. pass it to an `extern` helper or through memory; a trivial `extern` is still inlined).
   Check positively that a closure was built, e.g. a procedure whose first parameters are `core.Ptr (I8, 0)` and `core.M 0`; `CHECK-NOT: clos2.anno` alone also passes when clos2 had nothing to convert.
-  Lam names often get lost in the pipeline; anchor checks on a parameter name instead.
+  Lam names often get lost in the pipeline (`bug/lost_names.mim`); anchor checks on a parameter name that is unique in the file instead.
 - Unit tests: `test/clos2_internals.cpp` (`mim-clos2-internals-test`), doctest over `FVAnalysis`/`EXAnalysis`.
   Use `clos2::is_memop_res` from `hoist_up.h`, not a copy.
 - MimIR η-normalizes a tuple of all projections of a value in order back to that value, and collapses singleton tuples.
