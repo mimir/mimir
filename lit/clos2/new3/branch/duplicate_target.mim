@@ -15,6 +15,6 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     let x = argc * 5I32;
     con a (m: mem.M 0) = return (m, x + 1I32);
     con b (m: mem.M 0) = return (m, x + 2I32);
-    (a, b, a)#(core.conv.u 3 (argc - 1I32)) m;
+    (a, b, a)#(core.conv.u 0 3 (argc - 1I32)) m;
 
 // CHECK-NOT: clos2.{{anno|Env|unsafe_cast|setjmp}}

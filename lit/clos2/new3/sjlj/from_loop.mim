@@ -18,7 +18,7 @@ extern con apply (m: mem.M 0, f: F, x: I32, return: Cn [mem.M 0, I32]) = f (m, x
 extern con find (m: mem.M 0, arr: mem.Ptr0 «8; I32», key: I32, found: F, return: Cn [mem.M 0, I32]) =
     con loop (m: mem.M 0, i: I32) =
         con check (m: mem.M 0) =
-            let (m, v) = mem.load (m, mem.lea (arr, core.conv.u 8 i));
+            let (m, v) = mem.load (m, mem.lea (arr, core.conv.u 0 8 i));
             con hit  (m: mem.M 0) = found (m, i, return);
             con next (m: mem.M 0) = loop (m, i + 1I32);
             (next, hit)#(v == key) m;
@@ -29,7 +29,7 @@ extern con find (m: mem.M 0, arr: mem.Ptr0 «8; I32», key: I32, found: F, retur
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
     let (m, arr) = mem.alloc («8; I32», 0) m;
     con fill (m: mem.M 0, i: I32) =
-        con store (m: mem.M 0) = fill (mem.store (m, mem.lea (arr, core.conv.u 8 i), i * 3I32), i + 1I32);
+        con store (m: mem.M 0) = fill (mem.store (m, mem.lea (arr, core.conv.u 0 8 i), i * 3I32), i + 1I32);
         con search (m: mem.M 0) =
             con found (m: mem.M 0, i: I32, k: Cn [mem.M 0, I32]) = return (m, i + 100I32);
             find (m, arr, argc * 9I32, found, cn (m: mem.M 0, r: I32) = return (m, r));

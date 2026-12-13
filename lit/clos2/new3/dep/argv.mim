@@ -17,9 +17,9 @@ extern con apply (m: mem.M 0, f: F, x: I32, return: Cn [mem.M 0, I32]) = f (m, x
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
     con char_at (m: mem.M 0, i: I32, k: Cn [mem.M 0, I32]) =
-        let (m, s) = mem.load (m, mem.lea (argv, core.conv.u (core.idx2nat argc) i));
+        let (m, s) = mem.load (m, mem.lea (argv, core.conv.u 0 (core.idx2nat argc) i));
         let (m, c) = mem.load (m, s);
-        k (m, core.conv.u i32 c);
+        k (m, core.conv.u 0 i32 c);
     apply (m, char_at, argc - 1I32, return);
 
 // CHECK-NOT: clos2.{{anno|Env|unsafe_cast}}

@@ -20,14 +20,14 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
 
     con sum (m: mem.M 0, i: I32, acc: I32) =
         con step (m: mem.M 0) =
-            let (m, f) = mem.load (m, mem.lea (arr, core.conv.u 4 i));
+            let (m, f) = mem.load (m, mem.lea (arr, core.conv.u 0 4 i));
             f (m, argc, cn (m: mem.M 0, r: I32) = sum (m, i + 1I32, acc + r));
         con done (m: mem.M 0) = return (m, acc);
         (done, step)#(i < 4I32) m;
 
     con fill (m: mem.M 0, i: I32) =
         con add_i (m: mem.M 0, x: I32, k: Cn [mem.M 0, I32]) = k (m, x + i * 10I32);
-        con store (m: mem.M 0) = fill (mem.store (m, mem.lea (arr, core.conv.u 4 i), add_i), i + 1I32);
+        con store (m: mem.M 0) = fill (mem.store (m, mem.lea (arr, core.conv.u 0 4 i), add_i), i + 1I32);
         con done (m: mem.M 0) = sum (m, 0I32, 0I32);
         (done, store)#(i < 4I32) m;
 

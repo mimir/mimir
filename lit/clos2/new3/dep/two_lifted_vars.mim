@@ -19,7 +19,7 @@ extern con apply2 (m: mem.M 0, n k: Nat, f: Cn [mem.M 0, Idx n, Idx k, Cn [mem.M
     f (m, i, j, return);
 
 extern con run (m: mem.M 0, n k: Nat, i: Idx n, j: Idx k, return: Cn [mem.M 0, I32]) =
-    con mix (m: mem.M 0, a: Idx n, b: Idx k, kk: Cn [mem.M 0, I32]) = kk (m, core.conv.u i32 a * 10I32 + core.conv.u i32 b);
+    con mix (m: mem.M 0, a: Idx n, b: Idx k, kk: Cn [mem.M 0, I32]) = kk (m, core.conv.u 0 i32 a * 10I32 + core.conv.u 0 i32 b);
     apply2 (m, n, k, mix, i, j, return);
 
 // CHECK-NOT: clos2.{{anno|Env|unsafe_cast}}

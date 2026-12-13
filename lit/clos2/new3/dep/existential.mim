@@ -18,10 +18,10 @@ extern con apply (m: mem.M 0, f: F, x: I32, return: Cn [mem.M 0, I32]) = f (m, x
 
 extern con use_pkg (m: mem.M 0, pkg: [n: Nat, Cn [mem.M 0, Idx n, Cn [mem.M 0, I32]]], x: I32, return: Cn [mem.M 0, I32]) =
     let (n, f) = pkg;
-    f (m, core.conv.u n x, return);
+    f (m, core.conv.u 0 n x, return);
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
-    con get (m: mem.M 0, i: Idx 8, k: Cn [mem.M 0, I32]) = k (m, core.conv.u i32 i * 3I32 + argc);
+    con get (m: mem.M 0, i: Idx 8, k: Cn [mem.M 0, I32]) = k (m, core.conv.u 0 i32 i * 3I32 + argc);
     use_pkg (m, (8, get), argc + 1I32, return);
 
 // CHECK-NOT: clos2.{{anno|Env|unsafe_cast}}

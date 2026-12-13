@@ -18,10 +18,10 @@ extern con apply (m: mem.M 0, f: F, x: I32, return: Cn [mem.M 0, I32]) = f (m, x
 let T = Cn [mem.M 0, k: Nat, Cn [mem.M 0, Idx k]];
 
 extern con apply_t (m: mem.M 0, f: T, x: I32, return: Cn [mem.M 0, I32]) =
-    f (m, 16, cn (m: mem.M 0, r: Idx 16) = return (m, core.conv.u i32 r + x));
+    f (m, 16, cn (m: mem.M 0, r: Idx 16) = return (m, core.conv.u 0 i32 r + x));
 
 extern con run (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) =
-    con pick_k (m: mem.M 0, k: Nat, c: Cn [mem.M 0, Idx k]) = c (m, core.conv.u k x);
+    con pick_k (m: mem.M 0, k: Nat, c: Cn [mem.M 0, Idx k]) = c (m, core.conv.u 0 k x);
     apply_t (m, pick_k, x, return);
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
