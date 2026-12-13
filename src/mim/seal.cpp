@@ -240,6 +240,29 @@ bool Sealer::is_eager(Def* mut) const {
     return i != open_.end() && i->second.complete;
 }
 
+std::optional<bool> Sealer::is_recursive(Def* mut) const {
+    auto hash_consed = [this](Def* m) { return m->is_sealed() || eager_.contains(m); };
+    if (hash_consed(mut)) return bool(mut->cyclic_);
+
+    // Neither a sealed nor a hash-consed mutable reaches back into the open ones.
+    auto done  = MutSet{mut};
+    auto todo  = fe::Vector<Def*>{mut};
+    auto known = true;
+    while (!todo.empty()) {
+        auto cur = todo.back();
+        todo.pop_back();
+        for (auto dep : cur->deps())
+            for (auto m : dep->local_muts()) {
+                if (m == mut) return true;
+                if (Hole::isa_unset(m) || hash_consed(m) || !done.emplace(m).second) continue;
+                if (!m->is_set()) known = false;
+                todo.emplace_back(m);
+            }
+    }
+    if (known) return false;
+    return {};
+}
+
 // A Var of an incomplete binder or of a Lam is an atom: neither ever refers back, unlike an op of an incomplete one.
 Def* Sealer::eager_succs(Def* mut, fe::Vector<Def*>& res) {
     Def* blocker = nullptr;
@@ -309,9 +332,14 @@ fe::Vector<Def*> Sealer::hash_cons(const fe::Vector<Def*>& scc) {
         Defs(scc.data(), scc.size()), [&](Def* mut) { return succs(mut, false); },
         [&](fe::Vector<Def*>& ops_scc) {
             auto mut = ops_scc.front();
-            if (ops_scc.size() == 1 && !std::ranges::contains(succs(mut, false), mut) && immutabilize(mut)) {
-                members.erase(mut);
-                res.emplace_back(mut);
+            if (ops_scc.size() == 1 && !std::ranges::contains(succs(mut, false), mut)) {
+                if (immutabilize(mut)) {
+                    members.erase(mut);
+                    res.emplace_back(mut);
+                }
+            } else {
+                for (auto m : ops_scc)
+                    m->cyclic_ = true;
             }
         });
 

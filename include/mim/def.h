@@ -823,7 +823,8 @@ private:
     bool has_hole_        : 1;
     bool sealed_          : 1;
     mutable bool settled_ : 1; // an immutable that no forward can make stale; @see Sealer::is_stale
-    bool                  : 2; // free for future flags
+    bool cyclic_          : 1; // a mutable on a cycle of ops; @see Sealer::is_recursive
+    bool                  : 1; // free for future flags
     u32 mark_ = 0;
     u32 gid_;
     u32 num_ops_;

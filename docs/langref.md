@@ -721,7 +721,10 @@ con f2 (T: *) ((x y: T), return: Cn T)        = return x;
 fun f3 (T: *)  (x y: T): T                    = return x;
 ```
 
-A partial-evaluation filter defaults to `tt`, except on the last domain of a `con`, `cn`, `fun`, or `fn`, where it defaults to `ff`.
+A partial-evaluation filter defaults to `⊤:Bool`, except on the last domain of a `con`, `cn`, `fun`, or `fn`, where it defaults to `ff`.
+A filter that evaluates to `tt` unfolds, `⊤` unfolds unless the function is recursive (lies on a cycle), and anything else does not.
+So a recursive function only unfolds with an explicit filter, such as `@tt` or `@(core.pe.is_closed n)`, and a filter may yield `⊤` to leave the decision to the recursion check.
+The outer domains of a recursive curried function wait until it is fully applied; then the filter of the last one decides.
 
 ### Expressions
 
@@ -847,7 +850,7 @@ While the `World` is frozen, a rule that would have to build a new node bails ou
 
 - `(λ (_: T) = e) a` -> `e` - an immutable `λ` binds no var, so it always β-reduces
 - `f x` -> body of `f` if `x` is `f`'s own var - substituting a var by itself is the identity
-- `f x` -> `[var ↦ x]`body of `f` if `f`'s [filter](@ref decl) evaluates to `tt` for `x`; nothing is reduced if the filter is `ff`
+- `f x` -> `[var ↦ x]`body of `f` if `f`'s [filter](@ref decl) evaluates to `tt` for `x`, or to `⊤` and `f` is not recursive; nothing is reduced otherwise
 - an application of an [axiom](@ref decl) runs its normalizer once the curry counter hits `0`
 - an application of a `{T: *} → e` inserts a `Hole` per implicit argument
 

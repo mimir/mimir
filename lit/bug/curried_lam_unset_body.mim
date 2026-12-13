@@ -10,7 +10,7 @@ mutual
             core.bitcast «n; I32» arr,
             buildarr n (tuple.cat (arr, core.bitcast I32 i))
         );
-    lam buildarr {i: Nat} (n: Nat) (arr: «i; I32»): «n; I32» = step (n, i, arr);
+    lam buildarr {i: Nat} (n: Nat) (arr: «i; I32»)@tt: «n; I32» = step (n, i, arr);
 end;
 
 extern lam f (): «3; I32» = buildarr 3 ();

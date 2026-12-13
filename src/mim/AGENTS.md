@@ -33,6 +33,7 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   Once complete, a mutable is hash-consed right away (`Sealer::eager`) together with the open, complete mutables it reaches, without waiting for the rest of its group: a dependent type like `«i: n; Ts#i»` inside a Lam under construction would otherwise stay open, and every check while building the body would compare two open copies.
   There, a Var of a Lam or of an incomplete binder is an atom, since neither refers back by an op; an op that reaches an incomplete mutable blocks, and the blocked one retries once that completes (`Sealer::blocked_`).
   Continuations are excluded: two identical blocks of one function must stay apart, or a branch target gets several predecessors in the native backends.
+  `Sealer::hash_cons` marks every mutable on a cycle of ops (`Def::cyclic_`), which `Sealer::is_recursive` reports; for a mutable not hash-consed yet it searches the open mutables, which no sealed one reaches, and is unknown if it hits an unset one.
   Within an SCC, a member on no cycle of ops is only there since Vars refer back to it, so it becomes immutable first and the rest splits again (`Sealer::hash_cons`); a mutable 1-Sigma never does, since it is a genuine 1-tuple.
   So a forward may change the node (a dependent `Arr` unrolls into a `Sigma`), `Check::coerce` compares types via `Def::canonical`, and a scan over refs looks through representatives (`for_each_canonical_ref`).
   A mutable may belong to the canonical SCC it was hash-consed with eagerly and to the one it was sealed with (`Sealer::scc_members_`).
@@ -40,8 +41,10 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - `Check::alpha` canonicalizes its operands (`Sealer::canon`) and decides two `Sealer::is_settled` Defs by pointer: they reach neither a Hole nor a mutable that may still be forwarded, unless a Var of a binder that the check pairs occurs.
   Everything else (Holes, open mutables) unifies structurally; a binder may meet several partners there (`Check::is_paired`), which a forward within the check re-keys.
   A Lam body is checked against its codomain instantiated with the Lam's own Var (`Def::check`); in Check mode, any two free Vars still compare equal on the structural path, which pointer equality never does.
-  Known gaps where structural alpha says yes and pointers differ: equi-recursive twins (`lit/rec_param.mim`: `List (Rose T)` within `Rose T` vs. `List R`, bisimilar but not isomorphic), and a mutable Lam that ignores its Var vs. an immutable `World::lam` (the `Check: alpha` unit test).
-  Immutabilizing such Lams broke about 600 lit tests, as phases expect a mutable Lam.
+  A Lam that ignores its Var becomes an immutable `World::lam` once sealed; `Rewriter::seal` leaves Lams to the Sealer, since a body may reach a mutable that is rewritten only later and mentions the Var.
+  `DispatchNormalize` copies an immutable dispatch target into a kept mutable Lam, since a backend needs a block of its own per target.
+  `Rewriter::seal` immutabilizes no mutable that `Sealer::is_recursive` puts on a cycle, which `Def::is_immutabilizable` alone misses for a cycle through another mutable (a broken `rec` knot in `lit/rec_param.mim`).
+  β commutes with substitution: `World::unfold` records each mutable that unfolding `f a` creates, and `VarRewriter` re-derives it as `(σ f) (σ a)`, which hits the cached reduct; copying it instead made `List (Rose T)` within `Rose T` and `List R` bisimilar but not isomorphic.
   Rewiring the users of a Hole as soon as it is solved surfaced type errors from intermediate inference states and gained nothing.
   `World::check_index` and `World::extract1` zonk the type of the index: merged mutables now compare by pointer, which skips the in-place zonk that a structural walk used to do.
   Terms (Lam, Pack, Rule) merge too, and merged binders merge their Vars (`λz.x` and `λw.y` are α-equal once `λx.x` and `λy.y` merge).
@@ -62,6 +65,10 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 
 ## Rules (`rule.h`, `rule.cpp`)
 
+- A Lam's filter is three-valued, still a `Bool`: `World::beta` unfolds at `tt`, at `⊤` (the default, `World::filter(true)`) only if `Sealer::is_recursive` says the Lam is on no cycle, and otherwise not; a filter that yields `⊤` opts into that check.
+  An outer level of a curried chain with filter `⊤` that may be recursive waits until the chain is fully applied (`World::defers`), and the innermost filter, with all arguments substituted, decides before any level is copied; otherwise the copies' recursive calls unfold in turn (#620, `lit/bug/curried_lam_self_rec.mim`).
+  A consumer that needs the Lam of such a partial application calls `World::force` (`mach::Table::collect`).
+  Match arms get `tt`, since they are branches on a known constructor even within a recursion.
 - `Rho`/`Rule`/`Fire` mirror `Pi`/`Lam`/`App`; a Rule's Var binds its meta variables (`Rule::meta`), which matching determines.
   `rule I (dom)* (meta): …` is sugar for `anx lam I (dom)* = rl (meta): …`: the curried Lams make a family that whoever uses it instantiates; their parameters are never matched.
 - Meta variables never occur in a `Rho`, so the type of `r ▷ x` does not depend on the match; the frontend rejects a rule whose type mentions one, which importing it would otherwise recurse on.

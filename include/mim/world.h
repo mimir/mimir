@@ -412,8 +412,9 @@ public:
 
     /// @name Lam
     ///@{
+    /// `true` is `⊤:Bool`, which World::app reads as "unfold unless recursive", the default of a `lam`.
     const Def* filter(Lam::Filter filter) {
-        if (auto b = std::get_if<bool>(&filter)) return lit_bool(*b);
+        if (auto b = std::get_if<bool>(&filter)) return *b ? top(type_bool()) : lit_ff();
         return std::get<const Def*>(filter);
     }
     const Lam* lam(const Pi* pi, Lam::Filter f, const Def* body) { return unify<Lam>(pi, filter(f), body); }
@@ -994,6 +995,23 @@ private:
     /// Unlike reduct() this never allocates and hence works on a frozen World.
     const Def* cached_reduct(const Var* var, const Def* arg, size_t i);
 
+public:
+    /// The Lam and argument whose β-reduction created @p mut as the body, if any.
+    /// A substitution re-derives such a @p mut as an application, so that it hits the same cached reduct.
+    const std::pair<const Lam*, const Def*>* unfold_of(Def* mut) const { return fe::lookup(move_.unfolds, mut); }
+    /// β-reduces the outer levels of a curried chain that @p def applies, which World::app defers until the chain is
+    /// fully applied; yields the Lam of the next level or @p def itself.
+    const Def* force(const Def* def);
+
+private:
+    const Def* unfold(Lam* lam, const Var* var, const Def* arg);
+    /// β-reduces `callee arg`, if the filter of the curried chain's level that takes @p arg says so.
+    /// @returns `nullptr` otherwise.
+    const Def* beta(const Def* callee, const Def* arg);
+    /// Does @p lam, an outer level of a curried chain, wait for the next argument, so that the innermost filter
+    /// decides once the chain is fully applied?
+    bool defers(Lam* lam);
+
     struct LevelEq {
         const LMax* lmax;
         const Def* level;
@@ -1014,6 +1032,7 @@ private:
         fe::Patricia<Def, DefKey> muts;
         fe::Patricia<const Var, DefKey> vars;
         ankerl::unordered_dense::map<std::pair<const Var*, const Def*>, Reduct*> substs;
+        MutMap<std::pair<const Lam*, const Def*>> unfolds;
         fe::Vector<LevelEq> levels;
         Sealer sealer;
 
@@ -1024,6 +1043,7 @@ private:
             swap(m1.arena.substs, m2.arena.substs);
             swap(m1.sea,          m2.sea);
             swap(m1.substs,       m2.substs);
+            swap(m1.unfolds,      m2.unfolds);
             swap(m1.vars,         m2.vars);
             swap(m1.muts,         m2.muts);
             swap(m1.externals,    m2.externals);

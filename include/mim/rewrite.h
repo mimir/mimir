@@ -194,7 +194,11 @@ public:
     friend void swap(VarRewriter& vrw1, VarRewriter& vrw2) noexcept {
         using std::swap;
         swap(static_cast<Rewriter&>(vrw1), static_cast<Rewriter&>(vrw2));
+        swap(vrw1.unfolding_, vrw2.unfolding_);
     }
+
+private:
+    MutSet unfolding_; ///< Unfolds that rewrite_mut re-derives as an application right now.
 };
 
 class Zonker : public Rewriter {

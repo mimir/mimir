@@ -503,7 +503,7 @@ bool isa_fun(Ctx* ctx, const Lam* lam) {
 
 /// A Lam's parameter list, plus its filter where that is not the default for its position.
 /// @p last marks a curried chain's final Lam: only that one hides a `fun`'s `ret` and defaults its filter to `ff`.
-void lam_ptrn(std::ostream& os, Ctx* ctx, Lam* lam, bool fun, bool con, bool last, bool alias) {
+void lam_ptrn(std::ostream& os, Ctx* ctx, const Lam* lam, bool fun, bool con, bool last, bool alias) {
     auto num   = num_binders(lam->type()->dom());
     auto limit = fun && last ? num - 1 : num;
     auto var   = lam->has_var();
@@ -517,12 +517,12 @@ void lam_ptrn(std::ostream& os, Ctx* ctx, Lam* lam, bool fun, bool con, bool las
     }
     curry(os, ctx, var, lam->type()->dom(), lam->type()->is_implicit(), num, limit, parts, alias);
     auto& w = lam->world();
-    if (auto dflt = last && (fun || con) ? w.lit_ff() : w.lit_tt(); lam->filter() != dflt)
+    if (auto dflt = w.filter(!(last && (fun || con))); lam->filter() != dflt)
         std::print(os, "@({})", Op(ctx, lam->filter()));
 }
 
 /// A Lam's result type; a `con` has none and a `fun` ascribes the domain of its `ret` continuation.
-void lam_codom(std::ostream& os, Ctx* ctx, Lam* lam, bool fun, bool con) {
+void lam_codom(std::ostream& os, Ctx* ctx, const Lam* lam, bool fun, bool con) {
     if (fun)
         std::print(os, ": {}", Op(ctx, lam->ret_dom()));
     else if (!con)
@@ -661,7 +661,7 @@ void full(std::ostream& os, Full d) {
         if (pi->is_implicit())
             return std::print(os, "{{_: {}}} {} {}", d.op(pi->dom()), arw, d.r(pi->codom(), Prec::Arrow));
         return std::print(os, "{} {} {}", d.l(pi->dom(), Prec::Arrow), arw, d.r(pi->codom(), Prec::Arrow));
-    } else if (auto lam = d->isa_mut<Lam>()) {
+    } else if (auto lam = d->isa<Lam>()) {
         // A Lam that has no declaration of its own is a λ-expression.
         auto fun = isa_fun(d.ctx(), lam);
         auto con = Lam::isa_cn(lam) && !fun;
@@ -740,6 +740,9 @@ void full(std::ostream& os, Full d) {
                 if (binds) ptrn(os, d.ctx(), lam->has_var(), dom);
                 // Another `match` would swallow the arms that follow.
                 std::print(os, " => {}", d.op(lam->body(), Prec::Where));
+            } else if (auto lam = arm->isa_imm<Lam>()) {
+                if (binds) std::print(os, "{}: {}", fresh_name(d.ctx(), "_"), d.op(dom));
+                std::print(os, " => {}", d.op(lam->body(), Prec::Where));
             } else {
                 auto x = binds ? fresh_name(d.ctx(), "_") : "()"s;
                 if (binds) std::print(os, "{}: {}", x, d.op(dom));
@@ -766,12 +769,12 @@ std::ostream& operator<<(std::ostream& os, Full d) {
  */
 
 /// The Lam%s a curried declaration folds into one: `lam f (a) (b) = e`.
-/// A non-`tt` filter ends the chain, as `(a)@(f) (b)` would re-read as the application `f (b)`.
+/// A filter other than the default ends the chain, as `(a)@(f) (b)` would re-read as the application `f (b)`.
 fe::Vector<Lam*> curry_chain(Lam* lam) {
     auto chain = fe::Vector<Lam*>();
     for (auto* curr = lam;;) {
         chain.emplace_back(curr);
-        if (auto body = curr->body(); body && curr->filter() == lam->world().lit_tt())
+        if (auto body = curr->body(); body && curr->filter() == lam->world().filter(true))
             if (auto next = body->isa_mut<Lam>(); next && !next->is_external()) {
                 curr = next;
                 continue;

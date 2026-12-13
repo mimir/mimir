@@ -5,13 +5,14 @@
 pub mod foo
     axm T: [Nat → Nat] → *;
     axm t: [f: Nat → Nat] → T f;
+    axm add: [Nat, Nat] → Nat;
 end
 
 lam outer(a: Nat): [] =
     lam k(x: Nat): Nat = x;
     lam i(_: foo.T k): [] = ();
     lam inner(b: Nat): [] =
-        lam k(y: Nat): Nat = b;
+        lam k(y: Nat): Nat = foo.add (y, b);
         let v = foo.t k;
         i v;
     inner a;

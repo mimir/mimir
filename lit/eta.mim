@@ -1,11 +1,12 @@
 // RUN: %mim %s -o - | %FileCheck %s
 plugin compile;
 
-// The bodies differ, or the Lams would be hash-consed into one.
-lam f_known     (_: Nat)@ff: Nat = 0;
-lam f_unknown_1 (_: Nat)@ff: Nat = 1;
-lam f_unknown_2 (_: Nat)@ff: Nat = 2;
-lam f_both      (_: Nat)@ff: Nat = 3;
+// The bodies differ and use their Var, or the Lams would be hash-consed into one or become immutable.
+axm op: [Nat, Nat] → Nat;
+lam f_known     (x: Nat)@ff: Nat = op (x, 0);
+lam f_unknown_1 (x: Nat)@ff: Nat = op (x, 1);
+lam f_unknown_2 (x: Nat)@ff: Nat = op (x, 2);
+lam f_both      (x: Nat)@ff: Nat = op (x, 3);
 
 lam take1 (f: Nat → Nat)@ff: Nat = f 23;
 lam take2 (f: Nat → Nat)@ff: Nat = f 24;

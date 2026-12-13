@@ -59,6 +59,9 @@ public:
     /// Then its representative is unique: two such Def%s are α-equivalent iff they are the same, unless a check pairs
     /// the binder of a free Var with another one.
     bool is_settled(const Def* def) const;
+    /// Does @p mut reach itself through its ops, i.e., is it recursive?
+    /// `std::nullopt` if it reaches a mutable that is not set yet and hence may still close a cycle.
+    std::optional<bool> is_recursive(Def* mut) const;
 
     friend void swap(Sealer& s1, Sealer& s2) noexcept {
         using std::swap;

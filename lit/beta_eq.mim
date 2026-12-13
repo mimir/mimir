@@ -17,7 +17,7 @@ extern fun stuff (m: mem.M 0, A: bug.Arr F64): mem.M 0 =
     ret _ = test F64 $ A;
     return m;
 
-lam pow (a b: Nat): Nat =
+lam pow (a b: Nat)@tt: Nat =
     (a * pow (a, b - 1), 1)#(b == 0);
 
 lam foo (a: «8; Nat»): Bool = tt;

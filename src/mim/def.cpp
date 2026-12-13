@@ -35,6 +35,7 @@ Def::Def(World* world, Node node, const Def* type, Defs ops, flags_t flags)
     , annex_(false)
     , has_hole_(false)
     , sealed_(false)
+    , cyclic_(false)
     , settled_(false)
     , num_ops_(ops.size())
     , type_(type) {
@@ -101,6 +102,7 @@ Def::Def(Node node, const Def* type, size_t num_ops, flags_t flags)
     , annex_(false)
     , has_hole_(node == Node::Hole)
     , sealed_(false)
+    , cyclic_(false)
     , settled_(false)
     , num_ops_(num_ops)
     , type_(type ? canonical(type) : nullptr) {
@@ -117,6 +119,7 @@ Def::Def(Node node, Def* binder)
     , annex_(false)
     , has_hole_(false)
     , sealed_(false)
+    , cyclic_(false)
     , settled_(false)
     , num_ops_(0)
     , type_(nullptr) {
@@ -619,7 +622,11 @@ const Def* Def::immutabilize() {
             auto rho = as<Rho>();
             return is_immutabilizable() ? w.rho(rho->dom(), rho->codom()) : nullptr;
         }
-        case MutNode::Lam:
+        case MutNode::Lam: {
+            auto lam = as<Lam>();
+            if (is_external() || is_annex() || w.sealer().is_kept(lam)) return nullptr;
+            return is_immutabilizable() ? w.lam(lam->type(), lam->filter(), lam->body()) : nullptr;
+        }
         case MutNode::Rule:
         case MutNode::Hole:    return nullptr;
         case MutNode::Arr:

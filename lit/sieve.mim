@@ -11,4 +11,4 @@ extern lam ins (): Bool = swap (lm (q: [[Bool, I32], «23»]) = q#0₂ ← (tt, 
 // CHECK-DAG: axm swap: ([Bool, I32] → [Bool, I32]) → Bool;
 // CHECK-DAG: lam {{[[:alnum:]_]+}} (_: Bool, _: I32) as [[Q:[[:alnum:]_]+]]: [Bool, I32] =
 // CHECK-DAG: [[Q]];
-// CHECK-DAG: (tt, 0I32);
+// CHECK-DAG: swap (λ (_: [Bool, I32]): [Bool, I32] = (tt, 0I32));

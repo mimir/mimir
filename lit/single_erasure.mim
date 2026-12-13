@@ -12,7 +12,8 @@ extern lam solo (s: «23»): Nat = #s;
 
 // `«T»` sits at kind level, where there is no unit to degrade to.
 extern lam only (T: *) (x: «T»): * = #x;
-// CHECK-DAG: extern lam only (T: *) (_: *): *
+// CHECK-DAG: extern lam only (T: *): * → * =
+// CHECK-DAG: λ (_: *): * = T
 
 // A whole pack of singletons collapses to the unit value.
 extern lam pck (): «4; «23»» = ‹4; ‹23››;

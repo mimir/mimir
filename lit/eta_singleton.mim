@@ -21,4 +21,4 @@ extern lam foo(): «4; Nat» =
 extern lam _compile(): compile.Phase =
     compile.eta_conv;
 
-// CHECK: (take0 g0, take1 g1, take2 g2, take2 {{[[:alnum:]_]+}});
+// CHECK: (take0 (λ (): Nat = 0), take1 (λ (_: Idx 1): Nat = 1), take2 (λ (_: «23»): Nat = 2), take2 (λ (_: «23»): Nat = 3));

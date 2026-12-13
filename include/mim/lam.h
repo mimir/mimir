@@ -168,6 +168,7 @@ public:
     Lam* set(Filter filter, const Def* body);
     Lam* set_filter(Filter);                                                ///< Set filter first.
     Lam* set_body(const Def* body) { return Def::set(1, body)->as<Lam>(); } ///< Set body second.
+
     /// Set body to an App of @p callee and @p arg.
     Lam* app(Filter filter, const Def* callee, const Def* arg);
     /// Set body to an App of @p callee and @p args.

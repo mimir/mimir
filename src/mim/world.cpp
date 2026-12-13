@@ -29,18 +29,6 @@ std::optional<nat_t> pack_unrolls(const Def* d, const Def* index, u64 threshold)
     return {};
 }
 
-// TODO I'm not too happy with this solutin.
-// Once we switch to a mostly immutable IR, we can hopefully detect this better
-/// A curried Lam whose innermost body is still being emitted; reducing it would copy that empty Lam for good.
-bool has_unset_curry(const Lam* lam) {
-    LamSet seen; // a Pi may be its own codomain, so the chain may cycle
-    for (auto body = lam->body(); auto inner = body->isa_mut<Lam>(); body = inner->body()) {
-        if (!inner->is_set()) return true;
-        if (!seen.emplace(inner).second) break;
-    }
-    return false;
-}
-
 /// Does `d#index ← val` rebuild an aggregate right away? Mirrors the two folding rules in World::insert.
 bool insert_rebuilds(const Def* d, const Def* index, u64 threshold) {
     if (d->isa<Tuple>()) return bool(Lit::isa(index));
@@ -449,39 +437,7 @@ const Def* World::app(const Def* callee, const Def* arg) {
 
     // always β-reduce non-recursive, non-parametric lambdas
     if (auto imm = callee->isa_imm<Lam>()) return imm->body();
-
-    if (auto lam = callee->isa_mut<Lam>(); lam && lam->is_set()) {
-        auto var = lam->has_var();
-
-        // Applying a Lam to its own Var is the identity substitution, so it resolves to the body.
-        // This unfolds a self-application / fixed-point reference.
-        if (var && arg == var) return lam->body();
-
-        // β-reduce or partially evaluate a set, mutable Lam.
-        if (lam->filter() != lit_ff() && !has_unset_curry(lam)) {
-            if (!var) {
-                if (lam->filter() == lit_tt()) return lam->body();
-            } else if (is_frozen()) {
-                if (cached_reduct(var, arg, 0) == lit_tt())
-                    if (auto body = cached_reduct(var, arg, 1)) return body;
-            } else if (reduce(var, arg, 0) == lit_tt()) {
-                // Re-entering a body that is still being reduced for this very arg would not terminate.
-                auto i    = move_.substs.find({var, arg});
-                auto body = i != move_.substs.end() ? i->second->ops()[1] : nullptr;
-                if (body != Filling) {
-                    if (body) return reduce(var, arg, 1);
-                    if (data_.pe_depth == flags().pe_fuel)
-                        callee->blame("partial evaluation of `{}` ran out of fuel", lam)
-                            .n("nested more than {} partial evaluations; raise the limit with `--pe-fuel`",
-                               flags().pe_fuel)
-                            .bail();
-                    log().d("partially evaluate `{} ({})`", lam, arg);
-                    auto _ = fe::Restore(data_.pe_depth, data_.pe_depth + 1);
-                    return reduce(var, arg, 1);
-                }
-            }
-        }
-    }
+    if (auto res = beta(callee, arg)) return res;
 
     auto type               = pi->reduce(arg)->zonk();
     callee                  = callee->zonk();
@@ -492,6 +448,97 @@ const Def* World::app(const Def* callee, const Def* arg) {
             if (auto norm = normalizer(type, callee, arg)) return norm;
 
     return raw_app(axm, curry, trip, type, callee, arg);
+}
+
+const Def* World::beta(const Def* callee, const Def* arg) {
+    // `callee` is `f a_0 ... a_{k-1}` and `f` the head of a curried chain whose first k levels defer.
+    auto args = DefVec();
+    auto head = callee;
+    for (; auto app = head->isa<App>(); head = app->callee())
+        args.emplace_back(app->arg());
+    auto lam = head->isa_mut<Lam>();
+    if (!lam || !lam->is_set()) return nullptr;
+    std::ranges::reverse(args);
+
+    auto level = lam;
+    auto self  = true; // applying a chain to its own Vars unfolds a self-application or fixed-point reference
+    for (auto a : args) {
+        if (!defers(level)) return nullptr;
+        self &= a == level->has_var();
+        level = level->body()->as_mut<Lam>();
+    }
+    if (!level->is_set()) return nullptr;
+    auto rec = sealer().is_recursive(level);
+    if (self && arg == level->has_var() && !(level->filter() == filter(true) && rec == true)) return level->body();
+    if (defers(level)) return nullptr;
+
+    // Unfold only once recursion is known: an unset mutable that level reaches may still be emitted.
+    if (!rec || level->filter() == lit_ff()) return nullptr;
+    // The filter's verdict at arg: `tt` unfolds, `⊤` unless recursive, anything else does not.
+    auto unfolds = [&](const Def* f) { return f == lit_tt() || (f == filter(true) && !*rec); };
+    // Decide before unfolding the outer levels: their copies contain the chain's recursive calls, which decide in turn.
+    if (!args.empty()) {
+        if (is_frozen()) return nullptr;
+        auto rw = VarRewriter(*this);
+        auto l  = lam;
+        for (auto a : args) {
+            if (auto v = l->has_var()) rw.add(v, a);
+            l = l->body()->as_mut<Lam>();
+        }
+        if (auto v = level->has_var()) rw.add(v, arg);
+        if (!unfolds(rw.rewrite(level->filter()))) return nullptr;
+    }
+
+    const Def* cur = lam;
+    for (auto a : args)
+        if (auto l = cur->isa_mut<Lam>(); l && l->has_var())
+            cur = unfold(l, l->has_var(), a);
+        else
+            cur = cur->as<Lam>()->body();
+
+    if (auto imm = cur->isa_imm<Lam>()) return imm->body();
+    auto l   = cur->as_mut<Lam>();
+    auto var = l->has_var();
+    if (!var) return unfolds(l->filter()) ? l->body() : nullptr;
+    if (is_frozen()) {
+        auto f = cached_reduct(var, arg, 0);
+        return f && unfolds(f) ? cached_reduct(var, arg, 1) : nullptr;
+    }
+    if (args.empty() && !unfolds(reduce(var, arg, 0))) return nullptr;
+
+    // Re-entering a body that is still being reduced for this very arg would not terminate.
+    auto i    = move_.substs.find({var, arg});
+    auto body = i != move_.substs.end() ? i->second->ops()[1] : nullptr;
+    if (body == Filling) return nullptr;
+    if (body) return unfold(l, var, arg);
+    if (data_.pe_depth == flags().pe_fuel)
+        callee->blame("partial evaluation of `{}` ran out of fuel", l)
+            .n("nested more than {} partial evaluations; raise the limit with `--pe-fuel`", flags().pe_fuel)
+            .bail();
+    log().d("partially evaluate `{} ({})`", l, arg);
+    auto _ = fe::Restore(data_.pe_depth, data_.pe_depth + 1);
+    return unfold(l, var, arg);
+}
+
+bool World::defers(Lam* lam) {
+    // A chain that is not recursive unfolds level by level without risk.
+    return lam->is_set() && lam->filter() == filter(true) && lam->body()->isa_mut<Lam>()
+        && sealer().is_recursive(lam) != false;
+}
+
+const Def* World::force(const Def* def) {
+    auto app = def->isa<App>();
+    if (!app) return def;
+    auto lam = force(app->callee())->isa_mut<Lam>();
+    if (!lam || !defers(lam)) return def;
+    if (auto var = lam->has_var()) return unfold(lam, var, app->arg());
+    return lam->body();
+}
+
+const Def* World::unfold(Lam* lam, const Var* var, const Def* arg) {
+    auto body = reduce(var, arg, 1);
+    if (auto mut = body->isa_mut(); mut && mut != lam->body()) move_.unfolds.try_emplace(mut, lam, arg);
+    return body;
 }
 
 const Rule* World::rule(const Rho* rho, const Def* meta, const Def* lhs, const Def* guard, const Def* rhs) {

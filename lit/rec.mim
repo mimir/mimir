@@ -4,8 +4,8 @@ plugin core;
 use core.ops.n;
 
 mutual
-    lam is_even(i: Nat): Bool = (is_odd (i - 1), tt)#(i == 0);
-    lam is_odd (i: Nat): Bool = (is_even(i - 1), ff)#(i == 0);
+    lam is_even(i: Nat)@tt: Bool = (is_odd (i - 1), tt)#(i == 0);
+    lam is_odd (i: Nat)@tt: Bool = (is_even(i - 1), ff)#(i == 0);
 end
 
 extern fun f(): Bool = return (is_even 4);

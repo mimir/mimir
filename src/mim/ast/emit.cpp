@@ -693,7 +693,8 @@ Lam* MatchExpr::Arm::emit(Emitter& e, const Def* dom) const {
     }
     auto lam = e.world().mut_lam(e.world().pi(dom, e.world().mut_hole_type()));
     if (ptrn()) ptrn()->emit_value(e, lam->var());
-    return lam->set(true, body()->emit(e));
+    // An arm is a branch: it unfolds for a known constructor even if it lies on a recursion.
+    return lam->set(e.world().lit_tt(), body()->emit(e));
 }
 
 const Def* MatchExpr::emit_variant(Emitter& e, const Def* scrutinee, const Variant* variant) const {
@@ -1075,7 +1076,7 @@ void LamDecl::emit_decl(Emitter& e) const {
             auto _filter = e.world().push(filter->loc());
             lam->set_filter(filter->emit(e));
         } else {
-            lam->set_filter(i + 1 == n && is_cps ? e.world().lit_ff() : e.world().lit_tt());
+            lam->set_filter(!(i + 1 == n && is_cps));
         }
 
         if (i == 0)

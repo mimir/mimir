@@ -576,11 +576,7 @@ void LamDecl::bind_decl(Scopes& s) const {
 
     if (auto filter = doms().back()->filter()) {
         if (auto pe = filter->isa<PrimaryExpr>()) {
-            if (pe->tag() == Tag::K_tt && ISA(tag(), C_DS))
-                s.error().w(filter->loc(),
-                            "`tt`-filter superfluous as the last curried function group of a `{}` receives a "
-                            "`tt`-filter by default",
-                            tag());
+            // An explicit `tt` is not superfluous: unlike the default, it unfolds a recursive Lam.
             if (pe->tag() == Tag::K_ff && !ISA(tag(), C_DS))
                 s.error().w(filter->loc(),
                             "`ff`-filter superfluous as the last curried function group of a `{}` receives a "

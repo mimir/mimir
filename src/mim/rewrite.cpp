@@ -298,7 +298,10 @@ const Def* Rewriter::copy_unset(Def*, Def* new_mut) {
 
 const Def* Rewriter::seal(Def* old_mut, Def* new_mut) {
     // A stub that something already captured must stay, or the capture and its users disagree on which Def it is.
-    if (new_mut->users().empty() && new_mut->is_immutabilizable())
+    // A Lam may reach a mutable that is not rewritten yet and will mention its Var, so only the Sealer can tell.
+    // Def::is_immutabilizable only sees direct recursion, the Sealer also a cycle through other mutables.
+    if (new_mut->users().empty() && !new_mut->isa<Lam>() && world().sealer().is_recursive(new_mut) != true
+        && new_mut->is_immutabilizable())
         if (auto new_imm = new_mut->immutabilize()) return map(old_mut, new_imm);
     // Sealing may have forwarded new_mut to an α-equivalent twin.
     if (auto repr = new_mut->find(); repr != new_mut) return map(old_mut, repr);
@@ -321,6 +324,15 @@ const Def* VarRewriter::rewrite(const Def* old_def) {
 }
 
 const Def* VarRewriter::rewrite_mut(Def* mut) {
+    // Substitution commutes with β: `[σ](f a)` is `(σ f) (σ a)`, whose unfolding the World has cached.
+    // An argument that reaches mut back is a knot, which only a copy ties.
+    if (auto unfold = world().unfold_of(mut); unfold && unfolding_.emplace(mut).second) {
+        auto [lam, arg] = *unfold; // rewriting may unfold more and invalidate unfold
+        auto res        = world().app(rewrite(lam), rewrite(arg));
+        unfolding_.erase(mut);
+        if (auto new_def = lookup(mut)) return new_def;
+        return map(mut, res);
+    }
     bind_old(mut->has_var());
     return Rewriter::rewrite_mut(mut);
 }

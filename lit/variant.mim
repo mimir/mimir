@@ -39,7 +39,7 @@ let _ = refly.struc.e (first ((| L: Nat | R: Nat)#1 23), 0);
 // Recursion.
 rec List = | Nil | Cons: [Nat, List];
 
-lam len (l: List): Nat =
+lam len (l: List)@tt: Nat =
     match l with
         | Nil         => 0
         | Cons (_, t) => 1 + len t;
@@ -53,13 +53,13 @@ mutual
     rec Stmt = | Skip | Eval: Expr;
 end
 
-lam depth (e: Expr): Nat =
+lam depth (e: Expr)@tt: Nat =
     match e with
         | Lit _   => 0
         | Neg x   => 1 + depth x
         | Block s => 1 + sdepth s
 where
-    lam sdepth (s: Stmt): Nat =
+    lam sdepth (s: Stmt)@tt: Nat =
         match s with
             | Skip   => 0
             | Eval x => depth x;
