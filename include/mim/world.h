@@ -826,8 +826,10 @@ private:
         if constexpr (Is_Def_Ptr<D>) {
             if (!arg) return D(arg);
             auto res = Sealer::canon(arg);
-            assert(res->node() == arg->node());
-            return static_cast<D>(res);
+            if constexpr (std::is_same_v<D, const Def*>)
+                return res;
+            else
+                return res->template as<std::remove_cv_t<std::remove_pointer_t<D>>>();
         } else if constexpr (std::is_convertible_v<const D&, Defs> && !std::is_pointer_v<D>) {
             auto res = DefVec();
             for (auto def : Defs(arg))

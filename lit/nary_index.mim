@@ -91,7 +91,7 @@ rec One = [x: Nat];
 
 extern lam one_fused (t: «2; One»): One = refly.struc.e (t#(1₂, 0₁), t#1₂);
 extern lam one_chain (t: «2; One»): Nat = refly.struc.ne (t#1₂#0₁, t#1₂);
-extern lam one_differs (t: «2; One»): Nat = refly.struc.ne (t#(1₂, 0₁), t#1₂#0₁);
+extern lam one_differs (t: «2; One»): One = refly.struc.ne (t#(1₂, 0₁), t#1₂#0₁);
 
 // the insert side still agrees: writing the field rebuilds the whole 1-tuple either way
 extern lam one_insert (t: «2; One», v: Nat): «2; One» =

@@ -501,20 +501,21 @@ TEST_CASE("Sealer") {
         CHECK(t2->find() == t1);
     }
 
-    SUBCASE("a nested mutable shares the SCC of the binder whose Var it uses") {
+    SUBCASE("a nested mutable that only uses an outer Var becomes immutable") {
         auto mk = [&]() {
             auto s = w.mut_sigma(2);
             auto t = w.mut_sigma(2);
             s->set(0, nat);
             t->set({w.arr(s->var(2, 0), nat), nat});
+            CHECK(t->find()->isa_imm<Sigma>());
             s->set(1, t);
             return std::pair{s, t};
         };
         auto [s1, t1] = mk();
         auto [s2, t2] = mk();
         CHECK(s2->find() == s1);
-        CHECK(t2->find() == t1);
         CHECK(s2->var()->find() == s1->var());
+        CHECK(Sealer::canon(t2) == Sealer::canon(t1));
     }
 
     SUBCASE("different bodies keep their own representatives") {

@@ -659,6 +659,7 @@ const Def* World::extract(const Def* d, const Def* index_) {
 /// applies - and so is a dynamic rank, which has no axes to inspect.
 Shape World::check_index(const Def* index) {
     auto type = index->unfold_type(); // nullptr for Level, which the diagnostic below reports
+    if (type) type = type->zonk();
     if (type && Idx::isa(type)) return index;
     if (!type || !Shape::isa_indices(type)) {
         auto& err = index->blame("index must be of `Idx` type but is of type `{}`", type_of(index));
@@ -750,7 +751,7 @@ bool World::is_folded_axis(const Def* type, const Def* index, const Def* size) {
 }
 
 const Def* World::extract1(const Def* d, const Def* index) {
-    auto index_ty = index->unfold_type();
+    auto index_ty = index->unfold_type()->zonk();
     auto size     = Idx::isa(index_ty);
     auto lidx     = Lit::isa<size_t>(index);
     auto type     = d->unfold_type();

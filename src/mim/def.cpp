@@ -629,9 +629,12 @@ const Def* Def::immutabilize() {
             if (is_immutabilizable())
                 return arr ? w.arr(seq->shape(), seq->body()) : w.pack(seq->shape(), seq->body());
             // below the threshold an unrollable Seq becomes an explicit Sigma/Tuple
-            if (auto n = seq->shape().is_fused() ? std::nullopt : Lit::isa(seq->arity());
-                n && *n < w.flags().scalarize_threshold) {
-                auto elems = DefVec(size_t(*n), [&](size_t i) { return seq->reduce(w.lit_idx(*n, i)); });
+            if (auto n = Lit::isa(seq->arity()); n && *n < w.flags().scalarize_threshold) {
+                auto fused = seq->shape().is_fused();
+                auto elems = DefVec(size_t(*n), [&](size_t i) {
+                    auto idx = w.lit_idx(*n, i);
+                    return fused ? w.peel(seq, idx) : seq->reduce(idx);
+                });
                 return arr ? w.sigma(elems) : w.tuple(elems);
             }
             return nullptr;

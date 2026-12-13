@@ -106,7 +106,7 @@ const Def* Check::coerce_(const Def* type, const Def* val) {
     auto val_t = val->unfold_type();
     if (!val_t) return fail(); // Level has no type, so it is assignable to nothing
     auto val_ty = val_t->zonk();
-    if (type == val_ty) return val;
+    if (Def::canonical(type) == Def::canonical(val_ty)) return val;
 
     auto& w = world();
 
@@ -158,6 +158,21 @@ const Def* Check::coerce_(const Def* type, const Def* val) {
         return val;
     }
     return fail();
+}
+
+bool Check::pair(const Def* d1, const Def* d2) {
+    pairs_.emplace_back(d1, d2);
+    return paired_.emplace(memo_key(Def::canonical(d1), Def::canonical(d2))).second;
+}
+
+// Zonking within the check may seal and forward a binder that is already paired.
+bool Check::is_paired(const Def* b1, const Def* b2) {
+    if (paired_epoch_ != Sealer::epoch()) {
+        paired_epoch_ = Sealer::epoch();
+        for (auto [p1, p2] : pairs_)
+            paired_.emplace(memo_key(Def::canonical(p1), Def::canonical(p2)));
+    }
+    return paired_.contains(memo_key(Def::canonical(b1), Def::canonical(b2)));
 }
 
 std::pair<Check::Binders::iterator, bool> Check::bind(Def* mut, const Def* d) {
@@ -213,6 +228,14 @@ std::optional<bool> Check::try_alpha_(const Def* d1, const Def* d2) {
 
 template<Check::Mode mode>
 bool Check::alpha_(const Def* d1, const Def* d2) {
+    // A Var and its binder may have been forwarded since a Def that mentions them was built.
+    d1 = Sealer::canon(d1);
+    d2 = Sealer::canon(d2);
+    // Two settled Defs are already hash-consed, so pointer equality decides, unless a Var of a paired binder occurs.
+    if (auto& sealer = world().sealer();
+        sealer.is_settled(d1) && sealer.is_settled(d2)
+        && (bound_.empty() || (!d1->has_free_vars_in(bound_) && !d2->has_free_vars_in(bound_))))
+        return d1 == d2 || fail<mode>();
     if (auto res = try_alpha_<mode>(d1, d2)) return *res;
 
     auto& memo = memo_[mode];
@@ -249,10 +272,11 @@ bool Check::alpha_impl_(const Def* d1, const Def* d2) {
 
         if (mut1 && mut2 && mut1 == mut2) return true;
 
-        // Only a Var needs a unique partner; else, a mutable may be α-equivalent to several copies of a recursive type.
+        // A binder may meet several partners, as sharing may differ on both sides: its Var matches each of theirs.
         if ((mut1 && mut1->has_var()) || (mut2 && mut2->has_var())) {
-            if (auto [i, ins] = bind(mut1, d2); !ins) return i->second == d2;
-            if (auto [i, ins] = bind(mut2, d1); !ins) return i->second == d1;
+            if (!pair(d1, d2)) return true;
+            bind(mut1, d2);
+            bind(mut2, d1);
         } else if ((mut1 || mut2) && !assumed_.emplace(memo_key(d1, d2)).second) {
             return true;
         }
@@ -316,8 +340,8 @@ bool Check::alpha_impl_(const Def* d1, const Def* d2) {
 
     if (auto var1 = d1->isa<Var>()) {
         auto var2 = d2->as<Var>();
-        if (auto i = binders_.find(var1->binder()); i != binders_.end()) return i->second == var2->binder();
-        if (binders_.contains(var2->binder())) return fail<mode>(); // var2 is bound
+        if (binders_.contains(var1->binder()) || binders_.contains(var2->binder()))
+            return is_paired(var1->binder(), var2->binder()) || fail<mode>();
         // both var1 and var2 are free: OK, when they are the same or in Check mode
         return Def::canonical(var1) == Def::canonical(var2) || mode == C;
     }
@@ -525,10 +549,11 @@ const Def* Def::check(size_t i, const Def* def) {
         def->blame("filter of a lambda is of type `{}` but must be of type `Bool`", type_of(def)).bail();
     }
     assert(i == 1);
-    if (auto body = Check::coerce(lam->codom(), def)) return body;
-    auto codom = lam->codom();
-    auto& err  = def->blame("function body is not assignable to its declared codomain")
-                     .n("expected `{}`, got `{}`", codom, type_of(def));
+    // The body sees the Lam's own Var where its Pi::codom sees the Pi's.
+    auto codom = lam->type()->has_var() ? lam->type()->reduce(lam->var()) : lam->codom();
+    if (auto body = Check::coerce(codom, def)) return body;
+    auto& err = def->blame("function body is not assignable to its declared codomain")
+                    .n("expected `{}`, got `{}`", codom, type_of(def));
     if (codom->isa_mut() || codom->isa<Var>()) err.n(codom->loc(), "codomain `{}` declared here", codom);
     err.bail();
 }

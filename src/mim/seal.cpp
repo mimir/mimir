@@ -18,6 +18,20 @@ void for_each_ref(const Def* dep, F f) {
         f(var->binder());
 }
 
+/// Like for_each_ref, but through the representatives of forwarded mutables and Var%s.
+template<class M, class V>
+void for_each_canonical_ref(const Def* dep, M& on_mut, V& on_var) {
+    for (auto mut : dep->local_muts()) {
+        auto repr = Def::canonical(mut);
+        if (auto repr_mut = repr->isa_mut())
+            on_mut(repr_mut);
+        else
+            for_each_canonical_ref(repr, on_mut, on_var);
+    }
+    for (auto var : dep->local_vars())
+        on_var(Def::canonical(var)->as<Var>());
+}
+
 } // namespace
 
 void Sealer::open(Def* mut) {
@@ -44,6 +58,16 @@ void Sealer::update(Def* mut) {
             --groups_[group].num_incomplete;
         else
             ++groups_[group].num_incomplete;
+    }
+
+    if (i->second.complete) {
+        eager(mut);
+        if (auto j = blocked_.find(mut); j != blocked_.end()) {
+            auto waiters = std::move(j->second);
+            blocked_.erase(j);
+            for (auto waiter : waiters)
+                eager(waiter);
+        }
     }
 
     if (groups_[group].num_incomplete != 0) return;
@@ -124,13 +148,11 @@ fe::Vector<Def*> Sealer::succs(Def* mut, u32 group) {
     return res;
 }
 
-// Tarjan's algorithm without recursion, since a group may hold a long chain of nested mutables.
-void Sealer::close(u32 group) {
-    group = find(group);
-    if (groups_[group].num_incomplete != 0 || groups_[group].members.empty()) return;
-    // dedup may create Defs, so the Tarjan state must not see their groups close.
-    auto _ = defer();
+namespace {
 
+// Tarjan's algorithm without recursion, since a group may hold a long chain of nested mutables.
+template<class Succs, class OnSCC>
+void for_each_scc(Defs roots, Succs succs, OnSCC on_scc) {
     struct Node {
         u32 index;
         u32 low;
@@ -143,21 +165,19 @@ void Sealer::close(u32 group) {
         size_t next = 0;
     };
 
-    auto members = std::move(groups_[group].members);
-    groups_[group].members.clear();
-
     auto nodes  = MutMap<Node>();
     auto stack  = fe::Vector<Def*>();
     auto frames = fe::Vector<Frame>();
     auto index  = u32(0);
 
-    for (auto root : members) {
+    for (auto def : roots) {
+        auto root = def->as_mut();
         if (nodes.contains(root)) continue;
 
         nodes.emplace(root, Node{index, index, true});
         ++index;
         stack.emplace_back(root);
-        frames.emplace_back(Frame{root, succs(root, group)});
+        frames.emplace_back(Frame{root, succs(root)});
 
         while (!frames.empty()) {
             auto mut = frames.back().mut;
@@ -168,7 +188,7 @@ void Sealer::close(u32 group) {
                     nodes.emplace(succ, Node{index, index, true});
                     ++index;
                     stack.emplace_back(succ);
-                    frames.emplace_back(Frame{succ, succs(succ, group)});
+                    frames.emplace_back(Frame{succ, succs(succ)});
                 } else if (i->second.on_stack) {
                     auto& node = nodes[mut];
                     node.low   = std::min(node.low, i->second.index);
@@ -191,10 +211,123 @@ void Sealer::close(u32 group) {
                     nodes[member].on_stack = false;
                     scc.emplace_back(member);
                 }
-                seal(scc);
+                on_scc(scc);
             }
         }
     }
+}
+
+} // namespace
+
+void Sealer::close(u32 group) {
+    group = find(group);
+    if (groups_[group].num_incomplete != 0 || groups_[group].members.empty()) return;
+    // dedup may create Defs, so the Tarjan state must not see their groups close.
+    auto _ = defer();
+
+    auto members = std::move(groups_[group].members);
+    groups_[group].members.clear();
+    std::erase_if(members, [this](Def* mut) { return !open_.contains(mut); });
+    for_each_scc(
+        Defs(members.data(), members.size()), [&](Def* mut) { return succs(mut, group); },
+        [&](fe::Vector<Def*>& scc) { seal(scc); });
+}
+
+bool Sealer::is_eager(Def* mut) const {
+    // Two identical blocks of one function must stay apart, or a branch target gets several predecessors.
+    if (is_unique(mut) || (mut->isa<Lam>() && Pi::isa_cn(mut->type()))) return false;
+    auto i = open_.find(mut);
+    return i != open_.end() && i->second.complete;
+}
+
+// A Var of an incomplete binder or of a Lam is an atom: neither ever refers back, unlike an op of an incomplete one.
+Def* Sealer::eager_succs(Def* mut, fe::Vector<Def*>& res) {
+    Def* blocker = nullptr;
+    auto on_mut  = [&](Def* other) {
+        if (!open_.contains(other)) return;
+        if (!is_eager(other)) blocker = other;
+        res.emplace_back(other);
+    };
+    auto on_var = [&](const Var* var) {
+        if (auto binder = var->binder(); !binder->isa<Lam>() && is_eager(binder)) res.emplace_back(binder);
+    };
+    for (auto dep : mut->deps())
+        for_each_canonical_ref(dep, on_mut, on_var);
+    return blocker;
+}
+
+// Hash-conses the SCCs among the complete type formers that mut reaches, without waiting for the rest of its group.
+void Sealer::eager(Def* mut) {
+    if (!is_eager(mut)) return;
+    auto reached = MutSet{mut};
+    auto todo    = fe::Vector<Def*>{mut};
+    auto succs   = MutMap<fe::Vector<Def*>>();
+    while (!todo.empty()) {
+        auto cur = todo.back();
+        todo.pop_back();
+        auto& res = succs[cur];
+        // Retry once the blocker completes, since nothing else revisits mut.
+        if (auto blocker = eager_succs(cur, res)) {
+            blocked_[blocker].emplace_back(mut);
+            return;
+        }
+        for (auto succ : res)
+            if (reached.emplace(succ).second) todo.emplace_back(succ);
+    }
+
+    auto _    = defer();
+    auto root = fe::Vector<Def*>{mut};
+    for_each_scc(
+        Defs(root.data(), root.size()), [&](Def* cur) { return succs[cur]; },
+        [&](fe::Vector<Def*>& scc) {
+            if (std::ranges::any_of(scc, [this](Def* m) { return !open_.contains(m); })) return;
+            for (auto m : hash_cons(scc)) {
+                open_.erase(m);
+                m->sealed_ = true;
+            }
+        });
+}
+
+// A member on no cycle of ops is only part of the SCC since Var%s refer back to it: it may still become immutable.
+fe::Vector<Def*> Sealer::hash_cons(const fe::Vector<Def*>& scc) {
+    auto members = MutSet(scc.begin(), scc.end());
+    auto succs   = [&](Def* mut, bool vars) {
+        auto res    = fe::Vector<Def*>();
+        auto on_mut = [&](Def* other) {
+            if (members.contains(other)) res.emplace_back(other);
+        };
+        auto on_var = [&](const Var* var) {
+            if (vars && members.contains(var->binder())) res.emplace_back(var->binder());
+        };
+        for (auto dep : mut->deps())
+            for_each_canonical_ref(dep, on_mut, on_var);
+        return res;
+    };
+
+    auto res = fe::Vector<Def*>();
+    for_each_scc(
+        Defs(scc.data(), scc.size()), [&](Def* mut) { return succs(mut, false); },
+        [&](fe::Vector<Def*>& ops_scc) {
+            auto mut = ops_scc.front();
+            if (ops_scc.size() == 1 && !std::ranges::contains(succs(mut, false), mut) && immutabilize(mut)) {
+                members.erase(mut);
+                res.emplace_back(mut);
+            }
+        });
+
+    if (res.empty()) {
+        if (dedup(scc)) res = scc;
+        return res;
+    }
+
+    auto rest = fe::Vector<Def*>(members.begin(), members.end());
+    for_each_scc(
+        Defs(rest.data(), rest.size()), [&](Def* mut) { return succs(mut, true); },
+        [&](fe::Vector<Def*>& sub) {
+            for (auto mut : hash_cons(sub))
+                res.emplace_back(mut);
+        });
+    return res;
 }
 
 void Sealer::seal(fe::Vector<Def*>& scc) {
@@ -202,7 +335,7 @@ void Sealer::seal(fe::Vector<Def*>& scc) {
         assert((mut->is_complete() || open_[mut].is_extern) && "only a complete mutable may be sealed");
         open_.erase(mut);
     }
-    dedup(scc);
+    hash_cons(scc);
     // Only now, since Sealer::is_stale settles a Def that reaches sealed mutables only.
     for (auto mut : scc)
         mut->sealed_ = true;
@@ -224,6 +357,13 @@ void reset(C& c) {
 }
 
 } // namespace
+
+bool Sealer::is_settled(const Def* def) const {
+    if (auto mut = def->isa_mut()) return mut->is_sealed() || eager_.contains(mut);
+    if (def->has_hole()) return false;
+    return std::ranges::all_of(def->local_muts(), [this](Def* mut) { return is_settled(mut); })
+        && std::ranges::all_of(def->local_vars(), [this](const Var* var) { return is_settled(var->binder()); });
+}
 
 bool Sealer::is_final(const Def* def) {
     return std::ranges::all_of(def->local_muts(), [](Def* mut) { return mut->is_sealed(); })
@@ -285,6 +425,7 @@ bool Sealer::is_member(const Def* mut) const {
 
 // Isomorphic SCCs hash alike: a member hashes without its own identity, and the SCC hash is the sum of its members'.
 size_t Sealer::hash(const Def* def) {
+    def = Def::canonical(def);
     if (def->is_ground()) return def->hash();
     if (auto mut = def->isa_mut()) return is_member(mut) ? 1 : fe::hash_combine(2, mut->find()->gid());
     if (auto var = def->isa<Var>()) return is_member(var->binder()) ? 3 : Def::canonical(var)->hash();
@@ -306,9 +447,29 @@ size_t Sealer::hash_body(Def* mut) {
     return h;
 }
 
-void Sealer::dedup(const fe::Vector<Def*>& scc) {
-    for (auto mut : scc)
-        if (mut->is_external() || mut->is_annex() || !mut->is_set() || keep_.contains(mut)) return;
+bool Sealer::is_unique(Def* mut) const {
+    return mut->is_external() || mut->is_annex() || !mut->is_set() || keep_.contains(mut);
+}
+
+bool Sealer::immutabilize(Def* mut) {
+    // A mutable 1-Sigma is a genuine 1-tuple, whereas an immutable one collapses to its field.
+    if (is_unique(mut) || (mut->isa<Sigma>() && mut->num_ops() == 1)) return false;
+    if (auto imm = mut->immutabilize()) {
+        ++epoch_;
+        mut->unite(imm);
+        return true;
+    }
+    return false;
+}
+
+bool Sealer::dedup(const fe::Vector<Def*>& scc) {
+    if (std::ranges::any_of(scc,
+                            [this](Def* mut) { return mut->is_external() || !mut->is_set() || keep_.contains(mut); }))
+        return false;
+    // An annex keeps its identity, so its twins forward to it instead.
+    auto annex = std::ranges::any_of(scc, [](Def* mut) { return mut->is_annex(); });
+    // Already a canon since it completed; its SCC would only find itself.
+    if (scc.size() == 1 && eager_.contains(scc.front())) return false;
 
     scc_ = scc;
     reset(scc_set_);
@@ -329,24 +490,38 @@ void Sealer::dedup(const fe::Vector<Def*>& scc) {
 
     auto [i, _] = canon_heads_.emplace(h, None);
     for (auto c = i->second; c != None; c = canons_[c].next) {
+        if (is_member(canons_[c].mut)) continue;
         if (canons_[c].hash != hashes_.front() || !iso_scc(scc.front(), canons_[c])) continue;
         // A twin may have become an external or annex after it was sealed, and those keep their identity.
-        if (std::ranges::any_of(iso_map_, [](auto p) { return p.second->is_external() || p.second->is_annex(); }))
+        if (std::ranges::any_of(iso_map_, [this, annex](auto p) {
+                return p.second->is_external() || keep_.contains(p.second) || (annex && p.second->is_annex());
+            }))
             continue;
         ++epoch_;
+        if (annex) {
+            for (auto [n, o] : iso_map_) {
+                o->unite(n);
+                if (auto var = o->has_var()) var->unite(n->var());
+            }
+            break;
+        }
         for (auto [n, o] : iso_map_) {
             n->unite(o);
             if (auto var = n->has_var()) var->unite(o->var());
         }
-        return;
+        return true;
     }
+
+    for (auto mut : scc)
+        if (open_.contains(mut)) eager_.emplace(mut);
 
     auto id = scc.size() == 1 ? None : num_sccs_++;
     for (size_t j = 0, e = scc.size(); j != e; ++j) {
         canons_.emplace_back(Canon{hashes_[j], scc[j], id, i->second});
         i->second = u32(canons_.size() - 1);
-        if (id != None) scc_ids_[scc[j]] = id;
+        if (id != None) scc_members_.emplace(scc_member(scc[j], id));
     }
+    return false;
 }
 
 bool Sealer::iso_scc(Def* n, const Canon& old) {
@@ -367,8 +542,7 @@ bool Sealer::iso_scc(Def* n, const Canon& old) {
 
 bool Sealer::is_old(Def* o) const {
     if (old_.scc == None) return o == old_.mut;
-    auto i = scc_ids_.find(o);
-    return i != scc_ids_.end() && i->second == old_.scc;
+    return scc_members_.contains(scc_member(o, old_.scc));
 }
 
 bool Sealer::iso_body(Def* n, Def* o) {
@@ -380,6 +554,8 @@ bool Sealer::iso_body(Def* n, Def* o) {
 }
 
 bool Sealer::iso(const Def* n, const Def* o) {
+    n = Def::canonical(n);
+    o = Def::canonical(o);
     if (n == o) return true;
     if (n->is_ground() || o->is_ground()) return false;
 

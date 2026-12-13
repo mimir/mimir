@@ -14,9 +14,10 @@ namespace mim {
 /// Hole%s are never sealed.
 /// A Var counts as a reference to its binder, so every SCC is closed under the binders of its free Var%s.
 /// A sealed SCC isomorphic to an earlier one forwards its members to their twins via Def::find.
+/// Once complete, a type former is hash-consed with the SCCs it reaches, treating Var%s of open Lam%s as atoms.
 class Sealer {
 public:
-    /// Postpones sealing while alive; the frontend still swaps a Lam's mutable type for its immutabilized twin.
+    /// Postpones sealing while alive.
     class Defer {
     public:
         explicit Defer(Sealer& sealer)
@@ -51,8 +52,13 @@ public:
     }
     /// Records that @p def is not stale, since it was just built from ops that are not.
     static void freshen(const Def* def) { def->fresh_ = epoch_; }
+    static u32 epoch() { return epoch_; }
     /// @p def over the representatives of the mutables and Var%s it reaches.
     static const Def* canon(const Def* def);
+    /// Does @p def reach neither a Hole nor a mutable that may still be forwarded?
+    /// Then its representative is unique: two such Def%s are α-equivalent iff they are the same, unless a check pairs
+    /// the binder of a free Var with another one.
+    bool is_settled(const Def* def) const;
 
     friend void swap(Sealer& s1, Sealer& s2) noexcept {
         using std::swap;
@@ -62,9 +68,11 @@ public:
         swap(s1.defer_, s2.defer_);
         swap(s1.canon_heads_, s2.canon_heads_);
         swap(s1.canons_, s2.canons_);
-        swap(s1.scc_ids_, s2.scc_ids_);
+        swap(s1.scc_members_, s2.scc_members_);
         swap(s1.num_sccs_, s2.num_sccs_);
         swap(s1.keep_, s2.keep_);
+        swap(s1.eager_, s2.eager_);
+        swap(s1.blocked_, s2.blocked_);
     }
 
 private:
@@ -99,11 +107,17 @@ private:
     struct Canon {
         size_t hash; ///< Hash of the member alone.
         Def* mut;
-        u32 scc;  ///< None for a singleton SCC, else the key into scc_ids_.
+        u32 scc;  ///< None for a singleton SCC, else its id in scc_members_.
         u32 next; ///< Next Canon with the same SCC hash, or None.
     };
 
-    void dedup(const fe::Vector<Def*>& scc);
+    bool is_unique(Def* mut) const; ///< Must @p mut keep its identity?
+    bool immutabilize(Def* mut);    ///< Forwards @p mut to its Def::immutabilize%d twin.
+    bool is_eager(Def* mut) const;  ///< Is @p mut an open, complete type former that may be hash-consed early?
+    Def* eager_succs(Def* mut, fe::Vector<Def*>& res); ///< @returns an open mutable that blocks @p mut, if any.
+    void eager(Def* mut);
+    bool dedup(const fe::Vector<Def*>& scc); ///< Forwards @p scc to an isomorphic twin, or makes it one.
+    fe::Vector<Def*> hash_cons(const fe::Vector<Def*>& scc); ///< @returns the members of @p scc it forwarded.
     bool involves(const Def* def) const; ///< Does @p def reference a member of the current SCC or its Var?
     bool is_member(const Def* mut) const;
     size_t hash(const Def* def);
@@ -119,8 +133,13 @@ private:
     u32 defer_ = 0;
     ankerl::unordered_dense::map<size_t, u32> canon_heads_; ///< SCC hash to the first of its canons_.
     fe::Vector<Canon> canons_;
-    MutMap<u32> scc_ids_; ///< SCC of each member of a non-singleton SCC in canons_.
+    /// Pairs of a mutable and the id of a non-singleton SCC in canons_ that it belongs to.
+    /// A mutable may belong to several: one hash-consed when it completed, and the one it was sealed with.
+    ankerl::unordered_dense::set<u64> scc_members_;
+    static u64 scc_member(Def* mut, u32 scc) { return u64(mut->gid()) << 32 | scc; }
     MutSet keep_;
+    MutSet eager_;                     ///< Open mutables that dedup made canons before they were sealed.
+    MutMap<fe::Vector<Def*>> blocked_; ///< Mutables whose eager hash-consing waits for the key to complete.
     u32 num_sccs_            = 0;
     static inline u32 epoch_ = 0; ///< Counts the forwards of all World%s; only a forward makes a Def stale.
 

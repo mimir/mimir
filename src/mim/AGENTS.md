@@ -23,13 +23,27 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - Don't mutate a mutable in place (`unset()`, re-`set()`): set it once while building it, to tie the knot for its Var and recursion, and build a new one for a changed body.
   This keeps the door open for hash-consing mutables; a phase rewrites with `RWPhase`, and a per-function step builds a new version (see `plug/mach/AGENTS.md`).
   The `Sealer` (`seal.h`) groups open mutables that reference each other and, once each member `Def::is_complete()` (set, no dep with a Hole), seals the group SCC by SCC; Debug builds assert that a `Def::is_sealed()` mutable stays final.
-  The frontend holds `Sealer::defer()` during `File::emit`, since `LamDecl::emit_body` swaps a Lam's mutable type for its immutabilized twin after the body.
+  The frontend seals eagerly; it keeps field and constructor names per `Def::canonical` and moves them onto a representative once sealing forwards a type (`Emitter::forward_names`).
   Only zonking (`Zonker::rewire_mut`, `Check::check(Seq*, …)`) and hole rewriting in `LamDecl::emit_body` still mutate in place, all before sealing; don't add more.
   `Sealer::seal_extern` declares a never-set mutable final: an `extern` declaration without body, and every copy `rewrite_stub` makes of an unset mutable.
   A dep with a Hole, even a solved one, keeps its group open until zonking rewires it in place, which `Check::alpha` does on demand.
   Making solved Holes transparent to the Sealer was tried: sealed mutables then miss the in-place zonk and its `Zonker` map, which broke `tensor` type checks and ran `mem/seo/lea_arr_big.mim` out of memory.
 - The `Sealer` counts a Var as a reference to its binder, so an SCC is closed under the binders of its free Vars and a lower SCC is an atom.
   Each sealed SCC of type formers is hash-consed (`Sealer::dedup`): an α-invariant hash, confirmed by an isomorphism check, forwards its members and their Vars to an earlier twin via `Def::find`; externals, annexes, and unset mutables are skipped.
+  Once complete, a mutable is hash-consed right away (`Sealer::eager`) together with the open, complete mutables it reaches, without waiting for the rest of its group: a dependent type like `«i: n; Ts#i»` inside a Lam under construction would otherwise stay open, and every check while building the body would compare two open copies.
+  There, a Var of a Lam or of an incomplete binder is an atom, since neither refers back by an op; an op that reaches an incomplete mutable blocks, and the blocked one retries once that completes (`Sealer::blocked_`).
+  Continuations are excluded: two identical blocks of one function must stay apart, or a branch target gets several predecessors in the native backends.
+  Within an SCC, a member on no cycle of ops is only there since Vars refer back to it, so it becomes immutable first and the rest splits again (`Sealer::hash_cons`); a mutable 1-Sigma never does, since it is a genuine 1-tuple.
+  So a forward may change the node (a dependent `Arr` unrolls into a `Sigma`), `Check::coerce` compares types via `Def::canonical`, and a scan over refs looks through representatives (`for_each_canonical_ref`).
+  A mutable may belong to the canonical SCC it was hash-consed with eagerly and to the one it was sealed with (`Sealer::scc_members_`).
+  An annex is a representative too: a twin forwards to it, never the other way.
+- `Check::alpha` canonicalizes its operands (`Sealer::canon`) and decides two `Sealer::is_settled` Defs by pointer: they reach neither a Hole nor a mutable that may still be forwarded, unless a Var of a binder that the check pairs occurs.
+  Everything else (Holes, open mutables) unifies structurally; a binder may meet several partners there (`Check::is_paired`), which a forward within the check re-keys.
+  A Lam body is checked against its codomain instantiated with the Lam's own Var (`Def::check`); in Check mode, any two free Vars still compare equal on the structural path, which pointer equality never does.
+  Known gaps where structural alpha says yes and pointers differ: equi-recursive twins (`lit/rec_param.mim`: `List (Rose T)` within `Rose T` vs. `List R`, bisimilar but not isomorphic), and a mutable Lam that ignores its Var vs. an immutable `World::lam` (the `Check: alpha` unit test).
+  Immutabilizing such Lams broke about 600 lit tests, as phases expect a mutable Lam.
+  Rewiring the users of a Hole as soon as it is solved surfaced type errors from intermediate inference states and gained nothing.
+  `World::check_index` and `World::extract1` zonk the type of the index: merged mutables now compare by pointer, which skips the in-place zonk that a structural walk used to do.
   Terms (Lam, Pack, Rule) merge too, and merged binders merge their Vars (`λz.x` and `λw.y` are α-equal once `λx.x` and `λy.y` merge).
   So identical copies cannot stay apart: EtaConv η-splits a Lam with one wrapper (`EtaSplit`), and a phase that builds a fresh copy continues from its representative (`mach::BlockRewriter::fun`, `Rewriter::seal`).
   An external keeps its identity: a twin that became external or an annex after it was sealed is skipped, and a copy of an external, or of such a copy, stays out of the hash-consing (`Sealer::keep_copy` in `Rewriter::rewrite_stub`, `RWPhase::rewrite_stub`, and `mach::BlockRewriter`), since `RWPhase` externalizes it only after it is sealed.
