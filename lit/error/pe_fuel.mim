@@ -7,7 +7,7 @@ plugin core;
 
 use core.ops.n;
 
-lam f(n: Nat)@tt: Nat = f (n + 1);
+lam f(n: Nat): Nat = f (n + 1);
 lam g(m: Nat, x: «f m; Nat»): [] = ();
 
 // CHECK: error: partial evaluation of `f` ran out of fuel

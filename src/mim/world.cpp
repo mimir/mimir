@@ -468,14 +468,12 @@ const Def* World::beta(const Def* callee, const Def* arg) {
         level = level->body()->as_mut<Lam>();
     }
     if (!level->is_set()) return nullptr;
-    auto rec = sealer().is_recursive(level);
-    if (self && arg == level->has_var() && !(level->filter() == filter(true) && rec == true)) return level->body();
+    // `I T` within `rec I (T: *) = e` resolves to the knot `e` itself; a function body is no knot and would unroll.
+    auto knot = level->body();
+    if (self && arg == level->has_var() && (knot->isa_mut() || knot->isa<Nom>())) return knot;
     if (defers(level)) return nullptr;
 
-    // Unfold only once recursion is known: an unset mutable that level reaches may still be emitted.
-    if (!rec || level->filter() == lit_ff()) return nullptr;
-    // The filter's verdict at arg: `tt` unfolds, `⊤` unless recursive, anything else does not.
-    auto unfolds = [&](const Def* f) { return f == lit_tt() || (f == filter(true) && !*rec); };
+    if (level->filter() == lit_ff()) return nullptr;
     // Decide before unfolding the outer levels: their copies contain the chain's recursive calls, which decide in turn.
     if (!args.empty()) {
         if (is_frozen()) return nullptr;
@@ -486,7 +484,7 @@ const Def* World::beta(const Def* callee, const Def* arg) {
             l = l->body()->as_mut<Lam>();
         }
         if (auto v = level->has_var()) rw.add(v, arg);
-        if (!unfolds(rw.rewrite(level->filter()))) return nullptr;
+        if (rw.rewrite(level->filter()) != lit_tt()) return nullptr;
     }
 
     const Def* cur = lam;
@@ -499,12 +497,12 @@ const Def* World::beta(const Def* callee, const Def* arg) {
     if (auto imm = cur->isa_imm<Lam>()) return imm->body();
     auto l   = cur->as_mut<Lam>();
     auto var = l->has_var();
-    if (!var) return unfolds(l->filter()) ? l->body() : nullptr;
+    if (!var) return l->filter() == lit_tt() ? l->body() : nullptr;
     if (is_frozen()) {
         auto f = cached_reduct(var, arg, 0);
-        return f && unfolds(f) ? cached_reduct(var, arg, 1) : nullptr;
+        return f == lit_tt() ? cached_reduct(var, arg, 1) : nullptr;
     }
-    if (args.empty() && !unfolds(reduce(var, arg, 0))) return nullptr;
+    if (args.empty() && reduce(var, arg, 0) != lit_tt()) return nullptr;
 
     // Re-entering a body that is still being reduced for this very arg would not terminate.
     auto i    = move_.substs.find({var, arg});
@@ -522,8 +520,10 @@ const Def* World::beta(const Def* callee, const Def* arg) {
 
 bool World::defers(Lam* lam) {
     // A chain that is not recursive unfolds level by level without risk.
-    return lam->is_set() && lam->filter() == filter(true) && lam->body()->isa_mut<Lam>()
-        && sealer().is_recursive(lam) != false;
+    // A Lam that is its own body would never be fully applied.
+    if (!lam->is_set() || lam->filter() != lit_tt()) return false;
+    auto next = lam->body()->isa_mut<Lam>();
+    return next && next != lam && sealer().is_recursive(lam) != false;
 }
 
 const Def* World::force(const Def* def) {

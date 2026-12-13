@@ -84,7 +84,7 @@ TEST_CASE("World: β-reduce a Lam that is its own body") {
     auto rec = w.mut_pi(w.type())->set_dom(w.type_nat());
     rec->set_codom(rec);
     auto lam = w.mut_lam(rec);
-    lam->set(w.lit_tt(), lam);
+    lam->set(true, lam);
     CHECK(w.app(lam, w.lit_nat(0)) == lam);
 }
 

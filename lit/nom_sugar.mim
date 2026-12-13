@@ -18,7 +18,7 @@ lam get (o: Opt Nat): Nat = match o with | None => 0 | Some x => x;
 let _ = refly.struc.e (get ((Opt Nat)#Some 23), 23);
 let _ = refly.struc.e ((((5, 6) inj Pt Nat))#y, 6);
 
-lam len (l: List Nat)@tt: Nat =
+lam len (l: List Nat): Nat =
     match l with
         | Nil         => 0
         | Cons (_, t) => core.nat.add (1, len t);

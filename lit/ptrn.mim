@@ -5,6 +5,6 @@ plugin mem;
 
 use core.ops.n;
 
-lam PtrN(n: Nat, T: *)@tt: * = (PtrN (n - 1, mem.Ptr0 T), T)#(n == 0);
+lam PtrN(n: Nat, T: *): * = (PtrN (n - 1, mem.Ptr0 T), T)#(n == 0);
 
 extern fun foo(m: mem.M 0, p: PtrN (4, I32)): [mem.M 0, PtrN (3, I32)] = return (mem.load (m, p));

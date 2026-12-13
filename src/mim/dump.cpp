@@ -517,7 +517,7 @@ void lam_ptrn(std::ostream& os, Ctx* ctx, const Lam* lam, bool fun, bool con, bo
     }
     curry(os, ctx, var, lam->type()->dom(), lam->type()->is_implicit(), num, limit, parts, alias);
     auto& w = lam->world();
-    if (auto dflt = w.filter(!(last && (fun || con))); lam->filter() != dflt)
+    if (auto dflt = last && (fun || con) ? w.lit_ff() : w.lit_tt(); lam->filter() != dflt)
         std::print(os, "@({})", Op(ctx, lam->filter()));
 }
 
@@ -774,12 +774,12 @@ std::ostream& operator<<(std::ostream& os, Full d) {
  */
 
 /// The Lam%s a curried declaration folds into one: `lam f (a) (b) = e`.
-/// A filter other than the default ends the chain, as `(a)@(f) (b)` would re-read as the application `f (b)`.
+/// A non-`tt` filter ends the chain, as `(a)@(f) (b)` would re-read as the application `f (b)`.
 fe::Vector<Lam*> curry_chain(Lam* lam) {
     auto chain = fe::Vector<Lam*>();
     for (auto* curr = lam;;) {
         chain.emplace_back(curr);
-        if (auto body = curr->body(); body && curr->filter() == lam->world().filter(true))
+        if (auto body = curr->body(); body && curr->filter() == lam->world().lit_tt())
             if (auto next = body->isa_mut<Lam>(); next && !next->is_external()) {
                 curr = next;
                 continue;

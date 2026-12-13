@@ -7,8 +7,8 @@ use core.ops.n;
 
 mod parity
     pub mutual
-        lam even (n: Nat)@tt: Bool = (odd (n - 1), tt)#(n == 0);
-        priv lam odd (n: Nat)@tt: Bool = (even (n - 1), ff)#(n == 0);
+        lam even (n: Nat): Bool = (odd (n - 1), tt)#(n == 0);
+        priv lam odd (n: Nat): Bool = (even (n - 1), ff)#(n == 0);
     end
 end
 

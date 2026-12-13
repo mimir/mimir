@@ -412,9 +412,8 @@ public:
 
     /// @name Lam
     ///@{
-    /// `true` is `⊤:Bool`, which World::app reads as "unfold unless recursive", the default of a `lam`.
     const Def* filter(Lam::Filter filter) {
-        if (auto b = std::get_if<bool>(&filter)) return *b ? top(type_bool()) : lit_ff();
+        if (auto b = std::get_if<bool>(&filter)) return lit_bool(*b);
         return std::get<const Def*>(filter);
     }
     const Lam* lam(const Pi* pi, Lam::Filter f, const Def* body) { return unify<Lam>(pi, filter(f), body); }

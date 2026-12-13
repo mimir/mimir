@@ -7,7 +7,7 @@ rec List (T: *) = | Nil | Cons: [T, List T];
 rec Rose (T: *) = | Node: [T, List (Rose T)];
 rec Vec {T: *} (n: Nat) = [x: «n; T», next: Vec @T n → Nat];
 
-lam len {T: *} (l: List T)@tt: Nat =
+lam len {T: *} (l: List T): Nat =
     match l with
         | 0        => 0
         | 1 (_, t) => core.nat.add (1, len t);

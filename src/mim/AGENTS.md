@@ -69,10 +69,11 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 
 ## Rules (`rule.h`, `rule.cpp`)
 
-- A Lam's filter is three-valued, still a `Bool`: `World::beta` unfolds at `tt`, at `⊤` (the default, `World::filter(true)`) only if `Sealer::is_recursive` says the Lam is on no cycle, and otherwise not; a filter that yields `⊤` opts into that check.
-  An outer level of a curried chain with filter `⊤` that may be recursive waits until the chain is fully applied (`World::defers`), and the innermost filter, with all arguments substituted, decides before any level is copied; otherwise the copies' recursive calls unfold in turn (#620, `lit/bug/curried_lam_self_rec.mim`).
+- `World::beta` unfolds a Lam whose filter yields `tt`, even within a recursion; `core.pe.is_rec` lets a filter ask about recursion.
+  Applying a Lam to its own Var yields its body only if that is a mutable or a Nom: the knot of `rec I (T: *) = e`, where `I T` is `e` itself; a function body would unroll one step per rebuild.
+  The frontend gives such a type constructor a Hole as filter and solves it once its declaration group is emitted (`LamDecl::emit_filter`): `tt` unless `e` mentions `I` other than as that self-application, since unfolding `Nest [T, T]` within `Nest T` would not terminate.
+  An outer level of a curried chain with filter `tt` that may be recursive waits until the chain is fully applied (`World::defers`), and the innermost filter, with all arguments substituted, decides before any level is copied; otherwise the copies' recursive calls unfold in turn (#620, `lit/bug/curried_lam_self_rec.mim`).
   A consumer that needs the Lam of such a partial application calls `World::force` (`mach::Table::collect`).
-  Match arms get `tt`, since they are branches on a known constructor even within a recursion.
 - `Rho`/`Rule`/`Fire` mirror `Pi`/`Lam`/`App`; a Rule's Var binds its meta variables (`Rule::meta`), which matching determines.
   `rule I (dom)* (meta): …` is sugar for `anx lam I (dom)* = rl (meta): …`: the curried Lams make a family that whoever uses it instantiates; their parameters are never matched.
 - Meta variables never occur in a `Rho`, so the type of `r ▷ x` does not depend on the match; the frontend rejects a rule whose type mentions one, which importing it would otherwise recurse on.

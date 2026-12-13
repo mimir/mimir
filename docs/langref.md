@@ -721,10 +721,11 @@ con f2 (T: *) ((x y: T), return: Cn T)        = return x;
 fun f3 (T: *)  (x y: T): T                    = return x;
 ```
 
-A partial-evaluation filter defaults to `⊤:Bool`, except on the last domain of a `con`, `cn`, `fun`, or `fn`, where it defaults to `ff`.
-A filter that evaluates to `tt` unfolds, `⊤` unfolds unless the function is recursive (lies on a cycle), and anything else does not.
-So a recursive function only unfolds with an explicit filter, such as `@tt` or `@(core.pe.is_closed n)`, and a filter may yield `⊤` to leave the decision to the recursion check.
+A partial-evaluation filter defaults to `tt`, except on the last domain of a `con`, `cn`, `fun`, or `fn`, where it defaults to `ff`.
+A filter that evaluates to `tt` unfolds, even within a recursion, and anything else does not.
+`core.pe.is_rec f` tells whether a function lies on a cycle, so a filter such as `@((tt, ff)#(core.pe.is_rec f))` of `map (f: A → B)` only unfolds for a non-recursive `f`.
 The outer domains of a recursive curried function wait until it is fully applied; then the filter of the last one decides.
+The type constructor of `rec I dom+ = e` or `nom I dom+ = e` defaults to `tt` if `e` only refers to `I` applied to its own parameters, and to `ff` otherwise, as unfolding `I a` would unfold `I`'s other instances in turn.
 
 ### Expressions
 
@@ -849,8 +850,8 @@ While the `World` is frozen, a rule that would have to build a new node bails ou
 ### Application
 
 - `(λ (_: T) = e) a` -> `e` - an immutable `λ` binds no var, so it always β-reduces
-- `f x` -> body of `f` if `x` is `f`'s own var - substituting a var by itself is the identity
-- `f x` -> `[var ↦ x]`body of `f` if `f`'s [filter](@ref decl) evaluates to `tt` for `x`, or to `⊤` and `f` is not recursive; nothing is reduced otherwise
+- `f x` -> body of `f` if `x` is `f`'s own var and the body is the mutable or nom of a `rec`/`nom` declaration - substituting a var by itself is the identity, and `I T` inside `rec I (T: *) = e` is `e` itself
+- `f x` -> `[var ↦ x]`body of `f` if `f`'s [filter](@ref decl) evaluates to `tt` for `x`; nothing is reduced otherwise
 - an application of an [axiom](@ref decl) runs its normalizer once the curry counter hits `0`
 - an application of a `{T: *} → e` inserts a `Hole` per implicit argument
 
