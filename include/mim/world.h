@@ -922,7 +922,7 @@ private:
 #endif
         fe::assert_emplace(move_.sea, def);
         if (def->mut_)
-            move_.sealer.open(def);
+            move_.sealer.track(def);
         else if constexpr (!std::is_same_v<T, Var>)
             def->collect_locals();
         return def;

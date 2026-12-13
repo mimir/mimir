@@ -374,11 +374,11 @@ public:
 
     /// @name Setting Ops (Mutables Only)
     /// @anchor set_ops
-    /// A mutable is *open* after construction.
+    /// A mutable is *unsealed* after construction.
     /// [Set](@ref Def::set) its [operands](@ref Def::ops) from left to right or all at once.
     /// Setting the last operand invokes Def::check().
-    /// While open, Def::unset() lets you start over: `mut->unset()->set({a, b, c});`
-    /// The Sealer seals it as soon as it and all open mutables it references are Def::is_complete.
+    /// While unsealed, Def::unset() lets you start over: `mut->unset()->set({a, b, c});`
+    /// The Sealer seals it as soon as it and all unsealed mutables it references are Def::is_complete.
     /// A Sealer::Defer postpones this, whereas a complete type former may be sealed before the rest of its group.
     /// Once Def::is_sealed(), ops and type are final.
     /// Sealing may forward this mutable via Def::find to an isomorphic twin or to its Def::immutabilize%d version.

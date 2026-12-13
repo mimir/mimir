@@ -34,18 +34,18 @@ void for_each_canonical_ref(const Def* dep, M& on_mut, V& on_var) {
 
 } // namespace
 
-void Sealer::open(Def* mut) {
+void Sealer::track(Def* mut) {
     if (mut->isa<Hole>()) return;
 
     auto group = u32(groups_.size());
     groups_.emplace_back(Group{group, 1, {mut}});
-    open_.emplace(mut, Member{group, false});
+    unsealed_.emplace(mut, Member{group, false});
     update(mut);
 }
 
 void Sealer::update(Def* mut) {
-    auto i = open_.find(mut);
-    if (i == open_.end()) return;
+    auto i = unsealed_.find(mut);
+    if (i == unsealed_.end()) return;
 
     auto group = find(i->second.group);
     if (auto type = mut->type()) group = unite_with(group, type);
@@ -82,7 +82,7 @@ void Sealer::keep_copy(Def* orig, Def* copy) {
 }
 
 void Sealer::seal_extern(Def* mut) {
-    if (auto i = open_.find(mut); i != open_.end()) {
+    if (auto i = unsealed_.find(mut); i != unsealed_.end()) {
         i->second.is_extern = true;
         update(mut);
     }
@@ -90,7 +90,7 @@ void Sealer::seal_extern(Def* mut) {
 
 u32 Sealer::unite_with(u32 group, const Def* dep) {
     for_each_ref(dep, [&](Def* other) {
-        if (auto i = open_.find(other); i != open_.end()) group = unite(group, i->second.group);
+        if (auto i = unsealed_.find(other); i != unsealed_.end()) group = unite(group, i->second.group);
     });
     return group;
 }
@@ -139,7 +139,8 @@ fe::Vector<Def*> Sealer::succs(Def* mut, u32 group) {
     auto res = fe::Vector<Def*>();
     auto add = [&](const Def* dep) {
         for_each_ref(dep, [&](Def* other) {
-            if (auto i = open_.find(other); i != open_.end() && find(i->second.group) == group) res.emplace_back(other);
+            if (auto i = unsealed_.find(other); i != unsealed_.end() && find(i->second.group) == group)
+                res.emplace_back(other);
         });
     };
     if (auto type = mut->type()) add(type);
@@ -227,7 +228,7 @@ void Sealer::close(u32 group) {
 
     auto members = std::move(groups_[group].members);
     groups_[group].members.clear();
-    std::erase_if(members, [this](Def* mut) { return !open_.contains(mut); });
+    std::erase_if(members, [this](Def* mut) { return !unsealed_.contains(mut); });
     for_each_scc(
         Defs(members.data(), members.size()), [&](Def* mut) { return succs(mut, group); },
         [&](fe::Vector<Def*>& scc) { seal(scc); });
@@ -235,15 +236,15 @@ void Sealer::close(u32 group) {
 
 bool Sealer::is_eager(Def* mut) const {
     if (is_unique(mut)) return false;
-    auto i = open_.find(mut);
-    return i != open_.end() && i->second.complete;
+    auto i = unsealed_.find(mut);
+    return i != unsealed_.end() && i->second.complete;
 }
 
 std::optional<bool> Sealer::is_recursive(Def* mut) const {
     auto hash_consed = [this](Def* m) { return m->is_sealed() || eager_.contains(m); };
     if (hash_consed(mut)) return bool(mut->cyclic_);
 
-    // Neither a sealed nor a hash-consed mutable reaches back into the open ones.
+    // Neither a sealed nor a hash-consed mutable reaches back into the unsealed ones.
     auto done  = MutSet{mut};
     auto todo  = fe::Vector<Def*>{mut};
     auto known = true;
@@ -266,7 +267,7 @@ std::optional<bool> Sealer::is_recursive(Def* mut) const {
 Def* Sealer::eager_succs(Def* mut, fe::Vector<Def*>& res) {
     Def* blocker = nullptr;
     auto on_mut  = [&](Def* other) {
-        if (!open_.contains(other)) return;
+        if (!unsealed_.contains(other)) return;
         if (!is_eager(other)) blocker = other;
         res.emplace_back(other);
     };
@@ -302,11 +303,11 @@ void Sealer::eager(Def* mut) {
     for_each_scc(
         Defs(root.data(), root.size()), [&](Def* cur) { return succs[cur]; },
         [&](fe::Vector<Def*>& scc) {
-            if (std::ranges::any_of(scc, [this](Def* m) { return !open_.contains(m); })) return;
-            // A canon that found no twin stays open for a binder whose Var it uses, but needs no second look.
+            if (std::ranges::any_of(scc, [this](Def* m) { return !unsealed_.contains(m); })) return;
+            // A canon that found no twin stays unsealed for a binder whose Var it uses, but needs no second look.
             if (std::ranges::all_of(scc, [this](Def* m) { return eager_.contains(m); })) return;
             for (auto m : hash_cons(scc)) {
-                open_.erase(m);
+                unsealed_.erase(m);
                 m->sealed_ = true;
             }
         });
@@ -361,8 +362,8 @@ fe::Vector<Def*> Sealer::hash_cons(const fe::Vector<Def*>& scc) {
 
 void Sealer::seal(fe::Vector<Def*>& scc) {
     for (auto mut : scc) {
-        assert((mut->is_complete() || open_[mut].is_extern) && "only a complete mutable may be sealed");
-        open_.erase(mut);
+        assert((mut->is_complete() || unsealed_[mut].is_extern) && "only a complete mutable may be sealed");
+        unsealed_.erase(mut);
     }
     hash_cons(scc);
     // Only now, since Sealer::is_stale settles a Def that reaches sealed mutables only.
@@ -544,7 +545,7 @@ bool Sealer::dedup(const fe::Vector<Def*>& scc) {
     }
 
     for (auto mut : scc)
-        if (open_.contains(mut)) eager_.emplace(mut);
+        if (unsealed_.contains(mut)) eager_.emplace(mut);
 
     auto id = scc.size() == 1 ? None : num_sccs_++;
     for (size_t j = 0, e = scc.size(); j != e; ++j) {

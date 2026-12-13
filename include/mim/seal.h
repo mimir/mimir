@@ -9,12 +9,12 @@
 
 namespace mim {
 
-/// Tracks the *open* mutables of a World - created, but not yet Def::is_sealed - in groups that reference each other.
-/// Once every member of a group Def::is_complete, the group seals its strongly connected components (SCCs).
+/// Tracks the *unsealed* mutables of a World - created, but not yet Def::is_sealed - in groups that reference each
+/// other. Once every member of a group Def::is_complete, the group seals its strongly connected components (SCCs).
 /// Hole%s are never sealed.
 /// A Var counts as a reference to its binder, so every SCC is closed under the binders of its free Var%s.
 /// A sealed SCC isomorphic to an earlier one forwards its members to their twins via Def::find.
-/// Once complete, a type former is hash-consed with the SCCs it reaches, treating Var%s of open Lam%s as atoms.
+/// Once complete, a type former is hash-consed with the SCCs it reaches, treating Var%s of unsealed Lam%s as atoms.
 class Sealer {
 public:
     /// Postpones sealing while alive.
@@ -34,7 +34,7 @@ public:
 
     [[nodiscard]] Defer defer() { return Defer(*this); }
 
-    void open(Def* mut);   ///< Registers a freshly created @p mut.
+    void track(Def* mut);  ///< Registers a freshly created @p mut.
     void update(Def* mut); ///< Re-examines @p mut after one of its deps changed.
     /// Declares @p mut final although it is not set, as an `extern` declaration has no body.
     /// Afterwards, `mut->is_sealed() && !mut->is_set()` identifies it.
@@ -66,7 +66,7 @@ public:
     friend void swap(Sealer& s1, Sealer& s2) noexcept {
         using std::swap;
         swap(s1.groups_, s2.groups_);
-        swap(s1.open_, s2.open_);
+        swap(s1.unsealed_, s2.unsealed_);
         swap(s1.pending_, s2.pending_);
         swap(s1.defer_, s2.defer_);
         swap(s1.canon_heads_, s2.canon_heads_);
@@ -99,7 +99,7 @@ private:
 
     u32 find(u32 group);
     u32 unite(u32 g1, u32 g2);
-    u32 unite_with(u32 group, const Def* dep); ///< Unites @p group with all open mutables @p dep references.
+    u32 unite_with(u32 group, const Def* dep); ///< Unites @p group with all unsealed mutables @p dep references.
     void undefer();
     void close(u32 group);
     void seal(fe::Vector<Def*>& scc);
@@ -116,8 +116,8 @@ private:
 
     bool is_unique(Def* mut) const; ///< Must @p mut keep its identity?
     bool immutabilize(Def* mut);    ///< Forwards @p mut to its Def::immutabilize%d twin.
-    bool is_eager(Def* mut) const;  ///< Is @p mut an open, complete type former that may be hash-consed early?
-    Def* eager_succs(Def* mut, fe::Vector<Def*>& res); ///< @returns an open mutable that blocks @p mut, if any.
+    bool is_eager(Def* mut) const;  ///< Is @p mut an unsealed, complete type former that may be hash-consed early?
+    Def* eager_succs(Def* mut, fe::Vector<Def*>& res); ///< @returns an unsealed mutable that blocks @p mut, if any.
     void eager(Def* mut);
     bool dedup(const fe::Vector<Def*>& scc); ///< Forwards @p scc to an isomorphic twin, or makes it one.
     fe::Vector<Def*> hash_cons(const fe::Vector<Def*>& scc); ///< @returns the members of @p scc it forwarded.
@@ -131,7 +131,7 @@ private:
     bool is_old(Def* o) const;
 
     fe::Vector<Group> groups_;
-    MutMap<Member> open_;
+    MutMap<Member> unsealed_;
     fe::Vector<u32> pending_; ///< Complete groups whose sealing is deferred.
     u32 defer_ = 0;
     ankerl::unordered_dense::map<size_t, u32> canon_heads_; ///< SCC and member hash to the first of its canons_.
