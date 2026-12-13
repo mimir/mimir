@@ -30,7 +30,7 @@ extern con zip2_loop (n: I32, x: «2; math.F64», return: Cn «2; math.F64») =
 extern con dyn_loop (n: I32, x: «4; I32», return: Cn I32) =
     con head (i: I32, v: «4; I32») =
         con body () = head (core.wrap.add 0 (i, 1I32), (v#1_4, v#2_4, v#3_4, v#0_4));
-        con exit () = return v#(core.conv.u 4 n);
+        con exit () = return v#(core.conv.u 0 4 n);
         (exit, body)#(core.icmp.sl (i, n)) ();
     head (0I32, x);
 

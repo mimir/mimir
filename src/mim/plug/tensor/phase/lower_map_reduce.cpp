@@ -161,7 +161,7 @@ const Def* LowerMapReduce::lower_map_reduce(const App* app) {
         auto element_final = write_back->var();
         DefVec wb_iters    = out_iters;
         for (u64 j = 0; j < rr; ++j)
-            wb_iters.emplace_back(w.call(core::conv::u, sr[ro + j], w.lit_i64(0)));
+            wb_iters.emplace_back(w.call(core::conv::u, core::Mode::none, sr[ro + j], w.lit_i64(0)));
         auto write_coords = affine_map(mr.map_out, Ro, n, Sr, So, w.tuple(wb_iters)); // «Ro; Idx (So#k)»
 
         // Read one element from each epilogue input at its post_maps-mapped output-cell coordinates.
@@ -320,7 +320,7 @@ const Def* LowerMapReduce::lower_concat(const App* app) {
         auto read = [&](u64 i, const Def* ax_idx) -> const Def* {
             auto Sis_i = Sis->proj(nisn, i);
             DefVec coords(rn, [&](size_t d) {
-                return w.call(core::conv::u, Sis_i->proj(rn, d), d == axn ? ax_idx : out_iters[d]);
+                return w.call(core::conv::u, core::Mode::nuw, Sis_i->proj(rn, d), d == axn ? ax_idx : out_iters[d]);
             });
             return w.extract(as_array(new_inputs->proj(nisn, i)), w.tuple(coords));
         };

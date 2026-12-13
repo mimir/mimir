@@ -82,7 +82,7 @@ const Def* LowerVariant::encode(const Layout& l, size_t i, const Def* value) {
         case Layout::Kind::Finite: {
             auto offset = w.lit_idx(l.total(), l.offsets[i]);
             if (w.inhabitant(c)) return offset;
-            return w.call(wrap::add, Mode::nuw, Defs{offset, w.call(conv::u, w.lit_nat(l.total()), value)});
+            return w.call(wrap::add, Mode::nuw, Defs{offset, w.call(conv::u, Mode::nuw, w.lit_nat(l.total()), value)});
         }
         case Layout::Kind::Word: {
             auto tag = w.lit_i64(i);
@@ -113,7 +113,7 @@ const Def* LowerVariant::tag(const Layout& l, const Def* x) {
         }
         case Layout::Kind::Word: {
             auto mask = w.lit_i64(l.mask());
-            return w.call(conv::u, w.lit_nat(n), w.call(bit2::and_, 0_n, Defs{x, mask}));
+            return w.call(conv::u, Mode::nuw, w.lit_nat(n), w.call(bit2::and_, 0_n, Defs{x, mask}));
         }
         case Layout::Kind::Tagged: return x->proj(2, 0);
     }
@@ -129,7 +129,7 @@ const Def* LowerVariant::decode(const Layout& l, size_t i, const Def* operand) {
             // The operand is at least the offset, so subtracting in `I64` needs no reduction.
             auto wide = zext(w, operand);
             auto rel  = w.call(wrap::sub, Mode::none, Defs{wide, w.lit_i64(u64(l.offsets[i]))});
-            return w.call(conv::u, w.lit_nat(*idx_size(c)), rel);
+            return w.call(conv::u, Mode::nuw, w.lit_nat(*idx_size(c)), rel);
         }
         case Layout::Kind::Word: {
             if (Axm::isa<Ptr>(c)) {
@@ -137,7 +137,7 @@ const Def* LowerVariant::decode(const Layout& l, size_t i, const Def* operand) {
                 return w.call<bitcast>(c, w.call(bit2::and_, 0_n, Defs{operand, mask}));
             }
             auto bits = w.call(shr::l, Defs{operand, w.lit_i64(l.bits())});
-            return w.call(conv::u, w.lit_nat(*idx_size(c)), bits);
+            return w.call(conv::u, Mode::nuw, w.lit_nat(*idx_size(c)), bits);
         }
         case Layout::Kind::Tagged: return w.call<bitcast>(c, operand);
     }

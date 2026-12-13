@@ -164,7 +164,7 @@ std::array<const Def*, 2> Clos2SJLJ::convert(Lam* lam, const Def* filter, const 
     auto m0 = app->arg(app->num_args(), 0);
     assert(m0->type() == w.call<mem::M>(0));
     auto [m1, tag] = w.call<setjmp>(Defs{m0, cur_jbuf_})->projs<2>();
-    tag            = w.call(core::conv::s, branches.size(), tag);
+    tag            = w.call(core::conv::s, core::Mode::nuw, branches.size(), tag);
     auto branch    = w.extract(w.tuple(branches), tag);
 
     // Finally, replace the exception closures (which now live in the branch envs) with throw closures.

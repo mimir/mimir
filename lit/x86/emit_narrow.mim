@@ -15,10 +15,10 @@ use core.ops.u.w;
 extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
     let (m, s) = mem.load (m, mem.lea (argv, core.idx 0 (core.idx2nat argc) 1));
     let (m, c) = mem.load (m, s);
-    let x = core.bit2.xor 0 (c * 3I8 + 7I8, core.conv.u i8 argc);
+    let x = core.bit2.xor 0 (c * 3I8 + 7I8, core.conv.u 0 i8 argc);
     let y = core.shr.l (x, 1I8);
     let b = core.icmp.ul (y, 9I8);
-    return (m, core.conv.u i32 y + core.conv.u i32 b + core.conv.s i32 x);
+    return (m, core.conv.u 0 i32 y + core.conv.u 0 i32 b + core.conv.s 0 i32 x);
 
 // CHECK: movzbl ({{%[a-z0-9]+}}), %e
 // CHECK-NEXT: imull $3, %e

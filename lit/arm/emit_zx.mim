@@ -10,8 +10,8 @@ extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.P
     let (m, s) = mem.load (m, mem.lea (argv, core.idx 0 (core.idx2nat argc) 1));
     let (m, c) = mem.load (m, s);
     let z = c + 1I8;
-    let u = core.conv.u i32 (core.icmp.ul (c, 98I8));
-    return (m, core.conv.u i32 c + core.conv.u i32 z + u);
+    let u = core.conv.u 0 i32 (core.icmp.ul (c, 98I8));
+    return (m, core.conv.u 0 i32 c + core.conv.u 0 i32 z + u);
 
 // CHECK: ldrb w[[C:[0-9]+]], [x{{[0-9]+}}]
 // CHECK-NOT: uxtb {{w[0-9]+}}, w[[C]]{{$}}

@@ -172,7 +172,7 @@ bool Target::shares_flags(const App* producer,
         return pid == Annex::Base<sub> && producer_ops.size() == 2 && a == producer_ops[0] && b == producer_ops[1];
     if (s->base() != Annex::Base<test> || a != x || b != x) return false;
     if (pid == Annex::Base<and_> || pid == Annex::Base<or_> || pid == Annex::Base<xor_>) return true;
-    if (pid != Annex::Base<add> && pid != Annex::Base<sub> && !is_step(pid)) return false;
+    if (pid != Annex::Base<add> && pid != Annex::Base<sub> && pid != Annex::Base<neg> && !is_step(pid)) return false;
     // OF and CF are the carry and overflow of the arithmetic, not 0 as after `test`.
     return std::ranges::all_of(readers, [](const Def* r) {
         auto axm = std::get<0>(Axm::get(r));

@@ -25,17 +25,17 @@ lam usat_add_xor (x y: I8): I8 = core.wrap.add 0 (y, core.extrema.umin (core.bit
 lam usat_add_lit (x: I8): I8 = core.wrap.add 0 (core.extrema.umin (x, 200I8), 55I8);
 lam usat_sub (x y: I8): I8 = core.wrap.sub 0 (core.extrema.umax (x, y), y);
 lam usat_sub_lit (x: I8): I8 = core.wrap.sub 0 (core.extrema.umax (x, 55I8), 55I8);
-lam usat_wide (x y: I8): I8 = core.conv.u i8 (core.extrema.umin (core.wrap.add 0 (core.conv.u i32 x, core.conv.u i32 y), 255I32));
+lam usat_wide (x y: I8): I8 = core.conv.u 0 i8 (core.extrema.umin (core.wrap.add 0 (core.conv.u 0 i32 x, core.conv.u 0 i32 y), 255I32));
 lam usat_wide_sub (x y: I16): I16 =
-    core.conv.u i16 (core.extrema.smin (core.extrema.smax (core.wrap.sub 0 (core.conv.u i32 x, core.conv.u i32 y), 0I32), 65535I32));
+    core.conv.u 0 i16 (core.extrema.smin (core.extrema.smax (core.wrap.sub 0 (core.conv.u 0 i32 x, core.conv.u 0 i32 y), 0I32), 65535I32));
 lam ssat_wide (x y: I8): I8 =
-    core.conv.s i8 (core.extrema.smin (core.extrema.smax (core.wrap.add 0 (core.conv.s i16 x, core.conv.s i16 y), -128I16), 127I16));
+    core.conv.s 0 i8 (core.extrema.smin (core.extrema.smax (core.wrap.add 0 (core.conv.s 0 i16 x, core.conv.s 0 i16 y), -128I16), 127I16));
 lam ssat_wide_rev (x y: I8): I8 =
-    core.conv.u i8 (core.extrema.smax (core.extrema.smin (core.wrap.sub 0 (core.conv.s i16 x, core.conv.s i16 y), 127I16), -128I16));
+    core.conv.u 0 i8 (core.extrema.smax (core.extrema.smin (core.wrap.sub 0 (core.conv.s 0 i16 x, core.conv.s 0 i16 y), 127I16), -128I16));
 lam ssat_wide_mul (x y: I16): I16 =
-    core.conv.s i16 (core.extrema.smin (core.extrema.smax (core.wrap.mul 0 (core.conv.s i32 x, core.conv.s i32 y), -32768I32), 32767I32));
+    core.conv.s 0 i16 (core.extrema.smin (core.extrema.smax (core.wrap.mul 0 (core.conv.s 0 i32 x, core.conv.s 0 i32 y), -32768I32), 32767I32));
 lam ssat_wide_lit (x: I8): I8 =
-    core.conv.s i8 (core.extrema.smin (core.extrema.smax (core.wrap.add 0 (core.conv.s i32 x, -100I32), -128I32), 127I32));
+    core.conv.s 0 i8 (core.extrema.smin (core.extrema.smax (core.wrap.add 0 (core.conv.s 0 i32 x, -100I32), -128I32), 127I32));
 
 let _ = refly.struc.e (usat_add,      lm (x y: I8): I8 = core.sat.add core.sign.u (x, y));
 let _ = refly.struc.e (usat_add_xor,  lm (x y: I8): I8 = core.sat.add core.sign.u (x, y));
@@ -50,11 +50,11 @@ let _ = refly.struc.e (ssat_wide_mul, lm (x y: I16): I16 = core.sat.mul core.sig
 let _ = refly.struc.e (ssat_wide_lit, lm (x: I8): I8 = core.sat.add core.sign.s (x, -100I8));
 
 /// A clamp that is too narrow, a sum that may wrap, the wrong extension, or a signed saturating difference does not fuse.
-lam narrow_clamp (x y: I8): I8 = core.conv.u i8 (core.extrema.umin (core.wrap.add 0 (core.conv.u i32 x, core.conv.u i32 y), 254I32));
-lam wraps (x y: I8): I8 = core.conv.u i8 (core.extrema.umin (core.wrap.mul 0 (core.conv.u 512 x, core.conv.u 512 y), 255_512));
+lam narrow_clamp (x y: I8): I8 = core.conv.u 0 i8 (core.extrema.umin (core.wrap.add 0 (core.conv.u 0 i32 x, core.conv.u 0 i32 y), 254I32));
+lam wraps (x y: I8): I8 = core.conv.u 0 i8 (core.extrema.umin (core.wrap.mul 0 (core.conv.u 0 512 x, core.conv.u 0 512 y), 255_512));
 lam mixed (x y: I8): I8 =
-    core.conv.s i8 (core.extrema.smin (core.extrema.smax (core.wrap.add 0 (core.conv.u i16 x, core.conv.s i16 y), -128I16), 127I16));
-lam umin_sub (x y: I8): I8 = core.conv.u i8 (core.extrema.umin (core.wrap.sub 0 (core.conv.u i32 x, core.conv.u i32 y), 255I32));
+    core.conv.s 0 i8 (core.extrema.smin (core.extrema.smax (core.wrap.add 0 (core.conv.u 0 i16 x, core.conv.s 0 i16 y), -128I16), 127I16));
+lam umin_sub (x y: I8): I8 = core.conv.u 0 i8 (core.extrema.umin (core.wrap.sub 0 (core.conv.u 0 i32 x, core.conv.u 0 i32 y), 255I32));
 let _ = refly.struc.ne (narrow_clamp, lm (x y: I8): I8 = core.sat.add core.sign.u (x, y));
 let _ = refly.struc.ne (wraps,        lm (x y: I8): I8 = core.sat.mul core.sign.u (x, y));
 let _ = refly.struc.ne (mixed,        lm (x y: I8): I8 = core.sat.add core.sign.s (x, y));

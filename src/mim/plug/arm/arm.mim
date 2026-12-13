@@ -214,6 +214,12 @@ axm cmp: {s: Nat} → «2; Idx s» → mach.Flags;
 ///
 axm csel.(eq, ne, cs, cc, mi, pl, vs, vc, hi, ls, ge, lt, gt, le, al, nv): {s: Nat} → [mach.Flags, Idx s, Idx s] → Idx s, normalize_csel;
 ///
+/// ### cneg
+///
+/// `cneg.<c> (f, x)` yields `0 - x` if `<c>` holds on `f`, else `x`.
+///
+axm cneg.(eq, ne, cs, cc, mi, pl, vs, vc, hi, ls, ge, lt, gt, le, al, nv): {s: Nat} → [mach.Flags, Idx s] → Idx s;
+///
 /// ### fcsel
 ///
 /// `fcsel.<c> (f, x, y)` yields `y` if `<c>` holds on `f`, else `x`, and normalizes like `csel`.
@@ -264,6 +270,10 @@ axm fstore: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr 
 /// `fadd`, `fsub`, `fmul`, and `fdiv` on `n` lanes.
 ///
 axm (fadd, fsub, fmul, fdiv): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
+///
+/// `fmin`/`fmax` emit `fminnm`/`fmaxnm` (IEEE maxNum/minNum, also `minimumNumber`/`maximumNumber`); `ieee754min`/`ieee754max` emit `fmin`/`fmax` (IEEE 754-2019 `minimum`/`maximum`).
+///
+axm (fmin, fmax, ieee754min, ieee754max): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
 /// `fmadd (c, a, b)` is `c + a * b` on one lane (`fmadd`), `fmla` on 128 bits, where it overwrites `c`.
 ///

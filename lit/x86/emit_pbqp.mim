@@ -15,8 +15,8 @@ use core.ops.u.w;
 extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
     ret (m, p) = mem.mslot («4; I32», 0) $ (m, 16);
     ret (m, h) = mem.mslot (mem.Ptr0 I32, 0) $ (m, 8);
-    let q      = mem.lea (p, core.conv.u 4 argc);
-    let r      = mem.lea (p, core.conv.u 4 (argc + 1I32));
+    let q      = mem.lea (p, core.conv.u 0 4 argc);
+    let r      = mem.lea (p, core.conv.u 0 4 (argc + 1I32));
     let m      = mem.store (m, q, 7I32);
     let m      = mem.store (m, r, 9I32);
     let m      = mem.store (m, h, q);

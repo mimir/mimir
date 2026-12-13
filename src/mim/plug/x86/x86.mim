@@ -203,9 +203,13 @@ axm imul3: {s: Nat} → «2; Idx s» → Idx (gpr16 s);
 ///
 /// ### inc, dec
 ///
-/// `inc r` and `dec r`, i.e., `a + 1` and `a - 1` in place.
+/// `inc r`, `dec r`, and `neg r`, i.e., `a + 1`, `a - 1`, and `0 - a` in place.
 ///
-axm (inc, dec): {s: Nat} → Idx s → Idx (gpr s);
+axm (inc, dec, neg): {s: Nat} → Idx s → Idx (gpr s);
+///
+/// `adc r, r/imm`: `adc (f, a, b)` is `a + b` plus the carry flag of `f`.
+///
+axm adc: {s: Nat} → [mach.Flags, Idx s, Idx s] → Idx (gpr s);
 ///
 /// ### Division
 ///
@@ -316,6 +320,10 @@ axm fstore: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr 
 /// Two-address arithmetic `op r, r` on `n` lanes; the VEX and EVEX forms of 256 and 512 bits are tied alike.
 ///
 axm (fadd, fsub, fmul, fdiv): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
+///
+/// `fmin`/`fmax` are `minss`/`maxss`, which return their second operand on a NaN or a tie.
+///
+axm (fmin, fmax): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
 /// ### Lanes
 ///
