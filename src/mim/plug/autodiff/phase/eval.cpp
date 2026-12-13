@@ -399,8 +399,10 @@ const Def* Eval::augment_(const Def* def, Lam* f, Lam* f_diff) {
     } else if (auto lam = def->isa_mut<Lam>()) {
         return augment_lam(lam, f, f_diff);
     } else if (auto lam = def->isa<Lam>()) {
-        log().e("cannot augment an immutable Lam: {}", lam);
-        assert(false && "can not handle non-mutable lambdas");
+        if (auto aug = augmented.find(lam); aug != augmented.end()) return aug->second;
+        auto mut = world().mut_lam(lam->type());
+        world().sealer().keep(mut); // augment_lam reads it as a continuation of its own
+        return augmented[lam] = augment_lam(mut->set(lam->filter(), lam->body()), f, f_diff);
     } else if (auto lit = def->isa<Lit>()) {
         return augment_lit(lit, f, f_diff);
     } else if (auto tup = def->isa<Tuple>()) {

@@ -134,7 +134,7 @@ private:
     MutMap<Member> open_;
     fe::Vector<u32> pending_; ///< Complete groups whose sealing is deferred.
     u32 defer_ = 0;
-    ankerl::unordered_dense::map<size_t, u32> canon_heads_; ///< SCC hash to the first of its canons_.
+    ankerl::unordered_dense::map<size_t, u32> canon_heads_; ///< SCC and member hash to the first of its canons_.
     fe::Vector<Canon> canons_;
     /// Pairs of a mutable and the id of a non-singleton SCC in canons_ that it belongs to.
     /// A mutable may belong to several: one hash-consed when it completed, and the one it was sealed with.

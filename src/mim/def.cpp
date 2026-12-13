@@ -35,8 +35,8 @@ Def::Def(World* world, Node node, const Def* type, Defs ops, flags_t flags)
     , annex_(false)
     , has_hole_(false)
     , sealed_(false)
-    , cyclic_(false)
     , settled_(false)
+    , cyclic_(false)
     , num_ops_(ops.size())
     , type_(type) {
     if (node == Node::Level) {
@@ -102,8 +102,8 @@ Def::Def(Node node, const Def* type, size_t num_ops, flags_t flags)
     , annex_(false)
     , has_hole_(node == Node::Hole)
     , sealed_(false)
-    , cyclic_(false)
     , settled_(false)
+    , cyclic_(false)
     , num_ops_(num_ops)
     , type_(type ? canonical(type) : nullptr) {
     var_ = nullptr;
@@ -119,8 +119,8 @@ Def::Def(Node node, Def* binder)
     , annex_(false)
     , has_hole_(false)
     , sealed_(false)
-    , cyclic_(false)
     , settled_(false)
+    , cyclic_(false)
     , num_ops_(0)
     , type_(nullptr) {
     vars_ = Vars(as<Var>());

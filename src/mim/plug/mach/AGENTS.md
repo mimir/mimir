@@ -13,7 +13,7 @@
   `math.extrema` goes to libm's `fmin`/`fmax`/`fminf`/`fmaxf` only where the backend has no instruction for that operation and mode (`Target::has_extrema`), so the backend and its isel rules decide together.
 - `LibCall` also lifts `mem.malloc`/`mem.free`, which carry their `M` like `mem.strlen`; since their types depend on `T`, it keeps one bodyless declaration per type, all named and called as the same symbol.
   `mach.legalize` then rejects a call of such a declaration whose argument stays a type-level `Nat` (`lit/btensor/init.mim`).
-- `Legalize` short-circuits a branch on `core.bit2.or`/`and` into one branch per operand, so isel branches on each comparison's flags instead of `setcc`/`or`/`test`; every duplicated edge gets its own wrapper.
+- `Legalize` short-circuits a branch on `core.bit2.or`/`and` into one branch per operand, so isel branches on each comparison's flags instead of `setcc`/`or`/`test`; every duplicated edge gets its own kept wrapper, since identical wrappers would merge.
   It also sets every filter to `ff`: a later rewrite would otherwise inline a `tt`-filtered block into such a wrapper and give that block's targets a second predecessor.
 - `zext d v` is a view like `in`: no instruction, no register of its own, a use of `v`; `Target::strip`/`unview` see through it, `Constraint::ops` are its `v`, and `Emitter::use_reg` reads `v`'s register.
   It is sound only where every register copy, spill, and reload moves all 64 bits, which the emitters do; a backend that moves less must not produce it.

@@ -68,7 +68,9 @@ const Def* normalize_struc(const Def*, const Def*, const Def* arg) {
 template<alpha id>
 const Def* normalize_alpha(const Def*, const Def*, const Def* arg) {
     auto [a, b] = arg->projs<2>();
-    auto res    = Check::test_alpha(a, b);
+    auto res    = Check::alpha(a, b);
+    // An unsettled Def may still merge with its twin.
+    if (auto& s = a->world().sealer(); !res && !(s.is_settled(a) && s.is_settled(b))) return {};
     if (res ^ (id == alpha::e)) arg->blame("'{}' and '{}' {}alpha-equivalent", a, b, !res ? "not " : "").bail();
     return a;
 }

@@ -405,7 +405,7 @@ const Def* RuleExpr::emit_(Emitter& e) const {
             .e(loc(), "the type of a rule must not depend on its meta variables")
             .n("its type is `{}`; make what it depends on a parameter of the family", rule->type()->zonk())
             .bail();
-    if (auto rho = rule->type(); is_norm() && !Check::alpha(rho->dom(), rho->codom()))
+    if (auto rho = rule->type(); is_norm() && !Check::unify(rho->dom(), rho->codom()))
         e.error()
             .e(loc(), "a normalizing rule must not change the type")
             .n("its left-hand side has type `{}` but its right-hand side has type `{}`", rho->dom(), rho->codom())
@@ -686,7 +686,7 @@ Lam* MatchExpr::Arm::emit(Emitter& e, const Def* dom) const {
     auto _ = e.world().push(loc());
     if (ptrn()) {
         auto dom_t = ptrn()->emit_type(e);
-        if (!Check::alpha(dom_t, dom))
+        if (!Check::unify(dom_t, dom))
             e.error()
                 .e(ptrn()->loc(), "pattern of type `{}` does not match the constructor's payload `{}`", dom_t, dom)
                 .bail();

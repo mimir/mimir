@@ -40,6 +40,6 @@ extern fun g(x: Nat): Nat =
 extern lam _compile(): compile.Phase = compile.phases ff (compile.named "mem.seo",);
 
 // CHECK-DAG: con head () =
-// CHECK-DAG: return x;
+// CHECK-DAG: cn () = return x,
 // CHECK-DAG: con head_a (acc_a: Nat) =
-// CHECK-DAG: return acc_a;
+// CHECK-DAG: cn () = return acc_a,

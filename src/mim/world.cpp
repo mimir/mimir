@@ -73,7 +73,7 @@ const Def* nary_elem_type(const Def* d, Shape index) {
     auto ri    = index.rank();
     auto rt    = shape.rank();
     // A *partial* index peels only its own axes and yields a sub-array.
-    auto fit = ri && rt ? *ri <= *rt : Check::alpha(index->arity(), shape->arity());
+    auto fit = ri && rt ? *ri <= *rt : Check::unify(index->arity(), shape->arity());
     if (!fit)
         index->blame("index of rank `{}` does not fit shape `{}` of rank `{}`", index->arity(), *shape, shape->arity())
             .bail();
@@ -82,7 +82,7 @@ const Def* nary_elem_type(const Def* d, Shape index) {
     // need it here. A fused shape never binds the Arr's own var, so its extents compare as they stand.
     if (ri && rt)
         for (nat_t i = 0; i != *ri; ++i)
-            if (auto size = Idx::isa(index[i]->unfold_type()); size && !Check::alpha(shape[i], size))
+            if (auto size = Idx::isa(index[i]->unfold_type()); size && !Check::unify(shape[i], size))
                 index[i]->blame("index does not fit within arity `{}`", shape[i]).bail();
 
     return d->world().peel(arr, *index);
@@ -302,7 +302,7 @@ void World::solve_levels() {
     // Retry first: Hole%s solved in the meantime may have turned a constraint into one that determines the rest.
     for (auto eq : std::exchange(move_.levels, {})) {
         auto _ = push(eq.loc);
-        if (!Check::alpha(eq.lmax, eq.level))
+        if (!Check::unify(eq.lmax, eq.level))
             error().e(eq.loc, "universe level `{}` does not match `{}`", eq.lmax->zonk(), eq.level->zonk()).bail();
     }
 
@@ -328,7 +328,7 @@ static const Def* level_of(const Def* type) {
         if (auto hole = Hole::isa_unset(kind)) {
             auto& w    = type->world();
             auto level = w.mut_hole_level();
-            if (Check::alpha(hole, w.type(level))) return level;
+            if (Check::unify(hole, w.type(level))) return level;
         }
     }
     type->blame("`{}` is not a type", type).bail();
@@ -793,7 +793,7 @@ bool World::is_folded_axis(const Def* type, const Def* index, const Def* size) {
         if (!sigma || sigma->num_ops() != 1) return true;
     }
 
-    if (!Check::alpha(type->arity(), size)) index->blame("index does not fit within arity `{}`", type->arity()).bail();
+    if (!Check::unify(type->arity(), size)) index->blame("index does not fit within arity `{}`", type->arity()).bail();
     return false;
 }
 
@@ -1103,7 +1103,7 @@ const Def* World::match(Defs ops_) {
     const Def* type = nullptr;
     for (size_t i = 0, e = arms.size(); i != e; ++i) {
         auto pi = arms[i]->isa_type<Pi>();
-        if (!Check::alpha(pi->dom(), variant->op(i)))
+        if (!Check::unify(pi->dom(), variant->op(i)))
             arms[i]
                 ->blame("domain type `{}` of match-expression arm does not match variant case `{}`", pi->dom(),
                         variant->op(i))
@@ -1112,7 +1112,7 @@ const Def* World::match(Defs ops_) {
         if (pi->codom()->isa<Bot>()) continue;
         if (!type)
             type = pi->codom();
-        else if (!Check::alpha(type, pi->codom()))
+        else if (!Check::unify(type, pi->codom()))
             arms[i]
                 ->blame("codomain `{}` of match-expression arm differs from `{}` of the preceding arms", pi->codom(),
                         type)

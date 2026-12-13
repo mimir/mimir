@@ -742,7 +742,12 @@ void full(std::ostream& os, Full d) {
                 std::print(os, " => {}", d.op(lam->body(), Prec::Where));
             } else if (auto lam = arm->isa_imm<Lam>()) {
                 if (binds) std::print(os, "{}: {}", fresh_name(d.ctx(), "_"), d.op(dom));
-                std::print(os, " => {}", d.op(lam->body(), Prec::Where));
+                auto body = lam->body();
+                // Like any λ-expression's, the body is a tail.
+                if (has_decl(d.ctx(), body))
+                    std::print(os, " => {}", d.op(body, Prec::Where));
+                else
+                    std::print(os, " => {}", Full(d.ctx(), body, Prec::Where));
             } else {
                 auto x = binds ? fresh_name(d.ctx(), "_") : "()"s;
                 if (binds) std::print(os, "{}: {}", x, d.op(dom));
@@ -1149,8 +1154,9 @@ private:
             printed_deps(def, [&](const Def* op) { schedule_inline(op, ctx_.inlined); });
             return;
         }
+        auto lam = def->isa_imm<Lam>();
         pending_.emplace(def);
-        printed_deps(def, [&](const Def* op) { schedule_(op); });
+        printed_deps(def, [&](const Def* op) { lam&& op == lam->body() ? schedule_tail(op) : schedule_(op); });
         pending_.erase(def);
     }
 

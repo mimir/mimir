@@ -23,7 +23,7 @@ extern fun f (n: Nat): Nat =
 // Late placement: each block sinks into the block that dominates it.
 // CHECK-DAG: "f_{{[0-9]+}}" -> "hi_{{[0-9]+}}" [splines=false]
 // CHECK-DAG: "hi_{{[0-9]+}}" -> "bi_{{[0-9]+}}" [splines=false]
-// CHECK-DAG: "hi_{{[0-9]+}}" -> "xi_{{[0-9]+}}" [splines=false]
+// CHECK-DAG: "hi_{{[0-9]+}}" -> "{{(xi)?}}_{{[0-9]+}}" [splines=false]
 // CHECK-DAG: "bi_{{[0-9]+}}" -> "hj_{{[0-9]+}}" [splines=false]
 // CHECK-DAG: "hj_{{[0-9]+}}" -> "bj_{{[0-9]+}}" [splines=false]
 // CHECK-DAG: "hj_{{[0-9]+}}" -> "xj_{{[0-9]+}}" [splines=false]
@@ -31,7 +31,7 @@ extern fun f (n: Nat): Nat =
 // Loop depths: xi leaves both loops, xj only the inner one.
 // CHECK-DAG: "hi_{{[0-9]+}}" [label=<<b>hi_{{[0-9]+}}</b><br/><i>rec</i><br/><font point-size="8">depth 1</font>>
 // CHECK-DAG: "bi_{{[0-9]+}}" [label=<<b>bi_{{[0-9]+}}</b><br/><font point-size="8">depth 1</font>>
-// CHECK-DAG: "xi_{{[0-9]+}}" [label=<<b>xi_{{[0-9]+}}</b><br/><font point-size="8">depth 0</font>>
+// CHECK-DAG: "{{(xi)?}}_{{[0-9]+}}" [label=<<b>{{(xi)?}}_{{[0-9]+}}</b><br/><font point-size="8">depth 0</font>>
 // CHECK-DAG: "hj_{{[0-9]+}}" [label=<<b>hj_{{[0-9]+}}</b><br/><i>rec</i><br/><font point-size="8">depth 2</font>>
 // CHECK-DAG: "bj_{{[0-9]+}}" [label=<<b>bj_{{[0-9]+}}</b><br/><font point-size="8">depth 2</font>>
 // CHECK-DAG: "xj_{{[0-9]+}}" [label=<<b>xj_{{[0-9]+}}</b><br/><font point-size="8">depth 1</font>>

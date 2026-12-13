@@ -83,28 +83,28 @@ const Def* Hole::tuplefy(nat_t n) {
  */
 
 #ifdef MIM_ENABLE_CHECKS
-template<Check::Mode mode>
-bool Check::fail() {
-    if (mode == C && world().flags().break_on_alpha) fe::breakpoint();
-    return false;
-}
-
-const Def* Check::fail() {
+template<class R>
+R Check::fail() {
     if (world().flags().break_on_alpha) fe::breakpoint();
     return {};
 }
 #endif
 
+bool Check::alpha(const Def* d1, const Def* d2) {
+    return d1 == d2 || Sealer::canon(d1->zonk_mut()) == Sealer::canon(d2->zonk_mut());
+}
+
 const Def* Check::is_uniform(Defs defs) {
     if (defs.empty()) return nullptr;
     auto first = defs.front();
-    auto same  = [first](const Def* def) { return alpha<T>(first, def); };
+    auto canon = Sealer::canon(first->zonk_mut());
+    auto same  = [&](const Def* def) { return def == first || Sealer::canon(def->zonk_mut()) == canon; };
     return std::ranges::all_of(defs.subspan(1), same) ? first : nullptr;
 }
 
 const Def* Check::coerce_(const Def* type, const Def* val) {
     auto val_t = val->unfold_type();
-    if (!val_t) return fail(); // Level has no type, so it is assignable to nothing
+    if (!val_t) return fail<const Def*>(); // Level has no type, so it is assignable to nothing
     auto val_ty = val_t->zonk();
     if (Def::canonical(type) == Def::canonical(val_ty)) return val;
 
@@ -123,14 +123,14 @@ const Def* Check::coerce_(const Def* type, const Def* val) {
     }
 
     if (auto sigma = type->isa<Sigma>()) {
-        if (!alpha_<C>(type->arity(), val_ty->arity())) return fail();
+        if (!unify_(type->arity(), val_ty->arity())) return fail<const Def*>();
 
         size_t a     = sigma->num_ops();
         auto new_ops = DefVec(a, [&](size_t i) { return val->proj(a, i); });
         for (size_t i = 0; i != a; ++i) {
             // A telescope's component only depends on its predecessors, which must have been checked.
             auto new_val = coerce_(w.component(sigma, new_ops, a, i), new_ops[i]);
-            if (!new_val) return fail();
+            if (!new_val) return fail<const Def*>();
             new_ops[i] = new_val;
         }
         return w.tuple(new_ops);
@@ -145,19 +145,19 @@ const Def* Check::coerce_(const Def* type, const Def* val) {
             auto n       = sigma->num_ops();
             auto new_ops = DefVec(n);
             for (size_t i = 0; i != n; ++i)
-                if (!(new_ops[i] = coerce_(type, tuple->proj(n, i)))) return fail();
+                if (!(new_ops[i] = coerce_(type, tuple->proj(n, i)))) return fail<const Def*>();
             return w.extract(w.tuple(new_ops), extract->index());
         }
     }
 
     auto num_deferred = deferred_.size();
-    if (alpha_<C>(type, val_ty)) return val;
+    if (unify_(type, val_ty)) return val;
     // Ex falso: a value of the empty type is dead code, e.g. an extract with an `Idx 0` index.
     if (auto bot = val_ty->isa<Bot>(); bot && bot->type()->isa<Type>()) {
         deferred_.resize(num_deferred);
         return val;
     }
-    return fail();
+    return fail<const Def*>();
 }
 
 bool Check::pair(const Def* d1, const Def* d2) {
@@ -181,8 +181,7 @@ std::pair<Check::Binders::iterator, bool> Check::bind(Def* mut, const Def* d) {
     auto res = binders_.emplace(mut, d);
     if (res.second) {
         // A new binding may change how bound Var%s compare, so positive memo entries may become invalid.
-        for (auto& memo : memo_)
-            memo.clear();
+        memo_.clear();
         // A Var that has never been created cannot occur in any Def.
         if (auto var = mut->has_var()) bound_ = world().vars().insert(bound_, var);
     }
@@ -207,27 +206,25 @@ static Hole* isa_flex_rank(const Def* def) {
     return nullptr;
 }
 
-// These may be α-equivalent to a Def with a different Node or Def::flags(); see alpha_impl_.
+// These may be α-equivalent to a Def with a different Node or Def::flags(); see unify_impl_.
 static bool is_flex(const Def* def) {
     auto n = def->node();
     return n == Node::Hole || Prod::isa_node(n) || Seq::isa_node(n);
 }
 
-template<Check::Mode mode>
-std::optional<bool> Check::try_alpha_(const Def* d1, const Def* d2) {
+std::optional<bool> Check::try_unify_(const Def* d1, const Def* d2) {
     // Pointer equality decides the matter, unless a free Var of an immutable is bound on one side only: λx.x vs λz.x.
     if (d1 == d2 && (d1->isa_mut() || bound_.empty() || !d1->has_free_vars_in(bound_))) return true;
 
     // Only a ground Def is stable under Def::zonk_mut, which rewires mutables in place and unifies Hole%s.
     if ((d1->node() != d2->node() || d1->flags() != d2->flags()) && d1->is_ground() && d2->is_ground() && !is_flex(d1)
         && !is_flex(d2))
-        return fail<mode>();
+        return fail();
 
     return {};
 }
 
-template<Check::Mode mode>
-bool Check::alpha_(const Def* d1, const Def* d2) {
+bool Check::unify_(const Def* d1, const Def* d2) {
     // A Var and its binder may have been forwarded since a Def that mentions them was built.
     d1 = Sealer::canon(d1);
     d2 = Sealer::canon(d2);
@@ -235,37 +232,32 @@ bool Check::alpha_(const Def* d1, const Def* d2) {
     if (auto& sealer = world().sealer();
         sealer.is_settled(d1) && sealer.is_settled(d2)
         && (bound_.empty() || (!d1->has_free_vars_in(bound_) && !d2->has_free_vars_in(bound_))))
-        return d1 == d2 || fail<mode>();
-    if (auto res = try_alpha_<mode>(d1, d2)) return *res;
+        return d1 == d2 || fail();
+    if (auto res = try_unify_(d1, d2)) return *res;
 
-    auto& memo = memo_[mode];
-    auto key   = memo_key(d1, d2);
-    if (memo.contains(key)) return true;
-    if (!alpha_impl_<mode>(d1, d2)) return false;
-    memo.emplace(key);
+    auto key = memo_key(d1, d2);
+    if (memo_.contains(key)) return true;
+    if (!unify_impl_(d1, d2)) return false;
+    memo_.emplace(key);
     return true;
 }
 
-template<Check::Mode mode>
-bool Check::alpha_impl_(const Def* d1, const Def* d2) {
+bool Check::unify_impl_(const Def* d1, const Def* d2) {
     for (bool todo = true; todo;) {
         // below we check type and arity which may in turn open up more opportunities for zonking
         todo = false;
         d1   = d1->zonk_mut();
         d2   = d2->zonk_mut();
 
-        if (auto res = try_alpha_<mode>(d1, d2); res.has_value()) return *res;
+        if (auto res = try_unify_(d1, d2); res.has_value()) return *res;
 
         auto h1 = d1->isa_mut<Hole>();
         auto h2 = d2->isa_mut<Hole>();
 
-        if constexpr (mode == C) {
-            if (h1) return check(h1, d2);
-            if (h2) return check(h2, d1);
-        } else if (h1 || h2) // mode == Test and h1 or h2 is an unresolved Hole
-            return fail<T>();
+        if (h1) return check(h1, d2);
+        if (h2) return check(h2, d1);
 
-        if (!d1->is_set() || !d2->is_set()) return fail<mode>();
+        if (!d1->is_set() || !d2->is_set()) return fail();
 
         auto mut1 = d1->isa_mut();
         auto mut2 = d2->isa_mut();
@@ -285,25 +277,23 @@ bool Check::alpha_impl_(const Def* d1, const Def* d2) {
 
         auto t1 = d1->type();
         auto t2 = d2->type();
-        if (t1 && t2 && !alpha_<mode>(t1, t2)) return fail<mode>();
+        if (t1 && t2 && !unify_(t1, t2)) return fail();
 
         // Def::arity of a flex-rank Seq is its first extent, which needs the rank pinned down first.
-        if constexpr (mode == C) {
-            // Only a statically known rank on the *other* side pins it down; two dynamic ranks unify
-            // their shapes structurally further below.
-            if (auto rank = isa_flex_rank(d1); rank && known_rank(d2)) {
-                if (!check_rank(d1->as<Seq>(), rank, d2)) return fail<C>();
-                todo = true;
-                continue;
-            }
-            if (auto rank = isa_flex_rank(d2); rank && known_rank(d1)) {
-                if (!check_rank(d2->as<Seq>(), rank, d1)) return fail<C>();
-                todo = true;
-                continue;
-            }
+        // Only a statically known rank on the *other* side pins it down; two dynamic ranks unify
+        // their shapes structurally further below.
+        if (auto rank = isa_flex_rank(d1); rank && known_rank(d2)) {
+            if (!check_rank(d1->as<Seq>(), rank, d2)) return fail();
+            todo = true;
+            continue;
+        }
+        if (auto rank = isa_flex_rank(d2); rank && known_rank(d1)) {
+            if (!check_rank(d2->as<Seq>(), rank, d1)) return fail();
+            todo = true;
+            continue;
         }
 
-        if (!alpha_<mode>(d1->arity(), d2->arity())) return fail<mode>();
+        if (!unify_(d1->arity(), d2->arity())) return fail();
 
         auto new_d1 = d1->zonk_mut();
         auto new_d2 = d2->zonk_mut();
@@ -317,45 +307,41 @@ bool Check::alpha_impl_(const Def* d1, const Def* d2) {
     auto seq1 = d1->isa<Seq>();
     auto seq2 = d2->isa<Seq>();
 
-    if constexpr (mode == C) {
-        if (auto lmax = d1->isa<LMax>()) return check(lmax, d2);
-        if (auto lmax = d2->isa<LMax>()) return check(lmax, d1);
-        if (auto inc = d1->isa<LSucc>()) return check(inc, d2);
-        if (auto inc = d2->isa<LSucc>()) return check(inc, d1);
+    if (auto lmax = d1->isa<LMax>()) return check(lmax, d2);
+    if (auto lmax = d2->isa<LMax>()) return check(lmax, d1);
+    if (auto inc = d1->isa<LSucc>()) return check(inc, d2);
+    if (auto inc = d2->isa<LSucc>()) return check(inc, d1);
 
-        if (seq1 && !seq1->shape().is_fused() && seq1->arity() == world().lit_nat_1() && !seq2) return check1(seq1, d2);
-        if (seq2 && !seq2->shape().is_fused() && seq2->arity() == world().lit_nat_1() && !seq1) return check1(seq2, d1);
+    if (seq1 && !seq1->shape().is_fused() && seq1->arity() == world().lit_nat_1() && !seq2) return check1(seq1, d2);
+    if (seq2 && !seq2->shape().is_fused() && seq2->arity() == world().lit_nat_1() && !seq1) return check1(seq2, d1);
 
-        if (seq1 && seq2) {
-            if (auto mut_seq = seq1->isa_mut<Seq>(); mut_seq && seq2->isa_imm()) return check(mut_seq, seq2);
-            if (auto mut_seq = seq2->isa_mut<Seq>(); mut_seq && seq1->isa_imm()) return check(mut_seq, seq1);
-        }
+    if (seq1 && seq2) {
+        if (auto mut_seq = seq1->isa_mut<Seq>(); mut_seq && seq2->isa_imm()) return check(mut_seq, seq2);
+        if (auto mut_seq = seq2->isa_mut<Seq>(); mut_seq && seq1->isa_imm()) return check(mut_seq, seq1);
     }
 
-    if (auto prod = d1->isa<Prod>()) return check<mode>(prod, d2);
-    if (auto prod = d2->isa<Prod>()) return check<mode>(prod, d1);
-    if (seq1 && seq2) return check<mode>(seq1, seq2);
+    if (auto prod = d1->isa<Prod>()) return check(prod, d2);
+    if (auto prod = d2->isa<Prod>()) return check(prod, d1);
+    if (seq1 && seq2) return check(seq1, seq2);
 
-    if (d1->node() != d2->node() || d1->flags() != d2->flags()) return fail<mode>();
+    if (d1->node() != d2->node() || d1->flags() != d2->flags()) return fail();
 
     if (auto var1 = d1->isa<Var>()) {
         auto var2 = d2->as<Var>();
         if (binders_.contains(var1->binder()) || binders_.contains(var2->binder()))
-            return is_paired(var1->binder(), var2->binder()) || fail<mode>();
-        // both var1 and var2 are free: OK, when they are the same or in Check mode
-        return Def::canonical(var1) == Def::canonical(var2) || mode == C;
+            return is_paired(var1->binder(), var2->binder()) || fail();
+        return true; // two free Var%s unify
     }
 
     for (size_t i = 0, e = d1->num_ops(); i != e; ++i)
-        if (!alpha_<mode>(d1->op(i), d2->op(i))) return fail<mode>();
+        if (!unify_(d1->op(i), d2->op(i))) return fail();
     return true;
 }
 
-template<Check::Mode mode>
 bool Check::check(const Prod* prod, const Def* def) {
     size_t a = prod->num_ops();
     for (size_t i = 0; i != a; ++i)
-        if (!alpha_<mode>(prod->op(i), def->proj(a, i))) return fail<mode>();
+        if (!unify_(prod->op(i), def->proj(a, i))) return fail();
     return true;
 }
 
@@ -379,32 +365,31 @@ bool Check::check(Hole* hole, const Def* def) {
         if (auto new_def = coerce_(hole->type(), def))
             def = new_def;
         else
-            return fail<C>();
+            return fail();
     }
     return hole->set(def), true;
 }
 
-// alpha(«?s; body», «e₀, …, e_{r-1}; def»): the fused shape spells out every axis, so the rank follows from
+// unify(«?s; body», «e₀, …, e_{r-1}; def»): the fused shape spells out every axis, so the rank follows from
 // what `body` still claims - all of them while it is unknown, all but its own while it is a Seq itself.
 bool Check::check_rank(const Seq* seq, Hole* rank, const Def* def) {
     auto r = known_rank(def);
-    if (!r) return fail<C>();
+    if (!r) return fail();
 
     auto n    = *r;
     auto body = seq->body()->zonk_mut();
     if (!Hole::isa_unset(body))
         if (auto bseq = body->isa<Seq>())
             if (auto q = bseq->shape().rank(); q && *q <= *r) n = *r - *q;
-    if (n == 0) return fail<C>();
+    if (n == 0) return fail();
 
     rank->set(world().lit_nat(n));
     Hole::isa_unset(seq->shape()->zonk_mut())->tuplefy(n);
     return true;
 }
 
-// alpha(«s₁; b₁», «s₂; b₂»): the two shapes may fuse a different number of axes, so compare the leading
+// unify(«s₁; b₁», «s₂; b₂»): the two shapes may fuse a different number of axes, so compare the leading
 // ones they share and the remainders - `«2, 3; T»` against `«2; X»` binds `X` to `«3; T»`.
-template<Check::Mode mode>
 bool Check::check(const Seq* seq1, const Seq* seq2) {
     auto r1 = seq1->shape().rank();
     auto r2 = seq2->shape().rank();
@@ -412,19 +397,19 @@ bool Check::check(const Seq* seq1, const Seq* seq2) {
         auto k     = std::min(*r1, *r2);
         auto rest1 = world().drop(seq1, k);
         auto rest2 = world().drop(seq2, k);
-        if (!rest1 || !rest2) return fail<mode>();
+        if (!rest1 || !rest2) return fail();
         for (size_t i = 0; i != k; ++i)
-            if (!alpha_<mode>(seq1->shape()[i], seq2->shape()[i])) return fail<mode>();
-        return alpha_<mode>(rest1, rest2);
+            if (!unify_(seq1->shape()[i], seq2->shape()[i])) return fail();
+        return unify_(rest1, rest2);
     }
 
-    return alpha_<mode>(*seq1->shape(), *seq2->shape()) && alpha_<mode>(seq1->body(), seq2->body());
+    return unify_(*seq1->shape(), *seq2->shape()) && unify_(seq1->body(), seq2->body());
 }
 
-// alpha(«1; body», def) -> alpha(body, def);
+// unify(«1; body», def) -> unify(body, def);
 bool Check::check1(const Seq* seq, const Def* def) {
     auto body = seq->reduce(world().lit_idx_1_0()); // try to get rid of var inside of body
-    if (!alpha_<C>(body, def)) return fail<C>();
+    if (!unify_(body, def)) return fail();
     if (auto mut_seq = seq->isa_mut<Seq>()) mut_seq->set(world().lit_nat_1(), body->zonk());
     return true;
 }
@@ -437,10 +422,10 @@ bool Check::check(Seq* mut_seq, const Seq* imm_seq) {
     auto r    = mut_seq->shape().rank();
     auto rest = r ? world().drop(imm_seq, *r) : nullptr;
 
-    if (!rest) return fail<C>();
+    if (!rest) return fail();
 
     auto mut_body = mut_seq->reduce(world().top(world().type_indices(mut_seq->shape())));
-    if (!alpha_<C>(mut_body, rest)) return fail<C>();
+    if (!unify_(mut_body, rest)) return fail();
 
     mut_seq->set(*mut_seq->shape(), mut_body->zonk());
     return true;
@@ -457,10 +442,10 @@ bool Check::check(const LMax* lmax, const Def* def) {
             else
                 xs.emplace_back(op);
 
-        if (c > *l) return fail<C>();
+        if (c > *l) return fail();
         if (*l == 0 || (c < *l && xs.size() == 1)) {
             for (auto x : xs)
-                if (!alpha_<C>(x, def)) return fail<C>();
+                if (!unify_(x, def)) return fail();
             return true;
         }
     }
@@ -472,24 +457,19 @@ bool Check::check(const LMax* lmax, const Def* def) {
 // `x + k = l` determines `x = l - k`; with `l = y + j` the smaller offset cancels.
 bool Check::check(const LSucc* inc, const Def* def) {
     auto k = inc->offset();
-    if (auto l = Lit::isa<level_t>(def)) return *l >= k && alpha_<C>(inc->op(), world().lit_level(*l - k));
+    if (auto l = Lit::isa<level_t>(def)) return *l >= k && unify_(inc->op(), world().lit_level(*l - k));
     if (auto other = def->isa<LSucc>()) {
         auto j = other->offset();
-        return j >= k ? alpha_<C>(inc->op(), world().lsucc(other->op(), j - k))
-                      : alpha_<C>(world().lsucc(inc->op(), k - j), other->op());
+        return j >= k ? unify_(inc->op(), world().lsucc(other->op(), j - k))
+                      : unify_(world().lsucc(inc->op(), k - j), other->op());
     }
-    return fail<C>();
+    return fail();
 }
 
 void Check::commit() {
     for (auto [lmax, level] : deferred_)
         world().postpone(lmax, level);
 }
-
-#ifndef DOXYGEN
-template bool Check::alpha_<Check::C>(const Def*, const Def*);
-template bool Check::alpha_<Check::T>(const Def*, const Def*);
-#endif
 
 /*
  * infer
@@ -566,32 +546,32 @@ const Def* Def::check() {
         case MutNode::Pi: {
             auto pi = as<Pi>();
             auto t  = Pi::infer(pi->dom(), pi->codom());
-            if (!pending && !Check::alpha(t, type()))
+            if (!pending && !Check::unify(t, type()))
                 type()->blame("declared sort of function type does not match inferred sort `{}`", t).bail();
             return t;
         }
         case MutNode::Arr: {
             auto t = as<Arr>()->body()->unfold_type();
-            if (!pending && !Check::alpha(t, type()))
+            if (!pending && !Check::unify(t, type()))
                 type()->blame("declared sort of array does not match inferred sort `{}`", t).bail();
             return t;
         }
         case MutNode::Sigma: {
             auto t = Sigma::infer(w, ops());
-            if (pending || Check::alpha(t, type())) return t; // TODO HACK
+            if (pending || Check::unify(t, type())) return t; // TODO HACK
             w.log().w("expected type {} for {} but keeping the declared {} due to clos-conv bugs", t, this, type());
             return type();
         }
         case MutNode::Variant: {
             auto t = Variant::infer(w, ops());
-            if (!Check::alpha(t, type()))
+            if (!Check::unify(t, type()))
                 type()->blame("declared sort of variant does not match inferred sort `{}`", t).bail();
             return t;
         }
         case MutNode::Rho: {
             auto rho = as<Rho>();
             auto t   = Rho::infer(rho->dom(), rho->codom());
-            if (!pending && !Check::alpha(t, type()))
+            if (!pending && !Check::unify(t, type()))
                 type()->blame("declared sort of rule type does not match inferred sort `{}`", t).bail();
             return t;
         }

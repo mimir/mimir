@@ -30,4 +30,4 @@ extern lam _compile(): compile.Phase = compile.adce;
 // CHECK-DAG: con head ({{[[:alnum:]_]+}}: Nat) =
 // CHECK-DAG: con next ({{[[:alnum:]_]+}}: Nat) =
 // CHECK-DAG: con back ({{[[:alnum:]_]+}}: Nat) =
-// CHECK-DAG: con unknown (_: Nat) =
+// CHECK-DAG: cn (_: Nat) = return u

@@ -48,10 +48,10 @@ TEST_CASE("Tensor: nominal indices survive normalization and rewriting") {
     CHECK(empty->key() == scalar->key());
     CHECK(empty->key() == matrix->key());
     CHECK(empty == make(1, w.lit_nat(0), w.type_i32()));
-    CHECK(!Check::alpha(empty, other));
-    CHECK(!Check::alpha(scalar, singleton));
-    CHECK(!Check::alpha(row, matrix));
-    CHECK(!Check::alpha(scalar, w.type_i32()));
+    CHECK(!Check::unify(empty, other));
+    CHECK(!Check::unify(scalar, singleton));
+    CHECK(!Check::unify(row, matrix));
+    CHECK(!Check::unify(scalar, w.type_i32()));
     CHECK(empty->type() == w.type());
 
     auto witness     = empty->op()->proj(2, 0)->as<Single>()->op();

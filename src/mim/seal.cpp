@@ -234,8 +234,7 @@ void Sealer::close(u32 group) {
 }
 
 bool Sealer::is_eager(Def* mut) const {
-    // Two identical blocks of one function must stay apart, or a branch target gets several predecessors.
-    if (is_unique(mut) || (mut->isa<Lam>() && Pi::isa_cn(mut->type()))) return false;
+    if (is_unique(mut)) return false;
     auto i = open_.find(mut);
     return i != open_.end() && i->second.complete;
 }
@@ -304,6 +303,8 @@ void Sealer::eager(Def* mut) {
         Defs(root.data(), root.size()), [&](Def* cur) { return succs[cur]; },
         [&](fe::Vector<Def*>& scc) {
             if (std::ranges::any_of(scc, [this](Def* m) { return !open_.contains(m); })) return;
+            // A canon that found no twin stays open for a binder whose Var it uses, but needs no second look.
+            if (std::ranges::all_of(scc, [this](Def* m) { return eager_.contains(m); })) return;
             for (auto m : hash_cons(scc)) {
                 open_.erase(m);
                 m->sealed_ = true;
@@ -516,7 +517,9 @@ bool Sealer::dedup(const fe::Vector<Def*>& scc) {
     for (auto mut : scc)
         h += hashes_.emplace_back(hash_body(mut));
 
-    auto [i, _] = canon_heads_.emplace(h, None);
+    // A chain per SCC hash and member hash, since only a member that hashes like scc.front() can be its twin.
+    auto head   = [h](size_t member) { return fe::hash_combine(h, member); };
+    auto [i, _] = canon_heads_.emplace(head(hashes_.front()), None);
     for (auto c = i->second; c != None; c = canons_[c].next) {
         if (is_member(canons_[c].mut)) continue;
         if (canons_[c].hash != hashes_.front() || !iso_scc(scc.front(), canons_[c])) continue;
@@ -545,8 +548,9 @@ bool Sealer::dedup(const fe::Vector<Def*>& scc) {
 
     auto id = scc.size() == 1 ? None : num_sccs_++;
     for (size_t j = 0, e = scc.size(); j != e; ++j) {
-        canons_.emplace_back(Canon{hashes_[j], scc[j], id, i->second});
-        i->second = u32(canons_.size() - 1);
+        auto& next = canon_heads_.emplace(head(hashes_[j]), None).first->second;
+        canons_.emplace_back(Canon{hashes_[j], scc[j], id, next});
+        next = u32(canons_.size() - 1);
         if (id != None) scc_members_.emplace(scc_member(scc[j], id));
     }
     return false;

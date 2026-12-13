@@ -250,10 +250,10 @@ TEST_CASE("Check: alpha") {
         auto l_1 = w.lam(pi, false, w.lit_nat_1());
 
         auto check = [](const Def* l1, const Def* l2, bool infer_res, bool non_infer_res) {
-            CHECK(Check::alpha(l1, l2) == infer_res);
-            CHECK(Check::alpha(l2, l1) == infer_res);
-            CHECK(Check::test_alpha(l1, l2) == non_infer_res);
-            CHECK(Check::test_alpha(l2, l1) == non_infer_res);
+            CHECK(Check::unify(l1, l2) == infer_res);
+            CHECK(Check::unify(l2, l1) == infer_res);
+            CHECK(Check::alpha(l1, l2) == non_infer_res);
+            CHECK(Check::alpha(l2, l1) == non_infer_res);
         };
 
         // λx.x and λy.y merge, and so do their Vars x and y.
@@ -312,8 +312,8 @@ TEST_CASE("Check: alpha") {
         l1->set(false, h);
         auto l2 = w.mut_lam(dep)->set(false, h);
 
-        CHECK(Check::alpha(l1, l2));
-        CHECK(Check::test_alpha(l1, l2));
+        CHECK(Check::unify(l1, l2));
+        CHECK_FALSE(Check::alpha(l1, l2)); // neither is settled while the Hole is open
     }
 }
 

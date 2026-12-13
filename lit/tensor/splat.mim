@@ -2,7 +2,7 @@
 
 // Static and symbolic splats become buffer fills, including singleton tensors.
 // CHECK-LABEL: extern fun splat_dynamic {n: Nat}
-// CHECK: return value;
+// CHECK: = return value
 // CHECK-LABEL: extern fun splat_physical_rank0
 // CHECK: buffer.lit (0, (), I32)
 // CHECK-LABEL: extern fun splat_static

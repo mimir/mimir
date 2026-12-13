@@ -137,6 +137,7 @@ const Def* Legalize::split(const Def* cond, const Def* ff, const Def* tt, const 
         // Each edge gets its own wrapper, so no critical edge arises.
         auto wrap = [&](const Def* f) {
             auto eta = w.mut_lam(f->type()->as<Pi>());
+            w.sealer().keep(eta);
             return eta->set(false, w.app<false>(f, eta->var()));
         };
         if (bit2.id() == core::bit2::or_) {

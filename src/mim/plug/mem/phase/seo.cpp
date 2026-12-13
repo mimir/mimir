@@ -568,6 +568,8 @@ const Def* SEO::rewrite_imm_App(const App* old_app) {
         }
     } else {
         auto old_lam = old_app->callee()->isa_mut<Lam>();
+        // A rebuilt Lam without Var may already be immutable in the new world.
+        if (auto abstr = lattice(old_app->callee()); !old_lam && abstr) old_lam = abstr->isa_mut<Lam>();
         if (!old_lam) {
             // The callee may fold to a rebuilt lam in the new world only,
             // e.g. a branch `(f, t)#cond` whose cond becomes constant after GVN merged vars.

@@ -16,6 +16,6 @@ extern con foo (m: mem.M 0, c d: Bool, return: Cn [mem.M 0, Nat]) =
     (k1, j)#d 0;
 
 // CHECK-NOT: eta_
-// CHECK-DAG: con a ()
-// CHECK-DAG: con b ()
+// CHECK-DAG: cn () = return{{[[:alnum:]_]*}} (m, 1)
+// CHECK-DAG: cn () = return{{[[:alnum:]_]*}} (m, 2)
 // CHECK-NOT: eta_

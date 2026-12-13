@@ -16,4 +16,4 @@ extern lam _compile (): compile.Phase = compile.phases ff (compile.cleanup, mem.
 // CHECK-NOT: mem.load
 // CHECK: let [[L:_[0-9]+]] = mem.load
 // CHECK-NOT: mem.load
-// CHECK: (e, t)#c [[L]]#ff;
+// CHECK: (cn (_: core.M 0) = {{.*}}, cn (_: core.M 0) = {{.*}})#c [[L]]#ff;

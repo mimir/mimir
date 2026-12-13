@@ -32,7 +32,7 @@ public:
     bool operator()(const Def* def) {
         note_    = std::format("{}", def);
         auto got = parse(std::format("{}let _rt = {};", prelude_, note_));
-        if (!got || !Check::test_alpha(def, got)) {
+        if (!got || !Check::alpha(def, got)) {
             note_ += std::format("   -->   {}", got);
             return false;
         }
@@ -340,7 +340,7 @@ TEST_CASE("dump: scope") {
         auto got = parse(dump(def, Def::Dump::Scope));
         REQUIRE(got.size() == 1);
         // Check::Mode::T tells even two parses of the same `rec` apart.
-        CHECK_MESSAGE(Check::alpha(def, got.begin()->second), std::string(name));
+        CHECK_MESSAGE(Check::unify(def, got.begin()->second), std::string(name));
     }
 }
 
