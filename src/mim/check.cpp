@@ -329,7 +329,7 @@ bool Check::unify_impl_(const Def* d1, const Def* d2) {
         auto var2 = d2->as<Var>();
         if (binders_.contains(var1->binder()) || binders_.contains(var2->binder()))
             return is_paired(var1->binder(), var2->binder()) || fail();
-        return true; // two free Var%s unify
+        return Def::canonical(var1) == Def::canonical(var2) || fail();
     }
 
     for (size_t i = 0, e = d1->num_ops(); i != e; ++i)
@@ -359,6 +359,8 @@ static const Def* drop_self(Hole* hole, const Def* def) {
 // A Hole may only be solved with a Def its type accepts; this is what pins `r` down in `s: «r; Nat»`.
 bool Check::check(Hole* hole, const Def* def) {
     def = drop_self(hole, def);
+    // A paired binder's Var would escape into the other side.
+    if (def->has_free_vars_in(bound_) || (def->type() && def->type()->has_free_vars_in(bound_))) return fail();
 
     if (def->unfold_type()) { // Level has no type and is assignable to nothing
         if (auto new_def = coerce_(hole->type(), def))

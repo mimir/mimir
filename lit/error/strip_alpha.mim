@@ -1,0 +1,10 @@
+// RUN: (! %mim %s -o - 2>&1) | %FileCheck %s
+import compile;
+plugin opt;
+plugin refly;
+
+// `n` is not settled while its body is built, so only `refly.strip_repl` decides the assertion.
+extern fun main (n: Nat): Nat = return (refly.alpha.e (n, 0));
+extern lam _compile (): compile.Phase = compile.named "refly.strip_repl";
+
+// CHECK: error: 'n' and '0' not alpha-equivalent

@@ -302,18 +302,36 @@ TEST_CASE("Check: alpha and unify") {
         check(l_1, l_1, true, true);
     }
 
-    SUBCASE("a shared Hole under a binder") {
+    SUBCASE("Holes under paired binders") {
         auto nat = w.type_nat();
         auto dep = w.mut_pi(w.type())->set_dom(nat);
         dep->set_codom(w.type_idx(dep->var())); // Π x: Nat. Idx x
 
         auto l1 = w.mut_lam(dep);
-        auto h  = w.mut_hole(w.type_idx(l1->var())); // unset Hole whose *type* mentions l1's Var
-        l1->set(false, h);
-        auto l2 = w.mut_lam(dep)->set(false, h);
+        auto l2 = w.mut_lam(dep);
+        l1->set(false, w.mut_hole(w.type_idx(l1->var()))); // unset Hole whose *type* mentions l1's Var
+        l2->set(false, w.mut_hole(w.type_idx(l2->var())));
 
-        CHECK(Check::unify(l1, l2));
+        CHECK_FALSE(Check::unify(l1, l2)); // either solution would mention the other Lam's Var
         CHECK_FALSE(Check::alpha(l1, l2)); // neither is settled while the Hole is open
+    }
+
+    SUBCASE("a Hole solution must not capture a paired Var") {
+        auto l1 = w.mut_lam(w.type_nat(), w.type_nat());
+        auto l2 = w.mut_lam(w.type_nat(), w.type_nat());
+        l1->set(false, w.mut_hole(w.type_nat()));
+        l2->set(false, l2->var());
+
+        CHECK_FALSE(Check::unify(l1, l2));
+        CHECK(Hole::isa_unset(l1->body()));
+    }
+
+    SUBCASE("distinct free Vars") {
+        auto l1 = w.mut_lam(w.type_nat(), w.type_nat());
+        auto l2 = w.mut_lam(w.type_nat(), w.type_nat());
+
+        CHECK(Check::unify(l1->var(), l1->var()));
+        CHECK_FALSE(Check::unify(l1->var(), l2->var()));
     }
 }
 

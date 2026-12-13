@@ -45,7 +45,7 @@ extern lam _compile (): compile.Phase =
         compile.dispatch_normalize,
         compile.ret_wrap,
         compile.named "mem.alloc2malloc_repl",
-        compile.named "refly.remove_dbg_repl",
+        compile.named "refly.strip_repl",
         compile.named "ll.emit",
     );
 

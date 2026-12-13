@@ -1,0 +1,11 @@
+// RUN: %mim %s -o - | %FileCheck %s
+import compile;
+plugin opt;
+plugin refly;
+
+// `n` is not settled while its body is built, so only `refly.strip_repl` decides the assertion.
+extern fun main (n: Nat): Nat = return (refly.alpha.ne (n, 0));
+extern lam _compile (): compile.Phase = compile.named "refly.strip_repl";
+
+// CHECK-NOT: refly.alpha
+// CHECK: return n

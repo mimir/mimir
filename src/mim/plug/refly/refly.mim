@@ -52,7 +52,7 @@ axm gid: {T: *} → T → Nat, normalize_gid;
 ///
 /// - `tmp`: Prints debug information of a given expression at construction time and vanishes afterwards.
 /// - `perm`: Permanently debugs at every construction.
-///   Gets removed at codegen preparation by `refly.remove_dbg_repl`.
+///   Gets removed at codegen preparation by `refly.strip_repl`.
 ///
 /// The first argument of `dbg` is a log level; these lets name them.
 ///
@@ -75,6 +75,7 @@ axm struc.(ne, e): {T: *} → [T, T] → T, normalize_struc;
 /// ### alpha
 ///
 /// Asserts α-equivalence (`e`) or α-inequivalence (`ne`) of both arguments.
+/// It stays put while an argument is not settled yet; `refly.strip_repl` reports it if it never is.
 ///
 axm alpha.(ne, e): {T: *} → [T, T] → T, normalize_alpha;
 ///
@@ -92,8 +93,9 @@ axm check: {T: *} → {n: Nat} → [Bool, T, «n; I8»] → T, normalize_check;
 ///
 /// ## Phases
 ///
-/// ### remove_dbg_repl
+/// ### strip_repl
 ///
-/// Removes the permanent `refly.dbg` markers for code generation.
+/// Removes the permanent `refly.dbg` markers and the `refly.alpha` assertions for code generation.
+/// An assertion whose operands are still not settled by then is an error.
 ///
-axm remove_dbg_repl: compile.Phase;
+axm strip_repl: compile.Phase;
