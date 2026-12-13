@@ -338,41 +338,6 @@ const Def* VarRewriter::rewrite_mut(Def* mut) {
 }
 
 /*
- * Zonker
- */
-
-const Def* Zonker::lookup(const Def* old_def) {
-    // Holes only ever get set, so a cached result goes stale once a Hole within it got set since.
-    // A self-map is a fixpoint, though: e.g. `binder#i` keeps a set Hole in its type until the binder is rewired.
-    if (auto new_def = fe::lookup(old2new(), old_def);
-        new_def && (new_def == old_def || new_def->isa_mut() || !new_def->needs_zonk()))
-        return new_def;
-    return nullptr;
-}
-
-const Def* Zonker::rewrite(const Def* def) {
-    if (def->isa_mut<Hole>()) def = def->find();
-
-    return def->needs_zonk() ? Rewriter::rewrite(def) : def;
-}
-
-const Def* Zonker::rewire_mut(Def* mut) {
-    map(mut, mut);
-
-    auto old_type = mut->type();
-    auto old_ops  = DefVec(mut->ops().begin(), mut->ops().end());
-
-    mut->unset()->set_type(rewrite(old_type));
-
-    for (size_t i = 0, e = mut->num_ops(); i != e; ++i)
-        mut->set(i, rewrite(old_ops[i]));
-
-    if (auto new_imm = mut->immutabilize()) return map(mut, new_imm);
-
-    return mut;
-}
-
-/*
  * Importer
  */
 

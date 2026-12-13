@@ -10,7 +10,7 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   Use it for scope questions instead of hand-rolled visibility checks.
 - A *failing* `Checker::alpha` is load-bearing: its first act is `zonk_mut()`, which rewires mutables in place.
   Only a ground `Def` (`Def::is_ground()`) may be rejected early.
-- `Zonker::lookup` hits iff `new == old || new->isa_mut() || !new->needs_zonk()`; dropping the `new == old` clause made `hlo` 3.7× slower.
+- `Sealer::canon` returns a Def that is not stale before it builds a `Canonicalizer`; without that, `hlo` took 25% more instructions.
 - `Nest` computes everything eagerly in its ctor; don't reintroduce lazy or `mutable` caches.
 - `Nest::Place::Late` sinks each mutable to the least common ancestor of its users already in `populate`; the late tree is the dominator tree of the reference graph, so `Nest::lca` is a plain tree walk and there is no separate dominance.
   Its `loop_depth` counts the natural loops (or sibling SCCs) that contain a Node, so a loop exit below its header is not inside the loop; the early `loop_depth` only counts recursive ancestors.
@@ -24,12 +24,14 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   This keeps the door open for hash-consing mutables; a phase rewrites with `RWPhase`, and a per-function step builds a new version (see `plug/mach/AGENTS.md`).
   The `Sealer` (`seal.h`) groups unsealed mutables that reference each other and, once each member `Def::is_complete()` (set, no dep with a Hole), seals the group SCC by SCC; Debug builds assert that a `Def::is_sealed()` mutable stays final.
   The frontend seals eagerly; it keeps field and constructor names per `Def::canonical` and moves them onto a representative once sealing forwards a type (`Emitter::forward_names`).
-  Only zonking (`Zonker::rewire_mut`, `Check::check(Seq*, …)`) and hole rewriting in `LamDecl::emit_body` still mutate in place, all before sealing; don't add more.
+  Only zonking (`Def::zonk_mut`, `Check::check(Seq*, …)`) and hole rewriting in `LamDecl::emit_body` still mutate in place, all before sealing; don't add more.
   `Sealer::seal_extern` declares a never-set mutable final: an `extern` declaration without body, and every copy `rewrite_stub` makes of an unset mutable.
   A dep with a Hole, even a solved one, keeps its group unsealed until zonking rewires it in place, which `Check::alpha` and `Check::unify` do on demand.
-  Making solved Holes transparent to the Sealer was tried: sealed mutables then miss the in-place zonk and its `Zonker` map, which broke `tensor` type checks and ran `mem/seo/lea_arr_big.mim` out of memory.
+  A solved Hole forwards to its solution like a sealed twin (`Sealer::forward`), so `Def::zonk` is `Sealer::canon` and `Def::set` substitutes solved Holes in its ops.
+  Zonking hence also forwards to twins and their Vars: test a zonked Def against `Def::canonical` of a Var, as `World::fuse` does.
 - The `Sealer` counts a Var as a reference to its binder, so an SCC is closed under the binders of its free Vars and a lower SCC is an atom.
   Each sealed SCC of type formers is hash-consed (`Sealer::dedup`): an α-invariant hash, confirmed by an isomorphism check, forwards its members and their Vars to an earlier twin via `Def::find`; externals, annexes, and unset mutables are skipped.
+  Each member of a larger SCC is also a canon on its own, since a lone mutable that reaches the other members from outside is its twin (`List (Rose Nat)` in `lit/nom_sugar.mim`).
   Once complete, a mutable is hash-consed right away (`Sealer::eager`) together with the unsealed, complete mutables it reaches, without waiting for the rest of its group: a dependent type like `«i: n; Ts#i»` inside a Lam under construction would otherwise stay unsealed, and every check while building the body would compare two open copies.
   There, a Var of a Lam or of an incomplete binder is an atom, since neither refers back by an op; an op that reaches an incomplete mutable blocks, and the blocked one retries once that completes (`Sealer::blocked_`).
   Continuations are no exception: identical blocks merge and var-free ones become immutable λs, so a backend splits what needs a block of its own (`DispatchNormalize`).

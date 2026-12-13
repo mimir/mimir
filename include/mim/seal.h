@@ -47,12 +47,16 @@ public:
 
     /// Was @p def forwarded, or does it reach a forwarded mutable or Var?
     static bool is_stale(const Def* def) {
-        return (def->repr_ && def->node_ != Node::Hole)
-            || (!def->settled_ && def->fresh_ != epoch_ && reaches_stale(def));
+        return def->repr_ || (!def->settled_ && def->fresh_ != epoch_ && reaches_stale(def));
     }
     /// Records that @p def is not stale, since it was just built from ops that are not.
     static void freshen(const Def* def) { def->fresh_ = epoch_; }
     static u32 epoch() { return epoch_; }
+    /// Makes @p repr the representative of @p def, which makes every Def that reaches @p def stale.
+    static void forward(const Def* def, const Def* repr) {
+        ++epoch_;
+        def->unite(repr);
+    }
     /// @p def over the representatives of the mutables and Var%s it reaches.
     static const Def* canon(const Def* def);
     /// Does @p def reach neither a Hole nor a mutable that may still be forwarded?
@@ -120,6 +124,8 @@ private:
     Def* eager_succs(Def* mut, fe::Vector<Def*>& res); ///< @returns an unsealed mutable that blocks @p mut, if any.
     void eager(Def* mut);
     bool dedup(const fe::Vector<Def*>& scc); ///< Forwards @p scc to an isomorphic twin, or makes it one.
+    void enter(std::span<Def* const> scc);   ///< Makes @p scc the current SCC of dedup.
+    void add_canon(size_t scc_hash, size_t hash, Def* mut, u32 scc);
     fe::Vector<Def*> hash_cons(const fe::Vector<Def*>& scc); ///< @returns the members of @p scc it forwarded.
     bool involves(const Def* def) const; ///< Does @p def reference a member of the current SCC or its Var?
     bool is_member(const Def* mut) const;

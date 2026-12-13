@@ -109,7 +109,6 @@ public:
     const Driver& driver() const { return *driver_; }
     fe::Error& error();
     const fe::Error& error() const;
-    Zonker& zonker() { return zonker_; }
 
     Sym name() const { return state_.pod.name; }
     void set(Sym name) { state_.pod.name = name; }
@@ -954,7 +953,6 @@ private:
     ///@}
 
     Driver* driver_;
-    Zonker zonker_;
     State state_;
     Importer importer_;
 
@@ -1078,7 +1076,6 @@ private:
         using std::swap;
         // clang-format off
         swap(w1.driver_,   w2.driver_  );
-        swap(w1.zonker_,   w2.zonker_  );
         swap(w1.state_,    w2.state_   );
         swap(w1.importer_, w2.importer_);
         swap(w1.data_,     w2.data_    );

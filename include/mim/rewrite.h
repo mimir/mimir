@@ -201,29 +201,6 @@ private:
     MutSet unfolding_; ///< Unfolds that rewrite_mut re-derives as an application right now.
 };
 
-class Zonker : public Rewriter {
-public:
-    /// @name C'tor
-    ///@{
-    Zonker(World& world)
-        : Rewriter(world) {}
-    ///@}
-
-    const Def* lookup(const Def* old_def) final;
-
-    /// @name rewrite
-    ///@{
-    const Def* rewrite(const Def*) final;
-    const Def* rewrite_mut(Def* mut) final { return map(mut, mut); }
-    const Def* rewire_mut(Def*);
-    ///@}
-
-    friend void swap(Zonker& z1, Zonker& z2) noexcept {
-        using std::swap;
-        swap(static_cast<Rewriter&>(z1), static_cast<Rewriter&>(z2));
-    }
-};
-
 /// Imports from Driver::library: an annex therein is looked up via World::annex, so it is imported only once.
 class Importer : public Rewriter {
 public:

@@ -24,7 +24,7 @@ Never `git stash` to get a baseline; `scripts/oracle.sh rev` uses a scratch work
 | `src/pbqp/` | `build/bin/mim-pbqp-test` |
 | `src/mim/plug/x86/` | `scripts/lit.sh x86/` + `scripts/mach_ksweep.sh`, then the `x86-status` skill |
 | `nest.cpp`/`schedule.cpp` | `nest` and `ll` oracles besides `opt` |
-| hot paths (`Def`, `World`, hashing, `Checker`, `Zonker`, SEO) or a claimed speedup | `scripts/perf_ab.sh` on a Release tree |
+| hot paths (`Def`, `World`, hashing, `Checker`, `Sealer`, SEO) or a claimed speedup | `scripts/perf_ab.sh` on a Release tree |
 | `lit/*.mim` only | `scripts/lit.sh <those tests>` (re-stages for you) |
 | `CMakeLists.txt`, plugin registration | a build plus full lit; `build-static` if plugin entry points changed |
 

@@ -27,7 +27,7 @@ TEST_CASE("World: one-tuples fold away") {
 
     auto type = w.mut_sigma(w.type(), 2);
     type->set(Defs{w.type_nat(), w.type_nat()});
-    CHECK(w.sigma({type}) == type);
+    CHECK(w.sigma({type}) == Def::canonical(type));
 
     auto v = w.tuple(type, {w.lit_nat(42), w.lit_nat(1337)});
     CHECK(w.tuple({v}) == v);
@@ -717,7 +717,7 @@ TEST_CASE("Hole") {
         hole1->set(hole2->set(hole3->set(n23)));
         auto rw = Rewriter(w);
         CHECK(rw.rewrite(hole1) == n23);
-        CHECK(hole1->op() == hole2);
+        CHECK(hole1->op() == hole2->find());
         CHECK(hole2->find() == n23);
         CHECK(hole3->find() == n23);
     }
@@ -726,14 +726,14 @@ TEST_CASE("Hole") {
         hole1->set(hole2->set(hole3));
         auto rw = Rewriter(w);
         CHECK(rw.rewrite(hole1)->isa<Hole>());
-        CHECK(hole1->op() == hole2);
+        CHECK(hole1->op() == hole2->find());
         CHECK(hole2->find() == hole3);
     }
 
     SUBCASE("zonk collapses an assigned chain") {
         hole1->set(hole2->set(hole3->set(n23)));
         CHECK(hole1->zonk() == n23);
-        CHECK(hole1->op() == hole2);
+        CHECK(hole1->op() == hole2->find());
         CHECK(hole2->find() == n23);
         CHECK(hole3->find() == n23);
     }
@@ -741,7 +741,7 @@ TEST_CASE("Hole") {
     SUBCASE("zonk stops at the unset Hole") {
         hole1->set(hole2->set(hole3));
         CHECK(hole1->zonk() == hole3);
-        CHECK(hole1->op() == hole2);
+        CHECK(hole1->op() == hole2->find());
         CHECK(hole2->find() == hole3);
     }
 }

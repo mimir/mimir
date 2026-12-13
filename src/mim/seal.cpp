@@ -437,13 +437,18 @@ public:
         return repr;
     }
 
-    // The App is normalized already, and renormalizing a large regex, e.g., takes forever.
+    // A forwarded mutable never enables a normalizer, and renormalizing a large regex, e.g., takes forever.
     const Def* rewrite_imm_App(const App* app) final {
+        if (app->needs_zonk()) return Rewriter::rewrite_imm_App(app);
         return world().raw_app(rewrite(app->type()), rewrite(app->callee()), rewrite(app->arg()));
     }
 };
 
-const Def* Sealer::canon(const Def* def) { return Canonicalizer(def->world()).rewrite(def); }
+const Def* Sealer::canon(const Def* def) {
+    def = Def::canonical(def);
+    if (def->isa_mut() || !is_stale(def)) return def;
+    return Canonicalizer(def->world()).rewrite(def);
+}
 
 bool Sealer::involves(const Def* def) const {
     return def->local_muts().has_intersection(scc_muts_) || def->local_vars().has_intersection(scc_vars_);
@@ -501,17 +506,7 @@ bool Sealer::dedup(const fe::Vector<Def*>& scc) {
     // Already a canon since it completed; its SCC would only find itself.
     if (scc.size() == 1 && eager_.contains(scc.front())) return false;
 
-    scc_ = scc;
-    reset(scc_set_);
-    scc_muts_   = {};
-    scc_vars_   = {};
-    auto& world = scc.front()->world();
-    for (auto mut : scc) {
-        if (scc.size() != 1) scc_set_.emplace(mut);
-        scc_muts_ = world.muts().insert(scc_muts_, mut);
-        if (auto var = mut->has_var()) scc_vars_ = world.vars().insert(scc_vars_, var);
-    }
-    reset(hash_memo_);
+    enter(scc);
     hashes_.clear();
 
     auto h = fe::hash_combine(0, scc.size());
@@ -519,8 +514,7 @@ bool Sealer::dedup(const fe::Vector<Def*>& scc) {
         h += hashes_.emplace_back(hash_body(mut));
 
     // A chain per SCC hash and member hash, since only a member that hashes like scc.front() can be its twin.
-    auto head   = [h](size_t member) { return fe::hash_combine(h, member); };
-    auto [i, _] = canon_heads_.emplace(head(hashes_.front()), None);
+    auto [i, _] = canon_heads_.emplace(fe::hash_combine(h, hashes_.front()), None);
     for (auto c = i->second; c != None; c = canons_[c].next) {
         if (is_member(canons_[c].mut)) continue;
         if (canons_[c].hash != hashes_.front() || !iso_scc(scc.front(), canons_[c])) continue;
@@ -547,14 +541,43 @@ bool Sealer::dedup(const fe::Vector<Def*>& scc) {
     for (auto mut : scc)
         if (unsealed_.contains(mut)) eager_.emplace(mut);
 
-    auto id = scc.size() == 1 ? None : num_sccs_++;
+    if (scc.size() == 1) {
+        add_canon(h, hashes_.front(), scc.front(), None);
+        return false;
+    }
+
+    auto id = num_sccs_++;
     for (size_t j = 0, e = scc.size(); j != e; ++j) {
-        auto& next = canon_heads_.emplace(head(hashes_[j]), None).first->second;
-        canons_.emplace_back(Canon{hashes_[j], scc[j], id, next});
-        next = u32(canons_.size() - 1);
-        if (id != None) scc_members_.emplace(scc_member(scc[j], id));
+        add_canon(h, hashes_[j], scc[j], id);
+        scc_members_.emplace(scc_member(scc[j], id));
+    }
+    // A lone mutable that reaches the other members from outside is a twin of one member alone.
+    for (auto& mut : scc) {
+        enter({&mut, 1});
+        auto hash = hash_body(mut);
+        add_canon(fe::hash_combine(0, 1) + hash, hash, mut, None);
     }
     return false;
+}
+
+void Sealer::enter(std::span<Def* const> scc) {
+    scc_ = scc;
+    reset(scc_set_);
+    scc_muts_   = {};
+    scc_vars_   = {};
+    auto& world = scc.front()->world();
+    for (auto mut : scc) {
+        if (scc.size() != 1) scc_set_.emplace(mut);
+        scc_muts_ = world.muts().insert(scc_muts_, mut);
+        if (auto var = mut->has_var()) scc_vars_ = world.vars().insert(scc_vars_, var);
+    }
+    reset(hash_memo_);
+}
+
+void Sealer::add_canon(size_t scc_hash, size_t hash, Def* mut, u32 scc) {
+    auto& next = canon_heads_.emplace(fe::hash_combine(scc_hash, hash), None).first->second;
+    canons_.emplace_back(Canon{hash, mut, scc, next});
+    next = u32(canons_.size() - 1);
 }
 
 bool Sealer::iso_scc(Def* n, const Canon& old) {

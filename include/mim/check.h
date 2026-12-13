@@ -24,12 +24,7 @@ public:
     const Def* op() const { return Def::op(0); }
 
     /// Solves this Hole with @p op; set only once, since Def::find path-compresses instead.
-    Hole* set(const Def* op) {
-        assert(op != this);
-        Def::set({op});
-        unite(op);
-        return this;
-    }
+    Hole* set(const Def* op);
 
     /// If unset, explode to Tuple.
     /// @returns the new Tuple, or `this` if unsuccessful.

@@ -410,8 +410,7 @@ public:
     /// Each Def links to the representative of its equivalence class; a solved Hole, e.g., links to its solution.
     ///@{
     const Def* find() const; ///< The representative of this Def's class; path-compresses along the way.
-    /// Def::find, but a solved Hole stays until zonking substitutes it.
-    static const Def* canonical(const Def* def) { return def->repr_ && def->node_ != Node::Hole ? def->find() : def; }
+    static const Def* canonical(const Def* def) { return def->repr_ ? def->find() : def; }
     ///@}
 
     /// @name deps

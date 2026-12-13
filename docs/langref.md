@@ -808,7 +808,7 @@ The constructor names of a [variant](@ref variant) behave the same way after `#`
 ## Normalizations {#normalization}
 
 Mim nodes are hash-consed and normalized while they are built, so the left-hand sides below never reach the IR - `mim --output-mim` prints the right-hand side.
-Every argument is [zonked](@ref mim::Zonker) first, so a resolved `Hole` normalizes like the term it stands for.
+Every argument is [zonked](@ref mim::Def::zonk) first, so a resolved `Hole` normalizes like the term it stands for.
 A _mutable_ node is built empty and filled in afterwards and is therefore never normalized; only its body is.
 While the `World` is frozen, a rule that would have to build a new node bails out instead.
 

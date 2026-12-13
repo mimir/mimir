@@ -20,8 +20,24 @@ bool Def::needs_zonk() const {
 const Def* Def::zonk() const {
     // A Hole needs special care: even when it is still unset, its *type* may have to be refreshed; see zonk_mut.
     if (isa_mut<Hole>()) return zonk_mut();
-    return needs_zonk() ? world().zonker().rewrite(this) : this;
+    return Sealer::canon(this);
 }
+
+namespace {
+
+const Def* rewire(Def* mut) {
+    auto old_type = mut->type();
+    auto old_ops  = DefVec(mut->ops().begin(), mut->ops().end());
+
+    mut->unset()->set_type(old_type);
+    for (size_t i = 0, e = mut->num_ops(); i != e; ++i)
+        mut->set(i, old_ops[i]);
+
+    if (auto imm = mut->immutabilize()) return imm;
+    return mut;
+}
+
+} // namespace
 
 const Def* Def::zonk_mut() const {
     if (isa_mut<Hole>()) {
@@ -39,7 +55,7 @@ const Def* Def::zonk_mut() const {
 
     if (auto mut = isa_mut()) {
         for (auto def : deps())
-            if (def->needs_zonk()) return world().zonker().rewire_mut(mut);
+            if (def->needs_zonk()) return rewire(mut);
 
         if (auto imm = mut->immutabilize()) return imm;
         return this;
@@ -55,6 +71,13 @@ DefVec Def::zonk(Defs defs) {
 /*
  * Hole
  */
+
+Hole* Hole::set(const Def* op) {
+    assert(op != this);
+    Def::set({op});
+    Sealer::forward(this, op);
+    return this;
+}
 
 const Def* Hole::tuplefy(nat_t n) {
     if (is_set()) return this;

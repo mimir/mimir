@@ -168,7 +168,6 @@ const Def* World::annex_miss(flags_t flags) {
 
 World::World(Driver* driver, const State& state)
     : driver_(driver)
-    , zonker_(*this)
     , state_(state)
     , importer_(*this)
     , move_(driver) {
@@ -402,13 +401,15 @@ const Def* World::implicit_app(const Def* callee, const Def* arg) {
 
 template<bool Normalize>
 const Def* World::app(const Def* callee, const Def* arg) {
-    callee = callee->zonk();
-    arg    = arg->zonk();
+    // Zonking may forward a declared mutable to its immutable twin, which lost the declaration's name.
+    auto named = callee->isa<Hole>() ? callee->zonk() : callee;
+    callee     = callee->zonk();
+    arg        = arg->zonk();
 
     // Any other hash-consed callee keeps the Loc of wherever it was first built, if any.
-    auto declared_here = [callee](fe::Error& err) -> fe::Error& {
-        if (callee->isa_mut() || callee->isa<Var>() || callee->isa<Lam>() || callee->isa<Axm>())
-            err.n(callee->loc(), "callee `{}` declared here", callee);
+    auto declared_here = [named](fe::Error& err) -> fe::Error& {
+        if (named->isa_mut() || named->isa<Var>() || named->isa<Lam>() || named->isa<Axm>())
+            err.n(named->loc(), "callee `{}` declared here", named);
         return err;
     };
 
@@ -744,7 +745,7 @@ const Def* World::peel(const Seq* seq, const Def* index) {
 const Def* World::fuse(Seq* seq) {
     auto outer = seq->shape();
     auto inner = seq->body() ? seq->body()->zonk()->isa<Seq>() : nullptr;
-    auto var   = seq->has_var();
+    auto var   = seq->has_var() ? Def::canonical(seq->has_var())->as<Var>() : nullptr;
     // A ragged nest - one whose inner extents depend on the outer index - has no fused shape to spell them in.
     if (!inner || inner->node() != seq->node() || (var && inner->shape()->has_free_var(var))) return seq->zonk_mut();
 
