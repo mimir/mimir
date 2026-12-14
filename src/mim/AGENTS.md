@@ -8,7 +8,7 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   A rewriter that bypasses `Rewriter` must short-circuit Vars before falling back to `def->rebuild(...)`.
 - `Def::nests` is the lg26 nesting relation and is strict: `f->nests(def)` is false for a `def` that only uses `f`'s own Var.
   Use it for scope questions instead of hand-rolled visibility checks.
-- A *failing* `Checker::alpha` is load-bearing: its first act is `zonk_mut()`, which rewires mutables in place.
+- A *failing* `Checker::alpha` is load-bearing: its first act is `rewire()`, which sets the ops of mutables anew in place.
   Only a ground `Def` (`Def::is_ground()`) may be rejected early.
 - `Sealer::canon` returns a Def that is not stale before it builds a `Canonicalizer`; without that, `hlo` took 25% more instructions.
 - `Nest` computes everything eagerly in its ctor; don't reintroduce lazy or `mutable` caches.
@@ -23,17 +23,17 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - Don't mutate a mutable in place (`unset()`, re-`set()`): set it once while building it, to tie the knot for its Var and recursion, and build a new one for a changed body.
   This keeps the door open for hash-consing mutables; a phase rewrites with `RWPhase`, and a per-function step builds a new version (see `plug/mach/AGENTS.md`).
   The `Sealer` (`seal.h`) groups unsealed mutables that reference each other and, once each member `Def::is_complete()` (set, no dep with a Hole), seals the group SCC by SCC; Debug builds assert that a `Def::is_sealed()` mutable stays final.
-  The frontend seals eagerly; it keeps field and constructor names per `Def::canonical` and moves them onto a representative once sealing forwards a type, via `CanonMap`, which re-keys after a forward; a phase keys a map by new-world mutables with it too.
-  Only zonking (`Def::zonk_mut`, `Check::check(Seq*, …)`) and hole rewriting in `LamDecl::emit_body` still mutate in place, all before sealing; don't add more.
+  The frontend seals eagerly; it keeps field and constructor names per `Def::find` and moves them onto a representative once sealing forwards a type, via `CanonMap`, which re-keys after a forward; a phase keys a map by new-world mutables with it too.
+  Only rewiring (`Def::rewire`, `Check::check(Seq*, …)`) and hole rewriting in `LamDecl::emit_body` still mutate in place, all before sealing; don't add more.
   `Sealer::seal_extern` declares a never-set mutable final: an `extern` declaration without body, and every copy `rewrite_stub` makes of an unset mutable.
-  A dep with a Hole, even a solved one, keeps its group unsealed until zonking rewires it in place, which `Check::alpha` and `Check::unify` do on demand.
-  Gap: nothing zonks such a mutable otherwise, so it never meets its twins, whereas the dump has zonked it and the re-parse merges them (`lit/hole.mim`); zonking every unsealed mutable at the end of `File::emit` failed on the ragged `Arr` in `tensor.mim:193`.
-  A solved Hole forwards to its solution like a sealed twin (`Sealer::forward`), so `Def::zonk` is `Sealer::canon` and `Def::set` substitutes solved Holes in its ops.
-  Zonking hence also forwards to twins and their Vars: test a zonked Def against `Def::canonical` of a Var, as `World::fuse` does.
+  A dep with a Hole, even a solved one, keeps its group unsealed until `Def::rewire` sets its ops anew, which `Check::alpha` and `Check::unify` do on demand.
+  Gap: nothing rewires such a mutable otherwise, so it never meets its twins, whereas the dump has canonicalized it and the re-parse merges them (`lit/hole.mim`); rewiring every unsealed mutable at the end of `File::emit` failed on the ragged `Arr` in `tensor.mim:193`.
+  A solved Hole forwards to its solution like a sealed twin (`Sealer::forward`), so `Def::canon` resolves it and `Def::set` substitutes solved Holes in its ops.
+  `Def::canon` hence also forwards to twins and their Vars: test its result against `Def::find` of a Var, as `World::fuse` does.
 - The `Sealer` counts a Var as a reference to its binder, so an SCC is closed under the binders of its free Vars and a lower SCC is an atom.
   Each sealed SCC of type formers is hash-consed (`Sealer::dedup`): an α-invariant hash, confirmed by an isomorphism check, forwards its members and their Vars to an earlier twin via `Def::find`; kept and unset mutables are skipped.
   An external or annex keeps its identity: an unnamed twin forwards to it even if it came first, and two named twins stay apart.
-  Only `extern let a = b;` gives one external several names (`World::Externals::alias`): hash-consing misses twins whose solved Holes nothing zonks, and the dump re-parses some types more uniformly, so merging externals automatically broke `test-roundtrip`.
+  Only `extern let a = b;` gives one external several names (`World::Externals::alias`): hash-consing misses twins whose solved Holes nothing rewires, and the dump re-parses some types more uniformly, so merging externals automatically broke `test-roundtrip`.
   The frontend externalizes an `extern` Lam before its body completes it (`LamDecl::emit_external`), and `Externals::externalize` undoes a forward the mutable picked up before.
   Each member of a larger SCC is also a canon on its own, since a lone mutable that reaches the other members from outside is its twin (`List (Rose Nat)` in `lit/nom_sugar.mim`).
   Once complete, a mutable is hash-consed right away (`Sealer::eager`) together with the unsealed, complete mutables it reaches, without waiting for the rest of its group: a dependent type like `«i: n; Ts#i»` inside a Lam under construction would otherwise stay unsealed, and every check while building the body would compare two open copies.
@@ -43,10 +43,10 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   Treating such a canon as an atom in `eager_succs` unless it uses the Var of an unsealed, non-canon binder was tried and broke 132 lit tests.
   `Sealer::hash_cons` marks every mutable on a cycle of ops (`Def::cyclic_`), which `Sealer::is_recursive` reports; for a mutable not hash-consed yet it searches the unsealed mutables, which no sealed one reaches, and is unknown if it hits an unset one.
   Within an SCC, a member on no cycle of ops is only there since Vars refer back to it, so it becomes immutable first and the rest splits again (`Sealer::hash_cons`); a mutable 1-Sigma never does, since it is a genuine 1-tuple.
-  So a forward may change the node (a dependent `Arr` unrolls into a `Sigma`), `Check::coerce` compares types via `Def::canonical`, and a scan over refs looks through representatives (`for_each_canonical_ref`).
+  So a forward may change the node (a dependent `Arr` unrolls into a `Sigma`), `Check::coerce` compares types via `Def::find`, and a scan over refs looks through representatives (`for_each_canonical_ref`).
   A mutable may belong to the canonical SCC it was hash-consed with eagerly and to the one it was sealed with (`Sealer::scc_members_`).
   An annex is a representative too: a twin forwards to it, never the other way.
-- `Check::alpha` is pointer equality modulo `Def::zonk_mut` and `Sealer::canon` and never solves a Hole, so an unsettled operand may yield a conservative `false` (`Check::is_uniform` then keeps the Sigma or Tuple).
+- `Check::alpha` is pointer equality modulo `Def::rewire` and `Def::find` and never solves a Hole, so an unsettled operand may yield a conservative `false` (`Check::is_uniform` then keeps the Sigma or Tuple).
 - `Check::unify` solves Holes; it canonicalizes its operands as well and decides two `Sealer::is_settled` Defs by pointer: they reach neither a Hole nor a mutable that may still be forwarded, unless a Var of a binder that the check pairs occurs.
   Everything else (Holes, unsealed mutables) unifies structurally; a binder may meet several partners there (`Check::is_paired`), which a forward within the check re-keys.
   A Lam body is checked against its codomain instantiated with the Lam's own Var (`Def::check`); two distinct free Vars never unify, and a Hole never takes a solution that mentions the Var of a paired binder, which would escape into the other side.
@@ -56,18 +56,18 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   `Rewriter::seal` immutabilizes no mutable that `Sealer::is_recursive` puts on a cycle, which `Def::is_immutabilizable` alone misses for a cycle through another mutable (a broken `rec` knot in `lit/rec_param.mim`).
   β commutes with substitution: `World::unfold` records each mutable that unfolding `f a` creates, and `VarRewriter` re-derives it as `(σ f) (σ a)`, which hits the cached reduct; copying it instead made `List (Rose T)` within `Rose T` and `List R` bisimilar but not isomorphic.
   Rewiring the users of a Hole as soon as it is solved surfaced type errors from intermediate inference states and gained nothing.
-  `World::check_index` and `World::extract1` zonk the type of the index: merged mutables now compare by pointer, which skips the in-place zonk that a structural walk used to do.
+  `World::check_index` and `World::extract1` canonicalize the type of the index: merged mutables now compare by pointer, which skips the in-place rewire that a structural walk used to do.
   Terms (Lam, Pack, Rule) merge too, and merged binders merge their Vars (`λz.x` and `λw.y` are α-equal once `λx.x` and `λy.y` merge).
   So identical copies cannot stay apart: EtaConv η-splits a Lam with one wrapper (`EtaSplit`), and a phase that builds a fresh copy continues from its representative (`mach::BlockRewriter::fun`, `Rewriter::seal`).
   An external keeps its identity: a twin that became external or an annex after it was sealed is skipped, and a copy of an external, or of such a copy, stays out of the hash-consing (`Sealer::keep_copy` in `Rewriter::rewrite_stub`, `RWPhase::rewrite_stub`, and `mach::BlockRewriter`), since `RWPhase` externalizes it only after it is sealed.
-  A Var forwards with its binder, since terms outside a dependent Pi use its Var (`lit/bug/cps_dep_codom_proj.mim`); `Check::unify` compares free Vars and sealed mutables via `Def::canonical`.
+  A Var forwards with its binder, since terms outside a dependent Pi use its Var (`lit/bug/cps_dep_codom_proj.mim`); `Check::unify` compares free Vars and sealed mutables via `Def::find`.
   New Defs hold canonical ops: `World::unify` first replaces each stale op (a forwarded one, or one that reaches a forwarded mutable or Var) via `Sealer::canon`, and `Def::set` does the same.
   `Sealer::is_stale` is an inline check of `repr_`, `Def::settled_` (reaches only sealed, canonical mutables, which no later forward can change), and `Def::fresh_` (the forward epoch in which it was last found clean; it sits in padding).
   Without the epoch, rescans of unsettled ops cost about 6% instructions on `vgg16`; canonicalizing in the Def ctor instead cost about 1.5%.
   `Sealer::canon` unites each rebuilt Def with its twin, which memoizes across the nested canonicalizations, and rebuilds an App raw, since renormalizing a large regex DAG ran out of memory.
   An `Axm` is never rebuilt, since its flags identify it; a stale type of an Axm (a forwarded implicit Pi) stays and settles its users once their rebuild is a fixpoint.
   Every setter that sets the last op is `[[nodiscard]]` and yields the representative (`Def::set`, `Lam::app`, `Pi::set_codom`, …), whereas a partial one (`Def::set_op`, `Lam::set_filter`, `Pi::set_dom`) yields the mutable; hand on the result, not the mutable, whose ops still mention its own Var.
-  Discard it (`std::ignore`) only where the stub already occurs in other Defs, as in a block graph built front to back, since a later `set` may still forward it; a holder that outlives the `set` canonicalizes on read: `Ref<T>` in the AST (`LamDecl::Dom::lam_`, `PiExpr::Dom::pi_`), `Rewriter::seal`, and `BlockRewriter::fun`.
+  Discard it (`std::ignore`) only where the stub already occurs in other Defs, as in a block graph built front to back, since a later `set` may still forward it; a holder that outlives the `set` reads it via `Def::find`: the AST (`LamDecl::Dom::lam_`, `PiExpr::Dom::pi_`), `Rewriter::seal`, and `BlockRewriter::fun`.
   `Decl::def()` stays the declared mutable, since diagnostics name it; `World::unify` canonicalizes it once it becomes an op.
   Merging binders makes the representative's Var names show up everywhere, so dumps show the other twin's names (`SchedT` vs. `TSched`); this is accepted, and `test-roundtrip` compares `-o` up to a consistent renaming.
   `Def::immutabilize` only detects direct self-recursion, so `alpha` on mutually recursive Sigmas `[Nat, t]`/`[s, Nat]` recurses forever.

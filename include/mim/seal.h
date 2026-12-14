@@ -17,48 +17,14 @@ namespace mim {
 /// Once complete, a type former is hash-consed with the SCCs it reaches, treating Var%s of unsealed Lam%s as atoms.
 class Sealer {
 public:
-    /// Postpones sealing while alive.
-    class Defer {
-    public:
-        explicit Defer(Sealer& sealer)
-            : sealer_(sealer) {
-            ++sealer_.defer_;
-        }
-        ~Defer() { sealer_.undefer(); }
-        Defer(const Defer&)            = delete;
-        Defer& operator=(const Defer&) = delete;
-
-    private:
-        Sealer& sealer_;
-    };
-
-    [[nodiscard]] Defer defer() { return Defer(*this); }
-
-    void track(Def* mut);  ///< Registers a freshly created @p mut.
-    void update(Def* mut); ///< Re-examines @p mut after one of its deps changed.
+    /// Keeps @p mut out of the hash-consing, as its identity counts.
+    void keep(Def* mut) { keep_.emplace(mut); }
+    /// Keeps @p copy if @p orig is an external or kept, as a copy of it may become its next version.
+    static void keep_copy(Def* orig, Def* copy);
     /// Declares @p mut final although it is not set, as an `extern` declaration has no body.
     /// Afterwards, `mut->is_sealed() && !mut->is_set()` identifies it.
     void seal_extern(Def* mut);
-    /// Keeps @p mut out of the hash-consing, as its identity counts.
-    void keep(Def* mut) { keep_.emplace(mut); }
-    bool is_kept(Def* mut) const { return keep_.contains(mut); }
-    /// Keeps @p copy if @p orig is an external or kept, as a copy of it may become its next version.
-    static void keep_copy(Def* orig, Def* copy);
 
-    /// Was @p def forwarded, or does it reach a forwarded mutable or Var?
-    static bool is_stale(const Def* def) {
-        return def->repr_ || (!def->settled_ && def->fresh_ != epoch_ && reaches_stale(def));
-    }
-    /// Records that @p def is not stale, since it was just built from ops that are not.
-    static void freshen(const Def* def) { def->fresh_ = epoch_; }
-    static u32 epoch() { return epoch_; }
-    /// Makes @p repr the representative of @p def, which makes every Def that reaches @p def stale.
-    static void forward(const Def* def, const Def* repr) {
-        ++epoch_;
-        def->unite(repr);
-    }
-    /// @p def over the representatives of the mutables and Var%s it reaches.
-    static const Def* canon(const Def* def);
     /// Does @p def reach neither a Hole nor a mutable that may still be forwarded?
     /// Then its representative is unique: two such Def%s are α-equivalent iff they are the same, unless a check pairs
     /// the binder of a free Var with another one.
@@ -83,6 +49,42 @@ public:
     }
 
 private:
+    /// Postpones sealing while alive.
+    class Defer {
+    public:
+        explicit Defer(Sealer& sealer)
+            : sealer_(sealer) {
+            ++sealer_.defer_;
+        }
+        ~Defer() { sealer_.undefer(); }
+        Defer(const Defer&)            = delete;
+        Defer& operator=(const Defer&) = delete;
+
+    private:
+        Sealer& sealer_;
+    };
+
+    [[nodiscard]] Defer defer() { return Defer(*this); }
+
+    void track(Def* mut);  ///< Registers a freshly created @p mut.
+    void update(Def* mut); ///< Re-examines @p mut after one of its deps changed.
+    bool is_kept(Def* mut) const { return keep_.contains(mut); }
+
+    /// Was @p def forwarded, or does it reach a forwarded mutable or Var?
+    static bool is_stale(const Def* def) {
+        return def->repr_ || (!def->settled_ && def->fresh_ != epoch_ && reaches_stale(def));
+    }
+    /// Records that @p def is not stale, since it was just built from ops that are not.
+    static void freshen(const Def* def) { def->fresh_ = epoch_; }
+    static u32 epoch() { return epoch_; }
+    /// Makes @p repr the representative of @p def, which makes every Def that reaches @p def stale.
+    static void forward(const Def* def, const Def* repr) {
+        ++epoch_;
+        def->unite(repr);
+    }
+    /// Def::canon without refreshing the type of an unset Hole in place.
+    static const Def* canon(const Def* def);
+
     class Canonicalizer;
 
     /// Has every mutable that @p def reaches been sealed, so that none forwards anymore?
@@ -164,6 +166,13 @@ private:
     MutSet iso_image_;
     fe::Vector<std::pair<Def*, Def*>> iso_todo_;
     DefMap<const Def*> iso_memo_;
+
+    friend class Check;
+    friend class Def;
+    friend class Hole;
+    friend class World;
+    template<class, class>
+    friend class CanonMap;
 };
 
 /// Keeps the value of the representative when a forwarded key meets it in a CanonMap.
@@ -173,7 +182,7 @@ struct KeepFirst {
 };
 
 /// A map whose keys may be forwarded via Def::find after their insertion, as sealing a mutable may do.
-/// Keys and queries go through Def::canonical; @p Merge folds the value of a forwarded key into its representative's.
+/// Keys and queries go through Def::find; @p Merge folds the value of a forwarded key into its representative's.
 template<class V, class Merge = KeepFirst>
 class CanonMap {
 public:
@@ -182,12 +191,12 @@ public:
 
     V* find(const Def* key) {
         rekey();
-        auto i = map_.find(Def::canonical(key));
+        auto i = map_.find(key->find());
         return i != map_.end() ? &i->second : nullptr;
     }
     V& operator[](const Def* key) {
         rekey();
-        return map_[Def::canonical(key)];
+        return map_[key->find()];
     }
 
 private:
@@ -195,11 +204,11 @@ private:
         if (epoch_ == Sealer::epoch()) return;
         auto stale = DefVec();
         for (const auto& [key, _] : map_)
-            if (Def::canonical(key) != key) stale.emplace_back(key);
+            if (key->find() != key) stale.emplace_back(key);
         for (auto key : stale) {
             auto val = std::move(map_[key]);
             map_.erase(key);
-            auto [i, ins] = map_.try_emplace(Def::canonical(key), std::move(val));
+            auto [i, ins] = map_.try_emplace(key->find(), std::move(val));
             if (!ins) merge_(i->second, std::move(val));
         }
         epoch_ = Sealer::epoch();

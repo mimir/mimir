@@ -472,22 +472,13 @@ TEST_CASE("Sealer") {
         CHECK(g->is_sealed());
     }
 
-    SUBCASE("defer postpones sealing") {
-        {
-            auto _      = w.sealer().defer();
-            std::ignore = f->app(false, f, f->var());
-            CHECK(!f->is_sealed());
-        }
-        CHECK(f->is_sealed());
-    }
-
-    SUBCASE("a Hole keeps its user open until zonking removes it") {
+    SUBCASE("a Hole keeps its user open until rewiring removes it") {
         auto hole   = w.mut_hole(nat);
         std::ignore = f->app(false, f, hole);
         CHECK(!f->is_sealed());
         hole->set(w.lit_nat(23));
         CHECK(!f->is_sealed());
-        f->zonk_mut();
+        f->rewire();
         CHECK(f->is_sealed());
         CHECK(!hole->is_sealed());
     }
@@ -528,7 +519,7 @@ TEST_CASE("Sealer") {
         auto [s2, t2] = mk();
         CHECK(s2->find() == s1);
         CHECK(s2->var()->find() == s1->var());
-        CHECK(Sealer::canon(t2) == Sealer::canon(t1));
+        CHECK(t2->canon() == t1->canon());
     }
 
     SUBCASE("different bodies keep their own representatives") {
@@ -725,17 +716,17 @@ TEST_CASE("Hole") {
         CHECK(hole2->find() == hole3);
     }
 
-    SUBCASE("zonk collapses an assigned chain") {
+    SUBCASE("canon collapses an assigned chain") {
         hole1->set(hole2->set(hole3->set(n23)));
-        CHECK(hole1->zonk() == n23);
+        CHECK(hole1->canon() == n23);
         CHECK(hole1->op() == hole2->find());
         CHECK(hole2->find() == n23);
         CHECK(hole3->find() == n23);
     }
 
-    SUBCASE("zonk stops at the unset Hole") {
+    SUBCASE("canon stops at the unset Hole") {
         hole1->set(hole2->set(hole3));
-        CHECK(hole1->zonk() == hole3);
+        CHECK(hole1->canon() == hole3);
         CHECK(hole1->op() == hole2->find());
         CHECK(hole2->find() == hole3);
     }

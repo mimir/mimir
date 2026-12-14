@@ -169,7 +169,7 @@ Both filters accept `*` wildcards:
 ```sh
 build/bin/mim-test --list-test-cases              # list all test cases
 build/bin/mim-test -tc="*free vars*"              # run matching test cases
-build/bin/mim-test -tc="Hole" -sc="*zonk*"        # narrow down to matching subcases
+build/bin/mim-test -tc="Hole" -sc="*canon*"        # narrow down to matching subcases
 ```
 
 doctest breaks into an attached debugger on a failing assertion; pass `-nb` to suppress that.

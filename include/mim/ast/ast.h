@@ -699,7 +699,7 @@ private:
     Tok op_;
     Ptr<Expr> rhs_;
     Ptr<Expr> callee_;
-    mutable Ref<Pi> pi_;
+    mutable Pi* pi_ = nullptr;
 };
 
 /// `match scrutinee with | arm_0 | ... | arm_n-1`
@@ -817,8 +817,8 @@ public:
         void stream(fe::Tab&, std::ostream&) const override;
 
     protected:
-        mutable Ref<Pi> decl_;
-        mutable Ref<Pi> pi_;
+        mutable Pi* decl_ = nullptr;
+        mutable Pi* pi_   = nullptr;
 
     private:
         Ptr<Ptrn> ptrn_;
@@ -1234,7 +1234,7 @@ public:
     private:
         Ptr<Expr> filter_;
         Ptr<IdDecl> ret_;
-        mutable Ref<Lam> lam_;
+        mutable Lam* lam_ = nullptr;
 
         friend class LamDecl;
     };

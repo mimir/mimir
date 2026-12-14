@@ -279,7 +279,7 @@ const Def* TuplePtrn::emit_value(Emitter& e, const Def* def) const {
     emit_type(e);
     auto n = num_ptrns();
     // An unset Hole type has arity 1 until inference resolves it, so only a known arity may be rejected.
-    if (auto t = def->type()->zonk(); n != 1 && !Hole::isa_unset(t))
+    if (auto t = def->type()->canon(); n != 1 && !Hole::isa_unset(t))
         if (auto a = Lit::isa(t->arity()); a && *a != n)
             e.error().e(loc(), "pattern has {} components, but a value of type `{}` has {}", n, t, *a).bail();
     for (size_t i = 0; i != n; ++i)
@@ -388,7 +388,7 @@ const Def* RuleExpr::emit_(Emitter& e) const {
     if (auto var = rule->has_var(); var && rule->type()->has_free_var(var))
         e.error()
             .e(loc(), "the type of a rule must not depend on its meta variables")
-            .n("its type is `{}`; make what it depends on a parameter of the family", rule->type()->zonk())
+            .n("its type is `{}`; make what it depends on a parameter of the family", rule->type()->canon())
             .bail();
     if (auto rho = rule->type(); is_norm() && !Check::unify(rho->dom(), rho->codom()))
         e.error()
@@ -432,7 +432,7 @@ const Def* PrimaryExpr::emit_(Emitter& e) const {
 /// Note that libmim must not depend on the generated math plugin header, so lookup the Axm at runtime instead.
 static std::optional<nat_t> isa_math_f(Emitter& e, const Def* type) {
     auto math_f = e.world().annex(e.world().sym("math.F"));
-    if (auto app = type->zonk()->isa<App>(); math_f && app && app->callee() == math_f) {
+    if (auto app = type->canon()->isa<App>(); math_f && app && app->callee() == math_f) {
         if (auto [p, ex] = app->arg()->projs<2>([](auto op) { return Lit::isa(op); }); p && ex) {
             if (*p == 10 && *ex == 5) return 16;
             if (*p == 23 && *ex == 8) return 32;
@@ -497,8 +497,8 @@ const Def* InfixExpr::emit_decl_(Emitter& e, const Def* type) const {
 }
 
 void InfixExpr::emit_body_(Emitter& e, const Def*) const {
-    pi_.mut()->set_dom(lhs()->emit(e));
-    std::ignore = pi_.mut()->set_codom(rhs()->emit(e)); // TODO try to immutabilize
+    pi_->set_dom(lhs()->emit(e));
+    std::ignore = pi_->set_codom(rhs()->emit(e)); // TODO try to immutabilize
 }
 
 const Def* InfixExpr::emit_index(Emitter& e, const Def* tup) const {
@@ -557,11 +557,11 @@ const Def* PrefixExpr::emit_(Emitter& e) const {
                 open_nom(e, loc(), nom);
                 return e.world().struc(def);
             }
-            if (!def->zonk()->isa_type<Single>()) {
+            if (!def->canon()->isa_type<Single>()) {
                 auto& err = e.error().e(
                     loc(), "operand of prefix `#` is of type `{}` but must be of nominal or singleton type",
                     type_of(def));
-                if (def->zonk()->isa<Nom>()) err.n("`{}` is a nominal type itself; `#` unwraps a value of it", def);
+                if (def->canon()->isa<Nom>()) err.n("`{}` is a nominal type itself; `#` unwraps a value of it", def);
                 err.bail();
             }
             return e.world().unwrap(def);
@@ -737,7 +737,7 @@ const Def* MatchExpr::emit_(Emitter& e) const {
 
 void PiExpr::Dom::emit_type(Emitter& e) const {
     // Created before the push: the Pi belongs to the whole function type, not just to this Dom.
-    pi_        = decl_ ? decl_.mut() : e.world().mut_pi(e.world().type_pending(), is_implicit());
+    pi_        = decl_ ? decl_ : e.world().mut_pi(e.world().type_pending(), is_implicit());
     auto _     = e.world().push(loc());
     auto dom_t = ptrn()->emit_type(e);
 
@@ -749,10 +749,10 @@ void PiExpr::Dom::emit_type(Emitter& e) const {
         auto ret_t = e.world().cn(ret_type()->emit(e));
         auto dom   = sigma->set(1, ret_t);
         auto imm   = sigma->immutabilize();
-        pi_.mut()->set_dom(imm ? imm : dom);
+        pi_->set_dom(imm ? imm : dom);
     } else {
-        pi_.mut()->set_dom(dom_t);
-        emit_var(e, ptrn(), pi_.mut());
+        pi_->set_dom(dom_t);
+        emit_var(e, ptrn(), pi_);
     }
 }
 
@@ -765,7 +765,7 @@ void PiExpr::emit_body_(Emitter& e, const Def*) const { emit(e); }
 const Def* PiExpr::emit_(Emitter& e) const {
     dom()->emit_type(e);
     auto cod = codom() ? codom()->emit(e) : e.world().type_bot();
-    auto mut = dom()->pi_.mut();
+    auto mut = dom()->pi_;
     auto pi  = mut->set_codom(cod);
     if (auto imm = mut->immutabilize()) return imm;
     return pi;
@@ -966,7 +966,7 @@ void LetDecl::emit_external(Emitter& e, Sym name, const Def* value) const {
             .e(loc(), "external function `{}` is already defined", name)
             .n(prev->loc(), "previous definition here")
             .bail();
-    auto lam = Def::canonical(value)->isa_mut<Lam>();
+    auto lam = value->find()->isa_mut<Lam>();
     if (!lam || !lam->is_set())
         e.error().e(this->value()->loc(), "`extern let` names a function, not `{}`", value).bail();
     if (!lam->is_closed()) e.error().e(this->value()->loc(), "external function `{}` is not closed", name).bail();
@@ -1050,18 +1050,18 @@ void NomDecl::emit_nom(Emitter& e, const Def* body) const {
 
 Lam* LamDecl::Dom::emit_value(Emitter& e) const {
     // Created before the push: the Lam belongs to the whole declaration, not just to this Dom.
-    lam_   = e.world().mut_lam(pi_.get());
+    lam_   = e.world().mut_lam(pi_->find()->as<Pi>());
     auto _ = e.world().push(loc());
 
     if (ret()) {
-        auto var = lam_.mut()->var();
+        auto var = lam_->var();
         ptrn()->emit_proj(e, var, 2, 0);
         ret()->emit(var->proj(2, 1));
     } else {
-        emit_var(e, ptrn(), lam_.mut());
+        emit_var(e, ptrn(), lam_);
     }
 
-    return lam_.mut();
+    return lam_;
 }
 
 void LamDecl::emit_decl(Emitter& e) const {
@@ -1075,7 +1075,7 @@ void LamDecl::emit_decl(Emitter& e) const {
 
         auto cod = codom() ? codom()->emit(e) : is_cps ? e.world().type_bot() : e.world().mut_hole_type();
         for (auto dom : doms() | std::views::drop(i) | std::views::reverse)
-            cod = dom->pi_.mut()->set_codom(cod);
+            cod = dom->pi_->set_codom(cod);
 
         auto cur = dom(i);
         auto lam = cur->emit_value(e);
@@ -1092,7 +1092,7 @@ void LamDecl::emit_decl(Emitter& e) const {
             def_ = lam->set(dbg().sym());
             if (is_extern() && body()) emit_external(e, lam);
         } else {
-            std::ignore = dom(i - 1)->lam_.mut()->set_body(lam);
+            std::ignore = dom(i - 1)->lam_->set_body(lam);
         }
     }
 }
@@ -1117,21 +1117,21 @@ static bool reaches(const Def* knot, const Lam* lam) {
 
 void LamDecl::emit_filter(Emitter& e) const {
     // A regular type constructor unfolds; any other reference puts it on a cycle, whose copies would unfold in turn.
-    const auto& lam = doms().back()->lam_;
+    auto lam = doms().back()->lam_;
     if (auto hole = Hole::isa_unset(lam->filter())) {
-        hole->set(e.world().lit_bool(!reaches(lam->body(), doms().front()->lam_)));
-        lam.mut()->zonk_mut();
+        hole->set(e.world().lit_bool(!reaches(lam->body(), doms().front()->lam_->find()->as<Lam>())));
+        lam->rewire();
     }
 }
 
 void LamDecl::emit_body(Emitter& e) const {
     // extern forward declaration: the implementation lives in a native translation unit
-    if (!body()) return e.world().sealer().seal_extern(doms().back()->lam_.mut());
+    if (!body()) return e.world().sealer().seal_extern(doms().back()->lam_);
 
     auto _ = e.world().push(loc());
     {
         auto _body = e.world().push(body()->loc());
-        auto lam   = doms().back()->lam_.mut();
+        auto lam   = doms().back()->lam_;
         if (auto rec = rec_sugar())
             rec->emit_sugar(e, lam);
         else
@@ -1141,12 +1141,12 @@ void LamDecl::emit_body(Emitter& e) const {
     // rewrite holes
     for (size_t i = 0, n = num_doms(); i != n; ++i) {
         auto rw = VarRewriter(e.world());
-        auto pi = dom(i)->lam_->type()->isa_mut<Pi>();
+        auto pi = dom(i)->lam_->find()->type()->isa_mut<Pi>();
         if (!pi) continue; // immutabilized when sealed, so free of Holes
         for (auto dom : doms() | std::views::drop(i)) {
             // A Lam's Var that was never created cannot occur in the codomain.
             if (auto var = pi->has_var())
-                if (auto lam_var = dom->lam_->has_var()) rw.add(lam_var, var);
+                if (auto lam_var = dom->lam_->find()->has_var()) rw.add(lam_var, var);
             auto cod = pi->codom();
             if (!cod || !cod->isa_mut<Pi>()) break;
             pi = cod->as_mut<Pi>();
@@ -1156,7 +1156,7 @@ void LamDecl::emit_body(Emitter& e) const {
     }
 
     if (is_extern()) {
-        auto lam = doms().front()->lam_;
+        auto lam = doms().front()->lam_->find()->as<Lam>();
         if (!lam->is_closed())
             e.error()
                 .e(loc(),

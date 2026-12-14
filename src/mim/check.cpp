@@ -8,7 +8,7 @@
 
 namespace mim {
 
-bool Def::needs_zonk() const {
+bool Def::has_solved_hole() const {
     if (has_hole()) {
         for (auto mut : local_muts())
             if (Hole::isa_set(mut)) return true;
@@ -17,15 +17,15 @@ bool Def::needs_zonk() const {
     return false;
 }
 
-const Def* Def::zonk() const {
-    // A Hole needs special care: even when it is still unset, its *type* may have to be refreshed; see zonk_mut.
-    if (isa_mut<Hole>()) return zonk_mut();
+const Def* Def::canon() const {
+    // Even an unset Hole may need its *type* refreshed; see rewire.
+    if (isa_mut<Hole>()) return rewire();
     return Sealer::canon(this);
 }
 
 namespace {
 
-const Def* rewire(Def* mut) {
+const Def* rewire_ops(Def* mut) {
     auto old_type = mut->type();
     auto old_ops  = DefVec(mut->ops().begin(), mut->ops().end());
 
@@ -40,15 +40,15 @@ const Def* rewire(Def* mut) {
 
 } // namespace
 
-const Def* Def::zonk_mut() const {
+const Def* Def::rewire() const {
     if (isa_mut<Hole>()) {
         auto root = find();
         auto last = Hole::isa_unset(root);
-        if (!last) return root->zonk();
+        if (!last) return root->canon();
         // The Hole is still unset, but its *type* may mention Hole%s that have been resolved in the meantime.
         // Refresh it; otherwise e.g. an `«?n; T»` type won't collapse to `T` after `?n` has been unified with `1`.
         if (auto t = last->type())
-            if (auto new_t = t->zonk_mut(); new_t != t) last->set_type(new_t);
+            if (auto new_t = t->rewire(); new_t != t) last->set_type(new_t);
         return last;
     }
 
@@ -56,17 +56,17 @@ const Def* Def::zonk_mut() const {
 
     if (auto mut = isa_mut()) {
         for (auto def : deps())
-            if (def->needs_zonk()) return rewire(mut);
+            if (def->has_solved_hole()) return rewire_ops(mut);
 
         if (auto imm = mut->immutabilize()) return imm;
         return this;
     }
 
-    return zonk();
+    return canon();
 }
 
-DefVec Def::zonk(Defs defs) {
-    return DefVec(defs, [](const Def* def) { return def->zonk(); });
+DefVec Def::canon(Defs defs) {
+    return DefVec(defs, [](const Def* def) { return def->canon(); });
 }
 
 /*
@@ -114,23 +114,21 @@ R Check::fail() {
 }
 #endif
 
-bool Check::alpha(const Def* d1, const Def* d2) {
-    return d1 == d2 || Sealer::canon(d1->zonk_mut()) == Sealer::canon(d2->zonk_mut());
-}
+bool Check::alpha(const Def* d1, const Def* d2) { return d1 == d2 || d1->rewire()->find() == d2->rewire()->find(); }
 
 const Def* Check::is_uniform(Defs defs) {
     if (defs.empty()) return nullptr;
     auto first = defs.front();
-    auto canon = Sealer::canon(first->zonk_mut());
-    auto same  = [&](const Def* def) { return def == first || Sealer::canon(def->zonk_mut()) == canon; };
+    auto canon = first->rewire()->find();
+    auto same  = [&](const Def* def) { return def == first || def->rewire()->find() == canon; };
     return std::ranges::all_of(defs.subspan(1), same) ? first : nullptr;
 }
 
 const Def* Check::coerce_(const Def* type, const Def* val) {
     auto val_t = val->unfold_type();
     if (!val_t) return fail<const Def*>(); // Level has no type, so it is assignable to nothing
-    auto val_ty = val_t->zonk();
-    if (Def::canonical(type) == Def::canonical(val_ty)) return val;
+    auto val_ty = val_t->canon();
+    if (type->find() == val_ty->find()) return val;
 
     auto& w = world();
 
@@ -142,7 +140,7 @@ const Def* Check::coerce_(const Def* type, const Def* val) {
     // if it's an aggregate, we might consume implicits belonging to the value's element type.
     if (auto pi = type->isa<Pi>(); pi && !pi->is_implicit() && Pi::isa_implicit(val_ty)) {
         val    = w.implicit_holes(val);
-        val_ty = val->unfold_type()->zonk();
+        val_ty = val->unfold_type()->canon();
         if (type == val_ty) return val;
     }
 
@@ -165,7 +163,7 @@ const Def* Check::coerce_(const Def* type, const Def* val) {
         extract && ty && ty->tuple()->isa<Tuple>() && ty->index() == extract->index() && !type->isa<Extract>()
         && !Hole::isa_unset(type)) {
         auto tuple = extract->tuple();
-        if (auto sigma = tuple->unfold_type()->zonk()->isa_imm<Sigma>()) {
+        if (auto sigma = tuple->unfold_type()->canon()->isa_imm<Sigma>()) {
             auto n       = sigma->num_ops();
             auto new_ops = DefVec(n);
             for (size_t i = 0; i != n; ++i)
@@ -185,18 +183,15 @@ const Def* Check::coerce_(const Def* type, const Def* val) {
 }
 
 bool Check::pair(const Def* d1, const Def* d2) {
-    pairs_.emplace_back(d1, d2);
-    return paired_.emplace(memo_key(Def::canonical(d1), Def::canonical(d2))).second;
+    if (is_paired(d1, d2)) return false;
+    paired_[d1].emplace_back(d2);
+    paired_[d2].emplace_back(d1);
+    return true;
 }
 
-// Zonking within the check may seal and forward a binder that is already paired.
 bool Check::is_paired(const Def* b1, const Def* b2) {
-    if (paired_epoch_ != Sealer::epoch()) {
-        paired_epoch_ = Sealer::epoch();
-        for (auto [p1, p2] : pairs_)
-            paired_.emplace(memo_key(Def::canonical(p1), Def::canonical(p2)));
-    }
-    return paired_.contains(memo_key(Def::canonical(b1), Def::canonical(b2)));
+    auto partners = paired_.find(b1);
+    return partners && std::ranges::any_of(*partners, [b2 = b2->find()](const Def* p) { return p->find() == b2; });
 }
 
 std::pair<Check::Binders::iterator, bool> Check::bind(Def* mut, const Def* d) {
@@ -215,7 +210,7 @@ std::pair<Check::Binders::iterator, bool> Check::bind(Def* mut, const Def* d) {
 
 /// The statically known rank of @p def: `0` if it isn't a Seq at all, `nullopt` if its own rank is dynamic.
 static std::optional<nat_t> known_rank(const Def* def) {
-    if (auto seq = def->zonk_mut()->isa<Seq>()) return seq->shape().rank();
+    if (auto seq = def->rewire()->isa<Seq>()) return seq->shape().rank();
     return 0;
 }
 
@@ -223,8 +218,8 @@ static std::optional<nat_t> known_rank(const Def* def) {
 /// @returns the unset Hole standing for `r`, or `nullptr`.
 static Hole* isa_flex_rank(const Def* def) {
     if (auto seq = def->isa_imm<Seq>()) {
-        if (auto shape = Hole::isa_unset(seq->shape()->zonk_mut())) {
-            if (auto arr = shape->type()->zonk_mut()->isa<Arr>()) return Hole::isa_unset(arr->arity()->zonk_mut());
+        if (auto shape = Hole::isa_unset(seq->shape()->rewire())) {
+            if (auto arr = shape->type()->rewire()->isa<Arr>()) return Hole::isa_unset(arr->arity()->rewire());
         }
     }
     return nullptr;
@@ -240,7 +235,7 @@ std::optional<bool> Check::try_unify_(const Def* d1, const Def* d2) {
     // Pointer equality decides the matter, unless a free Var of an immutable is bound on one side only: λx.x vs λz.x.
     if (d1 == d2 && (d1->isa_mut() || bound_.empty() || !d1->has_free_vars_in(bound_))) return true;
 
-    // Only a ground Def is stable under Def::zonk_mut, which rewires mutables in place and unifies Hole%s.
+    // Only a ground Def is stable under Def::rewire, which rewires mutables in place and unifies Hole%s.
     if ((d1->node() != d2->node() || d1->flags() != d2->flags()) && d1->is_ground() && d2->is_ground() && !is_flex(d1)
         && !is_flex(d2))
         return fail();
@@ -268,10 +263,10 @@ bool Check::unify_(const Def* d1, const Def* d2) {
 
 bool Check::unify_impl_(const Def* d1, const Def* d2) {
     for (bool todo = true; todo;) {
-        // below we check type and arity which may in turn open up more opportunities for zonking
+        // below we check type and arity which may in turn open up more opportunities for rewiring
         todo = false;
-        d1   = d1->zonk_mut();
-        d2   = d2->zonk_mut();
+        d1   = d1->rewire();
+        d2   = d2->rewire();
 
         if (auto res = try_unify_(d1, d2); res.has_value()) return *res;
 
@@ -318,8 +313,8 @@ bool Check::unify_impl_(const Def* d1, const Def* d2) {
 
         if (!unify_(d1->arity(), d2->arity())) return fail();
 
-        auto new_d1 = d1->zonk_mut();
-        auto new_d2 = d2->zonk_mut();
+        auto new_d1 = d1->rewire();
+        auto new_d2 = d2->rewire();
         if (new_d1 != d1 || new_d2 != d2) {
             todo = true;
             d1   = new_d1;
@@ -353,7 +348,7 @@ bool Check::unify_impl_(const Def* d1, const Def* d2) {
         auto var2 = d2->as<Var>();
         if (binders_.contains(var1->binder()) || binders_.contains(var2->binder()))
             return is_paired(var1->binder(), var2->binder()) || fail();
-        return Def::canonical(var1) == Def::canonical(var2) || fail();
+        return var1->find() == var2->find() || fail();
     }
 
     for (size_t i = 0, e = d1->num_ops(); i != e; ++i)
@@ -375,7 +370,7 @@ static const Def* drop_self(Hole* hole, const Def* def) {
 
     DefVec ops;
     for (auto op : lmax->ops())
-        if (op->zonk_mut() != hole) ops.emplace_back(op);
+        if (op->rewire() != hole) ops.emplace_back(op);
 
     return ops.size() == lmax->num_ops() ? def : hole->world().lmax(ops);
 }
@@ -402,14 +397,14 @@ bool Check::check_rank(const Seq* seq, Hole* rank, const Def* def) {
     if (!r) return fail();
 
     auto n    = *r;
-    auto body = seq->body()->zonk_mut();
+    auto body = seq->body()->rewire();
     if (!Hole::isa_unset(body))
         if (auto bseq = body->isa<Seq>())
             if (auto q = bseq->shape().rank(); q && *q <= *r) n = *r - *q;
     if (n == 0) return fail();
 
     rank->set(world().lit_nat(n));
-    Hole::isa_unset(seq->shape()->zonk_mut())->tuplefy(n);
+    Hole::isa_unset(seq->shape()->rewire())->tuplefy(n);
     return true;
 }
 
@@ -435,7 +430,7 @@ bool Check::check(const Seq* seq1, const Seq* seq2) {
 bool Check::check1(const Seq* seq, const Def* def) {
     auto body = seq->reduce(world().lit_idx_1_0()); // try to get rid of var inside of body
     if (!unify_(body, def)) return fail();
-    if (auto mut_seq = seq->isa_mut<Seq>()) std::ignore = mut_seq->set(world().lit_nat_1(), body->zonk());
+    if (auto mut_seq = seq->isa_mut<Seq>()) std::ignore = mut_seq->set(world().lit_nat_1(), body->canon());
     return true;
 }
 
@@ -452,7 +447,7 @@ bool Check::check(Seq* mut_seq, const Seq* imm_seq) {
     auto mut_body = mut_seq->reduce(world().top(world().type_indices(mut_seq->shape())));
     if (!unify_(mut_body, rest)) return fail();
 
-    std::ignore = mut_seq->set(*mut_seq->shape(), mut_body->zonk());
+    std::ignore = mut_seq->set(*mut_seq->shape(), mut_body->canon());
     return true;
 }
 

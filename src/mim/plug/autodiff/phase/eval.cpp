@@ -51,7 +51,7 @@ static const Def* compose_cn(const Def* f, const Def* g) {
     auto hcont_var = hcont->var(); // Warning: not var(0) => only one var => normalization flattens tuples down here.
     std::ignore    = hcont->app(true, f, {hcont_var, h->var(2, 1) /* ret_var */});
 
-    return Def::canonical(h);
+    return h->find();
 }
 
 // TODO: maybe use template (https://codereview.stackexchange.com/questions/141961/memoization-via-template) to memoize

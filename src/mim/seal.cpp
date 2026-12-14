@@ -22,14 +22,14 @@ void for_each_ref(const Def* dep, F f) {
 template<class M, class V>
 void for_each_canonical_ref(const Def* dep, M& on_mut, V& on_var) {
     for (auto mut : dep->local_muts()) {
-        auto repr = Def::canonical(mut);
+        auto repr = mut->find();
         if (auto repr_mut = repr->isa_mut())
             on_mut(repr_mut);
         else
             for_each_canonical_ref(repr, on_mut, on_var);
     }
     for (auto var : dep->local_vars())
-        on_var(Def::canonical(var)->as<Var>());
+        on_var(var->find()->as<Var>());
 }
 
 } // namespace
@@ -408,11 +408,11 @@ bool Sealer::reaches_stale(const Def* def) {
     }
     auto settled = true;
     for (auto mut : def->local_muts()) {
-        if (Def::canonical(mut) != mut) return true;
+        if (mut->find() != mut) return true;
         settled &= mut->is_sealed();
     }
     for (auto var : def->local_vars()) {
-        if (Def::canonical(var) != var) return true;
+        if (var->find() != var) return true;
         settled &= var->binder()->is_sealed();
     }
     def->settled_ = settled; // only a sealed SCC forwards, so it never forwards later
@@ -427,7 +427,7 @@ public:
 
     // Uniting each rebuilt Def with its twin memoizes across the nested Canonicalizers that World::unify starts.
     const Def* rewrite(const Def* def) final {
-        def = Def::canonical(def);
+        def = def->find();
         if (def->isa_mut() || !Sealer::is_stale(def)) return def;
         auto repr = Rewriter::rewrite(def);
         if (repr != def)
@@ -439,13 +439,13 @@ public:
 
     // A forwarded mutable never enables a normalizer, and renormalizing a large regex, e.g., takes forever.
     const Def* rewrite_imm_App(const App* app) final {
-        if (app->needs_zonk()) return Rewriter::rewrite_imm_App(app);
+        if (app->has_solved_hole()) return Rewriter::rewrite_imm_App(app);
         return world().raw_app(rewrite(app->type()), rewrite(app->callee()), rewrite(app->arg()));
     }
 };
 
 const Def* Sealer::canon(const Def* def) {
-    def = Def::canonical(def);
+    def = def->find();
     if (def->isa_mut() || !is_stale(def)) return def;
     return Canonicalizer(def->world()).rewrite(def);
 }
@@ -460,10 +460,10 @@ bool Sealer::is_member(const Def* mut) const {
 
 // Isomorphic SCCs hash alike: a member hashes without its own identity, and the SCC hash is the sum of its members'.
 size_t Sealer::hash(const Def* def) {
-    def = Def::canonical(def);
+    def = def->find();
     if (def->is_ground()) return def->hash();
     if (auto mut = def->isa_mut()) return is_member(mut) ? 1 : fe::hash_combine(2, mut->find()->gid());
-    if (auto var = def->isa<Var>()) return is_member(var->binder()) ? 3 : Def::canonical(var)->hash();
+    if (auto var = def->isa<Var>()) return is_member(var->binder()) ? 3 : var->find()->hash();
     if (auto i = hash_memo_.find(def); i != hash_memo_.end()) return i->second;
     if (!involves(def)) return hash_memo_[def] = canon(def)->hash();
 
@@ -606,8 +606,8 @@ bool Sealer::iso_body(Def* n, Def* o) {
 }
 
 bool Sealer::iso(const Def* n, const Def* o) {
-    n = Def::canonical(n);
-    o = Def::canonical(o);
+    n = n->find();
+    o = o->find();
     if (n == o) return true;
     if (n->is_ground() || o->is_ground()) return false;
 
@@ -624,7 +624,7 @@ bool Sealer::iso(const Def* n, const Def* o) {
 
     if (auto var = n->isa<Var>()) {
         auto other = o->isa<Var>();
-        if (!is_member(var->binder())) return Def::canonical(n) == Def::canonical(o);
+        if (!is_member(var->binder())) return n->find() == o->find();
         return other && iso(var->binder(), other->binder());
     }
 

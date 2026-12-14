@@ -245,7 +245,7 @@ public:
     Shape take(nat_t n) const { return slice(0, n); } ///< The leading @p n axes.
     Shape drop(nat_t n) const;                        ///< All but the leading @p n axes.
     Shape operator+(Shape) const;                     ///< Concatenation - what fuses `«a; «b; T»»` into `«a, b; T»`.
-    Shape zonk() const { return {def_->zonk()}; }     ///< Wraps Def::zonk();
+    Shape canon() const { return {def_->canon()}; }   ///< Wraps Def::canon.
 
     /// This Shape with only the axes @p keep accepts; `*this`, if it accepts all of them or the rank is dynamic.
     Shape filter(auto keep) const {

@@ -186,7 +186,7 @@ public:
 
     /// Maps names to external mutables.
     /// Several names may alias one external, and an external may have been forwarded to an α-equivalent one since,
-    /// so all lookups go through Def::canonical.
+    /// so all lookups go through Def::find.
     class Externals {
     public:
         ///@name Get muts
@@ -531,7 +531,7 @@ public:
     /// @p s without its leading @p k axes - its body once @p k covers all of them; `nullptr` if that isn't a type.
     const Def* drop(const Seq* s, nat_t k);
     /// `«i: a; «j: b; T»»` -> `«v: (a, b); T»` - the inverse of World::peel, for a nest that World::seq
-    /// cannot fuse on construction because its body still binds an index. Yields a Def::zonk_mut @p seq if the
+    /// cannot fuse on construction because its body still binds an index. Yields a Def::rewire @p seq if the
     /// nest is ragged, i.e. if the inner extents depend on the outer index.
     const Def* fuse(Seq* seq);
     /// @p seq with the axes covered by @p index peeled off - the element itself once @p index covers all of them.

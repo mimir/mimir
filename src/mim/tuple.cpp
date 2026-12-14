@@ -17,7 +17,7 @@ bool Shape::is_dim() const {
     auto t = def_ ? def_->unfold_type() : nullptr;
     if (!t) return false;
     if (t->isa<Nat>() || Idx::isa(t)) return true;
-    return t->zonk_mut()->isa<Nat>(); // only a Hole needs the zonk
+    return t->rewire()->isa<Nat>(); // only a Hole needs the rewire
 }
 
 std::optional<nat_t> Shape::rank() const { return def_ ? Lit::isa(def_->arity()) : std::nullopt; }
@@ -39,7 +39,7 @@ std::optional<nat_t> Shape::extent(const Def* axis) {
 static bool isa_axes(const Def* type, auto leaf) {
     if (leaf(type)) return true;
     if (auto sigma = type->isa<Sigma>()) return std::ranges::all_of(sigma->ops(), leaf);
-    if (auto arr = type->isa<Arr>()) return leaf(arr->body()->zonk());
+    if (auto arr = type->isa<Arr>()) return leaf(arr->body()->canon());
     return false;
 }
 

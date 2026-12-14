@@ -413,8 +413,7 @@ public:
     /// @name Union-Find
     /// Each Def links to the representative of its equivalence class; a solved Hole, e.g., links to its solution.
     ///@{
-    const Def* find() const; ///< The representative of this Def's class; path-compresses along the way.
-    static const Def* canonical(const Def* def) { return def->repr_ ? def->find() : def; }
+    const Def* find() const { return repr_ ? find_root() : this; } ///< The representative of this Def's class.
     ///@}
 
     /// @name deps
@@ -704,24 +703,21 @@ public:
 
     /// After all Def::ops have been Def::set, this method will be invoked to check the type of this mutable.
     /// The method returns a possibly updated version of its type (e.g. where Hole%s have been resolved).
-    /// If different from Def::type, it will update its Def::type to a Def::zonk%ed version of that.
+    /// If different from Def::type, it will update its Def::type to a Def::canon%ed version of that.
     const Def* check();
 
     /// Yields `true`, if Def::local_muts() contain a Hole that is set.
-    /// Rewriting (Def::zonk%ing) will resolve the Hole to its operand.
-    bool needs_zonk() const;
+    bool has_solved_hole() const;
 
-    /// If Hole%s have been filled, reconstruct the program without them.
+    /// This Def over the representatives (Def::find) of the Hole%s, mutables, and Var%s it reaches.
     /// Only goes up to but excluding other mutables.
-    /// @see https://stackoverflow.com/questions/31889048/what-does-the-ghc-source-mean-by-zonk
-    const Def* zonk() const;
+    const Def* canon() const;
 
-    /// If *mutable*, zonk()%s all ops and tries to immutabilize it; otherwise just zonk.
-    const Def* zonk_mut() const;
+    /// If *mutable*, sets its ops in place to their Def::canon and tries to immutabilize it; otherwise Def::canon.
+    const Def* rewire() const;
     ///@}
 
-    /// zonk%s all @p defs and returns a new DefVec.
-    static DefVec zonk(Defs defs);
+    static DefVec canon(Defs defs); ///< Def::canon of each of @p defs.
 
     /// @name Concatenation
     ///@{
@@ -785,9 +781,9 @@ protected:
     void set_dbg_key_(DbgKey, bool ow) const; ///< Backs Def::set(DbgKey).
     ///@}
 
-    void unite(const Def* repr) const { repr_ = repr; } ///< Makes @p repr the representative of this Def's class.
-
 private:
+    const Def* find_root() const;                       ///< Path-compresses along the way.
+    void unite(const Def* repr) const { repr_ = repr; } ///< Makes @p repr the representative of this Def's class.
     Defs reduce_(const Def* arg) const;
 
     void watch() const; ///< Trips World::watchpoints in `MIM_ENABLE_CHECKS` builds; a no-op otherwise.
@@ -866,34 +862,10 @@ inline Judge Def::judge() const noexcept {
     return Judges[node_t(node_)];
 }
 
-/// Holds a mutable @p T under construction that sealing may forward via Def::find.
-/// Reading it yields the representative, so only a long-lived holder that outlives Def::set needs one.
-template<class T>
-class Ref {
-public:
-    Ref() = default;
-    Ref(T* mut)
-        : mut_(mut) {}
-
-    /// The mutable itself, to set its ops; it must not have been forwarded yet.
-    T* mut() const {
-        assert(Def::canonical(mut_) == mut_ && "a forwarded mutable is final");
-        return mut_;
-    }
-    /// The representative; @p T must be a node kind that forwarding keeps, like Lam or Pi.
-    const T* get() const { return mut_ ? Def::canonical(mut_)->template as<T>() : nullptr; }
-    const T* operator->() const { return get(); }
-    operator const T*() const { return get(); }
-    explicit operator bool() const { return mut_; }
-
-private:
-    T* mut_ = nullptr;
-};
-
 /// A variable introduced by a binder (mutable).
 /// @note Var will keep its type_ field as `nullptr`.
 /// Instead, Def::type() and Var::type() will compute the type via Def::var_type().
-/// The reason is that the type could need a Def::zonk().
+/// The reason is that the type could need a Def::canon().
 /// But we don't want to have several Var%s that belong to the same binder.
 class Var : public Def, public Setters<Var> {
 private:

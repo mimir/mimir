@@ -15,7 +15,7 @@ public:
         , meta_(meta) {}
 
     bool match(const Def* ptrn, const Def* term) {
-        ptrn = ptrn->zonk();
+        ptrn = ptrn->canon();
         if (ptrn == term) return true;
         if (is_meta(ptrn)) {
             if (auto val = bound(ptrn)) return val == term;

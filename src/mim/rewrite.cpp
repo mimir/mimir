@@ -249,7 +249,7 @@ const Def* Rewriter::rewrite_imm_Seq(const Seq* seq) {
 const Def* Rewriter::rewrite_mut_Seq(Seq* seq) {
     if (!seq->is_set()) return rewrite_stub(seq, world().mut_seq(seq->is_intro(), rewrite(seq->type())));
 
-    auto new_shape = rewrite(*seq->shape())->zonk();
+    auto new_shape = rewrite(*seq->shape())->canon();
     auto l         = seq->shape().is_fused() ? std::nullopt : Lit::isa(new_shape);
     if (l && *l == 0) return world().prod(seq->is_intro());
 

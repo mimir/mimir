@@ -333,7 +333,7 @@ Instruction selection:
 
 Frontend bugs that `x86_isel` hits (libmim, not fixed):
 
-- Unification has no occurs check: `x86.mr x86.add (…)` in a rule solves `?s := gpr ?s`, and `Def::zonk` recurses until the stack overflows; the `mr` rules pass `x86.add @ s` explicitly instead.
+- Unification has no occurs check: `x86.mr x86.add (…)` in a rule solves `?s := gpr ?s`, and `Def::canon` recurses until the stack overflows; the `mr` rules pass `x86.add @ s` explicitly instead.
 
 Testing and tooling:
 

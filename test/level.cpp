@@ -32,32 +32,32 @@ TEST_CASE("Level: exact constraints are solved right away") {
 
     SUBCASE("max(a, b) = 0") {
         CHECK(Check::unify(w.lmax({a, b}), w.lit_level(0)));
-        CHECK(a->zonk() == w.lit_level(0));
-        CHECK(b->zonk() == w.lit_level(0));
+        CHECK(a->canon() == w.lit_level(0));
+        CHECK(b->canon() == w.lit_level(0));
     }
 
     SUBCASE("max(a, 1) = 2") {
         CHECK(Check::unify(w.lmax({a, w.lit_level(1)}), w.lit_level(2)));
-        CHECK(a->zonk() == w.lit_level(2));
+        CHECK(a->canon() == w.lit_level(2));
     }
 
     SUBCASE("max(a, 2) = 1") { CHECK_FALSE(Check::unify(w.lmax({a, w.lit_level(2)}), w.lit_level(1))); }
 
     SUBCASE("a + 1 = 3") {
         CHECK(Check::unify(w.lsucc(a, 1), w.lit_level(3)));
-        CHECK(a->zonk() == w.lit_level(2));
+        CHECK(a->canon() == w.lit_level(2));
     }
 
     SUBCASE("a + 2 = 1") { CHECK_FALSE(Check::unify(w.lsucc(a, 2), w.lit_level(1))); }
 
     SUBCASE("a + 1 = b + 3") {
         CHECK(Check::unify(w.lsucc(a, 1), w.lsucc(b, 3)));
-        CHECK(a->zonk() == w.lsucc(b, 2));
+        CHECK(a->canon() == w.lsucc(b, 2));
     }
 
     SUBCASE("max(a + 1, 1) = 3") {
         CHECK(Check::unify(w.lmax({w.lsucc(a, 1), w.lit_level(1)}), w.lit_level(3)));
-        CHECK(a->zonk() == w.lit_level(2));
+        CHECK(a->canon() == w.lit_level(2));
     }
 
     SUBCASE("Test mode leaves Holes alone") {
@@ -78,21 +78,21 @@ TEST_CASE("Level: underdetermined constraints are deferred") {
         CHECK(Check::unify(w.lmax({a, w.lit_level(1)}), w.lit_level(1)));
         CHECK(Hole::isa_unset(a));
         w.solve_levels();
-        CHECK(a->zonk() == w.lit_level(0));
+        CHECK(a->canon() == w.lit_level(0));
     }
 
     SUBCASE("max(a, b) = 1 is pinned down by a later b = 1") {
         CHECK(Check::unify(w.lmax({a, b}), w.lit_level(1)));
         b->set(w.lit_level(1));
         w.solve_levels();
-        CHECK(a->zonk() == w.lit_level(0));
+        CHECK(a->canon() == w.lit_level(0));
     }
 
     SUBCASE("max(a, b) = 2 is pinned down by a later b = 0") {
         CHECK(Check::unify(w.lmax({a, b}), w.lit_level(2)));
         b->set(w.lit_level(0));
         w.solve_levels();
-        CHECK(a->zonk() == w.lit_level(2));
+        CHECK(a->canon() == w.lit_level(2));
     }
 
     SUBCASE("max(a, b) = max(c, d) defaults everything to 0") {
@@ -101,7 +101,7 @@ TEST_CASE("Level: underdetermined constraints are deferred") {
         CHECK(Check::unify(w.lmax({a, b}), w.lmax({c, d})));
         w.solve_levels();
         for (auto h : {a, b, c, d})
-            CHECK(h->zonk() == w.lit_level(0));
+            CHECK(h->canon() == w.lit_level(0));
     }
 
     SUBCASE("max(a, b) = 1 is ambiguous") {

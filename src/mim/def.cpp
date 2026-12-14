@@ -105,7 +105,7 @@ Def::Def(Node node, const Def* type, size_t num_ops, flags_t flags)
     , settled_(false)
     , cyclic_(false)
     , num_ops_(num_ops)
-    , type_(type ? canonical(type) : nullptr) {
+    , type_(type ? type->find() : nullptr) {
     var_ = nullptr;
     std::fill_n(ops_ptr(), num_ops, nullptr);
 }
@@ -171,11 +171,11 @@ void Def::watch() const {
 }
 
 Def* Def::finalize() {
-    if (auto t = check()->zonk(); t != type()) type_ = Sealer::canon(t);
+    if (auto t = check()->canon(); t != type()) type_ = t;
     return this;
 }
 
-const Def* Def::find() const {
+const Def* Def::find_root() const {
     auto root = this;
     while (root->repr_)
         root = root->repr_;
@@ -213,7 +213,7 @@ const Def* Def::set(Defs ops) {
 
     finalize();
     world().sealer().update(this);
-    return canonical(this);
+    return find();
 }
 
 Def* Def::set_op(size_t i, const Def* def) {
@@ -232,7 +232,7 @@ const Def* Def::set(size_t i, const Def* def) {
     if (i + 1 == num_ops()) { // set last op, so check kind
         finalize();
         world().sealer().update(this);
-        return canonical(this);
+        return find();
     }
     return this;
 }

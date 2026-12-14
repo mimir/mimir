@@ -3,6 +3,7 @@
 #include <ankerl/unordered_dense.h>
 
 #include "mim/def.h"
+#include "mim/seal.h"
 
 namespace mim {
 
@@ -58,8 +59,7 @@ public:
 
     World& world() { return world_; }
 
-    /// Pointer equality modulo Sealer::canon: never solves a Hole, and an unsettled Def may still have an unmerged
-    /// twin.
+    /// Pointer equality modulo Def::rewire: never solves a Hole, and an unsettled Def may still have an unmerged twin.
     static bool alpha(const Def* d1, const Def* d2);
 
     /// Structural equality that solves Hole%s on the way; two *free* but *different* Var%s unify.
@@ -131,9 +131,10 @@ private:
     bool pair(const Def* d1, const Def* d2);    ///< Pairs two binders; `false` if they were paired already.
     bool is_paired(const Def* b1, const Def* b2);
 
-    ankerl::unordered_dense::set<u64> paired_; ///< memo_key%s of the canonical binders whose Var%s match.
-    fe::Vector<std::pair<const Def*, const Def*>> pairs_;
-    u32 paired_epoch_ = u32(-1);
+    struct Append {
+        void operator()(DefVec& v, DefVec&& w) const { v.insert(v.end(), w.begin(), w.end()); }
+    };
+    CanonMap<DefVec, Append> paired_; ///< The binders whose Var%s match the key's, in both directions.
     fe::Vector<std::pair<const LMax*, const Def*>> deferred_;
 };
 

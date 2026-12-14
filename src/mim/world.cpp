@@ -94,7 +94,7 @@ const Def* mut_shaped(const Seq* seq, Shape shape, const Def* elem, auto rest) {
     auto is_pack = seq->is_intro();
     auto res     = w.mut_seq(is_pack, is_pack ? w.arr(shape, elem) : seq->type());
     res->set_op(0, *shape);
-    return res->Def::set(1, rest(res))->zonk_mut();
+    return res->Def::set(1, rest(res))->rewire();
 }
 
 /// Marks a World::Reduct slot while it is being computed: seeing it again means the op requires its own reduction.
@@ -109,7 +109,7 @@ void sort_unique(DefVec& defs) {
 } // namespace
 
 Def* World::Externals::operator[](Sym name) const {
-    if (auto mut = fe::lookup(sym2mut_, name)) return Def::canonical(mut)->as_mut();
+    if (auto mut = fe::lookup(sym2mut_, name)) return mut->find()->as_mut();
     return nullptr;
 }
 
@@ -117,14 +117,14 @@ fe::Vector<Def*> World::Externals::muts() const {
     auto res  = fe::Vector<Def*>();
     auto seen = MutSet();
     for (auto [_, mut] : sym2mut_)
-        if (auto repr = Def::canonical(mut)->as_mut(); seen.emplace(repr).second) res.emplace_back(repr);
+        if (auto repr = mut->find()->as_mut(); seen.emplace(repr).second) res.emplace_back(repr);
     return res;
 }
 
 fe::Vector<std::pair<Sym, Def*>> World::Externals::names() const {
     auto res = fe::Vector<std::pair<Sym, Def*>>();
     for (auto [sym, mut] : sym2mut_)
-        res.emplace_back(sym, Def::canonical(mut)->as_mut());
+        res.emplace_back(sym, mut->find()->as_mut());
     return res;
 }
 
@@ -139,15 +139,15 @@ void World::Externals::externalize(Def* def) {
 }
 
 void World::Externals::alias(Sym name, Def* mut) {
-    assert(Def::canonical(mut)->is_external());
+    assert(mut->find()->is_external());
     fe::assert_emplace(sym2mut_, name, mut);
 }
 
 void World::Externals::internalize(Def* def) {
-    auto repr = Def::canonical(def);
+    auto repr = def->find();
     assert(repr->is_external());
     auto num = std::erase_if(sym2mut_, [repr](const auto& p) {
-        if (Def::canonical(p.second) != repr) return false;
+        if (p.second->find() != repr) return false;
         p.second->external_ = false;
         return true;
     });
@@ -253,7 +253,7 @@ Sym World::sym(const std::string& s) { return driver().sym(s); }
 
 const Type* World::type(const Def* level) {
     if (!level) return nullptr;
-    level = level->zonk();
+    level = level->canon();
 
     if (!level->isa_type<Level>())
         level->blame("argument to `Type` must be of type `Level` but is of type `{}`", type_of(level)).bail();
@@ -264,7 +264,7 @@ const Type* World::type(const Def* level) {
 }
 
 const Def* World::lsucc(const Def* op, level_t offset) {
-    op = op->zonk();
+    op = op->canon();
 
     if (!op->isa_type<Level>())
         op->blame("operand of a level successor must be of type `Level` but is of type `{}`", type_of(op)).bail();
@@ -287,11 +287,11 @@ const Def* World::lmax(Defs levels) {
     };
 
     for (auto level : levels) {
-        level = level->zonk();
+        level = level->canon();
         if (!level->isa_type<Level>())
             level->blame("operand of a level max must be of type `Level` but is of type `{}`", type_of(level)).bail();
 
-        // A zonked LMax is already flat, so one level suffices.
+        // A canonical LMax is already flat, so one level suffices.
         if (auto max = level->isa<LMax>())
             for (auto op : max->ops())
                 push(op);
@@ -308,15 +308,15 @@ static void default_level(const Def* level) {
     if (auto hole = Hole::isa_unset(level))
         hole->set(hole->world().lit_level(0));
     else if (auto inc = level->isa<LSucc>())
-        default_level(inc->op()->zonk());
+        default_level(inc->op()->canon());
     else if (auto max = level->isa<LMax>())
         for (auto op : max->ops())
-            default_level(op->zonk());
+            default_level(op->canon());
 }
 
 // The value of @p level with all its unset Hole%s read as `0`.
 static level_t eval0(const Def* level) {
-    level = level->zonk();
+    level = level->canon();
     if (auto l = Lit::isa<level_t>(level)) return *l;
     if (auto succ = level->isa<LSucc>()) return eval0(succ->op()) + succ->offset();
     if (auto max = level->isa<LMax>()) {
@@ -334,27 +334,27 @@ void World::solve_levels() {
     for (auto eq : std::exchange(move_.levels, {})) {
         auto _ = push(eq.loc);
         if (!Check::unify(eq.lmax, eq.level))
-            error().e(eq.loc, "universe level `{}` does not match `{}`", eq.lmax->zonk(), eq.level->zonk()).bail();
+            error().e(eq.loc, "universe level `{}` does not match `{}`", eq.lmax->canon(), eq.level->canon()).bail();
     }
 
     auto eqs = std::exchange(move_.levels, {});
     for (auto eq : eqs)
         if (eval0(eq.lmax) != eval0(eq.level))
             error()
-                .e(eq.loc, "ambiguous universe levels: `{}` = `{}` has no unique solution", eq.lmax->zonk(),
-                   eq.level->zonk())
+                .e(eq.loc, "ambiguous universe levels: `{}` = `{}` has no unique solution", eq.lmax->canon(),
+                   eq.level->canon())
                 .bail();
 
     for (auto eq : eqs) {
-        default_level(eq.lmax->zonk());
-        default_level(eq.level->zonk());
+        default_level(eq.lmax->canon());
+        default_level(eq.level->canon());
     }
 }
 
 // An untyped binder used as a type has a Hole as sort, which must be a Type of some yet unknown level.
 static const Def* level_of(const Def* type) {
-    if (auto kind = type->zonk()->unfold_type()) {
-        kind = kind->zonk();
+    if (auto kind = type->canon()->unfold_type()) {
+        kind = kind->canon();
         if (auto t = kind->isa<Type>()) return t->level();
         if (auto hole = Hole::isa_unset(kind)) {
             auto& w    = type->world();
@@ -419,7 +419,7 @@ const Def* World::var(Def* mut) {
 
 const Def* World::implicit_holes(const Def* callee) {
     while (auto type = callee->unfold_type()) // Level has no type at all and takes no implicit arguments
-        if (auto pi = Pi::isa_implicit(type->zonk()))
+        if (auto pi = Pi::isa_implicit(type->canon()))
             callee = app(callee, mut_hole(pi->dom()));
         else
             break;
@@ -434,9 +434,9 @@ const Def* World::implicit_app(const Def* callee, const Def* arg) {
 template<bool Normalize>
 const Def* World::app(const Def* callee, const Def* arg) {
     // Zonking may forward a declared mutable to its immutable twin, which lost the declaration's name.
-    auto named = callee->isa<Hole>() ? callee->zonk() : callee;
-    callee     = callee->zonk();
-    arg        = arg->zonk();
+    auto named = callee->isa<Hole>() ? callee->canon() : callee;
+    callee     = callee->canon();
+    arg        = arg->canon();
 
     // Any other hash-consed callee keeps the Loc of wherever it was first built, if any.
     auto declared_here = [named](fe::Error& err) -> fe::Error& {
@@ -463,17 +463,17 @@ const Def* World::app(const Def* callee, const Def* arg) {
         declared_here(err).bail();
     }
 
-    // re-zonk after assignable check above - we might have inferred new stuff
-    arg    = new_arg->zonk();
-    callee = callee->zonk();
+    // re-canon after assignable check above - we might have inferred new stuff
+    arg    = new_arg->canon();
+    callee = callee->canon();
     pi     = callee->isa_type<Pi>();
 
     // always β-reduce non-recursive, non-parametric lambdas
     if (auto imm = callee->isa_imm<Lam>()) return imm->body();
     if (auto res = beta(callee, arg)) return res;
 
-    auto type               = pi->reduce(arg)->zonk();
-    callee                  = callee->zonk();
+    auto type               = pi->reduce(arg)->canon();
+    callee                  = callee->canon();
     auto [axm, curry, trip] = Axm::next(callee);
 
     if (axm)
@@ -579,8 +579,8 @@ const Rule* World::rule(const Rho* rho, const Def* meta, const Def* lhs, const D
 }
 
 const Def* World::fire(const Def* callee, const Def* arg) {
-    callee = callee->zonk();
-    arg    = arg->zonk();
+    callee = callee->canon();
+    arg    = arg->canon();
 
     auto rho = callee->isa_type<Rho>();
     if (!rho)
@@ -592,17 +592,17 @@ const Def* World::fire(const Def* callee, const Def* arg) {
             .n("expected `{}`, got `{}`", rho->dom(), type_of(arg))
             .bail();
 
-    arg    = new_arg->zonk();
-    callee = callee->zonk();
+    arg    = new_arg->canon();
+    callee = callee->canon();
     if (auto rule = callee->isa<Rule>())
         if (auto res = rule->fire(arg)) return res;
-    return unify<Fire>(callee->type()->as<Rho>()->reduce(arg)->zonk(), callee, arg);
+    return unify<Fire>(callee->type()->as<Rho>()->reduce(arg)->canon(), callee, arg);
 }
 
 const Def* World::raw_app(const Def* type, const Def* callee, const Def* arg) {
-    type   = type->zonk();
-    callee = callee->zonk();
-    arg    = arg->zonk();
+    type   = type->canon();
+    callee = callee->canon();
+    arg    = arg->canon();
 
     auto [axm, curry, trip] = Axm::next(callee);
     return raw_app(axm, curry, trip, type, callee, arg);
@@ -616,9 +616,9 @@ const Def* World::raw_app(const Axm* axm, u8 curry, u8 trip, const Def* type, co
 const Def* World::sigma(Defs ops) {
     auto n = ops.size();
     if (n == 0) return sigma();
-    if (n == 1) return ops[0]->zonk();
+    if (n == 1) return ops[0]->canon();
 
-    auto zops = Def::zonk(ops);
+    auto zops = Def::canon(ops);
     if (auto uni = Check::is_uniform(zops)) return arr(n, uni);
     return unify<Sigma>(Sigma::infer(*this, zops), zops);
 }
@@ -626,9 +626,9 @@ const Def* World::sigma(Defs ops) {
 const Def* World::tuple(Defs ops) {
     auto n = ops.size();
     if (n == 0) return tuple();
-    if (n == 1) return ops[0]->zonk();
+    if (n == 1) return ops[0]->canon();
 
-    auto zops = Def::zonk(ops);
+    auto zops = Def::canon(ops);
     for (auto op : zops)
         if (!op->type()) {
             if (op->isa<Level>()) op->blame("`Level` has no type and cannot be a tuple element").bail();
@@ -654,8 +654,8 @@ const Def* World::tuple(const Def* type, Defs ops) {
 
 const Def* World::tuple(const Def* type, Defs ops_, bool may_be_uniform) {
     // TODO type-check type vs inferred type
-    type     = type->zonk();
-    auto ops = Def::zonk(ops_);
+    type     = type->canon();
+    auto ops = Def::canon(ops_);
 
     auto n = ops.size();
     if (!type->isa_mut<Sigma>()) {
@@ -713,9 +713,9 @@ const Def* World::tuple(Sym sym) {
 
 const Def* World::extract(const Def* d, const Def* index_) {
     if (!d || !index_) return nullptr; // can happen if frozen
-    d = d->zonk();
+    d = d->canon();
 
-    auto index = check_index(index_->zonk());
+    auto index = check_index(index_->canon());
     if (index.is_dim()) return extract1(d, *index);
 
     auto r = index.rank();
@@ -739,7 +739,7 @@ const Def* World::extract(const Def* d, const Def* index_) {
 /// applies - and so is a dynamic rank, which has no axes to inspect.
 Shape World::check_index(const Def* index) {
     auto type = index->unfold_type(); // nullptr for Level, which the diagnostic below reports
-    if (type) type = type->zonk();
+    if (type) type = type->canon();
     if (type && Idx::isa(type)) return index;
     if (!type || !Shape::isa_indices(type)) {
         auto& err = index->blame("index must be of `Idx` type but is of type `{}`", type_of(index));
@@ -776,14 +776,14 @@ const Def* World::peel(const Seq* seq, const Def* index) {
 
 const Def* World::fuse(Seq* seq) {
     auto outer = seq->shape();
-    auto inner = seq->body() ? seq->body()->zonk()->isa<Seq>() : nullptr;
-    auto var   = seq->has_var() ? Def::canonical(seq->has_var())->as<Var>() : nullptr;
+    auto inner = seq->body() ? seq->body()->canon()->isa<Seq>() : nullptr;
+    auto var   = seq->has_var() ? seq->has_var()->find()->as<Var>() : nullptr;
     // A ragged nest - one whose inner extents depend on the outer index - has no fused shape to spell them in.
-    if (!inner || inner->node() != seq->node() || (var && inner->shape()->has_free_var(var))) return seq->zonk_mut();
+    if (!inner || inner->node() != seq->node() || (var && inner->shape()->has_free_var(var))) return seq->rewire();
 
     auto ro    = outer.rank();
     auto shape = outer + inner->shape();
-    if (!ro || !shape) return seq->zonk_mut();
+    if (!ro || !shape) return seq->rewire();
 
     // The fused index supplies both levels: its leading `ro` axes replace the outer one, the rest the inner.
     return mut_shaped(seq, shape, inner->body()->unfold_type(), [&](Seq* res) {
@@ -798,7 +798,7 @@ const Def* World::type_indices(Shape shape) {
 
     // `«i: r; Idx (s#i)»` - a dynamic rank cannot spell out its axes.
     auto res = mut_arr(type())->set_shape(shape->arity());
-    return res->set_body(type_idx(extract(*shape, res->var())))->zonk_mut();
+    return res->set_body(type_idx(extract(*shape, res->var())))->rewire();
 }
 
 /// Builds `d#index` for a multi-dimensional @p index that does not fold any further.
@@ -831,12 +831,12 @@ bool World::is_folded_axis(const Def* type, const Def* index, const Def* size) {
 }
 
 const Def* World::extract1(const Def* d, const Def* index) {
-    auto index_ty = index->unfold_type()->zonk();
+    auto index_ty = index->unfold_type()->canon();
     auto size     = Idx::isa(index_ty);
     auto lidx     = Lit::isa<size_t>(index);
     auto type     = d->unfold_type();
     if (!type) d->blame("`Level` has no type and hence no elements to extract").bail();
-    type = type->zonk(); // a Var's type may still be a since-resolved Hole of its binder
+    type = type->canon(); // a Var's type may still be a since-resolved Hole of its binder
 
     if (is_folded_axis(type, index, size)) return d;
 
@@ -891,12 +891,12 @@ const Def* World::extract1(const Def* d, const Def* index) {
             const Def* body = nullptr;
             auto extents    = DefVec();
             for (auto op : sigma->ops()) {
-                auto op_arr = op->zonk()->isa<Arr>();
-                if (!op_arr || (body && op_arr->body()->zonk() != body)) {
+                auto op_arr = op->canon()->isa<Arr>();
+                if (!op_arr || (body && op_arr->body()->canon() != body)) {
                     extents.clear();
                     break;
                 }
-                body = op_arr->body()->zonk();
+                body = op_arr->body()->canon();
                 extents.emplace_back(*op_arr->shape());
             }
             if (!extents.empty()) elem_t = this->arr(extract(tuple(extents), index), body);
@@ -932,11 +932,11 @@ const Def* World::extract1(const Def* d, const Def* index) {
 }
 
 const Def* World::insert(const Def* d, const Def* index_, const Def* val) {
-    d   = d->zonk();
-    val = val->zonk();
+    d   = d->canon();
+    val = val->canon();
 
     auto type  = d->unfold_type();
-    auto index = check_index(index_->zonk());
+    auto index = check_index(index_->canon());
 
     // `d#(i, j, k) ← val` stays *fused* unless the outermost write rebuilds an aggregate on the spot.
     if (!index.is_dim()) {
@@ -1017,8 +1017,8 @@ const Def* World::insert(const Def* d, const Def* index_, const Def* val) {
 }
 
 const Def* World::seq(bool is_pack, Shape shape, const Def* body) {
-    shape = shape.zonk();
-    body  = body->zonk();
+    shape = shape.canon();
+    body  = body->canon();
 
     auto shape_ty = shape->unfold_type(); // nullptr for Level, which the diagnostic below reports
     if (!shape_ty || !Shape::isa_extents(shape_ty))
@@ -1050,7 +1050,7 @@ const Def* World::seq(bool is_pack, Defs shape, const Def* body) {
 
 const Lit* World::lit(const Def* type, flags_t val) {
     if (!type) return nullptr;
-    type = type->zonk();
+    type = type->canon();
 
     if (auto size = Idx::isa(type)) {
         if (auto s = Lit::isa(size)) {
@@ -1070,7 +1070,7 @@ const Lit* World::lit(const Def* type, flags_t val) {
 
 template<bool Up>
 const Def* World::ext(const Def* type) {
-    type = type->zonk();
+    type = type->canon();
 
     if (auto arr = type->isa<Arr>()) return pack(arr->shape(), ext<Up>(arr->body()));
     if (auto sigma = type->isa<Sigma>())
@@ -1079,8 +1079,8 @@ const Def* World::ext(const Def* type) {
 }
 
 const Def* World::inj(const Def* type, const Def* value) {
-    type  = type->zonk();
-    value = value->zonk();
+    type  = type->canon();
+    value = value->canon();
 
     if (type->isa<Variant>())
         value->blame("injecting into variant type `{}` requires the index of a case", type).bail();
@@ -1089,8 +1089,8 @@ const Def* World::inj(const Def* type, const Def* value) {
 }
 
 const Def* World::inj(const Def* type, nat_t index, const Def* value) {
-    type  = type->zonk();
-    value = value->zonk();
+    type  = type->canon();
+    value = value->canon();
 
     if (auto nom = type->isa<Nom>()) return unify<Name>(nom, inj(nom->op(), index, value));
     auto variant = type->isa<Variant>();
@@ -1105,14 +1105,14 @@ const Def* World::inj(const Def* type, nat_t index, const Def* value) {
 }
 
 const Def* World::variant(Defs ops) {
-    auto zops = Def::zonk(ops);
+    auto zops = Def::canon(ops);
     auto kind = Variant::infer(*this, zops);
     if (zops.empty()) return bot(kind);
     return unify<Variant>(kind, zops);
 }
 
 const Def* World::match(Defs ops_) {
-    auto ops = Def::zonk(ops_);
+    auto ops = Def::canon(ops_);
     if (ops.size() == 1) return ops.front();
 
     auto scrutinee = ops.front();
@@ -1158,7 +1158,7 @@ const Def* World::match(Defs ops_) {
 }
 
 const Def* World::single(const Def* op) {
-    op = op->zonk();
+    op = op->canon();
     if (auto t = op->unfold_type())
         if (auto tt = t->unfold_type()) return unify<Single>(tt, op);
     op->blame("operand is too high in the universe hierarchy to inhabit a singleton type")
@@ -1167,25 +1167,25 @@ const Def* World::single(const Def* op) {
 }
 
 const Def* World::wrap(const Def* op) {
-    op = op->zonk();
+    op = op->canon();
     return unify<Wrap>(single(op), op);
 }
 
 const Def* World::unwrap(const Def* op) {
-    op = op->zonk();
+    op = op->canon();
     if (auto single = op->isa_type<Single>()) return single->op();
     op->blame("operand of a singleton elimination is of type `{}` but must be of singleton type", type_of(op)).bail();
 }
 
 const Nom* World::nom(flags_t key, const Def* type) {
-    type = type->zonk();
+    type = type->canon();
     if (auto t = type->unfold_type()) return unify<Nom>(t, type, key);
     type->blame("`Level` cannot be wrapped in a nominal newtype").bail();
 }
 
 const Def* World::name(const Def* n, const Def* value) {
-    auto nom = n->zonk()->isa<Nom>();
-    value    = value->zonk();
+    auto nom = n->canon()->isa<Nom>();
+    value    = value->canon();
     if (!nom) value->blame("cannot inject into non-nominal type `{}`", n).bail();
     if (auto v = Check::coerce(nom->op(), value)) return unify<Name>(nom, v);
     value->blame("value is not assignable to nominal type `{}`", nom)
@@ -1194,7 +1194,7 @@ const Def* World::name(const Def* n, const Def* value) {
 }
 
 const Def* World::struc(const Def* value) {
-    value = value->zonk();
+    value = value->canon();
     if (auto name = value->isa<Name>()) return name->op();
     if (auto nom = value->isa_type<Nom>()) return unify_elim<Struc>(nom->op(), value);
     value->blame("operand of a nominal elimination is of type `{}` but must be of nominal type", type_of(value)).bail();
