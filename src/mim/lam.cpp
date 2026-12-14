@@ -81,15 +81,6 @@ const Def* Lam::eta_reduce(const Def* def) {
     return fast == def ? nullptr : fast;
 }
 
-Lam* Lam::eta_mut(const Def* f) {
-    auto& w  = f->world();
-    auto eta = w.mut_lam(f->type()->as<Pi>());
-    w.sealer().keep(eta);
-    eta->set(f->dbg_key())->debug_prefix("eta_"s);
-    std::ignore = eta->app(true, f, eta->var());
-    return eta;
-}
-
 const Lam* Lam::eta_expand(Filter filter, const Def* f) {
     auto& w  = f->world();
     auto eta = w.mut_lam(f->type()->as<Pi>());

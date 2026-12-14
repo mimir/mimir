@@ -38,8 +38,6 @@ const Def* LowerFor::rewrite_imm_App(const App* app) {
 
         auto old_body_lam = old_body->isa_mut<Lam>();
         auto old_exit_lam = old_exit->isa_mut<Lam>();
-        if (!old_body_lam) old_body_lam = Lam::eta_mut(old_body);
-        if (!old_exit_lam) old_exit_lam = Lam::eta_mut(old_exit);
 
         auto new_mem      = mem::mem_def(new_init);
         auto new_head_dom = merge(false, new_begin->type(), new_init->type(), new_mem);
@@ -72,15 +70,19 @@ const Def* LowerFor::rewrite_imm_App(const App* app) {
             return new_world().tuple(elems);
         };
 
-        {
+        if (old_body_lam) {
             auto _ = scoped(Vars(old_body_lam->has_var()));
             map(old_body_lam->var(), {new_iter, acc_for(new_body), new_yield});
             std::ignore = new_body->set(rewrite_filter_body(old_body_lam, new_body));
+        } else {
+            std::ignore = new_body->app(true, rewrite(old_body), {new_iter, acc_for(new_body), new_yield});
         }
-        {
+        if (old_exit_lam) {
             auto _ = scoped(Vars(old_exit_lam->has_var()));
             map(old_exit_lam->var(), acc_for(new_exit));
             std::ignore = new_exit->set(rewrite_filter_body(old_exit_lam, new_exit));
+        } else {
+            std::ignore = new_exit->app(true, rewrite(old_exit), acc_for(new_exit));
         }
 
         return new_world().app(new_head_lam, merge(true, new_begin, new_init, new_mem));

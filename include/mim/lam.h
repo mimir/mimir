@@ -191,8 +191,6 @@ public:
     ///@{
     static const Lam* eta_expand(Filter, const Def* f);
     static const Lam* eta_expand(const Def* f) { return eta_expand(true, f); } ///< Use `true` Filter.
-    /// A mutable η-expansion of @p f that the Sealer keeps, for a phase that reads it as a Lam with a Var.
-    static Lam* eta_mut(const Def* f);
     /// Fast-forwards @p def along its chain of η-redexes `λ x = f x` where `x` ∉ `FV(f)`.
     /// Yields the end of the chain or `nullptr` if @p def is no η-redex.
     /// A chain running into an η-cycle like `ping = λn.pong n; pong = λn.ping n` ends at the cycle's entry.

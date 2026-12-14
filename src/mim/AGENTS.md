@@ -27,6 +27,7 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   Only zonking (`Def::zonk_mut`, `Check::check(Seq*, …)`) and hole rewriting in `LamDecl::emit_body` still mutate in place, all before sealing; don't add more.
   `Sealer::seal_extern` declares a never-set mutable final: an `extern` declaration without body, and every copy `rewrite_stub` makes of an unset mutable.
   A dep with a Hole, even a solved one, keeps its group unsealed until zonking rewires it in place, which `Check::alpha` and `Check::unify` do on demand.
+  Gap: nothing zonks such a mutable otherwise, so it never meets its twins, whereas the dump has zonked it and the re-parse merges them (`lit/hole.mim`); zonking every unsealed mutable at the end of `File::emit` failed on the ragged `Arr` in `tensor.mim:193`.
   A solved Hole forwards to its solution like a sealed twin (`Sealer::forward`), so `Def::zonk` is `Sealer::canon` and `Def::set` substitutes solved Holes in its ops.
   Zonking hence also forwards to twins and their Vars: test a zonked Def against `Def::canonical` of a Var, as `World::fuse` does.
 - The `Sealer` counts a Var as a reference to its binder, so an SCC is closed under the binders of its free Vars and a lower SCC is an atom.
@@ -68,7 +69,6 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   Every setter that sets the last op is `[[nodiscard]]` and yields the representative (`Def::set`, `Lam::app`, `Pi::set_codom`, …), whereas a partial one (`Def::set_op`, `Lam::set_filter`, `Pi::set_dom`) yields the mutable; hand on the result, not the mutable, whose ops still mention its own Var.
   Discard it (`std::ignore`) only where the stub already occurs in other Defs, as in a block graph built front to back, since a later `set` may still forward it; a holder that outlives the `set` canonicalizes on read: `Ref<T>` in the AST (`LamDecl::Dom::lam_`, `PiExpr::Dom::pi_`), `Rewriter::seal`, and `BlockRewriter::fun`.
   `Decl::def()` stays the declared mutable, since diagnostics name it; `World::unify` canonicalizes it once it becomes an op.
-  A phase that reads a η-wrapper as a Lam with a Var takes `Lam::eta_mut`, which the Sealer keeps.
   Merging binders makes the representative's Var names show up everywhere, so dumps show the other twin's names (`SchedT` vs. `TSched`); this is accepted, and `test-roundtrip` compares `-o` up to a consistent renaming.
   `Def::immutabilize` only detects direct self-recursion, so `alpha` on mutually recursive Sigmas `[Nat, t]`/`[s, Nat]` recurses forever.
 - `Def::find` is the one union-find for all equivalences (solved Holes now; deduplicated mutables and e-classes later): it follows and path-compresses `Def::repr_`, never an op.
@@ -82,6 +82,7 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   The frontend gives such a type constructor a Hole as filter and solves it once its declaration group is emitted (`LamDecl::emit_filter`): `tt` unless `e` mentions `I` other than as that self-application, since unfolding `Nest [T, T]` within `Nest T` would not terminate.
   An outer level of a curried chain with filter `tt` that may be recursive waits until the chain is fully applied (`World::defers`), and the innermost filter, with all arguments substituted, decides before any level is copied; otherwise the copies' recursive calls unfold in turn (#620, `lit/bug/curried_lam_self_rec.mim`).
   A consumer that needs the Lam of such a partial application calls `World::force` (`mach::Table::collect`).
+- Gap: `-p opt` on `lit/rec_filter.mim` fails the assertion of `Def::proj` that the only inhabitant of `Idx 2` is `0_1`, probably over the non-regular `Nest`; the test only runs without optimization.
 - `Rho`/`Rule`/`Fire` mirror `Pi`/`Lam`/`App`; a Rule's Var binds its meta variables (`Rule::meta`), which matching determines.
   `rule I (dom)* (meta): …` is sugar for `anx lam I (dom)* = rl (meta): …`: the curried Lams make a family that whoever uses it instantiates; their parameters are never matched.
 - Meta variables never occur in a `Rho`, so the type of `r ▷ x` does not depend on the match; the frontend rejects a rule whose type mentions one, which importing it would otherwise recurse on.
@@ -115,6 +116,7 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - Lams may share one Pi, so each Lam header rebinds the alias of the Pi's Var, and names through such an alias are not memoized.
 - The dumper runs on a frozen World by design: frozen queries return `nullptr`, and it must degrade gracefully.
 - `extern` forward declarations are deliberately no World externals.
+- Gap: a mutable 1-Sigma parameter prints like the plain type it wraps, so a re-parse merges Lams that the first pass kept apart (`one_chain (t: «2; One»)` and `imm_agrees (t: «2; [Nat]»)` in `lit/nary_index.mim`).
 - An immutable λ's body is a tail like a block's (`schedule_tail`), so its operands get `let`s in the enclosing block but the body itself is spelled out; scheduling it like any operand left a dead `let`, and inlining its operands as well could blow up exponentially on a DAG.
 - Verify any change with the 5-mode byte oracle (`-o -`, `--no-opt -o -`, `--mim-typed-let -o -`, `--no-opt -a -o -`, `--no-opt --output-dot -` over all lit/extra `.mim`; stdout, stderr, and exit code) plus `test-roundtrip`.
 

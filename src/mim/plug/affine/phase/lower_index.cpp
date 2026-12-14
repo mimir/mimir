@@ -348,14 +348,14 @@ const Def* LowerIndex::rewrite_imm_App(const App* app) {
         auto [mn, sinout, f, idxs, _] = app->callee()->as<App>()->uncurry_args<5>();
         auto [sin, sout]              = sinout->projs<2>();
 
-        auto __     = fe::Restore(mem_);
-        auto mem    = rewrite(app->arg()); // the `affine.map`'s mem operand
-        auto lifted = w.tuple(rewrite(idxs)->projs([&](const Def* i) { return core::zext(w, i); }));
-        auto f_lam  = f->isa_mut<Lam>();
+        auto __          = fe::Restore(mem_);
+        auto mem         = rewrite(app->arg()); // the `affine.map`'s mem operand
+        auto lifted      = w.tuple(rewrite(idxs)->projs([&](const Def* i) { return core::zext(w, i); }));
+        const Lam* f_lam = f->isa_mut<Lam>();
         // An η-reduced map, e.g. `affine.op.add` itself, has no body to inline, so its η-expansion stands in for it.
         if (!f_lam) {
             auto& eta = etas_[f];
-            if (!eta) eta = Lam::eta_mut(f);
+            if (!eta) eta = Lam::eta_expand(f);
             f_lam = eta;
         }
 
@@ -378,10 +378,13 @@ const Def* LowerIndex::rewrite_imm_App(const App* app) {
             if (!lookup(f_lam)) map(f_lam, idx_map_lam);
 
             auto _ = scoped();
-            bind(f_lam->has_var(), idx_map_lam->has_var());
-            map(f_lam->var(), idx_map_lam->var(2, 1));
-            for (size_t i = 0; i != f_lam->num_vars(); ++i)
-                map(f_lam->var(f_lam->num_vars(), i), idx_map_lam->var(2, 1)->proj(f_lam->num_vars(), i));
+            // An immutable η-expansion ignores its Var.
+            if (auto mut = f_lam->isa_mut<Lam>()) {
+                bind(mut->has_var(), idx_map_lam->has_var());
+                map(mut->var(), idx_map_lam->var(2, 1));
+                for (size_t i = 0; i != mut->num_vars(); ++i)
+                    map(mut->var(mut->num_vars(), i), idx_map_lam->var(2, 1)->proj(mut->num_vars(), i));
+            }
             // FIXME: a closed Lam that f_lam calls (filter ff) is rewritten only once, under this mem_.
             // A division in it then leaks this mem_ into every other caller, which is open over it.
             mem_ = idx_map_lam->var(2, 0);
