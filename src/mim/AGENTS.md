@@ -47,7 +47,8 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   A mutable may belong to the canonical SCC it was hash-consed with eagerly and to the one it was sealed with (`Sealer::scc_members_`).
   An annex is a representative too: a twin forwards to it, never the other way.
 - `mim::alpha` updates a `const Def*` lvalue in place via `Def::rewire` and `Def::find`, compares by pointer, and never solves a Hole; its `Alpha` tells a settled `different()` from an `unknown()` that may still merge (`Check::is_uniform` then keeps the Sigma or Tuple).
-  A bare `==` is only sound on Defs that a `World::unify` or `Def::set` just produced, whose ops are up to date; compare a Def held across a `set` or sealing with `mim::alpha`.
+  Sealing an SCC sets the type and ops of each member it keeps to their `Def::canon` right before they become final (`Sealer::canon_ops`), since a member may still mention a twin that this or an earlier SCC of its group forwarded; without it, about 5000 sealed mutables across lit kept stale ops after the frontend.
+  Together with `World::unify` and `Def::set`, this makes `==` sound on Defs read off the graph; only a Def held in a local, member, or map across a `set` needs `mim::alpha`, `Def::find`, or a `CanonMap`.
 - `Check::unify` solves Holes; it canonicalizes its operands as well and decides two `Sealer::is_settled` Defs by pointer: they reach neither a Hole nor a mutable that may still be forwarded, unless a Var of a binder that the check pairs occurs.
   Everything else (Holes, unsealed mutables) unifies structurally; a binder may meet several partners there (`Check::is_paired`), which a forward within the check re-keys.
   A Lam body is checked against its codomain instantiated with the Lam's own Var (`Def::check`); two distinct free Vars never unify, and a Hole never takes a solution that mentions the Var of a paired binder, which would escape into the other side.

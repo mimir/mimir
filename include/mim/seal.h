@@ -117,6 +117,7 @@ private:
     void undefer();
     void close(u32 group);
     void seal(fe::Vector<Def*>& scc);
+    static void canon_ops(Def* mut);
     fe::Vector<Def*> succs(Def* mut, u32 group);
 
     static constexpr u32 None = u32(-1);

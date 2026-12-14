@@ -367,9 +367,23 @@ void Sealer::seal(fe::Vector<Def*>& scc) {
         unsealed_.erase(mut);
     }
     hash_cons(scc);
+    for (auto mut : scc)
+        if (!mut->repr_) canon_ops(mut);
     // Only now, since Sealer::is_stale settles a Def that reaches sealed mutables only.
     for (auto mut : scc)
         mut->sealed_ = true;
+}
+
+// A survivor may still reach a twin that its group forwarded, and its ops are final once sealed.
+void Sealer::canon_ops(Def* mut) {
+    auto changed = false;
+    auto update  = [&changed](const Def*& def) {
+        if (def && is_stale(def)) def = canon(def), changed = true;
+    };
+    update(mut->type_);
+    for (size_t i = 0, e = mut->num_ops(); i != e; ++i)
+        update(mut->ops_ptr()[i]);
+    if (changed) mut->invalidate();
 }
 
 /*
