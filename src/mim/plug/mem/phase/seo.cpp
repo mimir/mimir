@@ -574,7 +574,7 @@ const Def* SEO::rewrite_imm_App(const App* old_app) {
             // The callee may fold to a rebuilt lam in the new world only,
             // e.g. a branch `(f, t)#cond` whose cond becomes constant after GVN merged vars.
             if (auto new_lam = rewrite(old_app->callee())->isa_mut<Lam>())
-                if (auto ol = fe::lookup(lam_new2old_, new_lam)) old_lam = ol;
+                if (auto ol = lam_new2old_.find(new_lam)) old_lam = *ol;
         }
 
         if (old_lam) {

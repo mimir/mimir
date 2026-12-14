@@ -39,11 +39,7 @@ public:
     /// @name Names
     /// Field and constructor names live on the Def, so same-shaped types share one table.
     ///@{
-    void add_names(const Def* def, const fe::SymMap<size_t>& sym2idx) {
-        auto& names = def2sym2idx_[Def::canonical(def)];
-        for (auto [sym, i] : sym2idx)
-            if (auto [j, ins] = names.emplace(sym, i); !ins && j->second != i) j->second = Ambiguous;
-    }
+    void add_names(const Def* def, const fe::SymMap<size_t>& sym2idx) { MergeNames()(def2sym2idx_[def], sym2idx); }
 
     /// Copies the names of @p nom's declaration onto the corresponding parts of @p nom - an instance of it.
     void adopt_names(const Nom* nom) {
@@ -75,8 +71,8 @@ public:
     }
 
     std::optional<size_t> find_name(const Def* def, Dbg dbg) {
-        if (auto i = lookup_names(def); i != def2sym2idx_.end()) {
-            if (auto j = i->second.find(dbg.sym()); j != i->second.end()) {
+        if (auto names = def2sym2idx_.find(def)) {
+            if (auto j = names->find(dbg.sym()); j != names->end()) {
                 if (j->second == Ambiguous) {
                     if (def->isa<Variant>())
                         error()
@@ -162,29 +158,18 @@ public:
 private:
     static constexpr size_t Ambiguous = size_t(-1);
 
-    DefMap<fe::SymMap<size_t>>::iterator lookup_names(const Def* def) {
-        if (epoch_ != Sealer::epoch()) forward_names();
-        return def2sym2idx_.find(Def::canonical(def));
-    }
-
-    /// Moves the names of each sealed type that was forwarded since onto its representative.
-    void forward_names() {
-        auto stale = DefVec();
-        for (const auto& [def, _] : def2sym2idx_)
-            if (Def::canonical(def) != def) stale.emplace_back(def);
-        for (auto def : stale) {
-            auto sym2idx = std::move(def2sym2idx_[def]);
-            def2sym2idx_.erase(def);
-            add_names(def, sym2idx);
+    struct MergeNames {
+        void operator()(fe::SymMap<size_t>& names, const fe::SymMap<size_t>& sym2idx) const {
+            for (auto [sym, i] : sym2idx)
+                if (auto [j, ins] = names.emplace(sym, i); !ins && j->second != i) j->second = Ambiguous;
         }
-        epoch_ = Sealer::epoch();
-    }
+    };
 
     /// Walks @p decl and @p inst in lockstep; a `Sigma` may have normalized to an `Arr` in @p inst.
     void adopt_names(const Def* decl, const Def* inst, DefSet& visited) {
         if (decl == inst || decl->isa<Nom>() || inst->isa<Nom>() || !visited.emplace(decl).second) return;
-        if (auto i = lookup_names(decl); i != def2sym2idx_.end()) {
-            auto sym2idx = i->second; // add_names may rehash def2sym2idx_
+        if (auto names = def2sym2idx_.find(decl)) {
+            auto sym2idx = *names; // add_names may rehash def2sym2idx_
             add_names(inst, sym2idx);
         }
         if (decl->node() == inst->node() && decl->num_ops() == inst->num_ops()) {
@@ -199,19 +184,18 @@ private:
 
     std::vector<std::string> ctor_syms(const Def* variant, size_t i) {
         auto names = std::vector<std::string>();
-        if (auto j = lookup_names(variant); j != def2sym2idx_.end())
-            for (const auto& [sym, k] : j->second)
+        if (auto syms = def2sym2idx_.find(variant))
+            for (const auto& [sym, k] : *syms)
                 if (k == i) names.emplace_back(sym.str());
         std::ranges::sort(names);
         return names;
     }
 
     AST& ast_;
-    DefMap<fe::SymMap<size_t>> def2sym2idx_;
+    CanonMap<fe::SymMap<size_t>, MergeNames> def2sym2idx_;
     fe::Vector<const ModDecl*> mods_;
     ankerl::unordered_dense::map<flags_t, NomInfo> key2nom_;
     DefSet adopted_;
-    u32 epoch_ = Sealer::epoch(); ///< No sealed type has been forwarded since forward_names.
 };
 
 /*

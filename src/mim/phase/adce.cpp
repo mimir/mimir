@@ -75,7 +75,8 @@ const Def* ADCE::rewrite_imm_App(const App* old_app) {
     auto old_lam = old_app->callee()->isa_mut<Lam>();
     // The callee may only fold to a rebuilt Lam in the new World, e.g. a branch whose condition becomes constant.
     if (!old_lam)
-        if (auto new_lam = rewrite(old_app->callee())->isa_mut<Lam>()) old_lam = fe::lookup(lam_new2old_, new_lam);
+        if (auto new_lam = rewrite(old_app->callee())->isa_mut<Lam>())
+            if (auto ol = lam_new2old_.find(new_lam)) old_lam = *ol;
 
     if (old_lam)
         if (auto keep = sieve(old_lam); !keep.all()) {

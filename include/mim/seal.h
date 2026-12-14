@@ -166,4 +166,48 @@ private:
     DefMap<const Def*> iso_memo_;
 };
 
+/// Keeps the value of the representative when a forwarded key meets it in a CanonMap.
+struct KeepFirst {
+    template<class V>
+    void operator()(V&, V&&) const {}
+};
+
+/// A map whose keys may be forwarded via Def::find after their insertion, as sealing a mutable may do.
+/// Keys and queries go through Def::canonical; @p Merge folds the value of a forwarded key into its representative's.
+template<class V, class Merge = KeepFirst>
+class CanonMap {
+public:
+    explicit CanonMap(Merge merge = {})
+        : merge_(std::move(merge)) {}
+
+    V* find(const Def* key) {
+        rekey();
+        auto i = map_.find(Def::canonical(key));
+        return i != map_.end() ? &i->second : nullptr;
+    }
+    V& operator[](const Def* key) {
+        rekey();
+        return map_[Def::canonical(key)];
+    }
+
+private:
+    void rekey() {
+        if (epoch_ == Sealer::epoch()) return;
+        auto stale = DefVec();
+        for (const auto& [key, _] : map_)
+            if (Def::canonical(key) != key) stale.emplace_back(key);
+        for (auto key : stale) {
+            auto val = std::move(map_[key]);
+            map_.erase(key);
+            auto [i, ins] = map_.try_emplace(Def::canonical(key), std::move(val));
+            if (!ins) merge_(i->second, std::move(val));
+        }
+        epoch_ = Sealer::epoch();
+    }
+
+    DefMap<V> map_;
+    Merge merge_;
+    u32 epoch_ = Sealer::epoch(); ///< No key has been forwarded since the last rekey.
+};
+
 } // namespace mim

@@ -23,7 +23,7 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - Don't mutate a mutable in place (`unset()`, re-`set()`): set it once while building it, to tie the knot for its Var and recursion, and build a new one for a changed body.
   This keeps the door open for hash-consing mutables; a phase rewrites with `RWPhase`, and a per-function step builds a new version (see `plug/mach/AGENTS.md`).
   The `Sealer` (`seal.h`) groups unsealed mutables that reference each other and, once each member `Def::is_complete()` (set, no dep with a Hole), seals the group SCC by SCC; Debug builds assert that a `Def::is_sealed()` mutable stays final.
-  The frontend seals eagerly; it keeps field and constructor names per `Def::canonical` and moves them onto a representative once sealing forwards a type (`Emitter::forward_names`).
+  The frontend seals eagerly; it keeps field and constructor names per `Def::canonical` and moves them onto a representative once sealing forwards a type, via `CanonMap`, which re-keys after a forward; a phase keys a map by new-world mutables with it too.
   Only zonking (`Def::zonk_mut`, `Check::check(Seq*, …)`) and hole rewriting in `LamDecl::emit_body` still mutate in place, all before sealing; don't add more.
   `Sealer::seal_extern` declares a never-set mutable final: an `extern` declaration without body, and every copy `rewrite_stub` makes of an unset mutable.
   A dep with a Hole, even a solved one, keeps its group unsealed until zonking rewires it in place, which `Check::alpha` and `Check::unify` do on demand.
