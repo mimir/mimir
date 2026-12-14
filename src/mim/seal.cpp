@@ -482,13 +482,11 @@ size_t Sealer::hash_body(Def* mut) {
     return h;
 }
 
-bool Sealer::is_unique(Def* mut) const {
-    return mut->is_external() || mut->is_annex() || !mut->is_set() || keep_.contains(mut);
-}
+bool Sealer::is_unique(Def* mut) const { return mut->is_annex() || !mut->is_set() || keep_.contains(mut); }
 
 bool Sealer::immutabilize(Def* mut) {
     // A mutable 1-Sigma is a genuine 1-tuple, whereas an immutable one collapses to its field.
-    if (is_unique(mut) || (mut->isa<Sigma>() && mut->num_ops() == 1)) return false;
+    if (is_unique(mut) || mut->is_external() || (mut->isa<Sigma>() && mut->num_ops() == 1)) return false;
     if (auto imm = mut->immutabilize()) {
         ++epoch_;
         mut->unite(imm);
@@ -498,11 +496,10 @@ bool Sealer::immutabilize(Def* mut) {
 }
 
 bool Sealer::dedup(const fe::Vector<Def*>& scc) {
-    if (std::ranges::any_of(scc,
-                            [this](Def* mut) { return mut->is_external() || !mut->is_set() || keep_.contains(mut); }))
-        return false;
-    // An annex keeps its identity, so its twins forward to it instead.
-    auto annex = std::ranges::any_of(scc, [](Def* mut) { return mut->is_annex(); });
+    if (std::ranges::any_of(scc, [this](Def* mut) { return !mut->is_set() || keep_.contains(mut); })) return false;
+    // An annex or external keeps its identity, so its twins forward to it instead.
+    auto is_named = [](Def* mut) { return mut->is_annex() || mut->is_external(); };
+    auto named    = std::ranges::any_of(scc, is_named);
     // Already a canon since it completed; its SCC would only find itself.
     if (scc.size() == 1 && eager_.contains(scc.front())) return false;
 
@@ -518,13 +515,12 @@ bool Sealer::dedup(const fe::Vector<Def*>& scc) {
     for (auto c = i->second; c != None; c = canons_[c].next) {
         if (is_member(canons_[c].mut)) continue;
         if (canons_[c].hash != hashes_.front() || !iso_scc(scc.front(), canons_[c])) continue;
-        // A twin may have become an external or annex after it was sealed, and those keep their identity.
-        if (std::ranges::any_of(iso_map_, [this, annex](auto p) {
-                return p.second->is_external() || keep_.contains(p.second) || (annex && p.second->is_annex());
-            }))
+        // A twin may have become an external or annex after it was sealed; only `extern let` aliases two names.
+        auto old_named = std::ranges::any_of(iso_map_, [&](auto p) { return is_named(p.second); });
+        if (std::ranges::any_of(iso_map_, [this](auto p) { return keep_.contains(p.second); }) || (named && old_named))
             continue;
         ++epoch_;
-        if (annex) {
+        if (named && !old_named) {
             for (auto [n, o] : iso_map_) {
                 o->unite(n);
                 if (auto var = o->has_var()) var->unite(n->var());

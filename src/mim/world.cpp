@@ -108,18 +108,50 @@ void sort_unique(DefVec& defs) {
 
 } // namespace
 
+Def* World::Externals::operator[](Sym name) const {
+    if (auto mut = fe::lookup(sym2mut_, name)) return Def::canonical(mut)->as_mut();
+    return nullptr;
+}
+
+fe::Vector<Def*> World::Externals::muts() const {
+    auto res  = fe::Vector<Def*>();
+    auto seen = MutSet();
+    for (auto [_, mut] : sym2mut_)
+        if (auto repr = Def::canonical(mut)->as_mut(); seen.emplace(repr).second) res.emplace_back(repr);
+    return res;
+}
+
+fe::Vector<std::pair<Sym, Def*>> World::Externals::names() const {
+    auto res = fe::Vector<std::pair<Sym, Def*>>();
+    for (auto [sym, mut] : sym2mut_)
+        res.emplace_back(sym, Def::canonical(mut)->as_mut());
+    return res;
+}
+
 void World::Externals::externalize(Def* def) {
     assert(!def->is_external());
     assert(def->is_closed());
+    // An external keeps its identity, even if the Sealer forwarded it to a twin before it became one.
+    def->repr_ = nullptr;
+    if (auto var = def->has_var()) var->repr_ = nullptr;
     def->external_ = true;
     fe::assert_emplace(sym2mut_, def->sym(), def);
 }
 
+void World::Externals::alias(Sym name, Def* mut) {
+    assert(Def::canonical(mut)->is_external());
+    fe::assert_emplace(sym2mut_, name, mut);
+}
+
 void World::Externals::internalize(Def* def) {
-    assert(def->is_external());
-    def->external_ = false;
-    auto num       = sym2mut_.erase(def->sym());
-    assert_unused(num == 1);
+    auto repr = Def::canonical(def);
+    assert(repr->is_external());
+    auto num = std::erase_if(sym2mut_, [repr](const auto& p) {
+        if (Def::canonical(p.second) != repr) return false;
+        p.second->external_ = false;
+        return true;
+    });
+    assert_unused(num != 0);
 }
 
 const Def* World::Annexes::attach(flags_t flags, Sym sym, const Def* def) {

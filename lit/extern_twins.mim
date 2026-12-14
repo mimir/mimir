@@ -1,0 +1,17 @@
+// RUN: %mim %s -o - | %FileCheck %s
+
+// An internal Lam forwards to its α-equivalent external, but two externals share a Def only through `extern let`.
+plugin core;
+plugin refly;
+
+lam f (x: Nat): Nat = core.nat.add (x, 1);
+extern lam e1 (x: Nat): Nat = core.nat.add (x, 1);
+extern lam e2 (x: Nat): Nat = core.nat.add (x, 1);
+extern let e3 = e1;
+
+let _ = refly.alpha.e (f, e1);
+let _ = refly.alpha.ne (e1, e2);
+
+// CHECK-DAG: extern lam e1 ({{[[:alnum:]_]+}}: Nat): Nat =
+// CHECK-DAG: extern lam e2 ({{[[:alnum:]_]+}}: Nat): Nat =
+// CHECK-DAG: extern let e3 = e1;

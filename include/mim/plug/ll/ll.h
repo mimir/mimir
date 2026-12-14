@@ -229,6 +229,7 @@ protected:
         return res;
     }
     std::string convert_ret_pi(const Pi*);
+    std::string convert_fn(Lam*);
 
     /// Lane count and element type if a value of @p type is an LLVM vector.
     std::optional<std::pair<nat_t, const Def*>> vectorize(const Def* type) const;
@@ -452,6 +453,12 @@ inline void Emitter::start() {
     section(vars_decls_.str());
     section(func_impls_.str());
 
+    auto aliases = std::ostringstream();
+    for (auto [sym, mut] : world().externals().names())
+        if (auto lam = mut->isa<Lam>(); lam && sym != lam->sym())
+            std::println(aliases, "@{} = alias {}, ptr {}", sym, convert_fn(lam), id(lam));
+    section(aliases.str());
+
     // One distinct `!llvm.loop` node per hinted loop header, sharing the vectorize-enable or -disable hint.
     if (!loop_md_.empty()) {
         std::ostringstream md_decls;
@@ -515,6 +522,17 @@ inline bool Emitter::load_rt_module(std::string_view filename) {
         }
     }
     return false;
+}
+
+inline std::string Emitter::convert_fn(Lam* lam) {
+    auto res = convert_ret_pi(lam->type()->ret_pi()) + " (";
+    for (auto sep = ""; auto dom : lam->doms().view().rsubspan(1)) {
+        if (Axm::isa<mem::M>(dom)) continue;
+        if (auto sigma = dom->isa<Sigma>(); sigma && sigma->num_ops() == 0) continue;
+        res += sep + convert(dom);
+        sep = ", ";
+    }
+    return res + ")";
 }
 
 inline void Emitter::emit_imported(Lam* lam) {

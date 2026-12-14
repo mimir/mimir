@@ -967,7 +967,27 @@ void LetDecl::emit(Emitter& e) const {
     auto _ = e.world().push(loc());
     auto v = value()->emit(e);
     def_   = ptrn()->emit_value(e, v);
-    if (auto id = ptrn()->isa<IdPtrn>()) e.attach(id->annex_, id->sub_, id->dbg().sym(), def_);
+    if (auto id = ptrn()->isa<IdPtrn>()) {
+        if (is_extern()) emit_external(e, id->dbg().sym(), v);
+        e.attach(id->annex_, id->sub_, id->dbg().sym(), def_);
+    }
+}
+
+// `extern let name = f;` adds `name` to the external `f` or externalizes `f` under `name`.
+void LetDecl::emit_external(Emitter& e, Sym name, const Def* value) const {
+    auto& externals = e.world().externals();
+    if (auto prev = externals[name])
+        e.error()
+            .e(loc(), "external function `{}` is already defined", name)
+            .n(prev->loc(), "previous definition here")
+            .bail();
+    auto lam = Def::canonical(value)->isa_mut<Lam>();
+    if (!lam || !lam->is_set())
+        e.error().e(this->value()->loc(), "`extern let` names a function, not `{}`", value).bail();
+    if (!lam->is_closed()) e.error().e(this->value()->loc(), "external function `{}` is not closed", name).bail();
+    if (lam->is_external()) return externals.alias(name, lam);
+    lam->set<true>(name);
+    lam->externalize();
 }
 
 void RecDecl::emit(Emitter& e) const {
@@ -1083,10 +1103,12 @@ void LamDecl::emit_decl(Emitter& e) const {
             lam->set_filter(!(i + 1 == n && is_cps));
         }
 
-        if (i == 0)
+        if (i == 0) {
             def_ = lam->set(dbg().sym());
-        else
+            if (is_extern() && body()) emit_external(e, lam);
+        } else {
             dom(i - 1)->lam_->set_body(lam);
+        }
     }
 }
 
@@ -1158,14 +1180,18 @@ void LamDecl::emit_body(Emitter& e) const {
                    "in an inner/sibling scope; add an explicit type annotation to the offending parameter.",
                    dbg().sym(), lam->free_vars().min()->binder()->sym())
                 .bail();
-        if (auto prev = e.world().externals()[dbg().sym()])
-            e.error()
-                .e(loc(), "external function `{}` is already defined", dbg().sym())
-                .n(prev->loc(), "previous definition here")
-                .bail();
-        lam->externalize();
     }
     e.attach(annex_, sub_, dbg().sym(), def_);
+}
+
+// Before the body completes it, as the Sealer would otherwise forward it to an internal twin.
+void LamDecl::emit_external(Emitter& e, Lam* lam) const {
+    if (auto prev = e.world().externals()[dbg().sym()])
+        e.error()
+            .e(loc(), "external function `{}` is already defined", dbg().sym())
+            .n(prev->loc(), "previous definition here")
+            .bail();
+    lam->externalize();
 }
 
 } // namespace mim::ast

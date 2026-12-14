@@ -283,6 +283,10 @@ void RWPhase::start() {
     auto gid = new_world().curr_gid();
     for (auto mut : old_world().externals().muts())
         rewrite_external(mut);
+    for (auto [sym, old_mut] : old_world().externals().names())
+        if (sym != old_mut->sym())
+            if (auto new_mut = lookup(old_mut)->isa_mut(); new_mut && new_mut->is_external())
+                new_world().externals().alias(sym, new_mut);
     finalize();
     profile_count("rw.defs", new_world().curr_gid() - gid);
 

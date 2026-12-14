@@ -184,28 +184,28 @@ public:
 #endif
     ///@}
 
+    /// Maps names to external mutables.
+    /// Several names may alias one external, and an external may have been forwarded to an α-equivalent one since,
+    /// so all lookups go through Def::canonical.
     class Externals {
     public:
         ///@name Get muts
         ///@{
-        auto muts() const { return sym2mut_ | std::views::values; }
-        /// Returns a copy of @p muts() in a fe::Vector; this allows you to modify the Externals while iterating.
+        fe::Vector<Def*> muts() const; ///< Each external once, even if several names alias it.
+        /// Same as muts(); the copy allows you to modify the Externals while iterating.
         /// @note The iteration will see all old externals, of course.
-        fe::Vector<Def*> mutate() const { return {muts().begin(), muts().end()}; }
-        Def* operator[](Sym name) const { return fe::lookup(sym2mut_, name); } ///< Lookup by @p name.
-        size_t size() const { return sym2mut_.size(); }
+        fe::Vector<Def*> mutate() const { return muts(); }
+        Def* operator[](Sym name) const;                ///< Lookup by @p name.
+        size_t size() const { return sym2mut_.size(); } ///< Number of names.
+        /// Each name with its external; an alias is a name other than the external's Def::sym.
+        fe::Vector<std::pair<Sym, Def*>> names() const;
         ///@}
 
         ///@name externalize/internalize
         ///@{
-        void externalize(Def*);
-        void internalize(Def*);
-        ///@}
-
-        /// @name Iterators
-        ///@{
-        auto begin() const { return sym2mut_.cbegin(); }
-        auto end() const { return sym2mut_.cend(); }
+        void externalize(Def*);         ///< Under its Def::sym.
+        void alias(Sym name, Def* mut); ///< Adds @p name for the external @p mut.
+        void internalize(Def*);         ///< Drops all names of the external.
         ///@}
 
         friend void swap(Externals& ex1, Externals& ex2) noexcept {

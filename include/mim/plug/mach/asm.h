@@ -55,6 +55,11 @@ private:
 
         std::println(*os_, "\t.text");
         FunWalk::start();
+        for (auto [sym, mut] : world().externals().names())
+            if (sym != mut->sym()) {
+                auto alias = std::format("{}{}", Target::global_prefix(), sym);
+                std::println(*os_, "\t.globl {}\n\t.set {}, {}", alias, alias, symbol(mut->as<Lam>()));
+            }
         finish(*os_);
         if (Target::is_elf()) std::println(*os_, "\t.section .note.GNU-stack,\"\",@progbits");
         os_ = nullptr;

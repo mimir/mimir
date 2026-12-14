@@ -295,6 +295,7 @@ extern fun fact (n: I32): I32 =
             end;
         use core.ops.s.w;
     end;
+extern let factorial = fact; // one more external name of `fact`
 /// In order to compile to LLVM you have to load the [ll](@ref ll) plugin (implies loading the [opt](@ref opt) plugin):
 ///
 /// ```sh

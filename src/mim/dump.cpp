@@ -1593,8 +1593,8 @@ void World::dump(std::ostream& os) {
 
     if (!driver().imports().entries().empty() && externals().size() != 0) os << '\n';
 
-    for (auto mut : externals().muts())
-        reserved.emplace_back(mut->sym().str());
+    for (auto [sym, _] : externals().names())
+        reserved.emplace_back(sym.str());
 
     // An `import` declares its own annexes; those of the dumped file itself only exist if the dump declares them.
     auto self = file_stem(*this) + ".";
@@ -1613,7 +1613,8 @@ void World::dump(std::ostream& os) {
 
     // Only a loaded plugin registers its annexes, so find them by what the externals reach.
     auto annexes = fe::Vector<DumpAnnex>();
-    auto todo    = DefVec(externals().muts().begin(), externals().muts().end());
+    auto roots   = externals().muts();
+    auto todo    = DefVec(roots.begin(), roots.end());
     auto seen    = DefSet(todo.begin(), todo.end());
     while (!todo.empty()) {
         auto def = todo.back();
@@ -1635,12 +1636,19 @@ void World::dump(std::ostream& os) {
     }
     std::ranges::sort(annexes, {}, [](const auto& a) { return a.def->flags(); });
 
+    // An import declares the aliases of its own externals.
+    auto aliases = fe::Vector<std::pair<Sym, Sym>>();
+    for (auto [sym, mut] : externals().names())
+        if (sym != mut->sym() && !srcs.contains(mut->loc().src)) aliases.emplace_back(sym, mut->sym());
+
     auto dumper = Dumper(os, Def::Dump::All, flags().mim_typed_let, std::move(srcs));
     dumper.plain(reserved);
     dumper.live(seen);
     dumper.insts(std::move(insts));
     if (!annexes.empty()) dumper.dump_annexes(std::move(self), annexes);
     dumper.dump(externals().mutate());
+    for (auto [alias, sym] : aliases)
+        std::print(os, "\nextern let {} = {};\n", alias, sym);
 
     assertf(old_gid == curr_gid(), "new nodes created during dump. old_gid: {}; curr_gid: {}", old_gid, curr_gid());
 }

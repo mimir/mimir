@@ -39,7 +39,7 @@ public:
     /// Declares @p mut final although it is not set, as an `extern` declaration has no body.
     /// Afterwards, `mut->is_sealed() && !mut->is_set()` identifies it.
     void seal_extern(Def* mut);
-    /// Keeps @p mut out of the hash-consing, as it is about to become an external, whose identity counts.
+    /// Keeps @p mut out of the hash-consing, as its identity counts.
     void keep(Def* mut) { keep_.emplace(mut); }
     bool is_kept(Def* mut) const { return keep_.contains(mut); }
     /// Keeps @p copy if @p orig is an external or kept, as a copy of it may become its next version.

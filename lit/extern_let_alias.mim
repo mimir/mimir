@@ -1,0 +1,19 @@
+// RUN: rm -f %{s:stem}.ll
+// RUN: %mim -p opt %s -p ll
+// RUN: %FileCheck %s < %{s:stem}.ll
+// RUN: clang %{s:stem}.ll -o %t -Wno-override-module
+// RUN: %t; test $? -eq 7
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native; test $? -eq 7 %}
+
+plugin core;
+plugin mem;
+
+extern fun inc(m: mem.M 0, x: I32): [mem.M 0, I32] = return (m, core.wrap.add 0 (x, 1I32));
+extern let inc2 = inc;
+
+extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
+    return (m, 7I32);
+
+// CHECK: @inc2 = alias i32 (i32), ptr @inc

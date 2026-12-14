@@ -30,7 +30,10 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   A solved Hole forwards to its solution like a sealed twin (`Sealer::forward`), so `Def::zonk` is `Sealer::canon` and `Def::set` substitutes solved Holes in its ops.
   Zonking hence also forwards to twins and their Vars: test a zonked Def against `Def::canonical` of a Var, as `World::fuse` does.
 - The `Sealer` counts a Var as a reference to its binder, so an SCC is closed under the binders of its free Vars and a lower SCC is an atom.
-  Each sealed SCC of type formers is hash-consed (`Sealer::dedup`): an α-invariant hash, confirmed by an isomorphism check, forwards its members and their Vars to an earlier twin via `Def::find`; externals, annexes, and unset mutables are skipped.
+  Each sealed SCC of type formers is hash-consed (`Sealer::dedup`): an α-invariant hash, confirmed by an isomorphism check, forwards its members and their Vars to an earlier twin via `Def::find`; kept and unset mutables are skipped.
+  An external or annex keeps its identity: an unnamed twin forwards to it even if it came first, and two named twins stay apart.
+  Only `extern let a = b;` gives one external several names (`World::Externals::alias`): hash-consing misses twins whose solved Holes nothing zonks, and the dump re-parses some types more uniformly, so merging externals automatically broke `test-roundtrip`.
+  The frontend externalizes an `extern` Lam before its body completes it (`LamDecl::emit_external`), and `Externals::externalize` undoes a forward the mutable picked up before.
   Each member of a larger SCC is also a canon on its own, since a lone mutable that reaches the other members from outside is its twin (`List (Rose Nat)` in `lit/nom_sugar.mim`).
   Once complete, a mutable is hash-consed right away (`Sealer::eager`) together with the unsealed, complete mutables it reaches, without waiting for the rest of its group: a dependent type like `«i: n; Ts#i»` inside a Lam under construction would otherwise stay unsealed, and every check while building the body would compare two open copies.
   There, a Var of a Lam or of an incomplete binder is an atom, since neither refers back by an op; an op that reaches an incomplete mutable blocks, and the blocked one retries once that completes (`Sealer::blocked_`).

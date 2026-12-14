@@ -129,6 +129,8 @@ void Driver::move_to_library(World& world) {
     swap(world, *library_);
     for (auto mut : library_->externals().muts())
         world.import(mut)->as_mut()->externalize();
+    for (auto [sym, mut] : library_->externals().names())
+        if (sym != mut->sym()) world.externals().alias(sym, world.import(mut)->as_mut());
 }
 
 void Driver::add_static_plugin(const char* name, Plugin (*get_plugin)()) { static_plugins()[name] = get_plugin; }

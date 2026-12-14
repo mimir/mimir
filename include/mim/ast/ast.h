@@ -1081,6 +1081,8 @@ public:
     void stream(fe::Tab&, std::ostream&) const override;
 
 private:
+    void emit_external(Emitter&, Sym name, const Def* value) const;
+
     Ptr<Ptrn> ptrn_;
     Ptr<Expr> value_;
 };
@@ -1262,6 +1264,8 @@ public:
     void stream_(fe::Tab&, std::ostream&) const override;
 
 private:
+    void emit_external(Emitter&, Lam*) const;
+
     Tok::Tag tag_;
     Ptr<Expr> codom_;
     const RecDecl* rec_sugar_;
