@@ -93,7 +93,7 @@ const Def* mut_shaped(const Seq* seq, Shape shape, const Def* elem, auto rest) {
     auto& w      = seq->world();
     auto is_pack = seq->is_intro();
     auto res     = w.mut_seq(is_pack, is_pack ? w.arr(shape, elem) : seq->type());
-    res->Def::set(0, *shape);
+    res->set_op(0, *shape);
     return res->Def::set(1, rest(res))->zonk_mut();
 }
 

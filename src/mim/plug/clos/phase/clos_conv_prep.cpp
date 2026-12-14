@@ -54,9 +54,9 @@ const Def* ClosConvPrep::eta_wrap(const Def* old_op, anno a) {
     auto [entry, inserted] = old2wrapper_.emplace(old_op, nullptr);
     auto& wrapper          = entry->second;
     if (inserted) {
-        auto& w = new_world();
-        wrapper = w.mut_lam(rewrite(old_op->type())->as<Pi>());
-        wrapper->app(false, rewrite(old_op), wrapper->var());
+        auto& w  = new_world();
+        auto lam = w.mut_lam(rewrite(old_op->type())->as<Pi>());
+        wrapper  = lam->app(false, rewrite(old_op), lam->var());
     }
     return new_world().call(a, wrapper);
 }

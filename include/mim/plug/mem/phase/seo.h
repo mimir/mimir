@@ -151,7 +151,7 @@ private:
     /// rewrite_imm_Var(), and hence well-defined independent of build order.
     const Def* var_of(Lam* old_lam);
     /// Builds (and caches) the new Lam for @p old_lam with propagated vars removed and kept phis appended.
-    Lam* build_lam(Lam* old_lam);
+    const Def* build_lam(Lam* old_lam);
     /// Builds the argument list for a jump to @p old_lam (with the given @p old_targs, one per tvar)
     /// matching the signature built by build_lam().
     DefVec build_args(Lam* old_lam, Defs old_targs);

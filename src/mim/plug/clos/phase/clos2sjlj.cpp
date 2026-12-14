@@ -95,7 +95,7 @@ Lam* Clos2SJLJ::get_throw(const Def* dom) {
         auto m2                = w.call<mem::store>(Defs{m1, r, var});
         rbuf                   = w.call<core::bitcast>(w.call<mem::Ptr0>(w.call<mem::Ptr0>(var->type())), rbuf);
         auto m3                = w.call<mem::store>(Defs{m2, rbuf, r});
-        tlam->set(false, w.call<longjmp>(Defs{m3, jbuf, tag}));
+        std::ignore            = tlam->set(false, w.call<longjmp>(Defs{m3, jbuf, tag}));
         ignore_.emplace(tlam);
     }
     return tlam;
@@ -113,7 +113,7 @@ Lam* Clos2SJLJ::get_lpad(Lam* lam, const Def* rb) {
         arg_ptr                 = w.call<core::bitcast>(w.call<mem::Ptr0>(dom), arg_ptr);
         auto [m2, args]         = w.call<mem::load>(Defs{m1, arg_ptr})->projs<2>();
         auto full_args          = (lam->num_doms() == 3) ? rebuild(m2, env, {args}) : rebuild(m2, env, args->projs());
-        lpad->app(false, lam, full_args);
+        std::ignore             = lpad->app(false, lam, full_args);
         ignore_.emplace(lpad);
     }
     return lpad;
@@ -152,8 +152,7 @@ std::array<const Def*, 2> Clos2SJLJ::convert(Lam* lam, const Def* filter, const 
         auto [m, env_var, _] = split(new_callee->var());
         auto ne              = env->num_projs();
         auto new_args        = DefVec(ne + 1, [&](size_t i) { return (i == 0) ? m : env_var->proj(ne, i - 1); });
-        new_callee->app(false, app->callee(), new_args);
-        branches[0] = clos_pack(env, new_callee, branch_type);
+        branches[0]          = clos_pack(env, new_callee->app(false, app->callee(), new_args), branch_type);
     }
 
     for (auto [exn_lam, p] : lam2tag_) {

@@ -55,7 +55,7 @@ std::array<const Def*, 2> HoistSlots::rewrite_filter_body(Lam* old_lam, Lam* new
         auto app  = w.app(w.app(w.annex<mem::mslot>(), {rewrite(pointee), rewrite(addr_space)}),
                           {w.tuple({m, rewrite(msize->proj(2, 1))}), next});
         if (last)
-            last->set(false, app);
+            std::ignore = last->set(false, app);
         else
             entry = app;
         slot2ptr_[mslot] = next->var(2, 1);
@@ -66,7 +66,7 @@ std::array<const Def*, 2> HoistSlots::rewrite_filter_body(Lam* old_lam, Lam* new
     for (auto [old_m, m] : mems)
         map(old_m, m);
     auto [filter, body] = RWPhase::rewrite_filter_body(old_lam, new_lam);
-    last->set(false, body);
+    std::ignore         = last->set(false, body);
     return {filter, entry};
 }
 

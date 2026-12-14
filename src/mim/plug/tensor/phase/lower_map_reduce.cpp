@@ -173,8 +173,9 @@ const Def* LowerMapReduce::lower_map_reduce(const App* app) {
         });
 
         auto after_post = w.mut_con(mr.Tp)->set("afterPost");
-        after_post->app(true, cont, as_tensor(type, w.insert(as_array(wb_matrix), write_coords, after_post->var())));
-        write_back->app(true, mr.post, {w.tuple({element_final, w.tuple(post_elements)}), after_post});
+        auto post_cont  = after_post->app(
+            true, cont, as_tensor(type, w.insert(as_array(wb_matrix), write_coords, after_post->var())));
+        std::ignore = write_back->app(true, mr.post, {w.tuple({element_final, w.tuple(post_elements)}), post_cont});
 
         // Inner (reduction) loops over the trailing `Rr` bounds of `Sr`, collecting the reduction iteration
         // indices.
@@ -198,7 +199,7 @@ const Def* LowerMapReduce::lower_map_reduce(const App* app) {
 
         mr.comb->set("comb");
         mr.post->set("post");
-        current_mut->app(true, mr.comb, {w.tuple({element_acc, w.tuple(input_elements)}), cont});
+        std::ignore = current_mut->app(true, mr.comb, {w.tuple({element_acc, w.tuple(input_elements)}), cont});
         return call;
     } catch (const fe::Error::Bail&) { throw; } catch (const std::exception& e) {
         fe::throwf("failed to lower `tensor.map_reduce`: {}", e.what());
@@ -229,7 +230,8 @@ const Def* LowerMapReduce::build_pointwise(const Def* inputs,
     // Write the computed element at the (identity) output coordinates; convert the i64 counters to `Idx (So#k)`.
     auto write_coords = btensor::to_idxs(w, so, out_iters);
     auto element      = compute(out_iters, new_inputs);
-    current_mut->app(true, cont, as_tensor(type, w.insert(as_array(wb_matrix), w.tuple(write_coords), element)));
+    std::ignore
+        = current_mut->app(true, cont, as_tensor(type, w.insert(as_array(wb_matrix), w.tuple(write_coords), element)));
     return call;
 }
 
@@ -385,10 +387,10 @@ const Def* LowerMapReduce::lower_scatter(const App* app) {
     auto dims                    = s_idx->projs(rn);
     auto visit_indices           = affine::counting_nest(current, cont, acc, dims, "scatter");
 
-    auto step = w.app(w.annex<tensor::scatter_step_impl>(), {T, r});
-    auto next = w.call(step, Defs{s_src, s_idx, s_updates}, dim, visit_indices,
-                       Defs{as_array(acc), as_array(index), as_array(updates)});
-    current->app(true, cont, as_tensor(type, next));
+    auto step   = w.app(w.annex<tensor::scatter_step_impl>(), {T, r});
+    auto next   = w.call(step, Defs{s_src, s_idx, s_updates}, dim, visit_indices,
+                         Defs{as_array(acc), as_array(index), as_array(updates)});
+    std::ignore = current->app(true, cont, as_tensor(type, next));
     return call;
 }
 

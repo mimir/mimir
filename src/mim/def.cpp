@@ -194,7 +194,7 @@ bool Def::is_complete() const {
     return std::ranges::none_of(deps(), [](const Def* dep) { return dep->has_hole(); });
 }
 
-Def* Def::set(Defs ops) {
+const Def* Def::set(Defs ops) {
     assert(!is_sealed() && "a sealed mutable is final");
     watch();
     invalidate();
@@ -213,10 +213,15 @@ Def* Def::set(Defs ops) {
 
     finalize();
     world().sealer().update(this);
-    return this;
+    return canonical(this);
 }
 
-Def* Def::set(size_t i, const Def* def) {
+Def* Def::set_op(size_t i, const Def* def) {
+    assert(i + 1 != num_ops() && "use Def::set for the last op");
+    return set(i, def)->as_mut();
+}
+
+const Def* Def::set(size_t i, const Def* def) {
     assert(!is_sealed() && "a sealed mutable is final");
     watch();
     invalidate();
@@ -227,6 +232,7 @@ Def* Def::set(size_t i, const Def* def) {
     if (i + 1 == num_ops()) { // set last op, so check kind
         finalize();
         world().sealer().update(this);
+        return canonical(this);
     }
     return this;
 }

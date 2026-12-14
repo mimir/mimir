@@ -123,11 +123,13 @@ Mutables are built in three phases:
 ```cpp
 auto main = w.mut_fun({mem_t, w.type_i32(), argv_t}, {mem_t, w.type_i32()})->set("main");
 auto [mem, argc, argv, ret] = main->vars<4>();
-main->app(false, ret, {mem, argc});
 main->externalize();
+std::ignore = main->app(false, ret, {mem, argc});
 ```
 
-Use [`mim::Def::externalize`](@ref mim::Def::externalize) for roots that must survive cleanup and whole-world rewrites.
+Setting the last operand may seal the mutable and forward it to an α-equivalent twin or an immutable version, so it yields the representative, which `[[nodiscard]]` makes you use instead of the mutable; discard it only where the mutable already occurs in other Defs, which World canonicalizes.
+A partial setter such as `Pi::set_dom` or `Def::set_op` keeps yielding the mutable.
+Use [`mim::Def::externalize`](@ref mim::Def::externalize) for roots that must survive cleanup and whole-world rewrites, before setting the body, as an external keeps its identity.
 Top-level entry points, generated wrapper functions, and replacement nodes for former externals all follow this pattern.
 
 ### Binders
@@ -145,7 +147,7 @@ All other nodes can remain immutable.
 \include "examples/poly.cpp"
 
 We first build the function type `{T: *} → T → T` (stored in `pi`).
-Since this type introduces the implicit variable `T` (stored in `pT`), the outer [`Pi`](@ref mim::Pi) must be created as a mutable.
+Since this type introduces the implicit variable `T` (stored in `pT`), the outer [`Pi`](@ref mim::Pi) must be created as a mutable (`mut_pi`).
 Before we can retrieve this variable, we must set the domain `*` (`w.type()`).
 This is also the reason why the [`Pi`](@ref mim::Pi) itself lives one universe level above, in `w.type<1>()`.
 The name `"T"` is purely for debugging and has no semantic meaning.
@@ -160,7 +162,7 @@ We then build the inner lambda `lamx`, which must also be mutable because it int
 
 @warning The type of `lamx` is `T → T`, and must refer to `lT` (not `pT`), because `lamx` is nested inside `lamT` and thus depends on `lamT`’s variable.
 
-Finally, we set the body of `lamx` to `x` (using a `tt` filter), and set the body of `lamT` to `lamx`, again using a `tt` filter.
+Finally, we set the body of `lamx` to `x` (using a `tt` filter), and set the body of `lamT` to the representative `id` of `lamx`, again using a `tt` filter.
 
 #### Partial Evaluation
 

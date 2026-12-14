@@ -78,8 +78,7 @@ public:
     /// @see @ref set_ops "Setting Ops"
     ///@{
     using Setters<Variant>::set;
-    Variant* set(size_t i, const Def* def) { return Def::set(i, def)->as<Variant>(); }
-    Variant* set(Defs ops) { return Def::set(ops)->as<Variant>(); }
+    using Def::set;
     Variant* unset() { return Def::unset()->as<Variant>(); }
     ///@}
 

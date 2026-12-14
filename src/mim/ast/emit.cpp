@@ -332,8 +332,9 @@ const Def* TuplePtrn::emit_body(Emitter& e, const Def* decl) const {
     auto var     = sigma->var();
     auto sym2idx = fe::SymMap<size_t>();
 
+    const Def* res = sigma;
     for (size_t i = 0; i != n; ++i) {
-        sigma->set(i, ptrn(i)->emit_type(e));
+        res = sigma->set(i, ptrn(i)->emit_type(e));
         ptrn(i)->emit_proj(e, var, n, i);
         if (auto sym = field(i)) sym2idx[sym] = i;
     }
@@ -342,7 +343,7 @@ const Def* TuplePtrn::emit_body(Emitter& e, const Def* decl) const {
     auto imm = sigma->immutabilize();
     // A 1-Sigma collapses to its field's type, which must not inherit the name.
     if (imm && n > 1) e.add_names(imm, sym2idx);
-    return imm ? imm : sigma;
+    return imm ? imm : res;
 }
 
 const Def* TuplePtrn::emit_decl(Emitter& e, const Def* type) const {
@@ -399,7 +400,7 @@ const Def* RuleExpr::emit_(Emitter& e) const {
     if (meta()) emit_var(e, meta(), rule);
     rule->set_lhs(lhs()->emit(e));
     rule->set_guard(guard()->emit(e));
-    rule->set_rhs(rhs()->emit(e));
+    auto res = rule->set_rhs(rhs()->emit(e));
     if (auto var = rule->has_var(); var && rule->type()->has_free_var(var))
         e.error()
             .e(loc(), "the type of a rule must not depend on its meta variables")
@@ -410,7 +411,7 @@ const Def* RuleExpr::emit_(Emitter& e) const {
             .e(loc(), "a normalizing rule must not change the type")
             .n("its left-hand side has type `{}` but its right-hand side has type `{}`", rho->dom(), rho->codom())
             .bail();
-    return rule;
+    return res;
 }
 
 const Def* PrimaryExpr::emit_(Emitter& e) const {
@@ -512,8 +513,8 @@ const Def* InfixExpr::emit_decl_(Emitter& e, const Def* type) const {
 }
 
 void InfixExpr::emit_body_(Emitter& e, const Def*) const {
-    pi_->set_dom(lhs()->emit(e));
-    pi_->set_codom(rhs()->emit(e)); // TODO try to immutabilize
+    pi_.mut()->set_dom(lhs()->emit(e));
+    std::ignore = pi_.mut()->set_codom(rhs()->emit(e)); // TODO try to immutabilize
 }
 
 const Def* InfixExpr::emit_index(Emitter& e, const Def* tup) const {
@@ -682,7 +683,7 @@ const Def* InfixExpr::emit_(Emitter& e) const {
     }
 }
 
-Lam* MatchExpr::Arm::emit(Emitter& e, const Def* dom) const {
+const Lam* MatchExpr::Arm::emit(Emitter& e, const Def* dom) const {
     auto _ = e.world().push(loc());
     if (ptrn()) {
         auto dom_t = ptrn()->emit_type(e);
@@ -752,23 +753,22 @@ const Def* MatchExpr::emit_(Emitter& e) const {
 
 void PiExpr::Dom::emit_type(Emitter& e) const {
     // Created before the push: the Pi belongs to the whole function type, not just to this Dom.
-    pi_        = decl_ ? decl_ : e.world().mut_pi(e.world().type_pending(), is_implicit());
+    pi_        = decl_ ? decl_.mut() : e.world().mut_pi(e.world().type_pending(), is_implicit());
     auto _     = e.world().push(loc());
     auto dom_t = ptrn()->emit_type(e);
 
     if (ret_type()) {
         auto sigma = e.world().mut_sigma(2);
         auto var   = sigma->var();
-        sigma->set(0, dom_t);
+        sigma->set_op(0, dom_t);
         ptrn()->emit_proj(e, var, 2, 0);
         auto ret_t = e.world().cn(ret_type()->emit(e));
-        sigma->set(1, ret_t);
-
-        auto imm = sigma->immutabilize();
-        pi_->set_dom(imm ? imm : sigma);
+        auto dom   = sigma->set(1, ret_t);
+        auto imm   = sigma->immutabilize();
+        pi_.mut()->set_dom(imm ? imm : dom);
     } else {
-        pi_->set_dom(dom_t);
-        emit_var(e, ptrn(), pi_);
+        pi_.mut()->set_dom(dom_t);
+        emit_var(e, ptrn(), pi_.mut());
     }
 }
 
@@ -781,8 +781,9 @@ void PiExpr::emit_body_(Emitter& e, const Def*) const { emit(e); }
 const Def* PiExpr::emit_(Emitter& e) const {
     dom()->emit_type(e);
     auto cod = codom() ? codom()->emit(e) : e.world().type_bot();
-    auto pi  = dom()->pi_->set_codom(cod);
-    if (auto imm = pi->immutabilize()) return imm;
+    auto mut = dom()->pi_.mut();
+    auto pi  = mut->set_codom(cod);
+    if (auto imm = mut->immutabilize()) return imm;
     return pi;
 }
 
@@ -819,7 +820,7 @@ const Def* RetExpr::emit_(Emitter& e) const {
             auto pair = w.tuple({a, con});
             auto app  = w.app(c, pair);
             ptrn()->emit_value(e, con->var());
-            con->set(false, body()->emit(e));
+            std::ignore = con->set(false, body()->emit(e));
             return app;
         }
 
@@ -852,7 +853,7 @@ const Def* VariantExpr::emit_decl_(Emitter& e, const Def* type) const {
 
 void VariantExpr::emit_body_(Emitter& e, const Def* decl) const {
     auto variant = decl->as_mut<Variant>();
-    variant->set(emit_payloads(e));
+    std::ignore  = variant->set(emit_payloads(e));
     e.add_ctors(variant, this);
 }
 
@@ -878,18 +879,18 @@ const Def* SeqExpr::emit_(Emitter& e) const {
         p->set_shape(s);
         auto var = p->var();
         index()->emit(var);
-        auto b = body()->emit(e);
-        p->set_body(b);
-        auto arr_b = b->type();
+        auto b      = body()->emit(e);
+        std::ignore = p->set_body(b);
+        auto arr_b  = b->type();
         if (auto pvar = var->isa<Var>())
             // Use array var in array body instead of pack var
             arr_b = VarRewriter(pvar, a->var()).rewrite(arr_b);
-        a->set_body(arr_b);
+        std::ignore = a->set_body(arr_b);
         return e.world().fuse(p);
     } else {
         auto var = a->var();
         index()->emit(var);
-        a->set_body(body()->emit(e));
+        std::ignore = a->set_body(body()->emit(e));
         return e.world().fuse(a);
     }
 }
@@ -1020,7 +1021,7 @@ void RecDecl::emit_body(Emitter& e) const {
 
 void RecDecl::emit_sugar(Emitter& e, Lam* lam) const {
     emit_decl(e);
-    lam->set_body(def_);
+    std::ignore = lam->set_body(def_);
     emit_body(e);
 }
 
@@ -1050,7 +1051,7 @@ const Def* NomDecl::emit_ahead(Emitter& e) const {
 void NomDecl::emit_sugar(Emitter& e, Lam* lam) const {
     // `I dom` then resolves to this very instance as an application of a Lam to its own Var.
     emit_decl(e);
-    lam->set_body(emit_ahead(e));
+    std::ignore = lam->set_body(emit_ahead(e));
     emit_body(e);
 }
 
@@ -1065,18 +1066,18 @@ void NomDecl::emit_nom(Emitter& e, const Def* body) const {
 
 Lam* LamDecl::Dom::emit_value(Emitter& e) const {
     // Created before the push: the Lam belongs to the whole declaration, not just to this Dom.
-    lam_   = e.world().mut_lam(pi_);
+    lam_   = e.world().mut_lam(pi_.get());
     auto _ = e.world().push(loc());
 
     if (ret()) {
-        auto var = lam_->var();
+        auto var = lam_.mut()->var();
         ptrn()->emit_proj(e, var, 2, 0);
         ret()->emit(var->proj(2, 1));
     } else {
-        emit_var(e, ptrn(), lam_);
+        emit_var(e, ptrn(), lam_.mut());
     }
 
-    return lam_;
+    return lam_.mut();
 }
 
 void LamDecl::emit_decl(Emitter& e) const {
@@ -1090,7 +1091,7 @@ void LamDecl::emit_decl(Emitter& e) const {
 
         auto cod = codom() ? codom()->emit(e) : is_cps ? e.world().type_bot() : e.world().mut_hole_type();
         for (auto dom : doms() | std::views::drop(i) | std::views::reverse)
-            cod = dom->pi_->set_codom(cod);
+            cod = dom->pi_.mut()->set_codom(cod);
 
         auto cur = dom(i);
         auto lam = cur->emit_value(e);
@@ -1107,7 +1108,7 @@ void LamDecl::emit_decl(Emitter& e) const {
             def_ = lam->set(dbg().sym());
             if (is_extern() && body()) emit_external(e, lam);
         } else {
-            dom(i - 1)->lam_->set_body(lam);
+            std::ignore = dom(i - 1)->lam_.mut()->set_body(lam);
         }
     }
 }
@@ -1132,25 +1133,25 @@ static bool reaches(const Def* knot, const Lam* lam) {
 
 void LamDecl::emit_filter(Emitter& e) const {
     // A regular type constructor unfolds; any other reference puts it on a cycle, whose copies would unfold in turn.
-    auto lam = doms().back()->lam_;
+    const auto& lam = doms().back()->lam_;
     if (auto hole = Hole::isa_unset(lam->filter())) {
         hole->set(e.world().lit_bool(!reaches(lam->body(), doms().front()->lam_)));
-        lam->zonk_mut();
+        lam.mut()->zonk_mut();
     }
 }
 
 void LamDecl::emit_body(Emitter& e) const {
     // extern forward declaration: the implementation lives in a native translation unit
-    if (!body()) return e.world().sealer().seal_extern(doms().back()->lam_);
+    if (!body()) return e.world().sealer().seal_extern(doms().back()->lam_.mut());
 
     auto _ = e.world().push(loc());
     {
         auto _body = e.world().push(body()->loc());
-        auto lam   = doms().back()->lam_;
+        auto lam   = doms().back()->lam_.mut();
         if (auto rec = rec_sugar())
             rec->emit_sugar(e, lam);
         else
-            lam->set_body(body()->emit(e));
+            std::ignore = lam->set_body(body()->emit(e));
     }
 
     // rewrite holes
@@ -1167,7 +1168,7 @@ void LamDecl::emit_body(Emitter& e) const {
             pi = cod->as_mut<Pi>();
         }
 
-        if (auto cod = pi->codom(); cod && cod->has_hole()) pi->set(pi->dom(), rw.rewrite(cod));
+        if (auto cod = pi->codom(); cod && cod->has_hole()) std::ignore = pi->set(pi->dom(), rw.rewrite(cod));
     }
 
     if (is_extern()) {

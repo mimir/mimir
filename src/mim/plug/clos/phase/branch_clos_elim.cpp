@@ -41,8 +41,7 @@ const Def* BranchClosElim::rewrite_imm_App(const App* app) {
             auto dropped_lam = w.mut_lam(rewrite(clos_type_to_pi(c.type()))->as<Pi>())->set(c.fnc_as_lam()->dbg_key());
             branch2dropped_[c] = dropped_lam;
             auto clam          = rewrite(c.fnc_as_lam())->as_mut<Lam>();
-            dropped_lam->set(clam->reduce(clos_insert_env(ep, rewrite(c.env()), dropped_lam->var())));
-            return dropped_lam;
+            return dropped_lam->set(clam->reduce(clos_insert_env(ep, rewrite(c.env()), dropped_lam->var())));
         }));
         return w.app(w.extract(new_branches, rewrite(index)), clos_remove_env(ep, rewrite(app->arg())));
     }

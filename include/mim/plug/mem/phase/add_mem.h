@@ -38,7 +38,7 @@ private:
 
     const Def* thread(const App*);
     void activate(size_t frame);
-    Lam* thread(Lam* old_lam, Lam* new_lam);
+    const Def* thread(Lam* old_lam, Lam* new_lam);
     size_t owner(const App* app); ///: The Frame whose chain @p app joins.
 
     const Def* curr_mem_ = nullptr;  ///< The live memory in the new World, if any.

@@ -75,9 +75,9 @@ inline void app_cps(Lam* caller, const Def* f, DefVec args, const Def* ret) {
     auto& w = caller->world();
     if (f->type()->as<Pi>()->dom()->num_projs() == args.size() + 1) {
         args.emplace_back(ret);
-        caller->app(true, f, args);
+        std::ignore = caller->app(true, f, args);
     } else {
-        caller->app(true, f, {w.tuple(args), ret});
+        std::ignore = caller->app(true, f, {w.tuple(args), ret});
     }
 }
 
@@ -190,7 +190,7 @@ inline const Def* build_pointwise(const Def* result_ty, // [mem.M 0, buffer.Buf 
     std::pair<const Def*, const Def*> el = compute(iters, fun_ins, loop_mem);
     auto [el_mem, elem]                  = el;
     auto wr_mem = buffer::op_write(el_mem, loop_buf, folded_idx(s_out, iters), elem)->proj(2, 0);
-    cur->app(true, cont, {wr_mem, loop_buf});
+    std::ignore = cur->app(true, cont, {wr_mem, loop_buf});
     return call;
 }
 

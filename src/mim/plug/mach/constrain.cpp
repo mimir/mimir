@@ -90,8 +90,8 @@ Lam* constrain_fun(const Liveness& live) {
                     dom.emplace_back(ops[j]->type());
                     args.emplace_back(ops[j]);
                 }
-                auto pre = w.mut_con(dom)->set(lam->dbg());
-                seg->set(w.lit_ff(), w.app(pre, args));
+                auto pre    = w.mut_con(dom)->set(lam->dbg());
+                std::ignore = seg->set(w.lit_ff(), w.app(pre, args));
 
                 auto n = dom.size();
                 seg    = pre;
@@ -115,8 +115,8 @@ Lam* constrain_fun(const Liveness& live) {
                     dom.emplace_back(v->type());
                     args.emplace_back(t.in(Target::Gpr, reg, v));
                 }
-                auto next = w.mut_con(dom)->set(lam->dbg());
-                seg->set(w.lit_ff(), w.app(next, args));
+                auto next   = w.mut_con(dom)->set(lam->dbg());
+                std::ignore = seg->set(w.lit_ff(), w.app(next, args));
 
                 auto n = dom.size();
                 seg    = next;
@@ -125,7 +125,7 @@ Lam* constrain_fun(const Liveness& live) {
                     map[Target::result(insn, j)] = next->var(n, ++k);
             }
         }
-        seg->set(w.lit_ff(), subst.at(map, m).rewrite_args(term));
+        std::ignore = seg->set(w.lit_ff(), subst.at(map, m).rewrite_args(term));
     }
     return subst.fun();
 }

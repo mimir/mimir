@@ -95,8 +95,8 @@ const Def* Heap2Stack::rewrite_imm_App(const App* app) {
     for (size_t i = ks.size(); i-- != 0;) {
         auto alloc                 = (*allocs)[i];
         auto [pointee, addr_space] = alloc->decurry()->args<2>();
-        ks[i]->set(false, res);
-        res = op_slot(rewrite(pointee), rewrite(addr_space), rewrite(alloc->arg()), ks[i]);
+        auto k                     = ks[i]->set(false, res);
+        res                        = op_slot(rewrite(pointee), rewrite(addr_space), rewrite(alloc->arg()), k);
     }
     return res;
 }

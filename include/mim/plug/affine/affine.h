@@ -32,8 +32,8 @@ inline DefVec counting_nest(Lam*& cur, const Def*& exit, const Def*& acc, Defs d
         exit                        = yield;
         acc                         = new_acc;
         iters.emplace_back(iter);
-        cur->set(true, for_call);
-        cur = body;
+        std::ignore = cur->set(true, for_call);
+        cur         = body;
     }
     return iters;
 }

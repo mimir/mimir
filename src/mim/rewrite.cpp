@@ -271,11 +271,12 @@ const Def* Rewriter::rewrite_stub(Def* old_mut, Def* new_mut) {
     Sealer::keep_copy(old_mut, new_mut);
     if (!old_mut->is_set()) return copy_unset(old_mut, new_mut);
 
-    auto _ = enter(old_mut);
+    auto _         = enter(old_mut);
+    const Def* res = new_mut;
     for (size_t i = 0, e = old_mut->num_ops(); i != e; ++i)
-        new_mut->set(i, rewrite(old_mut->op(i)));
+        res = new_mut->set(i, rewrite(old_mut->op(i)));
 
-    return seal(old_mut, new_mut);
+    return seal(old_mut, new_mut, res);
 }
 
 const Def* Rewriter::rewrite_stub(Def* old_mut, Def* new_mut, fe::View<size_t> new2old) {
@@ -284,11 +285,12 @@ const Def* Rewriter::rewrite_stub(Def* old_mut, Def* new_mut, fe::View<size_t> n
     Sealer::keep_copy(old_mut, new_mut);
     if (!old_mut->is_set()) return copy_unset(old_mut, new_mut);
 
-    auto _ = enter(old_mut);
+    auto _         = enter(old_mut);
+    const Def* res = new_mut;
     for (size_t i = 0, e = new2old.size(); i != e; ++i)
-        new_mut->set(i, rewrite(old_mut->op(new2old[i])));
+        res = new_mut->set(i, rewrite(old_mut->op(new2old[i])));
 
-    return seal(old_mut, new_mut);
+    return seal(old_mut, new_mut, res);
 }
 
 const Def* Rewriter::copy_unset(Def*, Def* new_mut) {
@@ -296,15 +298,14 @@ const Def* Rewriter::copy_unset(Def*, Def* new_mut) {
     return new_mut;
 }
 
-const Def* Rewriter::seal(Def* old_mut, Def* new_mut) {
+const Def* Rewriter::seal(Def* old_mut, Def* new_mut, const Def* repr) {
     // A stub that something already captured must stay, or the capture and its users disagree on which Def it is.
     // A Lam may reach a mutable that is not rewritten yet and will mention its Var, so only the Sealer can tell.
     // Def::is_immutabilizable only sees direct recursion, the Sealer also a cycle through other mutables.
     if (new_mut->users().empty() && !new_mut->isa<Lam>() && world().sealer().is_recursive(new_mut) != true
         && new_mut->is_immutabilizable())
         if (auto new_imm = new_mut->immutabilize()) return map(old_mut, new_imm);
-    // Sealing may have forwarded new_mut to an α-equivalent twin.
-    if (auto repr = new_mut->find(); repr != new_mut) return map(old_mut, repr);
+    if (repr != new_mut) return map(old_mut, repr);
     return new_mut;
 }
 

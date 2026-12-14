@@ -25,14 +25,15 @@ const Def* Conv::convert(Lam* old_lam) {
     if (auto old_var = old_pi->has_var()) {
         // dependent codom: bind it against a fresh mutable Sigma [a: A, Cn B[old_var → a]]
         auto sigma = w.mut_sigma(2);
-        sigma->set(0, new_dom); // the codom may project sigma->var(2, 0), which needs its type
+        sigma->set_op(0, new_dom); // the codom may project sigma->var(2, 0), which needs its type
         sigma->var();
+        const Def* dom;
         {
             auto _ = scoped(Vars(old_var), Vars(sigma->has_var()));
             map(old_var, sigma->var(2, 0));
-            sigma->set(1, w.cn(rewrite(old_pi->codom())));
+            dom = sigma->set(1, w.cn(rewrite(old_pi->codom())));
         }
-        new_lam = w.mut_con(sigma);
+        new_lam = w.mut_con(dom);
     } else {
         new_lam = w.mut_fun(new_dom, rewrite(old_pi->codom()));
     }
@@ -47,7 +48,7 @@ const Def* Conv::convert(Lam* old_lam) {
     auto scope      = Scope(*this, true);
     auto new_filter = rewrite(old_lam->filter());
     auto tail       = w.app(ret, rewrite(old_lam->body()));
-    new_lam->set(new_filter, wire(scope.base(), tail));
+    std::ignore     = new_lam->set(new_filter, wire(scope.base(), tail));
 
     return wrapper;
 }

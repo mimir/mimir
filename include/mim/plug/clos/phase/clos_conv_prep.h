@@ -29,7 +29,7 @@ private:
 
     const Def* eta_wrap(const Def* old_op, anno a);
 
-    DefMap<Lam*> old2wrapper_;
+    DefMap<const Def*> old2wrapper_;
     Lam2Lam lam2fscope_;
     bool analyzed_ = false;
 };

@@ -51,10 +51,10 @@ const Def* LamSpec::rewrite_imm_App(const App* old_app) {
         new_args.emplace_back(rewrite(old_app->arg(num_old, num_old - 1)));
     }
 
-    new_lam->set(lam->reduce(w.tuple(new_vars)));
-    log().d("specialize {} → {}: {} → {}", lam, new_lam, lam->dom(), new_lam->dom());
+    auto spec = new_lam->set(lam->reduce(w.tuple(new_vars)));
+    log().d("specialize {} → {}: {} → {}", lam, spec, lam->dom(), spec->dom());
 
-    return w.app(new_lam, new_args);
+    return w.app(spec, new_args);
 }
 
 } // namespace mim

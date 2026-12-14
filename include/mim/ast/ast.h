@@ -699,7 +699,7 @@ private:
     Tok op_;
     Ptr<Expr> rhs_;
     Ptr<Expr> callee_;
-    mutable Pi* pi_ = nullptr;
+    mutable Ref<Pi> pi_;
 };
 
 /// `match scrutinee with | arm_0 | ... | arm_n-1`
@@ -724,7 +724,7 @@ public:
 
         virtual void bind(Scopes&) const;
         /// @p dom is the payload type of the case this arm handles.
-        Lam* emit(Emitter&, const Def* dom) const;
+        const Lam* emit(Emitter&, const Def* dom) const;
         void stream(fe::Tab&, std::ostream&) const override;
 
     private:
@@ -817,8 +817,8 @@ public:
         void stream(fe::Tab&, std::ostream&) const override;
 
     protected:
-        mutable Pi* decl_ = nullptr;
-        mutable Pi* pi_   = nullptr;
+        mutable Ref<Pi> decl_;
+        mutable Ref<Pi> pi_;
 
     private:
         Ptr<Ptrn> ptrn_;
@@ -1234,7 +1234,7 @@ public:
     private:
         Ptr<Expr> filter_;
         Ptr<IdDecl> ret_;
-        mutable Lam* lam_;
+        mutable Ref<Lam> lam_;
 
         friend class LamDecl;
     };

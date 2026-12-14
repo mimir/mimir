@@ -30,9 +30,9 @@ public:
     /// @see @ref set_ops "Setting Ops"
     ///@{
     using Setters<Rho>::set;
-    Rho* set(const Def* dom, const Def* codom) { return Def::set({dom, codom})->as<Rho>(); }
-    Rho* set_dom(const Def* dom) { return Def::set(0, dom)->as<Rho>(); }
-    Rho* set_codom(const Def* codom) { return Def::set(1, codom)->as<Rho>(); }
+    [[nodiscard]] const Rho* set(const Def* dom, const Def* codom) { return Def::set({dom, codom})->as<Rho>(); }
+    Rho* set_dom(const Def* dom) { return set_op(0, dom)->as<Rho>(); }
+    [[nodiscard]] const Rho* set_codom(const Def* codom) { return Def::set(1, codom)->as<Rho>(); }
     Rho* unset() { return Def::unset()->as<Rho>(); }
     ///@}
 
@@ -89,14 +89,14 @@ public:
     /// @see @ref set_ops "Setting Ops"
     ///@{
     using Setters<Rule>::set;
-    Rule* set(const Def* meta, const Def* lhs, const Def* guard, const Def* rhs) {
+    [[nodiscard]] const Rule* set(const Def* meta, const Def* lhs, const Def* guard, const Def* rhs) {
         return Def::set({meta, lhs, guard, rhs})->as<Rule>();
     }
-    Rule* set_meta(const Def* meta) { return Def::set(0, meta)->as<Rule>(); }
-    Rule* set_lhs(const Def* lhs) { return Def::set(1, lhs)->as<Rule>(); }
-    Rule* set_guard(const Def* guard) { return Def::set(2, guard)->as<Rule>(); }
-    Rule* set_rhs(const Def* rhs) { return Def::set(3, rhs)->as<Rule>(); }
-    Rule* set(Defs ops) { return Def::set(ops)->as<Rule>(); }
+    Rule* set_meta(const Def* meta) { return set_op(0, meta)->as<Rule>(); }
+    Rule* set_lhs(const Def* lhs) { return set_op(1, lhs)->as<Rule>(); }
+    Rule* set_guard(const Def* guard) { return set_op(2, guard)->as<Rule>(); }
+    [[nodiscard]] const Rule* set_rhs(const Def* rhs) { return Def::set(3, rhs)->as<Rule>(); }
+    [[nodiscard]] const Rule* set(Defs ops) { return Def::set(ops)->as<Rule>(); }
     Rule* unset() { return Def::unset()->as<Rule>(); }
     ///@}
 

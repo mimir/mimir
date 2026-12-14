@@ -355,7 +355,7 @@ const Def* LowerIndex::rewrite_imm_App(const App* app) {
         // An η-reduced map, e.g. `affine.op.add` itself, has no body to inline, so its η-expansion stands in for it.
         if (!f_lam) {
             auto& eta = etas_[f];
-            if (!eta) eta = Lam::eta_expand(f);
+            if (!eta) eta = Lam::eta_mut(f);
             f_lam = eta;
         }
 

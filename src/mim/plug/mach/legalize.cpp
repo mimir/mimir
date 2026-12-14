@@ -141,11 +141,11 @@ const Def* Legalize::split(const Def* cond, const Def* ff, const Def* tt, const 
             return eta->set(false, w.app<false>(f, eta->var()));
         };
         if (bit2.id() == core::bit2::or_) {
-            rest->set(false, split(b, ff, wrap(tt), rest->var()));
-            return split(a, rest, wrap(tt), arg);
+            auto rest_set = rest->set(false, split(b, ff, wrap(tt), rest->var()));
+            return split(a, rest_set, wrap(tt), arg);
         }
-        rest->set(false, split(b, wrap(ff), tt, rest->var()));
-        return split(a, wrap(ff), rest, arg);
+        auto rest_set = rest->set(false, split(b, wrap(ff), tt, rest->var()));
+        return split(a, wrap(ff), rest_set, arg);
     }
     return w.app(w.select(cond, tt, ff), arg);
 }

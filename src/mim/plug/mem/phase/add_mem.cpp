@@ -83,12 +83,12 @@ const Def* AddMem::rewrite_imm_Pi(const Pi* pi) {
     if (auto [sigma, old_var] = new_pi->dom()->isa_binder<Sigma>(); sigma) {
         auto n         = sigma->num_ops();
         auto new_sigma = w.mut_sigma(sigma->type(), n + 1);
-        new_sigma->set(0, mem);
+        auto dom       = new_sigma->set(0, mem);
         for (size_t i = 0; i != n; ++i) {
             auto shift = w.tuple(DefVec(n, [&](size_t j) { return j < i ? new_sigma->var(n + 1, j + 1) : mem; }));
-            new_sigma->set(i + 1, VarRewriter(old_var, shift).rewrite(sigma->op(i)));
+            dom        = new_sigma->set(i + 1, VarRewriter(old_var, shift).rewrite(sigma->op(i)));
         }
-        return w.cn(new_sigma);
+        return w.cn(dom);
     }
 
     return w.cn(Def::cat(mem, new_pi->doms()));
@@ -127,29 +127,29 @@ const Def* AddMem::rewrite_mut_Lam(Lam* old_lam) {
     auto nest      = Nest(old_lam, Nest::Place::Late);
     auto scheduler = Scheduler(nest);
     auto outer     = std::exchange(scheduler_, &scheduler);
-    thread(old_lam, new_lam);
-    scheduler_ = outer;
+    auto res       = thread(old_lam, new_lam);
+    scheduler_     = outer;
 
     pop();
     scopes.front() = std::move(scopes_.front());
     scopes_        = std::move(scopes);
-    return new_lam;
+    return res;
 }
 
-Lam* AddMem::thread(Lam* old_lam, Lam* new_lam) {
+const Def* AddMem::thread(Lam* old_lam, Lam* new_lam) {
     auto outer = active_;
     if (!frames_.empty()) frames_[active_].mem = curr_mem_;
     frames_.emplace_back(old_lam, nullptr);
     active_   = frames_.size() - 1;
     curr_mem_ = mem_var(new_lam);
 
-    new_lam->set(rewrite_filter_body(old_lam, new_lam));
+    auto res = new_lam->set(rewrite_filter_body(old_lam, new_lam));
 
     // A nested continuation may have advanced the chain of an outer one.
     frames_.pop_back();
     active_   = outer;
     curr_mem_ = frames_.empty() ? nullptr : frames_[active_].mem;
-    return new_lam;
+    return res;
 }
 
 void AddMem::activate(size_t frame) {

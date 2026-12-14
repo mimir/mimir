@@ -396,14 +396,18 @@ public:
     bool is_complete() const;
     /// Has the Sealer sealed this mutable together with its strongly connected component?
     bool is_sealed() const { return sealed_; }
-    Def* set(size_t i, const Def*); ///< Successively set from left to right.
-    Def* set(Defs ops);             ///< Set @p ops all at once (no Def::unset necessary beforehand).
-    Def* unset();                   ///< Unsets all Def::ops; works even, if not set at all or only partially set.
+    /// Successively set from left to right; setting the last op yields the representative as Def::set(Defs) does.
+    [[nodiscard]] const Def* set(size_t i, const Def*);
+    /// Set @p ops all at once (no Def::unset necessary beforehand).
+    /// Yields the representative, since sealing may forward this mutable right away; don't use `this` afterwards.
+    [[nodiscard]] const Def* set(Defs ops);
+    Def* unset(); ///< Unsets all Def::ops; works even, if not set at all or only partially set.
 
     /// Update type.
     /// @warning Only make type-preserving updates such as removing Hole%s.
     /// Do this even before updating all other ops()!
     Def* set_type(const Def*);
+    Def* set_op(size_t i, const Def*); ///< Def::set of an op other than the last one, which keeps this mutable.
     ///@}
 
     /// @name Union-Find
@@ -861,6 +865,30 @@ inline Judge Def::judge() const noexcept {
     };
     return Judges[node_t(node_)];
 }
+
+/// Holds a mutable @p T under construction that sealing may forward via Def::find.
+/// Reading it yields the representative, so only a long-lived holder that outlives Def::set needs one.
+template<class T>
+class Ref {
+public:
+    Ref() = default;
+    Ref(T* mut)
+        : mut_(mut) {}
+
+    /// The mutable itself, to set its ops; it must not have been forwarded yet.
+    T* mut() const {
+        assert(Def::canonical(mut_) == mut_ && "a forwarded mutable is final");
+        return mut_;
+    }
+    /// The representative; @p T must be a node kind that forwarding keeps, like Lam or Pi.
+    const T* get() const { return mut_ ? Def::canonical(mut_)->template as<T>() : nullptr; }
+    const T* operator->() const { return get(); }
+    operator const T*() const { return get(); }
+    explicit operator bool() const { return mut_; }
+
+private:
+    T* mut_ = nullptr;
+};
 
 /// A variable introduced by a binder (mutable).
 /// @note Var will keep its type_ field as `nullptr`.

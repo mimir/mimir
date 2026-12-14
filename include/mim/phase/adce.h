@@ -57,7 +57,7 @@ private:
 
     /// Keeps @p lam's live tvars.
     Sieve sieve(Lam* lam);
-    Lam* build_lam(Lam* old_lam);
+    const Def* build_lam(Lam* old_lam);
 
     Analysis analysis_;
     LamMap<Sieve> lam2sieve_;

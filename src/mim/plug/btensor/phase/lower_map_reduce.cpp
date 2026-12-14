@@ -26,9 +26,9 @@ const Def* conditional_read(const Def* valid, const Def* mem, const Def* buf, co
     auto [m, ret]    = fun->vars<2>();
     auto read        = w.mut_con(mem->type())->set("pad_input");
     auto pad         = w.mut_con(mem->type())->set("pad_fill");
-    read->app(true, ret, buffer::op_read(read->var(), buf, index));
-    pad->app(true, ret, {pad->var(), fill});
-    fun->branch(true, valid, read, pad, m);
+    auto read_set    = read->app(true, ret, buffer::op_read(read->var(), buf, index));
+    auto pad_set     = pad->app(true, ret, {pad->var(), fill});
+    std::ignore      = fun->branch(true, valid, read_set, pad_set, m);
     return call;
 }
 
@@ -99,19 +99,19 @@ const Def* LowerMapReduce::lower_map_reduce_post(const App* app) {
             m                  = read;
             values[i]          = value;
         }
-        fun->app(true, ret, {m, w.tuple(values)});
-        return fun;
+        return fun->app(true, ret, {m, w.tuple(values)});
     };
     auto read_inputs = reader(read_inputs_ty, "readInputs", ranks->nis, mr.Rn, mr.Sr, mr.Ris, mr.Sis, mr.maps, inputs);
     auto read_post
         = reader(read_post_ty, "readPost", ranks->nps, mr.Ro, mr.So, mr.Rps, mr.Sps, mr.post_maps, post_inputs);
 
-    auto write_output = w.mut_lam(write_output_ty->as<Pi>())->set("writeOutput");
+    const Def* write_output = nullptr;
     {
-        auto [args, ret]                = write_output->vars<2>();
+        auto lam                        = w.mut_lam(write_output_ty->as<Pi>())->set("writeOutput");
+        auto [args, ret]                = lam->vars<2>();
         auto [m, output, coords, value] = args->projs<4>();
         auto stored                     = buffer::op_write(m, output, *Shape(coords).fold(mr.So), value);
-        write_output->app(true, ret, stored->proj(2, 0));
+        write_output                    = lam->app(true, ret, stored->proj(2, 0));
     }
 
     impl = w.app(impl, {read_inputs, read_post, write_output});
@@ -283,7 +283,7 @@ const Def* LowerMapReduce::lower_scatter(const App* app) {
     auto dst                  = iters;
     dst[*dim_l]               = w.call<core::bitcast>(w.type_i64(), selected);
     auto write_mem            = buffer::op_write(update_mem, loop_buf, folded_idx(s_src, dst), update)->proj(2, 0);
-    current->app(true, cont, {write_mem, loop_buf});
+    std::ignore               = current->app(true, cont, {write_mem, loop_buf});
     return call;
 }
 

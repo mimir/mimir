@@ -24,8 +24,7 @@ const Def* DS2CPS::wire(size_t base, const Def* body) {
     while (pending_.size() > base) {
         auto [callee, args, cont] = std::move(pending_.back());
         pending_.pop_back();
-        cont->set_body(body);
-        args.emplace_back(cont);
+        args.emplace_back(cont->set_body(body));
         body = w.app(callee, args);
     }
     return body;

@@ -141,7 +141,8 @@ protected:
     /// The tail of rewrite_stub: immutabilizes @p new_mut in hindsight, as rewriting may have made it vacuous.
     /// A stub that already has users stays mutable, as the users captured it during its own rewrite.
     /// Only needed if you fill a stub yourself instead of going through rewrite_stub.
-    const Def* seal(Def* old_mut, Def* new_mut);
+    /// @p repr is what the last Def::set of @p new_mut yielded.
+    const Def* seal(Def* old_mut, Def* new_mut, const Def* repr);
 
     struct Scope {
         Vars old_vars; ///< Only mappings depending on these go here; the root's are VarRewriter's substitutions.

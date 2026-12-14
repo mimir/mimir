@@ -91,8 +91,7 @@ static const Def* compose_map(World& w, const Def* inner, const Def* outer) {
     auto dom   = outer->type()->as<Pi>()->dom();
     auto codom = inner->type()->as<Pi>()->codom();
     auto lam   = w.mut_lam(dom, codom)->set("fused_map");
-    lam->set(true, w.app(inner, w.app(outer, lam->var())));
-    return lam;
+    return lam->set(true, w.app(inner, w.app(outer, lam->var())));
 }
 
 /// The five parallel per-slot lists of a `map_reduce_post` input group: element type, rank, shape,
@@ -149,9 +148,7 @@ static std::optional<PureRead> read_through(World& w, const Def* value, const De
             else
                 return {};
         }
-        lam->set(true, w.tuple(elems));
-
-        return PureRead{input, lam, T, r, s_in};
+        return PureRead{input, lam->set(true, w.tuple(elems)), T, r, s_in};
     }
 
     return {};
@@ -336,11 +333,11 @@ const Def* Fuse::fuse_map_reduce(const App* app) {
         DefVec inner_inputs_vec(info.nis,
                                 [&](size_t l) { return new_in->proj(new_nis_nat, new_pos[fused_indices[r]] + l); });
         Lam* caller = r == 0 ? new_comb : inner_rets[r - 1];
-        caller->app(true, info.comb, {w.tuple({info.init, w.tuple(inner_inputs_vec)}), inner_rets[r]});
+        std::ignore = caller->app(true, info.comb, {w.tuple({info.init, w.tuple(inner_inputs_vec)}), inner_rets[r]});
     }
 
     // After every inner combiner has produced its value, call the outer combiner.
-    inner_rets.back()->app(true, mr.comb, {w.tuple({new_acc, w.tuple(outer_inputs_vec)}), new_ret});
+    std::ignore = inner_rets.back()->app(true, mr.comb, {w.tuple({new_acc, w.tuple(outer_inputs_vec)}), new_ret});
 
     // Construct the fused map_reduce; the loop domain, output map, init and epilogue (including the
     // epilogue inputs) are the outer's.
@@ -496,15 +493,15 @@ const Def* Fuse::fuse_epilogue(const App* callee, const Def* arg) {
     auto [x, extras]             = fused_data->projs<2>();
 
     DefVec i_extras(i_nps_nat, [&](size_t j) { return extras->proj(new_nps, j); });
-    fused_post->app(true, im.post, {w.tuple({x, w.tuple(i_extras)}), after_ip});
+    std::ignore = fused_post->app(true, im.post, {w.tuple({x, w.tuple(i_extras)}), after_ip});
 
     DefVec comb_inputs(nis_nat);
     for (u64 i = 0, r = 0; i < nis_nat; ++i)
         comb_inputs[i] = i == k0 ? after_ip->var() : extras->proj(new_nps, i_nps_nat + r++);
-    after_ip->app(true, mr.comb, {w.tuple({mr.init, w.tuple(comb_inputs)}), after_comb});
+    std::ignore = after_ip->app(true, mr.comb, {w.tuple({mr.init, w.tuple(comb_inputs)}), after_comb});
 
     DefVec o_extras(nps_nat, [&](size_t j) { return extras->proj(new_nps, i_nps_nat + (nis_nat - 1) + j); });
-    after_comb->app(true, mr.post, {w.tuple({after_comb->var(), w.tuple(o_extras)}), fused_ret});
+    std::ignore = after_comb->app(true, mr.post, {w.tuple({after_comb->var(), w.tuple(o_extras)}), fused_ret});
 
     // The producer, keeping its loop nest untouched; only the epilogue (inputs) and the out-element
     // type change.

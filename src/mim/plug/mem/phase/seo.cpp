@@ -609,7 +609,8 @@ const Def* SEO::rewrite_imm_Var(const Var* var) {
 }
 
 const Def* SEO::var_of(Lam* old_lam) {
-    auto new_lam    = build_lam(old_lam);
+    build_lam(old_lam);
+    auto new_lam    = fe::assert_lookup(lam_old2new_, old_lam);
     const auto& sig = sig_of(old_lam);
     size_t n        = old_lam->num_tvars();
     auto elems      = DefVec(n);
@@ -625,7 +626,7 @@ const Def* SEO::var_of(Lam* old_lam) {
     return new_world().tuple(elems);
 }
 
-Lam* SEO::build_lam(Lam* old_lam) {
+const Def* SEO::build_lam(Lam* old_lam) {
     assert(!old_lam->is_dependent() && "known_edge pins a dependent signature to \u22a4");
     if (auto memo = fe::lookup(lam_old2new_, old_lam)) return memo;
 
@@ -681,8 +682,7 @@ Lam* SEO::build_lam(Lam* old_lam) {
         }
 
     auto _ = enter(old_lam);
-    new_lam->set(rewrite_filter_body(old_lam, new_lam));
-    return new_lam;
+    return new_lam->set(rewrite_filter_body(old_lam, new_lam));
 }
 
 DefVec SEO::build_args(Lam* old_lam, Defs old_targs) {

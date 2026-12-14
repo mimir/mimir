@@ -148,7 +148,7 @@ public:
     Lam* renew(Lam* lam, Defs dom) { return renamed(lam, world().mut_con(dom)); }
     Lam* fresh(Lam* lam) const { return fe::assert_lookup(fresh_, lam); }
     /// The filter is ff, since a jump would inline the block otherwise, e.g., once both targets of a branch are equal.
-    Lam* set(Lam* lam, const Def* body) { return fresh(lam)->set(world().lit_ff(), body); }
+    const Lam* set(Lam* lam, const Def* body) { return fresh(lam)->set(world().lit_ff(), body); }
     /// The new version of the function; sealing may have forwarded it to an α-equivalent older version.
     Lam* fun() const { return const_cast<Lam*>(fresh(live_.blocks().front().lam)->find()->as_mut<Lam>()); }
     /// renew()s every block and sets it to its rewritten body; returns fun().

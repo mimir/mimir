@@ -47,7 +47,7 @@ Sieve ADCE::sieve(Lam* lam) {
     return lam2sieve_.emplace(lam, std::move(keep)).first->second;
 }
 
-Lam* ADCE::build_lam(Lam* old_lam) {
+const Def* ADCE::build_lam(Lam* old_lam) {
     if (auto new_lam = fe::lookup(lam_old2new_, old_lam)) return new_lam;
 
     invalidate();
@@ -68,8 +68,7 @@ Lam* ADCE::build_lam(Lam* old_lam) {
 
     map(old_lam->var(), new_vars);
     auto _ = enter(old_lam);
-    new_lam->set(rewrite_filter_body(old_lam, new_lam));
-    return new_lam;
+    return new_lam->set(rewrite_filter_body(old_lam, new_lam));
 }
 
 const Def* ADCE::rewrite_imm_App(const App* old_app) {

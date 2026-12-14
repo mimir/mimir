@@ -38,8 +38,8 @@ const Def* LowerFor::rewrite_imm_App(const App* app) {
 
         auto old_body_lam = old_body->isa_mut<Lam>();
         auto old_exit_lam = old_exit->isa_mut<Lam>();
-        if (!old_body_lam) old_body_lam = Lam::eta_expand(old_body);
-        if (!old_exit_lam) old_exit_lam = Lam::eta_expand(old_exit);
+        if (!old_body_lam) old_body_lam = Lam::eta_mut(old_body);
+        if (!old_exit_lam) old_exit_lam = Lam::eta_mut(old_exit);
 
         auto new_mem      = mem::mem_def(new_init);
         auto new_head_dom = merge(false, new_begin->type(), new_init->type(), new_mem);
@@ -58,8 +58,8 @@ const Def* LowerFor::rewrite_imm_App(const App* app) {
 
         if (vec_axm) new_cmp = new_world().app(new_world().app(rewrite(vec_axm), new_cmp->type()), new_cmp);
 
-        new_head_lam->branch(false, new_cmp, new_body, new_exit, new_mem);
-        new_yield->app(false, new_head_lam, merge(true, new_inc, new_yield->var(), new_mem));
+        std::ignore = new_head_lam->branch(false, new_cmp, new_body, new_exit, new_mem);
+        std::ignore = new_yield->app(false, new_head_lam, merge(true, new_inc, new_yield->var(), new_mem));
 
         // `new_acc` references the head's phis, including the head's mem var.
         // Each new bb receives its own mem, so re-thread the acc's mem through the bb's own mem var.
@@ -75,12 +75,12 @@ const Def* LowerFor::rewrite_imm_App(const App* app) {
         {
             auto _ = scoped(Vars(old_body_lam->has_var()));
             map(old_body_lam->var(), {new_iter, acc_for(new_body), new_yield});
-            new_body->set(rewrite_filter_body(old_body_lam, new_body));
+            std::ignore = new_body->set(rewrite_filter_body(old_body_lam, new_body));
         }
         {
             auto _ = scoped(Vars(old_exit_lam->has_var()));
             map(old_exit_lam->var(), acc_for(new_exit));
-            new_exit->set(rewrite_filter_body(old_exit_lam, new_exit));
+            std::ignore = new_exit->set(rewrite_filter_body(old_exit_lam, new_exit));
         }
 
         return new_world().app(new_head_lam, merge(true, new_begin, new_init, new_mem));

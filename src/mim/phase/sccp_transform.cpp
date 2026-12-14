@@ -10,10 +10,10 @@ const Def* SCCP::rewrite_imm_App(const App* old_app) {
             auto old_vars = old_lam->tvars();
             auto keep     = Sieve(old_vars, [this](const Def* var) { return is_top(var); });
 
-            auto new_lam = fe::lookup(lam2lam_, old_lam);
-            if (!new_lam) {
+            const Def* callee = fe::lookup(lam2lam_, old_lam);
+            if (!callee) {
                 auto new_doms     = rewrite(keep.gather(old_lam->tdoms()));
-                new_lam           = new_world().mut_lam(new_doms, rewrite(old_lam->codom()))->set(old_lam->dbg());
+                auto new_lam      = new_world().mut_lam(new_doms, rewrite(old_lam->codom()))->set(old_lam->dbg());
                 lam2lam_[old_lam] = new_lam;
 
                 auto new_vars = DefVec(keep.num_old(), [&](size_t i) {
@@ -23,10 +23,10 @@ const Def* SCCP::rewrite_imm_App(const App* old_app) {
                 });
 
                 map(old_lam->var(), new_vars);
-                new_lam->set(rewrite_filter_body(old_lam, new_lam));
+                callee = new_lam->set(rewrite_filter_body(old_lam, new_lam));
             }
 
-            return new_world().app(new_lam, rewrite(keep.gather(old_app->targs())));
+            return new_world().app(callee, rewrite(keep.gather(old_app->targs())));
         }
     }
 

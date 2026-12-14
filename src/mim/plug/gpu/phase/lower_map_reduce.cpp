@@ -112,7 +112,7 @@ private:
 };
 
 /// Scalarize may flatten an escaped `comb`/`post` from `Cn [[mem, T, ins], Cn ret]` to `Cn [mem, T, ins, Cn ret]`.
-Lam* rebuild_lam_global_mem(Lam* lam, const Def* Tout, Sym name) {
+const Lam* rebuild_lam_global_mem(Lam* lam, const Def* Tout, Sym name) {
     auto& w        = lam->world();
     auto global_ty = w.annex<gpu::GlobalM>();
 
@@ -126,8 +126,7 @@ Lam* rebuild_lam_global_mem(Lam* lam, const Def* Tout, Sym name) {
         auto extra_ty = lam->var(nv, 2)->type();
         new_lam       = w.mut_con(Defs{global_ty, Tin, extra_ty, w.cn({global_ty, Tout})})->set(name);
     }
-    new_lam->set(true, GlobalMem(lam, new_lam).rewrite(lam->body()));
-    return new_lam;
+    return new_lam->set(true, GlobalMem(lam, new_lam).rewrite(lam->body()));
 }
 
 u64 product(const Vector<u64>& dims) { return std::accumulate(dims.begin(), dims.end(), u64(1), std::multiplies<>()); }
@@ -169,13 +168,13 @@ std::pair<const Def*, DefVec> unflatten_index(World& w, const Def* flat, const V
     auto m = dims.size();
     if (m == 0) return {mem, {}};
 
-    auto s_out = w.tuple(DefVec(m, [&](size_t d) { return w.lit_nat(dims[d]); }));
-    auto index = w.annex<affine::Index>();
-    auto f     = w.mut_lam(index, w.arr(m, index))->set("unflatten");
-    f->set(true, w.app(w.app(w.annex<affine::delinearize>(), w.lit_nat(m)), {f->var(), s_out}));
+    auto s_out     = w.tuple(DefVec(m, [&](size_t d) { return w.lit_nat(dims[d]); }));
+    auto index     = w.annex<affine::Index>();
+    auto f         = w.mut_lam(index, w.arr(m, index))->set("unflatten");
+    auto unflatten = f->set(true, w.app(w.app(w.annex<affine::delinearize>(), w.lit_nat(m)), {f->var(), s_out}));
 
     auto [mem2, coords]
-        = btensor::op_affine_map(f, w.lit_nat(m), w.lit_nat_1(), w.lit_i64(), s_out, flat, mem)->projs<2>();
+        = btensor::op_affine_map(unflatten, w.lit_nat(m), w.lit_nat_1(), w.lit_i64(), s_out, flat, mem)->projs<2>();
     return {mem2, coords->projs(m)};
 }
 
@@ -193,7 +192,7 @@ struct Op {
     u64 ro, rr;
     const Vector<u64>& out_dims;
     Slots ins, posts;
-    Lam *comb, *post; ///< On `gpu.GlobalM`.
+    const Def *comb, *post; ///< On `gpu.GlobalM`.
     const Def* out_dptr;
 
     u64 rn() const { return ro + rr; }
@@ -289,8 +288,8 @@ void emit_epilogue(const Op& op,
     auto [post_mem, elem_post] = after_post->vars<2>();
     auto final_mem
         = w.call<mem::store>(Defs{post_mem, mem::op_lea_tuple(k.out, *Shape(write_coords).fold(mr.So)), elem_post});
-    after_post->app(true, k.ret, Defs{final_mem, shared, k.const_tok, k.local});
-    btensor::app_cps(at, op.post, {cur, acc, w.tuple(post_elems)}, after_post);
+    auto post_cont = after_post->app(true, k.ret, Defs{final_mem, shared, k.const_tok, k.local});
+    btensor::app_cps(at, op.post, {cur, acc, w.tuple(post_elems)}, post_cont);
 }
 
 /// One thread per output point, reducing sequentially over the `rr` reduction dims.
@@ -306,9 +305,9 @@ Kernel build_kernel(const Op& op) {
 
     auto in_range     = w.call(core::icmp::ul, Defs{flat, w.lit_i64(total)});
     auto early_return = w.mut_con(w.sigma(Defs{}))->set("outOfRange");
-    early_return->app(true, k.ret, Defs{k.global, k.shared, k.const_tok, k.local});
-    auto body = w.mut_con(w.sigma(Defs{}))->set("inRange");
-    k.lam->branch(true, in_range, body, early_return);
+    auto out_of_range = early_return->app(true, k.ret, Defs{k.global, k.shared, k.const_tok, k.local});
+    auto body         = w.mut_con(w.sigma(Defs{}))->set("inRange");
+    std::ignore       = k.lam->branch(true, in_range, body, out_of_range);
 
     auto write_back          = w.mut_con(Defs{global_ty, mr.To})->set("writeBack");
     auto [wb_mem, acc_final] = write_back->vars<2>();
@@ -348,16 +347,16 @@ Kernel build_kernel_pointwise(const Op& op, std::string name, auto compute) {
 
     auto in_range     = w.call(core::icmp::ul, Defs{flat, w.lit_i64(total)});
     auto early_return = w.mut_con(w.sigma(Defs{}))->set("outOfRange");
-    early_return->app(true, k.ret, Defs{k.global, k.shared, k.const_tok, k.local});
-    auto body = w.mut_con(w.sigma(Defs{}))->set("inRange");
-    k.lam->branch(true, in_range, body, early_return);
+    auto out_of_range = early_return->app(true, k.ret, Defs{k.global, k.shared, k.const_tok, k.local});
+    auto body         = w.mut_con(w.sigma(Defs{}))->set("inRange");
+    std::ignore       = k.lam->branch(true, in_range, body, out_of_range);
 
     auto [cur, coords] = unflatten_index(w, flat, op.out_dims, k.global);
     auto iters         = DefVec(coords.size(), [&](size_t d) { return core::zext(w, coords[d]); });
 
     auto elem      = compute(k, iters, cur);
     auto final_mem = w.call<mem::store>(Defs{cur, mem::op_lea_tuple(k.out, btensor::folded_idx(mr.So, iters)), elem});
-    body->app(true, k.ret, Defs{final_mem, k.shared, k.const_tok, k.local});
+    std::ignore    = body->app(true, k.ret, Defs{final_mem, k.shared, k.const_tok, k.local});
     return k;
 }
 
@@ -486,7 +485,7 @@ Kernel build_kernel_gemm(const Op& op, const Split& split, const Vector<u64>& k_
 
     auto [outer, outer_for] = affine::counting_for(w.lit_i64(product(k_ext) / tile), w.tuple({k.shared, mr.init}),
                                                    write_back, w.sym("gemmKTile"));
-    k.lam->set(true, outer_for);
+    std::ignore             = k.lam->set(true, outer_for);
     auto [kt, outer_acc, outer_yield] = outer->vars<3>();
     auto [s0, acc0]                   = outer_acc->projs<2>();
     auto k_base                       = mul_i64(kt, tile);
@@ -503,7 +502,7 @@ Kernel build_kernel_gemm(const Op& op, const Split& split, const Vector<u64>& k_
     auto after_inner = w.mut_con(Defs{global_ty, mr.To})->set("gemmAfterInner");
     auto [inner, inner_for]
         = affine::counting_for(w.lit_i64(tile), w.tuple({g7, acc0}), after_inner, w.sym("gemmInnerK"));
-    outer->set(true, inner_for);
+    std::ignore                       = outer->set(true, inner_for);
     auto [kk, inner_acc, inner_yield] = inner->vars<3>();
     auto [gi, acci]                   = inner_acc->projs<2>();
     auto kk_idx                       = w.call(core::conv::u, core::Mode::nuw, w.lit_nat(tile + 1), kk);
@@ -515,7 +514,7 @@ Kernel build_kernel_gemm(const Op& op, const Split& split, const Vector<u64>& k_
     // The block must finish reading the tile before the next round overwrites it.
     auto [ai_mem, ai_acc] = after_inner->vars<2>();
     auto s4               = w.app(w.annex<gpu::sync_work_items>(), Defs{ai_mem, s3})->proj(2, 1);
-    after_inner->app(true, outer_yield, Defs{s4, ai_acc});
+    std::ignore           = after_inner->app(true, outer_yield, Defs{s4, ai_acc});
 
     return k;
 }
@@ -576,13 +575,14 @@ Kernel build_kernel_conv(const Op& op,
     // The load loop carries only the shared memory: `affine.lower_for` threads a single memory through a loop.
     auto after_load       = w.mut_con(shared_m)->set("convAfterLoad");
     auto [load, load_for] = affine::counting_for(w.lit_i64(rounds), k.shared, after_load, w.sym("convWeightLoad"));
-    k.lam->set(true, load_for);
+    std::ignore           = k.lam->set(true, load_for);
     auto [round, load_shared, load_yield] = load->vars<3>();
 
     auto load_flat         = add_i64(mul_i64(round, ow), item);
     auto [lm, load_coords] = unflatten_index(w, load_flat, filter_ext, entry);
     auto load_val          = load_at(weight, k.ins[weight_idx], op.n(), mr.Sr, iters(load_coords), lm).second;
-    load->app(true, load_yield, w.call<mem::store>(Defs{load_shared, lea_i64(k.shared_ptr, load_flat), load_val}));
+    std::ignore = load->app(true, load_yield,
+                            w.call<mem::store>(Defs{load_shared, lea_i64(k.shared_ptr, load_flat), load_val}));
 
     auto [bar_mem, bar_shared] = w.app(w.annex<gpu::sync_work_items>(), Defs{entry, after_load->var()})->projs<2>();
 
@@ -911,8 +911,8 @@ const Def* LowerMapReduce::emit(Call& call, Session& s) {
 
     auto after_launch
         = w.mut_con(Defs{w.call<mem::M>(0), w.annex<gpu::GlobalM>(), w.annex<gpu::ConstM>()})->set("afterLaunch");
-    s.cur->set(true, w.app(launch, Defs{w.tuple({s.mem, out_global, s.const_tok}), after_launch}));
-    s.cur                                  = after_launch;
+    std::ignore = s.cur->set(true, w.app(launch, Defs{w.tuple({s.mem, out_global, s.const_tok}), after_launch}));
+    s.cur       = after_launch;
     std::tie(s.mem, s.global, s.const_tok) = after_launch->vars<3>();
     // Free each input after its last reader.
     for (size_t i = 0, e = args.size() - 1; i != e; ++i)
@@ -982,7 +982,7 @@ const Def* LowerMapReduce::lower_map_reduce_post(const App* app) {
     cb_global                = w.call(gpu::free::block, Defs{cb_global, out_dptr});
 
     auto final_mem = w.app(w.annex<gpu::auto_deinit>(), Defs{cb_mem, cb_global, s.const_tok});
-    s.cur->app(true, cont, Defs{final_mem, host_buf});
+    std::ignore    = s.cur->app(true, cont, Defs{final_mem, host_buf});
 
     return result;
 }

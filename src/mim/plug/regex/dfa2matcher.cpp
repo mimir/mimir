@@ -97,22 +97,24 @@ extern "C" const Def* dfa2matcher(World& w, const DFA& dfa, const Def* n) {
     string->debug_prefix(std::string("string"));
     pos->debug_prefix(std::string("pos"));
 
-    auto error = mem::mut_con(pos_t);
-    error->debug_prefix("error");
+    const Def* error;
     {
-        auto [mem, pos] = error->vars<2>();
+        auto lam = mem::mut_con(pos_t);
+        lam->debug_prefix("error");
+        auto [mem, pos] = lam->vars<2>();
         mem->debug_prefix(std::string("mem"));
         pos->debug_prefix(std::string("pos"));
-        error->app(false, exit, {mem, w.lit_ff(), pos});
+        error = lam->app(false, exit, {mem, w.lit_ff(), pos});
     }
 
-    auto accept = mem::mut_con(pos_t);
-    accept->debug_prefix("accept");
+    const Def* accept;
     {
-        auto [mem, pos] = accept->vars<2>();
+        auto lam = mem::mut_con(pos_t);
+        lam->debug_prefix("accept");
+        auto [mem, pos] = lam->vars<2>();
         mem->debug_prefix(std::string("mem"));
         pos->debug_prefix(std::string("pos"));
-        accept->app(false, exit, {mem, w.lit_tt(), pos});
+        accept = lam->app(false, exit, {mem, w.lit_tt(), pos});
     }
 
     auto exiting = [error, accept](const DFANode* state) { return state->is_accepting() ? accept : error; };
@@ -127,14 +129,14 @@ extern "C" const Def* dfa2matcher(World& w, const DFA& dfa, const Def* n) {
         auto [mem, i] = lam->vars<2>();
 
         if (state->is_erroring()) {
-            lam->app(true, error, {mem, i});
+            std::ignore = lam->app(true, error, {mem, i});
             continue;
         }
 
         auto is_end  = w.call(core::icmp::e, Defs{i, end});
         auto not_end = mem::mut_con(pos_t);
         not_end->debug_prefix("not_end_" + state_to_name(state));
-        lam->app(false, w.select(is_end, exiting(state), not_end), {mem, i});
+        std::ignore = lam->app(false, w.select(is_end, exiting(state), not_end), {mem, i});
 
         auto [mem2, j] = not_end->vars<2>();
         auto lea       = w.call<mem::lea>(Defs{string, w.call(core::conv::u, core::Mode::nuw, n, j)});
@@ -150,13 +152,11 @@ extern "C" const Def* dfa2matcher(World& w, const DFA& dfa, const Def* n) {
             auto [mem, pos] = checker->vars<2>();
             auto take       = mem::mut_con(pos_t);
             take->debug_prefix("take_" + state_to_name(state) + "_to_" + state_to_name(next_state));
-            take->app(false, next_lam, {take->var(2, 0), new_i});
-            checker->app(false, w.select(check, take, next_check), {mem, pos});
-            next_check = checker;
+            auto taken = take->app(false, next_lam, {take->var(2, 0), new_i});
+            next_check = checker->app(false, w.select(check, taken, next_check), {mem, pos});
         }
-        not_end->app(true, next_check, {mem3, j});
+        std::ignore = not_end->app(true, next_check, {mem3, j});
     }
 
-    matcher->app(false, state2matcher[dfa.get_start()], {mem, pos});
-    return matcher;
+    return matcher->app(false, state2matcher[dfa.get_start()], {mem, pos});
 }

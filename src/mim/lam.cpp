@@ -18,7 +18,7 @@ const Pi* Pi::ret_pi() const {
     return nullptr;
 }
 
-Pi* Pi::set_dom(Defs doms) { return Def::set(0, world().sigma(doms))->as<Pi>(); }
+Pi* Pi::set_dom(Defs doms) { return set_op(0, world().sigma(doms))->as<Pi>(); }
 
 /*
  * Lam
@@ -30,14 +30,14 @@ Lam* Lam::forwardee() const {
     return nullptr;
 }
 
-Lam* Lam::set_filter(Filter filter) { return Def::set(0, world().filter(filter))->as<Lam>(); }
-Lam* Lam::set(Filter filter, const Def* body) { return Def::set({world().filter(filter), body})->as<Lam>(); }
-Lam* Lam::app(Filter f, const Def* callee, const Def* arg) {
+Lam* Lam::set_filter(Filter filter) { return set_op(0, world().filter(filter))->as<Lam>(); }
+const Lam* Lam::set(Filter filter, const Def* body) { return Def::set({world().filter(filter), body})->as<Lam>(); }
+const Lam* Lam::app(Filter f, const Def* callee, const Def* arg) {
     return Def::set({world().filter(f), world().app(callee, arg)})->as<Lam>();
 }
-Lam* Lam::app(Filter filter, const Def* callee, Defs args) { return app(filter, callee, world().tuple(args)); }
+const Lam* Lam::app(Filter filter, const Def* callee, Defs args) { return app(filter, callee, world().tuple(args)); }
 
-Lam* Lam::branch(Filter filter, const Def* cond, const Def* t, const Def* f, const Def* arg) {
+const Lam* Lam::branch(Filter filter, const Def* cond, const Def* t, const Def* f, const Def* arg) {
     return app(filter, world().select(cond, t, f), arg ? arg : world().tuple());
 }
 
@@ -81,7 +81,16 @@ const Def* Lam::eta_reduce(const Def* def) {
     return fast == def ? nullptr : fast;
 }
 
-Lam* Lam::eta_expand(Filter filter, const Def* f) {
+Lam* Lam::eta_mut(const Def* f) {
+    auto& w  = f->world();
+    auto eta = w.mut_lam(f->type()->as<Pi>());
+    w.sealer().keep(eta);
+    eta->set(f->dbg_key())->debug_prefix("eta_"s);
+    std::ignore = eta->app(true, f, eta->var());
+    return eta;
+}
+
+const Lam* Lam::eta_expand(Filter filter, const Def* f) {
     auto& w  = f->world();
     auto eta = w.mut_lam(f->type()->as<Pi>());
     eta->set(f->dbg_key())->debug_prefix("eta_"s);

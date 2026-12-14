@@ -58,8 +58,7 @@ public:
     /// @see @ref set_ops "Setting Ops"
     ///@{
     using Setters<Sigma>::set;
-    Sigma* set(size_t i, const Def* def) { return Def::set(i, def)->as<Sigma>(); }
-    Sigma* set(Defs ops) { return Def::set(ops)->as<Sigma>(); }
+    using Def::set;
     Sigma* unset() { return Def::unset()->as<Sigma>(); }
     ///@}
 
@@ -299,7 +298,7 @@ public:
     using Setters<Seq>::set;
 
     /// Common setter for Pack%s and Arr%ays.
-    Seq* set(const Def* shape, const Def* body) { return Def::set({shape, body})->as<Seq>(); }
+    [[nodiscard]] const Def* set(const Def* shape, const Def* body) { return Def::set({shape, body}); }
     Seq* unset() { return Def::unset()->as<Seq>(); }
     ///@}
 
@@ -324,9 +323,9 @@ public:
     /// @see @ref set_ops "Setting Ops"
     ///@{
     using Setters<Arr>::set;
-    Arr* set_shape(const Def* shape) { return Def::set(0, shape)->as<Arr>(); }
-    Arr* set_body(const Def* body) { return Def::set(1, body)->as<Arr>(); }
-    Arr* set(const Def* shape, const Def* body) { return set_shape(shape)->set_body(body); }
+    Arr* set_shape(const Def* shape) { return set_op(0, shape)->as<Arr>(); }
+    [[nodiscard]] const Def* set_body(const Def* body) { return Def::set(1, body); }
+    [[nodiscard]] const Def* set(const Def* shape, const Def* body) { return set_shape(shape)->set_body(body); }
     Arr* unset() { return Def::unset()->as<Arr>(); }
     ///@}
 
@@ -353,9 +352,9 @@ public:
     using Setters<Pack>::set;
     /// @note A Pack carries its own Seq::shape: its type fuses *every* axis down to a non-array element,
     /// which is more than the Pack itself supplies whenever its body is an aggregate - `‹2; v›` for `v: «3; T»`.
-    Pack* set_shape(const Def* shape) { return Def::set(0, shape)->as<Pack>(); }
-    Pack* set_body(const Def* body) { return Def::set(1, body)->as<Pack>(); }
-    Pack* set(const Def* shape, const Def* body) { return set_shape(shape)->set_body(body); }
+    Pack* set_shape(const Def* shape) { return set_op(0, shape)->as<Pack>(); }
+    [[nodiscard]] const Def* set_body(const Def* body) { return Def::set(1, body); }
+    [[nodiscard]] const Def* set(const Def* shape, const Def* body) { return set_shape(shape)->set_body(body); }
     Pack* unset() { return Def::unset()->as<Pack>(); }
     ///@}
 

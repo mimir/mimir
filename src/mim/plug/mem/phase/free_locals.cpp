@@ -156,8 +156,7 @@ const Def* FreeLocals::trampoline(const Def* cont, const DefVec& allocs) {
         return cont;
     }
     *mem = free(*mem, allocs);
-    lam->app(false, cont, args);
-    return lam;
+    return lam->app(false, cont, args);
 }
 
 } // namespace mim::plug::mem::phase

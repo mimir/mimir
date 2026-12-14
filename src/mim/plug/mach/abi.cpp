@@ -189,7 +189,7 @@ DefVec Abi::ret_args(const Pass& ret, Defs vals, const Def* sret) {
     return res;
 }
 
-Lam* Abi::unwrap(const std::vector<Pass>& passes, const Def* old_k, const Def* k, const Def* sret) {
+const Lam* Abi::unwrap(const std::vector<Pass>& passes, const Def* old_k, const Def* k, const Def* sret) {
     auto& w    = new_world();
     auto types = lower(passes);
     auto kw    = w.mut_con(types);

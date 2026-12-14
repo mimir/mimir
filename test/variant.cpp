@@ -84,8 +84,8 @@ TEST_CASE("Variant: recursion") {
 
     // rec List = | Nil | Cons: [Nat, List]
     auto list = [&]() {
-        auto l = w.mut_variant(w.type(), 2);
-        l->set(Defs{unit, w.sigma({nat, l})});
+        auto l      = w.mut_variant(w.type(), 2);
+        std::ignore = l->set(Defs{unit, w.sigma({nat, l})});
         return l;
     };
 
@@ -105,7 +105,7 @@ TEST_CASE("Variant: recursion") {
 
     // A mutable Variant that does not refer to itself is just the immutable one.
     auto accidental = w.mut_variant(w.type(), 2);
-    accidental->set(Defs{unit, nat});
+    std::ignore     = accidental->set(Defs{unit, nat});
     CHECK(accidental->immutabilize() == w.variant({unit, nat}));
 }
 

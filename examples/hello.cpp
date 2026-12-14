@@ -25,8 +25,8 @@ int main(int, char**) {
 
         auto [mem, argc, argv] = main->var(2, 0)->projs<3>();
         auto ret               = main->var(2, 1);
-        main->app(false, ret, {mem, argc});
         main->externalize();
+        std::ignore = main->app(false, ret, {mem, argc});
 
         // the `ll` plugin's emit phase writes `hello.ll` as part of `optimize`
         optimize(w);

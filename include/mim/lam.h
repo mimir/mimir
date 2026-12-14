@@ -68,10 +68,10 @@ public:
     /// @see @ref set_ops "Setting Ops"
     ///@{
     using Setters<Pi>::set;
-    Pi* set(const Def* dom, const Def* codom) { return Def::set({dom, codom})->as<Pi>(); }
-    Pi* set_dom(const Def* dom) { return Def::set(0, dom)->as<Pi>(); }
+    [[nodiscard]] const Pi* set(const Def* dom, const Def* codom) { return Def::set({dom, codom})->as<Pi>(); }
+    Pi* set_dom(const Def* dom) { return set_op(0, dom)->as<Pi>(); }
     Pi* set_dom(Defs doms);
-    Pi* set_codom(const Def* codom) { return Def::set(1, codom)->as<Pi>(); }
+    [[nodiscard]] const Pi* set_codom(const Def* codom) { return Def::set(1, codom)->as<Pi>(); }
     Pi* unset() { return Def::unset()->as<Pi>(); }
     ///@}
 
@@ -165,17 +165,18 @@ public:
     /// @see @ref set_ops "Setting Ops"
     ///@{
     using Setters<Lam>::set;
-    Lam* set(Filter filter, const Def* body);
-    Lam* set_filter(Filter);                                                ///< Set filter first.
-    Lam* set_body(const Def* body) { return Def::set(1, body)->as<Lam>(); } ///< Set body second.
+    [[nodiscard]] const Lam* set(Filter filter, const Def* body);
+    Lam* set_filter(Filter);                                                                    ///< Set filter first.
+    [[nodiscard]] const Lam* set_body(const Def* body) { return Def::set(1, body)->as<Lam>(); } ///< Set body second.
 
     /// Set body to an App of @p callee and @p arg.
-    Lam* app(Filter filter, const Def* callee, const Def* arg);
+    [[nodiscard]] const Lam* app(Filter filter, const Def* callee, const Def* arg);
     /// Set body to an App of @p callee and @p args.
-    Lam* app(Filter filter, const Def* callee, Defs args);
+    [[nodiscard]] const Lam* app(Filter filter, const Def* callee, Defs args);
     /// Set body to an App of `(f, t)#cond mem` or `(f, t)#cond ()` if @p mem is `nullptr`.
-    Lam* branch(Filter filter, const Def* cond, const Def* t, const Def* f, const Def* arg = nullptr);
-    Lam* set(Defs ops) { return Def::set(ops)->as<Lam>(); }
+    [[nodiscard]] const Lam*
+    branch(Filter filter, const Def* cond, const Def* t, const Def* f, const Def* arg = nullptr);
+    [[nodiscard]] const Lam* set(Defs ops) { return Def::set(ops)->as<Lam>(); }
     Lam* unset() { return Def::unset()->as<Lam>(); }
     ///@}
 
@@ -188,8 +189,10 @@ public:
 
     /// @name Eta-Conversion
     ///@{
-    static Lam* eta_expand(Filter, const Def* f);
-    static Lam* eta_expand(const Def* f) { return eta_expand(true, f); } ///< Use `true` Filter.
+    static const Lam* eta_expand(Filter, const Def* f);
+    static const Lam* eta_expand(const Def* f) { return eta_expand(true, f); } ///< Use `true` Filter.
+    /// A mutable η-expansion of @p f that the Sealer keeps, for a phase that reads it as a Lam with a Var.
+    static Lam* eta_mut(const Def* f);
     /// Fast-forwards @p def along its chain of η-redexes `λ x = f x` where `x` ∉ `FV(f)`.
     /// Yields the end of the chain or `nullptr` if @p def is no η-redex.
     /// A chain running into an η-cycle like `ping = λn.pong n; pong = λn.ping n` ends at the cycle's entry.
@@ -230,14 +233,14 @@ using Lam2Lam = LamMap<Lam*>;
 class EtaSplit {
 public:
     /// The wrapper of @p f.
-    Lam* operator()(const Def* f) {
+    const Lam* operator()(const Def* f) {
         auto [i, ins] = f2eta_.emplace(f, nullptr);
         if (ins) i->second = Lam::eta_expand(f);
         return i->second;
     }
 
 private:
-    DefMap<Lam*> f2eta_;
+    DefMap<const Lam*> f2eta_;
 };
 
 class App : public Def, public Setters<App> {

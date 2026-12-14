@@ -356,8 +356,7 @@ const Def* RWPhase::rewrite_stub(Def* old_mut, Def* new_mut) {
     // Creating the Var just to reduce a non-dependent codomain would mark it as used.
     auto codom          = pi->has_var() ? pi->reduce(new_lam->var()) : pi->codom();
     auto [filter, body] = rewrite_filter_body(old_lam, new_lam);
-    new_lam->set(filter, coerce(codom, body));
-    return seal(old_mut, new_mut);
+    return seal(old_mut, new_mut, new_lam->set(filter, coerce(codom, body)));
 }
 
 const Def* RWPhase::coerce(const Def* type, const Def* val) {

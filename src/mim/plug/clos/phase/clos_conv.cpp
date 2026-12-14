@@ -179,7 +179,7 @@ const Def* ClosConv::rewrite_anno(Axm::IsA<anno, App> a) {
                                        [&, nd = ret_lam->num_doms()](auto i) { return rewrite(ret_lam->dom(nd, i)); });
                 auto new_lam  = w.mut_lam(w.cn(new_doms))->set(ret_lam->dbg_key());
                 map(ret_lam, new_lam);
-                if (ret_lam->is_set()) new_lam->set(rewrite_filter_body(ret_lam, new_lam));
+                if (ret_lam->is_set()) return new_lam->set(rewrite_filter_body(ret_lam, new_lam));
                 return new_lam;
             }
             return nullptr;
@@ -225,11 +225,12 @@ const Pi* ClosConv::rewrite_telescope_cn(const Pi* pi) {
 
     auto new_sig = w.mut_sigma(rewrite(sig->type()), sig->num_ops());
     map(sig, new_sig);
-    auto _   = enter(sig);
-    auto ret = Pi::isa_returning(pi) ? sig->num_ops() - 1 : sig->num_ops();
+    auto _         = enter(sig);
+    auto ret       = Pi::isa_returning(pi) ? sig->num_ops() - 1 : sig->num_ops();
+    const Def* res = new_sig;
     for (size_t i = 0, e = sig->num_ops(); i != e; ++i)
-        new_sig->set(i, i == ret ? rewrite_ret_cn(sig->op(i)->as<Pi>()) : rewrite(sig->op(i)));
-    return w.cn(seal(sig, new_sig));
+        res = new_sig->set(i, i == ret ? rewrite_ret_cn(sig->op(i)->as<Pi>()) : rewrite(sig->op(i)));
+    return w.cn(seal(sig, new_sig, res));
 }
 
 const Def* ClosConv::clos_type_of(const Pi* pi, const Def* env_type) {
@@ -268,11 +269,11 @@ ClosConv::Stub ClosConv::make_stub(const DefSet& fvs, Lam* old_lam) {
         log().d("wrap external lam {} → stub {}, external {}", old_lam, new_fn, new_ext_lam);
         if (old_lam->is_set()) {
             if (old_lam->is_external()) new_ext_lam->externalize();
-            auto env = w.tuple(DefVec(fv_vec.size(), [&](auto i) { return rewrite(fv_vec[i]); }));
-            new_ext_lam->app(false, new_fn, clos_insert_env(ep, env, new_ext_lam->var()));
+            auto env    = w.tuple(DefVec(fv_vec.size(), [&](auto i) { return rewrite(fv_vec[i]); }));
+            std::ignore = new_ext_lam->app(false, new_fn, clos_insert_env(ep, env, new_ext_lam->var()));
             // new_fn's body is rewritten later via the body worklist.
         } else {
-            new_fn->app(false, new_ext_lam, clos_remove_env(ep, new_fn->var()));
+            std::ignore = new_fn->app(false, new_ext_lam, clos_remove_env(ep, new_fn->var()));
         }
     }
 
@@ -312,7 +313,7 @@ void ClosConv::rewrite_body(const Stub& stub) {
 
     auto params = w.tuple(DefVec(old_fn->num_doms(), [&](auto i) { return new_fn->var(nv, skip_env(ep, i)); }));
     map(old_fn->var(), params);
-    new_fn->set(rewrite_filter_body(old_fn, new_fn));
+    std::ignore = new_fn->set(rewrite_filter_body(old_fn, new_fn));
 }
 
 } // namespace mim::plug::clos::phase

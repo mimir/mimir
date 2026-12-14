@@ -65,7 +65,10 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   Without the epoch, rescans of unsettled ops cost about 6% instructions on `vgg16`; canonicalizing in the Def ctor instead cost about 1.5%.
   `Sealer::canon` unites each rebuilt Def with its twin, which memoizes across the nested canonicalizations, and rebuilds an App raw, since renormalizing a large regex DAG ran out of memory.
   An `Axm` is never rebuilt, since its flags identify it; a stale type of an Axm (a forwarded implicit Pi) stays and settles its users once their rebuild is a fixpoint.
-  A builder that returns a fresh mutable may hand out a forwarded duplicate, whose ops still mention its own Var: return `mut->find()` (`clos::ctype`).
+  Every setter that sets the last op is `[[nodiscard]]` and yields the representative (`Def::set`, `Lam::app`, `Pi::set_codom`, …), whereas a partial one (`Def::set_op`, `Lam::set_filter`, `Pi::set_dom`) yields the mutable; hand on the result, not the mutable, whose ops still mention its own Var.
+  Discard it (`std::ignore`) only where the stub already occurs in other Defs, as in a block graph built front to back, since a later `set` may still forward it; a holder that outlives the `set` canonicalizes on read: `Ref<T>` in the AST (`LamDecl::Dom::lam_`, `PiExpr::Dom::pi_`), `Rewriter::seal`, and `BlockRewriter::fun`.
+  `Decl::def()` stays the declared mutable, since diagnostics name it; `World::unify` canonicalizes it once it becomes an op.
+  A phase that reads a η-wrapper as a Lam with a Var takes `Lam::eta_mut`, which the Sealer keeps.
   Merging binders makes the representative's Var names show up everywhere, so dumps show the other twin's names (`SchedT` vs. `TSched`); this is accepted, and `test-roundtrip` compares `-o` up to a consistent renaming.
   `Def::immutabilize` only detects direct self-recursion, so `alpha` on mutually recursive Sigmas `[Nat, t]`/`[s, Nat]` recurses forever.
 - `Def::find` is the one union-find for all equivalences (solved Holes now; deduplicated mutables and e-classes later): it follows and path-compresses `Def::repr_`, never an op.

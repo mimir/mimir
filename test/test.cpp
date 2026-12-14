@@ -25,9 +25,8 @@ TEST_CASE("World: one-tuples fold away") {
 
     CHECK(w.tuple({w.lit_ff()}) == w.lit_ff());
 
-    auto type = w.mut_sigma(w.type(), 2);
-    type->set(Defs{w.type_nat(), w.type_nat()});
-    CHECK(w.sigma({type}) == Def::canonical(type));
+    auto type = w.mut_sigma(w.type(), 2)->set(Defs{w.type_nat(), w.type_nat()});
+    CHECK(w.sigma({type}) == type);
 
     auto v = w.tuple(type, {w.lit_nat(42), w.lit_nat(1337)});
     CHECK(w.tuple({v}) == v);
@@ -38,9 +37,8 @@ TEST_CASE("World: dependent extract") {
     World& w = driver.world();
 
     auto sig = w.mut_sigma(w.type<1>(), 2); // sig = [T: *, T]
-    sig->set(0, w.type<0>());
-    sig->set(1, sig->var(2, 0));
-    auto a = w.axm(sig);
+    sig->set_op(0, w.type<0>());
+    auto a = w.axm(sig->set(1, sig->var(2, 0)));
     CHECK(a->proj(2, 1)->type() == a->proj(2, 0_u64)); // type_of(a#1_2) == a#0_1
 }
 
@@ -48,17 +46,15 @@ TEST_CASE("World: dependent extract") {
 /// The third op is a *mutable* `Arr` on two counts: its body uses the binder `j`, so it is not
 /// immutabilizable, and `n` is not a literal, so World::seq does not unfold it either.
 /// The ops must be set one at a time - each one projects the ones before it out of the Sigma's own Var.
-static Sigma* dep_sigma(World& w) {
+static const Def* dep_sigma(World& w) {
     auto sig = w.mut_sigma(w.type(), 3);
-    sig->set(0, w.type_nat());
+    sig->set_op(0, w.type_nat());
     auto n = sig->var(3, 0);
-    sig->set(1, w.arr(n, w.type_nat()));
+    sig->set_op(1, w.arr(n, w.type_nat()));
     auto s  = sig->var(3, 1);
     auto is = w.mut_arr(w.type());
     is->set_shape(n);
-    is->set_body(w.type_idx(w.extract(s, is->var())));
-    sig->set(2, is);
-    return sig;
+    return sig->set(2, is->set_body(w.type_idx(w.extract(s, is->var()))));
 }
 
 TEST_CASE("World: dependent projection with an immutable op") {
@@ -82,9 +78,9 @@ TEST_CASE("World: β-reduce a Lam that is its own body") {
     Driver driver;
     World& w = driver.world();
     auto rec = w.mut_pi(w.type())->set_dom(w.type_nat());
-    rec->set_codom(rec);
-    auto lam = w.mut_lam(rec);
-    lam->set(true, lam);
+    auto pi  = rec->set_codom(rec);
+    auto mut = w.mut_lam(pi);
+    auto lam = mut->set(true, mut);
     CHECK(w.app(lam, w.lit_nat(0)) == lam);
 }
 
@@ -153,8 +149,7 @@ TEST_CASE("Axm: curry and trip") {
         //           |         |
         //           +---------+
         auto rec = w.mut_pi(w.type())->set_dom(nat);
-        rec->set_codom(w.pi(nat, w.pi(nat, rec)));
-        auto pi = w.pi(nat, w.pi(nat, rec));
+        auto pi  = w.pi(nat, w.pi(nat, rec->set_codom(w.pi(nat, w.pi(nat, rec)))));
 
         auto [curry, trip] = Axm::infer_curry_and_trip(pi);
         CHECK(curry == 5);
@@ -175,8 +170,8 @@ TEST_CASE("Axm: curry and trip") {
     }
 
     SUBCASE("a Pi that is its own codomain") {
-        auto rec = w.mut_pi(w.type())->set_dom(nat);
-        rec->set_codom(rec);
+        auto mut = w.mut_pi(w.type())->set_dom(nat);
+        auto rec = mut->set_codom(mut);
 
         auto [curry, trip] = Axm::infer_curry_and_trip(rec);
         CHECK(curry == 1);
@@ -229,17 +224,17 @@ TEST_CASE("Check: alpha and unify") {
 
     SUBCASE("lams") {
         // λx.x
-        auto lxx = w.mut_lam(pi);
-        lxx->set(false, lxx->var());
+        auto lxx    = w.mut_lam(pi);
+        std::ignore = lxx->set(false, lxx->var());
         // λy.y
-        auto lyy = w.mut_lam(pi);
-        lyy->set(false, lyy->var());
+        auto lyy    = w.mut_lam(pi);
+        std::ignore = lyy->set(false, lyy->var());
         // λz.x
-        auto lzx = w.mut_lam(pi);
-        lzx->set(false, lxx->var());
+        auto lzx    = w.mut_lam(pi);
+        std::ignore = lzx->set(false, lxx->var());
         // λw.y
-        auto lwy = w.mut_lam(pi);
-        lwy->set(false, lyy->var());
+        auto lwy    = w.mut_lam(pi);
+        std::ignore = lwy->set(false, lyy->var());
         // λ_.x
         auto l_x = w.lam(pi, false, lxx->var());
         // λ_.y
@@ -304,23 +299,23 @@ TEST_CASE("Check: alpha and unify") {
 
     SUBCASE("Holes under paired binders") {
         auto nat = w.type_nat();
-        auto dep = w.mut_pi(w.type())->set_dom(nat);
-        dep->set_codom(w.type_idx(dep->var())); // Π x: Nat. Idx x
+        auto mut = w.mut_pi(w.type())->set_dom(nat);
+        auto dep = mut->set_codom(w.type_idx(mut->var())); // Π x: Nat. Idx x
 
-        auto l1 = w.mut_lam(dep);
-        auto l2 = w.mut_lam(dep);
-        l1->set(false, w.mut_hole(w.type_idx(l1->var()))); // unset Hole whose *type* mentions l1's Var
-        l2->set(false, w.mut_hole(w.type_idx(l2->var())));
+        auto l1     = w.mut_lam(dep);
+        auto l2     = w.mut_lam(dep);
+        std::ignore = l1->set(false, w.mut_hole(w.type_idx(l1->var()))); // unset Hole whose *type* mentions l1's Var
+        std::ignore = l2->set(false, w.mut_hole(w.type_idx(l2->var())));
 
         CHECK_FALSE(Check::unify(l1, l2)); // either solution would mention the other Lam's Var
         CHECK_FALSE(Check::alpha(l1, l2)); // neither is settled while the Hole is open
     }
 
     SUBCASE("a Hole solution must not capture a paired Var") {
-        auto l1 = w.mut_lam(w.type_nat(), w.type_nat());
-        auto l2 = w.mut_lam(w.type_nat(), w.type_nat());
-        l1->set(false, w.mut_hole(w.type_nat()));
-        l2->set(false, l2->var());
+        auto l1     = w.mut_lam(w.type_nat(), w.type_nat());
+        auto l2     = w.mut_lam(w.type_nat(), w.type_nat());
+        std::ignore = l1->set(false, w.mut_hole(w.type_nat()));
+        std::ignore = l2->set(false, l2->var());
 
         CHECK_FALSE(Check::unify(l1, l2));
         CHECK(Hole::isa_unset(l1->body()));
@@ -341,29 +336,29 @@ TEST_CASE("Lam: eta_reduce fast-forwards to the end of the η-chain") {
     auto pi  = w.pi(w.type_nat(), w.type_nat());
 
     // x → y → z, where z is no η-redex
-    auto x = w.mut_lam(pi);
-    auto y = w.mut_lam(pi);
-    auto z = w.mut_lam(pi);
-    x->set(false, w.app(y, x->var()));
-    y->set(false, w.app(z, y->var()));
-    z->set(false, z->var());
+    auto x      = w.mut_lam(pi);
+    auto y      = w.mut_lam(pi);
+    auto z      = w.mut_lam(pi);
+    std::ignore = x->set(false, w.app(y, x->var()));
+    std::ignore = y->set(false, w.app(z, y->var()));
+    std::ignore = z->set(false, z->var());
     CHECK(Lam::eta_reduce(x) == z);
     CHECK(Lam::eta_reduce(y) == z);
     CHECK(Lam::eta_reduce(z) == nullptr);
 
     // a → b → c → b
-    auto a = w.mut_lam(pi);
-    auto b = w.mut_lam(pi);
-    auto c = w.mut_lam(pi);
-    a->set(false, w.app(b, a->var()));
-    b->set(false, w.app(c, b->var()));
-    c->set(false, w.app(b, c->var()));
+    auto a      = w.mut_lam(pi);
+    auto b      = w.mut_lam(pi);
+    auto c      = w.mut_lam(pi);
+    std::ignore = a->set(false, w.app(b, a->var()));
+    std::ignore = b->set(false, w.app(c, b->var()));
+    std::ignore = c->set(false, w.app(b, c->var()));
     CHECK(Lam::eta_reduce(a) == b);
     CHECK(Lam::eta_reduce(b) == nullptr);
     CHECK(Lam::eta_reduce(c) == nullptr);
 
-    auto s = w.mut_lam(pi);
-    s->set(false, w.app(s, s->var()));
+    auto s      = w.mut_lam(pi);
+    std::ignore = s->set(false, w.app(s, s->var()));
     CHECK(Lam::eta_reduce(s) == nullptr);
 
     // l[0] → l[1] → l[2] → l[3] → l[4] → l[5] → l[2]: an even cycle the hare must not skip over
@@ -371,7 +366,7 @@ TEST_CASE("Lam: eta_reduce fast-forwards to the end of the η-chain") {
     for (auto& lam : l)
         lam = w.mut_lam(pi);
     for (size_t i = 0; i != l.size(); ++i)
-        l[i]->set(false, w.app(l[i + 1 == l.size() ? 2 : i + 1], l[i]->var()));
+        std::ignore = l[i]->set(false, w.app(l[i + 1 == l.size() ? 2 : i + 1], l[i]->var()));
     CHECK(Lam::eta_reduce(l[0]) == l[2]);
     CHECK(Lam::eta_reduce(l[1]) == l[2]);
     for (size_t i = 2; i != l.size(); ++i)
@@ -380,13 +375,13 @@ TEST_CASE("Lam: eta_reduce fast-forwards to the end of the η-chain") {
 
 TEST_CASE("free vars") {
     Driver driver;
-    World& w = driver.world();
-    auto Nat = w.type_nat();
-    auto lx  = w.mut_lam(Nat, {Nat, Nat});
-    auto ly  = w.mut_lam(Nat, {Nat, Nat});
-    auto x   = lx->var()->set("x")->as<Var>();
-    auto y   = ly->var()->set("y")->as<Var>();
-    lx->set(false, w.tuple({x, y}));
+    World& w    = driver.world();
+    auto Nat    = w.type_nat();
+    auto lx     = w.mut_lam(Nat, {Nat, Nat});
+    auto ly     = w.mut_lam(Nat, {Nat, Nat});
+    auto x      = lx->var()->set("x")->as<Var>();
+    auto y      = ly->var()->set("y")->as<Var>();
+    std::ignore = lx->set(false, w.tuple({x, y}));
     CHECK(lx->free_vars() == Vars(y));
 }
 
@@ -412,11 +407,11 @@ TEST_CASE("free vars: fixed point") {
     auto vt   = (kt->var()->set("vt"), kt->has_var());
     auto vf   = (kf->var()->set("vf"), kf->has_var());
 
-    a->app(false, b, Defs{});
-    b->branch(false, cond, t, f);
-    t->app(false, n, vt);
-    auto hole = w.mut_hole(Nat);
-    f->app(false, n, hole);
+    std::ignore = a->app(false, b, Defs{});
+    std::ignore = b->branch(false, cond, t, f);
+    std::ignore = t->app(false, n, vt);
+    auto hole   = w.mut_hole(Nat);
+    std::ignore = f->app(false, n, hole);
 
     auto vt_vf      = w.vars().create({vt, vf});
     auto cond_vt    = w.vars().create({vt, cond});
@@ -462,33 +457,33 @@ TEST_CASE("Sealer") {
     auto g   = w.mut_con(nat);
 
     SUBCASE("an SCC seals once all of its members are set") {
-        f->app(false, g, f->var());
+        std::ignore = f->app(false, g, f->var());
         CHECK(!f->is_sealed());
-        g->app(false, f, g->var());
+        std::ignore = g->app(false, f, g->var());
         CHECK(f->is_sealed());
         CHECK(g->is_sealed());
     }
 
     SUBCASE("a user waits for the open mutable it references") {
-        f->app(false, g, f->var());
+        std::ignore = f->app(false, g, f->var());
         CHECK(!f->is_sealed());
-        g->app(false, g, g->var());
+        std::ignore = g->app(false, g, g->var());
         CHECK(f->is_sealed());
         CHECK(g->is_sealed());
     }
 
     SUBCASE("defer postpones sealing") {
         {
-            auto _ = w.sealer().defer();
-            f->app(false, f, f->var());
+            auto _      = w.sealer().defer();
+            std::ignore = f->app(false, f, f->var());
             CHECK(!f->is_sealed());
         }
         CHECK(f->is_sealed());
     }
 
     SUBCASE("a Hole keeps its user open until zonking removes it") {
-        auto hole = w.mut_hole(nat);
-        f->app(false, f, hole);
+        auto hole   = w.mut_hole(nat);
+        std::ignore = f->app(false, f, hole);
         CHECK(!f->is_sealed());
         hole->set(w.lit_nat(23));
         CHECK(!f->is_sealed());
@@ -498,7 +493,7 @@ TEST_CASE("Sealer") {
     }
 
     SUBCASE("an extern declaration seals without a body") {
-        f->app(false, g, f->var());
+        std::ignore = f->app(false, g, f->var());
         w.sealer().seal_extern(g);
         CHECK(f->is_sealed());
         CHECK(g->is_sealed());
@@ -507,10 +502,10 @@ TEST_CASE("Sealer") {
 
     SUBCASE("isomorphic SCCs share their representatives") {
         auto mk = [&]() {
-            auto s = w.mut_sigma(2);
-            auto t = w.mut_sigma(2);
-            s->set({nat, t});
-            t->set({s, nat});
+            auto s      = w.mut_sigma(2);
+            auto t      = w.mut_sigma(2);
+            std::ignore = s->set({nat, t});
+            std::ignore = t->set({s, nat});
             return std::pair{s, t};
         };
         auto [s1, t1] = mk();
@@ -523,10 +518,10 @@ TEST_CASE("Sealer") {
         auto mk = [&]() {
             auto s = w.mut_sigma(2);
             auto t = w.mut_sigma(2);
-            s->set(0, nat);
-            t->set({w.arr(s->var(2, 0), nat), nat});
+            s->set_op(0, nat);
+            std::ignore = t->set({w.arr(s->var(2, 0), nat), nat});
             CHECK(t->find()->isa_imm<Sigma>());
-            s->set(1, t);
+            std::ignore = s->set(1, t);
             return std::pair{s, t};
         };
         auto [s1, t1] = mk();
@@ -537,17 +532,17 @@ TEST_CASE("Sealer") {
     }
 
     SUBCASE("different bodies keep their own representatives") {
-        auto s = w.mut_sigma(2);
-        auto t = w.mut_sigma(2);
-        s->set({nat, s});
-        t->set({w.type_bool(), t});
+        auto s      = w.mut_sigma(2);
+        auto t      = w.mut_sigma(2);
+        std::ignore = s->set({nat, s});
+        std::ignore = t->set({w.type_bool(), t});
         CHECK(s->find() == s);
         CHECK(t->find() == t);
     }
 
     SUBCASE("isomorphic terms share their representatives") {
-        f->app(false, f, f->var());
-        g->app(false, g, g->var());
+        CHECK(f->app(false, f, f->var()) == f);
+        CHECK(g->app(false, g, g->var()) == f);
         CHECK(g->find() == f);
         CHECK(g->var()->find() == f->var());
     }
@@ -587,15 +582,15 @@ TEST_CASE("free vars: SSA without dominance, Table 1") {
     auto vf_i1_j1 = w.vars().create(fe::Vector<const Var*>{vf, i1, j1});
 
     // connect
-    f_->app(false, hi, w.lit_nat_0());
-    hi->branch(false, w.call(core::ncmp::l, Defs{i1, n}), bi, xi);
-    hj->branch(false, w.call(core::ncmp::l, Defs{j1, n}), bj, xj);
-    bi->app(false, hj, i1);
-    bj->app(false, hj, j2);
-    xi->app(false, ret, i1);
+    std::ignore = f_->app(false, hi, w.lit_nat_0());
+    std::ignore = hi->branch(false, w.call(core::ncmp::l, Defs{i1, n}), bi, xi);
+    std::ignore = hj->branch(false, w.call(core::ncmp::l, Defs{j1, n}), bj, xj);
+    std::ignore = bi->app(false, hj, i1);
+    std::ignore = bj->app(false, hj, j2);
+    std::ignore = xi->app(false, ret, i1);
     // xj's argument stays open, since only resolving a Hole may invalidate a cache.
-    auto hole = w.mut_hole(nat);
-    xj->app(false, hi, hole);
+    auto hole   = w.mut_hole(nat);
+    std::ignore = xj->app(false, hi, hole);
 
     CHECK(f_->mark() == 0);
     CHECK(hi->mark() == 0);
@@ -667,16 +662,16 @@ TEST_CASE("Def::nests") {
     driver.log().set(fe::Log::Level::Debug).set(&std::cerr);
     World& w = driver.world();
 
-    auto nat = w.type_nat();
-    auto pi  = w.pi(nat, nat);
-    auto f   = w.mut_lam(pi);
-    auto g   = w.mut_lam(pi);
-    auto h   = w.mut_lam(pi);
-    auto z   = w.mut_lam({nat, nat}, nat);
-    f->app(false, g, w.lit_nat(23));
-    g->app(false, h, f->var());
-    h->app(false, z, {h->var(), g->var()});
-    z->app(false, z, z->var());
+    auto nat    = w.type_nat();
+    auto pi     = w.pi(nat, nat);
+    auto f      = w.mut_lam(pi);
+    auto g      = w.mut_lam(pi);
+    auto h      = w.mut_lam(pi);
+    auto z      = w.mut_lam({nat, nat}, nat);
+    std::ignore = f->app(false, g, w.lit_nat(23));
+    std::ignore = g->app(false, h, f->var());
+    std::ignore = h->app(false, z, {h->var(), g->var()});
+    std::ignore = z->app(false, z, z->var());
 
     SUBCASE("nests(Def*) on muts") {
         CHECK(f->nests(g));
@@ -817,21 +812,21 @@ TEST_CASE("Analysis: sparse and dense reach the same fixed point") {
     auto nat = w.type_nat();
     auto pi  = w.pi(nat, nat);
 
-    auto f = w.mut_lam(pi)->set(w.sym("f")); // f x = x
-    f->set(w.lit_ff(), f->var());
+    auto f      = w.mut_lam(pi)->set(w.sym("f")); // f x = x
+    std::ignore = f->set(w.lit_ff(), f->var());
 
     auto g = w.mut_lam(pi)->set(w.sym("g")); // g x = f x - facts about g's var flow onward into f's var via g's body
-    g->set(w.lit_ff(), w.app(f, g->var()));
+    std::ignore = g->set(w.lit_ff(), w.app(f, g->var()));
 
-    auto r = w.mut_lam(pi)->set(w.sym("r")); // r x = r 1 - self-recursive so the fixed point needs several rounds
-    r->set(w.lit_ff(), w.app(r, w.lit_nat(1)));
+    auto r      = w.mut_lam(pi)->set(w.sym("r")); // r x = r 1 - self-recursive so the fixed point needs several rounds
+    std::ignore = r->set(w.lit_ff(), w.app(r, w.lit_nat(1)));
 
-    auto main1 = w.mut_lam(pi)->set(w.sym("main1")); // main1 x = g 5
-    main1->set(w.lit_ff(), w.app(g, w.lit_nat(5)));
+    auto main1  = w.mut_lam(pi)->set(w.sym("main1")); // main1 x = g 5
+    std::ignore = main1->set(w.lit_ff(), w.app(g, w.lit_nat(5)));
     main1->externalize();
 
-    auto main2 = w.mut_lam(pi)->set(w.sym("main2")); // main2 x = g (r 2) - joins a second value into g's var
-    main2->set(w.lit_ff(), w.app(g, w.app(r, w.lit_nat(2))));
+    auto main2  = w.mut_lam(pi)->set(w.sym("main2")); // main2 x = g (r 2) - joins a second value into g's var
+    std::ignore = main2->set(w.lit_ff(), w.app(g, w.app(r, w.lit_nat(2))));
     main2->externalize();
 
     Prop dense(w, false);

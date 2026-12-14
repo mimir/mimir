@@ -30,11 +30,12 @@ const Def* rewire(Def* mut) {
     auto old_ops  = DefVec(mut->ops().begin(), mut->ops().end());
 
     mut->unset()->set_type(old_type);
+    const Def* res = mut;
     for (size_t i = 0, e = mut->num_ops(); i != e; ++i)
-        mut->set(i, old_ops[i]);
+        res = mut->set(i, old_ops[i]);
 
     if (auto imm = mut->immutabilize()) return imm;
-    return mut;
+    return res;
 }
 
 } // namespace
@@ -74,7 +75,7 @@ DefVec Def::zonk(Defs defs) {
 
 Hole* Hole::set(const Def* op) {
     assert(op != this);
-    Def::set({op});
+    std::ignore = Def::set({op});
     Sealer::forward(this, op);
     return this;
 }
@@ -434,7 +435,7 @@ bool Check::check(const Seq* seq1, const Seq* seq2) {
 bool Check::check1(const Seq* seq, const Def* def) {
     auto body = seq->reduce(world().lit_idx_1_0()); // try to get rid of var inside of body
     if (!unify_(body, def)) return fail();
-    if (auto mut_seq = seq->isa_mut<Seq>()) mut_seq->set(world().lit_nat_1(), body->zonk());
+    if (auto mut_seq = seq->isa_mut<Seq>()) std::ignore = mut_seq->set(world().lit_nat_1(), body->zonk());
     return true;
 }
 
@@ -451,7 +452,7 @@ bool Check::check(Seq* mut_seq, const Seq* imm_seq) {
     auto mut_body = mut_seq->reduce(world().top(world().type_indices(mut_seq->shape())));
     if (!unify_(mut_body, rest)) return fail();
 
-    mut_seq->set(*mut_seq->shape(), mut_body->zonk());
+    std::ignore = mut_seq->set(*mut_seq->shape(), mut_body->zonk());
     return true;
 }
 

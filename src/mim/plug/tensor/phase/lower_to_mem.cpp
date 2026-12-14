@@ -228,14 +228,15 @@ const Def* LowerToMem::uncurry(Lam* lam) {
     auto pi_mut = pi->isa_mut<Pi>();
     auto inner  = lam->body()->as_mut<Lam>();
     auto k = pi->dom()->num_projs(), m = inner->num_vars(), n = k + m;
-    auto sigma = w.mut_sigma(n);
+    auto sigma     = w.mut_sigma(n);
+    const Def* dom = sigma;
     {
         auto _ = scoped();
         if (pi_mut) bind_old(pi_mut->has_var());
         bind_old(lam->has_var());
         bind_old(inner->has_var());
         for (size_t i = 0; i != k; ++i) {
-            sigma->set(i, rewrite(lam->var(k, i)->type()));
+            dom = sigma->set(i, rewrite(lam->var(k, i)->type()));
             if (pi_mut) map(pi_mut->var(k, i), sigma->var(n, i));
             map(lam->var(k, i), sigma->var(n, i));
         }
@@ -245,12 +246,12 @@ const Def* LowerToMem::uncurry(Lam* lam) {
             map(lam->var(), vars);
         }
         for (size_t i = 0; i != m; ++i) {
-            sigma->set(k + i, rewrite(inner->var(m, i)->type()));
+            dom = sigma->set(k + i, rewrite(inner->var(m, i)->type()));
             map(inner->var(m, i), sigma->var(n, k + i));
         }
     }
 
-    auto new_lam = w.mut_con(sigma)->set(lam->dbg());
+    auto new_lam = w.mut_con(dom)->set(lam->dbg());
     map(lam, new_lam);
     for (size_t i = 0; i != k; ++i)
         map(lam->var(k, i), new_lam->var(n, i));
@@ -265,10 +266,9 @@ const Def* LowerToMem::uncurry(Lam* lam) {
         args.emplace_back(new_lam->var(n, i));
     for (auto arg : adapter->vars())
         args.emplace_back(arg);
-    adapter->app(true, new_lam, args);
-    auto ___ = enter(lam);
-    new_lam->set(rewrite_filter_body(inner, new_lam));
-    return seal(lam, new_lam);
+    std::ignore = adapter->app(true, new_lam, args);
+    auto ___    = enter(lam);
+    return seal(lam, new_lam, new_lam->set(rewrite_filter_body(inner, new_lam)));
 }
 
 const Def* LowerToMem::rewrite_imm_App(const App* app) {
@@ -401,24 +401,24 @@ const Def* LowerToMem::lower_map_reduce(const App* app) {
     auto mem_ty           = w.call<mem::M>(0);
     auto inner            = mr.comb->type()->as<Pi>()->dom()->proj(2, 0); // [To, «nis; Tis»]
     auto [cTo, ins_ty]    = inner->projs<2>();
-    auto memcomb          = w.mut_fun(w.sigma({mem_ty, cTo, ins_ty}), w.sigma({mem_ty, cTo}))->set("memComb");
-    auto [cdata, cret]    = memcomb->vars<2>();
+    auto memcomb_lam      = w.mut_fun(w.sigma({mem_ty, cTo, ins_ty}), w.sigma({mem_ty, cTo}))->set("memComb");
+    auto [cdata, cret]    = memcomb_lam->vars<2>();
     auto [cm, cacc, cins] = cdata->projs<3>();
     auto after            = w.mut_con(cTo)->set("afterComb");
-    after->app(true, cret, {cm, after->var()});
-    memcomb->set(true, w.app(mr.comb, {w.tuple({cacc, cins}), after}));
+    auto after_set        = after->app(true, cret, {cm, after->var()});
+    auto memcomb          = memcomb_lam->set(true, w.app(mr.comb, {w.tuple({cacc, cins}), after_set}));
 
     // Likewise wrap the pure epilogue `Fn [To, «nps; Tps»] → Tp` into
     // `Fn [mem.M 0, To, «nps; Tps»] → [mem.M 0, Tp]`.
     auto pTp               = mr.Tp;
     auto pin               = mr.post->type()->as<Pi>()->dom()->proj(2, 0); // [To, «nps; Tps»]
     auto [pTo, pexts_ty]   = pin->projs<2>();
-    auto mempost           = w.mut_fun(w.sigma({mem_ty, pTo, pexts_ty}), w.sigma({mem_ty, pTp}))->set("memPost");
-    auto [pdata, pret]     = mempost->vars<2>();
+    auto mempost_lam       = w.mut_fun(w.sigma({mem_ty, pTo, pexts_ty}), w.sigma({mem_ty, pTp}))->set("memPost");
+    auto [pdata, pret]     = mempost_lam->vars<2>();
     auto [pm, pacc, pexts] = pdata->projs<3>();
     auto pafter            = w.mut_con(pTp)->set("afterPost");
-    pafter->app(true, pret, {pm, pafter->var()});
-    mempost->set(true, w.app(mr.post, {w.tuple({pacc, pexts}), pafter}));
+    auto pafter_set        = pafter->app(true, pret, {pm, pafter->var()});
+    auto mempost           = mempost_lam->set(true, w.app(mr.post, {w.tuple({pacc, pexts}), pafter_set}));
 
     // NB: no `w.call` here — the meta groups are *forwarded* from the tensor op on purpose. Leaving them to
     // inference would re-derive `{Tis, Ris, Sis}` from the `buffer.Buf` operands, whose literal size-1 axes are

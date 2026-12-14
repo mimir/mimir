@@ -122,19 +122,16 @@ TEST_CASE("dump: tuples, sigmas, arrs, packs") {
 
     SUBCASE("dependent") {
         auto sig = w.mut_sigma(w.type<0>(), 2);
-        sig->set(0, nat);
-        sig->set(1, w.type_idx(sig->var(2, 0)));
-        CHECK_RT(sig);
+        sig->set_op(0, nat);
+        CHECK_RT(sig->set(1, w.type_idx(sig->var(2, 0))));
 
         auto types = w.tuple({nat, w.type_i32(), w.type_i64()});
         auto arr   = w.mut_arr(w.type<0>())->set_shape(w.lit_nat(3));
-        arr->set_body(w.extract(types, arr->var()));
-        CHECK_RT(arr);
+        CHECK_RT(arr->set_body(w.extract(types, arr->var())));
 
         auto nats = w.tuple({t23, w.lit_nat(42), w.lit_nat(7)});
         auto pack = w.mut_pack(w.arr(3, nat))->set_shape(w.lit_nat(3));
-        pack->set_body(w.extract(nats, pack->var()));
-        CHECK_RT(pack);
+        CHECK_RT(pack->set_body(w.extract(nats, pack->var())));
     }
 }
 
@@ -154,8 +151,7 @@ TEST_CASE("dump: fused shapes") {
     SUBCASE("dependent") {
         auto types = w.tuple({nat, w.type_i32(), w.type_i64()});
         auto arr   = w.mut_arr(w.type<0>())->set_shape(w.tuple({w.lit_nat(3), w.lit_nat(2)}));
-        arr->set_body(w.extract(types, w.extract(arr->var(), w.lit_idx(2, 0))));
-        CHECK_RT(arr);
+        CHECK_RT(arr->set_body(w.extract(types, w.extract(arr->var(), w.lit_idx(2, 0)))));
     }
 }
 
@@ -191,12 +187,10 @@ TEST_CASE("dump: pis") {
 
     SUBCASE("dependent") {
         auto pi = w.mut_pi(w.type<1>())->set_dom(w.type<0>());
-        pi->set_codom(w.pi(pi->var(), pi->var()));
-        CHECK_RT(pi);
+        CHECK_RT(pi->set_codom(w.pi(pi->var(), pi->var())));
 
         auto impl = w.mut_pi(w.type<1>(), true)->set_dom(w.type<0>());
-        impl->set_codom(w.pi(impl->var(), impl->var()));
-        CHECK_RT(impl);
+        CHECK_RT(impl->set_codom(w.pi(impl->var(), impl->var())));
     }
 
     SUBCASE("implicit without binder") { CHECK_RT(w.pi(nat, i32, true)); }

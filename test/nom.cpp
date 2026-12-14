@@ -78,10 +78,10 @@ TEST_CASE("NomErasure: nominals erase to what they wrap") {
     Driver driver;
     World& w = driver.world();
 
-    auto i32   = w.type_i32();
-    auto meter = w.nom(1, i32);
-    auto lam   = w.mut_lam(w.pi(meter, meter))->set("id");
-    lam->set(false, w.name(meter, w.struc(lam->var())));
+    auto i32    = w.type_i32();
+    auto meter  = w.nom(1, i32);
+    auto lam    = w.mut_lam(w.pi(meter, meter))->set("id");
+    std::ignore = lam->set(false, w.name(meter, w.struc(lam->var())));
     w.externals().externalize(lam);
 
     Phase::run<NomErasure>(w, "nom_erasure");

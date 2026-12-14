@@ -46,12 +46,12 @@ static const Def* compose_cn(const Def* f, const Def* g) {
     auto h     = world.mut_fun(A, C)->set(name);
     auto hcont = world.mut_con(B)->set(name + "_cont");
 
-    h->app(true, g, {h->var(2, 0), hcont});
+    std::ignore = h->app(true, g, {h->var(2, 0), hcont});
 
     auto hcont_var = hcont->var(); // Warning: not var(0) => only one var => normalization flattens tuples down here.
-    hcont->app(true, f, {hcont_var, h->var(2, 1) /* ret_var */});
+    std::ignore    = hcont->app(true, f, {hcont_var, h->var(2, 1) /* ret_var */});
 
-    return h;
+    return Def::canonical(h);
 }
 
 // TODO: maybe use template (https://codereview.stackexchange.com/questions/141961/memoization-via-template) to memoize
@@ -136,7 +136,7 @@ const Def* Eval::derive_(const Def* def) {
     // The partial pullback is then `e*: B* -> A*`
     // The derivatived version is `e': B' × (B* -> A*)` which is an application of `e'_fun: A' -> B' × (B* -> A*)`
     auto new_body = augment(lam->body(), lam, deriv);
-    deriv->set(true, new_body);
+    std::ignore   = deriv->set(true, new_body);
 
     return deriv;
 }
@@ -198,7 +198,7 @@ const Def* Eval::augment_lam(Lam* lam, Lam* f, Lam* f_diff) {
         // We are still in same closed function.
         auto new_body = augment(lam->body(), f, f_diff);
         // TODO we also need to rewrite the filter
-        aug_lam->set(lam->filter(), new_body);
+        std::ignore = aug_lam->set(lam->filter(), new_body);
 
         auto lam_pb               = zero_pullback(lam->type(), f->dom(2, 0));
         partial_pullback[aug_lam] = lam_pb;
@@ -236,8 +236,8 @@ const Def* Eval::augment_extract(const Extract* ext, Lam* f, Lam* f_diff) {
         auto pb_fun     = world().mut_lam(pb_ty)->set("extract_pb");
         auto pb_tangent = pb_fun->var(2, 0)->set("s");
         auto tuple_tan  = world().insert(world().call<zero>(aug_tuple->type()), aug_index, pb_tangent)->set("tup_s");
-        pb_fun->app(true, tuple_pb, {tuple_tan, pb_fun->var(2, 1) /* ret_var but make sure to select correct one */});
-        pb = pb_fun;
+        pb              = pb_fun->app(true, tuple_pb,
+                                      {tuple_tan, pb_fun->var(2, 1) /* ret_var but make sure to select correct one */});
     }
 
     auto aug_ext              = world().extract(aug_tuple, aug_index);
@@ -268,10 +268,9 @@ const Def* Eval::augment_tuple(const Tuple* tup, Lam* f, Lam* f_diff) {
 
     auto tangents = DefVec(
         pbs.size(), [&](size_t i) { return world().app(cps::op_cps2ds_dep(pbs[i]), world().extract(pb_tangent, i)); });
-    pb->app(true, pb->var(2, 1),
-            // summed up tangents
-            op_sum(tangent_type_fun(f->dom(2, 0)), tangents));
-    partial_pullback[aug_tup] = pb;
+    partial_pullback[aug_tup] = pb->app(true, pb->var(2, 1),
+                                        // summed up tangents
+                                        op_sum(tangent_type_fun(f->dom(2, 0)), tangents));
 
     return aug_tup;
 }
@@ -300,13 +299,12 @@ const Def* Eval::augment_pack(const Pack* pack, Lam* f, Lam* f_diff) {
     // TODO: special case for const width (special tuple)
 
     // <i:n, cps2ds body_pb (s#i)>
-    app_pb->set_body(world().app(cps::op_cps2ds_dep(body_pb), world().extract(pb->var(2, 0), app_pb->var())));
+    auto app_pb_set
+        = app_pb->set_body(world().app(cps::op_cps2ds_dep(body_pb), world().extract(pb->var(2, 0), app_pb->var())));
 
     auto sumup = world().app(world().annex<sum>(), {aug_arity, f_arg_ty_diff});
 
-    pb->app(true, pb->var(2, 1), world().app(sumup, app_pb));
-
-    partial_pullback[aug_pack] = pb;
+    partial_pullback[aug_pack] = pb->app(true, pb->var(2, 1), world().app(sumup, app_pb_set));
 
     return aug_pack;
 }
@@ -379,9 +377,9 @@ const Def* Eval::augment_app(const App* app, Lam* f, Lam* f_diff) {
     auto c1             = world().mut_lam(c1_ty)->set("c1");
     auto res            = c1->var(2, 0);
     auto r_pb           = c1->var(2, 1);
-    c1->app(true, aug_cont, {res, compose_cn(e_pb, r_pb)});
+    auto c1_set         = c1->app(true, aug_cont, {res, compose_cn(e_pb, r_pb)});
 
-    auto aug_app = world().app(aug_callee, {real_aug_args, c1});
+    auto aug_app = world().app(aug_callee, {real_aug_args, c1_set});
 
     // The result is * => no pb needed, no composition needed.
     return aug_app;
@@ -402,7 +400,8 @@ const Def* Eval::augment_(const Def* def, Lam* f, Lam* f_diff) {
         if (auto aug = augmented.find(lam); aug != augmented.end()) return aug->second;
         auto mut = world().mut_lam(lam->type());
         world().sealer().keep(mut); // augment_lam reads it as a continuation of its own
-        return augmented[lam] = augment_lam(mut->set(lam->filter(), lam->body()), f, f_diff);
+        std::ignore           = mut->set(lam->filter(), lam->body());
+        return augmented[lam] = augment_lam(mut, f, f_diff);
     } else if (auto lit = def->isa<Lit>()) {
         return augment_lit(lit, f, f_diff);
     } else if (auto tup = def->isa<Tuple>()) {

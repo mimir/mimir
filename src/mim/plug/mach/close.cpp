@@ -76,7 +76,7 @@ void Closer::tree(Lam* old_lam) {
     auto b = live().block(old_lam);
     owned_.insert(b->insns.begin(), b->insns.end());
     auto nested = fe::Vector<Lam*>();
-    closed(old_lam)->set(world().lit_ff(), jump(old_lam->body()->as<App>(), nested));
+    std::ignore = closed(old_lam)->set(world().lit_ff(), jump(old_lam->body()->as<App>(), nested));
     if (auto k = call_cont(live(), fun_, *b)) nested.emplace_back(k->lam);
     for (auto bb : nested)
         if (lams_.contains(bb))

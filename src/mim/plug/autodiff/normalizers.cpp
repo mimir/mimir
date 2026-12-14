@@ -51,9 +51,8 @@ const Def* normalize_add(const Def* type, const Def* callee, const Def* arg) {
         // TODO: is this working for non-lit (non-tuple) or do we need a loop?
         auto pack      = world.mut_pack(T)->set_shape(*arr->shape());
         auto body_type = arr->body();
-        pack->set_body(world.app(world.app(world.annex<add>(), body_type),
-                                 {world.extract(a, pack->var()), world.extract(b, pack->var())}));
-        return pack;
+        return pack->set_body(world.app(world.app(world.annex<add>(), body_type),
+                                        {world.extract(a, pack->var()), world.extract(b, pack->var())}));
     } else if (Idx::isa(type)) {
         return world.call(core::wrap::add, 0_n, Defs{a, b});
     } else if (Axm::isa<mem::M>(type)) {

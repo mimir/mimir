@@ -211,19 +211,19 @@ const Def* Scalarize::flatten(Rewriter& rw, const Pi* pi, const fe::Bitset& mask
     if (deps) {
         // A telescope's pieces refer to their predecessors, which now live in the new domain's binder.
         auto sigma = w.mut_sigma(num);
+        dom        = sigma;
         for (size_t i = 0, v = 0; i != n; ++i) {
             if (!mask[i]) {
-                sigma->set(v++, ts[i]);
+                dom = sigma->set(v++, ts[i]);
                 continue;
             }
             auto k     = ts[i]->num_tprojs();
             auto parts = DefVec();
             for (size_t j = 0; j != k; ++j, ++v) {
-                sigma->set(v, w.component(ts[i], parts, k, j));
+                dom = sigma->set(v, w.component(ts[i], parts, k, j));
                 parts.emplace_back(sigma->var(num, v));
             }
         }
-        dom = sigma;
     } else {
         auto doms = DefVec();
         for (size_t i = 0; i != n; ++i) {
