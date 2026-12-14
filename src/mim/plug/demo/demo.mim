@@ -17,4 +17,4 @@
 plugin core;
 
 axm const_idx: [n: Nat] → Idx n, normalize_const;
-norm normalize_const (n: Nat): const_idx n when core.ncmp.g (n, 42) => core.conv.u n 42I64;
+norm normalize_const (n: Nat): const_idx n when core.ncmp.g (n, 42) => core.conv.u 0 n 42I64;

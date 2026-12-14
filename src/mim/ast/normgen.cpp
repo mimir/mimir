@@ -325,7 +325,7 @@ private:
             return ast_.error().e(pat->loc(), "mutable `{}` not yet supported in a `norm` rule", pat), void();
 
         // The flags of a Nom are its key, which differs from World to World.
-        auto flags = pat->isa<Nom>() ? nom_key(pat->as<Nom>()) : std::format("0x{:x}_u64", pat->flags());
+        auto flags = pat->isa<Nom>() ? nom_key(pat->as<Nom>()) : std::format("{:#x}_u128", pat->flags());
         auto node  = std::string_view(pat->node_name());
         auto what
             = std::format("{} {} with {} operand{}", std::string_view("AEIOU").contains(node.front()) ? "an" : "a",
@@ -356,7 +356,7 @@ private:
             if (auto val = bound(def)) return *val;
             // Like Matcher::value: a tuple meta variable may be bound by its projections only.
             if (auto n = Lit::isa(def->arity()); n && *n >= 2) {
-                auto elems = DefVec(*n, [&](size_t i) { return def->proj(*n, i); });
+                auto elems = DefVec(size_t(*n), [&](size_t i) { return def->proj(*n, i); });
                 return std::format("w.tuple({{{}}})", build(elems));
             }
             if (!quiet()) ast_.error().e(def->loc(), "meta variable `{}` is not bound by the left-hand side", def);
@@ -378,7 +378,7 @@ private:
         } else if (auto type = def->isa<Type>(); type && Lit::isa(type->level())) {
             return std::format("w.type<{}>()", *Lit::isa(type->level()));
         } else if (auto lit = def->isa<Lit>()) {
-            return std::format("w.lit({}, {}_n)", build(lit->type()), lit->get());
+            return std::format("w.lit({}, {}_u128)", build(lit->type()), lit->get());
         } else if (auto app = def->isa<App>()) {
             return std::format("w.app({}, {})", build(app->callee()), build(app->arg()));
         } else if (auto pi = def->isa<Pi>()) {

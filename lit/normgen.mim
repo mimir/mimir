@@ -58,7 +58,7 @@ norm normalize_snd (a b: Nat): snd (b, a) => a;
 // The rule over a nominal type requires the Name, whose Nom it finds through its annex.
 // CHECK-LABEL: inline const Def* normalize_unwrap_0(
 // CHECK:       auto d0 = arg; // match `x inj normgen.Meter`
-// CHECK-NEXT:  if (d0->node() != Node::Name || d0->flags() != 0x0_u64 || d0->num_ops() != 1) return nullptr;
+// CHECK-NEXT:  if (d0->node() != Node::Name || d0->flags() != 0x0_u128 || d0->num_ops() != 1) return nullptr;
 // CHECK-NEXT:  {{\[\[maybe_unused\]\]}} auto x_ = d0->op(0);
 // CHECK-NEXT:  // the type of `x`:
 // CHECK-NEXT:  if (x_->type() != w.type_nat()) return nullptr;
@@ -94,7 +94,7 @@ norm normalize_snd (a b: Nat): snd (b, a) => a;
 // CHECK-LABEL: inline const Def* normalize_fst_0(
 // CHECK:       {{\[\[maybe_unused\]\]}} auto v_ = arg; // binds `v`
 // CHECK-NEXT:  // the type of `v`: «2; Nat»
-// CHECK-NEXT:  if (v_->type() != w.arr(Shape(w.lit(w.type_nat(), 2_n)), w.type_nat())) return nullptr;
+// CHECK-NEXT:  if (v_->type() != w.arr(Shape(w.lit(w.type_nat(), 2_u128)), w.type_nat())) return nullptr;
 // CHECK:       return v_->proj(2, 0);
 
 // A tuple pattern decomposes any value of its arity through projections.
