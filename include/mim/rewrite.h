@@ -76,6 +76,9 @@ public:
     /// Records the mapping in the innermost push() scope it depends on.
     const Def* map(const Def* old_def, const Def* new_def);
 
+    /// Also keeps @p new_mut out of the hash-consing, if @p old_mut is an external or kept; see Sealer::keep_copy.
+    Def* map_stub(Def* old_mut, Def* new_mut);
+
     // clang-format off
     const Def* map(const Def* old_def ,       Defs new_defs);
     const Def* map(Defs       old_defs, const Def* new_def );

@@ -33,6 +33,15 @@ public:
     /// `std::nullopt` if it reaches a mutable that is not set yet and hence may still close a cycle.
     std::optional<bool> is_recursive(Def* mut) const;
 
+    /// How much of its identity a mutable keeps under sealing.
+    enum class Identity {
+        None,  ///< Merges with an isomorphic twin or becomes immutable.
+        Named, ///< An annex or external: absorbs unnamed twins, but neither merges with a named one nor becomes
+               ///< immutable.
+        Kept,  ///< Unset or passed to Sealer::keep: stays apart.
+    };
+    Identity identity(const Def* mut) const;
+
     friend void swap(Sealer& s1, Sealer& s2) noexcept {
         using std::swap;
         swap(s1.groups_, s2.groups_);
@@ -68,7 +77,6 @@ private:
 
     void track(Def* mut);  ///< Registers a freshly created @p mut.
     void update(Def* mut); ///< Re-examines @p mut after one of its deps changed.
-    bool is_kept(Def* mut) const { return keep_.contains(mut); }
 
     /// Was @p def forwarded, or does it reach a forwarded mutable or Var?
     static bool is_stale(const Def* def) {
@@ -120,9 +128,8 @@ private:
         u32 next; ///< Next Canon with the same SCC hash, or None.
     };
 
-    bool is_unique(Def* mut) const; ///< Must @p mut keep its identity?
-    bool immutabilize(Def* mut);    ///< Forwards @p mut to its Def::immutabilize%d twin.
-    bool is_eager(Def* mut) const;  ///< Is @p mut an unsealed, complete type former that may be hash-consed early?
+    bool immutabilize(Def* mut);   ///< Forwards @p mut to its Def::immutabilize%d twin.
+    bool is_eager(Def* mut) const; ///< Is @p mut an unsealed, complete type former that may be hash-consed early?
     Def* eager_succs(Def* mut, fe::Vector<Def*>& res); ///< @returns an unsealed mutable that blocks @p mut, if any.
     void eager(Def* mut);
     bool dedup(const fe::Vector<Def*>& scc); ///< Forwards @p scc to an isomorphic twin, or makes it one.

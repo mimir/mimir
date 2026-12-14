@@ -247,8 +247,8 @@ TEST_CASE("Check: alpha and unify") {
         auto check = [](const Def* l1, const Def* l2, bool infer_res, bool non_infer_res) {
             CHECK(Check::unify(l1, l2) == infer_res);
             CHECK(Check::unify(l2, l1) == infer_res);
-            CHECK(Check::alpha(l1, l2) == non_infer_res);
-            CHECK(Check::alpha(l2, l1) == non_infer_res);
+            CHECK(bool(alpha(l1, l2)) == non_infer_res);
+            CHECK(bool(alpha(l2, l1)) == non_infer_res);
         };
 
         // λx.x and λy.y merge, and so do their Vars x and y.
@@ -308,7 +308,7 @@ TEST_CASE("Check: alpha and unify") {
         std::ignore = l2->set(false, w.mut_hole(w.type_idx(l2->var())));
 
         CHECK_FALSE(Check::unify(l1, l2)); // either solution would mention the other Lam's Var
-        CHECK_FALSE(Check::alpha(l1, l2)); // neither is settled while the Hole is open
+        CHECK(alpha(l1, l2).unknown());    // neither is settled while the Hole is open
     }
 
     SUBCASE("a Hole solution must not capture a paired Var") {

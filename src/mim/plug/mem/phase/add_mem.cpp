@@ -103,8 +103,7 @@ const Def* AddMem::rewrite_mut_Lam(Lam* old_lam) {
 
     auto& w      = new_world();
     auto new_lam = w.mut_lam(rewrite(old_lam->type())->as<Pi>())->set(old_lam->dbg_key());
-    map(old_lam, new_lam);
-    Sealer::keep_copy(old_lam, new_lam);
+    map_stub(old_lam, new_lam);
 
     auto n      = old_lam->num_vars();
     auto new_n  = new_lam->num_vars();

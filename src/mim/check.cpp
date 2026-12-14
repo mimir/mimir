@@ -114,13 +114,23 @@ R Check::fail() {
 }
 #endif
 
-bool Check::alpha(const Def* d1, const Def* d2) { return d1 == d2 || d1->rewire()->find() == d2->rewire()->find(); }
+Alpha alpha(const Def*& d1, const Def*& d2) {
+    if (d1 != d2) {
+        d1 = d1->rewire()->find();
+        d2 = d2->rewire()->find();
+    }
+    return {d1, d2};
+}
+
+bool Alpha::different() const {
+    auto& sealer = d1_->world().sealer();
+    return d1_ != d2_ && sealer.is_settled(d1_) && sealer.is_settled(d2_);
+}
 
 const Def* Check::is_uniform(Defs defs) {
     if (defs.empty()) return nullptr;
     auto first = defs.front();
-    auto canon = first->rewire()->find();
-    auto same  = [&](const Def* def) { return def == first || def->rewire()->find() == canon; };
+    auto same  = [&, canon = first](const Def* def) mutable { return def == first || alpha(canon, def); };
     return std::ranges::all_of(defs.subspan(1), same) ? first : nullptr;
 }
 

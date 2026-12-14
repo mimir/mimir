@@ -631,7 +631,7 @@ const Def* Def::immutabilize() {
         }
         case MutNode::Lam: {
             auto lam = as<Lam>();
-            if (is_external() || is_annex() || w.sealer().is_kept(lam)) return nullptr;
+            if (w.sealer().identity(lam) != Sealer::Identity::None) return nullptr;
             return is_immutabilizable() ? w.lam(lam->type(), lam->filter(), lam->body()) : nullptr;
         }
         case MutNode::Rule:

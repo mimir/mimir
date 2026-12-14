@@ -52,15 +52,46 @@ private:
     friend class Check;
 };
 
+/// The outcome of mim::alpha, which holds the two Def%s it compared.
+class Alpha {
+public:
+    Alpha(const Def* d1, const Def* d2)
+        : d1_(d1)
+        , d2_(d2) {}
+
+    /// α-equivalent: the same pointer, which no later forward changes.
+    explicit operator bool() const { return d1_ == d2_; }
+    /// Not α-equivalent: both are Sealer::is_settled, so no later forward merges them.
+    bool different() const;
+    /// Undecided: one side is unsettled and may still merge with the other.
+    bool unknown() const { return d1_ != d2_ && !different(); }
+
+private:
+    const Def* d1_;
+    const Def* d2_;
+};
+
+/// Brings @p d1 and @p d2 up to date via Def::rewire and Def::find in place and compares them by pointer.
+/// Never solves a Hole.
+Alpha alpha(const Def*& d1, const Def*& d2);
+
+/// Like above, but updates only an argument that is a `const Def*` lvalue, as updating may change the node.
+template<class D1, class D2>
+Alpha alpha(D1&& d1, D2&& d2) {
+    const Def* a = d1;
+    const Def* b = d2;
+    auto res     = alpha(a, b);
+    if constexpr (std::is_same_v<D1, const Def*&>) d1 = a;
+    if constexpr (std::is_same_v<D2, const Def*&>) d2 = b;
+    return res;
+}
+
 class Check {
 public:
     explicit Check(World& world)
         : world_(world) {}
 
     World& world() { return world_; }
-
-    /// Pointer equality modulo Def::rewire: never solves a Hole, and an unsettled Def may still have an unmerged twin.
-    static bool alpha(const Def* d1, const Def* d2);
 
     /// Structural equality that solves Hole%s on the way; two *free* but *different* Var%s unify.
     static bool unify(const Def* d1, const Def* d2) {
@@ -81,7 +112,7 @@ public:
         return res;
     }
 
-    /// Yields `defs.front()`, if all @p defs are Check::alpha-equivalent and `nullptr` otherwise.
+    /// Yields `defs.front()`, if all @p defs are mim::alpha-equivalent and `nullptr` otherwise.
     static const Def* is_uniform(Defs defs);
 
 private:

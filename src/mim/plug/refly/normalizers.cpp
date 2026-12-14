@@ -67,13 +67,12 @@ const Def* normalize_struc(const Def*, const Def*, const Def* arg) {
 
 const Def* assert_alpha(alpha id, const Def* arg, bool final) {
     auto [a, b] = arg->projs<2>();
-    auto res    = Check::alpha(a, b);
-    // An unsettled Def may still merge with its twin.
-    if (auto& s = a->world().sealer(); !res && !(s.is_settled(a) && s.is_settled(b))) {
+    auto res    = mim::alpha(a, b);
+    if (res.unknown()) {
         if (final) arg->blame("cannot decide whether '{}' and '{}' are alpha-equivalent", a, b).bail();
         return {};
     }
-    if (res ^ (id == alpha::e)) arg->blame("'{}' and '{}' {}alpha-equivalent", a, b, !res ? "not " : "").bail();
+    if (bool(res) ^ (id == alpha::e)) arg->blame("'{}' and '{}' {}alpha-equivalent", a, b, !res ? "not " : "").bail();
     return a;
 }
 

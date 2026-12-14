@@ -1,6 +1,7 @@
 #include "mim/seal.h"
 
 #include <algorithm>
+#include <ranges>
 
 #include "mim/check.h"
 #include "mim/rewrite.h"
@@ -78,7 +79,7 @@ void Sealer::update(Def* mut) {
 }
 
 void Sealer::keep_copy(Def* orig, Def* copy) {
-    if (orig->is_external() || orig->world().sealer().is_kept(orig)) copy->world().sealer().keep(copy);
+    if (orig->is_external() || orig->world().sealer().keep_.contains(orig)) copy->world().sealer().keep(copy);
 }
 
 void Sealer::seal_extern(Def* mut) {
@@ -235,7 +236,7 @@ void Sealer::close(u32 group) {
 }
 
 bool Sealer::is_eager(Def* mut) const {
-    if (is_unique(mut)) return false;
+    if (identity(mut) != Identity::None) return false;
     auto i = unsealed_.find(mut);
     return i != unsealed_.end() && i->second.complete;
 }
@@ -482,11 +483,15 @@ size_t Sealer::hash_body(Def* mut) {
     return h;
 }
 
-bool Sealer::is_unique(Def* mut) const { return mut->is_annex() || !mut->is_set() || keep_.contains(mut); }
+Sealer::Identity Sealer::identity(const Def* mut) const {
+    if (!mut->is_set() || keep_.contains(const_cast<Def*>(mut))) return Identity::Kept;
+    if (mut->is_annex() || mut->is_external()) return Identity::Named;
+    return Identity::None;
+}
 
 bool Sealer::immutabilize(Def* mut) {
     // A mutable 1-Sigma is a genuine 1-tuple, whereas an immutable one collapses to its field.
-    if (is_unique(mut) || mut->is_external() || (mut->isa<Sigma>() && mut->num_ops() == 1)) return false;
+    if (identity(mut) != Identity::None || (mut->isa<Sigma>() && mut->num_ops() == 1)) return false;
     if (auto imm = mut->immutabilize()) {
         ++epoch_;
         mut->unite(imm);
@@ -496,10 +501,9 @@ bool Sealer::immutabilize(Def* mut) {
 }
 
 bool Sealer::dedup(const fe::Vector<Def*>& scc) {
-    if (std::ranges::any_of(scc, [this](Def* mut) { return !mut->is_set() || keep_.contains(mut); })) return false;
-    // An annex or external keeps its identity, so its twins forward to it instead.
-    auto is_named = [](Def* mut) { return mut->is_annex() || mut->is_external(); };
-    auto named    = std::ranges::any_of(scc, is_named);
+    auto is = [this](Identity id) { return [this, id](Def* mut) { return identity(mut) == id; }; };
+    if (std::ranges::any_of(scc, is(Identity::Kept))) return false;
+    auto named = std::ranges::any_of(scc, is(Identity::Named));
     // Already a canon since it completed; its SCC would only find itself.
     if (scc.size() == 1 && eager_.contains(scc.front())) return false;
 
@@ -516,9 +520,9 @@ bool Sealer::dedup(const fe::Vector<Def*>& scc) {
         if (is_member(canons_[c].mut)) continue;
         if (canons_[c].hash != hashes_.front() || !iso_scc(scc.front(), canons_[c])) continue;
         // A twin may have become an external or annex after it was sealed; only `extern let` aliases two names.
-        auto old_named = std::ranges::any_of(iso_map_, [&](auto p) { return is_named(p.second); });
-        if (std::ranges::any_of(iso_map_, [this](auto p) { return keep_.contains(p.second); }) || (named && old_named))
-            continue;
+        auto olds      = iso_map_ | std::views::values;
+        auto old_named = std::ranges::any_of(olds, is(Identity::Named));
+        if (std::ranges::any_of(olds, is(Identity::Kept)) || (named && old_named)) continue;
         ++epoch_;
         if (named && !old_named) {
             for (auto [n, o] : iso_map_) {

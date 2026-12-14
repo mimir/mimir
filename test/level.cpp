@@ -61,7 +61,7 @@ TEST_CASE("Level: exact constraints are solved right away") {
     }
 
     SUBCASE("Test mode leaves Holes alone") {
-        CHECK_FALSE(Check::alpha(w.lmax({a, b}), w.lit_level(0)));
+        CHECK_FALSE(alpha(w.lmax({a, b}), w.lit_level(0)));
         CHECK(Hole::isa_unset(a));
     }
 
