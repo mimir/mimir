@@ -761,9 +761,10 @@ Ptr<ValDecl> Parser::parse_alias_decl(Tracker track, Mods mods) {
 }
 
 Ptr<ValDecl> Parser::parse_let_decl(Tracker track, Mods mods) {
-    check_no_extern(mods, "let declaration");
     eat(Tag::K_let);
     auto ptrn = parse_ptrn({}, "binding pattern of a let declaration", Prec::Bot);
+    if (mods.is_extern && !ptrn->isa<IdPtrn>())
+        error().e(ptrn->loc(), "`extern let` names a single function, not a pattern");
     expect(Tag::T_assign, "let");
     auto value = parse_expr("value of a let declaration");
     return ptr<LetDecl>(track, mods, ptrn, value);

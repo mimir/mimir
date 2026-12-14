@@ -1081,6 +1081,8 @@ public:
     void stream(fe::Tab&, std::ostream&) const override;
 
 private:
+    void emit_external(Emitter&, Sym name, const Def* value) const;
+
     Ptr<Ptrn> ptrn_;
     Ptr<Expr> value_;
 };

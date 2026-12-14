@@ -950,7 +950,27 @@ void LetDecl::emit(Emitter& e) const {
     auto _ = e.world().push(loc());
     auto v = value()->emit(e);
     def_   = ptrn()->emit_value(e, v);
-    if (auto id = ptrn()->isa<IdPtrn>()) e.attach(id->annex_, id->sub_, id->dbg().sym(), def_);
+    if (auto id = ptrn()->isa<IdPtrn>()) {
+        if (is_extern()) emit_external(e, id->dbg().sym(), v);
+        e.attach(id->annex_, id->sub_, id->dbg().sym(), def_);
+    }
+}
+
+// `extern let name = f;` exports the function `f` evaluates to, e.g. an instance of a polymorphic one.
+void LetDecl::emit_external(Emitter& e, Sym name, const Def* value) const {
+    if (auto prev = e.world().externals()[name])
+        e.error()
+            .e(loc(), "external function `{}` is already defined", name)
+            .n(prev->loc(), "previous definition here")
+            .bail();
+    auto lam = value->zonk()->isa_mut<Lam>();
+    if (!lam || !lam->is_set())
+        e.error().e(this->value()->loc(), "`extern let` names a function, not `{}`", value).bail();
+    if (lam->is_external())
+        e.error().e(this->value()->loc(), "`{}` is external already and cannot take a second name", lam).bail();
+    if (!lam->is_closed()) e.error().e(this->value()->loc(), "external function `{}` is not closed", name).bail();
+    lam->set<true>(name);
+    lam->externalize();
 }
 
 void RecDecl::emit(Emitter& e) const {
