@@ -722,6 +722,9 @@ fun f3 (T: *)  (x y: T): T                    = return x;
 ```
 
 A partial-evaluation filter defaults to `tt`, except on the last domain of a `con`, `cn`, `fun`, or `fn`, where it defaults to `ff`.
+`core.pe.is_rec f` tells whether a function lies on a cycle, so a filter such as `@((tt, ff)#(core.pe.is_rec f))` of `map (f: A → B)` only unfolds for a non-recursive `f`.
+The outer domains of a recursive curried function wait until it is fully applied if a later domain's filter depends on the arguments; then that filter decides.
+The type constructor of `rec I dom+ = e` or `nom I dom+ = e` defaults to `tt` if `e` only refers to `I` applied to its own parameters, and to `ff` otherwise, as unfolding `I a` would unfold `I`'s other instances in turn.
 
 ### Expressions
 

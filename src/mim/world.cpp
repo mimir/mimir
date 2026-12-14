@@ -549,7 +549,7 @@ bool World::unfolds(Lam* lam, Defs args, const Def* arg) {
 bool World::defers(Lam* lam) {
     // Only a filter that depends on the arguments decides differently once the chain is fully applied.
     // A chain that is not known to be recursive unfolds level by level without risk.
-    return lam->is_set() && lam->filter() == lit_tt() && has_dynamic_filter(lam) && is_recursive(lam);
+    return lam->is_set() && lam->filter() == lit_tt() && has_dynamic_filter(lam) && is_recursive(lam) == true;
 }
 
 const Def* World::force(const Def* def) {
@@ -561,21 +561,21 @@ const Def* World::force(const Def* def) {
     return lam->body();
 }
 
-bool World::is_recursive(Lam* lam) {
-    if (auto res = fe::lookup(move_.recursive, lam)) return *res;
+std::optional<bool> World::is_recursive(Def* mut) {
+    if (auto res = fe::lookup(move_.recursive, mut)) return *res;
 
     // A mutable is set once, so both a cycle and a complete search without one are final.
-    auto todo     = fe::DFSWorklist<MutSet>{lam};
+    auto todo     = fe::DFSWorklist<MutSet>{mut};
     auto complete = true;
     while (!todo.empty())
         for (auto dep : todo.pop()->deps())
-            for (auto mut : dep->local_muts()) {
-                if (mut == lam) return move_.recursive[lam] = true;
-                if (Hole::isa_unset(mut) || !todo.push(mut)) continue;
-                if (!mut->is_set()) complete = false;
+            for (auto m : dep->local_muts()) {
+                if (m == mut) return move_.recursive[mut] = true;
+                if (Hole::isa_unset(m) || !todo.push(m)) continue;
+                if (!m->is_set()) complete = false;
             }
-    if (complete) move_.recursive[lam] = false;
-    return false;
+    if (complete) return move_.recursive[mut] = false;
+    return {};
 }
 
 const Rule* World::rule(const Rho* rho, const Def* meta, const Def* lhs, const Def* guard, const Def* rhs) {

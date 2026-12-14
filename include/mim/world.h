@@ -948,6 +948,10 @@ private:
     const Def* cached_reduct(const Var* var, const Def* arg, size_t i);
 
 public:
+    /// Does @p mut lie on a cycle of mutables?
+    /// `std::nullopt` while it reaches a mutable that is not set yet, such as an `extern` declaration, which may still
+    /// close one.
+    std::optional<bool> is_recursive(Def* mut);
     /// β-reduces the outer levels of a curried chain that @p def applies, which World::app defers until the chain is
     /// fully applied; yields the Lam of the next level or @p def itself.
     const Def* force(const Def* def);
@@ -961,9 +965,6 @@ private:
     /// Does @p lam, an outer level of a curried chain, wait for the next argument, so that the innermost filter
     /// decides once the chain is fully applied?
     bool defers(Lam* lam);
-    /// Does @p lam lie on a cycle of mutables?
-    /// A mutable that is not set yet, such as an `extern` declaration, may still close one, so `false` is preliminary.
-    bool is_recursive(Lam* lam);
 
     struct LevelEq {
         const LMax* lmax;
@@ -986,7 +987,7 @@ private:
         fe::Patricia<const Var, DefKey> vars;
         ankerl::unordered_dense::map<std::pair<const Var*, const Def*>, Reduct*> substs;
         fe::Vector<LevelEq> levels;
-        LamMap<bool> recursive;
+        MutMap<bool> recursive;
 
         friend void swap(Move& m1, Move& m2) noexcept {
             using std::swap;

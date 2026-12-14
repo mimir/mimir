@@ -1,5 +1,7 @@
 #include <charconv>
 
+#include <fe/worklist.h>
+
 #include "mim/def.h"
 #include "mim/rewrite.h"
 
@@ -954,6 +956,7 @@ void LetDecl::emit(Emitter& e) const {
 void RecDecl::emit(Emitter& e) const {
     emit_decl(e);
     emit_body(e);
+    emit_filter(e);
 }
 
 void MutualDecl::emit(Emitter& e) const {
@@ -961,6 +964,8 @@ void MutualDecl::emit(Emitter& e) const {
         decl->emit_decl(e);
     for (auto decl : decls())
         decl->emit_body(e);
+    for (auto decl : decls())
+        decl->emit_filter(e);
 }
 
 void RecDecl::emit_decl(Emitter& e) const {
@@ -1055,6 +1060,8 @@ void LamDecl::emit_decl(Emitter& e) const {
         if (auto filter = cur->filter()) {
             auto _filter = e.world().push(filter->loc());
             lam->set_filter(filter->emit(e));
+        } else if (i + 1 == n && rec_sugar()) {
+            lam->set_filter(e.world().mut_hole(e.world().type_bool())); // see emit_filter
         } else {
             lam->set_filter(i + 1 == n && is_cps ? e.world().lit_ff() : e.world().lit_tt());
         }
@@ -1063,6 +1070,30 @@ void LamDecl::emit_decl(Emitter& e) const {
             def_ = lam->set(dbg().sym());
         else
             dom(i - 1)->lam_->set_body(lam);
+    }
+}
+
+// Does `lam` occur in `knot` other than as the self-application that World::beta folds into `knot`?
+static bool reaches(const Def* knot, const Lam* lam) {
+    auto todo = fe::DFSWorklist<MutSet>();
+    for (auto mut : knot->local_muts())
+        todo.push(mut);
+    while (!todo.empty()) {
+        auto mut = todo.pop();
+        if (mut == lam) return true;
+        for (auto dep : mut->deps())
+            for (auto m : dep->local_muts())
+                todo.push(m);
+    }
+    return false;
+}
+
+void LamDecl::emit_filter(Emitter& e) const {
+    // A regular type constructor unfolds; any other reference puts it on a cycle, whose copies would unfold in turn.
+    auto lam = doms().back()->lam_;
+    if (auto hole = Hole::isa_unset(lam->filter())) {
+        hole->set(e.world().lit_bool(!reaches(lam->body(), doms().front()->lam_)));
+        lam->zonk_mut();
     }
 }
 
