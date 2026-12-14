@@ -1,5 +1,5 @@
 // UNSUPPORTED: roundtrip
-// RUN: %mim %s --output-h - --bootstrap | %FileCheck %s
+// RUN: %mim %s --output-norm-h - --bootstrap | %FileCheck %s
 
 plugin core;
 

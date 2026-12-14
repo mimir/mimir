@@ -1,3 +1,4 @@
+#include "mim/plug/option/autogen_norm.h"
 #include "mim/plug/option/option.h"
 
 namespace mim::plug::option {

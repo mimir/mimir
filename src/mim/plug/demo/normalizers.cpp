@@ -1,3 +1,4 @@
+#include "mim/plug/demo/autogen_norm.h"
 #include "mim/plug/demo/demo.h"
 
 namespace mim::plug::demo {

@@ -1,5 +1,6 @@
 #include <mim/world.h>
 
+#include "mim/plug/mem/autogen_norm.h"
 #include "mim/plug/mem/mem.h"
 
 namespace mim::plug::mem {

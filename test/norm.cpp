@@ -9,8 +9,8 @@
 
 #include <mim/ast/parser.h>
 
-#include <mim/plug/mem/autogen.h>
-#include <mim/plug/refly/autogen.h>
+#include <mim/plug/mem/autogen_norm.h>
+#include <mim/plug/refly/autogen_norm.h>
 
 using namespace mim;
 

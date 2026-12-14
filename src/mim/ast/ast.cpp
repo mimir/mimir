@@ -67,7 +67,7 @@ std::string_view kind(const AnnexInfo& annex) { return annex.fields ? "field" : 
 
 std::string cpp_id(Sym sym) { return escape(sym, Cpp_Keywords); }
 
-void AST::bootstrap(Sym plugin, std::ostream& h) {
+void AST::bootstrap(Sym plugin, std::ostream& h, std::ostream& norm_h) {
     auto targets = std::set<std::string>();
 
     // Generate the rule-based normalizers first, so an unsupported rule fails before anything is written.
@@ -102,19 +102,31 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
     error().ack();
     targets.erase(plugin.str());
 
+    // The Annex specializations that the generated normalizers instantiate are complete only after autogen.h.
+    std::println(norm_h, "#pragma once\n");
+    if (!rule_norms.empty()) {
+        std::println(norm_h, "#include <mim/world.h>\n");
+        std::println(norm_h, "#include <mim/plug/{}/autogen.h>", plugin);
+        for (const auto& target : targets)
+            std::println(norm_h, "#include <mim/plug/{}/autogen.h>", target);
+        std::println(norm_h, "\nnamespace mim::plug::{} {{\n", plugin);
+        std::print(norm_h, "{}", norms_os.str());
+        std::println(norm_h, "}} // namespace mim::plug::{}", plugin);
+    }
+
     auto tab = fe::Tab::spaces();
     std::println(h, "{}#pragma once\n", tab);
     std::println(h, "{}#include <mim/axm.h>", tab);
     std::println(h, "{}#include <mim/plugin.h>", tab);
-    if (!rule_norms.empty()) std::println(h, "{}#include <mim/world.h>", tab);
     std::println(h, "");
 
+    auto imports        = std::set<std::string>();
     const auto& foreign = plugin2foreign_aliases(plugin);
     for (const auto& alias : foreign)
-        targets.emplace(alias.annex->sym.plugin.str());
-    for (const auto& target : targets)
+        imports.emplace(alias.annex->sym.plugin.str());
+    for (const auto& target : imports)
         std::println(h, "{}#include <mim/plug/{}/autogen.h>", tab, target);
-    if (!targets.empty()) std::println(h, "");
+    if (!imports.empty()) std::println(h, "");
 
     std::println(h, "{}/// @namespace mim::plug::{} @ref {}", tab, plugin, plugin);
     std::println(h, "{}namespace mim {{", tab);
@@ -237,13 +249,6 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
     }
 
     std::println(h, "{}\n#endif", tab);
-
-    // Only here are all Annex specializations, which the generated normalizers instantiate, complete.
-    if (!rule_norms.empty()) {
-        std::println(h, "\nnamespace mim::plug::{} {{\n", plugin);
-        std::print(h, "{}", norms_os.str());
-        std::println(h, "}} // namespace mim::plug::{}", plugin);
-    }
 }
 
 void AST::bootstrap_py(Sym plugin, std::ostream& h) {

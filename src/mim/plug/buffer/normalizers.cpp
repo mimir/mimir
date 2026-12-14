@@ -2,6 +2,7 @@
 #include <mim/tuple.h>
 #include <mim/world.h>
 
+#include "mim/plug/buffer/autogen_norm.h"
 #include "mim/plug/buffer/buffer.h"
 
 namespace mim::plug::buffer {

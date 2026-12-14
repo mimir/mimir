@@ -181,7 +181,8 @@ public:
 
     /// @name bootstrap
     ///@{
-    void bootstrap(Sym plugin, std::ostream& h);
+    /// Writes the C++ interface of @p plugin to @p h and the normalizers generated from its `norm` rules to @p norm_h.
+    void bootstrap(Sym plugin, std::ostream& h, std::ostream& norm_h);
     void bootstrap_py(Sym plugin, std::ostream& h);
     ///@}
 

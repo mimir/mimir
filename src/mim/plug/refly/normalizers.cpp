@@ -3,6 +3,7 @@
 #include <mim/tuple.h>
 #include <mim/world.h>
 
+#include "mim/plug/refly/autogen_norm.h"
 #include "mim/plug/refly/refly.h"
 
 using namespace std::string_literals;

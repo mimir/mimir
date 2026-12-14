@@ -23,7 +23,7 @@ using namespace std::literals;
 
 namespace {
 
-enum Emit { AST, Dot, H, PY, Md, Mim, NestDot, LateNestDot, Profile, Num_Emits };
+enum Emit { AST, Dot, H, NormH, PY, Md, Mim, NestDot, LateNestDot, Profile, Num_Emits };
 
 /// Everything the command line configures that neither Flags nor fe::CodeDiag already holds.
 struct Opts {
@@ -122,9 +122,12 @@ int compile(Driver& driver, Opts& opts) {
             if (only_parse) return EXIT_SUCCESS;
         }
 
-        if (!outs[H].name().empty() || !outs[PY].name().empty()) {
+        if (!outs[H].name().empty() || !outs[NormH].name().empty() || !outs[PY].name().empty()) {
             auto plugin = world.sym(name);
-            if (auto h = outs[H].os()) ast.bootstrap(plugin, *h);
+            if (auto h = outs[H].os(), norm_h = outs[NormH].os(); h || norm_h) {
+                auto discard = std::ostringstream();
+                ast.bootstrap(plugin, h ? *h : discard, norm_h ? *norm_h : discard);
+            }
             if (auto py = outs[PY].os()) ast.bootstrap_py(plugin, *py);
             return EXIT_SUCCESS;
         }
@@ -218,6 +221,7 @@ int main(int argc, char** argv) {
             .opt(opts.outs[AST].name()     , "file"      , ""  , "--output-ast"          , "Emits the AST of the input.")
             .opt(opts.outs[Dot].name()     , "file"      , ""  , "--output-dot"          , "Emits the Mim program as a MimIR graph using Graphviz' DOT language.")
             .opt(opts.outs[H].name()       , "file"      , ""  , "--output-h"            , "Emits a header file to be used to interface with a plugin in C++.")
+            .opt(opts.outs[NormH].name()   , "file"      , ""  , "--output-norm-h"       , "Emits a header file with the C++ normalizers generated from a plugin's `norm` rules.")
             .opt(opts.outs[Md].name()      , "file"      , ""  , "--output-md"           , "Emits the input formatted as Markdown.")
             .opt(opts.outs[Mim].name()     , "file"      , "-o", "--output-mim"          , "Emits the Mim program again.")
             .opt(opts.outs[NestDot].name() , "file"      , ""  , "--output-nest"         , "Emits the program's nesting tree using Graphviz' DOT language.")

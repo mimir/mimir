@@ -60,12 +60,13 @@ The macro `MIM_demo_NORMALIZER_IMPL` stems from the generated header (see [below
 ## Generated Interfaces {#plugin_codegen}
 
 Every plugin's `<plugin>.mim` file is also machine-readable input to `mim` itself:
-the switches `--output-h`, `--output-py`, and `--output-md` turn it into, respectively, a C++ header, a Python `IntEnum` module, and a Markdown documentation page.
-MimIR's custom CMake command [`add_mim_plugin`](@ref add_mim_plugin_cmake) runs the freshly built `mim` binary over it once, in `--bootstrap` mode (which makes `plugin` directives behave as plain `import`s instead of `dlopen`ing other plugins that may not exist yet at header-generation time), asking for all three outputs in one invocation:
+the switches `--output-h`, `--output-norm-h`, `--output-py`, and `--output-md` turn it into, respectively, a C++ header, a C++ header with the normalizers of its `norm` rules, a Python `IntEnum` module, and a Markdown documentation page.
+MimIR's custom CMake command [`add_mim_plugin`](@ref add_mim_plugin_cmake) runs the freshly built `mim` binary over it once, in `--bootstrap` mode (which makes `plugin` directives behave as plain `import`s instead of `dlopen`ing other plugins that may not exist yet at header-generation time), asking for all four outputs in one invocation:
 
 ```sh
 mim demo.mim --bootstrap \
     --output-h  build/include/mim/plug/demo/autogen.h \
+    --output-norm-h build/include/mim/plug/demo/autogen_norm.h \
     --output-py build/py/mim/_plugins/demo.py \
     --output-md build/docs/plug/demo.md
 ```
@@ -87,6 +88,9 @@ This generated header is never checked in and never included directly.
 Instead, each plugin checks in a thin wrapper at `include/mim/plug/<plugin>/<plugin>.h` that plugin sources `#include` — [`demo.h`](@ref demo_h), shown above, is exactly that wrapper.
 
 Larger plugins (e.g. [core](@ref core), [mem](@ref mem), [clos](@ref clos)) follow the same wrapper pattern but add hand-written declarations around the `#include`, so plugin authors can extend the generated boilerplate without editing generated code.
+The switch `--output-norm-h` writes the C++ normalizers that a plugin's `norm` rules generate to `include/mim/plug/<plugin>/autogen_norm.h`.
+Only the plugin's `normalizers.cpp` includes it, since the macro `MIM_<plugin>_NORMALIZER_IMPL` names them and a hand-written normalizer may call a generated helper.
+
 `add_mim_plugin`'s `INSTALL` option installs `autogen.h` itself (not the wrapper) into `<prefix>/include/mim/plug/<plugin>/` for out-of-tree consumers.
 
 ### Generated Python Module
