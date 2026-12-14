@@ -619,7 +619,8 @@ void World::check_tuple(const Tuple* t) {
 }
 
 const Def* World::component(const Def* type, Defs parts, size_t n, size_t i) {
-    if (auto var = type->isa_binder<Sigma>().second) {
+    if (auto [sigma, var] = type->isa_binder<Sigma>(); var) {
+        if (auto op = sigma->op(i); !op->has_free_var(var)) return op;
         auto args = DefVec(n, [&](size_t k) { return k < parts.size() ? parts[k] : var->proj(n, k); });
         return reduce(var, tuple(args), i);
     }

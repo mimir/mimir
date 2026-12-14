@@ -10,6 +10,9 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   Use it for scope questions instead of hand-rolled visibility checks.
 - A *failing* `Checker::alpha` is load-bearing: its first act is `zonk_mut()`, which rewires mutables in place.
   Only a ground `Def` (`Def::is_ground()`) may be rejected early.
+- `Def::repr` is a union-find that only `Check` and zonking read: a solved Hole joins its solution's class, and `Check::commit` unites the pairs it proved outside binders.
+  Nothing else may forward to a representative; a branch that did was 8–16% slower than master.
+- `Check::is_uniform` runs on every `World::tuple`/`sigma` and mostly fails: it rejects with the structural `differ` before the full `alpha`, which saved 6% of `vgg16`, and the `Mode::T` reject in `try_alpha_` only demands `!needs_zonk()` (`is_ground()` cost 4%).
 - `Zonker::lookup` hits iff `new == old || new->isa_mut() || !new->needs_zonk()`; dropping the `new == old` clause made `hlo` 3.7× slower.
 - `Nest` computes everything eagerly in its ctor; don't reintroduce lazy or `mutable` caches.
 - `Nest::Place::Late` sinks each mutable to the least common ancestor of its users already in `populate`; the late tree is the dominator tree of the reference graph, so `Nest::lca` is a plain tree walk and there is no separate dominance.

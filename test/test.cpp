@@ -597,32 +597,32 @@ TEST_CASE("Hole") {
         hole1->set(hole2->set(hole3->set(n23)));
         auto rw = Rewriter(w);
         CHECK(rw.rewrite(hole1) == n23);
-        CHECK(hole1->op() == n23);
-        CHECK(hole2->op() == n23);
-        CHECK(hole3->op() == n23);
+        CHECK(hole1->repr() == n23);
+        CHECK(hole2->repr() == n23);
+        CHECK(hole3->repr() == n23);
     }
 
     SUBCASE("Rewriter stops at the unset Hole") {
         hole1->set(hole2->set(hole3));
         auto rw = Rewriter(w);
         CHECK(rw.rewrite(hole1)->isa<Hole>());
-        CHECK(hole1->op() == hole3);
-        CHECK(hole2->op() == hole3);
+        CHECK(hole1->repr() == hole3);
+        CHECK(hole2->repr() == hole3);
     }
 
     SUBCASE("zonk collapses an assigned chain") {
         hole1->set(hole2->set(hole3->set(n23)));
         CHECK(hole1->zonk() == n23);
-        CHECK(hole1->op() == n23);
-        CHECK(hole2->op() == n23);
-        CHECK(hole3->op() == n23);
+        CHECK(hole1->repr() == n23);
+        CHECK(hole2->repr() == n23);
+        CHECK(hole3->repr() == n23);
     }
 
     SUBCASE("zonk stops at the unset Hole") {
         hole1->set(hole2->set(hole3));
         CHECK(hole1->zonk() == hole3);
-        CHECK(hole1->op() == hole3);
-        CHECK(hole2->op() == hole3);
+        CHECK(hole1->repr() == hole3);
+        CHECK(hole2->repr() == hole3);
     }
 }
 
