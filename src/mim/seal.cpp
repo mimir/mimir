@@ -236,7 +236,7 @@ void Sealer::close(u32 group) {
 }
 
 bool Sealer::is_eager(Def* mut) const {
-    if (identity(mut) != Identity::None) return false;
+    if (mut->isa<Lam>() || identity(mut) != Identity::None) return false;
     auto i = unsealed_.find(mut);
     return i != unsealed_.end() && i->second.complete;
 }
@@ -459,11 +459,7 @@ public:
     }
 };
 
-const Def* Sealer::canon(const Def* def) {
-    def = def->find();
-    if (def->isa_mut() || !is_stale(def)) return def;
-    return Canonicalizer(def->world()).rewrite(def);
-}
+const Def* Sealer::rebuild(const Def* def) { return Canonicalizer(def->world()).rewrite(def); }
 
 bool Sealer::involves(const Def* def) const {
     return def->local_muts().has_intersection(scc_muts_) || def->local_vars().has_intersection(scc_vars_);

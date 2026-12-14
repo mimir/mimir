@@ -141,10 +141,8 @@ protected:
     /// Updates curr_mut() to @p new_mut and restores it at the end of the scope.
     [[nodiscard]] auto enter(Def* new_mut) { return fe::Restore(curr_mut_, new_mut); }
 
-    /// The tail of rewrite_stub: immutabilizes @p new_mut in hindsight, as rewriting may have made it vacuous.
-    /// A stub that already has users stays mutable, as the users captured it during its own rewrite.
+    /// The tail of rewrite_stub: maps @p old_mut to @p repr, which the last Def::set of @p new_mut yielded.
     /// Only needed if you fill a stub yourself instead of going through rewrite_stub.
-    /// @p repr is what the last Def::set of @p new_mut yielded.
     const Def* seal(Def* old_mut, Def* new_mut, const Def* repr);
 
     struct Scope {

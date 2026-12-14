@@ -91,7 +91,12 @@ private:
         def->unite(repr);
     }
     /// Def::canon without refreshing the type of an unset Hole in place.
-    static const Def* canon(const Def* def);
+    static const Def* canon(const Def* def) {
+        def = def->find();
+        if (def->isa_mut() || !is_stale(def)) return def;
+        return rebuild(def);
+    }
+    static const Def* rebuild(const Def* def);
 
     class Canonicalizer;
 

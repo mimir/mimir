@@ -26,11 +26,15 @@ using Srcs = ankerl::unordered_dense::set<const fe::Src*>;
 /// An `anx nom` carries its qualified `<file>.<name>` sym, which no identifier can spell; see Annexes::attach.
 bool is_anx_nom(const Def* def) { return def->isa<Nom>() && def->sym().view().contains('.'); }
 
+/// A mutable 1-Sigma is a genuine 1-tuple, whereas `[T]` or a `let` of it reads back as `T`.
+bool is_sigma1(const Def* mut) { return mut->isa<Sigma>() && mut->num_ops() == 1; }
+
 Def* isa_decl(const Def* def) {
     if (auto mut = def->isa_mut()) {
         if (mut->isa<Hole>()) return nullptr; // a Hole stands for what it was set to, or for `?`
         if (mut->isa<Rule>()) return nullptr; // always spelled out as an `rl` expression
         if (mut->is_external() || mut->isa<Lam>() || (mut->sym() && mut->sym() != '_')) return mut;
+        if (is_sigma1(mut)) return mut;
     }
     return nullptr;
 }
@@ -403,8 +407,8 @@ bool split(Ctx* ctx, const Def* def, const Def* type, size_t n) {
     if (!ctx || !def) return destructible(ctx, def, type, n);
     if (auto res = fe::lookup(ctx->split, def)) return *res;
     auto res = destructible(ctx, def, type, n);
-    // Def::num_tprojs keeps a Seq above Flags::scalarize_threshold whole, so its components have no name either.
-    if (res || n > 1 || def->num_projs() > 1) ctx->split.emplace(def, res);
+    // A kept Def's component has no name: a Seq above Flags::scalarize_threshold or a mutable 1-Sigma stays whole.
+    ctx->split.emplace(def, res);
     return res;
 }
 
@@ -1400,7 +1404,7 @@ private:
         if (auto lam = mut->isa_mut<Lam>()) return emit_lam(lam);
         if (!mut->is_set()) return emit_unset(mut);
         // `rec` binds the name for the body - which only a self-referential mutable needs; `extern` is out either way.
-        auto kw = is_recursive(mut) ? "rec " : "let ";
+        auto kw = is_recursive(mut) || is_sigma1(mut) ? "rec " : "let ";
         // A `rec` only takes a bare variant.
         if (auto variant = mut->isa<Variant>())
             return std::println(os_, "{}{}{} = {};", ctx_.tab, kw, id(&ctx_, mut), ctors(&ctx_, variant));

@@ -303,14 +303,7 @@ const Def* Rewriter::copy_unset(Def*, Def* new_mut) {
 }
 
 const Def* Rewriter::seal(Def* old_mut, Def* new_mut, const Def* repr) {
-    // A stub that something already captured must stay, or the capture and its users disagree on which Def it is.
-    // A Lam may reach a mutable that is not rewritten yet and will mention its Var, so only the Sealer can tell.
-    // Def::is_immutabilizable only sees direct recursion, the Sealer also a cycle through other mutables.
-    if (new_mut->users().empty() && !new_mut->isa<Lam>() && world().sealer().is_recursive(new_mut) != true
-        && new_mut->is_immutabilizable())
-        if (auto new_imm = new_mut->immutabilize()) return map(old_mut, new_imm);
-    if (repr != new_mut) return map(old_mut, repr);
-    return new_mut;
+    return repr != new_mut ? map(old_mut, repr) : new_mut;
 }
 
 /*
