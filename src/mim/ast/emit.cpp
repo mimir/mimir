@@ -1,7 +1,5 @@
 #include <charconv>
 
-#include <fe/worklist.h>
-
 #include "mim/def.h"
 #include "mim/rewrite.h"
 
@@ -946,6 +944,23 @@ void ModDecl::emit(Emitter& e) const {
     e.pop_mod();
 }
 
+static void externalize(Emitter& e, Loc loc, Sym sym, Lam* lam) {
+    if (!lam->is_closed())
+        e.error()
+            .e(loc,
+               "external function `{}` is not closed: its inferred type escapes into the scope of `{}`. This "
+               "usually means an unannotated parameter's type could only be inferred to depend on a variable bound "
+               "in an inner/sibling scope; add an explicit type annotation to the offending parameter.",
+               sym, lam->free_vars().min()->binder()->sym())
+            .bail();
+    if (auto prev = e.world().externals()[sym])
+        e.error()
+            .e(loc, "external function `{}` is already defined", sym)
+            .n(prev->loc(), "previous definition here")
+            .bail();
+    lam->externalize();
+}
+
 void LetDecl::emit(Emitter& e) const {
     auto _ = e.world().push(loc());
     auto v = value()->emit(e);
@@ -956,21 +971,14 @@ void LetDecl::emit(Emitter& e) const {
     }
 }
 
-// `extern let name = f;` exports the function `f` evaluates to, e.g. an instance of a polymorphic one.
 void LetDecl::emit_external(Emitter& e, Sym name, const Def* value) const {
-    if (auto prev = e.world().externals()[name])
-        e.error()
-            .e(loc(), "external function `{}` is already defined", name)
-            .n(prev->loc(), "previous definition here")
-            .bail();
     auto lam = value->zonk()->isa_mut<Lam>();
     if (!lam || !lam->is_set())
         e.error().e(this->value()->loc(), "`extern let` names a function, not `{}`", value).bail();
     if (lam->is_external())
         e.error().e(this->value()->loc(), "`{}` is external already and cannot take a second name", lam).bail();
-    if (!lam->is_closed()) e.error().e(this->value()->loc(), "external function `{}` is not closed", name).bail();
     lam->set<true>(name);
-    lam->externalize();
+    externalize(e, loc(), name, lam);
 }
 
 void RecDecl::emit(Emitter& e) const {
@@ -1093,26 +1101,11 @@ void LamDecl::emit_decl(Emitter& e) const {
     }
 }
 
-// Does `lam` occur in `knot` other than as the self-application that World::beta folds into `knot`?
-static bool reaches(const Def* knot, const Lam* lam) {
-    auto todo = fe::DFSWorklist<MutSet>();
-    for (auto mut : knot->local_muts())
-        todo.push(mut);
-    while (!todo.empty()) {
-        auto mut = todo.pop();
-        if (mut == lam) return true;
-        for (auto dep : mut->deps())
-            for (auto m : dep->local_muts())
-                todo.push(m);
-    }
-    return false;
-}
-
 void LamDecl::emit_filter(Emitter& e) const {
     // A regular type constructor unfolds; any other reference puts it on a cycle, whose copies would unfold in turn.
     auto lam = doms().back()->lam_;
     if (auto hole = Hole::isa_unset(lam->filter())) {
-        hole->set(e.world().lit_bool(!reaches(lam->body(), doms().front()->lam_)));
+        hole->set(e.world().lit_bool(e.world().is_recursive(doms().front()->lam_) != true));
         lam->zonk_mut();
     }
 }
@@ -1155,23 +1148,7 @@ void LamDecl::emit_body(Emitter& e) const {
         }
     }
 
-    if (is_extern()) {
-        auto lam = doms().front()->lam_;
-        if (!lam->is_closed())
-            e.error()
-                .e(loc(),
-                   "external function `{}` is not closed: its inferred type escapes into the scope of `{}`. This "
-                   "usually means an unannotated parameter's type could only be inferred to depend on a variable bound "
-                   "in an inner/sibling scope; add an explicit type annotation to the offending parameter.",
-                   dbg().sym(), lam->free_vars().min()->binder()->sym())
-                .bail();
-        if (auto prev = e.world().externals()[dbg().sym()])
-            e.error()
-                .e(loc(), "external function `{}` is already defined", dbg().sym())
-                .n(prev->loc(), "previous definition here")
-                .bail();
-        lam->externalize();
-    }
+    if (is_extern()) externalize(e, loc(), dbg().sym(), doms().front()->lam_);
     e.attach(annex_, sub_, dbg().sym(), def_);
 }
 

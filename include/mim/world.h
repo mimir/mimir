@@ -471,6 +471,14 @@ public:
     const Def* app(const Def* callee, Defs args) {
         return app<Normalize>(callee, tuple(args));
     }
+    /// β-reduces the outer levels of a curried chain that @p def applies, which World::app defers until the chain is
+    /// fully applied.
+    /// @returns the Lam of the next level or @p def itself.
+    const Def* force(const Def* def);
+    /// Does @p mut lie on a cycle of mutables?
+    /// `std::nullopt` while it reaches a mutable that is not set yet, such as an `extern` declaration, which may still
+    /// close one.
+    std::optional<bool> is_recursive(Def* mut);
     const Def* raw_app(const Axm* axm, u8 curry, u8 trip, const Def* type, const Def* callee, const Def* arg);
     const Def* raw_app(const Def* type, const Def* callee, const Def* arg);
     const Def* raw_app(const Def* type, const Def* callee, Defs args) { return raw_app(type, callee, tuple(args)); }
@@ -947,23 +955,13 @@ private:
     /// Unlike reduct() this never allocates and hence works on a frozen World.
     const Def* cached_reduct(const Var* var, const Def* arg, size_t i);
 
-public:
-    /// Does @p mut lie on a cycle of mutables?
-    /// `std::nullopt` while it reaches a mutable that is not set yet, such as an `extern` declaration, which may still
-    /// close one.
-    std::optional<bool> is_recursive(Def* mut);
-    /// β-reduces the outer levels of a curried chain that @p def applies, which World::app defers until the chain is
-    /// fully applied; yields the Lam of the next level or @p def itself.
-    const Def* force(const Def* def);
-
-private:
     /// β-reduces `callee arg`, if the filter of the level of @p lam's curried chain that takes @p arg says so.
     /// @returns `nullptr` otherwise.
     const Def* beta(Lam* lam, const Def* callee, const Def* arg);
     /// Does the filter of the level that takes @p arg yield `tt`, once @p lam's chain is applied to @p args?
     bool unfolds(Lam* lam, Defs args, const Def* arg);
-    /// Does @p lam, an outer level of a curried chain, wait for the next argument, so that the innermost filter
-    /// decides once the chain is fully applied?
+    /// Does @p lam, an outer level of a curried chain, wait for the next argument, so that the innermost filter decides
+    /// once the chain is fully applied?
     bool defers(Lam* lam);
 
     struct LevelEq {

@@ -59,6 +59,12 @@ bool has_dynamic_filter(const Lam* lam) {
     });
 }
 
+/// The body of @p lam, a level of a curried chain, applied to @p arg.
+const Def* unfold(const Lam* lam, const Def* arg) {
+    if (auto var = lam->has_var()) return lam->world().reduce(var, arg, 1);
+    return lam->body();
+}
+
 /// Does `d#index ← val` rebuild an aggregate right away? Mirrors the two folding rules in World::insert.
 bool insert_rebuilds(const Def* d, const Def* index, u64 threshold) {
     if (d->isa<Tuple>()) return bool(Lit::isa(index));
@@ -469,10 +475,7 @@ const Def* World::app(const Def* callee, const Def* arg) {
     if (auto imm = callee->isa_imm<Lam>()) return imm->body();
 
     if (!std::get<0>(Axm::get(callee))) {
-        auto head = callee;
-        while (auto app = head->isa<App>())
-            head = app->callee();
-        if (auto lam = head->isa_mut<Lam>(); lam && lam->is_set())
+        if (auto lam = App::uncurry_callee(callee)->isa_mut<Lam>(); lam && lam->is_set())
             if (auto res = beta(lam, callee, arg)) return res;
     }
 
@@ -510,10 +513,7 @@ const Def* World::beta(Lam* lam, const Def* callee, const Def* arg) {
 
     const Def* cur = lam;
     for (auto a : args)
-        if (auto l = cur->isa_mut<Lam>(); l && l->has_var())
-            cur = reduce(l->has_var(), a, 1);
-        else
-            cur = cur->as<Lam>()->body();
+        cur = unfold(cur->as<Lam>(), a);
 
     if (auto imm = cur->isa_imm<Lam>()) return imm->body();
     auto l   = cur->as_mut<Lam>();
@@ -557,8 +557,7 @@ const Def* World::force(const Def* def) {
     if (!app) return def;
     auto lam = force(app->callee())->isa_mut<Lam>();
     if (!lam || !defers(lam)) return def;
-    if (auto var = lam->has_var()) return reduce(var, app->arg(), 1);
-    return lam->body();
+    return unfold(lam, app->arg());
 }
 
 std::optional<bool> World::is_recursive(Def* mut) {
@@ -566,7 +565,7 @@ std::optional<bool> World::is_recursive(Def* mut) {
 
     // A mutable is set once, so both a cycle and a complete search without one are final.
     auto todo     = fe::DFSWorklist<MutSet>{mut};
-    auto complete = true;
+    auto complete = mut->is_set();
     while (!todo.empty())
         for (auto dep : todo.pop()->deps())
             for (auto m : dep->local_muts()) {
@@ -1034,13 +1033,13 @@ const Def* World::seq(bool is_pack, Shape shape, const Def* body) {
 
         // `«1; T»` ≡ `T`, mirroring `[T]` ≡ `T`, so a literal size-1 axis folds out of the shape.
         shape = shape.fold();
-    }
 
-    if (auto r = lit ? std::nullopt : shape.rank()) {
-        if (*r == 0) return body;
-        // A literal-`0` extent empties everything below it: `«2, 0, 3; T»` is `«2; []»`, not `[]`.
-        for (nat_t i = 0; i != *r; ++i)
-            if (Shape::extent(shape[i]) == 0) return seq(is_pack, shape.take(i), prod(is_pack));
+        if (auto r = shape.rank()) {
+            if (*r == 0) return body;
+            // A literal-`0` extent empties everything below it: `«2, 0, 3; T»` is `«2; []»`, not `[]`.
+            for (nat_t i = 0; i != *r; ++i)
+                if (Shape::extent(shape[i]) == 0) return seq(is_pack, shape.take(i), prod(is_pack));
+        }
     }
 
     // `«a; «b; T»»` ≡ `«a, b; T»` - the very compression that already makes `«3; T»` out of `[T, T, T]`,

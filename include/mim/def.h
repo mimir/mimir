@@ -818,9 +818,9 @@ private:
     u32 gid_;
     u32 num_ops_;
     size_t hash_;
-    Vars vars_;                         // Mutable: local vars; Immutable: free vars.
-    Muts muts_;                         // Immutable: local_muts; Mutable: users;
-    mutable const Def* repr_ = nullptr; // only Check and zonking read it; nothing else forwards
+    Vars vars_; // Mutable: local vars; Immutable: free vars.
+    Muts muts_; // Immutable: local_muts; Mutable: users;
+    mutable const Def* repr_ = nullptr;
     /// Handle into the Driver's Dbg table rather than a full Dbg: this keeps `sizeof(Def)` down by
     /// 20 bytes on *every* node, and Dbg%s are shared roughly 10:1 in practice.
     mutable DbgKey dbg_;

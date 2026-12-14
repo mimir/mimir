@@ -327,14 +327,10 @@ static bool has_inferred_type(const Tuple* tuple) {
     if (w.is_frozen()) return false;
 
     // Only World::sigma builds an immutable Sigma, so ops that are exactly the Tuple's op types settle the matter.
-    if (auto sigma = tuple->type()->isa_imm<Sigma>(); sigma && sigma->num_ops() == tuple->num_ops()) {
-        bool same = true;
-        for (size_t i = 0, e = tuple->num_ops(); i != e && same; ++i) {
-            auto t = tuple->op(i)->unfold_type();
-            same   = t == sigma->op(i) && !t->needs_zonk();
-        }
-        if (same) return true;
-    }
+    auto is_op_type = [](const Def* op, const Def* t) { return op->unfold_type() == t && !t->needs_zonk(); };
+    if (auto sigma = tuple->type()->isa_imm<Sigma>();
+        sigma && std::ranges::equal(tuple->ops(), sigma->ops(), is_op_type))
+        return true;
 
     return tuple->type() == Tuple::infer(w, tuple->ops());
 }

@@ -13,7 +13,7 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - `Def::repr` is a union-find that only `Check` and zonking read: a solved Hole joins its solution's class, and `Check::commit` unites the pairs it proved outside binders.
   All members of a class must be interchangeable in any scope, since zonking resolves a solved Hole to its class's root: so the Vars of united binders stay apart.
   Two distinct free Vars never unify, so a Lam body is checked against its codomain instantiated with the Lam's own Var (`Def::check`).
-  Nothing else may forward to a representative; a branch that did was 8–16% slower than master.
+  Nothing else may forward to a representative; forwarding everywhere measured 8–16% slower.
 - `Check::is_uniform` runs on every `World::tuple`/`sigma` and mostly fails: it rejects with the structural `differ` before the full `alpha`, which saved 6% of `vgg16`, and the `Mode::T` reject in `try_alpha_` only demands `!needs_zonk()` (`is_ground()` cost 4%).
 - `Zonker::lookup` hits iff `new == old || new->isa_mut() || !new->needs_zonk()`; dropping the `new == old` clause made `hlo` 3.7× slower.
 - `Nest` computes everything eagerly in its ctor; don't reintroduce lazy or `mutable` caches.

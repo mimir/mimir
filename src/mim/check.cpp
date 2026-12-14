@@ -22,8 +22,9 @@ const Def* Def::zonk() const {
 
 const Def* Def::zonk_mut() const {
     if (isa_mut<Hole>()) {
-        auto last = Hole::isa_unset(repr());
-        if (!last) return repr()->zonk();
+        auto root = repr();
+        auto last = Hole::isa_unset(root);
+        if (!last) return root->zonk();
         // The Hole is still unset, but its *type* may mention Hole%s that have been resolved in the meantime.
         // Refresh it; otherwise e.g. an `«?n; T»` type won't collapse to `T` after `?n` has been unified with `1`.
         if (auto t = last->type())
@@ -122,6 +123,11 @@ const Def* Check::fail() {
 }
 #endif
 
+// Unless both are of this kind, an immutable Prod or Seq may still be α-equivalent to a Def of another Node.
+static bool is_rigid(Node n1, Node n2) {
+    return !Prod::isa_node(n1) && !Prod::isa_node(n2) && !(Seq::isa_node(n1) && Seq::isa_node(n2));
+}
+
 // Is @p d1 certainly not α-equivalent to @p d2 in Mode::T, where @p l1 and @p l2 are the only binders?
 // Only walks the parts that Def::zonk leaves alone, and gives up after @p budget pairs.
 static bool differ(const Def* d1, const Def* d2, int& budget, const Lam* l1 = nullptr, const Lam* l2 = nullptr) {
@@ -138,8 +144,7 @@ static bool differ(const Def* d1, const Def* d2, int& budget, const Lam* l1 = nu
         return differ(l1->filter(), l2->filter(), budget, l1, l2) || differ(l1->body(), l2->body(), budget, l1, l2);
     }
 
-    if (n1 != n2 || d1->flags() != d2->flags())
-        return !Prod::isa_node(n1) && !Prod::isa_node(n2) && !(Seq::isa_node(n1) && Seq::isa_node(n2));
+    if (n1 != n2 || d1->flags() != d2->flags()) return is_rigid(n1, n2);
     if (n1 == Node::Var) return !l1 || d1->as<Var>()->binder() != l1 || d2->as<Var>()->binder() != l2;
     if (Seq::isa_node(n1) || d1->num_ops() != d2->num_ops()) return false;
     if (d1->type() && d2->type() && differ(d1->type(), d2->type(), budget, l1, l2)) return true;
@@ -259,17 +264,14 @@ template<Check::Mode mode>
 std::optional<bool> Check::try_alpha_(const Def* d1, const Def* d2) {
     // Pointer equality decides the matter, unless a free Var of an immutable is bound on one side only: λx.x vs λz.x.
     if (d1 == d2 && (d1->isa_mut() || bound_.empty() || !d1->has_free_vars_in(bound_))) return true;
-    if (d1 != d2 && d1->repr() == d2->repr() && !depends_on_binders(d1, d2)) return true;
+    if (d1->repr() == d2->repr() && !depends_on_binders(d1, d2)) return true;
 
     if (d1->node() != d2->node() || d1->flags() != d2->flags()) {
         if constexpr (mode == T) {
             // Mode::T neither unifies Hole%s nor defers Level%s.
             // So only Def::zonk can change an immutable's node, and only a Prod or two Seq%s remain flexible.
             auto stable = [](const Def* d) { return d->isa_imm() && !d->needs_zonk(); };
-            auto n1 = d1->node(), n2 = d2->node();
-            if (stable(d1) && stable(d2) && !Prod::isa_node(n1) && !Prod::isa_node(n2)
-                && !(Seq::isa_node(n1) && Seq::isa_node(n2)))
-                return fail<T>();
+            if (stable(d1) && stable(d2) && is_rigid(d1->node(), d2->node())) return fail<T>();
         } else if (d1->is_ground() && d2->is_ground() && !is_flex(d1) && !is_flex(d2)) {
             // Only a ground Def is stable under Def::zonk_mut, which rewires mutables in place and unifies Hole%s.
             return fail<C>();
@@ -298,8 +300,8 @@ bool Check::alpha_(const Def* d1, const Def* d2) {
 
     memo.emplace(key);
     // A deferred_ level constraint may still fail, and testing a pair under binders_ costs more than its union saves.
-    if (unbound && num_deferred == deferred_.size() && !d1->isa_mut<Hole>() && !d2->isa_mut<Hole>())
-        unite_.emplace_back(d1, d2);
+    // A root must not mention a Hole, as Hole::set adopts the root of its solution: `max(?a, 1) = 2` would loop.
+    if (unbound && num_deferred == deferred_.size() && !d1->has_hole() && !d2->has_hole()) unite_.emplace_back(d1, d2);
     return true;
 }
 
