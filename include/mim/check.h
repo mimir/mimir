@@ -154,7 +154,6 @@ private:
     ankerl::unordered_dense::set<u64> assumed_; ///< memo_key%s of mutables without Var%s assumed α-equivalent.
     fe::Vector<std::pair<const LMax*, const Def*>> deferred_;
     fe::Vector<std::pair<const Def*, const Def*>> unite_; ///< Proven α-equivalent independently of binders_.
-    bool loose_ = false; ///< Mode::Check has equated two different free Var%s, so nothing may be united.
 };
 
 } // namespace mim

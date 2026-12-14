@@ -11,6 +11,8 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - A *failing* `Checker::alpha` is load-bearing: its first act is `zonk_mut()`, which rewires mutables in place.
   Only a ground `Def` (`Def::is_ground()`) may be rejected early.
 - `Def::repr` is a union-find that only `Check` and zonking read: a solved Hole joins its solution's class, and `Check::commit` unites the pairs it proved outside binders.
+  All members of a class must be interchangeable in any scope, since zonking resolves a solved Hole to its class's root: so the Vars of united binders stay apart.
+  Two distinct free Vars never unify, so a Lam body is checked against its codomain instantiated with the Lam's own Var (`Def::check`).
   Nothing else may forward to a representative; a branch that did was 8–16% slower than master.
 - `Check::is_uniform` runs on every `World::tuple`/`sigma` and mostly fails: it rejects with the structural `differ` before the full `alpha`, which saved 6% of `vgg16`, and the `Mode::T` reject in `try_alpha_` only demands `!needs_zonk()` (`is_ground()` cost 4%).
 - `Zonker::lookup` hits iff `new == old || new->isa_mut() || !new->needs_zonk()`; dropping the `new == old` clause made `hlo` 3.7× slower.
@@ -29,6 +31,9 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 
 ## Rules (`rule.h`, `rule.cpp`)
 
+- An outer level of a curried chain with filter `tt` waits until the chain is fully applied (`World::defers`) if a lower level's filter depends on the arguments and `World::is_recursive` finds a cycle; the innermost filter, with all arguments substituted, then decides before any level is copied, as otherwise the copies' recursive calls unfold in turn (#620, `lit/bug/curried_lam_self_rec.mim`).
+  `World::is_recursive` caches only final answers: a cycle, or a search that met no unset mutable; a bodyless `extern` declaration stays unset, so such a search keeps unfolding level by level.
+  A consumer that needs the Lam of such a partial application calls `World::force` (`mach::Table::collect`).
 - `Rho`/`Rule`/`Fire` mirror `Pi`/`Lam`/`App`; a Rule's Var binds its meta variables (`Rule::meta`), which matching determines.
   `rule I (dom)* (meta): …` is sugar for `anx lam I (dom)* = rl (meta): …`: the curried Lams make a family that whoever uses it instantiates; their parameters are never matched.
 - Meta variables never occur in a `Rho`, so the type of `r ▷ x` does not depend on the match; the frontend rejects a rule whose type mentions one, which importing it would otherwise recurse on.

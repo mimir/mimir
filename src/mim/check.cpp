@@ -263,7 +263,7 @@ std::optional<bool> Check::try_alpha_(const Def* d1, const Def* d2) {
 
     if (d1->node() != d2->node() || d1->flags() != d2->flags()) {
         if constexpr (mode == T) {
-            // Mode::T neither unifies Hole%s, defers Level%s, nor equates different free Var%s.
+            // Mode::T neither unifies Hole%s nor defers Level%s.
             // So only Def::zonk can change an immutable's node, and only a Prod or two Seq%s remain flexible.
             auto stable = [](const Def* d) { return d->isa_imm() && !d->needs_zonk(); };
             auto n1 = d1->node(), n2 = d2->node();
@@ -396,10 +396,7 @@ bool Check::alpha_impl_(const Def* d1, const Def* d2) {
         auto var2 = d2->as<Var>();
         if (auto i = binders_.find(var1->binder()); i != binders_.end()) return i->second == var2->binder();
         if (binders_.contains(var2->binder())) return fail<mode>(); // var2 is bound
-        // both var1 and var2 are free: OK, when they are the same or in Check mode
-        if (var1 == var2) return true;
-        if constexpr (mode == C) return loose_ = true;
-        return false;
+        return var1 == var2 || fail<mode>();                        // two distinct free Var%s never unify
     }
 
     for (size_t i = 0, e = d1->num_ops(); i != e; ++i)
@@ -430,6 +427,8 @@ static const Def* drop_self(Hole* hole, const Def* def) {
 // A Hole may only be solved with a Def its type accepts; this is what pins `r` down in `s: «r; Nat»`.
 bool Check::check(Hole* hole, const Def* def) {
     def = drop_self(hole, def);
+    // A paired binder's Var would escape into the other side.
+    if (def->has_free_vars_in(bound_) || (def->type() && def->type()->has_free_vars_in(bound_))) return fail<C>();
 
     if (def->unfold_type()) { // Level has no type and is assignable to nothing
         if (auto new_def = coerce_(hole->type(), def))
@@ -540,9 +539,8 @@ bool Check::check(const LSucc* inc, const Def* def) {
 void Check::commit() {
     for (auto [lmax, level] : deferred_)
         world().postpone(lmax, level);
-    if (!loose_)
-        for (auto [d1, d2] : unite_)
-            d1->unite(d2);
+    for (auto [d1, d2] : unite_)
+        d1->unite(d2);
 }
 
 #ifndef DOXYGEN
@@ -608,10 +606,11 @@ const Def* Def::check(size_t i, const Def* def) {
         def->blame("filter of a lambda is of type `{}` but must be of type `Bool`", type_of(def)).bail();
     }
     assert(i == 1);
-    if (auto body = Check::coerce(lam->codom(), def)) return body;
-    auto codom = lam->codom();
-    auto& err  = def->blame("function body is not assignable to its declared codomain")
-                     .n("expected `{}`, got `{}`", codom, type_of(def));
+    // The body sees the Lam's own Var where its Pi::codom sees the Pi's.
+    auto codom = lam->type()->has_var() ? lam->type()->reduce(lam->var()) : lam->codom();
+    if (auto body = Check::coerce(codom, def)) return body;
+    auto& err = def->blame("function body is not assignable to its declared codomain")
+                    .n("expected `{}`, got `{}`", codom, type_of(def));
     if (codom->isa_mut() || codom->isa<Var>()) err.n(codom->loc(), "codomain `{}` declared here", codom);
     err.bail();
 }

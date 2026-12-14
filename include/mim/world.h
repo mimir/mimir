@@ -947,6 +947,24 @@ private:
     /// Unlike reduct() this never allocates and hence works on a frozen World.
     const Def* cached_reduct(const Var* var, const Def* arg, size_t i);
 
+public:
+    /// β-reduces the outer levels of a curried chain that @p def applies, which World::app defers until the chain is
+    /// fully applied; yields the Lam of the next level or @p def itself.
+    const Def* force(const Def* def);
+
+private:
+    /// β-reduces `callee arg`, if the filter of the level of @p lam's curried chain that takes @p arg says so.
+    /// @returns `nullptr` otherwise.
+    const Def* beta(Lam* lam, const Def* callee, const Def* arg);
+    /// Does the filter of the level that takes @p arg yield `tt`, once @p lam's chain is applied to @p args?
+    bool unfolds(Lam* lam, Defs args, const Def* arg);
+    /// Does @p lam, an outer level of a curried chain, wait for the next argument, so that the innermost filter
+    /// decides once the chain is fully applied?
+    bool defers(Lam* lam);
+    /// Does @p lam lie on a cycle of mutables?
+    /// A mutable that is not set yet, such as an `extern` declaration, may still close one, so `false` is preliminary.
+    bool is_recursive(Lam* lam);
+
     struct LevelEq {
         const LMax* lmax;
         const Def* level;
@@ -968,6 +986,7 @@ private:
         fe::Patricia<const Var, DefKey> vars;
         ankerl::unordered_dense::map<std::pair<const Var*, const Def*>, Reduct*> substs;
         fe::Vector<LevelEq> levels;
+        LamMap<bool> recursive;
 
         friend void swap(Move& m1, Move& m2) noexcept {
             using std::swap;
@@ -981,6 +1000,7 @@ private:
             swap(m1.externals,    m2.externals);
             swap(m1.annexes,      m2.annexes);
             swap(m1.levels,       m2.levels);
+            swap(m1.recursive,    m2.recursive);
             // clang-format on
         }
     } move_;
