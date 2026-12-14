@@ -8,12 +8,9 @@
 
 namespace mim {
 
-bool Def::needs_zonk() const {
-    if (has_hole()) {
-        for (auto mut : local_muts())
-            if (Hole::isa_set(mut)) return true;
-    }
-
+bool Def::has_set_hole() const {
+    for (auto mut : local_muts())
+        if (Hole::isa_set(mut)) return true;
     return false;
 }
 
@@ -156,8 +153,8 @@ const Def* Check::is_uniform(Defs defs) {
     if (defs.empty()) return nullptr;
     auto first = defs.front();
     auto same  = [first](const Def* def) {
-        int budget = 32;
-        return !differ(first, def, budget) && alpha<T>(first, def);
+        int budget = 512;
+        return first == def || (!differ(first, def, budget) && alpha<T>(first, def));
     };
     return std::ranges::all_of(defs.subspan(1), same) ? first : nullptr;
 }

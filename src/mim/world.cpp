@@ -940,14 +940,19 @@ const Def* World::seq(bool is_pack, Shape shape, const Def* body) {
     shape = shape.zonk();
     body  = body->zonk();
 
-    auto shape_ty = shape->unfold_type(); // nullptr for Level, which the diagnostic below reports
-    if (!shape_ty || !Shape::isa_extents(shape_ty))
-        shape->blame("expected a shape but got a value of type `{}`", type_of(*shape)).bail();
+    // A literal extent beyond 1 is a well-formed shape that neither folds nor empties.
+    auto n   = Lit::isa(*shape);
+    auto lit = n && *n >= 2 && shape->type() == type_nat();
+    if (!lit) {
+        auto shape_ty = shape->unfold_type(); // nullptr for Level, which the diagnostic below reports
+        if (!shape_ty || !Shape::isa_extents(shape_ty))
+            shape->blame("expected a shape but got a value of type `{}`", type_of(*shape)).bail();
 
-    // `«1; T»` ≡ `T`, mirroring `[T]` ≡ `T`, so a literal size-1 axis folds out of the shape.
-    shape  = shape.fold();
-    auto r = shape.rank();
-    if (r) {
+        // `«1; T»` ≡ `T`, mirroring `[T]` ≡ `T`, so a literal size-1 axis folds out of the shape.
+        shape = shape.fold();
+    }
+
+    if (auto r = lit ? std::nullopt : shape.rank()) {
         if (*r == 0) return body;
         // A literal-`0` extent empties everything below it: `«2, 0, 3; T»` is `«2; []»`, not `[]`.
         for (nat_t i = 0; i != *r; ++i)

@@ -696,7 +696,7 @@ public:
 
     /// Yields `true`, if Def::local_muts() contain a Hole that is set.
     /// Rewriting (Def::zonk%ing) will resolve the Hole to its operand.
-    bool needs_zonk() const;
+    bool needs_zonk() const { return has_hole() && has_set_hole(); }
 
     /// If Hole%s have been filled, reconstruct the program without them.
     /// Only goes up to but excluding other mutables.
@@ -790,6 +790,7 @@ private:
     bool equal(const Def* other) const;
     bool nests(Def*, MutSet&);
     const Def* repr_root() const;
+    bool has_set_hole() const;
 
     template<Cmp>
     [[nodiscard]] static bool cmp_(const Def* a, const Def* b);

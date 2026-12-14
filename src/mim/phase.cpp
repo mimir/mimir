@@ -324,7 +324,19 @@ const Def* RWPhase::rewrite_imm_App(const App* app) {
 /// Is @p tuple%'s type what World::tuple would infer from its ops?
 static bool has_inferred_type(const Tuple* tuple) {
     auto& w = tuple->world();
-    return !w.is_frozen() && tuple->type() == Tuple::infer(w, tuple->ops());
+    if (w.is_frozen()) return false;
+
+    // Only World::sigma builds an immutable Sigma, so ops that are exactly the Tuple's op types settle the matter.
+    if (auto sigma = tuple->type()->isa_imm<Sigma>(); sigma && sigma->num_ops() == tuple->num_ops()) {
+        bool same = true;
+        for (size_t i = 0, e = tuple->num_ops(); i != e && same; ++i) {
+            auto t = tuple->op(i)->unfold_type();
+            same   = t == sigma->op(i) && !t->needs_zonk();
+        }
+        if (same) return true;
+    }
+
+    return tuple->type() == Tuple::infer(w, tuple->ops());
 }
 
 const Def* RWPhase::rewrite_imm_Tuple(const Tuple* tuple) {
