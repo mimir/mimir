@@ -7,9 +7,9 @@
 
 #include <mim/def.h>
 #include <mim/lam.h>
+#include <mim/nest.h>
 #include <mim/rewrite.h>
 
-#include "mim/plug/mach/phase.h"
 #include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
@@ -52,9 +52,15 @@ public:
 
     static constexpr size_t npos = size_t(-1);
 
+    /// An instruction or terminator that reads a value.
+    struct Read {
+        size_t block;
+        size_t insn; ///< Its position in the block's chain, or `npos` for the block's terminator.
+    };
+
     /// Bails unless the blocks of the function @p fun are closed; with @p solve, it iterates to the fixed point
     /// instead.
-    Liveness(const FunPhase& phase, Lam* fun, bool solve = false);
+    Liveness(const Target& target, Lam* fun, bool solve = false);
 
     /// The late Nest of the function as it is now.
     const Nest& nest() const { return *nest_; }
@@ -74,12 +80,26 @@ public:
     const DefVec& uses(const App* insn) const { return at(insn, &Block::uses); }
     /// The values the jump at the end reads.
     const DefVec& term_uses(const Block& block) const { return block.term_uses; }
+    /// Where the value @p value is read, in the order of blocks() and their chains.
+    const fe::Vector<Read>& readers(const Def* value) const {
+        if (auto reads = fe::lookup(readers_, value)) return *reads;
+        return no_reads_;
+    }
+    bool is_read(const Def* value) const { return readers_.contains(value); }
+    /// The position of @p value among the params() and defs() of all blocks(), which orders values by their definition.
+    size_t index(const Def* value) const { return fe::assert_lookup(value2index_, value); }
+    /// Sorts @p values by index().
+    DefVec sorted(auto&& values) const {
+        auto res = DefVec(values.begin(), values.end());
+        std::ranges::sort(res, {}, [this](const Def* v) { return index(v); });
+        return res;
+    }
 
 private:
     void order(const Nest::Node*, const LamSet& reach, size_t parent);
     void chain(size_t, Lam* fun);
     void values(const Def*, DefVec&, DefSet&) const;
-    void values(Block&);
+    void values(size_t);
     const DefVec& at(const App* insn, fe::Vector<DefVec> Block::* vecs) const {
         auto [b, i] = insn2block_.find(insn)->second;
         return (blocks_[b].*vecs)[i];
@@ -92,6 +112,9 @@ private:
     fe::Vector<Block> blocks_;
     LamMap<size_t> lam2block_;
     DefMap<std::pair<size_t, size_t>> insn2block_; ///< Block and position.
+    DefMap<fe::Vector<Read>> readers_;
+    DefMap<size_t> value2index_;
+    fe::Vector<Read> no_reads_;
 };
 
 /// Is @p value a value of class @p cls?
@@ -110,15 +133,46 @@ void for_each_use(const Liveness& live, auto f) {
     }
 }
 
-/// Rewrites the filter and body of each block of @p live in place.
-void rewrite_blocks(const Liveness& live, Rewriter& rw);
+/// Rewrites the blocks of a scheduled function into fresh blocks, which replace them everywhere and are set only once.
+class BlockRewriter : public Rewriter {
+public:
+    explicit BlockRewriter(const Liveness& live)
+        : Rewriter(live.blocks().front().lam->world())
+        , live_(live) {}
+
+    const Liveness& live() const { return live_; }
+    const Target& target() const { return live_.target(); }
+    /// An unset Lam of @p lam's type with the names of @p lam and its parameters.
+    Lam* renew(Lam* lam) { return renamed(lam, world().mut_lam(lam->type())); }
+    /// An unset continuation of the domain @p dom with the names of @p lam and its parameters.
+    Lam* renew(Lam* lam, Defs dom) { return renamed(lam, world().mut_con(dom)); }
+    Lam* fresh(Lam* lam) const { return fe::assert_lookup(fresh_, lam); }
+    /// The filter is ff, since a jump would inline the block otherwise, e.g., once both targets of a branch are equal.
+    Lam* set(Lam* lam, const Def* body) { return fresh(lam)->set(world().lit_ff(), body); }
+    /// The new version of the function.
+    Lam* fun() const { return fresh(live_.blocks().front().lam); }
+    /// renew()s every block and sets it to its rewritten body; returns fun().
+    Lam* rewrite_blocks();
+
+    const Def* rewrite(const Def*) override;
+
+protected:
+    [[noreturn]] void unavailable(const Def* insn) const {
+        insn->blame("{} backend: instruction `{}` is not available here", target().name(), insn).bail();
+    }
+
+private:
+    Lam* renamed(Lam* lam, Lam* new_lam);
+
+    const Liveness& live_;
+    LamMap<Lam*> fresh_;
+};
 
 /// Wraps every use of a value that @p regs assigns a register in `in`.
-class Assign : public Rewriter {
+class Assign : public BlockRewriter {
 public:
-    Assign(World& world, const Liveness& live, const DefMap<size_t>& regs)
-        : Rewriter(world)
-        , live_(live)
+    Assign(const Liveness& live, const DefMap<size_t>& regs)
+        : BlockRewriter(live)
         , regs_(regs) {}
 
     const Def* rewrite(const Def*) final;
@@ -127,7 +181,6 @@ private:
     /// @p def, a parameter, an instruction, or a projection thereof, without wrapping it.
     const Def* raw(const Def* def);
 
-    const Liveness& live_;
     const DefMap<size_t>& regs_;
 };
 
@@ -146,6 +199,9 @@ struct ArgLoc {
 
 /// The ArgLoc%s of the first @p num of the @p n arguments in @p arg under @p conv, or the ABI if it is `nullptr`.
 fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamRegs* conv);
+/// Each of the Target::num_values of @p arg but the memory with its return register; @p arg is a return's argument or a
+/// return continuation's Var.
+fe::Vector<std::pair<const Def*, size_t>> ret_locs(const Target& target, const Def* arg);
 
 /// The convention of a known() function: its param_regs() and the registers a call of it clobbers, all caller-saved.
 struct Conv {
@@ -153,21 +209,28 @@ struct Conv {
     std::array<fe::Vector<bool>, Target::Num_Classes> clobbers;
 };
 
+/// The function that @p block calls at its end, if any.
+inline Lam* called(const Liveness::Block& block) {
+    return Lam::isa_mut_returning(block.lam->body()->as<App>()->callee());
+}
+
 /// The Conv of the callee that the call at the end of @p block returns from, if it has one.
 inline const Conv* callee_conv(const LamMap<Conv>& convs, const Liveness::Block& block) {
-    auto f = Lam::isa_mut_returning(block.lam->body()->as<App>()->callee());
+    auto f = called(block);
     return f ? fe::lookup(convs, f) : nullptr;
 }
 
-/// Does a call of a function with the convention @p conv, or of an ABI function if there is none, clobber @p r?
-inline bool clobbered(const Target& target, const Conv* conv, Target::Class cls, size_t r) {
+/// Does a call of a function with the convention @p conv, or of an ABI function if there is none, clobber @p r for a
+/// value of @p bits bits?
+inline bool clobbered(const Target& target, const Conv* conv, Target::Class cls, size_t r, u64 bits = 0) {
+    if (target.saves_part(cls, r, bits)) return true;
     return conv ? conv->clobbers[cls][r] : target.caller_saved(cls, r);
 }
 
 /// The block that a call at the end of @p block returns to, if any.
 inline const Liveness::Block* call_cont(const Liveness& live, Lam* fun, const Liveness::Block& block) {
     auto term = block.lam->body()->as<App>();
-    if (term->callee() == fun->ret_var() || !Lam::isa_mut_returning(term->callee())) return nullptr;
+    if (term->callee() == fun->ret_var() || !called(block)) return nullptr;
     if (auto k = Lam::isa_mut_basicblock(term->arg(term->num_args(), term->num_args() - 1))) return live.block(k);
     return nullptr;
 }

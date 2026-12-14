@@ -198,6 +198,7 @@ main {
     padding: .4rem .5rem 0;
     border-bottom: 1px solid var(--border);
     background: var(--panel);
+    overflow-x: auto;
 }
 
 #tabs button {
@@ -235,8 +236,8 @@ main {
 }
 
 /* A pane with an options bar scrolls in its body, not as a whole. */
-#pane-graph, #pane-nest, #pane-mim { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
-#pane-mim pre { flex: 1; min-height: 0; overflow: auto; padding: .75rem; }
+#pane-graph, #pane-nest, #pane-mim, #pane-x86, #pane-arm { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+#pane-mim pre, #pane-x86 pre, #pane-arm pre { flex: 1; min-height: 0; overflow: auto; padding: .75rem; }
 
 .opts {
     display: flex;

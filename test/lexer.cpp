@@ -35,7 +35,16 @@ TEST_CASE("Lexer") {
         auto tok = lexer.lex();
         CHECK(tok.isa(Tok::Tag::L_i));
         CHECK(lexer.lex().isa(Tok::Tag::EoF));
-        CHECK(tok.lit_i() == std::pair(u64(123456789), u64(23)));
+        CHECK(tok.lit_i() == std::pair(u128(123456789), u128(23)));
+    }
+
+    SUBCASE("128-bit literals") {
+        Lexer lexer(drv, "340282366920938463463374607431768211455 18446744073709551615I64 18446744073709551616");
+        auto max = lexer.lex();
+        CHECK(max.isa(Tok::Tag::L_u));
+        CHECK(max.lit_u() == ~u128(0));
+        CHECK(lexer.lex().lit_i() == std::pair(Idx::bitwidth2size(64), u128(~u64(0))));
+        CHECK(lexer.lex().lit_u() == Idx::bitwidth2size(64));
     }
 
     SUBCASE("infix operators and their escaped names") {
@@ -100,7 +109,7 @@ TEST_CASE("Lexer: floating-point literals") {
         Lexer lexer(drv, s);
         auto tok = lexer.lex();
         CHECK(tok.isa(Tok::Tag::L_f));
-        CHECK(std::bit_cast<f64>(tok.lit_u()) == r);
+        CHECK(tok.lit_f() == r);
     };
 
     // clang-format off

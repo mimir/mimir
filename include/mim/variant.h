@@ -55,7 +55,7 @@ public:
     ///@}
 
     /// The case of the Variant this injects into.
-    size_t index() const { return flags(); }
+    size_t index() const { return size_t(flags()); }
 
     static constexpr auto Node      = mim::Node::Inj;
     static constexpr size_t Num_Ops = 1;

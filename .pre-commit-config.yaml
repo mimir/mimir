@@ -3,6 +3,7 @@ repos:
     rev: v6.0.0
     hooks:
       - id: check-added-large-files
+        exclude: ^(include/mim/plug/x86_isel/catalog\.h|include/mim/plug/arm_isel/catalog\.h)$
       - id: check-yaml
       - id: end-of-file-fixer
       - id: trailing-whitespace

@@ -11,15 +11,6 @@ namespace mim::plug::mach {
 
 namespace {
 
-/// The values that @p x consists of, down to projections that do not split any further.
-void flatten(const Def* x, DefVec& res) {
-    if (auto n = x->num_projs(); n > 1)
-        for (size_t i = 0; i != n; ++i)
-            flatten(x->proj(n, i), res);
-    else
-        res.emplace_back(x);
-}
-
 /// The part of @p arg that a jump passes for @p e, if @p e is @p var or a projection of it.
 const Def* part(const Def* var, const Def* arg, const Def* e) {
     if (e == var) return arg;
@@ -28,13 +19,11 @@ const Def* part(const Def* var, const Def* arg, const Def* e) {
     return nullptr;
 }
 
-/// Rewrites a block and the blocks nested in it, in place or into its closed version.
-class Closer : public Rewriter {
+/// Rewrites each block into its closed version if it has one, else its fresh version.
+class Closer : public BlockRewriter {
 public:
     Closer(const Liveness& live, Lam* fun, const LamMap<DefVec>& sigs, const LamMap<Lam*>& lams)
-        : Rewriter(fun->world())
-        , target_(live.target())
-        , live_(live)
+        : BlockRewriter(live)
         , fun_(fun)
         , sigs_(sigs)
         , lams_(lams) {}
@@ -44,7 +33,7 @@ public:
 private:
     const Def* rewrite(const Def*) final;
 
-    void tree(Lam* old_lam, Lam* new_lam);
+    void tree(Lam* old_lam);
     /// Maps a parameter that the closed version splits to the tuple of its parts.
     const Def* join(const Def* x);
     /// Turns the return continuation @p k into a jump to its closed version.
@@ -54,12 +43,10 @@ private:
     /// The arguments of @p term for the closed @p bb; a value that @p bb does not use is dead.
     DefVec args(Lam* bb, const App* term);
     Lam* closed(Lam* lam) const {
-        auto new_lam = fe::lookup(lams_, lam);
-        return new_lam ? new_lam : lam;
+        if (auto new_lam = fe::lookup(lams_, lam)) return new_lam;
+        return fresh(lam);
     }
 
-    const Target& target_;
-    const Liveness& live_;
     Lam* fun_;
     const LamMap<DefVec>& sigs_;
     const LamMap<Lam*>& lams_;
@@ -67,55 +54,48 @@ private:
 };
 
 void Closer::run(Lam* lam) {
-    auto new_lam = closed(lam);
-    if (new_lam != lam) {
+    reset();
+    owned_.clear();
+    if (auto new_lam = fe::lookup(lams_, lam)) {
         const auto& sig = sigs_.find(lam)->second;
         auto m          = sig.size();
         for (size_t i = 0; i != m; ++i)
             map(sig[i], new_lam->var(m, i));
         join(lam->var());
     }
-    tree(lam, new_lam);
+    tree(lam);
 }
 
 const Def* Closer::join(const Def* x) {
     if (auto y = lookup(x)) return y;
-    auto n = x->num_projs();
+    auto n = target().num_values(x);
     return map(x, world().tuple(DefVec(n, [&](size_t i) { return join(x->proj(n, i)); })));
 }
 
-void Closer::tree(Lam* old_lam, Lam* new_lam) {
-    auto b = live_.block(old_lam);
+void Closer::tree(Lam* old_lam) {
+    auto b = live().block(old_lam);
     owned_.insert(b->insns.begin(), b->insns.end());
     auto nested = fe::Vector<Lam*>();
-    auto body   = jump(old_lam->body()->as<App>(), nested);
-    if (new_lam != old_lam) {
-        new_lam->set(world().lit_ff(), body);
-    } else {
-        auto filter = rewrite(old_lam->filter());
-        old_lam->unset()->set(filter, body);
-    }
-    if (auto k = call_cont(live_, fun_, *b)) nested.emplace_back(k->lam);
+    closed(old_lam)->set(world().lit_ff(), jump(old_lam->body()->as<App>(), nested));
+    if (auto k = call_cont(live(), fun_, *b)) nested.emplace_back(k->lam);
     for (auto bb : nested)
         if (lams_.contains(bb))
             forward(bb);
         else
-            tree(bb, bb);
+            tree(bb);
 }
 
 void Closer::forward(Lam* k) {
     auto args = DefVec();
-    for (auto e : sigs_.find(k)->second)
-        args.emplace_back(part(k->var(), k->var(), e) ? e : rewrite(e));
-    k->unset()->set(world().lit_ff(), world().app(closed(k), world().tuple(args)));
+    for (auto e : fe::assert_lookup(sigs_, k))
+        args.emplace_back(rewrite(e));
+    set(k, world().app(fe::assert_lookup(lams_, k), world().tuple(args)));
 }
 
 const Def* Closer::rewrite(const Def* def) {
     if (auto new_def = lookup(def)) return new_def;
-    if (def->isa_mut() || def->is_closed() || def->isa<Var>()) return def;
-    if (auto app = def->isa<App>(); app && target_.prev_mem(app) && !owned_.contains(app))
-        def->blame("{} backend: instruction `{}` is not available here", target_.name(), def).bail();
-    return Rewriter::rewrite(def);
+    if (auto app = def->isa<App>(); app && target().prev_mem(app) && !owned_.contains(app)) unavailable(def);
+    return BlockRewriter::rewrite(def);
 }
 
 const Def* Closer::jump(const App* term, fe::Vector<Lam*>& nested) {
@@ -129,7 +109,7 @@ const Def* Closer::jump(const App* term, fe::Vector<Lam*>& nested) {
 
 DefVec Closer::args(Lam* bb, const App* term) {
     auto res         = DefVec();
-    const auto& used = live_.block(bb)->live_in;
+    const auto& used = live().block(bb)->live_in;
     for (auto e : sigs_.find(bb)->second)
         if (auto a = part(bb->var(), term->arg(), e))
             res.emplace_back(rewrite(a));
@@ -142,10 +122,10 @@ DefVec Closer::args(Lam* bb, const App* term) {
 
 } // namespace
 
-void Close::visit(Lam* fun) {
+Lam* Close::visit(Lam* fun) {
     const auto& t      = target();
-    auto& w            = world();
-    auto live          = Liveness(*this, fun, true);
+    auto& w            = old_world();
+    auto live          = Liveness(t, fun, true);
     const auto& blocks = live.blocks();
 
     auto jumps = LamMap<size_t>();
@@ -198,11 +178,10 @@ void Close::visit(Lam* fun) {
         auto params = DefVec(n, [&](size_t i) { return lam->var(n, i); });
         auto parts  = DefVec();
         for (auto x : params)
-            flatten(x, parts);
-        auto extra = DefVec(vs->begin(), vs->end());
-        std::ranges::sort(extra, {}, &Def::gid);
+            Prod::flatten(parts, x, [&](const Def* d) { return t.num_values(d) > 1; });
+        auto extra = live.sorted(*vs);
         for (auto v : extra)
-            if (auto c = t.cls(v); c != Target::Gpr && c != Target::Fpr)
+            if (auto c = t.cls(v); c == Target::Flags || c == Target::Stack)
                 lam->blame("{} backend: `{}` of class {} would become a parameter of `{}`", t.name(), v, size_t(c), lam)
                     .bail();
 
@@ -220,11 +199,17 @@ void Close::visit(Lam* fun) {
         lams[lam] = new_lam;
     }
 
-    // The block a forwarding return continuation is nested in rewrites it, so its closed version reads it first.
-    for (auto k : forwards | std::views::reverse)
-        Closer(live, fun, sigs, lams).run(k);
+    auto closer = Closer(live, fun, sigs, lams);
     for (const auto& b : blocks)
-        if (!nested.contains(b.lam)) Closer(live, fun, sigs, lams).run(b.lam);
+        if (!lams.contains(b.lam)) closer.renew(b.lam);
+    for (auto k : forwards)
+        closer.renew(k);
+
+    for (auto k : forwards)
+        closer.run(k);
+    for (const auto& b : blocks)
+        if (!nested.contains(b.lam)) closer.run(b.lam);
+    return closer.fun();
 }
 
 } // namespace mim::plug::mach

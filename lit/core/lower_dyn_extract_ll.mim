@@ -17,7 +17,7 @@ extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.P
     ret x = sel $ ((30I32, 2I64), 0₂);
     ret y = sel $ ((1I32, 2I64), 1₂);
     ret t = upd $ ((0I32, 0I64), 0₂, 10I32);
-    return (m, x + core.conv.u i32 y + t#0₂);
+    return (m, x + core.conv.u 0 i32 y + t#0₂);
 
 // CHECK-DAG: define [1 x i64] @sel(
 // CHECK-DAG: define {{.*}} @upd({{.*}}, [1 x i64] %{{[a-z_0-9]+}})

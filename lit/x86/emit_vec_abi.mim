@@ -1,0 +1,35 @@
+// REQUIRES: x86_64-linux
+// Not in the k sweep (`output=` instead of `o=`): its calls pass more arguments than a small `k` has registers.
+// RUN: %mim %s -p x86 -X x86:output=%t.s
+// RUN: %FileCheck %s < %t.s
+// RUN: clang %t.s %S/emit_vec_abi_aux.c -fno-stack-protector -o %t
+// RUN: %t
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+plugin x86;
+
+use math.ops.none;
+
+let add = math.arith.add math.mode.none;
+let sub = math.arith.sub math.mode.none;
+let mul = math.arith.mul math.mode.none;
+
+/// Vectors that C passes by value, in two XMM registers or one, as the operands of packed instructions.
+extern fun add_f4 (m: mem.M 0, v w: «4; math.F32»): [mem.M 0, «4; math.F32»] = return (m, vec.zip add (v, w));
+extern fun mul_d2 (m: mem.M 0, v w: «2; math.F64»): [mem.M 0, «2; math.F64»] = return (m, vec.zip mul (v, w));
+
+extern fun c_sub4 [mem.M 0, «4; math.F32», «4; math.F32»]: [mem.M 0, «4; math.F32»];
+
+/// A broadcast and a vector built from lanes go to C; its result is squared lane-wise and summed.
+extern fun call_c4 (m: mem.M 0, x: math.F32): [mem.M 0, math.F32] =
+    ret (m, r) = c_sub4 $ (m, ‹4; x›, (x, 1.0:math.F32, 2.0:math.F32, 3.0:math.F32));
+    let s      = vec.zip mul (r, r);
+    return (m, s#0_4 + s#1_4 + s#2_4 + s#3_4);
+
+// CHECK-DAG: addps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: mulpd %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: mulps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: unpcklps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: movlhps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}

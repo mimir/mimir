@@ -1,0 +1,47 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: %FileCheck %s < %t.s
+// RUN: clang %t.s -o %t
+// RUN: %t ; test $? -eq 26
+// RUN: %t 1 ; test $? -eq 56
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+plugin x86;
+
+use math.ops.none;
+
+let add = math.arith.add math.mode.none;
+let mul = math.arith.mul math.mode.none;
+
+extern fun g (m: mem.M 0, x: math.F32): [mem.M 0, math.F32] = return (m, x + x);
+
+/// Vectors built from lanes and broadcasts go through memory and are read back lane by lane.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x      = math.conv.s2f math.f32 argc;
+    let y      = math.conv.s2f math.f64 argc;
+    ret (m, p) = mem.mslot («4; math.F32», 0) $ (m, 16);
+    ret (m, r) = mem.mslot («2; math.F64», 0) $ (m, 16);
+    let v      = (x, x * 2.0:math.F32, x * 3.0:math.F32, x * 4.0:math.F32);
+    let w      = ‹4; x + 1.0:math.F32›;
+    let d      = (y, y * 3.0:math.F64);
+    let e      = ‹2; y + 1.0:math.F64›;
+    let m      = mem.store (m, p, vec.zip add (v, w));
+    let m      = mem.store (m, r, vec.zip mul (d, e));
+    ret (m, z) = g $ (m, x);
+    let (m, a) = mem.load (m, p);
+    let (m, b) = mem.load (m, r);
+    let sf     = math.conv.f2s i32 (a#0_4 + a#1_4 + a#2_4 + a#3_4 + z - z);
+    let sd     = math.conv.f2s i32 (b#0_2 + b#1_2);
+    return (m, core.wrap.add 0 (sf, sd));
+
+// CHECK-DAG: unpcklps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: movlhps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: unpcklpd %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: pshufd $0, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: pshufd $68, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: pshufd $1, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: pshufd $2, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: pshufd $3, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: pshufd $238, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}

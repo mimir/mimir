@@ -2,11 +2,11 @@
 
 #include <fe/bitset.h>
 
-#include "mim/phase.h"
+#include <mim/phase.h>
 
-#include "mim/util/gid.h"
+#include <mim/util/gid.h>
 
-namespace mim {
+namespace mim::plug::mem::phase {
 
 /// Scalarization (= argument simplification):
 /// ```
@@ -19,9 +19,17 @@ namespace mim {
 /// It is type-directed: an immutable `Cn` is flattened along with all its Lam%s and App%s, even escaping ones.
 /// A flattened value is coerce()d where it meets an unflattened shape, e.g. an Axm's signature.
 /// An Axm handed a bare function (`autodiff.ad f`) is instantiated with the old shape, as its type may rely on it.
-/// A Pi is pinned where a coercion would be observable:
-/// * a `Cn` an interface Lam's signature reaches through a type coerce() cannot take apart (`mem.Ptr0 K`), or
-/// * a parameter indexed non-constantly - only this parameter is kept.
+/// A Pi is pinned where a coercion would be observable or costly:
+/// * a `Cn` an interface Lam's signature reaches through a type coerce() cannot take apart (`mem.Ptr0 K`),
+/// * a parameter indexed non-constantly - only this parameter is kept, or
+/// * an `«n; T»` parameter that an Axm consumes whole, like `vec.zip` or `mem.store`, so that a loop-carried vector
+/// stays one value, or
+/// * a parameter passed to a kept one.
+///
+/// Passing a parameter around a loop pins nothing by itself.
+///
+/// An extern that takes a memory token calls or is called from C: its signature only loses the one peel that puts the
+/// token flat. The decision is per Lam for a Lam whose every use is a call or a jump, and per Pi for all others.
 ///
 /// Each run flattens one level; the fixed-point pipeline repeats it.
 /// Flags::scalarize_threshold bounds which Arr%s are expanded.
@@ -34,20 +42,34 @@ private:
             : mim::Analysis(world, "Scalarize::Analysis") {}
 
         /// The parameters of @p type to flatten one level; empty means leave it untouched.
-        fe::Bitset plan(const Def* type) const;
+        fe::Bitset plan(const Def* type) const { return plan(type, type); }
+        /// The parameters of @p lam to flatten one level, decided for @p lam alone if it is known.
+        fe::Bitset plan(Lam* lam) const { return plan(lam->type(), key(lam)); }
 
     private:
+        fe::Bitset plan(const Def* type, const Def* key) const;
+        /// What a keep of @p lam's parameters applies to: @p lam itself if all its uses are calls or jumps, else its
+        /// Pi, which every unknown Lam of this type shares.
+        const Def* key(Lam* lam) const {
+            return lam->is_rewritable() && !unknown_.contains(lam) ? static_cast<const Def*>(lam) : lam->type();
+        }
+
+        void prepare() final;
+        void unknown(Lam* lam) final { unknown_.emplace(lam); }
         const Def* rewrite_mut_Lam(Lam*) final;
+        const Def* rewrite_imm_App(const App*) final;
         const Def* rewrite_imm_Extract(const Extract*) final;
         const Def* rewrite_imm_Insert(const Insert*) final;
 
         /// Keeps @p tuple whole unless the outermost part of @p idx is constant.
         void keep_indexed(const Def* tuple, const Def* idx);
-        /// Keeps the parameters @p mask of @p pi whole.
-        void keep(const Pi* pi, const fe::Bitset& mask);
+        /// Keeps each `«n; T»` parameter whole that @p arg, a component of an Axm's argument, passes on as a whole.
+        void keep_whole(const Def* arg);
+        /// Keeps the parameters @p mask of @p key, a known Lam or a Pi, whole.
+        void keep(const Def* key, const fe::Bitset& mask);
         /// Keeps @p def whole if it is a Lam's Var or one of its parameters.
         void keep_var(const Def* def);
-        bool kept(const Pi* pi, size_t dom) const; ///< Is parameter @p dom of @p pi kept whole?
+        bool kept(const Def* key, size_t dom) const; ///< Is parameter @p dom of @p key kept whole?
         /// Does coerce() see through @p type, i.e. split it or η-wrap it?
         /// The shape of whatever lies below any other type must be kept.
         static bool transparent(const Def* type) { return type->isa<Pi>() || splittable(type); }
@@ -55,10 +77,17 @@ private:
         void keep_opaque(DefSet& structural, DefSet& opaque, const Def* type);
         /// Keeps every `Cn` in the immutable subgraph of @p def whole.
         void keep_cns(DefSet& visited, const Def* def);
+        /// Keeps every `Cn` in the immutable subgraph of @p def whole, except for a parameter that one peel turns into
+        /// a flat memory token, like the parameter list `[mem.M 0, …]` of a `fun`.
+        void keep_abi(DefSet& visited, const Def* def);
+        /// Does @p type start with a memory token, possibly after one peel?
+        static bool has_mem(const Def* type, bool peel);
 
         /// Not in lattice(), as its map() of the Pi would break type arguments like `mem.slot (H, 0)`.
-        GIDMap<const Pi*, fe::Bitset> keeps_;
-        LamSet interfaces_; ///< Interface Lam%s whose signature keep_opaque() has seen.
+        GIDMap<const Def*, fe::Bitset> keeps_;
+        LamSet interfaces_;        ///< Interface Lam%s whose signature keep_opaque() has seen.
+        LamSet unknown_;           ///< Lam%s with a use other than as a callee.
+        const Def* mem_ = nullptr; ///< `core.M`, if loaded.
     };
 
 public:
@@ -95,4 +124,4 @@ private:
     Keep keep_{*this};
 };
 
-} // namespace mim
+} // namespace mim::plug::mem::phase

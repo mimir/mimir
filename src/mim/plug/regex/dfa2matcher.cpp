@@ -55,8 +55,8 @@ DFAMap<Ranges> transitions_to_ranges(World& w, const DFANode* state) {
 
 const Def* match_range(const Def* c, nat_t lo, nat_t hi) {
     World& w   = c->world();
-    auto above = w.call(core::icmp::uge, Defs{c, w.lit_i8(lo)});
-    auto below = w.call(core::icmp::ule, Defs{c, w.lit_i8(hi)});
+    auto above = w.call(core::icmp::uge, Defs{c, w.lit_i8(u8(lo))});
+    auto below = w.call(core::icmp::ule, Defs{c, w.lit_i8(u8(hi))});
     return w.call(core::bit2::and_, core::Mode::none, Defs{above, below});
 }
 
@@ -137,7 +137,7 @@ extern "C" const Def* dfa2matcher(World& w, const DFA& dfa, const Def* n) {
         lam->app(false, w.select(is_end, exiting(state), not_end), {mem, i});
 
         auto [mem2, j] = not_end->vars<2>();
-        auto lea       = w.call<mem::lea>(Defs{string, w.call(core::conv::u, n, j)});
+        auto lea       = w.call<mem::lea>(Defs{string, w.call(core::conv::u, core::Mode::nuw, n, j)});
         auto [mem3, c] = w.call<mem::load>(Defs{mem2, lea})->projs<2>();
         auto new_i     = w.call(core::wrap::add, core::Mode::nsuw, Defs{j, one});
 

@@ -1,0 +1,33 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p x86 -X x86:k=4 -X x86:output=%t.s
+// RUN: %FileCheck %s %asmdefs < %t.s
+// RUN: clang %t.s -o %t
+// RUN: %t ; test $? -eq 20
+// RUN: %t 1 ; test $? -eq 231
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+/// Seven values live around the loop, so at `k = 4` most of them become memory φs, which the leaf keeps in the red zone.
+extern fun sum (m: mem.M 0, n: I32): [mem.M 0, I32] =
+    loop (m, 0I32, 1I32, 2I32, 3I32, 4I32, 5I32, 6I32)
+    where
+        con loop (m: mem.M 0, i a b c d e f: I32) =
+            (exit, body)#(i < n) m
+            where
+                con body (m: mem.M 0) = loop (m, i + 1I32, b + i, c * 3I32, d + a, e - b, f + c, a + f);
+                con exit (m: mem.M 0) = return (m, core.bit2.xor 0 (a + b + c + d, e + f));
+            end
+    end;
+
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    ret (m, r) = sum $ (m, argc + 5I32);
+    return (m, core.bit2.and 0 (r, 255I32));
+
+// CHECK: {{^}}[[SYM]]sum:
+// CHECK: movq ${{[0-9]+}}, -{{[0-9]+}}(%rsp)
+// A copy between slots goes through `rax`, which a slot keeps meanwhile, so nothing moves `rsp`.
+// CHECK-NOT: {{push|pop|subq|addq .*%rsp|leaq .*%rsp$}}
+// CHECK: {{^}}[[SYM]]main:

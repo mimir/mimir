@@ -2,6 +2,7 @@
 
 #include <sstream>
 #include <string>
+#include <string_view>
 
 #include <fe/cli.h>
 #include <fe/sys.h>
@@ -33,9 +34,12 @@ struct Opts {
     bool no_opt = false;
 };
 
-void emit_help(fe::Cli& cli, Driver& driver, const std::vector<std::string>& plugins, bool md) {
+int emit_help(fe::Cli& cli, Driver& driver, const std::vector<std::string>& plugins, bool md) {
     for (auto&& plugin : plugins) // a plugin declares its `-X` arguments in its shared library
         driver.load(plugin);
+
+    auto has_error = EXIT_SUCCESS;
+    if (driver.error().report() != 0) has_error = EXIT_FAILURE;
 
     if (!driver.known_args().empty()) {
         cli.section(md ? "Plugin Arguments {#xargs}" : "Plugin Arguments");
@@ -66,6 +70,7 @@ void emit_help(fe::Cli& cli, Driver& driver, const std::vector<std::string>& plu
         cli.markdown(std::cout);
     else
         std::cout << cli;
+    return has_error;
 }
 
 void emit_profile(Driver& driver, std::ostream& os) {
@@ -152,6 +157,7 @@ int compile(Driver& driver, Opts& opts) {
 } // namespace
 
 int main(int argc, char** argv) {
+    fe::sys::headless();
     fe::term::resolve_mode(); // colors in std::format-ed output depend on Auto being resolved up front
     Driver driver;            // outlives the handlers below: an Error's Locs point into its SrcMap
 
@@ -170,7 +176,7 @@ int main(int argc, char** argv) {
         std::vector<uint32_t> breakpoints, watchpoints;
 #endif
 
-        auto loc_style = [&](const std::string& t) -> std::string {
+        auto loc_style = [&](std::string_view t) -> std::string {
             // clang-format off
             if      (t == "full"  ) diag.loc_style = fe::Loc::Style::Full;
             else if (t == "rowcol") diag.loc_style = fe::Loc::Style::RowCol;
@@ -181,7 +187,7 @@ int main(int argc, char** argv) {
             return {};
         };
 
-        auto profile = [&](const std::string& t) -> std::string {
+        auto profile = [&](std::string_view t) -> std::string {
             // clang-format off
             if      (t == "summary") flags.profile = Flags::Profile::Summary;
             else if (t == "tree"   ) flags.profile = Flags::Profile::Tree;
@@ -219,12 +225,11 @@ int main(int argc, char** argv) {
             .opt(opts.outs[PY].name()      , "file"      , ""  , "--output-py"           , "Emits a Python enum to be used to interface with a plugin in Python.")
             .grp("DOT Output")
             .opt(opts.dot.dark             , ""          , ""  , "--dot-dark"            , "Drops the white background of the DOT output and lightens its edges, so that it embeds into a dark backdrop.")
-            .opt(opts.dot.default_filter   , ""          , ""  , "--dot-default-filter"  , "Always shows a lambda's filter in DOT output - even if it is the default one (`ff` for continuations, `tt` for direct-style functions).")
             .opt(opts.dot.follow_types     , ""          , ""  , "--dot-follow-types"    , "Follows type dependencies in DOT output.")
-            .opt(opts.dot.inline_consts    , ""          , ""  , "--dot-inline-consts"   , "Wires up literals, axioms, etc. with normal edges in DOT output instead of detaching them into a separate row; useful for small graphs.")
-            .opt(opts.dot.lean_labels      , ""          , ""  , "--dot-lean-labels"     , "Labels a DOT node `<node_name> <unique_name>` instead of the HTML table; this drops the per-op ports, so an edge no longer docks under the op it stands for.")
-            .opt(opts.dot.no_tooltip       , ""          , ""  , "--dot-no-tooltip"      , "Omits the per-node tooltip from DOT output; it accounts for roughly two fifths of the file.")
-            .opt(opts.dot.show_hidden      , ""          , ""  , "--dot-show-hidden"     , "Renders otherwise-transparent detached edges in DOT output - back-edges from a Var to its binder, shared literals/axioms, and type edges - in a subtle gray.")
+            .opt(opts.dot.lean_labels      , ""          , ""  , "--dot-lean-labels"     , "Labels a DOT node `<node_name> <unique_name>` instead of the HTML table; this drops the per-op cells, so an edge no longer docks under the op it stands for and literals/axioms become nodes of their own.")
+            .opt(opts.dot.no_nest          , ""          , ""  , "--dot-no-nest"         , "Doesn't group DOT nodes into nested clusters, one per mutable, by where the Nest places them; computing the Nest may fail on a broken World.")
+            .opt(opts.dot.no_tooltip       , ""          , ""  , "--dot-no-tooltip"      , "Omits the per-node tooltip from DOT output; it accounts for roughly a third of the file.")
+            .opt(opts.dot.show_hidden      , ""          , ""  , "--dot-show-hidden"     , "Renders otherwise-transparent detached edges in DOT output - back-edges from a Var to its binder, type edges, and with --dot-lean-labels shared literals/axioms - in a subtle gray.")
             .grp("Mim Output")
             .opt(flags.mim_typed_let       , ""          , ""  , "--mim-typed-let"       , "Ascribes the type of each `let`-bound name; it is inferable from the right-hand side and hence elided by default.")
             .grp("Diagnostics")
@@ -307,10 +312,7 @@ int main(int argc, char** argv) {
         for (auto&& path : opts.prefix_paths)
             driver.add_prefix_path(path);
 
-        if (show_help || show_help_md) {
-            emit_help(cli, driver, opts.plugins, show_help_md);
-            return EXIT_SUCCESS;
-        }
+        if (show_help || show_help_md) return emit_help(cli, driver, opts.plugins, show_help_md);
 
         for (auto&& pa : opts.plugin_args) {
             auto pos = pa.find(':');

@@ -92,7 +92,7 @@ inline std::pair<Lam*, const Def*> ds_splice(const Def* arg, const Def* codom, s
 
 /// Converts the raw i64 loop counters @p iters into indices `Idx extents[d]`.
 inline DefVec to_idxs(World& w, Defs extents, Defs iters) {
-    return DefVec(iters.size(), [&](size_t d) { return w.call(core::conv::u, extents[d], iters[d]); });
+    return DefVec(iters.size(), [&](size_t d) { return w.call(core::conv::u, core::Mode::nuw, extents[d], iters[d]); });
 }
 
 /// The raw i64 loop counters @p iters as a buffer index into @p shape, with its literal size-1 axes folded away.
@@ -127,7 +127,7 @@ inline std::pair<DefVec, const Def*> pad_coords(Defs iters, const Def* lo, const
             valid.push_back(v_d);
             idx_i64 = w.select(v_d, in_d, w.lit_i64(0));
         }
-        coords[d] = w.call(core::conv::u, s_in->proj(rn, d), idx_i64);
+        coords[d] = w.call(core::conv::u, core::Mode::nuw, s_in->proj(rn, d), idx_i64);
     }
     if (replicate) return {coords, nullptr};
     auto all_valid = valid.empty() ? w.lit_tt() : valid[0];

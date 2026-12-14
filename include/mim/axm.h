@@ -6,12 +6,18 @@
 
 namespace mim {
 
+class Pi;
+
 class Axm : public Def, public Setters<Axm> {
 private:
     Axm(NormalizeFn, u8 curry, u8 trip, const Def* type, plugin_t, tag_t, sub_t);
 
 public:
     using Setters<Axm>::set;
+
+    /// The innermost Pi of the type of the instruction @p axm, whose domain are its operands.
+    /// @returns `nullptr` if its type is not a Pi.
+    const Pi* innermost_pi() const;
 
     /// @name Normalization
     /// @anchor curry_trip
@@ -92,11 +98,11 @@ public:
         /// @name Axm Name
         /// @see annex_name "Annex Name"
         ///@{
-        auto plugin() const { return axm()->plugin(); } ///< @see Axm::plugin.
-        auto tag() const { return axm()->tag(); }       ///< @see Axm::tag.
-        auto sub() const { return axm()->sub(); }       ///< @see Axm::sub.
-        auto base() const { return axm()->base(); }     ///< @see Axm::base.
-        auto id() const { return Id(axm()->flags()); }  ///< Axm::flags cast to @p Id.
+        auto plugin() const { return axm()->plugin(); }           ///< @see Axm::plugin.
+        auto tag() const { return axm()->tag(); }                 ///< @see Axm::tag.
+        auto sub() const { return axm()->sub(); }                 ///< @see Axm::sub.
+        auto base() const { return axm()->base(); }               ///< @see Axm::base.
+        auto id() const { return Annex::id<Id>(axm()->flags()); } ///< Axm::flags as @p Id.
         ///@}
 
     private:
@@ -123,7 +129,7 @@ public:
     static auto isa(Id id, const Def* def) {
         using D              = std::conditional_t<Curry == 0, typename Axm::IsANode<Id>::type, Def>;
         auto [axm, curry, _] = Axm::get(def);
-        bool cond            = axm && curry == Curry && axm->flags() == (flags_t)id;
+        bool cond            = axm && curry == Curry && axm->flags() == Annex::flags(id);
 
         if constexpr (DynCast) return cond ? IsA<Id, D>(axm, def->as<D>()) : IsA<Id, D>();
         assert(cond && "assumed to be correct axm");
@@ -157,7 +163,6 @@ public:
     static constexpr auto Node      = mim::Node::Axm;
     static constexpr size_t Num_Ops = 0;
 
-private:
     friend class World;
 };
 

@@ -11,36 +11,52 @@ namespace mim::plug::mach {
 /// Memory instructions are rethreaded onto the chain; all others are wrapped in `mach.sched`.
 /// Scheduler::smart picks the continuation of an instruction; a closed one is rematerialized right before each use.
 /// Every use of a memory token outside an instruction receives the end of the chain.
-/// No type changes, so each Nest is rewritten in place.
-class Schedule : public NestPhase<Nest::Place::Late, Lam>, private Rewriter {
+/// A Nest is scheduled in the old World; rewriting its Lams then builds the chain in the new one.
+class Schedule : public RWPhase {
 public:
     Schedule(World& world, flags_t annex, const Target& target)
-        : NestPhase(world, annex, true)
-        , Rewriter(world)
+        : RWPhase(world, annex)
         , target_(target) {}
 
-    using NestPhase::world;
-
 private:
-    void visit(const Nest&) final;
-    const Def* rewrite(const Def*) final;
+    void start() final;
+    std::array<const Def*, 2> rewrite_filter_body(Lam*, Lam*) final;
     const Def* rewrite_imm_App(const App*) final;
-    void thread(Lam*);
-    /// Maps the instructions of @p lam onto the chain that starts at its `i`th Var.
-    void chain(Lam* lam, size_t i);
+    const Def* rewrite_mut_Lam(Lam*) final;
+    void finalize() final;
+
+    /// Schedules @p nest into insns_ and mems_ before any of its Lams is rewritten.
+    void plan(const Nest& nest);
+    /// Returns the index of the `mem.M` Var of @p lam, or `num_vars()` if it has none.
+    /// Rejects a body that cannot hold a chain.
+    size_t mem_index(Lam* lam);
+    /// Rewrites the body @p term of a continuation, which leaves the condition of a branch unscheduled.
+    const Def* rewrite_term(const Def* term);
+    /// Maps the instructions of @p old_lam onto the chain that starts at the `i`th Var of @p new_lam.
+    void chain(Lam* old_lam, Lam* new_lam, size_t i);
 
     /// Places the instructions and memory tokens @p def depends on, stopping at mutables.
     /// @p curr is the continuation of the user of @p def.
     void place(Lam* curr, const Def* def);
 
-    bool is_insn(const Def* def) const { return def->isa<App>() && target_.is_insn(def->as<App>()); }
-    /// An instruction without a place of its own: a fresh copy goes right before each use.
-    bool is_remat(const Def* def) const { return is_insn(def) && (Scheduler::is_remat(def) || target_.is_flags(def)); }
+    /// A condition is one too, except where a branch tests it (see Target::is_cond).
+    bool is_insn(const Def* def) const {
+        auto app = def->isa<App>();
+        return app && (target_.is_insn(app) || target_.is_cond(app));
+    }
+    /// An instruction without a place of its own, such as a condition: a fresh copy goes right before each use.
+    bool is_remat(const Def* def) const {
+        auto app = def->isa<App>();
+        return is_insn(def) && (Scheduler::is_remat(def) || target_.is_cond(app));
+    }
+    /// An instruction that sets the flags goes right before its first user in each continuation that uses it.
+    bool sets_flags(const Def* def) const { return is_insn(def) && target_.cls(def) == Target::Flags; }
 
     const Target& target_;
     Scheduler* scheduler_ = nullptr;
     DefSet placed_;
-    LamSet threaded_;
+    LamMap<size_t> mem_;                         ///< mem_index() of each planned Lam.
+    fe::Vector<std::pair<Lam*, Lam*>> deferred_; ///< Closed Lams whose stubs await their bodies.
     LamMap<DefSet> visited_;
     LamMap<DefVec> insns_; ///< Per continuation in a topological order; a closed instruction once per use.
     LamMap<DefVec> mems_;

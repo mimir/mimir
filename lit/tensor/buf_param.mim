@@ -3,7 +3,7 @@
 // RUN: %FileCheck %s < %{s:stem}.ll
 // RUN: clang -c %{s:stem}.ll -o %t.o -Wno-override-module
 
-// `compile.scalarize` must not split a nominal tensor parameter: the tensor stays one handle.
+// `mem.scalarize` must not split a nominal tensor parameter: the tensor stays one handle.
 // CHECK: define {{.*}} @r0([2 x [3 x [4 x float]]] addrspace(0)* %{{[^,]*}})
 plugin tensor;
 plugin math;

@@ -1,0 +1,50 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 166
+// RUN: %t.ll.exe 1 ; test $? -eq 193
+// RUN: %t.ll.exe 1 2 ; test $? -eq 195
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:o=%t512.s
+// RUN: %FileCheck %s < %t512.s
+// RUN: %if avx2 %{ clang %t.s -o %t %}
+// RUN: %if avx2 %{ %t ; test $? -eq 166 %}
+// RUN: %if avx2 %{ %t 1 2 ; test $? -eq 195 %}
+// RUN: %if avx512 %{ clang %t512.s -o %t512 %}
+// RUN: %if avx512 %{ %t512 ; test $? -eq 166 %}
+// RUN: %if avx512 %{ %t512 1 ; test $? -eq 193 %}
+// RUN: %if avx512 %{ %t512 1 2 ; test $? -eq 195 %}
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+use math.ops.none;
+let lt  = math.cmp.l math.mode.none;
+let add = math.arith.add math.mode.none;
+let sub = math.arith.sub math.mode.none;
+let mul = math.arith.mul math.mode.none;
+let F   = math.F32;
+let D   = math.F64;
+/// On `znver4`, `p` and `q` are `k` masks: `r1` merges into `z`, `r2` zeroes, and `r5` blends.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x    = math.conv.s2f math.f32 argc;
+    let y    = math.conv.s2f math.f64 argc;
+    let z    = (x, 1.0:F, 2.0:F, 3.0:F, 4.0:F, 5.0:F, 6.0:F, 7.0:F, 8.0:F, x, 0.5:F, 1.5:F, 2.5:F, 3.5:F, 7.5:F, 9.0:F);
+    let e    = (y, 2.0:D, 3.0:D, 0.5:D, 1.5:D, y, 2.5:D, 4.0:D);
+    let p    = vec.zip lt (z, ‹16; 3.0:F›);
+    let q    = vec.zip lt (e, ‹8; 2.25:D›);
+    let r1   = vec.select (p, z, vec.zip add (z, ‹16; x›));
+    let r2   = vec.select (p, ‹16; 0.0:F›, vec.zip mul (z, z));
+    let r3   = vec.select (p, vec.zip sub (z, ‹16; 1.0:F›), z);
+    let r4   = vec.select (q, e, vec.zip mul (e, ‹8; y›));
+    let r5   = vec.select (q, e, ‹8; 0.5:D›);
+    let fs   = lm (a b: F): F = a + b;
+    let ds   = lm (a b: D): D = a + b;
+    let sf   = vec.fold.l fs (0.0:F, r1) + vec.fold.l fs (0.0:F, r2) + vec.fold.l fs (0.0:F, r3);
+    let sd   = vec.fold.l ds (0.0:D, r4) + vec.fold.l ds (0.0:D, r5);
+    return (m, math.conv.f2s i32 (math.conv.f2f math.f64 sf + sd));
+
+// CHECK-DAG: vaddps %zmm{{[0-9]+}}, %zmm{{[0-9]+}}, %zmm{{[0-9]+}} {%k{{[1-7]}}}
+// CHECK-DAG: vmulps %zmm{{[0-9]+}}, %zmm{{[0-9]+}}, %zmm{{[0-9]+}} {%k{{[1-7]}}} {z}
+// CHECK-DAG: vmulpd %zmm{{[0-9]+}}, %zmm{{[0-9]+}}, %zmm{{[0-9]+}} {%k{{[1-7]}}}
+// CHECK-DAG: vblendmpd %zmm{{[0-9]+}}, %zmm{{[0-9]+}}, %zmm{{[0-9]+}} {%k{{[1-7]}}}

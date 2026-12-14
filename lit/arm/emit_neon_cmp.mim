@@ -1,0 +1,98 @@
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 0
+// RUN: %t.ll.exe 1 ; test $? -eq 28
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 28 %}
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+use math.ops.none;
+
+/// Each predicate of `math.cmp` on four `f32` and four `f64` lanes, with NaNs in both operands, as a mask of `vec.select`; the exit code counts the wrong masks.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let r = 0I32;
+    let zf   = math.conv.s2f math.f32 (core.wrap.sub 0 (argc, 1I32));
+    let onef = math.conv.s2f math.f32 argc;
+    let nanf = zf / zf;
+    let af   = (onef, 2.0:math.F32, nanf, 4.0:math.F32);
+    let bf   = (2.0:math.F32, 2.0:math.F32, onef, nanf);
+    let wf   = (1.0:math.F32, 2.0:math.F32, 4.0:math.F32, 8.0:math.F32);
+    let s = vec.select (vec.zip (math.cmp.e math.mode.none) (af, bf), ‹4; 0.0:math.F32›, wf);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 2I32)));
+    let s = vec.select (vec.zip (math.cmp.ne math.mode.none) (af, bf), ‹4; 0.0:math.F32›, wf);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 1I32)));
+    let s = vec.select (vec.zip (math.cmp.l math.mode.none) (af, bf), ‹4; 0.0:math.F32›, wf);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 1I32)));
+    let s = vec.select (vec.zip (math.cmp.le math.mode.none) (af, bf), ‹4; 0.0:math.F32›, wf);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 3I32)));
+    let s = vec.select (vec.zip (math.cmp.g math.mode.none) (af, bf), ‹4; 0.0:math.F32›, wf);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 0I32)));
+    let s = vec.select (vec.zip (math.cmp.ge math.mode.none) (af, bf), ‹4; 0.0:math.F32›, wf);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 2I32)));
+    let s = vec.select (vec.zip (math.cmp.o math.mode.none) (af, bf), ‹4; 0.0:math.F32›, wf);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 3I32)));
+    let s = vec.select (vec.zip (math.cmp.u math.mode.none) (af, bf), ‹4; 0.0:math.F32›, wf);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 12I32)));
+    let s = vec.select (vec.zip (math.cmp.ue math.mode.none) (af, bf), ‹4; 0.0:math.F32›, wf);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 14I32)));
+    let s = vec.select (vec.zip (math.cmp.une math.mode.none) (af, bf), ‹4; 0.0:math.F32›, wf);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 13I32)));
+    let s = vec.select (vec.zip (math.cmp.ul math.mode.none) (af, bf), ‹4; 0.0:math.F32›, wf);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 13I32)));
+    let s = vec.select (vec.zip (math.cmp.ule math.mode.none) (af, bf), ‹4; 0.0:math.F32›, wf);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 15I32)));
+    let s = vec.select (vec.zip (math.cmp.ug math.mode.none) (af, bf), ‹4; 0.0:math.F32›, wf);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 12I32)));
+    let s = vec.select (vec.zip (math.cmp.uge math.mode.none) (af, bf), ‹4; 0.0:math.F32›, wf);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 14I32)));
+    let zd   = math.conv.s2f math.f64 (core.wrap.sub 0 (argc, 1I32));
+    let oned = math.conv.s2f math.f64 argc;
+    let nand = zd / zd;
+    let ad   = (oned, 2.0:math.F64, nand, 4.0:math.F64);
+    let bd   = (2.0:math.F64, 2.0:math.F64, oned, nand);
+    let wd   = (1.0:math.F64, 2.0:math.F64, 4.0:math.F64, 8.0:math.F64);
+    let s = vec.select (vec.zip (math.cmp.e math.mode.none) (ad, bd), ‹4; 0.0:math.F64›, wd);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 2I32)));
+    let s = vec.select (vec.zip (math.cmp.ne math.mode.none) (ad, bd), ‹4; 0.0:math.F64›, wd);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 1I32)));
+    let s = vec.select (vec.zip (math.cmp.l math.mode.none) (ad, bd), ‹4; 0.0:math.F64›, wd);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 1I32)));
+    let s = vec.select (vec.zip (math.cmp.le math.mode.none) (ad, bd), ‹4; 0.0:math.F64›, wd);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 3I32)));
+    let s = vec.select (vec.zip (math.cmp.g math.mode.none) (ad, bd), ‹4; 0.0:math.F64›, wd);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 0I32)));
+    let s = vec.select (vec.zip (math.cmp.ge math.mode.none) (ad, bd), ‹4; 0.0:math.F64›, wd);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 2I32)));
+    let s = vec.select (vec.zip (math.cmp.o math.mode.none) (ad, bd), ‹4; 0.0:math.F64›, wd);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 3I32)));
+    let s = vec.select (vec.zip (math.cmp.u math.mode.none) (ad, bd), ‹4; 0.0:math.F64›, wd);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 12I32)));
+    let s = vec.select (vec.zip (math.cmp.ue math.mode.none) (ad, bd), ‹4; 0.0:math.F64›, wd);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 14I32)));
+    let s = vec.select (vec.zip (math.cmp.une math.mode.none) (ad, bd), ‹4; 0.0:math.F64›, wd);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 13I32)));
+    let s = vec.select (vec.zip (math.cmp.ul math.mode.none) (ad, bd), ‹4; 0.0:math.F64›, wd);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 13I32)));
+    let s = vec.select (vec.zip (math.cmp.ule math.mode.none) (ad, bd), ‹4; 0.0:math.F64›, wd);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 15I32)));
+    let s = vec.select (vec.zip (math.cmp.ug math.mode.none) (ad, bd), ‹4; 0.0:math.F64›, wd);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 12I32)));
+    let s = vec.select (vec.zip (math.cmp.uge math.mode.none) (ad, bd), ‹4; 0.0:math.F64›, wd);
+    let r = core.wrap.add 0 (r, (0I32, 1I32)#(core.icmp.ne (math.conv.f2s i32 (s#0_4 + s#1_4 + s#2_4 + s#3_4), 14I32)));
+    return (m, r);
+
+// CHECK: [[SYM]]main:
+// CHECK-DAG: fcmeq v{{[0-9]+}}.4s, v{{[0-9]+}}.4s, v{{[0-9]+}}.4s
+// CHECK-DAG: fcmgt v{{[0-9]+}}.4s, v{{[0-9]+}}.4s, v{{[0-9]+}}.4s
+// CHECK-DAG: fcmge v{{[0-9]+}}.4s, v{{[0-9]+}}.4s, v{{[0-9]+}}.4s
+// CHECK-DAG: fcmeq v{{[0-9]+}}.2d, v{{[0-9]+}}.2d, v{{[0-9]+}}.2d
+// CHECK-DAG: fcmgt v{{[0-9]+}}.2d, v{{[0-9]+}}.2d, v{{[0-9]+}}.2d
+// CHECK-DAG: fcmge v{{[0-9]+}}.2d, v{{[0-9]+}}.2d, v{{[0-9]+}}.2d
+// CHECK-DAG: orr v{{[0-9]+}}.16b, v{{[0-9]+}}.16b, v{{[0-9]+}}.16b
+// CHECK-DAG: bsl v{{[0-9]+}}.16b, v{{[0-9]+}}.16b, v{{[0-9]+}}.16b

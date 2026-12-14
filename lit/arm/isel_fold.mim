@@ -20,7 +20,7 @@ extern con nand (m: mem.M 0, a b: I32, return: Cn [mem.M 0, I32]) =
 // CHECK: madd {{w[0-9]+}}, {{w[0-9]+}}, {{w[0-9]+}}, {{w[0-9]+}}
 // CHECK: .globl [[SYM]]nand
 // CHECK: and [[X:w[0-9]+]], {{w[0-9]+}}, {{w[0-9]+}}
-// CHECK: eor {{w[0-9]+}}, [[X]], {{w[0-9]+}}
+// CHECK-NEXT: mvn {{w[0-9]+}}, [[X]]
 // CHECK: .globl [[SYM]]shared
 // CHECK: mul [[P:w[0-9]+]]
 // CHECK-NOT: madd

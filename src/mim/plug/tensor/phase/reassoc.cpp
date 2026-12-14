@@ -206,14 +206,14 @@ std::optional<std::pair<fe::Vector<u64>, Poly>> matrix_chain_order(fe::View<Leaf
 
 void Reassoc::start() {
     if (auto n = driver().arg_nat("tensor", "reassoc-max")) {
-        max_dispatch_ = *n;
+        max_dispatch_ = u64(*n);
         log().d("dispatch chains of up to {} matrices", *n);
         if (*n > Loud_max_dispatch)
             log().w("`-X tensor:reassoc-max={}` enumerates up to Catalan({}) bracketings", *n, *n - 1);
     }
 
     // Ask `tensor.vec_width`, so that the cost model charges the lanes the schedules actually use.
-    if (auto n = Lit::isa(old_world().call<tensor::vec_width>(old_world().lit_nat(Default_vec)))) vec_ = *n;
+    if (auto n = Lit::isa<u64>(old_world().call<tensor::vec_width>(old_world().lit_nat(Default_vec)))) vec_ = *n;
     log().d("charge the vector loop in units of {} lanes", vec_);
 
     // flatten() may only pull a product apart where doing so cannot leave it materialized for another

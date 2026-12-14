@@ -89,8 +89,8 @@ jobs:
                 -DMIM_FILECHECK=${{github.workspace}}/bin/FileCheck-x86_64-win.exe
 
       # Deliberately after Configure: moving it earlier would let `find_program(NAMES clang)` in
-      # cmake/Mim.cmake succeed and switch MIM_BUILD_LL_RUNTIME on for Windows, which is a behaviour
-      # change, not a cleanup. lit still needs clang on PATH at test time.
+      # cmake/Mim.cmake pick this clang for the `ll` runtime wrappers instead of vcvars' one, which is
+      # a behaviour change, not a cleanup. lit only needs a recent clang on PATH at test time.
       # KyleMayes/install-llvm-action stopped at 21.1.8, so use LLVM's own installer.
       - name: Install LLVM and Clang
         shell: pwsh
@@ -102,6 +102,7 @@ jobs:
           Start-Process "$env:RUNNER_TEMP\llvm.exe" -ArgumentList '/S', "/D=$dir" -Wait
           & "$dir\bin\clang.exe" --version
           "$dir\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          "LLVM_BIN=$dir\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       - name: Build
         shell: cmd
@@ -113,5 +114,8 @@ jobs:
         shell: cmd
         run: |
           call "%VCVARS%"
+          rem vcvars prepends VS's clang 19, whose LLVM predates llvm.minimumnum, so the lit legs link with a stale clang unless the pinned one wins again.
+          set PATH=%LLVM_BIN%;%PATH%
           set PATH=${{github.workspace}}/bin;%PATH%
+          clang --version
           cmake --build --preset ${{matrix.preset}} -v --target test-all

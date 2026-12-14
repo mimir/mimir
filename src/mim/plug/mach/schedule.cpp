@@ -7,50 +7,44 @@ void Schedule::place(Lam* curr, const Def* def) {
 
     auto insn  = is_insn(def);
     auto remat = is_remat(def);
-    if (!remat && !(insn ? placed_ : visited_[curr]).emplace(def).second) return;
+    auto local = sets_flags(def);
+    if (!remat && !(insn && !local ? placed_ : visited_[curr]).emplace(def).second) return;
     if (target_.is_mem(def)) mems_[scheduler_->early(def)->mut()->as<Lam>()].emplace_back(def);
-    if (auto node = insn && !remat ? scheduler_->smart(curr, def) : nullptr) curr = node->mut()->as<Lam>();
+    if (auto node = insn && !remat && !local ? scheduler_->smart(curr, def) : nullptr) curr = node->mut()->as<Lam>();
 
     auto ops = DefVec(def->ops().begin(), def->ops().end());
     // A terminator branches on its condition last.
-    if (auto app = def->isa<App>(); app && def == curr->body()) ops = {app->arg(), app->callee()};
+    if (auto app = def->isa<App>(); app && def == curr->body()) {
+        ops = {app->arg(), app->callee()};
+        if (auto cond = target_.isa_cond(app->callee()))
+            ops = {app->arg(), app->callee()->as<Extract>()->tuple(), cond->arg()};
+    }
+    auto last = [&](const Def* op) { return is_remat(op) || sets_flags(op); };
     for (auto op : ops)
-        if (!is_remat(op)) place(curr, op);
-    // Last, so that nothing separates a rematerialized operand from its user.
+        if (!last(op)) place(curr, op);
+    // Last, so that nothing separates a rematerialized operand or the flags from their user.
     for (auto op : ops)
-        if (is_remat(op)) place(curr, op);
+        if (last(op)) place(curr, op);
     if (insn) insns_[curr].emplace_back(def);
 }
 
-void Schedule::visit(const Nest& nest) {
+void Schedule::start() {
+    old_world().for_each<Lam>(true, [&](Lam* lam) { plan(Nest(lam, Nest::Place::Late)); });
+    RWPhase::start();
+}
+
+void Schedule::plan(const Nest& nest) {
     auto scheduler = Scheduler(nest);
     scheduler_     = &scheduler;
-    reset();
-    placed_.clear(), threaded_.clear(), visited_.clear(), insns_.clear(), mems_.clear();
+    placed_.clear(), visited_.clear();
 
     for (auto mut : nest.muts())
-        if (auto lam = mut->isa<Lam>(); lam && lam->is_set()) place(lam, lam->body());
-    rewrite(root());
+        if (auto lam = mut->isa<Lam>(); lam && lam->is_set() && mem_.emplace(lam, mem_index(lam)).second)
+            place(lam, lam->body());
+    scheduler_ = nullptr;
 }
 
-const Def* Schedule::rewrite(const Def* old_def) {
-    if (auto mut = old_def->isa_mut()) {
-        if (auto lam = mut->isa<Lam>(); lam && lam->is_set() && nest()[lam] && threaded_.emplace(lam).second)
-            thread(lam);
-        return mut;
-    }
-    return Rewriter::rewrite(old_def);
-}
-
-const Def* Schedule::rewrite_imm_App(const App* app) {
-    // thread() maps every instruction it places, so this one escaped all schedules.
-    if (is_insn(app))
-        app->blame("{} backend: instruction `{}` is not on the `mem.M` chain of a continuation", target_.name(), app)
-            .bail();
-    return Rewriter::rewrite_imm_App(app);
-}
-
-void Schedule::thread(Lam* lam) {
+size_t Schedule::mem_index(Lam* lam) {
     auto n = lam->num_vars();
     auto i = n;
     for (size_t j = 0; j != n && i == n; ++j)
@@ -66,26 +60,68 @@ void Schedule::thread(Lam* lam) {
     if (i != n && !lam->body()->isa<App>())
         lam->blame("{} backend: the body of continuation `{}` is no jump: `{}`", target_.name(), lam, lam->body())
             .bail();
-
-    auto _ = scoped(Vars(lam->has_var()), Vars(lam->has_var()));
-    if (i != n) chain(lam, i);
-    auto filter = rewrite(lam->filter());
-    auto body   = rewrite(lam->body());
-    lam->unset()->set(filter, body);
+    return i;
 }
 
-void Schedule::chain(Lam* lam, size_t i) {
-    auto& w    = world();
-    auto n     = lam->num_vars();
-    auto m     = lam->var(n, i);
-    auto order = std::move(insns_[lam]);
-    auto mems  = std::move(mems_[lam]);
+const Def* Schedule::rewrite_imm_App(const App* app) {
+    // chain() maps every instruction it places, so this one escaped all schedules.
+    if (is_insn(app))
+        app->blame("{} backend: instruction `{}` is not on the `mem.M` chain of a continuation", target_.name(), app)
+            .bail();
+    return RWPhase::rewrite_imm_App(app);
+}
 
-    // Instructions hoisted into lam come after the condition of its branch, so the branch gets a fresh one at the end.
-    if (auto ex = lam->body()->as<App>()->callee()->isa<Extract>(); ex && is_remat(ex->index())) {
-        auto cc = ex->index()->as<App>();
-        if (is_remat(cc->arg())) order.emplace_back(cc->arg());
-        order.emplace_back(cc);
+const Def* Schedule::rewrite_mut_Lam(Lam* old_lam) {
+    if (!old_lam->is_closed() || !old_lam->is_set()) return RWPhase::rewrite_mut_Lam(old_lam);
+
+    // A closed Lam must not see the scopes of the Lam that references it, so it is rewritten from the root scope.
+    auto new_lam = new_world().mut_lam(rewrite(old_lam->type())->as<Pi>());
+    deferred_.emplace_back(old_lam, new_lam);
+    return map(old_lam, new_lam);
+}
+
+void Schedule::finalize() {
+    while (!deferred_.empty()) {
+        auto [old_lam, new_lam] = deferred_.back();
+        deferred_.pop_back();
+        RWPhase::rewrite_stub(old_lam, new_lam);
+    }
+}
+
+std::array<const Def*, 2> Schedule::rewrite_filter_body(Lam* old_lam, Lam* new_lam) {
+    auto i = fe::lookup(mem_, old_lam);
+    if (!i || *i == old_lam->num_vars()) return RWPhase::rewrite_filter_body(old_lam, new_lam);
+
+    auto _ = scoped(Vars(old_lam->var()->as<Var>()), Vars(new_lam->var()->as<Var>()));
+    chain(old_lam, new_lam, *i);
+    return {rewrite(old_lam->filter()), rewrite_term(old_lam->body())};
+}
+
+const Def* Schedule::rewrite_term(const Def* term) {
+    auto app  = term->isa<App>();
+    auto cond = app ? target_.isa_cond(app->callee()) : nullptr;
+    if (!cond) return rewrite(term);
+    auto& w    = new_world();
+    auto ex    = app->callee()->as<Extract>();
+    auto index = w.app(rewrite(cond->callee()), rewrite(cond->arg()));
+    return w.app(w.extract(rewrite(ex->tuple()), index), rewrite(app->arg()));
+}
+
+void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
+    auto& w    = new_world();
+    auto n     = old_lam->num_vars();
+    auto m     = new_lam->var(n, i)->set(old_lam->var(n, i)->dbg_key());
+    auto order = std::move(insns_[old_lam]);
+    auto mems  = std::move(mems_[old_lam]);
+
+    // The flags of the branch go after the instructions hoisted into lam, so the CPU fuses them with the branch.
+    if (auto cond = target_.isa_cond(old_lam->body()->as<App>()->callee())) {
+        auto fl = cond->arg();
+        if (sets_flags(fl) && !order.empty() && order.back() != fl) {
+            auto reads = [&](const Def* d) { return std::ranges::contains(target_.operands(d->as<App>()), fl); };
+            if (!std::ranges::any_of(order, reads)) std::erase(order, fl);
+            order.emplace_back(fl);
+        }
     }
 
     for (auto old_def : order) {
@@ -118,7 +154,8 @@ void Schedule::chain(Lam* lam, size_t i) {
     for (auto old_mem : mems)
         map(old_mem, m);
     // The whole Var may be passed on, so it must carry the end of the chain as well.
-    if (n > 1) map(lam->var(), w.tuple(DefVec(n, [&](size_t j) { return j == i ? m : lam->var(n, j); })));
+    if (n > 1)
+        map(old_lam->var(), w.tuple(DefVec(n, [&](size_t j) { return j == i ? m : rewrite(old_lam->var(n, j)); })));
 }
 
 } // namespace mim::plug::mach

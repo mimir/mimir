@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bit>
 #include <optional>
 #include <span>
 
@@ -7,6 +8,7 @@
 
 #include <mim/driver.h>
 #include <mim/phase.h>
+#include <mim/use.h>
 
 #include "mim/plug/mach/rule_table.h"
 #include "mim/plug/mach/target.h"
@@ -44,8 +46,9 @@ struct Alt {
     const rules::Rewrite* rule = nullptr; ///< `nullptr` for an inner alternative, whose id is its index plus one.
     fe::Vector<Demand> demands;
     fe::Vector<Cover> covers;
-    DefVec metas;   ///< What the meta variables of its rule match.
-    u32 copies = 0; ///< The operands its two-address instructions overwrite although something else uses them.
+    DefVec metas;      ///< What the meta variables of its rule match.
+    u32 copies    = 0; ///< The operands its two-address instructions overwrite although something else uses them.
+    u32 copy_cost = 0; ///< The summed Target::copy_cost of their copies.
 };
 
 using Alts = fe::Vector<Alt>;
@@ -92,15 +95,21 @@ private:
     Ty leaf_ty(const Def* def) const;
     pbqp::Cost leaf(const Def* def, Want want) const { return conv(leaf_ty(def), want); }
     bool literal(const Def* def, Want want) const {
-        return Lit::isa(def) && (want == Want::Sh || target_.fits_imm(def));
+        if (!Lit::isa(def)) return false;
+        if (want == Want::Log2) return std::has_single_bit(Lit::as<u64>(def));
+        if (want == Want::Mask) return target_.fits_mask(def);
+        return want == Want::Sh || target_.fits_imm(def);
     }
     Want resolve(const Def* def, Want want) const;
+    /// Is @p type a vector of several lanes in one register?
+    bool is_lanes(const Def* type) const { return num_lanes(type) > 1 && target_.is_vec(type); }
     ///@}
 
     /// @name For Rules
     ///@{
-    size_t uses(const Def* def) const {
-        auto n = fe::lookup(uses_, def);
+    size_t uses(const Def* def) const { return uses_.num_uses(def); }
+    size_t operands(const Def* def) const {
+        auto n = fe::lookup(operands_, def);
         return n ? *n : 0;
     }
     /// Does overwriting @p def cost a copy, since something else uses it?
@@ -115,8 +124,6 @@ private:
     ///@}
 
     bool analyze() final;
-    /// Counts in `uses_` how often each Def of old_world() occurs as an operand.
-    void count(const Def*);
     /// Appends the matches rooted at @p def to @p alts.
     void match(const Def* def, Alts& alts);
     /// Appends the matches of @p rule rooted at @p root to @p alts.
@@ -142,11 +149,14 @@ private:
 
     const Def* rewrite_imm_App(const App*) final;
     const Def* rewrite_imm_Extract(const Extract*) final;
+    const Def* rewrite_imm_Tuple(const Tuple*) final;
+    const Def* rewrite_imm_Pack(const Pack*) final;
 
     const Target& target_;
     const rules::Table& table_;
-    DefMap<size_t> uses_;
-    DefSet counted_;
+    size_t arch_ = 0; ///< The µarch of `table_.archs` whose costs isel minimizes, Target::arch_index.
+    UseMap uses_;
+    DefMap<size_t> operands_; ///< How often a Def is the argument of an axiom.
     DefMap<Alts> alts_;
     DefMap<size_t> choices_;
     Def2Def roots_; ///< inner node → root of the match covering it

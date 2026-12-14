@@ -1,0 +1,81 @@
+#pragma once
+
+#include <memory>
+#include <vector>
+
+#include <mim/phase.h>
+
+#include "mim/plug/mach/target.h"
+
+namespace mim::plug::mach {
+
+/// Lowers the structs and arrays that a C function takes or returns by value to the pieces of Target::pieces().
+/// A C function is an external or bodyless `Cn`; it takes a memory token, which threads the stack slot through which
+/// an aggregate is taken apart and reassembled.
+/// An external rebuilds its aggregate parameters from their pieces and returns through a wrapper of its return
+/// continuation; a call of a C function does the converse.
+/// A large aggregate goes by reference to a copy or, as a result, through a pointer that the caller passes first, if
+/// the Target's ABI does so.
+/// Any other function or continuation takes a parameter that needs several registers, such as a vector that
+/// mach::Legalize split, as one parameter per register, which liveness, spilling, and coloring see as values.
+class Abi : public RWPhase {
+public:
+    Abi(World& world, flags_t annex, const Target& target)
+        : RWPhase(world, annex)
+        , target_(target) {}
+
+    /// How a parameter of a C function, or a value it returns, is passed.
+    struct Pass {
+        enum Kind { Same, Split, Ref, Ret, Sret } kind = Same;
+        const Def* type                                = nullptr; ///< The new type of the old parameter.
+        fe::Vector<Target::Piece> pieces;                         ///< Split: the registers.
+        std::vector<Pass> ret;                                    ///< Ret: how the continuation takes its values.
+    };
+
+private:
+    const Def* rewrite_mut_Lam(Lam*) final;
+    const Def* rewrite_imm_App(const App*) final;
+
+    /// Is @p def of the old World a C function or the return continuation of one?
+    static bool is_c(const Def* def);
+    /// Does a parameter of the rewritten @p type need several registers?
+    bool splits(const Def* type) const;
+    /// Appends the types of the registers that pass a value of the rewritten @p type to @p res.
+    void flatten(const Def* type, DefVec& res);
+    /// The values in the registers that pass the rewritten @p args.
+    DefVec flatten_vals(Defs args) const;
+
+    /// How the C function @p lam passes its parameters, or none if it takes no aggregate.
+    const std::vector<Pass>* plan(Lam* lam);
+    /// How the C ABI passes the values @p types; @p ret if they are results.
+    std::vector<Pass> plan(Defs types, bool ret, const Def* at);
+    /// The parameter types of what @p passes describe.
+    DefVec lower(const std::vector<Pass>& passes);
+
+    /// The address of a stack slot of @p bytes after @p m.
+    const Def* slot(const Def*& m, u64 bytes);
+    /// The pieces of @p val, by way of a slot.
+    DefVec split(const Def*& m, const Pass& pass, const Def* val);
+    /// The value of the pieces @p pieces, by way of a slot.
+    const Def* join(const Def*& m, const Pass& pass, Defs pieces);
+    /// The pieces of the values @p vals that the return continuation @p ret takes; @p sret is the pointer of a large
+    /// result.
+    DefVec ret_args(const Pass& ret, Defs vals, const Def* sret);
+    /// A continuation of the lowered type @p passes that rebuilds the values of the continuation @p k, rewritten from
+    /// @p old_k, from their pieces; @p sret is the slot of a large result.
+    Lam* unwrap(const std::vector<Pass>& passes, const Def* old_k, const Def* k, const Def* sret);
+
+    /// A return continuation of an external with its lowered successor, how it is passed, and the pointer of a large
+    /// result.
+    struct RetTo {
+        const Def* ret;
+        const Pass* pass;
+        const Def* sret;
+    };
+
+    const Target& target_;
+    DefMap<RetTo> rets_;
+    LamMap<std::unique_ptr<std::vector<Pass>>> plans_; ///< Behind a pointer, as plan() hands it out across rehashes.
+};
+
+} // namespace mim::plug::mach

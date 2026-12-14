@@ -93,11 +93,20 @@ TEST_CASE("Annex") {
         CHECK(Annex::demangle(*Annex::mangle("test")) == "test");
         CHECK(Annex::demangle(*Annex::mangle("azAZ09_")) == "azAZ09_");
         CHECK(Annex::demangle(*Annex::mangle("01234567")) == "01234567");
-        CHECK_FALSE(Annex::mangle("012345678"));
+        CHECK(Annex::demangle(*Annex::mangle("0123456789abcdef")) == "0123456789abcdef");
+        CHECK_FALSE(Annex::mangle("0123456789abcdefg"));
         CHECK_FALSE(Annex::mangle("!"));
-        // Check whether lower 16 bits are properly ignored
-        CHECK(Annex::demangle(*Annex::mangle("test") | 0xFF_u64) == "test");
-        CHECK(Annex::demangle(*Annex::mangle("01234567") | 0xFF_u64) == "01234567");
+        // Check whether lower 32 bits are properly ignored
+        CHECK(Annex::demangle(*Annex::mangle("test") | 0xFFFF'FFFF_u64) == "test");
+        CHECK(Annex::demangle(*Annex::mangle("0123456789abcdef") | 0xFFFF'FFFF_u64) == "0123456789abcdef");
+    }
+
+    SUBCASE("fields") {
+        auto f = Annex::flags(*Annex::mangle("0123456789abcdef"), 0xABCD, 0x1234);
+        CHECK(Annex::flags2plugin(f) == *Annex::mangle("0123456789abcdef"));
+        CHECK(Annex::flags2tag(f) == 0xABCD);
+        CHECK(Annex::flags2sub(f) == 0x1234);
+        CHECK(Annex::flags2base(f) == Annex::flags(*Annex::mangle("0123456789abcdef"), 0xABCD));
     }
 }
 
@@ -107,7 +116,7 @@ TEST_CASE("core.trait.size") {
     World& w = driver.world();
     ast::load_plugin(w, "core");
 
-    auto size = [&w](u64 mod) { return Lit::as(op(core::trait::size, w.type_idx(mod))); };
+    auto size = [&w](nat_t mod) { return Lit::as(op(core::trait::size, w.type_idx(mod))); };
 
     CHECK(size(0x0000'0000'0000'00FF_n) == 1);
     CHECK(size(0x0000'0000'0000'0100_n) == 1);
@@ -122,7 +131,8 @@ TEST_CASE("core.trait.size") {
     CHECK(size(0x0000'0001'0000'0001_n) == 8);
 
     CHECK(size(0xFFFF'FFFF'FFFF'FFFF_n) == 8);
-    CHECK(size(0x0000'0000'0000'0000_n) == 8);
+    CHECK(size(0x1'0000'0000'0000'0000_u128) == 8);
+    CHECK(size(0x1'0000'0000'0000'0001_u128) == 16);
 }
 
 static const Def* normalize_test_curry(const Def* type, const Def* callee, const Def* arg) {

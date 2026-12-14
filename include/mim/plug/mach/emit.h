@@ -1,9 +1,13 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <optional>
 #include <print>
+#include <ranges>
 #include <sstream>
+#include <string_view>
 #include <utility>
 
 #include <fe/algo.h>
@@ -11,8 +15,11 @@
 #include <mim/driver.h>
 
 #include "mim/plug/mach/asm.h"
+#include "mim/plug/mach/catalog.h"
+#include "mim/plug/mach/facts.h"
 #include "mim/plug/mach/layout.h"
 #include "mim/plug/mach/liveness.h"
+#include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
 
@@ -33,6 +40,7 @@ struct Reg {
 struct Src {
     Reg reg        = {};
     const Def* imm = nullptr;
+    u64 bits       = 0; ///< The width of a value of class `Vec`, which a move has to copy.
 };
 
 using Moves = fe::Vector<std::pair<Reg, Src>>;
@@ -57,36 +65,42 @@ protected:
     /// @name Hooks
     ///@{
     /// Emits the instruction @p app on the chain.
-    virtual void step(const App* app)             = 0;
-    virtual void move(Reg dst, Reg src)           = 0;
+    virtual void step(const App* app) = 0;
+    /// Copies @p src to @p dst; a register of class `Vec` holds a value of @p bits.
+    virtual void move(Reg dst, Reg src, u64 bits) = 0;
     virtual void mov_imm(Reg dst, const Def* lit) = 0;
-    /// Exchanges two registers of one class; only called if there is no scratch().
-    virtual void swap(Reg, Reg) { std::unreachable(); }
+    /// Exchanges two registers of one class, whose values have at most @p bits; only called if there is no scratch().
+    virtual void swap(Reg, Reg, u64 /*bits*/) { std::unreachable(); }
     /// A register of class @p cls that breaks a copy cycle instead of swap(), if any.
     virtual std::optional<Reg> scratch(Target::Class) const { return {}; }
-    /// Pushes the spill slot @p i; the pops come in reverse order.
-    virtual void push_slot(size_t i) = 0;
-    virtual void pop_slot(size_t i)  = 0;
+    /// Copies the spill slots `from` to `to` of @p copies, `(to, from)` pairs, in order.
+    /// @p free is a general-purpose register that the function uses but nothing occupies there, if any.
+    virtual void copy_slots(fe::View<std::pair<size_t, size_t>> copies, std::optional<size_t> free) = 0;
+    /// The registers that the backend borrows around @p insn, which it keeps in save_slot()s meanwhile.
+    virtual size_t saves(const App* /*insn*/) const { return 0; }
+    /// The registers that the backend borrows elsewhere, such as in copy_slots() if borrows().
+    virtual size_t saves() const { return 0; }
     /// Stores @p src, a value of @p type, into the spill slot @p i.
     virtual void spill(Src src, const Def* type, size_t i) = 0;
     /// Loads the spill slot @p i, a value of @p type, into @p dst.
     virtual void reload(Reg dst, const Def* type, size_t i) = 0;
     /// Loads the @p i-th argument that the caller passed on the stack, a value of @p type, into @p dst.
     virtual void load_arg(Reg dst, const Def* type, size_t i) = 0;
-    /// Puts the address of the @p n slots from @p first on into the register @p dst.
-    virtual void slot_addr(size_t dst, size_t first, size_t n) = 0;
-    virtual void jmp(std::string_view label)                   = 0;
+    /// Puts the address of the slot @p first into the register @p dst.
+    virtual void slot_addr(size_t dst, size_t first) = 0;
+    virtual void jmp(std::string_view label)         = 0;
     /// Branches to @p label if the condition code @p cc holds.
     virtual void branch_cc(size_t cc, std::string_view label) = 0;
     /// Branches to @p label if the `Bool` in register @p r is set, or with @p unless, if it is clear.
     virtual void branch_if(size_t r, std::string_view label, bool unless = false) = 0;
-    /// Calls @p sym with @p num_args arguments per register class in the ABI's argument registers.
-    /// A known() callee has no @p num_args: it is not variadic and its parameters may be in any register.
-    virtual void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>> num_args) = 0;
+    virtual void call_insn(std::string_view sym)                                  = 0;
     /// The code between the function's label and its body; slots() and saved() are final by then.
     virtual void prologue(std::ostream& os) = 0;
     /// Tears down the frame that prologue() built.
     virtual void leave() = 0;
+    /// Runs right before control passes to code that only knows the ABI: a call, return, or tail jump.
+    /// @p passed is the widest value of class `Vec` that it passes in a register.
+    virtual void to_abi(u64 /*passed*/) {}
     /// The argument of `.type`, e.g. `@function`.
     virtual std::string_view function_type() const { return "@function"; }
     ///@}
@@ -97,6 +111,34 @@ protected:
         std::println(body_, fmt, std::forward<Args>(args)...);
     }
     void label_here(std::string_view label) { std::println(body_, "{}:", label); }
+
+    /// The @p N opcodes that @p table names for the instruction @p id in the form @p form at width @p w, for lanes of
+    /// format @p f if it has one.
+    template<size_t N>
+    std::array<const Opcode*, N>
+    opcodes(const auto& table, const auto& catalog, flags_t id, std::string_view form, u64 w, Format f = {}) const {
+        auto res   = std::array<const Opcode*, N>{};
+        auto row   = mach::lookup(table, id, form, f);
+        auto names = row ? (*row)[f == Format{} ? reg_width_bits(w) : w] : std::string_view();
+        auto i     = size_t(0);
+        for (auto name : names | std::views::split('+'))
+            if (i != N) res[i++] = mach::lookup(catalog, std::string_view(name));
+        if (names.empty() || i != N || std::ranges::contains(res, nullptr))
+            fun()
+                ->blame("{} backend: `{}_isel.facts.opcodes` has no {} opcodes in the form `{}` at {} bits for `{}`",
+                        backend(), backend(), N, form, w, fun()->world().annex(id))
+                .bail();
+        return res;
+    }
+
+    /// The @p N opcodes of @p id in the form @p form on operands of @p type, for its lanes if is_vinsn().
+    template<size_t N>
+    std::array<const Opcode*, N>
+    opcodes(fe::View<Opcodes> table, const auto& catalog, flags_t id, std::string_view form, const Def* type) const {
+        auto f = is_vinsn(table, id) ? lane_format(type) : Format{};
+        auto w = has_vec_width(type) ? vec_width(type) : Idx::expect_bitwidth(type, "an integer");
+        return opcodes<N>(table, catalog, id, form, w, f);
+    }
 
     const Target& target() const { return target_; }
     std::string_view backend() const { return target_.name(); }
@@ -116,46 +158,40 @@ protected:
     /// The register of the operand @p def, a Target::in, possibly under a Target::is_view.
     size_t use_reg(const Def* def) const {
         if (auto in = Target::unview(def); Target::is_in(in)) return Target::in_reg(in);
-        if (Lit::isa(def)) def->blame("{} backend: literal `{}` cannot be an operand here", backend(), def).bail();
+        if (is_lit(def)) def->blame("{} backend: literal `{}` cannot be an operand here", backend(), def).bail();
         def->blame("{} backend: `{}` is not in a register", backend(), def).bail();
-    }
-    std::optional<size_t> isa_reg(const Def* def) const {
-        if (auto r = fe::lookup(regs_, def)) return *r;
-        return {};
     }
     Src source(const Def* def) const {
         auto cls = target_.cls(Target::strip(def));
-        return Lit::isa(def) ? Src{.reg = {0, cls}, .imm = def} : Src{.reg = {use_reg(def), cls}};
+        if (is_lit(def)) return Src{.reg = {0, cls}, .imm = def};
+        return Src{.reg = {use_reg(def), cls}, .bits = cls == Target::Vec ? vec_width(def->type()) : 0};
     }
 
-    /// @name Flags
-    ///@{
-    /// Records that the flags hold the result @p fl.
-    void set_flags(const Def* fl) { flags_ = fl; }
-    void clobber_flags() { flags_ = nullptr; }
+    /// Do the flags hold no result that a later instruction may read?
     bool flags_clobbered() const { return flags_ == nullptr; }
-    /// Rejects a use of the flags @p fl if something clobbered them since.
-    void use_flags(const Def* fl) const {
-        if (fl != flags_) fl->blame("{} backend: flags `{}` are clobbered before their use", backend(), fl).bail();
-    }
-    ///@}
 
     /// @name Frame
-    /// The frame holds 8-byte slots: spill slots and the areas of `slot` instructions.
+    /// The frame holds 8-byte slots upwards from an address aligned to slot_align(): spill slots, num_slots() of them
+    /// per value, the areas of `slot` instructions, a slot that breaks a cycle of copies, and the save_slot()s.
+    /// All of it is final before the body is emitted.
     ///@{
-    /// The slot of the spilled value @p def.
-    size_t spill_slot(const Def* def) {
-        auto [i, ins] = slots_.emplace(def, num_slots_);
-        if (ins) ++num_slots_;
-        return i->second;
-    }
-    /// Reserves @p bytes and yields the index of their first slot.
-    size_t alloc_slots(nat_t bytes) {
-        auto res = num_slots_;
-        num_slots_ += (bytes + 7) / 8;
-        return res;
+    /// The first slot of the spilled value @p def.
+    size_t spill_slot(const Def* def) const {
+        if (auto i = fe::lookup(slots_, def)) return *i;
+        def->blame("{} backend: `{}` has no spill slot", backend(), def).bail();
     }
     size_t num_slots() const { return num_slots_; }
+    /// The alignment in bytes of the first slot: 8, 16 for an area or a spilled vector of 16 bytes, or the size of a
+    /// wider spilled vector, which then never splits a cache line.
+    size_t slot_align() const { return slot_align_; }
+    /// The slot that keeps the @p i-th register that saves() or `saves(insn)` borrows.
+    size_t save_slot(size_t i) const { return saves_ + i; }
+    /// Does a jump copy between slots where no register is free?
+    bool borrows() const { return borrows_; }
+    /// The registers, types, and stack positions of the parameters that the caller passes on the stack.
+    const auto& stack_args() const { return stack_args_; }
+    /// Does the function call another, which needs `sp` aligned to 16 bytes there?
+    bool calls() const { return calls_; }
     /// The callee-saved registers of class @p cls that hold values.
     const fe::Vector<size_t>& saved(Target::Class cls) const { return saved_[cls]; }
     size_t num_saved() const {
@@ -165,29 +201,60 @@ protected:
 
     std::ostringstream& body() { return body_; }
 
-    /// The bytes of the callee-saved registers, slots, and spill slots, rounded up to keep `sp` 16-byte aligned.
-    size_t frame_size() const { return fe::pad(8 * (num_saved() + num_slots_), 16); }
+    /// The bits of the widest value in a register of class `Vec`.
+    u64 widest_vec() const { return widest_vec_; }
+    /// The bits of the widest value of class `Vec` among the values of @p type.
+    u64 widest_vec(const Def* type) const {
+        if (target_.is_vec(type)) return vec_width(type);
+        auto n  = type->num_projs();
+        u64 res = 0;
+        if (n != 1)
+            for (size_t i = 0; i != n; ++i)
+                res = std::max(res, widest_vec(type->proj(n, i)));
+        return res;
+    }
 
 private:
     friend void mim_mach_emit(Emitter&, bool);
-
-    void run(bool global);
-    void insn(const App*);
-    void block(Lam* lam, const fe::Vector<const App*>& insns);
     using SlotMoves = fe::Vector<std::pair<size_t, size_t>>;
 
-    void parallel(Moves moves, SlotMoves slot_moves);
+    /// @name Flags
+    ///@{
+    /// Records that the flags hold the result @p fl.
+    void set_flags(const Def* fl) { flags_ = fl; }
+    void clobber_flags() { flags_ = nullptr; }
+    /// Keeps the flags into @p block only if they live into it, as into a `mach.constrain` segment.
+    void enter(const Liveness::Block& block);
+    /// Rejects a use of the flags @p fl if something clobbered them since.
+    void use_flags(const Def* fl) const {
+        if (fl != flags_) fl->blame("{} backend: flags `{}` are clobbered before their use", backend(), fl).bail();
+    }
+    ///@}
+
+    void run(bool global);
+    /// Lays out spill slots and areas by first fit, so that values that do not interfere share slots.
+    void lay_out(const Liveness& live);
+    /// Orders the parallel copies @p moves between slots, breaking a cycle through temp_.
+    SlotMoves sequence(SlotMoves moves);
+    void insn(const App*);
+    void block(Lam* lam, const fe::Vector<const App*>& insns);
+
+    void parallel(Moves moves);
+    /// A general-purpose register that the function uses but that holds nothing across the jump to @p target with the
+    /// register @p moves, which the copies between slots may take.
+    std::optional<size_t> free_gpr(Lam* target, const Moves& moves) const;
     /// The register and slot moves that a jump with @p arg to @p target needs.
     std::pair<Moves, SlotMoves> moves(Lam* target, const Def* arg);
     void copy(Lam* target, const Def* arg);
     Lam* forward(Lam* target) const { return layout_.target(target); }
     void jump(Lam* target);
     /// Moves the first @p num_args arguments in @p arg to the registers @p conv or the argument registers.
-    std::array<size_t, Target::Num_Classes> pass(const Def* arg, size_t num_args, const ParamRegs* conv);
+    void pass(const Def* arg, size_t num_args, const ParamRegs* conv);
     /// The param_regs() of @p lam if it is a known() function.
     const ParamRegs* params(Lam* lam);
     void call(Lam* callee, const Def* arg);
     void epilogue() {
+        if (!emit_.known().contains(fun_)) to_abi(widest_vec(ret_->type()->as<Pi>()->dom()));
         leave();
         line("ret");
     }
@@ -201,10 +268,18 @@ private:
     std::ostringstream body_;
     DefMap<size_t> regs_;
     DefMap<size_t> slots_;
-    size_t num_slots_ = 0;
+    DefMap<size_t> areas_; ///< The first slot of each `slot` instruction.
+    size_t num_slots_  = 0;
+    size_t slot_align_ = 8;
+    size_t saves_      = 0;
+    std::optional<size_t> temp_;
+    bool calls_   = false;
+    bool borrows_ = false;
+    fe::Vector<bool> used_; ///< The general-purpose registers that hold values.
+    fe::Vector<std::tuple<Reg, const Def*, size_t>> stack_args_;
+    u64 widest_vec_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     Layout layout_;
-    bool fell_        = false; ///< Did the last block fall through to the next one, which then keeps the flags?
     Lam* next_        = nullptr;
     const Def* flags_ = nullptr; ///< The result of the instruction that set the flags.
 };

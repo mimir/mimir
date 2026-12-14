@@ -1,0 +1,47 @@
+// RUN: %mim -p opt %s -p arm -X arm:k=26 -X arm:o=- | %FileCheck %s %asmdefs
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 44
+// RUN: %t.ll.exe 1 ; test $? -eq 88
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 44 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 88 %}
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+use math.ops.none;
+
+let add = math.arith.add math.mode.none;
+
+extern fun g (m: mem.M 0, x: math.F32): [mem.M 0, math.F32] = return (m, x + x);
+
+/// AAPCS64 preserves only the low 64 bits of `v8`–`v15`, so the vectors `v` and `d` go to the stack around the call, while the scalar `y` stays in `d8`.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x      = math.conv.s2f math.f32 argc;
+    let y      = math.conv.s2f math.f64 argc;
+    ret (m, p) = mem.mslot («4; math.F32», 0) $ (m, 16);
+    ret (m, q) = mem.mslot («2; math.F64», 0) $ (m, 16);
+    let m      = mem.store (m, p, vec.zip add ((x, x * 2.0:math.F32, x * 3.0:math.F32, x * 4.0:math.F32), ‹4; x›));
+    let m      = mem.store (m, q, vec.zip add ((y, y * 5.0:math.F64), ‹2; y›));
+    let (m, v) = mem.load (m, p);
+    let (m, d) = mem.load (m, q);
+    let s      = y * 7.0:math.F64;
+    let m      = mem.store (m, p, ‹4; 0.0:math.F32›);
+    let m      = mem.store (m, q, ‹2; 0.0:math.F64›);
+    ret (m, z) = g $ (m, x);
+    let w      = vec.zip add (v, ‹4; z›);
+    let e      = vec.zip add (d, ‹2; s›);
+    let sf     = math.conv.f2s i32 (w#0_4 + w#1_4 + w#2_4 + w#3_4);
+    let sd     = math.conv.f2s i32 (e#0_2 + e#1_2);
+    return (m, core.wrap.add 0 (sf, sd));
+
+// CHECK: [[SYM]]main:
+// CHECK: str d8, [sp, #{{[0-9]+}}]
+// CHECK-DAG: {{str|stur}} q{{[0-9]+}}, [sp, #{{[0-9]+}}]
+// CHECK-DAG: {{str|stur}} q{{[0-9]+}}, [sp, #{{[0-9]+}}]
+// CHECK: bl [[SYM]]g
+// CHECK-DAG: {{ldr|ldur}} q{{[0-9]+}}, [sp, #{{[0-9]+}}]
+// CHECK-DAG: {{ldr|ldur}} q{{[0-9]+}}, [sp, #{{[0-9]+}}]

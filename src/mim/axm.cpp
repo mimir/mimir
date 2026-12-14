@@ -11,6 +11,11 @@ Axm::Axm(NormalizeFn normalizer, u8 curry, u8 trip, const Def* type, plugin_t pl
     trip_       = trip;
 }
 
+const Pi* Axm::innermost_pi() const {
+    if (auto pi = type()->isa<Pi>()) return pi->innermost();
+    return nullptr;
+}
+
 std::pair<u8, u8> Axm::infer_curry_and_trip(const Def* type) {
     u8 curry = 0;
     u8 trip  = 0;

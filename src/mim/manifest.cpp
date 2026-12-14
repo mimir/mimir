@@ -71,7 +71,7 @@ public:
     Tag tag() const { return tag_; }
     bool isa(Tag tag) const { return tag_ == tag; }
     Loc loc() const { return loc_; }
-    const std::string& str() const {
+    std::string_view str() const {
         assert(tag_ == Tag::M_id || tag_ == Tag::L_str);
         return str_;
     }
@@ -269,7 +269,7 @@ Manifest Parser::parse() {
                 error().e(val.loc(), "expected `<plugin>:<arg>`, got `{}`", val.str());
 
             auto& dst = std::invoke(entry->list, &manifest);
-            dst.emplace_back(std::move(val.str()));
+            dst.emplace_back(val.str());
         }
 
         expect(Tok::Tag::D_brckt_r, "value of key `{}`", key);

@@ -1,12 +1,20 @@
 #pragma once
 
+#include <array>
+#include <bit>
 #include <optional>
+#include <ranges>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include <mim/driver.h>
 #include <mim/phase.h>
 
+#include "mim/plug/mach/catalog.h"
+#include "mim/plug/mach/facts.h"
 #include "mim/plug/mach/rule_table.h"
+#include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
 
@@ -17,21 +25,27 @@ extern "C" MIM_EXPORT void mim_mach_gen(Gen&);
 
 /// Writes the closed rules among the annexes of a backend's isel plugin as the C++ matchers and builders of a
 /// rules::Table in `mim::plug::<backend>::rules`, to `-X <isel>:o=<file>` or stdout.
-/// The isel plugin derives from it and states the machine facts of its backend.
+/// Writes the backend's Facts, Fixed registers, and Opcodes, checked against its Catalog, to `-X <isel>:facts=<file>`
+/// in `mim::plug::<backend>::insn`. The isel plugin derives from it and states the machine facts of its backend.
 class Gen : public Phase {
 public:
     /// The annexes of the isel plugin that Gen knows; `0` for one it does not have.
     struct Annexes {
-        flags_t addr    = 0; ///< `addr p`: the address `p` as an address operand, Want::Addr.
-        flags_t reg_imm = 0; ///< `reg_imm x`: Want::RegImm.
-        flags_t reg_sh  = 0; ///< `reg_sh x`: Want::RegSh.
-        flags_t scaled  = 0; ///< `scaled i`: Want::Scaled.
-        flags_t zx      = 0; ///< `zx x`: Want::Zx of a meta variable, else the non-terminal Zx of a rhs or conversion.
-        flags_t imm     = 0; ///< The guard `imm x`: Want::Imm.
-        flags_t lit     = 0; ///< The guard `lit x`: a literal.
-        flags_t commutes;    ///< The tuple of the operations whose two operands a rule also matches swapped.
-        flags_t formats;     ///< The values of a family parameter of type `«2; Nat»`.
-        flags_t sizes;       ///< The values of a family parameter of type `Nat`.
+        flags_t addr     = 0; ///< `addr p`: the address `p` as an address operand, Want::Addr.
+        flags_t reg_imm  = 0; ///< `reg_imm x`: Want::RegImm.
+        flags_t reg_sh   = 0; ///< `reg_sh x`: Want::RegSh.
+        flags_t log2     = 0; ///< `log2 x`: Want::Log2.
+        flags_t reg_mask = 0; ///< `reg_mask x`: Want::RegMask.
+        flags_t scaled   = 0; ///< `scaled i`: Want::Scaled.
+        flags_t zx       = 0; ///< `zx x`: Want::Zx of a meta variable, else the non-terminal Zx of a rhs or conversion.
+        flags_t imm      = 0; ///< The guard `imm x`: Want::Imm.
+        flags_t lit      = 0; ///< The guard `lit x`: a literal.
+        flags_t commutes;     ///< The tuple of the operations whose two operands a rule also matches swapped.
+        flags_t formats;      ///< The values of a family parameter of type `«2; Nat»`.
+        flags_t sizes;        ///< The values of a family parameter of type `Nat`.
+        /// The base of the backend's family `facts`: the tables `tied0`, `tied1`, `commutes`, `keeps_flags`,
+        /// `operands`, `results`, `clobbers`, `opcodes`, and `vopcodes`, in this order; see `x86_isel.mim`.
+        flags_t facts = 0;
     };
 
     /// @p backend names the plugin whose instructions the rules of the plugin @p isel select.
@@ -59,20 +73,99 @@ public:
 
     /// @name Machine Facts
     ///@{
-    /// The cost of the instruction @p insn of the backend, which a rule's cost sums up.
-    virtual u32 cost(const App* insn) const = 0;
-    /// The operand whose register the result of the two-address instruction @p insn takes.
-    virtual std::optional<size_t> tied(const App*) const { return {}; }
-    /// What an operand of the backend's address type @p type is: Want::Base, Want::Index, or Want::Addr.
-    virtual std::optional<mach::rules::Want> classify(const Def*) const { return {}; }
+    /// The cost of the instruction @p insn of the backend on the µarch @p arch of archs(), which a rule's cost sums up.
+    virtual u32 cost(const App* insn, size_t arch) const = 0;
+    /// The operand whose register the result of the two-address instruction @p insn takes; by default, from its Facts.
+    virtual std::optional<size_t> tied(const App* insn) const {
+        if (auto f = facts(insn->axm()->base()); f && f->tied >= 0) return size_t(f->tied);
+        return {};
+    }
+    /// The axiom base whose tie Target::untied decides for the two-address instruction @p insn.
+    virtual flags_t tie(const App* insn) const { return insn->axm()->base(); }
+    /// What the backend's `.mim` states about the instruction with the axiom base @p base, if anything.
+    const Facts* facts(flags_t base) const { return mach::lookup(facts_, base); }
+    /// The catalog of LLVM's opcodes that `scripts/td2cpp.py` writes for the backend, which the table `opcodes` names.
+    struct Catalog {
+        fe::View<std::string_view> archs;
+        fe::View<Opcode> opcodes;
+        fe::View<Cost> costs;    ///< A row of `archs.size()` per opcode.
+        fe::View<Alias> aliases; ///< Sorted by opcode.
+    };
+    virtual Catalog catalog() const { return {}; }
+    /// The µarchs of the catalog, or a single `generic` one without a catalog.
+    fe::View<std::string_view> archs() const {
+        static constexpr std::array<std::string_view, 1> generic = {"generic"};
+        auto archs                                               = catalog().archs;
+        return archs.empty() ? fe::View<std::string_view>(generic) : archs;
+    }
+    /// The `+`-joined opcodes that the table `opcodes`, or `vopcodes` for lanes of format @p f, names for @p base in
+    /// the form @p form at width @p w, or empty.
+    std::string_view opcodes(flags_t base, std::string_view form, u64 w, Format f = {}) const {
+        for (const auto& row : opcodes_)
+            if (row.axm->base() == base && row.form == form && row.format == f) return row.names[column(f, w)];
+        return {};
+    }
+    /// Is @p base generic in the lane count, i.e., has a row of `vopcodes`?
+    bool is_vinsn(flags_t base) const {
+        return std::ranges::any_of(
+            opcodes_, [base](const OpcodeRow& row) { return row.axm->base() == base && row.format != Format{}; });
+    }
+    /// The format of the lanes of @p type if @p base takes its opcodes from `vopcodes`.
+    Format format(flags_t base, const Def* type) const { return is_vinsn(base) ? lane_format(type) : Format{}; }
+    /// The width of the register that holds a value of @p type, as the backend's emit picks the opcode.
+    static u64 width(const Def* type) {
+        if (is_mask_pred(type)) return reg_width_bits(vec_width(type));
+        if (has_vec_width(type)) return vec_width(type);
+        return reg_width(Idx::isa_lit(type).value_or(1_n << 64));
+    }
+    /// The value of @p type, which is `[mem.M 0, T]` for a load.
+    static const Def* value(const Def* type) {
+        return type->num_projs() == 2 && Axm::isa<mem::M>(type->proj(2, 0)) ? type->proj(2, 1) : type;
+    }
+    /// The `+`-joined opcodes of @p base in @p form at width @p w, bailing if the table has none.
+    std::string_view opcodes_or_bail(const App* insn, flags_t base, std::string_view form, u64 w, Format f = {}) const {
+        auto res = opcodes(base, form, w, f);
+        if (res.empty())
+            insn->blame("{}: `{}.facts.opcodes` has no form `{}` at {} bits for `{}`", isel(), isel(), form, w, insn)
+                .bail();
+        return res;
+    }
+    /// The mach::opcode_cost of @p names on the µarch @p arch.
+    u32 opcode_cost(std::string_view names, size_t arch) const {
+        auto catalog = this->catalog();
+        return mach::opcode_cost(catalog.opcodes, catalog.costs, catalog.archs.size(), names, arch);
+    }
+    /// The cost of copying a register of the class @p cls (`Gpr`, `Vec`, or `Mask`) that holds @p bits bits.
+    u32 copy_cost(size_t cls, u64 bits, size_t arch) const {
+        return opcode_cost(copies_[cls][copy_column(bits)], arch);
+    }
+    /// Is @p llvm, an LLVM register name, the register with the hardware encoding @p reg at some width?
+    virtual bool is_reg(u8 /*reg*/, std::string_view /*llvm*/) const { return false; }
+    /// Another encoding of the opcode @p op that the emitter may print instead, such as the VEX form of an SSE one.
+    virtual const Opcode* twin(const Opcode& /*op*/) const { return nullptr; }
     ///@}
 
+    /// An entry `(insn, form, names)` of the table `opcodes` or `(insn, form, format, names)` of `vopcodes`.
+    struct OpcodeRow {
+        const Def* entry;
+        const Axm* axm;
+        std::string form;
+        std::array<std::string, 4> names;
+        Format format = {};
+    };
+
 private:
+    friend void mim_mach_gen(Gen&);
+
     std::string_view backend_;
     plugin_t backend_id_;
     std::string_view isel_;
     plugin_t isel_id_;
     Annexes annexes_;
+    std::vector<Facts> facts_; ///< Sorted by base.
+    std::vector<Fixed> fixed_;
+    std::vector<OpcodeRow> opcodes_; ///< Sorted by base.
+    std::array<std::array<std::string, 4>, 3> copies_;
 };
 
 } // namespace mim::plug::mach

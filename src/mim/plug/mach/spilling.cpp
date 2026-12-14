@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <limits>
 #include <ranges>
 
@@ -30,20 +31,22 @@ const Def* reroot(const Def* value, const Def* old_app, const Def* new_app) {
     return value->world().extract(reroot(ex->tuple(), old_app, new_app), ex->index());
 }
 
-/// A closed instruction is recomputed instead of reloaded.
+/// A closed instruction and the flags are recomputed instead of reloaded.
 bool is_remat(const Def* value) {
     if (auto app = root(value); app && Axm::isa<sched>(app))
-        return Target::sched_insn(app)->is_closed() && app->arg()->is_closed();
+        return Axm::isa<mach::Flags>(value->type())
+            || (Target::sched_insn(app)->is_closed() && app->arg()->is_closed());
     return false;
 }
 
 class Spiller {
 public:
-    Spiller(const FunPhase& phase, Lam* fun, const LamMap<Conv>& convs, Liveness::Class cls, size_t k)
-        : target_(phase.target())
+    Spiller(const Target& target, Lam* fun, const LamMap<Conv>& convs, Liveness::Class cls, size_t k)
+        : target_(target)
         , world_(fun->world())
         , fun_(fun)
-        , live_(phase, fun)
+        , live_(target, fun)
+        , subst_(live_)
         , convs_(convs)
         , cls_(cls)
         , k_(k)
@@ -55,7 +58,8 @@ public:
             if (auto k = call_cont(live_, fun_, block(p))) ret_cont_[index(k->lam)] = true;
     }
 
-    void run() {
+    /// Returns the new version of the function.
+    Lam* run() {
         w_entry_.resize(n_);
         w_exit_.resize(n_);
         jumps_.resize(n_);
@@ -67,6 +71,7 @@ public:
             walk(b);
         couple();
         build();
+        return subst_.fun();
     }
 
 private:
@@ -80,14 +85,16 @@ private:
         std::erase_if(values, [&](const Def* v) { return !member(v); });
         return values;
     }
-    /// How many values of this class may stay in a register across the call at the end of @p b.
-    size_t survivors(size_t b) const {
+    /// How many values of this class and of @p bits bits may stay in a register across the call at the end of @p b.
+    size_t survivors(size_t b, u64 bits = 0) const {
         auto conv = callee_conv(convs_, block(b));
         auto lost = size_t(0);
         for (size_t r = 0, e = target_.num_regs(cls_); r != e; ++r)
-            lost += !target_.reserved(cls_, r) && clobbered(target_, conv, cls_, r);
+            lost += !target_.reserved(cls_, r) && clobbered(target_, conv, cls_, r, bits);
         return k_ > lost ? k_ - lost : 0;
     }
+    /// Evicts the values of @p w that are wider than the callee saves beyond what survive the call at the end of @p b.
+    void limit_wide(size_t b, DefSet& w, size_t pos) const;
     const App* term(size_t b) const { return block(b).lam->body()->as<App>(); }
     size_t index(Lam* lam) const { return size_t(live_.block(lam) - live_.blocks().data()); }
     Term kind(size_t b) const;
@@ -116,7 +123,7 @@ private:
     void couple();
     void build();
     void build(size_t b);
-    Subst subst(const Def2Def& cur) const { return Subst(target_, world_, cur, m_, &new_lams_); }
+    Subst& subst(const Def2Def& cur) { return subst_.at(cur, m_); }
     const Def* sched(const Def* f, const Def* x);
     const Def* spill(const Def* x);
     const Def* slot(const Def* v) const {
@@ -128,6 +135,7 @@ private:
     World& world_;
     Lam* fun_;
     Liveness live_;
+    Subst subst_;
     const LamMap<Conv>& convs_;
     Liveness::Class cls_;
     size_t k_;
@@ -143,9 +151,9 @@ private:
     fe::Vector<DefSet> w_entry_, w_exit_;
     fe::Vector<fe::Vector<DefVec>> reloads_; ///< Per block and position; the terminator is at `size(b)`.
     DefSet spill_;                           ///< Spilled right after their definition.
+    DefMap<const App*> twins_;               ///< Instructions replaced by an equivalent that keeps the flags.
     DefSet mphi_;                            ///< Parameters that become memory φs.
 
-    LamMap<Lam*> new_lams_;
     DefMap<const Def*> stack_; ///< The spill slot of a value.
     fe::Vector<Def2Def> exit_; ///< The current version of each value at the end of a rebuilt block.
     const Def* m_ = nullptr;
@@ -183,7 +191,7 @@ void Spiller::next_uses() {
 /// Only a jump back into a recursive SCC reads a distance that is not final yet, so such an SCC repeats until stable.
 bool Spiller::summarize(const Nest::Node* node) {
     auto changed = false;
-    for (const auto& scc : node->topo() | std::views::reverse) {
+    for (const auto& scc : node->rev_topo()) {
         auto recursive = (*scc->begin())->is_recursive();
         for (bool todo = true; todo;) {
             todo = false;
@@ -211,7 +219,7 @@ bool Spiller::next_uses(size_t b) {
                 if (block(s).live_in.contains(v)) upd(v, s, next_use(s, v, 0));
     if (kind(b) == Term::Jump)
         for_each_param(b, [&, s = target(b)](const Def* x, const Def* a) {
-            if (member(a) && !Lit::isa(a)) upd(a, s, next_use(s, x, 0));
+            if (member(a) && !is_lit(a)) upd(a, s, next_use(s, x, 0));
         });
     auto changed = false;
     for (auto [v, x] : d) {
@@ -231,9 +239,30 @@ size_t Spiller::next_use(size_t b, const Def* v, size_t pos) const {
 
 void Spiller::limit(size_t b, DefSet& w, size_t m, size_t pos) const {
     while (w.size() > m) {
-        auto victim
-            = *std::ranges::max_element(w, {}, [&](const Def* v) { return std::pair(next_use(b, v, pos), v->gid()); });
+        auto victim = *std::ranges::max_element(
+            w, {}, [&](const Def* v) { return std::pair(next_use(b, v, pos), live_.index(v)); });
         w.erase(victim);
+    }
+}
+
+void Spiller::limit_wide(size_t b, DefSet& w, size_t pos) const {
+    auto narrow = survivors(b);
+    auto widths = fe::Vector<u64>();
+    for (auto v : w)
+        if (auto bits = target_.value_bits(v); !std::ranges::contains(widths, bits)) widths.emplace_back(bits);
+    std::ranges::sort(widths);
+    for (auto bits : widths) {
+        auto m = survivors(b, bits);
+        if (m >= narrow) continue;
+        auto wide = DefSet();
+        for (auto v : w)
+            if (target_.value_bits(v) >= bits) wide.emplace(v);
+        limit(b, wide, m, pos);
+        auto evicted = DefVec();
+        for (auto v : w)
+            if (target_.value_bits(v) >= bits && !wide.contains(v)) evicted.emplace_back(v);
+        for (auto v : evicted)
+            w.erase(v);
     }
 }
 
@@ -253,9 +282,10 @@ void Spiller::entry(size_t b) {
         if (auto x = lam->var(n, i); member(x)) params.emplace_back(x);
     auto next = [&](const Def* v) { return next_use(b, v, 0); };
 
-    auto take = DefVec();
-    auto by_use
-        = [&](DefVec& vs) { std::ranges::sort(vs, {}, [&](const Def* v) { return std::pair(next(v), v->gid()); }); };
+    auto take   = DefVec();
+    auto by_use = [&](DefVec& vs) {
+        std::ranges::sort(vs, {}, [&](const Def* v) { return std::pair(next(v), live_.index(v)); });
+    };
     auto fill = [&](DefVec vs, size_t cap) {
         by_use(vs);
         for (auto v : vs)
@@ -283,7 +313,7 @@ void Spiller::entry(size_t b) {
         for (auto v : cands) {
             auto i = size_t(std::ranges::find(vars, v) - vars.begin());
             auto a = i < n ? arg(p, b, i) : v;
-            if (!a || Lit::isa(a) || w_exit_[p].contains(a)) avail.emplace_back(v);
+            if (!a || is_lit(a) || w_exit_[p].contains(a)) avail.emplace_back(v);
         }
         fill(avail, k_);
     } else if (!node(b)->is_recursive()) {
@@ -329,19 +359,25 @@ void Spiller::walk(size_t b) {
         auto c    = target_.constraint(insn);
         // Fixed operands, results, and clobbers of an instruction are general-purpose registers.
         if (cls_ != Liveness::Gpr) c.fixed.clear(), c.clobbers.clear();
+        auto clobbers = c.clobbers.size() + (cls_ == Liveness::Flags && c.clobbers_flags);
+        if (clobbers != 0 && cls_ == Liveness::Flags
+            && std::ranges::any_of(w, [&](const Def* v) { return next_use(b, v, i + 1) != Inf; }))
+            if (auto twin = target_.keep_flags(insn)) twins_[insn] = twin, clobbers = 0;
         if (c.tied && !member(c.ops[*c.tied])) c.tied.reset();
         auto live = [&](const Def* v) { return next_use(b, v, i + 1) != Inf; };
-        auto cp   = DefVec();
+        // An instruction reads the flags before it clobbers them (`adc`), so flags that die at it make room.
+        if (clobbers != 0 && cls_ == Liveness::Flags && std::ranges::any_of(us, [&](const Def* v) { return !live(v); }))
+            clobbers = 0;
+        auto cp = DefVec();
         for (auto [j, _] : copies(c, live))
             if (live(c.ops[j])) cp.emplace_back(c.ops[j]);
         // If the copies of live operands do not fit, these operands leave their registers at the instruction instead.
-        auto evict = us.size() + c.clobbers.size() + cp.size() > k_;
-        use(us, i, c.clobbers.size() + (evict ? 0 : cp.size()), insn);
+        auto evict = us.size() + clobbers + cp.size() > k_;
+        use(us, i, clobbers + (evict ? 0 : cp.size()), insn);
         if (evict)
             for (auto v : cp)
                 w.erase(v);
         auto ds = members(live_.defs(insn));
-        if (target_.is_sched_cc(insn)) std::erase_if(ds, [&](const Def* d) { return !live(d); });
         if (ds.size() > k_)
             insn->blame("{} backend: `{}` defines more than {} registers", target_.name(), insn, k_).bail();
         limit(b, w, k_ - ds.size(), i + 1);
@@ -350,13 +386,16 @@ void Spiller::walk(size_t b) {
 
     auto t = kind(b);
     if (t != Term::Jump) use(members(live_.term_uses(block(b))), n, 0, term(b));
-    if (t == Term::Call) limit(b, w, survivors(b), n + 1);
+    if (t == Term::Call) {
+        limit_wide(b, w, n + 1);
+        limit(b, w, survivors(b), n + 1);
+    }
     w_exit_[b] = std::move(w);
     if (t == Term::Jump) {
         auto s = target(b);
         ++jumps_[s];
         for_each_param(b, [&](const Def* x, const Def* a) {
-            if (member(x) && (Lit::isa(a) || w_exit_[b].contains(a))) ++in_regs_[s][x];
+            if (member(x) && (is_lit(a) || w_exit_[b].contains(a))) ++in_regs_[s][x];
         });
     }
 }
@@ -366,7 +405,7 @@ void Spiller::couple() {
     for (size_t p = 0; p != n_; ++p) {
         if (kind(p) != Term::Jump) continue;
         for_each_param(p, [&, b = target(p)](const Def* x, const Def* a) {
-            if (!member(x) || Lit::isa(a)) return;
+            if (!member(x) || is_lit(a)) return;
             if (mphi_.contains(x)) {
                 if (!mphi_.contains(a)) spill_.emplace(a);
             } else if (w_entry_[b].contains(x) && next_use(b, x, 0) != Inf && !w_exit_[p].contains(a)) {
@@ -386,12 +425,10 @@ const Def* Spiller::spill(const Def* x) { return sched(Target::spill(x->type()),
 
 void Spiller::build() {
     exit_.resize(n_);
-    for (size_t b = 1; b != n_; ++b) {
-        auto lam  = block(b).lam;
-        auto n    = lam->num_vars();
-        auto mems = std::ranges::count_if(lam->vars(), [&](const Def* x) { return mphi_.contains(x); });
-        if (mems == 0) continue;
-        if (ret_cont_[b])
+    for (size_t b = 0; b != n_; ++b) {
+        auto lam = block(b).lam;
+        auto n   = lam->num_vars();
+        if (ret_cont_[b] && std::ranges::any_of(lam->vars(), [&](const Def* x) { return mphi_.contains(x); }))
             lam->blame("{} backend: return continuation `{}` would need new parameters", target_.name(), lam).bail();
 
         auto dom = DefVec();
@@ -399,11 +436,7 @@ void Spiller::build() {
             auto x = lam->var(n, i);
             dom.emplace_back(mphi_.contains(x) ? Target::spill_type(x->type()) : x->type());
         }
-        auto new_lam = world_.mut_con(dom);
-        new_lam->set(lam->dbg());
-        for (size_t i = 0; i != n; ++i)
-            new_lam->var(n, i)->set(lam->var(n, i)->sym());
-        new_lams_[lam] = new_lam;
+        subst_.renew(lam, dom);
     }
 
     for (size_t b = 0; b != n_; ++b)
@@ -415,9 +448,9 @@ DefVec Spiller::args(size_t b, const Def2Def& cur) {
     for_each_param(b, [&, s = target(b)](const Def* x, const Def* a) {
         if (!mphi_.contains(x)) {
             // A parameter neither in a register nor in memory is dead and may receive anything.
-            auto dead = member(a) && !Lit::isa(a) && (!cur.contains(a) || !w_entry_[s].contains(x));
+            auto dead = member(a) && !is_lit(a) && (!cur.contains(a) || !w_entry_[s].contains(x));
             res.emplace_back(dead ? world_.lit(x->type(), 0) : subst(cur).rewrite(a));
-        } else if (Lit::isa(a)) {
+        } else if (is_lit(a)) {
             res.emplace_back(spill(a));
         } else {
             res.emplace_back(slot(a));
@@ -431,12 +464,11 @@ DefVec Spiller::args(size_t b, const Def2Def& cur) {
 
 void Spiller::build(size_t b) {
     auto old     = block(b).lam;
-    auto new_lam = fe::lookup(new_lams_, old);
-    if (!new_lam) new_lam = old;
-    auto n   = old->num_vars();
-    auto m   = new_lam->num_vars();
-    auto cur = Def2Def();
-    m_       = nullptr;
+    auto new_lam = subst_.fresh(old);
+    auto n       = old->num_vars();
+    auto m       = new_lam->num_vars();
+    auto cur     = Def2Def();
+    m_           = nullptr;
 
     for (size_t i = 0; i != n; ++i) {
         auto x = old->var(n, i);
@@ -459,15 +491,17 @@ void Spiller::build(size_t b) {
     auto reloads = [&](size_t pos) {
         for (auto v : reloads_[b][pos]) {
             auto app = root(v);
-            cur[v]   = is_remat(v) ? reroot(v, app->proj(2, 1), sched(Target::sched_insn(app), app->arg()))
-                                   : sched(Target::reload(v->type()), slot(v));
+            cur[v]   = is_remat(v)
+                         ? reroot(v, app->proj(2, 1), sched(Target::sched_insn(app), subst(cur).rewrite(app->arg())))
+                         : sched(Target::reload(v->type()), slot(v));
         }
     };
 
     for (size_t i = 0, e = size(b); i != e; ++i) {
         reloads(i);
         auto insn    = block(b).insns[i];
-        auto new_app = subst(cur).Rewriter::rewrite(insn);
+        auto twin    = fe::lookup(twins_, insn);
+        auto new_app = subst(cur).rewrite_args(twin ? twin : insn);
         m_           = target_.is_mem(new_app) ? new_app : new_app->proj(2, 0);
         cur[insn]    = new_app;
         for (auto d : live_.defs(insn)) {
@@ -483,13 +517,9 @@ void Spiller::build(size_t b) {
     if (kd == Term::Jump)
         body = world_.app(subst(cur).rewrite(t->callee()), args(b, cur));
     else
-        body = subst(cur).rewrite_jump(t);
+        body = subst(cur).rewrite_args(t);
 
-    auto filter = old->filter();
-    if (new_lam == old)
-        old->unset()->set(subst(cur).rewrite(filter), body);
-    else
-        new_lam->set(filter->is_closed() ? filter : world_.lit_ff(), body);
+    subst_.set(old, body);
     exit_[b] = std::move(cur);
 }
 
@@ -503,12 +533,14 @@ std::optional<size_t> arg_k(Driver& driver, const Target& target) {
     return {};
 }
 
-void spill_fun(const FunPhase& phase, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k) {
-    const auto& t = phase.target();
-    for (auto cls : {Liveness::Gpr, Liveness::Fpr})
-        if (t.num_regs(cls) != 0) Spiller(phase, fun, convs, cls, k.value_or(t.num_allocatable(cls))).run();
+Lam* spill_fun(const Target& t, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k) {
+    // Recomputing the flags lengthens the lives of their operands, which the other classes then see.
+    if (auto n = t.num_allocatable(Liveness::Flags); n != 0) fun = Spiller(t, fun, convs, Liveness::Flags, n).run();
+    for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask})
+        if (t.num_regs(cls) != 0) fun = Spiller(t, fun, convs, cls, k.value_or(t.num_allocatable(cls))).run();
+    return fun;
 }
 
-void Spilling::visit(Lam* fun) { spill_fun(*this, fun, {}, k_); }
+Lam* Spilling::visit(Lam* fun) { return spill_fun(target(), fun, {}, k_); }
 
 } // namespace mim::plug::mach

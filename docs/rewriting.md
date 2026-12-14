@@ -52,7 +52,7 @@ Dependencies propagate:
 ### Nested Rewriters {#rewriter_nested}
 
 Sometimes the _same_ old node must be rewritten differently depending on where it occurs.
-[`Scalarize`](@ref mim::Scalarize), for example, flattens a function type `Cn [[A, B], C]` to `Cn [A, B, C]` everywhere - except in what the signature of an interface `Lam` (an external, an annex, or a foreign declaration) mentions, which must keep its shape.
+[`Scalarize`](@ref mim::plug::mem::phase::Scalarize), for example, flattens a function type `Cn [[A, B], C]` to `Cn [A, B, C]` everywhere - except in what the signature of an interface `Lam` (an external, an annex, or a foreign declaration) mentions, which must keep its shape.
 A single map cannot hold both results.
 
 Hence, such a rewrite runs a second Rewriter with a map of its own that rebuilds only what differs and hands everything else back to the outer one:

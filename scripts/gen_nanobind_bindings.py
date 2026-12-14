@@ -180,6 +180,9 @@ _MIM_SET = "fe::Patricia::Set"  # `Vars`/`Muts`: a forward range of `D*`
 # with the mapped spelling (a returned view is dereferenced at the call site).
 _VIEW_TYPES = {"mim::Shape": "const mim::Def*"}
 
+# Classes with a caster of their own in `nb_type_hook.h`: `fe::u128` is `fe::UInt128` on MSVC and with `FE_NO_INT128`.
+_HOOKED_TYPES = frozenset({"fe::UInt128"})
+
 # How many entries a note spells out before summarising the rest.
 _MAX_REPORTED = 20
 
@@ -326,7 +329,7 @@ def _casters_for(t, depth: int = 0) -> set | None:
             return None if sub is None else sub | {header}
         if canon.get_num_template_arguments() >= 0:
             return None  # some other template: nanobind has no caster for it
-        if name in _VIEW_TYPES:
+        if name in _VIEW_TYPES or name in _HOOKED_TYPES:
             return set()
         return set() if _is_bound_class(decl) else None
 

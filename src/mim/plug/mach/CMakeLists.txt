@@ -7,12 +7,14 @@ add_mim_plugin(mach
         gen.cpp
         isel.cpp
         layout.cpp
+        abi.cpp
         legalize.cpp
         libcall.cpp
         live.cpp
         liveness.cpp
         mach.cpp
         normalizers.cpp
+        peephole.cpp
         schedule.cpp
         spilling.cpp
         subst.cpp

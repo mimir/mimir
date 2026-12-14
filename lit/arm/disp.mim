@@ -1,0 +1,14 @@
+// RUN: %mim %s
+plugin arm;
+plugin math;
+plugin refly;
+
+// `ldr` takes a multiple of the access size below 4096 times it, `ldur` −256 to 255.
+let _ = refly.struc.e (arm.disp (I64, 32760I64), tt);
+let _ = refly.struc.e (arm.disp (I64, 32768I64), ff);
+let _ = refly.struc.e (arm.disp (I64, 260I64), ff);
+let _ = refly.struc.e (arm.disp (I32, 260I64), tt);
+let _ = refly.struc.e (arm.disp (I8, 4095I64), tt);
+let _ = refly.struc.e (arm.disp (math.F64, 18446744073709551360I64), tt);
+let _ = refly.struc.e (arm.disp (math.F64, 18446744073709551359I64), ff);
+let _ = refly.struc.e (arm.disp (I64, 255I64), tt);

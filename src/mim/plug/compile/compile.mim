@@ -114,12 +114,6 @@ axm null: Phase;
 ///
 axm ret_wrap: Phase;
 ///
-/// ### scalarize
-///
-/// Flattens function signatures (mim::Scalarize).
-///
-axm scalarize: Phase;
-///
 /// ### sccp
 ///
 /// Sparse Conditional Constant Propagation; propagates arbitrary expressions, not just constants (mim::SCCP).

@@ -22,6 +22,9 @@
     <tab type="usergroup" title="🧩 Plugins">
         @MIM_PLUGIN_LAYOUT@
     </tab>
+    <tab type="usergroup" title="🔨 Bootstrap Plugins">
+        @MIM_BOOTSTRAP_LAYOUT@
+    </tab>
     <tab type="modules" visible="yes" title="" intro=""/>
     <!-- <tab type="namespaces" visible="yes" title="<i class='fa-solid fa-brackets-curly'></i> Namespaces"> -->
     <tab type="namespaces" visible="yes" title="📦 Namespaces" intro="">

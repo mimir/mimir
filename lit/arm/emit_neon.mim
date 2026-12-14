@@ -1,0 +1,57 @@
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 36
+// RUN: %t.ll.exe 1 ; test $? -eq 72
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 36 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 72 %}
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+use math.ops.none;
+
+let add = math.arith.add math.mode.none;
+let sub = math.arith.sub math.mode.none;
+let mul = math.arith.mul math.mode.none;
+let div = math.arith.div math.mode.none;
+
+extern fun g (m: mem.M 0, x: math.F32): [mem.M 0, math.F32] = return (m, x + x);
+
+/// Vectors built from lanes by `zip1` and broadcast by `dup`, their arithmetic, `q` stores and loads, and a read of each lane.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x      = math.conv.s2f math.f32 argc;
+    let y      = math.conv.s2f math.f64 argc;
+    ret (m, p) = mem.mslot («2; «4; math.F32»», 0) $ (m, 32);
+    ret (m, r) = mem.mslot («2; math.F64», 0) $ (m, 16);
+    let v      = (x, x * 2.0:math.F32, x * 3.0:math.F32, x * 4.0:math.F32);
+    let w      = ‹4; x + 1.0:math.F32›;
+    let d      = (y, y * 3.0:math.F64);
+    let e      = ‹2; y + 1.0:math.F64›;
+    let m      = mem.store (m, mem.lea (p, 1_2), vec.zip div (vec.zip sub (vec.zip add (v, w), ‹4; 0.5:math.F32›), ‹4; 0.5:math.F32›));
+    let m      = mem.store (m, r, vec.zip mul (d, e));
+    ret (m, z) = g $ (m, x);
+    let (m, a) = mem.load (m, mem.lea (p, 1_2));
+    let (m, b) = mem.load (m, r);
+    let sf     = math.conv.f2s i32 (a#0_4 + a#1_4 + a#2_4 + a#3_4 + z - z);
+    let sd     = math.conv.f2s i32 (b#1_2 - b#0_2);
+    return (m, core.wrap.add 0 (sf, sd));
+
+// CHECK: [[SYM]]main:
+// CHECK-DAG: zip1 v{{[0-9]+}}.4s, v{{[0-9]+}}.4s, v{{[0-9]+}}.4s
+// CHECK-DAG: zip1 v{{[0-9]+}}.2d, v{{[0-9]+}}.2d, v{{[0-9]+}}.2d
+// CHECK-DAG: dup v{{[0-9]+}}.4s, v{{[0-9]+}}.s[0]
+// CHECK-DAG: dup v{{[0-9]+}}.2d, v{{[0-9]+}}.d[0]
+// CHECK-DAG: fadd v{{[0-9]+}}.4s, v{{[0-9]+}}.4s, v{{[0-9]+}}.4s
+// CHECK-DAG: fsub v{{[0-9]+}}.4s, v{{[0-9]+}}.4s, v{{[0-9]+}}.4s
+// CHECK-DAG: fdiv v{{[0-9]+}}.4s, v{{[0-9]+}}.4s, v{{[0-9]+}}.4s
+// CHECK-DAG: fmul v{{[0-9]+}}.2d, v{{[0-9]+}}.2d, v{{[0-9]+}}.2d
+// CHECK-DAG: str q{{[0-9]+}}, [x{{[0-9]+}}]
+// CHECK-DAG: ldr q{{[0-9]+}}, [x{{[0-9]+}}]
+// CHECK-DAG: mov s{{[0-9]+}}, v{{[0-9]+}}.s[1]
+// CHECK-DAG: mov s{{[0-9]+}}, v{{[0-9]+}}.s[2]
+// CHECK-DAG: mov s{{[0-9]+}}, v{{[0-9]+}}.s[3]
+// CHECK-DAG: mov d{{[0-9]+}}, v{{[0-9]+}}.d[1]

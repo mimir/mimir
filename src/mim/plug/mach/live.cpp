@@ -7,12 +7,6 @@ namespace mim::plug::mach {
 
 namespace {
 
-std::string str(const DefSet& values) {
-    auto sorted = DefVec(values.begin(), values.end());
-    std::ranges::sort(sorted, {}, &Def::gid);
-    return std::format("{}", fe::Join(sorted, ", "));
-}
-
 std::string str(const DefVec& values) { return std::format("{}", fe::Join(values, ", ")); }
 
 } // namespace
@@ -20,12 +14,12 @@ std::string str(const DefVec& values) { return std::format("{}", fe::Join(values
 void Live::visit(Lam* fun) {
     auto out  = Out(std::string(arg_value(target_args(), "live").value_or("-")));
     auto& os  = *out.os();
-    auto live = Liveness(*this, fun);
+    auto live = Liveness(target(), fun);
     std::println(os, "fun {}", fun);
     for (const auto& block : live.blocks())
         std::println(os, "  {}: params {{{}}} in {{{}}} out {{{}}} max {} fpr {} flags {}", block.lam,
-                     str(block.params), str(block.live_in), str(block.live_out), block.max_live[Liveness::Gpr],
-                     block.max_live[Liveness::Fpr], block.max_live[Liveness::Flags]);
+                     str(block.params), str(live.sorted(block.live_in)), str(live.sorted(block.live_out)),
+                     block.max_live[Liveness::Gpr], block.max_live[Liveness::Vec], block.max_live[Liveness::Flags]);
 }
 
 } // namespace mim::plug::mach

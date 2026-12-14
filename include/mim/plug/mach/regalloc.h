@@ -10,9 +10,9 @@
 namespace mim::plug::mach {
 
 /// Prints the Liveness of every function to `-X <backend>:live=<file>` or stdout; a debugging and testing aid.
-class Live : public FunPhase {
+class Live : public FunWalk {
 public:
-    using FunPhase::FunPhase;
+    using FunWalk::FunWalk;
 
 private:
     void visit(Lam*) final;
@@ -27,20 +27,22 @@ private:
 /// A block nested in the one block that jumps to it starts from the versions at the end of that block.
 /// Across a call of a function with a Conv in @p convs, only its clobber set is lost, else the caller-saved registers.
 /// `k` is `-X <backend>:k=<n>` or the number of allocatable registers of a class.
-void spill_fun(const FunPhase&, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k);
+/// Returns the new version of @p fun.
+Lam* spill_fun(const Target&, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k);
 
 /// Copies fixed and live tied operands by a jump right before their instruction, keeping the graph chordal (Hack).
 /// Likewise, the live fixed results of an instruction go to a fresh continuation right after it.
-/// Returns whether it changed anything, which makes @p live stale.
-bool constrain_fun(const Liveness& live);
+/// Returns the new version of the function of @p live, or the function itself if nothing changed.
+Lam* constrain_fun(const Liveness& live);
 
 /// Assigns a register to every value by one PBQP per function and register class (Buchwald, Zwinkau, Bersch, CC 2011).
 /// The result is in the graph: every use of a value `v` in register `r` becomes Target::in.
 /// Expects the output of spill_fun() and constrain_fun(), so the interference graph is chordal.
 /// Removes chain instructions whose results are all dead, so its instruction implies the register of any unused result.
 /// A checker verifies the assignment on a fresh Liveness.
-/// A known() function gets a Conv in @p convs, which its callers, colored after it, follow instead of the ABI.
-void color_fun(const FunPhase&, Lam* fun, Liveness live, LamMap<Conv>& convs, std::ostream* dot);
+/// A known() function passes itself as @p known, which gets a Conv in @p convs for its callers, colored after it.
+/// Returns the new version of @p fun.
+Lam* color_fun(const Target&, Lam* fun, Liveness live, LamMap<Conv>& convs, Lam* known, std::ostream* dot);
 
 /// The `k` of spill_fun(): `-X <backend>:k=<n>`, if given.
 std::optional<size_t> arg_k(Driver&, const Target&);
@@ -53,7 +55,7 @@ public:
         , k_(arg_k(driver(), target)) {}
 
 private:
-    void visit(Lam*) final;
+    Lam* visit(Lam*) final;
 
     std::optional<size_t> k_;
 };
@@ -64,7 +66,7 @@ public:
     using FunPhase::FunPhase;
 
 private:
-    void visit(Lam*) final;
+    Lam* visit(Lam*) final;
 };
 
 /// spill_fun(), constrain_fun(), and color_fun() for one function after the other, bottom-up.
@@ -76,7 +78,7 @@ public:
         , k_(arg_k(driver(), target)) {}
 
 private:
-    void visit(Lam*) final;
+    Lam* visit(Lam*) final;
     /// The stream of `-X <backend>:color-dot=<file>`, if requested.
     std::ostream* dot();
 

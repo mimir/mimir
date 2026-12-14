@@ -31,14 +31,14 @@ extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
 
 // A jump to another unit drops the frame first.
 // CHECK: [[FAIL:fail_[0-9]+]]:
-// CHECK: pushq %rbp
-// CHECK: leave
-// CHECK-NEXT: jmp exit
+// CHECK-NOT: {{push|subq}}
+// CHECK: jmp exit
 // CHECK-LABEL: f:
 // CHECK: ret
-// CHECK: leave
-// CHECK-NEXT: jmp [[FAIL]]
+// CHECK: jmp [[FAIL]]
 // CHECK-LABEL: main:
-// CHECK: ret
-// CHECK: leave
+// CHECK: subq $8, %rsp
+// CHECK: addq $8, %rsp
+// CHECK-NEXT: ret
+// CHECK: addq $8, %rsp
 // CHECK-NEXT: jmp [[FAIL]]

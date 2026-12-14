@@ -207,7 +207,7 @@ const Def* ClosConv::rewrite_imm_Extract(const Extract* ex) {
     // environment (tracked by issue #117).
     if (auto [var, lam] = isa_var_proj<Lam>(ex); var && lam && lam->ret_var() == var && !is_telescope_cn(lam->type())) {
         auto new_fn  = make_stub(lam).fn;
-        auto new_idx = skip_env(env_param(new_fn->type()->as<Pi>()), Lit::as(var->index()));
+        auto new_idx = skip_env(env_param(new_fn->type()->as<Pi>()), Lit::as<size_t>(var->index()));
         return new_fn->var(new_fn->num_vars(), new_idx);
     }
     return RWPhase::rewrite_imm_Extract(ex);

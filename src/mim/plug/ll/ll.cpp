@@ -8,6 +8,7 @@
 #include <mim/plugin.h>
 
 #include <mim/plug/core/core.h>
+#include <mim/plug/core/phase/guard_div.h>
 
 namespace mim::plug::ll {
 
@@ -46,6 +47,7 @@ public:
         if (auto o = arg_value(args(), "o", "output")) path = *o;
         auto rt = arg_rt(args());
 
+        core::phase::GuardDiv(world()).run();
         auto out     = Out(path);
         auto emitter = Emitter(world(), "llvm_emitter", *out.os());
         emitter.rt_mode(rt);
@@ -61,7 +63,7 @@ public:
  * `extern "C"` shims below, looked up with GET_FUN_PTR (see ll.h).
  */
 
-static nat_t idx_bitwidth(const Def* type) { return Idx::size2bitwidth(Idx::isa(type)); }
+static u64 idx_bitwidth(const Def* type) { return Idx::size2bitwidth(Idx::isa(type)); }
 
 static std::string fmath_flags(math::Mode mode) {
     if (mode == math::Mode::fast) return " fast";
@@ -90,6 +92,26 @@ static const char* ncmp_pred(core::ncmp id) {
         // clang-format on
         default: return nullptr;
     }
+}
+
+static const char* wrap_insn(core::wrap id) {
+    switch (id) {
+        case core::wrap::add: return "add";
+        case core::wrap::sub: return "sub";
+        case core::wrap::mul: return "mul";
+        case core::wrap::shl: return "shl";
+    }
+    std::unreachable();
+}
+
+static const char* div_insn(core::div id) {
+    switch (id) {
+        case core::div::sdiv: return "sdiv";
+        case core::div::udiv: return "udiv";
+        case core::div::srem: return "srem";
+        case core::div::urem: return "urem";
+    }
+    std::unreachable();
 }
 
 static const char* icmp_pred(core::icmp id) {
@@ -146,7 +168,7 @@ std::string Emitter::convert_impl(const Def* type, bool simd) {
         // `Idx 1` is zero bits wide information-theoretically, but LLVM has no i0: clamp to i1
         // (its only value is 0, so any i1 zext/trunc of it stays correct).
         auto w                    = idx_bitwidth(type);
-        return types_[simd][type] = "i" + std::to_string(std::max<nat_t>(1, w));
+        return types_[simd][type] = "i" + std::to_string(std::max<u64>(1, w));
     } else if (auto w = math::isa_f(type)) {
         switch (*w) {
             case 16: return types_[simd][type] = "half";
@@ -163,7 +185,7 @@ std::string Emitter::convert_impl(const Def* type, bool simd) {
             std::print(s, "<{} x {}>", size, convert(elem));
         } else {
             u64 size = 0;
-            if (auto arity = Lit::isa(arr->arity())) size = *arity;
+            if (auto arity = Lit::isa<u64>(arr->arity())) size = *arity;
             // One LLVM array level per axis, so a fused Arr nests: `«3, 4; i32»` is `[3 x [4 x i32]]`.
             std::print(s, "[{} x {}]", size, convert(arr->elem(), simd));
         }
@@ -295,7 +317,7 @@ void Emitter::emit_epilogue_impl(Lam* lam) {
 
                     type = std::format("<{} x {}>", size, val_t);
                     bool all_const
-                        = std::ranges::all_of(values, [](const std::string& v) { return !v.starts_with('%'); });
+                        = std::ranges::all_of(values, [](std::string_view v) { return !v.starts_with('%'); });
                     if (all_const) {
                         for (auto val : values) {
                             if (prev.empty())
@@ -436,7 +458,7 @@ void Emitter::emit_epilogue_impl(Lam* lam) {
     }
 }
 
-std::string Emitter::emit_tuple(BB& bb, const std::string& name, const Def* tuple) {
+std::string Emitter::emit_tuple(BB& bb, std::string_view name, const Def* tuple) {
     if (detail::isa_mem_sigma_2(tuple->type())) {
         emit_unsafe(tuple->proj(2, 0));
         return emit(tuple->proj(2, 1));
@@ -466,7 +488,7 @@ std::string Emitter::emit_tuple(BB& bb, const std::string& name, const Def* tupl
     std::string prev = "undef";
     auto t           = convert(tuple->type());
     for (size_t dst = 0; const auto& [elem_t, elem] : elems) {
-        auto namei = name + "." + std::to_string(dst);
+        auto namei = std::format("{}.{}", name, dst);
         if (vec)
             prev = bb.assign(namei, "insertelement {} {}, {} {}, i32 {}", t, prev, elem_t, elem, dst);
         else
@@ -476,8 +498,8 @@ std::string Emitter::emit_tuple(BB& bb, const std::string& name, const Def* tupl
     return prev;
 }
 
-std::string Emitter::repack(BB& bb, const std::string& name, const Def* type, const std::string& v, bool simd) {
-    if (!has_vec(type)) return v;
+std::string Emitter::repack(BB& bb, std::string_view name, const Def* type, std::string_view v, bool simd) {
+    if (!has_vec(type)) return std::string(v);
 
     auto t_src    = convert(type, !simd);
     auto t_dst    = convert(type, simd);
@@ -489,22 +511,22 @@ std::string Emitter::repack(BB& bb, const std::string& name, const Def* type, co
     for (u64 i = 0, j = 0; i != n; ++i) {
         auto t_i = type->proj(n, i);
         if (Axm::isa<mem::M>(t_i)) continue;
-        auto name_i = name + ".r" + std::to_string(j);
+        auto name_i = std::format("{}.r{}", name, j);
         auto v_i    = bb.assign(name_i, "{} {} {}, {}{}", src_vec ? "extractelement" : "extractvalue", t_src, v,
                                 src_vec ? "i32 " : "", j);
         v_i         = repack(bb, name_i, t_i, v_i, simd);
-        r = bb.assign(name_i + ".r", "{} {} {}, {} {}, {}{}", dst_vec ? "insertelement" : "insertvalue", t_dst, r,
-                      convert(t_i, simd), v_i, dst_vec ? "i32 " : "", j);
+        r = bb.assign(std::format("{}.r", name_i), "{} {} {}, {} {}, {}{}", dst_vec ? "insertelement" : "insertvalue",
+                      t_dst, r, convert(t_i, simd), v_i, dst_vec ? "i32 " : "", j);
         ++j;
     }
     return r;
 }
 
-std::string Emitter::emit_gep_index(BB& bb, const std::string& name, const Def* index) {
+std::string Emitter::emit_gep_index(BB& bb, std::string_view name, const Def* index) {
     if (auto n = Lit::isa(index->type()->arity()); n && *n != 1 && !Idx::isa(index->type())) {
         auto res = std::string();
-        for (nat_t i = 0; i != *n; ++i)
-            res += (i ? ", " : "") + emit_gep_index(bb, name + "." + std::to_string(i), index->proj(*n, i));
+        for (size_t i = 0; i != *n; ++i)
+            res += (i ? ", " : "") + emit_gep_index(bb, std::format("{}.{}", name, i), index->proj(*n, i));
         return res;
     }
 
@@ -513,7 +535,7 @@ std::string Emitter::emit_gep_index(BB& bb, const std::string& name, const Def* 
 
     if (Idx::isa(index->type())) {
         if (auto w = idx_bitwidth(index->type()); w < 64) {
-            v_i = bb.assign(name + ".zext",
+            v_i = bb.assign(std::format("{}.zext", name),
                             "zext {} {} to i{} ; add one more bit for gep index as it is treated as signed value", t_i,
                             v_i, w + 1);
             t_i = "i" + std::to_string(w + 1);
@@ -524,31 +546,63 @@ std::string Emitter::emit_gep_index(BB& bb, const std::string& name, const Def* 
 }
 
 void Emitter::emit_slot_gep(BB& bb,
-                            const std::string& name,
-                            const std::string& t_tup,
-                            const std::string& v_tup,
+                            std::string_view name,
+                            std::string_view t_tup,
+                            std::string_view v_tup,
                             const Def* index) {
     auto gep_i = emit_gep_index(bb, name, index);
-    entry_alloca(name + ".alloca", t_tup);
+    entry_alloca(std::format("{}.alloca", name), t_tup);
     std::print(bb.body().emplace_back(), "store {} {}, {}* {}.alloca", t_tup, v_tup, t_tup, name);
     std::print(bb.body().emplace_back(), "{}.gep = getelementptr inbounds {}, {}* {}.alloca, i64 0, {}", name, t_tup,
                t_tup, name, gep_i);
 }
 
-std::string Emitter::emit_simd_index(BB& bb, const std::string& name, const Def* index) {
+/// The overload suffix of an LLVM intrinsic on @p t: `.i32` or `.v4i32` for `<4 x i32>`.
+static std::string intrinsic_suffix(std::string_view t) {
+    if (!t.starts_with('<')) return std::format(".{}", t);
+    auto x = t.find(" x ");
+    return std::format(".v{}{}", t.substr(1, x - 1), t.substr(x + 3, t.size() - x - 4));
+}
+
+std::string Emitter::emit_sat(BB& bb,
+                              std::string_view name,
+                              core::sat id,
+                              bool sign,
+                              std::string_view t,
+                              std::string_view a,
+                              std::string_view b) {
+    auto fn = std::string(sign ? "llvm.s" : "llvm.u");
+    switch (id) {
+        case core::sat::add: fn += "add.sat"; break;
+        case core::sat::sub: fn += "sub.sat"; break;
+        case core::sat::mul: fn += "mul.fix.sat"; break;
+        case core::sat::shl: fn += "shl.sat"; break;
+    }
+    fn += intrinsic_suffix(t);
+    if (id == core::sat::mul) {
+        declare("{} @{}({}, {}, i32)", t, fn, t, t);
+        return bb.assign(name, "tail call {} @{}({} {}, {} {}, i32 0)", t, fn, t, a, t, b);
+    }
+    declare("{} @{}({}, {})", t, fn, t, t);
+    return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, fn, t, a, t, b);
+}
+
+std::string Emitter::emit_simd_index(BB& bb, std::string_view name, const Def* index) {
     auto v_i = emit(index);
     if (Lit::isa(index)) return v_i;
 
     auto t_i = convert(index->type());
     if (t_i == "i32") return v_i;
     auto w = idx_bitwidth(index->type());
-    return bb.assign(name + ".idx", "{} {} {} to i32", w < 32 ? "zext" : "trunc", t_i, v_i);
+    return bb.assign(std::format("{}.idx", name), "{} {} {} to i32", w < 32 ? "zext" : "trunc", t_i, v_i);
 }
 
 std::string Emitter::emit_lit(const Def* def) {
     if (auto lit = def->isa<Lit>()) {
-        if (lit->type()->isa<Nat>() || Idx::isa(lit->type())) {
-            return std::to_string(lit->get());
+        if (lit->type()->isa<Nat>()) {
+            return std::to_string(lit->get<u64>()); // a Nat lowers to an i64
+        } else if (Idx::isa(lit->type())) {
+            return std::format("{}", lit->get());
         } else if (auto w = math::isa_f(lit->type())) {
             u64 hex;
 
@@ -566,7 +620,7 @@ std::string Emitter::emit_lit(const Def* def) {
     std::unreachable();
 }
 
-std::optional<std::string> Emitter::emit_builtin(BB& bb, const std::string& name, const Def* def) {
+std::optional<std::string> Emitter::emit_builtin(BB& bb, std::string_view name, const Def* def) {
     if (def->isa<Var>()) {
         if (vectorize(def->type())) return id(def);
         if (mem::has_mem_ty(def->type())) return std::string();
@@ -641,7 +695,7 @@ std::optional<std::string> Emitter::emit_builtin(BB& bb, const std::string& name
     return std::nullopt;
 }
 
-std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, const Def* def) {
+std::optional<std::string> Emitter::emit_core(BB& bb, std::string_view name, const Def* def) {
     if (auto s = core::isa_odd_idx_op(def))
         def->blame(MIM_LL_BE "`Idx {}` arithmetic is computed modulo its bit width; run `core.legalize_idx` first", *s)
             .bail();
@@ -653,8 +707,8 @@ std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, c
             case core::nat::add: return bb.assign(name, "add nsw nuw i64 {}, {}", a, b);
             case core::nat::sub: {
                 // nat subtraction saturates at 0: cap result when b > a
-                auto ugt = bb.assign(name + ".ugt", "icmp ugt i64 {}, {}", b, a);
-                auto raw = bb.assign(name + ".raw", "sub i64 {}, {}", a, b);
+                auto ugt = bb.assign(std::format("{}.ugt", name), "icmp ugt i64 {}, {}", b, a);
+                auto raw = bb.assign(std::format("{}.raw", name), "sub i64 {}, {}", a, b);
                 return bb.assign(name, "select i1 {}, i64 0, i64 {}", ugt, raw);
             }
             case core::nat::mul: return bb.assign(name, "mul nsw nuw i64 {}, {}", a, b);
@@ -662,15 +716,15 @@ std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, c
             // replace a zero divisor by 1 to keep udiv/urem well-defined, then select the
             // defined result for the zero case (0 for div, a for mod).
             case core::nat::div: {
-                auto bz   = bb.assign(name + ".bz", "icmp eq i64 {}, 0", b);
-                auto bsaf = bb.assign(name + ".bsafe", "select i1 {}, i64 1, i64 {}", bz, b);
-                auto q    = bb.assign(name + ".q", "udiv i64 {}, {}", a, bsaf);
+                auto bz   = bb.assign(std::format("{}.bz", name), "icmp eq i64 {}, 0", b);
+                auto bsaf = bb.assign(std::format("{}.bsafe", name), "select i1 {}, i64 1, i64 {}", bz, b);
+                auto q    = bb.assign(std::format("{}.q", name), "udiv i64 {}, {}", a, bsaf);
                 return bb.assign(name, "select i1 {}, i64 0, i64 {}", bz, q);
             }
             case core::nat::rem: {
-                auto bz   = bb.assign(name + ".bz", "icmp eq i64 {}, 0", b);
-                auto bsaf = bb.assign(name + ".bsafe", "select i1 {}, i64 1, i64 {}", bz, b);
-                auto r    = bb.assign(name + ".r", "urem i64 {}, {}", a, bsaf);
+                auto bz   = bb.assign(std::format("{}.bz", name), "icmp eq i64 {}, 0", b);
+                auto bsaf = bb.assign(std::format("{}.bsafe", name), "select i1 {}, i64 1, i64 {}", bz, b);
+                auto r    = bb.assign(std::format("{}.r", name), "urem i64 {}, {}", a, bsaf);
                 return bb.assign(name, "select i1 {}, i64 {}, i64 {}", bz, a, r);
             }
         }
@@ -696,7 +750,7 @@ std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, c
         auto [a, b] = bit2->args<2>([this](auto def) { return emit(def); });
         auto t      = convert(bit2->type());
 
-        auto neg = [&](std::string_view x) { return bb.assign(name + ".neg", "xor {} -1, {}", t, x); };
+        auto neg = [&](std::string_view x) { return bb.assign(std::format("{}.neg", name), "xor {} -1, {}", t, x); };
 
         switch (bit2.id()) {
                 // clang-format off
@@ -725,19 +779,19 @@ std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, c
         auto [mode, _, ab] = wrap->uncurry_args<3>();
         auto [a, b]        = ab->projs<2>([this](auto def) { return emit(def); });
         auto t             = convert(wrap->type());
-        auto lmode         = static_cast<core::Mode>(Lit::expect(mode, "a `core.wrap` mode"));
+        auto lmode         = Lit::expect<core::Mode>(mode, "a `core.wrap` mode");
 
-        switch (wrap.id()) {
-            case core::wrap::add: op = "add"; break;
-            case core::wrap::sub: op = "sub"; break;
-            case core::wrap::mul: op = "mul"; break;
-            case core::wrap::shl: op = "shl"; break;
-        }
+        op = wrap_insn(wrap.id());
 
         if (fe::has_flag(lmode, core::Mode::nuw)) op += " nuw";
         if (fe::has_flag(lmode, core::Mode::nsw)) op += " nsw";
 
         return bb.assign(name, "{} {} {}, {}", op, t, a, b);
+    } else if (auto sat = Axm::isa<core::sat>(def)) {
+        auto [sign, _, ab] = sat->uncurry_args<3>();
+        auto [a, b]        = ab->projs<2>([this](auto def) { return emit(def); });
+        auto lsign         = Lit::expect<bool>(sign, "a `core.sat` signedness");
+        return emit_sat(bb, name, sat.id(), lsign, convert(sat->type()), a, b);
     } else if (auto div = Axm::isa<core::div>(def)) {
         auto [m, xy] = div->args<2>();
         auto [x, y]  = xy->projs<2>();
@@ -745,29 +799,25 @@ std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, c
         emit_unsafe(m);
         auto a = emit(x);
         auto b = emit(y);
-
-        switch (div.id()) {
-            case core::div::sdiv: op = "sdiv"; break;
-            case core::div::udiv: op = "udiv"; break;
-            case core::div::srem: op = "srem"; break;
-            case core::div::urem: op = "urem"; break;
-        }
-
-        return bb.assign(name, "{} {} {}, {}", op, t, a, b);
-    } else if (auto rem = Axm::isa<core::rem>(def)) {
-        auto d = Lit::expect(rem->decurry()->arg(), "a literal `core.rem` modulus");
-        return bb.assign(name, "urem {} {}, {}", convert(rem->type()), emit(rem->arg()), d);
+        return bb.assign(name, "{} {} {}, {}", div_insn(div.id()), t, a, b);
+    } else if (auto div = Axm::isa<core::divnz>(def)) {
+        auto [x, y] = div->args<2>();
+        auto t      = convert(x->type());
+        auto a      = emit(x);
+        auto b      = emit(y);
+        return bb.assign(name, "{} {} {}, {}", div_insn(core::trapping(div.id())), t, a, b);
     } else if (auto mulrem = Axm::isa<core::mulrem>(def)) {
         auto d      = Lit::expect(mulrem->decurry()->arg(), "a literal `core.mulrem` modulus");
         auto [a, b] = mulrem->args<2>([this](auto def) { return emit(def); });
         auto t      = convert(mulrem->type());
         auto w      = std::max<nat_t>(1, idx_bitwidth(mulrem->type()));
         auto wide   = 2 * w <= 64 ? 64_n : 128_n;
-        auto ext    = [&](const std::string& x, const std::string& suffix) {
-            return w == wide ? x : bb.assign(name + suffix, "zext {} {} to i{}", t, x, wide);
+        auto ext    = [&](std::string_view x, std::string_view suffix) {
+            return w == wide ? std::string(x)
+                             : bb.assign(std::format("{}{}", name, suffix), "zext {} {} to i{}", t, x, wide);
         };
-        auto p = bb.assign(name + ".mul", "mul i{} {}, {}", wide, ext(a, ".a"), ext(b, ".b"));
-        auto r = bb.assign(name + ".rem", "urem i{} {}, {}", wide, p, d);
+        auto p = bb.assign(std::format("{}.mul", name), "mul i{} {}, {}", wide, ext(a, ".a"), ext(b, ".b"));
+        auto r = bb.assign(std::format("{}.rem", name), "urem i{} {}, {}", wide, p, d);
         return w == wide ? r : bb.assign(name, "trunc i{} {} to {}", wide, r, t);
     } else if (auto icmp = Axm::isa<core::icmp>(def)) {
         auto [a, b] = icmp->args<2>([this](auto def) { return emit(def); });
@@ -793,13 +843,13 @@ std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, c
         declare("{} @{}({}, {})", t, f, t, t);
         return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, f, t, a, t, b);
     } else if (auto abs = Axm::isa<core::abs>(def)) {
-        auto [m, x] = abs->args<2>();
-        emit_unsafe(m);
-        auto t        = convert(x->type());
-        auto a        = emit(x);
-        std::string f = "llvm.abs." + t;
+        auto [mode, _, x] = abs->uncurry_args<3>();
+        auto t            = convert(x->type());
+        auto a            = emit(x);
+        auto poison       = core::has_flag(mode, core::Mode::nsw);
+        std::string f     = "llvm.abs." + t;
         declare("{} @{}({}, {})", t, f, t, "i1");
-        return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, f, t, a, "i1", "1");
+        return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, f, t, a, "i1", poison ? "1" : "0");
     } else if (auto conv = Axm::isa<core::conv>(def)) {
         auto v_src = emit(conv->arg());
         auto t_src = convert(conv->arg()->type());
@@ -813,6 +863,11 @@ std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, c
         switch (conv.id()) {
             case core::conv::s: op = w_src < w_dst ? "sext" : "trunc"; break;
             case core::conv::u: op = w_src < w_dst ? "zext" : "trunc"; break;
+        }
+        if (w_src > w_dst) {
+            auto mode = core::conv_mode(conv);
+            if (core::has_flag(mode, core::Mode::nuw)) op += " nuw";
+            if (core::has_flag(mode, core::Mode::nsw)) op += " nsw";
         }
 
         return bb.assign(name, "{} {} {} to {}", op, t_src, v_src, t_dst);
@@ -839,11 +894,11 @@ std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, c
                 return Lit::expect(core::op(t, type), "a statically laid out bitcast operand");
             };
             auto t_slot = layout(core::trait::size, dst_t) >= layout(core::trait::size, src_t) ? t_dst : t_src;
-            entry_alloca(name + ".slot", t_slot,
+            entry_alloca(std::format("{}.slot", name), t_slot,
                          std::max(layout(core::trait::align, src_t), layout(core::trait::align, dst_t)));
-            bb.assign(name + ".src", "bitcast {}* {}.slot to {}*", t_slot, name, t_src);
+            bb.assign(std::format("{}.src", name), "bitcast {}* {}.slot to {}*", t_slot, name, t_src);
             std::print(bb.body().emplace_back(), "store {} {}, {}* {}.src", t_src, v_src, t_src, name);
-            bb.assign(name + ".dst", "bitcast {}* {}.slot to {}*", t_slot, name, t_dst);
+            bb.assign(std::format("{}.dst", name), "bitcast {}* {}.slot to {}*", t_slot, name, t_dst);
             return bb.assign(name, "load {}, {}* {}.dst", t_dst, t_dst, name);
         }
 
@@ -854,9 +909,9 @@ std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, c
         // clang-format on
 
         auto size2width = [&](const Def* type) {
-            if (type->isa<Nat>()) return 64_n;
+            if (type->isa<Nat>()) return u64(64);
             if (Idx::isa(type)) return idx_bitwidth(type);
-            return 0_n;
+            return u64(0);
         };
 
         auto src_size = size2width(bitcast->arg()->type());
@@ -872,7 +927,7 @@ std::optional<std::string> Emitter::emit_core(BB& bb, const std::string& name, c
     return std::nullopt;
 }
 
-std::optional<std::string> Emitter::emit_mem(BB& bb, const std::string& name, const Def* def) {
+std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, const Def* def) {
     if (auto lea = Axm::isa<mem::lea>(def)) {
         auto [ptr, i]  = lea->args<2>();
         auto pointee   = Axm::expect<mem::Ptr>(ptr->type(), "a `mem.Ptr`")->arg(2, 0);
@@ -892,15 +947,15 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, const std::string& name, co
         if (std::ranges::any_of(dims, [](const Def* n) { return !Lit::isa(n); })) {
             auto offset = emit(i);
             if (auto width = idx_bitwidth(i->type()); width < 64)
-                offset = bb.assign(name + ".index", "zext {} {} to i64", convert(i->type()), offset);
+                offset = bb.assign(std::format("{}.index", name), "zext {} {} to i64", convert(i->type()), offset);
             for (size_t axis = 0; auto dim : dims)
-                offset = bb.assign(name + ".offset" + std::to_string(axis++), "mul i64 {}, {}", offset, emit(dim));
+                offset = bb.assign(std::format("{}.offset{}", name, axis++), "mul i64 {}, {}", offset, emit(dim));
             auto t_leaf     = convert(leaf, false);
             auto space      = Axm::isa<mem::Ptr>(ptr->type())->arg(2, 1);
             auto t_leaf_ptr = std::format("{} addrspace({})*", t_leaf, space);
-            auto base       = bb.assign(name + ".base", "bitcast {} {} to {}", t_ptr, v_ptr, t_leaf_ptr);
-            auto address = bb.assign(name + ".address", "getelementptr inbounds {}, {} {}, i64 {}", t_leaf, t_leaf_ptr,
-                                     base, offset);
+            auto base       = bb.assign(std::format("{}.base", name), "bitcast {} {} to {}", t_ptr, v_ptr, t_leaf_ptr);
+            auto address    = bb.assign(std::format("{}.address", name), "getelementptr inbounds {}, {} {}, i64 {}",
+                                        t_leaf, t_leaf_ptr, base, offset);
             return bb.assign(name, "bitcast {} {} to {}", t_leaf_ptr, address, convert(def->type()));
         }
         auto gep_i = emit_gep_index(bb, name, i);
@@ -922,11 +977,11 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, const std::string& name, co
         emit_unsafe(m);
         auto size           = emit(n);
         auto ptr_t          = convert(Axm::expect<mem::Ptr>(def->proj(2, 1)->type(), "a `mem.Ptr`"));
-        auto i8ptr          = bb.assign(name + "i8", "call i8* @malloc(i64 {})", size);
+        auto i8ptr          = bb.assign(std::format("{}i8", name), "call i8* @malloc(i64 {})", size);
         std::string i8ptr_t = "i8*";
         if (Lit::expect(address_space, "an address space") != 0) {
             i8ptr_t = std::format("i8 addrspace({})*", address_space);
-            i8ptr   = bb.assign(name + "i8conv", "addrspacecast i8* {} to {}", i8ptr, i8ptr_t);
+            i8ptr   = bb.assign(std::format("{}i8conv", name), "addrspacecast i8* {} to {}", i8ptr, i8ptr_t);
         }
         return bb.assign(name, "bitcast {} {} to {}", i8ptr_t, i8ptr, ptr_t);
     } else if (auto free = Axm::isa<mem::free>(def)) {
@@ -937,9 +992,11 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, const std::string& name, co
         auto ptr   = emit(p);
         auto ptr_t = convert(Axm::expect<mem::Ptr>(p->type(), "a `mem.Ptr`"));
 
-        auto i8ptr = bb.assign(name + "i8", "bitcast {} {} to i8 addrspace({})*", ptr_t, ptr, address_space);
+        auto i8ptr
+            = bb.assign(std::format("{}i8", name), "bitcast {} {} to i8 addrspace({})*", ptr_t, ptr, address_space);
         if (Lit::expect(address_space, "an address space") != 0)
-            i8ptr = bb.assign(name + "i8conv", "addrspacecast i8 addrspace({})* {} to i8*", address_space, i8ptr);
+            i8ptr = bb.assign(std::format("{}i8conv", name), "addrspacecast i8 addrspace({})* {} to i8*", address_space,
+                              i8ptr);
         bb.tail("call void @free(i8* {})", i8ptr);
         return std::string();
     } else if (auto load = Axm::isa<mem::load>(def)) {
@@ -965,7 +1022,7 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, const std::string& name, co
         declare_rt("i64 @mim_jmpbuf_size()");
 
         emit_unsafe(q->arg());
-        auto size = name + ".size";
+        auto size = std::format("{}.size", name);
         bb.assign(size, "call i64 @mim_jmpbuf_size()");
         return bb.assign(name, "alloca i8, i64 {}", size);
     } else if (auto setjmp = Axm::isa<clos::setjmp>(def)) {
@@ -979,13 +1036,13 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, const std::string& name, co
     return std::nullopt;
 }
 
-std::optional<std::string> Emitter::emit_math(BB& bb, const std::string& name, const Def* def) {
+std::optional<std::string> Emitter::emit_math(BB& bb, std::string_view name, const Def* def) {
     std::string op;
     if (auto arith = Axm::isa<math::arith>(def)) {
         auto [mode, _, ab] = arith->uncurry_args<3>();
         auto [a, b]        = ab->projs<2>([this](auto def) { return emit(def); });
         auto t             = convert(arith->type());
-        auto lmode         = static_cast<math::Mode>(Lit::expect(mode, "a `math.arith` mode"));
+        auto lmode         = Lit::expect<math::Mode>(mode, "a `math.arith` mode");
 
         switch (arith.id()) {
             case math::arith::add: op = "fadd"; break;
@@ -1011,7 +1068,7 @@ std::optional<std::string> Emitter::emit_math(BB& bb, const std::string& name, c
         } else {
             if (tri.sub() & sub_t(math::tri::a)) f += "a";
 
-            switch (math::tri((fe::to_underlying(tri.id()) & 0x3) | Annex::base<math::tri>())) {
+            switch (Annex::id<math::tri>(Annex::Base<math::tri> | (tri.sub() & 0x3))) {
                 case math::tri::sin: f += "sin"; break;
                 case math::tri::cos: f += "cos"; break;
                 case math::tri::tan: f += "tan"; break;
@@ -1026,19 +1083,23 @@ std::optional<std::string> Emitter::emit_math(BB& bb, const std::string& name, c
         declare("{} @{}({})", t, f, t);
         return bb.assign(name, "tail call {} @{}({} {})", t, f, t, a);
     } else if (auto extrema = Axm::isa<math::extrema>(def)) {
-        auto [a, b]   = extrema->args<2>([this](auto def) { return emit(def); });
-        auto t        = convert(extrema->type());
-        std::string f = "llvm.";
+        auto [mode, _, ab] = extrema->uncurry_args<3>();
+        auto [a, b]        = ab->projs<2>([this](auto def) { return emit(def); });
+        auto t             = convert(extrema->type());
+        auto lmode         = Lit::expect<math::Mode>(mode, "a `math.extrema` mode");
+        std::string f      = "llvm.";
         switch (extrema.id()) {
             case math::extrema::fmin: f += "minnum"; break;
             case math::extrema::fmax: f += "maxnum"; break;
             case math::extrema::ieee754min: f += "minimum"; break;
             case math::extrema::ieee754max: f += "maximum"; break;
+            case math::extrema::ieee754minnumber: f += "minimumnum"; break;
+            case math::extrema::ieee754maxnumber: f += "maximumnum"; break;
         }
         f += detail::llvm_suffix(extrema->type());
 
         declare("{} @{}({}, {})", t, f, t, t);
-        return bb.assign(name, "tail call {} @{}({} {}, {} {})", t, f, t, a, t, b);
+        return bb.assign(name, "tail call{} {} @{}({} {}, {} {})", fmath_flags(lmode), t, f, t, a, t, b);
     } else if (auto pow = Axm::isa<math::pow>(def)) {
         auto [a, b]   = pow->args<2>([this](auto def) { return emit(def); });
         auto t        = convert(pow->type());
@@ -1140,21 +1201,35 @@ std::optional<std::string> Emitter::emit_math(BB& bb, const std::string& name, c
     return std::nullopt;
 }
 
-std::optional<std::string> Emitter::emit_vec(BB& bb, const std::string& name, const Def* def) {
+std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, const Def* def) {
     // `ll.vec` annotates a loop's exit condition; as a value it is the identity — the
     // metadata it requests is attached at the branches into the loop's header.
     if (auto v = Axm::isa<ll::vec>(def)) {
         return emit(v->arg());
     } else if (auto nv = Axm::isa<ll::novec>(def)) {
         return emit(nv->arg());
-    } else if (auto zip = Axm::isa<vecp::zip>(def)) {
-        auto ni_n   = zip->decurry()->decurry()->decurry()->arg();
+    } else if (auto zip = Axm::isa<vecp::mzip>(def)) {
+        // The lanes outside the mask are undefined, so they compute anyway.
+        auto ni_n   = vecp::shape(zip);
         auto nat_ni = Lit::expect(ni_n->proj(2, 0), "the `vec.zip` inputs count");
         auto nat_n  = Lit::expect(ni_n->proj(2, 1), "the `vec.zip` lane count");
-        auto f      = zip->decurry()->arg();
+        auto f      = vecp::fn(zip);
         auto inputs = zip->arg();
         auto t_in   = convert(inputs->proj(nat_ni, 0)->type());
         auto t_out  = convert(def->type()); // <n x T>
+
+        if (nat_ni == 1) {
+            std::string fn;
+            if (Axm::isa<math::abs, 1>(f))
+                fn = "llvm.fabs";
+            else if (auto rt = Axm::isa<math::rt, 1>(f); rt && rt.id() == math::rt::sq)
+                fn = "llvm.sqrt";
+            else
+                f->blame(MIM_LL_BE "unhandled unary `vec.zip` operation").bail();
+            fn += std::format(".v{}{}", nat_n, detail::llvm_suffix(def->type()->proj(nat_n, 0)) + 1);
+            declare("{} @{}({})", t_out, fn, t_out);
+            return bb.assign(name, "tail call {} @{}({} {})", t_out, fn, t_out, emit(inputs));
+        }
 
         std::string op;
 
@@ -1165,8 +1240,8 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, const std::string& name, co
                     // nat subtraction saturates at 0: cap per-lane when v2 > v1
                     auto v1  = emit(inputs->proj(nat_ni, 0));
                     auto v2  = emit(inputs->proj(nat_ni, 1));
-                    auto ugt = bb.assign(name + ".ugt", "icmp ugt {} {}, {}", t_in, v2, v1);
-                    auto raw = bb.assign(name + ".raw", "sub {} {}, {}", t_in, v1, v2);
+                    auto ugt = bb.assign(std::format("{}.ugt", name), "icmp ugt {} {}, {}", t_in, v2, v1);
+                    auto raw = bb.assign(std::format("{}.raw", name), "sub {} {}, {}", t_in, v1, v2);
                     return bb.assign(name, "select <{} x i1> {}, {} zeroinitializer, {} {}", nat_n, ugt, t_out, t_out,
                                      raw);
                 }
@@ -1176,18 +1251,19 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, const std::string& name, co
                     // Same zero-divisor semantics as the scalar case: `a / 0 = 0` and `a % 0 = a`.
                     auto v1   = emit(inputs->proj(nat_ni, 0));
                     auto v2   = emit(inputs->proj(nat_ni, 1));
-                    auto bz   = bb.assign(name + ".bz", "icmp eq {} {}, zeroinitializer", t_in, v2);
-                    auto bz1  = bb.assign(name + ".bz1", "zext <{} x i1> {} to {}", nat_n, bz, t_in);
-                    auto bsaf = bb.assign(name + ".bsafe", "or {} {}, {}", t_in, v2, bz1);
+                    auto bz   = bb.assign(std::format("{}.bz", name), "icmp eq {} {}, zeroinitializer", t_in, v2);
+                    auto bz1  = bb.assign(std::format("{}.bz1", name), "zext <{} x i1> {} to {}", nat_n, bz, t_in);
+                    auto bsaf = bb.assign(std::format("{}.bsafe", name), "or {} {}, {}", t_in, v2, bz1);
                     auto div  = nat_op.id() == core::nat::div;
-                    auto r    = bb.assign(name + ".r", "{} {} {}, {}", div ? "udiv" : "urem", t_in, v1, bsaf);
+                    auto r
+                        = bb.assign(std::format("{}.r", name), "{} {} {}, {}", div ? "udiv" : "urem", t_in, v1, bsaf);
                     return bb.assign(name, "select <{} x i1> {}, {} {}, {} {}", nat_n, bz, t_out,
                                      div ? std::string("zeroinitializer") : v1, t_out, r);
                 }
             }
         } else if (auto arith_op = Axm::isa<math::arith, 1>(f)) {
-            auto lmode = static_cast<math::Mode>(
-                Lit::expect(f->expect<App>("a zipped `math.arith`")->decurry()->arg(), "a `math.arith` mode"));
+            auto lmode = Lit::expect<math::Mode>(f->expect<App>("a zipped `math.arith`")->decurry()->arg(),
+                                                 "a `math.arith` mode");
             switch (arith_op.id()) {
                 case math::arith::add: op = "fadd"; break;
                 case math::arith::sub: op = "fsub"; break;
@@ -1204,6 +1280,51 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, const std::string& name, co
             auto pred = icmp_pred(icmp_op.id());
             if (!pred) def->blame(MIM_LL_BE "unhandled zipped `core.icmp` id").bail();
             op = "icmp "s + pred;
+        } else if (auto wrap_op = Axm::isa<core::wrap, 1>(f)) {
+            op = wrap_insn(wrap_op.id());
+        } else if (auto sat_op = Axm::isa<core::sat, 1>(f)) {
+            auto sign = Lit::expect<bool>(f->as<App>()->decurry()->arg(), "a `core.sat` signedness");
+            auto v1   = emit(inputs->proj(nat_ni, 0));
+            auto v2   = emit(inputs->proj(nat_ni, 1));
+            return emit_sat(bb, name, sat_op.id(), sign, t_in, v1, v2);
+        } else if (auto extr_op = Axm::isa<core::extrema, 1>(f)) {
+            std::string fn = "llvm.";
+            switch (extr_op.id()) {
+                case core::extrema::Sm: fn += "smin"; break;
+                case core::extrema::SM: fn += "smax"; break;
+                case core::extrema::sm: fn += "umin"; break;
+                case core::extrema::sM: fn += "umax"; break;
+            }
+            fn += intrinsic_suffix(t_in);
+            declare("{} @{}({}, {})", t_in, fn, t_in, t_in);
+            return bb.assign(name, "tail call {} @{}({} {}, {} {})", t_in, fn, t_in, emit(inputs->proj(nat_ni, 0)),
+                             t_in, emit(inputs->proj(nat_ni, 1)));
+        } else if (auto extr_op = Axm::isa<math::extrema, 1>(f)) {
+            auto lmode = Lit::expect<math::Mode>(f->expect<App>("a zipped `math.extrema`")->decurry()->arg(),
+                                                 "a `math.extrema` mode");
+            // FIXME: repeats the `emit_math` name mapping; factor it out together with the other duplicated switches.
+            std::string fn = "llvm.";
+            switch (extr_op.id()) {
+                case math::extrema::fmin: fn += "minnum"; break;
+                case math::extrema::fmax: fn += "maxnum"; break;
+                case math::extrema::ieee754min: fn += "minimum"; break;
+                case math::extrema::ieee754max: fn += "maximum"; break;
+                case math::extrema::ieee754minnumber: fn += "minimumnum"; break;
+                case math::extrema::ieee754maxnumber: fn += "maximumnum"; break;
+            }
+            fn += intrinsic_suffix(t_in);
+            declare("{} @{}({}, {})", t_in, fn, t_in, t_in);
+            return bb.assign(name, "tail call{} {} @{}({} {}, {} {})", fmath_flags(lmode), t_in, fn, t_in,
+                             emit(inputs->proj(nat_ni, 0)), t_in, emit(inputs->proj(nat_ni, 1)));
+        } else if (auto shr_op = Axm::isa<core::shr, 1>(f)) {
+            op = shr_op.id() == core::shr::a ? "ashr" : "lshr";
+        } else if (auto bit2_op = Axm::isa<core::bit2, 1>(f)) {
+            switch (bit2_op.id()) {
+                case core::bit2::and_: op = "and"; break;
+                case core::bit2::or_: op = "or"; break;
+                case core::bit2::xor_: op = "xor"; break;
+                default: def->blame(MIM_LL_BE "unhandled zipped `core.bit2` id").bail();
+            }
         } else if (auto mcmp_op = Axm::isa<math::cmp, 1>(f)) {
             auto pred = fcmp_pred(mcmp_op.id());
             if (!pred) def->blame(MIM_LL_BE "unhandled zipped `math.cmp` id").bail();
@@ -1215,6 +1336,28 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, const std::string& name, co
         auto v1 = emit(inputs->proj(nat_ni, 0));
         auto v2 = emit(inputs->proj(nat_ni, 1));
         return bb.assign(name, "{} {} {}, {}", op, t_in, v1, v2);
+    } else if (auto sel = Axm::isa<vecp::select>(def)) {
+        auto [c, x, y] = sel->args<3>();
+        auto t         = convert(def->type());
+        return bb.assign(name, "select {} {}, {} {}, {} {}", convert(c->type()), emit(c), t, emit(y), t, emit(x));
+    } else if (auto bits = Axm::isa<vecp::bits>(def)) {
+        auto v   = bits->arg();
+        auto n   = Lit::expect(v->type()->arity(), "the `vec.bits` lane count");
+        auto t   = convert(def->type());
+        auto iN  = std::format("i{}", n);
+        auto raw = bb.assign(std::format("{}.raw", name), "bitcast {} {} to {}", convert(v->type()), emit(v), iN);
+        if (iN == t) return raw;
+        return bb.assign(name, "{} {} {} to {}", n < idx_bitwidth(def->type()) ? "zext" : "trunc", iN, raw, t);
+    } else if (auto un = Axm::isa<vecp::unbits>(def)) {
+        auto x  = un->arg();
+        auto n  = Lit::expect(def->type()->arity(), "the `vec.unbits` lane count");
+        auto t  = convert(x->type());
+        auto iN = std::format("i{}", n);
+        auto v  = emit(x);
+        if (iN != t)
+            v = bb.assign(std::format("{}.raw", name), "{} {} {} to {}", n < idx_bitwidth(x->type()) ? "trunc" : "zext",
+                          t, v, iN);
+        return bb.assign(name, "bitcast {} {} to {}", iN, v, convert(def->type()));
     }
     return std::nullopt;
 }

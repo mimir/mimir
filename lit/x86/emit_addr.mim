@@ -15,8 +15,8 @@ extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.P
     let (m, s) = mem.load (m, mem.lea (argv, core.idx 0 n (core.nat.sub (n, 1))));
     let (m, c) = mem.load (m, mem.lea (mem.assume (s, 4), 1_4));
     ret (m, p) = mem.mslot («4; [I8, I32]», 0) $ (m, 32);
-    let j      = core.conv.u 4 argc;
-    let m      = mem.store (m, mem.lea (mem.lea (p, j), 1_2), core.conv.u i32 c);
+    let j      = core.conv.u core.mode.nuw 4 argc;
+    let m      = mem.store (m, mem.lea (mem.lea (p, j), 1_2), core.conv.u 0 i32 c);
     let (m, x) = mem.load (m, mem.lea (mem.lea (p, j), 1_2));
     return (m, x + 5I32);
 

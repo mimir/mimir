@@ -1,0 +1,15 @@
+// RUN: %mim %s -o - | %FileCheck %s
+plugin vec;
+plugin core;
+
+use core.ops.n;
+
+// A `vec.mzip` that a select takes some lanes from needs only those lanes.
+extern fun narrow_y (c: «2; Bool», a b: «2; Nat»): «2; Nat» = return (vec.select (c, a, vec.zip `+ (a, b)));
+extern fun narrow_x (d: «2; Bool», a b: «2; Nat»): «2; Nat» = return (vec.select (d, vec.zip `+ (a, b), b));
+// CHECK-DAG: vec.mzip {{.*}} c{{(_[0-9]+)?}} (a{{(_[0-9]+)?}}, b{{(_[0-9]+)?}})
+// CHECK-DAG: [[NOT:_[0-9]+]] = vec.mzip {{.*}} (core.bit1.neg 0 @ 2) ‹2; tt› d{{(_[0-9]+)?}};
+// CHECK-DAG: vec.mzip {{.*}} [[NOT]] (a{{(_[0-9]+)?}}, b{{(_[0-9]+)?}})
+extern fun narrow_m (e m: «2; Bool», a b: «2; Nat»): «2; Nat» = return (vec.select (e, a, vec.mzip `+ m (a, b)));
+// CHECK-DAG: [[AND:_[0-9]+]] = vec.mzip {{.*}} (core.bit2.and 0 @ 2) ‹2; tt› (m{{(_[0-9]+)?}}, e{{(_[0-9]+)?}});
+// CHECK-DAG: vec.mzip {{.*}} [[AND]] (a{{(_[0-9]+)?}}, b{{(_[0-9]+)?}})
