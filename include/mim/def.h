@@ -670,14 +670,14 @@ public:
     const Def* immutabilize();
     bool is_immutabilizable();
 
-    /// @see World::reduce
-    template<size_t N = std::dynamic_extent>
-    constexpr auto reduce(const Def* arg) const {
-        return reduce_(arg).span<N>();
-    }
+    /// `[var -> arg]` applied to every op from Def::reduction_offset on; the World caches the result per `(var, arg)`.
+    Defs reduce(const Def* arg) const;
+    /// As above but reduces only the @p i th of these ops.
+    /// A dependent Sigma is projected while it is still being built, so its later ops may not exist yet.
+    const Def* reduce(const Def* arg, size_t i) const;
 
     /// First Def::op that needs to be dealt with during reduction; e.g. for a Pi we don't reduce the Pi::dom.
-    /// @see World::reduce
+    /// @see reduce
     size_t reduction_offset() const noexcept;
     ///@}
 
@@ -778,8 +778,6 @@ protected:
     ///@}
 
 private:
-    Defs reduce_(const Def* arg) const;
-
     void watch() const; ///< Trips World::watchpoints in `MIM_ENABLE_CHECKS` builds; a no-op otherwise.
     Def* finalize();    ///< Runs Def::check once the last op has been set; @see @ref set_ops.
 

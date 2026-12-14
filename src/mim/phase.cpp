@@ -193,7 +193,7 @@ const Def* Analysis::abstract_app(const Def* callee, const Def* arg) {
     // and World::app would either throw or partially evaluate the callee.
     if (std::get<0>(Axm::next(callee))) return world().app(callee, arg);
     auto pi = callee->type()->isa<Pi>();
-    return world().raw_app(pi ? pi->reduce(arg) : arg->type(), callee, arg);
+    return world().raw_app(pi ? pi->reduce_codom(arg) : arg->type(), callee, arg);
 }
 
 void Analysis::find_unknowns() {
@@ -357,7 +357,7 @@ const Def* RWPhase::rewrite_stub(Def* old_mut, Def* new_mut) {
     auto _  = enter(old_mut);
     auto pi = new_lam->type();
     // Creating the Var just to reduce a non-dependent codomain would mark it as used.
-    auto codom          = pi->has_var() ? pi->reduce(new_lam->var()) : pi->codom();
+    auto codom          = pi->has_var() ? pi->reduce_codom(new_lam->var()) : pi->codom();
     auto [filter, body] = rewrite_filter_body(old_lam, new_lam);
     new_lam->set(filter, coerce(codom, body));
     return seal(old_mut, new_mut);
@@ -413,7 +413,7 @@ const Def* RWPhase::eta_coerce(const Def* type, const Def* val) {
     auto eta   = new_world().mut_lam(dst)->set(val->dbg_key());
     memo       = eta; // before the recursion below may rehash etas_
     auto arg   = coerce(src->dom(), eta->var());
-    auto codom = dst->reduce(eta->var());
+    auto codom = dst->reduce_codom(eta->var());
     log().d("coerce {}: {} → {}", val, src, dst);
     return eta->set(false, coerce(codom, new_world().app(val, arg)));
 }

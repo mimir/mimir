@@ -480,7 +480,7 @@ bool Check::check(const Seq* seq1, const Seq* seq2) {
 
 // alpha(«1; body», def) -> alpha(body, def);
 bool Check::check1(const Seq* seq, const Def* def) {
-    auto body = seq->reduce(world().lit_idx_1_0()); // try to get rid of var inside of body
+    auto body = seq->reduce_body(world().lit_idx_1_0()); // try to get rid of var inside of body
     if (!alpha_<C>(body, def)) return fail<C>();
     if (auto mut_seq = seq->isa_mut<Seq>()) mut_seq->set(world().lit_nat_1(), body->zonk());
     return true;
@@ -496,7 +496,7 @@ bool Check::check(Seq* mut_seq, const Seq* imm_seq) {
 
     if (!rest) return fail<C>();
 
-    auto mut_body = mut_seq->reduce(world().top(world().type_indices(mut_seq->shape())));
+    auto mut_body = mut_seq->reduce_body(world().top(world().type_indices(mut_seq->shape())));
     if (!alpha_<C>(mut_body, rest)) return fail<C>();
 
     mut_seq->set(*mut_seq->shape(), mut_body->zonk());
@@ -609,7 +609,7 @@ const Def* Def::check(size_t i, const Def* def) {
     }
     assert(i == 1);
     // The body sees the Lam's own Var where its Pi::codom sees the Pi's.
-    auto codom = lam->type()->has_var() ? lam->type()->reduce(lam->var()) : lam->codom();
+    auto codom = lam->type()->has_var() ? lam->type()->reduce_codom(lam->var()) : lam->codom();
     if (auto body = Check::coerce(codom, def)) return body;
     auto& err = def->blame("function body is not assignable to its declared codomain")
                     .n("expected `{}`, got `{}`", codom, type_of(def));

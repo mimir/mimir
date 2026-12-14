@@ -24,6 +24,14 @@ Pi* Pi::set_dom(Defs doms) { return Def::set(0, world().sigma(doms))->as<Pi>(); 
  * Lam
  */
 
+bool Lam::has_dynamic_filter() const {
+    return walk_curry([](const Lam* l) -> std::optional<bool> {
+        if (!l->is_set() || l->filter() == l->world().lit_ff()) return false;
+        if (l->filter() == l->world().lit_tt()) return {};
+        return true;
+    });
+}
+
 Lam* Lam::forwardee() const {
     if (auto app = body()->isa<App>())
         if (auto callee = app->callee()->isa_mut<Lam>(); callee && callee->is_set()) return callee;
@@ -40,8 +48,6 @@ Lam* Lam::app(Filter filter, const Def* callee, Defs args) { return app(filter, 
 Lam* Lam::branch(Filter filter, const Def* cond, const Def* t, const Def* f, const Def* arg) {
     return app(filter, world().select(cond, t, f), arg ? arg : world().tuple());
 }
-
-Defs Lam::reduce(Defs args) const { return Def::reduce(world().tuple(args)); }
 
 const Def* Lam::isa_ret_arg(const Def* d) {
     auto lam = d->isa_mut<Lam>();

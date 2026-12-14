@@ -743,16 +743,6 @@ public:
     [[nodiscard]] const auto& vars() const { return move_.vars; }
     [[nodiscard]] const auto& muts() const { return move_.muts; }
 
-    /// Yields the new body of `[mut->var() -> arg]mut`.
-    /// The new body may have fewer elements as `mut->num_ops()` according to Def::reduction_offset.
-    /// E.g. a Pi has a Pi::reduction_offset of 1, and only Pi::dom will be reduced - *not* Pi::codom.
-    Defs reduce(const Var* var, const Def* arg);
-
-    /// As above but reduces *only* the @p i th op.
-    /// A dependent Sigma is projected while it is still being built - its later ops do not exist yet - so reducing
-    /// all of them is not an option there.
-    const Def* reduce(const Var* var, const Def* arg, size_t i);
-
     /// The type of component @p i of the @p n-ary @p type, given its leading components @p parts.
     const Def* component(const Def* type, Defs parts, size_t n, size_t i);
     ///@}
@@ -940,6 +930,10 @@ private:
         // clang-format on
     };
 
+    /// Backs Def::reduce.
+    Defs reduce(const Var* var, const Def* arg);
+    const Def* reduce(const Var* var, const Def* arg, size_t i);
+
     /// The cache entry for `[var -> arg]`, created with empty slots if it does not exist yet.
     /// Registered *before* any slot is computed, so a reduction that re-enters for the same @p var / @p arg finds it.
     Reduct* reduct(const Var* var, const Def* arg) {
@@ -1024,6 +1018,8 @@ private:
         u32 curr_run                                  = 0;
         u32 pe_depth                                  = 0;
     } data_;
+
+    friend class Def;
 
     friend void swap(World& w1, World& w2) noexcept {
         using std::swap;

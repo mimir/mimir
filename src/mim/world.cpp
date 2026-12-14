@@ -20,55 +20,11 @@ namespace mim {
 
 namespace {
 
-/// Arity `d#index ← val` unrolls a Pack @p d into; `std::nullopt` if the Pack rule in World::insert doesn't fire.
-/// A fused Pack is off limits: its Def::arity is only the front axis, while Pack::body is still the scalar.
-std::optional<nat_t> pack_unrolls(const Def* d, const Def* index, u64 threshold) {
-    if (!Lit::isa(index)) return {};
-    if (auto pack = d->isa<Pack>(); pack && !pack->shape().is_fused())
-        if (auto a = Lit::isa(pack->arity()); a && *a < threshold) return a;
-    return {};
-}
-
-/// Walks the levels below @p lam of its curried chain until @p verdict decides; it may only pass on a set level.
-template<class F>
-bool walk_curry(const Lam* lam, F verdict) {
-    // Floyd, as a Pi may be its own codomain, so the chain may cycle.
-    for (auto slow = lam, fast = lam;;) {
-        for (int i = 0; i != 2; ++i) {
-            auto next = fast->body()->isa_mut<Lam>();
-            if (!next) return false;
-            if (auto res = verdict(next)) return *res;
-            fast = next;
-        }
-        slow = slow->body()->as_mut<Lam>();
-        if (slow == fast) return false;
-    }
-}
-
-/// A curried Lam whose innermost body is still being emitted; reducing it would copy that empty Lam for good.
-bool has_unset_curry(const Lam* lam) {
-    return walk_curry(lam, [](const Lam* l) { return l->is_set() ? std::nullopt : std::optional(true); });
-}
-
-/// Does a level below @p lam unfold depending on its argument, rather than always (`tt`) or never (`ff`)?
-bool has_dynamic_filter(const Lam* lam) {
-    return walk_curry(lam, [](const Lam* l) -> std::optional<bool> {
-        if (!l->is_set() || l->filter() == l->world().lit_ff()) return false;
-        if (l->filter() == l->world().lit_tt()) return {};
-        return true;
-    });
-}
-
-/// The body of @p lam, a level of a curried chain, applied to @p arg.
-const Def* unfold(const Lam* lam, const Def* arg) {
-    if (auto var = lam->has_var()) return lam->world().reduce(var, arg, 1);
-    return lam->body();
-}
-
 /// Does `d#index ← val` rebuild an aggregate right away? Mirrors the two folding rules in World::insert.
 bool insert_rebuilds(const Def* d, const Def* index, u64 threshold) {
     if (d->isa<Tuple>()) return bool(Lit::isa(index));
-    return bool(pack_unrolls(d, index, threshold));
+    if (auto pack = d->isa<Pack>()) return bool(pack->unrolls(index, threshold));
+    return false;
 }
 
 /// How many axes @p type indexes in one go; `1` for anything that isn't an Arr, `std::nullopt` for a dynamic rank.
@@ -479,7 +435,7 @@ const Def* World::app(const Def* callee, const Def* arg) {
             if (auto res = beta(lam, callee, arg)) return res;
     }
 
-    auto type               = pi->reduce(arg)->zonk();
+    auto type               = pi->reduce_codom(arg)->zonk();
     callee                  = callee->zonk();
     auto [axm, curry, trip] = Axm::next(callee);
 
@@ -506,14 +462,14 @@ const Def* World::beta(Lam* lam, const Def* callee, const Def* arg) {
     }
     if (!level->is_set()) return nullptr;
     if (self && arg == level->has_var()) return level->body();
-    if (level->filter() == lit_ff() || defers(level) || has_unset_curry(level)) return nullptr;
+    if (level->filter() == lit_ff() || defers(level) || level->has_unset_curry()) return nullptr;
 
     // Decide before unfolding the outer levels: their copies contain the chain's recursive calls, which decide in turn.
     if (!args.empty() && (is_frozen() || !unfolds(lam, args, arg))) return nullptr;
 
     const Def* cur = lam;
     for (auto a : args)
-        cur = unfold(cur->as<Lam>(), a);
+        cur = cur->as<Lam>()->reduce_body(a);
 
     if (auto imm = cur->isa_imm<Lam>()) return imm->body();
     auto l   = cur->as_mut<Lam>();
@@ -549,7 +505,7 @@ bool World::unfolds(Lam* lam, Defs args, const Def* arg) {
 bool World::defers(Lam* lam) {
     // Only a filter that depends on the arguments decides differently once the chain is fully applied.
     // A chain that is not known to be recursive unfolds level by level without risk.
-    return lam->is_set() && lam->filter() == lit_tt() && has_dynamic_filter(lam) && is_recursive(lam) == true;
+    return lam->is_set() && lam->filter() == lit_tt() && lam->has_dynamic_filter() && is_recursive(lam) == true;
 }
 
 const Def* World::force(const Def* def) {
@@ -557,7 +513,7 @@ const Def* World::force(const Def* def) {
     if (!app) return def;
     auto lam = force(app->callee())->isa_mut<Lam>();
     if (!lam || !defers(lam)) return def;
-    return unfold(lam, app->arg());
+    return lam->reduce_body(app->arg());
 }
 
 std::optional<bool> World::is_recursive(Def* mut) {
@@ -599,7 +555,7 @@ const Def* World::fire(const Def* callee, const Def* arg) {
     callee = callee->zonk();
     if (auto rule = callee->isa<Rule>())
         if (auto res = rule->fire(arg)) return res;
-    return unify<Fire>(callee->type()->as<Rho>()->reduce(arg)->zonk(), callee, arg);
+    return unify<Fire>(callee->type()->as<Rho>()->reduce_codom(arg)->zonk(), callee, arg);
 }
 
 const Def* World::raw_app(const Def* type, const Def* callee, const Def* arg) {
@@ -768,13 +724,13 @@ const Def* World::peel(const Seq* seq, const Def* index) {
     auto shape = seq->shape();
     auto rank  = shape.rank();
     auto k     = Shape(index).rank();
-    if (!rank || !k || *k >= *rank) return seq->reduce(index); // the index covers every axis
+    if (!rank || !k || *k >= *rank) return seq->reduce_body(index); // the index covers every axis
     if (!seq->has_var()) return drop(seq, *k);
     if (is_frozen()) return nullptr; // splitting a fused shape builds the sub-Seq
 
     // Dependent: the leading axes come from @p index, the trailing ones from the result's own index.
     return mut_shaped(seq, shape.drop(*k), seq->body()->unfold_type(),
-                      [&](Seq* res) { return seq->reduce(*(Shape(index) + res->var())); });
+                      [&](Seq* res) { return seq->reduce_body(*(Shape(index) + res->var())); });
 }
 
 const Def* World::fuse(Seq* seq) {
@@ -791,7 +747,7 @@ const Def* World::fuse(Seq* seq) {
     // The fused index supplies both levels: its leading `ro` axes replace the outer one, the rest the inner.
     return mut_shaped(seq, shape, inner->body()->unfold_type(), [&](Seq* res) {
         auto v = Shape(res->var());
-        return seq->reduce(*v.take(*ro))->as<Seq>()->reduce(*v.drop(*ro));
+        return seq->reduce_body(*v.take(*ro))->as<Seq>()->reduce_body(*v.drop(*ro));
     });
 }
 
@@ -845,7 +801,7 @@ const Def* World::extract1(const Def* d, const Def* index) {
 
     if (auto pack = d->isa<Pack>()) {
         if (pack->shape().is_fused()) return peel(pack, index); // one axis off a fused Pack yields a sub-Pack
-        return pack->reduce(index);
+        return pack->reduce_body(index);
     }
 
     // extract(insert(x, index, val), index) -> val
@@ -994,11 +950,12 @@ const Def* World::insert(const Def* d, const Def* index_, const Def* val) {
     }
 
     // insert(‹4; x›, 2, y) -> (x, x, y, x)
-    if (auto a = pack_unrolls(d, *index, flags().scalarize_threshold)) {
-        auto new_ops           = DefVec(size_t(*a), d->as<Pack>()->body());
-        new_ops[size_t(*lidx)] = val;
-        return tuple(type, new_ops);
-    }
+    if (auto pack = d->isa<Pack>())
+        if (auto a = pack->unrolls(*index, flags().scalarize_threshold)) {
+            auto new_ops           = DefVec(size_t(*a), pack->body());
+            new_ops[size_t(*lidx)] = val;
+            return tuple(type, new_ops);
+        }
 
     // `d#i ← (d#i)#js ← val` -> `d#(i, js) ← val`: the dual of the Extract fusion in World::extract1, and what
     // keeps the read-modify-write chain a *single* write. The aggregate-rebuilding rules above win over it.
@@ -1230,13 +1187,18 @@ Defs World::reduce(const Var* var, const Def* arg) {
     if (var == arg || std::ranges::none_of(ops, [var](const Def* op) { return op->has_free_var(var); })) return ops;
 
     auto reduct = this->reduct(var, arg);
-    auto rw     = VarRewriter(var, arg); // one rewriter for all slots: they share their sub-rewrites
+    auto rw     = std::optional<VarRewriter>(); // one rewriter for all slots: they share their sub-rewrites
     for (size_t i = 0; i != n; ++i) {
         auto& slot = reduct->ops()[i];
         assert(slot != Filling && "op requires its own reduction");
         if (slot) continue;
+        if (!ops[i]->has_free_var(var)) {
+            slot = ops[i];
+            continue;
+        }
         slot = Filling;
-        slot = rw.rewrite(ops[i]);
+        if (!rw) rw.emplace(var, arg);
+        slot = rw->rewrite(ops[i]);
     }
 
     return reduct->ops();

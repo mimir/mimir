@@ -794,7 +794,7 @@ const Def* RetExpr::emit_(Emitter& e) const {
                 auto args = DefVec(n, [&](size_t i) {
                     return i + 1 == n ? w.bot(sigma->op(i)) : n == 2 ? a : a->proj(n - 1, i);
                 });
-                if (auto inst = sigma->reduce(w.tuple(args)).back()->isa<Pi>()) cn = inst;
+                if (auto inst = sigma->reduce(w.tuple(args), n - 1)->isa<Pi>()) cn = inst;
             }
             auto con  = w.mut_lam(cn);
             auto pair = w.tuple({a, con});

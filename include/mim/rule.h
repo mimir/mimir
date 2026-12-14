@@ -43,7 +43,7 @@ public:
 
     /// @name Reduce
     ///@{
-    const Def* reduce(const Def* arg) const { return Def::reduce(arg).front(); }
+    const Def* reduce_codom(const Def* arg) const { return Def::reduce(arg, 0); }
     ///@}
 
     static constexpr auto Node      = mim::Node::Rho;
