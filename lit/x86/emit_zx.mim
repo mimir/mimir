@@ -23,10 +23,19 @@ extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.P
 extern fun low_bit(m: mem.M 0, x: I64): [mem.M 0, I32] =
     return (m, core.conv.u 0 i32 (core.conv.u 0 i1 x) + 7I32);
 
+/// A truncation to a register size reads the low bits of the source register, so the `movzbl` needs no copy of `x` first.
+extern fun low_byte(m: mem.M 0, x: I64): [mem.M 0, I64] =
+    return (m, core.conv.u 0 i64 (core.conv.u 0 i8 x) + x);
+
 // CHECK: {{^}}[[SYM]]low_bit:
 // CHECK: andl $1, %e{{[a-z0-9]+}}
 // CHECK-NOT: movzbl
 // CHECK: addl $7,
+// CHECK: ret
+
+// CHECK: {{^}}[[SYM]]low_byte:
+// CHECK-NOT: movq
+// CHECK: movzbl %dil, %e{{[a-z0-9]+}}
 // CHECK: ret
 
 // CHECK: {{^}}[[SYM]]main:
