@@ -8,6 +8,7 @@
 #include <ranges>
 #include <sstream>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include <fe/algo.h>
@@ -44,6 +45,14 @@ struct Src {
 };
 
 using Moves = fe::Vector<std::pair<Reg, Src>>;
+
+/// A slot that a jump fills with its argument, since the target block only spills that parameter on entry.
+struct Store {
+    size_t slot;
+    Src src;
+    const Def* type;
+};
+using Stores = fe::Vector<Store>;
 
 /// Writes the GNU assembler code of one function on the registers that Color assigned.
 /// The control flow is target-independent: jumps, calls, returns, and the entry are parallel copies, the blocks are
@@ -241,10 +250,12 @@ private:
 
     void parallel(Moves moves);
     /// A general-purpose register that the function uses but that holds nothing across the jump to @p target with the
-    /// register @p moves, which the copies between slots may take.
-    std::optional<size_t> free_gpr(Lam* target, const Moves& moves) const;
-    /// The register and slot moves that a jump with @p arg to @p target needs.
-    std::pair<Moves, SlotMoves> moves(Lam* target, const Def* arg);
+    /// register moves @p moves and the stores @p stores, which the copies between slots may take.
+    std::optional<size_t> free_gpr(Lam* target, const Moves& moves, const Stores& stores) const;
+    /// The register moves, slot moves, and stores that a jump with @p arg to @p target needs.
+    std::tuple<Moves, SlotMoves, Stores> moves(Lam* target, const Def* arg);
+    /// Folds each parameter that its block only spills on entry into a store at the jumps to it.
+    void fold_spills(const Liveness& live);
     void copy(Lam* target, const Def* arg);
     Lam* forward(Lam* target) const { return layout_.target(target); }
     void jump(Lam* target);
@@ -268,7 +279,9 @@ private:
     std::ostringstream body_;
     DefMap<size_t> regs_;
     DefMap<size_t> slots_;
-    DefMap<size_t> areas_; ///< The first slot of each `slot` instruction.
+    DefMap<size_t> areas_;  ///< The first slot of each `slot` instruction.
+    DefMap<size_t> folded_; ///< The slot of each parameter whose entry spill a jump stores instead.
+    DefSet folded_spills_;  ///< The `mach.spill` instructions that folded_ replaces.
     size_t num_slots_  = 0;
     size_t slot_align_ = 8;
     size_t saves_      = 0;
