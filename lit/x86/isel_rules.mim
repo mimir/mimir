@@ -18,8 +18,8 @@ extern lam _compile (): compile.Phase = x86_isel.gen;
 // CHECK:          r[2] = [[VAL:d[0-9]+]];
 // CHECK-NEXT:     if ([[VAL]]->tuple() != {{d[0-9]+}}) return false;
 // `mul8` widens to `i32`, since `imul` has no 8-bit form.
-// CHECK:          auto b4 = w.annex(fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull)); // x86.imul
-// CHECK-NEXT:     auto b5 = w.annex(fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull)); // mach.zext
+// CHECK:          auto b6 = w.annex(fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull)); // x86.imul
+// CHECK-NEXT:     auto b7 = w.annex(fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull)); // mach.zext
 // The holes determine the implicit arguments of `x86.rm`.
 // CHECK:          auto b0 = w.annex(fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull)); // x86.rm
 // CHECK:          w.implicit_app(b0, {{b[0-9]+}});
@@ -87,7 +87,7 @@ extern lam _compile (): compile.Phase = x86_isel.gen;
 // CHECK-NEXT:     2, {{.*}} // base_index(core.wrap.add)
 // `rm` costs a load and an `add` in one instruction.
 // CHECK:          7, {{.*}} // rm(core.wrap.add)
-// The `trunc` back to `i8` is free.
+// The view back to `i8` is free.
 // CHECK:          6, {{.*}} // mul8(core.wrap.mul)
 // CHECK:          4, {{.*}} // alu(core.wrap.mul)
 // A scale is part of the address, so it costs nothing.
