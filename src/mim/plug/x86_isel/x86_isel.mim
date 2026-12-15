@@ -255,20 +255,20 @@ pub mod facts
         (x86.finsert,  "ri",    math.f64, ("",         "",            "VINSERTF128rri",   "VINSERTF64X4Zrri")),
         (x86.fbcast,   "rr",    math.f32, ("",         "",            "VBROADCASTSSYrr",  "VBROADCASTSSZrr")),
         (x86.fbcast,   "rr",    math.f64, ("",         "",            "VBROADCASTSDYrr",  "VBROADCASTSDZrr")),
-        (x86.fcmpp,    "ri",    math.f32, ("",         "CMPPSrri",    "VCMPPSYrri",       "")),
-        (x86.fcmpp,    "ri",    math.f64, ("",         "CMPPDrri",    "VCMPPDYrri",       "")),
-        (x86.pand,     "rr",    math.f32, ("",         "ANDPSrr",     "VANDPSYrr",        "")),
-        (x86.pand,     "rr",    math.f64, ("",         "ANDPDrr",     "VANDPDYrr",        "")),
-        (x86.por,      "rr",    math.f32, ("",         "ORPSrr",      "VORPSYrr",         "")),
-        (x86.por,      "rr",    math.f64, ("",         "ORPDrr",      "VORPDYrr",         "")),
+        (x86.fcmpp,    "ri",    math.f32, ("CMPSSrri", "CMPPSrri",    "VCMPPSYrri",       "")),
+        (x86.fcmpp,    "ri",    math.f64, ("CMPSDrri", "CMPPDrri",    "VCMPPDYrri",       "")),
+        (x86.pand,     "rr",    math.f32, ("ANDPSrr",  "ANDPSrr",     "VANDPSYrr",        "")),
+        (x86.pand,     "rr",    math.f64, ("ANDPDrr",  "ANDPDrr",     "VANDPDYrr",        "")),
+        (x86.por,      "rr",    math.f32, ("ORPSrr",   "ORPSrr",      "VORPSYrr",         "")),
+        (x86.por,      "rr",    math.f64, ("ORPDrr",   "ORPDrr",      "VORPDYrr",         "")),
         (x86.pxor,     "rr",    math.f32, ("",         "XORPSrr",     "VXORPSYrr",        "")),
         (x86.pxor,     "rr",    math.f64, ("",         "XORPDrr",     "VXORPDYrr",        "")),
-        (x86.pandn,    "rr",    math.f32, ("",         "ANDNPSrr",    "VANDNPSYrr",       "")),
-        (x86.pandn,    "rr",    math.f64, ("",         "ANDNPDrr",    "VANDNPDYrr",       "")),
+        (x86.pandn,    "rr",    math.f32, ("ANDNPSrr", "ANDNPSrr",    "VANDNPSYrr",       "")),
+        (x86.pandn,    "rr",    math.f64, ("ANDNPDrr", "ANDNPDrr",    "VANDNPDYrr",       "")),
         (x86.movmsk,   "rr32",  math.f32, ("",         "MOVMSKPSrr",  "VMOVMSKPSYrr",     "")),
         (x86.movmsk,   "rr32",  math.f64, ("",         "MOVMSKPDrr",  "VMOVMSKPDYrr",     "")),
-        (x86.blendv,   "rr",    math.f32, ("",         "VBLENDVPSrrr", "VBLENDVPSYrrr",   "")),
-        (x86.blendv,   "rr",    math.f64, ("",         "VBLENDVPDrrr", "VBLENDVPDYrrr",   "")),
+        (x86.blendv,   "rr",    math.f32, ("VBLENDVPSrrr", "VBLENDVPSrrr", "VBLENDVPSYrrr",   "")),
+        (x86.blendv,   "rr",    math.f64, ("VBLENDVPDrrr", "VBLENDVPDrrr", "VBLENDVPDYrrr",   "")),
         (x86.pmovsx,   "rr",    math.f64, ("",         "PMOVSXDQrr",  "VPMOVSXDQYrr",     "")),
         (x86.shufps,   "ri",    math.f32, ("",         "SHUFPSrri",   "VSHUFPSYrri",      "")),
         (x86.permpd,   "ri",    math.f64, ("",         "",            "VPERMPDYri",       "")),
@@ -560,7 +560,8 @@ let FCmp = {pe: «2; Nat»} → «2; math.F pe» → Idx (mach.fok pe 2);
 /// `s == a` together with `s == b` holds at a zero tie, where `s * a * b` is the disjunction of the signs for `min` and `s` the conjunction for `max`.
 /// This sign arithmetic assumes the default MXCSR: round-to-nearest and no denormals-are-zero.
 /// With `prop`, a NaN operand propagates through `s`; otherwise each operand selects the other one.
-/// `fextrema` and `vfextrema` are the exact `fmin`/`fmax`: `mn (b, a)` returns `a` on a NaN, so selecting `b` iff `a` compares unordered with itself returns the non-NaN operand.
+/// `fextrema_avx`, `fextrema_sse`, and `vfextrema` are the exact `fmin`/`fmax`: `mn (b, a)` returns `a` on a NaN, so selecting `b` iff `a` compares unordered with itself returns the non-NaN operand.
+/// A scalar blends like a vector of one lane, without a branch.
 /// Only `x86` instructions may appear below, since isel rewrites bottom-up and does not revisit what a rule builds.
 /// A vector of 512 bits has neither `blendv` nor a bitwise `pand`, so it blends with a `k` mask instead.
 /// `x86.fmin` and `x86.fmax` are `facts.noncommutes`, since `MINSS` and `MAXSS` return their second operand on a NaN or a tie.
@@ -602,12 +603,20 @@ rule fieee754 (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2; Nat»} (k: N
     let rn   = mach.view T (x86.fsel @pe (un_b, r, a));
     let rn   = mach.view T (x86.fsel @pe (un_a, rn, b));
     (rn, rp)#prop;
-rule fextrema (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe):
+rule fextrema_avx (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe):
+    op k (a, b) when mach.has_vec 256 =>
+    let T = math.F pe;
+    let P = mach.Pred (mach.lbits pe) 1;
+    let un = mach.view P (x86.fcmpp @1 @pe (a, a, 3I8));
+    let m = mach.view T (mn @1 @pe (b, a));
+    mach.view T (x86.blendv @1 @pe (m, b, un));
+rule fextrema_sse (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe):
     op k (a, b) =>
     let T = math.F pe;
-    let un = mach.view Bool (x86.fcmp.u @pe (a, a));
+    let P = mach.Pred (mach.lbits pe) 1;
+    let un = mach.view P (x86.fcmpp @1 @pe (a, a, 3I8));
     let m = mach.view T (mn @1 @pe (b, a));
-    mach.view T (x86.fsel @pe (un, m, b));
+    mach.view T (x86.por (x86.pand (un, mach.view P b), x86.pandn (un, mach.view P m)));
 rule vfieee754_512 (n: Nat) (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
     vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (mach.fills 512 (n, pe), mach.has_vec 512) =>
     let T = «n; math.F pe»;
@@ -692,7 +701,8 @@ anx let farithmetic = (
     farith (math.arith.add, x86.fadd), farith (math.arith.sub, x86.fsub),
     farith (math.arith.mul, x86.fmul), farith (math.arith.div, x86.fdiv),
     farith_nnan (math.extrema.fmin, x86.fmin), farith_nnan (math.extrema.fmax, x86.fmax),
-    fextrema (math.extrema.fmin, x86.fmin), fextrema (math.extrema.fmax, x86.fmax),
+    fextrema_avx (math.extrema.fmin, x86.fmin), fextrema_avx (math.extrema.fmax, x86.fmax),
+    fextrema_sse (math.extrema.fmin, x86.fmin), fextrema_sse (math.extrema.fmax, x86.fmax),
     fieee754 (math.extrema.ieee754min, x86.fmin, tt, tt), fieee754 (math.extrema.ieee754max, x86.fmax, ff, tt),
     fieee754 (math.extrema.ieee754minnumber, x86.fmin, tt, ff), fieee754 (math.extrema.ieee754maxnumber, x86.fmax, ff, ff),
     vfariths 2, vfariths 4, vfariths 8, vfariths 16,
