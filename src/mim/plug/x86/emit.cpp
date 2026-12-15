@@ -314,6 +314,9 @@ void Emitter::mov_imm(Reg dst, const Def* lit) {
     auto l = *Lit::isa<u64>(lit);
     if (dst.cls == Target::Vec) {
         if (w != 32 && w != 64) lit->blame("{} backend: `math.F` of {} bits is not supported", backend(), w).bail();
+        if (l == 0)
+            return vex() ? line("vxorps {}, {}, {}", xmm(dst.num), xmm(dst.num), xmm(dst.num))
+                         : line("xorps {}, {}", xmm(dst.num), xmm(dst.num));
         return print(opcode(Annex::Base<fmov>, "rm", w), {dst.num, pool({l, w == 64 ? 0 : l})});
     }
     // `xorl` clobbers the flags, so only use it while none are pending.
