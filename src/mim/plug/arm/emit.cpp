@@ -85,6 +85,8 @@ private:
     size_t frame_size() const { return size_t(fe::pad(slot_off(num_slots()), 16)); }
     /// The saved registers in frame order.
     fe::Vector<Reg> saved_regs() const;
+    /// Stores or loads the saved registers, two of one class at a time.
+    void move_saved(std::ostream&, std::string_view pair, std::string_view single) const;
     /// The opcodes that `arm_isel.facts.opcodes` names for the instruction @p id in the form @p form at width @p w.
     template<size_t N = 1>
     std::array<const mach::Opcode*, N> opcodes(flags_t id, std::string_view form, u64 w) const;
@@ -554,6 +556,19 @@ fe::Vector<Reg> Emitter::saved_regs() const {
     return regs;
 }
 
+void Emitter::move_saved(std::ostream& os, std::string_view pair, std::string_view single) const {
+    auto regs = saved_regs();
+    for (size_t i = 0; i != regs.size(); ++i) {
+        auto [num, cls] = regs[i];
+        if (i + 1 != regs.size() && regs[i + 1].cls == cls) {
+            std::println(os, "\t{} {}{}, {}{}, {}", pair, wide(cls), num, wide(cls), regs[i + 1].num, at(8 * i));
+            ++i;
+        } else {
+            std::println(os, "\t{} {}{}, {}", single, wide(cls), num, at(8 * i));
+        }
+    }
+}
+
 // A leaf keeps its return address in `x30` and needs no frame record.
 void Emitter::prologue(std::ostream& os) {
     auto frame = frame_size();
@@ -562,15 +577,11 @@ void Emitter::prologue(std::ostream& os) {
         std::println(os, "\tmov x29, sp");
     }
     if (frame != 0) std::println(os, "\tsub sp, sp, #{}", frame);
-    auto regs = saved_regs();
-    for (size_t i = 0; i != regs.size(); ++i)
-        std::println(os, "\tstr {}{}, {}", wide(regs[i].cls), regs[i].num, at(8 * i));
+    move_saved(os, "stp", "str");
 }
 
 void Emitter::leave() {
-    auto regs = saved_regs();
-    for (size_t i = 0; i != regs.size(); ++i)
-        line("ldr {}{}, {}", wide(regs[i].cls), regs[i].num, at(8 * i));
+    move_saved(body(), "ldp", "ldr");
     if (auto frame = frame_size()) line("add sp, sp, #{}", frame);
     if (calls()) line("ldp x29, x30, [sp], #16");
 }

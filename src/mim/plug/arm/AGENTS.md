@@ -67,9 +67,9 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ### Frame
 
-- Prologue: in a function that calls (`mach::Emitter::calls`, which x86 shares), the frame record `stp x29, x30, [sp, #-16]!`, `mov x29, sp`; then `sub sp, sp, #frame` for the callee-saved registers (the used `x` ones, then the used `d` ones), spill slots and `mach.slot` areas from the next multiple of `slot_align` (16 bytes only for a `q` spill or an area of several words), the whole frame a multiple of 16 bytes, which are addressed positively from `sp`, as are the stack arguments.
+- Prologue: in a function that calls (`mach::Emitter::calls`, which x86 shares), the frame record `stp x29, x30, [sp, #-16]!`, `mov x29, sp`; then `sub sp, sp, #frame` for the callee-saved registers (the used `x` ones, then the used `d` ones, stored two of a class at a time with `stp`), spill slots and `mach.slot` areas from the next multiple of `slot_align` (16 bytes only for a `q` spill or an area of several words), the whole frame a multiple of 16 bytes, which are addressed positively from `sp`, as are the stack arguments.
   A leaf keeps its return address in `x30` and builds no frame record, which Apple's ABI also allows; `x29` stays reserved, since Apple requires it to address a valid frame record.
-- Epilogue: reload the saved registers from `[sp, #off]`, `add sp, sp, #frame`, the `ldp x29, x30, [sp], #16` of the frame record, `ret`.
+- Epilogue: reload the saved registers from `[sp, #off]` with `ldp`/`ldr`, `add sp, sp, #frame`, the `ldp x29, x30, [sp], #16` of the frame record, `ret`.
 - Calls keep `sp` 16-byte aligned; at most eight arguments are supported.
 
 ### Shared with x86
@@ -125,7 +125,6 @@ Known gaps and bugs, as of 2026-12-05:
 - A vector from four lanes takes three `zip1`.
 - The calls of `mach.libcall` and of `malloc`/`free` (`lit/mach/libcall.mim`, `lit/mem/strlen.mim`, `lit/mem/malloc_load_store.mim`) are verified on x86 hosts only; on an AArch64 host they run the same native legs, but no one has yet.
 - Only `math.f32`/`math.f64` floats; no `f16`, no `bf16`. A float always occupies a whole `d` register, frame slot, and spill slot, whatever its format.
-- Saved registers go one `str`/`ldr` each, not paired with `stp`/`ldp`.
 - `ne` and `ue` rematerialize the `fcmp` per condition code, so they cost five instructions; a branch or select on them goes through a register.
 - Of `math`, only `arith` without `rem`, `abs`, `rt.sq`, `extrema`, `cmp`, and `conv` have rules; `arith.rem`, `round`, `exp`, `tri`, `pow`, and the rest are isel errors.
 - `i1` has no conversion to or from a float.
@@ -147,4 +146,4 @@ Known gaps and bugs, as of 2026-12-05:
 ## Next Steps
 
 1. Shifted-register operands (`add x, y, z, lsl #s`) and the extended index (`[p, w, sxtw]`).
-2. `stp`/`ldp` for the saved registers and adjacent accesses.
+2. `stp`/`ldp` for adjacent accesses.
