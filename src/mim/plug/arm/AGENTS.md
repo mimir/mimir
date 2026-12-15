@@ -29,6 +29,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 - `mach.slot n` reserves `n` frame bytes on the chain and yields their address; `mem.mslot` of a literal size becomes it in `mach.legalize`.
 - `load`, `store`, `fload`, and `fstore` take a `mach.Addr`, shared with x86, in the forms `[p]`, `[p, #c]`, `[p, i]`, and `[p, i, lsl #s]` (`lit/arm/emit_addr.mim`).
   What AArch64 encodes depends on the access size (`#c` a multiple of it below 4096 times it for `ldr`, or −256 to 255 for `ldur`; `s` its logarithm), so unlike x86 an address is no non-terminal: each load and store rule matches its address, `scaled` lists the scaled index per size, and the runtime guard `arm.disp (T, c)` checks the offset on the matched literal (see `../mach/AGENTS.md`).
+  An address or scaled index that several accesses share folds into each anyway, as isel looks through it and leaves it dead (`Alt::dead`).
   The extended 32-bit index (`[p, w, sxtw]`) and pre/post-index writeback have no rules.
 
 ### The schedule is the `mem.M 0` chain

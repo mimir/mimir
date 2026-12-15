@@ -24,6 +24,7 @@
 - An address `mach.addr (disp, base)` or `mach.index a (i, scale)` is the union of the forms that x86 and AArch64 encode, like LLVM's `AddrMode`; a backend's rules build only the forms its instructions take, and its emitter rejects the rest.
   It is no instruction (`Target::is_machine_insn`), and liveness, spilling, and coloring see its registers as uses of the instruction that takes it.
   x86 covers it as the non-terminals `Base`/`Index`/`Addr` independently of its consumer; `arm` matches it inside each load and store rule, since what AArch64 encodes depends on the access size.
+  A shared address still folds on both, since isel looks through a shared pure inner node and prices it dead once every user does.
 - A guard atom of the backend's plugin (`arm.disp`), or `mach.has_vec`, is a runtime guard: `gen` turns the meta variables it mentions into `Want::Lit` and writes it as `rules::Rewrite::check`, which `ISel::append` builds on the matched literals and keeps the match only if the backend's normalizer yields `tt`.
   `imm` and `lit` stay compile-time wants, since `fits_imm` needs no term.
 - A literal is a `Lit` or a vector of floats or integers whose lanes are all `Lit`s (`mach::is_lit`): isel makes it a leaf of `Ty::Lit`, not a Tuple or Pack node, so the backend's `fmov` conversion loads it, and the later phases skip it like a scalar literal.

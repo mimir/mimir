@@ -285,11 +285,15 @@ bool ISel::analyze() {
         for (auto& d : demands)
             if (d.inner) d.inner = alt.covers[d.inner - 1].inner;
     };
+    auto throughs = DefSet();
     for (auto def : nodes)
         for (auto& alt : alts_[def]) {
             for (size_t j = alt.covers.size(); j-- != 0;) {
                 auto& cover = alt.covers[j];
-                if (cover.through) continue;
+                if (cover.through) {
+                    throughs.emplace(cover.def);
+                    continue;
+                }
                 resolve(alt, cover.demands);
                 auto& inner = alts_.at(cover.def);
                 auto same   = [&](const Alt& a) { return !a.rule && std::ranges::equal(a.demands, cover.demands); };
@@ -316,6 +320,10 @@ bool ISel::analyze() {
         if (!alts_.contains(def) && !node_args.contains(def) && key(def) == def)
             for (auto op : def->ops())
                 if (op && alts_.contains(key(op))) escapes.emplace(key(op));
+    // Every alternative of a user that needs the node's value is infinitely far from its dead one.
+    for (auto def : throughs)
+        if (!escapes.contains(def) && !mem_valued(def))
+            if (auto i = alts_.find(def); i != alts_.end()) i->second.emplace_back().dead = true;
 
     auto graph = pbqp::Graph();
     auto ids   = DefMap<pbqp::NodeId>();
@@ -374,6 +382,18 @@ bool ISel::analyze() {
     if (pbqp::evaluate(graph, fallback).is_inf()) fe::throwf("the atomic rules must cover the program");
 #endif
     auto sol = pbqp::solve(graph);
+    // RN is a heuristic that a dead alternative can mislead, so the cover without dead alternatives competes.
+    auto deads = false;
+    for (auto def : nodes)
+        if (alts_[def].back().dead) {
+            auto view    = graph.node_costs(ids[def]);
+            auto costs   = pbqp::Costs(view.begin(), view.end());
+            costs.back() = pbqp::Cost::inf();
+            graph.set_node_costs(ids[def], costs);
+            deads = true;
+        }
+    if (deads)
+        if (auto live = pbqp::solve(graph); live.cost < sol.cost) sol = std::move(live);
     log().d("{} isel: {} nodes, {} edges, cost {}", target_.name(), graph.num_nodes(), graph.num_edges(),
             sol.cost.value());
     // RN is a heuristic, but the atomic rules always remain a valid cover.
@@ -386,7 +406,8 @@ bool ISel::analyze() {
         pbqp::write_dot(os, graph, picked);
     }
     for (auto def : nodes) {
-        auto c        = picked[ids[def]];
+        // Should a dead node be reached after all, its atomic rule builds it.
+        auto c        = alts_[def][picked[ids[def]]].dead ? fallback[ids[def]] : picked[ids[def]];
         choices_[def] = c;
         for (const auto& cover : alts_[def][c].covers)
             if (!cover.through) roots_[cover.def] = def;
