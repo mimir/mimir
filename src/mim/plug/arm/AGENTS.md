@@ -25,7 +25,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
   The markers `arm_isel.reg_imm` (the 12-bit immediate of `add`, `sub`, `cmp`, `Target::fits_imm`), `reg_mask` (the bitmask immediate of `and`, `orr`, `eor`, `Target::fits_mask`), and `reg_sh` (a shift count) let a literal operand stay an immediate; the guard `arm_isel.imm` lets a narrow comparison keep a literal that fits (`icmp_zx_imm`, `icmp_sx_imm`).
 - A `Zx` is a register whose bits above its size are zero, which the no-instruction view `mach.zext d v` reads at a wider size: a load yields one (`ldrb`/`ldrh`/`ldr w` clear the rest of the register), `arm.zero` (`ubfx`, or `mov w, w`) makes one, and it is a register for free (`lit/arm/emit_zx.mim`).
   A literal becomes a `Zx` by `mov`, since every `mov` sequence writes the whole register.
-- `arm.trunc` leaves the upper bits undefined, but `select` compares a `Bool`'s whole register, so `trunc1` masks a truncation to `Bool` with `and #1` (`lit/mach/emit_fused_extract.mim`).
+- `arm.trunc` leaves the upper bits undefined, but `select` compares a `Bool`'s whole register, so `trunc1` masks a truncation to `Bool` with `and #1` (`lit/mach/emit_fused_extract.mim`), which yields a `Zx` (`lit/arm/emit_zx.mim`).
 - `mach.slot n` reserves `n` frame bytes on the chain and yields their address; `mem.mslot` of a literal size becomes it in `mach.legalize`.
 - `load`, `store`, `fload`, and `fstore` take a `mach.Addr`, shared with x86, in the forms `[p]`, `[p, #c]`, `[p, i]`, and `[p, i, lsl #s]` (`lit/arm/emit_addr.mim`).
   What AArch64 encodes depends on the access size (`#c` a multiple of it below 4096 times it for `ldr`, or −256 to 255 for `ldur`; `s` its logarithm), so unlike x86 an address is no non-terminal: each load and store rule matches its address, `scaled` lists the scaled index per size, and the runtime guard `arm.disp (T, c)` checks the offset on the matched literal (see `../mach/AGENTS.md`).
@@ -137,7 +137,7 @@ Known gaps and bugs, as of 2026-12-05:
   No allowlist test passes either to C yet.
 - At most eight arguments per call or entry; a `csel` with both operands literal uses both scratch registers.
 - A conversion or bitcast only has rules between the register sizes `i1`, `i8`, `i16`, `i32`, `i64`.
-- Only a load and `arm.zero` yield a `Zx`; a `cset` writes `0`/`1` to a whole `w` register but still gets a `ubfx` before a widening.
+- Only a load, `arm.zero`, and `trunc1` yield a `Zx`; a `cset` writes `0`/`1` to a whole `w` register but still gets a `ubfx` before a widening.
 - `lit/arm/` checks assembly with FileCheck; the shared allowlist's `%if native` runs need an AArch64 host or the opt-in `--param qemu=arm` (`scripts/mach_ksweep.sh --qemu`), which links them against the freestanding `lit/qemu_rt.c` and runs them under `qemu-aarch64`, without the legs that need libm.
   On 2026-12-01, all of lit passed that way, and every such program at `k = 4` and `k = 3`; at `k = 2`, three stop with "needs more than 2 registers", since a literal now occupies a register of its own; the same holds after address modes and logical immediates.
 - `arm.mov` is priced as one `movz`, whatever its literal needs; only a literal that no immediate takes needs more, so no cover competes with it.
