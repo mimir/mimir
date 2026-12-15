@@ -56,6 +56,9 @@
   `gen` checks the register width only of a two-letter form, so an instruction that touches the low 128 bits of a wider vector or crosses register classes takes a third letter (`rrx`, `rix`).
   A `vec.mzip` of one vector takes that vector as its whole argument (`vec::num_vecs`), so isel counts it as no operand list and `Legalize` splits it like any other.
   `gen` takes AArch64's lane index (`VectorIndexS`/`D`) as an immediate, so a form `ri` admits `dup v.4s, v.s[i]`.
+- The native pipelines run `mem.scalarize` twice right after `legalize`: a vector that `mem.seo` promoted after the first `mem.scalarize`, or one read at a dynamic index, reaches `legalize` whole, which rewrites its `Insert`s as tuples of lanes and its dynamic reads as selects among literal lanes, so `mem.scalarize` splits it then, and a second run splits the chunks of a vector that `legalize` split (`lit/mach/emit_lanes_loop.mim`).
+  A loop-carried vector that is only built from and read by lanes would otherwise be packed at the back edge and unpacked at the head (`vunpcklps`/`vinsertf128`/`vpshufd`, `zip1`/`mov s, v.s[i]`).
+  A fixed point instead of two runs does not terminate on `lit/ll_rt_wrapper.mim`.
 - `mach.abi` (`Abi`) runs right after `legalize` and lowers the structs and arrays that a C function, an external or bodyless `Cn` with a memory token, takes or returns by value to the pieces of `Target::pieces` (SysV eightbytes, AAPCS64 homogeneous float aggregates or 8-byte chunks).
   An external rebuilds an aggregate from its pieces through a `slot` and returns through its continuation's split; a call does the converse, and a large result goes through a hidden pointer (`Target::sret_first_arg`), a large argument by reference on AArch64 (`Target::big_by_reference`).
   The register phases thus only see scalars; a return passes several values per class (`Target::num_ret_regs`, `ret_locs`).

@@ -14,7 +14,7 @@ use math.ops.none;
 
 let add = math.arith.add math.mode.none;
 
-/// Loop-carried vectors that `Scalarize` keeps whole: one under `vec.zip`, one indexed dynamically.
+/// Loop-carried vectors that `Scalarize` keeps whole: one under `vec.zip`, one indexed dynamically, which splits after `mach.legalize`.
 extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
     let x = math.conv.s2f math.f32 argc;
     let w = (x, 1.0:math.F32, 2.0:math.F32, 3.0:math.F32);
