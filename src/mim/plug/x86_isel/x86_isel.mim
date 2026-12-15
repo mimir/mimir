@@ -504,12 +504,14 @@ rule nonzero {s: Nat} (b: Idx s): core.extrema.umax (b, core.idx 0 s 1) => x86.a
 ///
 /// `mach.legalize` leaves only register sizes; each family takes the source and the destination size.
 /// A conversion between sizes of the same register width truncates; `rank` is the register width of a size.
+/// A truncation to `Bool` masks with `and $1`, which clears the rest of the register, so `trunc1` yields a `Zx`.
 /// `movsx` would read a `Bool` as `1`, so `bsext*` subtracts it from `0`.
 ///
 lam rank (s: Nat): Nat = (((1, 2)#(core.ncmp.e (s, i16)), 3)#(core.ncmp.e (s, i32)), 4)#(core.ncmp.e (s, i64));
 lam narrows (s d: Nat): Bool = core.bit2.and 0 (core.ncmp.ne (s, d), core.ncmp.le (rank d, rank s));
 lam widens (s d: Nat): Bool = core.ncmp.l (rank s, rank d);
-rule trunc {s: Nat} {d: Nat} (m: Nat, x: Idx s): core.conv.u m d x when narrows (s, d) => x86.trunc d x;
+rule trunc {s: Nat} {d: Nat} (m: Nat, x: Idx s): core.conv.u m d x when core.bit2.and 0 (narrows (s, d), core.ncmp.ne (d, i1)) => x86.trunc d x;
+rule trunc1 {s: Nat} (m: Nat, x: Idx s): core.conv.u m i1 x when narrows (s, i1) => zx (x86.trunc i1 x);
 rule zext  {s: Nat} {d: Nat} (x: Idx s): core.conv.u 0 d x when widens  (s, d) => mach.zext d (zx x);
 rule sext  {s: Nat} {d: Nat} (x: Idx s): core.conv.s 0 d x when core.bit2.and 0 (widens (s, d), core.ncmp.ne (s, i1)) => x86.movsx s d x;
 rule bsext8  (x: Bool): core.conv.s 0 i8  x => x86.sub (x86.mov 0I8,  mach.zext i8  (zx x));
