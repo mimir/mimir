@@ -1,0 +1,6 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s
+
+lam f (x: Nat): Nat = x;
+extern let (a, b) = (f, f);
+
+// CHECK: {{.*}}extlet_ptrn.mim:4:12-4:17: error: `extern let` names a single function, not a pattern

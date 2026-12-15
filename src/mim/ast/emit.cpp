@@ -794,7 +794,7 @@ const Def* RetExpr::emit_(Emitter& e) const {
                 auto args = DefVec(n, [&](size_t i) {
                     return i + 1 == n ? w.bot(sigma->op(i)) : n == 2 ? a : a->proj(n - 1, i);
                 });
-                if (auto inst = sigma->reduce(w.tuple(args)).back()->isa<Pi>()) cn = inst;
+                if (auto inst = sigma->reduce(w.tuple(args), n - 1)->isa<Pi>()) cn = inst;
             }
             auto con  = w.mut_lam(cn);
             auto pair = w.tuple({a, con});
@@ -944,16 +944,47 @@ void ModDecl::emit(Emitter& e) const {
     e.pop_mod();
 }
 
+static void externalize(Emitter& e, Loc loc, Sym sym, Lam* lam) {
+    if (!lam->is_closed())
+        e.error()
+            .e(loc,
+               "external function `{}` is not closed: its inferred type escapes into the scope of `{}`. This "
+               "usually means an unannotated parameter's type could only be inferred to depend on a variable bound "
+               "in an inner/sibling scope; add an explicit type annotation to the offending parameter.",
+               sym, lam->free_vars().min()->binder()->sym())
+            .bail();
+    if (auto prev = e.world().externals()[sym])
+        e.error()
+            .e(loc, "external function `{}` is already defined", sym)
+            .n(prev->loc(), "previous definition here")
+            .bail();
+    lam->externalize();
+}
+
 void LetDecl::emit(Emitter& e) const {
     auto _ = e.world().push(loc());
     auto v = value()->emit(e);
     def_   = ptrn()->emit_value(e, v);
-    if (auto id = ptrn()->isa<IdPtrn>()) e.attach(id->annex_, id->sub_, id->dbg().sym(), def_);
+    if (auto id = ptrn()->isa<IdPtrn>()) {
+        if (is_extern()) emit_external(e, id->dbg().sym(), v);
+        e.attach(id->annex_, id->sub_, id->dbg().sym(), def_);
+    }
+}
+
+void LetDecl::emit_external(Emitter& e, Sym name, const Def* value) const {
+    auto lam = value->zonk()->isa_mut<Lam>();
+    if (!lam || !lam->is_set())
+        e.error().e(this->value()->loc(), "`extern let` names a function, not `{}`", value).bail();
+    if (lam->is_external())
+        e.error().e(this->value()->loc(), "`{}` is external already and cannot take a second name", lam).bail();
+    lam->set<true>(name);
+    externalize(e, loc(), name, lam);
 }
 
 void RecDecl::emit(Emitter& e) const {
     emit_decl(e);
     emit_body(e);
+    emit_filter(e);
 }
 
 void MutualDecl::emit(Emitter& e) const {
@@ -961,6 +992,8 @@ void MutualDecl::emit(Emitter& e) const {
         decl->emit_decl(e);
     for (auto decl : decls())
         decl->emit_body(e);
+    for (auto decl : decls())
+        decl->emit_filter(e);
 }
 
 void RecDecl::emit_decl(Emitter& e) const {
@@ -1055,6 +1088,8 @@ void LamDecl::emit_decl(Emitter& e) const {
         if (auto filter = cur->filter()) {
             auto _filter = e.world().push(filter->loc());
             lam->set_filter(filter->emit(e));
+        } else if (i + 1 == n && rec_sugar()) {
+            lam->set_filter(e.world().mut_hole(e.world().type_bool())); // see emit_filter
         } else {
             lam->set_filter(i + 1 == n && is_cps ? e.world().lit_ff() : e.world().lit_tt());
         }
@@ -1063,6 +1098,15 @@ void LamDecl::emit_decl(Emitter& e) const {
             def_ = lam->set(dbg().sym());
         else
             dom(i - 1)->lam_->set_body(lam);
+    }
+}
+
+void LamDecl::emit_filter(Emitter& e) const {
+    // A regular type constructor unfolds; any other reference puts it on a cycle, whose copies would unfold in turn.
+    auto lam = doms().back()->lam_;
+    if (auto hole = Hole::isa_unset(lam->filter())) {
+        hole->set(e.world().lit_bool(e.world().is_recursive(doms().front()->lam_) != true));
+        lam->zonk_mut();
     }
 }
 
@@ -1104,23 +1148,7 @@ void LamDecl::emit_body(Emitter& e) const {
         }
     }
 
-    if (is_extern()) {
-        auto lam = doms().front()->lam_;
-        if (!lam->is_closed())
-            e.error()
-                .e(loc(),
-                   "external function `{}` is not closed: its inferred type escapes into the scope of `{}`. This "
-                   "usually means an unannotated parameter's type could only be inferred to depend on a variable bound "
-                   "in an inner/sibling scope; add an explicit type annotation to the offending parameter.",
-                   dbg().sym(), lam->free_vars().min()->binder()->sym())
-                .bail();
-        if (auto prev = e.world().externals()[dbg().sym()])
-            e.error()
-                .e(loc(), "external function `{}` is already defined", dbg().sym())
-                .n(prev->loc(), "previous definition here")
-                .bail();
-        lam->externalize();
-    }
+    if (is_extern()) externalize(e, loc(), dbg().sym(), doms().front()->lam_);
     e.attach(annex_, sub_, dbg().sym(), def_);
 }
 

@@ -82,7 +82,7 @@ public:
 
     /// @name Reduce
     ///@{
-    const Def* reduce(const Def* arg) const { return Def::reduce(arg).front(); }
+    const Def* reduce_codom(const Def* arg) const { return Def::reduce(arg, 0); }
     ///@}
 
     static constexpr auto Node      = mim::Node::Pi;
@@ -180,9 +180,7 @@ public:
 
     /// @name Reduce
     ///@{
-    using Def::reduce;
-    Defs reduce(Defs) const;
-    const Def* reduce_body(const Def* arg) const { return reduce(arg).back(); }
+    const Def* reduce_body(const Def* arg) const { return Def::reduce(arg, 1); }
     ///@}
 
     /// @name Eta-Conversion
@@ -206,6 +204,33 @@ public:
         if (auto lam = def->isa_mut<Lam>(); lam && lam->is_rewritable()) return lam;
         return nullptr;
     }
+    ///@}
+
+    /// @name Curry Helpers
+    ///@{
+
+    /// Walks the levels below this Lam of its curried chain until @p verdict decides; it may only pass on a set level.
+    bool walk_curry(auto verdict) const {
+        // Floyd, as a Pi may be its own codomain, so the chain may cycle.
+        for (auto slow = this, fast = this;;) {
+            for (int i = 0; i != 2; ++i) {
+                auto next = fast->body()->isa_mut<Lam>();
+                if (!next) return false;
+                if (auto res = verdict(next)) return *res;
+                fast = next;
+            }
+            slow = slow->body()->as_mut<Lam>();
+            if (slow == fast) return false;
+        }
+    }
+
+    /// A curried Lam whose innermost body is still being emitted; reducing it would copy that empty Lam for good.
+    bool has_unset_curry() const {
+        return walk_curry([](const Lam* l) { return l->is_set() ? std::nullopt : std::optional(true); });
+    }
+
+    /// Does a level below this Lam unfold depending on its argument, rather than always (`tt`) or never (`ff`)?
+    bool has_dynamic_filter() const;
     ///@}
 
     static constexpr auto Node      = mim::Node::Lam;

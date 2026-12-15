@@ -471,6 +471,14 @@ public:
     const Def* app(const Def* callee, Defs args) {
         return app<Normalize>(callee, tuple(args));
     }
+    /// β-reduces the outer levels of a curried chain that @p def applies, which World::app defers until the chain is
+    /// fully applied.
+    /// @returns the Lam of the next level or @p def itself.
+    const Def* force(const Def* def);
+    /// Does @p mut lie on a cycle of mutables?
+    /// `std::nullopt` while it reaches a mutable that is not set yet, such as an `extern` declaration, which may still
+    /// close one.
+    std::optional<bool> is_recursive(Def* mut);
     const Def* raw_app(const Axm* axm, u8 curry, u8 trip, const Def* type, const Def* callee, const Def* arg);
     const Def* raw_app(const Def* type, const Def* callee, const Def* arg);
     const Def* raw_app(const Def* type, const Def* callee, Defs args) { return raw_app(type, callee, tuple(args)); }
@@ -735,16 +743,6 @@ public:
     [[nodiscard]] const auto& vars() const { return move_.vars; }
     [[nodiscard]] const auto& muts() const { return move_.muts; }
 
-    /// Yields the new body of `[mut->var() -> arg]mut`.
-    /// The new body may have fewer elements as `mut->num_ops()` according to Def::reduction_offset.
-    /// E.g. a Pi has a Pi::reduction_offset of 1, and only Pi::dom will be reduced - *not* Pi::codom.
-    Defs reduce(const Var* var, const Def* arg);
-
-    /// As above but reduces *only* the @p i th op.
-    /// A dependent Sigma is projected while it is still being built - its later ops do not exist yet - so reducing
-    /// all of them is not an option there.
-    const Def* reduce(const Var* var, const Def* arg, size_t i);
-
     /// The type of component @p i of the @p n-ary @p type, given its leading components @p parts.
     const Def* component(const Def* type, Defs parts, size_t n, size_t i);
     ///@}
@@ -932,6 +930,10 @@ private:
         // clang-format on
     };
 
+    /// Backs Def::reduce.
+    Defs reduce(const Var* var, const Def* arg);
+    const Def* reduce(const Var* var, const Def* arg, size_t i);
+
     /// The cache entry for `[var -> arg]`, created with empty slots if it does not exist yet.
     /// Registered *before* any slot is computed, so a reduction that re-enters for the same @p var / @p arg finds it.
     Reduct* reduct(const Var* var, const Def* arg) {
@@ -946,6 +948,15 @@ private:
     /// The @p i th slot of an *existing* `[var -> arg]` cache entry; `nullptr` if it has not been computed yet.
     /// Unlike reduct() this never allocates and hence works on a frozen World.
     const Def* cached_reduct(const Var* var, const Def* arg, size_t i);
+
+    /// β-reduces `callee arg`, if the filter of the level of @p lam's curried chain that takes @p arg says so.
+    /// @returns `nullptr` otherwise.
+    const Def* beta(Lam* lam, const Def* callee, const Def* arg);
+    /// Does the filter of the level that takes @p arg yield `tt`, once @p lam's chain is applied to @p args?
+    bool unfolds(Lam* lam, Defs args, const Def* arg);
+    /// Does @p lam, an outer level of a curried chain, wait for the next argument, so that the innermost filter decides
+    /// once the chain is fully applied?
+    bool defers(Lam* lam);
 
     struct LevelEq {
         const LMax* lmax;
@@ -968,6 +979,7 @@ private:
         fe::Patricia<const Var, DefKey> vars;
         ankerl::unordered_dense::map<std::pair<const Var*, const Def*>, Reduct*> substs;
         fe::Vector<LevelEq> levels;
+        MutMap<bool> recursive;
 
         friend void swap(Move& m1, Move& m2) noexcept {
             using std::swap;
@@ -981,6 +993,7 @@ private:
             swap(m1.externals,    m2.externals);
             swap(m1.annexes,      m2.annexes);
             swap(m1.levels,       m2.levels);
+            swap(m1.recursive,    m2.recursive);
             // clang-format on
         }
     } move_;
@@ -1005,6 +1018,8 @@ private:
         u32 curr_run                                  = 0;
         u32 pe_depth                                  = 0;
     } data_;
+
+    friend class Def;
 
     friend void swap(World& w1, World& w2) noexcept {
         using std::swap;

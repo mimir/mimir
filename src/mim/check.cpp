@@ -8,12 +8,9 @@
 
 namespace mim {
 
-bool Def::needs_zonk() const {
-    if (has_hole()) {
-        for (auto mut : local_muts())
-            if (Hole::isa_set(mut)) return true;
-    }
-
+bool Def::has_set_hole() const {
+    for (auto mut : local_muts())
+        if (Hole::isa_set(mut)) return true;
     return false;
 }
 
@@ -24,9 +21,10 @@ const Def* Def::zonk() const {
 }
 
 const Def* Def::zonk_mut() const {
-    if (auto hole = isa_mut<Hole>()) {
-        auto [last, op] = hole->find();
-        if (op) return op->zonk();
+    if (isa_mut<Hole>()) {
+        auto root = repr();
+        auto last = Hole::isa_unset(root);
+        if (!last) return root->zonk();
         // The Hole is still unset, but its *type* may mention Hole%s that have been resolved in the meantime.
         // Refresh it; otherwise e.g. an `«?n; T»` type won't collapse to `T` after `?n` has been unified with `1`.
         if (auto t = last->type())
@@ -51,31 +49,39 @@ DefVec Def::zonk(Defs defs) {
     return DefVec(defs, [](const Def* def) { return def->zonk(); });
 }
 
+const Def* Def::repr_root() const {
+    auto root = this;
+    while (root->repr_)
+        root = root->repr_;
+
+    for (auto def = this; def != root;) {
+        auto next  = def->repr_;
+        def->repr_ = root;
+        def        = next;
+    }
+
+    return root;
+}
+
+void Def::unite(const Def* other) const {
+    auto r1 = repr(), r2 = other->repr();
+    assert(!r1->isa_mut<Hole>() && !r2->isa_mut<Hole>() && "only Hole::set adds to the class of an unset Hole");
+    if (r1 == r2) return;
+    if (r1->gid() < r2->gid())
+        r2->repr_ = r1;
+    else
+        r1->repr_ = r2;
+}
+
 /*
  * Hole
  */
 
-std::pair<Hole*, const Def*> Hole::find() {
-    auto def  = Def::op(0);
-    auto last = this;
-
-    while (def) {
-        auto h = def->isa_mut<Hole>();
-        if (!h) break;
-        def  = h->op();
-        last = h;
-    }
-
-    auto root = def ? def : last;
-
-    // path compression
-    for (auto h = this; h != last;) {
-        auto next = h->op()->as_mut<Hole>();
-        h->set(root);
-        h = next;
-    }
-
-    return {last, def};
+Hole* Hole::set(const Def* op) {
+    assert(op != this && !repr_);
+    Def::set({op});
+    repr_ = op->repr();
+    return this;
 }
 
 const Def* Hole::tuplefy(nat_t n) {
@@ -117,10 +123,44 @@ const Def* Check::fail() {
 }
 #endif
 
+// Unless both are of this kind, an immutable Prod or Seq may still be α-equivalent to a Def of another Node.
+static bool is_rigid(Node n1, Node n2) {
+    return !Prod::isa_node(n1) && !Prod::isa_node(n2) && !(Seq::isa_node(n1) && Seq::isa_node(n2));
+}
+
+// Is @p d1 certainly not α-equivalent to @p d2 in Mode::T, where @p l1 and @p l2 are the only binders?
+// Only walks the parts that Def::zonk leaves alone, and gives up after @p budget pairs.
+static bool differ(const Def* d1, const Def* d2, int& budget, const Lam* l1 = nullptr, const Lam* l2 = nullptr) {
+    if (d1 == d2 || d1->repr() == d2->repr() || --budget < 0) return false;
+
+    auto n1 = d1->node(), n2 = d2->node();
+    if (d1->needs_zonk() || d2->needs_zonk()) return false;
+    if (d1->isa_mut() || d2->isa_mut()) {
+        if (n1 != n2 || n1 == Node::Hole || !d1->is_set() || !d2->is_set()) return false;
+        // A mutable's type cannot mention its own Var.
+        if (d1->type() && d2->type() && differ(d1->type(), d2->type(), budget, l1, l2)) return true;
+        if (l1 || n1 != Node::Lam || !d1->isa_mut() || !d2->isa_mut()) return false;
+        l1 = d1->as<Lam>(), l2 = d2->as<Lam>();
+        return differ(l1->filter(), l2->filter(), budget, l1, l2) || differ(l1->body(), l2->body(), budget, l1, l2);
+    }
+
+    if (n1 != n2 || d1->flags() != d2->flags()) return is_rigid(n1, n2);
+    if (n1 == Node::Var) return !l1 || d1->as<Var>()->binder() != l1 || d2->as<Var>()->binder() != l2;
+    if (Seq::isa_node(n1) || d1->num_ops() != d2->num_ops()) return false;
+    if (d1->type() && d2->type() && differ(d1->type(), d2->type(), budget, l1, l2)) return true;
+
+    for (size_t i = 0, e = d1->num_ops(); i != e; ++i)
+        if (differ(d1->op(i), d2->op(i), budget, l1, l2)) return true;
+    return false;
+}
+
 const Def* Check::is_uniform(Defs defs) {
     if (defs.empty()) return nullptr;
     auto first = defs.front();
-    auto same  = [first](const Def* def) { return alpha<T>(first, def); };
+    auto same  = [first](const Def* def) {
+        int budget = 512;
+        return first == def || (!differ(first, def, budget) && alpha<T>(first, def));
+    };
     return std::ranges::all_of(defs.subspan(1), same) ? first : nullptr;
 }
 
@@ -224,11 +264,19 @@ template<Check::Mode mode>
 std::optional<bool> Check::try_alpha_(const Def* d1, const Def* d2) {
     // Pointer equality decides the matter, unless a free Var of an immutable is bound on one side only: λx.x vs λz.x.
     if (d1 == d2 && (d1->isa_mut() || bound_.empty() || !d1->has_free_vars_in(bound_))) return true;
+    if (d1->repr() == d2->repr() && !depends_on_binders(d1, d2)) return true;
 
-    // Only a ground Def is stable under Def::zonk_mut, which rewires mutables in place and unifies Hole%s.
-    if ((d1->node() != d2->node() || d1->flags() != d2->flags()) && d1->is_ground() && d2->is_ground() && !is_flex(d1)
-        && !is_flex(d2))
-        return fail<mode>();
+    if (d1->node() != d2->node() || d1->flags() != d2->flags()) {
+        if constexpr (mode == T) {
+            // Mode::T neither unifies Hole%s nor defers Level%s.
+            // So only Def::zonk can change an immutable's node, and only a Prod or two Seq%s remain flexible.
+            auto stable = [](const Def* d) { return d->isa_imm() && !d->needs_zonk(); };
+            if (stable(d1) && stable(d2) && is_rigid(d1->node(), d2->node())) return fail<T>();
+        } else if (d1->is_ground() && d2->is_ground() && !is_flex(d1) && !is_flex(d2)) {
+            // Only a ground Def is stable under Def::zonk_mut, which rewires mutables in place and unifies Hole%s.
+            return fail<C>();
+        }
+    }
 
     return {};
 }
@@ -240,8 +288,20 @@ bool Check::alpha_(const Def* d1, const Def* d2) {
     auto& memo = memo_[mode];
     auto key   = memo_key(d1, d2);
     if (memo.contains(key)) return true;
-    if (!alpha_impl_<mode>(d1, d2)) return false;
+
+    // An outer assumption in assumed_ may still fail, which voids what has been proven under it.
+    auto num_unite    = unite_.size();
+    auto num_deferred = deferred_.size();
+    auto unbound      = !bound_;
+    if (!alpha_impl_<mode>(d1, d2)) {
+        unite_.resize(num_unite);
+        return false;
+    }
+
     memo.emplace(key);
+    // A deferred_ level constraint may still fail, and testing a pair under binders_ costs more than its union saves.
+    // A root must not mention a Hole, as Hole::set adopts the root of its solution: `max(?a, 1) = 2` would loop.
+    if (unbound && num_deferred == deferred_.size() && !d1->has_hole() && !d2->has_hole()) unite_.emplace_back(d1, d2);
     return true;
 }
 
@@ -338,8 +398,7 @@ bool Check::alpha_impl_(const Def* d1, const Def* d2) {
         auto var2 = d2->as<Var>();
         if (auto i = binders_.find(var1->binder()); i != binders_.end()) return i->second == var2->binder();
         if (binders_.contains(var2->binder())) return fail<mode>(); // var2 is bound
-        // both var1 and var2 are free: OK, when they are the same or in Check mode
-        return var1 == var2 || mode == C;
+        return var1 == var2 || fail<mode>();                        // two distinct free Var%s never unify
     }
 
     for (size_t i = 0, e = d1->num_ops(); i != e; ++i)
@@ -370,6 +429,8 @@ static const Def* drop_self(Hole* hole, const Def* def) {
 // A Hole may only be solved with a Def its type accepts; this is what pins `r` down in `s: «r; Nat»`.
 bool Check::check(Hole* hole, const Def* def) {
     def = drop_self(hole, def);
+    // A paired binder's Var would escape into the other side.
+    if (def->has_free_vars_in(bound_) || (def->type() && def->type()->has_free_vars_in(bound_))) return fail<C>();
 
     if (def->unfold_type()) { // Level has no type and is assignable to nothing
         if (auto new_def = coerce_(hole->type(), def))
@@ -419,7 +480,7 @@ bool Check::check(const Seq* seq1, const Seq* seq2) {
 
 // alpha(«1; body», def) -> alpha(body, def);
 bool Check::check1(const Seq* seq, const Def* def) {
-    auto body = seq->reduce(world().lit_idx_1_0()); // try to get rid of var inside of body
+    auto body = seq->reduce_body(world().lit_idx_1_0()); // try to get rid of var inside of body
     if (!alpha_<C>(body, def)) return fail<C>();
     if (auto mut_seq = seq->isa_mut<Seq>()) mut_seq->set(world().lit_nat_1(), body->zonk());
     return true;
@@ -435,7 +496,7 @@ bool Check::check(Seq* mut_seq, const Seq* imm_seq) {
 
     if (!rest) return fail<C>();
 
-    auto mut_body = mut_seq->reduce(world().top(world().type_indices(mut_seq->shape())));
+    auto mut_body = mut_seq->reduce_body(world().top(world().type_indices(mut_seq->shape())));
     if (!alpha_<C>(mut_body, rest)) return fail<C>();
 
     mut_seq->set(*mut_seq->shape(), mut_body->zonk());
@@ -480,6 +541,8 @@ bool Check::check(const LSucc* inc, const Def* def) {
 void Check::commit() {
     for (auto [lmax, level] : deferred_)
         world().postpone(lmax, level);
+    for (auto [d1, d2] : unite_)
+        d1->unite(d2);
 }
 
 #ifndef DOXYGEN
@@ -545,10 +608,11 @@ const Def* Def::check(size_t i, const Def* def) {
         def->blame("filter of a lambda is of type `{}` but must be of type `Bool`", type_of(def)).bail();
     }
     assert(i == 1);
-    if (auto body = Check::coerce(lam->codom(), def)) return body;
-    auto codom = lam->codom();
-    auto& err  = def->blame("function body is not assignable to its declared codomain")
-                     .n("expected `{}`, got `{}`", codom, type_of(def));
+    // The body sees the Lam's own Var where its Pi::codom sees the Pi's.
+    auto codom = lam->type()->has_var() ? lam->type()->reduce_codom(lam->var()) : lam->codom();
+    if (auto body = Check::coerce(codom, def)) return body;
+    auto& err = def->blame("function body is not assignable to its declared codomain")
+                    .n("expected `{}`, got `{}`", codom, type_of(def));
     if (codom->isa_mut() || codom->isa<Var>()) err.n(codom->loc(), "codomain `{}` declared here", codom);
     err.bail();
 }

@@ -243,6 +243,7 @@ d      ::= vis? import (I | S) ("as" (I | "*"))? ";"
         |  vis? "use"  path    ("as" (I | "*"))? ";"
         |  vis? "mod" I d* "end"
         |  vis? "anx"? "let" p "=" e
+        |  vis? "extern" "let" I "=" e
         |  vis? "anx" I "=" path
         |  vis? ("extern" | "anx")? lam I dom+ (":" e)? "=" e
         |  vis?  "extern"          lam I fwd+ (":" e)? ";"
@@ -302,11 +303,12 @@ tail   ::= ("," I)? ("," L ("," L)?)?
 - `anx` marks a declaration as an [annex](@ref annex).
   It doesn't apply to `mod`, since a module is pure AST grouping, not a single value.
   `axm` is implicitly `anx` and may not combine with `extern`.
-- `extern` is currently only meaningful on a `lam`/`con`/`fun` declaration and makes it
+- `extern` is meaningful on a `lam`/`con`/`fun` declaration, where it makes it
   - **with a body** a root of the `World` that stays reachable through `Cleanup`.
     Backends emit it under its source name with external linkage, so other translation units can call it, whereas a non-`extern` function gets a mangled name and internal linkage.
   - **without a body** (just `;`) a declaration for another translation unit.
     Contrary to its `extern` annotation, such a stub is not [external](@ref mim::Def::is_external) in the IR sense and, if unused, is removed like any other unreachable `Def`.
+- `extern let I = e;` makes the closed function that `e` evaluates to external under the name `I`, e.g. an instance `f I32` of a polymorphic `f`; `e` must not be external already.
 
 ##### Visibility
 
@@ -722,6 +724,9 @@ fun f3 (T: *)  (x y: T): T                    = return x;
 ```
 
 A partial-evaluation filter defaults to `tt`, except on the last domain of a `con`, `cn`, `fun`, or `fn`, where it defaults to `ff`.
+`core.pe.is_rec f` tells whether a function lies on a cycle, so a filter such as `@((tt, ff)#(core.pe.is_rec f))` of `map (f: A → B)` only unfolds for a non-recursive `f`.
+The outer domains of a recursive curried function wait until it is fully applied if a later domain's filter depends on the arguments; then that filter decides.
+The type constructor of `rec I dom+ = e` or `nom I dom+ = e` defaults to `tt` if `e` only refers to `I` applied to its own parameters, and to `ff` otherwise, as unfolding `I a` would unfold `I`'s other instances in turn.
 
 ### Expressions
 

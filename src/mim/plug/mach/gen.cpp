@@ -136,6 +136,7 @@ public:
     }
 
     void collect(const Def* def) {
+        def = def->world().force(def);
         if (auto rule = def->isa<Rule>())
             add(rule);
         else if (auto lam = def->isa_mut<Lam>(); lam && lam->type()->as<Pi>()->is_implicit())

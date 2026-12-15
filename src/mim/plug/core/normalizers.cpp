@@ -1319,6 +1319,13 @@ const Def* normalize_pe(const Def* type, const Def*, const Def* arg) {
         if (arg->is_closed()) return world.lit_tt();
     }
 
+    if constexpr (id == pe::is_rec) {
+        if (arg->isa_imm<Lam>()) return world.lit_ff();
+        if (auto var = arg->isa<Var>()) arg = var->binder();
+        if (auto mut = arg->isa_mut())
+            if (auto rec = world.is_recursive(mut)) return world.lit_bool(*rec);
+    }
+
     return {};
 }
 

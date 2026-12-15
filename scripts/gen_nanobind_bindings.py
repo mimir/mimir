@@ -1005,7 +1005,7 @@ def _load_extra(header_path: str, extra_dir: str | None) -> Extra:
     if not extra_dir:
         return Extra(stem=stem)
     try:
-        with open(os.path.join(extra_dir, stem + ".nbextra")) as f:
+        with open(os.path.join(extra_dir, stem + ".nbextra"), encoding="utf-8") as f:
             return _parse_extra_file(f.read(), stem)
     except OSError:
         return Extra(stem=stem)
@@ -1190,7 +1190,7 @@ def _load_compile_commands(build_dir: Path) -> list | None:
     if not cc.is_file():
         return None
     try:
-        with open(cc) as f:
+        with open(cc, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, json.JSONDecodeError) as e:
         print(f"warning: could not read {cc}: {e}", file=sys.stderr)
@@ -1505,7 +1505,7 @@ def _find_headers(directory: str, recursive: bool) -> list[str]:
 
 def _header_has_decls(path: str) -> bool:
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return bool(re.search(r"\b(class|struct|enum)\s+\w+", f.read(8000)))
     except OSError:
         return False
@@ -1516,7 +1516,7 @@ def _write_or_print(code: str, output: str | None) -> None:
         # CMake's file(MAKE_DIRECTORY) runs at configure time only, so the
         # output directory may be gone on a later build; recreate it here.
         os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)
-        with open(output, "w") as f:
+        with open(output, "w", encoding="utf-8") as f:
             f.write(code)
         print(f"Written to {output}")
     else:

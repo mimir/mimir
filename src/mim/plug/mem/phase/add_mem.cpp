@@ -86,7 +86,7 @@ const Def* AddMem::rewrite_imm_Pi(const Pi* pi) {
         new_sigma->set(0, mem);
         for (size_t i = 0; i != n; ++i) {
             auto shift = w.tuple(DefVec(n, [&](size_t j) { return j < i ? new_sigma->var(n + 1, j + 1) : mem; }));
-            new_sigma->set(i + 1, VarRewriter(old_var, shift).rewrite(sigma->op(i)));
+            new_sigma->set(i + 1, sigma->reduce(shift, i));
         }
         return w.cn(new_sigma);
     }

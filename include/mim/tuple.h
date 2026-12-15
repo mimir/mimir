@@ -305,7 +305,7 @@ public:
 
     /// @name Rebuild
     ///@{
-    const Def* reduce(const Def* arg) const { return Def::reduce(arg).front(); }
+    const Def* reduce_body(const Def* arg) const { return Def::reduce(arg, 0); }
     ///@}
 };
 
@@ -358,6 +358,10 @@ public:
     Pack* set(const Def* shape, const Def* body) { return set_shape(shape)->set_body(body); }
     Pack* unset() { return Def::unset()->as<Pack>(); }
     ///@}
+
+    /// Arity `this#index ← val` unrolls into; `std::nullopt` if the Pack rule in World::insert doesn't fire.
+    /// A fused Pack is off limits: its Def::arity is only the front axis, while Pack::body is still the scalar.
+    std::optional<nat_t> unrolls(const Def* index, u64 threshold) const;
 
     static constexpr auto Node      = mim::Node::Pack;
     static constexpr size_t Num_Ops = 2;

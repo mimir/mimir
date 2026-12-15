@@ -233,8 +233,9 @@ const Def* Rewriter::rewrite_imm_Extract(const Extract* ex) {
 }
 
 const Def* Rewriter::rewrite_mut_Hole(Hole* hole) {
-    auto [last, op] = hole->find();
-    return op ? rewrite(op) : rewrite_stub(last, world().mut_hole(rewrite(last->type())));
+    auto def = hole->repr();
+    if (auto last = Hole::isa_unset(def)) return rewrite_stub(last, world().mut_hole(rewrite(last->type())));
+    return rewrite(def);
 }
 
 #endif
@@ -290,7 +291,7 @@ const Def* Rewriter::rewrite_stub(Def* old_mut, Def* new_mut, fe::View<size_t> n
 
 const Def* Rewriter::seal(Def* old_mut, Def* new_mut) {
     // A stub that something already captured must stay, or the capture and its users disagree on which Def it is.
-    if (new_mut->users().empty() && new_mut->is_immutabilizable())
+    if (new_mut->users().empty() && !new_mut->isa<Lam>() && new_mut->is_immutabilizable())
         if (auto new_imm = new_mut->immutabilize()) return map(old_mut, new_imm);
     return new_mut;
 }
@@ -329,11 +330,7 @@ const Def* Zonker::lookup(const Def* old_def) {
 }
 
 const Def* Zonker::rewrite(const Def* def) {
-    if (auto hole = def->isa_mut<Hole>()) {
-        auto [last, op] = hole->find();
-        def             = op ? op : last;
-    }
-
+    def = Hole::find(def);
     return def->needs_zonk() ? Rewriter::rewrite(def) : def;
 }
 
