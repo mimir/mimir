@@ -58,7 +58,7 @@ inline bool is_unary(flags_t id) {
     return id == Annex::Base<fabs> || id == Annex::Base<fsqrt> || id == Annex::Base<vflip> || id == Annex::Base<pnot>;
 }
 
-/// The operation `f` of the memory form `x86.rm f`, `x86.rm1 f`, or `x86.mr f` @p app.
+/// The operation `f` of the memory form `x86.rm f`, `x86.rrm f`, `x86.rm1 f`, or `x86.mr f` @p app.
 inline flags_t op(const App* app) { return std::get<0>(Axm::get(app->callee()->as<App>()->arg()))->base(); }
 
 /// Does the literal @p lit fit a sign-extended 32-bit immediate?

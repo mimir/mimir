@@ -17,10 +17,10 @@ inline std::optional<size_t> tied(flags_t base) {
 }
 
 /// The operand whose register the result of the two-address instruction @p app takes.
-/// `x86.rm f (m, a, addr)` overwrites `a` if `f` overwrites its first operand.
+/// `x86.rm f (m, a, addr)` and `x86.rrm f (m, a, b, addr)` overwrite `a` if `f` overwrites its first operand.
 inline std::optional<size_t> tied(const App* app) {
     auto base = app->axm()->base();
-    if (base != Annex::Base<rm>) return tied(base);
+    if (base != Annex::Base<rm> && base != Annex::Base<rrm>) return tied(base);
     if (tied(x86::op(app)) == 0) return 1;
     return {};
 }
@@ -40,7 +40,7 @@ inline bool keeps_flags(flags_t base) {
 /// Does the memory form or memory instruction @p app leave the flags alone?
 inline bool keeps_flags(const App* app) {
     auto base = app->axm()->base();
-    if (base == Annex::Base<rm> || base == Annex::Base<rm1> || base == Annex::Base<mr>)
+    if (base == Annex::Base<rm> || base == Annex::Base<rrm> || base == Annex::Base<rm1> || base == Annex::Base<mr>)
         return keeps_flags(x86::op(app));
     return keeps_flags(base);
 }

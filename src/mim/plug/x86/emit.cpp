@@ -660,6 +660,13 @@ void Emitter::step(const App* app) {
         return print(opcode(id, "rm", w), {dst, tied(id, a, dst), addr(p)});
     }
 
+    if (auto op = Axm::isa<rrm>(app)) {
+        auto [_, c, a, p] = app->args<4>();
+        auto dst          = def_reg(app->proj(2, 1));
+        auto id           = op->decurry()->arg()->as<App>()->axm()->base();
+        return print(opcode(id, "rm", c->type()), {dst, tied(id, c, dst), use_reg(a), addr(p)});
+    }
+
     if (Axm::isa<rm1>(app)) {
         auto [_, p] = app->args<2>();
         auto f      = app->callee()->as<App>()->arg();

@@ -63,6 +63,12 @@ anx lam logic (s: Nat): Nat =
 ///
 axm rm: {T C: *, i: Bool} → («2; T» → C) → [mem.M 0, T, mach.Addr i] → [mem.M 0, C];
 ///
+/// ### rrm
+///
+/// `op r, r, addr` of a ternary operation: `rrm f (m, a, b, addr)` is `f (a, b, c)` with `c` loaded from `addr`.
+///
+axm rrm: {T C: *, i: Bool} → («3; T» → C) → [mem.M 0, T, T, mach.Addr i] → [mem.M 0, C];
+///
 /// ### rm1
 ///
 /// `op r, addr` of a unary operation: `rm1 f (m, addr)` is `f b` with `b` loaded from `addr`.
