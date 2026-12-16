@@ -344,11 +344,14 @@ axm trait.(size, align): * → Nat, normalize_trait;
 /// ### pe
 ///
 /// Steers the partial evaluator.
+/// `is_rec f` tells whether the mutable `f`, or the binder of the Var `f`, lies on a cycle, and stays undecided until that is known.
+/// In a filter, the arguments of the call are substituted first, so a filter of `map (f: A → B)` may ask `is_rec f` about the function a call passes.
 ///
 pub mod pe
     axm hlt:       {T: *} → T → T, normalize_pe;
     axm run:       {T: *} → T → T, normalize_pe;
     axm is_closed: {T: *} → T → Bool, normalize_pe;
+    axm is_rec:    {T: *} → T → Bool, normalize_pe;
 end
 ///
 /// ### select

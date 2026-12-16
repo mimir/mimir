@@ -24,20 +24,10 @@ public:
     /// @name op
     ///@{
     const Def* op() const { return Def::op(0); }
-
-    /// Transitively walks up Hole%s until the last one while path-compressing everything.
-    /// @returns the final Hole in the chain and final op() (if any).
-    std::pair<Hole*, const Def*> find();
     ///@}
 
-    /// @name set/unset
-    ///@{
-    Hole* set(const Def* op) {
-        assert(op != this);
-        return Def::set({op})->as<Hole>();
-    }
-    Hole* unset() { return Def::unset()->as<Hole>(); }
-    ///@}
+    /// Also makes this Hole a member of @p op's class; see Def::repr.
+    Hole* set(const Def* op);
 
     /// If unset, explode to Tuple.
     /// @returns the new Tuple, or `this` if unsuccessful.
@@ -46,7 +36,7 @@ public:
     /// @name isa
     ///@{
     static const Def* isa_set(const Def* def) {
-        if (auto hole = def->isa<Hole>(); hole && hole->is_set()) return hole->op();
+        if (auto hole = def->isa<Hole>(); hole && hole->is_set()) return hole->repr();
         return nullptr;
     }
 
@@ -55,14 +45,8 @@ public:
         return nullptr;
     }
 
-    /// If @p def is a Hole, find last in chain, otherwise yields @p def again.
-    static const Def* find(const Def* def) {
-        if (auto hole = def->isa_mut<Hole>()) {
-            auto [last, op] = hole->find();
-            return op ? op : last;
-        }
-        return def;
-    }
+    /// If @p def is a Hole, its solution or the last unset Hole in its chain; otherwise @p def itself.
+    static const Def* find(const Def* def) { return def->isa_mut<Hole>() ? def->repr() : def; }
     ///@}
 
     static constexpr auto Node      = mim::Node::Hole;
@@ -91,7 +75,7 @@ public:
 
     template<Mode mode = C>
     static bool alpha(const Def* d1, const Def* d2) {
-        if (d1 == d2) return true;
+        if (d1->repr() == d2->repr()) return true;
         auto checker = Check(d1->world());
         if (!checker.alpha_<mode>(d1, d2)) return false;
         checker.commit();
@@ -147,13 +131,17 @@ private:
     [[nodiscard]] bool check(Seq*, const Seq*);
     [[nodiscard]] bool check(const LMax*, const Def*);
     [[nodiscard]] bool check(const LSucc*, const Def*);
-    void commit(); ///< Hands deferred_ over to World::postpone once the whole check has succeeded.
+    void commit(); ///< Hands deferred_ over to World::postpone and unites unite_ once the whole check has succeeded.
 
     /// Symmetric key for the alpha_ memo: the two gids packed into one u64, smaller first.
     /// Canonicalizing by gid is what lets alpha_ get away with a single probe.
     static constexpr u64 memo_key(const Def* d1, const Def* d2) noexcept {
         auto g1 = u64(d1->gid()), g2 = u64(d2->gid());
         return g1 < g2 ? g1 << 32 | g2 : g2 << 32 | g1;
+    }
+
+    bool depends_on_binders(const Def* d1, const Def* d2) const {
+        return bound_ && (d1->has_free_vars_in(bound_) || d2->has_free_vars_in(bound_));
     }
 
     using Binders = MutMap<const Def*>;
@@ -165,6 +153,7 @@ private:
     std::array<ankerl::unordered_dense::set<u64>, 2> memo_;
     ankerl::unordered_dense::set<u64> assumed_; ///< memo_key%s of mutables without Var%s assumed α-equivalent.
     fe::Vector<std::pair<const LMax*, const Def*>> deferred_;
+    fe::Vector<std::pair<const Def*, const Def*>> unite_; ///< Proven α-equivalent independently of binders_.
 };
 
 } // namespace mim

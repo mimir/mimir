@@ -274,20 +274,20 @@ TEST_CASE("Check: alpha") {
         check(lyy, l_1, false, false);
 
         check(lzx, lzx, true, true);
-        check(lzx, lwy, true, false);
+        check(lzx, lwy, false, false);
         check(lzx, l_x, true, true);
-        check(lzx, l_y, true, false);
+        check(lzx, l_y, false, false);
         check(lzx, l_0, false, false);
         check(lzx, l_1, false, false);
 
         check(lwy, lwy, true, true);
-        check(lwy, l_x, true, false);
+        check(lwy, l_x, false, false);
         check(lwy, l_y, true, true);
         check(lwy, l_0, false, false);
         check(lwy, l_1, false, false);
 
         check(l_x, l_x, true, true);
-        check(l_x, l_y, true, false);
+        check(l_x, l_y, false, false);
         check(l_x, l_0, false, false);
         check(l_x, l_1, false, false);
 
@@ -301,18 +301,35 @@ TEST_CASE("Check: alpha") {
         check(l_1, l_1, true, true);
     }
 
-    SUBCASE("a shared Hole under a binder") {
+    SUBCASE("Holes under paired binders") {
         auto nat = w.type_nat();
         auto dep = w.mut_pi(w.type())->set_dom(nat);
         dep->set_codom(w.type_idx(dep->var())); // Π x: Nat. Idx x
 
         auto l1 = w.mut_lam(dep);
-        auto h  = w.mut_hole(w.type_idx(l1->var())); // unset Hole whose *type* mentions l1's Var
-        l1->set(false, h);
-        auto l2 = w.mut_lam(dep)->set(false, h);
+        auto l2 = w.mut_lam(dep);
+        l1->set(false, w.mut_hole(w.type_idx(l1->var()))); // unset Hole whose *type* mentions l1's Var
+        l2->set(false, w.mut_hole(w.type_idx(l2->var())));
 
-        CHECK(Check::alpha(l1, l2));
-        CHECK(Check::test_alpha(l1, l2));
+        CHECK_FALSE(Check::alpha(l1, l2)); // either solution would mention the other Lam's Var
+    }
+
+    SUBCASE("a Hole solution must not capture a paired Var") {
+        auto l1 = w.mut_lam(w.type_nat(), w.type_nat());
+        auto l2 = w.mut_lam(w.type_nat(), w.type_nat());
+        l1->set(false, w.mut_hole(w.type_nat()));
+        l2->set(false, l2->var());
+
+        CHECK_FALSE(Check::alpha(l1, l2));
+        CHECK(Hole::isa_unset(l1->body()));
+    }
+
+    SUBCASE("distinct free Vars") {
+        auto l1 = w.mut_lam(w.type_nat(), w.type_nat());
+        auto l2 = w.mut_lam(w.type_nat(), w.type_nat());
+
+        CHECK(Check::alpha(l1->var(), l1->var()));
+        CHECK_FALSE(Check::alpha(l1->var(), l2->var()));
     }
 }
 
@@ -597,32 +614,32 @@ TEST_CASE("Hole") {
         hole1->set(hole2->set(hole3->set(n23)));
         auto rw = Rewriter(w);
         CHECK(rw.rewrite(hole1) == n23);
-        CHECK(hole1->op() == n23);
-        CHECK(hole2->op() == n23);
-        CHECK(hole3->op() == n23);
+        CHECK(hole1->repr() == n23);
+        CHECK(hole2->repr() == n23);
+        CHECK(hole3->repr() == n23);
     }
 
     SUBCASE("Rewriter stops at the unset Hole") {
         hole1->set(hole2->set(hole3));
         auto rw = Rewriter(w);
         CHECK(rw.rewrite(hole1)->isa<Hole>());
-        CHECK(hole1->op() == hole3);
-        CHECK(hole2->op() == hole3);
+        CHECK(hole1->repr() == hole3);
+        CHECK(hole2->repr() == hole3);
     }
 
     SUBCASE("zonk collapses an assigned chain") {
         hole1->set(hole2->set(hole3->set(n23)));
         CHECK(hole1->zonk() == n23);
-        CHECK(hole1->op() == n23);
-        CHECK(hole2->op() == n23);
-        CHECK(hole3->op() == n23);
+        CHECK(hole1->repr() == n23);
+        CHECK(hole2->repr() == n23);
+        CHECK(hole3->repr() == n23);
     }
 
     SUBCASE("zonk stops at the unset Hole") {
         hole1->set(hole2->set(hole3));
         CHECK(hole1->zonk() == hole3);
-        CHECK(hole1->op() == hole3);
-        CHECK(hole2->op() == hole3);
+        CHECK(hole1->repr() == hole3);
+        CHECK(hole2->repr() == hole3);
     }
 }
 

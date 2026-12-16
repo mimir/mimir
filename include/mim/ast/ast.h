@@ -1081,6 +1081,8 @@ public:
     void stream(fe::Tab&, std::ostream&) const override;
 
 private:
+    void emit_external(Emitter&, Sym name, const Def* value) const;
+
     Ptr<Ptrn> ptrn_;
     Ptr<Expr> value_;
 };
@@ -1170,6 +1172,8 @@ public:
     virtual void emit_body(Emitter&) const;
     /// Sets @p lam's body to this LamDecl::rec_sugar before emitting the latter's body.
     virtual void emit_sugar(Emitter&, Lam* lam) const;
+    /// Settles a default filter that depends on the whole emitted declaration group.
+    virtual void emit_filter(Emitter&) const {}
 
     void stream(fe::Tab&, std::ostream&) const override;
     /// Streams this declaration without modifiers and without the trailing `;`.
@@ -1256,6 +1260,7 @@ public:
     void bind_body(Scopes&) const override;
     void emit_decl(Emitter&) const override;
     void emit_body(Emitter&) const override;
+    void emit_filter(Emitter&) const override;
     void stream_(fe::Tab&, std::ostream&) const override;
 
 private:

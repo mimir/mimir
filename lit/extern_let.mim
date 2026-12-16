@@ -1,0 +1,13 @@
+// RUN: %mim -p opt %s -o - | %FileCheck %s
+// `extern let` exports an instance of a polymorphic function.
+plugin core;
+plugin refly;
+
+lam twice {T: *} (f: T → T) (x: T): T = f (f x);
+lam inc (x: Nat): Nat = core.nat.add (x, 1);
+extern let add2 = twice inc;
+
+let _ = refly.struc.e (add2 40, 42);
+
+// CHECK: extern lam add2 ([[X:[[:alnum:]_]+]]: Nat): Nat =
+// CHECK: core.nat.add ([[X]], 2)

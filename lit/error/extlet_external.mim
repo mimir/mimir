@@ -1,0 +1,6 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s
+
+extern lam g (x: Nat): Nat = x;
+extern let h = g;
+
+// CHECK: {{.*}}extlet_external.mim:4:16: error: `g` is external already and cannot take a second name
