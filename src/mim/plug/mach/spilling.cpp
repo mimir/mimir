@@ -342,6 +342,7 @@ void Spiller::entry(size_t b) {
                 }));
                 auto keep = survivors(x);
                 cap       = std::min(cap, keep > busy ? keep - busy : 0);
+                if (!cap) break;
             }
         }
         auto busy = pressure > through.size() ? pressure - through.size() : 0;
@@ -473,12 +474,8 @@ void Spiller::pair() {
     }
 
     pairs_.resize(n_);
-    for (size_t b = 0; b != n_; ++b) {
-        auto lam = block(b).lam;
-        auto n   = lam->num_vars();
-        for (size_t i = 0; i != n; ++i)
-            if (auto x = lam->var(n, i); need.contains(x)) pairs_[b].emplace_back(x);
-    }
+    for (auto [x, b] : cands)
+        if (need.contains(x)) pairs_[b].emplace_back(x);
 }
 
 const Def* Spiller::sched(const Def* f, const Def* x) {

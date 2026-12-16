@@ -58,6 +58,9 @@ inline bool is_unary(flags_t id) {
     return id == Annex::Base<fabs> || id == Annex::Base<fsqrt> || id == Annex::Base<vflip> || id == Annex::Base<pnot>;
 }
 
+/// Is @p app the memory form `x86.rm f` or `x86.rrm f`?
+inline bool is_rm_form(const App* app) { return Axm::isa<rm>(app) || Axm::isa<rrm>(app); }
+
 /// The operation `f` of the memory form `x86.rm f`, `x86.rrm f`, `x86.rm1 f`, or `x86.mr f` @p app.
 inline flags_t op(const App* app) { return std::get<0>(Axm::get(app->callee()->as<App>()->arg()))->base(); }
 

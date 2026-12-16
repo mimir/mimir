@@ -163,10 +163,13 @@ std::optional<size_t> Emitter::free_gpr(Lam* target, const Moves& moves, const S
     for (size_t i = 0, n = target->num_vars(); i != n; ++i)
         if (auto x = target->var(n, i); target_.cls(x) == Target::Gpr)
             if (auto r = fe::lookup(regs_, x)) free[*r] = false;
-    for (const auto& [_, src] : moves)
+    auto mark = [&](const Src& src) {
         if (!src.imm && src.reg.cls == Target::Gpr) free[src.reg.num] = false;
+    };
+    for (const auto& [_, src] : moves)
+        mark(src);
     for (const auto& store : stores)
-        if (!store.src.imm && store.src.reg.cls == Target::Gpr) free[store.src.reg.num] = false;
+        mark(store.src);
     if (auto i = std::ranges::find(free, true); i != free.end()) return size_t(i - free.begin());
     return {};
 }
@@ -217,7 +220,7 @@ void Emitter::fold_spills(const Liveness& live) {
     const auto& blocks = live.blocks();
 
     // A block that a branch or a call reaches takes its parameters without a copy at the jump.
-    auto args   = fe::Vector<fe::Vector<const Def*>>(blocks.size());
+    auto args   = fe::Vector<DefVec>(blocks.size());
     auto jumped = fe::Vector<bool>(blocks.size(), true);
     for (size_t p = 0; p != blocks.size(); ++p) {
         auto term = blocks[p].lam->body()->as<App>();
@@ -230,12 +233,11 @@ void Emitter::fold_spills(const Liveness& live) {
     }
 
     // A value that is live when the jump stores must not share the slot.
-    auto live_slots = fe::Vector<fe::Vector<std::pair<size_t, size_t>>>(blocks.size());
-    for (size_t b = 1; b != blocks.size(); ++b)
-        for (auto z : blocks[b].live_in)
-            if (auto s = fe::lookup(slots_, z)) live_slots[b].emplace_back(*s, *s + mach::num_slots(z->type()));
     auto shared = [&](size_t b, size_t slot, size_t n) {
-        return std::ranges::any_of(live_slots[b], [&](auto r) { return r.first < slot + n && slot < r.second; });
+        return std::ranges::any_of(blocks[b].live_in, [&](const Def* z) {
+            auto s = fe::lookup(slots_, z);
+            return s && *s < slot + n && slot < *s + mach::num_slots(z->type());
+        });
     };
 
     for (size_t b = 1; b != blocks.size(); ++b) {
@@ -472,11 +474,15 @@ void Emitter::run(bool global) {
 
     temp_       = num_slots_;
     auto cycles = false;
-    for (const auto& b : live.blocks()) {
-        auto term = b.lam->body()->as<App>();
+    auto skip   = LamSet();
+    for (size_t i = 0; i != live.blocks().size(); ++i) {
+        const auto& b = live.blocks()[i];
+        auto term     = b.lam->body()->as<App>();
         if (auto bb = Lam::isa_mut_basicblock(term->callee()); bb && live.block(bb)) {
             auto [reg_moves, slot_moves, stores] = this->moves(bb, term->arg());
-            auto copies                          = sequence(std::move(slot_moves));
+            if (i != 0 && b.insns.empty() && reg_moves.empty() && slot_moves.empty() && stores.empty())
+                skip.emplace(b.lam);
+            auto copies = sequence(std::move(slot_moves));
             borrows_ |= !copies.empty() && !free_gpr(bb, reg_moves, stores);
             cycles |= std::ranges::contains(copies, *temp_, &std::pair<size_t, size_t>::first);
         }
@@ -492,15 +498,6 @@ void Emitter::run(bool global) {
     saves_ = num_slots_;
     num_slots_ += num_saves;
 
-    auto skip = LamSet();
-    for (const auto& b : live.blocks() | std::views::drop(1)) {
-        auto term = b.lam->body()->as<App>();
-        auto bb   = Lam::isa_mut_basicblock(term->callee());
-        if (b.insns.empty() && bb && live.block(bb)) {
-            auto [moves, slot_moves, stores] = this->moves(bb, term->arg());
-            if (moves.empty() && slot_moves.empty() && stores.empty()) skip.emplace(b.lam);
-        }
-    }
     layout_ = layout(live, skip);
 
     parallel(std::move(moves));

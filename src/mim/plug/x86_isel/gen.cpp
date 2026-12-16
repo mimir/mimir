@@ -65,13 +65,8 @@ u32 Gen::cost(const App* insn, size_t arch) const {
 
     if (Axm::isa<mach::Addr>(insn->type()) || base == Annex::Base<mach::index> || base == Annex::Base<mach::slot>)
         return 0;
-    if (base == Annex::Base<x86::rm>) {
-        auto [_, a, p] = insn->args<3>();
-        auto id        = x86::op(insn);
-        return opcode_cost(names(id, "rm", width(a->type()), format(id, a->type())), arch);
-    }
-    if (base == Annex::Base<x86::rrm>) {
-        auto a  = insn->arg(4, 1);
+    if (x86::is_rm_form(insn)) {
+        auto a  = insn->arg(insn->num_args(), 1);
         auto id = x86::op(insn);
         return opcode_cost(names(id, "rm", width(a->type()), format(id, a->type())), arch);
     }
@@ -160,14 +155,12 @@ u32 Gen::cost(const App* insn, size_t arch) const {
 /// `x86.kfload` its pass-through.
 std::optional<size_t> Gen::tied(const App* insn) const {
     if (Axm::isa<x86::kfload>(insn)) return 3;
-    if (!Axm::isa<x86::rm>(insn) && !Axm::isa<x86::rrm>(insn)) return mach::Gen::tied(insn);
+    if (!x86::is_rm_form(insn)) return mach::Gen::tied(insn);
     auto f = facts(x86::op(insn));
     return f && f->tied == 0 ? std::optional<size_t>(1) : std::nullopt;
 }
 
-flags_t Gen::tie(const App* insn) const {
-    return Axm::isa<x86::rm>(insn) || Axm::isa<x86::rrm>(insn) ? x86::op(insn) : mach::Gen::tie(insn);
-}
+flags_t Gen::tie(const App* insn) const { return x86::is_rm_form(insn) ? x86::op(insn) : mach::Gen::tie(insn); }
 
 mach::Gen::Catalog Gen::catalog() const { return {catalog::archs, catalog::opcodes, catalog::costs, {}}; }
 

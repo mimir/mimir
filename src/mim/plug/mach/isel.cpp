@@ -321,9 +321,10 @@ bool ISel::analyze() {
             for (auto op : def->ops())
                 if (op && alts_.contains(key(op))) escapes.emplace(key(op));
     // Every alternative of a user that needs the node's value is infinitely far from its dead one.
-    for (auto def : throughs)
-        if (!escapes.contains(def) && !mem_valued(def))
-            if (auto i = alts_.find(def); i != alts_.end()) i->second.emplace_back().dead = true;
+    for (auto def : throughs) {
+        if (escapes.contains(def) || mem_valued(def)) continue;
+        if (auto i = alts_.find(def); i != alts_.end()) i->second.emplace_back().dead = true;
+    }
 
     auto graph = pbqp::Graph();
     auto ids   = DefMap<pbqp::NodeId>();
@@ -388,7 +389,7 @@ bool ISel::analyze() {
         if (alts_[def].back().dead) {
             auto view    = graph.node_costs(ids[def]);
             auto costs   = pbqp::Costs(view.begin(), view.end());
-            costs.back() = pbqp::Cost::inf();
+            costs.back() = Inf;
             graph.set_node_costs(ids[def], costs);
             deads = true;
         }
