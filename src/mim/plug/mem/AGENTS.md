@@ -13,6 +13,7 @@
   Interface signatures go through the nested `Scalarize::Keep` rewriter; a mutable with a Cn (a dependent Pi like `{m n: Nat} → …`) must be rebuilt there, or curried externs flatten.
   `keep_opaque` is needed for correctness (a `Cn` behind a pointer or a Variant, which coerce() cannot take apart); the other keeps are for code quality: a dynamically indexed param, an `«n; T»` param that an Axm consumes whole as a component of its argument (a vector of `vec.zip` or `mem.store`, not the operand pair of `core.nat.sub`), and a param passed to a kept one.
   The analysis is optimistic: a cycle of jumps keeps nothing by itself, so a loop-carried vector read lane by lane still splits (`lit/tuple/scalarize_vec.mim`).
+  The native pipelines run it twice more after `mach.legalize`, which takes apart what kept a vector whole before (see `../mach/AGENTS.md`).
   An interface's other params are spread and reassembled where used whole (`mem.store`, `core.bitcast`).
   It lives in `mem` to recognize a memory token, like `mem.sink_args`.
 - `Scheduler` stays in libmim, since `ll`, `mem.add_mem`, and `mach.schedule` use it and plugins never link each other.

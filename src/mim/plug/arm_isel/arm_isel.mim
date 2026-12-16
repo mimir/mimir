@@ -400,7 +400,7 @@ lam rank (s: Nat): Nat = ((((0, 1)#(core.ncmp.e (s, i8)), 2)#(core.ncmp.e (s, i1
 lam narrows (s d: Nat): Bool = core.ncmp.l (rank d, rank s);
 lam widens (s d: Nat): Bool = core.ncmp.l (rank s, rank d);
 rule trunc {s: Nat} {d: Nat} (m: Nat, x: Idx s): core.conv.u m d x when core.bit2.and 0 (narrows (s, d), nonbool d) => arm.trunc d x;
-rule trunc1 {s: Nat} (m: Nat, x: Idx s):         core.conv.u m i1 x when nonbool s                               => arm.trunc i1 (arm.and (x, arm.mov (core.idx 0 s 1)));
+rule trunc1 {s: Nat} (m: Nat, x: Idx s):         core.conv.u m i1 x when nonbool s                               => zx (arm.trunc i1 (arm.and (x, core.idx 0 s 1)));
 rule zext  {s: Nat} {d: Nat} (x: Idx s): core.conv.u 0 d x when widens (s, d)  => mach.zext d (zx x);
 rule sext  {s: Nat} {d: Nat} (x: Idx s): core.conv.s 0 d x when widens (s, d)  => arm.sext d x;
 ///

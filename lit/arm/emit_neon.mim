@@ -1,4 +1,4 @@
-// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs
+// RUN: %mim -p opt %s -p arm -X arm:k=26 -X arm:o=- | %FileCheck %s %asmdefs
 // RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
 // RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
 // RUN: %t.ll.exe ; test $? -eq 36
@@ -41,6 +41,7 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     return (m, core.wrap.add 0 (sf, sd));
 
 // CHECK: [[SYM]]main:
+// CHECK: stp x{{[0-9]+}}, x{{[0-9]+}}, [sp, #0]
 // CHECK-DAG: zip1 v{{[0-9]+}}.4s, v{{[0-9]+}}.4s, v{{[0-9]+}}.4s
 // CHECK-DAG: zip1 v{{[0-9]+}}.2d, v{{[0-9]+}}.2d, v{{[0-9]+}}.2d
 // CHECK-DAG: dup v{{[0-9]+}}.4s, v{{[0-9]+}}.s[0]
@@ -55,3 +56,4 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
 // CHECK-DAG: mov s{{[0-9]+}}, v{{[0-9]+}}.s[2]
 // CHECK-DAG: mov s{{[0-9]+}}, v{{[0-9]+}}.s[3]
 // CHECK-DAG: mov d{{[0-9]+}}, v{{[0-9]+}}.d[1]
+// CHECK: ldp x{{[0-9]+}}, x{{[0-9]+}}, [sp, #0]

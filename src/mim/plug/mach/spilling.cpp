@@ -70,6 +70,7 @@ public:
         for (size_t b = 0; b != n_; ++b)
             walk(b);
         couple();
+        pair();
         build();
         return subst_.fun();
     }
@@ -121,6 +122,7 @@ private:
     void limit(size_t b, DefSet& w, size_t m, size_t pos) const;
     void reload(size_t b, size_t pos, const Def* v);
     void couple();
+    void pair();
     void build();
     void build(size_t b);
     Subst& subst(const Def2Def& cur) { return subst_.at(cur, m_); }
@@ -153,6 +155,7 @@ private:
     DefSet spill_;                           ///< Spilled right after their definition.
     DefMap<const App*> twins_;               ///< Instructions replaced by an equivalent that keeps the flags.
     DefSet mphi_;                            ///< Parameters that become memory φs.
+    fe::Vector<DefVec> pairs_;               ///< Per block, the parameters that also take their slot as a memory φ.
 
     DefMap<const Def*> stack_; ///< The spill slot of a value.
     fe::Vector<Def2Def> exit_; ///< The current version of each value at the end of a rebuilt block.
@@ -328,11 +331,22 @@ void Spiller::entry(size_t b) {
         for (auto v : cands)
             (next(v) < Loop_Exit ? in_loop : through).emplace_back(v);
         fill(in_loop, k_);
-        auto pressure = size_t(0);
-        for (size_t x = 0; x != n_; ++x)
-            if (node(x)->in_loop(node(b))) pressure = std::max(pressure, block(x).max_live[cls_]);
+        auto pressure = size_t(0), cap = k_;
+        for (size_t x = 0; x != n_; ++x) {
+            if (!node(x)->in_loop(node(b))) continue;
+            pressure = std::max(pressure, block(x).max_live[cls_]);
+            // A value that the loop does not use is evicted at a call in it and then reloaded on every iteration.
+            if (kind(x) == Term::Call && node(x)->loop_depth() == node(b)->loop_depth()) {
+                auto busy = size_t(std::ranges::count_if(block(x).live_out, [&](const Def* v) {
+                    return member(v) && next_use(x, v, size(x) + 1) < Loop_Exit;
+                }));
+                auto keep = survivors(x);
+                cap       = std::min(cap, keep > busy ? keep - busy : 0);
+                if (!cap) break;
+            }
+        }
         auto busy = pressure > through.size() ? pressure - through.size() : 0;
-        fill(through, std::min(k_, take.size() + (k_ > busy ? k_ - busy : 0)));
+        fill(through, std::min(k_, take.size() + std::min(cap, k_ > busy ? k_ - busy : 0)));
     }
 
     for (auto x : params)
@@ -415,6 +429,55 @@ void Spiller::couple() {
     }
 }
 
+// A spilled parameter of a join stores itself at the jump from a lower loop depth only, if every other argument has a
+// slot. Optimistically, so does each parameter that only forwards a slot around a loop.
+void Spiller::pair() {
+    auto edges = DefMap<fe::Vector<std::pair<size_t, const Def*>>>();
+    auto cands = fe::Vector<std::pair<const Def*, size_t>>();
+    for (size_t p = 0; p != n_; ++p)
+        if (kind(p) == Term::Jump)
+            for_each_param(p, [&, b = target(p)](const Def* x, const Def* a) {
+                if (b == 0 || ret_cont_[b] || !member(x) || mphi_.contains(x)) return;
+                auto& es = edges[x];
+                if (es.empty()) cands.emplace_back(x, b);
+                es.emplace_back(p, a);
+            });
+
+    auto paired = DefSet();
+    for (auto [x, _] : cands)
+        paired.emplace(x);
+    auto has_slot
+        = [&](const Def* a) { return !is_lit(a) && (spill_.contains(a) || mphi_.contains(a) || paired.contains(a)); };
+    for (bool todo = true; todo;) {
+        todo = false;
+        for (auto [x, b] : cands) {
+            if (!paired.contains(x)) continue;
+            for (auto [p, a] : edges[x])
+                if (!has_slot(a)
+                    && !(spill_.contains(x) && w_entry_[b].contains(x)
+                         && node(p)->loop_depth() < node(b)->loop_depth())) {
+                    paired.erase(x), todo = true;
+                    break;
+                }
+        }
+    }
+
+    auto need = DefSet();
+    auto todo = DefVec();
+    for (auto [x, _] : cands)
+        if (paired.contains(x) && spill_.contains(x)) need.emplace(x), todo.emplace_back(x);
+    while (!todo.empty()) {
+        auto x = todo.back();
+        todo.pop_back();
+        for (auto [_, a] : edges[x])
+            if (paired.contains(a) && need.emplace(a).second) todo.emplace_back(a);
+    }
+
+    pairs_.resize(n_);
+    for (auto [x, b] : cands)
+        if (need.contains(x)) pairs_[b].emplace_back(x);
+}
+
 const Def* Spiller::sched(const Def* f, const Def* x) {
     auto res = world_.call<mach::sched>(f, m_, x);
     m_       = res->proj(2, 0);
@@ -436,6 +499,8 @@ void Spiller::build() {
             auto x = lam->var(n, i);
             dom.emplace_back(mphi_.contains(x) ? Target::spill_type(x->type()) : x->type());
         }
+        for (auto x : pairs_[b])
+            dom.emplace_back(Target::spill_type(x->type()));
         subst_.renew(lam, dom);
     }
 
@@ -455,6 +520,10 @@ DefVec Spiller::args(size_t b, const Def2Def& cur) {
         } else {
             res.emplace_back(slot(a));
         }
+    });
+    for_each_param(b, [&, s = target(b)](const Def* x, const Def* a) {
+        if (std::ranges::contains(pairs_[s], x))
+            res.emplace_back(is_lit(a) || !stack_.contains(a) ? spill(subst(cur).rewrite(a)) : slot(a));
     });
     // m_ may have moved on through the spills of literals.
     for (auto& a : res)
@@ -485,8 +554,10 @@ void Spiller::build(size_t b) {
         for (auto v : in)
             if (auto nv = fe::lookup(from, v)) cur[v] = nv;
     }
+    for (size_t j = 0, e = pairs_[b].size(); j != e; ++j)
+        stack_[pairs_[b][j]] = new_lam->var(m, n + j);
     for (auto x : old->vars())
-        if (spill_.contains(x)) stack_[x] = spill(cur[x]);
+        if (spill_.contains(x) && !stack_.contains(x)) stack_[x] = spill(cur[x]);
 
     auto reloads = [&](size_t pos) {
         for (auto v : reloads_[b][pos]) {

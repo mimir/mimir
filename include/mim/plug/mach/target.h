@@ -353,9 +353,10 @@ public:
     virtual bool untied(flags_t /*base*/) const { return false; }
     /// Does a value of @p type live in one register of class `Vec`: `math.F pe`, `«n; math.F pe»` or a vector of
     /// integers (has_ivecs()) of 128 bits up to vec_bits(), or a `mach.Pred w n` of as many bits for `w ≠ 1`?
+    /// A predicate of one lane is a scalar, like `math.F pe`.
     bool is_vec(const Def* type) const {
         auto fits = [this](u64 bits) { return bits >= 128 && bits <= vec_bits() && std::has_single_bit(bits); };
-        if (auto p = isa_pred(type)) return p->first != 1 && fits(u64(p->first * p->second));
+        if (auto p = isa_pred(type)) return p->first != 1 && (p->second == 1 || fits(u64(p->first * p->second)));
         if (is_ilanes(type)) return has_ivecs() && fits(vec_width(type));
         auto w = math::isa_f(lane(type));
         if (!w) return false;
