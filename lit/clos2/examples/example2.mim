@@ -1,0 +1,32 @@
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang %t.ll -o %t -Wno-override-module
+// RUN: %t ; test $? -eq 5
+// RUN: %t a b ; test $? -eq 15
+
+plugin core;
+plugin mem;
+plugin clos2;
+
+use core.ops.u.w;
+
+let F = Cn [mem.M 0, I32, Cn [mem.M 0, I32]];
+
+extern con map (m: mem.M 0, n: Nat, arr: mem.Ptr0 «n; I32», f: F, return: Cn [mem.M 0]) =
+    con loop (m: mem.M 0, i: I32) =
+        con body (m: mem.M 0) =
+            let p      = mem.lea (arr, core.conv.u 0 n i);
+            let (m, x) = mem.load (m, p);
+            f (m, x, cn (m: mem.M 0, y: I32) = loop (mem.store (m, p, y), i + 1I32));
+        (return, body)#(i < core.bitcast I32 n) m;
+    loop (m, 0I32);
+
+extern con scale (m: mem.M 0, n: Nat, arr: mem.Ptr0 «n; I32», factor: I32, return: Cn [mem.M 0]) =
+    con mul (m: mem.M 0, x: I32, k: Cn [mem.M 0, I32]) = k (m, x * factor);
+    map (m, n, arr, mul, return);
+
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
+    let (m, arr) = mem.alloc («5; I32», 0) m;
+    let m        = mem.store (m, arr, (1I32, 2I32, 3I32, 4I32, 5I32));
+    scale (m, 5, arr, argc, cn (m: mem.M 0) =
+        let (m, x) = mem.load (m, mem.lea (arr, 4₅));
+        return (m, x));

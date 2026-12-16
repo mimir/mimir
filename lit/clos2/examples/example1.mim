@@ -1,0 +1,19 @@
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang %t.ll -o %t -Wno-override-module
+// RUN: %t ; test $? -eq 41
+// RUN: %t a b ; test $? -eq 43
+
+plugin core;
+plugin mem;
+plugin clos2;
+
+use core.ops.u.w;
+
+let F = Cn [mem.M 0, I32, Cn [mem.M 0, I32]];
+
+extern con make_adder (m: mem.M 0, n: I32, return: Cn [mem.M 0, F]) =
+    con add (m: mem.M 0, x: I32, k: Cn [mem.M 0, I32]) = k (m, x + n);
+    return (m, add);
+
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
+    make_adder (m, argc, cn (m: mem.M 0, add: F) = add (m, 40I32, return));
