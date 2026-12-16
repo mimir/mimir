@@ -2,8 +2,8 @@
 
 #include "mim/phase.h"
 
-#include "mim/plug/clos2/phase/absclos_elim.h"
 #include "mim/plug/clos2/fv.h"
+#include "mim/plug/clos2/phase/absclos_elim.h"
 #include "mim/plug/mem/mem.h"
 
 namespace mim::plug::clos2 {
@@ -24,7 +24,8 @@ private:
             if (auto lam = cast->arg()->isa_mut<Lam>(); lam && cast->type() != old_world().annex<clos2::Env>())
                 procedures_.emplace(lam);
 
-        for (auto d : def->deps()) analyze_visit(d, done);
+        for (auto d : def->deps())
+            analyze_visit(d, done);
     }
 
     bool analyze() final {
@@ -65,7 +66,6 @@ private:
         return {};
     }
 
-
     const Def* rewrite_mut_Sigma(Sigma* sigma) final {
         if (!Closure::isa_closure_type(sigma)) return RWPhase::rewrite_mut_Sigma(sigma);
         auto& w    = new_world();
@@ -77,8 +77,6 @@ private:
         if (auto [proc, env] = isa_packing(tuple); proc) return rewrite_packing(proc, env);
         return RWPhase::rewrite_imm_Tuple(tuple);
     }
-
-
 
     const Def* rewrite_clos_call(const Def*, const Def*);
 
@@ -137,7 +135,6 @@ private:
 
     const Def* void_ptr() { return new_world().call<mem::Ptr0>(new_world().type_i8()); }
 
-
     DefVec sorted_fvs(const Def* type) {
         auto fvset = fvana_.free_vars(type);
         auto fvs   = DefVec{fvset.begin(), fvset.end()};
@@ -145,7 +142,6 @@ private:
         std::ranges::sort(fvs, GIDLt<const Def*>());
         return fvs;
     }
-
 
     /// Does a closure with argument type @p arg_t never return, i.e. lack a return continuation?
     static bool is_noreturn(const Def* arg_t) {
@@ -180,8 +176,7 @@ private:
         pop();
 
         for (auto d : lifted_doms_)
-            if (Check::alpha<Check::T>(d, dom))
-                return d;
+            if (Check::alpha<Check::T>(d, dom)) return d;
 
         lifted_doms_.insert(dom);
         return dom;

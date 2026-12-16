@@ -3,9 +3,9 @@
 #include <mim/phase.h>
 #include <mim/plugin.h>
 
-#include "mim/plug/clos2/phase/hoist_up.h"
-#include "mim/plug/clos2/phase/absclos_to_sjlj.h"
 #include "mim/plug/clos2/phase/absclos_elim.h"
+#include "mim/plug/clos2/phase/absclos_to_sjlj.h"
+#include "mim/plug/clos2/phase/hoist_up.h"
 #include "mim/plug/clos2/phase/lowering.h"
 
 using namespace mim;

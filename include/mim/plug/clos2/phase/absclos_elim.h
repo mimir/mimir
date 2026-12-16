@@ -29,8 +29,7 @@ inline const Sigma* isa_closure_type(const Def* def) {
     auto env = def->world().annex<Env>();
 
     // TODO: I should add more checks
-    if (auto sigma = def->isa<Sigma>(); sigma && sigma->num_ops() == 2 && sigma->op(1) == env)
-        return sigma;
+    if (auto sigma = def->isa<Sigma>(); sigma && sigma->num_ops() == 2 && sigma->op(1) == env) return sigma;
 
     return nullptr;
 }
@@ -48,7 +47,7 @@ inline const Def* procedure_arg_type(const Pi* procedure_pi, const Def* env) {
 }
 
 inline const Def* closure_pack(const Def* procedure, const Def* environment, const Def* clos_t) {
-    auto& w       = procedure->world();
+    auto& w = procedure->world();
     w.log().d("pack {} with {}", procedure, environment);
 
     // check that the calling convention holds until here
@@ -56,10 +55,12 @@ inline const Def* closure_pack(const Def* procedure, const Def* environment, con
     assert(procedure_pi && procedure_pi->num_doms() == 2 && "procedure domain should have arity 2");
     auto [c, _] = procedure_pi->doms<2>();
     auto [_, e] = c->projs<2>();
-    auto env = Check::coerce(e, environment);
-    if (!env) procedure->blame(
-        "this procedure {} does not accept the passed environment {}:{} (coerce checked against {}",
-        procedure, environment, environment->type(), e).bail();
+    auto env    = Check::coerce(e, environment);
+    if (!env)
+        procedure
+            ->blame("this procedure {} does not accept the passed environment {}:{} (coerce checked against {}",
+                    procedure, environment, environment->type(), e)
+            .bail();
 
     assert(isa_closure_type(clos_t) && "closures must be packed into a closure type");
     auto [code_t, env_t] = clos_t->projs<2>();
@@ -70,15 +71,14 @@ inline const Def* closure_pack(const Def* procedure, const Def* environment, con
     auto a_clos = code_pi->dom(2, 1);
     auto a_proc = procedure_arg_type(procedure_pi, env);
     if (!Check::alpha<Check::T>(a_proc, a_clos))
-        procedure->blame("the argument type {} of procedure {} does not match the argument type {} of closure type {}",
-                         a_proc, procedure, a_clos, clos_t).bail();
+        procedure
+            ->blame("the argument type {} of procedure {} does not match the argument type {} of closure type {}",
+                    a_proc, procedure, a_clos, clos_t)
+            .bail();
 
     w.log().d("casting {}:{} to code_t {}", procedure->type(), procedure->type()->unfold_type(), code_t);
     w.log().d("casting {}:{} to env_t {}", env->type(), env->type()->unfold_type(), env_t);
-    return w.tuple({
-        w.call<clos2::unsafe_cast>(code_t, procedure),
-        w.call<clos2::unsafe_cast>(env_t, env)
-    });
+    return w.tuple({w.call<clos2::unsafe_cast>(code_t, procedure), w.call<clos2::unsafe_cast>(env_t, env)});
 }
 
 inline const Def* closure_apply(const Def* clos, const Def* arg) {
@@ -103,16 +103,17 @@ inline const Def* closure_apply(const Def* clos, const Def* arg) {
 
     return w.app(proc, {clos, a});
 }
-}
+} // namespace Closure
 
 class AbsClosElim : public RWPhase {
 public:
-    AbsClosElim(World& world, flags_t annex) : RWPhase(world, annex) {}
+    AbsClosElim(World& world, flags_t annex)
+        : RWPhase(world, annex) {}
 
 private:
     Lam* rewrite_procedure(Lam*);
 
-    void rewrite_external (Def* mut) final {
+    void rewrite_external(Def* mut) final {
         auto new_mut = rewrite(mut);
         log().d("rewrite_external {}:{}", mut, mut->type());
         auto fvs = new_mut->free_vars();
@@ -137,10 +138,10 @@ private:
 
         if (!app) a->blame("unexpected shape under anno.absclos").bail();
 
-        auto old_proc = app->callee()->as_mut<Lam>();
-        auto new_proc = rewrite_procedure(old_proc);
+        auto old_proc    = app->callee()->as_mut<Lam>();
+        auto new_proc    = rewrite_procedure(old_proc);
         auto environment = rewrite(app->arg());
-        auto old_pi = a->type()->as<Pi>();
+        auto old_pi      = a->type()->as<Pi>();
         assert(Pi::isa_cn(old_pi) && "the Pi type of a closure should be a Cn");
         return Closure::closure_pack(new_proc, environment, clos_t);
     }
@@ -149,18 +150,17 @@ private:
     const Def* rewrite_imm_App(const App* app) {
         log().d("rewrite_imm_App {}", app);
         if (auto a = Axm::isa<anno>(app)) {
-            if (!Axm::isa(anno::absclos, app))
-                app->blame("only absclos annotation should have survived").bail();
+            if (!Axm::isa(anno::absclos, app)) app->blame("only absclos annotation should have survived").bail();
             return create_closure(a);
         }
 
-        auto new_arg = rewrite(app->arg());
+        auto new_arg    = rewrite(app->arg());
         auto new_callee = rewrite_callee(app->callee());
 
         // if the callee is not a Pi then it is a closure
         if (Closure::isa_closure_type(new_callee->type()))
             return Closure::closure_apply(new_callee, new_arg); // this enforces that we use the calling convention
-        
+
         log().d("rewrite_imm_App {}  ~>", app);
         log().d("new_callee {}:{}", new_callee, new_callee->type());
         log().d("new_arg {}:{}", new_arg, new_arg->type());
@@ -168,8 +168,8 @@ private:
         return new_world().app(new_callee, new_arg);
     }
 
-    // The targets of a branch `(a, b)#i x` stay basic blocks: every closure among them is wrapped in a block that applies it.
-    // The tuple is rebuilt here, as rewrite() may share it with a first-class use whose closures must stay.
+    // The targets of a branch `(a, b)#i x` stay basic blocks: every closure among them is wrapped in a block that
+    // applies it. The tuple is rebuilt here, as rewrite() may share it with a first-class use whose closures must stay.
     const Def* rewrite_callee(const Def* callee) {
         auto extract = callee->isa<Extract>();
         auto tuple   = extract ? extract->tuple()->isa<Tuple>() : nullptr;
@@ -201,9 +201,9 @@ private:
     const Def* conv_dom(const Pi* pi) {
         if (!Pi::isa_returning(pi)) return rewrite(pi->dom());
 
-        auto& w = new_world();
+        auto& w  = new_world();
         auto dom = pi->dom();
-        auto n = pi->num_doms();
+        auto n   = pi->num_doms();
 
         if (n == 1) return conv_dom_pos(dom, true);
 
@@ -218,12 +218,12 @@ private:
             bind_new(new_sig->var()->isa<Var>());
             if (auto v = tel->has_var()) map(v, new_sig->var());
             for (size_t i = 0; i < n; i++)
-                new_sig->set(i, conv_dom_pos(tel->op(i), i == n -1));
+                new_sig->set(i, conv_dom_pos(tel->op(i), i == n - 1));
             pop();
             return new_sig;
         }
 
-        return w.sigma(DefVec{n, [&](auto i){ return conv_dom_pos(pi->dom(n, i), i == n -1); }});
+        return w.sigma(DefVec{n, [&](auto i) { return conv_dom_pos(pi->dom(n, i), i == n - 1); }});
     }
 
     const Def* rewrite_mut_Pi(Pi* pi) final {
@@ -257,8 +257,7 @@ private:
 
 private:
     DefMap<Lam*> procedures_{};
-    Def2Def      selfclos_{};
+    Def2Def selfclos_{};
 };
-
 
 } // namespace mim::plug::clos2

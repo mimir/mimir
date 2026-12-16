@@ -26,7 +26,7 @@ public:
         // where the free var set we take the union over can only be missing free vars that are allready included
         // somewhere in another set
         auto [fvs, _] = free_vars(def, exs, active);
-        fvs_[def] = fvs;
+        fvs_[def]     = fvs;
 
         return fvs;
     }
@@ -113,7 +113,8 @@ private:
             // the current one
             // when free_vars returned early with tainted set then exs2 does not contain any new extractions
             // it should still be correct because the extractions that would have been added are allready somewhere down
-            // the callstack and because tainted is set we throw away any results at least up to that def's free_vars call
+            // the callstack and because tainted is set we throw away any results at least up to that def's free_vars
+            // call
             EXAnalysis exs2{mut, is_atom_};
             auto [fvs2, t] = free_vars(mut, exs2, active);
             tainted |= t; // if at least one free_vars call was tainted then this one is tainted as well
@@ -155,9 +156,9 @@ private:
     // TODO: I should check if the following comment still holds, I think for fvs_ it is wrong
     // I have to use NodeMap because I require pointer/reference stability
     GIDNodeMap<const Def*, DefSet> fvs_, ///< stores computed free var sets (only after finished computation)
-                                   exts_, ///< caches local_extracts
-                                   muts_  ///< caches local_muts
-    ;
+        exts_,                           ///< caches local_extracts
+        muts_                            ///< caches local_muts
+        ;
     IsAtom is_atom_;
 
     // calculates a set of Vars and Var extractions that are found by following deps
@@ -181,7 +182,8 @@ private:
                     exts.insert(v);
         } else
             for (auto dep : def->deps()) {
-                if (dep->isa_mut()) continue; // skip mutables, for those local_extracts is not callable and is per definition {}
+                if (dep->isa_mut())
+                    continue; // skip mutables, for those local_extracts is not callable and is per definition {}
                 for (auto v : local_extracts(dep))
                     exts.insert(v);
             }

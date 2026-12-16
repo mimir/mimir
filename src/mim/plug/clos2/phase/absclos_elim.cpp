@@ -10,7 +10,7 @@ using namespace mim::plug::clos2;
 Lam* AbsClosElim::rewrite_procedure(Lam* old_proc) {
     log().d("rewrite procedure {}", old_proc);
 
-    auto& w = new_world();
+    auto& w      = new_world();
     auto old_lam = old_proc->body()->as<Lam>();
 
     log().d("proc {}:{}", old_proc, old_proc->type());
@@ -53,7 +53,7 @@ Lam* AbsClosElim::rewrite_procedure(Lam* old_proc) {
     // TODO: I should be able to use map for this. procedure is closed. thus it should fall through to the root scope
     // the lookup above could then be replaced by a lookup() call. this only changes where this is stored.
     procedures_[old_proc] = proc;
-    selfclos_[old_lam] = proc->var(2, 0);
+    selfclos_[old_lam]    = proc->var(2, 0);
 
     log().d("new proc {}:{}", proc, proc->type());
 
@@ -65,21 +65,23 @@ Lam* AbsClosElim::rewrite_procedure(Lam* old_proc) {
         e->set(old_proc->var()->sym());
         if (old_proc->num_vars() > 1) {
             auto num_vars = old_proc->num_vars();
-            assert(e->num_projs() == num_vars && "the size of the environment should be preserved in rewriting the procedure");
+            assert(e->num_projs() == num_vars
+                   && "the size of the environment should be preserved in rewriting the procedure");
             for (size_t i = 0; i < old_proc->num_vars(); i++)
                 e->proj(num_vars, i)->set(old_proc->var(num_vars, i)->sym());
         }
     }
 
     if (auto v = old_proc->has_var()) map(v, proc->var(2, 0)->proj(2, 1));
-    if (auto v = old_lam->has_var()) map(v, proc->var(2,1));
+    if (auto v = old_lam->has_var()) map(v, proc->var(2, 1));
     proc->set(rewrite(old_lam->filter()), rewrite(old_lam->body()));
     pop();
 
     if (auto fvs = proc->type()->free_vars(); fvs.size() != 0)
         proc->blame("the type of this procedure is not closed, has free vars {}", fvs).bail();
     if (auto fvs = proc->free_vars(); fvs.size() != 0) {
-        for (auto v : fvs) log().w("fv {} has binder {}", v, v->binder());
+        for (auto v : fvs)
+            log().w("fv {} has binder {}", v, v->binder());
         proc->blame("the procedure is not closed, has free vars {}", fvs).bail();
     }
 

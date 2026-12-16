@@ -2,11 +2,11 @@
 
 #include <queue>
 
+#include <mim/plug/mem/mem.h>
+
 #include "mim/def.h"
 #include "mim/lam.h"
 #include "mim/phase.h"
-
-#include <mim/plug/mem/mem.h>
 
 #include "mim/plug/clos2/autogen.h"
 #include "mim/plug/clos2/fv.h"
@@ -58,13 +58,13 @@ private:
         if (auto app = def->isa<App>()) {
             analyze_visit(app->type(), Fst);
             analyze_callee(app->callee());
-            auto n = app->num_args();
+            auto n         = app->num_args();
             auto returning = Pi::isa_returning(app->callee_type());
-            for (size_t i = 0; i < n; i++) {
-                analyze_visit(app->arg(n, i), returning && i == n-1 ? Ret : Fst);
-            }
+            for (size_t i = 0; i < n; i++)
+                analyze_visit(app->arg(n, i), returning && i == n - 1 ? Ret : Fst);
         } else
-            for (auto d : def->deps()) analyze_visit(d, Fst);
+            for (auto d : def->deps())
+                analyze_visit(d, Fst);
     }
 
     // The elements of a branch `(a, b)#i x` are callees, too.
@@ -76,7 +76,8 @@ private:
         }
         if (auto tuple = callee->isa<Tuple>()) {
             analyze_visit(tuple->type(), Fst);
-            for (auto op : tuple->ops()) analyze_callee(op);
+            for (auto op : tuple->ops())
+                analyze_callee(op);
             return;
         }
         analyze_visit(callee, Known);
@@ -87,9 +88,8 @@ private:
             analyze(r);
 
         // lets take a look at the result
-        for (auto [lam, pos] : pos_) {
+        for (auto [lam, pos] : pos_)
             log().d("lam {} has pos {}", lam, +pos);
-        }
         return false;
     }
 
@@ -99,7 +99,8 @@ private:
 
         auto p = pos_[lam];
 
-        if ((p & Ret) && (p & Fst)) lam->blame("eta_conv should have made sure that every lam is eather Fst OR Ret, not both").bail();
+        if ((p & Ret) && (p & Fst))
+            lam->blame("eta_conv should have made sure that every lam is eather Fst OR Ret, not both").bail();
 
         if (p & Fst) return true; // we have to hoist up lambdas with first class use
         return false;
@@ -107,12 +108,11 @@ private:
 
     const Def* rewrite_mut_Lam(Lam* lam) final {
         // rewrite the type of lam and its free vars.
-        // note that the body will be rewritten in finalize to work inside a scope where everything that depends on the free vars is already gone
-        // the map then creates a mapping from lam to the application of hoisted_lam with environment inside of the scope where the free vars of lam
-        // (those that are also rewritten into environment) are owned
-        // this way the mapping will be droped as soon as we leave the scope of those free_vars
+        // note that the body will be rewritten in finalize to work inside a scope where everything that depends on the
+        // free vars is already gone the map then creates a mapping from lam to the application of hoisted_lam with
+        // environment inside of the scope where the free vars of lam (those that are also rewritten into environment)
+        // are owned this way the mapping will be droped as soon as we leave the scope of those free_vars
         if (should_hoist(lam)) return map(lam, hoistUp(lam));
-
 
         // we dont want anything that depends on lam->var() to be inside the root scope
         // if we want to hoist up something inside of lam which is using `Idx n` where `n`
@@ -146,7 +146,7 @@ private:
     struct Stub {
         const Lam* lam;
         const DefVec fvs;
-        const DefVec mems;                  ///< captured memories, replaced by the procedure's own one
+        const DefVec mems;                     ///< captured memories, replaced by the procedure's own one
         const fe::Vector<const Var*> unpeeled; ///< captured vars that are passed as their components
     };
     std::queue<Stub> worklist_ = {};
