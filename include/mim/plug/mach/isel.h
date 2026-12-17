@@ -46,9 +46,10 @@ struct Alt {
     const rules::Rewrite* rule = nullptr; ///< `nullptr` for an inner alternative, whose id is its index plus one.
     fe::Vector<Demand> demands;
     fe::Vector<Cover> covers;
-    DefVec metas;      ///< What the meta variables of its rule match.
-    u32 copies    = 0; ///< The operands its two-address instructions overwrite although something else uses them.
-    u32 copy_cost = 0; ///< The summed Target::copy_cost of their copies.
+    DefVec metas;          ///< What the meta variables of its rule match.
+    u32 copies    = 0;     ///< The operands its two-address instructions overwrite although something else uses them.
+    u32 copy_cost = 0;     ///< The summed Target::copy_cost of their copies.
+    bool dead     = false; ///< No register holds the node, since every match that reaches it looks through it.
 };
 
 using Alts = fe::Vector<Alt>;

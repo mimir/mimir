@@ -238,6 +238,8 @@ pub mod facts
         (x86.fstore,   "mr",    math.f64, ("MOVSDmr",  "MOVUPSmr",    "VMOVUPSYmr",       "VMOVUPSZmr")),
         (x86.fma,      "rr",    math.f32, ("VFMADD231SSr", "VFMADD231PSr", "VFMADD231PSYr",  "VFMADD231PSZr")),
         (x86.fma,      "rr",    math.f64, ("VFMADD231SDr", "VFMADD231PDr", "VFMADD231PDYr",  "VFMADD231PDZr")),
+        (x86.fma,      "rm",    math.f32, ("VFMADD231SSm", "",             "",               "")),
+        (x86.fma,      "rm",    math.f64, ("VFMADD231SDm", "",             "",               "")),
         (x86.fsqrt,    "rr",    math.f32, ("SQRTSSr",  "SQRTPSr",     "VSQRTPSYr",        "VSQRTPSZr")),
         (x86.fsqrt,    "rr",    math.f64, ("SQRTSDr",  "SQRTPDr",     "VSQRTPDYr",        "VSQRTPDZr")),
         (x86.fsqrt,    "rm",    math.f32, ("SQRTSSm",  "",            "",                 "")),
@@ -255,20 +257,20 @@ pub mod facts
         (x86.finsert,  "ri",    math.f64, ("",         "",            "VINSERTF128rri",   "VINSERTF64X4Zrri")),
         (x86.fbcast,   "rr",    math.f32, ("",         "",            "VBROADCASTSSYrr",  "VBROADCASTSSZrr")),
         (x86.fbcast,   "rr",    math.f64, ("",         "",            "VBROADCASTSDYrr",  "VBROADCASTSDZrr")),
-        (x86.fcmpp,    "ri",    math.f32, ("",         "CMPPSrri",    "VCMPPSYrri",       "")),
-        (x86.fcmpp,    "ri",    math.f64, ("",         "CMPPDrri",    "VCMPPDYrri",       "")),
-        (x86.pand,     "rr",    math.f32, ("",         "ANDPSrr",     "VANDPSYrr",        "")),
-        (x86.pand,     "rr",    math.f64, ("",         "ANDPDrr",     "VANDPDYrr",        "")),
-        (x86.por,      "rr",    math.f32, ("",         "ORPSrr",      "VORPSYrr",         "")),
-        (x86.por,      "rr",    math.f64, ("",         "ORPDrr",      "VORPDYrr",         "")),
+        (x86.fcmpp,    "ri",    math.f32, ("CMPSSrri", "CMPPSrri",    "VCMPPSYrri",       "")),
+        (x86.fcmpp,    "ri",    math.f64, ("CMPSDrri", "CMPPDrri",    "VCMPPDYrri",       "")),
+        (x86.pand,     "rr",    math.f32, ("ANDPSrr",  "ANDPSrr",     "VANDPSYrr",        "")),
+        (x86.pand,     "rr",    math.f64, ("ANDPDrr",  "ANDPDrr",     "VANDPDYrr",        "")),
+        (x86.por,      "rr",    math.f32, ("ORPSrr",   "ORPSrr",      "VORPSYrr",         "")),
+        (x86.por,      "rr",    math.f64, ("ORPDrr",   "ORPDrr",      "VORPDYrr",         "")),
         (x86.pxor,     "rr",    math.f32, ("",         "XORPSrr",     "VXORPSYrr",        "")),
         (x86.pxor,     "rr",    math.f64, ("",         "XORPDrr",     "VXORPDYrr",        "")),
-        (x86.pandn,    "rr",    math.f32, ("",         "ANDNPSrr",    "VANDNPSYrr",       "")),
-        (x86.pandn,    "rr",    math.f64, ("",         "ANDNPDrr",    "VANDNPDYrr",       "")),
+        (x86.pandn,    "rr",    math.f32, ("ANDNPSrr", "ANDNPSrr",    "VANDNPSYrr",       "")),
+        (x86.pandn,    "rr",    math.f64, ("ANDNPDrr", "ANDNPDrr",    "VANDNPDYrr",       "")),
         (x86.movmsk,   "rr32",  math.f32, ("",         "MOVMSKPSrr",  "VMOVMSKPSYrr",     "")),
         (x86.movmsk,   "rr32",  math.f64, ("",         "MOVMSKPDrr",  "VMOVMSKPDYrr",     "")),
-        (x86.blendv,   "rr",    math.f32, ("",         "VBLENDVPSrrr", "VBLENDVPSYrrr",   "")),
-        (x86.blendv,   "rr",    math.f64, ("",         "VBLENDVPDrrr", "VBLENDVPDYrrr",   "")),
+        (x86.blendv,   "rr",    math.f32, ("VBLENDVPSrrr", "VBLENDVPSrrr", "VBLENDVPSYrrr",   "")),
+        (x86.blendv,   "rr",    math.f64, ("VBLENDVPDrrr", "VBLENDVPDrrr", "VBLENDVPDYrrr",   "")),
         (x86.pmovsx,   "rr",    math.f64, ("",         "PMOVSXDQrr",  "VPMOVSXDQYrr",     "")),
         (x86.shufps,   "ri",    math.f32, ("",         "SHUFPSrri",   "VSHUFPSYrri",      "")),
         (x86.permpd,   "ri",    math.f64, ("",         "",            "VPERMPDYri",       "")),
@@ -482,7 +484,7 @@ rule not     {s: Nat} (m: Nat, a: Idx s): core.bit1.neg m a                     
 rule inc     {s: Nat} (m: Nat, a: Idx s): core.wrap.add m (a, core.idx 0 s 1)   => x86.inc a;
 rule dec     {s: Nat} (m: Nat, a: Idx s): core.wrap.add m (a, core.bit1.t 0 a)  => x86.dec a;
 rule dec_sub {s: Nat} (m: Nat, a: Idx s): core.wrap.sub m (a, core.idx 0 s 1)   => x86.dec a;
-rule mul8  (m: Nat, a b: I8): core.wrap.mul m (a, b) => x86.trunc i8 (x86.imul (mach.zext i32 (zx a), x86.movzx i8 i32 (reg_imm b)));
+rule mul8  (m: Nat, a b: I8): core.wrap.mul m (a, b) => mach.view (Idx i8) (x86.imul (mach.zext i32 (zx a), x86.movzx i8 i32 (reg_imm b)));
 ///
 /// ### Division
 ///
@@ -493,23 +495,27 @@ let MDiv = {s a: Nat} → [mem.M a, «2; Idx s»] → [mem.M a, Idx s];
 let Div  = {s: Nat} → «2; Idx s» → Idx s;
 let Insn = {s: Nat} → «2; Idx s» → «2; Idx (x86.gpr16 s)»;
 rule mdiv   (op: MDiv, insn: Insn, i: Idx 2) {s: Nat} (m: mem.M 0, a b: Idx s): op (m, (a, b)) => ((mach.sched insn m (a, b))#0_2, ((mach.sched insn m (a, b))#1_2)#i);
-rule mudiv8 (op: MDiv,             i: Idx 2)          (m: mem.M 0, a b: I8   ): op (m, (a, b)) => ((mach.sched x86.div m (mach.zext i32 (zx a), mach.zext i32 (zx b)))#0_2, x86.trunc i8 ((mach.sched x86.div m (mach.zext i32 (zx a), mach.zext i32 (zx b)))#1_2)#i);
-rule msdiv8 (op: MDiv,             i: Idx 2)          (m: mem.M 0, a b: I8   ): op (m, (a, b)) => ((mach.sched x86.idiv m (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#0_2, x86.trunc i8 ((mach.sched x86.idiv m (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#1_2)#i);
+rule mudiv8 (op: MDiv,             i: Idx 2)          (m: mem.M 0, a b: I8   ): op (m, (a, b)) => ((mach.sched x86.div m (mach.zext i32 (zx a), mach.zext i32 (zx b)))#0_2, mach.view (Idx i8) ((mach.sched x86.div m (mach.zext i32 (zx a), mach.zext i32 (zx b)))#1_2)#i);
+rule msdiv8 (op: MDiv,             i: Idx 2)          (m: mem.M 0, a b: I8   ): op (m, (a, b)) => ((mach.sched x86.idiv m (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#0_2, mach.view (Idx i8) ((mach.sched x86.idiv m (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#1_2)#i);
 rule div    (op: Div,  insn: Insn, i: Idx 2) {s: Nat} (a b: Idx s): op (a, b) => (insn (a, b))#i;
-rule udiv8  (op: Div,              i: Idx 2)          (a b: I8   ): op (a, b) => x86.trunc i8 (x86.div (mach.zext i32 (zx a), mach.zext i32 (zx b)))#i;
-rule sdiv8  (op: Div,              i: Idx 2)          (a b: I8   ): op (a, b) => x86.trunc i8 (x86.idiv (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#i;
+rule udiv8  (op: Div,              i: Idx 2)          (a b: I8   ): op (a, b) => mach.view (Idx i8) (x86.div (mach.zext i32 (zx a), mach.zext i32 (zx b)))#i;
+rule sdiv8  (op: Div,              i: Idx 2)          (a b: I8   ): op (a, b) => mach.view (Idx i8) (x86.idiv (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#i;
 rule nonzero {s: Nat} (b: Idx s): core.extrema.umax (b, core.idx 0 s 1) => x86.adc (x86.cmp (b, core.idx 0 s 1), b, core.idx 0 s 0);
 ///
 /// ### Conversions
 ///
 /// `mach.legalize` leaves only register sizes; each family takes the source and the destination size.
 /// A conversion between sizes of the same register width truncates; `rank` is the register width of a size.
+/// A truncation to a register size is the view `mach.view`, since no value's upper bits are defined, so a following `movzx` reads the source register.
+/// A truncation to `Bool` masks with `and $1`, which clears the rest of the register, so `trunc1` yields a `Zx`.
 /// `movsx` would read a `Bool` as `1`, so `bsext*` subtracts it from `0`.
 ///
 lam rank (s: Nat): Nat = (((1, 2)#(core.ncmp.e (s, i16)), 3)#(core.ncmp.e (s, i32)), 4)#(core.ncmp.e (s, i64));
 lam narrows (s d: Nat): Bool = core.bit2.and 0 (core.ncmp.ne (s, d), core.ncmp.le (rank d, rank s));
 lam widens (s d: Nat): Bool = core.ncmp.l (rank s, rank d);
-rule trunc {s: Nat} {d: Nat} (m: Nat, x: Idx s): core.conv.u m d x when narrows (s, d) => x86.trunc d x;
+rule truncv {s: Nat} {d: Nat} (m: Nat, x: Idx s): core.conv.u m d x when core.bit2.and 0 (narrows (s, d), x86.is_gpr d) => mach.view (Idx d) x;
+rule trunc {s: Nat} {d: Nat} (m: Nat, x: Idx s): core.conv.u m d x when core.bit2.and 0 (narrows (s, d), core.bit2.nor 0 (core.ncmp.e (d, i1), x86.is_gpr d)) => x86.trunc d x;
+rule trunc1 {s: Nat} (m: Nat, x: Idx s): core.conv.u m i1 x when narrows (s, i1) => zx (x86.trunc i1 x);
 rule zext  {s: Nat} {d: Nat} (x: Idx s): core.conv.u 0 d x when widens  (s, d) => mach.zext d (zx x);
 rule sext  {s: Nat} {d: Nat} (x: Idx s): core.conv.s 0 d x when core.bit2.and 0 (widens (s, d), core.ncmp.ne (s, i1)) => x86.movsx s d x;
 rule bsext8  (x: Bool): core.conv.s 0 i8  x => x86.sub (x86.mov 0I8,  mach.zext i8  (zx x));
@@ -533,8 +539,9 @@ lam icmp2 (p: ICmp, c: mach.Flags → Bool) = (icmp0 (p, c), icmp (p, c));
 ///
 /// The select that `mach.legalize` makes of core.abs keeps `x` where `neg` yields a negative value.
 rule iabs    {s: Nat} (m: Nat, x: Idx s): (x, core.wrap.sub m (core.idx 0 s 0, x))#(core.icmp.sl (x, core.idx 0 s 0)) => x86.cmovcc.s (x86.test (x86.neg x, x86.neg x), mach.view (Idx s) (x86.neg x), x);
-rule select  {s: Nat} (x y: Idx s, c: Bool): (x, y)#c                                                 => x86.cmovcc.ne (x86.test (c, c), x, y);
-rule select8 {s: Nat} (x y: Idx s, c: Bool): (x, y)#c when core.bit2.or 0 (core.ncmp.e (s, i1), core.ncmp.e (s, i8)) => x86.trunc s (x86.cmovcc.ne (x86.test (c, c), mach.zext i32 (zx x), mach.zext i32 (zx y)));
+rule select  {s: Nat} (x y: Idx s, c: Bool): (x, y)#c => x86.cmovcc.ne (x86.test (c, c), x, y);
+rule select8 (x y: I8,   c: Bool): (x, y)#c => mach.view (Idx i8) (x86.cmovcc.ne (x86.test (c, c), mach.zext i32 (zx x), mach.zext i32 (zx y)));
+rule select1 (x y: Bool, c: Bool): (x, y)#c => x86.trunc i1 (x86.cmovcc.ne (x86.test (c, c), mach.zext i32 (zx x), mach.zext i32 (zx y)));
 ///
 /// ### Floating Point
 ///
@@ -558,7 +565,8 @@ let FCmp = {pe: «2; Nat»} → «2; math.F pe» → Idx (mach.fok pe 2);
 /// `s == a` together with `s == b` holds at a zero tie, where `s * a * b` is the disjunction of the signs for `min` and `s` the conjunction for `max`.
 /// This sign arithmetic assumes the default MXCSR: round-to-nearest and no denormals-are-zero.
 /// With `prop`, a NaN operand propagates through `s`; otherwise each operand selects the other one.
-/// `fextrema` and `vfextrema` are the exact `fmin`/`fmax`: `mn (b, a)` returns `a` on a NaN, so selecting `b` iff `a` compares unordered with itself returns the non-NaN operand.
+/// `fextrema_avx`, `fextrema_sse`, and `vfextrema` are the exact `fmin`/`fmax`: `mn (b, a)` returns `a` on a NaN, so selecting `b` iff `a` compares unordered with itself returns the non-NaN operand.
+/// A scalar blends like a vector of one lane, without a branch.
 /// Only `x86` instructions may appear below, since isel rewrites bottom-up and does not revisit what a rule builds.
 /// A vector of 512 bits has neither `blendv` nor a bitwise `pand`, so it blends with a `k` mask instead.
 /// `x86.fmin` and `x86.fmax` are `facts.noncommutes`, since `MINSS` and `MAXSS` return their second operand on a NaN or a tie.
@@ -577,6 +585,9 @@ let vffma   = mach.vffma (x86.vec, simd);
 let vffma_r = mach.vffma_r (x86.vec, simd);
 lam vffmas (n: Nat) = (vffma n x86.fma, vffma_r n x86.fma);
 rule frm (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, a: math.F pe, m: mem.M 0, p: I64): let (mm, v) = mach.load (math.F pe) (m, p); (mm, op k (a, v)) => x86.rm (insn @1 @pe) (m, a, addr p);
+rule ffma_rm {pe: «2; Nat»} (k l: Nat, a c: math.F pe, m: mem.M 0, p: I64):
+    let (mm, v) = mach.load (math.F pe) (m, p); (mm, math.arith.add k (math.arith.mul l (a, v), c))
+    when core.bit2.and 0 (mach.contracts k, mach.contracts l) => x86.rrm (x86.fma @1 @pe) (m, c, a, addr p);
 rule fsqrt_rm {pe: «2; Nat»} (k: Nat, m: mem.M 0, p: I64):                                 let (mm, v) = mach.load (math.F pe) (m, p); (mm, math.rt.sq k v) => x86.rm1 (x86.fsqrt @1 @pe) (m, addr p);
 lam vfariths (n: Nat) = (
     vfarith n (math.arith.add, x86.fadd), vfarith n (math.arith.sub, x86.fsub),
@@ -600,12 +611,20 @@ rule fieee754 (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2; Nat»} (k: N
     let rn   = mach.view T (x86.fsel @pe (un_b, r, a));
     let rn   = mach.view T (x86.fsel @pe (un_a, rn, b));
     (rn, rp)#prop;
-rule fextrema (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe):
+rule fextrema_avx (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe):
+    op k (a, b) when mach.has_vec 256 =>
+    let T = math.F pe;
+    let P = mach.Pred (mach.lbits pe) 1;
+    let un = mach.view P (x86.fcmpp @1 @pe (a, a, 3I8));
+    let m = mach.view T (mn @1 @pe (b, a));
+    mach.view T (x86.blendv @1 @pe (m, b, un));
+rule fextrema_sse (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe):
     op k (a, b) =>
     let T = math.F pe;
-    let un = mach.view Bool (x86.fcmp.u @pe (a, a));
+    let P = mach.Pred (mach.lbits pe) 1;
+    let un = mach.view P (x86.fcmpp @1 @pe (a, a, 3I8));
     let m = mach.view T (mn @1 @pe (b, a));
-    mach.view T (x86.fsel @pe (un, m, b));
+    mach.view T (x86.por (x86.pand (un, mach.view P b), x86.pandn (un, mach.view P m)));
 rule vfieee754_512 (n: Nat) (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
     vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (mach.fills 512 (n, pe), mach.has_vec 512) =>
     let T = «n; math.F pe»;
@@ -690,7 +709,8 @@ anx let farithmetic = (
     farith (math.arith.add, x86.fadd), farith (math.arith.sub, x86.fsub),
     farith (math.arith.mul, x86.fmul), farith (math.arith.div, x86.fdiv),
     farith_nnan (math.extrema.fmin, x86.fmin), farith_nnan (math.extrema.fmax, x86.fmax),
-    fextrema (math.extrema.fmin, x86.fmin), fextrema (math.extrema.fmax, x86.fmax),
+    fextrema_avx (math.extrema.fmin, x86.fmin), fextrema_avx (math.extrema.fmax, x86.fmax),
+    fextrema_sse (math.extrema.fmin, x86.fmin), fextrema_sse (math.extrema.fmax, x86.fmax),
     fieee754 (math.extrema.ieee754min, x86.fmin, tt, tt), fieee754 (math.extrema.ieee754max, x86.fmax, ff, tt),
     fieee754 (math.extrema.ieee754minnumber, x86.fmin, tt, ff), fieee754 (math.extrema.ieee754maxnumber, x86.fmax, ff, ff),
     vfariths 2, vfariths 4, vfariths 8, vfariths 16,
@@ -702,7 +722,7 @@ anx let farithmetic = (
     vfabs 2 (math.abs, x86.fabs), vfabs 4 (math.abs, x86.fabs),
     mach.ffma x86.vec x86.fma, vffmas 2, vffmas 4, vffmas 8, vffmas 16,
     frm   (math.arith.add, x86.fadd), frm   (math.arith.sub, x86.fsub),
-    frm   (math.arith.mul, x86.fmul), frm   (math.arith.div, x86.fdiv));
+    frm   (math.arith.mul, x86.fmul), frm   (math.arith.div, x86.fdiv), ffma_rm);
 ///
 /// #### Comparisons
 ///

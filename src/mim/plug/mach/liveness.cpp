@@ -253,10 +253,10 @@ ParamRegs param_regs(const Target& target, Lam* fun, const DefMap<size_t>& regs)
 Lam* BlockRewriter::renamed(Lam* lam, Lam* new_lam) {
     new_lam->set(lam->dbg_key());
     if (auto var = lam->has_var()) {
-        auto n = lam->num_vars();
+        auto n = lam->num_vars(), m = new_lam->num_vars();
         new_lam->var()->set(var->dbg_key());
         for (size_t i = 0; i != n; ++i)
-            new_lam->var(n, i)->set(lam->var(n, i)->dbg_key());
+            new_lam->var(m, i)->set(lam->var(n, i)->dbg_key());
     }
     return fresh_[lam] = new_lam;
 }

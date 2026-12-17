@@ -13,5 +13,5 @@ extern lam g (a: I8): I8 = core.wrap.mul 0 (a, 3I8);
 
 // CHECK-NOT: core.wrap
 // CHECK-DAG: x86.imul @ i32
-// CHECK-DAG: x86.trunc @ i32 i8
+// CHECK-DAG: mach.view @ I32 I8
 // CHECK-DAG: 3I32

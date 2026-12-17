@@ -13,6 +13,8 @@ void dedup(DefVec& defs) {
     defs.erase(std::ranges::unique(defs).begin(), defs.end());
 }
 
+size_t ret_index(const Def* pi, size_t n) { return Pi::isa_returning(pi) ? n - 1 : n; }
+
 } // namespace
 
 const Def* EscapeAnalysis::rewrite_imm(const Def* def) {
@@ -102,8 +104,17 @@ void EscapeAnalysis::leave() {
             jump(k, tail, chain.targets);
     } else {
         control(tail->callee(), chain.targets);
-        for (auto arg : tail->targs())
-            pass(rewrite(arg), chain.targets);
+        auto n   = tail->num_targs();
+        auto ret = ret_index(tail->callee_type(), n);
+        for (size_t i = 0; i != n; ++i) {
+            auto arg = rewrite(tail->targ(i));
+            if (tail->axm())
+                pass(arg, chain.targets);
+            else if (i == ret)
+                control(arg, chain.targets);
+            else
+                escape(arg);
+        }
     }
 
     if (escaping)
@@ -200,11 +211,15 @@ fe::Vector<Lam*> EscapeAnalysis::jumps(const Def* callee) {
 
 void EscapeAnalysis::jump(Lam* k, const App* tail, DefVec& targets) {
     targets.emplace_back(k);
-    for (size_t i = 0, n = k->num_tvars(); i != n; ++i) {
+    auto n   = k->num_tvars();
+    auto ret = ret_index(k->type(), n);
+    for (size_t i = 0; i != n; ++i) {
         auto arg = rewrite(tail->targ(i));
         auto var = k->tvar(i);
-        if (Pi::isa_cn(arg->type()))
+        if (i == ret)
             control(arg, targets);
+        else if (Pi::isa_cn(arg->type()))
+            escape(arg);
         else if (may_hold(var->type()))
             propagate(k, var, arg);
     }

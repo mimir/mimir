@@ -75,7 +75,7 @@ std::optional<std::string_view> Target::host_arch() const {
 }
 
 bool Target::is_mem_insn(const App* app) const {
-    return mach::Target::is_mem_insn(app) || Axm::isa<load>(app) || Axm::isa<store>(app) || Axm::isa<rm>(app)
+    return mach::Target::is_mem_insn(app) || Axm::isa<load>(app) || Axm::isa<store>(app) || is_rm_form(app)
         || Axm::isa<mr>(app) || Axm::isa<rm1>(app) || Axm::isa<fload>(app) || Axm::isa<fstore>(app)
         || Axm::isa<kfload>(app) || Axm::isa<kfloadz>(app) || Axm::isa<kfstore>(app) || Axm::isa<vload>(app)
         || Axm::isa<vstore>(app);
@@ -85,7 +85,7 @@ mach::Constraint Target::constraint(const App* insn) const {
     auto res = mach::Target::constraint(insn);
     if (!Axm::isa<mach::sched>(insn)) {
         res.clobbers_flags = !insn::keeps_flags(insn);
-        if (Axm::isa<rm>(insn) && !untied(op(insn))) res.tied = insn::tied(insn);
+        if (is_rm_form(insn) && !untied(op(insn))) res.tied = insn::tied(insn);
         // The lanes outside the mask keep the pass-through operand.
         if (Axm::isa<kfload>(insn)) res.tied = 3;
         return res;
@@ -189,7 +189,7 @@ std::optional<fe::Vector<mach::Target::Piece>> Target::pieces(const Def* type) c
 }
 
 bool Target::is_removable(const App* insn) const {
-    return mach::Target::is_removable(insn) || Axm::isa<load>(insn) || Axm::isa<fload>(insn) || Axm::isa<rm>(insn)
+    return mach::Target::is_removable(insn) || Axm::isa<load>(insn) || Axm::isa<fload>(insn) || is_rm_form(insn)
         || Axm::isa<rm1>(insn) || Axm::isa<kfload>(insn) || Axm::isa<kfloadz>(insn) || Axm::isa<vload>(insn);
 }
 

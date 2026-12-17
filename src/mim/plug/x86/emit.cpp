@@ -314,6 +314,7 @@ void Emitter::mov_imm(Reg dst, const Def* lit) {
     auto l = *Lit::isa<u64>(lit);
     if (dst.cls == Target::Vec) {
         if (w != 32 && w != 64) lit->blame("{} backend: `math.F` of {} bits is not supported", backend(), w).bail();
+        if (l == 0) return vconst(dst.num, lit);
         return print(opcode(Annex::Base<fmov>, "rm", w), {dst.num, pool({l, w == 64 ? 0 : l})});
     }
     // `xorl` clobbers the flags, so only use it while none are pending.
@@ -658,6 +659,13 @@ void Emitter::step(const App* app) {
         if (mach::is_vinsn(insn::opcodes, id))
             return print(opcode(id, "rm", a->type()), {dst, tied(id, a, dst), addr(p)});
         return print(opcode(id, "rm", w), {dst, tied(id, a, dst), addr(p)});
+    }
+
+    if (Axm::isa<rrm>(app)) {
+        auto [_, c, a, p] = app->args<4>();
+        auto dst          = def_reg(app->proj(2, 1));
+        auto id           = x86::op(app);
+        return print(opcode(id, "rm", c->type()), {dst, tied(id, c, dst), use_reg(a), addr(p)});
     }
 
     if (Axm::isa<rm1>(app)) {

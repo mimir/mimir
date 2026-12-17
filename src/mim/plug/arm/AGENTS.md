@@ -25,10 +25,11 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
   The markers `arm_isel.reg_imm` (the 12-bit immediate of `add`, `sub`, `cmp`, `Target::fits_imm`), `reg_mask` (the bitmask immediate of `and`, `orr`, `eor`, `Target::fits_mask`), and `reg_sh` (a shift count) let a literal operand stay an immediate; the guard `arm_isel.imm` lets a narrow comparison keep a literal that fits (`icmp_zx_imm`, `icmp_sx_imm`).
 - A `Zx` is a register whose bits above its size are zero, which the no-instruction view `mach.zext d v` reads at a wider size: a load yields one (`ldrb`/`ldrh`/`ldr w` clear the rest of the register), `arm.zero` (`ubfx`, or `mov w, w`) makes one, and it is a register for free (`lit/arm/emit_zx.mim`).
   A literal becomes a `Zx` by `mov`, since every `mov` sequence writes the whole register.
-- `arm.trunc` leaves the upper bits undefined, but `select` compares a `Bool`'s whole register, so `trunc1` masks a truncation to `Bool` with `and #1` (`lit/mach/emit_fused_extract.mim`).
+- `arm.trunc` leaves the upper bits undefined, but `select` compares a `Bool`'s whole register, so `trunc1` masks a truncation to `Bool` with `and #1` (`lit/mach/emit_fused_extract.mim`), which yields a `Zx` (`lit/arm/emit_zx.mim`).
 - `mach.slot n` reserves `n` frame bytes on the chain and yields their address; `mem.mslot` of a literal size becomes it in `mach.legalize`.
 - `load`, `store`, `fload`, and `fstore` take a `mach.Addr`, shared with x86, in the forms `[p]`, `[p, #c]`, `[p, i]`, and `[p, i, lsl #s]` (`lit/arm/emit_addr.mim`).
   What AArch64 encodes depends on the access size (`#c` a multiple of it below 4096 times it for `ldr`, or −256 to 255 for `ldur`; `s` its logarithm), so unlike x86 an address is no non-terminal: each load and store rule matches its address, `scaled` lists the scaled index per size, and the runtime guard `arm.disp (T, c)` checks the offset on the matched literal (see `../mach/AGENTS.md`).
+  An address or scaled index that several accesses share folds into each anyway, as isel looks through it and leaves it dead (`Alt::dead`).
   The extended 32-bit index (`[p, w, sxtw]`) and pre/post-index writeback have no rules.
 
 ### The schedule is the `mem.M 0` chain
@@ -67,9 +68,9 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ### Frame
 
-- Prologue: in a function that calls (`mach::Emitter::calls`, which x86 shares), the frame record `stp x29, x30, [sp, #-16]!`, `mov x29, sp`; then `sub sp, sp, #frame` for the callee-saved registers (the used `x` ones, then the used `d` ones), spill slots and `mach.slot` areas from the next multiple of `slot_align` (16 bytes only for a `q` spill or an area of several words), the whole frame a multiple of 16 bytes, which are addressed positively from `sp`, as are the stack arguments.
+- Prologue: in a function that calls (`mach::Emitter::calls`, which x86 shares), the frame record `stp x29, x30, [sp, #-16]!`, `mov x29, sp`; then `sub sp, sp, #frame` for the callee-saved registers (the used `x` ones, then the used `d` ones, stored two of a class at a time with `stp`), spill slots and `mach.slot` areas from the next multiple of `slot_align` (16 bytes only for a `q` spill or an area of several words), the whole frame a multiple of 16 bytes, which are addressed positively from `sp`, as are the stack arguments.
   A leaf keeps its return address in `x30` and builds no frame record, which Apple's ABI also allows; `x29` stays reserved, since Apple requires it to address a valid frame record.
-- Epilogue: reload the saved registers from `[sp, #off]`, `add sp, sp, #frame`, the `ldp x29, x30, [sp], #16` of the frame record, `ret`.
+- Epilogue: reload the saved registers from `[sp, #off]` with `ldp`/`ldr`, `add sp, sp, #frame`, the `ldp x29, x30, [sp], #16` of the frame record, `ret`.
 - Calls keep `sp` 16-byte aligned; at most eight arguments are supported.
 
 ### Shared with x86
@@ -125,7 +126,6 @@ Known gaps and bugs, as of 2026-12-05:
 - A vector from four lanes takes three `zip1`.
 - The calls of `mach.libcall` and of `malloc`/`free` (`lit/mach/libcall.mim`, `lit/mem/strlen.mim`, `lit/mem/malloc_load_store.mim`) are verified on x86 hosts only; on an AArch64 host they run the same native legs, but no one has yet.
 - Only `math.f32`/`math.f64` floats; no `f16`, no `bf16`. A float always occupies a whole `d` register, frame slot, and spill slot, whatever its format.
-- Saved registers go one `str`/`ldr` each, not paired with `stp`/`ldp`.
 - `ne` and `ue` rematerialize the `fcmp` per condition code, so they cost five instructions; a branch or select on them goes through a register.
 - Of `math`, only `arith` without `rem`, `abs`, `rt.sq`, `extrema`, `cmp`, and `conv` have rules; `arith.rem`, `round`, `exp`, `tri`, `pow`, and the rest are isel errors.
 - `i1` has no conversion to or from a float.
@@ -137,7 +137,7 @@ Known gaps and bugs, as of 2026-12-05:
   No allowlist test passes either to C yet.
 - At most eight arguments per call or entry; a `csel` with both operands literal uses both scratch registers.
 - A conversion or bitcast only has rules between the register sizes `i1`, `i8`, `i16`, `i32`, `i64`.
-- Only a load and `arm.zero` yield a `Zx`; a `cset` writes `0`/`1` to a whole `w` register but still gets a `ubfx` before a widening.
+- Only a load, `arm.zero`, and `trunc1` yield a `Zx`; a `cset` writes `0`/`1` to a whole `w` register but still gets a `ubfx` before a widening.
 - `lit/arm/` checks assembly with FileCheck; the shared allowlist's `%if native` runs need an AArch64 host or the opt-in `--param qemu=arm` (`scripts/mach_ksweep.sh --qemu`), which links them against the freestanding `lit/qemu_rt.c` and runs them under `qemu-aarch64`, without the legs that need libm.
   On 2026-12-01, all of lit passed that way, and every such program at `k = 4` and `k = 3`; at `k = 2`, three stop with "needs more than 2 registers", since a literal now occupies a register of its own; the same holds after address modes and logical immediates.
 - `arm.mov` is priced as one `movz`, whatever its literal needs; only a literal that no immediate takes needs more, so no cover competes with it.
@@ -147,4 +147,4 @@ Known gaps and bugs, as of 2026-12-05:
 ## Next Steps
 
 1. Shifted-register operands (`add x, y, z, lsl #s`) and the extended index (`[p, w, sxtw]`).
-2. `stp`/`ldp` for the saved registers and adjacent accesses.
+2. `stp`/`ldp` for adjacent accesses.

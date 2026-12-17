@@ -268,6 +268,8 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
 // X86-DAG: vmaxps
 // X86-DAG: vminpd %xmm{{[0-9]+}}, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
 // X86-DAG: vmaxpd
+// X86-DAG: vcmpss $3, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// X86-DAG: vcmpsd $3, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
 // X86-DAG: vcmpps $0
 // X86-DAG: vcmpps $3
 // X86-DAG: vcmppd $0
@@ -288,6 +290,8 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
 // X86-SSE-DAG: maxps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
 // X86-SSE-DAG: minpd %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
 // X86-SSE-DAG: maxpd %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// X86-SSE-DAG: cmpss $3, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// X86-SSE-DAG: cmpsd $3, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
 // X86-SSE-DAG: cmpps $0
 // X86-SSE-DAG: cmpps $3
 // X86-SSE-DAG: andps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}

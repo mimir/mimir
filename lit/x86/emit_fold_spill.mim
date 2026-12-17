@@ -1,0 +1,39 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p x86 -X x86:k=3 -X x86:output=%t.s
+// RUN: %FileCheck %s %asmdefs < %t.s
+// RUN: clang %t.s -o %t
+// RUN: %t ; test $? -eq 9
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+extern con inc (m: mem.M 0, n: I32, out: Cn [mem.M 0, I32]) = out (m, n + 1I32);
+
+/// `x` is live across the call and comes from a literal and a register, so no memory φ, and each jump stores it.
+extern fun f (m: mem.M 0, n: I32): [mem.M 0, I32] =
+    (a, b)#(1I32 < n) m
+    where
+        con a (m: mem.M 0) = join (m, 1I32);
+        con b (m: mem.M 0) = join (m, n);
+        con join (m: mem.M 0, x: I32) =
+            inc (m, 1I32, add)
+            where
+                con add (m: mem.M 0, r: I32) = return (m, r + x);
+            end
+    end;
+
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
+    ret (m, r) = f $ (m, 7I32);
+    return (m, r);
+
+// CHECK: {{^}}[[SYM]]f:
+// CHECK: movq $1, {{-?[0-9]*}}(%rsp)
+// CHECK: [[LBL]]join_{{[0-9]+}}:
+// CHECK-NEXT: movl $1, %edi
+// CHECK-NEXT: call inc
+// CHECK: [[LBL]]b_{{[0-9]+}}:
+// CHECK-NEXT: movq %rdi, {{-?[0-9]*}}(%rsp)
+// CHECK-NEXT: jmp [[LBL]]join_{{[0-9]+}}
+// CHECK: {{^}}[[SYM]]main:
