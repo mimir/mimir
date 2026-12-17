@@ -17,6 +17,7 @@ namespace mim::plug::mem {
 /// pointers it is handed, so they escape there. A Lam escapes if its use is *unknown* - it is used as a value - or if
 /// an escaping Lam jumps to it. An axiom in control position is assumed to only pass control on to the continuations it
 /// receives.
+/// Any other callee passes control only to its return continuation, so every other Lam handed to it is used as a value.
 ///
 /// A buffer-typed parameter of a Lam takes on the value its known call sites pass, as in SCCP.
 /// An external Lam has unknown call sites, so whatever is passed to it escapes.
@@ -84,7 +85,7 @@ private:
     void jump(Lam* k, const App* tail, DefVec& targets);
     /// Joins @p val into @p k%'s parameter @p var.
     void propagate(Lam* k, const Def* var, const Def* val);
-    /// A continuation handed to a tail transfers control; anything else escapes.
+    /// A continuation handed to an axiom receives control; anything else escapes.
     void pass(const Def* def, DefVec& targets) { Pi::isa_cn(def->type()) ? control(def, targets) : escape(def); }
     /// Collects the continuations a tail transfers control to; the data along the way escapes.
     void control(const Def* def, DefVec& targets);
