@@ -2,9 +2,6 @@
 // RUN: clang %t.ll -o %t -Wno-override-module
 // RUN: %t ; test $? -eq 13
 // RUN: %t a b ; test $? -eq 39
-// XFAIL: !roundtrip
-// TODO(clos2): not a clos2 bug; every tick returns `step` (exit codes 11 and 33): the store in `tick` through the captured `cell`
-// is deleted before clos2 runs, like in bug/effect_once.mim.
 
 plugin core;
 plugin mem;
