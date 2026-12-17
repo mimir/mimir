@@ -2,11 +2,11 @@
 
 #include <queue>
 
-#include "mim/def.h"
-#include "mim/lam.h"
-#include "mim/phase.h"
+#include <mim/def.h>
+#include <mim/lam.h>
+#include <mim/phase.h>
 
-#include "mim/util/types.h"
+#include <mim/util/types.h>
 
 #include "mim/plug/clos2/clos2.h"
 
@@ -43,7 +43,7 @@ inline const Def* procedure_arg_type(const Pi* procedure_pi, const Def* env) {
 
     // only the environment is substituted, the closure's code and the argument stay as they are
     auto clos = var->proj(2, 0);
-    return w.reduce(var, w.tuple({w.tuple({clos->proj(2, 0), env}), var->proj(2, 1)}), 1);
+    return dom->reduce(w.tuple({w.tuple({clos->proj(2, 0), env}), var->proj(2, 1)}), 1);
 }
 
 inline const Def* closure_pack(const Def* procedure, const Def* environment, const Def* clos_t) {

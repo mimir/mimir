@@ -1,9 +1,9 @@
 #include "mim/plug/clos2/phase/hoist_up.h"
 
-#include "mim/def.h"
-#include "mim/phase.h"
+#include <fe/vector.h>
 
-#include "fe/vector.h"
+#include <mim/def.h>
+#include <mim/phase.h>
 
 using namespace mim;
 using namespace mim::plug;
@@ -141,7 +141,7 @@ const Def* HoistUp::hoistUp(const Lam* lam) {
     auto outer_lam = w.mut_lam(outer_pi);
 
     // now we can create the inner_lam
-    auto inner_pi  = outer_pi->reduce(outer_lam->var())->as<Pi>();
+    auto inner_pi  = outer_pi->reduce_codom(outer_lam->var())->as<Pi>();
     auto inner_lam = w.mut_lam(inner_pi);
 
     // set dbg keys
