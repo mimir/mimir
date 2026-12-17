@@ -193,7 +193,7 @@ const Def* Analysis::abstract_app(const Def* callee, const Def* arg) {
     // and World::app would either throw or partially evaluate the callee.
     if (std::get<0>(Axm::next(callee))) return world().app(callee, arg);
     auto pi = callee->type()->isa<Pi>();
-    return world().raw_app(pi ? pi->reduce(arg) : arg->type(), callee, arg);
+    return world().raw_app(pi ? pi->reduce_codom(arg) : arg->type(), callee, arg);
 }
 
 void Analysis::find_unknowns() {
@@ -207,14 +207,13 @@ void Analysis::find_unknowns(DefSet& visited, const Def* def) {
     if (def->isa<Var>() || def->is_ground()) return;
     if (auto [_, ins] = visited.emplace(def); !ins) return;
     if (auto l = lookup(def); l && l != def) return find_unknowns(visited, l);
-
     if (auto proxy = def->isa<Proxy>()) return reach(proxy); // its deps are meta info, not uses
 
     if (auto app = def->isa<App>()) {
         if (auto [lam, targs] = known_call(app); lam) {
             find_unknowns(visited, app->type());
             for (size_t i = 0, e = targs.size(); i != e; ++i)
-                if (targs[i] && needs_arg(lam, i)) find_unknowns(visited, targs[i]);
+                if (targs[i] && needs_targ(lam, i)) find_unknowns(visited, targs[i]);
             for (auto d : lam->deps())
                 find_unknowns(visited, d);
             return;
@@ -325,7 +324,15 @@ const Def* RWPhase::rewrite_imm_App(const App* app) {
 /// Is @p tuple%'s type what World::tuple would infer from its ops?
 static bool has_inferred_type(const Tuple* tuple) {
     auto& w = tuple->world();
-    return !w.is_frozen() && tuple->type() == Tuple::infer(w, tuple->ops());
+    if (w.is_frozen()) return false;
+
+    // Only World::sigma builds an immutable Sigma, so ops that are exactly the Tuple's op types settle the matter.
+    auto is_op_type = [](const Def* op, const Def* t) { return op->unfold_type() == t && !t->needs_zonk(); };
+    if (auto sigma = tuple->type()->isa_imm<Sigma>();
+        sigma && std::ranges::equal(tuple->ops(), sigma->ops(), is_op_type))
+        return true;
+
+    return tuple->type() == Tuple::infer(w, tuple->ops());
 }
 
 const Def* RWPhase::rewrite_imm_Tuple(const Tuple* tuple) {
@@ -350,8 +357,8 @@ const Def* RWPhase::rewrite_stub(Def* old_mut, Def* new_mut) {
     auto _  = enter(old_mut);
     auto pi = new_lam->type();
     // Creating the Var just to reduce a non-dependent codomain would mark it as used.
-    auto codom          = pi->has_var() ? pi->reduce(new_lam->var()) : pi->codom();
-    auto [filter, body] = rewrite_ops(old_lam, new_lam);
+    auto codom          = pi->has_var() ? pi->reduce_codom(new_lam->var()) : pi->codom();
+    auto [filter, body] = rewrite_filter_body(old_lam, new_lam);
     new_lam->set(filter, coerce(codom, body));
     return seal(old_mut, new_mut);
 }
@@ -406,7 +413,7 @@ const Def* RWPhase::eta_coerce(const Def* type, const Def* val) {
     auto eta   = new_world().mut_lam(dst)->set(val->dbg_key());
     memo       = eta; // before the recursion below may rehash etas_
     auto arg   = coerce(src->dom(), eta->var());
-    auto codom = dst->reduce(eta->var());
+    auto codom = dst->reduce_codom(eta->var());
     log().d("coerce {}: {} → {}", val, src, dst);
     return eta->set(false, coerce(codom, new_world().app(val, arg)));
 }

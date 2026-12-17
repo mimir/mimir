@@ -34,6 +34,7 @@ set(MIM_LIT_NON_TESTS
     lit.site.cfg.py.in
     mim_sh_test.py
     mim_roundtrip_test.py
+    qemu_rt.c
 )
 
 function(mim_stage_lit_tree source_root dest_root)
@@ -153,6 +154,14 @@ endif()
 
 add_custom_target(lit
     COMMAND ${MIM_LIT_COMMAND}
+    DEPENDS mim mim_all_plugins mim_lit_tests
+    COMMAND_EXPAND_LISTS
+    USES_TERMINAL
+)
+
+# Opt-in and not part of test-all: needs qemu-aarch64, clang, and ld.lld (see docs/coding.md).
+add_custom_target(lit-qemu
+    COMMAND ${MIM_LIT_COMMAND} --param qemu=arm
     DEPENDS mim mim_all_plugins mim_lit_tests
     COMMAND_EXPAND_LISTS
     USES_TERMINAL

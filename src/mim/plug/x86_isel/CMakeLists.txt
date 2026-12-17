@@ -1,4 +1,5 @@
 add_mim_plugin(x86_isel
+    BOOTSTRAP
     SOURCES
         x86_isel.cpp
         gen.cpp

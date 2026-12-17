@@ -1,6 +1,10 @@
-#include "mim/plug/mach/libm.h"
+#include "mim/plug/mach/libcall.h"
 
 #include <mim/plug/math/math.h>
+#include <mim/plug/mem/mem.h>
+
+#include "mim/plug/mach/mach.h"
+#include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
 
@@ -17,7 +21,7 @@ std::pair<std::string, size_t> libm(const App* app) {
     }
     if (auto tri = Axm::isa<math::tri>(app)) {
         auto name = std::string(tri.sub() & sub_t(math::tri::a) ? "a" : "");
-        switch (math::tri((fe::to_underlying(tri.id()) & 0x3) | Annex::base<math::tri>())) {
+        switch (Annex::id<math::tri>(Annex::Base<math::tri> | (tri.sub() & 0x3))) {
             case math::tri::sin: name += "sin"; break;
             case math::tri::cos: name += "cos"; break;
             case math::tri::tan: name += "tan"; break;
@@ -48,22 +52,38 @@ std::pair<std::string, size_t> libm(const App* app) {
 
 } // namespace
 
-const Def* Libm::rewrite_imm_App(const App* app) {
+const Def* LibCall::call(Sym name, const App* app, Defs args) {
+    auto& w   = new_world();
+    auto type = rewrite(app->type());
+    auto doms = DefVec(args.size(), [&](size_t i) { return args[i]->type(); });
+    doms.emplace_back(w.cn(type));
+    // One declaration per type: `malloc` of a `Ptr (T, 0)` for each `T`; all call the same symbol.
+    auto& decl = decls_[name][w.cn(doms)];
+    if (!decl) decl = w.mut_con(doms)->set(name);
+    return lift(decl, args, type);
+}
+
+const Def* LibCall::rewrite_imm_App(const App* app) {
     if (liftable()) {
+        auto& w = new_world();
+        if (Axm::isa<mem::strlen>(app)) return call(w.sym("strlen"), app, rewrite(app->args()));
+        if (auto malloc = Axm::isa<mem::malloc>(app); malloc || Axm::isa<mem::free>(app)) {
+            check_addr_space(app, app->decurry()->arg(2, 1));
+            return call(w.sym(malloc ? "malloc" : "free"), app, rewrite(app->args()));
+        }
+
+        auto width = math::isa_f(app->type());
+        if (auto extrema = Axm::isa<math::extrema>(app); extrema && (width == 32 || width == 64)) {
+            auto mode = Lit::isa<math::Mode>(app->decurry()->decurry()->arg());
+            if (auto target = static_cast<const Target*>(driver().isa_target());
+                target && target->has_extrema(extrema.id(), mode))
+                return DS2CPS::rewrite_imm_App(app);
+        }
+
         auto [name, n] = libm(app);
-        auto width     = math::isa_f(app->type());
         if (!name.empty() && (width == 32 || width == 64)) {
-            auto& w    = new_world();
-            auto type  = rewrite(app->type());
-            auto args  = DefVec(n, [&](size_t i) { return rewrite(app->arg(n, i)); });
-            auto sym   = w.sym(*width == 32 ? name + "f" : name);
-            auto& decl = decls_[sym];
-            if (!decl) {
-                auto doms = DefVec(n, [&](size_t) { return type; });
-                doms.emplace_back(w.cn(type));
-                decl = w.mut_con(doms)->set(sym);
-            }
-            return lift(decl, args, type);
+            auto args = DefVec(n, [&](size_t i) { return rewrite(app->arg(n, i)); });
+            return call(w.sym(*width == 32 ? name + "f" : name), app, args);
         }
     }
     return DS2CPS::rewrite_imm_App(app);

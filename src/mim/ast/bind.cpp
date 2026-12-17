@@ -402,6 +402,8 @@ AnnexInfo* AST::name2annex(Scopes& s, Dbg dbg, sub_t* sub_id, const Expr* type) 
 
     if (sub_s) {
         if (sub_id) {
+            if (annex->subs.size() > std::numeric_limits<sub_t>::max())
+                error().e(dbg.loc(), "exceeded maximum number of subtags of annex `{}`", tag_s);
             *sub_id       = annex->subs.size();
             auto& aliases = annex->subs.emplace_back();
             aliases.emplace_back(sub_s);
@@ -479,7 +481,7 @@ void AliasDecl::bind(Scopes& s) const {
     s.bind(dbg(), this);
 
     auto target = path()->decl();
-    if (!target) return;
+    if (!target || target->isa<DummyDecl>()) return;
 
     if (target->isa<AliasDecl>()) {
         s.error().e(loc(), "`{}` aliases `{}`, which is itself an alias; alias chains are not supported", dbg(),
@@ -633,7 +635,7 @@ const Scope* UseDecl::module(Scopes& s) const {
 
     path()->bind(s);
     auto decl = path()->decl();
-    if (!decl) return nullptr;
+    if (!decl || decl->isa<DummyDecl>()) return nullptr;
 
     auto scope = decl->scope();
     if (!scope) s.error().e(path()->loc(), "`{}` is not a module", path()->back().sym());
@@ -642,7 +644,10 @@ const Scope* UseDecl::module(Scopes& s) const {
 
 void UseDecl::bind(Scopes& s) const {
     auto mod = module(s);
-    if (!mod) return;
+    if (!mod) {
+        s.bind(dbg(), s.dummy());
+        return;
+    }
 
     if (is_splice()) {
         // Quiet: a name already bound here wins, so a splice never shadows and never conflicts.

@@ -1,0 +1,28 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim %s -p x86 -X x86:k=14 -X x86:o=%t.k14.s
+// RUN: %FileCheck %s %asmdefs < %t.k14.s
+// RUN: %mim %s -p x86 -X x86:o=%t.s
+// RUN: clang %t.s -o %t
+// RUN: %t ; test $? -eq 54
+// RUN: %t a ; test $? -eq 56
+
+plugin core;
+plugin mem;
+plugin x86;
+
+use core.ops.u.w;
+
+/// Both `cmov`s read the flags of one `cmp`, which the `add` between them would clobber, so it becomes a `lea`.
+extern con sel (m: mem.M 0, a x: I32, return: Cn [mem.M 0, I32]) =
+    let y  = x + 2I32;
+    let r1 = (x, y)#(core.icmp.sl (a, 2I32));
+    let r2 = (x, y)#(core.icmp.sg (a, 2I32));
+    return (m, (r1 + 1I32) * r2);
+
+extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) = sel (m, argc, argc + 5I32, return);
+
+// CHECK: [[SYM]]sel:
+// CHECK: cmpl $2
+// CHECK: cmovl
+// CHECK-NEXT: leal 1(
+// CHECK-NEXT: cmovg

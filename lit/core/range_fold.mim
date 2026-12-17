@@ -1,0 +1,51 @@
+// RUN: %mim %s -o - | %FileCheck %s
+plugin core;
+
+/// Two comparisons of one value fold into one range check `x - lo ≤ᵤ hi - lo`.
+extern lam range (x: I8): Bool = core.bit2.and 0 (core.icmp.uge (x, 97I8), core.icmp.ule (x, 122I8));
+extern lam strict (x: I8): Bool = core.bit2.and 0 (core.icmp.ug (x, 96I8), core.icmp.ul (x, 123I8));
+extern lam signed (x: I8): Bool = core.bit2.and 0 (core.icmp.sge (x, -3I8), core.icmp.sle (x, 4I8));
+extern lam outside (x: I8): Bool = core.bit2.or 0 (core.icmp.ul (x, 48I8), core.icmp.ug (x, 57I8));
+extern lam empty (x: I8): Bool = core.bit2.and 0 (core.icmp.uge (x, 9I8), core.icmp.ule (x, 3I8));
+extern lam point (x: I8): Bool = core.bit2.and 0 (core.icmp.uge (x, 5I8), core.icmp.ule (x, 5I8));
+extern lam from0 (x: I8): Bool = core.bit2.and 0 (core.icmp.uge (x, 0I8), core.icmp.ule (x, 9I8));
+/// Ranges that touch merge, and two that differ in one bit drop it.
+extern lam touch (x: I8): Bool = core.bit2.or 0 (core.icmp.e (x, 45I8), core.icmp.e (x, 46I8));
+extern lam alpha (x: I8): Bool =
+    let lower = core.bit2.and 0 (core.icmp.uge (x, 97I8), core.icmp.ule (x, 122I8));
+    let upper = core.bit2.and 0 (core.icmp.uge (x, 65I8), core.icmp.ule (x, 90I8));
+    core.bit2.or 0 (lower, upper);
+extern lam none (x: I8): Bool = core.bit2.and 0 (core.icmp.ne (x, 45I8), core.icmp.ne (x, 46I8));
+/// Different values or a gap leave the comparisons alone.
+extern lam gap (x: I8): Bool = core.bit2.or 0 (core.icmp.e (x, 45I8), core.icmp.e (x, 95I8));
+
+// CHECK-LABEL: extern lam alpha
+// CHECK: core.bit2.and 0 @ i8 ({{[_a-z0-9]+}}, 223I8)
+// CHECK: core.wrap.add 0 @ i8 ({{[_0-9]+}}, 191I8)
+// CHECK: core.icmp.XygLE @ i8 ({{[_0-9]+}}, 25I8)
+// CHECK-LABEL: extern lam empty
+// CHECK-NEXT: ff
+// CHECK-LABEL: extern lam from0
+// CHECK-NEXT: core.icmp.XygLE @ i8 (x{{(_[0-9]+)?}}, 9I8)
+// CHECK-LABEL: extern lam gap
+// CHECK: core.bit2.or
+// CHECK-LABEL: extern lam none
+// CHECK: core.wrap.add 0 @ i8 (x{{(_[0-9]+)?}}, 211I8)
+// CHECK: core.icmp.xYGle @ i8 ({{[_0-9]+}}, 1I8)
+// CHECK-LABEL: extern lam outside
+// CHECK: core.wrap.add 0 @ i8 (x{{(_[0-9]+)?}}, 208I8)
+// CHECK: core.icmp.xYGle @ i8 ({{[_0-9]+}}, 9I8)
+// CHECK-LABEL: extern lam point
+// CHECK-NEXT: core.icmp.xyglE @ i8 (x{{(_[0-9]+)?}}, 5I8)
+// CHECK-LABEL: extern lam range
+// CHECK: core.wrap.add 0 @ i8 (x{{(_[0-9]+)?}}, 159I8)
+// CHECK: core.icmp.XygLE @ i8 ({{[_0-9]+}}, 25I8)
+// CHECK-LABEL: extern lam signed
+// CHECK: core.wrap.add 0 @ i8 (x{{(_[0-9]+)?}}, 3I8)
+// CHECK: core.icmp.XygLE @ i8 ({{[_0-9]+}}, 7I8)
+// CHECK-LABEL: extern lam strict
+// CHECK: core.wrap.add 0 @ i8 (x{{(_[0-9]+)?}}, 159I8)
+// CHECK: core.icmp.XygLE @ i8 ({{[_0-9]+}}, 25I8)
+// CHECK-LABEL: extern lam touch
+// CHECK: core.wrap.add 0 @ i8 (x{{(_[0-9]+)?}}, 211I8)
+// CHECK: core.icmp.XygLE @ i8 ({{[_0-9]+}}, 1I8)

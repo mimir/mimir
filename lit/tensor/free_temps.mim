@@ -3,6 +3,9 @@
 // RUN: %mim -p opt %s -p ll
 // RUN: clang++ -std=c++23 %S/free_temps_aux.cpp %{s:stem}.ll -o %t -Wno-override-module -Wl,--wrap=malloc,--wrap=free
 // RUN: %t
+// RUN: %if x86_64-linux %{ %mim -p opt %s -p x86 -X x86:o=%t.s %}
+// RUN: %if x86_64-linux %{ clang++ -std=c++23 %S/free_temps_aux.cpp %t.s -o %t.x86 -Wl,--wrap=malloc,--wrap=free %}
+// RUN: %if x86_64-linux %{ %t.x86 %}
 
 // A bufferized function frees every buffer it allocates and does not hand out before it returns.
 // `lin` allocates the packed right operand, a row of accumulators and its result; only the result leaves.

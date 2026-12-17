@@ -442,7 +442,7 @@ static std::optional<nat_t> isa_math_f(Emitter& e, const Def* type) {
 static u64 encode_f(Emitter& e, [[maybe_unused]] Loc loc, const Def* t, u64 bits) {
     if (auto width = isa_math_f(e, t)) {
         auto val = std::bit_cast<f64>(bits);
-        switch (*width) {
+        switch (size_t(*width)) {
 #if defined(__STDCPP_FLOAT16_T__)
             case 16: return std::bit_cast<u16>(f16(val));
 #else
@@ -459,7 +459,7 @@ const Def* LitExpr::emit_(Emitter& e) const {
     auto t = type() ? type()->emit(e) : nullptr;
     // clang-format off
     switch (tag()) {
-        case Tag::L_f:   return t ? e.world().lit(t, encode_f(e, loc(), t, tok().lit_u())) : e.world().lit_nat(tok().lit_u());
+        case Tag::L_f:   return t ? e.world().lit(t, encode_f(e, loc(), t, std::bit_cast<u64>(tok().lit_f()))) : e.world().lit_nat(std::bit_cast<u64>(tok().lit_f()));
         case Tag::L_s:
             if (auto size = t ? Idx::isa_lit(t) : std::nullopt; size && *size != 0) {
                 auto mag = -tok().lit_u();
@@ -587,7 +587,7 @@ static const Def* emit_ctor(Emitter& e, const Variant* variant, const Expr* inde
             .bail();
 
     auto type    = nom ? static_cast<const Def*>(nom) : variant;
-    auto payload = variant->op(*i);
+    auto payload = variant->op(size_t(*i));
     if (payload == w.sigma()) return w.inj(type, *i, w.tuple());
     auto ctor = w.mut_lam(w.pi(payload, type));
     return ctor->set(true, w.inj(type, *i, ctor->var()));
@@ -659,7 +659,7 @@ const Def* InfixExpr::emit_(Emitter& e) const {
             r = w.implicit_holes(r);
             if (auto nom = r->isa<Nom>()) check_nom_scope(e, loc(), nom);
             return w.inj(r, l);
-        default: return w.implicit_app(c, w.tuple({l, r})); // MIM_INFIX_SUGAR
+        default: return w.implicit_app(c, {l, r}); // MIM_INFIX_SUGAR
     }
 }
 
@@ -687,7 +687,7 @@ const Def* MatchExpr::emit_variant(Emitter& e, const Def* scrutinee, const Varia
                     .e(arm->loc(), "variant `{}` has {} cases but case {} was requested", e.variant_str(variant),
                        variant->num_ops(), *index)
                     .bail();
-            i = *index;
+            i = size_t(*index);
         } else if (auto ctor = arm->ctor()) {
             i = e.ctor(variant, ctor);
         } else if (auto id = arm->ptrn()->isa<IdPtrn>(); id && !id->type()) {
@@ -794,7 +794,7 @@ const Def* RetExpr::emit_(Emitter& e) const {
                 auto args = DefVec(n, [&](size_t i) {
                     return i + 1 == n ? w.bot(sigma->op(i)) : n == 2 ? a : a->proj(n - 1, i);
                 });
-                if (auto inst = sigma->reduce(w.tuple(args)).back()->isa<Pi>()) cn = inst;
+                if (auto inst = sigma->reduce(w.tuple(args), n - 1)->isa<Pi>()) cn = inst;
             }
             auto con  = w.mut_lam(cn);
             auto pair = w.tuple({a, con});
@@ -895,14 +895,14 @@ void AxmDecl::emit(Emitter& e) const {
         if (curry_.lit_u() > n_curry)
             e.error().e(curry_.loc(), "curry counter cannot be greater than {}", n_curry).bail();
         else
-            n_curry = curry_.lit_u();
+            n_curry = u8(curry_.lit_u());
     }
 
     if (trip_) {
         if (trip_.lit_u() > n_curry)
             e.error().e(trip_.loc(), "trip counter cannot be greater than curry counter {}", (int)n_curry).bail();
         else
-            n_trip = trip_.lit_u();
+            n_trip = u8(trip_.lit_u());
     }
 
     for (auto name : names()) {
@@ -944,16 +944,47 @@ void ModDecl::emit(Emitter& e) const {
     e.pop_mod();
 }
 
+static void externalize(Emitter& e, Loc loc, Sym sym, Lam* lam) {
+    if (!lam->is_closed())
+        e.error()
+            .e(loc,
+               "external function `{}` is not closed: its inferred type escapes into the scope of `{}`. This "
+               "usually means an unannotated parameter's type could only be inferred to depend on a variable bound "
+               "in an inner/sibling scope; add an explicit type annotation to the offending parameter.",
+               sym, lam->free_vars().min()->binder()->sym())
+            .bail();
+    if (auto prev = e.world().externals()[sym])
+        e.error()
+            .e(loc, "external function `{}` is already defined", sym)
+            .n(prev->loc(), "previous definition here")
+            .bail();
+    lam->externalize();
+}
+
 void LetDecl::emit(Emitter& e) const {
     auto _ = e.world().push(loc());
     auto v = value()->emit(e);
     def_   = ptrn()->emit_value(e, v);
-    if (auto id = ptrn()->isa<IdPtrn>()) e.attach(id->annex_, id->sub_, id->dbg().sym(), def_);
+    if (auto id = ptrn()->isa<IdPtrn>()) {
+        if (is_extern()) emit_external(e, id->dbg().sym(), v);
+        e.attach(id->annex_, id->sub_, id->dbg().sym(), def_);
+    }
+}
+
+void LetDecl::emit_external(Emitter& e, Sym name, const Def* value) const {
+    auto lam = value->zonk()->isa_mut<Lam>();
+    if (!lam || !lam->is_set())
+        e.error().e(this->value()->loc(), "`extern let` names a function, not `{}`", value).bail();
+    if (lam->is_external())
+        e.error().e(this->value()->loc(), "`{}` is external already and cannot take a second name", lam).bail();
+    lam->set<true>(name);
+    externalize(e, loc(), name, lam);
 }
 
 void RecDecl::emit(Emitter& e) const {
     emit_decl(e);
     emit_body(e);
+    emit_filter(e);
 }
 
 void MutualDecl::emit(Emitter& e) const {
@@ -961,6 +992,8 @@ void MutualDecl::emit(Emitter& e) const {
         decl->emit_decl(e);
     for (auto decl : decls())
         decl->emit_body(e);
+    for (auto decl : decls())
+        decl->emit_filter(e);
 }
 
 void RecDecl::emit_decl(Emitter& e) const {
@@ -1055,6 +1088,8 @@ void LamDecl::emit_decl(Emitter& e) const {
         if (auto filter = cur->filter()) {
             auto _filter = e.world().push(filter->loc());
             lam->set_filter(filter->emit(e));
+        } else if (i + 1 == n && rec_sugar()) {
+            lam->set_filter(e.world().mut_hole(e.world().type_bool())); // see emit_filter
         } else {
             lam->set_filter(i + 1 == n && is_cps ? e.world().lit_ff() : e.world().lit_tt());
         }
@@ -1063,6 +1098,15 @@ void LamDecl::emit_decl(Emitter& e) const {
             def_ = lam->set(dbg().sym());
         else
             dom(i - 1)->lam_->set_body(lam);
+    }
+}
+
+void LamDecl::emit_filter(Emitter& e) const {
+    // A regular type constructor unfolds; any other reference puts it on a cycle, whose copies would unfold in turn.
+    auto lam = doms().back()->lam_;
+    if (auto hole = Hole::isa_unset(lam->filter())) {
+        hole->set(e.world().lit_bool(e.world().is_recursive(doms().front()->lam_) != true));
+        lam->zonk_mut();
     }
 }
 
@@ -1104,23 +1148,7 @@ void LamDecl::emit_body(Emitter& e) const {
         }
     }
 
-    if (is_extern()) {
-        auto lam = doms().front()->lam_;
-        if (!lam->is_closed())
-            e.error()
-                .e(loc(),
-                   "external function `{}` is not closed: its inferred type escapes into the scope of `{}`. This "
-                   "usually means an unannotated parameter's type could only be inferred to depend on a variable bound "
-                   "in an inner/sibling scope; add an explicit type annotation to the offending parameter.",
-                   dbg().sym(), lam->free_vars().min()->binder()->sym())
-                .bail();
-        if (auto prev = e.world().externals()[dbg().sym()])
-            e.error()
-                .e(loc(), "external function `{}` is already defined", dbg().sym())
-                .n(prev->loc(), "previous definition here")
-                .bail();
-        lam->externalize();
-    }
+    if (is_extern()) externalize(e, loc(), dbg().sym(), doms().front()->lam_);
     e.attach(annex_, sub_, dbg().sym(), def_);
 }
 

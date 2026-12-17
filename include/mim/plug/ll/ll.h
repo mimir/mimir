@@ -7,8 +7,10 @@
 #include <iterator>
 #include <optional>
 #include <ostream>
+#include <ranges>
 #include <set>
 #include <string>
+#include <string_view>
 
 #include <fe/term.h>
 
@@ -123,9 +125,9 @@ MIM_EXPORT void mim_ll_emit_epilogue(Emitter&, Lam*);
 MIM_EXPORT void mim_ll_emit_bb(Emitter&, BB&, const Def*, std::string& res);
 }
 
-class Emitter : public NestPhase<Lam> {
+class Emitter : public NestPhase<Nest::Place::Late, Lam> {
 public:
-    using Super = NestPhase<Lam>;
+    using Super = NestPhase<Nest::Place::Late, Lam>;
 
     Emitter(World& world, std::string name, std::ostream& ostream)
         : Super(world, std::move(name), false)
@@ -133,7 +135,7 @@ public:
         auto& driver = world.driver();
         // Ensure libmim_ll is loaded so the shims below resolve (e.g. when a derived backend like
         // nvptx uses us). Loading merely registers ll.emit; it does not run it.
-        if (!driver.is_loaded("ll")) driver.load("ll");
+        if (!driver.is_loaded("ll") && !driver.load("ll")) driver.error().ack();
         convert_       = driver.GET_FUN_PTR("ll", mim_ll_convert);
         finalize_      = driver.GET_FUN_PTR("ll", mim_ll_finalize);
         emit_epilogue_ = driver.GET_FUN_PTR("ll", mim_ll_emit_epilogue);
@@ -211,8 +213,11 @@ protected:
         return locals_[def] = val;
     }
 
-    /// The Scheduler::schedule of the function currently being emitted; see Emitter::visit.
-    const Scheduler::Schedule& schedule() const { return schedule_; }
+    /// The Lam%s of the function currently being emitted, entry first; see Emitter::visit.
+    auto schedule() const {
+        return pre_order_ | std::views::transform([](const Nest::Node* node) { return node->mut()->isa<Lam>(); })
+             | std::views::filter([](Lam* lam) { return lam != nullptr; });
+    }
 
     std::string id(const Def*, bool force_bb = false) const;
 
@@ -265,7 +270,7 @@ protected:
     Lam* curr_lam_ = nullptr;
     std::ostream& ostream_;
     Scheduler scheduler_;
-    Scheduler::Schedule schedule_;
+    fe::Vector<const Nest::Node*> pre_order_;
     DefMap<std::string> locals_;
     std::array<DefMap<std::string>, 2> types_; ///< Indexed by the `simd` flag of Emitter::convert.
     LamMap<BB> lam2bb_;
@@ -297,28 +302,36 @@ private:
 
     // Case groups of emit_bb_impl, split so one recursion level only pays the frame of the group it hits.
     MIM_NOINLINE std::string emit_lit(const Def*);
-    MIM_NOINLINE std::string emit_tuple(BB&, const std::string& name, const Def* tuple);
+    MIM_NOINLINE std::string emit_tuple(BB&, std::string_view name, const Def* tuple);
     /// The typed GEP operands of @p index; a multi-index yields one per axis.
-    MIM_NOINLINE std::string emit_gep_index(BB&, const std::string& name, const Def* index);
+    MIM_NOINLINE std::string emit_gep_index(BB&, std::string_view name, const Def* index);
     /// Allocates the stack slot @p slot of @p type in the entry block, so that a loop does not allocate it again.
     /// A non-zero @p align overrides the ABI alignment of @p type.
-    void entry_alloca(const std::string& slot, const std::string& type, nat_t align = 0) {
+    void entry_alloca(std::string_view slot, std::string_view type, nat_t align = 0) {
         auto& os = lam2bb_[root()].body().emplace_front();
         std::print(os, "{} = alloca {}", slot, type);
         if (align != 0) std::print(os, ", align {}", align);
     }
     /// Stores the tuple @p v of type @p t in `name.alloca` and points `name.gep` at its element @p index.
-    void emit_slot_gep(BB&, const std::string& name, const std::string& t, const std::string& v, const Def* index);
-    MIM_NOINLINE std::optional<std::string> emit_builtin(BB&, const std::string& name, const Def*);
-    MIM_NOINLINE std::optional<std::string> emit_core(BB&, const std::string& name, const Def*);
-    MIM_NOINLINE std::optional<std::string> emit_mem(BB&, const std::string& name, const Def*);
-    MIM_NOINLINE std::optional<std::string> emit_math(BB&, const std::string& name, const Def*);
-    MIM_NOINLINE std::optional<std::string> emit_vec(BB&, const std::string& name, const Def*);
+    void emit_slot_gep(BB&, std::string_view name, std::string_view t, std::string_view v, const Def* index);
+    MIM_NOINLINE std::optional<std::string> emit_builtin(BB&, std::string_view name, const Def*);
+    MIM_NOINLINE std::optional<std::string> emit_core(BB&, std::string_view name, const Def*);
+    MIM_NOINLINE std::optional<std::string> emit_mem(BB&, std::string_view name, const Def*);
+    MIM_NOINLINE std::optional<std::string> emit_math(BB&, std::string_view name, const Def*);
+    MIM_NOINLINE std::optional<std::string> emit_vec(BB&, std::string_view name, const Def*);
 
+    /// The core.sat @p id, signed if @p sign, of @p a and @p b of the (vector) type @p t.
+    std::string emit_sat(BB&,
+                         std::string_view name,
+                         core::sat id,
+                         bool sign,
+                         std::string_view t,
+                         std::string_view a,
+                         std::string_view b);
     /// An `extractelement`/`insertelement` lane index; LLVM wants a plain `i32`, not the `Idx` carrier.
-    std::string emit_simd_index(BB&, const std::string& name, const Def* index);
+    std::string emit_simd_index(BB&, std::string_view name, const Def* index);
     /// Converts the value @p v of @p type into its value (@p simd) or memory (`!simd`) representation.
-    std::string repack(BB&, const std::string& name, const Def* type, const std::string& v, bool simd);
+    std::string repack(BB&, std::string_view name, const Def* type, std::string_view v, bool simd);
     const Def* find_common_simd_src(const App*) const;
 
     decltype(&mim_ll_convert) convert_             = nullptr;
@@ -345,7 +358,7 @@ inline static std::optional<std::pair<nat_t, const Def*>> is_simd(const Def* typ
     if (auto arr = type->isa<Arr>(); arr && !arr->shape().is_fused()) {
         // LLVM rounds a vector's store size up to a power of two, so only then does `<n x T>` occupy the
         // `n * sizeof(T)` bytes that `mem`'s size arithmetic assumes.
-        if (auto l = Lit::isa(arr->arity()); l && std::has_single_bit(*l)) {
+        if (auto l = Lit::isa(arr->arity()); l && fe::has_single_bit(*l)) {
             if (arr->body()->isa<Nat>() || Idx::isa(arr->body()) || Axm::isa<math::F>(arr->body()))
                 return std::pair{*l, arr->body()};
         }
@@ -454,12 +467,11 @@ inline void Emitter::start() {
 inline void Emitter::visit(const Nest& nest) {
     if (!root()->is_set()) return emit_imported(root());
 
-    schedule_        = Scheduler::schedule(nest); // cached; finalize needs the very same schedule
-    const auto& muts = schedule_;
+    pre_order_ = nest.pre_order(); // cached; finalize needs the very same schedule
 
     // make sure that we don't need to rehash later on
-    for (auto mut : muts)
-        if (auto lam = mut->isa<Lam>()) lam2bb_.try_emplace(lam, BB());
+    for (auto lam : schedule())
+        lam2bb_.try_emplace(lam, BB());
     auto old_size = lam2bb_.size();
 
     if (!root()->ret_var())
@@ -470,16 +482,14 @@ inline void Emitter::visit(const Nest& nest) {
     Scheduler new_scheduler(nest);
     swap(scheduler_, new_scheduler);
 
-    for (auto mut : muts) {
-        if (auto lam = mut->isa<Lam>()) {
-            curr_lam_ = lam;
-            if (lam != root() && !Lam::isa_basicblock(lam))
-                lam->blame(MIM_LL_BE "neither the entry nor a basic block of `{}`; it needs a phase that "
-                                     "removes higher-order functions first",
-                           root())
-                    .bail();
-            emit_epilogue(lam);
-        }
+    for (auto lam : schedule()) {
+        curr_lam_ = lam;
+        if (lam != root() && !Lam::isa_basicblock(lam))
+            lam->blame(MIM_LL_BE "neither the entry nor a basic block of `{}`; it needs a phase that "
+                                 "removes higher-order functions first",
+                       root())
+                .bail();
+        emit_epilogue(lam);
     }
 
     finalize();

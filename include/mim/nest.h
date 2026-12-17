@@ -2,28 +2,23 @@
 
 #include <map>
 #include <memory>
-#include <optional>
 #include <ranges>
+#include <set>
 #include <stack>
 
 #include "mim/def.h"
 
 namespace mim {
 
-namespace detail {
-/// Like GIDLt, but the *nesting virtual root* is represented as a `nullptr` Def%, which must sort first.
-struct NullSafeDefGIDLt {
-    constexpr bool operator()(const Def* a, const Def* b) const noexcept {
-        return (a ? a->gid() : 0) < (b ? b->gid() : 0);
-    }
-};
-} // namespace detail
-
 /// Builds a nesting tree for all mutables/binders.
-/// The constructor also computes sibling dependencies, SCCs, loop depths, and dominance.
+/// Nest::Place::Early puts each mutable directly below the innermost binder of its free variables.
+/// Nest::Place::Late puts it at the least common ancestor of its users, so a mutable sinks into its only user.
+/// The constructor also computes sibling dependencies, SCCs, and loop depths.
 /// A Nest is immutable afterwards.
 class Nest {
 public:
+    enum class Place : bool { Early, Late };
+
     class Node {
     public:
         /// @name Getters
@@ -31,9 +26,6 @@ public:
         std::string name() const { return mut() ? mut()->unique_name() : std::string("virtual"); }
         const Nest& nest() const { return nest_; }
         const Node* inest() const { return inest_; } ///< Immediate nester/parent of this Node.
-        /// [Immediate Dominator](https://en.wikipedia.org/wiki/Dominator_(graph_theory)) for children in connected
-        /// components; used for late code placement in [Nest::lca].
-        const Node* idom() const { return idom_; }
         bool is_root() const { return inest_ == nullptr; }
         /// The *mutable* capsulated in this Node or `nullptr`, if it's a *virtual root* comprising several Node%s.
         Def* mut() const {
@@ -42,6 +34,8 @@ public:
         }
         uint32_t level() const { return level_; }
         uint32_t loop_depth() const { return loop_depth_; }
+        /// Is this Node inside the loop that @p header heads? Nest::Place::Late only.
+        bool in_loop(const Node* header) const;
         /// Stable id for deterministic hashing/ordering: the underlying mut's gid, or `0` for the (unique) virtual
         /// root.
         uint32_t gid() const { return mut_ ? mut_->gid() : 0; }
@@ -74,7 +68,7 @@ public:
         private:
             auto mut_nodes() { return mut2node_ | std::views::values; }
 
-            MutMap<Node*> mut2node_;
+            std::map<Def*, Node*, GIDLt<Def*>> mut2node_;
 
             friend class Nest;
         };
@@ -103,7 +97,7 @@ public:
             ///@}
 
         private:
-            GIDSet<Node*> nodes_;
+            std::set<Node*, GIDLt<Node*>> nodes_;
 
             friend class Nest;
         };
@@ -122,7 +116,7 @@ public:
         ///@}
 
         /// Strongly Connected Component.
-        using SCC = GIDSet<const Node*>;
+        using SCC = std::set<const Node*, GIDLt<const Node*>>;
         /// @name SCCs
         /// [SCCs](https://en.wikipedia.org/wiki/Strongly_connected_component) for all children dependencies.
         /// @note The Nest::root() cannot be is_mutually_recursive() by definition.
@@ -136,6 +130,9 @@ public:
             assert(!is_root());
             return *scc_;
         }
+        /// The SCCs of the children() in topological order: an SCC comes before the ones it depends on.
+        auto topo() const { return rev_topo_ | std::views::reverse; }
+        const auto& rev_topo() const { return rev_topo_; }
         ///@}
 
     private:
@@ -162,12 +159,9 @@ public:
         SiblDeps sibl_deps_;
         SiblDeps sibl_rev_deps_;
         Children children_;
-        std::deque<std::unique_ptr<SCC>> topo_;
+        fe::Vector<std::unique_ptr<SCC>> rev_topo_;
         const SCC* scc_   = nullptr;
-        const Node* idom_ = nullptr;
-        // Nodes higher up in dominator tree within same sibling layer have higher postorder numbers.
-        // This property is used to efficiently find the correct node for late code placement via [Nest::lca].
-        std::optional<size_t> postorder_number_ = std::nullopt;
+        const Node* loop_ = nullptr; ///< Header of the innermost loop; one of an irreducible loop's sibling headers.
 
         // Tarjan's bookkeeping.
         static constexpr uint32_t Unvisited = uint32_t(-1);
@@ -180,10 +174,10 @@ public:
 
     /// @name Constructors
     ///@{
-    Nest(Def* root);
+    Nest(Def* root, Place);
     /// *Virtual root* with @p muts as children; @p transitive also adds the closed mutables they reach.
-    Nest(World&, fe::View<Def*> muts, bool transitive = false);
-    Nest(World&); ///< *Virtual root* with all World::externals as children.
+    Nest(World&, fe::View<Def*> muts, bool transitive, Place);
+    Nest(World&, Place); ///< *Virtual root* with all World::externals as children.
     Nest(const Nest&)     = delete;
     Nest(Nest&&)          = delete;
     Nest& operator=(Nest) = delete;
@@ -192,6 +186,7 @@ public:
     /// @name Getters
     ///@{
     World& world() const { return world_; }
+    Place place() const { return place_; }
     const Node* root() const { return root_; }
     Vars vars() const { return vars_; } ///< All Var%s occurring in this Nest.
     bool contains(const Def* def) const { return def->has_free_vars_in(vars()); }
@@ -209,6 +204,8 @@ public:
     /// The innermost Node binding a free Var of @p def, or the root() if there is none.
     /// For a mutable in this Nest, that is its Node::inest.
     const Node* inest(const Def* def) const { return innermost(def); }
+    /// The Node%s top-down: a Node before its children, siblings in Node::topo order.
+    fe::Vector<const Node*> pre_order() const;
     ///@}
 
     /// @name Iterators
@@ -235,17 +232,27 @@ private:
 
     Node* innermost(const Def*) const;
     Node* innermost(Node*, Vars) const;
-    void analyze();
-    void populate(bool transitive);
+    using Users = GIDMap<Node*, fe::Vector<Node*>>;
+
+    void analyze(const Users&);
+    Users populate(bool transitive);
+    Users sink(fe::View<Node*> entries);
+    void post_order(Node*, GIDSet<Node*>& done, fe::Vector<Node*>& post, Users&);
+    void pre_order(const Node*, fe::Vector<const Node*>&) const;
     Node* make_node(Def*, Node* inest = nullptr);
     void calc_sibl_deps(Node*, fe::Vector<Node*>& path);
     void calc_SCCs(Node*);
-    void number(Node*, size_t&);
-    void calc_dominance(Node*);
-    void sibl_post_order(Node*, ankerl::unordered_dense::set<const Node*>&, fe::Vector<Node*>&);
+    void calc_loops(const Users&);
+
+    struct NullSafeDefGIDLt {
+        constexpr bool operator()(const Def* a, const Def* b) const noexcept {
+            return (a ? a->gid() : 0) < (b ? b->gid() : 0);
+        }
+    };
 
     World& world_;
-    std::map<Def*, std::unique_ptr<Node>, detail::NullSafeDefGIDLt> mut2node_;
+    Place place_;
+    std::map<Def*, std::unique_ptr<Node>, NullSafeDefGIDLt> mut2node_;
     Vars vars_;
     Node* root_;
 };

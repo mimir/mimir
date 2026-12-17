@@ -1,16 +1,20 @@
 add_mim_plugin(mach
     SOURCES
+        close.cpp
         color.cpp
         constrain.cpp
         emit.cpp
         gen.cpp
         isel.cpp
+        layout.cpp
+        abi.cpp
         legalize.cpp
-        libm.cpp
+        libcall.cpp
         live.cpp
         liveness.cpp
         mach.cpp
         normalizers.cpp
+        peephole.cpp
         schedule.cpp
         spilling.cpp
         subst.cpp

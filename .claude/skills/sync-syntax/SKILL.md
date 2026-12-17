@@ -136,15 +136,15 @@ cmake --build build --target docs            # langref + mim.js land in the doxy
 cd ../tree-sitter-mim
 tree-sitter generate && tree-sitter test
 tree-sitter parse -q $(find ../mimir/lit ../mimir/src/mim/plug -name '*.mim')
-# expected: only lit/error/{char_lit,insert_no_index,missing_name,path_member,
-#           unanchored_delim,unterminated_string,where_semicolon}.mim report an ERROR
+# expected: only lit/error/{char_lit,insert_no_index,missing_name,parse_decl_recovery,
+#           path_member,unanchored_delim,unterminated_string,where_semicolon}.mim report an ERROR
 ```
 
 ```sh
 cd ../tree-sitter-mim-vscode
 npm install && npm run build       # tsc + webpack + prettier + eslint; `prebuild` stages web-tree-sitter.wasm into dist/
 npx vsce package --no-dependencies # prepublish reruns the build and generate_wasm.sh (both grammars at ABI 15)
-git -C tree-sitter-mim checkout -- .   # generate_wasm.sh leaves the submodule dirty
+git submodule foreach -q git checkout -- .   # generate_wasm.sh leaves both submodules dirty
 ```
 
 `src/extension.ts` rewrites Neovim's `#lua-match?`/`#not-lua-match?` into `#match?` before compiling `highlights.scm`; web-tree-sitter silently ignores unknown predicates, which would turn every identifier into `@type` and `@constant`.

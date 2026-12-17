@@ -2,9 +2,9 @@
 
 namespace mim {
 
-std::pair<const Def*, const Def*> DS2CPS::rewrite_ops(Lam* old_lam, Lam* new_lam) {
+std::array<const Def*, 2> DS2CPS::rewrite_filter_body(Lam* old_lam, Lam* new_lam) {
     auto scope          = Scope(*this, Lam::isa_cn(new_lam));
-    auto [filter, body] = RWPhase::rewrite_ops(old_lam, new_lam);
+    auto [filter, body] = RWPhase::rewrite_filter_body(old_lam, new_lam);
     return {filter, wire(scope.base(), body)};
 }
 

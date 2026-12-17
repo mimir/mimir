@@ -1,0 +1,26 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim %s -p x86 -X x86:o=%t.s
+// RUN: %FileCheck %s < %t.s
+plugin core;
+plugin mem;
+plugin math;
+
+/// `i + 1` only goes to the loop header, which is no node, so isel prices its conversion into a register.
+extern con sum (m: mem.M 0, n: Nat, p q r: mem.Ptr0 «n; math.F32», return: Cn mem.M 0) =
+    head (m, 0) where
+        con head (m: mem.M 0, i: Nat) =
+            (exit, body)#(core.ncmp.l (i, n)) m where
+                con body (m: mem.M 0) =
+                    let j      = core.bitcast (Idx n) i;
+                    let (m, x) = mem.load (m, mem.lea (p, j));
+                    let (m, y) = mem.load (m, mem.lea (q, j));
+                    let m      = mem.store (m, mem.lea (r, j), math.arith.add 0 (x, y));
+                    head (m, core.nat.add (i, 1));
+                con exit (m: mem.M 0) =
+                    return m;
+            end;
+    end;
+
+// CHECK: movss {{.*}}, (%{{[a-z0-9]+}},[[I:%[a-z0-9]+]],4)
+// CHECK-NEXT: incq [[I]]
+// CHECK-NOT: leaq 1(

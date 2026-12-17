@@ -2,6 +2,9 @@
 // RUN: %mim -p opt %s -p ll
 // RUN: clang++ -std=c++23 %S/fc_aux.cpp %{s:stem}.ll -o %t -Wno-override-module
 // RUN: %t
+// RUN: %if x86_64-linux %{ %mim -p opt %s -p x86 -X x86:o=%t.s %}
+// RUN: %if x86_64-linux %{ clang++ -std=c++23 %S/fc_aux.cpp %t.s -o %t.x86 %}
+// RUN: %if x86_64-linux %{ %t.x86 %}
 
 // Executable fc/linear layers `relu(x · Wᵀ + b)` with the weight stored torch-style
 // «c_out, c_in; F32», driven by fc_aux.cpp against a scalar reference.

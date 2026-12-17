@@ -223,7 +223,7 @@ const Def* Rewriter::rewrite_imm_Axm(const Axm* a) {
 
 const Def* Rewriter::rewrite_imm_Extract(const Extract* ex) {
     auto new_index = rewrite(ex->index());
-    if (auto index = Lit::isa(new_index)) {
+    if (auto index = Lit::isa<size_t>(new_index)) {
         if (auto tuple = ex->tuple()->isa<Tuple>()) return rewrite(tuple->op(*index));
         if (auto pack = ex->tuple()->isa_imm<Pack>(); pack && pack->arity()->is_closed()) return rewrite(pack->body());
     }
@@ -233,8 +233,9 @@ const Def* Rewriter::rewrite_imm_Extract(const Extract* ex) {
 }
 
 const Def* Rewriter::rewrite_mut_Hole(Hole* hole) {
-    auto [last, op] = hole->find();
-    return op ? rewrite(op) : rewrite_stub(last, world().mut_hole(rewrite(last->type())));
+    auto def = hole->repr();
+    if (auto last = Hole::isa_unset(def)) return rewrite_stub(last, world().mut_hole(rewrite(last->type())));
+    return rewrite(def);
 }
 
 #endif
@@ -253,8 +254,8 @@ const Def* Rewriter::rewrite_mut_Seq(Seq* seq) {
     if (l && *l == 0) return world().prod(seq->is_intro());
 
     if (auto var = seq->has_var(); var && l && *l < world().flags().scalarize_threshold) {
-        auto new_ops = fe::Vector<const Def*, 32>(*l);
-        for (size_t i = 0, e = *l; i != e; ++i) {
+        auto new_ops = fe::Vector<const Def*, 32>(size_t(*l));
+        for (size_t i = 0, e = size_t(*l); i != e; ++i) {
             auto _ = scoped(Vars(var));
             map(var, world().lit_idx(e, i));
             new_ops[i] = rewrite(seq->body());
@@ -290,7 +291,7 @@ const Def* Rewriter::rewrite_stub(Def* old_mut, Def* new_mut, fe::View<size_t> n
 
 const Def* Rewriter::seal(Def* old_mut, Def* new_mut) {
     // A stub that something already captured must stay, or the capture and its users disagree on which Def it is.
-    if (new_mut->users().empty() && new_mut->is_immutabilizable())
+    if (new_mut->users().empty() && !new_mut->isa<Lam>() && new_mut->is_immutabilizable())
         if (auto new_imm = new_mut->immutabilize()) return map(old_mut, new_imm);
     return new_mut;
 }
@@ -329,11 +330,7 @@ const Def* Zonker::lookup(const Def* old_def) {
 }
 
 const Def* Zonker::rewrite(const Def* def) {
-    if (auto hole = def->isa_mut<Hole>()) {
-        auto [last, op] = hole->find();
-        def             = op ? op : last;
-    }
-
+    def = Hole::find(def);
     return def->needs_zonk() ? Rewriter::rewrite(def) : def;
 }
 

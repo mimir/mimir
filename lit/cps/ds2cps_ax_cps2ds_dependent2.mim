@@ -7,7 +7,7 @@ plugin mem;
 
 lam f(n w: Nat): Fn Idx n → Idx n =
     fn (a: Idx n): Idx n =
-        let b = core.conv.u n 42I32;
+        let b = core.conv.u 0 n 42I32;
         let c = core.wrap.add w (a, b);
         return c;
 

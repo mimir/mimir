@@ -1,0 +1,70 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: %FileCheck %s < %t.s
+// RUN: clang %t.s -o %t
+// RUN: %t ; test $? -eq 43
+// RUN: %t 1 ; test $? -eq 195
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+plugin x86;
+
+use math.ops.none;
+
+let add = math.arith.add math.mode.none;
+let sub = math.arith.sub math.mode.none;
+let mul = math.arith.mul math.mode.none;
+let div = math.arith.div math.mode.none;
+
+extern fun g (m: mem.M 0, x: math.F32): [mem.M 0, math.F32] = return (m, x + x);
+
+/// The loaded vectors are live across the call to `g`, which clobbers every XMM register, so they go to 16-byte spill slots.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x      = math.conv.s2f math.f32 argc;
+    let y      = math.conv.s2f math.f64 argc;
+    ret (m, p) = mem.mslot («4; math.F32», 0) $ (m, 16);
+    ret (m, q) = mem.mslot («4; math.F32», 0) $ (m, 16);
+    ret (m, r) = mem.mslot («2; math.F64», 0) $ (m, 16);
+    ret (m, s) = mem.mslot («2; math.F64», 0) $ (m, 16);
+    let m      = mem.store (m, mem.lea (p, 0_4), x);
+    let m      = mem.store (m, mem.lea (p, 1_4), x * 2.0:math.F32);
+    let m      = mem.store (m, mem.lea (p, 2_4), x * 3.0:math.F32);
+    let m      = mem.store (m, mem.lea (p, 3_4), x * 4.0:math.F32);
+    let m      = mem.store (m, mem.lea (q, 0_4), x + x);
+    let m      = mem.store (m, mem.lea (q, 1_4), x + x);
+    let m      = mem.store (m, mem.lea (q, 2_4), x + x);
+    let m      = mem.store (m, mem.lea (q, 3_4), x + x);
+    let m      = mem.store (m, mem.lea (r, 0_2), y);
+    let m      = mem.store (m, mem.lea (r, 1_2), y * 3.0:math.F64);
+    let m      = mem.store (m, mem.lea (s, 0_2), y * 4.0:math.F64);
+    let m      = mem.store (m, mem.lea (s, 1_2), y * 4.0:math.F64);
+    let (m, a) = mem.load (m, p);
+    let (m, b) = mem.load (m, q);
+    let c      = vec.zip sub (vec.zip mul (vec.zip add (a, b), b), vec.zip div (a, b));
+    let (m, d) = mem.load (m, r);
+    let (m, e) = mem.load (m, s);
+    let f      = vec.zip sub (vec.zip mul (d, e), vec.zip sub (e, d));
+    ret (m, z) = g $ (m, x);
+    let m      = mem.store (m, p, c);
+    let m      = mem.store (m, r, f);
+    let (m, c0) = mem.load (m, mem.lea (p, 0_4));
+    let (m, c1) = mem.load (m, mem.lea (p, 1_4));
+    let (m, c2) = mem.load (m, mem.lea (p, 2_4));
+    let (m, c3) = mem.load (m, mem.lea (p, 3_4));
+    let (m, f0) = mem.load (m, mem.lea (r, 0_2));
+    let (m, f1) = mem.load (m, mem.lea (r, 1_2));
+    let sf      = math.conv.f2s i32 (c0 + c1 + c2 + c3 + z - z);
+    let sd      = math.conv.f2s i32 (f0 + f1);
+    return (m, core.wrap.add 0 (sf, sd));
+
+// CHECK-DAG: movups ({{%[a-z0-9]+}}), %xmm{{[0-9]+}}
+// CHECK-DAG: addps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: mulps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: divps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: subps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: mulpd %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: subpd %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK-DAG: movaps %xmm{{[0-9]+}}, {{[0-9]*}}(%rsp)
+// CHECK-DAG: movaps {{[0-9]*}}(%rsp), %xmm{{[0-9]+}}
+// CHECK-DAG: movups %xmm{{[0-9]+}}, ({{%[a-z0-9]+}})

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <string_view>
 
 #include <fe/log.h>
 #include <fe/sys.h>
@@ -10,6 +11,7 @@
 #include <mim/lam.h>
 
 #include <mim/plug/core/core.h>
+#include <mim/plug/core/phase/guard_div.h>
 #include <mim/plug/gpu/gpu.h>
 #include <mim/plug/mem/mem.h>
 
@@ -50,7 +52,7 @@ private:
     static constexpr std::string_view kernel_name_prefix = "@.kname.";
     static constexpr std::string_view session_name_      = "@.mimir_gpu_session";
 
-    void emit_cu_error_handling(ll::BB&, const std::string&);
+    void emit_cu_error_handling(ll::BB&, std::string_view);
     /// Creates a context of its own, or retains the device's primary one if @p primary.
     void emit_gpu_setup(ll::BB&, const std::string& name, bool primary = false);
     void emit_gpu_teardown(ll::BB&, const std::string& name);
@@ -191,7 +193,7 @@ constexpr auto Cu_Stream_Create       = "cuStreamCreate";
 constexpr auto Cu_Stream_Destroy      = "cuStreamDestroy_v2";
 constexpr auto Cu_Stream_Sync         = "cuStreamSynchronize_ptsz";
 
-void HostEmitter::emit_cu_error_handling(ll::BB& bb, const std::string& cu_result) {
+void HostEmitter::emit_cu_error_handling(ll::BB& bb, std::string_view cu_result) {
     // Offload the CUresult check to the C runtime wrapper `mim_cu_check` (see rt/mim_cuda_rt.c)
     // instead of open-coding it here; showcases the C-runtime system on the nvptx backend.
     declare_rt("void @mim_cu_check(i32)");
@@ -543,7 +545,7 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
         if (auto smem_count = Lit::expect(m, "a shared-memory allocation count")) {
             if (smem_count != 1)
                 fe::throwf(MIM_NVPTX_BE "only one dynamic shared-memory allocation is allowed per kernel");
-            shared_mem_bytes = Lit::expect(world().call(core::trait::size, MT), "a shared-memory size");
+            shared_mem_bytes = Lit::expect<int>(world().call(core::trait::size, MT), "a shared-memory size");
         }
 
         emit_unsafe(mem);
@@ -722,6 +724,7 @@ std::optional<std::string> DeviceEmitter::isa_targetspecific_intrinsic(ll::BB& b
 }
 
 void emit_host(World& world, std::ostream& ostream, std::optional<std::string> device_fatbin_file, ll::Emitter::Rt rt) {
+    core::phase::GuardDiv(world).run();
     HostEmitter emitter(world, ostream, device_fatbin_file);
     emitter.rt_mode(rt);
     // Same one-liner the `ll` backend uses; each backend just names its own runtime module.
@@ -730,6 +733,7 @@ void emit_host(World& world, std::ostream& ostream, std::optional<std::string> d
 }
 
 DeviceEmitFlags emit_device(World& world, std::ostream& ostream) {
+    core::phase::GuardDiv(world).run();
     DeviceEmitter emitter(world, ostream);
     emitter.run();
 

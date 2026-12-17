@@ -26,8 +26,8 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.
     // s = argc / 3 + argc % 3
     return (m, r1 + r2);
 
-// CHECK-DAG: core.div.udiv
-// CHECK-DAG: core.div.urem
+// CHECK-DAG: core.divnz.udiv
+// CHECK-DAG: core.divnz.urem
 // The affine index algebra must be gone after lowering.
 // CHECK-NOT: affine.semiop
 // CHECK-NOT: affine.map

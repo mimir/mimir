@@ -86,6 +86,12 @@
     case Tag::C_RULE:   \
     case Tag::C_LAM
 
+#define C_MOD           \
+              K_priv:   \
+    case Tag::K_pub:    \
+    case Tag::K_extern: \
+    case Tag::K_anx
+
 /// Direct-style binders; all other binders are CPS.
 #define C_DS        \
               T_lm: \

@@ -22,7 +22,7 @@ const Def* do_reify(const Def* def) {
 void debug_print(const Def* lvl, const Def* def) {
     auto& world = def->world();
     auto level  = fe::Log::Level::Debug;
-    if (auto l = Lit::isa(lvl)) {
+    if (auto l = Lit::isa<int>(lvl)) {
         level = std::to_underlying(fe::Log::Level::Error) <= int(*l)
                      && int(*l) <= std::to_underlying(fe::Log::Level::Debug)
                   ? static_cast<fe::Log::Level>(*l)
@@ -50,7 +50,7 @@ const Def* normalize_dbg(const Def*, const Def*, const Def* arg) {
 const Def* normalize_reify(const Def*, const Def*, const Def* arg) { return do_reify(arg); }
 
 const Def* normalize_reflect(const Def*, const Def*, const Def* arg) {
-    if (auto l = Lit::isa(arg)) return reinterpret_cast<const Def*>(*l);
+    if (auto l = Lit::isa<uintptr_t>(arg)) return reinterpret_cast<const Def*>(*l);
     return {};
 }
 

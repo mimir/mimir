@@ -35,7 +35,25 @@ end
 /// [Combines](https://en.wikipedia.org/wiki/Zipping_(computer_science)) multiple vectors element-wise using the provided function.
 /// Given `ni` vectors of length `n`, and a function `f` that takes one element from each vector, `vec.zip` produces a new vector of length `n` where each element is the result of applying `f`.
 ///
-axm zip: {ni n: Nat} → {Is: «ni; *», R: *} → [f: «i: ni; Is#i» → R] → [«i: ni; «n; Is#i»»] → «n; R», normalize_zip;
+/// `vec.mzip f mask vs` is the same in the lanes where `mask` holds; the other lanes are undefined, so a backend may compute them anyway, as `f` is pure.
+/// `vec.zip f vs` is `vec.mzip f ‹n; tt› vs`.
+///
+axm mzip: {ni n: Nat} → {Is: «ni; *», R: *} → [f: «i: ni; Is#i» → R] → [mask: «n; Bool»] → [«i: ni; «n; Is#i»»] → «n; R», normalize_zip;
+anx lam zip {ni n: Nat} {Is: «ni; *», R: *} (f: «i: ni; Is#i» → R) (vs: «i: ni; «n; Is#i»»): «n; R» = mzip f ‹n; tt› vs;
+///
+/// ### select
+///
+/// `vec.select (c, x, y)` is `(x#i, y#i)#(c#i)` in each lane `i`, i.e. `y` where `c` holds.
+///
+axm select: {n: Nat} → {T: *} → [«n; Bool», «n; T», «n; T»] → «n; T», normalize_select;
+///
+/// ### bits / unbits
+///
+/// `vec.bits s v` packs the lanes of `v` into an `Idx s`, lane `i` as bit `i`, modulo `s`.
+/// `vec.unbits n x` is the `n` lanes of the bits of `x`.
+///
+axm bits: [s: Nat] → {n: Nat} → «n; Bool» → Idx s, normalize_bits;
+axm unbits: [n: Nat] → {s: Nat} → Idx s → «n; Bool», normalize_unbits;
 ///
 /// ## Scanning
 ///

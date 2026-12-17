@@ -27,7 +27,7 @@ bool ClosConvPrep::analyze() {
         if (auto lam = def->isa_mut<Lam>(); lam && Pi::isa_returning(lam)) {
             lam2fscope_[lam] = lam;
             log().d("scope: {} → {}", lam, lam);
-            auto nest = Nest(lam);
+            auto nest = Nest(lam, Nest::Place::Early);
             for (auto mut : nest.muts())
                 if (auto bb_lam = Lam::isa_mut_basicblock(mut)) {
                     log().d("scope: {} → {}", bb_lam, lam);

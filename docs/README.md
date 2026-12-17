@@ -26,6 +26,7 @@ MimIR provides:
 - **Extensible plugins** for domain-specific axioms, types, normalizers, and code generation
 - [**SSA**](https://en.wikipedia.org/wiki/Static_single-assignment_form) **without dominance**: a scopeless IR for higher-order programs based on free-variable nesting
 - A [**sea-of-nodes**](https://github.com/SeaOfNodes) style IR with on-the-fly normalization, type checking, and [partial evaluation](https://en.wikipedia.org/wiki/Partial_evaluation)
+- **High-performance output** through [LLVM](@ref ll) and MimIR's own native [x86](@ref x86) and [ARM](@ref arm) backends
 
 MimIR is well suited for [DSL](https://en.wikipedia.org/wiki/Domain-specific_language) compilers, tensor compilers, [automatic differentiation](https://en.wikipedia.org/wiki/Automatic_differentiation), [regex](https://en.wikipedia.org/wiki/Regular_expression) engines, and other systems that need high-performance code from high-level abstractions.
 

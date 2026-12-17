@@ -68,7 +68,7 @@ TEST_CASE("Nom: instances of a generic nom") {
     };
 
     auto pi = mk(1);
-    CHECK(pi->reduce(w.type_nat()) == w.nom(1, w.type_nat()));
+    CHECK(pi->reduce_codom(w.type_nat()) == w.nom(1, w.type_nat()));
     CHECK(Check::alpha(pi, mk(1)));
     CHECK(!Check::alpha(pi, mk(2)));
     CHECK(!Check::alpha(w.nom(1, w.type_nat()), w.nom(1, w.type_bool())));

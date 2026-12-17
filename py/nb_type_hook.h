@@ -39,4 +39,31 @@ struct type_hook<mim::Def> {
     }
 };
 
+/// Converts a fe::u128 - the type of mim::flags_t and mim::nat_t - from and to a Python `int`.
+/// nanobind only knows integers of up to 64 bits, and fe::u128 may even be the class fe::UInt128.
+template<>
+struct type_caster<fe::u128> {
+    NB_TYPE_CASTER(fe::u128, const_name("int"))
+
+    bool from_python(handle src, uint8_t, cleanup_list*) noexcept {
+        if (!PyLong_Check(src.ptr())) return false;
+        auto hi = steal(PyNumber_Rshift(src.ptr(), steal(PyLong_FromLong(64)).ptr()));
+        auto h  = hi.is_valid() ? PyLong_AsUnsignedLongLong(hi.ptr()) : 0; // rejects a negative or too large `src`
+        if (PyErr_Occurred()) {
+            PyErr_Clear();
+            return false;
+        }
+        value = fe::make_u128(h, PyLong_AsUnsignedLongLongMask(src.ptr()));
+        return true;
+    }
+
+    static handle from_cpp(fe::u128 v, rv_policy, cleanup_list*) noexcept {
+        auto hi   = steal(PyLong_FromUnsignedLongLong(uint64_t(v >> 64)));
+        auto lo   = steal(PyLong_FromUnsignedLongLong(uint64_t(v)));
+        auto bits = steal(PyLong_FromLong(64));
+        auto sh   = steal(PyNumber_Lshift(hi.ptr(), bits.ptr()));
+        return PyNumber_Or(sh.ptr(), lo.ptr());
+    }
+};
+
 } // namespace nanobind::detail

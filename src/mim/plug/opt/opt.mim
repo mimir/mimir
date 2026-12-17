@@ -22,10 +22,11 @@ extern lam _default_compile (): compile.Phase =
     let optimize =
         // fixed-point iteration off by default; enable with `-X compile:aggr`
         compile.phases (compile.aggr ff) (
-            compile.scalarize,
+            mem.scalarize,
             compile.phases tt (
                 compile.beta_red,
                 compile.eta_conv,
+                mem.sink_args,
             ),
             mem.heap2stack,
             mem.seo,
@@ -68,7 +69,7 @@ extern lam _default_compile (): compile.Phase =
         // clos conv
         let clos_opt_phases =
             compile.phases ff (
-                compile.scalarize,
+                mem.scalarize,
                 compile.named "clos.branch_clos",
                 mem.seo,
             );
@@ -97,9 +98,11 @@ extern lam _default_compile (): compile.Phase =
         // prepare codegen
         optimize,
         compile.dispatch_normalize,
-        compile.ret_wrap,
+        compile.cond "ll" compile.ret_wrap,
+        compile.cond "nvptx" compile.ret_wrap,
         mem.free_locals,
         mem.alloc2malloc_repl,
+        mem.hoist_slots,
         compile.named "refly.remove_dbg_repl",
         compile.named "gpu.check_addr_spaces_repl",
 
@@ -107,28 +110,39 @@ extern lam _default_compile (): compile.Phase =
         compile.named "ll.emit",
         compile.named "nvptx.emit",
 
+        let native_prologue =
+            compile.phases ff (
+                compile.named "ll.drop_hints",
+                compile.named "mach.libcall",
+                mem.add_mem,
+                core.legalize_dyn_idx,
+                compile.named "mach.legalize",
+                compile.phases tt mem.scalarize,
+                compile.named "mach.abi",
+            );
+
         // x86
-        compile.cond "x86" (compile.named "ll.drop_hints"),
-        compile.cond "x86" (compile.named "mach.libm"),
-        compile.cond "x86" mem.add_mem,
-        compile.cond "x86" core.legalize_dyn_idx,
-        compile.cond "x86" (compile.named "mach.legalize"),
-        compile.named "x86.isel",
-        compile.cond "x86" (compile.named "mach.schedule"),
-        compile.cond "x86" (compile.named "mach.spilling"),
-        compile.cond "x86" (compile.named "mach.constrain"),
-        compile.cond "x86" (compile.named "mach.color"),
-        compile.named "x86.emit",
+        compile.cond "x86" (
+            compile.phases ff (
+                native_prologue,
+                compile.named "x86.isel",
+                compile.named "mach.schedule",
+                compile.named "mach.close",
+                compile.named "mach.regalloc",
+                compile.named "mach.peephole",
+                compile.named "x86.emit",
+            )
+        ),
 
         // arm
-        compile.cond "arm" (compile.named "ll.drop_hints"),
-        compile.cond "arm" (compile.named "mach.libm"),
-        compile.cond "arm" mem.add_mem,
-        compile.cond "arm" core.legalize_dyn_idx,
-        compile.cond "arm" (compile.named "mach.legalize"),
-        compile.named "arm.isel",
-        compile.cond "arm" (compile.named "mach.schedule"),
-        compile.cond "arm" (compile.named "mach.spilling"),
-        compile.cond "arm" (compile.named "mach.color"),
-        compile.named "arm.emit",
+        compile.cond "arm" (
+            compile.phases ff (
+                native_prologue,
+                compile.named "arm.isel",
+                compile.named "mach.schedule",
+                compile.named "mach.close",
+                compile.named "mach.regalloc",
+                compile.named "arm.emit",
+            )
+        ),
     );

@@ -93,11 +93,20 @@ TEST_CASE("Annex") {
         CHECK(Annex::demangle(*Annex::mangle("test")) == "test");
         CHECK(Annex::demangle(*Annex::mangle("azAZ09_")) == "azAZ09_");
         CHECK(Annex::demangle(*Annex::mangle("01234567")) == "01234567");
-        CHECK_FALSE(Annex::mangle("012345678"));
+        CHECK(Annex::demangle(*Annex::mangle("0123456789abcdef")) == "0123456789abcdef");
+        CHECK_FALSE(Annex::mangle("0123456789abcdefg"));
         CHECK_FALSE(Annex::mangle("!"));
-        // Check whether lower 16 bits are properly ignored
-        CHECK(Annex::demangle(*Annex::mangle("test") | 0xFF_u64) == "test");
-        CHECK(Annex::demangle(*Annex::mangle("01234567") | 0xFF_u64) == "01234567");
+        // Check whether lower 32 bits are properly ignored
+        CHECK(Annex::demangle(*Annex::mangle("test") | 0xFFFF'FFFF_u64) == "test");
+        CHECK(Annex::demangle(*Annex::mangle("0123456789abcdef") | 0xFFFF'FFFF_u64) == "0123456789abcdef");
+    }
+
+    SUBCASE("fields") {
+        auto f = Annex::flags(*Annex::mangle("0123456789abcdef"), 0xABCD, 0x1234);
+        CHECK(Annex::flags2plugin(f) == *Annex::mangle("0123456789abcdef"));
+        CHECK(Annex::flags2tag(f) == 0xABCD);
+        CHECK(Annex::flags2sub(f) == 0x1234);
+        CHECK(Annex::flags2base(f) == Annex::flags(*Annex::mangle("0123456789abcdef"), 0xABCD));
     }
 }
 
@@ -107,7 +116,7 @@ TEST_CASE("core.trait.size") {
     World& w = driver.world();
     ast::load_plugin(w, "core");
 
-    auto size = [&w](u64 mod) { return Lit::as(op(core::trait::size, w.type_idx(mod))); };
+    auto size = [&w](nat_t mod) { return Lit::as(op(core::trait::size, w.type_idx(mod))); };
 
     CHECK(size(0x0000'0000'0000'00FF_n) == 1);
     CHECK(size(0x0000'0000'0000'0100_n) == 1);
@@ -122,7 +131,8 @@ TEST_CASE("core.trait.size") {
     CHECK(size(0x0000'0001'0000'0001_n) == 8);
 
     CHECK(size(0xFFFF'FFFF'FFFF'FFFF_n) == 8);
-    CHECK(size(0x0000'0000'0000'0000_n) == 8);
+    CHECK(size(0x1'0000'0000'0000'0000_u128) == 8);
+    CHECK(size(0x1'0000'0000'0000'0001_u128) == 16);
 }
 
 static const Def* normalize_test_curry(const Def* type, const Def* callee, const Def* arg) {
@@ -264,20 +274,20 @@ TEST_CASE("Check: alpha") {
         check(lyy, l_1, false, false);
 
         check(lzx, lzx, true, true);
-        check(lzx, lwy, true, false);
+        check(lzx, lwy, false, false);
         check(lzx, l_x, true, true);
-        check(lzx, l_y, true, false);
+        check(lzx, l_y, false, false);
         check(lzx, l_0, false, false);
         check(lzx, l_1, false, false);
 
         check(lwy, lwy, true, true);
-        check(lwy, l_x, true, false);
+        check(lwy, l_x, false, false);
         check(lwy, l_y, true, true);
         check(lwy, l_0, false, false);
         check(lwy, l_1, false, false);
 
         check(l_x, l_x, true, true);
-        check(l_x, l_y, true, false);
+        check(l_x, l_y, false, false);
         check(l_x, l_0, false, false);
         check(l_x, l_1, false, false);
 
@@ -291,18 +301,35 @@ TEST_CASE("Check: alpha") {
         check(l_1, l_1, true, true);
     }
 
-    SUBCASE("a shared Hole under a binder") {
+    SUBCASE("Holes under paired binders") {
         auto nat = w.type_nat();
         auto dep = w.mut_pi(w.type())->set_dom(nat);
         dep->set_codom(w.type_idx(dep->var())); // Π x: Nat. Idx x
 
         auto l1 = w.mut_lam(dep);
-        auto h  = w.mut_hole(w.type_idx(l1->var())); // unset Hole whose *type* mentions l1's Var
-        l1->set(false, h);
-        auto l2 = w.mut_lam(dep)->set(false, h);
+        auto l2 = w.mut_lam(dep);
+        l1->set(false, w.mut_hole(w.type_idx(l1->var()))); // unset Hole whose *type* mentions l1's Var
+        l2->set(false, w.mut_hole(w.type_idx(l2->var())));
 
-        CHECK(Check::alpha(l1, l2));
-        CHECK(Check::test_alpha(l1, l2));
+        CHECK_FALSE(Check::alpha(l1, l2)); // either solution would mention the other Lam's Var
+    }
+
+    SUBCASE("a Hole solution must not capture a paired Var") {
+        auto l1 = w.mut_lam(w.type_nat(), w.type_nat());
+        auto l2 = w.mut_lam(w.type_nat(), w.type_nat());
+        l1->set(false, w.mut_hole(w.type_nat()));
+        l2->set(false, l2->var());
+
+        CHECK_FALSE(Check::alpha(l1, l2));
+        CHECK(Hole::isa_unset(l1->body()));
+    }
+
+    SUBCASE("distinct free Vars") {
+        auto l1 = w.mut_lam(w.type_nat(), w.type_nat());
+        auto l2 = w.mut_lam(w.type_nat(), w.type_nat());
+
+        CHECK(Check::alpha(l1->var(), l1->var()));
+        CHECK_FALSE(Check::alpha(l1->var(), l2->var()));
     }
 }
 
@@ -587,32 +614,32 @@ TEST_CASE("Hole") {
         hole1->set(hole2->set(hole3->set(n23)));
         auto rw = Rewriter(w);
         CHECK(rw.rewrite(hole1) == n23);
-        CHECK(hole1->op() == n23);
-        CHECK(hole2->op() == n23);
-        CHECK(hole3->op() == n23);
+        CHECK(hole1->repr() == n23);
+        CHECK(hole2->repr() == n23);
+        CHECK(hole3->repr() == n23);
     }
 
     SUBCASE("Rewriter stops at the unset Hole") {
         hole1->set(hole2->set(hole3));
         auto rw = Rewriter(w);
         CHECK(rw.rewrite(hole1)->isa<Hole>());
-        CHECK(hole1->op() == hole3);
-        CHECK(hole2->op() == hole3);
+        CHECK(hole1->repr() == hole3);
+        CHECK(hole2->repr() == hole3);
     }
 
     SUBCASE("zonk collapses an assigned chain") {
         hole1->set(hole2->set(hole3->set(n23)));
         CHECK(hole1->zonk() == n23);
-        CHECK(hole1->op() == n23);
-        CHECK(hole2->op() == n23);
-        CHECK(hole3->op() == n23);
+        CHECK(hole1->repr() == n23);
+        CHECK(hole2->repr() == n23);
+        CHECK(hole3->repr() == n23);
     }
 
     SUBCASE("zonk stops at the unset Hole") {
         hole1->set(hole2->set(hole3));
         CHECK(hole1->zonk() == hole3);
-        CHECK(hole1->op() == hole3);
-        CHECK(hole2->op() == hole3);
+        CHECK(hole1->repr() == hole3);
+        CHECK(hole2->repr() == hole3);
     }
 }
 

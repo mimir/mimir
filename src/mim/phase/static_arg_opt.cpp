@@ -82,7 +82,7 @@ const Def* StaticArgOpt::rewrite_mut_Lam(Lam* old_lam) {
 
     map(old_lam, wrap);
     map(old_lam->var(), vars);
-    fill(old_lam, loop);
+    loop->set(rewrite_filter_body(old_lam, loop));
     wrap->app(false, loop, sieve.gather(wrap->tvars()));
     return wrap;
 }

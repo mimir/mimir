@@ -77,7 +77,7 @@ bool LowerTypedClosPrep::analyze() {
         } else if (auto app = def->isa<App>(); app && Pi::isa_cn(app->callee_type())) {
             log().d("app: {}", def);
             auto callees = split(app->callee(), true);
-            for (auto i = 0_u64, na = app->num_args(); i < na; i++) {
+            for (size_t i = 0, na = app->num_args(); i < na; i++) {
                 if (!interesting_type(app->arg(na, i))) continue;
                 if (std::ranges::any_of(callees, [&](const Def* callee) {
                         if (auto lam = callee->isa_mut<Lam>()) return is_esc(lam->var(lam->num_vars(), i));

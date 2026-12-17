@@ -55,12 +55,12 @@ const Def* normalize_zip(const Def* type, const Def* c, const Def* arg) {
 
     if (lr && ls && *lr == 1 && *ls == 1) return w.app(f, arg);
 
-    if (auto l_in = Lit::isa(n_i), l_o = Lit::isa(n_o); l_in && l_o) {
+    if (auto l_in = Lit::isa<size_t>(n_i), l_o = Lit::isa<size_t>(n_o); l_in && l_o) {
         auto args = arg->projs(*l_in);
 
         if (lr && std::ranges::all_of(args, [](const Def* arg) { return arg->isa<Prod>(); })) {
             auto shapes = s->projs(*lr);
-            auto s_n    = Lit::isa(shapes.front());
+            auto s_n    = Lit::isa<size_t>(shapes.front());
 
             if (s_n) {
                 auto elems = DefVec(*s_n, [&, f = f](size_t s_i) {

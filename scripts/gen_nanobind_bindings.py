@@ -180,6 +180,9 @@ _MIM_SET = "fe::Patricia::Set"  # `Vars`/`Muts`: a forward range of `D*`
 # with the mapped spelling (a returned view is dereferenced at the call site).
 _VIEW_TYPES = {"mim::Shape": "const mim::Def*"}
 
+# Classes with a caster of their own in `nb_type_hook.h`: `fe::u128` is `fe::UInt128` on MSVC and with `FE_NO_INT128`.
+_HOOKED_TYPES = frozenset({"fe::UInt128"})
+
 # How many entries a note spells out before summarising the rest.
 _MAX_REPORTED = 20
 
@@ -326,7 +329,7 @@ def _casters_for(t, depth: int = 0) -> set | None:
             return None if sub is None else sub | {header}
         if canon.get_num_template_arguments() >= 0:
             return None  # some other template: nanobind has no caster for it
-        if name in _VIEW_TYPES:
+        if name in _VIEW_TYPES or name in _HOOKED_TYPES:
             return set()
         return set() if _is_bound_class(decl) else None
 
@@ -1002,7 +1005,7 @@ def _load_extra(header_path: str, extra_dir: str | None) -> Extra:
     if not extra_dir:
         return Extra(stem=stem)
     try:
-        with open(os.path.join(extra_dir, stem + ".nbextra")) as f:
+        with open(os.path.join(extra_dir, stem + ".nbextra"), encoding="utf-8") as f:
             return _parse_extra_file(f.read(), stem)
     except OSError:
         return Extra(stem=stem)
@@ -1187,7 +1190,7 @@ def _load_compile_commands(build_dir: Path) -> list | None:
     if not cc.is_file():
         return None
     try:
-        with open(cc) as f:
+        with open(cc, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, json.JSONDecodeError) as e:
         print(f"warning: could not read {cc}: {e}", file=sys.stderr)
@@ -1502,7 +1505,7 @@ def _find_headers(directory: str, recursive: bool) -> list[str]:
 
 def _header_has_decls(path: str) -> bool:
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return bool(re.search(r"\b(class|struct|enum)\s+\w+", f.read(8000)))
     except OSError:
         return False
@@ -1513,7 +1516,7 @@ def _write_or_print(code: str, output: str | None) -> None:
         # CMake's file(MAKE_DIRECTORY) runs at configure time only, so the
         # output directory may be gone on a later build; recreate it here.
         os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)
-        with open(output, "w") as f:
+        with open(output, "w", encoding="utf-8") as f:
             f.write(code)
         print(f"Written to {output}")
     else:

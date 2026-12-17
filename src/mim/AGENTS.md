@@ -10,16 +10,33 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   Use it for scope questions instead of hand-rolled visibility checks.
 - A *failing* `Checker::alpha` is load-bearing: its first act is `zonk_mut()`, which rewires mutables in place.
   Only a ground `Def` (`Def::is_ground()`) may be rejected early.
+- `Def::repr` is a union-find that only `Check` and zonking read: a solved Hole joins its solution's class, and `Check::commit` unites the pairs it proved outside binders.
+  All members of a class must be interchangeable in any scope, since zonking resolves a solved Hole to its class's root: so the Vars of united binders stay apart.
+  Two distinct free Vars never unify, so a Lam body is checked against its codomain instantiated with the Lam's own Var (`Def::check`).
+  Nothing else may forward to a representative; forwarding everywhere measured 8–16% slower.
+- `Check::is_uniform` runs on every `World::tuple`/`sigma` and mostly fails: it rejects with the structural `differ` before the full `alpha`, which saved 6% of `vgg16`, and the `Mode::T` reject in `try_alpha_` only demands `!needs_zonk()` (`is_ground()` cost 4%).
 - `Zonker::lookup` hits iff `new == old || new->isa_mut() || !new->needs_zonk()`; dropping the `new == old` clause made `hlo` 3.7× slower.
 - `Nest` computes everything eagerly in its ctor; don't reintroduce lazy or `mutable` caches.
-  Dominance is slated for removal, not for being made lazy.
+- `Nest::Place::Late` sinks each mutable to the least common ancestor of its users already in `populate`; the late tree is the dominator tree of the reference graph, so `Nest::lca` is a plain tree walk and there is no separate dominance.
+  Its `loop_depth` counts the natural loops (or sibling SCCs) that contain a Node, so a loop exit below its header is not inside the loop; the early `loop_depth` only counts recursive ancestors.
+  `Scheduler` asserts a late Nest; `--output-late-nest` dumps one.
+- Every `Nest` and `NestPhase` names its placement, since Late does more work and answers other questions; `Nest::Place::Early` serves the scope users: the dumper (it prints a nom inside the binders of its free variables), closure conversion, `--output-nest`, `mem.free_locals` (its "a recursive node reaches itself" puts all code after a loop, which the header dominates, inside the loop), `mem.heap2stack` (on a whole world, a closed function sinks below its only caller, so its loop depths mix in the caller's), `mem.hoist_slots` (likewise, so that a level-1 Node is a function), and `LamSpec`, whose `is_recursive` does not depend on the placement.
 - `GIDHash`/`SeaHash` are measured to be good and marked `is_avalanching`; never swap in a bare multiply mix (low bits become a permutation of the gid's).
 - `World::inhabitant` is about 0.13% of `vgg16`; caching singleton-ness in a `Def` bit measured as a net loss.
 - The one-argument `proj(i)`/`var(i)`/`arg(i)` are deleted on purpose (a collapsed Pack makes `proj(0)` silently wrong); the `t`-variants keep theirs, since peeling a 1-tuple is the calling convention.
 - `World::annex(flags)` throws when the plugin is not loaded; `World::reduce(var, arg, i)` must not guard on the whole mutable being set, since the frontend projects out of a mutable it is still filling.
+- Don't mutate a mutable in place (`unset()`, re-`set()`): set it once while building it, to tie the knot for its Var and recursion, and build a new one for a changed body.
+  This keeps the door open for hash-consing mutables; a phase rewrites with `RWPhase`, and a per-function step builds a new version (see `plug/mach/AGENTS.md`).
+  The frontend, `Hole`s (zonking), and the core library still mutate in place; don't add more.
 
 ## Rules (`rule.h`, `rule.cpp`)
 
+- An outer level of a curried chain with filter `tt` waits until the chain is fully applied (`World::defers`) if a lower level's filter depends on the arguments and `World::is_recursive` finds a cycle; the innermost filter, with all arguments substituted, then decides before any level is copied, as otherwise the copies' recursive calls unfold in turn (#620, `lit/bug/curried_lam_self_rec.mim`).
+  `World::is_recursive` caches only final answers: a cycle, or a search that met no unset mutable; a bodyless `extern` declaration stays unset, so such a search keeps unfolding level by level.
+  A consumer that needs the Lam of such a partial application calls `World::force` (`mach::Table::collect`).
+- `core.pe.is_rec` asks `World::is_recursive` and stays undecided until its answer is final.
+  The frontend gives the type constructor of `rec I (T: *) = e` a Hole as filter and solves it once its declaration group is emitted (`LamDecl::emit_filter`): `tt` unless `e` mentions `I` other than as the self-application that `World::beta` folds into `e`, since unfolding `Nest «2; T»` within `Nest T` would not terminate.
+- Gap: a type constructor that stays applied, such as the non-regular `Nest` in `lit/rec_filter.mim`, keeps the unsolved universe level of its codomain (`-o` prints `Type ?`), so it is not ground and `-p opt` reaches it; there, `App::targs` splits the type argument `«2; T»` by its own arity 2, while the callee has a single tvar, and `Def::proj` asserts.
 - `Rho`/`Rule`/`Fire` mirror `Pi`/`Lam`/`App`; a Rule's Var binds its meta variables (`Rule::meta`), which matching determines.
   `rule I (dom)* (meta): …` is sugar for `anx lam I (dom)* = rl (meta): …`: the curried Lams make a family that whoever uses it instantiates; their parameters are never matched.
 - Meta variables never occur in a `Rho`, so the type of `r ▷ x` does not depend on the match; the frontend rejects a rule whose type mentions one, which importing it would otherwise recurse on.
@@ -38,9 +55,10 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - Analysis rounds run under `World::lenient()`, so optimistic substitutions may build ill-typed dependent terms; the final `RWPhase` rewrite stays strict and is the soundness check.
   If a phase throws "not assignable" only under `-p opt`, suspect analysis-time partial substitution.
 - Every `RWPhase` coerces at checking positions (App argument, Tuple ops, Lam body); Variants stay opaque to coercion on purpose.
-- Annexes are imported lazily from `Driver::library()`; a non-Lam annex is opaque to phases, and annex Lams become ordinary program Lams.
-  A phase never alters a non-Lam annex; an opaque `Axm` whose type mentions what a phase rewrites gets `RWPhase::retype`.
+- Annexes are imported lazily from `Driver::library()`; an Axm or a non-Lam mutable annex is opaque to phases, and annex Lams become ordinary program Lams.
+  A phase never alters an opaque annex; an opaque `Axm` whose type mentions what a phase rewrites gets `RWPhase::retype`.
 - Never test "is new" with `&def->world() == &X`.
+- An immutable annex is not opaque: `btensor.Sched = [vdim unroll: Nat]` is hash-consed with every `«2; Nat»`, which no phase rewrote while it was.
 
 ## Dumper (`dump.cpp`)
 

@@ -189,16 +189,17 @@ using ast::prec_assoc;
 
 /// The name the surface syntax has for `Idx size`.
 std::optional<std::string_view> idx_name(nat_t size) {
+    if (size == 2) return "Bool";
+    if (!fe::has_single_bit(size)) return std::nullopt;
     // clang-format off
-    switch (size) {
-        case 0x0'0000'0002_n: return "Bool";
-        case 0x0'0000'0004_n: return "I2";
-        case 0x0'0000'0010_n: return "I4";
-        case 0x0'0000'0100_n: return "I8";
-        case 0x0'0001'0000_n: return "I16";
-        case 0x1'0000'0000_n: return "I32";
-        case             0_n: return "I64";
-        default:              return std::nullopt;
+    switch (fe::countr_zero(size)) {
+        case  2: return "I2";
+        case  4: return "I4";
+        case  8: return "I8";
+        case 16: return "I16";
+        case 32: return "I32";
+        case 64: return "I64";
+        default: return std::nullopt;
     }
     // clang-format on
 }
@@ -333,7 +334,7 @@ namespace {
 
 /// Def::num_tprojs, except that a *fused* Seq stays one binder: dumping freezes the World and its sub-Seqs
 /// need not exist as Def%s.
-nat_t num_binders(const Def* type) {
+size_t num_binders(const Def* type) {
     if (auto seq = type->isa<Seq>(); seq && seq->shape().is_fused()) return 1;
     return type->num_tprojs();
 }
@@ -358,7 +359,7 @@ std::string shape(Ctx* ctx, const Seq* seq, const Def* var) {
     if (!r || *r <= 1) return std::format("{}: {}", Op(ctx, var), Op(ctx, *s));
 
     auto res = std::string();
-    for (auto sep = ""; auto i : std::views::iota(nat_t(0), *r)) {
+    for (auto sep = ""; auto i : std::views::iota(size_t(0), size_t(*r))) {
         auto axis   = live_proj(ctx, var, *r, i);
         auto extent = s[i];
         if (!extent) return std::format("{}: {}", Op(ctx, var), Op(ctx, *s));
@@ -620,20 +621,16 @@ void full(std::ostream& os, Full d) {
         return;
     } else if (auto lit = d->isa<Lit>()) {
         if (lit->type()->isa<Nat>()) {
-            // clang-format off
-            switch (lit->get()) {
-                case 0x0'0000'0100_n: return std::print(os, "i8");
-                case 0x0'0001'0000_n: return std::print(os, "i16");
-                case 0x1'0000'0000_n: return std::print(os, "i32");
-                default: return std::print(os, "{}", lit->get());
-            }
-            // clang-format on
+            auto n = lit->get();
+            for (u64 w : {8, 16, 32, 64})
+                if (n == Idx::bitwidth2size(w)) return std::print(os, "i{}", w);
+            return std::print(os, "{}", n);
         } else if (auto size = Idx::isa(lit->type())) {
             if (auto s = Lit::isa(size)) {
                 if (*s == 2) return std::print(os, "{}", lit->get<bool>() ? "tt" : "ff");
                 if (auto suffix = idx_name(*s)) return std::print(os, "{}{}", lit->get(), *suffix);
                 std::print(os, "{}", lit->get());
-                auto digits = std::to_string(*s);
+                auto digits = std::format("{}", *s);
                 if (ascii) {
                     os << '_' << digits;
                 } else {
@@ -812,9 +809,9 @@ public:
             }
             auto n = Lit::isa(var->arity());
             if (!n || *n < 2) return {};
-            auto comps = DefVec(*n, nullptr);
+            auto comps = DefVec(size_t(*n), nullptr);
             for (auto [g, i] : subst_)
-                if (auto ex = g->isa<Extract>(); ex && ex->tuple() == var) comps[*Lit::isa(ex->index())] = i;
+                if (auto ex = g->isa<Extract>(); ex && ex->tuple() == var) comps[*Lit::isa<size_t>(ex->index())] = i;
             if (std::ranges::contains(comps, nullptr)) return {};
             res.emplace_back(std::move(comps), implicit);
         }
@@ -960,7 +957,7 @@ public:
                 for (auto mut : nom->local_muts())
                     bodies.emplace_back(mut);
             }
-        if (!bodies.empty()) group_noms(Nest(bodies.front()->world(), bodies, true), noms);
+        if (!bodies.empty()) group_noms(Nest(bodies.front()->world(), bodies, true, Nest::Place::Early), noms);
         std::string_view curr_mod;
         for (const auto& [mod, name, def] : annexes) {
             if (mod != curr_mod) {
@@ -1043,7 +1040,7 @@ private:
         }
         if (mode_ == Dump::Scope) scope_.insert(muts.begin(), muts.end());
 
-        const auto nest = Nest(tail ? tail->world() : muts.front()->world(), muts, true);
+        const auto nest = Nest(tail ? tail->world() : muts.front()->world(), muts, true, Nest::Place::Early);
         auto _          = fe::Restore(nest_, &nest);
         emit_top(roots);
         if (tail) {
@@ -1058,7 +1055,7 @@ private:
         return lam && lam->is_set() && lam->filter() == lam->world().lit_tt();
     }
 
-    /// Like mim::post_order, but visits the mutables in the order the operands reach them.
+    /// A post-order that visits the mutables in the order the operands reach them.
     /// Def::local_muts orders by pointer, which a re-read dump need not reproduce.
     void post_order(Def* mut, fe::Vector<Def*>& todo) {
         if (!scheduled_.emplace(mut).second) return;

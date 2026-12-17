@@ -3,6 +3,7 @@
 #include <concepts>
 
 #include <algorithm>
+#include <functional>
 #include <span>
 
 #include "mim/def.h"
@@ -29,6 +30,15 @@ public:
     static const Def* cat(bool term, const Def* a, const Def* b);
     /// The spliced components themselves - for when you want to build something other than a Prod from them.
     static DefVec cat_projs(nat_t n, nat_t m, const Def* a, const Def* b);
+    ///@}
+
+    /// @name Flattening
+    ///@{
+    /// Appends the components of @p def, a term or a type, to @p ops, recursively splitting each one for which @p split
+    /// holds.
+    static void flatten(DefVec& ops, const Def* def, const std::function<bool(const Def*)>& split);
+    /// The Tuple of @p type that Prod::flatten split by @p split into @p ops, taken from @p i on.
+    static const Def* unflatten(const Def* type, Defs ops, size_t& i, const std::function<bool(const Def*)>& split);
     ///@}
 
     static constexpr size_t Num_Ops = std::dynamic_extent;
@@ -242,7 +252,7 @@ public:
     Shape filter(auto keep) const {
         if (auto r = rank()) {
             auto kept = DefVec();
-            kept.reserve(*r);
+            kept.reserve(size_t(*r));
             for (nat_t i = 0; i != *r; ++i)
                 if (auto a = def_->proj(*r, i); keep(i, a)) kept.emplace_back(a);
 
@@ -295,7 +305,7 @@ public:
 
     /// @name Rebuild
     ///@{
-    const Def* reduce(const Def* arg) const { return Def::reduce(arg).front(); }
+    const Def* reduce_body(const Def* arg) const { return Def::reduce(arg, 0); }
     ///@}
 };
 
@@ -348,6 +358,10 @@ public:
     Pack* set(const Def* shape, const Def* body) { return set_shape(shape)->set_body(body); }
     Pack* unset() { return Def::unset()->as<Pack>(); }
     ///@}
+
+    /// Arity `this#index ← val` unrolls into; `std::nullopt` if the Pack rule in World::insert doesn't fire.
+    /// A fused Pack is off limits: its Def::arity is only the front axis, while Pack::body is still the scalar.
+    std::optional<nat_t> unrolls(const Def* index, u64 threshold) const;
 
     static constexpr auto Node      = mim::Node::Pack;
     static constexpr size_t Num_Ops = 2;
@@ -415,7 +429,7 @@ public:
     const Def* tuple() const { return extract()->tuple(); }
     const Def* index() const { return extract()->index(); }
 
-    size_t num_targets() const { return Lit::as(tuple()->arity()); }
+    size_t num_targets() const { return Lit::as<size_t>(tuple()->arity()); }
     const Def* target(size_t i) const { return tuple()->proj(num_targets(), i); }
 
 protected:
@@ -447,6 +461,7 @@ public:
     const App* app() const { return app_; }
     const Def* callee() const;
     const Def* arg() const;
+    MIM_PROJ(arg, const)
 
 private:
     const App* app_ = nullptr;
@@ -472,6 +487,7 @@ public:
     const App* app() const { return app_; }
     const Def* callee() const;
     const Def* arg() const;
+    MIM_PROJ(arg, const)
 
 private:
     const App* app_ = nullptr;

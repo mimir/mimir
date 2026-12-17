@@ -24,8 +24,8 @@ enum {
 // vars are the tvars followed by the phis.
 static size_t idx_of(Defs vars, const Def* p) {
     if (auto [_, i] = Var::isa_tproj(p); i) {
-        assert(vars[*i] == p);
-        return *i;
+        assert(vars[size_t(*i)] == p);
+        return size_t(*i);
     }
     auto i = std::ranges::find(vars, p);
     assert(i != vars.end());
@@ -383,7 +383,7 @@ static bool depends(Lam* lam, const Def* def) {
 }
 
 static std::optional<size_t> isa_tvar(Lam* lam, const Def* def) {
-    if (auto [var, i] = Var::isa_tproj(def); var && var == lam->has_var()) return i;
+    if (auto [var, i] = Var::isa_tproj(def); var && var == lam->has_var()) return size_t(*i);
     return {};
 }
 
@@ -714,7 +714,7 @@ std::pair<Lam*, DefVec> SEO::Analysis::known_call(const App* app) {
     return Super::known_call(app);
 }
 
-bool SEO::Analysis::needs_arg(Lam* lam, size_t i) {
+bool SEO::Analysis::needs_targ(Lam* lam, size_t i) {
     auto var = lam->tvar(i);
     return keep(lam, var, lattice(var));
 }
@@ -938,7 +938,7 @@ Lam* SEO::build_lam(Lam* old_lam) {
         }
 
     auto _ = enter(old_lam);
-    fill(old_lam, new_lam);
+    new_lam->set(rewrite_filter_body(old_lam, new_lam));
     return new_lam;
 }
 

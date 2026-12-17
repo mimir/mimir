@@ -20,31 +20,11 @@ namespace mim {
 
 namespace {
 
-/// Arity `d#index ← val` unrolls a Pack @p d into; `std::nullopt` if the Pack rule in World::insert doesn't fire.
-/// A fused Pack is off limits: its Def::arity is only the front axis, while Pack::body is still the scalar.
-std::optional<nat_t> pack_unrolls(const Def* d, const Def* index, u64 threshold) {
-    if (!Lit::isa(index)) return {};
-    if (auto pack = d->isa<Pack>(); pack && !pack->shape().is_fused())
-        if (auto a = Lit::isa(pack->arity()); a && *a < threshold) return a;
-    return {};
-}
-
-// TODO I'm not too happy with this solutin.
-// Once we switch to a mostly immutable IR, we can hopefully detect this better
-/// A curried Lam whose innermost body is still being emitted; reducing it would copy that empty Lam for good.
-bool has_unset_curry(const Lam* lam) {
-    LamSet seen; // a Pi may be its own codomain, so the chain may cycle
-    for (auto body = lam->body(); auto inner = body->isa_mut<Lam>(); body = inner->body()) {
-        if (!inner->is_set()) return true;
-        if (!seen.emplace(inner).second) break;
-    }
-    return false;
-}
-
 /// Does `d#index ← val` rebuild an aggregate right away? Mirrors the two folding rules in World::insert.
 bool insert_rebuilds(const Def* d, const Def* index, u64 threshold) {
     if (d->isa<Tuple>()) return bool(Lit::isa(index));
-    return bool(pack_unrolls(d, index, threshold));
+    if (auto pack = d->isa<Pack>()) return bool(pack->unrolls(index, threshold));
+    return false;
 }
 
 /// How many axes @p type indexes in one go; `1` for anything that isn't an Arr, `std::nullopt` for a dynamic rank.
@@ -196,7 +176,7 @@ World::World(Driver* driver, const State& state)
     data_.type_nat    = insert<mim::Nat>(*this);
     data_.type_idx    = insert<mim::Idx>(pi(type_nat(), type()));
     // A frozen World cannot create them on demand, but e.g. Def::num_tprojs needs them to compute an arity.
-    for (nat_t i = 0; i != Num_Lit_Nats; ++i)
+    for (size_t i = 0; i != Num_Lit_Nats; ++i)
         data_.lit_nats[i] = lit(type_nat(), i);
     data_.lit_idx_1_0 = lit_idx(1, 0);
     data_.type_bool   = type_idx(2);
@@ -251,7 +231,7 @@ const Def* World::lsucc(const Def* op, level_t offset) {
         op->blame("operand of a level successor must be of type `Level` but is of type `{}`", type_of(op)).bail();
 
     if (offset == 0) return op;
-    if (auto l = Lit::isa(op)) return lit_level(*l + offset);
+    if (auto l = Lit::isa<level_t>(op)) return lit_level(*l + offset);
     if (auto inc = op->isa<LSucc>()) return lsucc(inc->op(), inc->offset() + offset);
     if (auto max = op->isa<LMax>()) return lmax(DefVec(max->ops(), [&](const Def* op) { return lsucc(op, offset); }));
     return unify<LSucc>(op, offset);
@@ -261,7 +241,7 @@ const Def* World::lmax(Defs levels) {
     level_t lvl = 0;
     auto ops    = DefVec();
     auto push   = [&](const Def* op) {
-        if (auto l = Lit::isa(op))
+        if (auto l = Lit::isa<level_t>(op))
             lvl = std::max(lvl, *l);
         else
             ops.emplace_back(op);
@@ -298,7 +278,7 @@ static void default_level(const Def* level) {
 // The value of @p level with all its unset Hole%s read as `0`.
 static level_t eval0(const Def* level) {
     level = level->zonk();
-    if (auto l = Lit::isa(level)) return *l;
+    if (auto l = Lit::isa<level_t>(level)) return *l;
     if (auto succ = level->isa<LSucc>()) return eval0(succ->op()) + succ->offset();
     if (auto max = level->isa<LMax>()) {
         auto res = level_t(0);
@@ -351,7 +331,7 @@ const Def* World::level(Defs types) {
     auto levels = DefVec();
     for (auto type : types) {
         auto level = level_of(type);
-        if (auto l = Lit::isa(level))
+        if (auto l = Lit::isa<level_t>(level))
             lvl = std::max(lvl, *l);
         else
             levels.emplace_back(level);
@@ -450,40 +430,12 @@ const Def* World::app(const Def* callee, const Def* arg) {
     // always β-reduce non-recursive, non-parametric lambdas
     if (auto imm = callee->isa_imm<Lam>()) return imm->body();
 
-    if (auto lam = callee->isa_mut<Lam>(); lam && lam->is_set()) {
-        auto var = lam->has_var();
-
-        // Applying a Lam to its own Var is the identity substitution, so it resolves to the body.
-        // This unfolds a self-application / fixed-point reference.
-        if (var && arg == var) return lam->body();
-
-        // β-reduce or partially evaluate a set, mutable Lam.
-        if (lam->filter() != lit_ff() && !has_unset_curry(lam)) {
-            if (!var) {
-                if (lam->filter() == lit_tt()) return lam->body();
-            } else if (is_frozen()) {
-                if (cached_reduct(var, arg, 0) == lit_tt())
-                    if (auto body = cached_reduct(var, arg, 1)) return body;
-            } else if (reduce(var, arg, 0) == lit_tt()) {
-                // Re-entering a body that is still being reduced for this very arg would not terminate.
-                auto i    = move_.substs.find({var, arg});
-                auto body = i != move_.substs.end() ? i->second->ops()[1] : nullptr;
-                if (body != Filling) {
-                    if (body) return reduce(var, arg, 1);
-                    if (data_.pe_depth == flags().pe_fuel)
-                        callee->blame("partial evaluation of `{}` ran out of fuel", lam)
-                            .n("nested more than {} partial evaluations; raise the limit with `--pe-fuel`",
-                               flags().pe_fuel)
-                            .bail();
-                    log().d("partially evaluate `{} ({})`", lam, arg);
-                    auto _ = fe::Restore(data_.pe_depth, data_.pe_depth + 1);
-                    return reduce(var, arg, 1);
-                }
-            }
-        }
+    if (!std::get<0>(Axm::get(callee))) {
+        if (auto lam = App::uncurry_callee(callee)->isa_mut<Lam>(); lam && lam->is_set())
+            if (auto res = beta(lam, callee, arg)) return res;
     }
 
-    auto type               = pi->reduce(arg)->zonk();
+    auto type               = pi->reduce_codom(arg)->zonk();
     callee                  = callee->zonk();
     auto [axm, curry, trip] = Axm::next(callee);
 
@@ -492,6 +444,93 @@ const Def* World::app(const Def* callee, const Def* arg) {
             if (auto norm = normalizer(type, callee, arg)) return norm;
 
     return raw_app(axm, curry, trip, type, callee, arg);
+}
+
+const Def* World::beta(Lam* lam, const Def* callee, const Def* arg) {
+    // `callee` is `lam a_0 ... a_{k-1}`, where the first k levels of the curried chain defer.
+    auto args = DefVec();
+    for (auto def = callee; def != lam; def = def->as<App>()->callee())
+        args.emplace_back(def->as<App>()->arg());
+    std::ranges::reverse(args);
+
+    auto level = lam;
+    auto self  = true; // applying a chain to its own Vars unfolds a self-application or fixed-point reference
+    for (auto a : args) {
+        if (!defers(level)) return nullptr;
+        self &= a == level->has_var();
+        level = level->body()->as_mut<Lam>();
+    }
+    if (!level->is_set()) return nullptr;
+    if (self && arg == level->has_var()) return level->body();
+    if (level->filter() == lit_ff() || defers(level) || level->has_unset_curry()) return nullptr;
+
+    // Decide before unfolding the outer levels: their copies contain the chain's recursive calls, which decide in turn.
+    if (!args.empty() && (is_frozen() || !unfolds(lam, args, arg))) return nullptr;
+
+    const Def* cur = lam;
+    for (auto a : args)
+        cur = cur->as<Lam>()->reduce_body(a);
+
+    if (auto imm = cur->isa_imm<Lam>()) return imm->body();
+    auto l   = cur->as_mut<Lam>();
+    auto var = l->has_var();
+    if (!var) return l->filter() == lit_tt() ? l->body() : nullptr;
+    if (is_frozen()) return cached_reduct(var, arg, 0) == lit_tt() ? cached_reduct(var, arg, 1) : nullptr;
+    if (args.empty() && reduce(var, arg, 0) != lit_tt()) return nullptr;
+
+    // Re-entering a body that is still being reduced for this very arg would not terminate.
+    auto i    = move_.substs.find({var, arg});
+    auto body = i != move_.substs.end() ? i->second->ops()[1] : nullptr;
+    if (body == Filling) return nullptr;
+    if (body) return reduce(var, arg, 1);
+    if (data_.pe_depth == flags().pe_fuel)
+        callee->blame("partial evaluation of `{}` ran out of fuel", l)
+            .n("nested more than {} partial evaluations; raise the limit with `--pe-fuel`", flags().pe_fuel)
+            .bail();
+    log().d("partially evaluate `{} ({})`", l, arg);
+    auto _ = fe::Restore(data_.pe_depth, data_.pe_depth + 1);
+    return reduce(var, arg, 1);
+}
+
+bool World::unfolds(Lam* lam, Defs args, const Def* arg) {
+    auto rw = VarRewriter(*this);
+    for (auto a : args) {
+        if (auto v = lam->has_var()) rw.add(v, a);
+        lam = lam->body()->as_mut<Lam>();
+    }
+    if (auto v = lam->has_var()) rw.add(v, arg);
+    return rw.rewrite(lam->filter()) == lit_tt();
+}
+
+bool World::defers(Lam* lam) {
+    // Only a filter that depends on the arguments decides differently once the chain is fully applied.
+    // A chain that is not known to be recursive unfolds level by level without risk.
+    return lam->is_set() && lam->filter() == lit_tt() && lam->has_dynamic_filter() && is_recursive(lam) == true;
+}
+
+const Def* World::force(const Def* def) {
+    auto app = def->isa<App>();
+    if (!app) return def;
+    auto lam = force(app->callee())->isa_mut<Lam>();
+    if (!lam || !defers(lam)) return def;
+    return lam->reduce_body(app->arg());
+}
+
+std::optional<bool> World::is_recursive(Def* mut) {
+    if (auto res = fe::lookup(move_.recursive, mut)) return *res;
+
+    // A mutable is set once, so both a cycle and a complete search without one are final.
+    auto todo     = fe::DFSWorklist<MutSet>{mut};
+    auto complete = mut->is_set();
+    while (!todo.empty())
+        for (auto dep : todo.pop()->deps())
+            for (auto m : dep->local_muts()) {
+                if (m == mut) return move_.recursive[mut] = true;
+                if (Hole::isa_unset(m) || !todo.push(m)) continue;
+                if (!m->is_set()) complete = false;
+            }
+    if (complete) return move_.recursive[mut] = false;
+    return {};
 }
 
 const Rule* World::rule(const Rho* rho, const Def* meta, const Def* lhs, const Def* guard, const Def* rhs) {
@@ -516,7 +555,7 @@ const Def* World::fire(const Def* callee, const Def* arg) {
     callee = callee->zonk();
     if (auto rule = callee->isa<Rule>())
         if (auto res = rule->fire(arg)) return res;
-    return unify<Fire>(callee->type()->as<Rho>()->reduce(arg)->zonk(), callee, arg);
+    return unify<Fire>(callee->type()->as<Rho>()->reduce_codom(arg)->zonk(), callee, arg);
 }
 
 const Def* World::raw_app(const Def* type, const Def* callee, const Def* arg) {
@@ -619,7 +658,8 @@ void World::check_tuple(const Tuple* t) {
 }
 
 const Def* World::component(const Def* type, Defs parts, size_t n, size_t i) {
-    if (auto var = type->isa_binder<Sigma>().second) {
+    if (auto [sigma, var] = type->isa_binder<Sigma>(); var) {
+        if (auto op = sigma->op(i); !op->has_free_var(var)) return op;
         auto args = DefVec(n, [&](size_t k) { return k < parts.size() ? parts[k] : var->proj(n, k); });
         return reduce(var, tuple(args), i);
     }
@@ -684,13 +724,13 @@ const Def* World::peel(const Seq* seq, const Def* index) {
     auto shape = seq->shape();
     auto rank  = shape.rank();
     auto k     = Shape(index).rank();
-    if (!rank || !k || *k >= *rank) return seq->reduce(index); // the index covers every axis
+    if (!rank || !k || *k >= *rank) return seq->reduce_body(index); // the index covers every axis
     if (!seq->has_var()) return drop(seq, *k);
     if (is_frozen()) return nullptr; // splitting a fused shape builds the sub-Seq
 
     // Dependent: the leading axes come from @p index, the trailing ones from the result's own index.
     return mut_shaped(seq, shape.drop(*k), seq->body()->unfold_type(),
-                      [&](Seq* res) { return seq->reduce(*(Shape(index) + res->var())); });
+                      [&](Seq* res) { return seq->reduce_body(*(Shape(index) + res->var())); });
 }
 
 const Def* World::fuse(Seq* seq) {
@@ -707,7 +747,7 @@ const Def* World::fuse(Seq* seq) {
     // The fused index supplies both levels: its leading `ro` axes replace the outer one, the rest the inner.
     return mut_shaped(seq, shape, inner->body()->unfold_type(), [&](Seq* res) {
         auto v = Shape(res->var());
-        return seq->reduce(*v.take(*ro))->as<Seq>()->reduce(*v.drop(*ro));
+        return seq->reduce_body(*v.take(*ro))->as<Seq>()->reduce_body(*v.drop(*ro));
     });
 }
 
@@ -752,7 +792,7 @@ bool World::is_folded_axis(const Def* type, const Def* index, const Def* size) {
 const Def* World::extract1(const Def* d, const Def* index) {
     auto index_ty = index->unfold_type();
     auto size     = Idx::isa(index_ty);
-    auto lidx     = Lit::isa(index);
+    auto lidx     = Lit::isa<size_t>(index);
     auto type     = d->unfold_type();
     if (!type) d->blame("`Level` has no type and hence no elements to extract").bail();
     type = type->zonk(); // a Var's type may still be a since-resolved Hole of its binder
@@ -761,7 +801,7 @@ const Def* World::extract1(const Def* d, const Def* index) {
 
     if (auto pack = d->isa<Pack>()) {
         if (pack->shape().is_fused()) return peel(pack, index); // one axis off a fused Pack yields a sub-Pack
-        return pack->reduce(index);
+        return pack->reduce_body(index);
     }
 
     // extract(insert(x, index, val), index) -> val
@@ -904,17 +944,18 @@ const Def* World::insert(const Def* d, const Def* index_, const Def* val) {
 
     // insert((a, b, c, d), 2, x) -> (a, b, x, d)
     if (auto t = d->isa<Tuple>(); t && lidx) {
-        auto new_ops   = DefVec(t->ops().begin(), t->ops().end());
-        new_ops[*lidx] = val;
+        auto new_ops           = DefVec(t->ops().begin(), t->ops().end());
+        new_ops[size_t(*lidx)] = val;
         return tuple(type, new_ops);
     }
 
     // insert(‹4; x›, 2, y) -> (x, x, y, x)
-    if (auto a = pack_unrolls(d, *index, flags().scalarize_threshold)) {
-        auto new_ops   = DefVec(*a, d->as<Pack>()->body());
-        new_ops[*lidx] = val;
-        return tuple(type, new_ops);
-    }
+    if (auto pack = d->isa<Pack>())
+        if (auto a = pack->unrolls(*index, flags().scalarize_threshold)) {
+            auto new_ops           = DefVec(size_t(*a), pack->body());
+            new_ops[size_t(*lidx)] = val;
+            return tuple(type, new_ops);
+        }
 
     // `d#i ← (d#i)#js ← val` -> `d#(i, js) ← val`: the dual of the Extract fusion in World::extract1, and what
     // keeps the read-modify-write chain a *single* write. The aggregate-rebuilding rules above win over it.
@@ -939,18 +980,23 @@ const Def* World::seq(bool is_pack, Shape shape, const Def* body) {
     shape = shape.zonk();
     body  = body->zonk();
 
-    auto shape_ty = shape->unfold_type(); // nullptr for Level, which the diagnostic below reports
-    if (!shape_ty || !Shape::isa_extents(shape_ty))
-        shape->blame("expected a shape but got a value of type `{}`", type_of(*shape)).bail();
+    // A literal extent beyond 1 is a well-formed shape that neither folds nor empties.
+    auto n   = Lit::isa(*shape);
+    auto lit = n && *n >= 2 && shape->type() == type_nat();
+    if (!lit) {
+        auto shape_ty = shape->unfold_type(); // nullptr for Level, which the diagnostic below reports
+        if (!shape_ty || !Shape::isa_extents(shape_ty))
+            shape->blame("expected a shape but got a value of type `{}`", type_of(*shape)).bail();
 
-    // `«1; T»` ≡ `T`, mirroring `[T]` ≡ `T`, so a literal size-1 axis folds out of the shape.
-    shape  = shape.fold();
-    auto r = shape.rank();
-    if (r) {
-        if (*r == 0) return body;
-        // A literal-`0` extent empties everything below it: `«2, 0, 3; T»` is `«2; []»`, not `[]`.
-        for (nat_t i = 0; i != *r; ++i)
-            if (Shape::extent(shape[i]) == 0) return seq(is_pack, shape.take(i), prod(is_pack));
+        // `«1; T»` ≡ `T`, mirroring `[T]` ≡ `T`, so a literal size-1 axis folds out of the shape.
+        shape = shape.fold();
+
+        if (auto r = shape.rank()) {
+            if (*r == 0) return body;
+            // A literal-`0` extent empties everything below it: `«2, 0, 3; T»` is `«2; []»`, not `[]`.
+            for (nat_t i = 0; i != *r; ++i)
+                if (Shape::extent(shape[i]) == 0) return seq(is_pack, shape.take(i), prod(is_pack));
+        }
     }
 
     // `«a; «b; T»»` ≡ `«a, b; T»` - the very compression that already makes `«3; T»` out of `[T, T, T]`,
@@ -967,13 +1013,14 @@ const Def* World::seq(bool is_pack, Defs shape, const Def* body) {
     return seq(is_pack, tuple(shape), body);
 }
 
-const Lit* World::lit(const Def* type, u64 val) {
+const Lit* World::lit(const Def* type, flags_t val) {
     if (!type) return nullptr;
     type = type->zonk();
 
     if (auto size = Idx::isa(type)) {
         if (auto s = Lit::isa(size)) {
-            if (*s != 0 && val >= *s) type->blame("index `{}` does not fit within arity `{}`", val, size).bail();
+            // `0` stays a placeholder even of the empty `Idx 0`, since a symbolic size may turn out to be `0`.
+            if (val != 0 && val >= *s) type->blame("index `{}` does not fit within arity `{}`", val, size).bail();
         } else if (val != 0) { // 0 of any size is allowed
             type->blame("cannot create literal `{}` of `Idx {}` as size is unknown", val, size).bail();
         }
@@ -1016,9 +1063,9 @@ const Def* World::inj(const Def* type, nat_t index, const Def* value) {
     if (index >= variant->num_ops())
         value->blame("variant type `{}` has {} cases but case {} was requested", type, variant->num_ops(), index)
             .bail();
-    if (auto v = Check::coerce(variant->op(index), value)) return unify<Inj>(type, v, flags_t(index));
+    if (auto v = Check::coerce(variant->op(size_t(index)), value)) return unify<Inj>(type, v, flags_t(index));
     value->blame("value is not assignable to case {} of variant type `{}`", index, type)
-        .n("expected `{}`, got `{}`", variant->op(index), type_of(value))
+        .n("expected `{}`, got `{}`", variant->op(size_t(index)), type_of(value))
         .bail();
 }
 
@@ -1140,13 +1187,18 @@ Defs World::reduce(const Var* var, const Def* arg) {
     if (var == arg || std::ranges::none_of(ops, [var](const Def* op) { return op->has_free_var(var); })) return ops;
 
     auto reduct = this->reduct(var, arg);
-    auto rw     = VarRewriter(var, arg); // one rewriter for all slots: they share their sub-rewrites
+    auto rw     = std::optional<VarRewriter>(); // one rewriter for all slots: they share their sub-rewrites
     for (size_t i = 0; i != n; ++i) {
         auto& slot = reduct->ops()[i];
         assert(slot != Filling && "op requires its own reduction");
         if (slot) continue;
+        if (!ops[i]->has_free_var(var)) {
+            slot = ops[i];
+            continue;
+        }
         slot = Filling;
-        slot = rw.rewrite(ops[i]);
+        if (!rw) rw.emplace(var, arg);
+        slot = rw->rewrite(ops[i]);
     }
 
     return reduct->ops();
@@ -1181,27 +1233,19 @@ const Def* World::reduce(const Var* var, const Def* arg, size_t i) {
     return slot;
 }
 
-void World::for_each(bool elide_empty, std::function<void(Def*)> f, bool schedule /* = false */) {
-    auto keep = [elide_empty](Def* mut) { return mut->is_closed() && (!elide_empty || mut->is_set()); };
+void World::for_each(bool elide_empty, std::function<void(Def*)> f) {
+    auto queue = fe::BFSWorklist<MutSet>();
+    for (auto mut : externals().muts())
+        queue.push(mut);
+
     auto muts = fe::Vector<Def*>();
+    while (!queue.empty()) {
+        auto mut = queue.pop();
+        if (mut->is_closed() && (!elide_empty || mut->is_set())) muts.emplace_back(mut);
 
-    if (schedule) {
-        auto done = MutSet();
-        for (auto mut : externals().muts())
-            post_order(mut, done, muts, [](Def*) { return true; }, keep);
-    } else {
-        auto queue = fe::BFSWorklist<MutSet>();
-        for (auto mut : externals().muts())
-            queue.push(mut);
-
-        while (!queue.empty()) {
-            auto mut = queue.pop();
-            if (keep(mut)) muts.emplace_back(mut);
-
-            for (auto op : mut->deps())
-                for (auto local_mut : op->local_muts())
-                    queue.push(local_mut);
-        }
+        for (auto op : mut->deps())
+            for (auto local_mut : op->local_muts())
+                queue.push(local_mut);
     }
 
     for (auto mut : muts)

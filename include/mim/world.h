@@ -242,7 +242,10 @@ public:
         /// The flags of the annex @p def, if it is one.
         const flags_t* flags(const Def* d) const { return d->is_annex() ? fe::lookup(def2flags_, d) : nullptr; }
         /// Like flags() but only for an Axm or a non-Lam mutable - whose identity phases must preserve.
-        const flags_t* opaque(const Def* d) const { return d->isa<Axm>() || !d->isa_mut<Lam>() ? flags(d) : nullptr; }
+        /// An immutable annex is hash-consed with every equal Def, so it has no identity to preserve.
+        const flags_t* opaque(const Def* d) const {
+            return d->isa<Axm>() || (d->isa_mut() && !d->isa_mut<Lam>()) ? flags(d) : nullptr;
+        }
         size_t size() const { return flags2entry_.size(); }
         ///@}
 
@@ -300,7 +303,7 @@ public:
     }
 
     /// Lookup annex by Axm::id
-    const Def* annex(Enum auto id) { return annex(static_cast<flags_t>(id)); }
+    const Def* annex(Enum auto id) { return annex(Annex::flags(id)); }
 
     /// Get Axm from a plugin.
     /// Can be used to get an Axm without sub-tags.
@@ -468,6 +471,14 @@ public:
     const Def* app(const Def* callee, Defs args) {
         return app<Normalize>(callee, tuple(args));
     }
+    /// β-reduces the outer levels of a curried chain that @p def applies, which World::app defers until the chain is
+    /// fully applied.
+    /// @returns the Lam of the next level or @p def itself.
+    const Def* force(const Def* def);
+    /// Does @p mut lie on a cycle of mutables?
+    /// `std::nullopt` while it reaches a mutable that is not set yet, such as an `extern` declaration, which may still
+    /// close one.
+    std::optional<bool> is_recursive(Def* mut);
     const Def* raw_app(const Axm* axm, u8 curry, u8 trip, const Def* type, const Def* callee, const Def* arg);
     const Def* raw_app(const Def* type, const Def* callee, const Def* arg);
     const Def* raw_app(const Def* type, const Def* callee, Defs args) { return raw_app(type, callee, tuple(args)); }
@@ -548,7 +559,7 @@ public:
     /// @name Extract
     ///@{
     const Def* extract(const Def* d, const Def* i);
-    const Def* extract(const Def* d, u64 a, u64 i) { return extract(d, lit_idx(a, i)); }
+    const Def* extract(const Def* d, nat_t a, nat_t i) { return extract(d, lit_idx(a, i)); }
     const Def* extract(const Def* d, u64 i) { return extract(d, Lit::as(d->arity()), i); }
     /// Builds `(f, t)#cond`.
     /// @note Expects @p cond as first, @p t as second, and @p f as third argument.
@@ -558,13 +569,13 @@ public:
     /// @name Insert
     ///@{
     const Def* insert(const Def* d, const Def* i, const Def* val);
-    const Def* insert(const Def* d, u64 a, u64 i, const Def* val) { return insert(d, lit_idx(a, i), val); }
+    const Def* insert(const Def* d, nat_t a, nat_t i, const Def* val) { return insert(d, lit_idx(a, i), val); }
     const Def* insert(const Def* d, u64 i, const Def* val) { return insert(d, Lit::as(d->arity()), i, val); }
     ///@}
 
     /// @name Lit
     ///@{
-    const Lit* lit(const Def* type, u64 val);
+    const Lit* lit(const Def* type, flags_t val);
     const Lit* lit_level(u64 level) {
         return level == 0 ? lit_level_0() : level == 1 ? lit_level_1() : lit(type_level(), level);
     }
@@ -572,9 +583,9 @@ public:
     const Lit* lit_level_1() { return data_.lit_level_1; }
     /// Def::arity of a Sigma is `lit_nat(num_ops())` and Def::num_projs reads it straight back out, so a plain
     /// World::lit would hash-cons a Lit just to launder an integer. Worth ~4% of an `-Og` Debug compile.
-    static constexpr nat_t Num_Lit_Nats = 64;
+    static constexpr size_t Num_Lit_Nats = 64;
 
-    const Lit* lit_nat(nat_t a) { return a < Num_Lit_Nats ? data_.lit_nats[a] : lit(type_nat(), a); }
+    const Lit* lit_nat(nat_t a) { return a < Num_Lit_Nats ? data_.lit_nats[size_t(a)] : lit(type_nat(), a); }
     const Lit* lit_nat_0() { return data_.lit_nats[0]; }
     const Lit* lit_nat_1() { return data_.lit_nats[1]; }
     const Lit* lit_nat_max() { return data_.lit_nat_max; }
@@ -588,14 +599,12 @@ public:
     const Lit* lit_i32() { return lit_nat(Idx::bitwidth2size(32)); }
     const Lit* lit_i64() { return lit_nat(Idx::bitwidth2size(64)); }
     /// Constructs a Lit of type Idx of size @p size.
-    /// @note `size = 0` means `2^64`.
-    const Lit* lit_idx(nat_t size, u64 val) { return lit(type_idx(size), val); }
+    const Lit* lit_idx(nat_t size, nat_t val) { return lit(type_idx(size), val); }
 
     const Lit* lit_idx(std::integral auto val) { return lit_idx(Idx::bitwidth2size(sizeof(val) * 8), val); }
 
     /// Constructs a Lit @p of type Idx of size 2^width.
-    /// `val = 64` will be automatically converted to size `0` - the encoding for 2^64.
-    const Lit* lit_int(nat_t width, u64 val) { return lit_idx(Idx::bitwidth2size(width), val); }
+    const Lit* lit_int(u64 width, nat_t val) { return lit_idx(Idx::bitwidth2size(width), val); }
     const Lit* lit_i1 (bool val) { return lit_int( 1, u64(val)); }
     const Lit* lit_i2 (u8   val) { return lit_int( 2, u64(val)); }
     const Lit* lit_i4 (u8   val) { return lit_int( 4, u64(val)); }
@@ -607,8 +616,10 @@ public:
 
     /// Constructs a Lit of type Idx of size @p mod.
     /// The value @p val will be adjusted modulo @p mod.
-    /// @note `mod == 0` is the special case for 2^64 and no modulo will be performed on @p val.
-    const Lit* lit_idx_mod(nat_t mod, u64 val) { return lit_idx(mod, mod == 0 ? val : (val % mod)); }
+    /// `Idx 0` has no values, so its only literal is the `0` that World::lit tolerates as a placeholder.
+    const Lit* lit_idx_mod(nat_t mod, nat_t val) {
+        return lit_idx(mod, mod == 0 ? 0 : fe::has_single_bit(mod) ? val & (mod - 1) : val % mod);
+    }
 
     const Lit* lit_bool(bool val) { return data_.lit_bool[size_t(val)]; }
     const Lit* lit_ff() { return data_.lit_bool[0]; }
@@ -638,14 +649,11 @@ public:
     ///@{
     const Nat* type_nat() { return data_.type_nat; }
     const Idx* type_idx() { return data_.type_idx; }
-    /// @note `size = 0` means `2^64`.
     const Def* type_idx(const Def* size) { return app(type_idx(), size); }
-    /// @note `size = 0` means `2^64`.
     const Def* type_idx(nat_t size) { return type_idx(lit_nat(size)); }
 
     /// Constructs a type Idx of size 2^width.
-    /// `width = 64` will be automatically converted to size `0` - the encoding for 2^64.
-    const Def* type_int(nat_t width) { return type_idx(lit_nat(Idx::bitwidth2size(width))); }
+    const Def* type_int(u64 width) { return type_idx(lit_nat(Idx::bitwidth2size(width))); }
     // clang-format off
     const Def* type_bool() { return data_.type_bool; }
     const Def* type_i1()   { return data_.type_bool; }
@@ -681,7 +689,7 @@ public:
     }
     template<bool Normalize = true>
     const Def* implicit_app(const Def* callee, Enum auto arg)
-        requires std::is_same_v<std::underlying_type_t<decltype(arg)>, nat_t> {
+        requires std::is_same_v<std::underlying_type_t<decltype(arg)>, u64> {
         return implicit_app<Normalize>(callee, lit_nat(std::to_underlying(arg)));
     }
     ///@}
@@ -735,16 +743,6 @@ public:
     [[nodiscard]] const auto& vars() const { return move_.vars; }
     [[nodiscard]] const auto& muts() const { return move_.muts; }
 
-    /// Yields the new body of `[mut->var() -> arg]mut`.
-    /// The new body may have fewer elements as `mut->num_ops()` according to Def::reduction_offset.
-    /// E.g. a Pi has a Pi::reduction_offset of 1, and only Pi::dom will be reduced - *not* Pi::codom.
-    Defs reduce(const Var* var, const Def* arg);
-
-    /// As above but reduces *only* the @p i th op.
-    /// A dependent Sigma is projected while it is still being built - its later ops do not exist yet - so reducing
-    /// all of them is not an option there.
-    const Def* reduce(const Var* var, const Def* arg, size_t i);
-
     /// The type of component @p i of the @p n-ary @p type, given its leading components @p parts.
     const Def* component(const Def* type, Defs parts, size_t n, size_t i);
     ///@}
@@ -752,16 +750,13 @@ public:
     /// @name for_each
     /// Visits all closed mutables in this World.
     ///@{
-    void for_each(bool elide_empty, std::function<void(Def*)>, bool schedule = false);
+    void for_each(bool elide_empty, std::function<void(Def*)>);
 
     template<class M>
-    void for_each(bool elide_empty, std::invocable<M*> auto f, bool schedule = false) {
-        for_each(
-            elide_empty,
-            [f](Def* m) {
-                if (auto mut = m->template isa<M>()) f(mut);
-            },
-            schedule);
+    void for_each(bool elide_empty, std::invocable<M*> auto f) {
+        for_each(elide_empty, [f](Def* m) {
+            if (auto mut = m->template isa<M>()) f(mut);
+        });
     }
     ///@}
 
@@ -935,6 +930,10 @@ private:
         // clang-format on
     };
 
+    /// Backs Def::reduce.
+    Defs reduce(const Var* var, const Def* arg);
+    const Def* reduce(const Var* var, const Def* arg, size_t i);
+
     /// The cache entry for `[var -> arg]`, created with empty slots if it does not exist yet.
     /// Registered *before* any slot is computed, so a reduction that re-enters for the same @p var / @p arg finds it.
     Reduct* reduct(const Var* var, const Def* arg) {
@@ -949,6 +948,15 @@ private:
     /// The @p i th slot of an *existing* `[var -> arg]` cache entry; `nullptr` if it has not been computed yet.
     /// Unlike reduct() this never allocates and hence works on a frozen World.
     const Def* cached_reduct(const Var* var, const Def* arg, size_t i);
+
+    /// β-reduces `callee arg`, if the filter of the level of @p lam's curried chain that takes @p arg says so.
+    /// @returns `nullptr` otherwise.
+    const Def* beta(Lam* lam, const Def* callee, const Def* arg);
+    /// Does the filter of the level that takes @p arg yield `tt`, once @p lam's chain is applied to @p args?
+    bool unfolds(Lam* lam, Defs args, const Def* arg);
+    /// Does @p lam, an outer level of a curried chain, wait for the next argument, so that the innermost filter decides
+    /// once the chain is fully applied?
+    bool defers(Lam* lam);
 
     struct LevelEq {
         const LMax* lmax;
@@ -971,6 +979,7 @@ private:
         fe::Patricia<const Var, DefKey> vars;
         ankerl::unordered_dense::map<std::pair<const Var*, const Def*>, Reduct*> substs;
         fe::Vector<LevelEq> levels;
+        MutMap<bool> recursive;
 
         friend void swap(Move& m1, Move& m2) noexcept {
             using std::swap;
@@ -984,6 +993,7 @@ private:
             swap(m1.externals,    m2.externals);
             swap(m1.annexes,      m2.annexes);
             swap(m1.levels,       m2.levels);
+            swap(m1.recursive,    m2.recursive);
             // clang-format on
         }
     } move_;
@@ -1008,6 +1018,8 @@ private:
         u32 curr_run                                  = 0;
         u32 pe_depth                                  = 0;
     } data_;
+
+    friend class Def;
 
     friend void swap(World& w1, World& w2) noexcept {
         using std::swap;

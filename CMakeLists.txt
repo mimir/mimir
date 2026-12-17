@@ -27,6 +27,9 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
 set(MIM_PLUGIN_LIST "" CACHE INTERNAL "MIM_PLUGIN_LIST" FORCE)
 set(MIM_PLUGIN_LAYOUT "" CACHE INTERNAL "MIM_PLUGIN_LAYOUT" FORCE)
+set(MIM_PUBLIC_PLUGIN_LIST "" CACHE INTERNAL "MIM_PUBLIC_PLUGIN_LIST" FORCE)
+set(MIM_BOOTSTRAP_PLUGIN_LIST "" CACHE INTERNAL "MIM_BOOTSTRAP_PLUGIN_LIST" FORCE)
+set(MIM_BOOTSTRAP_LAYOUT "" CACHE INTERNAL "MIM_BOOTSTRAP_LAYOUT" FORCE)
 include(Mim)
 
 # Names of the third-party plugins under extra/ that provide <entry> (a file or a directory).
@@ -69,6 +72,13 @@ cmake_dependent_option(
     "CMAKE_BUILD_TYPE STREQUAL Debug" OFF
 )
 
+# Debug builds see what MSVC rejects about fe::u128, which GCC and Clang accept for a native unsigned __int128.
+cmake_dependent_option(
+    FE_NO_INT128
+    "Use the portable fe::UInt128 for fe::u128 as MSVC does (only applicable in Debug mode)" ON
+    "CMAKE_BUILD_TYPE STREQUAL Debug" OFF
+)
+
 if(WIN32)
     add_compile_definitions(NOMINMAX) # prevents windows.h defining min/max macros
     # deep Def recursion overflows the default 1MB stack; match Linux's 8MB plus headroom
@@ -92,6 +102,11 @@ endif()
 # Switch this OFF when stepping through code, as -Og optimizes away some locals.
 if(MIM_DEBUG_OPTIMIZE AND NOT MSVC)
     add_compile_options($<$<CONFIG:Debug>:-Og>)
+endif()
+
+# MSVC's Debug STL checks std::optional, operator[], front(), ... and blocks CI on a failure; libstdc++ checks them only with this.
+if(NOT MSVC)
+    add_compile_definitions($<$<CONFIG:Debug>:_GLIBCXX_ASSERTIONS>)
 endif()
 
 add_custom_target(mim_all)

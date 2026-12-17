@@ -7,6 +7,6 @@ end
 
 anx axm baz: Nat;
 
-// CHECK: enum class foo : flags_t {
+// CHECK: enum class foo : u32 {
 // CHECK-NEXT: bar =
-// CHECK: enum class baz : flags_t {
+// CHECK: enum class baz : u32 {

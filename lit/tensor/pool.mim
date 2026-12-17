@@ -25,7 +25,7 @@ lam nat_max (a b: Nat): Nat = core.select (a >= b, a, b);
 // window read lowers to core arithmetic.
 // CHECK-DAG: extern con maxpool
 // CHECK-DAG: core.ncmp
-// CHECK-DAG: core.wrap.mul {{.*}}(2I64
+// CHECK-DAG: core.wrap.mul {{.*}}, 2I64)
 extern fun maxpool (input: tensor.Tensor 4 (2, 2, 4, 4) Nat): tensor.Tensor 4 (2, 2, 2, 2) Nat =
     return (pool (nat_max, 0) ((2, 2), (2, 2), (1, 1), (0, 0), (2, 2)) (input));
 

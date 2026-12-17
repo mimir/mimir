@@ -45,6 +45,6 @@ extern fun test (m: mem.M 0, hi: Nat): [mem.M 0, Nat] =
 // CHECK: con head ({{[_a-z0-9]+}}: core.M 0, {{[_a-z0-9]+}}: Nat, [[PROD:[_a-z0-9]+]]: Nat, [[SUM:[_a-z0-9]+]]: Nat)
 // CHECK: core.nat.div ({{[_a-z0-9]+}}, 3600)
 // CHECK: [[S:[_a-z0-9]+]] = core.nat.add ([[PROD]], [[SUM]]);
-// CHECK: [[NP:[_a-z0-9]+]] = core.nat.add (8, [[PROD]]);
+// CHECK: [[NP:[_a-z0-9]+]] = core.nat.add ([[PROD]], 8);
 // CHECK: head ({{[_a-z0-9]+}}, {{[_a-z0-9]+}}, [[NP]], [[S]]);
 // CHECK: head ({{[_a-z0-9]+}}, 0, 0, 0);

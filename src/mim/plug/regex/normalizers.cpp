@@ -59,7 +59,7 @@ const Def* normalize_conj(const Def* type, const Def* callee, const Def* arg) {
     auto& world = type->world();
     world.log().d("conj {}: {} ({})", callee, type, arg);
 
-    if (auto a = Lit::isa(arg->arity())) {
+    if (auto a = Lit::isa<u64>(arg->arity())) {
         switch (*a) {
             case 0: return world.annex<empty>();
             case 1: return arg;
@@ -152,7 +152,7 @@ bool equals_any(Defs lhs, Defs negated_rhs) {
 
 const Def* normalize_disj(const Def* type, const Def*, const Def* arg) {
     auto& world = type->world();
-    if (auto a = Lit::isa(arg->arity())) {
+    if (auto a = Lit::isa<u64>(arg->arity())) {
         switch (*a) {
             case 0: return {};
             case 1: return arg;

@@ -75,9 +75,9 @@ inline void app_cps(Lam* caller, const Def* f, DefVec args, const Def* ret) {
     auto& w = caller->world();
     if (f->type()->as<Pi>()->dom()->num_projs() == args.size() + 1) {
         args.emplace_back(ret);
-        caller->app(true, f, w.tuple(args));
+        caller->app(true, f, args);
     } else {
-        caller->app(true, f, w.tuple({w.tuple(args), ret}));
+        caller->app(true, f, {w.tuple(args), ret});
     }
 }
 
@@ -92,7 +92,7 @@ inline std::pair<Lam*, const Def*> ds_splice(const Def* arg, const Def* codom, s
 
 /// Converts the raw i64 loop counters @p iters into indices `Idx extents[d]`.
 inline DefVec to_idxs(World& w, Defs extents, Defs iters) {
-    return DefVec(iters.size(), [&](size_t d) { return w.call(core::conv::u, extents[d], iters[d]); });
+    return DefVec(iters.size(), [&](size_t d) { return w.call(core::conv::u, core::Mode::nuw, extents[d], iters[d]); });
 }
 
 /// The raw i64 loop counters @p iters as a buffer index into @p shape, with its literal size-1 axes folded away.
@@ -127,12 +127,12 @@ inline std::pair<DefVec, const Def*> pad_coords(Defs iters, const Def* lo, const
             valid.push_back(v_d);
             idx_i64 = w.select(v_d, in_d, w.lit_i64(0));
         }
-        coords[d] = w.call(core::conv::u, s_in->proj(rn, d), idx_i64);
+        coords[d] = w.call(core::conv::u, core::Mode::nuw, s_in->proj(rn, d), idx_i64);
     }
     if (replicate) return {coords, nullptr};
     auto all_valid = valid.empty() ? w.lit_tt() : valid[0];
     for (u64 d = 1; d < valid.size(); ++d)
-        all_valid = w.call(core::bit2::and_, w.lit_nat(2), w.tuple({all_valid, valid[d]}));
+        all_valid = w.call(core::bit2::and_, w.lit_nat(2), Defs{all_valid, valid[d]});
     return {coords, all_valid};
 }
 
@@ -190,7 +190,7 @@ inline const Def* build_pointwise(const Def* result_ty, // [mem.M 0, buffer.Buf 
     std::pair<const Def*, const Def*> el = compute(iters, fun_ins, loop_mem);
     auto [el_mem, elem]                  = el;
     auto wr_mem = buffer::op_write(el_mem, loop_buf, folded_idx(s_out, iters), elem)->proj(2, 0);
-    cur->app(true, cont, w.tuple({wr_mem, loop_buf}));
+    cur->app(true, cont, {wr_mem, loop_buf});
     return call;
 }
 

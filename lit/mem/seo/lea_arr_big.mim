@@ -18,4 +18,4 @@ extern fun test(m: mem.M 0, a: Nat): [mem.M 0, Nat] =
 
 // KEEP: mem.mslot
 // PROMOTE-NOT: mem.{{m?slot|lea|load|store}}
-// PROMOTE: core.nat.add (2, a)
+// PROMOTE: core.nat.add (a, 2)

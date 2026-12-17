@@ -42,8 +42,7 @@ edge [color="#555555"];
     mut [label="rewrite_mut()", URL="\ref mim::Rewriter::rewrite_mut"];
     mutN [label="rewrite_mut_Lam()\nrewrite_mut_*()"];
     stub [label="rewrite_stub()", URL="\ref mim::RWPhase::rewrite_stub"];
-    ops [label="rewrite_ops()", URL="\ref mim::RWPhase::rewrite_ops"];
-    fill [label="fill()", fillcolor="white", URL="\ref mim::RWPhase::fill"];
+    ops [label="rewrite_filter_body()", URL="\ref mim::RWPhase::rewrite_filter_body"];
     coerce [label="coerce()", fillcolor="white", URL="\ref mim::RWPhase::coerce"];
     leaf [label="coerce_leaf()", URL="\ref mim::RWPhase::coerce_leaf"];
     lift [label="DS2CPS::lift()", fillcolor="white", URL="\ref mim::DS2CPS::lift"];
@@ -56,7 +55,7 @@ edge [color="#555555"];
     rewrite -> lookup -> retype;
     rewrite -> imm -> immN;
     rewrite -> mut -> mutN -> stub -> ops;
-    mutN -> fill -> ops;
+    mutN -> ops;
     stub -> coerce;
     immN -> coerce -> leaf;
     immN -> lift [style=dashed];
@@ -88,7 +87,7 @@ edge [color="#555555"];
     aapp [label="abstract_app()", fillcolor="white", URL="\ref mim::Analysis::abstract_app"];
     lattice [label="lattice() / pin()\ntaint()", fillcolor="white", URL="\ref mim::Analysis::lattice"];
     unknowns [label="find_unknowns()", fillcolor="white", URL="\ref mim::Analysis::find_unknowns"];
-    hooks [label="known_call()\nneeds_arg()\nunknown()\nreach()"];
+    hooks [label="known_call()\nneeds_targ()\nunknown()\nreach()"];
     rwphase [label="RWPhase::analyze()", fillcolor="#e5e7eb", URL="\ref mim::RWPhase::analyze"];
 
     rwphase -> reset;
@@ -106,17 +105,17 @@ edge [color="#555555"];
 }
 @enddot
 
-| Class | Override to | Call to |
-| :--- | :--- | :--- |
-| [`Phase`](@ref mim::Phase) | do anything: [`start()`](@ref mim::Phase::start)<br>take [`Phase`](@ref mim::Phase) arguments: [`apply()`](@ref mim::Phase::apply) | request another round: [`invalidate()`](@ref mim::Phase::invalidate) |
-| [`Rewriter`](@ref mim::Rewriter) | rewrite a node: `rewrite_imm_*()` / `rewrite_mut_*()`<br>intercept every Def: [`rewrite()`](@ref mim::Rewriter::rewrite) | substitute: [`map()`](@ref mim::Rewriter::map)<br>scope substitutions to Vars: [`scoped()`](@ref mim::Rewriter::scoped), [`bind_old()`](@ref mim::Rewriter::bind_old) / [`bind_new()`](@ref mim::Rewriter::bind_new) ([Scopes](@ref rewriter_scopes))<br>rewrite one Def differently by position: a [nested Rewriter](@ref rewriter_nested)<br>track the current mutable: [`enter()`](@ref mim::Rewriter::enter) / [`curr_mut()`](@ref mim::Rewriter::curr_mut)<br>finish a hand-filled stub: [`seal()`](@ref mim::Rewriter::seal)<br>drop or reorder a mutable's ops: [`rewrite_stub(old, new, new2old)`](@ref rewriter_reshaping) |
-| [`Analysis`](@ref mim::Analysis) | join at a known call: [`join_args()`](@ref mim::Analysis::join_args)<br>per-round setup: [`prepare()`](@ref mim::Analysis::prepare)<br>post-pass in full rounds: [`finalize()`](@ref mim::Analysis::finalize)<br>after a mutable's body: [`leave()`](@ref mim::Analysis::leave)<br>walk for unknown Lams: [`known_call()`](@ref mim::Analysis::known_call), [`needs_arg()`](@ref mim::Analysis::needs_arg), [`unknown()`](@ref mim::Analysis::unknown), [`reach()`](@ref mim::Analysis::reach) | record facts: [`lattice()`](@ref mim::Analysis::lattice), [`pin()`](@ref mim::Analysis::pin), [`lattice_force()`](@ref mim::Analysis::lattice_force), [`lattice_erase()`](@ref mim::Analysis::lattice_erase)<br>revisit other mutables: [`taint()`](@ref mim::Analysis::taint), [`touch()`](@ref mim::Analysis::touch)<br>known calls: [`rewrite_known()`](@ref mim::Analysis::rewrite_known), [`known_edge()`](@ref mim::Analysis::known_edge), [`abstract_app()`](@ref mim::Analysis::abstract_app)<br>unknown Lams: [`find_unknowns()`](@ref mim::Analysis::find_unknowns), [`unknowns()`](@ref mim::Analysis::unknowns)<br>a sentinel: [`proxy()`](@ref mim::Analysis::proxy) |
-| [`RWPhase`](@ref mim::RWPhase) | post-process a Lam's filter or body: [`rewrite_ops()`](@ref mim::RWPhase::rewrite_ops)<br>convert a reshaped leaf: [`coerce_leaf()`](@ref mim::RWPhase::coerce_leaf)<br>rebuild an opaque Axm: [`retype()`](@ref mim::RWPhase::retype)<br>exempt the externals: [`rewrite_external()`](@ref mim::RWPhase::rewrite_external)<br>drain deferred work: [`finalize()`](@ref mim::RWPhase::finalize) | read the analysis: [`lattice()`](@ref mim::RWPhase::lattice), [`abstracted()`](@ref mim::RWPhase::abstracted)<br>fill a reshaped Lam: [`fill()`](@ref mim::RWPhase::fill)<br>bridge representations: [`coerce()`](@ref mim::RWPhase::coerce) |
-| [`DS2CPS`](@ref mim::DS2CPS) | — | lift a direct-style call: [`lift()`](@ref mim::DS2CPS::lift), if [`liftable()`](@ref mim::DS2CPS::liftable) |
-| [`Repl`](@ref mim::Repl) | replace a pattern: [`replace()`](@ref mim::Repl::replace) | — |
+| Class                            | Override to                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Call to                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| :------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`Phase`](@ref mim::Phase)       | do anything: [`start()`](@ref mim::Phase::start)<br>take [`Phase`](@ref mim::Phase) arguments: [`apply()`](@ref mim::Phase::apply)                                                                                                                                                                                                                                                                                                                                                               | request another round: [`invalidate()`](@ref mim::Phase::invalidate)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| [`Rewriter`](@ref mim::Rewriter) | rewrite a node: `rewrite_imm_*()` / `rewrite_mut_*()`<br>intercept every Def: [`rewrite()`](@ref mim::Rewriter::rewrite)                                                                                                                                                                                                                                                                                                                                                                         | substitute: [`map()`](@ref mim::Rewriter::map)<br>scope substitutions to Vars: [`scoped()`](@ref mim::Rewriter::scoped), [`bind_old()`](@ref mim::Rewriter::bind_old) / [`bind_new()`](@ref mim::Rewriter::bind_new) ([Scopes](@ref rewriter_scopes))<br>rewrite one Def differently by position: a [nested Rewriter](@ref rewriter_nested)<br>track the current mutable: [`enter()`](@ref mim::Rewriter::enter) / [`curr_mut()`](@ref mim::Rewriter::curr_mut)<br>finish a hand-filled stub: [`seal()`](@ref mim::Rewriter::seal)<br>drop or reorder a mutable's ops: [`rewrite_stub(old, new, new2old)`](@ref rewriter_reshaping)                                               |
+| [`Analysis`](@ref mim::Analysis) | join at a known call: [`join_args()`](@ref mim::Analysis::join_args)<br>per-round setup: [`prepare()`](@ref mim::Analysis::prepare)<br>post-pass in full rounds: [`finalize()`](@ref mim::Analysis::finalize)<br>after a mutable's body: [`leave()`](@ref mim::Analysis::leave)<br>walk for unknown Lams: [`known_call()`](@ref mim::Analysis::known_call), [`needs_targ()`](@ref mim::Analysis::needs_targ), [`unknown()`](@ref mim::Analysis::unknown), [`reach()`](@ref mim::Analysis::reach) | record facts: [`lattice()`](@ref mim::Analysis::lattice), [`pin()`](@ref mim::Analysis::pin), [`lattice_force()`](@ref mim::Analysis::lattice_force), [`lattice_erase()`](@ref mim::Analysis::lattice_erase)<br>revisit other mutables: [`taint()`](@ref mim::Analysis::taint), [`touch()`](@ref mim::Analysis::touch)<br>known calls: [`rewrite_known()`](@ref mim::Analysis::rewrite_known), [`known_edge()`](@ref mim::Analysis::known_edge), [`abstract_app()`](@ref mim::Analysis::abstract_app)<br>unknown Lams: [`find_unknowns()`](@ref mim::Analysis::find_unknowns), [`unknowns()`](@ref mim::Analysis::unknowns)<br>a sentinel: [`proxy()`](@ref mim::Analysis::proxy) |
+| [`RWPhase`](@ref mim::RWPhase)   | post-process a Lam's filter or body: [`rewrite_filter_body()`](@ref mim::RWPhase::rewrite_filter_body)<br>convert a reshaped leaf: [`coerce_leaf()`](@ref mim::RWPhase::coerce_leaf)<br>rebuild an opaque Axm: [`retype()`](@ref mim::RWPhase::retype)<br>exempt the externals: [`rewrite_external()`](@ref mim::RWPhase::rewrite_external)<br>drain deferred work: [`finalize()`](@ref mim::RWPhase::finalize)                                                                                  | read the analysis: [`lattice()`](@ref mim::RWPhase::lattice), [`abstracted()`](@ref mim::RWPhase::abstracted)<br>fill a reshaped Lam: `new_lam->set(rewrite_filter_body(old_lam, new_lam))`<br>bridge representations: [`coerce()`](@ref mim::RWPhase::coerce)                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| [`DS2CPS`](@ref mim::DS2CPS)     | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | lift a direct-style call: [`lift()`](@ref mim::DS2CPS::lift), if [`liftable()`](@ref mim::DS2CPS::liftable)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| [`Repl`](@ref mim::Repl)         | replace a pattern: [`replace()`](@ref mim::Repl::replace)                                                                                                                                                                                                                                                                                                                                                                                                                                        | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 The rule of thumb: override the most specific hook that sees what you need.
-A phase that rewrites one kind of node overrides its `rewrite_imm_*()`, one that post-processes a Lam's filter or body overrides [`rewrite_ops()`](@ref mim::RWPhase::rewrite_ops), and only one that builds a differently typed Lam overrides `rewrite_mut_Lam()` - and then fills it with [`fill()`](@ref mim::RWPhase::fill).
+A phase that rewrites one kind of node overrides its `rewrite_imm_*()`, one that post-processes a Lam's filter or body overrides [`rewrite_filter_body()`](@ref mim::RWPhase::rewrite_filter_body), and only one that builds a differently typed Lam overrides `rewrite_mut_Lam()` - and then fills it with `new_lam->set(rewrite_filter_body(old_lam, new_lam))`.
 
 ### Invariants {#phases_invariants}
 
@@ -300,7 +299,7 @@ Call it from [`finalize()`](@ref mim::Analysis::finalize), so it sees the comple
 The walk takes four hooks:
 
 - [`known_call()`](@ref mim::Analysis::known_call) says which `Lam` an App calls and with which arguments; `mem.seo` also counts the jump of a `mem.slot` into its continuation,
-- [`needs_arg()`](@ref mim::Analysis::needs_arg) skips the arguments of parameters the rewrite drops, so their values are not used,
+- [`needs_targ()`](@ref mim::Analysis::needs_targ) skips the arguments of parameters the rewrite drops, so their values are not used,
 - [`unknown()`](@ref mim::Analysis::unknown) may record the `Lam`, e.g. so that the rewrite keeps its signature,
 - [`reach()`](@ref mim::Analysis::reach) handles a surviving [`Proxy`](@ref mim::Proxy), whose dependencies are meta information and never walked.
 
@@ -395,15 +394,15 @@ Push such work onto your own worklist and drain it in [`finalize()`](@ref mim::R
 
 ### Filling a Lam
 
-[`rewrite_stub()`](@ref mim::RWPhase::rewrite_stub) fills the stub of a rewritten [`Lam`](@ref mim::Lam) with the results of [`rewrite_ops()`](@ref mim::RWPhase::rewrite_ops) and [coerces](@ref phases_coercion) the body to the codomain.
-A phase that post-processes a `Lam`'s filter or body overrides [`rewrite_ops()`](@ref mim::RWPhase::rewrite_ops) instead of re-implementing the stub logic in `rewrite_mut_Lam`; [`DispatchNormalize`](@ref mim::DispatchNormalize) is a small example.
+[`rewrite_stub()`](@ref mim::RWPhase::rewrite_stub) fills the stub of a rewritten [`Lam`](@ref mim::Lam) with the results of [`rewrite_filter_body()`](@ref mim::RWPhase::rewrite_filter_body) and [coerces](@ref phases_coercion) the body to the codomain.
+A phase that post-processes a `Lam`'s filter or body overrides [`rewrite_filter_body()`](@ref mim::RWPhase::rewrite_filter_body) instead of re-implementing the stub logic in `rewrite_mut_Lam`; [`DispatchNormalize`](@ref mim::DispatchNormalize) is a small example.
 
 ### Lifting Direct-Style Calls {#phases_ds2cps}
 
 A call is CPS in MimIR, so a phase that lowers an operation to a call must split the continuation it occurs in.
 [`DS2CPS`](@ref mim::DS2CPS) does that: within the body of a continuation, [`lift(k, args, T)`](@ref mim::DS2CPS::lift) turns the direct-style call `k args` into the pending call `k (args, cont)` with a fresh `cont: Cn T` and returns `cont`, whose var replaces the call.
-When the body is done, [`rewrite_ops()`](@ref mim::RWPhase::rewrite_ops) wires the pending calls in front of it, in encounter order, which respects data dependencies.
-`cps.conv` lifts calls of converted functions, `mach.legalize` lowers `mem.malloc`/`mem.free` to calls of the C functions, and `tensor.lower_to_mem` lifts `mem.fresh` to obtain a distinct memory for each buffer it allocates.
+When the body is done, [`rewrite_filter_body()`](@ref mim::RWPhase::rewrite_filter_body) wires the pending calls in front of it, in encounter order, which respects data dependencies.
+`cps.conv` lifts calls of converted functions, `mach.libcall` lowers operations such as `math.exp`, `mem.strlen`, and `mem.malloc`/`mem.free` to calls of the C functions, and `tensor.lower_to_mem` lifts `mem.fresh` to obtain a distinct memory for each buffer it allocates.
 
 ### Cleanup
 
@@ -419,7 +418,7 @@ A phase that drops or reorders the components of a mutable [`Sigma`](@ref mim::S
 
 ### Coercion {#phases_coercion}
 
-An [`RWPhase`](@ref mim::RWPhase) may change how values are _represented_ - [`Scalarize`](@ref mim::Scalarize) flattens tuple parameters, [`SingleErasure`](@ref mim::SingleErasure) drops information-free components.
+An [`RWPhase`](@ref mim::RWPhase) may change how values are _represented_ - [`Scalarize`](@ref mim::plug::mem::phase::Scalarize) flattens tuple parameters, [`SingleErasure`](@ref mim::SingleErasure) drops information-free components.
 Such a phase cannot reshape everything: an [`Axm`](@ref mim::Axm)'s signature is fixed, since normalizers and backends match on it, and an interface `Lam` (an external, an annex, or a foreign declaration) has callers outside the phase's reach.
 
 So wherever a type is _checked_, every [`RWPhase`](@ref mim::RWPhase) [`coerce()`s](@ref mim::RWPhase::coerce) the rewritten value to the rewritten expected type:
@@ -433,7 +432,7 @@ Where nothing was reshaped, value and type are already [assignable](@ref mim::Ch
 
 This lets the phase decide its representation _per type_ instead of first pinning every shape that could meet a fixed one in an [`Analysis`](@ref mim::Analysis).
 To keep a shape fixed by its _position_, rewrite it with a [nested Rewriter](@ref rewriter_nested):
-[`Scalarize`](@ref mim::Scalarize) rewrites everything an interface `Lam`'s signature mentions with its `Keep` rewriter, where no `Pi` gets flattened.
+[`Scalarize`](@ref mim::plug::mem::phase::Scalarize) rewrites everything an interface `Lam`'s signature mentions with its `Keep` rewriter, where no `Pi` gets flattened.
 The very same `Pi` elsewhere is flattened in context `0`, and coercion bridges both wherever they meet.
 
 ### Typical Shape
@@ -568,6 +567,13 @@ visit(const Nest&)
 ```
 
 This is convenient for analyses that reason about nesting, dominance-like structure, or hierarchical regions.
+Its first template parameter picks the placement, and there is no default: `Nest::Place::Late` sinks each mutable as deep as its users allow, while [`Nest::Place::Early`](@ref mim::Nest::Place) nests it directly below the binders of its free variables.
+A [`Scheduler`](@ref mim::Scheduler) needs the late Nest, since its least common ancestors are then the right place for code.
+
+A Nest has one of two scopes:
+
+- `Nest(mut, place)` is one mutable with everything nested in it; a closed mutable it reaches is not part of it.
+- `Nest(world, muts, transitive, place)` puts several mutables below a _virtual root_; with `transitive`, it also adds every closed mutable they reach, and `Nest(world, place)` does so for all externals.
 
 ## Example: SCCP {#phases_sccp}
 
@@ -792,8 +798,8 @@ A scopeless IR never loses that nesting, so there is no hoisting-versus-contific
 
 <div class="section_buttons">
 
-| Previous                    |                           Next |
-| :-------------------------- | -----------------------------: |
-| [Rewriting](@ref rewriting) | [Python Bindings](@ref python) |
+| Previous                    |                            Next |
+| :-------------------------- | ------------------------------: |
+| [Rewriting](@ref rewriting) | [Native Backends](@ref backend) |
 
 </div>

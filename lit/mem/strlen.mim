@@ -1,0 +1,24 @@
+// RUN: rm -f %{s:stem}.ll ; \
+// RUN: %mim -p opt %s -o - -p ll | %FileCheck %s --check-prefix=OPT
+// RUN: %FileCheck %s --check-prefix=LL < %{s:stem}.ll
+// RUN: clang %{s:stem}.ll -o %t -Wno-override-module
+// RUN: %t "hello"; test $? -eq 5
+// RUN: %t ""; test $? -eq 0
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ %FileCheck %s --check-prefix=NATIVE < %t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native "hello"; test $? -eq 5 %}
+// RUN: %if native %{ %t.native ""; test $? -eq 0 %}
+
+plugin core;
+plugin mem;
+
+/// `mem.strlen` is a call of C's `strlen` on both backends.
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char», exit: Cn [mem.M 0, I32]) =
+    let (m, s)  = mem.load (m, mem.lea (argv, core.idx 0 (core.idx2nat argc) 1));
+    let (m, n)  = mem.strlen (m, s);
+    exit (m, core.bitcast I32 n);
+
+// OPT: mem.strlen
+// LL: call i64 @strlen(
+// NATIVE: {{call|bl}} {{_?}}strlen

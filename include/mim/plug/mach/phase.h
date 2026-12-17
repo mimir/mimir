@@ -1,7 +1,14 @@
 #pragma once
 
+#include <algorithm>
+#include <memory>
+#include <optional>
+
 #include <mim/driver.h>
+#include <mim/nest.h>
 #include <mim/phase.h>
+#include <mim/use.h>
+#include <mim/world.h>
 
 #include "mim/plug/mach/target.h"
 
@@ -15,19 +22,88 @@ void hook(Flags2Phases& phases) {
     });
 }
 
-/// A ClosedMutPhase over the functions of a scheduled world for one Target.
-class FunPhase : public ClosedMutPhase<Lam> {
+/// The closed `Cn`s with a body of a scheduled World, each before the ones that call or jump to it.
+class Funs {
 public:
-    FunPhase(World& world, flags_t annex, const Target& target)
-        : ClosedMutPhase(world, annex, true)
+    explicit Funs(World& world) {
+        auto nest = Nest(world, Nest::Place::Early);
+        auto uses = UseMap(world);
+        for (const auto& scc : nest.root()->rev_topo()) {
+            for (auto node : *scc) {
+                if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set()) {
+                    funs_.emplace_back(lam);
+                    if (lam->is_rewritable() && !node->is_recursive()
+                        && std::ranges::all_of(uses[lam], [](Use u) { return u->isa<App>() && u.index() == 0; }))
+                        known_.emplace(lam);
+                }
+            }
+        }
+    }
+
+    const auto& funs() const { return funs_; }
+    /// The functions with a convention of their own: neither external nor recursive, and only ever called or jumped to.
+    const LamSet& known() const { return known_; }
+
+private:
+    fe::Vector<Lam*> funs_;
+    LamSet known_;
+};
+
+/// What FunWalk and FunPhase share: the Target and the Funs of the World, once start() computed them.
+template<class P>
+class FunBase : public P {
+public:
+    FunBase(World& world, flags_t annex, const Target& target)
+        : P(world, annex)
         , target_(target) {}
 
     const Target& target() const { return target_; }
     /// The arguments `-X <backend>:<arg>` of the Target's backend plugin.
-    const fe::Vector<std::string>& target_args() { return driver().args(target_.name()); }
+    const fe::Vector<std::string>& target_args() { return this->driver().args(target_.name()); }
+    const LamSet& known() const { return funs_->known(); }
+
+protected:
+    const Funs& funs(World& world) { return funs_.emplace(world); }
 
 private:
     const Target& target_;
+    std::optional<Funs> funs_;
+};
+
+/// Visits the Funs of a scheduled World without changing it.
+class FunWalk : public FunBase<Phase> {
+public:
+    using FunBase::FunBase;
+
+protected:
+    virtual void visit(Lam*) = 0;
+    void start() override {
+        for (auto fun : funs(world()).funs())
+            visit(fun);
+    }
+};
+
+/// Builds a new version of each of the Funs in old_world(), which the rewrite then puts in place of the function.
+class FunPhase : public FunBase<RWPhase> {
+public:
+    using FunBase::FunBase;
+
+protected:
+    /// The new version of @p fun, or @p fun itself; a callee's version already exists, but calls still name @p fun.
+    virtual Lam* visit(Lam* fun) = 0;
+    void start() override {
+        for (auto fun : funs(old_world()).funs())
+            if (auto version = visit(fun); version != fun) versions_[fun] = version;
+        RWPhase::start();
+    }
+
+    const Def* rewrite_mut_Lam(Lam* lam) override {
+        if (auto version = fe::lookup(versions_, lam)) return map(lam, rewrite(version));
+        return RWPhase::rewrite_mut_Lam(lam);
+    }
+
+private:
+    LamMap<Lam*> versions_;
 };
 
 } // namespace mim::plug::mach

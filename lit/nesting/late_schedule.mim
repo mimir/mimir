@@ -1,0 +1,26 @@
+// RUN: rm -f %t.ll
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: %FileCheck %s < %t.ll
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+// `a` and `b` only mention `i`, so the early Nest puts them next to `body` and their least common ancestor is `head`.
+// The late Nest sinks them below `body`, the only block on whose paths `i + 1` is needed.
+extern con loop (m: mem.M 0, n: I32, return: Cn [mem.M 0, I32]) =
+    con head (m: mem.M 0, i: I32) =
+        con a () = head (m, i + 1I32);
+        con b () = return (m, i + 1I32);
+        con body () = (b, a)#(core.icmp.ul (i, 10I32)) ();
+        con exit () = return (m, i);
+        (exit, body)#(core.icmp.ul (i, n)) ();
+    head (m, 0I32);
+
+// CHECK-LABEL: head_{{[0-9]+}}:
+// CHECK-NOT: add
+// CHECK: br i1
+// CHECK-EMPTY:
+// CHECK-NEXT: {{.*}}:
+// CHECK-NEXT: icmp ult i32 {{%.*}}, 10
+// CHECK-NEXT: add i32 {{%.*}}, 1

@@ -12,10 +12,11 @@ extern fun ends(v w: «3; I32»): I32 =
 extern fun pick(v w: «3; I32», i: Idx 3): I32 =
     return (core.wrap.add 0 (v#i, w#i));
 
-// An interface spreads its argument list into individual parameters - nested tuples and arrays alike -
-// and a parameter is reassembled where it is used as a whole.
-// CHECK-DAG: extern con store_pair ({{[a-z0-9_]+}}: core.M 0, {{[a-z0-9_]+}}: I32, {{[a-z0-9_]+}}: I8, {{[a-z0-9_]+}}: core.Ptr ([I32, I8], 0), {{[a-z0-9_]+}}: Cn [core.M 0, I32])
-// CHECK-DAG: mem.store @ ([I32, I8], 0) ({{[a-z0-9_]+}}, {{[a-z0-9_]+}}, ({{[a-z0-9_]+}}, {{[a-z0-9_]+}}))
+// An interface with a memory token is a C function: it only loses the peel that puts the token flat, and its aggregate parameter stays whole.
+// CHECK-DAG: extern con store_pair ({{[a-z0-9_]+}}: core.M 0, ({{[a-z0-9_]+}}: I32, {{[a-z0-9_]+}}: I8) as p, {{[a-z0-9_]+}}: core.Ptr ([I32, I8], 0), {{[a-z0-9_]+}}: Cn [core.M 0, I32])
+// CHECK-DAG: mem.store @ ([I32, I8], 0) ({{[a-z0-9_]+}}, {{[a-z0-9_]+}}, p)
+
+// Any other interface spreads its argument list into individual parameters - nested tuples and arrays alike.
 // CHECK-DAG: extern con ends ({{[a-z0-9_]+}}: I32, {{[a-z0-9_]+}}: I32, {{[a-z0-9_]+}}: I32, {{[a-z0-9_]+}}: I32, {{[a-z0-9_]+}}: I32, {{[a-z0-9_]+}}: I32, {{[a-z0-9_]+}}: Cn I32)
 
 // Except where a non-constant index forbids it - splitting would only force the body to reassemble.

@@ -3,7 +3,7 @@
 set(MIM_DOCTEST_MAIN "${CMAKE_CURRENT_BINARY_DIR}/doctest_main.cpp")
 file(GENERATE
     OUTPUT "${MIM_DOCTEST_MAIN}"
-    CONTENT "#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN\n#include <doctest/doctest.h>\n"
+    CONTENT "#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN\n#include <doctest/doctest.h>\n#include <fe/sys.h>\n[[maybe_unused]] static const bool headless = (fe::sys::headless(), true);\n"
 )
 
 function(add_mim_test)

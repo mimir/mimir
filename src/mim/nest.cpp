@@ -6,33 +6,37 @@
 
 namespace mim {
 
-Nest::Nest(Def* r)
+Nest::Nest(Def* r, Place place)
     : world_(r->world())
+    , place_(place)
     , root_(make_node(r)) {
-    populate(false);
-    analyze();
+    analyze(populate(false));
 }
 
-Nest::Nest(World& world, fe::View<Def*> muts, bool transitive)
+Nest::Nest(World& world, fe::View<Def*> muts, bool transitive, Place place)
     : world_(world)
+    , place_(place)
     , root_(make_node(nullptr)) {
     for (auto mut : muts)
         make_node(mut, root_);
-    populate(transitive);
-    analyze();
+    analyze(populate(transitive));
 }
 
-Nest::Nest(World& world)
-    : Nest(world, world.externals().mutate(), true) {}
+Nest::Nest(World& world, Place place)
+    : Nest(world, world.externals().mutate(), true, place) {}
 
-void Nest::populate(bool transitive) {
+Nest::Users Nest::populate(bool transitive) {
     std::queue<Node*> queue;
+    auto entries = fe::Vector<Node*>();
 
     if (root()->mut())
-        queue.push(root_);
+        entries.emplace_back(root_);
     else
         for (auto child : root_->children_.mut_nodes())
-            queue.push(child);
+            entries.emplace_back(child);
+
+    for (auto entry : entries)
+        queue.push(entry);
 
     while (!queue.empty()) {
         auto curr_node = fe::pop(queue);
@@ -48,6 +52,91 @@ void Nest::populate(bool transitive) {
             }
         }
     }
+
+    return place_ == Place::Late ? sink(entries) : Users();
+}
+
+/// Moves every Node below the least common ancestor of its users, which are visited in reverse post-order.
+/// A user that comes later closes a cycle; it can only lift a Node, so this iterates until nothing moves.
+Nest::Users Nest::sink(fe::View<Node*> entries) {
+    auto users = Users();
+    auto done  = GIDSet<Node*>();
+    auto post  = fe::Vector<Node*>();
+    for (auto entry : entries) {
+        if (entry != root_) users[entry].emplace_back(root_);
+        post_order(entry, done, post, users);
+    }
+    if (!root_->mut()) post.emplace_back(root_);
+
+    auto num = GIDMap<Node*, size_t>();
+    for (size_t i = 0, e = post.size(); i != e; ++i)
+        num[post[i]] = i;
+
+#ifndef NDEBUG
+    auto early = GIDMap<Node*, Node*>();
+#endif
+    for (auto node : post) {
+#ifndef NDEBUG
+        early[node] = node->inest_;
+#endif
+        if (node != root_) node->inest_ = nullptr;
+    }
+
+    auto lca = [&](Node* n, Node* m) {
+        while (n != m) {
+            while (num[n] < num[m])
+                n = n->inest_;
+            while (num[m] < num[n])
+                m = m->inest_;
+        }
+        return n;
+    };
+
+    for (bool todo = true; todo;) {
+        todo = false;
+        for (auto node : post | std::views::reverse) {
+            if (node == root_) continue;
+            Node* inest = nullptr;
+            for (auto user : users[node])
+                if (user == root_ || user->inest_) inest = inest ? lca(inest, user) : user;
+            if (node->inest_ != inest) node->inest_ = inest, todo = true;
+        }
+    }
+
+    for (auto node : post)
+        node->children_.mut2node_.clear();
+    for (auto node : post | std::views::reverse) {
+        if (node == root_) continue;
+        node->level_ = node->inest_->level_ + 1;
+        node->inest_->children_.mut2node_.emplace(node->mut(), node);
+        assert(lca(node->inest_, early[node]) == early[node] && "a Node never sinks out of its binders");
+    }
+
+    return users;
+}
+
+void Nest::post_order(Node* node, GIDSet<Node*>& done, fe::Vector<Node*>& post, Users& users) {
+    if (!done.emplace(node).second) return;
+    for (auto op : node->mut()->deps())
+        for (auto local_mut : op->local_muts())
+            if (auto succ = this->node(local_mut); succ && succ != root_) {
+                users[succ].emplace_back(node);
+                post_order(succ, done, post, users);
+            }
+    post.emplace_back(node);
+}
+
+fe::Vector<const Nest::Node*> Nest::pre_order() const {
+    auto res = fe::Vector<const Node*>();
+    pre_order(root_, res);
+    return res;
+}
+
+void Nest::pre_order(const Node* node, fe::Vector<const Node*>& res) const {
+    if (node->mut()) res.emplace_back(node);
+    for (const auto& scc : node->topo())
+        for (auto n : *scc)
+            pre_order(n, res);
 }
 
 Nest::Node* Nest::innermost(Node* res, Vars vars) const {
@@ -74,22 +163,11 @@ Nest::Node* Nest::make_node(Def* mut, Node* inest) {
     return res;
 }
 
-void Nest::analyze() {
+void Nest::analyze(const Users& users) {
     auto path = fe::Vector<Node*>();
     calc_sibl_deps(root_, path);
     calc_SCCs(root_);
-
-    size_t n = 0;
-    if (root_->mut()) {
-        number(root_, n);
-    } else {
-        for (auto child : root_->children_.mut_nodes())
-            number(child, n);
-        root_->postorder_number_ = ++n;
-    }
-
-    for (auto& [mut, node] : mut2node_)
-        if (mut && node->children().num() != 0) calc_dominance(node.get());
+    if (place_ == Place::Late) calc_loops(users);
 }
 
 /// @p path holds the Node%s from the root() down to @p curr.
@@ -125,7 +203,7 @@ void Nest::calc_SCCs(Node* curr) {
         if (child->idx_ == Node::Unvisited) i = child->tarjan(i, stack);
 
     for (auto child : curr->children_.mut_nodes()) {
-        child->loop_depth_ = child->is_recursive() ? curr->loop_depth() + 1 : curr->loop_depth();
+        if (place_ == Place::Early) child->loop_depth_ = curr->loop_depth() + child->is_recursive();
         calc_SCCs(child);
     }
 }
@@ -141,8 +219,8 @@ uint32_t Nest::Node::tarjan(uint32_t i, Stack& stack) {
     }
 
     if (this->idx_ == this->low_) {
-        inest_->topo_.emplace_front(std::make_unique<SCC>());
-        SCC* scc = inest_->topo_.front().get();
+        inest_->rev_topo_.emplace_back(std::make_unique<SCC>());
+        SCC* scc = inest_->rev_topo_.back().get();
         Node* node;
         int num = 0;
         do {
@@ -162,66 +240,54 @@ uint32_t Nest::Node::tarjan(uint32_t i, Stack& stack) {
     return i;
 }
 
-void Nest::number(Node* node, size_t& n) {
-    if (node->postorder_number_) return; // already visited
-    node->postorder_number_ = 0;         // mark in progress
-    for (auto op : node->mut()->deps())
-        for (auto mut : op->local_muts())
-            if (auto succ = this->node(mut)) number(succ, n);
-    node->postorder_number_ = ++n;
+/// A loop comprises its headers and all Node%s below them that reach a header.
+/// The headers are a recursive Node or a whole SCC of siblings, which an irreducible loop enters at several places.
+void Nest::calc_loops(const Users& users) {
+    auto done = ankerl::unordered_dense::set<const Node::SCC*>();
+    for (auto& [_, header] : mut2node_) {
+        if (header.get() == root_ || !header->is_recursive() || !done.emplace(&header->scc()).second) continue;
+
+        auto& heads = header->scc();
+        auto level  = header->level();
+        auto inside = [&](Node* n) {
+            if (n->level() < level) return false;
+            while (n->level() > level)
+                n = n->inest_;
+            return heads.contains(n);
+        };
+
+        auto loop = GIDSet<Node*>();
+        auto todo = fe::Vector<Node*>();
+        for (auto head : heads)
+            if (loop.emplace(const_cast<Node*>(head)).second) todo.emplace_back(const_cast<Node*>(head));
+        while (!todo.empty()) {
+            auto n = todo.back();
+            todo.pop_back();
+            if (auto i = users.find(n); i != users.end())
+                for (auto user : i->second)
+                    if (user != root_ && inside(user) && loop.emplace(user).second) todo.emplace_back(user);
+        }
+
+        for (auto n : loop) {
+            ++n->loop_depth_;
+            if (!n->loop_ || n->loop_->level() < level) n->loop_ = header.get();
+        }
+    }
+}
+
+bool Nest::Node::in_loop(const Node* header) const {
+    for (auto h = loop_; h; h = h->inest_->loop_)
+        if (h == header || h->scc().contains(header)) return true;
+    return false;
 }
 
 const Nest::Node* Nest::lca(const Node* n, const Node* m) {
-    while (n != m)
-        if (n->postorder_number_ < m->postorder_number_)
-            n = n->idom_ ? n->idom_ : n->inest();
-        else if (m->postorder_number_ < n->postorder_number_)
-            m = m->idom_ ? m->idom_ : m->inest();
-
+    // clang-format off
+    while (n->level() > m->level()) n = n->inest();
+    while (m->level() > n->level()) m = m->inest();
+    while (n != m) n = n->inest(), m = m->inest();
+    // clang-format on
     return n;
-}
-
-void Nest::sibl_post_order(Node* node, ankerl::unordered_dense::set<const Node*>& visited, fe::Vector<Node*>& nodes) {
-    if (!visited.insert(node).second) return;
-    for (auto succ : node->sibl_deps_.nodes_)
-        sibl_post_order(succ, visited, nodes);
-    nodes.push_back(node);
-}
-
-/// Calculates dominance among the children of @p parent using Cooper-Harvey-Kennedy algorithm
-/// from Cooper et al, "A Simple, Fast Dominance Algorithm".
-/// https://www.clear.rice.edu/comp512/Lectures/Papers/TR06-33870-Dom.pdf
-void Nest::calc_dominance(Node* parent) {
-    // Initialize entry nodes directly referenced by the parent
-    for (auto op : parent->mut()->deps()) {
-        for (auto local_mut : op->local_muts())
-            if (auto node = this->node(local_mut); node && node->inest_ == parent) node->idom_ = parent;
-    }
-
-    // Holds all siblings in reverse post-order coming from the parent
-    ankerl::unordered_dense::set<const Node*> visited;
-    fe::Vector<Node*> nodes;
-    for (auto op : parent->mut()->deps()) {
-        for (auto mut : op->local_muts())
-            if (auto node = this->node(mut); node && node->inest_ == parent) sibl_post_order(node, visited, nodes);
-    }
-
-    // Actual dominance algorithm
-    for (bool todo = true; todo;) {
-        todo = false;
-        for (auto node : nodes | std::views::reverse) {
-            // skip entry nodes
-            if (node->idom_ == parent) continue;
-
-            const Node* new_idom = nullptr;
-            for (auto user : node->sibl_rev_deps_.nodes_)
-                if (user->idom_) new_idom = new_idom ? lca(new_idom, user) : user;
-            if (node->idom_ != new_idom) {
-                node->idom_ = new_idom;
-                todo        = true;
-            }
-        }
-    }
 }
 
 } // namespace mim

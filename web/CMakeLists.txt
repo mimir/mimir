@@ -13,7 +13,7 @@ target_link_options(mim
 )
 add_dependencies(mim mim_all_plugins) # --preload-file needs the `.mim` halves staged first
 # The preload is baked in at link time, so a changed `.mim` half has to relink.
-set(MIM_PRELOADED ${MIM_PLUGIN_LIST})
+set(MIM_PRELOADED ${MIM_PUBLIC_PLUGIN_LIST})
 list(TRANSFORM MIM_PRELOADED PREPEND "${MIM_PLUGIN_DIR}/")
 list(TRANSFORM MIM_PRELOADED APPEND ".mim")
 if(TARGET mim_runtime_ll)
@@ -42,7 +42,7 @@ function(mim_stage_playground SRC DST)
     set(PLAYGROUND_STAGED ${PLAYGROUND_STAGED} ${PLAYGROUND_DIR}/${DST} PARENT_SCOPE)
 endfunction()
 
-foreach(FILE IN ITEMS index.html graph.html playground.css playground.js graphview.js popout.js mim-worker.js)
+foreach(FILE IN ITEMS index.html graph.html playground.css playground.js graphview.js popout.js mim-worker.js asm-code.js)
     mim_stage_playground(${CMAKE_CURRENT_LIST_DIR}/${FILE} ${FILE})
 endforeach()
 
@@ -110,6 +110,12 @@ if(MIM_NODE)
         COMMAND
             ${MIM_NODE} ${CMAKE_CURRENT_LIST_DIR}/smoke.js
             $<TARGET_FILE_DIR:mim> ${PROJECT_SOURCE_DIR}/lit/docs/count.mim
+        COMMAND
+            ${MIM_NODE} ${CMAKE_CURRENT_LIST_DIR}/smoke.js
+            $<TARGET_FILE_DIR:mim> ${PROJECT_SOURCE_DIR}/lit/docs/count.mim x86
+        COMMAND
+            ${MIM_NODE} ${CMAKE_CURRENT_LIST_DIR}/smoke.js
+            $<TARGET_FILE_DIR:mim> ${PROJECT_SOURCE_DIR}/lit/docs/count.mim arm
         DEPENDS mim_playground
         COMMENT "Smoke-testing the wasm mim"
         VERBATIM

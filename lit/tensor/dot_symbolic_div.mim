@@ -30,8 +30,8 @@ extern lam _compile (): compile.Phase =
         compile.cleanup,
     );
 
-// The extent stays symbolic and factored: the strip-mined outer count is (3 + n) / 4.
-// CHECK-DAG: core.nat.add (3, [[N:[_a-zA-Z0-9]+]])
+// The extent stays symbolic and factored: the strip-mined outer count is (n + 3) / 4.
+// CHECK-DAG: core.nat.add ([[N:[_a-zA-Z0-9]+]], 3)
 // CHECK-DAG: core.nat.div ([[A:[_a-zA-Z0-9]+]], 4)
 
 // The split reduction dim recombines as `i * 4 + j`, i.e. the tile size really is 4 and not the

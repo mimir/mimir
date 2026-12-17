@@ -49,7 +49,7 @@ public:
         if (auto val = bound(var)) return val;
         auto n = Lit::isa(var->arity());
         if (!n || *n < 2) return nullptr;
-        auto elems = DefVec(*n);
+        auto elems = DefVec(size_t(*n));
         for (size_t i = 0; i != *n; ++i)
             if (elems[i] = value(var->proj(*n, i)); !elems[i]) return nullptr;
         return world_.tuple(elems);

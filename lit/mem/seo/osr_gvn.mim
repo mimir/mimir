@@ -179,15 +179,15 @@ extern fun unequal (m: mem.M 0, hi: Nat): [mem.M 0, Nat] =
 // CHECK-LABEL: extern con lea
 // CHECK-NOT:   take_addr (
 // CHECK:       con head ({{[_a-z0-9]+}}: core.M 0, [[I:[_a-z0-9]+]]: Nat, [[J:[_a-z0-9]+]]: Nat)
-// CHECK-DAG:   [[NI:[_a-z0-9]+]] = core.nat.add (1, [[I]]);
-// CHECK-DAG:   [[NJ:[_a-z0-9]+]] = core.nat.add (4, [[J]]);
+// CHECK-DAG:   [[NI:[_a-z0-9]+]] = core.nat.add ([[I]], 1);
+// CHECK-DAG:   [[NJ:[_a-z0-9]+]] = core.nat.add ([[J]], 4);
 // CHECK:       head ({{[_a-z0-9]+}}, [[NI]], [[NJ]]);
 // CHECK:       head ({{[_a-z0-9]+}}, 1, 4);
 
 // CHECK-LABEL: extern con param
 // CHECK-NOT:   take_addr (
 // CHECK:       con head{{[_0-9]*}} ({{[_a-z0-9]+}}: core.M 0, [[I:[_a-z0-9]+]]: Nat, [[J:[_a-z0-9]+]]: Nat)
-// CHECK-DAG:   [[NI:[_a-z0-9]+]] = core.nat.add (1, [[I]]);
+// CHECK-DAG:   [[NI:[_a-z0-9]+]] = core.nat.add ([[I]], 1);
 // CHECK-DAG:   [[NJ:[_a-z0-9]+]] = core.nat.add (k, [[J]]);
 // CHECK:       head{{[_0-9]*}} ({{[_a-z0-9]+}}, [[NI]], [[NJ]]);
 // CHECK:       head{{[_0-9]*}} ({{[_a-z0-9]+}}, 1, k);
@@ -195,19 +195,19 @@ extern fun unequal (m: mem.M 0, hi: Nat): [mem.M 0, Nat] =
 // CHECK-LABEL: extern con propagated
 // CHECK-NOT:   take_addr (
 // CHECK:       con head{{[_0-9]*}} ({{[_a-z0-9]+}}: core.M 0, [[I:[_a-z0-9]+]]: Nat, [[J:[_a-z0-9]+]]: Nat)
-// CHECK-DAG:   [[NI:[_a-z0-9]+]] = core.nat.add (1, [[I]]);
-// CHECK-DAG:   [[NJ:[_a-z0-9]+]] = core.nat.add (4, [[J]]);
+// CHECK-DAG:   [[NI:[_a-z0-9]+]] = core.nat.add ([[I]], 1);
+// CHECK-DAG:   [[NJ:[_a-z0-9]+]] = core.nat.add ([[J]], 4);
 // CHECK:       head{{[_0-9]*}} ({{[_a-z0-9]+}}, [[NI]], [[NJ]]);
 // CHECK:       head{{[_0-9]*}} ({{[_a-z0-9]+}}, 1, 4);
 
 // CHECK-LABEL: extern con scalar
 // CHECK-NOT:   take_addr (
 // CHECK:       con head{{[_0-9]*}} ({{[_a-z0-9]+}}: core.M 0, [[I:[_a-z0-9]+]]: Nat, [[J:[_a-z0-9]+]]: Nat)
-// CHECK-DAG:   [[NI:[_a-z0-9]+]] = core.nat.add (1, [[I]]);
-// CHECK-DAG:   [[NJ:[_a-z0-9]+]] = core.nat.add (4, [[J]]);
+// CHECK-DAG:   [[NI:[_a-z0-9]+]] = core.nat.add ([[I]], 1);
+// CHECK-DAG:   [[NJ:[_a-z0-9]+]] = core.nat.add ([[J]], 4);
 // CHECK:       head{{[_0-9]*}} ({{[_a-z0-9]+}}, [[NI]], [[NJ]]);
 // CHECK:       head{{[_0-9]*}} ({{[_a-z0-9]+}}, 1, 4);
 
 // CHECK-LABEL: extern con unequal
 // CHECK:       take_addr (
-// CHECK:       core.nat.mul (4,
+// CHECK:       core.nat.mul ({{[_a-z0-9#]+}}, 4);

@@ -29,7 +29,7 @@ size_t SingleErasure::remap(const Sieve& keep, const Def* index) {
             .n("dropping an information-free component shifts the indices of its successors")
             .bail();
 
-    auto j = keep[*i];
+    auto j = keep[size_t(*i)];
     assert(j != Sieve::Gone && "an Extract/Insert of a dropped component is erased before it is remapped");
     return j;
 }

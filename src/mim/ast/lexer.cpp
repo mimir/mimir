@@ -13,8 +13,8 @@ using Tag      = Tok::Tag;
 
 namespace {
 
-/// As World::lit_idx_mod but at token level: a @p mod of `0` means 2^64 and wraps nothing.
-Tok idx_tok(Loc loc, u64 mod, u64 val) { return {loc, mod, mod == 0 ? val : val % mod}; }
+/// As World::lit_idx_mod but at token level; `Idx 0` has no values, which World::lit reports.
+Tok idx_tok(Loc loc, u128 mod, u128 val) { return {loc, mod, mod == 0 ? val : val % mod}; }
 
 std::optional<char> unescape(char32_t c) {
     // clang-format off
@@ -39,15 +39,15 @@ bool is_id_head(char32_t c) { return c == '_' || utf8::isalpha(c); }
 bool is_id_tail(char32_t c) { return c == '_' || utf8::isalnum(c); }
 
 /// `std::nullopt` on overflow.
-std::optional<u64> parse_u64(std::string_view sv, int base) {
-    u64 res = 0;
-    auto ec = std::from_chars(sv.data(), sv.data() + sv.size(), res, base).ec;
+std::optional<u128> parse_u128(std::string_view sv, int base) {
+    u128 res = 0;
+    auto ec  = fe::from_chars(sv.data(), sv.data() + sv.size(), res, base).ec;
     if (ec == std::errc::result_out_of_range) return {};
     return res;
 }
 
 /// Saturates on overflow, where the widest literal is what Mim means.
-u64 to_u64(std::string_view sv, int base) { return parse_u64(sv, base).value_or(std::numeric_limits<u64>::max()); }
+u128 to_u128(std::string_view sv, int base) { return parse_u128(sv, base).value_or(~u128(0)); }
 
 /// `std::nullopt` if @p sv is out of range.
 std::optional<f64> to_f64(std::string_view sv, int base) {
@@ -297,32 +297,32 @@ Tok Lexer::lex_lit() {
         error().e(loc_, "expected digits after `0{}`", base == 16 ? 'x' : base == 8 ? 'o' : 'b');
 
     if (accept(utf8::any('i', 'I'))) {
-        auto val   = to_u64(body(end), base);
+        auto val   = to_u128(body(end), base);
         auto i     = loc_.end.off;
         lex_digits();
-        auto width = to_u64(buf_.substr(i, loc_.end.off - i), 10);
+        auto width = to_u128(buf_.substr(i, loc_.end.off - i), 10);
         if (width == 0 || width > 64) {
             error().e(loc_, "bit width of an Idx literal must be within 1 and 64");
             width = 64;
         }
-        return Tok{loc_, Idx::bitwidth2size(width), val};
+        return Tok{loc_, Idx::bitwidth2size(u64(width)), val};
     }
 
     if (base == 10) {
         if (utf8::isrange(ahead(), U'₀', U'₉')) {
-            auto i = to_u64(body(end), 10);
+            auto i = to_u128(body(end), 10);
             std::string mod;
             while (utf8::isrange(ahead(), U'₀', U'₉')) mod += char(next() - U'₀' + '0');
-            return idx_tok(loc_, to_u64(mod, 10), i);
+            return idx_tok(loc_, to_u128(mod, 10), i);
         } else if (accept('_')) {
-            auto i = to_u64(body(end), 10);
+            auto i = to_u128(body(end), 10);
             auto m = loc_.end.off;
             if (accept(utf8::isdigit)) {
                 lex_digits(10);
-                return idx_tok(loc_, to_u64(buf_.substr(m, loc_.end.off - m), 10), i);
+                return idx_tok(loc_, to_u128(buf_.substr(m, loc_.end.off - m), 10), i);
             } else {
                 error().e(loc_, "stray underscore in Idx literal; size is missing");
-                return Tok{loc_, i};
+                return Tok{loc_, Tag::L_u, i};
             }
         }
     }
@@ -342,9 +342,9 @@ Tok Lexer::lex_lit() {
 
     if (is_float) return Tok{loc_, lex_f64(body(loc_.end.off), base)};
 
-    auto val = parse_u64(body(end), base);
+    auto val = parse_u128(body(end), base);
     if (!val) error().w(loc_, "integer literal saturates to `⊤:Nat`");
-    return Tok{loc_, val.value_or(std::numeric_limits<u64>::max())};
+    return Tok{loc_, Tag::L_u, val.value_or(~u128(0))};
 }
 
 void Lexer::lex_digits(int base /*= 10*/) {

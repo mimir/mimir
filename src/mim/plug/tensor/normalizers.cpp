@@ -141,7 +141,7 @@ const Def* normalize_transpose(const Def*, const Def* c, const Def* arg) {
     // Axis `j` of the inner input ends up at `perm#(inner#j)`; an identity composite collapses in the rebuilt app.
     auto& w   = c->world();
     auto comp = DefVec(r, [&](size_t j) { return w.lit_idx(r, (*perm)[(*inner)[j]]); });
-    return w.app(w.app(w.app(callee->callee(), w.tuple(comp)), app->decurry()->arg()), app->arg());
+    return w.app(w.app(w.app(callee->callee(), comp), app->decurry()->arg()), app->arg());
 }
 
 const Def* normalize_slice(const Def*, const Def* c, const Def* arg) {
@@ -208,7 +208,7 @@ const Def* normalize_fastest_axis(const Def*, const Def*, const Def* arg) {
     if (!r_dom || *r_dom != *r_l) return r;
     // Markers start at 1: 0 is what a broadcast map's `o#d · 0` folds to, so it must not be one.
     auto markers = DefVec(*r_l, [&](size_t i) { return w.call<affine::lit>(w.lit_nat(i + 1)); });
-    auto last    = w.app(pr->map, w.tuple(markers))->proj(*r_src, *r_src - 1);
+    auto last    = w.app(pr->map, markers)->proj(*r_src, *r_src - 1);
     auto c       = Axm::isa<affine::lit>(last);
     if (!c) return r;
     auto v = Lit::isa<u64>(c->arg());

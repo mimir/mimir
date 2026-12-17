@@ -63,6 +63,7 @@ The following CMake switches are available:
 | `MIM_CLANG`             | `<path/to/clang>`                        | autodetected | `clang` used to compile the `ll` backend's C runtime wrappers.                                                                                                                                      |
 | `MIM_DEBUG_OPTIMIZE`    | `ON` \| `OFF`                            | `ON`         | If `ON`, compile `Debug` builds with `-Og` instead of `-O0`: same assertions and checks, but roughly 6x faster. <br> Switch `OFF` when stepping through code, as `-Og` optimizes away some locals.  |
 | `MIM_ENABLE_CHECKS`     | `ON` \| `OFF`                            | `ON`         | If `ON`, enable expensive runtime checks <br> (requires `CMAKE_BUILD_TYPE=Debug`).                                                                                                                  |
+| `FE_NO_INT128`          | `ON` \| `OFF`                            | `ON`         | If `ON`, `fe::u128` is the class `fe::UInt128`, as on MSVC, instead of `unsigned __int128` <br> (requires `CMAKE_BUILD_TYPE=Debug`).                                                                |
 | `MIM_LLVM_LINK`         | `<path/to/llvm-link>`                    | autodetected | `llvm-link` used to link C runtime wrappers consisting of several files.                                                                                                                            |
 | `MIM_VER_SUFFIX`        | `<suffix>`                               | `-dev`       | Suffix appended to the version string; use `""` for a release.                                                                                                                                      |
 | `MIM_VERIFY_PLUGINS`    | `ON` \| `OFF`                            | `ON`         | If `ON`, elaborate every plugin's `.mim` with its plugin library loaded after building it. <br> `--bootstrap` alone never loads the libraries, so it cannot catch errors that need the normalizers. |
@@ -216,6 +217,21 @@ scripts/perf_ab.sh cmp before live -w vgg16 -w "mine=$PWD/foo.mim -p opt -o -"
 
 The default workloads are `hlo` (`-p opt -p gpu lit/tensor/hlo.mim -p nvptx`) and `vgg16` (`lit/tensor/vgg16.mim -p opt -o -`).
 
+This measures the compiler.
+To measure the code that a native backend generates, compare two revisions with `scripts/native_ab.sh`:
+
+```sh
+scripts/native_ab.sh HEAD live                       # every built-in workload
+scripts/native_ab.sh HEAD live -w mail_long -r 15    # one workload, more rounds
+scripts/native_ab.sh HEAD live -w "mine=lit/foo.mim arg1 arg2"
+```
+
+It compiles each workload with both, renames its `main` to `mim_main`, and links it with a driver that calls it in a loop over the workload's inputs, so process startup does not count.
+As a reference, it also compiles each workload with B's `mim` through the `ll` backend and `clang -O1` (`-O LEVEL`, repeatable, e.g. `-O 1 -O 2`), which adds LLVM's backend but few optimizations on top of ours.
+A, B, and `ll` run alternately under `perf stat`, pinned to one CPU, and it reports the median cycles, instructions, and branch misses per call, B relative to A and to `ll`, the spread of cycles, and the size of `.text`.
+Cycles are noisy: stop anything else that runs, plug in AC, and use the performance governor.
+The built-in workloads run `lit/regex/match_mail.mim` on long valid, mixed, short, and rejected inputs; a revision other than `live` is built in the scratch worktree that `oracle.sh rev` shares.
+
 ### Native Backends at Small Register Counts {#mach_ksweep}
 
 Most bugs in the x86 register allocator only show when it has to spill.
@@ -229,6 +245,19 @@ scripts/mach_ksweep.sh -k 3 regex/    # one k, some tests
 ```
 
 Keep `-p x86 -X x86:o=` or `-p %native -X %native:o=` adjacent in new RUN lines so the parameter finds them.
+
+### AArch64 under QEMU {#qemu}
+
+The native legs of the shared backend tests (`%if native %{ … %}`) run on the host's backend.
+`--param qemu=arm` runs them on `arm` instead, on any host, under `qemu-aarch64`; it is off by default and needs `qemu-aarch64` (user mode), `clang`, and `ld.lld`, but no AArch64 sysroot:
+
+```sh
+scripts/lit.sh --param qemu=arm                    # the whole suite, native legs on arm
+cmake --build build --target lit-qemu              # the same through CMake
+scripts/mach_ksweep.sh --qemu -k "3 4"             # arm at small k
+```
+
+The legs link statically against the freestanding `lit/qemu_rt.c` (`_start`, `strlen`, `atoi`, a bump `malloc`), so a leg that needs libm is `%if native-libm` and is skipped there.
 
 ### Claude Code Skills {#skills}
 

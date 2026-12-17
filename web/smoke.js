@@ -1,13 +1,15 @@
 // Compiles a program with the freshly built wasm `mim` to catch a wasm-only regression.
-// usage: node smoke.js <dir holding mim.js> <source.mim>
+// usage: node smoke.js <dir holding mim.js> <source.mim> [x86|arm]
 
 const fs   = require('node:fs');
 const path = require('node:path');
 
 const OUTPUTS = ['/out.mim', '/out.ll', '/out.dot', '/out.nest'];
+const NATIVE = { x86: '/out.x86', arm: '/out.arm' };
 
-async function main([dir, src]) {
-    if (!dir || !src) throw new Error('usage: node smoke.js <dir holding mim.js> <source.mim>');
+async function main([dir, src, arch]) {
+    if (!dir || !src) throw new Error('usage: node smoke.js <dir holding mim.js> <source.mim> [x86|arm]');
+    if (arch && !(arch in NATIVE)) throw new Error(`unknown native backend '${arch}'`);
 
     const createMim = require(path.resolve(dir, 'mim.js'));
     const log = [];
@@ -18,16 +20,20 @@ async function main([dir, src]) {
         locateFile: file => path.resolve(dir, file),
     });
 
+    // A process loads exactly one native backend, so x86 and arm are separate runs.
+    const args = arch
+        ? ['/in.mim', '-P', '/mim', '-X', `${arch}:o=${NATIVE[arch]}`, '-p', 'opt', '-p', arch]
+        : ['/in.mim', '-P', '/mim', '-p', 'opt', '-p', 'll',
+           '-X', 'll:o=/out.ll', '--output-dot', '/out.dot', '--output-nest', '/out.nest', '-o', '/out.mim'];
+
     M.FS.writeFile('/in.mim', fs.readFileSync(src, 'utf8'));
-    const code = M.callMain(['/in.mim', '-P', '/mim', '-p', 'opt', '-p', 'll',
-                             '-X', 'll:o=/out.ll', '--output-dot', '/out.dot',
-                             '--output-nest', '/out.nest', '-o', '/out.mim']);
+    const code = M.callMain(args);
     if (code !== 0) {
         console.error(log.join('\n'));
         throw new Error(`mim exited with ${code}`);
     }
 
-    for (const out of OUTPUTS) {
+    for (const out of arch ? [NATIVE[arch]] : OUTPUTS) {
         const size = M.FS.readFile(out, { encoding: 'utf8' }).length;
         if (size === 0) throw new Error(`${out} is empty`);
         console.log(`${out}: ${size} bytes`);

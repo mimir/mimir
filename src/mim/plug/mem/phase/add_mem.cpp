@@ -60,7 +60,7 @@ const Def* AddMem::rewrite(const Def* old_def) {
         if (is_mem(old_def)) return splice(new_def) ? curr_mem_ : new_def;
 
         // An η-reduced result of a memory operation carries its memory along.
-        if (auto type = old_def->type(); type && type->isa<Sigma>() && has_mem_ty(type)) {
+        if (auto type = old_def->type(); type && type->isa<Sigma>() && has_mem_ty(type) && new_def->type()->is_set()) {
             auto n = new_def->num_projs();
             return new_world().tuple(DefVec(n, [&](size_t i) {
                 auto proj = new_def->proj(n, i);
@@ -86,7 +86,7 @@ const Def* AddMem::rewrite_imm_Pi(const Pi* pi) {
         new_sigma->set(0, mem);
         for (size_t i = 0; i != n; ++i) {
             auto shift = w.tuple(DefVec(n, [&](size_t j) { return j < i ? new_sigma->var(n + 1, j + 1) : mem; }));
-            new_sigma->set(i + 1, VarRewriter(old_var, shift).rewrite(sigma->op(i)));
+            new_sigma->set(i + 1, sigma->reduce(shift, i));
         }
         return w.cn(new_sigma);
     }
@@ -123,7 +123,7 @@ const Def* AddMem::rewrite_mut_Lam(Lam* old_lam) {
     push();
     bind_new(new_lam->has_var());
 
-    auto nest      = Nest(old_lam);
+    auto nest      = Nest(old_lam, Nest::Place::Late);
     auto scheduler = Scheduler(nest);
     auto outer     = std::exchange(scheduler_, &scheduler);
     thread(old_lam, new_lam);
@@ -142,7 +142,7 @@ Lam* AddMem::thread(Lam* old_lam, Lam* new_lam) {
     active_   = frames_.size() - 1;
     curr_mem_ = mem_var(new_lam);
 
-    fill(old_lam, new_lam);
+    new_lam->set(rewrite_filter_body(old_lam, new_lam));
 
     // A nested continuation may have advanced the chain of an outer one.
     frames_.pop_back();

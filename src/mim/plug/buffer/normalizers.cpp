@@ -23,7 +23,7 @@ const Def* normalize_Buf(const Def*, const Def* callee, const Def* arg) {
         dims.push_back(d);
     }
     if (dims.size() == *r_l) return {};
-    return world.app(callee, world.tuple({world.lit_nat(dims.size()), world.tuple(dims), T}));
+    return world.app(callee, {world.lit_nat(dims.size()), world.tuple(dims), T});
 }
 
 /// `read (constant v) idx` ↦ `v`.
