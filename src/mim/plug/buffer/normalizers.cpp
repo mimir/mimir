@@ -2,6 +2,7 @@
 #include <mim/tuple.h>
 #include <mim/world.h>
 
+#include "mim/plug/buffer/autogen_norm.h"
 #include "mim/plug/buffer/buffer.h"
 
 namespace mim::plug::buffer {
@@ -37,15 +38,6 @@ const Def* normalize_read(const Def* type, const Def*, const Def* arg) {
             return world.tuple({mem, v});
         }
     return {};
-}
-
-const Def* normalize_write(const Def*, const Def*, const Def*) { return {}; }
-
-/// `shape (r, s, T) (buf, i)` ↦ `s#i`; the logical shape, since the type of `buf` has its size-1 axes folded away.
-const Def* normalize_shape(const Def* type, const Def* callee, const Def* arg) {
-    auto index     = arg->proj(2, 1);
-    auto [r, s, T] = callee->as<App>()->args<3>();
-    return type->world().extract(s, index);
 }
 
 MIM_buffer_NORMALIZER_IMPL

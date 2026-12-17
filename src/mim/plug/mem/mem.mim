@@ -38,11 +38,14 @@ anx lam Str (n: Nat): * = Ptr0 «n; Char»;
 ///
 /// Loads the pointee of type `T` from a pointer of type `mem.Ptr (T, a)`.
 axm load: {T: *, a: Nat} as Ta → [M a, Ptr Ta] → [M a, T], normalize_load;
+norm normalize_load_rules (T: *, a: Nat, m: M a): load (m, ⊥:(Ptr (T, a))) => (m, ⊥:T);
 ///
 /// ### store
 ///
 /// Stores a value of type `T` to the location pointed to by a pointer of type `mem.Ptr (T, a)`.
 axm store: {T: *, a: Nat} as Ta → [M a, Ptr Ta, T] → M a, normalize_store;
+norm normalize_store_rules (T: *, a: Nat, m: M a, v: T): store (m, ⊥:(Ptr (T, a)), v) => m;
+norm normalize_store_rules (T: *, a: Nat, m: M a, p: Ptr (T, a)): store (m, p, ⊥:T) => m;
 ///
 /// ### fresh
 ///

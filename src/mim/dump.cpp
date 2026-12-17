@@ -29,6 +29,7 @@ bool is_anx_nom(const Def* def) { return def->isa<Nom>() && def->sym().view().co
 Def* isa_decl(const Def* def) {
     if (auto mut = def->isa_mut()) {
         if (mut->isa<Hole>()) return nullptr; // a Hole stands for what it was set to, or for `?`
+        // TODO a Rule used twice is spelled out twice, which re-parses as two Rules with differently named binders
         if (mut->isa<Rule>()) return nullptr; // always spelled out as an `rl` expression
         if (mut->is_external() || mut->isa<Lam>() || (mut->sym() && mut->sym() != '_')) return mut;
     }

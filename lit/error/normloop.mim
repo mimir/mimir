@@ -1,0 +1,19 @@
+// RUN: (! %mim %s --output-h - --bootstrap 2>&1) | %FileCheck %s
+// UNSUPPORTED: roundtrip
+
+axm f: Nat → Nat, normalize_f;
+axm g: Nat → Nat;
+axm h: Nat → Nat, normalize_h;
+axm (p, q): Nat → Nat, normalize_pq;
+// `f (g x)` is again an instance of `f x`, so normalizing it would never end.
+norm normalize_f (x: Nat): f x => f (g x);
+// An instance that only a guard could stop.
+norm normalize_h (x: Nat): h (g x) => g (h (g (g x)));
+// `p` and `q` normalize into each other.
+norm normalize_pq (x: Nat): p x => g (q x);
+norm normalize_pq (x: Nat): q x => p (g x);
+
+// CHECK: normloop.mim:9:{{.*}}: error: the right-hand side of a `norm` rule must not contain an instance of its left-hand side
+// CHECK: normloop.mim:11:{{.*}}: error: the right-hand side of a `norm` rule must not contain an instance of its left-hand side
+// CHECK: normloop.mim:14:{{.*}}: error: this right-hand side closes a cycle of `norm` rules that normalize each other forever
+// CHECK: normloop.mim:13:{{.*}}: note: an instance of the next rule's left-hand side in this right-hand side

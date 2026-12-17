@@ -77,6 +77,7 @@ endfunction()
 ## The command creates two targets:
 ## - `mim_internal_<plugin-name>` bootstraps the plugin, generates
 ##   `<plugin-name>/autogen.h` for the C++ interface used to identify annexes,
+##   `<plugin-name>/autogen_norm.h` with the normalizers of its `norm` rules,
 ##   `<plugin-name>.md` for the documentation, and copies `<plugin-name>.mim`
 ##   into the build tree.
 ## - `mim_<plugin-name>` builds the actual `MODULE` library (`STATIC` with
@@ -119,6 +120,7 @@ function(add_mim_plugin)
     set(OUT_PLUGIN_MIM  ${MIM_PLUGIN_DIR}/${PLUGIN}.mim)
     set(PLUGIN_MD       ${CMAKE_BINARY_DIR}/docs/plug/${PLUGIN}.md)
     set(AUTOGEN_H       ${CMAKE_BINARY_DIR}/include/mim/plug/${PLUGIN}/autogen.h)
+    set(AUTOGEN_NORM_H  ${CMAKE_BINARY_DIR}/include/mim/plug/${PLUGIN}/autogen_norm.h)
     set(AUTOGEN_PY      ${CMAKE_BINARY_DIR}/py/mim/_plugins/${PLUGIN}.py)
 
     file(
@@ -146,10 +148,12 @@ function(add_mim_plugin)
     add_custom_command(
         OUTPUT
             ${AUTOGEN_H}
+            ${AUTOGEN_NORM_H}
             ${AUTOGEN_PY}
             ${PLUGIN_MD}
         COMMAND ${BOOTSTRAP_MIM} ${PLUGIN_MIM} -I "${CMAKE_SOURCE_DIR}/src/mim/plug" -I "${CMAKE_CURRENT_LIST_DIR}/.." --bootstrap
             --output-h ${AUTOGEN_H}
+            --output-norm-h ${AUTOGEN_NORM_H}
             --output-md ${PLUGIN_MD}
             --output-py ${AUTOGEN_PY}
         MAIN_DEPENDENCY ${PLUGIN_MIM}
@@ -168,6 +172,7 @@ function(add_mim_plugin)
     add_custom_target(mim_internal_${PLUGIN}
         DEPENDS
             ${AUTOGEN_H}
+            ${AUTOGEN_NORM_H}
             ${AUTOGEN_PY}
             ${PLUGIN_MD}
             ${OUT_PLUGIN_MIM}

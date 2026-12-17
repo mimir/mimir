@@ -4,6 +4,8 @@
 
 #include "mim/ast/parser.h"
 
+#include "normgen.h"
+
 using namespace std::literals;
 
 namespace mim::ast {
@@ -63,19 +65,68 @@ std::string_view kind(const AnnexInfo& annex) { return annex.fields ? "field" : 
 
 } // namespace
 
-void AST::bootstrap(Sym plugin, std::ostream& h) {
+std::string cpp_id(Sym sym) { return escape(sym, Cpp_Keywords); }
+
+void AST::bootstrap(Sym plugin, std::ostream& h, std::ostream& norm_h) {
+    auto targets = std::set<std::string>();
+
+    // Generate the rule-based normalizers first, so an unsupported rule fails before anything is written.
+    auto rule_norms = std::vector<std::pair<Sym, std::vector<const LetDecl*>>>();
+    for (auto rule : plugin2norms(plugin)) {
+        auto name = rule->value()->as<RuleExpr>()->name();
+        auto i    = std::ranges::find(rule_norms, name, [](const auto& p) { return p.first; });
+        if (i == rule_norms.end()) i = rule_norms.insert(i, {name, {}});
+        i->second.emplace_back(rule);
+    }
+    // TODO a normalizer shared by several families would need one template per family
+    // TODO warn about a helper that no hand-written normalizer calls, since its rules never fire
+    auto registered = [&](Sym norm) {
+        return std::ranges::any_of(plugin2annexes(plugin) | std::views::values,
+                                   [&](const AnnexInfo& annex) { return annex.normalizer.sym() == norm; });
+    };
+    // Bootstrap skips File::compile, so emit just the Files with rules, and all of each, since a rule uses its axioms.
+    // LetDecl::emit then leaves each Rule in the LetDecl's Decl::def, where emit_norm reads it.
+    // Bootstrap mode loads no plugin library, so no normalizer touches the rules while they are emitted.
+    for (auto rule : plugin2norms(plugin))
+        if (auto i = files_->find(rule->loc().src); i != files_->end()) i->second->emit(*this);
+    error().ack();
+    // TODO also the `norm` rules of imported plugins, with which these may form a cycle
+    check_norm_cycles(*this, plugin2norms(plugin));
+
+    auto norms_os = std::ostringstream();
+    for (const auto& [name, rules] : rule_norms)
+        emit_norm(norms_os, *this, targets, name, rules, registered(name));
+    auto is_rule_norm = [&](Dbg norm) {
+        return std::ranges::contains(rule_norms, norm.sym(), [](const auto& p) { return p.first; });
+    };
+    error().ack();
+    targets.erase(plugin.str());
+
+    // The Annex specializations that the generated normalizers instantiate are complete only after autogen.h.
+    std::println(norm_h, "#pragma once\n");
+    if (!rule_norms.empty()) {
+        std::println(norm_h, "#include <mim/world.h>\n");
+        std::println(norm_h, "#include <mim/plug/{}/autogen.h>", plugin);
+        for (const auto& target : targets)
+            std::println(norm_h, "#include <mim/plug/{}/autogen.h>", target);
+        std::println(norm_h, "\nnamespace mim::plug::{} {{\n", plugin);
+        std::print(norm_h, "{}", norms_os.str());
+        std::println(norm_h, "}} // namespace mim::plug::{}", plugin);
+    }
+
     auto tab = fe::Tab::spaces();
     std::println(h, "{}#pragma once\n", tab);
     std::println(h, "{}#include <mim/axm.h>", tab);
-    std::println(h, "{}#include <mim/plugin.h>\n", tab);
+    std::println(h, "{}#include <mim/plugin.h>", tab);
+    std::println(h, "");
 
+    auto imports        = std::set<std::string>();
     const auto& foreign = plugin2foreign_aliases(plugin);
-    auto targets        = std::set<std::string>();
     for (const auto& alias : foreign)
-        targets.emplace(alias.annex->sym.plugin.str());
-    for (const auto& target : targets)
+        imports.emplace(alias.annex->sym.plugin.str());
+    for (const auto& target : imports)
         std::println(h, "{}#include <mim/plug/{}/autogen.h>", tab, target);
-    if (!targets.empty()) std::println(h, "");
+    if (!imports.empty()) std::println(h, "");
 
     std::println(h, "{}/// @namespace mim::plug::{} @ref {}", tab, plugin, plugin);
     std::println(h, "{}namespace mim {{", tab);
@@ -136,7 +187,7 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
 
         std::println(outer_namespace.emplace_back(), "template<> constexpr size_t Annex::Num<plug::{}::{}> = {};", plugin, tag, annex.subs.size());
 
-        if (auto norm = annex.normalizer) {
+        if (auto norm = annex.normalizer; norm && !is_rule_norm(norm)) {
             if (auto& subs = annex.subs; !subs.empty()) {
                 std::println(h, "{}template<{}>\nconst Def* {}(const Def*, const Def*, const Def*);\n", tab, tag,
                            norm);

@@ -39,6 +39,7 @@ axm reflect: {T: *} → [Code T] → T, normalize_reflect;
 /// Returns the type of an expression.
 ///
 axm type: {T: *} → T → *, normalize_type;
+norm normalize_type (T: *, x: T): type x => T;
 ///
 /// ### gid
 ///
@@ -83,12 +84,14 @@ axm alpha.(ne, e): {T: *} → [T, T] → T, normalize_alpha;
 /// Checks whether the argument is `⊥`.
 ///
 axm check_bot: {T: *} → T → T, normalize_check_bot;
+norm normalize_check_bot_rules (T: *): check_bot ⊥:T => ⊥:T;
 ///
 /// ### check
 ///
 /// Checks the given condition and emits the error message if it is `ff`.
 ///
 axm check: {T: *} → {n: Nat} → [Bool, T, «n; I8»] → T, normalize_check;
+norm normalize_check_rules (T: *, n: Nat, v: T, msg: «n; I8»): check (tt, v, msg) => v;
 ///
 /// ## Phases
 ///

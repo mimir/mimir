@@ -1,0 +1,8 @@
+// RUN: (! %mim %s --output-h - --bootstrap 2>&1) | %FileCheck %s
+// UNSUPPORTED: roundtrip
+
+axm f: Nat → Nat, normalize_f;
+// Nothing in `f x` determines `y`.
+norm normalize_f (x y: Nat): f x => y;
+
+// CHECK: normfree.mim:6:{{.*}}: error: meta variable `{{.*}}` is not bound by the left-hand side
