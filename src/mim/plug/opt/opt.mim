@@ -110,17 +110,21 @@ extern lam _default_compile (): compile.Phase =
         compile.named "ll.emit",
         compile.named "nvptx.emit",
 
-        // x86
-        compile.cond "x86" (
+        let native_prologue =
             compile.phases ff (
                 compile.named "ll.drop_hints",
                 compile.named "mach.libcall",
                 mem.add_mem,
                 core.legalize_dyn_idx,
                 compile.named "mach.legalize",
-                mem.scalarize,
-                mem.scalarize,
+                compile.phases tt mem.scalarize,
                 compile.named "mach.abi",
+            );
+
+        // x86
+        compile.cond "x86" (
+            compile.phases ff (
+                native_prologue,
                 compile.named "x86.isel",
                 compile.named "mach.schedule",
                 compile.named "mach.close",
@@ -133,14 +137,7 @@ extern lam _default_compile (): compile.Phase =
         // arm
         compile.cond "arm" (
             compile.phases ff (
-                compile.named "ll.drop_hints",
-                compile.named "mach.libcall",
-                mem.add_mem,
-                core.legalize_dyn_idx,
-                compile.named "mach.legalize",
-                mem.scalarize,
-                mem.scalarize,
-                compile.named "mach.abi",
+                native_prologue,
                 compile.named "arm.isel",
                 compile.named "mach.schedule",
                 compile.named "mach.close",
