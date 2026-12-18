@@ -138,6 +138,45 @@ extern fun nat_mixed (hi k: Nat): Nat =
             end;
     end;
 
+extern fun use_i64 [I64]: [];
+extern fun use_i8 [I8]: [];
+
+// A widening `core.conv.u` is the identity on its values, so `conv(i) * 4I64` is an induction variable.
+extern fun conv (lo hi: I32): I32 =
+    head lo where
+        con head (i: I32) =
+            (exit, body)#(core.icmp.sl (i, hi)) () where
+                con body () =
+                    ret _ = use_i64 $ (core.wrap.mul 0 (core.conv.u 0 i64 i, 4I64));
+                    head (core.wrap.add 0 (i, 1I32));
+                con exit () = return (core.conv.u 0 i32 (core.conv.u 0 i64 i));
+            end;
+    end;
+
+// A `nuw` conversion is exact too.
+extern fun conv_nuw (lo hi: I32): I32 =
+    head lo where
+        con head (i: I32) =
+            (exit, body)#(core.icmp.sl (i, hi)) () where
+                con body () =
+                    ret _ = use_i8 $ (core.wrap.mul 0 (core.conv.u core.mode.nuw i8 i, 4I8));
+                    head (core.wrap.add 0 (i, 1I32));
+                con exit () = return (core.conv.u 0 i32 (core.conv.u core.mode.nuw i8 i));
+            end;
+    end;
+
+// A narrowing conversion without a mode is not affine, so the product stays.
+extern fun conv_wrap (lo hi: I32): I32 =
+    head lo where
+        con head (i: I32) =
+            (exit, body)#(core.icmp.sl (i, hi)) () where
+                con body () =
+                    ret _ = use_i8 $ (core.wrap.mul 0 (core.conv.u 0 i8 i, 4I8));
+                    head (core.wrap.add 0 (i, 1I32));
+                con exit () = return (core.conv.u 0 i32 (core.conv.u 0 i8 i));
+            end;
+    end;
+
 extern lam _compile(): compile.Phase = mem.seo;
 
 // CHECK-LABEL: extern fun affine
@@ -157,6 +196,21 @@ extern lam _compile(): compile.Phase = mem.seo;
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32, [[JC:_[0-9]+]]: I32)
 // CHECK:       core.wrap.add 0 @ i32 ([[JC]], 4I32);
 // CHECK-NOT:   core.wrap.mul 2
+
+// CHECK-LABEL: extern fun conv ((
+// CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32, [[CC:_[0-9]+]]: I64)
+// CHECK:       core.wrap.add 0 @ i64 ([[CC]], 4I64);
+// CHECK:       core.conv.u 0 @ i32 i64 lo{{[[:alnum:]_]*}};
+// CHECK:       [[CI:_[0-9]+]] = core.wrap.mul 0 @ i64 ({{_[0-9]+}}, 4I64);
+// CHECK:       head{{[[:alnum:]_]*}} (lo{{[[:alnum:]_]*}}, [[CI]]);
+
+// CHECK-LABEL: extern fun conv_nuw
+// CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32, [[CN:_[0-9]+]]: I8)
+// CHECK:       core.wrap.add 0 @ i8 ([[CN]], 4I8);
+
+// CHECK-LABEL: extern fun conv_wrap
+// CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32) =
+// CHECK:       core.wrap.mul 0 @ i8 ({{_[0-9]+}}, 4I8);
 
 // CHECK-LABEL: extern fun direct
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32, {{[[:alnum:]_]+}}: I32, [[J4:_[0-9]+]]: I32, [[JK:_[0-9]+]]: I32)

@@ -531,6 +531,19 @@ const Def* merge_cmps(std::array<std::array<bool, 2>, 2> tab, const Def* a, cons
     return nullptr;
 }
 
+/// `c` where @p b is `(x / c) * c`, i.e. where `x - b` is `x % c`; null otherwise.
+template<class MulId, MulId mul_id, class DivId, DivId div_id>
+static const Def* isa_rem_div(const Def* x, const Def* b) {
+    auto mul = Axm::isa(mul_id, b);
+    if (!mul) return nullptr;
+    auto [p, q] = mul->template args<2>();
+    for (bool swap : {false, true}) {
+        auto d = Axm::isa(div_id, swap ? q : p);
+        if (d && d->template args<2>()[0] == x && d->template args<2>()[1] == (swap ? p : q)) return swap ? p : q;
+    }
+    return nullptr;
+}
+
 } // namespace
 
 template<nat id>
@@ -600,6 +613,10 @@ const Def* normalize_nat(const Def* type, const Def* callee, const Def* arg) {
     if (id == nat::rem)
         if (auto m = Axm::isa(nat::mul, a))
             if (auto [x, y] = m->args<2>(); x == b || y == b) return world.lit_nat_0();
+
+    // `x - (x / c) * c` is `x % c`.
+    if (id == nat::sub)
+        if (auto c = isa_rem_div<nat, nat::mul, nat, nat::div>(a, b)) return world.call(nat::rem, Defs{a, c});
 
     if (a == b) {
         switch (id) {
@@ -1075,6 +1092,12 @@ const Def* normalize_wrap(const Def* type, const Def* c, const Def* arg) {
     if (a == b && id == wrap::add && ls && (*ls == 0 || *ls > 2))
         return world.call(wrap::mul, mode, Defs{a, world.lit(type, 2)}); // a + a -> a * 2
 
+    // `x - (x / c) * c` is `x % c`.
+    if (id == wrap::sub) {
+        if (auto k = isa_rem_div<wrap, wrap::mul, divnz, divnz::udiv>(a, b)) return world.call(divnz::urem, Defs{a, k});
+        if (auto k = isa_rem_div<wrap, wrap::mul, divnz, divnz::sdiv>(a, b)) return world.call(divnz::srem, Defs{a, k});
+    }
+
     if (id == wrap::add)
         if (auto res = fuse_sat_add(a, b)) return res;
     if (id == wrap::sub)
@@ -1210,6 +1233,11 @@ const Def* normalize_conv(const Def* dst_t, const Def* c, const Def* x) {
                 if (*ls > *ls1 && (c1.id() == id || *ls % *ls1 == 0)) // the intermediate conv is widening
                     if (*ld == *ls1) return x1;                       // conv(conv(x)) -> x
         }
+
+    // A `nuw` conversion is the identity on its values, so a following conversion subsumes it.
+    if (id == conv::u)
+        if (auto c1 = Axm::isa<conv>(x); c1 && c1.id() == conv::u && has_flag(conv_mode(c1), Mode::nuw))
+            return world.call(id, mode, d, c1->arg());
 
     return {};
 }

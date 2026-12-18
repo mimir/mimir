@@ -360,6 +360,23 @@ static std::array<const Def*, 2> isa_mul(const Def* def) {
     return {};
 }
 
+/// The operand of a `core.conv.u` that is exact on its values.
+/// That is `nuw`, or a widening to an `Idx` no smaller than its source's.
+static const Def* isa_exact_conv(const Def* def) {
+    auto conv = Axm::isa<core::conv>(def);
+    if (!conv || conv.id() != core::conv::u) return nullptr;
+    if (core::has_flag(core::conv_mode(conv), core::Mode::nuw)) return conv->arg();
+    auto d = Idx::isa_lit(def->type());
+    auto s = Idx::isa_lit(conv->arg()->type());
+    if (d && s && *s <= *d) return conv->arg();
+    return nullptr;
+}
+
+/// `core.conv.u` of @p t to @p type (an `Idx`); the step only matters modulo the destination size.
+static const Def* mk_conv(const Def* type, const Def* t) {
+    return t->world().call(core::conv::u, core::Mode::none, type->as<App>()->arg(), t);
+}
+
 static const Def* mk_op(SEO::Op o, const Def* a, const Def* b) {
     if (a->type()->isa<Nat>()) {
         switch (o) {
@@ -401,6 +418,7 @@ template<class F>
 static bool is_affine(Lam* lam, const Def* x, F ok) {
     if (auto i = isa_tvar(lam, x)) return ok(*i);
     if (!depends(lam, x)) return true;
+    if (auto x1 = isa_exact_conv(x)) return is_affine(lam, x1, ok);
     if (auto [op, a, b] = isa_op(x); a) {
         if (op == SEO::Op::mul)
             return (!depends(lam, a) && is_affine(lam, b, ok)) || (!depends(lam, b) && is_affine(lam, a, ok));
@@ -995,6 +1013,12 @@ std::optional<SEO::Step> SEO::delta(Lam* lam, const Def* x, const Steps& steps) 
     }
     if (!depends(lam, x)) return Step{Op::add, nullptr};
 
+    if (auto x1 = isa_exact_conv(x)) {
+        auto d = delta(lam, x1, steps);
+        if (d && d->t) d->t = mk_conv(rewrite(x->type()), d->t);
+        return d;
+    }
+
     auto [op, a, b] = isa_op(x);
     if (op == Op::mul) {
         auto [y, k] = depends(lam, a) ? std::pair{a, b} : std::pair{b, a};
@@ -1017,6 +1041,7 @@ std::optional<SEO::Step> SEO::delta(Lam* lam, const Def* x, const Steps& steps) 
 const Def* SEO::subst(Lam* lam, const Def* x, Defs old_targs) {
     if (auto i = isa_tvar(lam, x)) return rewrite(old_targs[*i]);
     if (!depends(lam, x)) return rewrite(x);
+    if (auto x1 = isa_exact_conv(x)) return mk_conv(rewrite(x->type()), subst(lam, x1, old_targs));
     auto [op, a, b] = isa_op(x);
     return mk_op(op, subst(lam, a, old_targs), subst(lam, b, old_targs));
 }
