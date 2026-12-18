@@ -16,8 +16,8 @@ using namespace std::string_literals;
 
 namespace clos  = mim::plug::clos;
 namespace clos2 = mim::plug::clos2;
-namespace core = mim::plug::core;
-namespace vecp = mim::plug::vec;
+namespace core  = mim::plug::core;
+namespace vecp  = mim::plug::vec;
 
 /// Pipeline phase for `ll.drop_hints`.
 class DropHints : public RWPhase {
