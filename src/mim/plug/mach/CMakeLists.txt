@@ -16,6 +16,8 @@ add_mim_plugin(mach
         normalizers.cpp
         peephole.cpp
         schedule.cpp
+        short_circuit.cpp
+        rescale.cpp
         spilling.cpp
         subst.cpp
     PRIVATE

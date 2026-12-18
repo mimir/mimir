@@ -280,12 +280,12 @@ The base [`reset()`](@ref mim::Analysis::reset) clears the rewriter map (and hen
 ### Known Calls {#phases_known_calls}
 
 Most analyses of MimIR's CPS programs treat a call of a [`Lam`](@ref mim::Lam) as the edge into a basic block: each argument flows into its parameter.
-[`known_edge(lam, abstr_targs)`](@ref mim::Analysis::known_edge) is that edge's skeleton.
+[`known_edge(site, lam, abstr_targs)`](@ref mim::Analysis::known_edge) is that edge's skeleton.
 For a dependent signature it pins every parameter to ⊤; otherwise it asks the hook [`join_args()`](@ref mim::Analysis::join_args) for the parameters' new abstract values and records `lam->var() ↦ (v₀, …, vₙ)`.
 It returns the call in the abstract domain via [`abstract_app()`](@ref mim::Analysis::abstract_app), which keeps the checked, normalizing [`World::app`](@ref mim::World::app) only for an [`Axm`](@ref mim::Axm) and uses a raw App otherwise, since abstract operands need not match the domain.
 
 A subclass detects the call in `rewrite_imm_App` - typically [`Lam::isa_rewritable`](@ref mim::Lam::isa_rewritable) on the _abstract_ callee, so a branch that folds to one target counts as known - and overrides [`join_args()`](@ref mim::Analysis::join_args) with its own lattice:
-SCCP propagates each argument, ADCE assumes a parameter dead until proven live, and `mem.seo` adds GVN and the φs of promoted slots.
+SCCP propagates each argument, ADCE assumes a parameter dead until proven live, and `mem.seo` adds GVN, the φs of promoted slots, and the steps of induction variables for operator strength reduction.
 [`join_args()`](@ref mim::Analysis::join_args) may also canonicalize the arguments, e.g. `mem.seo` strips EtaConv's per-occurrence wrappers.
 
 ### Unknown Lams {#phases_unknown_lams}

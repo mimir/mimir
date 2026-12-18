@@ -11,6 +11,10 @@ mod nat
     // a / 0 = 0, a % 0 = a, a % a = 0
     lam div_rem (x: Nat): «5; Nat» = refly.struc.e ((x / 0, 7 % 0, 10 / 3, 10 % 3, x % x), (0, 7, 3, 1, 0));
 
+    // `x - (x / c) * c` is `x % c`.
+    lam rem_div (x: Nat): Nat = refly.struc.e (x - (x / 3) * 3, x % 3);
+    lam rem_div_swap (x: Nat): Nat = refly.struc.e (x - 3 * (x / 3), x % 3);
+
     lam f1 (a b: Nat): Nat = a + b;
     lam f2 (ab: «2; Nat»): Nat =
         let b = ab#1₂; // this provokes b->gid() < a->gid()
@@ -116,6 +120,15 @@ mod wrap
 
     // Only the wrapping mode may turn `a - 1` into `a + 255`; see https://github.com/mimir/mimir/issues/253.
     lam sub1 (a: I8): I8 = refly.struc.e (a - 1I8, 255I8 + a);
+
+    // `x - (x / c) * c` is `x % c`.
+    lam rem_div_u (x: I64): I64 = refly.struc.e (x - (x / 3I64) * 3I64, x % 3I64);
+    lam rem_div_u_swap (x: I64): I64 = refly.struc.e (x - 3I64 * (x / 3I64), x % 3I64);
+    lam rem_div_s (x: I64): I64 = refly.struc.e (x - core.divnz.sdiv (x, 3I64) * 3I64, core.divnz.srem (x, 3I64));
+
+    // The dividend must be `x` and the divisor must match the factor.
+    lam rem_div_keep (x: I64): I64 = refly.struc.ne (x - (x / 3I64) * 4I64, x % 4I64);
+    lam rem_div_keep_swap (x: I64): I64 = refly.struc.ne (x - (3I64 / x) * x, x % 3I64);
 end
 
 mod nuw
@@ -343,6 +356,10 @@ mod conv
     lam uu_to_i64 (x: I8):    I8    = refly.struc.e (core.conv.u 0 i8 (core.conv.u 0 i64 x), x);
     lam uu_idx5   (x: Idx 5): Idx 5 = refly.struc.e (core.conv.u 0 5 (core.conv.u 0 i16 x), x);
     lam ss_idx5   (x: Idx 5): Idx 5 = refly.struc.e (core.conv.s 0 5 (core.conv.s 0 i16 x), x);
+
+    // A `nuw` conversion is the identity on its values, so a following conversion subsumes it.
+    lam uu_nuw_to_i64 (x: I32): I64 = refly.struc.e (core.conv.u 0 i64 (core.conv.u core.mode.nuw i8 x), core.conv.u 0 i64 x);
+    lam uu_nuw_keep_i8 (x: I32): I8 = refly.struc.e (core.conv.u 0 i8 (core.conv.u core.mode.nuw i16 x), core.conv.u 0 i8 x);
 end
 
 lam div_rem (m: mem.M 0): mem.M 0 =

@@ -66,8 +66,6 @@ private:
     /// `t#(is…)` of the rewritten @p t along the axes of the old @p types.
     const Def* extract(Defs types, const Def* t, Defs is);
 
-    /// Short-circuits a branch on `a ∨ b` or `a ∧ b` into branches on `a` and `b`, so isel branches on their flags.
-    const Def* split(const Def* cond, const Def* ff, const Def* tt, const Def* arg);
     /// The type of a predicate on the lanes of the vector type @p vec of floats or integers, if the Target has
     /// predicates: a `mach.Pred` of their width (1 for Target::mask_preds), or a Sigma of one per chunk if chunks()
     /// splits @p vec, with a single lane as `Bool`.
@@ -97,7 +95,6 @@ private:
     /// The rewritten `vec.select` @p sel: blends by a predicate, or selects each lane.
     const Def* select(const App* sel);
 
-    std::array<const Def*, 2> rewrite_filter_body(Lam*, Lam*) final;
     const Def* rewrite_imm_Nat(const Nat*) final { return new_world().type_i64(); }
     const Def* rewrite_imm_Lit(const Lit*) final;
     const Def* rewrite_imm_App(const App*) final;

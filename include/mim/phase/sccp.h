@@ -26,7 +26,7 @@ private:
     private:
         const Def* propagate(Lam* lam, const Def* var, const Def* def);
         const Def* rewrite_imm_App(const App* app) final;
-        DefVec join_args(Lam*, DefVec&) final;
+        DefVec join_args(const App*, Lam*, DefVec&) final;
         void finalize() final { find_unknowns(); }
     };
 
