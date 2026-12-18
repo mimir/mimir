@@ -83,7 +83,7 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
     return new_lam;
 }
 
-const Def* AbsClosSjLj::rewrite_hoist_capretcon(size_t i, const Def* old_op, size_t& idx_i, fe::Vector<nat_t>& idx) {
+const Def* AbsClosSjLj::rewrite_hoist_capretcon(size_t i, const Def* old_op, size_t& idx_i, fe::Vector<size_t>& idx) {
     auto& w = new_world();
 
     if (idx_i >= idx.size() || idx[idx_i] != i) return rewrite(old_op);
@@ -114,7 +114,7 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
     log().d("rewrite hoist {} with idx {}", old_proc, retslots_[old_proc]);
 
     // TODO: I want to get rid of the vector.
-    auto idx = fe::Vector<nat_t>{retslots_[old_proc].begin(), retslots_[old_proc].end()};
+    auto idx = fe::Vector<size_t>{retslots_[old_proc].begin(), retslots_[old_proc].end()};
 
     const Def* new_dom = nullptr;
 

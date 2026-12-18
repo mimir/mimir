@@ -69,7 +69,7 @@ private:
 
     const Def* rewrite_body2setjmp(Lam*);
     const Def* rewrite_hoist(Lam*);
-    const Def* rewrite_hoist_capretcon(size_t i, const Def*, size_t&, fe::Vector<nat_t>&);
+    const Def* rewrite_hoist_capretcon(size_t i, const Def*, size_t&, fe::Vector<size_t>&);
 
     const Def* rewrite_mut_Lam(Lam* mut) {
         if (allocsites_.contains(mut)) return rewrite_body2setjmp(mut);
@@ -106,7 +106,7 @@ private:
     bool found_captured_ret_ = false;
     DefSet allocsites_{};
     Def2Def retcons_{};
-    GIDNodeMap<const Def*, std::set<nat_t>> retslots_{};
+    GIDNodeMap<const Def*, std::set<size_t>> retslots_{};
 };
 
 } // namespace mim::plug::clos2
