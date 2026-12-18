@@ -1,15 +1,14 @@
 #include <doctest/doctest.h>
 
+#include <mim/driver.h>
+
+#include <mim/ast/ast.h>
+
+#include <mim/plug/clos2/fv.h>
+#include <mim/plug/clos2/phase/hoist_up.h>
+#include <mim/plug/core/autogen.h>
 #include <mim/plug/core/core.h>
-
-#include "mim/driver.h"
-
-#include "mim/ast/ast.h"
-
-#include "mim/plug/clos2/fv.h"
-#include "mim/plug/clos2/phase/hoist_up.h"
-#include "mim/plug/core/autogen.h"
-#include "mim/plug/mem/mem.h"
+#include <mim/plug/mem/mem.h>
 
 using namespace std::literals;
 using namespace mim;
@@ -89,8 +88,8 @@ TEST_CASE("clos2.internals_trans_peel_off") {
     auto& w = driver.world();
     ast::load_plugin(w, "core");
 
-    auto foo    = w.mut_lam({w.type_bool(), w.arr(2, w.sigma({w.type_i32(), w.type_i32(), w.type_nat()}))}, w.type_i32());
-    auto [a, b] = foo->var(2, 1)->projs<2>();
+    auto foo = w.mut_lam({w.type_bool(), w.arr(2, w.sigma({w.type_i32(), w.type_i32(), w.type_nat()}))}, w.type_i32());
+    auto [a, b]    = foo->var(2, 1)->projs<2>();
     auto [u, v, q] = a->projs<3>();
     auto [x, y, z] = b->projs<3>();
 
@@ -107,8 +106,8 @@ TEST_CASE("clos2.internals_trans_peel_off") {
     }
 
     auto f1 = w.app(sum3, {x, y, w.app(sum2, {u, w.call<core::bitcast>(w.type_i32(), z)})}); // FV is {b,u}
-    auto f2 = w.app(sum3, {u, v, w.call<core::bitcast>(w.type_i32(), q)});    // FV is {a}
-    auto f3 = w.app(sum2, {f1, f2});  // FV is {foo->var(2,1)} I dont want `u` to be included!
+    auto f2 = w.app(sum3, {u, v, w.call<core::bitcast>(w.type_i32(), q)});                   // FV is {a}
+    auto f3 = w.app(sum2, {f1, f2}); // FV is {foo->var(2,1)} I dont want `u` to be included!
 
     foo->set(false, f3);
 
