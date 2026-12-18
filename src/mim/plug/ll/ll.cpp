@@ -1033,11 +1033,15 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         bb.assign(size, "call i64 @mim_jmpbuf_size()");
         return bb.assign(name, "alloca i8, i64 {}", size);
     } else if (Axm::isa<clos::setjmp>(def) || Axm::isa<clos2::setjmp>(def)) {
-        declare("i32 @_setjmp(i8*) returns_twice");
-
         auto [mem, jmpbuf] = def->as<App>()->arg()->projs<2>();
         emit_unsafe(mem);
         auto v_jb = emit(jmpbuf);
+        if (os_ == Os::windows) {
+            // A null frame disables unwinding in Windows' `longjmp`; TODO should we enable unwinding?
+            declare("i32 @_setjmp(i8*, i8*) returns_twice");
+            return bb.assign(name, "call i32 @_setjmp(i8* {}, i8* null)", v_jb);
+        }
+        declare("i32 @_setjmp(i8*) returns_twice");
         return bb.assign(name, "call i32 @_setjmp(i8* {})", v_jb);
     } else if (auto expose = Axm::isa<clos2::expose>(def)) {
         // TODO(clos2): workaround for llvm/llvm-project#57110, see "Workaround: `clos2.expose`" in clos2/AGENTS.md.

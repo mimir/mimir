@@ -180,6 +180,15 @@ public:
         windows, ///< Windows with the Microsoft C runtime.
     };
 
+    /// The system `mim` runs on: Windows if built for it, POSIX otherwise.
+    static constexpr Os native_os() {
+#ifdef _WIN32
+        return Os::windows;
+#else
+        return Os::posix;
+#endif
+    }
+
     void os(Os os) { os_ = os; }
     Os os() const { return os_; }
 
@@ -300,7 +309,7 @@ protected:
 
     bool simd_    = true;
     Rt rt_        = Rt::embed;
-    Os os_        = Os::posix;
+    Os os_        = native_os();
     bool rt_used_ = false;
     std::string rt_module_;
 
@@ -364,13 +373,7 @@ inline Emitter::Rt arg_rt(fe::View<std::string> args) {
 /// Parses `-X <backend>:os=windows|posix|native`; `native`, the system `mim` runs on, is the default.
 inline Emitter::Os arg_os(std::string_view backend, fe::View<std::string> args) {
     auto os = arg_value(args, "os");
-    if (!os || os == "native") {
-#ifdef _WIN32
-        return Emitter::Os::windows;
-#else
-        return Emitter::Os::posix;
-#endif
-    }
+    if (!os || os == "native") return Emitter::native_os();
     if (os == "windows") return Emitter::Os::windows;
     if (os == "posix") return Emitter::Os::posix;
     fe::throwf("{}: unknown os `{}`; `-X {}:os=` takes windows, posix, native", backend, *os, backend);
