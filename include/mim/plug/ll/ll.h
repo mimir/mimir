@@ -174,6 +174,15 @@ public:
 
     void rt_mode(Rt rt) { rt_ = rt; }
 
+    /// The operating system whose conventions the output follows.
+    enum class Os {
+        posix,   ///< Linux, macOS, and the other POSIX systems.
+        windows, ///< Windows with the Microsoft C runtime.
+    };
+
+    void os(Os os) { os_ = os; }
+    Os os() const { return os_; }
+
     /// Locates the runtime module `rt/<filename>` (produced by `add_mim_runtime`) in the driver's
     /// search paths, reads it, and stores it for `Rt::embed` splicing.
     /// Backends share this instead of duplicating the lookup: `ll` loads `ll_rt.ll`, `nvptx`
@@ -291,6 +300,7 @@ protected:
 
     bool simd_    = true;
     Rt rt_        = Rt::embed;
+    Os os_        = Os::posix;
     bool rt_used_ = false;
     std::string rt_module_;
 
@@ -349,6 +359,21 @@ private:
 /// Parses `-X <backend>:rt=extern|embed`; Emitter::Rt::embed is the default.
 inline Emitter::Rt arg_rt(fe::View<std::string> args) {
     return arg_value(args, "rt") == "extern" ? Emitter::Rt::ext : Emitter::Rt::embed;
+}
+
+/// Parses `-X <backend>:os=windows|posix|native`; `native`, the system `mim` runs on, is the default.
+inline Emitter::Os arg_os(std::string_view backend, fe::View<std::string> args) {
+    auto os = arg_value(args, "os");
+    if (!os || os == "native") {
+#ifdef _WIN32
+        return Emitter::Os::windows;
+#else
+        return Emitter::Os::posix;
+#endif
+    }
+    if (os == "windows") return Emitter::Os::windows;
+    if (os == "posix") return Emitter::Os::posix;
+    fe::throwf("{}: unknown os `{}`; `-X {}:os=` takes windows, posix, native", backend, *os, backend);
 }
 
 /*

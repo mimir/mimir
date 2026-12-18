@@ -1,0 +1,14 @@
+// `-X ll:os=` takes `windows`, `posix`, and `native`, and rejects anything else.
+// RUN: %mim %s -p ll -X ll:os=windows -X ll:o=- | %FileCheck %s
+// RUN: %mim %s -p ll -X ll:os=posix -X ll:o=- | %FileCheck %s
+// RUN: %mim %s -p ll -X ll:os=native -X ll:o=- | %FileCheck %s
+// RUN: (! %mim %s -p ll -X ll:os=dos -X ll:o=- 2>&1) | %FileCheck %s --check-prefix=ERR
+
+// CHECK: define i32 @main
+// ERR: ll: unknown os `dos`; `-X ll:os=` takes windows, posix, native
+
+plugin core;
+plugin mem;
+
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
+    return (m, argc);

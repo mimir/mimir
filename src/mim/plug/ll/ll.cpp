@@ -36,6 +36,7 @@ private:
 /// The output path can be overridden via [`-X ll:o=<file>`](@ref xarg_ll) or `-X ll:output=<file>`.
 /// `<file>` may be `-` for stdout.
 /// The runtime-wrapper linking mode is selected via `-X ll:rt=embed` (default) or `-X ll:rt=extern`.
+/// The operating system of the output is selected via `-X ll:os=windows|posix|native` (default `native`).
 class Emit : public Phase {
 public:
     using Phase::Phase;
@@ -47,11 +48,13 @@ public:
         auto path = name + ".ll"s;
         if (auto o = arg_value(args(), "o", "output")) path = *o;
         auto rt = arg_rt(args());
+        auto os = arg_os("ll", args());
 
         core::phase::GuardDiv(world()).run();
         auto out     = Out(path);
         auto emitter = Emitter(world(), "llvm_emitter", *out.os());
         emitter.rt_mode(rt);
+        emitter.os(os);
         if (rt == Emitter::Rt::embed) emitter.load_rt_module("ll_rt.ll");
         emitter.run();
     }
@@ -1409,6 +1412,7 @@ static void reg_phases(Flags2Phases& phases) {
 static constexpr PluginArg known_args[] = {
     {"o=<file>, output=<file>", "Writes the LLVM IR to `<file>` instead of the default `<world>.ll`/`a.ll`; `<file>` may be `-` for stdout."},
     {"rt=embed, rt=extern",     "How the C runtime wrappers reach the output: `embed` (default) splices their LLVM IR into the module; `extern` only `declare`s them and leaves linking to you."},
+    {"os=windows, os=posix, os=native", "The operating system whose conventions the output follows: `windows`, `posix` (Linux, macOS, …), or `native` (default), the one `mim` runs on."},
 };
 // clang-format on
 
