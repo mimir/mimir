@@ -534,12 +534,11 @@ const Def* merge_cmps(std::array<std::array<bool, 2>, 2> tab, const Def* a, cons
 /// `c` where @p b is `(x / c) * c`, i.e. where `x - b` is `x % c`; null otherwise.
 template<class MulId, MulId mul_id, class DivId, DivId div_id>
 static const Def* isa_rem_div(const Def* x, const Def* b) {
-    auto mul = Axm::isa(mul_id, b);
-    if (!mul) return nullptr;
-    auto [p, q] = mul->template args<2>();
-    for (bool swap : {false, true}) {
-        auto d = Axm::isa(div_id, swap ? q : p);
-        if (d && d->template args<2>()[0] == x && d->template args<2>()[1] == (swap ? p : q)) return swap ? p : q;
+    if (auto mul = Axm::isa(mul_id, b)) {
+        auto [p, q] = mul->template args<2>();
+        for (auto [d, c] : {std::pair{p, q}, std::pair{q, p}})
+            if (auto div = Axm::isa(div_id, d))
+                if (auto [y, z] = div->template args<2>(); y == x && z == c) return c;
     }
     return nullptr;
 }

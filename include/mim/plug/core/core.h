@@ -155,17 +155,11 @@ inline std::optional<Layout> layout(Defs fields, bool overlap = false) {
 }
 ///@}
 
-/// @name core.nat / core.wrap / core.bit2
+/// @name core.nat / core.wrap
 ///@{
-/// `a id b`; a core.wrap or core.bit2 gets Mode::none, as a rewrite cannot vouch for the original overflow flags.
-template<class Id>
-const Def* op(Id id, const Def* a, const Def* b) {
-    auto& w = a->world();
-    if constexpr (std::is_same_v<Id, nat>)
-        return w.call(id, Defs{a, b});
-    else
-        return w.call(id, Mode::none, Defs{a, b});
-}
+inline const Def* op(nat id, const Def* a, const Def* b) { return a->world().call(id, Defs{a, b}); }
+/// Gets Mode::none, as a rewrite cannot vouch for the original overflow flags.
+inline const Def* op(wrap id, const Def* a, const Def* b) { return a->world().call(id, Mode::none, Defs{a, b}); }
 ///@}
 
 /// @name core.pe

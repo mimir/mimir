@@ -52,6 +52,7 @@ public:
     struct Step {
         Op op;
         const Def* t;
+        bool nuw; ///< Is a wrap of `i op t` ⊥?
     };
 
     /// `x * c` with `x` affine in the tvars of a Lam.
@@ -87,7 +88,10 @@ private:
         // OSR
         const Steps* steps(const App* site) const { return fe::lookup(app2steps_, site); }
         const Muls* muls(Lam* lam) const { return fe::lookup(lam2muls_, lam); }
-        bool is_iv(const Def* var) const { return is_top(var) && stepped_.contains(var); }
+        /// With @p nuw, every step of @p var must be one.
+        bool is_iv(const Def* var, bool nuw) const {
+            return is_top(var) && stepped_.contains(var) && !(nuw && wraps_.contains(var));
+        }
         /// The virtual slots that shadow @p sloxy's value times a constant.
         const DefVec* mulxies(const Def* sloxy) const { return fe::lookup(sloxy2mulxies_, sloxy); }
 
@@ -145,6 +149,7 @@ private:
         DefMap<Vars> non_mem_fvs_;
         DefMap<Steps> app2steps_;
         DefSet stepped_;
+        DefSet wraps_;
         LamMap<Muls> lam2muls_;
         DefSet used_mulxies_;
         const App* site_ = nullptr; ///< The known call join_args() is recording OSR steps for.

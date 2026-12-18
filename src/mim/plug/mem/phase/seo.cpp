@@ -51,6 +51,7 @@ void SEO::Analysis::reset() {
     non_mem_fvs_.clear();
     app2steps_.clear();
     stepped_.clear();
+    wraps_.clear();
     lam2muls_.clear();
     used_mulxies_.clear();
 }
@@ -353,23 +354,14 @@ static std::tuple<SEO::Op, const Def*, const Def*> isa_op(const Def* def) {
     return {SEO::Op::add, nullptr, nullptr};
 }
 
-static std::array<const Def*, 2> isa_mul(const Def* def) {
-    if (auto [op, a, b] = isa_op(def); a) {
-        if (op == SEO::Op::mul) return {a, b};
-    }
+/// The operand of a `core.conv.u` between literal sizes, and whether the conversion commutes with its arithmetic.
+/// It does iff the destination size divides the source size, as `conv.u` reduces modulo the destination size.
+static std::pair<const Def*, bool> isa_conv(const Def* def) {
+    auto size = [](nat_t n) { return n == 0 ? 1_n << 64 : n; };
+    if (auto conv = Axm::isa(core::conv::u, def))
+        if (auto d = Idx::isa_lit(def->type()), s = Idx::isa_lit(conv->arg()->type()); d && s)
+            return {conv->arg(), size(*s) % size(*d) == 0};
     return {};
-}
-
-/// The operand of a `core.conv.u` that is exact on its values.
-/// That is `nuw`, or a widening to an `Idx` no smaller than its source's.
-static const Def* isa_exact_conv(const Def* def) {
-    auto conv = Axm::isa<core::conv>(def);
-    if (!conv || conv.id() != core::conv::u) return nullptr;
-    if (core::has_flag(core::conv_mode(conv), core::Mode::nuw)) return conv->arg();
-    auto d = Idx::isa_lit(def->type());
-    auto s = Idx::isa_lit(conv->arg()->type());
-    if (d && s && *s <= *d) return conv->arg();
-    return nullptr;
 }
 
 /// `core.conv.u` of @p t to @p type (an `Idx`); the step only matters modulo the destination size.
@@ -413,12 +405,16 @@ static Lam* innermost(const Def* x) {
     return res;
 }
 
-/// Is @p x affine in @p lam's tvars, each of which satisfies @p ok?
-template<class F>
-static bool is_affine(Lam* lam, const Def* x, F ok) {
-    if (auto i = isa_tvar(lam, x)) return ok(*i);
+/// Is @p x affine in @p lam's tvars, each of which satisfies `ok(i, nuw)`?
+/// `nuw` asks for steps that don't wrap, as a widening conversion of the tvar doesn't wrap along.
+static bool is_affine(Lam* lam, const Def* x, auto ok) {
+    if (auto i = isa_tvar(lam, x)) return ok(*i, false);
     if (!depends(lam, x)) return true;
-    if (auto x1 = isa_exact_conv(x)) return is_affine(lam, x1, ok);
+    if (auto [x1, hom] = isa_conv(x); x1) {
+        if (hom) return is_affine(lam, x1, ok);
+        auto i = isa_tvar(lam, x1);
+        return i && ok(*i, true);
+    }
     if (auto [op, a, b] = isa_op(x); a) {
         if (op == SEO::Op::mul)
             return (!depends(lam, a) && is_affine(lam, b, ok)) || (!depends(lam, b) && is_affine(lam, a, ok));
@@ -434,17 +430,19 @@ static bool is_invariant(Lam* lam, const Def* t) {
 }
 
 static std::optional<SEO::Step> isa_step(Lam* lam, const Def* var, const Def* abstr) {
-    if (abstr == var) return SEO::Step{SEO::Op::add, nullptr};
+    if (abstr == var) return SEO::Step{SEO::Op::add, nullptr, true};
     if (auto [op, x, y] = isa_op(abstr); x) {
+        auto wrap = Axm::isa<core::wrap>(abstr);
+        auto nuw  = wrap && core::has_flag(wrap->decurry()->decurry()->arg(), core::Mode::nuw);
         if (op == SEO::Op::mul) return {};
-        if (x == var && is_invariant(lam, y)) return SEO::Step{op, y};
-        if (op == SEO::Op::add && y == var && is_invariant(lam, x)) return SEO::Step{op, x};
+        if (x == var && is_invariant(lam, y)) return SEO::Step{op, y, nuw};
+        if (op == SEO::Op::add && y == var && is_invariant(lam, x)) return SEO::Step{op, x, nuw};
     }
     return {};
 }
 
 void SEO::Analysis::record_mul(const Def* x, const Def* c) {
-    if (auto lam = innermost(x); lam && !depends(lam, c) && is_affine(lam, x, [](size_t) { return true; })) {
+    if (auto lam = innermost(x); lam && !depends(lam, c) && is_affine(lam, x, [](size_t, bool) { return true; })) {
         auto& muls = lam2muls_[lam];
         if (auto mul = Mul{x, c}; std::ranges::find(muls, mul) == muls.end()) muls.emplace_back(mul);
     }
@@ -563,6 +561,7 @@ DefVec SEO::Analysis::join_args(Lam* known, DefVec& abstr_targs) {
                     steps.resize(n);
                     steps[i] = step;
                     if (step->t) stepped_.emplace(all_vars[i]);
+                    if (!step->nuw) wraps_.emplace(all_vars[i]);
                 }
 
     for (size_t i = n, e = all_vars.size(); i != e; ++i)
@@ -643,7 +642,7 @@ const Def* SEO::Analysis::rewrite_imm_App(const App* app) {
             log().d("load from unknown ptr: {}", abstr_ptr);
         }
     } else {
-        if (auto [a, b] = isa_mul(app); a) {
+        if (auto [op, a, b] = isa_op(app); a && op == Op::mul) {
             if (auto prod = load_mul(app, a, b)) return prod;
             if (auto prod = load_mul(app, b, a)) return prod;
             record_mul(a, b), record_mul(b, a);
@@ -793,7 +792,7 @@ const SEO::Sig& SEO::sig_of(Lam* old_lam) {
 
     if (auto muls = analysis_.muls(old_lam); muls && !analysis_.unknowns().contains(old_lam))
         for (auto mul : *muls)
-            if (is_affine(old_lam, mul.x, [&](size_t i) { return analysis_.is_iv(old_lam->tvar(i)); }))
+            if (is_affine(old_lam, mul.x, [&](size_t i, bool nuw) { return analysis_.is_iv(old_lam->tvar(i), nuw); }))
                 sig.muls.emplace_back(mul);
     sig.sieve.cat(sig.muls.size(), [](size_t) { return true; });
 
@@ -837,7 +836,7 @@ const Def* SEO::rewrite_imm_App(const App* old_app) {
             return new_world().tuple({new_mem, rewrite(abstr_val)});
         }
     } else {
-        if (auto [a, b] = isa_mul(old_app); a) {
+        if (auto [op, a, b] = isa_op(old_app); a && op == Op::mul) {
             if (auto prod = abstracted(old_app)) return map(old_app, rewrite(prod));
             if (auto j = reduced(a, b)) return j;
             if (auto j = reduced(b, a)) return j;
@@ -1008,13 +1007,14 @@ const Def* SEO::reduced(const Def* x, const Def* c) {
 
 std::optional<SEO::Step> SEO::delta(Lam* lam, const Def* x, const Steps& steps) {
     if (auto i = isa_tvar(lam, x)) {
-        if (auto step = steps[*i]) return Step{step->op, step->t ? rewrite(step->t) : nullptr};
+        if (auto step = steps[*i]) return Step{step->op, step->t ? rewrite(step->t) : nullptr, step->nuw};
         return {};
     }
-    if (!depends(lam, x)) return Step{Op::add, nullptr};
+    if (!depends(lam, x)) return Step{Op::add, nullptr, true};
 
-    if (auto x1 = isa_exact_conv(x)) {
+    if (auto [x1, hom] = isa_conv(x); x1) {
         auto d = delta(lam, x1, steps);
+        if (!hom && (!isa_tvar(lam, x1) || (d && !d->nuw))) return {};
         if (d && d->t) d->t = mk_conv(rewrite(x->type()), d->t);
         return d;
     }
@@ -1033,15 +1033,15 @@ std::optional<SEO::Step> SEO::delta(Lam* lam, const Def* x, const Steps& steps) 
     if (op == Op::sub) db->op = db->op == Op::add ? Op::sub : Op::add;
     if (!da->t) return db;
     if (!db->t) return da;
-    if (da->op == db->op) return Step{da->op, mk_op(Op::add, da->t, db->t)};
+    if (da->op == db->op) return Step{da->op, mk_op(Op::add, da->t, db->t), false};
     if (x->type()->isa<Nat>()) return {}; // saturates
-    return Step{da->op, mk_op(Op::sub, da->t, db->t)};
+    return Step{da->op, mk_op(Op::sub, da->t, db->t), false};
 }
 
 const Def* SEO::subst(Lam* lam, const Def* x, Defs old_targs) {
     if (auto i = isa_tvar(lam, x)) return rewrite(old_targs[*i]);
     if (!depends(lam, x)) return rewrite(x);
-    if (auto x1 = isa_exact_conv(x)) return mk_conv(rewrite(x->type()), subst(lam, x1, old_targs));
+    if (auto [x1, _] = isa_conv(x); x1) return mk_conv(rewrite(x->type()), subst(lam, x1, old_targs));
     auto [op, a, b] = isa_op(x);
     return mk_op(op, subst(lam, a, old_targs), subst(lam, b, old_targs));
 }
