@@ -60,7 +60,7 @@ axm zext: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_zext;
 ///
 /// ### view
 ///
-/// `view T v` is the register of `v` read as a `T` of the same class: lane 0 of a vector as a scalar, or a scalar as a vector whose other lanes are undefined.
+/// `view T v` is the register of `v` read as a `T` of the same class: lane 0 of a vector as a scalar, a scalar as a vector whose other lanes are undefined, or an integer as a narrower one.
 /// Like `zext`, it is no instruction.
 ///
 axm view: {S: *} → [T: *] → S → T, normalize_view;
