@@ -123,7 +123,7 @@ optimize → … → cps.conv → affine.lower_for
 
 - No escape check for captured return continuations.
 - Every iteration of a loop through closures is a nested `call`, so the stack grows linearly.
-- Environments and payload slots are leaked; `jmp_buf` `alloca`s have alignment 1.
+- Environments and payload slots are leaked.
 - GID order of lifted free vars only agrees between procedure and closure type for at most one lifted var.
 - `Known` lams are duplicated instead of lifted.
 - Externals used first class and closures taking type arguments are unsupported.

@@ -1031,7 +1031,8 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         emit_unsafe(def->as<App>()->arg());
         auto size = std::format("{}.size", name);
         bb.assign(size, "call i64 @mim_jmpbuf_size()");
-        return bb.assign(name, "alloca i8, i64 {}", size);
+        // Windows' `_setjmp` saves xmm registers with `movdqa`, which needs 16-byte alignment.
+        return bb.assign(name, "alloca i8, i64 {}, align 16", size);
     } else if (Axm::isa<clos::setjmp>(def) || Axm::isa<clos2::setjmp>(def)) {
         auto [mem, jmpbuf] = def->as<App>()->arg()->projs<2>();
         emit_unsafe(mem);

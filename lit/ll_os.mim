@@ -1,14 +1,16 @@
 // `-X ll:os=` takes `windows`, `posix`, and `native`, and rejects anything else.
 // RUN: %mim -p opt -p clos %s -p ll -X ll:os=windows -X ll:o=- | %FileCheck %s --check-prefix=WIN
 // RUN: %mim -p opt -p clos %s -p ll -X ll:os=posix -X ll:o=- | %FileCheck %s --check-prefix=POSIX
-// RUN: %if system-windows %{ %mim -p opt -p clos %s -p ll -X ll:os=native -X ll:o=- | %FileCheck %s --check-prefix=WIN %}
-// RUN: %if !system-windows %{ %mim -p opt -p clos %s -p ll -X ll:os=native -X ll:o=- | %FileCheck %s --check-prefix=POSIX %}
+// RUN: %if system-win32 %{ %mim -p opt -p clos %s -p ll -X ll:os=native -X ll:o=- | %FileCheck %s --check-prefix=WIN %}
+// RUN: %if !system-win32 %{ %mim -p opt -p clos %s -p ll -X ll:os=native -X ll:o=- | %FileCheck %s --check-prefix=POSIX %}
 // RUN: (! %mim -p opt -p clos %s -p ll -X ll:os=dos -X ll:o=- 2>&1) | %FileCheck %s --check-prefix=ERR
 
 // On Windows, `_setjmp` takes the frame to unwind to as a second argument.
 // WIN: declare i32 @_setjmp(i8*, i8*) returns_twice
+// WIN: alloca i8, i64 %{{.+}}, align 16
 // WIN: call i32 @_setjmp(i8* %{{[^,]+}}, i8* null)
 // POSIX: declare i32 @_setjmp(i8*) returns_twice
+// POSIX: alloca i8, i64 %{{.+}}, align 16
 // POSIX: call i32 @_setjmp(i8* %{{[^,)]+}})
 // ERR: ll: unknown os `dos`; `-X ll:os=` takes windows, posix, native
 
