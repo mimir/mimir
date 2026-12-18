@@ -2,11 +2,11 @@
 
 #include <queue>
 
-#include <mim/plug/mem/mem.h>
+#include <mim/def.h>
+#include <mim/lam.h>
+#include <mim/phase.h>
 
-#include "mim/def.h"
-#include "mim/lam.h"
-#include "mim/phase.h"
+#include <mim/plug/mem/mem.h>
 
 #include "mim/plug/clos2/autogen.h"
 #include "mim/plug/clos2/fv.h"

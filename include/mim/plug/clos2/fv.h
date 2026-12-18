@@ -1,6 +1,6 @@
 #pragma once
 
-#include "mim/def.h"
+#include <mim/def.h>
 
 #include "mim/plug/clos2/ex.h"
 

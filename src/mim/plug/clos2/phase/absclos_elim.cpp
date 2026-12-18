@@ -1,7 +1,7 @@
 #include "mim/plug/clos2/phase/absclos_elim.h"
 
-#include "mim/def.h"
-#include "mim/phase.h"
+#include <mim/def.h>
+#include <mim/phase.h>
 
 using namespace mim;
 using namespace mim::plug;

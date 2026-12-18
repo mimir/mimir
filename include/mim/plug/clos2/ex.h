@@ -3,11 +3,11 @@
 #include <functional>
 #include <optional>
 
-#include "mim/def.h"
-#include "mim/tuple.h"
-#include "mim/world.h"
+#include <fe/bitset.h>
 
-#include "fe/bitset.h"
+#include <mim/def.h>
+#include <mim/tuple.h>
+#include <mim/world.h>
 
 namespace mim::plug::clos2 {
 

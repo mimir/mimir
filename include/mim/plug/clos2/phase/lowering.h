@@ -1,10 +1,11 @@
 #pragma once
 
-#include "mim/phase.h"
+#include <mim/phase.h>
+
+#include <mim/plug/mem/mem.h>
 
 #include "mim/plug/clos2/fv.h"
 #include "mim/plug/clos2/phase/absclos_elim.h"
-#include "mim/plug/mem/mem.h"
 
 namespace mim::plug::clos2 {
 

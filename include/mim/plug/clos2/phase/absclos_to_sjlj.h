@@ -2,8 +2,8 @@
 
 #include <set>
 
-#include "mim/def.h"
-#include "mim/phase.h"
+#include <mim/def.h>
+#include <mim/phase.h>
 
 #include "mim/plug/clos2/autogen.h"
 

@@ -1,9 +1,9 @@
 #include "mim/plug/clos2/phase/absclos_to_sjlj.h"
 
-#include "mim/tuple.h"
+#include <mim/tuple.h>
 
-#include "mim/plug/core/core.h"
-#include "mim/plug/mem/mem.h"
+#include <mim/plug/core/core.h>
+#include <mim/plug/mem/mem.h>
 
 using namespace mim;
 using namespace mim::plug;
