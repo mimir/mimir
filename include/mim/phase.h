@@ -293,13 +293,13 @@ protected:
     ///@{
     /// known_edge() of @p app if its abstract callee is a rewritable Lam, `nullptr` otherwise.
     const Def* rewrite_known(const App* app);
-    /// The known call of @p lam with @p abstr_targs (one per tvar): join_args() them and return the call.
+    /// The known call @p site of @p lam with @p abstr_targs (one per tvar): join_args() them and return the call.
     /// A dependent signature pins all vars to ⊤ instead.
-    const Def* known_edge(Lam* lam, DefVec abstr_targs);
-    /// Joins @p abstr_targs into the vars of the non-dependent @p lam and returns their abstract values.
-    /// It may canonicalize @p abstr_targs, which known_edge() then records the call with.
-    /// By default, it pins all vars to ⊤.
-    virtual DefVec join_args(Lam* lam, DefVec& abstr_targs);
+    const Def* known_edge(const App* site, Lam* lam, DefVec abstr_targs);
+    /// Joins @p abstr_targs of the call @p site into the vars of the non-dependent @p lam and returns their abstract
+    /// values. It may canonicalize @p abstr_targs, which known_edge() then records the call with. By default, it pins
+    /// all vars to ⊤.
+    virtual DefVec join_args(const App* site, Lam* lam, DefVec& abstr_targs);
     /// An App that merely records "@p callee applied to these abstract args"; never emitted code.
     const Def* abstract_app(const Def* callee, const Def* arg);
     ///@}

@@ -1,7 +1,5 @@
 #include "mim/phase/beta_red.h"
 
-#include <vector>
-
 namespace mim {
 
 static bool is_trivial(Lam* lam) {
@@ -67,7 +65,7 @@ void BetaRed::visit(const Def* def, bool candidate) {
     if (!enter(def)) return;
 
     // Post-legalization code nests too deeply for recursion.
-    auto stack = std::vector<std::pair<const Def*, size_t>>{{def, 0}};
+    auto stack = fe::Vector<std::pair<const Def*, size_t>>{{def, 0}};
     while (!stack.empty()) {
         auto [d, i] = stack.back();
         auto deps   = d->deps();

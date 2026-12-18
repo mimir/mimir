@@ -532,7 +532,7 @@ const Def* merge_cmps(std::array<std::array<bool, 2>, 2> tab, const Def* a, cons
 }
 
 /// `c` where @p b is `(x / c) * c`, i.e. where `x - b` is `x % c`; null otherwise.
-template<class MulId, MulId mul_id, class DivId, DivId div_id>
+template<auto mul_id, auto div_id>
 static const Def* isa_rem_div(const Def* x, const Def* b) {
     if (auto mul = Axm::isa(mul_id, b)) {
         auto [p, q] = mul->template args<2>();
@@ -615,7 +615,7 @@ const Def* normalize_nat(const Def* type, const Def* callee, const Def* arg) {
 
     // `x - (x / c) * c` is `x % c`.
     if (id == nat::sub)
-        if (auto c = isa_rem_div<nat, nat::mul, nat, nat::div>(a, b)) return world.call(nat::rem, Defs{a, c});
+        if (auto c = isa_rem_div<nat::mul, nat::div>(a, b)) return world.call(nat::rem, Defs{a, c});
 
     if (a == b) {
         switch (id) {
@@ -1093,8 +1093,8 @@ const Def* normalize_wrap(const Def* type, const Def* c, const Def* arg) {
 
     // `x - (x / c) * c` is `x % c`.
     if (id == wrap::sub) {
-        if (auto k = isa_rem_div<wrap, wrap::mul, divnz, divnz::udiv>(a, b)) return world.call(divnz::urem, Defs{a, k});
-        if (auto k = isa_rem_div<wrap, wrap::mul, divnz, divnz::sdiv>(a, b)) return world.call(divnz::srem, Defs{a, k});
+        if (auto k = isa_rem_div<wrap::mul, divnz::udiv>(a, b)) return world.call(divnz::urem, Defs{a, k});
+        if (auto k = isa_rem_div<wrap::mul, divnz::sdiv>(a, b)) return world.call(divnz::srem, Defs{a, k});
     }
 
     if (id == wrap::add)

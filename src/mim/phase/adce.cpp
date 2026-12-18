@@ -20,7 +20,7 @@ const Def* ADCE::Analysis::rewrite_imm_App(const App* app) {
     return Super::rewrite_imm_App(app);
 }
 
-DefVec ADCE::Analysis::join_args(Lam* lam, DefVec&) {
+DefVec ADCE::Analysis::join_args(const App*, Lam* lam, DefVec&) {
     return DefVec(lam->num_tvars(), [&](size_t i) -> const Def* {
         auto var = lam->tvar(i);
         if (auto l = lattice(var)) return l;

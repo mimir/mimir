@@ -35,10 +35,11 @@ private:
     /// Is every use of @p def an address of a load or store, a sum, a product with a literal if @p d is zero, or a
     /// parameter in scaled_?
     bool folds(const Def* def, const Def* d);
+    std::pair<Lam*, const Scaled*> scaled_of(const Def*) const;
 
     const Target& target_;
     UseMap uses_;
-    LamMap<std::vector<const App*>> calls_;
+    LamMap<fe::Vector<const App*>> calls_;
     LamMap<std::map<size_t, Scaled>> scaled_;
 };
 

@@ -280,7 +280,7 @@ The base [`reset()`](@ref mim::Analysis::reset) clears the rewriter map (and hen
 ### Known Calls {#phases_known_calls}
 
 Most analyses of MimIR's CPS programs treat a call of a [`Lam`](@ref mim::Lam) as the edge into a basic block: each argument flows into its parameter.
-[`known_edge(lam, abstr_targs)`](@ref mim::Analysis::known_edge) is that edge's skeleton.
+[`known_edge(site, lam, abstr_targs)`](@ref mim::Analysis::known_edge) is that edge's skeleton.
 For a dependent signature it pins every parameter to ⊤; otherwise it asks the hook [`join_args()`](@ref mim::Analysis::join_args) for the parameters' new abstract values and records `lam->var() ↦ (v₀, …, vₙ)`.
 It returns the call in the abstract domain via [`abstract_app()`](@ref mim::Analysis::abstract_app), which keeps the checked, normalizing [`World::app`](@ref mim::World::app) only for an [`Axm`](@ref mim::Axm) and uses a raw App otherwise, since abstract operands need not match the domain.
 

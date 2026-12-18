@@ -93,8 +93,7 @@ private:
         /// Every step of @p var must have @p mode.
         bool is_iv(const Def* var, core::Mode mode) const {
             auto i = wraps_.find(var);
-            return is_top(var) && stepped_.contains(var)
-                && (i == wraps_.end() || (i->second & mode) == core::Mode::none);
+            return is_top(var) && i != wraps_.end() && (i->second & mode) == core::Mode::none;
         }
         /// The virtual slots that shadow @p sloxy's value times a constant.
         const DefVec* mulxies(const Def* sloxy) const { return fe::lookup(sloxy2mulxies_, sloxy); }
@@ -107,7 +106,7 @@ private:
         /// Records @p known's caller at @p site and taints all of them if known_edge() changes its abstract vars.
         const Def* apply_known(const App* site, Lam* known, DefVec abstr_targs);
         /// Propagates phis, runs SCCP + GVN + OSR, and sets the phis.
-        DefVec join_args(Lam* known, DefVec& abstr_targs) final;
+        DefVec join_args(const App* site, Lam* known, DefVec& abstr_targs) final;
 
         // GVN
         const Proxy* mk_bundle(Lam* lam, const Def* var, Defs bundle_vars);
@@ -152,11 +151,9 @@ private:
         DefSet first_;
         DefMap<Vars> non_mem_fvs_;
         DefMap<Steps> app2steps_;
-        DefSet stepped_;
-        DefMap<core::Mode> wraps_; ///< The modes that some step of a var lacks.
+        DefMap<core::Mode> wraps_; ///< The modes that some step `i op t` of a var lacks; only such vars have an entry.
         LamMap<Muls> lam2muls_;
         DefSet used_mulxies_;
-        const App* site_ = nullptr; ///< The known call join_args() is recording OSR steps for.
 
         // global (kept between iterations)
         DefSet slots_;                 // actually slot ptrs
@@ -217,6 +214,8 @@ private:
     /// The new param that replaces `x * c`, if any.
     const Def* reduced(const Def* x, const Def* c);
     /// `x' - x` across a call site of @p lam that steps its tvars by @p steps, if every tvar of @p x has a step.
+    /// The new param of @p old_lam for its `k`-th Sig::muls.
+    const Def* mul_var(Lam* old_lam, size_t k);
     std::optional<Step> delta(Lam* lam, const Def* x, const Steps& steps);
     /// @p x with @p lam's tvars replaced by @p old_targs.
     const Def* subst(Lam* lam, const Def* x, Defs old_targs);

@@ -36,7 +36,7 @@ const Def* SCCP::Analysis::rewrite_imm_App(const App* app) {
     return mim::Analysis::rewrite_imm_App(app);
 }
 
-DefVec SCCP::Analysis::join_args(Lam* lam, DefVec& abstr_targs) {
+DefVec SCCP::Analysis::join_args(const App*, Lam* lam, DefVec& abstr_targs) {
     return DefVec(abstr_targs.size(), [&](size_t i) { return propagate(lam, lam->tvar(i), abstr_targs[i]); });
 }
 

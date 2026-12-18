@@ -122,6 +122,11 @@ public:
     bool is_dependent() const { return type()->has_var() || dom()->has_var(); }
     MIM_PROJ(dom, const)
     MIM_PROJ(codom, const)
+    /// The index of @p def if it is a tvar of this Lam.
+    std::optional<size_t> isa_tvar(const Def* def) const {
+        if (auto [var, i] = Var::isa_tproj(def); var && var == has_var()) return size_t(*i);
+        return {};
+    }
     const Lam* innermost() const {
         auto lam = this;
         while (auto body = lam->body()->isa<Lam>())
