@@ -43,9 +43,11 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
     }
 
     auto [tmp2_m, jmp_buf] = w.call<alloc_jmpbuf>(skip_ret_pointer ? m0 : tmp_m)->projs<2>();
-    auto [new_m, tag]      = w.call<setjmp>(Defs{tmp2_m, jmp_buf})->projs<2>();
-
     tmp2_m->set(m0->dbg_key());
+    // TODO(clos2): workaround for llvm/llvm-project#57110, see "Workaround: `clos2.expose`" in clos2/AGENTS.md.
+    if (!skip_ret_pointer) tmp2_m = w.call<expose>(Defs{tmp2_m, ret_ptr})->set(m0->dbg_key());
+    auto [new_m, tag] = w.call<setjmp>(Defs{tmp2_m, jmp_buf})->projs<2>();
+
     jmp_buf->set("jmpbuf");
     new_m->set(m0->dbg_key());
     tag->set("setjmptag");

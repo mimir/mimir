@@ -2,11 +2,12 @@
 // RUN: clang %t.ll %S/sjlj.c -o %t -Wno-override-module
 // RUN: %t | %FileCheck %s --check-prefix=OUT --match-full-lines
 // RUN: clang -O2 %t.ll %S/sjlj.c -o %t.o2 -Wno-override-module
-// RUN: %t.o2 O2 | %FileCheck %s --check-prefix=O2 --match-full-lines
+// RUN: %t.o2 | %FileCheck %s --check-prefix=OUT --match-full-lines
+// RUN: %FileCheck %s --check-prefix=LL < %t.ll
 
 // Captured return continuations: a closure leaves the function that created it through that function's `return`, implemented with setjmp/longjmp.
 // Every case is an extern that sjlj.c calls with the `argc` values listed in its OUT line.
-// The `-O2` build runs only the cases with an O2 line, the escapes without a payload slot; with a payload, LLVM ≤ 19 miscompiles the `-O2` build (bug/sjlj_o2.mim).
+// The `-O2` build runs every case too; with a payload slot it relies on `clos2.expose` (see "Workaround: `clos2.expose`" in src/mim/plug/clos2/AGENTS.md).
 
 plugin core;
 plugin mem;
@@ -23,6 +24,8 @@ extern con call_then (m: mem.M 0, f: F, x: I32, return: Cn [mem.M 0, I32]) =
 
 // A closure leaves its creator through the captured return continuation instead of returning to its caller.
 // OUT: sjlj_escape 6 8
+// LL: call void asm sideeffect "", "r,~{memory}"
+// LL-NEXT: call i32 @_setjmp
 // CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, escape_x{{[_0-9]*}}: I32,
 // CHECK-DAG: clos2.setjmp
 
@@ -46,7 +49,6 @@ extern con sjlj_shared (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
 
 // A closure captures the creator's return continuation and is stored, but never called; the creator returns normally after its setjmp.
 // OUT: sjlj_unused 21 23
-// O2: sjlj_unused 21 23
 // CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, unused_x{{[_0-9]*}}: I32,
 // CHECK-DAG: clos2.setjmp
 
@@ -146,7 +148,6 @@ extern con sjlj_stored_return (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32])
 
 // The captured return continuation takes only memory, so it is represented by the `jmp_buf` alone; a store before the jump stays visible, also at `-O2`.
 // OUT: sjlj_payload_none 8 10
-// O2: sjlj_payload_none 8 10
 // CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, payload_none_x{{[_0-9]*}}: I32,
 // CHECK-DAG: clos2.setjmp
 
@@ -235,7 +236,6 @@ extern con sjlj_branch_to_captured_return (m: mem.M 0, argc: I32, return: Cn [me
 
 // Inside a first-class closure, a branch targets the captured `return: Cn [mem.M 0]` of the function that created the closure itself, which escapes with `longjmp`.
 // OUT: sjlj_branch_to_captured_return_unit 136 3
-// O2: sjlj_branch_to_captured_return_unit 136 3
 // CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, branch_unit_x{{[_0-9]*}}: I32,
 // CHECK-DAG: clos2.setjmp
 

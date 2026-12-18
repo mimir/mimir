@@ -1036,6 +1036,14 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         emit_unsafe(mem);
         auto v_jb = emit(jmpbuf);
         return bb.assign(name, "call i32 @_setjmp(i8* {})", v_jb);
+    } else if (auto expose = Axm::isa<clos2::expose>(def)) {
+        // TODO(clos2): workaround for llvm/llvm-project#57110, see "Workaround: `clos2.expose`" in clos2/AGENTS.md.
+        auto [m, ptr] = expose->args<2>();
+        emit_unsafe(m);
+        auto v_ptr = emit(ptr);
+        auto t_ptr = convert(ptr->type());
+        std::print(bb.body().emplace_back(), "call void asm sideeffect \"\", \"r,~{{memory}}\"({} {})", t_ptr, v_ptr);
+        return std::string();
     }
     return std::nullopt;
 }

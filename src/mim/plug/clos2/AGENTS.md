@@ -82,7 +82,7 @@ optimize → … → cps.conv → affine.lower_for
 ### `absclos_to_sjlj`: captured return continuations
 
 - A captured return continuation `k: Cn [M, T]` becomes `RetCont T = [JmpBufPtr, Ptr0 T]` (just `JmpBufPtr` if `T = []`).
-- Its binder allocates a payload slot and a `jmp_buf`, calls `setjmp`, and on a non-zero tag loads and frees the payload and returns through `k`.
+- Its binder allocates a payload slot and a `jmp_buf`, exposes the slot (see [Workaround: `clos2.expose`](#workaround-clos2expose)), calls `setjmp`, and on a non-zero tag loads and frees the payload and returns through `k`.
 - Inside a procedure the slot is replaced by a wrapper of the original type that stores the payload and `longjmp`s, so other uses keep working.
 - This is an escape continuation (one-shot, downward only); escaping uses are not checked (assumption 6).
 
@@ -116,7 +116,7 @@ optimize → … → cps.conv → affine.lower_for
 - A single captured value is the environment itself (singleton tuples collapse), so `num_projs()` of the environment is not the number of captured values: a single captured closure has 2.
   `rewrite_procedure` therefore loads a closure-typed environment as one value; split, its parts `Cn [α, A']` and `clos2.Env` would not be lowered, because only the whole closure type is (case `env_captured_closure` in `env.mim`).
 - A call to a closure that never returns passes `⊥ : Cn [mem.M 0]`; `ll` emits `call void` followed by `unreachable`.
-- `ll` lowers `clos2.JmpBuf` (to `i8`), `alloc_jmpbuf`, `setjmp` and `longjmp` itself; `clos2.Env` and `clos2.unsafe_cast` must not reach `ll`.
+- `ll` lowers `clos2.JmpBuf` (to `i8`), `alloc_jmpbuf`, `setjmp`, `longjmp` and `expose` itself; `clos2.Env` and `clos2.unsafe_cast` must not reach `ll`.
 - `JmpBuf` is an opaque `anx nom`; as a non-Lam annex it survives `nom_erasure`.
 
 ## Known limitations
@@ -129,6 +129,39 @@ optimize → … → cps.conv → affine.lower_for
 - Externals used first class and closures taking type arguments are unsupported.
 - Raw continuations whose *type* still gets converted to a closure type (implicit axiom arguments, pointees) are not audited yet.
 - Parts of `clos2.mim` are outdated: the Pipeline section (`\snippet clos2_pipeline.mim` names no existing file; `clos2.lowering` no longer needs the `clos` plugin), assumption 7 (`hoist_up` does check it), and Phase IV (it still mentions the `clos` plugin and unallocated environments).
+
+## Workaround: `clos2.expose`
+
+TODO: `clos2.expose` only works around an LLVM bug (llvm/llvm-project#57110) that miscompiles an escape with a payload at `-O2`.
+
+- LLVM's CFG has no edge for the second return of `setjmp`.
+  If the payload slot has not escaped and only `longjmp` follows its store, DSE deletes the store and InstCombine folds the load after `setjmp` to `undef`.
+  clang 20 and 22 are affected, gcc is not.
+  LLVM 20 (`5b0f4f2`, "[BasicAA] Treat returns_twice functions as clobbering unescaped objects") fixed only the load side.
+- Reproducer without MimIR, wrong at `-O2` (`opt -passes='inferattrs,dse,instcombine'` on its IR shows the passes):
+
+  ```c
+  #include <setjmp.h>
+  #include <stdlib.h>
+
+  int main(void) {
+      int* p = malloc(sizeof *p);
+      jmp_buf jb;
+      if (setjmp(jb) == 0) {
+          *p = 42;
+          longjmp(jb, 1);
+      }
+      return *p; // must be 42
+  }
+  ```
+
+- `absclos_to_sjlj` exposes the payload slot right before `clos2.setjmp`, and `ll` emits `call void asm sideeffect "", "r,~{memory}"(ptr)`, which produces no instruction.
+  Once the slot has escaped, LLVM must assume that `_setjmp` and `longjmp` access it.
+  An escape without a payload has no slot and needs nothing.
+- The pieces: the axiom in `clos2.mim`, its call in `AbsClosSjLj::rewrite_body2setjmp`, its case in `Emitter::emit_mem` (`ll.cpp`), each code site marked with a `TODO(clos2)` that points here.
+  `sjlj.mim` runs every case in an `-O2` build too, and its `LL` lines check that the `asm` comes right before `_setjmp`.
+- Replace it once `mem` has volatile memory operations: load the payload volatile (a `load volatile` alone fixed the reproducer with clang 20 and 22), then delete the axiom, its call, its `ll` case and the `LL` lines.
+- Remove it once every LLVM version MimIR supports is fixed, i.e. the reproducer returns 42 at `-O2`; keep the `-O2` build of `sjlj.mim`.
 
 ## Open: dynamic `Idx` in environments and payload slots
 
@@ -168,7 +201,7 @@ Undecided, to be settled with the main developer: which dependent types an envir
   IR checks are `CHECK-DAG` lines, one per expected procedure; the RUN line forbids leftovers with `--implicit-check-not` (`clos2.anno`, `clos2.Env`, `clos2.unsafe_cast`, and `clos2.setjmp` where no case escapes).
 - `bug/` holds one reproducer per open bug, marked `// XFAIL: !roundtrip` (roundtrip modes ignore RUN lines), so a fix shows up as an unexpected pass.
   A `// TODO(clos2):` line below the description says what goes wrong, and says so when the culprit is another phase; move the test back into a topic file together with the fix.
-  Only deterministic failures are marked `XFAIL`: `bug/sjlj_o2.mim` depends on the clang version and is `UNSUPPORTED: always`.
+  Only deterministic failures are marked `XFAIL`.
 - The optimizer runs before clos2, so build each input such that the closure under test survives it (e.g. pass it to an `extern` helper or through memory; a trivial `extern` is still inlined).
   Check positively that a closure was built, e.g. a procedure whose first parameters are `core.Ptr (I8, 0)` and `core.M 0`; `CHECK-NOT: clos2.anno` alone also passes when clos2 had nothing to convert.
   Lam names often get lost in the pipeline (`bug/lost_names.mim`); anchor checks on a parameter name that is unique in the file instead.

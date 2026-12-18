@@ -149,6 +149,7 @@ axm hoist_up: compile.Phase;
 /// binder g of a captured return continuation k: Cn [mem.M 0, T]:
 ///     p        = alloc T                       // payload slot, omitted if T = []
 ///     b        = alloc_jmpbuf
+///     m        = expose (m, p)                 // LLVM workaround, see clos2.expose; omitted if T = []
 ///     (m, tag) = setjmp (m, b)
 ///     tag == 0 → original body of g, the captured k replaced by (b, p): RetCont T
 ///     tag != 0 → k (m, load p)
@@ -188,6 +189,18 @@ anx lam RetCont (T: *): * = [JmpBufPtr, mem.Ptr0 T];
 /// Saves the current execution context in the `jmp_buf` (like C `setjmp`).
 /// Yields `0` on the initial call and the tag passed to `clos2.longjmp` when jumped to.
 axm setjmp: [mem.M 0, JmpBufPtr] → [mem.M 0, I32];
+///
+/// ### expose
+///
+/// Makes the backend treat the pointer as escaped: `ll` emits an empty `asm sideeffect` that takes the pointer and clobbers memory.
+/// `clos2.absclos_to_sjlj` exposes the payload slot right before `clos2.setjmp`.
+///
+/// @todo Workaround for an LLVM bug (llvm/llvm-project#57110).
+/// LLVM has no edge for the second return of `setjmp`, so it deletes the store of the payload into a slot that has not escaped when only `longjmp` follows, and folds the load after `setjmp`.
+/// Replace it by a volatile load of the payload once `mem` has volatile memory operations.
+/// Remove it once every supported LLVM version is fixed.
+/// See "Workaround: `clos2.expose`" in `src/mim/plug/clos2/AGENTS.md`.
+axm expose: {T: *} → [mem.M 0, mem.Ptr0 T] → mem.M 0;
 ///
 /// ### longjmp
 ///

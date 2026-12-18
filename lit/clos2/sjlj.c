@@ -1,14 +1,6 @@
 #include "driver.h"
 
-int main(int argc, char** argv) {
-    (void)argv;
-    if (argc > 1) {
-        // The -O2 build: only the escapes without a payload slot, see sjlj.mim.
-        RUN(sjlj_unused, 1, 3);
-        RUN(sjlj_payload_none, 1, 3);
-        RUN(sjlj_branch_to_captured_return_unit, 1, 3);
-        return 0;
-    }
+int main(void) {
     RUN(sjlj_escape, 1, 3);
     RUN(sjlj_shared, 1, 3);
     RUN(sjlj_unused, 1, 3);
