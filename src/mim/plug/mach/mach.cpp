@@ -12,7 +12,9 @@
 #include "mim/plug/mach/libcall.h"
 #include "mim/plug/mach/peephole.h"
 #include "mim/plug/mach/regalloc.h"
+#include "mim/plug/mach/rescale.h"
 #include "mim/plug/mach/schedule.h"
+#include "mim/plug/mach/short_circuit.h"
 
 using namespace mim;
 using namespace plug::mach;
@@ -21,6 +23,8 @@ static void reg_phases(Flags2Phases& phases) {
     Phase::hook<legalize, Legalize>(phases);
     Phase::hook<libcall, LibCall>(phases);
     hook<abi, Abi>(phases);
+    hook<rescale, Rescale>(phases);
+    Phase::hook<short_circuit, ShortCircuit>(phases);
     hook<schedule, Schedule>(phases);
     hook<plug::mach::close, Close>(phases);
     hook<spilling, Spilling>(phases);

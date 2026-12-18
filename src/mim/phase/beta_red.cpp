@@ -1,5 +1,7 @@
 #include "mim/phase/beta_red.h"
 
+#include <vector>
+
 namespace mim {
 
 static bool is_trivial(Lam* lam) {
@@ -39,29 +41,46 @@ bool BetaRed::analyze() {
     return false; // no fixed-point nccessary
 }
 
-void BetaRed::analyze(const Def* def) {
+bool BetaRed::enter(const Def* def) {
     if (auto [_, ins] = analyzed_.emplace(def); !ins) {
         // Back edge: this shared occurrence lies within the Lam%s it calls, so inlining it makes no progress.
         if (on_stack_.contains(def))
             for (auto mut : def->local_muts())
                 if (auto lam = mut->isa<Lam>()) cyclic_.emplace(lam);
-        return;
+        return false;
     }
-
     on_stack_.emplace(def);
-    for (auto d : def->deps())
-        visit(d, true);
-    on_stack_.erase(def);
+    return true;
 }
 
-void BetaRed::visit(const Def* def, bool candidate) {
+void BetaRed::note(const Def* def, bool candidate) {
     if (auto lam = def->isa_mut<Lam>()) {
         if (auto [i, ins] = once_.emplace(lam, candidate); !ins)
             i->second = false;
         else if (lam->is_set() && is_trivial(lam))
             trivial_.emplace(lam);
     }
-    analyze(def);
+}
+
+void BetaRed::visit(const Def* def, bool candidate) {
+    note(def, candidate);
+    if (!enter(def)) return;
+
+    // Post-legalization code nests too deeply for recursion.
+    auto stack = std::vector<std::pair<const Def*, size_t>>{{def, 0}};
+    while (!stack.empty()) {
+        auto [d, i] = stack.back();
+        auto deps   = d->deps();
+        if (i == deps.size()) {
+            on_stack_.erase(d);
+            stack.pop_back();
+            continue;
+        }
+        ++stack.back().second;
+        auto dep = deps[i];
+        note(dep, true);
+        if (enter(dep)) stack.emplace_back(dep, 0);
+    }
 }
 
 const Def* BetaRed::rewrite_imm_App(const App* app) {

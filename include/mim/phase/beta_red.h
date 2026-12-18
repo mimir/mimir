@@ -11,8 +11,10 @@ public:
 
 private:
     bool analyze() final;
-    void analyze(const Def*);
-    void visit(const Def*, bool candidate); // lattice: true -> false
+    void visit(const Def*, bool candidate);
+    void note(const Def*, bool candidate); // lattice: true -> false
+    /// Is @p def new? If not, marks the Lam%s of a back edge as cyclic.
+    bool enter(const Def* def);
 
     const Def* rewrite_imm_App(const App*) final;
     const Def* reduce(Lam*, const Def* old_arg);
