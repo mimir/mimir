@@ -68,6 +68,7 @@ extern lam _default_compile (): compile.Phase =
 
         // clos2 conv
         // clos2 expects CPS, so it must run after cps.conv.
+        // [clos2_pipeline]
         compile.cond "clos2" (
             // TODO: these phases make some assumptions about the input.
             // to make sure that most of them are fulfilled we should place
@@ -85,6 +86,7 @@ extern lam _default_compile (): compile.Phase =
                 compile.named "clos2.lowering",
             ),
         ),
+        // [clos2_pipeline]
 
         // clos conv
         let clos_opt_phases =

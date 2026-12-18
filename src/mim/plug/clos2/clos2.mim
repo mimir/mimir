@@ -20,9 +20,10 @@
 ///
 /// ## Pipeline {#clos2_pipeline}
 ///
-/// The conversion relies on phases of other plugins to prepare its input:
+/// The conversion relies on phases of other plugins to prepare its input.
+/// This is the clos2 block of the default pipeline in the `opt` plugin:
 ///
-/// \snippet clos2_pipeline.mim pipeline
+/// \snippet opt/opt.mim clos2_pipeline
 ///
 /// - `cps.conv` converts direct-style functions to CPS.
 /// - `compile.eta_conv` makes every lam either a pure callee or a pure first-class value.
@@ -31,7 +32,7 @@
 /// - `mem.add_mem` threads a `mem.M` through every continuation.
 /// - The three `clos2` phases must run in this order and without other phases in between, as later ones rely on the exact shape of the annotations earlier ones produce.
 ///   `clos2.absclos_to_sjlj` does nothing if no return continuation is captured.
-/// - `clos2.lowering` runs last and needs the `clos` plugin to be loaded.
+/// - `clos2.lowering` runs last.
 ///   Optimizations on the closure representation are meant to run between `clos2.absclos_elim` and `clos2.lowering`.
 ///
 /// @ref clos2_assumptions lists which phase relies on which of these preparations.
