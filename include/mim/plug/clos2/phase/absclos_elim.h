@@ -140,8 +140,7 @@ private:
         auto old_proc    = app->callee()->as_mut<Lam>();
         auto new_proc    = rewrite_procedure(old_proc);
         auto environment = rewrite(app->arg());
-        auto old_pi      = a->type()->as<Pi>();
-        assert(Pi::isa_cn(old_pi) && "the Pi type of a closure should be a Cn");
+        assert(Pi::isa_cn(a->type()->as<Pi>()) && "the Pi type of a closure should be a Cn");
         return Closure::closure_pack(new_proc, environment, clos_t);
     }
 
