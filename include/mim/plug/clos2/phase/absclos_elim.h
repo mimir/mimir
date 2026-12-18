@@ -53,9 +53,8 @@ inline const Def* closure_pack(const Def* procedure, const Def* environment, con
     // check that the calling convention holds until here
     auto procedure_pi = procedure->type()->isa<Pi>();
     assert(procedure_pi && procedure_pi->num_doms() == 2 && "procedure domain should have arity 2");
-    auto [c, _] = procedure_pi->doms<2>();
-    auto [_, e] = c->projs<2>();
-    auto env    = Check::coerce(e, environment);
+    auto e   = procedure_pi->dom(2, 0)->proj(2, 1);
+    auto env = Check::coerce(e, environment);
     if (!env)
         procedure
             ->blame("this procedure {} does not accept the passed environment {}:{} (coerce checked against {}",

@@ -15,7 +15,7 @@ public:
         : RWPhase(world, annex) {}
 
 private:
-    void analyze(const Def* def, DefSet& done) {
+    void analyze_visit(const Def* def, DefSet& done) {
         if (auto i = done.insert(def); !i.second) return;
 
         // if we find a captured return continuation annotation we store the binder
@@ -55,13 +55,13 @@ private:
 
         // recursive graph traversal
         for (auto d : def->deps())
-            analyze(d, done);
+            analyze_visit(d, done);
     }
 
     void start() final {
         DefSet done{};
         for (auto root : old_world().externals().muts())
-            analyze(root, done);
+            analyze_visit(root, done);
         if (!found_captured_ret_) return;
         log().d("found allocsites {}", allocsites_);
         RWPhase::start();
