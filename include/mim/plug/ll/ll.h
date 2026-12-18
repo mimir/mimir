@@ -311,6 +311,7 @@ protected:
     Rt rt_        = Rt::embed;
     Os os_        = native_os();
     bool rt_used_ = false;
+    std::string rt_file_;
     std::string rt_module_;
 
 private:
@@ -465,8 +466,9 @@ inline void Emitter::start() {
     if (rt_used_ && rt_ == Rt::embed) {
         if (rt_module_.empty())
             fe::throwf(MIM_LL_BE
-                       "`-X ll:rt=embed` needs the runtime module `mim_rt.ll`, but it "
-                       "was not found (build with clang / `MIM_BUILD_LL_RUNTIME=ON`, or use `-X ll:rt=extern`)");
+                       "`-X ll:rt=embed` needs the runtime module `{}`, but it "
+                       "was not found (build with clang / `MIM_BUILD_LL_RUNTIME=ON`, or use `-X ll:rt=extern`)",
+                       rt_file_);
         section(rt_module_);
     }
 
@@ -533,6 +535,7 @@ inline void Emitter::visit(const Nest& nest) {
 }
 
 inline bool Emitter::load_rt_module(std::string_view filename) {
+    rt_file_ = filename;
     for (const auto& dir : world().driver().rt_paths()) {
         auto path = dir / std::string(filename);
         std::error_code ec;

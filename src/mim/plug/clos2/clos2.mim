@@ -45,9 +45,9 @@
 /// | 2  | All lams are mutable                                       | (not checked before) | ✓          |                   | ✓              |
 /// | 3  | No lam is both a return continuation and first class       | `compile.eta_conv`   | ✓          |                   |                |
 /// | 4  | Return continuations are only called                       | `compile.ret_wrap`   | ✓          |                   | ✓              |
-/// | 5  | Every continuation threads memory                          | `mem.add_mem`        |            | ✓                 |                |
+/// | 5  | Every continuation threads memory                          | `mem.add_mem`        | ✓          | ✓                 |                |
 /// | 6  | Captured return continuations do not outlive their frame   | not checked          |            | ✓                 |                |
-/// | 7  | No polymorphic closures (everything lives in `*`)          | not checked          | ✓          | ✓                 | ✓              |
+/// | 7  | No polymorphic closures (everything lives in `*`)          | `hoist_up` checks    | ✓          | ✓                 | ✓              |
 /// | 8  | Externals are not used as first-class values               | not checked          | ✓          |                   | ✓              |
 /// | 9  | Free variables are created in dependency order             | MimIR (GID order)    | ✓          |                   |                |
 /// | 10 | The `clos2` annotations come only from `clos2.hoist_up`    | phase order          |            | ✓                 | ✓              |
@@ -71,6 +71,7 @@
 ///    If the same return continuation is both passed as a return continuation and used as a value, that wrapper violates assumption 3 and `hoist_up` rejects it.
 /// 5. **Every continuation threads memory.**
 ///    The payload of a captured return continuation is its domain without the `mem.M`.
+///    - `hoist_up` never captures a `mem.M`: inside a procedure, a captured memory becomes the procedure's own memory, so it rejects a closure without one.
 ///    - `absclos_to_sjlj` needs the memory of the binder of a captured return continuation to allocate the `jmp_buf` and the payload slot and to call `setjmp`.
 ///    - `absclos_to_sjlj` needs the memory passed to the return continuation inside a procedure to `store` the payload and `longjmp`.
 /// 6. **A captured return continuation is only invoked while its binder's frame is live, and at most once.**
@@ -81,7 +82,8 @@
 /// 7. **No polymorphic closures.**
 ///    Closure types and environments must live in `*`, so a closure must neither take a type argument nor capture a type.
 ///    The conversion is meant to run late in the pipeline, after polymorphism has been eliminated.
-///    - `hoist_up` and `absclos_to_sjlj` wrap closures in `clos2.anno`, which is declared over `{T: *}`.
+///    - `hoist_up` wraps closures in `clos2.anno`, which is declared over `{T: *}`, and rejects a closure that captures a type.
+///    - `absclos_to_sjlj` allocates the payload slot with `mem.alloc`, which takes a type in `*`.
 ///    - `absclos_elim` hides environments behind `clos2.Env : *` with `clos2.unsafe_cast`, which is declared over `*`.
 /// 8. **Externals are not used as first-class values.**
 ///    - `hoist_up` never hoists an external, so an external used as a value is not closed.
@@ -152,7 +154,7 @@ axm hoist_up: compile.Phase;
 ///     m        = expose (m, p)                 // LLVM workaround, see clos2.expose; omitted if T = []
 ///     (m, tag) = setjmp (m, b)
 ///     tag == 0 → original body of g, the captured k replaced by (b, p): RetCont T
-///     tag != 0 → k (m, load p)
+///     tag != 0 → (m, v) = load (m, p); k (free (m, p), v)
 ///
 /// environment slot   Cn [mem.M 0, T]   ⇝  RetCont T
 /// call in procedure  k' (m, v)         ⇝  longjmp (store (m, p, v), b, 1)
@@ -249,12 +251,20 @@ axm absclos_elim: compile.Phase;
 /// ## Phase IV: Lowering {#clos2_lowering}
 ///
 /// `clos2.lowering` (mim::plug::clos2::Lowering) prepares the converted program for the `ll` backend.
-/// It replaces `clos2.Env` by a void pointer (`mem.Ptr0 I8`).
-/// It replaces `clos2.JmpBuf`, `clos2.JmpBufPtr`, `clos2.alloc_jmpbuf`, `clos2.setjmp` and `clos2.longjmp` by their identically shaped counterparts in the `clos` plugin, which `ll` already lowers.
+///
+/// ```text
+/// closure type   rec α. [Cn [α, A'], clos2.Env]      ⇝  [Cn [l₀, …, lₖ₋₁, mem.Ptr0 I8, A'], mem.Ptr0 I8]   // lᵢ: free vars of A'
+/// creation       (unsafe_cast f'', unsafe_cast env)  ⇝  (f''', p)   // p: env allocated and stored, ⊥ if env = []
+/// procedure      f''                                 ⇝  f'''        // loads its environment through p at entry
+/// ```
+///
+/// - `clos2.Env` becomes a void pointer (`mem.Ptr0 I8`), and every environment is allocated and stored at the creation of its closure.
+///   An empty environment is not allocated; its pointer is `⊥`.
+/// - The free variables of a closure's argument type are lifted into extra leading parameters of the code, since the void pointer hides the environment that the types could refer to.
+/// - The code of a closure that never returns gets a dummy return continuation `Cn [mem.M 0]`, and a call passes `⊥` for it.
+/// - `clos2.JmpBuf`, `clos2.alloc_jmpbuf`, `clos2.setjmp`, `clos2.expose` and `clos2.longjmp` stay; `ll` lowers them itself.
 ///
 /// Environments stay values until this phase, so that optimizations on the closure representation can run between `clos2.absclos_elim` and `clos2.lowering`.
-///
-/// @note Environments are not allocated yet: the void pointer is the environment tuple itself, cast by `clos2.unsafe_cast`, so the result is not yet executable.
 ///
 /// ### lowering
 ///

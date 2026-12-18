@@ -128,7 +128,6 @@ optimize → … → cps.conv → affine.lower_for
 - `Known` lams are duplicated instead of lifted.
 - Externals used first class and closures taking type arguments are unsupported.
 - Raw continuations whose *type* still gets converted to a closure type (implicit axiom arguments, pointees) are not audited yet.
-- Parts of `clos2.mim` are outdated: the Pipeline section (`\snippet clos2_pipeline.mim` names no existing file; `clos2.lowering` no longer needs the `clos` plugin), assumption 7 (`hoist_up` does check it), and Phase IV (it still mentions the `clos` plugin and unallocated environments).
 
 ## Workaround: `clos2.expose`
 
@@ -192,6 +191,7 @@ Undecided, to be settled with the main developer: which dependent types an envir
 - lit: `lit/clos2/`; every test runs the default pipeline (`// RUN: %mim -p opt %s …`) and loads the plugin with `plugin clos2;`.
   One file per topic: `env`, `call`, `branch` (blocks that stay basic blocks), `branch_values` (closures among branch targets), `sjlj`, `dep`, `memory`, `rec`,
   and `shape` (only compiled, not run); `restrict_*.mim` expect a diagnostic for input that breaks an assumption above, not a crash or a silent miscompile.
+  `examples/example1.mim` to `example5.mim` are whole programs with their own `main`, checked by their exit code.
   Run them with `scripts/lit.sh clos2/` or one file with `cd lit && ../scripts/probe.sh clos2/<file>.mim`.
   Do not name a test file after a plugin: a `mem.mim` next to the test shadows `plugin mem;` when `mim` runs in that directory.
 - Each case of a runtime test is an `extern` named `<file>_<case>` with the signature of `main` without `argv`, plus helpers prefixed the same way.
@@ -201,6 +201,7 @@ Undecided, to be settled with the main developer: which dependent types an envir
   IR checks are `CHECK-DAG` lines, one per expected procedure; the RUN line forbids leftovers with `--implicit-check-not` (`clos2.anno`, `clos2.Env`, `clos2.unsafe_cast`, and `clos2.setjmp` where no case escapes).
 - `bug/` holds one reproducer per open bug, marked `// XFAIL: !roundtrip` (roundtrip modes ignore RUN lines), so a fix shows up as an unexpected pass.
   A `// TODO(clos2):` line below the description says what goes wrong, and says so when the culprit is another phase; move the test back into a topic file together with the fix.
+  The three inputs the frontend already rejects (`dep_codomain`, `dep_nested`, `dep_returned_closure`) fail in `roundtrip=mim` too, so they are `UNSUPPORTED: roundtrip` plus `XFAIL: *`.
   Only deterministic failures are marked `XFAIL`.
 - The optimizer runs before clos2, so build each input such that the closure under test survives it (e.g. pass it to an `extern` helper or through memory; a trivial `extern` is still inlined).
   Check positively that a closure was built, e.g. a procedure whose first parameters are `core.Ptr (I8, 0)` and `core.M 0`; `CHECK-NOT: clos2.anno` alone also passes when clos2 had nothing to convert.
