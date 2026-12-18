@@ -162,25 +162,25 @@ bool Analysis::is_cyclic(const Def* def) const {
 const Def* Analysis::rewrite_known(const App* app) {
     auto abstr_arg    = rewrite(app->arg());
     auto abstr_callee = rewrite(app->callee());
-    if (auto lam = Lam::isa_rewritable(abstr_callee)) return known_edge(lam, abstr_arg->projs(lam->num_tvars()));
+    if (auto lam = Lam::isa_rewritable(abstr_callee)) return known_edge(app, lam, abstr_arg->projs(lam->num_tvars()));
     return nullptr;
 }
 
-const Def* Analysis::known_edge(Lam* lam, DefVec abstr_targs) {
+const Def* Analysis::known_edge(const App* site, Lam* lam, DefVec abstr_targs) {
     assert(abstr_targs.size() == lam->num_tvars() && "one abstract arg per tvar");
     if (lam->is_dependent()) {
         log().d("dependent signature; keeping all vars: {}", lam);
         for (auto var : lam->tvars())
             pin(var);
     } else {
-        auto abstr_vars = join_args(lam, abstr_targs);
+        auto abstr_vars = join_args(site, lam, abstr_targs);
         assert(abstr_vars.size() == lam->num_tvars() && abstr_targs.size() == lam->num_tvars());
         lattice(lam->var(), world().tuple(abstr_vars));
     }
     return abstract_app(lam, world().tuple(abstr_targs));
 }
 
-DefVec Analysis::join_args(Lam* lam, DefVec&) {
+DefVec Analysis::join_args(const App*, Lam* lam, DefVec&) {
     auto vars = lam->tvars();
     for (auto var : vars)
         pin(var);

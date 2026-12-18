@@ -139,8 +139,20 @@ extern lam _default_compile (): compile.Phase =
                 mem.add_mem,
                 core.legalize_dyn_idx,
                 compile.named "mach.legalize",
-                compile.phases tt mem.scalarize,
                 compile.named "mach.abi",
+                optimize,
+                compile.named "mach.rescale",
+                compile.adce,
+                compile.dispatch_normalize,
+                compile.named "mach.short_circuit",
+            );
+
+        let native_epilogue =
+            compile.phases ff (
+                compile.named "mach.schedule",
+                compile.named "mach.close",
+                compile.named "mach.regalloc",
+                compile.named "mach.peephole",
             );
 
         // x86
@@ -148,10 +160,7 @@ extern lam _default_compile (): compile.Phase =
             compile.phases ff (
                 native_prologue,
                 compile.named "x86.isel",
-                compile.named "mach.schedule",
-                compile.named "mach.close",
-                compile.named "mach.regalloc",
-                compile.named "mach.peephole",
+                native_epilogue,
                 compile.named "x86.emit",
             )
         ),
@@ -161,9 +170,7 @@ extern lam _default_compile (): compile.Phase =
             compile.phases ff (
                 native_prologue,
                 compile.named "arm.isel",
-                compile.named "mach.schedule",
-                compile.named "mach.close",
-                compile.named "mach.regalloc",
+                native_epilogue,
                 compile.named "arm.emit",
             )
         ),

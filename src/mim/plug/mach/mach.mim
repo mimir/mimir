@@ -60,7 +60,7 @@ axm zext: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_zext;
 ///
 /// ### view
 ///
-/// `view T v` is the register of `v` read as a `T` of the same class: lane 0 of a vector as a scalar, or a scalar as a vector whose other lanes are undefined.
+/// `view T v` is the register of `v` read as a `T` of the same class: lane 0 of a vector as a scalar, a scalar as a vector whose other lanes are undefined, or an integer as a narrower one.
 /// Like `zext`, it is no instruction.
 ///
 axm view: {S: *} → [T: *] → S → T, normalize_view;
@@ -336,6 +336,21 @@ axm legalize: compile.Phase;
 /// It runs right after `legalize`.
 ///
 axm abi: compile.Phase;
+///
+/// ### short_circuit
+///
+/// Turns a branch on `core.bit2.or` or `core.bit2.and` into one branch per operand, so isel branches on the flags of each comparison (see mim::plug::mach::ShortCircuit).
+/// Every duplicated edge gets its own wrapper, and every filter becomes `ff`, so no later rewrite inlines a block into such a wrapper.
+/// It runs right before isel.
+///
+axm short_circuit: compile.Phase;
+///
+/// ### rescale
+///
+/// Replaces a loop parameter `j` that always equals `i * c + d`, for another parameter `i`, a scale `c` of the Target, and a literal `d`, by that sum (see mim::plug::mach::Rescale).
+/// It undoes `mem.seo`'s strength reduction where `c` scales an index for free and every use of `j` is an address or a sum, so the loop carries one register less.
+///
+axm rescale: compile.Phase;
 ///
 /// ### schedule
 ///

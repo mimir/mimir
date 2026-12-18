@@ -1,5 +1,7 @@
 #include "mim/plug/mem/phase/seo.h"
 
+#include <utility>
+
 #include <mim/lam.h>
 
 #include "mim/plug/mem/mem.h"
@@ -16,6 +18,7 @@ enum {
     Proxy_Bundle,   // proxy(lam, var1, var2, ..., varn) <- GVN congruence class
     Proxy_Sloxy,    // proxy(lam, ptr)                   <- slot invoked at lam where ptr is the slot cons's ptr var
     Proxy_Phi,      // proxy(lam_var, sloxy)             <- phi we need at lam for sloxy
+    Proxy_Mulxy,    // proxy(sloxy, c, i1, ..., in)      <- virtual slot that holds sloxy's element at path i times c
 };
 
 // vars are the tvars followed by the phis.
@@ -33,9 +36,24 @@ static const Proxy* isa_bundle(const Def* def, Lam* lam);
 
 void SEO::Analysis::reset() {
     Super::reset();
+    if (std::exchange(restart_, false)) {
+        log().d("restart: new mulxies");
+        profile_count("seo.osr.restarts");
+        slots_.clear();
+        var2slot_.clear();
+        slot2stored_.clear();
+        slot2resolved_.clear();
+        lam2live_.clear();
+        lam2callers_.clear();
+        restart();
+    }
     lam2sloxy2val_.clear();
     first_.clear();
     non_mem_fvs_.clear();
+    app2steps_.clear();
+    wraps_.clear();
+    lam2muls_.clear();
+    used_mulxies_.clear();
 }
 
 /*
@@ -288,31 +306,203 @@ void SEO::Analysis::resolve(const Def* sloxy, const Def* concr, const Def* abstr
 }
 
 void SEO::Analysis::propagate_phis(Lam* lam, DefVec& phis, DefVec& abstr_args) {
+    auto propagate = [&](const Def* sloxy) {
+        if (auto value = sloxy2val(sloxy)) {
+            auto phi = mk_phi(world(), lam, sloxy);
+            phis.emplace_back(phi);
+            abstr_args.emplace_back(value);
+            log().d("propagate phi {} for sloxy {} with value {}", phi, sloxy, value);
+        } else {
+            log().d("no value for sloxy {}", sloxy);
+        }
+    };
+
     const auto& live = lam2live_[lam];
     for (auto ptr : slots()) {
         if (!live.contains(slot_var(ptr))) {
             profile_count("seo.phis.dead");
         } else if (auto sloxy = Proxy::isa<Proxy_Sloxy>(rewrite(ptr))) {
-            if (auto value = sloxy2val(sloxy)) {
-                auto phi = mk_phi(world(), lam, sloxy);
-                phis.emplace_back(phi);
-                abstr_args.emplace_back(value);
-                log().d("propagate phi {} for sloxy {} with value {}", phi, sloxy, value);
-            } else {
-                log().d("no value for sloxy {}", sloxy);
-            }
+            propagate(sloxy);
+            if (auto mulxies = fe::lookup(sloxy2mulxies_, sloxy))
+                for (auto mulxy : *mulxies)
+                    propagate(mulxy);
         }
     }
 }
 
-const Def* SEO::Analysis::apply_known(Lam* known, DefVec abstr_targs) {
+// OSR
+
+// Indexed by SEO::Op.
+static constexpr std::array nat_ops{core::nat::add, core::nat::sub, core::nat::mul};
+static constexpr std::array wrap_ops{core::wrap::add, core::wrap::sub, core::wrap::mul};
+
+/// Matches `x op y` for core.nat and core.wrap; yields null operands if @p def is neither.
+static std::tuple<SEO::Op, const Def*, const Def*> isa_op(const Def* def) {
+    auto match = [](auto op, const auto& ids) -> std::tuple<SEO::Op, const Def*, const Def*> {
+        if (op)
+            if (auto i = std::ranges::find(ids, op.id()); i != ids.end()) {
+                auto [a, b] = op->template args<2>();
+                return {SEO::Op(i - ids.begin()), a, b};
+            }
+        return {SEO::Op::add, nullptr, nullptr};
+    };
+    if (auto wrap = Axm::isa<core::wrap>(def)) return match(wrap, wrap_ops);
+    return match(Axm::isa<core::nat>(def), nat_ops);
+}
+
+/// The operand of a `core.conv` between literal sizes, its kind, and whether it commutes with its arithmetic.
+/// It does iff the destination size divides the source size, as a `core.conv` reduces modulo the destination size.
+static std::tuple<const Def*, core::conv, bool> isa_conv(const Def* def) {
+    if (auto conv = Axm::isa<core::conv>(def))
+        if (auto d = Idx::isa_lit(def->type()), s = Idx::isa_lit(conv->arg()->type()); d && s)
+            return {conv->arg(), conv.id(), *d != 0 && *s % *d == 0};
+    return {nullptr, core::conv::u, false};
+}
+
+/// The steps a widening @p id needs, as only these don't wrap in the source size.
+static core::Mode no_wrap(core::conv id) { return id == core::conv::u ? core::Mode::nuw : core::Mode::nsw; }
+
+static const Def* mk_conv(core::conv id, const Def* type, const Def* t) {
+    return t->world().call(id, core::Mode::none, Idx::as(type), t);
+}
+
+static const Def* mk_op(SEO::Op o, const Def* a, const Def* b) {
+    auto i = std::to_underlying(o);
+    return a->type()->isa<Nat>() ? core::op(nat_ops[i], a, b) : core::op(wrap_ops[i], a, b);
+}
+
+static bool depends(Lam* lam, const Def* def) {
+    auto var = lam->has_var();
+    return (var && def->has_free_var(var)) || lam->nests(def);
+}
+
+/// The innermost rewritable Lam whose var @p x mentions.
+static Lam* innermost(const Def* x) {
+    Lam* res = nullptr;
+    for (auto var : x->free_vars())
+        if (auto lam = Lam::isa_rewritable(var->binder()); lam && !lam->is_dependent())
+            if (!res || res->nests(lam)) res = lam;
+    return res;
+}
+
+/// Is @p x affine in @p lam's tvars, each of which satisfies `ok(i, mode)`?
+/// `mode` asks for steps that don't wrap, as a widening conversion of the tvar doesn't wrap along.
+static bool is_affine(Lam* lam, const Def* x, auto ok) {
+    if (auto i = lam->isa_tvar(x)) return ok(*i, core::Mode::none);
+    if (!depends(lam, x)) return true;
+    if (auto [x1, id, hom] = isa_conv(x); x1) {
+        if (hom) return is_affine(lam, x1, ok);
+        auto i = lam->isa_tvar(x1);
+        return i && ok(*i, no_wrap(id));
+    }
+    if (auto [op, a, b] = isa_op(x); a) {
+        if (op == SEO::Op::mul)
+            return (!depends(lam, a) && is_affine(lam, b, ok)) || (!depends(lam, b) && is_affine(lam, a, ok));
+        if (op == SEO::Op::sub && x->type()->isa<Nat>()) return false; // saturates
+        return is_affine(lam, a, ok) && is_affine(lam, b, ok);
+    }
+    return false;
+}
+
+static bool has_proxy(const Def* def) {
+    return RWPhase::mentions(def, [](const Def* d) { return d->isa<Proxy>(); });
+}
+
+/// Can every site in @p lam's scope use @p t, and does it stay the same while @p lam loops?
+static bool is_invariant(Lam* lam, const Def* t) { return t->in_scope(lam) && !depends(lam, t) && !has_proxy(t); }
+
+static std::optional<SEO::Step> isa_step(Lam* lam, const Def* var, const Def* abstr) {
+    if (abstr == var) return SEO::Step{SEO::Op::add, nullptr, core::Mode::nsuw};
+    if (auto [op, x, y] = isa_op(abstr); x && op != SEO::Op::mul) {
+        auto mode = core::Mode::none;
+        if (Axm::isa<core::wrap>(abstr))
+            if (auto m = Lit::isa<core::Mode>(core::wrap_mode(abstr))) mode = *m & core::Mode::nsuw;
+        if (x == var && is_invariant(lam, y)) return SEO::Step{op, y, mode};
+        if (op == SEO::Op::add && y == var && is_invariant(lam, x)) return SEO::Step{op, x, mode};
+    }
+    return {};
+}
+
+void SEO::Analysis::record_mul(const Def* x, const Def* c) {
+    if (auto lam = innermost(x);
+        lam && !depends(lam, c) && is_affine(lam, x, [](size_t, core::Mode) { return true; })) {
+        auto& muls = lam2muls_[lam];
+        if (auto mul = Mul{x, c}; std::ranges::find(muls, mul) == muls.end()) muls.emplace_back(mul);
+    }
+}
+
+static const Def* elem(const Def* agg, Defs path) {
+    auto& w = agg->world();
+    return path.empty() ? agg : w.extract(agg, w.tuple(path));
+}
+
+const Def* SEO::Analysis::mul_of(const Proxy* mulxy, const Def* x) {
+    auto sloxy = mulxy->op(0), c = mulxy->op(1);
+    auto path = mulxy->ops().subspan(2);
+    if (x->is_closed()) return mk_op(Op::mul, x, c);
+
+    auto agg = x;
+    while (auto extract = agg->isa<Extract>())
+        agg = extract->tuple();
+    auto phi = Proxy::isa<Proxy_Phi>(agg);
+    if (auto bundle = Proxy::isa<Proxy_Bundle>(agg))
+        for (auto member : bundle->ops().subspan(1))
+            if (auto p = Proxy::isa<Proxy_Phi>(member); p && p->op(1) == sloxy) phi = p;
+    if (phi && phi->op(1) == sloxy) {
+        if (elem(agg, path) != x) return nullptr;
+        auto mul_phi = world().proxy(pointee(mulxy), {phi->op(0), mulxy}, Proxy_Phi, true);
+        if (auto val = lattice(mul_phi); val && !Proxy::isa<Proxy_SCCP_Top>(val)) return val;
+        return nullptr;
+    }
+
+    // `(y op t) * c = y * c op t * c` - also for a saturating core.nat.sub, as c is no negative Nat.
+    if (auto [op, y, t] = isa_op(x); y) {
+        if (op == Op::mul) return nullptr;
+        if (op == Op::add && y->is_closed()) std::swap(y, t);
+        auto y_mul = mul_of(mulxy, y);
+        if (!y_mul && op == Op::add) std::swap(y, t), y_mul = mul_of(mulxy, y);
+        if (y_mul) return mk_op(op, y_mul, mk_op(Op::mul, t, c));
+    }
+    return nullptr;
+}
+
+const Def* SEO::Analysis::load_mul(const App* mul, const Def* x, const Def* c) {
+    if (auto extract = x->isa<Extract>())
+        if (auto load = Axm::isa<mem::load>(extract->tuple()); load && load->projs<2>()[1] == x)
+            if (auto [sloxy, path] = sloxy_path(rewrite(load->args<2>()[1])); sloxy) {
+                // c must stay the same while the slot lives.
+                auto abstr_c = rewrite(c);
+                if (has_proxy(abstr_c) || !abstr_c->in_scope(sloxy->op(0)->isa_mut())) return nullptr;
+
+                auto ptr_type = load->args<2>()[1]->type();
+                auto mulxy    = world().proxy(ptr_type, Def::cat({sloxy, abstr_c}, path), Proxy_Mulxy, true);
+                if (dead_mulxies_.contains(mulxy)) return nullptr;
+                mulxy->set(mul->dbg_key());
+                used_mulxies_.emplace(mulxy);
+                auto& mulxies = sloxy2mulxies_[sloxy];
+                if (std::ranges::find(mulxies, mulxy) == mulxies.end()) {
+                    log().d("new mulxy {}", mulxy);
+                    mulxies.emplace_back(mulxy);
+                    restart_ = true;
+                    touch();
+                }
+                if (auto prod = mul_of(mulxy, rewrite(x))) {
+                    log().d("load mul: {} → {}", mul, prod);
+                    resolve(sloxy, mul, prod);
+                    return prod;
+                }
+            }
+    return nullptr;
+}
+
+const Def* SEO::Analysis::apply_known(const App* site, Lam* known, DefVec abstr_targs) {
     assert(abstr_targs.size() == known->num_tvars());
     log().d("known edge: {} → {}", curr_mut(), known);
     if (auto mut = curr_mut()) lam2callers_[known].emplace(mut);
     rewrite(known); // enqueue so its body is drained this round; a no-op if already scheduled
 
     auto v   = version();
-    auto res = known_edge(known, std::move(abstr_targs));
+    auto res = known_edge(site, known, std::move(abstr_targs));
 
     // Something about known's abstract vars/phis changed: the next round must re-join them from *all* call
     // sites - sccp_join's first_-restart discards any unvisited site's contribution, so re-visiting only the
@@ -324,7 +514,7 @@ const Def* SEO::Analysis::apply_known(Lam* known, DefVec abstr_targs) {
     return res;
 }
 
-DefVec SEO::Analysis::join_args(Lam* known, DefVec& abstr_targs) {
+DefVec SEO::Analysis::join_args(const App* site, Lam* known, DefVec& abstr_targs) {
     auto n = abstr_targs.size();
     // Strips EtaConv's per-occurrence wrappers so that call sites passing the same continuation still agree.
     for (auto& arg : abstr_targs)
@@ -341,6 +531,15 @@ DefVec SEO::Analysis::join_args(Lam* known, DefVec& abstr_targs) {
 
     gvn_bundle(known, all_vars, abstr_targs, all_abstr_vars);
     gvn_split(known, all_vars, abstr_targs, all_abstr_vars);
+
+    for (size_t i = 0; i != n; ++i)
+        if (all_abstr_vars[i] == all_vars[i])
+            if (auto step = isa_step(known, all_vars[i], abstr_targs[i])) {
+                auto& steps = app2steps_[site];
+                steps.resize(n);
+                steps[i] = step;
+                if (step->t) wraps_[all_vars[i]] |= ~step->mode & core::Mode::nsuw;
+            }
 
     for (size_t i = n, e = all_vars.size(); i != e; ++i)
         lattice(all_vars[i], all_abstr_vars[i]);
@@ -363,11 +562,14 @@ const Def* SEO::Analysis::rewrite_imm_App(const App* app) {
                 fe::assert_emplace(first_, ptr);
                 lattice(ptr, sloxy);
                 sloxy2val(sloxy, world().bot(pointee(sloxy))); // a load before any store yields undef
+                if (auto mulxies = fe::lookup(sloxy2mulxies_, sloxy))
+                    for (auto mulxy : *mulxies)
+                        sloxy2val(mulxy, world().bot(pointee(mulxy)));
                 // Treat the slot jump like an app of `ret_lam` so mem and existing phis flow across the edge.
                 // The ptr var is defined *by* the slot, so pass ⊥ (not the sloxy) as its abstract argument:
                 // this keeps the sloxy out of the abstract body, so it only survives if an unresolved
                 // load/store actually references it - `lattice(ptr, sloxy)` above still drives that resolution.
-                return apply_known(ret_lam, {abstr_mem, world().bot(ptr->type())});
+                return apply_known(app, ret_lam, {abstr_mem, world().bot(ptr->type())});
             }
         }
     } else if (auto store = Axm::isa<mem::store>(app)) {
@@ -382,7 +584,17 @@ const Def* SEO::Analysis::rewrite_imm_App(const App* app) {
                 if (auto grown = world().vars().merge(stored, non_mem_free_vars(abstr_val)); grown != stored)
                     stored = grown, touch();
                 if (!path.empty()) resolve(sloxy, ptr, abstr_ptr); // lets the rewrite recognize a promoted lea
-                sloxy2val(sloxy, path.empty() ? abstr_val : world().insert(agg, world().tuple(path), abstr_val));
+                auto old_agg = sloxy2val(sloxy);
+                auto new_agg = path.empty() ? abstr_val : world().insert(agg, world().tuple(path), abstr_val);
+                if (auto mulxies = fe::lookup(sloxy2mulxies_, sloxy))
+                    for (auto mulxy : *mulxies) {
+                        auto mulxy_path = mulxy->ops().subspan(2);
+                        auto new_elem   = elem(new_agg, mulxy_path);
+                        if (old_agg && elem(old_agg, mulxy_path) == new_elem) continue;
+                        auto prod = mul_of(mulxy->as<Proxy>(), new_elem);
+                        sloxy2val(mulxy, prod ? prod : mk_op(Op::mul, new_elem, mulxy->op(1)));
+                    }
+                sloxy2val(sloxy, new_agg);
                 log().d("store: {} ← {}", abstr_ptr, abstr_val);
                 return abstr_mem;
             }
@@ -396,7 +608,7 @@ const Def* SEO::Analysis::rewrite_imm_App(const App* app) {
 
         if (auto [sloxy, path] = sloxy_path(abstr_ptr); sloxy) {
             if (auto agg = sloxy2val(sloxy)) {
-                auto abstr_val = path.empty() ? agg : world().extract(agg, world().tuple(path));
+                auto abstr_val = elem(agg, path);
                 log().d("load: {} → {}", abstr_ptr, abstr_val);
                 if (!path.empty()) resolve(sloxy, ptr, abstr_ptr);
                 resolve(sloxy, val, abstr_val);
@@ -407,13 +619,18 @@ const Def* SEO::Analysis::rewrite_imm_App(const App* app) {
             log().d("load from unknown ptr: {}", abstr_ptr);
         }
     } else {
+        if (auto [op, a, b] = isa_op(app); a && op == Op::mul) {
+            if (auto prod = load_mul(app, a, b)) return prod;
+            if (auto prod = load_mul(app, b, a)) return prod;
+            record_mul(a, b), record_mul(b, a);
+        }
         auto abstr_callee = rewrite(app->callee());
         auto abstr_arg    = rewrite(app->arg());
         // A direct-style call's effects bypass the continuation the per-Lam store state follows.
         if (has_mem_ty(app->type())) pin_reachable_slots(abstr_callee, abstr_arg);
         if (auto known = Lam::isa_rewritable(abstr_callee)) {
             auto n = known->num_tvars();
-            return apply_known(known, abstr_arg->projs(n));
+            return apply_known(app, known, abstr_arg->projs(n));
         }
     }
 
@@ -465,6 +682,25 @@ static bool keep(Lam* lam, const Def* old_var, const Def* abstr) {
     return false;                                                              // propagated value -> nuke
 }
 
+void SEO::Analysis::finalize() {
+    find_unknowns();
+
+    // A mulxy no mul reads anymore - e.g. as its abstract c has changed - would only thread dead phis.
+    // A pinned slot threads no phis, so its mulxies are inert.
+    for (auto& [sloxy, mulxies] : sloxy2mulxies_) {
+        if (lattice(sloxy->op(1)) != sloxy) continue;
+        auto dead
+            = std::ranges::remove_if(mulxies, [this](const Def* mulxy) { return !used_mulxies_.contains(mulxy); });
+        for (auto mulxy : dead) {
+            log().d("dead mulxy {}", mulxy);
+            dead_mulxies_.emplace(mulxy);
+            restart_ = true;
+            touch();
+        }
+        mulxies.erase(dead.begin(), dead.end());
+    }
+}
+
 std::pair<Lam*, DefVec> SEO::Analysis::known_call(const App* app) {
     // The slot jump applies its continuation; the ptr var has no argument - the slot itself defines it.
     if (auto slot = Axm::isa<mem::slot>(app))
@@ -500,7 +736,11 @@ bool SEO::analyze() {
     if (Super::analyze()) return true;
 
     for (auto ptr : analysis_.slots())
-        if (auto sloxy = isa_promoted(ptr)) sloxies_.emplace_back(sloxy);
+        if (auto sloxy = isa_promoted(ptr)) {
+            sloxies_.emplace_back(sloxy);
+            if (auto mulxies = analysis_.mulxies(sloxy))
+                sloxies_.insert(sloxies_.end(), mulxies->begin(), mulxies->end());
+        }
     return false;
 }
 
@@ -527,7 +767,14 @@ const SEO::Sig& SEO::sig_of(Lam* old_lam) {
         return keep(old_lam, phi, val);
     });
 
-    // A new signature is needed iff some var is dropped/propagated/merged or some phi has to be threaded in -
+    if (auto muls = analysis_.muls(old_lam); muls && !analysis_.unknowns().contains(old_lam))
+        for (auto mul : *muls)
+            if (is_affine(old_lam, mul.x,
+                          [&](size_t i, core::Mode mode) { return analysis_.is_iv(old_lam->tvar(i), mode); }))
+                sig.muls.emplace_back(mul);
+    sig.sieve.cat(sig.muls.size(), [](size_t) { return true; });
+
+    // A new signature is needed iff some var is dropped/propagated/merged or some phi/mul has to be threaded in -
     // except for an unknown lam, which is used as a value somewhere and hence must keep its signature as is.
     sig.todo = !sig.sieve.all() && !analysis_.unknowns().contains(old_lam);
 
@@ -544,7 +791,7 @@ const Def* SEO::rewrite_imm_App(const App* old_app) {
             profile_count("seo.slots.eliminated");
             assert(!analysis_.unknowns().contains(ret_lam)); // promoted -> ret_lam was never reached as a value
             auto new_lam  = build_lam(ret_lam);
-            auto new_args = build_args(ret_lam, {mem, ptr});
+            auto new_args = build_args(old_app, ret_lam, {mem, ptr});
             return map(old_app, new_world().app(new_lam, new_args));
         }
 
@@ -567,12 +814,18 @@ const Def* SEO::rewrite_imm_App(const App* old_app) {
             return new_world().tuple({new_mem, rewrite(abstr_val)});
         }
     } else {
+        if (auto [op, a, b] = isa_op(old_app); a && op == Op::mul) {
+            if (auto prod = abstracted(old_app)) return map(old_app, rewrite(prod));
+            if (auto j = reduced(a, b)) return j;
+            if (auto j = reduced(b, a)) return j;
+        }
+
         auto old_lam = old_app->callee()->isa_mut<Lam>();
         if (!old_lam) {
             // The callee may fold to a rebuilt lam in the new world only,
             // e.g. a branch `(f, t)#cond` whose cond becomes constant after GVN merged vars.
             if (auto new_lam = rewrite(old_app->callee())->isa_mut<Lam>())
-                if (auto ol = fe::lookup(lam_new2old_, new_lam)) old_lam = ol;
+                if (auto ol = fe::lookup(lam_old2new_.right(), new_lam)) old_lam = ol;
         }
 
         if (old_lam) {
@@ -581,7 +834,7 @@ const Def* SEO::rewrite_imm_App(const App* old_app) {
             if (sig_of(old_lam).todo) {
                 log().d("needs seo: {}", old_lam);
                 auto new_lam  = build_lam(old_lam);
-                auto new_args = build_args(old_lam, old_app->targs());
+                auto new_args = build_args(old_app, old_lam, old_app->targs());
                 return map(old_app, new_world().app(new_lam, new_args));
             }
         }
@@ -625,7 +878,7 @@ const Def* SEO::var_of(Lam* old_lam) {
 
 Lam* SEO::build_lam(Lam* old_lam) {
     assert(!old_lam->is_dependent() && "known_edge pins a dependent signature to \u22a4");
-    if (auto memo = fe::lookup(lam_old2new_, old_lam)) return memo;
+    if (auto memo = fe::lookup(lam_old2new_.left(), old_lam)) return memo;
 
     log().d("build new lam for {}", old_lam);
     invalidate();
@@ -642,10 +895,11 @@ Lam* SEO::build_lam(Lam* old_lam) {
             profile_count("seo.sccp.vars_eliminated");
     for (size_t i = 0, e = sig.phis.size(); i != e; ++i)
         if (sig.sieve.cat(i) != Sieve::Gone) new_doms.emplace_back(rewrite(sig.phis[i].phi->type()));
+    for (auto mul : sig.muls)
+        new_doms.emplace_back(rewrite(mul.x->type()));
 
-    auto new_lam          = new_world().mut_lam(new_doms, rewrite(old_lam->codom()))->set(old_lam->dbg_key());
-    lam_old2new_[old_lam] = new_lam;
-    lam_new2old_[new_lam] = old_lam;
+    auto new_lam = new_world().mut_lam(new_doms, rewrite(old_lam->codom()))->set(old_lam->dbg_key());
+    lam_old2new_.insert(old_lam, new_lam);
 
     // Map all *kept* vars/phis before rewriting any propagated value below: that rewrite may recursively
     // re-enter old_lam and must be able to resolve them - see var_of().
@@ -683,7 +937,7 @@ Lam* SEO::build_lam(Lam* old_lam) {
     return new_lam;
 }
 
-DefVec SEO::build_args(Lam* old_lam, Defs old_targs) {
+DefVec SEO::build_args(const App* old_app, Lam* old_lam, Defs old_targs) {
     const auto& sig = sig_of(old_lam);
     size_t n        = old_lam->num_tvars();
     assert(old_targs.size() == n);
@@ -701,7 +955,79 @@ DefVec SEO::build_args(Lam* old_lam, Defs old_targs) {
             new_args.emplace_back(rewrite(arg));
         }
 
+    auto steps = analysis_.steps(old_app);
+    for (size_t k = 0, e = sig.muls.size(); k != e; ++k) {
+        auto [x, c] = sig.muls[k];
+        auto new_c  = rewrite(c);
+        auto d      = steps ? delta(old_lam, x, *steps) : std::nullopt;
+        // A saturating core.nat.sub only commutes with scaling a bare tvar.
+        if (d && d->op == Op::sub && x->type()->isa<Nat>() && !old_lam->isa_tvar(x)) d.reset();
+        if (d) {
+            auto j = mul_var(old_lam, k);
+            new_args.emplace_back(d->t ? mk_op(d->op, j, mk_op(Op::mul, d->t, new_c)) : j);
+        } else {
+            new_args.emplace_back(mk_op(Op::mul, subst(old_lam, x, old_targs), new_c));
+        }
+    }
+
     return new_args;
+}
+
+const Def* SEO::reduced(const Def* x, const Def* c) {
+    if (auto old_lam = innermost(x)) {
+        const auto& muls = sig_of(old_lam).muls;
+        if (auto k = std::ranges::find(muls, Mul{x, c}); k != muls.end()) {
+            profile_count("seo.osr.muls_reduced");
+            return mul_var(old_lam, k - muls.begin());
+        }
+    }
+    return nullptr;
+}
+
+const Def* SEO::mul_var(Lam* old_lam, size_t k) {
+    const auto& sig = sig_of(old_lam);
+    return build_lam(old_lam)->var(sig.sieve.num_new(), sig.sieve.cat(sig.phis.size() + k));
+}
+
+std::optional<SEO::Step> SEO::delta(Lam* lam, const Def* x, const Steps& steps) {
+    if (auto i = lam->isa_tvar(x)) {
+        if (auto step = steps[*i]) return Step{step->op, step->t ? rewrite(step->t) : nullptr, step->mode};
+        return {};
+    }
+    if (!depends(lam, x)) return Step{Op::add, nullptr, core::Mode::nsuw};
+
+    if (auto [x1, id, hom] = isa_conv(x); x1) {
+        auto d = delta(lam, x1, steps);
+        if (!hom && (!lam->isa_tvar(x1) || (d && !fe::has_flag(d->mode, no_wrap(id))))) return {};
+        if (d && d->t) d->t = mk_conv(id, rewrite(x->type()), d->t);
+        return d;
+    }
+
+    auto [op, a, b] = isa_op(x);
+    if (op == Op::mul) {
+        auto [y, k] = depends(lam, a) ? std::pair{a, b} : std::pair{b, a};
+        auto d      = delta(lam, y, steps);
+        if (d && d->t) d->t = mk_op(Op::mul, d->t, rewrite(k));
+        return d;
+    }
+
+    auto da = delta(lam, a, steps);
+    auto db = delta(lam, b, steps);
+    if (!da || !db) return {};
+    if (op == Op::sub) db->op = db->op == Op::add ? Op::sub : Op::add;
+    if (!da->t) return db;
+    if (!db->t) return da;
+    if (da->op == db->op) return Step{da->op, mk_op(Op::add, da->t, db->t), core::Mode::none};
+    if (x->type()->isa<Nat>()) return {}; // saturates
+    return Step{da->op, mk_op(Op::sub, da->t, db->t), core::Mode::none};
+}
+
+const Def* SEO::subst(Lam* lam, const Def* x, Defs old_targs) {
+    if (auto i = lam->isa_tvar(x)) return rewrite(old_targs[*i]);
+    if (!depends(lam, x)) return rewrite(x);
+    if (auto [x1, id, _] = isa_conv(x); x1) return mk_conv(id, rewrite(x->type()), subst(lam, x1, old_targs));
+    auto [op, a, b] = isa_op(x);
+    return mk_op(op, subst(lam, a, old_targs), subst(lam, b, old_targs));
 }
 
 } // namespace mim::plug::mem::phase

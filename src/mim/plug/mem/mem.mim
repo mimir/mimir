@@ -146,7 +146,7 @@ axm hoist_slots: compile.Phase;
 ///
 /// ### seo
 ///
-/// Symbolic Expression Optimization — SSA construction, expression propagation, and GVN in one fixed point (see mim::plug::mem::phase::SEO).
+/// Symbolic Expression Optimization — SSA construction, expression propagation, GVN, and operator strength reduction in one fixed point (see mim::plug::mem::phase::SEO).
 ///
 axm seo: compile.Phase;
 ///

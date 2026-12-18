@@ -22,4 +22,4 @@ extern con flag (m: mem.M 0, c x y: Bool, return: Cn [mem.M 0, Bool]) = return (
 // CHECK-DAG: mach.view @ I32 I8
 // CHECK-DAG: (x86.zero @ 2)
 // CHECK-DAG: mach.zext @ 2 i32
-// CHECK-DAG: (x86.trunc @ i32 2)
+// CHECK-DAG: mach.view @ I32 Bool

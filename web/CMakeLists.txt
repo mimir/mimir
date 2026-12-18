@@ -78,6 +78,7 @@ set(MIM_PLAYGROUND_EXAMPLES
     mem/seo/gvn
     mem/seo/higher-order
     mem/seo/lemerre
+    mem/seo/lemerre_osr
     mem/seo/phi-var-combis
     mem/seo/ptr_indirect
     ord/fold

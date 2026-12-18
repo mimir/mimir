@@ -1,6 +1,9 @@
 # mem
 
 - SEO keeps `lam2callers_` across rounds and taints every recorded caller when a Lam's abstract vars change, so a sparse round re-joins a var from all sites; suppressing the `first_` restart instead leaves stale joins.
+- SEO's OSR replaces a product `x * c`, with `x` affine in a Lam's induction variables, by a new parameter; a product with a loaded value gets a mulxy, a virtual slot whose first appearance restarts the analysis, as earlier rounds lacked its φs.
+  `dead_mulxies_` survives restarts, so a mulxy that ends up unused is never re-added and restarts cannot oscillate.
+- OSR may look through a `core.conv` only where it commutes with the source's arithmetic: always if the destination size divides the source size, and for a widening one only on a bare var whose every step has the matching no-wrap mode (`nuw` for `conv.u`, `nsw` for `conv.s`), as a wrap is then ⊥.
 - SEO's cost is size × call-graph depth, not quadratic; wide, shallow programs scale fine.
 - `mem.add_mem` places a memory operation with `Scheduler::late`, so sibling continuations share it.
 - `mem.sink_args` runs in `optimize`'s β/η loop, before SEO: a dispatch passes nothing but memory, its targets become wrappers that `compile.beta_red` fills with a target that occurs once, so SEO sees the arguments of a split.
@@ -13,7 +16,7 @@
   Interface signatures go through the nested `Scalarize::Keep` rewriter; a mutable with a Cn (a dependent Pi like `{m n: Nat} → …`) must be rebuilt there, or curried externs flatten.
   `keep_opaque` is needed for correctness (a `Cn` behind a pointer or a Variant, which coerce() cannot take apart); the other keeps are for code quality: a dynamically indexed param, an `«n; T»` param that an Axm consumes whole as a component of its argument (a vector of `vec.zip` or `mem.store`, not the operand pair of `core.nat.sub`), and a param passed to a kept one.
   The analysis is optimistic: a cycle of jumps keeps nothing by itself, so a loop-carried vector read lane by lane still splits (`lit/tuple/scalarize_vec.mim`).
-  The native pipelines run it twice more after `mach.legalize`, which takes apart what kept a vector whole before (see `../mach/AGENTS.md`).
+  The native pipelines run it again in the `optimize` after `mach.legalize`, which takes apart what kept a vector whole before (see `../mach/AGENTS.md`).
   An interface's other params are spread and reassembled where used whole (`mem.store`, `core.bitcast`).
   It lives in `mem` to recognize a memory token, like `mem.sink_args`.
 - `Scheduler` stays in libmim, since `ll`, `mem.add_mem`, and `mach.schedule` use it and plugins never link each other.

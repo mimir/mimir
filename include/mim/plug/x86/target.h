@@ -37,6 +37,7 @@ public:
     /// `fmin`/`fmax` select the non-NaN operand, and `ieee754minnumber`/`ieee754maxnumber` also fix up a zero tie.
     /// `ieee754min`/`ieee754max` propagate a NaN.
     bool has_extrema(math::extrema, std::optional<math::Mode>) const final { return true; }
+    bool scales(u64 c) const final { return c == 2 || c == 4 || c == 8; }
     bool is_unary(const Def* f) const final {
         auto axm = std::get<0>(Axm::get(f));
         return axm && x86::is_unary(axm->base());

@@ -349,6 +349,8 @@ public:
     /// Does the Target select the `math.extrema` @p id in @p mode natively, so `mach.libcall` leaves it?
     /// A null @p mode is no literal, so only a Target that has the instruction in every mode can select it.
     virtual bool has_extrema(math::extrema /*id*/, std::optional<math::Mode> /*mode*/) const { return false; }
+    /// Does an address scale its index by @p c at no cost, see mach::Rescale?
+    virtual bool scales(u64 /*c*/) const { return false; }
     /// Does the encoding that the Target picks for the two-address instruction with the axiom base @p base need no tie?
     virtual bool untied(flags_t /*base*/) const { return false; }
     /// Does a value of @p type live in one register of class `Vec`: `math.F pe`, `«n; math.F pe»` or a vector of

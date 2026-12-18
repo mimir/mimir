@@ -60,6 +60,9 @@ inline const Def* zext(World& w, const Def* x) {
 /// The mode of the core.conv @p op.
 inline const Def* conv_mode(const Def* op) { return op->as<App>()->decurry()->decurry()->decurry()->arg(); }
 
+/// The mode of the core.wrap @p op.
+inline const Def* wrap_mode(const Def* op) { return op->as<App>()->decurry()->decurry()->arg(); }
+
 /// Is @p mode a literal that has @p flag?
 inline bool has_flag(const Def* mode, Mode flag) {
     auto m = Lit::isa<Mode>(mode);
@@ -153,6 +156,13 @@ inline std::optional<Layout> layout(Defs fields, bool overlap = false) {
     }
     return res;
 }
+///@}
+
+/// @name core.nat / core.wrap
+///@{
+inline const Def* op(nat id, const Def* a, const Def* b) { return a->world().call(id, Defs{a, b}); }
+/// Gets Mode::none, as a rewrite cannot vouch for the original overflow flags.
+inline const Def* op(wrap id, const Def* a, const Def* b) { return a->world().call(id, Mode::none, Defs{a, b}); }
 ///@}
 
 /// @name core.pe

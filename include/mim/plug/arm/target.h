@@ -36,6 +36,8 @@ public:
     /// In every mode, `fminnm`/`fmaxnm` are libm's `fmin`/`fmax` and IEEE 754-2019 `minimumNumber`/`maximumNumber`.
     /// `fmin`/`fmax` are IEEE 754-2019 `minimum`/`maximum`.
     bool has_extrema(math::extrema, std::optional<math::Mode>) const final { return true; }
+    /// A load or store scales by its access size.
+    bool scales(u64 c) const final { return c == 2 || c == 4 || c == 8 || c == 16; }
 
     size_t num_regs(Class cls) const final { return cls == Gpr ? Num_Regs : cls == Vec ? Num_Fpr : cls == Flags; }
     bool reserved(Class cls, size_t r) const final {
