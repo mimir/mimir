@@ -69,9 +69,9 @@ add_mim_test(mim-pbqp-test
 )
 target_compile_definitions(mim-pbqp-test PRIVATE PBQP_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/pbqp")
 
-add_mim_test(mim-clos2-internals-test
+add_mim_test(mim-clos-internals-test
     SOURCES
-        clos2_internals.cpp
+        clos_internals.cpp
 )
 
 mim_extra_plugins(test MIM_EXTRA_PLUGINS)

@@ -19,7 +19,6 @@
 #include <mim/schedule.h>
 
 #include <mim/plug/clos/clos.h>
-#include <mim/plug/clos2/clos2.h>
 #include <mim/plug/math/math.h>
 #include <mim/plug/mem/mem.h>
 #include <mim/plug/vec/vec.h>
