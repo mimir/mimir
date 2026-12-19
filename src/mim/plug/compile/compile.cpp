@@ -23,7 +23,7 @@ using namespace mim;
 using namespace mim::plug;
 
 /// Phase hook for `compile.named`.
-/// Reads the fully-qualified annex name (e.g. `"clos.clos_conv"`) from the driving App at phase-build time,
+/// Reads the fully-qualified annex name (e.g. `"clos.hoist_up"`) from the driving App at phase-build time,
 /// looks up the matching annex `Def` in the current `World`, and *redirects* Phase::create to that annex's own
 /// Phase. If the plugin part of the name is not loaded or the annex is missing, it elides (resolves to nothing),
 /// so the enclosing `compile.phases` simply skips it.

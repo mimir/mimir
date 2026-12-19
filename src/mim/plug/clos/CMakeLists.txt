@@ -2,10 +2,8 @@ add_mim_plugin(clos
     SOURCES
         clos.cpp
         normalizers.cpp
-        phase/branch_clos_elim.cpp
-        phase/clos2sjlj.cpp
-        phase/clos_conv.cpp
-        phase/clos_conv_prep.cpp
-        phase/lower_typed_clos_prep.cpp
-        phase/lower_typed_clos.cpp
+        phase/hoist_up.cpp
+        phase/absclos_to_sjlj.cpp
+        phase/absclos_elim.cpp
+        phase/lowering.cpp
 )

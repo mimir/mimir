@@ -86,7 +86,7 @@ The `Annex::Base`/`Annex::Num` template specializations outside the plugin's nam
 This generated header is never checked in and never included directly.
 Instead, each plugin checks in a thin wrapper at `include/mim/plug/<plugin>/<plugin>.h` that plugin sources `#include` — [`demo.h`](@ref demo_h), shown above, is exactly that wrapper.
 
-Larger plugins (e.g. [core](@ref core), [mem](@ref mem), [clos](@ref clos)) follow the same wrapper pattern but add hand-written declarations around the `#include`, so plugin authors can extend the generated boilerplate without editing generated code.
+Larger plugins (e.g. [core](@ref core), [mem](@ref mem), [tensor](@ref tensor)) follow the same wrapper pattern but add hand-written declarations around the `#include`, so plugin authors can extend the generated boilerplate without editing generated code.
 `add_mim_plugin`'s `INSTALL` option installs `autogen.h` itself (not the wrapper) into `<prefix>/include/mim/plug/<plugin>/` for out-of-tree consumers.
 
 ### Generated Python Module

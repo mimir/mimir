@@ -41,7 +41,7 @@ axm is_loaded: {n: Nat} → «n; I8» → Bool, normalize_is_loaded;
 ///
 /// ### named
 ///
-/// Resolves to the `compile.Phase` annex with the given fully-qualified name (e.g. `"clos.clos_conv"`).
+/// Resolves to the `compile.Phase` annex with the given fully-qualified name (e.g. `"clos.hoist_up"`).
 /// Resolution is deferred until the phase pipeline is built so that the referenced plugin's `.mim` file does not have to be imported by users of this axm.
 /// If the named annex is missing at pipeline build time (its plugin is not loaded), it is silently elided, i.e. the enclosing `compile.phases` simply skips it.
 ///

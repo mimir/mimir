@@ -1,0 +1,284 @@
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll -o - | %FileCheck %s --implicit-check-not=clos.anno --implicit-check-not=clos.Env --implicit-check-not=clos.unsafe_cast
+// RUN: clang %t.ll %S/sjlj.c -o %t -Wno-override-module
+// RUN: %t | %FileCheck %s --check-prefix=OUT --match-full-lines
+// RUN: clang -O2 %t.ll %S/sjlj.c -o %t.o2 -Wno-override-module
+// RUN: %t.o2 | %FileCheck %s --check-prefix=OUT --match-full-lines
+// RUN: %FileCheck %s --check-prefix=LL < %t.ll
+
+// Captured return continuations: a closure leaves the function that created it through that function's `return`, implemented with setjmp/longjmp.
+// Every case is an extern that sjlj.c calls with the `argc` values listed in its OUT line.
+// The `-O2` build runs every case too; with a payload slot it relies on `clos.expose` (see "Workaround: `clos.expose`" in src/mim/plug/clos/AGENTS.md).
+
+plugin core;
+plugin mem;
+plugin clos;
+
+use core.ops.u.w;
+
+let F = Cn [mem.M 0, I32, Cn [mem.M 0, I32]];
+
+extern con apply (m: mem.M 0, f: F, x: I32, return: Cn [mem.M 0, I32]) = f (m, x, return);
+
+extern con call_then (m: mem.M 0, f: F, x: I32, return: Cn [mem.M 0, I32]) =
+    f (m, x, cn (m: mem.M 0, r: I32) = return (m, r + 100I32));
+
+// A closure leaves its creator through the captured return continuation instead of returning to its caller.
+// OUT: sjlj_escape 6 8
+// LL: call void asm sideeffect "", "r,~{memory}"
+// LL-NEXT: call i32 @_setjmp
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, escape_x{{[_0-9]*}}: I32,
+// CHECK-DAG: clos.setjmp
+
+extern con sjlj_escape (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    con out (m: mem.M 0, escape_x: I32, k: Cn [mem.M 0, I32]) = return (m, escape_x + argc);
+    call_then (m, out, 5I32, cn (m: mem.M 0, r: I32) = return (m, r + 50I32));
+
+// Two closures capture the same return continuation; only the second one is called.
+// OUT: sjlj_shared 6 8
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, shared_first_x{{[_0-9]*}}: I32,
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, shared_second_x{{[_0-9]*}}: I32,
+// CHECK-DAG: clos.setjmp
+
+extern con call_second (m: mem.M 0, f g: F, x: I32, return: Cn [mem.M 0, I32]) =
+    g (m, x, cn (m: mem.M 0, r: I32) = return (m, r + 100I32));
+
+extern con sjlj_shared (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    con out1 (m: mem.M 0, shared_first_x: I32, k: Cn [mem.M 0, I32]) = return (m, shared_first_x + 100I32);
+    con out2 (m: mem.M 0, shared_second_x: I32, k: Cn [mem.M 0, I32]) = return (m, shared_second_x + argc);
+    call_second (m, out1, out2, 5I32, cn (m: mem.M 0, r: I32) = return (m, r + 50I32));
+
+// A closure captures the creator's return continuation and is stored, but never called; the creator returns normally after its setjmp.
+// OUT: sjlj_unused 21 23
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, unused_x{{[_0-9]*}}: I32,
+// CHECK-DAG: clos.setjmp
+
+extern con ignore (m: mem.M 0, f: F, slot: mem.Ptr0 F, x: I32, return: Cn [mem.M 0, I32]) = return (mem.store (m, slot, f), x);
+
+extern con sjlj_unused (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    con out (m: mem.M 0, unused_x: I32, k: Cn [mem.M 0, I32]) = return (m, unused_x + argc);
+    let (m, slot) = mem.alloc (F, 0) m;
+    ignore (m, out, slot, argc + 20I32, return);
+
+// The closure calls a block of its creator that returns from the creator; the block is copied into the procedure, so its use of `return` is a capture.
+// OUT: sjlj_known_block 12 16
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, known_block_x{{[_0-9]*}}: I32,
+// CHECK-DAG: clos.setjmp
+
+extern con sjlj_known_block (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    con fin (m: mem.M 0, r: I32) = return (m, r * 2I32);
+    con out (m: mem.M 0, known_block_x: I32, k: Cn [mem.M 0, I32]) = fin (m, known_block_x + argc);
+    call_then (m, out, 5I32, cn (m: mem.M 0, r: I32) = return (m, r + 50I32));
+
+// The captured return continuation is passed on as the return continuation of a call inside the closure.
+// OUT: sjlj_passed_as_return 12 16
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, passed_x{{[_0-9]*}}: I32,
+// CHECK-DAG: clos.setjmp
+
+extern con sjlj_passed_as_return (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    con dbl (m: mem.M 0, x: I32, k: Cn [mem.M 0, I32]) = k (m, x * 2I32);
+    con out (m: mem.M 0, passed_x: I32, k: Cn [mem.M 0, I32]) = apply (m, dbl, passed_x + argc, return);
+    call_then (m, out, 5I32, cn (m: mem.M 0, r: I32) = return (m, r + 50I32));
+
+// A closure created inside another closure captures that closure's return continuation, so the setjmp lives inside a procedure.
+// OUT: sjlj_inside_procedure 12 14
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, inside_y{{[_0-9]*}}: I32,
+// CHECK-DAG: clos.setjmp
+
+extern con sjlj_inside_procedure (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    con outer (m: mem.M 0, x: I32, k: Cn [mem.M 0, I32]) =
+        con inner (m: mem.M 0, inside_y: I32, k2: Cn [mem.M 0, I32]) = k (m, x + inside_y + argc);
+        call_then (m, inner, 10I32, cn (m: mem.M 0, r: I32) = k (m, r + 100I32));
+    apply (m, outer, 1I32, return);
+
+// A closure nested inside another closure escapes to the return continuation of the outermost function, so the middle closure has to carry it in its environment.
+// OUT: sjlj_two_levels 35 37
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, two_levels_y{{[_0-9]*}}: I32,
+// CHECK-DAG: clos.setjmp
+
+extern con sjlj_two_levels (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    con outer (m: mem.M 0, x: I32, k: Cn [mem.M 0, I32]) =
+        con inner (m: mem.M 0, two_levels_y: I32, k2: Cn [mem.M 0, I32]) = return (m, x * 10I32 + two_levels_y + argc);
+        call_then (m, inner, 4I32, k);
+    call_then (m, outer, 3I32, cn (m: mem.M 0, r: I32) = return (m, r + 50I32));
+
+// A search loop leaves through a closure that escapes to the case as soon as it finds the key.
+// OUT: sjlj_from_loop 103 99
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, found_i{{[_0-9]*}}: I32,
+// CHECK-DAG: clos.setjmp
+
+extern con find (m: mem.M 0, arr: mem.Ptr0 «8; I32», key: I32, found: F, return: Cn [mem.M 0, I32]) =
+    con loop (m: mem.M 0, i: I32) =
+        con check (m: mem.M 0) =
+            let (m, v) = mem.load (m, mem.lea (arr, core.conv.u 0 8 i));
+            con hit  (m: mem.M 0) = found (m, i, return);
+            con next (m: mem.M 0) = loop (m, i + 1I32);
+            (next, hit)#(v == key) m;
+        con done (m: mem.M 0) = return (m, 99I32);
+        (done, check)#(i < 8I32) m;
+    loop (m, 0I32);
+
+extern con sjlj_from_loop (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let (m, arr) = mem.alloc («8; I32», 0) m;
+    con fill (m: mem.M 0, i: I32) =
+        con store (m: mem.M 0) = fill (mem.store (m, mem.lea (arr, core.conv.u 0 8 i), i * 3I32), i + 1I32);
+        con search (m: mem.M 0) =
+            con found (m: mem.M 0, found_i: I32, k: Cn [mem.M 0, I32]) = return (m, found_i + 100I32);
+            find (m, arr, argc * 9I32, found, cn (m: mem.M 0, r: I32) = return (m, r));
+        (search, store)#(i < 8I32) m;
+    fill (m, 0I32);
+
+// A function stores its own return continuation in memory; another function loads it and returns through it while the frame is still live.
+// OUT: sjlj_stored_return 6 8
+// CHECK-DAG: clos.setjmp
+// CHECK-DAG: clos.longjmp
+
+let K = Cn [mem.M 0, I32];
+
+extern con jump_via (m: mem.M 0, slot: mem.Ptr0 K, x: I32, return: Cn [mem.M 0, I32]) =
+    let (m, k) = mem.load (m, slot);
+    k (m, x + 5I32);
+
+extern con sjlj_stored_return_run (m: mem.M 0, slot: mem.Ptr0 K, x: I32, return: Cn [mem.M 0, I32]) =
+    let m = mem.store (m, slot, return);
+    jump_via (m, slot, x, cn (m: mem.M 0, r: I32) = return (m, r + 100I32));
+
+extern con sjlj_stored_return (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let (m, slot) = mem.alloc (K, 0) m;
+    sjlj_stored_return_run (m, slot, argc, return);
+
+// The captured return continuation takes only memory, so it is represented by the `jmp_buf` alone; a store before the jump stays visible, also at `-O2`.
+// OUT: sjlj_payload_none 8 10
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, payload_none_x{{[_0-9]*}}: I32,
+// CHECK-DAG: clos.setjmp
+
+let S = Cn [mem.M 0, I32, Cn [mem.M 0]];
+
+extern con call_s (m: mem.M 0, f: S, x: I32, return: Cn [mem.M 0]) = f (m, x, return);
+
+extern con sjlj_payload_none_run (m: mem.M 0, cell: mem.Ptr0 I32, return: Cn [mem.M 0]) =
+    con out (m: mem.M 0, payload_none_x: I32, k: Cn [mem.M 0]) = return (mem.store (m, cell, payload_none_x));
+    call_s (m, out, 7I32, cn (m: mem.M 0) = return (mem.store (m, cell, 99I32)));
+
+extern con sjlj_payload_none (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let (m, cell) = mem.alloc (I32, 0) m;
+    let m         = mem.store (m, cell, 0I32);
+    sjlj_payload_none_run (m, cell, cn (m: mem.M 0) =
+        let (m, v) = mem.load (m, cell);
+        return (m, v + argc));
+
+// The captured return continuation carries two values of different types.
+// OUT: sjlj_payload_two 43 69
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, payload_two_y{{[_0-9]*}}: I32,
+// CHECK-DAG: clos.setjmp
+
+let GTwo = Cn [mem.M 0, I32, Cn [mem.M 0, I32, I64]];
+
+extern con call_g_two (m: mem.M 0, g: GTwo, x: I32, return: Cn [mem.M 0, I32, I64]) =
+    g (m, x, cn (m: mem.M 0, a: I32, b: I64) = return (m, a + 100I32, b));
+
+extern con sjlj_payload_two_run (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32, I64]) =
+    con out (m: mem.M 0, payload_two_y: I32, k: Cn [mem.M 0, I32, I64]) = return (m, payload_two_y + x, core.conv.u 0 i64 (payload_two_y * x));
+    call_g_two (m, out, 3I32, return);
+
+extern con sjlj_payload_two (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    sjlj_payload_two_run (m, argc, cn (m: mem.M 0, a: I32, b: I64) = return (m, a * 10I32 + core.conv.u 0 i32 b));
+
+// The captured return continuation carries a closure, created inside the escaping closure.
+// OUT: sjlj_payload_closure 13 19
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, payload_closure_z{{[_0-9]*}}: I32,
+// CHECK-DAG: clos.setjmp
+
+let GClos = Cn [mem.M 0, I32, Cn [mem.M 0, F]];
+
+extern con call_g_clos (m: mem.M 0, g: GClos, x: I32, return: Cn [mem.M 0, F]) =
+    con dbl (m: mem.M 0, z: I32, k: Cn [mem.M 0, I32]) = k (m, z * 2I32);
+    g (m, x, cn (m: mem.M 0, f: F) = return (m, dbl));
+
+extern con sjlj_payload_closure_run (m: mem.M 0, x: I32, return: Cn [mem.M 0, F]) =
+    con out (m: mem.M 0, y: I32, k: Cn [mem.M 0, F]) =
+        con add (m: mem.M 0, payload_closure_z: I32, k2: Cn [mem.M 0, I32]) = k2 (m, payload_closure_z + y * x);
+        return (m, add);
+    call_g_clos (m, out, 3I32, return);
+
+extern con sjlj_payload_closure (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    sjlj_payload_closure_run (m, argc, cn (m: mem.M 0, f: F) = f (m, 10I32, return));
+
+// The payload of the captured return continuation has the dependent type `mem.Ptr0 «n; I32»`.
+// The escape passes `a`; returning normally would pass `b`, whose first element the closure sets to its argument 7.
+// OUT: sjlj_dependent_payload 41 43
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, dependent_payload_x{{[_0-9]*}}: I32,
+// CHECK-DAG: clos.setjmp
+
+extern con sjlj_dependent_payload_run (m: mem.M 0, n: Nat, a: mem.Ptr0 «n; I32», b: mem.Ptr0 «n; I32», return: Cn [mem.M 0, mem.Ptr0 «n; I32»]) =
+    con out (m: mem.M 0, dependent_payload_x: I32, k: Cn [mem.M 0, I32]) = return (mem.store (m, core.bitcast (mem.Ptr0 I32) b, dependent_payload_x), a);
+    apply (m, out, 7I32, cn (m: mem.M 0, r: I32) = return (m, b));
+
+extern con sjlj_dependent_payload (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let (m, a) = mem.alloc («10; I32», 0) m;
+    let (m, b) = mem.alloc («10; I32», 0) m;
+    let m      = mem.store (m, mem.lea (a, 0₁₀), argc);
+    let m      = mem.store (m, mem.lea (b, 0₁₀), 0I32);
+    sjlj_dependent_payload_run (m, 10, a, b, cn (m: mem.M 0, r: mem.Ptr0 «10; I32») =
+        let (m, v) = mem.load (m, mem.lea (r, 0₁₀));
+        return (m, v + 40I32));
+
+// Inside a first-class closure, a branch targets the captured `return` of the function that created the closure, which escapes with `longjmp`.
+// OUT: sjlj_branch_to_captured_return 135 25
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, branch_x{{[_0-9]*}}: I32,
+// CHECK-DAG: clos.setjmp
+
+extern con sjlj_branch_to_captured_return (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let off = argc * 10I32;
+    con f (m: mem.M 0, branch_x: I32, k: Cn [mem.M 0, I32]) =
+        con add (m: mem.M 0, v: I32) = k (m, v + off);
+        (return, add)#(branch_x > off) (m, branch_x);
+    apply (m, f, 25I32, cn (m: mem.M 0, r: I32) = return (m, r + 100I32));
+
+// Inside a first-class closure, a branch targets the captured `return: Cn [mem.M 0]` of the function that created the closure itself, which escapes with `longjmp`.
+// OUT: sjlj_branch_to_captured_return_unit 136 3
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, branch_unit_x{{[_0-9]*}}: I32,
+// CHECK-DAG: clos.setjmp
+
+let GUnit = Cn [mem.M 0, I32, Cn [mem.M 0]];
+
+extern con run_unit (m: mem.M 0, g: GUnit, x: I32, return: Cn [mem.M 0]) = g (m, x, return);
+
+extern con sjlj_branch_to_captured_return_unit_run (m: mem.M 0, cell: mem.Ptr0 I32, off: I32, return: Cn [mem.M 0]) =
+    con g (m: mem.M 0, branch_unit_x: I32, k: Cn [mem.M 0]) =
+        con write (m: mem.M 0) = k (mem.store (m, cell, branch_unit_x + off));
+        (return, write)#(branch_unit_x > off) m;
+    run_unit (m, g, 25I32, cn (m: mem.M 0) =
+        let (m, v) = mem.load (m, cell);
+        return (mem.store (m, cell, v + 100I32)));
+
+extern con sjlj_branch_to_captured_return_unit (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let (m, cell) = mem.alloc (I32, 0) m;
+    let m         = mem.store (m, cell, 0I32);
+    sjlj_branch_to_captured_return_unit_run (m, cell, argc * 10I32, cn (m: mem.M 0) =
+        let (m, v) = mem.load (m, cell);
+        return (m, v + argc));
+
+// A loop stacks blocks `Cn [mem.M 0]` in one slot: each new block captures the block loaded from the slot and is stored back.
+// The first block captures `return`, so running the chain from the slot after the loop leaves the case through it.
+// OUT: sjlj_block_chain 21 4321
+// CHECK-DAG: mem.store @ ([Cn [core.Ptr (I8, 0), core.M 0, Cn core.M 0], core.Ptr (I8, 0)], 0)
+
+extern con sjlj_block_chain (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let (m, acc)  = mem.alloc (I32, 0) m;
+    let m         = mem.store (m, acc, 0I32);
+    let (m, slot) = mem.alloc (Cn [mem.M 0], 0) m;
+    con chain_end (m: mem.M 0) =
+        let (m, v) = mem.load (m, acc);
+        return (m, v);
+    con loop (m: mem.M 0, i: I32) =
+        con body (m: mem.M 0) =
+            let (m, last) = mem.load (m, slot);
+            con pb (m: mem.M 0) =
+                let (m, v) = mem.load (m, acc);
+                last (mem.store (m, acc, v * 10I32 + i));
+            loop (mem.store (m, slot, pb), i + 1I32);
+        con exit (m: mem.M 0) =
+            let (m, first) = mem.load (m, slot);
+            first m;
+        (exit, body)#(i < argc + 2I32) m;
+    loop (mem.store (m, slot, chain_end), 1I32);
