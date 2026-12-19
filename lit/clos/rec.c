@@ -8,5 +8,6 @@ int main(void) {
     RUN(rec_loop_inside, 1, 3);
     RUN(rec_loop_carried, 1, 3);
     RUN(rec_chain, 1, 3);
+    RUN(rec_pullback_pow, 1, 3);
     return 0;
 }

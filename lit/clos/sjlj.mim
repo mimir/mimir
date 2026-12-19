@@ -257,3 +257,28 @@ extern con sjlj_branch_to_captured_return_unit (m: mem.M 0, argc: I32, return: C
     sjlj_branch_to_captured_return_unit_run (m, cell, argc * 10I32, cn (m: mem.M 0) =
         let (m, v) = mem.load (m, cell);
         return (m, v + argc));
+
+// A loop stacks blocks `Cn [mem.M 0]` in one slot: each new block captures the block loaded from the slot and is stored back.
+// The first block captures `return`, so running the chain from the slot after the loop leaves the case through it.
+// OUT: sjlj_block_chain 21 4321
+// CHECK-DAG: mem.store @ ([Cn [core.Ptr (I8, 0), core.M 0, Cn core.M 0], core.Ptr (I8, 0)], 0)
+
+extern con sjlj_block_chain (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let (m, acc)  = mem.alloc (I32, 0) m;
+    let m         = mem.store (m, acc, 0I32);
+    let (m, slot) = mem.alloc (Cn [mem.M 0], 0) m;
+    con chain_end (m: mem.M 0) =
+        let (m, v) = mem.load (m, acc);
+        return (m, v);
+    con loop (m: mem.M 0, i: I32) =
+        con body (m: mem.M 0) =
+            let (m, last) = mem.load (m, slot);
+            con pb (m: mem.M 0) =
+                let (m, v) = mem.load (m, acc);
+                last (mem.store (m, acc, v * 10I32 + i));
+            loop (mem.store (m, slot, pb), i + 1I32);
+        con exit (m: mem.M 0) =
+            let (m, first) = mem.load (m, slot);
+            first m;
+        (exit, body)#(i < argc + 2I32) m;
+    loop (mem.store (m, slot, chain_end), 1I32);

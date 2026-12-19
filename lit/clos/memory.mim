@@ -159,3 +159,53 @@ extern con memory_effect_order_run (m: mem.M 0, cell: mem.Ptr0 I32, return: Cn [
 extern con memory_effect_order (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
     let (m, cell) = mem.alloc (I32, 0) m;
     memory_effect_order_run (m, cell, cn (m: mem.M 0, r: I32) = return (m, r + argc));
+
+// A loop stacks pullbacks in one slot: each new closure captures the closure loaded from the slot and is stored back, and the chain runs from the slot after the loop.
+// OUT: memory_pullback_chain 21 4321
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, chain_k{{[_0-9]*}}: Cn core.M 0)
+
+let Pb = Cn [mem.M 0, Cn [mem.M 0]];
+
+extern con memory_pullback_chain (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let (m, acc)  = mem.alloc (I32, 0) m;
+    let m         = mem.store (m, acc, 0I32);
+    let (m, slot) = mem.alloc (Pb, 0) m;
+    con chain_end (m: mem.M 0, end_k: Cn [mem.M 0]) = end_k m;
+    con loop (m: mem.M 0, i: I32) =
+        con body (m: mem.M 0) =
+            let (m, last) = mem.load (m, slot);
+            con pb (m: mem.M 0, chain_k: Cn [mem.M 0]) =
+                let (m, v) = mem.load (m, acc);
+                last (mem.store (m, acc, v * 10I32 + i), chain_k);
+            loop (mem.store (m, slot, pb), i + 1I32);
+        con exit (m: mem.M 0) =
+            let (m, first) = mem.load (m, slot);
+            first (m, cn (m: mem.M 0) =
+                let (m, v) = mem.load (m, acc);
+                return (m, v));
+        (exit, body)#(i < argc + 2I32) m;
+    loop (mem.store (m, slot, chain_end), 1I32);
+
+// Like memory_pullback_chain, but the chain starts with a direct-style `fun`, and each pullback passes its return continuation on through the return continuation of a C function call.
+// OUT: memory_pullback_through_c 21 4321
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, through_k{{[_0-9]*}}: Cn core.M 0)
+// CHECK-DAG: extern con memory_push[core.M 0, I32, Cn core.M 0]
+
+extern con memory_push [mem.M 0, I32, Cn [mem.M 0]];
+extern con memory_pushed [mem.M 0, Cn [mem.M 0, I32]];
+
+fun memory_chain_end (m: mem.M 0): mem.M 0 = return m;
+
+extern con memory_pullback_through_c (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let (m, slot) = mem.alloc (Pb, 0) m;
+    con loop (m: mem.M 0, i: I32) =
+        con body (m: mem.M 0) =
+            let (m, last) = mem.load (m, slot);
+            con pb (m: mem.M 0, through_k: Cn [mem.M 0]) =
+                memory_push (m, i, cn (m: mem.M 0) = last (m, through_k));
+            loop (mem.store (m, slot, pb), i + 1I32);
+        con exit (m: mem.M 0) =
+            let (m, first) = mem.load (m, slot);
+            first (m, cn (m: mem.M 0) = memory_pushed (m, return));
+        (exit, body)#(i < argc + 2I32) m;
+    loop (mem.store (m, slot, memory_chain_end), 1I32);

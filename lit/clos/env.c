@@ -19,5 +19,6 @@ int main(void) {
     RUN(env_known_helper, 1, 3);
     RUN(env_shared_helper, 1, 3);
     RUN(env_closure_in_known, 1, 2);
+    RUN(env_eta_tuple, 1, 3);
     return 0;
 }

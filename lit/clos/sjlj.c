@@ -16,5 +16,6 @@ int main(void) {
     RUN(sjlj_dependent_payload, 1, 3);
     RUN(sjlj_branch_to_captured_return, 1, 3);
     RUN(sjlj_branch_to_captured_return_unit, 1, 3);
+    RUN(sjlj_block_chain, 1, 3);
     return 0;
 }
