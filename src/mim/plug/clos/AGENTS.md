@@ -122,11 +122,27 @@ optimize → … → cps.conv → affine.lower_for
 
 - No escape check for captured return continuations.
 - Every iteration of a loop through closures is a nested `call`, so the stack grows linearly.
-- Environments and payload slots are leaked.
-- GID order of lifted free vars only agrees between procedure and closure type for at most one lifted var.
+- Environments are leaked on purpose: `mem.heap2stack` and `mem.free_locals` catch some, and a `gc_malloc`-like axiom is meant to hand the rest to the runtime.
+- A payload slot is freed only on the `longjmp` path of its binder; a normal return through the original return continuation leaks it.
+- Lifted free vars (`Lowering::sorted_fvs`) do not correspond between procedure and closure type for more than one lifted var.
+  The procedure lifts extracts of its own environment (`clos#1#i`), the closure type and the call site the vars of the context, so no sort key on either set, GID or `Def::cmp`, pairs them up.
+  Fix: compute the list once from the closure type and order the procedure's by a first-occurrence walk of its domain.
+- `Lowering::rewrite_clos_call` lifts the free vars of the *argument's* type, while procedure and closure type lift those of the closure's *domain*.
+  They differ for a dependent domain: with `Cn [mem.M 0, n: Nat, Idx n, …]` the domain is closed, but a call `f (m, n, i, k)` that forwards its own `n` has the argument type `[mem.M 0, Nat, Idx n, …]`, which is not, so the call passes one lifted arg too many.
+  `dep_telescope_arg` (`dep.mim`) only passes literals and does not see it.
+  Fix: take the free vars from `Pi::isa_cn(clos_t->op(0))->dom(2, 1)` of the callee's closure type.
+- The load of a payload after `clos.setjmp` is sequenced on the memory of `setjmp`, not on the `store` before `longjmp`: MimIR's memory model has no edge for the second return of `setjmp` either, just like LLVM's.
+  It is only safe because the slot escapes (into the environment and `clos.expose`); a phase that turns the slot into a non-escaping one (`mem.heap2stack`, `mem.seo`, or the TODO to make it a slot) may fold the load just like LLVM's DSE.
+- Of the 16 tests of the old plugin deleted with it, three fail with this one; they are not in `bug/` yet:
+  - `using_c_function.mim`: a continuation passed to a bodyless C function becomes a closure, so the call does not match the C signature `Cn [core.M 0, I32, Cn core.M 0]`;
+  - `no_mem_escaping.mim`: a function stored through a pointer keeps its type without memory (`mem.add_mem`, like `bug/escape_over_mem.mim`);
+  - `return_higher_order_pow.mim`: `ll` emits a call through a closure returning `<2 x i32>` into a `phi` of `{i32, i32}`.
 - `Known` lams are duplicated instead of lifted.
 - Externals used first class and closures taking type arguments are unsupported.
 - Raw continuations whose *type* still gets converted to a closure type (implicit axiom arguments, pointees) are not audited yet.
+- Outside clos: `Def::check` now rejects a mutable Sigma whose declared sort differs from the inferred one instead of warning.
+  `cps.conv` (`conv.cpp`, dependent codomain), `mem.scalarize` and `tensor.lower_to_mem` still build `w.mut_sigma(n)`, i.e. of sort `*`, and now bail if a component is a type; lit does not reach that.
+  Fix: give them `w.type_pending()`.
 
 ## Workaround: `clos.expose`
 
