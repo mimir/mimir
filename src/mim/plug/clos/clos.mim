@@ -50,7 +50,7 @@
 /// | 7  | No polymorphic closures (everything lives in `*`)          | `hoist_up` checks    | ✓          | ✓                 | ✓              |
 /// | 8  | Externals are not used as first-class values               | not checked          | ✓          |                   | ✓              |
 /// | 9  | Free variables are created in dependency order             | MimIR (GID order)    | ✓          |                   |                |
-/// | 10 | The `clos` annotations come only from `clos.hoist_up`    | phase order          |            | ✓                 | ✓              |
+/// | 10 | The `clos` annotations come only from `clos.hoist_up`      | phase order          |            | ✓                 | ✓              |
 ///
 /// 1. **The program is in CPS.**
 ///    Every function is a continuation (`Cn`), and a returning function takes its return continuation as its last parameter.
@@ -253,7 +253,7 @@ axm absclos_elim: compile.Phase;
 /// `clos.lowering` (mim::plug::clos::Lowering) prepares the converted program for the `ll` backend.
 ///
 /// ```text
-/// closure type   rec α. [Cn [α, A'], clos.Env]      ⇝  [Cn [l₀, …, lₖ₋₁, mem.Ptr0 I8, A'], mem.Ptr0 I8]   // lᵢ: free vars of A'
+/// closure type   rec α. [Cn [α, A'], clos.Env]       ⇝  [Cn [l₀, …, lₖ₋₁, mem.Ptr0 I8, A'], mem.Ptr0 I8]   // lᵢ: free vars of A'
 /// creation       (unsafe_cast f'', unsafe_cast env)  ⇝  (f''', p)   // p: env allocated and stored, ⊥ if env = []
 /// procedure      f''                                 ⇝  f'''        // loads its environment through p at entry
 /// ```
@@ -274,9 +274,9 @@ axm lowering: compile.Phase;
 ///
 /// FCC ([Geller et al., OOPSLA'25](https://doi.org/10.1145/3720437), Section 2) lists seven requirements a typed closure representation must meet to support the usual closure optimizations.
 ///
-/// | #  | Requirement                                                                                  | clos                                                                                                             |
+/// | #  | Requirement                                                                                  | clos                                                                                                              |
 /// |----|----------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|
-/// | 1  | A typed closure abstraction must hide the type of the environment.                           | Met: environments are cast to `clos.Env`.                                                                        |
+/// | 1  | A typed closure abstraction must hide the type of the environment.                           | Met: environments are cast to `clos.Env`.                                                                         |
 /// | 2  | A typed closure abstraction must enforce the calling convention.                             | By construction only: `absclos_elim` always passes the closure itself, but the type does not enforce it.         |
 /// | 3  | It should support the efficient flat closure representation and introduce no overhead.      | Partly: the environment is flat, but a closure is a pair of code and environment, not one record.                |
 /// | 4  | Procedures (including recursive ones) are directly callable through their code pointer.     | Open.                                                                                                             |

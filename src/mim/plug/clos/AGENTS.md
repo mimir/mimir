@@ -13,8 +13,8 @@ Correctness comes before optimal output: the current milestone is to make as man
 
 ## Ground rules
 
-- Never copy code or ideas wholesale from the old `clos` plugin; clos was written from scratch because `clos` is wrong in several places.
-  Reading `clos` for comparison is fine (e.g. its `FreeDefAna`), reusing its phases is not.
+- Never copy code or ideas wholesale from the old `clos` plugin this one replaced; it was wrong in several places.
+  Reading it in the git history for comparison is fine (e.g. its `FreeDefAna`), reusing its phases (`clos_conv`, `lower_typed_clos`, `clos2sjlj`, `branch_clos`) is not.
 - `include/mim/plug/clos/fv.h` (`FVAnalysis`) and `ex.h` (`EXAnalysis`) are generic helpers that other MimIR code is meant to reuse.
   Keep clos-specific policy out of them; customize them from the outside, e.g. through the `IsAtom` predicate.
 - Discuss design changes before implementing them; prefer small, focused patches.
@@ -36,8 +36,7 @@ optimize → … → cps.conv → affine.lower_for
 - `mem.add_mem` must run before `hoist_up`: every lam is assumed to have a memory as its first parameter.
 - The three conversion phases run consecutively, in this order, with nothing in between: later phases rely on the exact annotation shapes earlier ones produce.
 - Optimizations on the closure representation (FCC) belong between `absclos_elim` and `lowering`, where environments are still values.
-- The clos block sits right before the `clos` block, after `cps.conv`/`affine.lower_for` and before `compile.lam_spec` and type legalization.
-  Load either `clos` or `clos`, not both, or both conversions run.
+- The clos block sits after `cps.conv`/`affine.lower_for` and before `compile.lam_spec` and type legalization.
 
 ## Assumptions
 
