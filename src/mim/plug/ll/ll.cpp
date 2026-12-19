@@ -35,6 +35,7 @@ private:
 /// The output path can be overridden via [`-X ll:o=<file>`](@ref xarg_ll) or `-X ll:output=<file>`.
 /// `<file>` may be `-` for stdout.
 /// The runtime-wrapper linking mode is selected via `-X ll:rt=embed` (default) or `-X ll:rt=extern`.
+/// The operating system of the output is selected via `-X ll:os=windows|posix|native` (default `native`).
 class Emit : public Phase {
 public:
     using Phase::Phase;
@@ -46,11 +47,13 @@ public:
         auto path = name + ".ll"s;
         if (auto o = arg_value(args(), "o", "output")) path = *o;
         auto rt = arg_rt(args());
+        auto os = arg_os("ll", args());
 
         core::phase::GuardDiv(world()).run();
         auto out     = Out(path);
         auto emitter = Emitter(world(), "llvm_emitter", *out.os());
         emitter.rt_mode(rt);
+        emitter.os(os);
         if (rt == Emitter::Rt::embed) emitter.load_rt_module("ll_rt.ll");
         emitter.run();
     }
@@ -159,6 +162,9 @@ std::string Emitter::convert_impl(const Def* type, bool simd) {
     if (simd && !has_vec(type)) return types_[simd][type] = convert_impl(type, false);
 
     if (Axm::isa<mem::M>(type)) type->blame(MIM_LL_BE "cannot convert a `mem.M` type").bail();
+    // A `clos.JmpBuf` only occurs behind a pointer; `mim_jmpbuf_size` provides its size.
+    if (auto flags = world().annexes().flags(type); flags && *flags == Annex::base<clos::JmpBuf>())
+        return types_[simd][type] = "i8";
     std::ostringstream s;
     std::string name;
 
@@ -403,7 +409,7 @@ void Emitter::emit_epilogue_impl(Lam* lam) {
         }
         return bb.tail("br label {}", id(callee));
 
-    } else if (auto longjmp = Axm::isa<clos::longjmp>(app)) {
+    } else if (Axm::isa<clos::longjmp>(app)) {
         declare("void @longjmp(i8*, i32) noreturn");
 
         auto [mem, jbuf, tag] = app->args<3>();
@@ -1016,22 +1022,35 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         auto t_val = convert(val->type(), false);
         std::print(bb.body().emplace_back(), "store {} {}, {} {}", t_val, v_val, t_ptr, v_ptr);
         return std::string();
-    } else if (auto q = Axm::isa<clos::alloc_jmpbuf>(def)) {
+    } else if (Axm::isa<clos::alloc_jmpbuf>(def)) {
         // The size of a `jmp_buf` is platform/libc-dependent, so it is computed by a C runtime
         // wrapper (`rt/mim_rt.c`) rather than hard-coded here; see issue #486.
         declare_rt("i64 @mim_jmpbuf_size()");
 
-        emit_unsafe(q->arg());
+        emit_unsafe(def->as<App>()->arg());
         auto size = std::format("{}.size", name);
         bb.assign(size, "call i64 @mim_jmpbuf_size()");
-        return bb.assign(name, "alloca i8, i64 {}", size);
-    } else if (auto setjmp = Axm::isa<clos::setjmp>(def)) {
-        declare("i32 @_setjmp(i8*) returns_twice");
-
-        auto [mem, jmpbuf] = setjmp->arg()->projs<2>();
+        // Windows' `_setjmp` saves xmm registers with `movdqa`, which needs 16-byte alignment.
+        return bb.assign(name, "alloca i8, i64 {}, align 16", size);
+    } else if (Axm::isa<clos::setjmp>(def)) {
+        auto [mem, jmpbuf] = def->as<App>()->arg()->projs<2>();
         emit_unsafe(mem);
         auto v_jb = emit(jmpbuf);
+        if (os_ == Os::windows) {
+            // A null frame disables unwinding in Windows' `longjmp`; TODO should we enable unwinding?
+            declare("i32 @_setjmp(i8*, i8*) returns_twice");
+            return bb.assign(name, "call i32 @_setjmp(i8* {}, i8* null)", v_jb);
+        }
+        declare("i32 @_setjmp(i8*) returns_twice");
         return bb.assign(name, "call i32 @_setjmp(i8* {})", v_jb);
+    } else if (auto expose = Axm::isa<clos::expose>(def)) {
+        // TODO(clos): workaround for llvm/llvm-project#57110, see "Workaround: `clos.expose`" in clos/AGENTS.md.
+        auto [m, ptr] = expose->args<2>();
+        emit_unsafe(m);
+        auto v_ptr = emit(ptr);
+        auto t_ptr = convert(ptr->type());
+        std::print(bb.body().emplace_back(), "call void asm sideeffect \"\", \"r,~{{memory}}\"({} {})", t_ptr, v_ptr);
+        return std::string();
     }
     return std::nullopt;
 }
@@ -1397,6 +1416,7 @@ static void reg_phases(Flags2Phases& phases) {
 static constexpr PluginArg known_args[] = {
     {"o=<file>, output=<file>", "Writes the LLVM IR to `<file>` instead of the default `<world>.ll`/`a.ll`; `<file>` may be `-` for stdout."},
     {"rt=embed, rt=extern",     "How the C runtime wrappers reach the output: `embed` (default) splices their LLVM IR into the module; `extern` only `declare`s them and leaves linking to you."},
+    {"os=windows, os=posix, os=native", "The operating system whose conventions the output follows: `windows`, `posix` (Linux, macOS, …), or `native` (default), the one `mim` runs on."},
 };
 // clang-format on
 

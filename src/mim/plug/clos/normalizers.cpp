@@ -1,10 +1,12 @@
-#include "mim/plug/clos/clos.h"
+#include "mim/plug/clos/autogen.h"
+
+using namespace mim;
+using namespace mim::plug;
 
 namespace mim::plug::clos {
-
-template<anno o>
-const Def* normalize_clos(const Def*, const Def*, const Def* arg) {
-    return o == anno::bottom ? arg : nullptr;
+template<anno a>
+const Def* normalize_anno(const Def*, const Def*, const Def*) {
+    return nullptr; // always decline
 }
 
 MIM_clos_NORMALIZER_IMPL

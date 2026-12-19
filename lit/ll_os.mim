@@ -1,0 +1,40 @@
+// `-X ll:os=` takes `windows`, `posix`, and `native`, and rejects anything else.
+// RUN: %mim -p opt -p clos %s -p ll -X ll:os=windows -X ll:o=- | %FileCheck %s --check-prefix=WIN
+// RUN: %mim -p opt -p clos %s -p ll -X ll:os=posix -X ll:o=- | %FileCheck %s --check-prefix=POSIX
+// RUN: %if system-win32 %{ %mim -p opt -p clos %s -p ll -X ll:os=native -X ll:o=- | %FileCheck %s --check-prefix=WIN %}
+// RUN: %if !system-win32 %{ %mim -p opt -p clos %s -p ll -X ll:os=native -X ll:o=- | %FileCheck %s --check-prefix=POSIX %}
+// RUN: (! %mim -p opt -p clos %s -p ll -X ll:os=dos -X ll:o=- 2>&1) | %FileCheck %s --check-prefix=ERR
+
+// On Windows, `_setjmp` takes the frame to unwind to as a second argument.
+// WIN: declare i32 @_setjmp(i8*, i8*) returns_twice
+// WIN: alloca i8, i64 %{{.+}}, align 16
+// WIN: call i32 @_setjmp(i8* %{{[^,]+}}, i8* null)
+// POSIX: declare i32 @_setjmp(i8*) returns_twice
+// POSIX: alloca i8, i64 %{{.+}}, align 16
+// POSIX: call i32 @_setjmp(i8* %{{[^,)]+}})
+// ERR: ll: unknown os `dos`; `-X ll:os=` takes windows, posix, native
+
+plugin core;
+plugin cps;
+plugin clos;
+plugin mem;
+
+use core.ops.u.w;
+
+let pb_type = Cn [mem.M 0];
+
+// The closures `pb` stored in memory make `clos` emit a `setjmp`, as in lit/ll_rt_wrapper.mim.
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
+    con end_ (m: mem.M 0) = return (m, 1I32);
+    let (m, pbs) = mem.malloc (pb_type, 0) (m, 100);
+    let m        = mem.store (m, pbs, end_);
+    con head (m: mem.M 0, i: I32) =
+        con exit (m: mem.M 0) =
+            let (m, last) = mem.load (m, pbs);
+            last m;
+        con body (m: mem.M 0) =
+            let (m, last) = mem.load (m, pbs);
+            con pb (m: mem.M 0) = last m;
+            head (mem.store (m, pbs, pb), i + 1I32);
+        (exit, body)#(i < 19I32) m;
+    head (m, 0I32);

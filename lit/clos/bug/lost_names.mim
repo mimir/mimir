@@ -1,0 +1,29 @@
+// RUN: %mim -p opt %s -o - | %FileCheck %s
+// XFAIL: !roundtrip
+
+// The procedure of a closure keeps the name of its lam.
+// TODO(clos): new; as soon as the module also contains a closure that never returns (`leave`), every closure procedure is printed as `_N`;
+// parameter names survive. Without `never_returns`, `add_argc` keeps its name.
+
+plugin core;
+plugin mem;
+plugin clos;
+
+use core.ops.u.w;
+
+let F = Cn [mem.M 0, I32, Cn [mem.M 0, I32]];
+
+extern con apply (m: mem.M 0, f: F, x: I32, return: Cn [mem.M 0, I32]) = f (m, x, return);
+
+extern con jump (m: mem.M 0, b: Cn [mem.M 0], return: Cn [mem.M 0, I32]) = b m;
+
+extern con named (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    con add_argc (m: mem.M 0, x: I32, k: Cn [mem.M 0, I32]) = k (m, x + argc);
+    apply (m, add_argc, 1I32, return);
+
+extern con never_returns (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    con leave (m: mem.M 0) = return (m, argc);
+    jump (m, leave, return);
+
+// CHECK-DAG: con {{(eta_)?}}add_argc{{[_0-9]*}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, x{{[_0-9]*}}: I32,
+// CHECK-DAG: con {{(eta_)?}}leave{{[_0-9]*}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0)

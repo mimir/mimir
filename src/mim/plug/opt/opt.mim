@@ -67,24 +67,26 @@ extern lam _default_compile (): compile.Phase =
         compile.named "affine.lower_for",
 
         // clos conv
-        let clos_opt_phases =
-            compile.phases ff (
-                mem.scalarize,
-                compile.named "clos.branch_clos",
-                mem.seo,
-            );
+        // clos expects CPS, so it must run after cps.conv.
+        // [clos_pipeline]
         compile.cond "clos" (
+            // TODO: these phases make some assumptions about the input.
+            // to make sure that most of them are fulfilled we should place
+            // monomorphization/etc. here
             compile.phases ff (
-                compile.named "clos.clos_conv_prep",
-                compile.named "clos.clos_conv",
-                clos_opt_phases,
-                compile.named "clos.lower_typed_clos_prep",
-                compile.named "clos.clos2sjlj",
-                // clos2sjlj introduces new branch closures; clean them up again
-                clos_opt_phases,
-                compile.named "clos.lower_typed_clos",
-            )
+                // clos needs every lam and return continuation to be used either only as callee or only as first-class value.
+                // eta_conv establishes this for lams and ret_wrap for return continuations.
+                compile.eta_conv,
+                compile.ret_wrap,   // after the last eta_conv, which would undo it
+                mem.add_mem,        // clos needs a mem.M in every continuation
+                compile.named "clos.hoist_up",
+                compile.named "clos.absclos_to_sjlj",
+                compile.named "clos.absclos_elim",
+                // TODO: this is where FCC optimizations will go, before clos.lowering turns environments into pointers
+                compile.named "clos.lowering",
+            ),
         ),
+        // [clos_pipeline]
 
         compile.lam_spec, // replace with lam-lifting
 

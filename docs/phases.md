@@ -390,7 +390,7 @@ An external is the program's interface to the outside, so a phase that reshapes 
 A rewrite hook may not be able to finish its work immediately.
 For example, a closure-converting phase must create a function stub eagerly so callers can refer to it, but can rewrite its body only after completing the enclosing scope.
 Push such work onto your own worklist and drain it in [`finalize()`](@ref mim::RWPhase::finalize), which runs after all roots have been walked but still before the two worlds are swapped
-(see [`clos::phase::ClosConv`](@ref mim::plug::clos::phase::ClosConv)).
+(see [`clos::HoistUp`](@ref mim::plug::clos::HoistUp)).
 
 ### Filling a Lam
 

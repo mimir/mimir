@@ -1,0 +1,30 @@
+// RUN: %mim -p opt %s -o - | %FileCheck %s
+// XFAIL: !roundtrip
+
+// Three ways an anonymous closure escapes: returned, stored to memory, and passed to a function that stores it.
+// TODO(clos): `mem.add_mem` (in the pipeline block of clos) rejects a function stored through a pointer with "tuple element is not assignable to its type".
+
+plugin core;
+plugin mem;
+plugin clos;
+
+use core.ops.s.w;
+
+// Case 1: anonymous fn escapes by being returned directly.
+extern fun make_offset (base: I32): Fn I32 -> I32 =
+    return (fn (x: I32) = return (x + base));
+
+// Case 2: anonymous fn escapes by being stored into a memory slot.
+extern fun store_offset (m: mem.M 0, base: I32, slot: mem.Ptr0 (Fn I32 -> I32)): mem.M 0 =
+    return (mem.store (m, slot, fn (x: I32) = return (x + base)));
+
+// Case 3: anonymous fn escapes by being passed to a higher-order function that stores it.
+extern fun install (m: mem.M 0, f: Fn I32 -> I32, slot: mem.Ptr0 (Fn I32 -> I32)): mem.M 0 =
+    return (mem.store (m, slot, f));
+
+extern fun make_and_install (m: mem.M 0, base: I32, slot: mem.Ptr0 (Fn I32 -> I32)): mem.M 0 =
+    ret m = install $ (m, fn (x: I32) = return (x + base), slot);
+    return m;
+
+// every abstract closure must be eliminated by clos.absclos_elim
+// CHECK-NOT: clos.anno

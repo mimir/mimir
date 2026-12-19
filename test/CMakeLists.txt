@@ -69,6 +69,11 @@ add_mim_test(mim-pbqp-test
 )
 target_compile_definitions(mim-pbqp-test PRIVATE PBQP_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/pbqp")
 
+add_mim_test(mim-clos-internals-test
+    SOURCES
+        clos_internals.cpp
+)
+
 mim_extra_plugins(test MIM_EXTRA_PLUGINS)
 foreach(PLUGIN IN LISTS MIM_EXTRA_PLUGINS)
     set(DIR "${PROJECT_SOURCE_DIR}/extra/${PLUGIN}")

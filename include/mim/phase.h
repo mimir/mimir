@@ -461,7 +461,7 @@ protected:
     ///@}
 
     /// Run **after** all roots have been walked but still **before** the two worlds are swapped.
-    /// This is where you drain a worklist of rewrites your hooks deferred (see e.g. clos::phase::ClosConv).
+    /// This is where you drain a worklist of rewrites your hooks deferred (see e.g. clos::HoistUp).
     virtual void finalize() {}
 
 private:
