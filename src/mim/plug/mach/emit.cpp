@@ -379,7 +379,7 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
     // Flags that the target does not take are dead, so a copy may clobber them.
     if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_->block(bb))
         enter(*live_->block(bb));
-    else if (!callee->isa<Extract>())
+    else if (!target_.isa_cond(callee))
         clobber_flags();
     if (callee == ret_) {
         auto moves = Moves();

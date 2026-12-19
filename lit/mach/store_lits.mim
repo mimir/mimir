@@ -9,14 +9,12 @@
 // RUN: %if native %{ %t.native ; test $? -eq 123 %}
 // RUN: %if native %{ %t.native 1 2 ; test $? -eq 69 %}
 
-// `mach.legalize` stores each 16 bytes of an aggregate that hold only literals as one vector from the pool, and the four rows of `t` share one load.
+// `mach.legalize` stores each 16 bytes of an aggregate that hold only literals as one vector from the pool, and as many in a row as fill the widest vector as one: the two halves of `t` share one load of a `ymm` on x86, its four rows one of a `q` on arm.
 // `s` merges its first 16 bytes, `i8`, `i32`, and `f64` with the padding between them, but stores the `i16` and the `i64` after them, which is no literal, one by one.
 // X86:        [[SYM]]main:
-// X86:        vmovups [[LBL]]pool{{[0-9]+}}(%rip), %xmm[[T:[0-9]+]]
-// X86-NEXT:   vmovdqu %xmm[[T]], (
-// X86-NEXT:   vmovdqu %xmm[[T]], 16(
-// X86-NEXT:   vmovdqu %xmm[[T]], 32(
-// X86-NEXT:   vmovdqu %xmm[[T]], 48(
+// X86:        vmovups [[LBL]]pool{{[0-9]+}}(%rip), %ymm[[T:[0-9]+]]
+// X86-NEXT:   vmovdqu %ymm[[T]], (
+// X86-NEXT:   vmovdqu %ymm[[T]], 32(
 // X86:        vmovups [[LBL]]pool{{[0-9]+}}(%rip), %xmm[[S:[0-9]+]]
 // X86-NEXT:   vmovdqu %xmm[[S]], (
 // X86-NEXT:   movw $7, 16(

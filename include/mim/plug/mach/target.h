@@ -334,6 +334,8 @@ public:
     }
     /// The widest vector that a register of class `Vec` holds, in bits; 0 if it only holds a single float.
     virtual u64 vec_bits() const { return 0; }
+    /// How many instructions after a use of a rematerialized instruction a further use shares its copy.
+    virtual size_t remat_reuse() const { return 3; }
     /// Does the Target compare vectors of floats into a `mach.Pred` and select `mach.pzip`, `mach.pmap`, and
     /// `mach.pbits`?
     virtual bool has_preds() const { return false; }

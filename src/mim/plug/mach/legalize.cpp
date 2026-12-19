@@ -24,6 +24,21 @@ u64 scalar_bits(const Def* t) {
     return math::isa_f(t).value_or(0);
 }
 
+/// No Target divides or converts to or from a float at fewer than 32 bits.
+bool narrow(u64 bits) { return bits == 8 || bits == 16; }
+
+bool is_signed(core::divnz id) { return id == core::divnz::sdiv || id == core::divnz::srem; }
+
+/// An unsigned quotient or remainder of extended operands fits their size again.
+core::Mode narrowed(bool sign) { return sign ? core::Mode::none : core::Mode::nuw; }
+
+/// @p acc or'ed with @p x, zero-extended and shifted left by @p off.
+const Def* pack(World& w, const Def* acc, const Def* x, u64 off) {
+    x = core::zext(w, x);
+    if (off != 0) x = core::op(core::wrap::shl, x, w.lit_i64(off));
+    return acc ? w.call(core::bit2::or_, 0_n, Defs{acc, x}) : x;
+}
+
 /// `a / d == (a * m) >> (bits + s)` for every `a` below `2^k` (Granlund–Montgomery); `m` may need `bits + 1` bits.
 struct UMagic {
     nat_t m;
@@ -326,9 +341,7 @@ const Def* Legalize::bits(const Def* v, const Def* s) {
     const Def* acc = nullptr;
     for (size_t c = 0, off = 0; c != cs.size(); off += cs[c++]) {
         auto chunk = v->proj(cs.size(), c);
-        auto x     = core::zext(w, isa_pred(chunk->type()) ? w.call<pbits>(chunk) : chunk);
-        if (off != 0) x = w.call(core::wrap::shl, core::Mode::none, Defs{x, w.lit_i64(off)});
-        acc = acc ? w.call(core::bit2::or_, 0_n, Defs{acc, x}) : x;
+        acc        = pack(w, acc, isa_pred(chunk->type()) ? w.call<pbits>(chunk) : chunk, off);
     }
     return to(acc);
 }
@@ -425,7 +438,7 @@ const Def* Legalize::mulrem(const App* mr) {
     auto d      = Lit::isa<u64>(mr->decurry()->arg());
     auto [a, b] = mr->args<2>([this](const Def* x) { return core::zext(new_world(), rewrite(x)); });
     if (!d || *d == 0) mr->blame("native backend: `core.mulrem` needs a literal, non-zero modulus").bail();
-    auto rem = [&](const Def* x) { return guard_div(core::divnz::urem, x, w.lit_i64(*d)); };
+    auto rem = [&](const Def* x) { return divide(core::divnz::urem, x, w.lit_i64(*d)); };
     auto res = [&](const Def* x) { return w.call(core::conv::u, core::Mode::nuw, rewrite(Idx::isa(mr->type())), x); };
 
     // Operands below 2^32 multiply without overflow.
@@ -466,16 +479,22 @@ const Def* Legalize::bitcast(const Def* type, const Def* x) {
     if (!n || !lane) return nullptr;
     auto bits      = Idx::size2bitwidth(lane);
     const Def* acc = nullptr;
-    for (u64 k = 0; k != *n && k * bits < dst; ++k) {
-        auto y = core::zext(w, x->proj(*n, k));
-        if (k != 0) y = w.call(core::wrap::shl, core::Mode::none, Defs{y, w.lit_i64(k * bits)});
-        acc = acc ? w.call(core::bit2::or_, 0_n, Defs{acc, y}) : y;
-    }
+    for (u64 k = 0; k != *n && k * bits < dst; ++k)
+        acc = pack(w, acc, x->proj(*n, k), k * bits);
     return resize(acc);
 }
 
-const Def* Legalize::guard_div(core::divnz id, const Def* a, const Def* b) {
-    if (auto d = Lit::isa<u64>(b); d && target_) return div_const(id, a, *d);
+const Def* Legalize::resize(bool sign, const Def* x, u64 bits, core::Mode mode) {
+    auto& w = new_world();
+    return w.call(sign ? core::conv::s : core::conv::u, mode, w.lit_nat(Idx::bitwidth2size(bits)), x);
+}
+
+const Def* Legalize::divide(core::divnz id, const Def* a, const Def* b) {
+    if (auto d = Lit::isa<u64>(b); d && *d != 0 && target_) return div_const(id, a, *d);
+    if (auto bits = scalar_bits(a->type()); target_ && narrow(bits)) {
+        auto sign = is_signed(id);
+        return resize(false, divide(id, resize(sign, a, 32), resize(sign, b, 32)), bits, narrowed(sign));
+    }
     return guards_div(b) ? core::guard_div(new_world(), id, a, b) : new_world().call(id, Defs{a, b});
 }
 
@@ -487,7 +506,8 @@ const Def* Legalize::div_const(core::divnz id, const Def* a, u64 d) {
     auto bits  = Idx::size2bitwidth(Idx::isa(type));
     if (!Axm::isa<core::divnz>(plain) || (bits != 8 && bits != 16 && bits != 32 && bits != 64)) return plain;
 
-    auto sign = id == core::divnz::sdiv || id == core::divnz::srem;
+    auto sign = is_signed(id);
+    // `core.shr.l` normalizes to this quotient, which the backends select as a shift.
     if (!sign && std::has_single_bit(d)) return plain;
     auto mask  = bits == 64 ? ~u64(0) : (u64(1) << bits) - 1;
     auto top   = u64(1) << (bits - 1);
@@ -676,10 +696,11 @@ const Def* Legalize::rewrite_imm_Insert(const Insert* ins) {
     // Isel builds a vector from its lanes but has no insert.
     if (!cs && target_ && target_->is_vec(type) && num_lanes(type) > 1)
         cs = fe::Vector<u64>{Lit::as<u64>(type->arity())};
-    // Nor into an array of scalars at a dynamic index, whose lanes select.
+    // Nor into an array of scalars below the scalarize threshold at a dynamic index, whose lanes select.
     auto arr = type->isa_imm<Arr>();
+    auto n   = Lit::isa<u64>(type->arity());
     if (!cs
-        && (!target_ || !arr || !Lit::isa(arr->arity()) || Lit::isa(ins->index())
+        && (!target_ || !arr || !n || *n >= old_world().flags().scalarize_threshold || Lit::isa(ins->index())
             || !(Idx::isa(arr->elem()) || math::isa_f(arr->elem()))))
         return RWPhase::rewrite_imm_Insert(ins);
     auto& w    = new_world();
@@ -687,9 +708,8 @@ const Def* Legalize::rewrite_imm_Insert(const Insert* ins) {
     auto x     = rewrite(ins->value());
     auto l     = Lit::isa<u64>(ins->index());
     auto i     = l ? nullptr : core::zext(w, index(ins->index()));
-    auto n     = Lit::as<u64>(type->arity());
-    auto lanes = DefVec(n, [&](size_t j) {
-        auto lj = cs ? lane(vec, n, *cs, j) : vec->proj(n, j);
+    auto lanes = DefVec(*n, [&](size_t j) {
+        auto lj = cs ? lane(vec, *n, *cs, j) : vec->proj(*n, j);
         if (l) return j == *l ? x : lj;
         return w.select(w.call(core::icmp::e, Defs{i, w.lit_i64(j)}), x, lj);
     });
@@ -975,8 +995,8 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         auto [a, b] = nat->args<2>([this](const Def* def) { return val(def); });
         // `Nat` divides by zero into `0` and its remainder into `a`, which a backend whose division yields that folds.
         auto div = [&](core::divnz op, const Def* by0) -> const Def* {
-            if (auto lb = Lit::isa(b)) return *lb == 0 ? by0 : guard_div(op, a, b);
-            return w.select(w.call(core::icmp::e, Defs{b, w.lit_i64(0)}), by0, guard_div(op, a, b));
+            if (auto lb = Lit::isa(b)) return *lb == 0 ? by0 : divide(op, a, b);
+            return w.select(w.call(core::icmp::e, Defs{b, w.lit_i64(0)}), by0, divide(op, a, b));
         };
         switch (nat.id()) {
             case core::nat::add: return w.call(core::wrap::add, core::Mode::none, Defs{a, b});
@@ -1004,14 +1024,33 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
 
     if (auto div = Axm::isa<core::divnz>(app); div && Idx::isa(app->type())) {
         auto [a, b] = div->args<2>([this](const Def* x) { return rewrite(x); });
-        return guard_div(div.id(), a, b);
+        return divide(div.id(), a, b);
     }
 
-    // Without a trap, a division needs no place in the memory order.
-    if (auto div = Axm::isa<core::div>(app); div && target_ && !target_->traps_div()) {
+    if (auto div = Axm::isa<core::div>(app); div && target_) {
         auto [m, ab] = div->args<2>();
         auto [a, b]  = ab->projs<2>([this](const Def* x) { return rewrite(x); });
-        return w.tuple({rewrite(m), w.call(core::nontrapping(div.id()), Defs{a, b})});
+        auto id      = core::nontrapping(div.id());
+        // Without a trap, a division needs no place in the memory order.
+        if (!target_->traps_div()) return w.tuple({rewrite(m), divide(id, a, b)});
+        if (auto bits = scalar_bits(a->type()); narrow(bits)) {
+            auto sign    = is_signed(id);
+            auto ab32    = w.tuple({resize(sign, a, 32), resize(sign, b, 32)});
+            auto [mm, q] = w.call(div.id(), Defs{rewrite(m), ab32})->projs<2>();
+            return w.tuple({mm, resize(false, q, bits, narrowed(sign))});
+        }
+    }
+
+    if (auto cv = Axm::isa<math::conv>(app); cv && target_ && cv.id() != math::conv::f2f) {
+        auto x = rewrite(cv->arg());
+        if (cv.id() == math::conv::s2f || cv.id() == math::conv::u2f) {
+            // A narrow integer below 2^31 converts alike as signed.
+            if (auto bits = scalar_bits(x->type()); narrow(bits))
+                return w.call(math::conv::s2f, rewrite(cv->decurry()->arg()),
+                              resize(cv.id() == math::conv::s2f, x, 32));
+        } else if (auto bits = scalar_bits(rewrite(app->type())); narrow(bits)) {
+            return resize(false, w.call(math::conv::f2s, w.lit_nat(Idx::bitwidth2size(32)), x), bits);
+        }
     }
 
     if (auto cast = Axm::isa<core::bitcast>(app)) {

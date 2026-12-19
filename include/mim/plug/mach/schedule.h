@@ -51,13 +51,12 @@ private:
     DefSet& home(Lam* curr, const Def* def) { return is_insn(def) && !sets_flags(def) ? placed_ : visited_[curr]; }
     /// Is @p def placed in @p curr already?
     bool placed(Lam* curr, const Def* def) { return !is_remat(def) && home(curr, def).contains(def); }
-    /// Was the rematerialized @p def used in @p curr so few instructions ago that the use at hand may share its copy?
-    /// Records this use either way.
+    /// Was the rematerialized @p def used in @p curr at most Target::remat_reuse() instructions ago?
+    /// Then the use at hand shares its copy; records this use either way.
     bool recent(Lam* curr, const Def* def) {
-        constexpr size_t Reuse = 3;
-        auto now               = insns_[curr].size();
-        auto [i, fresh]        = last_use_[curr].emplace(def, now);
-        return !fresh && now - std::exchange(i->second, now) <= Reuse;
+        auto now        = insns_[curr].size();
+        auto [i, fresh] = last_use_[curr].emplace(def, now);
+        return !fresh && now - std::exchange(i->second, now) <= target_.remat_reuse();
     }
     /// The Sethi–Ullman number of @p def: how many registers placing it in @p curr needs at once.
     size_t need(Lam* curr, const Def* def, DefMap<size_t>& memo);

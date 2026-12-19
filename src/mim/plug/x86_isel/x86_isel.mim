@@ -493,7 +493,8 @@ rule mul8  (m: Nat, a b: I8): core.wrap.mul m (a, b) => mach.view (Idx i8) (x86.
 ///
 /// ### Division
 ///
-/// `div` and `idiv` yield both the quotient and the remainder at `i`; they have no 8-bit form, so `i8` widens to `i32`.
+/// `div` and `idiv` yield both the quotient and the remainder at `i`; `mach.legalize` widens an `i8` or `i16` to `i32`.
+/// Only an unsigned quotient by a power of two stays, as which core.shr.l normalizes; `div` has no 8-bit form, so `udiv8` is its atomic rule.
 /// `mach.mulh` is the high half of `wmul` or `iwmul`.
 /// They trap like core.div, whose rules hence place them with `mach.sched` on its `M`; `mach.legalize` guards the divisor of a core.divnz, an unsigned one as `umax (b, 1)`, which `cmp b, 1` sets the carry for and `adc b, 0` adds.
 ///
@@ -501,11 +502,8 @@ let MDiv = {s a: Nat} → [mem.M a, «2; Idx s»] → [mem.M a, Idx s];
 let Div  = {s: Nat} → «2; Idx s» → Idx s;
 let Insn = {s: Nat} → «2; Idx s» → «2; Idx (x86.gpr16 s)»;
 rule mdiv   (op: MDiv, insn: Insn, i: Idx 2) {s: Nat} (m: mem.M 0, a b: Idx s): op (m, (a, b)) => ((mach.sched insn m (a, b))#0_2, ((mach.sched insn m (a, b))#1_2)#i);
-rule mudiv8 (op: MDiv,             i: Idx 2)          (m: mem.M 0, a b: I8   ): op (m, (a, b)) => ((mach.sched x86.div m (mach.zext i32 (zx a), mach.zext i32 (zx b)))#0_2, zx (mach.view (Idx i8) ((mach.sched x86.div m (mach.zext i32 (zx a), mach.zext i32 (zx b)))#1_2)#i));
-rule msdiv8 (op: MDiv,             i: Idx 2)          (m: mem.M 0, a b: I8   ): op (m, (a, b)) => ((mach.sched x86.idiv m (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#0_2, mach.view (Idx i8) ((mach.sched x86.idiv m (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#1_2)#i);
 rule div    (op: Div,  insn: Insn, i: Idx 2) {s: Nat} (a b: Idx s): op (a, b) => (insn (a, b))#i;
-rule udiv8  (op: Div,              i: Idx 2)          (a b: I8   ): op (a, b) => zx (mach.view (Idx i8) (x86.div (mach.zext i32 (zx a), mach.zext i32 (zx b)))#i);
-rule sdiv8  (op: Div,              i: Idx 2)          (a b: I8   ): op (a, b) => mach.view (Idx i8) (x86.idiv (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#i;
+rule udiv8  (a b: I8): core.divnz.udiv (a, b) => zx (mach.view (Idx i8) (x86.div (mach.zext i32 (zx a), mach.zext i32 (zx b)))#0_2);
 rule mulh   (op: Div,  insn: Insn)       (a b: I64): op (a, b) => (insn (a, b))#1_2;
 rule nonzero {s: Nat} (b: Idx s): core.extrema.umax (b, core.idx 0 s 1) => x86.adc (x86.cmp (b, core.idx 0 s 1), b, core.idx 0 s 0);
 ///
@@ -1101,7 +1099,6 @@ anx let imasks = (kicmps 4, kicmps 8, kicmps 16, kicmps 32, kicmps 64, kplogics 
 /// The integer size is a family parameter, since neither side determines it.
 /// A float of the same format converts to itself, so `f2f` only has the two mixed pairs.
 /// `u2f` and `f2u` have only the `i32` form: not every `u64` is an exact `f64`; `u2f` reads its operand twice, so it folds no load.
-/// A narrower `s2f` or `u2f` converts the extended `i32`, a narrower `f2s` or `f2u` to `i32`.
 /// A float's bits move to and from a general-purpose register as lane 0 of a vector; 64-bit lanes form one from 256 bits on.
 /// `u2f64` converts a `u64` with its top bit set at half its value, with the lowest bit kept sticky so that it rounds once, and doubles the result; `f2u64` converts a value from 2^63 on less 2^63 and sets the top bit, as LLVM does without AVX-512.
 ///
@@ -1110,10 +1107,6 @@ rule u2f (s: Nat) {pe: «2; Nat»} (x: Idx s):             math.conv.u2f pe x  =
 rule f2s (s: Nat) {pe: «2; Nat»} (x: math.F pe):         math.conv.f2s s x   => x86.f2i pe s x;
 rule f2u (s: Nat) {pe: «2; Nat»} (x: math.F pe):         math.conv.f2u s x   => x86.f2u pe s x;
 rule f2f (spe: «2; Nat», dpe: «2; Nat») (x: math.F spe): math.conv.f2f dpe x => x86.f2f spe dpe x;
-rule s2f_sx (s: Nat) {pe: «2; Nat»} (x: Idx s):          math.conv.s2f pe x  => x86.i2f i32 pe (x86.movsx s i32 x);
-rule u2f_zx (s: Nat) {pe: «2; Nat»} (x: Idx s):          math.conv.u2f pe x  => x86.i2f i32 pe (mach.zext i32 (zx x));
-rule f2i_tr (s: Nat) {pe: «2; Nat»} (x: math.F pe):      math.conv.f2s s x   => mach.view (Idx s) (x86.f2i pe i32 x);
-rule f2u_tr (s: Nat) {pe: «2; Nat»} (x: math.F pe):      math.conv.f2u s x   => mach.view (Idx s) (x86.f2i pe i32 x);
 rule fbits (pe: «2; Nat», s: Nat) (x: math.F pe): core.bitcast (Idx s) x    => mach.view (Idx s) (x86.vlane0 (mach.view «4; Idx s» x));
 rule bitsf (pe: «2; Nat», s: Nat) (x: Idx s):     core.bitcast (math.F pe) x => mach.view (math.F pe) (x86.vmovd 4 x);
 rule u2f64 {pe: «2; Nat»} (x: I64): math.conv.u2f pe x =>
@@ -1133,8 +1126,8 @@ rule f2s_rm (s: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):         let (mm, v) 
 rule f2u_rm (s: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):         let (mm, v) = mach.load (math.F pe) (m, p);  (mm, math.conv.f2u s   v) => x86.rm1 (x86.f2u pe    s) (m, addr p);
 rule f2f_rm (spe: «2; Nat», dpe: «2; Nat») (m: mem.M 0, p: I64):  let (mm, v) = mach.load (math.F spe) (m, p); (mm, math.conv.f2f dpe v) => x86.rm1 (x86.f2f spe dpe) (m, addr p);
 anx let fconversions = (
-    s2f i32, s2f i64, s2f_sx i8, s2f_sx i16, u2f i32, u2f_zx i8, u2f_zx i16, u2f64,
-    f2s i32, f2s i64, f2u i32, f2i_tr i8, f2i_tr i16, f2u_tr i8, f2u_tr i16, f2u64 (math.f32, 9223372036854775808.0:math.F32), f2u64 (math.f64, 9223372036854775808.0:math.F64),
+    s2f i32, s2f i64, u2f i32, u2f64,
+    f2s i32, f2s i64, f2u i32, f2u64 (math.f32, 9223372036854775808.0:math.F32), f2u64 (math.f64, 9223372036854775808.0:math.F64),
     f2f (math.f32, math.f64), f2f (math.f64, math.f32),
     fbits (math.f32, i32), fbits (math.f64, i64), bitsf (math.f32, i32), bitsf (math.f64, i64),
     s2f_rm i32, s2f_rm i64,
@@ -1224,14 +1217,10 @@ rule disp       (m: Nat, p c: I64):     core.wrap.add m (p, c)                  
 rule index      (m: Nat, p i: I64):     core.wrap.add m (p, i)                                 => mach.index (mach.addr (0I64, p)) (scaled i);
 anx let compares = icmps;
 anx let division = (
-    mudiv8 (core.div.udiv, 0_2), mdiv (core.div.udiv, x86.div, 0_2),
-    mudiv8 (core.div.urem, 1_2), mdiv (core.div.urem, x86.div, 1_2),
-    msdiv8 (core.div.sdiv, 0_2), mdiv (core.div.sdiv, x86.idiv, 0_2),
-    msdiv8 (core.div.srem, 1_2), mdiv (core.div.srem, x86.idiv, 1_2),
-    udiv8 (core.divnz.udiv, 0_2), div (core.divnz.udiv, x86.div, 0_2),
-    udiv8 (core.divnz.urem, 1_2), div (core.divnz.urem, x86.div, 1_2),
-    sdiv8 (core.divnz.sdiv, 0_2), div (core.divnz.sdiv, x86.idiv, 0_2),
-    sdiv8 (core.divnz.srem, 1_2), div (core.divnz.srem, x86.idiv, 1_2),
+    mdiv (core.div.udiv, x86.div, 0_2), mdiv (core.div.urem, x86.div, 1_2),
+    mdiv (core.div.sdiv, x86.idiv, 0_2), mdiv (core.div.srem, x86.idiv, 1_2),
+    udiv8, div (core.divnz.udiv, x86.div, 0_2), div (core.divnz.urem, x86.div, 1_2),
+    div (core.divnz.sdiv, x86.idiv, 0_2), div (core.divnz.srem, x86.idiv, 1_2),
     mulh (mach.mulh.u, x86.wmul), mulh (mach.mulh.s, x86.iwmul),
     nonzero);
 anx let nonterminals = (base, abs, mov, fmov math.f32, fmov math.f64, lea ff, lea tt, scale1, unscale, movz, zero i8, unzx i8);
