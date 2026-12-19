@@ -1094,20 +1094,42 @@ anx let imasks = (kicmps 4, kicmps 8, kicmps 16, kicmps 32, kicmps 64, kplogics 
 /// The integer size is a family parameter, since neither side determines it.
 /// A float of the same format converts to itself, so `f2f` only has the two mixed pairs.
 /// `u2f` and `f2u` have only the `i32` form: not every `u64` is an exact `f64`; `u2f` reads its operand twice, so it folds no load.
+/// A narrower `s2f` or `u2f` converts the extended `i32`, a narrower `f2s` or `f2u` to `i32`.
+/// A float's bits move to and from a general-purpose register as lane 0 of a vector; 64-bit lanes form one from 256 bits on.
+/// `u2f64` converts a `u64` with its top bit set at half its value, with the lowest bit kept sticky so that it rounds once, and doubles the result; `f2u64` converts a value from 2^63 on less 2^63 and sets the top bit, as LLVM does without AVX-512.
 ///
 rule s2f (s: Nat) {pe: «2; Nat»} (x: Idx s):             math.conv.s2f pe x  => x86.i2f s pe x;
 rule u2f (s: Nat) {pe: «2; Nat»} (x: Idx s):             math.conv.u2f pe x  => x86.u2f s pe x;
 rule f2s (s: Nat) {pe: «2; Nat»} (x: math.F pe):         math.conv.f2s s x   => x86.f2i pe s x;
 rule f2u (s: Nat) {pe: «2; Nat»} (x: math.F pe):         math.conv.f2u s x   => x86.f2u pe s x;
 rule f2f (spe: «2; Nat», dpe: «2; Nat») (x: math.F spe): math.conv.f2f dpe x => x86.f2f spe dpe x;
+rule s2f_sx (s: Nat) {pe: «2; Nat»} (x: Idx s):          math.conv.s2f pe x  => x86.i2f i32 pe (x86.movsx s i32 x);
+rule u2f_zx (s: Nat) {pe: «2; Nat»} (x: Idx s):          math.conv.u2f pe x  => x86.i2f i32 pe (mach.zext i32 (zx x));
+rule f2i_tr (s: Nat) {pe: «2; Nat»} (x: math.F pe):      math.conv.f2s s x   => mach.view (Idx s) (x86.f2i pe i32 x);
+rule f2u_tr (s: Nat) {pe: «2; Nat»} (x: math.F pe):      math.conv.f2u s x   => mach.view (Idx s) (x86.f2i pe i32 x);
+rule fbits (n: Nat, pe: «2; Nat», s: Nat) (x: math.F pe): core.bitcast (Idx s) x  => mach.view (Idx s) (x86.vlane0 (mach.view «n; Idx s» x));
+rule bitsf (n: Nat, pe: «2; Nat», s: Nat) (x: Idx s):     core.bitcast (math.F pe) x => mach.view (math.F pe) (x86.vmovd n x);
+rule u2f64 {pe: «2; Nat»} (x: I64): math.conv.u2f pe x =>
+    let T    = math.F pe;
+    let neg  = x86.test (x, x);
+    let half = x86.or (x86.shr (x, 1I64), x86.and (x, 1I64));
+    let f    = mach.view T (x86.i2f i64 pe (x86.cmovcc.s (neg, x, half)));
+    mach.view T (x86.fsel @pe (x86.cc.s neg, f, mach.view T (x86.fadd @1 @pe (f, f))));
+rule f2u64 (pe: «2; Nat», two63: math.F pe) (x: math.F pe): math.conv.f2u i64 x =>
+    let c  = x86.fmov two63;
+    let lo = mach.view I64 (x86.f2i pe i64 x);
+    let hi = x86.xor (mach.view I64 (x86.f2i pe i64 (mach.view (math.F pe) (x86.fsub @1 @pe (x, c)))), x86.mov 9223372036854775808I64);
+    let big = x86.fcmp.ge (x, c);
+    x86.cmovcc.ne (x86.test (big, big), lo, hi);
 rule s2f_rm (s: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):         let (mm, v) = mach.load (Idx s) (m, p);      (mm, math.conv.s2f pe  v) => x86.rm1 (x86.i2f s    pe) (m, addr p);
 rule f2s_rm (s: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):         let (mm, v) = mach.load (math.F pe) (m, p);  (mm, math.conv.f2s s   v) => x86.rm1 (x86.f2i pe    s) (m, addr p);
 rule f2u_rm (s: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):         let (mm, v) = mach.load (math.F pe) (m, p);  (mm, math.conv.f2u s   v) => x86.rm1 (x86.f2u pe    s) (m, addr p);
 rule f2f_rm (spe: «2; Nat», dpe: «2; Nat») (m: mem.M 0, p: I64):  let (mm, v) = mach.load (math.F spe) (m, p); (mm, math.conv.f2f dpe v) => x86.rm1 (x86.f2f spe dpe) (m, addr p);
 anx let fconversions = (
-    s2f i32, s2f i64, u2f i32,
-    f2s i32, f2s i64, f2u i32,
+    s2f i32, s2f i64, s2f_sx i8, s2f_sx i16, u2f i32, u2f_zx i8, u2f_zx i16, u2f64,
+    f2s i32, f2s i64, f2u i32, f2i_tr i8, f2i_tr i16, f2u_tr i8, f2u_tr i16, f2u64 (math.f32, 9223372036854775808.0:math.F32), f2u64 (math.f64, 9223372036854775808.0:math.F64),
     f2f (math.f32, math.f64), f2f (math.f64, math.f32),
+    fbits (4, math.f32, i32), fbits (4, math.f64, i64), bitsf (4, math.f32, i32), bitsf (4, math.f64, i64),
     s2f_rm i32, s2f_rm i64,
     f2s_rm i32, f2s_rm i64, f2u_rm i32,
     f2f_rm (math.f32, math.f64), f2f_rm (math.f64, math.f32));

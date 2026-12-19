@@ -54,6 +54,9 @@ private:
     const Def* index(const Def* i);
     /// `core.mulrem` @p mr on `I64`: a product and a remainder, or doubling and adding modulo a modulus beyond 2^32.
     const Def* mulrem(const App* mr);
+    /// The rewritten @p x of another size as @p type: a scalar zero-extended or truncated through its bits, or an array
+    /// of integers packed little-endian; `nullptr` if neither applies.
+    const Def* bitcast(const Def* type, const Def* x);
     /// Does a division by @p b need a guard against the Target's trap?
     bool guards_div(const Def* b) const { return target_ && target_->traps_div() && !Lit::isa(b); }
     /// `a / b` or `a % b` of @p id that does not trap where the Target's division does.

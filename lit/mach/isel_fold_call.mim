@@ -1,0 +1,33 @@
+// RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s %asmdefs
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -lm -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 9
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native-libm %{ clang %t.s -lm -o %t.native %}
+// RUN: %if native-libm %{ %t.native ; test $? -eq 9 %}
+
+// A load whose memory feeds another load before a call does not fold into an FMA with the call's result.
+plugin core;
+plugin math;
+plugin mem;
+
+let fast = math.mode.fast;
+
+// CHECK: [[SYM]]g:
+// CHECK: vmovss (%rdi)
+// CHECK: call [[SYM]]expf
+// CHECK: vfmadd231ss %xmm
+extern fun g (m: mem.M 0, p q: mem.Ptr0 math.F32, x y: math.F32): [mem.M 0, math.F32] =
+    let (m, b) = mem.load (m, p);
+    let (m, c) = mem.load (m, q);
+    let e      = math.exp.exp fast (math.arith.sub fast (x, c));
+    return (m, math.arith.add fast (math.arith.mul fast (e, b), y));
+
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x      = math.conv.s2f math.f32 argc;
+    ret (m, p) = mem.mslot (math.F32, 0) $ (m, 4);
+    ret (m, q) = mem.mslot (math.F32, 0) $ (m, 4);
+    let m      = mem.store (m, p, 4.0:math.F32);
+    let m      = mem.store (m, q, x);
+    ret (m, r) = g $ (m, p, q, x, 5.0:math.F32);
+    return (m, math.conv.f2s i32 r);

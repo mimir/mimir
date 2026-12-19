@@ -1,5 +1,7 @@
 #include "mim/plug/mach/legalize.h"
 
+#include <algorithm>
+#include <bit>
 #include <vector>
 
 #include <mim/plug/core/core.h>
@@ -399,6 +401,36 @@ const Def* Legalize::mulrem(const App* mr) {
     return res(r);
 }
 
+const Def* Legalize::bitcast(const Def* type, const Def* x) {
+    auto& w    = new_world();
+    auto width = [](const Def* t) -> u64 {
+        if (auto s = Idx::isa(t)) return Idx::size2bitwidth(s);
+        return math::isa_f(t).value_or(0);
+    };
+    auto dst = width(type);
+    if (!target_ || dst == 0 || dst > 64) return nullptr;
+    auto resize = [&](const Def* i) {
+        auto res = w.call(core::conv::u, core::Mode::none, w.lit_nat(Idx::bitwidth2size(dst)), i);
+        return math::isa_f(type) ? w.call<core::bitcast>(type, res) : res;
+    };
+    if (auto src = width(x->type())) {
+        if (src == dst) return nullptr;
+        return resize(math::isa_f(x->type()) ? w.call<core::bitcast>(w.type_int(src), x) : x);
+    }
+    auto arr  = x->type()->isa_imm<Arr>();
+    auto n    = arr ? Lit::isa<u64>(arr->arity()) : std::nullopt;
+    auto lane = arr ? Idx::isa(arr->elem()) : nullptr;
+    if (!n || !lane) return nullptr;
+    auto bits      = Idx::size2bitwidth(lane);
+    const Def* acc = nullptr;
+    for (u64 k = 0; k != *n && k * bits < dst; ++k) {
+        auto y = core::zext(w, x->proj(*n, k));
+        if (k != 0) y = w.call(core::wrap::shl, core::Mode::none, Defs{y, w.lit_i64(k * bits)});
+        acc = acc ? w.call(core::bit2::or_, 0_n, Defs{acc, y}) : y;
+    }
+    return resize(acc);
+}
+
 const Def* Legalize::guard_div(core::divnz id, const Def* a, const Def* b) {
     return guards_div(b) ? core::guard_div(new_world(), id, a, b) : new_world().call(id, Defs{a, b});
 }
@@ -474,6 +506,18 @@ const Def* Legalize::rewrite_imm_Extract(const Extract* ex) {
     if (Lit::isa(ex->index()) ? chunks(type).has_value()
                               : n && *n > 2 && (Idx::isa(arr->elem()) || math::isa_f(arr->elem())))
         return extract(type, rewrite(ex->tuple()), ex->index());
+
+    // A dynamic index into aggregates selects each of their components, so no aggregate needs a register.
+    auto res = ex->type();
+    if (auto k = Lit::isa<u64>(type->arity()), m = Lit::isa<u64>(res->arity());
+        target_ && k && m && *m > 1 && !Lit::isa(ex->index()) && (res->isa<Sigma>() || res->isa_imm<Arr>())
+        && !chunks(res) && !target_->is_vec(res)) {
+        auto& o = old_world();
+        return rewrite(o.tuple(DefVec(*m, [&](size_t c) {
+            auto comps = DefVec(*k, [&](size_t j) { return ex->tuple()->proj(*k, j)->proj(*m, c); });
+            return o.extract(o.tuple(comps), ex->index());
+        })));
+    }
     return RWPhase::rewrite_imm_Extract(ex);
 }
 
@@ -514,8 +558,20 @@ const Def* Legalize::rewrite_imm_Insert(const Insert* ins) {
     // Isel builds a vector from its lanes but has no insert.
     if (!cs && target_ && target_->is_vec(type) && num_lanes(type) > 1)
         cs = fe::Vector<u64>{Lit::as<u64>(type->arity())};
-    if (!cs) return RWPhase::rewrite_imm_Insert(ins);
-    auto& w    = new_world();
+    auto& w = new_world();
+    if (!cs) {
+        // Nor into an array of scalars at a dynamic index, whose lanes select.
+        auto arr = type->isa_imm<Arr>();
+        auto n   = arr ? Lit::isa<u64>(arr->arity()) : std::nullopt;
+        if (!target_ || !n || Lit::isa(ins->index()) || !(Idx::isa(arr->elem()) || math::isa_f(arr->elem())))
+            return RWPhase::rewrite_imm_Insert(ins);
+        auto t = rewrite(ins->tuple());
+        auto x = rewrite(ins->value());
+        auto i = core::zext(w, index(ins->index()));
+        return w.tuple(DefVec(*n, [&](size_t j) {
+            return w.extract(w.tuple({t->proj(*n, j), x}), w.call(core::icmp::e, Defs{i, w.lit_i64(j)}));
+        }));
+    }
     auto vec   = rewrite(ins->tuple());
     auto x     = rewrite(ins->value());
     auto l     = Lit::isa<u64>(ins->index());
@@ -739,6 +795,15 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
                         w.call(core::wrap::sub, core::Mode::none, Defs{w.lit(t, 0), x}), x);
     }
 
+    // Nor a finiteness test: `|x| < ∞` is false on ±∞ and on NaN.
+    if (auto fin = Axm::isa<math::is_finite>(app); fin && target_) {
+        auto x      = rewrite(fin->arg());
+        auto [p, e] = Axm::as<math::F>(x->type())->arg()->projs<2>([](const Def* d) { return Lit::as(d); });
+        auto inf    = w.lit(x->type(), ((u64(1) << e) - 1) << p);
+        auto abs    = w.call<math::abs>(math::Mode::none, x);
+        return w.call(math::cmp::l, math::Mode::none, Defs{abs, inf});
+    }
+
     if (auto sat = Axm::isa<core::sat>(app); sat && target_) {
         auto [x, y] = sat->args<2>();
         auto sign   = Lit::expect<bool>(sat->decurry()->decurry()->arg(), "a `core.sat` signedness");
@@ -840,8 +905,23 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
     if (auto cast = Axm::isa<core::bitcast>(app)) {
         auto type = rewrite(cast->type());
         auto x    = val(cast->arg());
-        return x->type() == type ? x : w.call<core::bitcast>(type, x);
+        if (x->type() == type) return x;
+        if (auto res = bitcast(type, x)) return res;
+        return w.call<core::bitcast>(type, x);
     }
+
+    // A union of scalars is the widest of them as an integer, which a bitcast into it widens and out of it narrows.
+    if (auto u = Axm::isa<core::Union>(app); u && target_)
+        if (auto n = Lit::isa(u->arg()->arity())) {
+            auto bits = u64(8);
+            for (auto t : u->arg()->projs(*n)) {
+                auto rt = rewrite(t);
+                auto b  = Idx::isa(rt) ? Idx::size2bitwidth(Idx::isa(rt)) : math::isa_f(rt).value_or(0);
+                if (b == 0 || b > 64) return RWPhase::rewrite_imm_App(app);
+                bits = std::max(bits, std::bit_ceil(b));
+            }
+            return w.type_int(bits);
+        }
 
     return RWPhase::rewrite_imm_App(app);
 }
