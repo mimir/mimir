@@ -1,6 +1,6 @@
 // RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s %asmdefs
 // RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
-// RUN: clang -Wno-override-module %t.ll -lm -o %t.ll.exe
+// RUN: clang++ -Wno-override-module %t.ll -o %t.ll.exe
 // RUN: %t.ll.exe ; test $? -eq 9
 // RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
 // RUN: %if native-libm %{ clang %t.s -lm -o %t.native %}
