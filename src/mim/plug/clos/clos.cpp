@@ -11,7 +11,7 @@
 using namespace mim;
 using namespace mim::plug;
 
-void reg_phases(Flags2Phases& phases) {
+static void reg_phases(Flags2Phases& phases) {
     Phase::hook<clos::hoist_up, clos::HoistUp>(phases);
     Phase::hook<clos::absclos_to_sjlj, clos::AbsClosSjLj>(phases);
     Phase::hook<clos::absclos_elim, clos::AbsClosElim>(phases);
