@@ -1,5 +1,7 @@
 #pragma once
 
+#include <fe/bitset.h>
+
 #include <mim/plug/core/core.h>
 #include <mim/plug/math/math.h>
 
@@ -28,15 +30,63 @@ inline const Def* at(const Def* p, u64 off) {
     return off == 0 ? p : w.call(core::wrap::add, core::Mode::none, Defs{p, w.lit_i64(off)});
 }
 
-/// Stores @p val to @p p after @p m by its scalars and the vectors of @p target that are no tuple of their lanes.
-inline const Def* store_leaves(const Target* target, const Def* m, const Def* p, const Def* val) {
+/// Appends the scalars of @p val and the vectors of @p target that are no tuple of their lanes to @p res, each at its
+/// offset from @p off.
+inline void leaves(const Target* target, const Def* val, u64 off, fe::Vector<std::pair<u64, const Def*>>& res) {
     auto type = val->type();
     if ((target && target->is_vec(type) && !val->isa<Tuple>() && !val->isa<Pack>()) || !is_aggregate(type))
-        return type->world().call<store>(Defs{m, p, val});
+        return res.emplace_back(off, val), void();
     auto n = Lit::as(type->arity());
     auto l = core::layout(type->projs());
     for (size_t i = 0; i != n; ++i)
-        m = store_leaves(target, m, at(p, l->offsets[i]), val->proj(n, i));
+        leaves(target, val->proj(n, i), off + l->offsets[i], res);
+}
+
+/// Stores @p val to @p p after @p m by its leaves(), but each 16 bytes of it that hold only literals, at least two, as
+/// one vector of @p target from the pool.
+inline const Def* store_leaves(const Target* target, const Def* m, const Def* p, const Def* val) {
+    constexpr u64 Chunk = 16;
+    auto& w             = val->world();
+    auto ls             = fe::Vector<std::pair<u64, const Def*>>();
+    leaves(target, val, 0, ls);
+
+    auto vec    = w.arr(Chunk / 4, w.type_i32());
+    auto chunks = ls.size() > 1 && target && target->is_vec(vec) ? trait(core::trait::size, val->type()) / Chunk : 0;
+    auto bytes  = fe::Vector<u8>(chunks * Chunk, 0);
+    auto lits   = fe::Vector<size_t>(chunks, 0);
+    auto other  = fe::Bitset();
+    for (auto [off, leaf] : ls) {
+        auto size = trait(core::trait::size, leaf->type());
+        auto c    = off / Chunk;
+        auto l    = Lit::isa(leaf);
+        if (c >= chunks) continue;
+        if ((off + size - 1) / Chunk != c || !l || size > 8) {
+            for (auto d = c; d != chunks && d * Chunk < off + size; ++d)
+                other[d] = true;
+            continue;
+        }
+        ++lits[c];
+        for (u64 b = 0; b != size; ++b)
+            bytes[off + b] = u8(u64(*l) >> (8 * b));
+    }
+    auto merged = [&](u64 c) { return c < chunks && !other[c] && lits[c] >= 2; };
+
+    auto done = fe::Bitset();
+    for (auto [off, leaf] : ls) {
+        auto c = off / Chunk;
+        if (!merged(c)) {
+            m = w.call<store>(Defs{m, at(p, off), leaf});
+        } else if (!done[c]) {
+            done[c]    = true;
+            auto words = DefVec(Chunk / 4, [&](size_t i) {
+                auto x = u32(0);
+                for (u64 b = 0; b != 4; ++b)
+                    x |= u32(bytes[c * Chunk + 4 * i + b]) << (8 * b);
+                return w.lit_i32(x);
+            });
+            m          = w.call<store>(Defs{m, at(p, c * Chunk), w.tuple(vec, words)});
+        }
+    }
     return m;
 }
 

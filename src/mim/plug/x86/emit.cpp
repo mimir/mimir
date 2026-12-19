@@ -351,13 +351,29 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto [a, b]      = x->projs<2>();
         auto w           = width(a->type());
         auto [ext, div_] = opcodes<2>(id, "rr", w);
-        assert(use_reg(a) == encoding(reg::rax));
-        auto rdx = encoding(reg::rdx);
+        auto rax         = encoding(reg::rax);
+        auto rdx         = encoding(reg::rdx);
+        assert(use_reg(a) == rax);
+        // Like LLVM, divide operands that both fit 32 bits by the much faster `divl`; then `rdx` is zero already.
+        auto done = std::string();
+        if (w == 64) {
+            auto [mov_, or_, shr_, jcc, div32, jmp_] = opcodes<6>(id, "rr32", w);
+            auto slow                                = local("div");
+            done                                     = local("div");
+            print(*mov_, {rdx, rax});
+            print(*or_, {rdx, rdx, use_reg(b)});
+            print(*shr_, {rdx, rdx, "$32"s});
+            print(*jcc, {slow, "ne"s});
+            print(*div32, {use_reg(b)});
+            print(*jmp_, {done});
+            label_here(slow);
+        }
         if (id == Annex::Base<div>)
             print(*ext, {rdx, rdx, rdx});
         else
             print(*ext, {});
         print(*div_, {use_reg(b)});
+        if (!done.empty()) label_here(done);
     };
     auto extend = [&]() {
         auto ws = width(x->type());

@@ -1,5 +1,7 @@
 #include "mim/plug/mach/schedule.h"
 
+#include <fe/bitset.h>
+
 namespace mim::plug::mach {
 
 void Schedule::place(Lam* curr, const Def* def) {
@@ -9,16 +11,12 @@ void Schedule::place(Lam* curr, const Def* def) {
     auto remat = is_remat(def);
     auto local = sets_flags(def);
     if (!remat && !(insn && !local ? placed_ : visited_[curr]).emplace(def).second) return;
+    if (remat && !target_.is_cond(def->as<App>()) && recent(curr, def)) return;
     if (target_.is_mem(def)) mems_[scheduler_->early(def)->mut()->as<Lam>()].emplace_back(def);
     if (auto node = insn && !remat && !local ? scheduler_->smart(curr, def) : nullptr) curr = node->mut()->as<Lam>();
 
-    auto ops = DefVec(def->ops().begin(), def->ops().end());
-    // A terminator branches on its condition last.
-    if (auto app = def->isa<App>(); app && def == curr->body()) {
-        ops = {app->arg(), app->callee()};
-        if (auto cond = target_.isa_cond(app->callee()))
-            ops = {app->arg(), app->callee()->as<Extract>()->tuple(), cond->arg()};
-    }
+    auto app  = def->isa<App>();
+    auto ops  = app && def == curr->body() ? terminator_ops(curr, app) : DefVec(def->ops().begin(), def->ops().end());
     auto last = [&](const Def* op) { return is_remat(op) || sets_flags(op); };
     for (auto op : ops)
         if (!last(op)) place(curr, op);
@@ -26,6 +24,69 @@ void Schedule::place(Lam* curr, const Def* def) {
     for (auto op : ops)
         if (last(op)) place(curr, op);
     if (insn) insns_[curr].emplace_back(def);
+}
+
+DefVec Schedule::terminator_ops(Lam* curr, const App* app) {
+    auto arg  = app->arg();
+    auto args = arg->isa<Tuple>() ? DefVec(arg->ops().begin(), arg->ops().end()) : DefVec{arg};
+    auto n    = args.size();
+    auto memo = DefMap<size_t>();
+    auto need = fe::Vector<size_t>(n, [&](size_t j) { return this->need(curr, args[j], memo); });
+
+    // `before[j]` lists the arguments that have to go before the `j`th.
+    auto before = fe::Vector<fe::Vector<size_t>>(n);
+    if (auto callee = app->callee()->isa_mut<Lam>(); callee && n > 1 && callee->num_vars() == n)
+        for (size_t j = 0; j != n; ++j) {
+            auto var  = callee->var(n, j);
+            auto seen = DefSet();
+            if (target_.is_mem(var) || !reads(curr, args[j], var, seen)) continue;
+            for (size_t k = 0; k != n; ++k)
+                if (k != j && reads(curr, args[k], var, seen = DefSet())) before[j].emplace_back(k);
+        }
+
+    auto ops  = DefVec();
+    auto done = fe::Bitset();
+    auto free = [&](size_t j) { return std::ranges::all_of(before[j], [&](size_t k) { return done[k]; }); };
+    // The first free argument of the highest need, or of all if a cycle leaves none free.
+    auto pick = [&](bool all) {
+        auto best = n;
+        for (size_t j = 0; j != n; ++j)
+            if (!done[j] && (all || free(j)) && (best == n || need[j] > need[best])) best = j;
+        return best;
+    };
+    while (ops.size() != n) {
+        auto j = pick(false);
+        if (j == n) j = pick(true);
+        done[j] = true;
+        ops.emplace_back(args[j]);
+    }
+
+    // A terminator branches on its condition last.
+    if (auto cond = target_.isa_cond(app->callee())) {
+        ops.emplace_back(app->callee()->as<Extract>()->tuple());
+        ops.emplace_back(cond->arg());
+    } else {
+        ops.emplace_back(app->callee());
+    }
+    return ops;
+}
+
+size_t Schedule::need(Lam* curr, const Def* def, DefMap<size_t>& memo) {
+    if (def->isa_mut() || placed(curr, def)) return 0;
+    if (auto i = memo.find(def); i != memo.end()) return i->second;
+    auto needs = fe::Vector<size_t>(def->num_ops(), [&](size_t i) { return need(curr, def->op(i), memo); });
+    std::ranges::sort(needs, std::greater{});
+    auto insn = is_insn(def);
+    auto res  = size_t(insn ? 1 : 0);
+    for (size_t i = 0; i != needs.size(); ++i)
+        res = std::max(res, needs[i] + (insn ? i : 0));
+    return memo[def] = res;
+}
+
+bool Schedule::reads(Lam* curr, const Def* def, const Def* var, DefSet& seen) {
+    if (def == var) return true;
+    if (def->isa_mut() || placed(curr, def) || !seen.emplace(def).second) return false;
+    return std::ranges::any_of(def->ops(), [&](const Def* op) { return reads(curr, op, var, seen); });
 }
 
 void Schedule::start() {
@@ -36,7 +97,7 @@ void Schedule::start() {
 void Schedule::plan(const Nest& nest) {
     auto scheduler = Scheduler(nest);
     scheduler_     = &scheduler;
-    placed_.clear(), visited_.clear();
+    placed_.clear(), visited_.clear(), last_use_.clear();
 
     for (auto mut : nest.muts())
         if (auto lam = mut->isa<Lam>(); lam && lam->is_set() && mem_.emplace(lam, mem_index(lam)).second)

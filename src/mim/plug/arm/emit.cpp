@@ -279,7 +279,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         binary(none);
     else if (id == Annex::Base<mvn>)
         print(opcode(id, "rr", width(res->type())), {def_reg(res), Zr, use_reg(x)});
-    else if (id == Annex::Base<mul>) {
+    else if (id == Annex::Base<mul> || id == Annex::Base<umull> || id == Annex::Base<smull>) {
         auto [a, b] = x->projs<2>();
         auto ra     = operand(a, Scratch2);
         print(opcode(id, "rr", width(res->type())),

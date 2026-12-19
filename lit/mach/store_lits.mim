@@ -1,0 +1,50 @@
+// RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s %asmdefs --check-prefix=X86
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs --check-prefix=ARM
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 123
+// RUN: %t.ll.exe 1 2 ; test $? -eq 69
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 123 %}
+// RUN: %if native %{ %t.native 1 2 ; test $? -eq 69 %}
+
+// `mach.legalize` stores each 16 bytes of an aggregate that hold only literals as one vector from the pool, and the four rows of `t` share one load.
+// `s` merges its first 16 bytes, `i8`, `i32`, and `f64` with the padding between them, but stores the `i16` and the `i64` after them, which is no literal, one by one.
+// X86:        [[SYM]]main:
+// X86:        vmovups [[LBL]]pool{{[0-9]+}}(%rip), %xmm[[T:[0-9]+]]
+// X86-NEXT:   vmovdqu %xmm[[T]], (
+// X86-NEXT:   vmovdqu %xmm[[T]], 16(
+// X86-NEXT:   vmovdqu %xmm[[T]], 32(
+// X86-NEXT:   vmovdqu %xmm[[T]], 48(
+// X86:        vmovups [[LBL]]pool{{[0-9]+}}(%rip), %xmm[[S:[0-9]+]]
+// X86-NEXT:   vmovdqu %xmm[[S]], (
+// X86-NEXT:   movw $7, 16(
+// X86:        movq %r{{[a-z0-9]+}}, 24(
+// ARM:        [[SYM]]main:
+// ARM:        ldr q[[T:[0-9]+]], [x17, {{.*}}pool{{[0-9]+}}{{.*}}]
+// ARM-NEXT:   str q[[T]], [x{{[0-9]+}}]
+// ARM-NEXT:   str q[[T]], [x{{[0-9]+}}, #16]
+// ARM-NEXT:   str q[[T]], [x{{[0-9]+}}, #32]
+// ARM-NEXT:   str q[[T]], [x{{[0-9]+}}, #48]
+plugin core;
+plugin mem;
+plugin math;
+
+let add = core.wrap.add 0;
+let F   = math.F64;
+let S   = [I8, I32, F, I16, I64];
+
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let i      = core.bit2.and 0 (argc, 3I32);
+    let x      = core.conv.u 0 i64 argc;
+    ret (m, t) = mem.mslot («4; «4; I32»», 0) $ (m, 64);
+    let m      = mem.store (m, t, ‹4; (1I32, 2I32, 3I32, 4I32)›);
+    ret (m, s) = mem.mslot (S, 0) $ (m, 32);
+    let m      = mem.store (m, s, (5I8, 6I32, 1.5:F, 7I16, x));
+    let (m, a) = mem.load (m, mem.lea (mem.lea (t, core.conv.u 0 4 i), core.conv.u 0 4 argc));
+    let (m, b) = mem.load (m, s);
+    let (b0, b1, b2, b3, b4) = b;
+    let h = add (add (a, core.conv.u 0 i32 b0), add (b1, math.conv.f2s i32 (math.arith.mul math.mode.none (b2, 2.0:F))));
+    let h = add (add (h, core.conv.u 0 i32 b3), core.conv.u 0 i32 (core.wrap.mul 0 (b4, 100I64)));
+    return (m, core.bit2.and 0 (h, 255I32));

@@ -156,6 +156,8 @@ pub mod facts
         (x86.rsub, "ri", ("NEG32r+ADD32ri", "NEG32r+ADD32ri", "NEG32r+ADD32ri", "NEG64r+ADD64ri32")),
         (x86.div,  "rr", ("", "XOR32rr+DIV16r",  "XOR32rr+DIV32r",  "XOR32rr+DIV64r")),
         (x86.idiv, "rr", ("", "CWD+IDIV16r",     "CDQ+IDIV32r",     "CQO+IDIV64r")),
+        (x86.div,  "rr32", ("", "", "", "MOV64rr+OR64rr+SHR64ri+JCC_1+DIV32r+JMP_1")),
+        (x86.idiv, "rr32", ("", "", "", "MOV64rr+OR64rr+SHR64ri+JCC_1+DIV32r+JMP_1")),
         (x86.wmul,  "rr", ("", "MUL16r",  "MUL32r",  "MUL64r")),
         (x86.iwmul, "rr", ("", "IMUL16r", "IMUL32r", "IMUL64r")),
         (x86.shl,  "rr", ("SHL32rCL", "SHL32rCL", "SHL32rCL", "SHL64rCL")),

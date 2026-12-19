@@ -130,6 +130,12 @@ axm store: [s: Nat] → {i: Bool} → [mem.M 0, mach.Addr i, Idx s] → mem.M 0;
 ///
 axm disp: [T: *, off: I64] → Bool, normalize_disp;
 ///
+/// ### fits32
+///
+/// The isel guards `fits32.u x` and `fits32.s x`: `x` is the zero or sign extension of an `I32`.
+///
+axm fits32.(u, s): I64 → Bool, normalize_fits32;
+///
 /// ### mov
 ///
 /// `movz` or `movn`, and a `movk` for each further 16-bit chunk of `x`.
@@ -170,6 +176,10 @@ axm (udiv, sdiv): {s: Nat} → «2; Idx s» → Idx s;
 /// `umulh`/`smulh` yield the high half of the unsigned or signed 128-bit product.
 ///
 axm (umulh, smulh): {s: Nat} → «2; Idx s» → Idx s;
+///
+/// `umull`/`smull` yield the 64-bit product of two `w` registers, zero- or sign-extended.
+///
+axm (umull, smull): «2; I32» → I64;
 ///
 /// ### Conversions
 ///

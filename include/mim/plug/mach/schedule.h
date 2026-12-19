@@ -39,6 +39,30 @@ private:
     /// @p curr is the continuation of the user of @p def.
     void place(Lam* curr, const Def* def);
 
+    /// The operands of the terminator @p app of @p curr in the order to place them.
+    /// Its arguments go by their Sethi–Ullman number, but one that is the next value of a parameter of the callee goes
+    /// after the others that read that parameter, so that both need not live at once.
+    DefVec terminator_ops(Lam* curr, const App* app);
+    /// Is @p def placed in @p curr already?
+    bool placed(Lam* curr, const Def* def) {
+        return is_insn(def) && !is_remat(def) && !sets_flags(def) ? placed_.contains(def)
+                                                                  : visited_[curr].contains(def);
+    }
+    /// Was the rematerialized @p def used in @p curr so few instructions ago that the use at hand may share its copy?
+    /// Records this use either way.
+    bool recent(Lam* curr, const Def* def) {
+        constexpr size_t Reuse = 3;
+        auto now               = insns_[curr].size();
+        auto [i, fresh]        = last_use_[curr].emplace(def, now);
+        auto prev              = i->second;
+        i->second              = now;
+        return !fresh && now - prev <= Reuse;
+    }
+    /// The Sethi–Ullman number of @p def: how many registers placing it in @p curr needs at once.
+    size_t need(Lam* curr, const Def* def, DefMap<size_t>& memo);
+    /// Does placing @p def in @p curr read @p var?
+    bool reads(Lam* curr, const Def* def, const Def* var, DefSet& seen);
+
     /// A condition is one too, except where a branch tests it (see Target::is_cond).
     bool is_insn(const Def* def) const {
         auto app = def->isa<App>();
@@ -60,6 +84,7 @@ private:
     LamMap<DefSet> visited_;
     LamMap<DefVec> insns_; ///< Per continuation in a topological order; a closed instruction once per use.
     LamMap<DefVec> mems_;
+    LamMap<DefMap<size_t>> last_use_; ///< Where in insns_ a rematerialized instruction was used last.
 };
 
 } // namespace mim::plug::mach

@@ -10,7 +10,7 @@
 namespace mim::plug::mach {
 
 /// Replaces a parameter `j` of a loop that always equals `i * c + d`, for another parameter `i` and a scale `c` of the
-/// Target, by that product, so isel folds it into an address and the loop carries one register less.
+/// Target or `c = 1`, by that product, so isel folds it into an address and the loop carries one register less.
 /// It undoes the strength reduction of `mem.seo` where every use of `j` is an address or a sum, which isel folds alike;
 /// `compile.adce` then drops the dead `j`.
 class Rescale : public RWPhase {

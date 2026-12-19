@@ -113,6 +113,8 @@ pub mod facts
         (arm.sdiv, "rr", ("SDIVWr",   "SDIVWr",   "SDIVWr",   "SDIVXr")),
         (arm.umulh, "rr", ("",        "",         "",         "UMULHrr")),
         (arm.smulh, "rr", ("",        "",         "",         "SMULHrr")),
+        (arm.umull, "rr", ("",        "",         "UMADDLrrr", "UMADDLrrr")),
+        (arm.smull, "rr", ("",        "",         "SMADDLrrr", "SMADDLrrr")),
         (arm.shl,  "rr", ("LSLVWr",   "LSLVWr",   "LSLVWr",   "LSLVXr")),
         (arm.shl,  "ri", ("UBFMWri",  "UBFMWri",  "UBFMWri",  "UBFMXri")),
         (arm.shr,  "rr", ("LSRVWr",   "LSRVWr",   "LSRVWr",   "LSRVXr")),
@@ -397,6 +399,14 @@ rule uquot_zx   {s: Nat} (a b: Idx s): core.divnz.udiv (a, b) when narrow s => a
 rule urem_zx    {s: Nat} (a b: Idx s): core.divnz.urem (a, b) when narrow s => arm.sub (a, arm.mul (arm.trunc s (arm.udiv (mach.zext i32 (zx a), mach.zext i32 (zx b))), b));
 rule squot_sx   {s: Nat} (a b: Idx s): core.divnz.sdiv (a, b) when narrow s => arm.trunc s (arm.sdiv (arm.sext i32 a, arm.sext i32 b));
 rule srem_sx    {s: Nat} (a b: Idx s): core.divnz.srem (a, b) when narrow s => arm.sub (a, arm.mul (arm.trunc s (arm.sdiv (arm.sext i32 a, arm.sext i32 b)), b));
+///
+/// A product of two 32-bit values widened alike is `umull`/`smull`, which read their `w` registers whatever lies above.
+///
+rule umull     (n: Nat, a b: I32): core.wrap.mul n (core.conv.u 0 i64 a, core.conv.u 0 i64 b)                  => arm.umull (a, b);
+rule smull     (n: Nat, a b: I32): core.wrap.mul n (core.conv.s 0 i64 a, core.conv.s 0 i64 b)                  => arm.smull (a, b);
+rule umull_imm (n: Nat, a: I32, b: I64): core.wrap.mul n (core.conv.u 0 i64 a, b) when arm.fits32.u b => arm.umull (a, arm.trunc i32 b);
+rule smull_imm (n: Nat, a: I32, b: I64): core.wrap.mul n (core.conv.s 0 i64 a, b) when arm.fits32.s b => arm.smull (a, arm.trunc i32 b);
+anx let widening = (umull, smull, umull_imm, smull_imm);
 anx let division = (
     quot (core.divnz.udiv, arm.udiv), quot (core.divnz.sdiv, arm.sdiv),
     remainder (core.divnz.urem, arm.udiv), remainder (core.divnz.srem, arm.sdiv),

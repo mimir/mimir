@@ -521,10 +521,12 @@ const Def* Legalize::div_const(core::divnz id, const Def* a, u64 d) {
             q = bits == 64 ? shr(core::shr::l, mulh(x, u64(m)), s)
                            : shr(core::shr::l, wrap(core::wrap::mul, x, lit(u64(m))), bits + s);
         else {
-            auto t = mulh(x, u64(m - (nat_t(1) << bits)));
+            // `t <= x`, so the fixup does not overflow at the width of `a`.
+            auto t = trunc(mulh(x, u64(m - (nat_t(1) << bits))));
+            x      = trunc(x);
             q = shr(core::shr::l, wrap(core::wrap::add, shr(core::shr::l, wrap(core::wrap::sub, x, t), 1), t), s - 1);
         }
-        q = trunc(q);
+        if (q->type() != type) q = trunc(q);
     } else if (std::has_single_bit(sd)) {
         auto k    = u64(std::countr_zero(sd));
         auto bias = shr(core::shr::l, shr(core::shr::a, a, bits - 1), bits - k);
