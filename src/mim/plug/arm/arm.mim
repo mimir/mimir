@@ -167,6 +167,10 @@ axm (shl, shr, sar): {s: Nat} → «2; Idx s» → Idx s;
 ///
 axm (udiv, sdiv): {s: Nat} → «2; Idx s» → Idx s;
 ///
+/// `umulh`/`smulh` yield the high half of the unsigned or signed 128-bit product.
+///
+axm (umulh, smulh): {s: Nat} → «2; Idx s» → Idx s;
+///
 /// ### Conversions
 ///
 /// `sbfx` and truncation to the low bits of the register; they fold a literal.
@@ -331,6 +335,11 @@ axm u2f: [s: Nat] → [pe: «2; Nat»] → Idx s → math.F (mach.fpe pe);
 axm f2i: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx (mach.fok pe s);
 axm f2u: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx (mach.fok pe s);
 axm f2f: [spe: «2; Nat»] → [dpe: «2; Nat»] → math.F spe → math.F (mach.fpe dpe);
+///
+/// `fbits` moves the bits of a float to a general-purpose register of its size and `bitsf` back (`fmov w, s`, `fmov x, d`).
+///
+axm fbits: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx s;
+axm bitsf: [s: Nat] → [pe: «2; Nat»] → Idx s → math.F pe;
 ///
 /// ## Integer Vector Instructions
 ///

@@ -34,6 +34,10 @@ workloads (-w, repeatable; default: all built-in ones):
   generate     lit/tensor/generate_exec.mim
   dynamic      lit/tensor/exec_dynamic.mim with 3 arguments
   tiling_dyn   lit/tensor/tiling_dyn.mim with 1 argument
+  mail_long    lit/regex/match_mail.mim on one long valid address, as in scripts/native_ab.sh
+  mail_mixed   lit/regex/match_mail.mim on a long valid address full of separators
+  mail_short   lit/regex/match_mail.mim on test@cs.uni-saarland.de
+  mail_reject  lit/regex/match_mail.mim on a long input without `@`
   NAME='FILE DRIVER KERNEL [ARG...]'  custom: FILE and DRIVER relative to the repository root;
                DRIVER `-` and KERNEL `main` for a `main(argc, argv)` of FILE that gets the ARGs;
                otherwise KERNEL is NAME:NP with N pointer parameters and return type P,
@@ -78,9 +82,11 @@ while (($#)); do
 done
 ((${#workloads[@]})) || mapfile -t workloads < <("$0" list)
 
+rep() { printf "%${2}s" "" | tr ' ' "$1"; }
+
 # Prints FILE DRIVER KERNEL [ARG...] of workload $1.
 workload() {
-    local t=lit/tensor
+    local t=lit/tensor mail="lit/regex/match_mail.mim - main"
     case "$1" in
         fc_t) echo "$t/fc_exec.mim $t/fc_aux.cpp fc_t:3p" ;;
         fc_odd) echo "$t/fc_exec.mim $t/fc_aux.cpp fc_odd:3p" ;;
@@ -94,6 +100,10 @@ workload() {
         generate) echo "$t/generate_exec.mim - main" ;;
         dynamic) echo "$t/exec_dynamic.mim - main x y z" ;;
         tiling_dyn) echo "$t/tiling_dyn.mim - main x" ;;
+        mail_long) echo "$mail $(rep a 60000)@$(rep b 60000).de" ;;
+        mail_mixed) echo "$mail $(for _ in $(seq 4000); do printf 'ab.c-d_e'; done)x@$(for _ in $(seq 4000); do printf 'b-cd.'; done)de" ;;
+        mail_short) echo "$mail test@cs.uni-saarland.de" ;;
+        mail_reject) echo "$mail $(rep a 120000)" ;;
         *=*) echo "${1#*=}" ;;
         *) echo "backend_ab: unknown workload '$1'" >&2; exit 1 ;;
     esac

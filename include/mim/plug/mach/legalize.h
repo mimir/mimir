@@ -59,6 +59,8 @@ private:
     const Def* bitcast(const Def* type, const Def* x);
     /// Does a division by @p b need a guard against the Target's trap?
     bool guards_div(const Def* b) const { return target_ && target_->traps_div() && !Lit::isa(b); }
+    /// `a / d` or `a % d` of @p id by a multiplication with a magic number where the normalizer leaves a division.
+    const Def* div_const(core::divnz id, const Def* a, u64 d);
     /// `a / b` or `a % b` of @p id that does not trap where the Target's division does.
     const Def* guard_div(core::divnz id, const Def* a, const Def* b);
     /// The element of the rewritten @p level at the old dynamic index @p i as a tree of selects.

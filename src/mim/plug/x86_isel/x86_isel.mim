@@ -108,11 +108,13 @@ pub mod facts
     anx let noncommutes = (x86.fmin, x86.fmax);
     anx let keeps_flags = (mach.spill, mach.reload, mach.slot);
     anx let operands = (
-        (x86.div, 0, x86.reg.rax), (x86.idiv, 0, x86.reg.rax),
+        (x86.div, 0, x86.reg.rax), (x86.idiv, 0, x86.reg.rax), (x86.wmul, 0, x86.reg.rax), (x86.iwmul, 0, x86.reg.rax),
         (x86.shl, 1, x86.reg.rcx), (x86.shr, 1, x86.reg.rcx), (x86.sar, 1, x86.reg.rcx));
     anx let results = (
         (x86.div,  0, x86.reg.rax), (x86.div,  1, x86.reg.rdx),
-        (x86.idiv, 0, x86.reg.rax), (x86.idiv, 1, x86.reg.rdx));
+        (x86.idiv, 0, x86.reg.rax), (x86.idiv, 1, x86.reg.rdx),
+        (x86.wmul, 0, x86.reg.rax), (x86.wmul, 1, x86.reg.rdx),
+        (x86.iwmul, 0, x86.reg.rax), (x86.iwmul, 1, x86.reg.rdx));
     anx let clobbers = ((x86.div, x86.reg.rdx), (x86.idiv, x86.reg.rdx));
     anx let opcodes = (
         (x86.add,  "rr", ("ADD32rr",  "ADD32rr",  "ADD32rr",  "ADD64rr")),
@@ -154,6 +156,8 @@ pub mod facts
         (x86.rsub, "ri", ("NEG32r+ADD32ri", "NEG32r+ADD32ri", "NEG32r+ADD32ri", "NEG64r+ADD64ri32")),
         (x86.div,  "rr", ("", "XOR32rr+DIV16r",  "XOR32rr+DIV32r",  "XOR32rr+DIV64r")),
         (x86.idiv, "rr", ("", "CWD+IDIV16r",     "CDQ+IDIV32r",     "CQO+IDIV64r")),
+        (x86.wmul,  "rr", ("", "MUL16r",  "MUL32r",  "MUL64r")),
+        (x86.iwmul, "rr", ("", "IMUL16r", "IMUL32r", "IMUL64r")),
         (x86.shl,  "rr", ("SHL32rCL", "SHL32rCL", "SHL32rCL", "SHL64rCL")),
         (x86.shl,  "ri", ("SHL32ri",  "SHL32ri",  "SHL32ri",  "SHL64ri")),
         (x86.shr,  "rr", ("SHR8rCL",  "SHR16rCL", "SHR32rCL", "SHR64rCL")),
@@ -489,6 +493,7 @@ rule mul8  (m: Nat, a b: I8): core.wrap.mul m (a, b) => mach.view (Idx i8) (x86.
 /// ### Division
 ///
 /// `div` and `idiv` yield both the quotient and the remainder at `i`; they have no 8-bit form, so `i8` widens to `i32`.
+/// `mach.mulh` is the high half of `wmul` or `iwmul`.
 /// They trap like core.div, whose rules hence place them with `mach.sched` on its `M`; `mach.legalize` guards the divisor of a core.divnz, an unsigned one as `umax (b, 1)`, which `cmp b, 1` sets the carry for and `adc b, 0` adds.
 ///
 let MDiv = {s a: Nat} → [mem.M a, «2; Idx s»] → [mem.M a, Idx s];
@@ -500,6 +505,7 @@ rule msdiv8 (op: MDiv,             i: Idx 2)          (m: mem.M 0, a b: I8   ): 
 rule div    (op: Div,  insn: Insn, i: Idx 2) {s: Nat} (a b: Idx s): op (a, b) => (insn (a, b))#i;
 rule udiv8  (op: Div,              i: Idx 2)          (a b: I8   ): op (a, b) => zx (mach.view (Idx i8) (x86.div (mach.zext i32 (zx a), mach.zext i32 (zx b)))#i);
 rule sdiv8  (op: Div,              i: Idx 2)          (a b: I8   ): op (a, b) => mach.view (Idx i8) (x86.idiv (x86.movsx i8 i32 a, x86.movsx i8 i32 b))#i;
+rule mulh   (op: Div,  insn: Insn)       (a b: I64): op (a, b) => (insn (a, b))#1_2;
 rule nonzero {s: Nat} (b: Idx s): core.extrema.umax (b, core.idx 0 s 1) => x86.adc (x86.cmp (b, core.idx 0 s 1), b, core.idx 0 s 0);
 ///
 /// ### Conversions
@@ -1225,6 +1231,7 @@ anx let division = (
     udiv8 (core.divnz.urem, 1_2), div (core.divnz.urem, x86.div, 1_2),
     sdiv8 (core.divnz.sdiv, 0_2), div (core.divnz.sdiv, x86.idiv, 0_2),
     sdiv8 (core.divnz.srem, 1_2), div (core.divnz.srem, x86.idiv, 1_2),
+    mulh (mach.mulh.u, x86.wmul), mulh (mach.mulh.s, x86.iwmul),
     nonzero);
 anx let nonterminals = (base, abs, mov, fmov math.f32, fmov math.f64, lea ff, lea tt, scale1, unscale, movz, zero i8, unzx i8);
 anx let addresses = (

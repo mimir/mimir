@@ -1,13 +1,12 @@
-// REQUIRES: x86_64-linux
-// RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s %asmdefs
+// RUN: %if x86_64-linux %{ %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s %asmdefs %}
 // RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
 // RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
 // RUN: %t.ll.exe ; test $? -eq 31
-// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
-// RUN: clang %t.s -o %t.x86
-// RUN: %t.x86 ; test $? -eq 31
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 31 %}
 
-// `mach.legalize` packs an array of integers little-endian into the integer it is cast to, which keeps its low bytes; a float's bits move through `movd`/`movq`.
+// `mach.legalize` packs an array of integers little-endian into the integer it is cast to, which keeps its low bytes; a float's bits move through `movd`/`movq` on x86 and `fmov` on arm.
 plugin core;
 plugin math;
 plugin mem;

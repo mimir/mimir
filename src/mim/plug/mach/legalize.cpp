@@ -18,6 +18,50 @@ namespace {
 
 u64 total(fe::View<u64> cs) { return std::ranges::fold_left(cs, u64(0), std::plus<>()); }
 
+/// `a / d == (a * m) >> (bits + s)` for every `a` below `2^k` (Granlund–Montgomery); `m` may need `bits + 1` bits.
+struct UMagic {
+    nat_t m;
+    u64 s;
+};
+
+UMagic umagic(u64 bits, u64 d, u64 k) {
+    for (u64 s = 0;; ++s) {
+        auto p = nat_t(1) << (bits + s);
+        auto m = (p + d - 1) / d;
+        if ((m * d - p) * ((nat_t(1) << k) - 1) < p) return {m, s};
+    }
+}
+
+/// The signed magic number `m`, as `bits` bits, and shift `s` of the divisor @p d (Hacker's Delight, 10–1).
+struct SMagic {
+    u64 m, s;
+};
+
+SMagic smagic(u64 bits, u64 d) {
+    auto mask = bits == 64 ? ~u64(0) : (u64(1) << bits) - 1;
+    auto top  = u64(1) << (bits - 1);
+    auto neg  = (d & top) != 0;
+    auto ad   = neg ? (0 - d) & mask : d;
+    auto t    = top + (neg ? 1 : 0);
+    auto anc  = t - 1 - t % ad;
+    auto p    = bits - 1;
+    auto q1 = top / anc, r1 = top - q1 * anc;
+    auto q2 = top / ad, r2 = top - q2 * ad;
+    auto twice = [&](u64& q, u64& r, u64 n) {
+        q = 2 * q & mask, r = 2 * r & mask;
+        if (r >= n) q = (q + 1) & mask, r = (r - n) & mask;
+    };
+    u64 delta;
+    do {
+        ++p;
+        twice(q1, r1, anc);
+        twice(q2, r2, ad);
+        delta = ad - r2;
+    } while (q1 < delta || (q1 == delta && r1 == 0));
+    auto m = (q2 + 1) & mask;
+    return {neg ? (0 - m) & mask : m, p - bits};
+}
+
 core::icmp unsigned_cmp(core::ncmp id) {
     switch (id) {
         case core::ncmp::e: return core::icmp::e;
@@ -378,7 +422,7 @@ const Def* Legalize::mulrem(const App* mr) {
     auto d      = Lit::isa<u64>(mr->decurry()->arg());
     auto [a, b] = mr->args<2>([this](const Def* x) { return core::zext(new_world(), rewrite(x)); });
     if (!d || *d == 0) mr->blame("native backend: `core.mulrem` needs a literal, non-zero modulus").bail();
-    auto rem = [&](const Def* x) { return w.call(core::divnz::urem, Defs{x, w.lit_i64(*d)}); };
+    auto rem = [&](const Def* x) { return guard_div(core::divnz::urem, x, w.lit_i64(*d)); };
     auto res = [&](const Def* x) { return w.call(core::conv::u, core::Mode::nuw, rewrite(Idx::isa(mr->type())), x); };
 
     // Operands below 2^32 multiply without overflow.
@@ -432,7 +476,80 @@ const Def* Legalize::bitcast(const Def* type, const Def* x) {
 }
 
 const Def* Legalize::guard_div(core::divnz id, const Def* a, const Def* b) {
+    if (auto d = Lit::isa<u64>(b); d && target_) return div_const(id, a, *d);
     return guards_div(b) ? core::guard_div(new_world(), id, a, b) : new_world().call(id, Defs{a, b});
+}
+
+const Def* Legalize::div_const(core::divnz id, const Def* a, u64 d) {
+    auto& w    = new_world();
+    auto type  = a->type();
+    auto b     = w.lit(type, d);
+    auto plain = w.call(id, Defs{a, b});
+    auto bits  = Idx::size2bitwidth(Idx::isa(type));
+    if (!Axm::isa<core::divnz>(plain) || (bits != 8 && bits != 16 && bits != 32 && bits != 64)) return plain;
+
+    auto sign = id == core::divnz::sdiv || id == core::divnz::srem;
+    if (!sign && std::has_single_bit(d)) return plain;
+    auto top   = u64(1) << (bits - 1);
+    auto neg_d = sign && (d & top) != 0;
+    auto sd    = neg_d ? (bits == 64 ? 0 - d : (u64(1) << bits) - d) : d;
+    auto size  = w.lit_nat(Idx::bitwidth2size(bits));
+    auto lit   = [&](u64 x) { return w.lit_i64(x); };
+    auto wrap  = [&](core::wrap op, const Def* x, const Def* y) { return w.call(op, core::Mode::none, Defs{x, y}); };
+    auto shr = [&](core::shr op, const Def* x, u64 n) { return n == 0 ? x : w.call(op, Defs{x, w.lit(x->type(), n)}); };
+    auto trunc = [&](const Def* x) { return bits == 64 ? x : w.call(core::conv::u, core::Mode::none, size, x); };
+
+    const Def* q = nullptr;
+    if (!sign && d > top) {
+        q = w.select(w.call(core::icmp::uge, Defs{a, b}), w.lit(type, 1), w.lit(type, 0));
+    } else if (!sign) {
+        // Below 64 bits, the product fits an `I64` but for a 32-bit `m` of 33 bits.
+        auto x      = bits == 64 ? a : core::zext(w, a);
+        auto [m, s] = umagic(bits, d, bits);
+        auto big    = (m >> bits) != 0;
+        if (big && bits >= 32 && d % 2 == 0) {
+            auto z = u64(std::countr_zero(d));
+            x      = shr(core::shr::l, x, z);
+            auto r = umagic(bits, d >> z, bits - z);
+            m = r.m, s = r.s, big = (m >> bits) != 0;
+        }
+        auto mulh = [&](const Def* x, u64 m) {
+            if (bits == 64) return w.call(mulh::u, Defs{x, lit(m)});
+            return shr(core::shr::l, wrap(core::wrap::mul, x, lit(m)), bits);
+        };
+        if (!big || bits <= 16)
+            q = bits == 64 ? shr(core::shr::l, mulh(x, u64(m)), s)
+                           : shr(core::shr::l, wrap(core::wrap::mul, x, lit(u64(m))), bits + s);
+        else {
+            auto t = mulh(x, u64(m - (nat_t(1) << bits)));
+            q = shr(core::shr::l, wrap(core::wrap::add, shr(core::shr::l, wrap(core::wrap::sub, x, t), 1), t), s - 1);
+        }
+        q = trunc(q);
+    } else if (std::has_single_bit(sd)) {
+        auto k    = u64(std::countr_zero(sd));
+        auto bias = shr(core::shr::l, shr(core::shr::a, a, bits - 1), bits - k);
+        q         = shr(core::shr::a, wrap(core::wrap::add, a, bias), k);
+        if (neg_d) q = wrap(core::wrap::sub, w.lit(type, 0), q);
+    } else {
+        auto [m, s] = smagic(bits, d);
+        auto neg_m  = (m & top) != 0;
+        auto fix    = neg_d != neg_m;
+        auto adjust = [&](const Def* h, const Def* x) { return wrap(neg_d ? core::wrap::sub : core::wrap::add, h, x); };
+        if (bits == 64) {
+            q = w.call(mulh::s, Defs{a, lit(m)});
+            if (fix) q = adjust(q, a);
+            q = shr(core::shr::a, q, s);
+        } else {
+            auto x    = w.call(core::conv::s, core::Mode::none, w.lit_i64(), a);
+            auto mx   = u64(int64_t(m << (64 - bits)) >> (64 - bits));
+            auto prod = wrap(core::wrap::mul, x, lit(mx));
+            q         = fix ? shr(core::shr::a, adjust(shr(core::shr::a, prod, bits), x), s)
+                            : shr(core::shr::a, prod, bits + s);
+        }
+        q = trunc(wrap(core::wrap::add, q, shr(core::shr::l, q, 63)));
+    }
+    if (id == core::divnz::udiv || id == core::divnz::sdiv) return q;
+    return wrap(core::wrap::sub, a, wrap(core::wrap::mul, q, b));
 }
 
 const Def* Legalize::select_tree(DefVec level, const Def* i) {
@@ -863,7 +980,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         auto [a, b] = nat->args<2>([this](const Def* def) { return val(def); });
         // `Nat` divides by zero into `0` and its remainder into `a`, which a backend whose division yields that folds.
         auto div = [&](core::divnz op, const Def* by0) -> const Def* {
-            if (auto lb = Lit::isa(b)) return *lb == 0 ? by0 : w.call(op, Defs{a, b});
+            if (auto lb = Lit::isa(b)) return *lb == 0 ? by0 : guard_div(op, a, b);
             return w.select(w.call(core::icmp::e, Defs{b, w.lit_i64(0)}), by0, guard_div(op, a, b));
         };
         switch (nat.id()) {

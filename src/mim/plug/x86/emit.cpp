@@ -319,7 +319,8 @@ void Emitter::mov_imm(Reg dst, const Def* lit) {
     }
     // `xorl` clobbers the flags, so only use it while none are pending.
     if (l == 0 && flags_clobbered()) return print(opcode(Annex::Base<xor_>, "rr", 32), {dst.num, dst.num, dst.num});
-    if (w < 64) return print(opcode(Annex::Base<mov>, "ri", 32), {dst.num, std::format("${}", l)});
+    // A 32-bit `mov` zero-extends, which is shorter than a 64-bit one.
+    if (w < 64 || l <= UINT32_MAX) return print(opcode(Annex::Base<mov>, "ri", 32), {dst.num, std::format("${}", l)});
     auto s = std::bit_cast<int64_t>(l);
     print(opcode(Annex::Base<mov>, s < INT32_MIN || s > INT32_MAX ? "ri64" : "ri", 64),
           {dst.num, std::format("${}", s)});
@@ -491,7 +492,11 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         binary();
     else if (id == Annex::Base<div> || id == Annex::Base<idiv>)
         divide();
-    else if (id == Annex::Base<shl> || id == Annex::Base<shr> || id == Annex::Base<sar>)
+    else if (id == Annex::Base<wmul> || id == Annex::Base<iwmul>) {
+        auto [a, b] = x->projs<2>();
+        assert(use_reg(a) == encoding(reg::rax));
+        print(opcode(id, "rr", width(a->type())), {use_reg(b)});
+    } else if (id == Annex::Base<shl> || id == Annex::Base<shr> || id == Annex::Base<sar>)
         shift();
     else if (id == Annex::Base<movzx> || id == Annex::Base<movsx>)
         extend();
