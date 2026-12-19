@@ -59,7 +59,6 @@ case "$(uname -m)" in
 esac
 
 case "${1:-}" in
-    -h | --help) usage ;;
     list) sed -n '/^workloads/,/^$/p' "$0" | sed -n 's/^  \([a-z][a-z_0-9]*\) .*/\1/p'; exit 0 ;;
 esac
 workloads=()
@@ -211,9 +210,7 @@ wrapper() {
         i) ty=int ;;
         *) echo "backend_ab: return type '$ret' of '$1' is none of p, f, i" >&2; exit 1 ;;
     esac
-    params="$(for ((i = 0; i < n; ++i)); do printf '%svoid* a%d' "$( ((i)) && echo ', ')" "$i"; done)"
-    args="$(for ((i = 0; i < n; ++i)); do printf '%sa[%d]' "$( ((i)) && echo ', ')" "$i"; done)"
-    names="$(for ((i = 0; i < n; ++i)); do printf '%sa%d' "$( ((i)) && echo ', ')" "$i"; done)"
+    params="$(join 'void* a%d' "$n")" args="$(join 'a[%d]' "$n")" names="$(join 'a%d' "$n")"
     echo '#include <stdlib.h>'
     echo "$ty __real_$f($params);"
     if [[ $ret == p ]]; then
@@ -239,6 +236,12 @@ link() {
     fi
     "${cxx[@]}" "${drv[@]}" "$dir/$v.o" "$dir/wrap.o" "$shim" "${wrap[@]}" -lm -o "$dir/$v"
 }
+
+# Prints FMT for 0 to $2 - 1, separated by commas.
+join() { for ((i = 0; i < $2; ++i)); do printf "%s$1" "$( ((i)) && echo ', ')" "$i"; done; }
+
+col() { awk -v k="$2" '{ print $k }' "$dir/$1.runs" | median; }
+text() { size -A "$dir/$1.o" | awk '$1 == ".text" { print $2 }'; }
 
 median() { sort -g | awk '{ a[NR] = $1 } END { print (NR % 2 ? a[(NR + 1) / 2] : (a[NR / 2] + a[NR / 2 + 1]) / 2) }'; }
 
@@ -268,24 +271,22 @@ for w in "${workloads[@]}"; do
     for v in native llc; do link "$dir" "$v"; done
 
     for v in native llc; do : >"$dir/$v.runs"; done
+    declare -A code
     for _ in $(seq "$procs"); do
         for v in native llc; do
-            code=0
+            code[$v]=0
             BENCH_OUT="$dir/$v.runs" BENCH_SECS="$secs" taskset -c "$cpu" "$dir/$v" "${run_args[@]}" >"$dir/$v.out" 2>&1 \
-                || code=$?
-            ((code == 125)) && { cat "$dir/$v.out" >&2; exit 1; }
-            echo "$code" >"$dir/$v.code"
+                || code[$v]=$?
+            ((code[$v] == 125)) && { cat "$dir/$v.out" >&2; exit 1; }
         done
-        if ! cmp -s "$dir/native.code" "$dir/llc.code"; then
-            echo "backend_ab: $name: native exits with $(<"$dir/native.code"), llc with $(<"$dir/llc.code")" >&2
+        if ((code[native] != code[llc])); then
+            echo "backend_ab: $name: native exits with ${code[native]}, llc with ${code[llc]}" >&2
             exit 1
         fi
     done
 
-    col() { awk -v k="$2" '{ print $k }' "$dir/$1.runs" | median; }
     spread="$(awk '{ lo = (NR == 1 || $1 < lo) ? $1 : lo; hi = ($1 > hi) ? $1 : hi } END { print 100 * (hi - lo) / lo }' \
         "$dir/native.runs")"
-    text() { size -A "$dir/$1.o" | awk '$1 == ".text" { print $2 }'; }
     cn="$(col native 1)" cl="$(col llc 1)"
     printf '%-12s %14.1f %14.1f %7.2f %8.1f %14.1f %14.1f %9.2f %9.2f %7s %7s\n' "$name" "$cn" "$cl" \
         "$(awk -v n="$cn" -v l="$cl" 'BEGIN { print n / l }')" "$spread" "$(col native 2)" "$(col llc 2)" \

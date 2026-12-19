@@ -1,7 +1,5 @@
 #include "mim/plug/mach/schedule.h"
 
-#include <fe/bitset.h>
-
 namespace mim::plug::mach {
 
 void Schedule::place(Lam* curr, const Def* def) {
@@ -10,7 +8,7 @@ void Schedule::place(Lam* curr, const Def* def) {
     auto insn  = is_insn(def);
     auto remat = is_remat(def);
     auto local = sets_flags(def);
-    if (!remat && !(insn && !local ? placed_ : visited_[curr]).emplace(def).second) return;
+    if (!remat && !home(curr, def).emplace(def).second) return;
     if (remat && !target_.is_cond(def->as<App>()) && recent(curr, def)) return;
     if (target_.is_mem(def)) mems_[scheduler_->early(def)->mut()->as<Lam>()].emplace_back(def);
     if (auto node = insn && !remat && !local ? scheduler_->smart(curr, def) : nullptr) curr = node->mut()->as<Lam>();
@@ -27,22 +25,25 @@ void Schedule::place(Lam* curr, const Def* def) {
 }
 
 DefVec Schedule::terminator_ops(Lam* curr, const App* app) {
-    auto arg  = app->arg();
-    auto args = arg->isa<Tuple>() ? DefVec(arg->ops().begin(), arg->ops().end()) : DefVec{arg};
-    auto n    = args.size();
-    auto memo = DefMap<size_t>();
-    auto need = fe::Vector<size_t>(n, [&](size_t j) { return this->need(curr, args[j], memo); });
+    auto arg   = app->arg();
+    auto args  = arg->isa<Tuple>() ? DefVec(arg->ops().begin(), arg->ops().end()) : DefVec{arg};
+    auto n     = args.size();
+    auto memo  = DefMap<size_t>();
+    auto needs = fe::Vector<size_t>(n, [&](size_t j) { return need(curr, args[j], memo); });
 
     // `before[j]` lists the arguments that have to go before the `j`th.
     auto before = fe::Vector<fe::Vector<size_t>>(n);
-    if (auto callee = app->callee()->isa_mut<Lam>(); callee && n > 1 && callee->num_vars() == n)
-        for (size_t j = 0; j != n; ++j) {
-            auto var  = callee->var(n, j);
-            auto seen = DefSet();
-            if (target_.is_mem(var) || !reads(curr, args[j], var, seen)) continue;
-            for (size_t k = 0; k != n; ++k)
-                if (k != j && reads(curr, args[k], var, seen = DefSet())) before[j].emplace_back(k);
-        }
+    if (auto callee = app->callee()->isa_mut<Lam>(); callee && n > 1 && callee->num_vars() == n) {
+        auto vars = DefMap<size_t>();
+        for (size_t j = 0; j != n; ++j)
+            if (auto var = callee->var(n, j); !target_.is_mem(var)) vars.emplace(var, j);
+        auto seen = DefMap<fe::Bitset>();
+        auto rs   = fe::Vector<fe::Bitset>(n, [&](size_t k) { return reads(curr, args[k], vars, seen); });
+        for (size_t j = 0; j != n; ++j)
+            if (rs[j][j])
+                for (size_t k = 0; k != n; ++k)
+                    if (k != j && rs[k][j]) before[j].emplace_back(k);
+    }
 
     auto ops  = DefVec();
     auto done = fe::Bitset();
@@ -51,7 +52,7 @@ DefVec Schedule::terminator_ops(Lam* curr, const App* app) {
     auto pick = [&](bool all) {
         auto best = n;
         for (size_t j = 0; j != n; ++j)
-            if (!done[j] && (all || free(j)) && (best == n || need[j] > need[best])) best = j;
+            if (!done[j] && (all || free(j)) && (best == n || needs[j] > needs[best])) best = j;
         return best;
     };
     while (ops.size() != n) {
@@ -83,10 +84,17 @@ size_t Schedule::need(Lam* curr, const Def* def, DefMap<size_t>& memo) {
     return memo[def] = res;
 }
 
-bool Schedule::reads(Lam* curr, const Def* def, const Def* var, DefSet& seen) {
-    if (def == var) return true;
-    if (def->isa_mut() || placed(curr, def) || !seen.emplace(def).second) return false;
-    return std::ranges::any_of(def->ops(), [&](const Def* op) { return reads(curr, op, var, seen); });
+fe::Bitset Schedule::reads(Lam* curr, const Def* def, const DefMap<size_t>& vars, DefMap<fe::Bitset>& memo) {
+    auto res = fe::Bitset();
+    if (auto i = vars.find(def); i != vars.end()) {
+        res[i->second] = true;
+        return res;
+    }
+    if (def->isa_mut() || placed(curr, def)) return res;
+    if (auto i = memo.find(def); i != memo.end()) return i->second;
+    for (auto op : def->ops())
+        res |= reads(curr, op, vars, memo);
+    return memo[def] = res;
 }
 
 void Schedule::start() {

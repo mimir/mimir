@@ -30,20 +30,22 @@ inline const Def* at(const Def* p, u64 off) {
     return off == 0 ? p : w.call(core::wrap::add, core::Mode::none, Defs{p, w.lit_i64(off)});
 }
 
-/// Appends the scalars of @p val and the vectors of @p target that are no tuple of their lanes to @p res, each at its
-/// offset from @p off.
+/// Appends the scalars of @p val and the vectors of @p target that are no tuple of their lanes to @p res.
+/// Each goes at its offset from @p off.
 inline void leaves(const Target* target, const Def* val, u64 off, fe::Vector<std::pair<u64, const Def*>>& res) {
     auto type = val->type();
-    if ((target && target->is_vec(type) && !val->isa<Tuple>() && !val->isa<Pack>()) || !is_aggregate(type))
-        return res.emplace_back(off, val), void();
-    auto n = Lit::as(type->arity());
-    auto l = core::layout(type->projs());
-    for (size_t i = 0; i != n; ++i)
-        leaves(target, val->proj(n, i), off + l->offsets[i], res);
+    if ((target && target->is_vec(type) && !val->isa<Tuple>() && !val->isa<Pack>()) || !is_aggregate(type)) {
+        res.emplace_back(off, val);
+    } else {
+        auto n = Lit::as(type->arity());
+        auto l = core::layout(type->projs());
+        for (size_t i = 0; i != n; ++i)
+            leaves(target, val->proj(n, i), off + l->offsets[i], res);
+    }
 }
 
-/// Stores @p val to @p p after @p m by its leaves(), but each 16 bytes of it that hold only literals, at least two, as
-/// one vector of @p target from the pool.
+/// Stores @p val to @p p after @p m by its leaves().
+/// But each 16 bytes of it that hold only literals, at least two, go as one vector of @p target from the pool.
 inline const Def* store_leaves(const Target* target, const Def* m, const Def* p, const Def* val) {
     constexpr u64 Chunk = 16;
     auto& w             = val->world();
@@ -56,10 +58,10 @@ inline const Def* store_leaves(const Target* target, const Def* m, const Def* p,
     auto lits   = fe::Vector<size_t>(chunks, 0);
     auto other  = fe::Bitset();
     for (auto [off, leaf] : ls) {
-        auto size = trait(core::trait::size, leaf->type());
-        auto c    = off / Chunk;
-        auto l    = Lit::isa(leaf);
+        auto c = off / Chunk;
         if (c >= chunks) continue;
+        auto size = trait(core::trait::size, leaf->type());
+        auto l    = Lit::isa(leaf);
         if ((off + size - 1) / Chunk != c || !l || size > 8) {
             for (auto d = c; d != chunks && d * Chunk < off + size; ++d)
                 other[d] = true;

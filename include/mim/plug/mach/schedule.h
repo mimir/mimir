@@ -1,5 +1,9 @@
 #pragma once
 
+#include <utility>
+
+#include <fe/bitset.h>
+
 #include <mim/phase.h>
 #include <mim/schedule.h>
 
@@ -43,25 +47,22 @@ private:
     /// Its arguments go by their Sethi–Ullman number, but one that is the next value of a parameter of the callee goes
     /// after the others that read that parameter, so that both need not live at once.
     DefVec terminator_ops(Lam* curr, const App* app);
+    /// The set that records @p def once placed: a closed instruction is placed once, anything else per continuation.
+    DefSet& home(Lam* curr, const Def* def) { return is_insn(def) && !sets_flags(def) ? placed_ : visited_[curr]; }
     /// Is @p def placed in @p curr already?
-    bool placed(Lam* curr, const Def* def) {
-        return is_insn(def) && !is_remat(def) && !sets_flags(def) ? placed_.contains(def)
-                                                                  : visited_[curr].contains(def);
-    }
+    bool placed(Lam* curr, const Def* def) { return !is_remat(def) && home(curr, def).contains(def); }
     /// Was the rematerialized @p def used in @p curr so few instructions ago that the use at hand may share its copy?
     /// Records this use either way.
     bool recent(Lam* curr, const Def* def) {
         constexpr size_t Reuse = 3;
         auto now               = insns_[curr].size();
         auto [i, fresh]        = last_use_[curr].emplace(def, now);
-        auto prev              = i->second;
-        i->second              = now;
-        return !fresh && now - prev <= Reuse;
+        return !fresh && now - std::exchange(i->second, now) <= Reuse;
     }
     /// The Sethi–Ullman number of @p def: how many registers placing it in @p curr needs at once.
     size_t need(Lam* curr, const Def* def, DefMap<size_t>& memo);
-    /// Does placing @p def in @p curr read @p var?
-    bool reads(Lam* curr, const Def* def, const Def* var, DefSet& seen);
+    /// The indices in @p vars of those that placing @p def in @p curr reads.
+    fe::Bitset reads(Lam* curr, const Def* def, const DefMap<size_t>& vars, DefMap<fe::Bitset>& memo);
 
     /// A condition is one too, except where a branch tests it (see Target::is_cond).
     bool is_insn(const Def* def) const {

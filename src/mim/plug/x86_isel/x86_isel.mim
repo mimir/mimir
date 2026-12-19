@@ -157,7 +157,6 @@ pub mod facts
         (x86.div,  "rr", ("", "XOR32rr+DIV16r",  "XOR32rr+DIV32r",  "XOR32rr+DIV64r")),
         (x86.idiv, "rr", ("", "CWD+IDIV16r",     "CDQ+IDIV32r",     "CQO+IDIV64r")),
         (x86.div,  "rr32", ("", "", "", "MOV64rr+OR64rr+SHR64ri+JCC_1+DIV32r+JMP_1")),
-        (x86.idiv, "rr32", ("", "", "", "MOV64rr+OR64rr+SHR64ri+JCC_1+DIV32r+JMP_1")),
         (x86.wmul,  "rr", ("", "MUL16r",  "MUL32r",  "MUL64r")),
         (x86.iwmul, "rr", ("", "IMUL16r", "IMUL32r", "IMUL64r")),
         (x86.shl,  "rr", ("SHL32rCL", "SHL32rCL", "SHL32rCL", "SHL64rCL")),
@@ -1115,8 +1114,8 @@ rule s2f_sx (s: Nat) {pe: «2; Nat»} (x: Idx s):          math.conv.s2f pe x  =
 rule u2f_zx (s: Nat) {pe: «2; Nat»} (x: Idx s):          math.conv.u2f pe x  => x86.i2f i32 pe (mach.zext i32 (zx x));
 rule f2i_tr (s: Nat) {pe: «2; Nat»} (x: math.F pe):      math.conv.f2s s x   => mach.view (Idx s) (x86.f2i pe i32 x);
 rule f2u_tr (s: Nat) {pe: «2; Nat»} (x: math.F pe):      math.conv.f2u s x   => mach.view (Idx s) (x86.f2i pe i32 x);
-rule fbits (n: Nat, pe: «2; Nat», s: Nat) (x: math.F pe): core.bitcast (Idx s) x  => mach.view (Idx s) (x86.vlane0 (mach.view «n; Idx s» x));
-rule bitsf (n: Nat, pe: «2; Nat», s: Nat) (x: Idx s):     core.bitcast (math.F pe) x => mach.view (math.F pe) (x86.vmovd n x);
+rule fbits (pe: «2; Nat», s: Nat) (x: math.F pe): core.bitcast (Idx s) x    => mach.view (Idx s) (x86.vlane0 (mach.view «4; Idx s» x));
+rule bitsf (pe: «2; Nat», s: Nat) (x: Idx s):     core.bitcast (math.F pe) x => mach.view (math.F pe) (x86.vmovd 4 x);
 rule u2f64 {pe: «2; Nat»} (x: I64): math.conv.u2f pe x =>
     let T    = math.F pe;
     let neg  = x86.test (x, x);
@@ -1137,7 +1136,7 @@ anx let fconversions = (
     s2f i32, s2f i64, s2f_sx i8, s2f_sx i16, u2f i32, u2f_zx i8, u2f_zx i16, u2f64,
     f2s i32, f2s i64, f2u i32, f2i_tr i8, f2i_tr i16, f2u_tr i8, f2u_tr i16, f2u64 (math.f32, 9223372036854775808.0:math.F32), f2u64 (math.f64, 9223372036854775808.0:math.F64),
     f2f (math.f32, math.f64), f2f (math.f64, math.f32),
-    fbits (4, math.f32, i32), fbits (4, math.f64, i64), bitsf (4, math.f32, i32), bitsf (4, math.f64, i64),
+    fbits (math.f32, i32), fbits (math.f64, i64), bitsf (math.f32, i32), bitsf (math.f64, i64),
     s2f_rm i32, s2f_rm i64,
     f2s_rm i32, f2s_rm i64, f2u_rm i32,
     f2f_rm (math.f32, math.f64), f2f_rm (math.f64, math.f32));

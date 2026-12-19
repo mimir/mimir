@@ -18,6 +18,12 @@ namespace {
 
 u64 total(fe::View<u64> cs) { return std::ranges::fold_left(cs, u64(0), std::plus<>()); }
 
+/// The bit width of an integer or float @p t, else 0.
+u64 scalar_bits(const Def* t) {
+    if (auto s = Idx::isa(t)) return Idx::size2bitwidth(s);
+    return math::isa_f(t).value_or(0);
+}
+
 /// `a / d == (a * m) >> (bits + s)` for every `a` below `2^k` (Granlund–Montgomery); `m` may need `bits + 1` bits.
 struct UMagic {
     nat_t m;
@@ -32,19 +38,16 @@ UMagic umagic(u64 bits, u64 d, u64 k) {
     }
 }
 
-/// The signed magic number `m`, as `bits` bits, and shift `s` of the divisor @p d (Hacker's Delight, 10–1).
+/// The signed magic number `m`, as `bits` bits, and shift `s` of the divisor `±ad` (Hacker's Delight, 10–1).
 struct SMagic {
     u64 m, s;
 };
 
-SMagic smagic(u64 bits, u64 d) {
-    auto mask = bits == 64 ? ~u64(0) : (u64(1) << bits) - 1;
-    auto top  = u64(1) << (bits - 1);
-    auto neg  = (d & top) != 0;
-    auto ad   = neg ? (0 - d) & mask : d;
-    auto t    = top + (neg ? 1 : 0);
-    auto anc  = t - 1 - t % ad;
-    auto p    = bits - 1;
+SMagic smagic(u64 bits, u64 mask, u64 ad, bool neg) {
+    auto top = u64(1) << (bits - 1);
+    auto t   = top + (neg ? 1 : 0);
+    auto anc = t - 1 - t % ad;
+    auto p   = bits - 1;
     auto q1 = top / anc, r1 = top - q1 * anc;
     auto q2 = top / ad, r2 = top - q2 * ad;
     auto twice = [&](u64& q, u64& r, u64 n) {
@@ -446,18 +449,14 @@ const Def* Legalize::mulrem(const App* mr) {
 }
 
 const Def* Legalize::bitcast(const Def* type, const Def* x) {
-    auto& w    = new_world();
-    auto width = [](const Def* t) -> u64 {
-        if (auto s = Idx::isa(t)) return Idx::size2bitwidth(s);
-        return math::isa_f(t).value_or(0);
-    };
-    auto dst = width(type);
+    auto& w  = new_world();
+    auto dst = scalar_bits(type);
     if (!target_ || dst == 0 || dst > 64) return nullptr;
     auto resize = [&](const Def* i) {
         auto res = w.call(core::conv::u, core::Mode::none, w.lit_nat(Idx::bitwidth2size(dst)), i);
         return math::isa_f(type) ? w.call<core::bitcast>(type, res) : res;
     };
-    if (auto src = width(x->type())) {
+    if (auto src = scalar_bits(x->type())) {
         if (src == dst) return nullptr;
         return resize(math::isa_f(x->type()) ? w.call<core::bitcast>(w.type_int(src), x) : x);
     }
@@ -490,12 +489,11 @@ const Def* Legalize::div_const(core::divnz id, const Def* a, u64 d) {
 
     auto sign = id == core::divnz::sdiv || id == core::divnz::srem;
     if (!sign && std::has_single_bit(d)) return plain;
+    auto mask  = bits == 64 ? ~u64(0) : (u64(1) << bits) - 1;
     auto top   = u64(1) << (bits - 1);
     auto neg_d = sign && (d & top) != 0;
-    auto sd    = neg_d ? (bits == 64 ? 0 - d : (u64(1) << bits) - d) : d;
+    auto sd    = neg_d ? (0 - d) & mask : d;
     auto size  = w.lit_nat(Idx::bitwidth2size(bits));
-    auto lit   = [&](u64 x) { return w.lit_i64(x); };
-    auto wrap  = [&](core::wrap op, const Def* x, const Def* y) { return w.call(op, core::Mode::none, Defs{x, y}); };
     auto shr = [&](core::shr op, const Def* x, u64 n) { return n == 0 ? x : w.call(op, Defs{x, w.lit(x->type(), n)}); };
     auto trunc = [&](const Def* x) { return bits == 64 ? x : w.call(core::conv::u, core::Mode::none, size, x); };
 
@@ -514,44 +512,45 @@ const Def* Legalize::div_const(core::divnz id, const Def* a, u64 d) {
             m = r.m, s = r.s, big = (m >> bits) != 0;
         }
         auto mulh = [&](const Def* x, u64 m) {
-            if (bits == 64) return w.call(mulh::u, Defs{x, lit(m)});
-            return shr(core::shr::l, wrap(core::wrap::mul, x, lit(m)), bits);
+            if (bits == 64) return w.call(mulh::u, Defs{x, w.lit_i64(m)});
+            return shr(core::shr::l, core::op(core::wrap::mul, x, w.lit_i64(m)), bits);
         };
         if (!big || bits <= 16)
-            q = bits == 64 ? shr(core::shr::l, mulh(x, u64(m)), s)
-                           : shr(core::shr::l, wrap(core::wrap::mul, x, lit(u64(m))), bits + s);
+            q = trunc(bits == 64 ? shr(core::shr::l, mulh(x, u64(m)), s)
+                                 : shr(core::shr::l, core::op(core::wrap::mul, x, w.lit_i64(u64(m))), bits + s));
         else {
             // `t <= x`, so the fixup does not overflow at the width of `a`.
             auto t = trunc(mulh(x, u64(m - (nat_t(1) << bits))));
             x      = trunc(x);
-            q = shr(core::shr::l, wrap(core::wrap::add, shr(core::shr::l, wrap(core::wrap::sub, x, t), 1), t), s - 1);
+            q = shr(core::shr::l, core::op(core::wrap::add, shr(core::shr::l, core::op(core::wrap::sub, x, t), 1), t),
+                    s - 1);
         }
-        if (q->type() != type) q = trunc(q);
     } else if (std::has_single_bit(sd)) {
         auto k    = u64(std::countr_zero(sd));
         auto bias = shr(core::shr::l, shr(core::shr::a, a, bits - 1), bits - k);
-        q         = shr(core::shr::a, wrap(core::wrap::add, a, bias), k);
-        if (neg_d) q = wrap(core::wrap::sub, w.lit(type, 0), q);
+        q         = shr(core::shr::a, core::op(core::wrap::add, a, bias), k);
+        if (neg_d) q = core::op(core::wrap::sub, w.lit(type, 0), q);
     } else {
-        auto [m, s] = smagic(bits, d);
+        auto [m, s] = smagic(bits, mask, sd, neg_d);
         auto neg_m  = (m & top) != 0;
         auto fix    = neg_d != neg_m;
-        auto adjust = [&](const Def* h, const Def* x) { return wrap(neg_d ? core::wrap::sub : core::wrap::add, h, x); };
+        auto adjust
+            = [&](const Def* h, const Def* x) { return core::op(neg_d ? core::wrap::sub : core::wrap::add, h, x); };
         if (bits == 64) {
-            q = w.call(mulh::s, Defs{a, lit(m)});
+            q = w.call(mulh::s, Defs{a, w.lit_i64(m)});
             if (fix) q = adjust(q, a);
             q = shr(core::shr::a, q, s);
         } else {
             auto x    = w.call(core::conv::s, core::Mode::none, w.lit_i64(), a);
             auto mx   = u64(int64_t(m << (64 - bits)) >> (64 - bits));
-            auto prod = wrap(core::wrap::mul, x, lit(mx));
+            auto prod = core::op(core::wrap::mul, x, w.lit_i64(mx));
             q         = fix ? shr(core::shr::a, adjust(shr(core::shr::a, prod, bits), x), s)
                             : shr(core::shr::a, prod, bits + s);
         }
-        q = trunc(wrap(core::wrap::add, q, shr(core::shr::l, q, 63)));
+        q = trunc(core::op(core::wrap::add, q, shr(core::shr::l, q, 63)));
     }
     if (id == core::divnz::udiv || id == core::divnz::sdiv) return q;
-    return wrap(core::wrap::sub, a, wrap(core::wrap::mul, q, b));
+    return core::op(core::wrap::sub, a, core::op(core::wrap::mul, q, b));
 }
 
 const Def* Legalize::select_tree(DefVec level, const Def* i) {
@@ -677,30 +676,24 @@ const Def* Legalize::rewrite_imm_Insert(const Insert* ins) {
     // Isel builds a vector from its lanes but has no insert.
     if (!cs && target_ && target_->is_vec(type) && num_lanes(type) > 1)
         cs = fe::Vector<u64>{Lit::as<u64>(type->arity())};
-    auto& w = new_world();
-    if (!cs) {
-        // Nor into an array of scalars at a dynamic index, whose lanes select.
-        auto arr = type->isa_imm<Arr>();
-        auto n   = arr ? Lit::isa<u64>(arr->arity()) : std::nullopt;
-        if (!target_ || !n || Lit::isa(ins->index()) || !(Idx::isa(arr->elem()) || math::isa_f(arr->elem())))
-            return RWPhase::rewrite_imm_Insert(ins);
-        auto t = rewrite(ins->tuple());
-        auto x = rewrite(ins->value());
-        auto i = core::zext(w, index(ins->index()));
-        return w.tuple(DefVec(*n, [&](size_t j) {
-            return w.extract(w.tuple({t->proj(*n, j), x}), w.call(core::icmp::e, Defs{i, w.lit_i64(j)}));
-        }));
-    }
+    // Nor into an array of scalars at a dynamic index, whose lanes select.
+    auto arr = type->isa_imm<Arr>();
+    if (!cs
+        && (!target_ || !arr || !Lit::isa(arr->arity()) || Lit::isa(ins->index())
+            || !(Idx::isa(arr->elem()) || math::isa_f(arr->elem()))))
+        return RWPhase::rewrite_imm_Insert(ins);
+    auto& w    = new_world();
     auto vec   = rewrite(ins->tuple());
     auto x     = rewrite(ins->value());
     auto l     = Lit::isa<u64>(ins->index());
     auto i     = l ? nullptr : core::zext(w, index(ins->index()));
-    auto n     = Lit::as<u64>(ins->tuple()->type()->arity());
+    auto n     = Lit::as<u64>(type->arity());
     auto lanes = DefVec(n, [&](size_t j) {
-        if (l) return j == *l ? x : lane(vec, n, *cs, j);
-        return w.extract(w.tuple({lane(vec, n, *cs, j), x}), w.call(core::icmp::e, Defs{i, w.lit_i64(j)}));
+        auto lj = cs ? lane(vec, n, *cs, j) : vec->proj(n, j);
+        if (l) return j == *l ? x : lj;
+        return w.select(w.call(core::icmp::e, Defs{i, w.lit_i64(j)}), x, lj);
     });
-    return group(w, lanes, *cs, vec);
+    return cs ? group(w, lanes, *cs, vec) : w.tuple(lanes);
 }
 
 const Def* Legalize::desat(const Def* blame, core::sat id, bool sign, const Def* x, const Def* y) {
@@ -1034,10 +1027,9 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         if (auto n = Lit::isa(u->arg()->arity())) {
             auto bits = u64(8);
             for (auto t : u->arg()->projs(*n)) {
-                auto rt = rewrite(t);
-                auto b  = Idx::isa(rt) ? Idx::size2bitwidth(Idx::isa(rt)) : math::isa_f(rt).value_or(0);
+                auto b = scalar_bits(rewrite(t));
                 if (b == 0 || b > 64) return RWPhase::rewrite_imm_App(app);
-                bits = std::max(bits, std::bit_ceil(b));
+                bits = std::max(bits, reg_width_bits(b));
             }
             return w.type_int(bits);
         }

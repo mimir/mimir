@@ -357,7 +357,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         // Like LLVM, divide operands that both fit 32 bits by the much faster `divl`; then `rdx` is zero already.
         auto done = std::string();
         if (w == 64) {
-            auto [mov_, or_, shr_, jcc, div32, jmp_] = opcodes<6>(id, "rr32", w);
+            auto [mov_, or_, shr_, jcc, div32, jmp_] = opcodes<6>(Annex::Base<div>, "rr32", w);
             auto slow                                = local("div");
             done                                     = local("div");
             print(*mov_, {rdx, rax});
