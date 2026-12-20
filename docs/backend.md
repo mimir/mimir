@@ -517,7 +517,7 @@ The condition flags (`EFLAGS` on x86, `NZCV` on AArch64) are a value like any ot
 `mach::Emitter` handles everything that is not an instruction, and `x86.emit`/`arm.emit` print the instructions:
 
 - **Blocks** are laid out by chasing each block's last jump, so a block falls through to its successor where possible.
-- **Jumps, calls, returns, and the entry are parallel copies**, which is where SSA destruction happens: spill slots first, then register moves in dependency order, breaking cycles with `xchg` (x86) or a scratch register (AArch64), then immediates.
+- **Jumps, calls, returns, and the entry are parallel copies**, which is where SSA destruction happens: spill slots first, then register moves in dependency order, breaking cycles through a scratch register (AArch64) or a free one, else with `xchg` (x86), then immediates.
   A call copies its arguments into the ABI registers or a known callee's parameter registers, and its return continuation's parameter out of the result register.
 - **The frame** holds the callee-saved registers in use, the spill slots, and the `mach.slot` areas, keeping the stack 16-byte aligned at calls.
   Spilled values that do not interfere share slots, and a vector of 16, 32, or 64 bytes gets a slot aligned to its size.
