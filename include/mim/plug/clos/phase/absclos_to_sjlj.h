@@ -18,12 +18,10 @@ private:
     void analyze_visit(const Def* def, DefSet& done) {
         if (auto i = done.insert(def); !i.second) return;
 
-        // if we find a captured return continuation annotation we store the binder
         if (auto ano = Axm::isa(anno::captured_ret, def)) {
             found_captured_ret_ = true;
             auto v              = ano->arg();
 
-            // get the var from the return continuation
             const Var* var = nullptr;
             if (auto ext = v->isa<Extract>())
                 var = ext->tuple()->isa<Var>();
@@ -35,10 +33,9 @@ private:
                     allocsites_.emplace(var->binder());
         }
 
-        // find the indices in environment parameters of procedures where captured return continuations are.
-        // this cannot get annotated inside the type of the procedure. thus we have to find it out here
+        // a procedure's type cannot carry anno::captured_ret, so its environment slots are recorded here
         else if (auto ano = Axm::isa(anno::absclos, def))
-            if (auto clos = ano->arg()->isa<App>()) { // if not self recursive call
+            if (auto clos = ano->arg()->isa<App>()) { // a self-recursive repack is no App
                 auto old_proc = clos->callee()->as_mut<Lam>();
                 auto old_env  = clos->arg();
 
@@ -53,7 +50,6 @@ private:
                 }
             }
 
-        // recursive graph traversal
         for (auto d : def->deps())
             analyze_visit(d, done);
     }
@@ -89,7 +85,7 @@ private:
 
         if (auto ano = Axm::isa(anno::absclos, app)) {
             auto clos = ano->arg()->isa<App>();
-            if (!clos) return RWPhase::rewrite_imm_App(app); // if procedure is self recursive call
+            if (!clos) return RWPhase::rewrite_imm_App(app); // self-recursive repack
             auto old_proc = clos->callee()->as_mut<Lam>();
             auto old_env  = clos->arg();
 

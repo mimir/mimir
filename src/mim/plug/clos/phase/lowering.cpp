@@ -13,10 +13,9 @@ const Def* Lowering::rewrite_procedure(Lam* old_proc) {
     auto k   = fvs.size();
     auto n   = k + r + 1 + (is_noreturn(old_arg->type()) ? 1 : 0); // lifted free vars, closure pointer, arguments
 
-    // create new procedure
     auto new_proc = w.mut_con(lifted_dom(fvs, old_arg->type()));
     new_proc->set(old_proc->dbg_key());
-    map(old_proc, new_proc); // we want this mapping to percist
+    map(old_proc, new_proc); // outlives this procedure's scope
 
     push();
     bind_old(old_proc->has_var());
@@ -57,9 +56,7 @@ const Def* Lowering::rewrite_procedure(Lam* old_proc) {
         if (!env_type) env_type = env_t;
         auto env_ptr = w.call<core::bitcast>(w.call<mem::Ptr0>(env_type), ptr);
 
-        // now load the environment.
-        // note that this is not dead code if the loaded values are not used, because we use the returned memory thing.
-        // this load could be skiped if the environment is not used inside the body.
+        // TODO: skip the load if the body does not use the environment
         auto [lm, lenv] = w.call<mem::load>(Defs{m, env_ptr})->projs<2>();
         m               = lm;
         env             = lenv;

@@ -28,7 +28,7 @@ inline const Def* closure_type(const Def* dom) {
 inline const Sigma* isa_closure_type(const Def* def) {
     auto env = def->world().annex<Env>();
 
-    // TODO: I should add more checks
+    // TODO: check op(0), too
     if (auto sigma = def->isa<Sigma>(); sigma && sigma->num_ops() == 2 && sigma->op(1) == env) return sigma;
 
     return nullptr;
@@ -50,7 +50,6 @@ inline const Def* closure_pack(const Def* procedure, const Def* environment, con
     auto& w = procedure->world();
     w.log().d("pack {} with {}", procedure, environment);
 
-    // check that the calling convention holds until here
     auto procedure_pi = procedure->type()->isa<Pi>();
     assert(procedure_pi && procedure_pi->num_doms() == 2 && "procedure domain should have arity 2");
     auto e   = procedure_pi->dom(2, 0)->proj(2, 1);
@@ -83,7 +82,7 @@ inline const Def* closure_pack(const Def* procedure, const Def* environment, con
 inline const Def* closure_apply(const Def* clos, const Def* arg) {
     auto& w = clos->world();
     assert(isa_closure_type(clos->type()) && "only closures can be applied as closures");
-    auto [proc, env] = clos->projs<2>(); // this enforces the calling convention, by construction
+    auto [proc, env] = clos->projs<2>();
 
     w.log().d("UP {}", clos);
     w.log().d("prc {}:{}", proc, proc->type());
@@ -134,7 +133,6 @@ private:
         return Closure::closure_pack(new_proc, environment, clos_t);
     }
 
-    // abstract closure elim and closure application
     const Def* rewrite_imm_App(const App* app) {
         log().d("rewrite_imm_App {}", app);
         if (auto a = Axm::isa<anno>(app)) {
@@ -145,9 +143,7 @@ private:
         auto new_arg    = rewrite(app->arg());
         auto new_callee = rewrite_callee(app->callee());
 
-        // if the callee is not a Pi then it is a closure
-        if (Closure::isa_closure_type(new_callee->type()))
-            return Closure::closure_apply(new_callee, new_arg); // this enforces that we use the calling convention
+        if (Closure::isa_closure_type(new_callee->type())) return Closure::closure_apply(new_callee, new_arg);
 
         log().d("rewrite_imm_App {}  ~>", app);
         log().d("new_callee {}:{}", new_callee, new_callee->type());
@@ -179,9 +175,7 @@ private:
         return block->set(false, Closure::closure_apply(new_target, block->var()));
     }
 
-    // We transform every pi to a closure type over the same things with some exeptions.
-    // - the pi type of lambdas is rewritten normaly to a pi type.
-    // - the return continuation of lambdas is also normaly rewritten.
+    // Every Cn becomes a closure type, except the type of a lam and the return continuation in its domain.
     const Def* conv_dom_pos(const Def* d, bool is_ret) {
         if (auto pi = Pi::isa_cn(d); pi && is_ret) return new_world().cn(conv_dom(pi));
         return rewrite(d);
@@ -195,11 +189,10 @@ private:
 
         if (n == 1) return conv_dom_pos(dom, true);
 
-        assert(dom->isa<Sigma>() && "I expect the domain to be a sigma"); // TODO : is this true, what about pack
+        assert(dom->isa<Sigma>() && "I expect the domain to be a sigma"); // TODO: a Pack domain
 
-        // rebuild telescope
         if (auto tel = dom->isa_mut<Sigma>()) {
-            // TODO FIXME : the type pending here is dangerous
+            // FIXME: type_pending is dangerous here
             auto new_sig = w.mut_sigma(w.type_pending(), n);
             push();
             bind_old(tel->has_var());
@@ -229,7 +222,6 @@ private:
 
         if (!Pi::isa_cn(d->type())) d->blame("reachable mut lam should be continuations!").bail();
 
-        // we have to handle the exceptions of the pi rewrites here
         auto old_pi = d->type();
         auto new_pi = new_world().cn(conv_dom(old_pi), old_pi->is_implicit());
 

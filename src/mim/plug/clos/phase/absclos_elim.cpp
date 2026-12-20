@@ -25,23 +25,22 @@ Lam* AbsClosElim::rewrite_procedure(Lam* old_proc) {
     bind_old(old_proc->has_var());
     bind_old(old_lam->has_var());
 
-    auto dom_type = rewrite(old_proc->type()->type()); // FIXME: there must be a nicer way for this
+    auto dom_type = rewrite(old_proc->type()->type()); // FIXME: find a nicer way to get the sort
     log().d("dom_type {}", dom_type);
     auto dom = w.mut_sigma(dom_type, 2);
     bind_new(dom->var()->isa<Var>());
-    // TODO: I actually dont want to name this sigma but it is currently required to dump something that is recursive
+    // TODO: drop the name once the dumper handles unnamed recursive Sigmas
     dom->set("procedure_dom");
     auto env_type = rewrite(old_proc->dom());
     log().d("env type {}", env_type);
     dom->set(0, w.sigma({w.cn(dom), env_type}));
     dom->var(2, 0)->set("clos");
-    // this map is the reason for the pop();push(); below
     if (auto v = old_proc->has_var()) map(v, dom->var(2, 0)->proj(2, 1));
     dom->set(1, conv_dom(old_lam->type()));
     dom->var(2, 1)->set("arg");
     pop();
 
-    // we have to reset the scope because of the map above
+    // a fresh scope drops the mapping of old_proc's var into dom
     push();
     bind_old(old_proc->has_var());
     bind_old(old_lam->has_var());
@@ -50,14 +49,13 @@ Lam* AbsClosElim::rewrite_procedure(Lam* old_proc) {
     proc->set(old_proc->dbg_key());
     bind_new(proc->var()->isa<Var>());
 
-    // TODO: I should be able to use map for this. procedure is closed. thus it should fall through to the root scope
-    // the lookup above could then be replaced by a lookup() call. this only changes where this is stored.
+    // TODO: use map(), as proc is closed and its mapping would fall through to the root scope
     procedures_[old_proc] = proc;
     selfclos_[old_lam]    = proc->var(2, 0);
 
     log().d("new proc {}:{}", proc, proc->type());
 
-    { // set syms for debugging
+    {
         auto [c, a] = proc->vars<2>();
         auto [p, e] = c->projs<2>();
         a->set("arg");

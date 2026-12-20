@@ -9,13 +9,11 @@ using namespace mim;
 using namespace mim::plug;
 using namespace mim::plug::clos;
 
-// annotate a 'abstract' closure for later phases
 static const Def* annotate(const Def* def, anno a) {
     auto& w = def->world();
     return w.call(a, def);
 }
 
-// post processing of the free vars / environment
 static DefVec annotate_environment(const DefVec& fvs, DefVec environment) {
     if (fvs.size() == 0) return environment;
 
@@ -27,9 +25,7 @@ static DefVec annotate_environment(const DefVec& fvs, DefVec environment) {
         assert(v && "The used free var analysis should only collect vars, extracts of vars and memop results");
         auto n = v->num_projs();
 
-        // detect return continuations and annotate them as captured return continuation.
-        // note that the only captured return continuations that can be captured are already
-        // in their own slot in the environment. hoistup unpeel Var if needed to achive this.
+        // a captured return continuation has its own slot, as hoistUp unpeels its var
         if (Pi::isa_returning(v->binder()->type()) && f == v->proj(n, n - 1))
             environment[i] = annotate(nf, anno::captured_ret);
     }
@@ -42,8 +38,7 @@ const Def* HoistUp::hoistUp(const Lam* lam) {
 
     auto fvset = fvana_.free_vars(lam);
     auto fvs   = DefVec{fvset.begin(), fvset.end()};
-    // this ensures that we rewrite/set ops in the correct order in the procedure type (for dependent types) TODO: this
-    // is a bad idea, it should not depend on the gid's
+    // TODO: syntax-driven order; the environment telescope relies on GID order for dependent types.
     std::ranges::sort(fvs, GIDLt<const Def*>());
 
     auto unpeeled = fe::Vector<const Var*>{};
@@ -79,28 +74,20 @@ const Def* HoistUp::hoistUp(const Lam* lam) {
 
     log().d("hoistUp {}, free vars {} vs {}", lam, fvs, lam->free_vars());
 
-    // we want to reuse the procedure (outerlam) if it was already created.
-    // we cannot use the map/lookup machinery for this because we might have to use anoter environment in different
-    // places.
+    // not in the map, as each creation site passes its own environment
     if (auto it = outerlams_.find(lam); it != outerlams_.end()) {
         if (w.tuple(environment) != it->second->var())
             environment = annotate_environment(fvs, environment); // annotate only for non self recursive calls
         return annotate(w.app(it->second, environment), anno::absclos);
     }
 
-    // create pi for outer lambda
     auto outer_pi = w.mut_pi(w.type_pending(), false);
 
-    // first set domain
-    // if sig is closed or the environment has only one element we can skip the rewrite in else and just use the type of
-    // that
     if (auto sig = w.tuple(environment)->type(); environment.size() == 1 || sig->is_closed()) {
         if (environment.size() == 1)
             assert(sig->is_closed()); // all free vars are in the environment, thus size 1 implies closed
-        outer_pi->set_dom(sig);       // sig is environment->type() or a closed sigma type
+        outer_pi->set_dom(sig);
     } else {
-        // we have to create a type for environment where the dependency of entries on each other is correctly set.
-        // this is also why we sorted the fvs at the start
         auto outer_sig = w.mut_sigma(w.type_pending(), fvs.size());
         auto subst     = Rewriter(w);
         for (size_t i = 0; i < fvs.size(); i++) {
@@ -108,18 +95,15 @@ const Def* HoistUp::hoistUp(const Lam* lam) {
             subst.map(environment[i], outer_sig->var(fvs.size(), i));
         }
 
-        // note: this assert should always be the case as any var that can be referenced inside sig should be also in
-        // fvs and thus also in the environment. which means thatthe above subst should always have rewritten something
-        // resulting in outer_sig being mutable and not immutabilizable.
+        // every var that sig references is in fvs, so subst always rewrites something
         assert(!outer_sig->is_immutabilizable());
 
         outer_pi->set_dom(outer_sig);
     }
 
-    // rewrite codom then substitue free vars
     auto wrong_inner_pi = rewrite(lam->type())->as<Pi>();
     const Pi* codom;
-    { // scope this to throw away the Rewriter directly afterwards
+    {
         auto subst = Rewriter(w);
         auto n     = outer_pi->var();
 
@@ -137,19 +121,15 @@ const Def* HoistUp::hoistUp(const Lam* lam) {
     }
     outer_pi->set_codom(codom);
 
-    // create outer lam
     auto outer_lam = w.mut_lam(outer_pi);
 
-    // now we can create the inner_lam
     auto inner_pi  = outer_pi->reduce_codom(outer_lam->var())->as<Pi>();
     auto inner_lam = w.mut_lam(inner_pi);
 
-    // set dbg keys
     inner_lam->set(lam->sym());
     outer_lam->set(lam->sym());
-    outer_lam->set(false, inner_lam); // false filter because we dont want to just insert the environment back in
+    outer_lam->set(false, inner_lam);
 
-    // set argument dbg keys
     if (auto mut = lam->isa_mut<Lam>()) {
         if (mut->num_doms() == 1)
             inner_lam->var()->set(mut->var()->dbg_key());
@@ -161,15 +141,11 @@ const Def* HoistUp::hoistUp(const Lam* lam) {
         }
     }
 
-    // we perform the rewrite of the body after the map/lookup scope of the free vars was destroyed.
-    // the rewrite is being done in finalize. thus we have to add {lam, fvs} to the worklist.
-    // the actual new lam can be obtained there by the outerlams_ map.
     worklist_.emplace(lam, fvs, std::move(mems), std::move(unpeeled));
     outerlams_[lam] = outer_lam;
 
     log().d("hoistup {} ~> {}:{} with free vars {}", lam, outer_lam, outer_lam->type(), outer_lam->free_vars());
 
-    // this checks that the type is now closed
     if (!outer_lam->type()->is_closed())
         outer_lam->blame("outer_lam's type is not closed, has free vars {}", outer_lam->type()->free_vars()).bail();
 
@@ -190,9 +166,7 @@ void HoistUp::finalize() {
 
         log().d("finalize {}", lam);
 
-        // create a scope that binds anything that contains the passed environment, the var of the inner lambda or the
-        // free vars thus pop will drop anything that contains any of those making sure that they will not be leaked to
-        // the next finalize loop.
+        // pop drops everything that depends on the environment or the free vars, so nothing leaks into the next stub
         push(lam->free_vars());
         bind_old(lam->has_var());
         bind_new(outer_lam->var()->isa<Var>());
@@ -239,7 +213,6 @@ void HoistUp::finalize() {
 
         pop();
 
-        // this checks that the body doesnt contain free vars
         if (!outer_lam->is_closed())
             outer_lam->blame("outer_lam is not closed, has free vars {}", outer_lam->free_vars()).bail();
     }

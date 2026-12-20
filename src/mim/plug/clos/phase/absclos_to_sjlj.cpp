@@ -23,7 +23,6 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
     bind_old(old_lam->has_var());
     bind_new(new_lam->var()->isa<Var>());
 
-    // first job; find out which type we have to return
     auto m0 = mem::mem_var(new_lam);
     assert(m0);
     assert(new_lam->ret_var() && "new_lam must have a return continuation");
@@ -31,7 +30,6 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
 
     bool skip_ret_pointer = ret_dom == new_world().sigma();
 
-    // only allocate the return buffer if needed.
     const Def* tmp_m   = nullptr;
     const Def* ret_ptr = nullptr;
     if (!skip_ret_pointer) {
@@ -52,7 +50,6 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
     new_m->set(m0->dbg_key());
     tag->set("setjmptag");
 
-    // create the return body
     auto return_body = mem::mut_con(w);
     auto ret_m       = return_body->var()->set(m0->dbg_key());
     if (skip_ret_pointer)
@@ -64,7 +61,6 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
         return_body->set(true, w.app(new_lam->ret_var(), ret_actual_value));
     }
 
-    // create the actual body
     auto body = mem::mut_con(w);
     bind_new(body->var()->isa<Var>());
     map(mem::mem_var(old_lam), body->var()->set(m0->dbg_key()));
@@ -72,11 +68,9 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
 
     body->set(rewrite(old_lam->filter()), rewrite(old_lam->body()));
 
-    // switch on tag
     auto cond  = w.call(core::icmp::e, Defs{tag, w.lit_i32(0)});
     auto swtch = w.select(cond, body, return_body);
 
-    // now set stub
     new_lam->set(rewrite(old_lam->filter()), w.app(swtch, new_m));
 
     pop();
@@ -103,8 +97,6 @@ const Def* AbsClosSjLj::rewrite_hoist_capretcon(size_t i, const Def* old_op, siz
 const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
     if (auto new_def = lookup(old_proc)) return new_def;
 
-    // if idx is empty this procedure does not capture any return continuations
-    // this includes the case: empty environment
     if (retslots_.find(old_proc) == retslots_.end()) return RWPhase::rewrite_mut_Lam(old_proc);
 
     auto& w      = new_world();
@@ -113,12 +105,11 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
 
     log().d("rewrite hoist {} with idx {}", old_proc, retslots_[old_proc]);
 
-    // TODO: I want to get rid of the vector.
+    // TODO: avoid this copy
     auto idx = fe::Vector<size_t>{retslots_[old_proc].begin(), retslots_[old_proc].end()};
 
     const Def* new_dom = nullptr;
 
-    // rebuild the environment sigma
     if (n == 1) {
         size_t idx_i = 0;
         new_dom      = rewrite_hoist_capretcon(0, old_dom, idx_i, idx);
@@ -142,12 +133,11 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
         new_dom = new_sig;
     }
 
-    // rewrite pi type of the procedure
     auto old_pi = old_proc->type()->as<Pi>();
     auto new_pi = w.mut_pi(rewrite(old_pi->type()));
     new_pi->set_dom(new_dom);
 
-    // note that the codom should not have depended on the things we just modified in the domain
+    // the codom must not depend on the rewritten environment slots
     push();
     bind_old(old_pi->has_var());
     bind_new(new_pi->var()->isa<Var>());
@@ -155,7 +145,6 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
     new_pi->set_codom(rewrite(old_pi->codom()));
     pop();
 
-    // now recreate the hoisted procedure
     auto new_proc = w.mut_lam(new_pi);
 
     push();
@@ -164,20 +153,17 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
     if (auto v = old_proc->has_var()) map(v, new_proc->var());
     map(old_proc, new_proc);
 
-    // rewrite captured return continuation usages
     for (auto i : idx) {
-        // if old_proc->num_doms() > 1 then there is more than one thing in the environment
         auto v               = old_proc->num_doms() > 1 ? new_proc->var(new_proc->num_vars(), i) : new_proc->var();
         auto old_retcon      = old_proc->num_doms() > 1 ? old_proc->var(old_proc->num_vars(), i) : old_proc->var();
-        retcons_[old_retcon] = v; // create a mapping outside of the push/pop machinery
+        retcons_[old_retcon] = v; // outside the push/pop scopes
         auto old_type        = old_retcon->type()->as<Pi>();
         auto new_type        = rewrite(old_type)->as<Pi>();
         auto retcon_wrapper  = w.mut_lam(new_type);
-        if (old_type->num_doms() <= 1) { // only mem.M as domain thus no payload buffer
+        if (old_type->num_doms() <= 1) { // only a mem.M, so no payload
             assert(old_type->dom()->num_projs() == 1
                    && "the return continuation should at least take a memory effect thing");
 
-            // in this case I expect the packed return continuation replacement to be just the jmp_buf.
             auto m = retcon_wrapper->var();
             retcon_wrapper->set(true, w.call<longjmp>(Defs{m, v, w.lit_i32(1)}));
         } else { // the return continuation carries a payload
@@ -194,7 +180,6 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
         map(old_retcon, retcon_wrapper);
     }
 
-    // rewrite the body
     new_proc->set(rewrite(old_proc->filter()), rewrite(old_proc->body()));
     pop();
 
