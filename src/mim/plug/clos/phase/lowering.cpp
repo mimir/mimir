@@ -25,7 +25,7 @@ const Def* Lowering::rewrite_procedure(Lam* old_proc) {
 
     auto ptr     = new_proc->var(n, k);
     auto old_env = old_clos->proj(2, 1);
-    auto e       = Closure::isa_closure_type(old_env->type()) ? 1 : old_env->num_projs();
+    auto e       = closure::isa_closure_type(old_env->type()) ? 1 : old_env->num_projs();
 
     assert(Axm::isa<mem::M>(old_arg->proj(r, 0)->type())
            && "the first argument to a procedure should have been mem::M");

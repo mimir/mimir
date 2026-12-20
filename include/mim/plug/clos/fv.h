@@ -36,7 +36,7 @@ private:
 
         if (def->is_closed()) return {{}, false};
 
-        if (auto ext = def->isa<Extract>(); def->isa<Var>() || (ext && EXAnalysis::getVarOfExt(ext)))
+        if (auto ext = def->isa<Extract>(); def->isa<Var>() || (ext && EXAnalysis::isa_root_var(ext)))
             return {DefSet{def}, false};
 
         auto fvs = DefSet{};
@@ -55,11 +55,11 @@ private:
 
             // including var reduces all its extractions to var itself, which is then dropped
             exs.include(var);
-            fvs = exs.getCovering(fvs);
+            fvs = exs.covering(fvs);
             fvs.erase(var);
         } else {
             include_all(exs, fvs);
-            fvs = exs.getCovering(fvs);
+            fvs = exs.covering(fvs);
         }
 
         active.erase(def);
@@ -141,7 +141,7 @@ private:
 
         if (def->isa<Var>())
             exts.insert(def);
-        else if (auto ext = def->isa<Extract>(); ext && EXAnalysis::getVarOfExt(ext))
+        else if (auto ext = def->isa<Extract>(); ext && EXAnalysis::isa_root_var(ext))
             exts.insert(def);
         else if (is_atom(def)) {
             // an atom hides its ops, but its type is still part of it

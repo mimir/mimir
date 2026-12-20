@@ -15,7 +15,7 @@ namespace mim::plug::clos {
 
 /// Results of memory operations are captured as a whole, as recomputing them would repeat their effect.
 inline bool is_memop_res(const Def* def) {
-    if (auto ex = def->isa<Extract>(); ex && !EXAnalysis::getVarOfExt(ex)) return mem::has_mem_ty(ex->tuple()->type());
+    if (auto ex = def->isa<Extract>(); ex && !EXAnalysis::isa_root_var(ex)) return mem::has_mem_ty(ex->tuple()->type());
     return false;
 }
 
@@ -25,7 +25,7 @@ public:
         : RWPhase(world, annex) {}
 
 private:
-    const Def* hoistUp(const Lam* lam);
+    const Def* hoist(const Lam* lam);
 
     // Rewrites the hoisted bodies once the scopes of their free vars are gone, so no mapping of a free var leaks in.
     void finalize() final;
@@ -77,7 +77,7 @@ private:
         return false;
     }
 
-    bool should_hoist(const Lam* lam) {
+    bool is_hoistable(const Lam* lam) {
         if (lam->is_external()) return false;
         if (!pos_.contains(lam)) lam->blame("this lam was not analyzed {}", lam).bail();
 
@@ -91,7 +91,7 @@ private:
     }
 
     const Def* rewrite_mut_Lam(Lam* lam) final {
-        if (should_hoist(lam)) return map(lam, hoistUp(lam));
+        if (is_hoistable(lam)) return map(lam, hoist(lam));
 
         // nothing that depends on lam's var may reach the root scope, which a lam hoisted out of lam's body sees
         push();

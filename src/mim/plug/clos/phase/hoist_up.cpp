@@ -21,11 +21,11 @@ static DefVec annotate_environment(const DefVec& fvs, DefVec environment) {
         auto f  = fvs[i];
         auto nf = environment[i];
         if (is_memop_res(f)) continue; // a memop result is never a return continuation
-        auto v = f->isa<Extract>() ? EXAnalysis::getVarOfExt(f->isa<Extract>()) : f->as<Var>();
+        auto v = f->isa<Extract>() ? EXAnalysis::isa_root_var(f->isa<Extract>()) : f->as<Var>();
         assert(v && "The used free var analysis should only collect vars, extracts of vars and memop results");
         auto n = v->num_projs();
 
-        // a captured return continuation has its own slot, as hoistUp unpeels its var
+        // a captured return continuation has its own slot, as hoist unpeels its var
         if (Pi::isa_returning(v->binder()->type()) && f == v->proj(n, n - 1))
             environment[i] = annotate(nf, anno::captured_ret);
     }
@@ -33,7 +33,7 @@ static DefVec annotate_environment(const DefVec& fvs, DefVec environment) {
     return environment;
 }
 
-const Def* HoistUp::hoistUp(const Lam* lam) {
+const Def* HoistUp::hoist(const Lam* lam) {
     auto& w = new_world();
 
     auto fvset = fvana_.free_vars(lam);

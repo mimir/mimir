@@ -68,7 +68,7 @@ private:
     }
 
     const Def* rewrite_mut_Sigma(Sigma* sigma) final {
-        if (!Closure::isa_closure_type(sigma)) return RWPhase::rewrite_mut_Sigma(sigma);
+        if (!closure::isa_closure_type(sigma)) return RWPhase::rewrite_mut_Sigma(sigma);
         auto& w    = new_world();
         auto arg_t = Pi::isa_cn(sigma->op(0))->dom(2, 1);
         return map(sigma, w.sigma({w.cn(lifted_dom(sorted_fvs(arg_t), arg_t)), void_ptr()}));
@@ -130,7 +130,7 @@ private:
     std::pair<const Def*, const Def*> isa_clos_call(const App* app) {
         if (app->num_args() != 2) return {};
         auto [c, a] = app->args<2>();
-        if (Closure::isa_closure_type(c->type())) return {c, a};
+        if (closure::isa_closure_type(c->type())) return {c, a};
         return {};
     }
 
