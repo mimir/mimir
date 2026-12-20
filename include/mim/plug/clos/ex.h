@@ -16,11 +16,10 @@ using IsAtom = std::function<bool(const Def*)>;
 
 /// Tracks which projections of each Var a Def extracts; an empty Bitset means all of them.
 class EXAnalysis {
-private:
+public:
     using Map   = DefMap<fe::Bitset>;
     using State = GIDNodeMap<const Var*, Map>;
 
-public:
     EXAnalysis(const Def* def, IsAtom is_atom = {})
         : is_atom_(std::move(is_atom)) {
         include(def);

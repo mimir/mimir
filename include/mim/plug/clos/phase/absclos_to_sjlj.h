@@ -41,12 +41,11 @@ private:
 
                 if (old_env->num_projs() <= 1) {
                     // for single element environment 0 means the entire environment, not the first projection
-                    if (auto ano = Axm::isa(anno::captured_ret, old_env)) retslots_[old_proc].emplace(0);
+                    if (auto ano = Axm::isa(anno::captured_ret, old_env)) retslots_[old_proc].set(0);
                 } else {
                     auto n = old_env->num_projs();
                     for (size_t i = 0; i < n; i++)
-                        if (auto ano = Axm::isa(anno::captured_ret, old_env->proj(n, i)))
-                            retslots_[old_proc].emplace(i);
+                        if (auto ano = Axm::isa(anno::captured_ret, old_env->proj(n, i))) retslots_[old_proc].set(i);
                 }
             }
 
@@ -65,7 +64,7 @@ private:
 
     const Def* rewrite_body2setjmp(Lam*);
     const Def* rewrite_hoist(Lam*);
-    const Def* rewrite_hoist_capretcon(size_t i, const Def*, size_t&, fe::Vector<size_t>&);
+    const Def* rewrite_hoist_capretcon(size_t i, const Def*, fe::Bitset&);
 
     const Def* rewrite_mut_Lam(Lam* mut) {
         if (allocsites_.contains(mut)) return rewrite_body2setjmp(mut);
@@ -102,7 +101,7 @@ private:
     bool found_captured_ret_ = false;
     DefSet allocsites_{};
     Def2Def retcons_{};
-    GIDNodeMap<const Def*, std::set<size_t>> retslots_{};
+    LamMap<fe::Bitset> retslots_{};
 };
 
 } // namespace mim::plug::clos

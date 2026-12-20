@@ -77,11 +77,10 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
     return new_lam;
 }
 
-const Def* AbsClosSjLj::rewrite_hoist_capretcon(size_t i, const Def* old_op, size_t& idx_i, fe::Vector<size_t>& idx) {
+const Def* AbsClosSjLj::rewrite_hoist_capretcon(size_t i, const Def* old_op, fe::Bitset& slots) {
     auto& w = new_world();
 
-    if (idx_i >= idx.size() || idx[idx_i] != i) return rewrite(old_op);
-    idx_i++;
+    if (!slots[i]) return rewrite(old_op);
 
     auto cn = Pi::isa_cn(old_op);
     assert(cn && "return continuations in hoistup env param should have type Cn");
@@ -98,39 +97,31 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
     if (auto new_def = lookup(old_proc)) return new_def;
 
     if (retslots_.find(old_proc) == retslots_.end()) return RWPhase::rewrite_mut_Lam(old_proc);
-
     auto& w      = new_world();
+    auto& slots  = retslots_[old_proc];
     auto old_dom = old_proc->dom();
     auto n       = old_proc->num_doms();
 
-    log().d("rewrite hoist {} with idx {}", old_proc, retslots_[old_proc]);
-
-    // TODO: avoid this copy
-    auto idx = fe::Vector<size_t>{retslots_[old_proc].begin(), retslots_[old_proc].end()};
+    log().d("rewrite hoist {} with idx {}", old_proc, slots);
 
     const Def* new_dom = nullptr;
-
-    if (n == 1) {
-        size_t idx_i = 0;
-        new_dom      = rewrite_hoist_capretcon(0, old_dom, idx_i, idx);
-    } else if (auto tel = old_dom->isa_mut<Sigma>()) {
+    if (n == 1)
+        new_dom = rewrite_hoist_capretcon(0, old_dom, slots);
+    else if (auto tel = old_dom->isa_mut<Sigma>()) {
         auto new_sig = w.mut_sigma(rewrite(tel->type()), n);
         push();
         bind_old(tel->has_var());
         bind_new(new_sig->var()->isa<Var>());
         if (auto v = tel->has_var()) map(v, new_sig->var());
-        size_t idx_i = 0;
         for (size_t i = 0; i < n; i++)
-            new_sig->set(i, rewrite_hoist_capretcon(i, tel->op(i), idx_i, idx));
+            new_sig->set(i, rewrite_hoist_capretcon(i, tel->op(i), slots));
         pop();
         new_dom = new_sig;
     } else {
         auto old_sig = old_dom->isa<Sigma>();
         assert(old_sig && "the domain of a procedure should be a sigma");
-        size_t idx_i = 0;
-        auto new_sig
-            = w.sigma(DefVec{n, [&](auto i) { return rewrite_hoist_capretcon(i, old_sig->op(i), idx_i, idx); }});
-        new_dom = new_sig;
+        auto new_sig = w.sigma(DefVec{n, [&](auto i) { return rewrite_hoist_capretcon(i, old_sig->op(i), slots); }});
+        new_dom      = new_sig;
     }
 
     auto old_pi = old_proc->type()->as<Pi>();
@@ -153,7 +144,7 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
     if (auto v = old_proc->has_var()) map(v, new_proc->var());
     map(old_proc, new_proc);
 
-    for (auto i : idx) {
+    for (auto i : slots) {
         auto v               = old_proc->num_doms() > 1 ? new_proc->var(new_proc->num_vars(), i) : new_proc->var();
         auto old_retcon      = old_proc->num_doms() > 1 ? old_proc->var(old_proc->num_vars(), i) : old_proc->var();
         retcons_[old_retcon] = v; // outside the push/pop scopes

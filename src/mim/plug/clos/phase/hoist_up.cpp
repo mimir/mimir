@@ -141,7 +141,7 @@ const Def* HoistUp::hoist(const Lam* lam) {
         }
     }
 
-    worklist_.emplace(lam, fvs, std::move(mems), std::move(unpeeled));
+    worklist_.emplace_back(lam, fvs, std::move(mems), std::move(unpeeled));
     outerlams_[lam] = outer_lam;
 
     log().d("hoistup {} ~> {}:{} with free vars {}", lam, outer_lam, outer_lam->type(), outer_lam->free_vars());
@@ -153,9 +153,8 @@ const Def* HoistUp::hoist(const Lam* lam) {
 }
 
 void HoistUp::finalize() {
-    while (!worklist_.empty()) {
-        auto stub = worklist_.front();
-        worklist_.pop();
+    for (size_t i = 0; i < worklist_.size(); i++) {
+        auto stub = std::move(worklist_[i]);
 
         auto& w         = new_world();
         const auto& lam = stub.lam;
@@ -216,4 +215,5 @@ void HoistUp::finalize() {
         if (!outer_lam->is_closed())
             outer_lam->blame("outer_lam is not closed, has free vars {}", outer_lam->free_vars()).bail();
     }
+    worklist_.clear();
 }

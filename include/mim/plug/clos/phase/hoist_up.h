@@ -119,11 +119,11 @@ private:
 private:
     struct Stub {
         const Lam* lam;
-        const DefVec fvs;
-        const DefVec mems;                     ///< captured memories, replaced by the procedure's own one
-        const fe::Vector<const Var*> unpeeled; ///< captured vars that are passed as their components
+        DefVec fvs;
+        DefVec mems;                     ///< captured memories, replaced by the procedure's own one
+        fe::Vector<const Var*> unpeeled; ///< captured vars that are passed as their components
     };
-    std::queue<Stub> worklist_ = {};
+    fe::Vector<Stub> worklist_ = {};
     DefMap<Lam*> outerlams_    = {};
     FVAnalysis fvana_          = {is_memop_res};
     DefMap<Pos> pos_           = {};
