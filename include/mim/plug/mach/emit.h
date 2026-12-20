@@ -79,8 +79,8 @@ protected:
     /// Copies @p src to @p dst; a register of class `Vec` holds a value of @p bits.
     virtual void move(Reg dst, Reg src, u64 bits) = 0;
     virtual void mov_imm(Reg dst, const Def* lit) = 0;
-    /// Exchanges two registers of one class, whose values have at most @p bits; only called if neither scratch() nor
-    /// a free register of the function breaks the copy cycle.
+    /// Exchanges two registers of one class, whose values have at most @p bits; only called if a copy cycle has no
+    /// spare register.
     virtual void swap(Reg, Reg, u64 /*bits*/) { std::unreachable(); }
     /// A reserved register of class @p cls that breaks a copy cycle instead of swap(), if any.
     virtual std::optional<Reg> scratch(Target::Class) const { return {}; }
@@ -272,11 +272,9 @@ private:
     /// Sequentializes the register moves @p moves, after which the live-ins and parameters of @p target, if any,
     /// must be intact.
     void parallel(Moves moves, Lam* target = nullptr);
-    /// The registers of class @p cls that the function may clobber, as it uses them or is no known() function, but
-    /// that hold neither a live-in or parameter of @p target, if any, nor a source of @p moves.
-    fe::Bitset free_regs(Target::Class cls, Lam* target, const Moves& moves) const;
-    /// A free_regs() general-purpose register for the jump to @p target with the register moves @p moves that holds no
-    /// source of the stores @p stores either, which the copies between slots may take.
+    /// The clobberable_ registers of class @p cls that hold no live-in or parameter of @p target, if any.
+    fe::Bitset free_regs(Target::Class cls, Lam* target) const;
+    /// A free_regs() general-purpose register that holds no source of @p moves or @p stores either.
     std::optional<size_t> free_gpr(Lam* target, const Moves& moves, const Stores& stores) const;
     /// The register moves, slot moves, and stores that a jump with @p arg to @p target needs.
     std::tuple<Moves, SlotMoves, Stores> moves(Lam* target, const Def* arg);
@@ -320,7 +318,8 @@ private:
     size_t num_res_ = 0;
     size_t out_res_ = 0; ///< The stack slots of the results of the call that ends the current block.
     bool borrows_   = false;
-    std::array<fe::Bitset, Target::Num_Classes> used_; ///< The registers of each class that hold values.
+    /// The registers of each class that the function uses, or that it may clobber anyway.
+    std::array<fe::Bitset, Target::Num_Classes> clobberable_;
     fe::Vector<std::tuple<Reg, const Def*, size_t>> stack_args_;
     fe::Vector<ArgLoc> locs_;
     LamSet untail_; ///< The blocks that call the function they jump to, which needs more stack arguments than this one.

@@ -43,7 +43,9 @@
   `mach.pbits` and `mach.punbits` take an `I32`, or an `I64` beyond 32 lanes (`mach.pbsize`), which only a mask of 64 bytes needs.
 - A parallel copy passes each move the width of its value (`Src::bits`), since a register of class `Vec` may hold a scalar or a vector up to `vec_bits`; a swap takes the wider of its two.
   `Emitter::parallel` breaks a cycle of register moves by three moves through the backend's `scratch` (arm's `x16`, `d31`), else through a free register (`Emitter::free_regs`), and only then by the backend's `swap` (x86's `xchg`, three `xorps` or `kxorq`).
-  A free register holds no live-in or parameter of the block that the copy jumps to, or of the return continuation of a call, and is no source or destination of the copy, though an immediate's destination is, as those go last; the function uses it, or it is caller-saved in a function that is not `known()`, whose callers expect those clobbered, while a known function's clobber set (`Conv`) covers only the registers it uses (`lit/x86/emit_cf.mim`).
+  A free register holds no live-in or parameter of the block that the copy jumps to, or of the return continuation of a call, and is no source or destination of the copy, except of an immediate, as those go last.
+  The function uses it, or it is caller-saved and the function is not `known()`, whose callers expect those clobbered (`Emitter::clobberable_`, `lit/x86/emit_cf.mim`).
+  A known function may clobber only the registers it uses, as its callers keep values in the others outside its clobber set (`Conv`).
   `Emitter::widest_vec` is the widest value of class `Vec` in a register of the function, and `Emitter::to_abi` runs before an ABI call, the return of an ABI function, and a tail jump to one (x86's `vzeroupper`, unless a wider value passes in a register).
   Every move at a function's entry and after a call takes the width of its value too, not only those that `Emitter::source` builds.
 - `Target::untied` says that the encoding the Target picks for a two-address instruction needs no tie (x86's VEX); `Rewrite::tie` names the instruction behind `Rewrite::tied` (`Gen::tie`), so isel charges no copy for it then.

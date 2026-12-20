@@ -156,12 +156,8 @@ Emitter::SlotMoves Emitter::sequence(SlotMoves moves) {
     return res;
 }
 
-fe::Bitset Emitter::free_regs(Target::Class cls, Lam* target, const Moves& moves) const {
-    auto free = used_[cls];
-    // A caller of a known() function keeps values in the caller-saved registers that it does not use.
-    if (!emit_.known().contains(fun_))
-        for (size_t r = 0, e = target_.num_regs(cls); r != e; ++r)
-            if (target_.caller_saved(cls, r) && !target_.reserved(cls, r)) free.set(r);
+fe::Bitset Emitter::free_regs(Target::Class cls, Lam* target) const {
+    auto free = clobberable_[cls];
     auto take = [&](const Def* v) {
         if (target_.cls(v) == cls)
             if (auto r = fe::lookup(regs_, v)) free.clear(*r);
@@ -173,32 +169,38 @@ fe::Bitset Emitter::free_regs(Target::Class cls, Lam* target, const Moves& moves
         for (size_t i = 0, n = target->num_vars(); i != n; ++i)
             take(target->var(n, i));
     }
-    for (const auto& [_, src] : moves)
-        if (!src.imm && src.reg.cls == cls) free.clear(src.reg.num);
     return free;
 }
 
 std::optional<size_t> Emitter::free_gpr(Lam* target, const Moves& moves, const Stores& stores) const {
-    auto free = free_regs(Target::Gpr, target, moves);
+    auto free = free_regs(Target::Gpr, target);
+    auto mark = [&](const Src& src) {
+        if (!src.imm && src.reg.cls == Target::Gpr) free.clear(src.reg.num);
+    };
+    for (const auto& [_, src] : moves)
+        mark(src);
     for (const auto& store : stores)
-        if (!store.src.imm && store.src.reg.cls == Target::Gpr) free.clear(store.src.reg.num);
+        mark(store.src);
     if (auto r = free.next(0); r != fe::Bitset::npos) return r;
     return {};
 }
 
 void Emitter::parallel(Moves moves, Lam* target) {
+    auto imms = Moves();
     // The immediates go last, so their destinations are free until then.
-    auto spare = [&, all = moves](Target::Class cls) -> std::optional<Reg> {
+    auto busy = std::array<fe::Bitset, Target::Num_Classes>{};
+    for (const auto& [dst, src] : moves)
+        if (src.imm)
+            imms.emplace_back(dst, src);
+        else
+            busy[dst.cls].set(dst.num).set(src.reg.num);
+    auto spare = [&](Target::Class cls) -> std::optional<Reg> {
         if (auto r = scratch(cls)) return r;
-        auto free = free_regs(cls, target, all);
-        for (const auto& [dst, src] : all)
-            if (!src.imm && dst.cls == cls) free.clear(dst.num);
+        auto free = free_regs(cls, target);
+        free -= busy[cls];
         if (auto r = free.next(0); r != fe::Bitset::npos) return Reg{r, cls};
         return {};
     };
-    auto imms = Moves();
-    for (auto& m : moves)
-        if (m.second.imm) imms.emplace_back(m);
     std::erase_if(moves, [](const auto& m) { return m.second.imm || m.first == m.second.reg; });
 
     while (!moves.empty()) {
@@ -348,8 +350,7 @@ void Emitter::pass(const Def* arg, size_t num_args, const ParamLocs* conv, size_
 void Emitter::call(Lam* callee, const Def* arg) {
     auto n    = arg->num_projs();
     auto conv = params(callee);
-    auto ret  = arg->proj(n, n - 1);
-    auto k    = ret == ret_ ? nullptr : Lam::isa_mut_basicblock(ret);
+    auto k    = Lam::isa_mut_basicblock(arg->proj(n, n - 1));
     pass(arg, n - 1, conv, out_res_, k);
     if (!conv) to_abi(widest_vec(arg->type()));
     call_insn(symbol(callee));
@@ -503,8 +504,12 @@ void Emitter::run(bool global) {
         auto cls = Target::Class(c);
         for (auto r : used[c])
             if (!target_.caller_saved(cls, r) && !target_.reserved(cls, r)) saved_[c].emplace_back(r);
+        // A caller of a known() function keeps values in the caller-saved registers that it does not use.
+        if (!emit_.known().contains(fun_))
+            for (size_t r = 0, e = target_.num_regs(cls); r != e; ++r)
+                if (target_.caller_saved(cls, r) && !target_.reserved(cls, r)) used[c].set(r);
     }
-    used_ = std::move(used);
+    clobberable_ = std::move(used);
 
     auto n     = fun_->num_vars();
     auto moves = Moves();
