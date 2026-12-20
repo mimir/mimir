@@ -79,12 +79,12 @@ private:
 
     bool is_hoistable(const Lam* lam) {
         if (lam->is_external()) return false;
-        if (!pos_.contains(lam)) lam->blame("this lam was not analyzed {}", lam).bail();
+        if (!pos_.contains(lam)) lam->blame("this lam was not analyzed: `{}`", lam).bail();
 
         auto p = pos_[lam];
 
         if ((p & Ret) && (p & Fst))
-            lam->blame("eta_conv should have made sure that every lam is either Fst OR Ret, not both").bail();
+            lam->blame("`compile.eta_conv` should have made sure that every lam is either Fst OR Ret, not both").bail();
 
         if (p & Fst) return true;
         return false;

@@ -70,9 +70,9 @@ const Def* HoistUp::hoist(const Lam* lam) {
     auto environment = DefVec{fvs.size(), [&](auto i) { return rewrite(fvs[i]); }};
 
     if (auto env_t = w.tuple(environment)->type(); env_t->type() != w.type())
-        lam->blame("{} captures a type, which closures must not (assumption 7 in clos.mim)", lam).bail();
+        lam->blame("`{}` captures a type, which closures must not (assumption 7 in clos.mim)", lam).bail();
 
-    log().d("hoistUp {}, free vars {} vs {}", lam, fvs, lam->free_vars());
+    log().d("hoist {}, free vars {} vs {}", lam, fvs, lam->free_vars());
 
     // not in the map, as each creation site passes its own environment
     if (auto it = outerlams_.find(lam); it != outerlams_.end()) {
@@ -147,7 +147,10 @@ const Def* HoistUp::hoist(const Lam* lam) {
     log().d("hoistup {} ~> {}:{} with free vars {}", lam, outer_lam, outer_lam->type(), outer_lam->free_vars());
 
     if (!outer_lam->type()->is_closed())
-        outer_lam->blame("outer_lam's type is not closed, has free vars {}", outer_lam->type()->free_vars()).bail();
+        outer_lam
+            ->blame("the type of procedure `{}` is not closed, has free vars `{}`", outer_lam,
+                    outer_lam->type()->free_vars())
+            .bail();
 
     return annotate(w.app(outer_lam, annotate_environment(fvs, environment)), anno::absclos);
 }
@@ -185,7 +188,7 @@ void HoistUp::finalize() {
 
         if (!stub.mems.empty()) {
             auto m = mem::mem_var(inner_lam);
-            if (!m) lam->blame("{} captures a memory but has none of its own", lam).bail();
+            if (!m) lam->blame("`{}` captures a memory but has none of its own", lam).bail();
             for (auto f : stub.mems) {
                 map(f, m);
                 log().d("mapping captured memory {} to {}", f, m);
@@ -213,7 +216,8 @@ void HoistUp::finalize() {
         pop();
 
         if (!outer_lam->is_closed())
-            outer_lam->blame("outer_lam is not closed, has free vars {}", outer_lam->free_vars()).bail();
+            outer_lam->blame("procedure `{}` is not closed, has free vars `{}`", outer_lam, outer_lam->free_vars())
+                .bail();
     }
     worklist_.clear();
 }

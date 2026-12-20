@@ -76,11 +76,11 @@ Lam* AbsClosElim::rewrite_procedure(Lam* old_proc) {
     pop();
 
     if (auto fvs = proc->type()->free_vars(); fvs.size() != 0)
-        proc->blame("the type of this procedure is not closed, has free vars {}", fvs).bail();
+        proc->blame("the type of this procedure is not closed, has free vars `{}`", fvs).bail();
     if (auto fvs = proc->free_vars(); fvs.size() != 0) {
         for (auto v : fvs)
             log().w("fv {} has binder {}", v, v->binder());
-        proc->blame("the procedure is not closed, has free vars {}", fvs).bail();
+        proc->blame("the procedure is not closed, has free vars `{}`", fvs).bail();
     }
 
     return proc;

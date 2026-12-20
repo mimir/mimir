@@ -99,7 +99,7 @@ private:
         auto new_def = rewrite_app(app);
         if (curr_mem_ == m0) return new_def;
         auto new_app = new_def->isa<App>();
-        if (!new_app) app->blame("cannot pass the memory after creating its closures to {}", new_def).bail();
+        if (!new_app) app->blame("cannot pass the memory after creating its closures to `{}`", new_def).bail();
         return new_world().app(new_app->callee(), replace_mem(new_app->arg(), m0, curr_mem_));
     }
 

@@ -164,7 +164,7 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
             auto n   = retcon_wrapper->num_doms();
             auto ret = w.tuple(DefVec{n - 1, [&](auto j) { return retcon_wrapper->var(n, j + 1); }});
             assert(v->num_projs() == 2
-                   && "I expect the passed return continuation value to be a tuple because it carries a payload");
+                   && "a captured return continuation with a payload is a jmp_buf and a payload slot");
             auto [jmpbuf, ptr] = v->projs<2>();
             auto m2            = w.call<mem::store>(Defs{m1, ptr, ret});
             retcon_wrapper->set(true, w.call<longjmp>(Defs{m2, jmpbuf, w.lit_i32(1)}));

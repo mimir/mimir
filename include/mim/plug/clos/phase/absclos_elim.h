@@ -52,7 +52,7 @@ inline const Def* closure_pack(const Def* procedure, const Def* environment, con
     auto env = Check::coerce(e, environment);
     if (!env)
         procedure
-            ->blame("this procedure {} does not accept the passed environment {}:{} (coerce checked against {}",
+            ->blame("this procedure `{}` does not accept the passed environment `{}: {}` (coerce checked against `{}`)",
                     procedure, environment, environment->type(), e)
             .bail();
 
@@ -66,8 +66,9 @@ inline const Def* closure_pack(const Def* procedure, const Def* environment, con
     auto a_proc = procedure_arg_type(procedure_pi, env);
     if (!Check::alpha<Check::T>(a_proc, a_clos))
         procedure
-            ->blame("the argument type {} of procedure {} does not match the argument type {} of closure type {}",
-                    a_proc, procedure, a_clos, clos_t)
+            ->blame(
+                "the argument type `{}` of procedure `{}` does not match the argument type `{}` of closure type `{}`",
+                a_proc, procedure, a_clos, clos_t)
             .bail();
 
     w.log().d("casting {}:{} to code_t {}", procedure->type(), procedure->type()->unfold_type(), code_t);
@@ -84,11 +85,13 @@ inline const Def* closure_apply(const Def* clos, const Def* arg) {
     assert(code_pi && code_pi->num_doms() == 2 && "code of a closure should have arity 2");
     auto [self_t, a_clos] = code_pi->doms<2>();
     if (!Check::alpha<Check::T>(self_t, clos->type()))
-        clos->blame("the type {} of closure {} does not match the self type {} of its code", clos->type(), clos, self_t)
+        clos->blame("the type `{}` of closure `{}` does not match the self type `{}` of its code", clos->type(), clos,
+                    self_t)
             .bail();
     auto a = Check::coerce(a_clos, arg);
     if (!a)
-        clos->blame("closure {} does not accept argument {}:{}, expected {}", clos, arg, arg->type(), a_clos).bail();
+        clos->blame("closure `{}` does not accept argument `{}: {}`, expected `{}`", clos, arg, arg->type(), a_clos)
+            .bail();
 
     return w.app(proc, {clos, a});
 }
@@ -112,7 +115,7 @@ private:
 
         auto app = a->arg()->isa<App>();
 
-        if (!app) a->blame("unexpected shape under anno.absclos").bail();
+        if (!app) a->blame("unexpected shape under `clos.anno.absclos`").bail();
 
         auto old_proc    = app->callee()->as_mut<Lam>();
         auto new_proc    = rewrite_procedure(old_proc);
@@ -123,7 +126,8 @@ private:
 
     const Def* rewrite_imm_App(const App* app) {
         if (auto a = Axm::isa<anno>(app)) {
-            if (!Axm::isa(anno::absclos, app)) app->blame("only absclos annotation should have survived").bail();
+            if (!Axm::isa(anno::absclos, app))
+                app->blame("only the `clos.anno.absclos` annotation should have survived").bail();
             return create_closure(a);
         }
 
@@ -172,7 +176,7 @@ private:
 
         if (n == 1) return conv_dom_pos(dom, true);
 
-        assert(dom->isa<Sigma>() && "I expect the domain to be a sigma"); // TODO: a Pack domain
+        assert(dom->isa<Sigma>() && "the domain of a returning Cn should be a Sigma"); // TODO: a Pack domain
 
         if (auto tel = dom->isa_mut<Sigma>()) {
             // FIXME: type_pending is dangerous here
