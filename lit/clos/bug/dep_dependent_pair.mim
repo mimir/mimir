@@ -1,0 +1,31 @@
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll -o - | %FileCheck %s
+// RUN: clang %t.ll -o %t -Wno-override-module
+// RUN: %t ; test $? -eq 11
+// RUN: %t a b ; test $? -eq 13
+// XFAIL: !roundtrip
+
+// The one captured value has the dependent pair type `[n: Nat, Idx n]`; the closure's own type stays closed.
+// TODO(clos): the ll backend fails with "unhandled def of type `Nat`" on the dynamic `Idx n` in the environment,
+// see "Open: dynamic `Idx` in environments and payload slots" in src/mim/plug/clos/AGENTS.md.
+
+plugin core;
+plugin mem;
+plugin clos;
+
+use core.ops.u.w;
+
+let G = Cn [mem.M 0, Cn [mem.M 0, I32]];
+
+extern con wrap_pair (m: mem.M 0, p: [n: Nat, Idx n], return: Cn [mem.M 0, G]) =
+    con get (m: mem.M 0, dependent_pair_k: Cn [mem.M 0, I32]) =
+        let (n, i) = p;
+        dependent_pair_k (m, core.conv.u 0 i32 i + core.bitcast I32 n);
+    return (m, get);
+
+extern con run (m: mem.M 0, n: Nat, i: Idx n, return: Cn [mem.M 0, I32]) =
+    wrap_pair (m, (n, i), cn (m: mem.M 0, g: G) = g (m, return));
+
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
+    run (m, 10, core.conv.u 0 10 argc, return);
+
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, dependent_pair_k{{[_0-9]*}}: Cn [core.M 0, I32])

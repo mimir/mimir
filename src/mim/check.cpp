@@ -637,9 +637,9 @@ const Def* Def::check() {
         }
         case MutNode::Sigma: {
             auto t = Sigma::infer(w, ops());
-            if (pending || Check::alpha(t, type())) return t; // TODO HACK
-            w.log().w("expected type {} for {} but keeping the declared {} due to clos-conv bugs", t, this, type());
-            return type();
+            if (!pending && !Check::alpha(t, type()))
+                type()->blame("declared sort of sigma does not match inferred sort `{}`", t).bail();
+            return t;
         }
         case MutNode::Variant: {
             auto t = Variant::infer(w, ops());

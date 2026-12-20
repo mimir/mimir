@@ -24,7 +24,7 @@ const Def* Conv::convert(Lam* old_lam) {
     Lam* new_lam;
     if (auto old_var = old_pi->has_var()) {
         // dependent codom: bind it against a fresh mutable Sigma [a: A, Cn B[old_var → a]]
-        auto sigma = w.mut_sigma(2);
+        auto sigma = w.mut_sigma(w.type_pending(), 2);
         sigma->set(0, new_dom); // the codom may project sigma->var(2, 0), which needs its type
         sigma->var();
         {

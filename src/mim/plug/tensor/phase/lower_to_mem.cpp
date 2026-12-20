@@ -228,7 +228,7 @@ const Def* LowerToMem::uncurry(Lam* lam) {
     auto pi_mut = pi->isa_mut<Pi>();
     auto inner  = lam->body()->as_mut<Lam>();
     auto k = pi->dom()->num_projs(), m = inner->num_vars(), n = k + m;
-    auto sigma = w.mut_sigma(n);
+    auto sigma = w.mut_sigma(w.type_pending(), n);
     {
         auto _ = scoped();
         if (pi_mut) bind_old(pi_mut->has_var());

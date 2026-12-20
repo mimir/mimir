@@ -210,7 +210,7 @@ const Def* Scalarize::flatten(Rewriter& rw, const Pi* pi, const fe::Bitset& mask
     const Def* dom;
     if (deps) {
         // A telescope's pieces refer to their predecessors, which now live in the new domain's binder.
-        auto sigma = w.mut_sigma(num);
+        auto sigma = w.mut_sigma(w.type_pending(), num);
         for (size_t i = 0, v = 0; i != n; ++i) {
             if (!mask[i]) {
                 sigma->set(v++, ts[i]);

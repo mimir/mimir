@@ -400,7 +400,7 @@ const Def* RWPhase::reshape(DefVec& todo, const Def* type) {
         return reshape(todo, type);
     }
 
-    fe::throwf("cannot coerce to `{}`", type);
+    fe::throwf("cannot coerce `{}` to `{}`", todo, type);
 }
 
 const Def* RWPhase::eta_coerce(const Def* type, const Def* val) {
