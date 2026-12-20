@@ -77,7 +77,7 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
     return new_lam;
 }
 
-const Def* AbsClosSjLj::rewrite_hoist_capretcon(size_t i, const Def* old_op, fe::Bitset& slots) {
+const Def* AbsClosSjLj::rewrite_hoist_capretcon(size_t i, const Def* old_op, const fe::Bitset& slots) {
     auto& w = new_world();
 
     if (!slots[i]) return rewrite(old_op);
@@ -96,11 +96,13 @@ const Def* AbsClosSjLj::rewrite_hoist_capretcon(size_t i, const Def* old_op, fe:
 const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
     if (auto new_def = lookup(old_proc)) return new_def;
 
-    if (retslots_.find(old_proc) == retslots_.end()) return RWPhase::rewrite_mut_Lam(old_proc);
-    auto& w      = new_world();
-    auto& slots  = retslots_[old_proc];
-    auto old_dom = old_proc->dom();
-    auto n       = old_proc->num_doms();
+    auto it = retslots_.find(old_proc);
+    if (it == retslots_.end()) return RWPhase::rewrite_mut_Lam(old_proc);
+
+    auto& w           = new_world();
+    const auto& slots = it->second;
+    auto old_dom      = old_proc->dom();
+    auto n            = old_proc->num_doms();
 
     log().d("rewrite hoist {} with idx {}", old_proc, slots);
 

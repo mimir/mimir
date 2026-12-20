@@ -1,7 +1,5 @@
 #pragma once
 
-#include <queue>
-
 #include <mim/def.h>
 #include <mim/lam.h>
 #include <mim/phase.h>

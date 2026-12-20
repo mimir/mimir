@@ -1,6 +1,6 @@
 #pragma once
 
-#include <queue>
+#include <fe/vector.h>
 
 #include <mim/def.h>
 #include <mim/lam.h>
