@@ -135,8 +135,10 @@ Known gaps and bugs, as of 2026-12-19:
   A tail jump copies its outgoing ones into its incoming slots through `x16` (`lit/mach/emit_tail_stack_args.mim`).
   Results beyond `x0`–`x7` and `d0`–`d7` take the stack slots before the arguments, stored by `str` into the incoming ones and loaded by `ldr` from the outgoing ones (`lit/mach/emit_stack_results.mim`, under QEMU).
 - Apple's arm64 ABI is not implemented beyond the Mach-O syntax: Apple packs stack arguments by their size, which `load_arg` does not know; a call to C does not sign- or zero-extend an `i1`/`i8`/`i16` argument to 32 bits, and variadic arguments go in registers instead of on the stack.
+  The packing gives an argument narrower than 8 bytes its natural alignment instead of a slot of its own, so the offsets of `arg_locs` (read by `load_arg`, written by `mach.put`/`store_arg`) are wrong from the first such argument on that is not the last; this concerns a C function or external on either side of the call, since a call between Mim functions uses the same layout on both sides, and stack results never reach C.
   The extension needs the C parameter's signedness, which an `Idx` does not carry, so an `extern` declaration would have to record it.
-  No allowlist test passes either to C yet.
+  No allowlist test passes either to C yet: `mixed` in `lit/mach/emit_call_stack_args.mim` takes an `F32` on the stack, but as the last argument, at the same offset under both ABIs.
+  macOS CI runs the native legs on Apple silicon, so a test that hits the gap fails there only; the run legs follow FileCheck, so a failing check hides them.
 - A `csel` with both operands literal uses both scratch registers.
 - A conversion or bitcast only has rules between the register sizes `i1`, `i8`, `i16`, `i32`, `i64`.
 - Only a load, `arm.zero`, and `trunc1` yield a `Zx`; a `cset` writes `0`/`1` to a whole `w` register but still gets a `ubfx` before a widening.

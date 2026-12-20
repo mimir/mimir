@@ -79,9 +79,9 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
 // arm:       str x{{[0-9]+}}, [sp, #16]
 // arm-NEXT:  ret
 // arm-LABEL: rot_{{[0-9]+}}:
-// arm:       bl [[SYM]]rot_{{[0-9]+}}
+// arm:       bl rot_{{[0-9]+}}
 // arm:       ldr x{{[0-9]+}}, [sp, #0]
 // arm-LABEL: fwd_{{[0-9]+}}:
-// arm:       bl [[SYM]]rot_{{[0-9]+}}
+// arm:       bl rot_{{[0-9]+}}
 // arm-NEXT:  ldr x16, [sp, #0]
 // arm-NEXT:  str x16, [sp, #{{[0-9]+}}]
