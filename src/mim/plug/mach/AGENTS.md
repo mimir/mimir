@@ -91,7 +91,7 @@
   A parameter that a `mach.arg` loads arrives on the stack, too, and `param_locs` finds it among the instructions, since it is dead as a parameter.
   A caller stores its arguments on the stack by `mach.put`s right after their definitions in the calling block into the bottom of its frame (`Emitter::out`), so none of them needs a register at the call.
   A tail jump stages them there too and copies them into its own incoming slots right before it jumps (`Emitter::copy_tail_arg`), since its own incoming arguments may still be read until then.
-  If the callee needs more stack slots than the function received, the jump becomes a call followed by a return (`Emitter::untail_`).
+  If the callee needs more stack slots than the function received, or the backend cannot reach the incoming slots (`Emitter::tail_args`, x86 in a realigned frame), the jump becomes a call followed by a return (`Emitter::untail_`).
   The clobber set lives in `RegAlloc` only, which is why spilling, constrain, and coloring are one phase that handles a function at a time; whereas `Emitter` reads `param_locs` back from the callee's `in`s: what one phase tells a later one is in the IR, a table within one phase is fine.
 - A register copy costs `Target::copy_cost`, the catalog cost of the opcode that the backend's `facts.copies` names for its class and width on `Target::arch`, in isel's unit (`mach::opcode_cost`): isel charges it for an overwritten tied operand, and the coloring for a copy at a jump, call, or return, times `8^d` at loop depth `d` (capped, since `pbqp::Cost` saturates to `inf`).
   The emitters print copies themselves, so a change there has to change `copies` too.

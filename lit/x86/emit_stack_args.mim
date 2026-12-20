@@ -23,6 +23,7 @@ extern con floats (m: mem.M 0, x0 x1 x2 x3 x4 x5 x6 x7 x8: math.F64, return: Cn 
 
 let F   = math.F32;
 let mul = vec.zip (math.arith.mul 0);
+let add = vec.zip (math.arith.add 0);
 
 extern fun twice [m: mem.M 0, x: I64]: [mem.M 0, I64];
 
@@ -35,6 +36,35 @@ extern con realigned (m: mem.M 0, a b c d e f g h: I64, x0 x1 x2 x3 x4 x5 x6 x7 
     let z = math.conv.s2f math.f32 r;
     let s = vec.fold.l (lm (p q: F): F = math.arith.add 0 (p, q)) (0.0:F, mul (v, (z, z, z, z, z, z, z, z)));
     return (m, math.conv.f2s i64 s + a);
+
+extern con sink [m: mem.M 0, a b c d e f g h: I64];
+
+/// Eighteen vectors live at once spill to slots that realign the frame, so its tail jump with stack arguments becomes
+/// a call and a return.
+extern con realigned_tail (m: mem.M 0, a b c d e f g h: I64, x: F) =
+    let v0 = mul ((x, x, x, x, x, x, x, x), (1.0:F, 2.0:F, 3.0:F, 4.0:F, 5.0:F, 6.0:F, 7.0:F, 8.0:F));
+    let v1 = add (v0, v0);
+    let v2 = add (v1, v0);
+    let v3 = add (v2, v0);
+    let v4 = add (v3, v0);
+    let v5 = add (v4, v0);
+    let v6 = add (v5, v0);
+    let v7 = add (v6, v0);
+    let v8 = add (v7, v0);
+    let v9 = add (v8, v0);
+    let v10 = add (v9, v0);
+    let v11 = add (v10, v0);
+    let v12 = add (v11, v0);
+    let v13 = add (v12, v0);
+    let v14 = add (v13, v0);
+    let v15 = add (v14, v0);
+    let v16 = add (v15, v0);
+    let v17 = add (v16, v0);
+    let y = add (add (add (v17, v16), add (v15, v14)), add (add (v13, v12), add (v11, v10)));
+    let y = add (add (add (y, v9), add (v8, v7)), add (add (v6, v5), add (v4, v3)));
+    let y = add (y, add (add (v2, v1), v0));
+    let s = vec.fold.l (lm (p q: F): F = math.arith.add 0 (p, q)) (0.0:F, y);
+    sink (m, h, g, f, e, d, c, b, math.conv.f2s i64 s + a);
 
 // CHECK-LABEL: floats:
 // CHECK: movsd 8(%rsp), %xmm{{[0-9]+}}
@@ -51,3 +81,9 @@ extern con realigned (m: mem.M 0, a b c d e f g h: I64, x0 x1 x2 x3 x4 x5 x6 x7 
 // CHECK-NEXT: movq [[SAVE]](%rsp), %rax
 // CHECK: vmovaps %ymm{{[0-9]+}}, {{[0-9]*}}(%rsp)
 // CHECK: movq [[BASE]](%rsp), %rsp
+// CHECK-LABEL: realigned_tail:
+// CHECK: andq $-32, %rsp
+// CHECK-NOT: jmp sink
+// CHECK: call sink
+// CHECK-NEXT: movq {{[0-9]+}}(%rsp), %rsp
+// CHECK-NEXT: ret

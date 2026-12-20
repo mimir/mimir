@@ -190,12 +190,10 @@ private:
         line("pushq {}", rsp(s64(8 * i)));
         line("popq {}", rsp(in_arg(i)));
     }
+    /// A realigned frame knows the caller's `rsp` only in a slot.
+    bool tail_args() const final { return !realigns(); }
     s64 in_arg(size_t i) const {
-        if (realigns())
-            fun()
-                ->blame("{} backend: a tail jump with stack arguments from a realigned frame is not supported yet",
-                        backend())
-                .bail();
+        assert(!realigns());
         return in_off(i);
     }
     void load_from(Reg dst, const Def* type, std::string_view src);

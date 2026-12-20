@@ -506,7 +506,7 @@ void Emitter::run(bool global) {
         auto n    = target_.num_values(term->arg());
         auto num  = num_stack(arg_locs(target_, term->arg(), n, tail ? n : n - 1, params(tail ? tail : called(b))));
         // A call that leaves this frame in place until the callee returns is as good.
-        if (tail && num > num_in) untail_.emplace(b.lam), tail = nullptr;
+        if (tail && (num > num_in || (num != 0 && !tail_args()))) untail_.emplace(b.lam), tail = nullptr;
         calls_ |= !tail;
         out_ = std::max(out_, size_t(fe::pad(8 * num, std::max(size_t(16), slot_align()))));
     }

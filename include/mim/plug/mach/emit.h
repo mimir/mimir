@@ -101,6 +101,8 @@ protected:
     virtual void store_tail_arg(Src src, const Def* type, size_t i) = 0;
     /// Copies the @p i-th outgoing stack argument into the @p i-th incoming slot for a tail jump.
     virtual void copy_tail_arg(size_t i) = 0;
+    /// Can a tail jump reach the incoming slots, or must it call and return?
+    virtual bool tail_args() const { return true; }
     /// Puts the address of the slot @p first into the register @p dst.
     virtual void slot_addr(size_t dst, size_t first) = 0;
     virtual void jmp(std::string_view label)         = 0;
