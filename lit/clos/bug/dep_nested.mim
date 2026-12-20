@@ -3,8 +3,9 @@
 // XFAIL: *
 
 // `inner`'s type mentions `k` from `outer` and `n` from `store_outer`.
-// TODO(clos): not a clos bug; the type checker rejects storing a value whose type is a dependent telescope through a pointer to an α-equivalent telescope
-// ("argument is not assignable to callee's domain"), before any phase runs (also with `--no-opt`).
+// TODO(clos): not a clos bug; the first `mem.scalarize`, before clos, fails on storing a function whose type has the dependent tuple parameter `[Idx n, Idx k]`:
+// "cannot coerce `outer, out` to `core.Ptr (…)`", also without `plugin clos`.
+// The roundtrip fails too: the type checker rejects the dumped `mem.store @ (…)`, whose explicit telescope is only α-equivalent to the stored value's type.
 
 plugin core;
 plugin mem;

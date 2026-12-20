@@ -3,8 +3,9 @@
 // XFAIL: *
 
 // The closures' own types are dependent: `fill`'s continuation domain depends on its argument `k`, and in `store_fill_idx` on the captured `n` as well.
-// TODO(clos): not a clos bug; the type checker rejects storing a value whose type is a dependent telescope through a pointer to an α-equivalent telescope
-// ("argument is not assignable to callee's domain"), before any phase runs (also with `--no-opt`).
+// TODO(clos): `store_fill` passes; `clos.lowering` lifts the captured `n` out of `fill`'s type in `store_fill_idx` and cannot reshape the store through `out`:
+// "cannot coerce `out` to `core.Ptr ([Cn [_: Nat, core.Ptr (I8, 0), …]], …)`", like `bug/dep_implicit.mim`.
+// The roundtrip fails too: the type checker rejects the dumped `mem.store @ (…)`, whose explicit telescope is only α-equivalent to the stored value's type.
 
 plugin core;
 plugin mem;

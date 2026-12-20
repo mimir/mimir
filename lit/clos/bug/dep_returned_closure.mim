@@ -3,8 +3,9 @@
 // XFAIL: *
 
 // A closure is returned whose type depends on the creator's argument, once directly and once packed with it.
-// TODO(clos): not a clos bug; the type checker rejects storing a value whose type is a dependent telescope through a pointer to an α-equivalent telescope
-// ("argument is not assignable to callee's domain"), before any phase runs (also with `--no-opt`).
+// TODO(clos): not a clos bug; before any phase runs (also with `--no-opt`), the type checker rejects `mem.store (m, out, p)` in `store_packed`:
+// `p: [k: Nat, Getter k]` gets the type `[Nat, Getter p#0]`, which is not assignable to the pointee `[k: Nat, Getter k]`.
+// Without `store_packed`, clos converts the rest.
 
 plugin core;
 plugin mem;

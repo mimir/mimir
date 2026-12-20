@@ -202,7 +202,7 @@ Undecided, to be settled with the main developer: which dependent types an envir
   IR checks are `CHECK-DAG` lines, one per expected procedure; the RUN line forbids leftovers with `--implicit-check-not` (`clos.anno`, `clos.Env`, `clos.unsafe_cast`, and `clos.setjmp` where no case escapes).
 - `bug/` holds one reproducer per open bug, marked `// XFAIL: !roundtrip` (roundtrip modes ignore RUN lines), so a fix shows up as an unexpected pass.
   A `// TODO(clos):` line below the description says what goes wrong, and says so when the culprit is another phase; move the test back into a topic file together with the fix.
-  The three inputs the frontend already rejects (`dep_codomain`, `dep_nested`, `dep_returned_closure`) fail in `roundtrip=mim` too, so they are `UNSUPPORTED: roundtrip` plus `XFAIL: *`.
+  The type checker rejects the dumped `mem.store` of `dep_codomain` and `dep_nested` and the input `dep_returned_closure` itself, so they fail in `roundtrip=mim` too and are `UNSUPPORTED: roundtrip` plus `XFAIL: *`.
   Only deterministic failures are marked `XFAIL`.
 - The optimizer runs before clos, so build each input such that the closure under test survives it (e.g. pass it to an `extern` helper or through memory; a trivial `extern` is still inlined).
   Check positively that a closure was built, e.g. a procedure whose first parameters are `core.Ptr (I8, 0)` and `core.M 0`; `CHECK-NOT: clos.anno` alone also passes when clos had nothing to convert.
