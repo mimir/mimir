@@ -167,16 +167,15 @@ private:
         if (width(type) > 64) return qmem("str", src.reg.num, off);
         line("str {}{}, {}", wide(src.reg.cls), src.reg.num, at(off));
     }
+    /// Loads @p dst, a value of @p type, from @p off bytes above `sp`.
+    void get(Reg dst, const Def* type, size_t off) {
+        if (width(type) > 64) return qmem("ldr", dst.num, off);
+        line("ldr {}{}, {}", wide(dst.cls), dst.num, at(off));
+    }
     void spill(Src src, const Def* type, size_t i) final { put(src, type, slot_off(i)); }
     void store_arg(Src src, const Def* type, size_t i) final { put(src, type, 8 * i); }
-    void load_res(Reg dst, const Def* type, size_t i) final {
-        if (width(type) > 64) return qmem("ldr", dst.num, 8 * i);
-        line("ldr {}{}, {}", wide(dst.cls), dst.num, at(8 * i));
-    }
-    void reload(Reg dst, const Def* type, size_t i) final {
-        if (width(type) > 64) return qmem("ldr", dst.num, slot_off(i));
-        line("ldr {}{}, {}", wide(dst.cls), dst.num, slot(i));
-    }
+    void load_res(Reg dst, const Def* type, size_t i) final { get(dst, type, 8 * i); }
+    void reload(Reg dst, const Def* type, size_t i) final { get(dst, type, slot_off(i)); }
     /// Above the frame and the frame record are the arguments in 8-byte slots (AAPCS64, not Apple's).
     size_t in_off(size_t i) const { return frame_size() + (calls() ? 16 : 0) + 8 * i; }
     void store_tail_arg(Src src, const Def* type, size_t i) final { put(src, type, in_off(i)); }
@@ -184,14 +183,12 @@ private:
         line("ldr x{}, {}", Scratch, at(8 * i));
         line("str x{}, {}", Scratch, at(in_off(i)));
     }
-    void load_arg(Reg dst, const Def* type, size_t i) final {
-        if (width(type) > 64) return qmem("ldr", dst.num, in_off(i));
-        line("ldr {}{}, {}", wide(dst.cls), dst.num, at(in_off(i)));
-    }
+    void load_arg(Reg dst, const Def* type, size_t i) final { get(dst, type, in_off(i)); }
     void slot_addr(size_t dst, size_t first) final;
     void arg_addr(size_t dst, size_t i) final {
-        if (auto off = in_off(i); off < 4096) return line("add x{}, sp, #{}", dst, off);
-        mov_int(dst, in_off(i));
+        auto off = in_off(i);
+        if (off < 4096) return line("add x{}, sp, #{}", dst, off);
+        mov_int(dst, off);
         line("add x{}, sp, x{}", dst, dst);
     }
     void prologue(std::ostream& os) final;

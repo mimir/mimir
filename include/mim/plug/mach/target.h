@@ -502,6 +502,11 @@ public:
         auto f = sched_arg(app);
         return Axm::isa<flagged, 1>(f) ? f->as<App>()->arg() : f;
     }
+    /// Is @p app a `sched f m x` or `sched (flagged f) m x` with `f` an application of @p Id?
+    template<class Id>
+    static bool isa_sched(const App* app) {
+        return Axm::isa<sched>(app) && Axm::isa<Id, 1>(sched_insn(app));
+    }
     /// The result of `f x` of `sched f m x` or of `sched (flagged f) m x`.
     static const Def* sched_res(const App* app) {
         auto res = app->proj(2, 1);

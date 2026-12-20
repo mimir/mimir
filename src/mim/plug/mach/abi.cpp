@@ -97,6 +97,15 @@ std::vector<Abi::Pass> Abi::plan(Defs types, bool ret, const Def* at) {
     }
     if (ret && has(res, Pass::Sret) && std::ranges::count_if(res, [](const Pass& p) { return !is_mem(p.type); }) != 1)
         at->blame("{} backend: a large aggregate result must be the only value returned", target_.name()).bail();
+    if (ret) {
+        auto regs = std::array<size_t, Target::Num_Classes>{};
+        for (auto t : lower(res))
+            if (!is_mem(t))
+                if (auto cls = target_.type_cls(t); regs[cls]++ == target_.num_c_ret_regs(cls))
+                    at->blame("{} backend: more than {} returned values of class {}", target_.name(), regs[cls] - 1,
+                              size_t(cls))
+                        .bail();
+    }
     return res;
 }
 

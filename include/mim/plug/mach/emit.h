@@ -12,6 +12,7 @@
 #include <utility>
 
 #include <fe/algo.h>
+#include <fe/bitset.h>
 
 #include <mim/driver.h>
 
@@ -279,7 +280,8 @@ private:
     Lam* forward(Lam* target) const { return layout_.target(target); }
     void jump(Lam* target);
     /// Moves the first @p num_args arguments in @p arg to the registers @p conv or the argument registers.
-    /// The rest go to the stack after the @p res slots of the results, into the incoming slots for a @p tail jump.
+    /// `mach.put`s have stored the rest after the @p res slots of the results; a @p tail jump copies them into its
+    /// incoming slots.
     void pass(const Def* arg, size_t num_args, const ParamLocs* conv, size_t res, bool tail = false);
     /// The param_locs() of @p lam if it is a known() function.
     const ParamLocs* params(Lam* lam);
@@ -311,7 +313,7 @@ private:
     size_t num_res_ = 0;
     size_t out_res_ = 0; ///< The stack slots of the results of the call that ends the current block.
     bool borrows_   = false;
-    fe::Vector<bool> used_; ///< The general-purpose registers that hold values.
+    fe::Bitset used_; ///< The general-purpose registers that hold values.
     fe::Vector<std::tuple<Reg, const Def*, size_t>> stack_args_;
     fe::Vector<ArgLoc> locs_;
     LamSet untail_; ///< The blocks that call the function they jump to, which needs more stack arguments than this one.

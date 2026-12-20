@@ -243,21 +243,13 @@ fe::Vector<ArgLoc> res_locs(const Target& target, const Def* dom) {
     return res;
 }
 
-fe::Vector<std::pair<const Def*, ArgLoc>> ret_locs(const Target& target, const Def* arg, bool c) {
+fe::Vector<std::pair<const Def*, ArgLoc>> ret_locs(const Target& target, const Def* arg) {
     auto n    = target.num_values(arg);
     auto locs = res_locs(target, arg->type());
     assert(locs.size() == n);
-    auto res  = fe::Vector<std::pair<const Def*, ArgLoc>>();
-    auto regs = std::array<size_t, Target::Num_Classes>{};
-    for (size_t i = 0; i != n; ++i) {
-        auto a = arg->proj(n, i);
-        auto x = Target::strip(a);
-        if (target.is_mem(x)) continue;
-        if (auto cls = target.cls(x); c && regs[cls]++ == target.num_c_ret_regs(cls))
-            x->blame("{} backend: more than {} returned values of class {}", target.name(), regs[cls] - 1, size_t(cls))
-                .bail();
-        res.emplace_back(a, locs[i]);
-    }
+    auto res = fe::Vector<std::pair<const Def*, ArgLoc>>();
+    for (size_t i = 0; i != n; ++i)
+        if (auto a = arg->proj(n, i); !target.is_mem(Target::strip(a))) res.emplace_back(a, locs[i]);
     return res;
 }
 
@@ -268,18 +260,15 @@ ParamLocs param_locs(const Target& target, const Liveness& live, const DefMap<si
     auto stack = fe::Bitset();
     for (const auto& block : live.blocks())
         for (auto insn : block.insns)
-            if (Axm::isa<sched>(insn) && Axm::isa<mach::arg, 1>(Target::sched_insn(insn)))
-                stack.set(Lit::as<size_t>(insn->arg()));
-    auto taken = std::array<fe::Vector<bool>, Target::Num_Classes>{};
-    for (size_t c = 0; c != Target::Num_Classes; ++c)
-        taken[c].resize(target.num_regs(Target::Class(c)));
+            if (Target::isa_sched<mach::arg>(insn)) stack.set(Lit::as<size_t>(insn->arg()));
+    auto taken = std::array<fe::Bitset, Target::Num_Classes>{};
 
     auto moved = fe::Vector<size_t>();
     for (size_t i = 0; i != res.size(); ++i) {
         auto x = fun->var(n, i);
         if (auto r = fe::lookup(regs, x); r && !target.is_mem(x)) {
             if (auto cls = target.cls(x); target.caller_saved(cls, *r))
-                res[i].reg = *r, taken[cls][*r] = true;
+                res[i].reg = *r, taken[cls].set(*r);
             else
                 moved.emplace_back(i);
         }
@@ -287,13 +276,14 @@ ParamLocs param_locs(const Target& target, const Liveness& live, const DefMap<si
     for (auto i : moved) {
         auto cls = target.cls(fun->var(n, i));
         auto& t  = taken[cls];
+        auto num = target.num_regs(cls);
         auto r   = size_t(0);
-        while (r != t.size() && (t[r] || !target.caller_saved(cls, r) || target.reserved(cls, r)))
+        while (r != num && (t.test(r) || !target.caller_saved(cls, r) || target.reserved(cls, r)))
             ++r;
-        if (r == t.size())
+        if (r == num)
             stack.set(i);
         else
-            res[i].reg = r, t[r] = true;
+            res[i].reg = r, t.set(r);
     }
     for (size_t i = 0, s = 0; i != res.size(); ++i)
         if (stack.test(i)) push(res[i], fun->var(n, i)->type(), s);

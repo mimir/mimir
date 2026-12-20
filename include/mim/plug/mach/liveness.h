@@ -5,6 +5,8 @@
 #include <memory>
 #include <ranges>
 
+#include <fe/bitset.h>
+
 #include <mim/def.h>
 #include <mim/lam.h>
 #include <mim/nest.h>
@@ -209,14 +211,13 @@ inline size_t res_slots(const Target& target, const Lam* callee) {
 }
 /// Each of the Target::num_values of @p arg but the memory with its res_locs(); @p arg is a return's argument or a
 /// return continuation's Var.
-/// A function of the C ABI (@p c) returns only in the Target::num_c_ret_regs, which come first, so @p c only decides
-/// whether more values are an error.
-fe::Vector<std::pair<const Def*, ArgLoc>> ret_locs(const Target& target, const Def* arg, bool c);
+/// The Target::num_c_ret_regs come first, and mach::Abi rejects a function of the C ABI that returns more.
+fe::Vector<std::pair<const Def*, ArgLoc>> ret_locs(const Target& target, const Def* arg);
 
 /// The convention of a known() function: its param_locs() and the registers a call of it clobbers, all caller-saved.
 struct Conv {
     ParamLocs params;
-    std::array<fe::Vector<bool>, Target::Num_Classes> clobbers;
+    std::array<fe::Bitset, Target::Num_Classes> clobbers;
 };
 
 /// The function that @p block calls at its end, if any.
@@ -240,7 +241,7 @@ inline const Conv* callee_conv(const LamMap<Conv>& convs, const Liveness::Block&
 /// value of @p bits bits?
 inline bool clobbered(const Target& target, const Conv* conv, Target::Class cls, size_t r, u64 bits = 0) {
     if (target.saves_part(cls, r, bits)) return true;
-    return conv ? conv->clobbers[cls][r] : target.caller_saved(cls, r);
+    return conv ? conv->clobbers[cls].test(r) : target.caller_saved(cls, r);
 }
 
 /// The block that a call at the end of @p block returns to, if any.
