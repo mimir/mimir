@@ -14,10 +14,16 @@ namespace mim::plug::clos {
 /// Decides which non-closed Def%s an analysis treats as atoms, like a Var; it must be deterministic.
 using IsAtom = std::function<bool(const Def*)>;
 
-/// Tracks which projections of each Var a Def extracts; an empty Bitset means all of them.
+/// Tracks which projections of each Var a Def extracts.
 class EXAnalysis {
 public:
-    using Map   = DefMap<fe::Bitset>;
+    /// The extracted projections of a tuple; a default-constructed Projs holds none.
+    struct Projs {
+        bool all = false;
+        fe::Bitset idxs;
+    };
+
+    using Map   = DefMap<Projs>;
     using State = GIDNodeMap<const Var*, Map>;
 
     EXAnalysis(const Def* def, IsAtom is_atom = {})
@@ -38,22 +44,23 @@ public:
         bool anychange = false;
 
         for (const auto& [var, map] : other.state())
-            for (const auto& [tuple, exstate] : map) {
+            for (const auto& [tuple, projs] : map) {
                 if (tuple->isa<Var>()) {
                     assert(tuple == var);
-                    if (state_[var].contains(tuple) && state_[var].at(tuple).none()) continue;
-                    if (exstate.none()) {
-                        state_[var][tuple].clear();
+                    auto& mine = state_[var][tuple];
+                    if (mine.all) continue;
+                    if (projs.all) {
+                        mine.all  = true;
                         anychange = true;
                         continue;
                     }
 
-                    auto old_count = state_[var][tuple].count();
-                    state_[var][tuple] |= exstate;
-                    auto count = state_[var][tuple].count();
+                    auto old_count = mine.idxs.count();
+                    mine.idxs |= projs.idxs;
+                    auto count = mine.idxs.count();
 
                     if (old_count != count) {
-                        if (count >= tuple->num_tprojs()) state_[var][tuple].clear();
+                        if (count >= tuple->num_tprojs()) mine.all = true;
                         anychange = true;
                     }
                 } else {
@@ -61,16 +68,15 @@ public:
                     assert(ext);
                     if (is_covered(ext, state_[var])) continue;
 
-                    auto old_count = state_[var][tuple].count();
-                    state_[var][tuple] |= exstate;
-                    auto count = state_[var][tuple].count();
+                    auto& mine     = state_[var][tuple];
+                    auto old_count = mine.idxs.count();
+                    mine.idxs |= projs.idxs;
+                    auto count = mine.idxs.count();
 
                     if (old_count != count) {
                         // all projections of tuple are extracted: promote them to tuple
                         if (count >= tuple->num_tprojs()) {
-                            auto it = state_[var].find(tuple);
-                            assert(it != state_[var].end());
-                            state_[var].erase(it);
+                            state_[var].erase(tuple);
                             include(tuple);
                         }
                         anychange = true;
@@ -90,8 +96,8 @@ public:
         if (auto a = done.emplace(def); !a.second) return;
 
         if (auto var = def->isa<Var>()) {
-            auto& map = (state_[var] = {});
-            map[var]  = {};
+            auto& map    = (state_[var] = {});
+            map[var].all = true;
             return;
         }
 
@@ -106,19 +112,18 @@ public:
 
             if (is_covered(ext, map)) return;
 
-            auto idx = isa_idx(ext);
+            auto idx    = isa_idx(ext);
+            auto& projs = map[ext->tuple()];
 
-            if (idx)
-                if (!map.contains(ext->tuple()) || !map[ext->tuple()].none()) map[ext->tuple()].set(*idx);
+            if (idx && !projs.all) projs.idxs.set(*idx);
 
             // a dynamic index or a complete set of indices extracts all of tuple
-            if (!idx || map[ext->tuple()].count() >= ext->tuple()->num_tprojs()) {
+            if (!idx || projs.idxs.count() >= ext->tuple()->num_tprojs()) {
                 if (ext->tuple()->isa<Var>()) {
                     assert(ext->tuple() == var);
-                    map[ext->tuple()].clear();
+                    projs.all = true;
                 } else {
-                    auto it = map.find(ext->tuple());
-                    if (it != map.end()) map.erase(it);
+                    map.erase(ext->tuple());
                     return include(ext->tuple(), done);
                 }
             }
@@ -135,7 +140,7 @@ public:
         if (auto var = def->isa<Var>()) {
             if (!state_.contains(var)) return {};
             if (!state_.at(var).contains(def)) return {};
-            if (!state_.at(var).at(def).none()) return {};
+            if (!state_.at(var).at(def).all) return {};
             return def;
         }
 
@@ -143,8 +148,7 @@ public:
             auto var = isa_root_var(ext);
             assert(var);
             if (!state_.contains(var)) return {};
-            auto map = state_.at(var);
-            return isa_covering<fast>(ext, map, {});
+            return isa_covering<fast>(ext, state_.at(var), {});
         }
 
         return {};
@@ -157,7 +161,7 @@ public:
 
         if (auto v = ext->tuple()->isa<Var>()) {
             if (!map.contains(v)) return prev;
-            if (map.at(v).none()) return ext->tuple();
+            if (map.at(v).all) return ext->tuple();
             auto found = isa_ext(ext->tuple(), map.at(v), idx);
             if (!found) return prev;
             return found;
@@ -211,10 +215,15 @@ public:
         return var;
     }
 
-    std::optional<const Def*> isa_ext(const Def* tuple, const fe::Bitset& idx_map, std::optional<size_t> idx) const {
-        // hash-conses to an existing Extract as long as idx_map stems from this analysis
-        if (idx && idx_map[*idx]) return tuple->world().extract(tuple, *idx);
-        return {};
+    std::optional<const Def*> isa_ext(const Def* tuple, const Projs& projs, std::optional<size_t> idx) const {
+        if (!idx || !projs.idxs[*idx]) return {};
+
+        // every index in a Projs stems from an Extract that include(const Def*) saw, so this only hash-conses
+        auto& world                   = tuple->world();
+        [[maybe_unused]] auto old_gid = world.curr_gid();
+        auto ext                      = world.extract(tuple, *idx);
+        assert(world.curr_gid() == old_gid && "isa_ext must not create Defs");
+        return ext;
     }
 
     const GIDNodeMap<const Var*, Map>& state() const { return state_; }
