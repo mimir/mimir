@@ -239,8 +239,9 @@ void Colorer::copies() {
         auto callee = term->callee();
         auto freq   = frequency(block);
         if (callee == fun_->ret_var()) {
+            // Emitter rejects a return beyond the C ABI's registers, which this version cannot tell.
             for (auto [a, loc] : ret_locs(target_, term->arg()))
-                if (is_value(a)) prefer(a, loc, freq);
+                if (is_value(a) && loc.reg) prefer(a, *loc.reg, freq);
         } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_.block(bb)) {
             // An edge runs at most as often as either end.
             jump(bb, term->arg(), std::min(freq, frequency(*live_.block(bb))));
@@ -255,7 +256,7 @@ void Colorer::copies() {
                         for (size_t r = 0; r != n_; ++r)
                             if (clobbered(target_, conv, cls_, r, target_.value_bits(v))) (*cs)[r] = pbqp::Cost::inf();
                 for (auto [x, loc] : ret_locs(target_, k->lam->var()))
-                    if (is_value(x)) prefer(x, loc, freq);
+                    if (is_value(x) && loc.reg) prefer(x, *loc.reg, freq);
             }
         }
     }
@@ -397,36 +398,35 @@ Conv convention(const Target& target,
                 const Liveness& live,
                 const LamMap<Conv>& convs,
                 const DefMap<size_t>& regs) {
-    auto res     = Conv{.params = param_regs(target, fun, regs), .clobbers = {}};
+    auto res     = Conv{.params = param_locs(target, live, regs), .clobbers = {}};
     auto& cl     = res.clobbers;
     auto classes = {Liveness::Gpr, Liveness::Vec};
-    for (auto cls : classes) {
-        cl[cls].resize(target.num_regs(cls));
-        if (!cl[cls].empty()) cl[cls][target.ret_reg(cls, 0)] = true;
-    }
+    for (auto cls : classes)
+        if (target.num_regs(cls) != 0) cl[cls].set(target.ret_reg(cls, 0));
     for (auto cls : {Liveness::Mask, Liveness::Flags})
-        cl[cls].assign(target.num_regs(cls), true);
+        for (size_t r = 0, e = target.num_regs(cls); r != e; ++r)
+            cl[cls].set(r);
     for (auto [v, r] : regs)
-        if (auto cls = target.cls(v); target.caller_saved(cls, r)) cl[cls][r] = true;
+        if (auto cls = target.cls(v); target.caller_saved(cls, r)) cl[cls].set(r);
     for (size_t i = 0, n = fun->num_vars(); i != res.params.size(); ++i)
-        if (auto r = res.params[i]) cl[target.cls(fun->var(n, i))][*r] = true;
+        if (auto r = res.params[i].reg) cl[target.cls(fun->var(n, i))].set(*r);
 
     for (const auto& block : live.blocks()) {
         if (auto term = block.lam->body()->as<App>(); term->callee() == fun->ret_var())
             for (auto [a, loc] : ret_locs(target, term->arg()))
-                cl[target.cls(Target::strip(a))][loc] = true;
+                if (loc.reg) cl[target.cls(Target::strip(a))].set(*loc.reg);
         for (auto insn : block.insns) {
             auto c = target.constraint(insn);
             for (auto [_, r] : c.results)
-                cl[Liveness::Gpr][r] = true;
+                cl[Liveness::Gpr].set(r);
             for (auto r : c.clobbers)
-                cl[Liveness::Gpr][r] = true;
+                cl[Liveness::Gpr].set(r);
         }
         if (called(block)) {
             auto conv = callee_conv(convs, block);
             for (auto cls : classes)
-                for (size_t r = 0; r != cl[cls].size(); ++r)
-                    if (clobbered(target, conv, cls, r)) cl[cls][r] = true;
+                for (size_t r = 0, e = target.num_regs(cls); r != e; ++r)
+                    if (clobbered(target, conv, cls, r)) cl[cls].set(r);
         }
     }
     return res;
@@ -454,7 +454,7 @@ Lam* color_fun(const Target& t, Lam* fun, Liveness live, LamMap<Conv>& convs, La
 
 Lam* RegAlloc::visit(Lam* fun) {
     const auto& t = target();
-    auto version  = spill_fun(t, fun, convs_, k_);
+    auto version  = spill_fun(t, fun, convs_, k_, known().contains(fun));
     auto live     = Liveness(t, version);
     if (auto constrained = constrain_fun(live); constrained != version)
         version = constrained, live = Liveness(t, version);

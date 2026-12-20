@@ -32,11 +32,11 @@ DefMap<size_t> collect(const Liveness& live) {
     return regs;
 }
 
-bool is_spill(const App* app) { return Axm::isa<sched>(app) && Axm::isa<mach::spill, 1>(Target::sched_insn(app)); }
+bool is_spill(const App* app) { return Target::isa_sched<mach::spill>(app); }
 
 } // namespace
 
-const ParamRegs* Emitter::params(Lam* lam) {
+const ParamLocs* Emitter::params(Lam* lam) {
     if (!emit_.known().contains(lam)) return nullptr;
     auto res = fe::lookup(emit_.params(), lam);
     assert(res && "a known function is emitted before its callers");
@@ -100,15 +100,14 @@ void Emitter::lay_out(const Liveness& live) {
     std::ranges::stable_partition(order, [](const Def* v) { return !Axm::isa<slot>(v); });
     auto all   = fe::Vector<std::pair<size_t, size_t>>();
     auto areas = fe::Vector<std::pair<size_t, size_t>>();
-    auto busy  = fe::Vector<bool>();
+    auto busy  = fe::Bitset();
     auto mark  = [&](std::pair<size_t, size_t> range) {
-        if (busy.size() < range.second) busy.resize(range.second);
-        std::fill(busy.begin() + range.first, busy.begin() + range.second, true);
+        for (auto s = range.first; s != range.second; ++s)
+            busy.set(s);
     };
     auto fit = [&](size_t size, size_t al) {
         size_t first = 0;
-        while (std::any_of(busy.begin() + std::min(first, busy.size()),
-                           busy.begin() + std::min(first + size, busy.size()), std::identity()))
+        while (busy.next(first) < first + size)
             first += al;
         slot_align_ = std::max(slot_align_, 8 * al);
         num_slots_  = std::max(num_slots_, first + size);
@@ -116,7 +115,7 @@ void Emitter::lay_out(const Liveness& live) {
         return first;
     };
     for (auto v : order) {
-        busy.assign(num_slots_, false);
+        busy.clear();
         if (auto area = Axm::isa<slot>(v)) {
             auto size = size_t((nat(area->callee()->as<App>()->arg()) + 7) / 8);
             std::ranges::for_each(all, mark);
@@ -160,19 +159,19 @@ Emitter::SlotMoves Emitter::sequence(SlotMoves moves) {
 std::optional<size_t> Emitter::free_gpr(Lam* target, const Moves& moves, const Stores& stores) const {
     auto free = used_;
     for (auto v : live_->block(target)->live_in)
-        if (auto r = fe::lookup(regs_, v); r && target_.cls(v) == Target::Gpr) free[*r] = false;
+        if (auto r = fe::lookup(regs_, v); r && target_.cls(v) == Target::Gpr) free.clear(*r);
     // A parameter may already be in its register, which no move then names.
     for (size_t i = 0, n = target->num_vars(); i != n; ++i)
         if (auto x = target->var(n, i); target_.cls(x) == Target::Gpr)
-            if (auto r = fe::lookup(regs_, x)) free[*r] = false;
+            if (auto r = fe::lookup(regs_, x)) free.clear(*r);
     auto mark = [&](const Src& src) {
-        if (!src.imm && src.reg.cls == Target::Gpr) free[src.reg.num] = false;
+        if (!src.imm && src.reg.cls == Target::Gpr) free.clear(src.reg.num);
     };
     for (const auto& [_, src] : moves)
         mark(src);
     for (const auto& store : stores)
         mark(store.src);
-    if (auto i = std::ranges::find(free, true); i != free.end()) return size_t(i - free.begin());
+    if (auto r = free.next(0); r != fe::Bitset::npos) return r;
     return {};
 }
 
@@ -223,7 +222,7 @@ void Emitter::fold_spills(const Liveness& live) {
 
     // A block that a branch or a call reaches takes its parameters without a copy at the jump.
     auto args   = fe::Vector<DefVec>(blocks.size());
-    auto jumped = fe::Vector<bool>(blocks.size(), true);
+    auto jumped = fe::Bitset(blocks.size(), true);
     for (size_t p = 0; p != blocks.size(); ++p) {
         auto term = blocks[p].lam->body()->as<App>();
         auto bb   = Lam::isa_mut_basicblock(term->callee());
@@ -231,7 +230,7 @@ void Emitter::fold_spills(const Liveness& live) {
             if (bb == blocks[s].lam)
                 args[s].emplace_back(term->arg());
             else
-                jumped[s] = false;
+                jumped.clear(s);
     }
 
     [[maybe_unused]] auto shared = [&](size_t b, size_t slot, size_t n) {
@@ -242,7 +241,7 @@ void Emitter::fold_spills(const Liveness& live) {
     };
 
     for (size_t b = 1; b != blocks.size(); ++b) {
-        if (!jumped[b] || args[b].empty()) continue;
+        if (!jumped.test(b) || args[b].empty()) continue;
         auto lam = blocks[b].lam;
         auto n   = lam->num_vars();
         for (size_t i = 0; i != n; ++i) {
@@ -311,15 +310,18 @@ void Emitter::jump(Lam* target) {
     if (target != next_) jmp(label(target));
 }
 
-void Emitter::pass(const Def* arg, size_t num_args, const ParamRegs* conv) {
+void Emitter::pass(const Def* arg, size_t num_args, const ParamLocs* conv, size_t res, bool tail) {
     auto n     = target_.num_values(arg);
     auto locs  = arg_locs(target_, arg, n, num_args, conv);
     auto moves = Moves();
     for (size_t i = 0; i != num_args; ++i) {
         auto x   = arg->proj(n, i);
         auto cls = target_.cls(Target::strip(x));
-        if (locs[i].stack) arg->blame("{} backend: too many arguments are not supported yet", backend()).bail();
         if (auto r = locs[i].reg) moves.emplace_back(Reg{*r, cls}, source(x));
+        // A `mach.put` has stored it in the outgoing area already.
+        if (auto s = locs[i].stack; s && tail)
+            for (size_t j = 0; j != locs[i].words; ++j)
+                copy_tail_arg(res + *s + j);
     }
     parallel(std::move(moves));
 }
@@ -327,20 +329,24 @@ void Emitter::pass(const Def* arg, size_t num_args, const ParamRegs* conv) {
 void Emitter::call(Lam* callee, const Def* arg) {
     auto n    = arg->num_projs();
     auto conv = params(callee);
-    pass(arg, n - 1, conv);
+    pass(arg, n - 1, conv, out_res_);
     if (!conv) to_abi(widest_vec(arg->type()));
     call_insn(symbol(callee));
     clobber_flags();
 
     auto ret = arg->proj(n, n - 1);
-    if (ret == ret_) return epilogue();
+    if (ret == ret_) {
+        for (size_t i = 0; i != out_res_; ++i)
+            copy_tail_arg(i);
+        return epilogue();
+    }
 
     auto k    = Lam::isa_mut_basicblock(ret);
     auto back = Moves();
     for (auto [x, loc] : ret_locs(target_, k->var())) {
         auto cls = target_.cls(x);
-        if (auto r = fe::lookup(regs_, x))
-            back.emplace_back(Reg{*r, cls}, Src{.reg = {loc, cls}, .bits = target_.value_bits(x)});
+        if (auto r = fe::lookup(regs_, x); r && loc.reg)
+            back.emplace_back(Reg{*r, cls}, Src{.reg = {*loc.reg, cls}, .bits = target_.value_bits(x)});
     }
     parallel(std::move(back));
     jump(k);
@@ -354,8 +360,21 @@ void Emitter::insn(const App* app) {
         if (Axm::isa<mach::spill, 1>(f)) return spill(source(app->arg()), app->arg()->type(), spill_slot(res));
         if (Axm::isa<mach::reload, 1>(f))
             return reload(Reg{def_reg(res), target_.cls(res)}, res->type(), spill_slot(app->arg()));
+        if (Axm::isa<mach::arg, 1>(f))
+            return load_arg(Reg{def_reg(res), target_.cls(res)}, res->type(),
+                            num_res_ + *locs_[Lit::as<size_t>(app->arg())].stack);
+        if (Axm::isa<get_res, 1>(f))
+            return load_res(Reg{def_reg(res), target_.cls(res)}, res->type(), Lit::as<size_t>(app->arg()));
     } else if (Axm::isa<slot>(app)) {
         return slot_addr(def_reg(app->proj(2, 1)), fe::assert_lookup(areas_, app));
+    } else if (Axm::isa<argp>(app)) {
+        return arg_addr(def_reg(app->proj(2, 1)), num_res_ + *locs_[Lit::as<size_t>(app->decurry()->arg())].stack);
+    } else if (Axm::isa<mach::put>(app)) {
+        auto x = app->arg(2, 1);
+        return store_arg(source(x), x->type(), out_res_ + Lit::as<size_t>(app->decurry()->arg()));
+    } else if (Axm::isa<put_res>(app)) {
+        auto x = app->arg(2, 1);
+        return store_tail_arg(source(x), x->type(), Lit::as<size_t>(app->decurry()->arg()));
     }
 
     auto c = target_.constraint(app);
@@ -370,12 +389,14 @@ void Emitter::insn(const App* app) {
 }
 
 void Emitter::block(Lam* lam, fe::View<const App*> insns) {
-    for (auto app : insns)
-        insn(app);
-
     auto term   = lam->body()->as<App>();
     auto arg    = term->arg();
     auto callee = term->callee();
+    auto f      = Lam::isa_mut_returning(callee);
+    out_res_    = f ? res_slots(target_, f) : 0;
+    for (auto app : insns)
+        insn(app);
+
     // Flags that the target does not take are dead, so a copy may clobber them.
     if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_->block(bb))
         enter(*live_->block(bb));
@@ -383,11 +404,12 @@ void Emitter::block(Lam* lam, fe::View<const App*> insns) {
         clobber_flags();
     if (callee == ret_) {
         auto moves = Moves();
+        // A `mach.put_res` has stored each result on the stack already.
         for (auto [a, loc] : ret_locs(target_, arg))
-            moves.emplace_back(Reg{loc, target_.cls(Target::strip(a))}, source(a));
+            if (loc.reg) moves.emplace_back(Reg{*loc.reg, target_.cls(Target::strip(a))}, source(a));
         parallel(std::move(moves));
         epilogue();
-    } else if (auto f = Lam::isa_mut_returning(callee)) {
+    } else if (f) {
         call(f, arg);
     } else if (auto ex = callee->isa<Extract>()) {
         auto targets = ex->tuple();
@@ -424,10 +446,18 @@ void Emitter::block(Lam* lam, fe::View<const App*> insns) {
     } else if (bb) {
         // Another function or a bodyless one; this function's frame is dead from here on.
         auto conv = params(bb);
-        pass(arg, target_.num_values(arg), conv);
+        auto tail = !untail_.contains(lam);
+        pass(arg, target_.num_values(arg), conv, 0, tail);
         if (!conv) to_abi(widest_vec(arg->type()));
-        leave();
-        jmp(symbol(bb));
+        if (tail) {
+            leave();
+            jmp(symbol(bb));
+        } else {
+            call_insn(symbol(bb));
+            // Should it return anyway, it returns to this function's caller, as after a tail jump.
+            leave();
+            line("ret");
+        }
     } else {
         lam->blame("{} backend: cannot emit the jump to `{}`", backend(), callee).bail();
     }
@@ -436,9 +466,8 @@ void Emitter::block(Lam* lam, fe::View<const App*> insns) {
 void Emitter::run(bool global) {
     auto live = Liveness(target_, fun_);
     live_     = &live;
+    num_res_  = res_slots(target_, fun_);
     lay_out(live);
-    for (const auto& b : live.blocks())
-        if (called(b)) calls_ = true;
 
     regs_ = collect(live);
     for (const auto& b : live.blocks())
@@ -448,31 +477,44 @@ void Emitter::run(bool global) {
     fold_spills(live);
     for (auto [def, _] : regs_)
         if (target_.cls(def) == Target::Vec) widest_vec_ = std::max(widest_vec_, vec_width(def->type()));
-    auto used = std::array<fe::Vector<bool>, Target::Num_Classes>{};
-    for (size_t c = 0; c != Target::Num_Classes; ++c)
-        used[c].resize(target_.num_regs(Target::Class(c)));
+    auto used = std::array<fe::Bitset, Target::Num_Classes>{};
     for (auto [def, r] : regs_)
-        if (auto& u = used[target_.cls(def)]; r < u.size()) u[r] = true;
+        if (auto cls = target_.cls(def); r < target_.num_regs(cls)) used[cls].set(r);
     for (size_t c = 0; c != Target::Num_Classes; ++c) {
         auto cls = Target::Class(c);
-        for (size_t r = 0; r != used[c].size(); ++r)
-            if (used[c][r] && !target_.caller_saved(cls, r) && !target_.reserved(cls, r)) saved_[c].emplace_back(r);
+        for (auto r : used[c])
+            if (!target_.caller_saved(cls, r) && !target_.reserved(cls, r)) saved_[c].emplace_back(r);
     }
     used_ = std::move(used[Target::Gpr]);
 
     auto n     = fun_->num_vars();
     auto moves = Moves();
-    if (emit_.known().contains(fun_)) emit_.params()[fun_] = param_regs(target_, fun_, regs_);
-    auto locs = arg_locs(target_, fun_->var(), n, num_params(fun_), params(fun_));
-    for (size_t i = 0; i != locs.size(); ++i) {
+    if (emit_.known().contains(fun_)) emit_.params()[fun_] = param_locs(target_, live, regs_);
+    locs_ = arg_locs(target_, fun_->var(), n, num_params(fun_), params(fun_));
+    for (size_t i = 0; i != locs_.size(); ++i) {
         auto x = fun_->var(n, i);
         auto r = fe::lookup(regs_, x);
         if (!r) continue;
         auto cls = target_.cls(x);
-        if (auto a = locs[i].reg)
+        if (auto a = locs_[i].reg)
             moves.emplace_back(Reg{*r, cls}, Src{.reg = {*a, cls}, .bits = target_.value_bits(x)});
-        else if (auto s = locs[i].stack)
-            stack_args_.emplace_back(Reg{*r, cls}, x->type(), *s);
+        else if (auto s = locs_[i].stack)
+            stack_args_.emplace_back(Reg{*r, cls}, x->type(), num_res_ + *s);
+    }
+
+    auto num_in = num_res_ + num_stack(locs_);
+    for (const auto& b : live.blocks()) {
+        auto tail = tail_callee(live, b);
+        if (!called(b) && !tail) continue;
+        auto term = b.lam->body()->as<App>();
+        auto n    = target_.num_values(term->arg());
+        auto num  = num_stack(arg_locs(target_, term->arg(), n, tail ? n : n - 1, params(tail ? tail : called(b))));
+        // A tail callee never returns, so it has no results on the stack.
+        if (!tail) num += res_slots(target_, called(b));
+        // A call that leaves this frame in place until the callee returns is as good.
+        if (tail && (num > num_in || (num != 0 && !tail_args()))) untail_.emplace(b.lam), tail = nullptr;
+        calls_ |= !tail;
+        out_ = std::max(out_, size_t(fe::pad(8 * num, std::max(size_t(16), slot_align()))));
     }
 
     temp_       = num_slots_;
@@ -506,11 +548,8 @@ void Emitter::run(bool global) {
 
     parallel(std::move(moves));
     // The argument registers are free once their parameters are in place.
-    for (auto [dst, type, i] : stack_args_) {
-        if (mach::num_slots(type) != 1)
-            fun()->blame("{} backend: a vector argument on the stack is not supported", backend()).bail();
+    for (auto [dst, type, i] : stack_args_)
         load_arg(dst, type, i);
-    }
 
     const auto& order = layout_.order;
     for (size_t i = 0; i != order.size(); ++i) {

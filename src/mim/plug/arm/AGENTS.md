@@ -48,7 +48,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ### Register assignment
 
-- `x0`–`x7` are the argument registers, `x0` the result register, `x19`–`x28` callee-saved, `x29`/`x30` the frame and link register.
+- `x0`–`x7` and `d0`–`d7` are the argument registers and, outside the C ABI (`x0`/`x1`, `d0`–`d3`), the result registers; `x19`–`x28` callee-saved, `x29`/`x30` the frame and link register.
   `x16`, `x17`, and `x18` are reserved: `x17` holds a literal operand that isel did not put into a register, `x16` a second one, the save that breaks a copy cycle, or a spill slot in transit.
 - A spill slot is 8 bytes and holds a whole `x` register; a memory φ is a parallel copy between slots through `x16` (`ldr`, `str`).
 
@@ -68,10 +68,10 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ### Frame
 
-- Prologue: in a function that calls (`mach::Emitter::calls`, which x86 shares), the frame record `stp x29, x30, [sp, #-16]!`, `mov x29, sp`; then `sub sp, sp, #frame` for the callee-saved registers (the used `x` ones, then the used `d` ones, stored two of a class at a time with `stp`), spill slots and `mach.slot` areas from the next multiple of `slot_align` (16 bytes only for a `q` spill or an area of several words), the whole frame a multiple of 16 bytes, which are addressed positively from `sp`, as are the stack arguments.
+- Prologue: in a function that calls (`mach::Emitter::calls`, which x86 shares), the frame record `stp x29, x30, [sp, #-16]!`, `mov x29, sp`; then `sub sp, sp, #frame` for the outgoing stack arguments of calls at the bottom (`Emitter::out`), the callee-saved registers (the used `x` ones, then the used `d` ones, stored two of a class at a time with `stp`), spill slots and `mach.slot` areas from the next multiple of `slot_align` (16 bytes only for a `q` spill or an area of several words), the whole frame a multiple of 16 bytes, which are addressed positively from `sp`, as are the stack arguments.
   A leaf keeps its return address in `x30` and builds no frame record, which Apple's ABI also allows; `x29` stays reserved, since Apple requires it to address a valid frame record.
 - Epilogue: reload the saved registers from `[sp, #off]` with `ldp`/`ldr`, `add sp, sp, #frame`, the `ldp x29, x30, [sp], #16` of the frame record, `ret`.
-- Calls keep `sp` 16-byte aligned; at most eight arguments are supported.
+- Calls keep `sp` 16-byte aligned, as the frame does not move between them.
 
 ### Shared with x86
 
@@ -131,11 +131,15 @@ Known gaps and bugs, as of 2026-12-19:
 - `i1` has no conversion to or from a float.
 - No lit test reaches `ldur`/`stur`, since Mim lays out fields aligned; `arm.disp` admits them and `lit/arm/disp.mim` checks the guard.
 - A frame larger than 4095 bytes materializes a `mach.slot` offset in `x17`, but saved registers, spill slots, and loads/stores still assume an encodable offset.
-- Incoming stack arguments are read as 8-byte slots above the frame and the frame record (`Emitter::load_arg`), as AAPCS64 lays them out; this is untested, since no arm host runs `lit/x86/emit_stack_args.mim`.
+- Incoming stack arguments are read as 8-byte slots above the frame and the frame record (`Emitter::load_arg`), as AAPCS64 lays them out, and a call stores its outgoing ones in such slots at the bottom of the frame (`mach.put`, `store_arg`); `lit/mach/emit_call_stack_args.mim` covers both under QEMU, also at `k = 8`, only integer ones incoming; `lit/mach/emit_vec_stack_args.mim` covers `q` registers both ways, and a `ldr`/`str` of one reaches an offset it cannot encode through `qmem`.
+  A tail jump copies its outgoing ones into its incoming slots through `x16` (`lit/mach/emit_tail_stack_args.mim`).
+  Results beyond `x0`–`x7` and `d0`–`d7` take the stack slots before the arguments, stored by `str` into the incoming ones and loaded by `ldr` from the outgoing ones (`lit/mach/emit_stack_results.mim`, under QEMU).
 - Apple's arm64 ABI is not implemented beyond the Mach-O syntax: Apple packs stack arguments by their size, which `load_arg` does not know; a call to C does not sign- or zero-extend an `i1`/`i8`/`i16` argument to 32 bits, and variadic arguments go in registers instead of on the stack.
+  The packing gives an argument narrower than 8 bytes its natural alignment instead of a slot of its own, so the offsets of `arg_locs` (read by `load_arg`, written by `mach.put`/`store_arg`) are wrong from the first such argument on that is not the last; this concerns a C function or external on either side of the call, since a call between Mim functions uses the same layout on both sides, and stack results never reach C.
   The extension needs the C parameter's signedness, which an `Idx` does not carry, so an `extern` declaration would have to record it.
-  No allowlist test passes either to C yet.
-- At most eight arguments per call or entry; a `csel` with both operands literal uses both scratch registers.
+  No allowlist test passes either to C yet: `mixed` in `lit/mach/emit_call_stack_args.mim` takes an `F32` on the stack, but as the last argument, at the same offset under both ABIs.
+  macOS CI runs the native legs on Apple silicon, so a test that hits the gap fails there only; the run legs follow FileCheck, so a failing check hides them.
+- A `csel` with both operands literal uses both scratch registers.
 - A conversion or bitcast only has rules between the register sizes `i1`, `i8`, `i16`, `i32`, `i64`.
 - Only a load, `arm.zero`, and `trunc1` yield a `Zx`; a `cset` writes `0`/`1` to a whole `w` register but still gets a `ubfx` before a widening.
 - `lit/arm/` checks assembly with FileCheck; the shared allowlist's `%if native` runs need an AArch64 host or the opt-in `--param qemu=arm` (`scripts/mach_ksweep.sh --qemu`), which links them against the freestanding `lit/qemu_rt.c` and runs them under `qemu-aarch64`, without the legs that need libm.

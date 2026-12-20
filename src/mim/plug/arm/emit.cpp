@@ -81,7 +81,9 @@ private:
     static std::string at(size_t off) { return std::format("[sp, #{}]", off); }
     std::string slot(size_t i) const { return at(slot_off(i)); }
     /// The slots lie above the saved registers, from a multiple of slot_align() above `sp`.
-    size_t slot_off(size_t i) const { return size_t(fe::pad(8 * num_saved(), slot_align())) + 8 * i; }
+    size_t slot_off(size_t i) const { return save_off(0) + size_t(fe::pad(8 * num_saved(), slot_align())) + 8 * i; }
+    /// The saved registers lie above the out() bytes for the arguments of calls.
+    size_t save_off(size_t i) const { return out() + 8 * i; }
     size_t frame_size() const { return size_t(fe::pad(slot_off(num_slots()), 16)); }
     /// The saved registers in frame order.
     fe::Vector<Reg> saved_regs() const;
@@ -151,28 +153,44 @@ private:
         line("{} w{}, {}", unless ? "cbz" : "cbnz", r, label);
     }
     void call_insn(std::string_view sym) final { line("bl {}", sym); }
-    void spill(Src src, const Def* type, size_t i) final {
+    /// Stores @p src, a value of @p type, at @p off bytes above `sp`.
+    void put(Src src, const Def* type, size_t off) {
         if (src.imm && mach::num_lanes(type) > 1) {
             auto words = mach::lit_words(src.imm);
             for (size_t k = 0; k != words.size(); ++k) {
                 mov_int(Scratch2, words[k]);
-                line("str x{}, {}", Scratch2, slot(i + k));
+                line("str x{}, {}", Scratch2, at(off + 8 * k));
             }
             return;
         }
-        if (src.imm) return line("str x{}, {}", operand(src.imm, Scratch2), slot(i));
-        if (width(type) > 64) return qmem("str", src.reg.num, slot_off(i));
-        line("str {}{}, {}", wide(src.reg.cls), src.reg.num, slot(i));
+        if (src.imm) return line("str x{}, {}", operand(src.imm, Scratch2), at(off));
+        if (width(type) > 64) return qmem("str", src.reg.num, off);
+        line("str {}{}, {}", wide(src.reg.cls), src.reg.num, at(off));
     }
-    void reload(Reg dst, const Def* type, size_t i) final {
-        if (width(type) > 64) return qmem("ldr", dst.num, slot_off(i));
-        line("ldr {}{}, {}", wide(dst.cls), dst.num, slot(i));
+    /// Loads @p dst, a value of @p type, from @p off bytes above `sp`.
+    void get(Reg dst, const Def* type, size_t off) {
+        if (width(type) > 64) return qmem("ldr", dst.num, off);
+        line("ldr {}{}, {}", wide(dst.cls), dst.num, at(off));
     }
+    void spill(Src src, const Def* type, size_t i) final { put(src, type, slot_off(i)); }
+    void store_arg(Src src, const Def* type, size_t i) final { put(src, type, 8 * i); }
+    void load_res(Reg dst, const Def* type, size_t i) final { get(dst, type, 8 * i); }
+    void reload(Reg dst, const Def* type, size_t i) final { get(dst, type, slot_off(i)); }
     /// Above the frame and the frame record are the arguments in 8-byte slots (AAPCS64, not Apple's).
-    void load_arg(Reg dst, const Def*, size_t i) final {
-        line("ldr {}{}, {}", wide(dst.cls), dst.num, at(frame_size() + (calls() ? 16 : 0) + 8 * i));
+    size_t in_off(size_t i) const { return frame_size() + (calls() ? 16 : 0) + 8 * i; }
+    void store_tail_arg(Src src, const Def* type, size_t i) final { put(src, type, in_off(i)); }
+    void copy_tail_arg(size_t i) final {
+        line("ldr x{}, {}", Scratch, at(8 * i));
+        line("str x{}, {}", Scratch, at(in_off(i)));
     }
+    void load_arg(Reg dst, const Def* type, size_t i) final { get(dst, type, in_off(i)); }
     void slot_addr(size_t dst, size_t first) final;
+    void arg_addr(size_t dst, size_t i) final {
+        auto off = in_off(i);
+        if (off < 4096) return line("add x{}, sp, #{}", dst, off);
+        mov_int(dst, off);
+        line("add x{}, sp, x{}", dst, dst);
+    }
     void prologue(std::ostream& os) final;
     void leave() final;
     std::string_view function_type() const final { return "%function"; }
@@ -563,10 +581,10 @@ void Emitter::move_saved(std::ostream& os, std::string_view pair, std::string_vi
     for (size_t i = 0; i != regs.size(); ++i) {
         auto [num, cls] = regs[i];
         if (i + 1 != regs.size() && regs[i + 1].cls == cls) {
-            std::println(os, "\t{} {}{}, {}{}, {}", pair, wide(cls), num, wide(cls), regs[i + 1].num, at(8 * i));
+            std::println(os, "\t{} {}{}, {}{}, {}", pair, wide(cls), num, wide(cls), regs[i + 1].num, at(save_off(i)));
             ++i;
         } else {
-            std::println(os, "\t{} {}{}, {}", single, wide(cls), num, at(8 * i));
+            std::println(os, "\t{} {}{}, {}", single, wide(cls), num, at(save_off(i)));
         }
     }
 }

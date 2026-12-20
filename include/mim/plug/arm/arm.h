@@ -17,14 +17,13 @@ using mach::encoding;
 constexpr size_t Num_Regs = Annex::num<reg>();
 constexpr size_t Num_Fpr  = Annex::num<fpr>();
 
-/// AAPCS64: arguments in x0 … x7, result in x0.
+/// AAPCS64: arguments and results in x0 … x7.
 // clang-format off
 constexpr std::array<size_t, 8> Arg_Regs = {
     encoding(reg::x0), encoding(reg::x1), encoding(reg::x2), encoding(reg::x3),
     encoding(reg::x4), encoding(reg::x5), encoding(reg::x6), encoding(reg::x7),
 };
 // clang-format on
-constexpr size_t Ret_Reg              = encoding(reg::x0);
 constexpr bool Caller_Saved[Num_Regs] = {
     true,  true,  true,  true,  true,  true,  true,  true,                // x0 - x7
     true,  true,  true,  true,  true,  true,  true,  true,                // x8 - x15
@@ -38,12 +37,11 @@ constexpr bool reserved(size_t r) {
         || r == encoding(reg::x30);
 }
 
-/// AAPCS64: floating-point arguments in d0 … d7, result in d0.
+/// AAPCS64: floating-point arguments and results in d0 … d7.
 constexpr std::array<size_t, 8> Fpr_Arg_Regs = {
     encoding(fpr::d0), encoding(fpr::d1), encoding(fpr::d2), encoding(fpr::d3),
     encoding(fpr::d4), encoding(fpr::d5), encoding(fpr::d6), encoding(fpr::d7),
 };
-constexpr size_t Ret_Fpr = encoding(fpr::d0);
 /// `d31` breaks a copy cycle, so allocation leaves it alone.
 constexpr size_t Fpr_Scratch = encoding(fpr::d31);
 /// AAPCS64: `d8`–`d15` are callee-saved.

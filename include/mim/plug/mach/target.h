@@ -188,8 +188,16 @@ inline fe::Vector<std::pair<size_t, std::optional<size_t>>> copies(const Constra
     return res;
 }
 
-/// The register per parameter of a function with a convention of its own, or none if it is unused.
-using ParamRegs = fe::Vector<std::optional<size_t>>;
+/// Where an argument goes: a register of its class, the first of the 8-byte stack slots it takes, or neither (memory or
+/// a dead parameter).
+struct ArgLoc {
+    std::optional<size_t> reg;
+    std::optional<size_t> stack;
+    size_t words = 1; ///< The stack slots it takes, to whose number its first one is aligned.
+};
+
+/// The ArgLoc per parameter of a function with a convention of its own.
+using ParamLocs = fe::Vector<ArgLoc>;
 
 /// The machine facts of a native backend that the phases of `mach` need.
 /// A value's class is `Flags` for `mach.Flags`, `Mask` for `mach.Pred 1 n`, `Stack` for `mach.Spill T`, `Vec` for
@@ -268,6 +276,8 @@ public:
     virtual size_t arg_reg(Class cls, size_t i) const = 0;
     /// The number of registers of class @p cls that return values.
     virtual size_t num_ret_regs(Class cls) const = 0;
+    /// The first of those num_ret_regs() that a function of the C ABI returns in.
+    virtual size_t num_c_ret_regs(Class cls) const = 0;
     /// The register of the @p i-th returned value of class @p cls.
     virtual size_t ret_reg(Class cls, size_t i) const = 0;
     /// The number of registers of @p cls that register allocation may assign.
@@ -325,8 +335,9 @@ public:
     /// @name Instructions
     ///@{
     /// The register class of the value @p def, from its type.
-    Class cls(const Def* def) const {
-        auto type = def->type();
+    Class cls(const Def* def) const { return type_cls(def->type()); }
+    /// The register class of a value of @p type.
+    Class type_cls(const Def* type) const {
         if (Axm::isa<mach::Flags>(type)) return Flags;
         if (is_mask_pred(type)) return Mask;
         if (Axm::isa<Spill>(type)) return Stack;
@@ -387,11 +398,15 @@ public:
     /// Is @p app an instruction that belongs on a `mem.M 0` chain?
     bool is_insn(const App* app) const { return Axm::isa<sched>(app) || is_machine_insn(app); }
     /// Is @p app an instruction that takes the `mem.M 0` it continues as its first argument?
-    /// `mach.slot`; a backend adds its loads and stores.
-    virtual bool is_mem_insn(const App* app) const { return Axm::isa<slot>(app); }
+    /// `mach.slot`, `mach.put`, `mach.put_res`, and `mach.argp`; a backend adds its loads and stores.
+    virtual bool is_mem_insn(const App* app) const {
+        return Axm::isa<slot>(app) || Axm::isa<put>(app) || Axm::isa<put_res>(app) || Axm::isa<argp>(app);
+    }
     /// May @p insn go if nothing uses its results, e.g. a load?
-    /// A `mach.sched` and `mach.slot`; a backend adds its loads.
-    virtual bool is_removable(const App* insn) const { return Axm::isa<sched>(insn) || Axm::isa<slot>(insn); }
+    /// A `mach.sched`, `mach.slot`, and `mach.argp`; a backend adds its loads.
+    virtual bool is_removable(const App* insn) const {
+        return Axm::isa<sched>(insn) || Axm::isa<slot>(insn) || Axm::isa<argp>(insn);
+    }
     /// The register constraint of @p insn; by default, it has none.
     /// Its operands are values, so an operand `zext d v` is `v`.
     virtual Constraint constraint(const App* insn) const {
@@ -450,6 +465,8 @@ public:
     static const Def* spill(const Def* type) { return type->world().app(type->world().annex<mach::spill>(), type); }
     /// The instruction that reloads a value of @p type from its spill slot.
     static const Def* reload(const Def* type) { return type->world().app(type->world().annex<mach::reload>(), type); }
+    static const Def* arg(const Def* type) { return type->world().app(type->world().annex<mach::arg>(), type); }
+    static const Def* get_res(const Def* type) { return type->world().app(type->world().annex<mach::get_res>(), type); }
     /// The type of the spill slot of a value of @p type.
     static const Def* spill_type(const Def* type) { return type->world().app(type->world().annex<Spill>(), type); }
     ///@}
@@ -485,6 +502,11 @@ public:
         auto f = sched_arg(app);
         return Axm::isa<flagged, 1>(f) ? f->as<App>()->arg() : f;
     }
+    /// Is @p app a `sched f m x` or `sched (flagged f) m x` with `f` an application of @p Id?
+    template<class Id>
+    static bool isa_sched(const App* app) {
+        return Axm::isa<sched>(app) && Axm::isa<Id, 1>(sched_insn(app));
+    }
     /// The result of `f x` of `sched f m x` or of `sched (flagged f) m x`.
     static const Def* sched_res(const App* app) {
         auto res = app->proj(2, 1);
@@ -498,6 +520,13 @@ public:
     static bool is_mem(const Def* def) {
         auto type = def->type(); // Level has no type
         return type && Axm::isa<core::M>(type);
+    }
+    /// Does @p lam follow the C ABI, as an external or a bodyless declaration?
+    static bool is_c(const Lam* lam) { return lam->is_external() || !lam->is_set(); }
+    /// Is @p def a `mach.Stk`, which takes stack slots but no register?
+    static bool is_stk(const Def* def) {
+        auto type = def->type();
+        return type && Axm::isa<Stk>(type);
     }
     /// The memory @p app continues, if @p app is an instruction on a `mem.M 0` chain.
     const Def* prev_mem(const App* app) const {

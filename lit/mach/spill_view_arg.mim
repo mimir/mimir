@@ -1,0 +1,24 @@
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang %t.ll -o %t.ll.native
+// RUN: %t.ll.native
+// RUN: %if native %{ %mim %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+/// A loop in `main` after inlining, which `main` enters with the view `zext argc` on x86, a value without a spill slot.
+fun spin (m: mem.M 0, n: I32, a b c: I64): [mem.M 0, I64] =
+    (go, base)#(n == 0I32) m
+    where
+        con base (m: mem.M 0) = return (m, a + 2I64 * b + 3I64 * c);
+        con go (m: mem.M 0) = spin ((m, n - 1I32, c, a, b), return);
+    end;
+
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char», return: Cn [mem.M 0, I32]) =
+    let x = core.conv.u 0 i64 argc;
+    ret (m, a) = spin $ (m, 2I32, x, x + 1I64, x + 2I64);
+    return (m, (1I32, 0I32)#(a == 11I64));

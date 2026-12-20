@@ -25,6 +25,11 @@ constexpr std::array<size_t, 6> Arg_Regs = {
     encoding(reg::rdi), encoding(reg::rsi), encoding(reg::rdx),
     encoding(reg::rcx), encoding(reg::r8),  encoding(reg::r9),
 };
+/// SysV's `rax` and `rdx`, then the other caller-saved registers, which only a function without the C ABI returns in.
+constexpr std::array<size_t, 9> Ret_Regs = {
+    encoding(reg::rax), encoding(reg::rdx), encoding(reg::rdi), encoding(reg::rsi), encoding(reg::rcx),
+    encoding(reg::r8),  encoding(reg::r9),  encoding(reg::r10), encoding(reg::r11),
+};
 // clang-format on
 constexpr std::array<bool, Num_Regs> Caller_Saved = {1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0};
 constexpr bool reserved(size_t r) { return r == encoding(reg::rsp); }

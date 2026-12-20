@@ -40,6 +40,13 @@ axm Pred: [w: Nat] → [n: Nat] → *;
 ///
 axm Spill: * → *;
 ///
+/// ### Stk
+///
+/// `size` bytes at a multiple of `align` that a C function takes on the stack, such as an aggregate that SysV passes in memory.
+/// It is no register value: a call passes `⊥` in its place after `put`s of its words, and the function reads it at `argp`.
+///
+axm Stk: [size: Nat, align: Nat] → *;
+///
 /// ## Registers
 ///
 /// ### in
@@ -149,6 +156,40 @@ axm spill: {T: *} → T → Spill T;
 /// `reload x` loads `x` from its spill slot.
 ///
 axm reload: {T: *} → Spill T → T;
+///
+/// ### arg
+///
+/// `arg i` loads the `i`-th parameter of the function from the stack, where it arrives in place of a register.
+/// `mach.spilling` puts it in place of the parameters that do not fit into `k` registers at the entry; it rematerializes like a closed instruction.
+///
+axm arg: {T: *} → Nat → T;
+///
+/// ### put
+///
+/// `put s (m, x)` stores `x` as the argument in the `s`-th stack slot of the next call, which passes `⊥` in its place.
+/// `mach.spilling` puts it right after the definition of `x` in the block that ends in the call, so `x` needs no register from there on.
+///
+axm put: {T: *} → Nat → [mem.M 0, T] → mem.M 0;
+///
+/// ### argp
+///
+/// `argp i` yields the address of the `i`-th parameter of the function, a `Stk` that arrives on the stack.
+///
+axm argp: [i: Nat] → mem.M 0 → [mem.M 0, I64];
+///
+/// ### put_res
+///
+/// `put_res s (m, x)` stores `x` as the result in the `s`-th stack slot of the return, which passes `⊥` in its place.
+/// The results beyond the result registers take the stack slots below the arguments, so a function writes them into the incoming area of its caller.
+///
+axm put_res: {T: *} → Nat → [mem.M 0, T] → mem.M 0;
+///
+/// ### get_res
+///
+/// `get_res s` loads the result in the `s`-th stack slot of the call that the block returns from.
+/// `mach.spilling` puts it in place of such a parameter at the entry of the return continuation, before the next call overwrites the slot.
+///
+axm get_res: {T: *} → Nat → T;
 ///
 /// ## Floating-Point Formats
 ///

@@ -54,8 +54,10 @@ public:
         return cls == Gpr ? Arg_Regs.size() : cls == Vec ? Fpr_Arg_Regs.size() : 0;
     }
     size_t arg_reg(Class cls, size_t i) const final { return cls == Gpr ? Arg_Regs[i] : Fpr_Arg_Regs[i]; }
-    size_t num_ret_regs(Class cls) const final { return cls == Gpr ? 2 : cls == Vec ? 4 : 0; }
-    size_t ret_reg(Class cls, size_t i) const final { return (cls == Gpr ? Ret_Reg : Ret_Fpr) + i; }
+    size_t num_ret_regs(Class cls) const final { return num_arg_regs(cls); }
+    /// `x0`, `x1` and, for a homogeneous aggregate, `d0` … `d3`.
+    size_t num_c_ret_regs(Class cls) const final { return cls == Gpr ? 2 : cls == Vec ? 4 : 0; }
+    size_t ret_reg(Class cls, size_t i) const final { return arg_reg(cls, i); }
     /// A homogeneous aggregate of up to four floats of one format, one per register, or any other aggregate of at most
     /// 16 bytes in 8-byte pieces in general-purpose registers.
     std::optional<fe::Vector<Piece>> pieces(const Def* type) const final;

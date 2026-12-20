@@ -1,0 +1,102 @@
+// Not in the k sweep (`output=` instead of `o=`): the runs below pin their own `k`.
+// RUN: %if native %{ %mim %s -p %native -X %native:output=%t.s %}
+// RUN: %if native %{ %FileCheck %s --check-prefix=%native < %t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native %}
+// At `k = 10`, the known `blend` takes its vectors beyond the tenth on the stack.
+// RUN: %if native %{ %mim %s -p %native -X %native:k=10 -X %native:output=%t.s %}
+// RUN: %if native %{ %FileCheck %s --check-prefix=%native-k10 < %t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native %}
+
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+use core.ops.u.w;
+
+let F   = math.F32;
+let V   = «4; F»;
+let W   = «8; F»;
+let add = vec.zip (math.arith.add 0);
+let mul = vec.zip (math.arith.mul 0);
+let add8 = vec.zip (math.arith.add 0);
+
+lam sum4 (v: V): F = math.arith.add 0 (math.arith.add 0 (v#0_4, v#1_4), math.arith.add 0 (v#2_4, v#3_4));
+
+/// Recursive, so it takes its parameters by the C ABI's rules, the ninth vector on the stack.
+fun rot (m: mem.M 0, n: I32, a b c d e f g h i: V): [mem.M 0, V] =
+    (step, done)#(n == 0I32) m
+    where
+        con done (m: mem.M 0) = return (m, add (add (add (a, b), add (c, d)), add (add (e, f), add (add (g, h), i))));
+        con step (m: mem.M 0) = rot ((m, n - 1I32, b, c, d, e, f, g, h, i, add (a, a)), next)
+        where
+            con next (m: mem.M 0, r: V) = return (m, add (r, a));
+        end
+    end;
+
+/// Likewise with vectors of 32 bytes, which `arm` splits.
+fun rot8 (m: mem.M 0, n: I32, a b c d e f g h i: W): [mem.M 0, W] =
+    (step, done)#(n == 0I32) m
+    where
+        con done (m: mem.M 0) = return (m, add8 (add8 (add8 (a, b), add8 (c, d)), add8 (add8 (e, f), add8 (add8 (g, h), i))));
+        con step (m: mem.M 0) = rot8 ((m, n - 1I32, b, c, d, e, f, g, h, i, add8 (a, a)), next)
+        where
+            con next (m: mem.M 0, r: W) = return (m, add8 (r, a));
+        end
+    end;
+
+/// Known, as only `main` calls it, with arguments that SEO finds no equalities among.
+fun blend (m: mem.M 0, a b c d e f g h i j k l: V): [mem.M 0, V] =
+    ret (m, r) = rot $ (m, 1I32, a, b, c, d, e, f, g, h, i);
+    return (m, add (r, mul (add (j, k), l)));
+
+lam vk (x: F, k: F): V = (math.arith.mul 0 (x, k), math.arith.add 0 (x, k), k, math.arith.sub 0 (k, x));
+
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char», return: Cn [mem.M 0, I32]) =
+    let x  = math.conv.s2f math.f32 argc;
+    let v1 = vk (x, 1.0:F);
+    let v2 = vk (x, 2.0:F);
+    let v3 = vk (x, 3.0:F);
+    let v4 = vk (x, 4.0:F);
+    let v5 = vk (x, 5.0:F);
+    let v6 = vk (x, 6.0:F);
+    let v7 = vk (x, 7.0:F);
+    let v8 = vk (x, 8.0:F);
+    let v9 = vk (x, 9.0:F);
+    ret (m, r)  = rot $ (m, 3I32, v1, v2, v3, v4, v5, v6, v7, v8, v9);
+    let w1 = (v1#0_4, v1#1_4, v1#2_4, v1#3_4, v2#0_4, v2#1_4, v2#2_4, v2#3_4);
+    let w2 = (v3#0_4, v3#1_4, v3#2_4, v3#3_4, v4#0_4, v4#1_4, v4#2_4, v4#3_4);
+    ret (m, s)  = rot8 $ (m, 3I32, w1, w2, w1, w2, w1, w2, w1, w2, w2);
+    ret (m, b1) = blend $ (m, v1, v2, v3, v4, v5, v6, v7, v8, v9, v4, v5, v6);
+    ret (m, b2) = blend $ (m, v7, v6, v8, v1, v8, v1, v5, v7, v3, v3, v9, v4);
+    let t  = (s#0_8, s#1_8, s#2_8, s#3_8);
+    let u  = (s#4_8, s#5_8, s#6_8, s#7_8);
+    let y  = math.conv.f2s i32 (math.arith.add 0 (math.arith.add 0 (sum4 r, sum4 t), math.arith.add 0 (sum4 u, math.arith.add 0 (sum4 b1, sum4 b2))));
+    return (m, (1I32, 0I32)#(y == 1364I32));
+
+// Incoming vectors are loaded and outgoing ones stored without alignment, so no frame realigns for them.
+// x86-LABEL: rot_{{[0-9]+}}:
+// x86: vmovups {{[0-9]+}}(%rsp), %xmm{{[0-9]+}}
+// x86: vmovups %xmm{{[0-9]+}}, (%rsp)
+// x86: call rot_
+// x86-LABEL: rot8_{{[0-9]+}}:
+// x86: andq $-32, %rsp
+// x86: vmovups 8(%rax), %ymm{{[0-9]+}}
+// x86: vmovups %ymm{{[0-9]+}}, (%rsp)
+// x86: call rot8_
+// x86-k10-LABEL: blend_{{[0-9]+}}:
+// x86-k10: vmovups {{[0-9]+}}(%rsp), %xmm{{[0-9]+}}
+// `arm` splits a `W` into two, so `rot8` passes five of them on, eight `q`s from its incoming slots.
+// arm-LABEL: rot_{{[0-9]+}}:
+// arm: ldr q{{[0-9]+}}, [sp, #{{[0-9]+}}]
+// arm: str q{{[0-9]+}}, [sp, #0]
+// arm: bl rot_
+// arm-LABEL: rot8_{{[0-9]+}}:
+// arm-COUNT-10: ldr q{{[0-9]+}}, [sp, #{{[0-9]+}}]
+// arm: str q{{[0-9]+}}, [sp, #0]
+// arm-COUNT-9: str q{{[0-9]+}}, [sp, #{{[0-9]+}}]
+// arm: bl rot8_
+// arm-k10-LABEL: blend_{{[0-9]+}}:
+// arm-k10: ldr q{{[0-9]+}}, [sp, #{{[0-9]+}}]

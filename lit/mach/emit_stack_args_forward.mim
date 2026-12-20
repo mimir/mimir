@@ -1,0 +1,26 @@
+// Not in the k sweep (`output=` instead of `o=`): `rot` takes eleven register arguments by the C ABI.
+// RUN: %if native %{ %mim %s -p %native -X %native:output=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+/// Recursive, so it takes its parameters by the C ABI's rules and passes those that it received on the stack on to
+/// itself on the stack, from a block whose only parameter is its memory.
+fun rot (m: mem.M 0, n: I32, a b c d e f g h i j k: I64): [mem.M 0, I64] =
+    (step, done)#(n == 0I32) m
+    where
+        con done (m: mem.M 0) = return (m, a + 2I64 * b + 3I64 * c + 4I64 * d + 5I64 * e + 6I64 * f + 7I64 * g + 8I64 * h + 9I64 * i + 10I64 * j + 11I64 * k);
+        con step (m: mem.M 0) = rot ((m, n - 1I32, b, c, d, e, f, g, h, i, j, k, a + a), next)
+        where
+            con next (m: mem.M 0, r: I64) = return (m, r + a);
+        end
+    end;
+
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char», return: Cn [mem.M 0, I32]) =
+    let x      = core.conv.u 0 i64 argc;
+    ret (m, r) = rot $ (m, 3I32, x, x + 1I64, x + 2I64, x + 3I64, x + 4I64, x + 5I64, x + 6I64, x + 7I64, x + 8I64, x + 9I64, x + 10I64);
+    return (m, (1I32, 0I32)#(r == 442I64));

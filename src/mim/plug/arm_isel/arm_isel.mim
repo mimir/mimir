@@ -84,7 +84,7 @@ pub mod facts
     anx let tied1       = ();
     anx let commutes    = ();
     anx let noncommutes = ();
-    anx let keeps_flags = (arm.trunc, mach.spill, mach.reload, mach.slot);
+    anx let keeps_flags = (arm.trunc, mach.spill, mach.reload, mach.arg, mach.put, mach.slot, mach.put_res, mach.get_res, mach.argp);
     anx let operands    = ();
     anx let results     = ();
     anx let clobbers    = ();
