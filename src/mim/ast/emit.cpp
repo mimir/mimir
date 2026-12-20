@@ -738,7 +738,7 @@ void PiExpr::Dom::emit_type(Emitter& e) const {
     auto dom_t = ptrn()->emit_type(e);
 
     if (ret_type()) {
-        auto sigma = e.world().mut_sigma(2);
+        auto sigma = e.world().mut_sigma(e.world().type_pending(), 2);
         auto var   = sigma->var();
         sigma->set(0, dom_t);
         ptrn()->emit_proj(e, var, 2, 0);
