@@ -183,12 +183,6 @@ private:
         return dom;
     }
 
-    void rewrite_external(Def* mut) override {
-        auto new_mut = rewrite(mut);
-        log().d("free vars of rewritten external `{}` : {}", mut, new_mut->free_vars());
-        return RWPhase::rewrite_external(mut);
-    }
-
 private:
     DefSet procedures_{};
     GIDSet<Sigma*> lifted_doms_{};

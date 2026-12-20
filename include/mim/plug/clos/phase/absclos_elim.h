@@ -45,9 +45,7 @@ inline const Def* procedure_arg_type(const Pi* procedure_pi, const Def* env) {
 }
 
 inline const Def* closure_pack(const Def* procedure, const Def* environment, const Def* clos_t) {
-    auto& w = procedure->world();
-    w.log().d("pack {} with {}", procedure, environment);
-
+    auto& w           = procedure->world();
     auto procedure_pi = procedure->type()->isa<Pi>();
     assert(procedure_pi && procedure_pi->num_doms() == 2 && "procedure domain should have arity 2");
     auto e   = procedure_pi->dom(2, 0)->proj(2, 1);
@@ -82,11 +80,6 @@ inline const Def* closure_apply(const Def* clos, const Def* arg) {
     assert(isa_closure_type(clos->type()) && "only closures can be applied as closures");
     auto [proc, env] = clos->projs<2>();
 
-    w.log().d("UP {}", clos);
-    w.log().d("prc {}:{}", proc, proc->type());
-    w.log().d("env {}:{}", env, env->type());
-    w.log().d("arg {}:{}", arg, arg->type());
-
     auto code_pi = Pi::isa_cn(proc->type());
     assert(code_pi && code_pi->num_doms() == 2 && "code of a closure should have arity 2");
     auto [self_t, a_clos] = code_pi->doms<2>();
@@ -110,12 +103,9 @@ private:
     Lam* rewrite_procedure(Lam*);
 
     const Def* create_closure(Axm::IsA<anno, App> a) {
-        log().d("create closure {}", a);
-
         auto clos_t = rewrite(a->type());
 
         if (auto it = selfclos_.find(a->arg()); it != selfclos_.end()) {
-            log().d("using passed closure insead of recreating");
             auto [proc, env] = it->second->projs<2>();
             return closure::closure_pack(proc, env, clos_t);
         }
@@ -132,7 +122,6 @@ private:
     }
 
     const Def* rewrite_imm_App(const App* app) {
-        log().d("rewrite_imm_App {}", app);
         if (auto a = Axm::isa<anno>(app)) {
             if (!Axm::isa(anno::absclos, app)) app->blame("only absclos annotation should have survived").bail();
             return create_closure(a);
@@ -142,10 +131,6 @@ private:
         auto new_callee = rewrite_callee(app->callee());
 
         if (closure::isa_closure_type(new_callee->type())) return closure::closure_apply(new_callee, new_arg);
-
-        log().d("rewrite_imm_App {}  ~>", app);
-        log().d("new_callee {}:{}", new_callee, new_callee->type());
-        log().d("new_arg {}:{}", new_arg, new_arg->type());
 
         return new_world().app(new_callee, new_arg);
     }
@@ -216,14 +201,10 @@ private:
     }
 
     const Def* rewrite_mut_Lam(Lam* d) final {
-        log().d("rewrite_mut_Lam {}", d);
-
         if (!Pi::isa_cn(d->type())) d->blame("reachable mut lam should be continuations!").bail();
 
         auto old_pi = d->type();
         auto new_pi = new_world().cn(conv_dom(old_pi), old_pi->is_implicit());
-
-        log().d("rewrite_mut_Lam {} has new type {}", d, new_pi);
 
         return rewrite_stub(d, new_world().mut_lam(new_pi));
     }
