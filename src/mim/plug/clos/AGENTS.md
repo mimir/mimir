@@ -122,8 +122,10 @@ optimize → … → cps.conv → affine.lower_for
 
 - No escape check for captured return continuations.
 - Every iteration of a loop through closures is a nested `call`, so the stack grows linearly.
-- Environments and payload slots are leaked.
-- GID order of lifted free vars only agrees between procedure and closure type for at most one lifted var.
+- Environments are leaked; a payload slot is freed only on the `longjmp` path and leaks on a normal return.
+- Closure type and procedure lift different sets, the context's vars and extracts of the procedure's own environment, so no sort key pairs them; GID order agrees for at most one lifted var.
+- `rewrite_clos_call` lifts the free vars of the argument's type, not those of the closure's domain, which differ for a telescope domain (`bug/dep_forward_telescope.mim`).
+- MimIR's memory model has no edge from `longjmp` to the second return of `clos.setjmp` either; the payload load is only safe because its slot escapes.
 - `Known` lams are duplicated instead of lifted.
 - Externals used first class and closures taking type arguments are unsupported.
 - Raw continuations whose *type* still gets converted to a closure type (implicit axiom arguments, pointees) are not audited yet.
