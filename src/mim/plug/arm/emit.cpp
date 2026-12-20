@@ -17,6 +17,7 @@ namespace mim::plug::arm {
 using namespace std::string_literals;
 using mach::Reg;
 using mach::Src;
+using mach::width;
 
 namespace {
 
@@ -36,13 +37,6 @@ constexpr size_t Zr = 31;
 
 /// `x17` holds a literal operand; `x16` holds a second one, breaks a copy cycle, or carries a spill slot.
 constexpr size_t Scratch = encoding(reg::x16), Scratch2 = encoding(reg::x17);
-
-/// The bit width of the register holding a value of @p type; a spill slot is as wide as its value.
-u64 width(const Def* type) {
-    if (mach::has_vec_width(type)) return mach::vec_width(type);
-    if (auto spill = Axm::isa<mach::Spill>(type)) return width(spill->arg());
-    return Idx::expect_bitwidth(type, "an integer");
-}
 
 /// An immediate or a condition code.
 struct Imm {
@@ -89,18 +83,6 @@ private:
     fe::Vector<Reg> saved_regs() const;
     /// Stores or loads the saved registers, two of one class at a time.
     void move_saved(std::ostream&, std::string_view pair, std::string_view single) const;
-    /// The opcodes that `arm_isel.facts.opcodes` names for the instruction @p id in the form @p form at width @p w.
-    template<size_t N = 1>
-    std::array<const mach::Opcode*, N> opcodes(flags_t id, std::string_view form, u64 w) const;
-    const mach::Opcode& opcode(flags_t id, std::string_view form, u64 w) const { return *opcodes(id, form, w)[0]; }
-    /// The opcode of @p id in the form @p form on operands of @p type, for its lanes if mach::is_vinsn().
-    const mach::Opcode& opcode(flags_t id, std::string_view form, const Def* type) const {
-        return *opcodes<1>(id, form, type)[0];
-    }
-    template<size_t N>
-    std::array<const mach::Opcode*, N> opcodes(flags_t id, std::string_view form, const Def* type) const {
-        return mach::Emitter::opcodes<N>(insn::opcodes, insn::catalog, id, form, type);
-    }
     /// The `mach.Pred` @p type gathered into or spread from a general-purpose register @p r by pbits/pfrombits.
     void pbits(size_t dst, size_t p, const Def* type);
     void pfrombits(size_t dst, size_t x, const Def* type);
@@ -197,11 +179,6 @@ private:
 
     Emit& emit_;
 };
-
-template<size_t N>
-std::array<const mach::Opcode*, N> Emitter::opcodes(flags_t id, std::string_view form, u64 w) const {
-    return mach::Emitter::opcodes<N>(insn::opcodes, insn::catalog, id, form, w);
-}
 
 void Emitter::print(const mach::Opcode& op, fe::View<Operand> os) {
     assert(os.size() == mach::operands(op).size());

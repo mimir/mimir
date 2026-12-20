@@ -68,10 +68,6 @@ public:
     bool fits_imm(const Def* lit) const final { return arm::fits_imm(lit); }
     bool fits_mask(const Def* lit) const final { return arm::fits_mask(lit); }
 
-    /// Every instruction but a flag setter leaves the flags alone (`keeps_flags` of `insn_table.h`), and `trunc` is
-    /// tied.
-    mach::Constraint constraint(const App* insn) const final;
-
     bool is_removable(const App* insn) const final {
         return mach::Target::is_removable(insn) || Axm::isa<load>(insn) || Axm::isa<fload>(insn)
             || Axm::isa<vload>(insn);

@@ -310,7 +310,7 @@ scripts/td2cpp.py --llvm-src <llvm-src> --target AArch64 -o include/mim/plug/arm
 | `isel_rules.h` | `matchers`, `rewrites`, `roots`, `conversions`, … | The rules as matcher and builder functions and rows, see [Instruction Selection](#backend_isel).             |
 |                | `costs`, `conversion_costs`                       | A cost per rule and µarch, from `opcodes` and the catalog's `costs`.                                         |
 
-`include/mim/plug/x86/facts.h` wraps `facts` and `fixed` for `Target::constraint` and `untie`, and `arm` reads them in its `constraint` alike; `x86.emit` looks up the opcode of an instruction by its form and width (`mach::Emitter::opcodes`) and prints the catalog row's template.
+`mach::Target` reads `facts` and `fixed` for both backends (`Target::tables`, `Target::constraint`, and x86's `untie`); `x86.emit` looks up the opcode of an instruction by its form and width (`mach::Emitter::opcodes`) and prints the catalog row's template.
 So the opcode in `opcodes` is both what isel pays for and what `emit` prints.
 
 ## Instruction Selection {#backend_isel}

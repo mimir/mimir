@@ -7,12 +7,15 @@
 
 #include <fe/sys.h>
 
-#include "mim/plug/x86/facts.h"
+#include "mim/plug/x86/insn_table.h"
 
 namespace mim::plug::x86 {
 
 Target::Target(Driver& driver)
-    : mach::Target(driver, "x86", Plugin_Id, insn::archs, insn::catalog, insn::costs, insn::copies) {}
+    : mach::Target(driver,
+                   "x86",
+                   Plugin_Id,
+                   {insn::archs, insn::catalog, insn::costs, insn::copies, insn::facts, insn::fixed, insn::opcodes}) {}
 
 u64 Target::find_vec_bits() const {
     auto avx512 = std::array<std::string_view, 3>{"sapphirerapids", "znver4", "znver5"};
@@ -83,22 +86,14 @@ bool Target::is_mem_insn(const App* app) const {
 
 mach::Constraint Target::constraint(const App* insn) const {
     auto res = mach::Target::constraint(insn);
-    if (!Axm::isa<mach::sched>(insn)) {
-        res.clobbers_flags = !insn::keeps_flags(insn);
-        if (is_rm_form(insn) && !untied(op(insn))) res.tied = insn::tied(insn);
-        // The lanes outside the mask keep the pass-through operand.
-        if (Axm::isa<kfload>(insn)) res.tied = 3;
-        return res;
-    }
-
-    auto axm = std::get<0>(Axm::get(Target::sched_insn(insn)));
-    if (!axm) return res;
-    auto id            = axm->base();
-    res.clobbers_flags = !insn::keeps_flags(id);
-    if (!untied(id)) res.tied = insn::tied(id);
-    insn::fix(id, res);
-    std::erase_if(res.fixed, [&](auto fixed) { return Lit::isa(res.ops[fixed.first]); });
-    if (res.tied && Lit::isa(res.ops[*res.tied])) res.tied.reset();
+    if (Axm::isa<mach::sched>(insn)) return res;
+    // `x86.rm f (m, a, addr)` and `x86.rrm f (m, a, b, addr)` overwrite `a` if `f` overwrites its first operand.
+    auto mem_form      = is_rm_form(insn) || Axm::isa<rm1>(insn) || Axm::isa<mr>(insn);
+    res.clobbers_flags = !keeps_flags(mem_form ? op(insn) : insn->axm()->base());
+    res.tied.reset();
+    if (is_rm_form(insn) && !untied(op(insn)) && tied(op(insn)) == 0) res.tied = 1;
+    // The lanes outside the mask keep the pass-through operand.
+    if (Axm::isa<kfload>(insn)) res.tied = 3;
     return res;
 }
 
@@ -123,7 +118,7 @@ const App* Target::untie(const App* insn, const DefSet& after, const Def* phi) c
     auto f  = sched_insn(insn);
     auto id = std::get<0>(Axm::get(f))->base();
     if (is_step(id)) return after.contains(unview(insn->arg())) ? add3_step(insn, f, id) : nullptr;
-    if (!insn::commutes(id) && id != Annex::Base<sub>) return nullptr;
+    if (!commutes(id) && id != Annex::Base<sub>) return nullptr;
     auto& w     = insn->world();
     auto m      = insn->callee()->as<App>()->arg();
     auto [x, y] = insn->arg()->projs<2>();
@@ -135,7 +130,7 @@ const App* Target::untie(const App* insn, const DefSet& after, const Def* phi) c
     auto as     = [&](const Def* annex) {
         return w.call<mach::sched>(w.app(annex, f->as<App>()->arg()), m, insn->arg())->as<App>();
     };
-    if (onto_b && insn::commutes(id)) return w.call<mach::sched>(f, m, Defs{y, x})->as<App>();
+    if (onto_b && commutes(id)) return w.call<mach::sched>(f, m, Defs{y, x})->as<App>();
     if (onto_b && id == Annex::Base<sub>) return as(w.annex<rsub>());
     if (live && id == Annex::Base<imul> && Lit::isa(b)) return as(w.annex<imul3>());
     if (live && id == Annex::Base<add>) return as(w.annex<add3>());

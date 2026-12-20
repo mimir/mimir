@@ -20,6 +20,7 @@ namespace mim::plug::x86 {
 using namespace std::string_literals;
 using mach::Reg;
 using mach::Src;
+using mach::width;
 
 namespace {
 
@@ -72,13 +73,6 @@ bool is_alu(flags_t id) {
 /// An operand of an Opcode's asm template: a register or the text of an immediate, address, label, or condition.
 using Operand = std::variant<size_t, std::string>;
 
-/// Width of the register holding a value of @p type; a spill slot is as wide as its value.
-u64 width(const Def* type) {
-    if (mach::has_vec_width(type)) return mach::vec_width(type);
-    if (auto spill = Axm::isa<mach::Spill>(type)) return width(spill->arg());
-    return mach::reg_width_bits(Idx::expect_bitwidth(type, "an integer"));
-}
-
 /// Writes one function in AT&T syntax.
 class Emitter : public mach::Emitter {
 public:
@@ -87,18 +81,10 @@ public:
         , emit_(emit) {}
 
 private:
-    /// The opcodes that `x86_isel.facts.opcodes` names for the instruction @p id in the form @p form at width @p w.
-    template<size_t N = 1>
-    std::array<const mach::Opcode*, N> opcodes(flags_t id, std::string_view form, u64 w) const;
-    const mach::Opcode& opcode(flags_t id, std::string_view form, u64 w) const { return *opcodes(id, form, w)[0]; }
-    /// The opcode of @p id in the form @p form on operands of @p type, for its lanes if mach::is_vinsn().
-    const mach::Opcode& opcode(flags_t id, std::string_view form, const Def* type) const {
-        return vex(*mach::Emitter::opcodes<1>(insn::opcodes, insn::catalog, id, form, type)[0]);
-    }
     const Target& target() const { return static_cast<const Target&>(mach::Emitter::target()); }
     bool vex() const { return target().vex(); }
     /// The VEX twin of the SSE opcode @p op if vex().
-    const mach::Opcode& vex(const mach::Opcode& op) const {
+    const mach::Opcode& twin(const mach::Opcode& op) const final {
         if (vex())
             if (auto twin = vex_twin(insn::catalog, op)) return *twin;
         return op;
@@ -248,14 +234,6 @@ private:
     Emit& emit_;
     size_t sel_ = 0;
 };
-
-template<size_t N>
-std::array<const mach::Opcode*, N> Emitter::opcodes(flags_t id, std::string_view form, u64 w) const {
-    auto res = mach::Emitter::opcodes<N>(insn::opcodes, insn::catalog, id, form, w);
-    for (auto& op : res)
-        op = &vex(*op);
-    return res;
-}
 
 void Emitter::print(const mach::Opcode& op, std::initializer_list<Operand> list) {
     auto kinds = mach::operands(op);

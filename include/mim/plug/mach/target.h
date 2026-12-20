@@ -123,6 +123,13 @@ inline u64 vec_width(const Def* type) {
 /// Does @p type have a vec_width(): `math.F pe`, `«n; math.F pe»`, a vector of integers, or a `mach.Pred w n`?
 inline bool has_vec_width(const Def* type) { return isa_pred(type) || is_flanes(type) || is_ilanes(type); }
 
+/// The bits of the register that holds a value of @p type; a spill slot is as wide as its value.
+inline u64 width(const Def* type) {
+    if (has_vec_width(type)) return vec_width(type);
+    if (auto spill = Axm::isa<Spill>(type)) return width(spill->arg());
+    return reg_width_bits(Idx::expect_bitwidth(type, "an integer"));
+}
+
 /// The 8-byte frame slots that a value of @p type, or of `T` for a `mach.Spill T`, takes when spilled.
 inline size_t num_slots(const Def* type) {
     if (auto spill = Axm::isa<Spill>(type)) type = spill->arg();
@@ -207,22 +214,23 @@ class Target : public mim::Target {
 public:
     /// The register classes; `Stack` values live in a spill slot and are unbounded.
     enum Class : size_t { Gpr, Vec, Mask, Flags, Stack, Num_Classes };
-    /// @p plugin is the backend's plugin id, @p archs are the µarchs of its cost tables, and @p catalog, @p costs, and
-    /// @p copies are those of its `insn_table.h`.
-    Target(Driver& driver,
-           std::string_view name,
-           plugin_t plugin,
-           fe::View<std::string_view> archs,
-           fe::View<Opcode> catalog,
-           fe::View<Cost> costs,
-           const Copies& copies)
+    /// The tables of a backend's `insn_table.h`.
+    struct Tables {
+        fe::View<std::string_view> archs; ///< The µarchs of the cost tables.
+        fe::View<Opcode> catalog;
+        fe::View<Cost> costs;
+        Copies copies;
+        fe::View<Facts> facts;
+        fe::View<Fixed> fixed;
+        fe::View<Opcodes> opcodes;
+    };
+
+    /// @p plugin is the backend's plugin id.
+    Target(Driver& driver, std::string_view name, plugin_t plugin, const Tables& tables)
         : mim::Target(name)
         , driver_(driver)
         , plugin_(plugin)
-        , archs_(archs)
-        , catalog_(catalog)
-        , costs_(costs)
-        , copies_(copies) {}
+        , tables_(tables) {}
 
     /// The Target of the one loaded backend; every backend's Target is a mach::Target.
     static const Target& of(Driver& driver) { return static_cast<const Target&>(driver.target()); }
@@ -252,14 +260,45 @@ public:
         if (!arch_) arch_ = find_arch();
         return *arch_;
     }
-    std::string_view arch() const { return archs_[arch_index()]; }
+    std::string_view arch() const { return tables_.archs[arch_index()]; }
     /// The cost of copying a register of the class @p cls that holds a value of @p bits bits (value_bits()) on arch(),
     /// in the unit of isel's costs.
     u32 copy_cost(Class cls, u64 bits) const {
         assert(cls == Gpr || cls == Vec || cls == Mask);
-        return opcode_cost(catalog_, costs_, archs_.size(), copies_[cls][copy_column(bits)], arch_index());
+        return opcode_cost(tables_.catalog, tables_.costs, tables_.archs.size(), tables_.copies[cls][copy_column(bits)],
+                           arch_index());
     }
     Driver& driver() const { return driver_; }
+    const Tables& tables() const { return tables_; }
+
+    /// @name Machine Facts
+    /// What the backend's `.mim` states about the instruction whose axiom has the base @p base.
+    ///@{
+    const Facts* facts(flags_t base) const { return lookup(tables_.facts, base); }
+    /// The operand whose register the result of a two-address instruction takes.
+    std::optional<size_t> tied(flags_t base) const {
+        if (auto f = facts(base); f && f->tied >= 0) return size_t(f->tied);
+        return {};
+    }
+    /// Does a two-address instruction compute the same with its operands swapped?
+    bool commutes(flags_t base) const {
+        auto f = facts(base);
+        return f && f->commutes;
+    }
+    bool keeps_flags(flags_t base) const {
+        auto f = facts(base);
+        return f && f->keeps_flags;
+    }
+    /// Adds the operands and results in fixed registers and the clobbered registers to @p c.
+    void fix(flags_t base, Constraint& c) const {
+        for (const auto& f : tables_.fixed) {
+            if (f.base != base) continue;
+            if (f.kind == Fixed::Operand) c.fixed.emplace_back(f.index, f.reg);
+            if (f.kind == Fixed::Result) c.results.emplace_back(f.index, f.reg);
+            if (f.kind == Fixed::Clobber) c.clobbers.emplace_back(f.reg);
+        }
+    }
+    ///@}
 
     /// @name Register File and ABI
     /// Registers are hardware encodings within their Class.
@@ -407,13 +446,23 @@ public:
     virtual bool is_removable(const App* insn) const {
         return Axm::isa<sched>(insn) || Axm::isa<slot>(insn) || Axm::isa<argp>(insn);
     }
-    /// The register constraint of @p insn; by default, it has none.
-    /// Its operands are values, so an operand `zext d v` is `v`.
+    /// The register constraint of @p insn from the facts() of its instruction, unless untied().
+    /// Its operands are values, so an operand `zext d v` is `v`, and a literal one is neither fixed nor tied.
     virtual Constraint constraint(const App* insn) const {
         auto res = Constraint();
         res.ops  = operands(insn);
         for (auto& op : res.ops)
             op = unview(op);
+        auto is_sched = Axm::isa<sched>(insn);
+        auto axm      = std::get<0>(Axm::get(is_sched ? sched_insn(insn) : insn));
+        if (!axm) return res;
+        auto id            = axm->base();
+        res.clobbers_flags = !keeps_flags(id);
+        if (!untied(id)) res.tied = tied(id);
+        if (!is_sched) return res;
+        fix(id, res);
+        std::erase_if(res.fixed, [&](auto fixed) { return Lit::isa(res.ops[fixed.first]); });
+        if (res.tied && Lit::isa(res.ops[*res.tied])) res.tied.reset();
         return res;
     }
     /// An equivalent of @p insn that needs no copy of its tied operand if the values @p after the instruction hold it,
@@ -577,11 +626,11 @@ private:
         if (name == "native" && !(name = host_arch()))
             fe::throwf("{}: `-X {}:arch=native` needs a host that runs {} code", this->name(), this->name(),
                        this->name());
-        auto i = std::ranges::find(archs_, *name);
-        if (i == archs_.end())
+        auto i = std::ranges::find(tables_.archs, *name);
+        if (i == tables_.archs.end())
             fe::throwf("{}: unknown µarch `{}`; `-X {}:arch=` takes {}", this->name(), *name, this->name(),
-                       fe::Join(archs_, ", "));
-        return size_t(i - archs_.begin());
+                       fe::Join(tables_.archs, ", "));
+        return size_t(i - tables_.archs.begin());
     }
 
     /// The `f` of `sched f m x`, possibly a `flagged f`.
@@ -591,10 +640,7 @@ private:
 
     Driver& driver_;
     plugin_t plugin_;
-    fe::View<std::string_view> archs_;
-    fe::View<Opcode> catalog_;
-    fe::View<Cost> costs_;
-    Copies copies_;
+    Tables tables_;
     // Resolved on first use, since the Driver may receive `-X` arguments after loading the plugin.
     mutable std::optional<size_t> arch_;
 };

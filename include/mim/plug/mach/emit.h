@@ -138,33 +138,39 @@ protected:
     }
     void label_here(std::string_view label) { std::println(body_, "{}:", label); }
 
-    /// The @p N opcodes that @p table names for the instruction @p id in the form @p form at width @p w, for lanes of
-    /// format @p f if it has one.
+    /// The @p N opcodes that the backend's `opcodes` name for the instruction @p id in the form @p form at width @p w,
+    /// for lanes of format @p f if it has one, each as its twin().
     template<size_t N>
-    std::array<const Opcode*, N>
-    opcodes(const auto& table, const auto& catalog, flags_t id, std::string_view form, u64 w, Format f = {}) const {
-        auto res   = std::array<const Opcode*, N>{};
-        auto row   = mach::lookup(table, id, form, f);
-        auto names = row ? (*row)[f == Format{} ? reg_width_bits(w) : w] : std::string_view();
-        auto i     = size_t(0);
+    std::array<const Opcode*, N> opcodes(flags_t id, std::string_view form, u64 w, Format f = {}) const {
+        const auto& tables = target_.tables();
+        auto res           = std::array<const Opcode*, N>{};
+        auto row           = mach::lookup(tables.opcodes, id, form, f);
+        auto names         = row ? (*row)[f == Format{} ? reg_width_bits(w) : w] : std::string_view();
+        auto i             = size_t(0);
         for (auto name : names | std::views::split('+'))
-            if (i != N) res[i++] = mach::lookup(catalog, std::string_view(name));
+            if (i != N) res[i++] = mach::lookup(tables.catalog, std::string_view(name));
         if (names.empty() || i != N || std::ranges::contains(res, nullptr))
             fun()
                 ->blame("{} backend: `{}_isel.facts.opcodes` has no {} opcodes in the form `{}` at {} bits for `{}`",
                         backend(), backend(), N, form, w, fun()->world().annex(id))
                 .bail();
+        for (auto& op : res)
+            op = &twin(*op);
         return res;
     }
-
     /// The @p N opcodes of @p id in the form @p form on operands of @p type, for its lanes if is_vinsn().
     template<size_t N>
-    std::array<const Opcode*, N>
-    opcodes(fe::View<Opcodes> table, const auto& catalog, flags_t id, std::string_view form, const Def* type) const {
-        auto f = is_vinsn(table, id) ? lane_format(type) : Format{};
+    std::array<const Opcode*, N> opcodes(flags_t id, std::string_view form, const Def* type) const {
+        auto f = is_vinsn(target_.tables().opcodes, id) ? lane_format(type) : Format{};
         auto w = has_vec_width(type) ? vec_width(type) : Idx::expect_bitwidth(type, "an integer");
-        return opcodes<N>(table, catalog, id, form, w, f);
+        return opcodes<N>(id, form, w, f);
     }
+    const Opcode& opcode(flags_t id, std::string_view form, u64 w) const { return *opcodes<1>(id, form, w)[0]; }
+    const Opcode& opcode(flags_t id, std::string_view form, const Def* type) const {
+        return *opcodes<1>(id, form, type)[0];
+    }
+    /// The encoding of @p op that the backend prints, such as x86's VEX twin of an SSE opcode.
+    virtual const Opcode& twin(const Opcode& op) const { return op; }
 
     const Target& target() const { return target_; }
     std::string_view backend() const { return target_.name(); }
