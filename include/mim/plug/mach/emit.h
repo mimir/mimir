@@ -10,6 +10,7 @@
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <variant>
 
 #include <fe/algo.h>
 #include <fe/bitset.h>
@@ -30,6 +31,16 @@ class Liveness;
 
 /// Emitter::emit, compiled once into `libmim_mach`; Emitter reaches it via `GET_FUN_PTR`.
 extern "C" MIM_EXPORT void mim_mach_emit(Emitter&, bool global);
+/// Emitter::print_insn, likewise.
+extern "C" MIM_EXPORT bool mim_mach_print_insn(Emitter&, const Def* res, const Def* f, const Def* x);
+
+/// An immediate or a condition code.
+struct Imm {
+    u64 val;
+};
+
+/// An operand of an Opcode's asm template: a register, an Imm, or the text of an operand.
+using Operand = std::variant<size_t, Imm, std::string>;
 
 /// A physical register of a register class.
 struct Reg {
@@ -129,7 +140,19 @@ protected:
     virtual void to_abi(u64 /*passed*/) {}
     /// The argument of `.type`, e.g. `@function`.
     virtual std::string_view function_type() const { return "@function"; }
+    /// Prints @p op with @p ops, its outputs first.
+    virtual void print(const Opcode& op, fe::View<Operand> ops) = 0;
+    /// The literal @p lit as the immediate of the kind @p kind of an opcode for @p w bits.
+    virtual Operand imm(const Def* lit, std::string_view /*kind*/, u64 /*w*/) const { return Imm{Lit::as<u64>(lit)}; }
+    /// The register that the literal @p lit, the @p i-th literal register operand of an instruction, goes into.
+    virtual size_t lit_reg(const Def* lit, size_t /*i*/) { return use_reg(lit); }
     ///@}
+
+    /// Prints the instruction `f x` with the result @p res by the opcode of its form, its operands in order, and a
+    /// condition code from its subtag; false if it needs more, such as a sequence or another order.
+    bool print_insn(const Def* res, const Def* f, const Def* x) {
+        return fun_->world().driver().GET_FUN_PTR("mach", mim_mach_print_insn)(*this, res, f, x);
+    }
 
     template<class... Args>
     void line(std::format_string<Args...> fmt, Args&&... args) {
@@ -252,6 +275,7 @@ protected:
 
 private:
     friend void mim_mach_emit(Emitter&, bool);
+    friend bool mim_mach_print_insn(Emitter&, const Def*, const Def*, const Def*);
     using SlotMoves = fe::Vector<std::pair<size_t, size_t>>;
 
     /// @name Flags
@@ -268,6 +292,7 @@ private:
     ///@}
 
     void run(bool global);
+    bool print_by_kinds(const Def* res, const Def* f, const Def* x);
     /// Lays out spill slots and areas by first fit, so that values that do not interfere share slots.
     void lay_out(const Liveness& live);
     /// Orders the parallel copies @p moves between slots, breaking a cycle through temp_.

@@ -78,6 +78,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// The 8- and 16-bit instructions work on `w` registers.
 /// `vopcodes` names the opcodes of an instruction generic in the lane count per float format, or `(0, w)` for integer lanes of `w` bits, for one lane and for 128 bits; `vfcmp` has a form per predicate.
 /// `copies` names the copy of a register of class `Gpr`, `Vec`, and `Mask` (none) the same way.
+/// `sized_by_op` lists the instructions whose opcode takes the width and format of operand 0 rather than of the result.
 ///
 pub mod facts
     anx let tied0       = (arm.trunc);
@@ -344,6 +345,7 @@ pub mod facts
         (arm.pfrombits, "rr32", (0, 8), ("", "DUPv8i8gpr+UBFMWri+DUPv8i8gpr+INSvi64lane+ADRP+LDRQui+CMTSTv16i8", "", "")),
         (arm.pfrombits, "rr32", (0, 16), ("", "DUPv8i16gpr+ADRP+LDRQui+CMTSTv8i16", "", "")));
     anx let copies = (("ORRXrs", "", "", ""), ("FMOVDr", "ORRv16i8", "", ""), ("", "", "", ""));
+    anx let sized_by_op = (arm.vumov);
 end
 ///
 /// ## Rules

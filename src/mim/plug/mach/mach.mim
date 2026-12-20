@@ -357,6 +357,7 @@ pub mod facts
     anx let opcodes     = ();
     anx let vopcodes    = ();
     anx let copies      = ();
+    anx let sized_by_op = ();
 end
 ///
 /// ## Phases

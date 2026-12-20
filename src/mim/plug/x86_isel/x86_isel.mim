@@ -89,6 +89,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// | `opcodes`        | `(insn, f, ops)` | `x86.emit` prints `insn` in the form `f` as the LLVM opcodes `ops`    |
 /// | `vopcodes`       | `(insn, f, pe, ops)` | the same for the lanes of format `pe` of an instruction generic in the lane count, or `(0, w)` for integer lanes of `w` bits |
 /// | `copies`         | `(gpr, vec, mask)` | `x86.emit` copies a register of class `Gpr`, `Vec`, or `Mask` as the LLVM opcode in `ops` |
+/// | `sized_by_op`    | `insn`           | its opcode takes the width and format of operand 0 rather than of its result |
 ///
 /// `ops` names the opcode for a register width of 8, 16, 32, and 64 bits, `""` for none, and `+` joins a sequence.
 /// In `vopcodes` and `copies`, `ops` names it for one lane and for 128, 256, and 512 bits; a copy of class `Gpr` or `Mask` takes the first.
@@ -469,6 +470,7 @@ pub mod facts
         ("MOV64rr",  "",         "",           ""),
         ("MOVAPSrr", "MOVAPSrr", "VMOVAPSYrr", "VMOVAPSZrr"),
         ("KMOVQkk",  "",         "",           ""));
+    anx let sized_by_op = (x86.vlane0, x86.vextract, x86.iextract, x86.fextract, x86.kmovr, x86.kicmp, x86.kicmpu, x86.kcmp, x86.pcmpeq, x86.pcmpgt);
 end
 ///
 /// ## Rules

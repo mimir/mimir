@@ -18,6 +18,9 @@ struct Facts {
     s8 tied          = -1;    ///< The operand whose register the result of a two-address instruction takes, or -1.
     bool commutes    = false; ///< Does a two-address instruction compute the same with its operands swapped?
     bool keeps_flags = false; ///< Does it leave the flags alone?
+    bool sized_by_op = false; ///< Does its opcode take the width and format of operand 0 rather than of its result?
+    u8 num_ops       = 0;     ///< Its operands, `mach.Flags` included.
+    u8 num_res       = 0;     ///< Its results, `mach.Flags` included.
 };
 
 /// An operand or result of an instruction in a given register, or a register that it clobbers.

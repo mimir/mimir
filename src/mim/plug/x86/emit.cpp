@@ -63,15 +63,7 @@ std::string vreg(size_t r, u64 w) { return std::format("%{}mm{}", w > 256 ? 'z' 
 std::string vx(bool vex, std::string_view m) { return std::format("{}{}", vex ? "v" : "", m); }
 std::string kreg(size_t r) { return std::format("%k{}", r); }
 
-bool is_alu(flags_t id) {
-    return id == Annex::Base<add> || id == Annex::Base<sub> || id == Annex::Base<and_> || id == Annex::Base<or_>
-        || id == Annex::Base<xor_> || id == Annex::Base<imul> || id == Annex::Base<fadd> || id == Annex::Base<fsub>
-        || id == Annex::Base<fmul> || id == Annex::Base<fdiv> || id == Annex::Base<fmin> || id == Annex::Base<fmax>
-        || id == Annex::Base<funpckl> || id == Annex::Base<fmovlh>;
-}
-
-/// An operand of an Opcode's asm template: a register or the text of an immediate, address, label, or condition.
-using Operand = std::variant<size_t, std::string>;
+using mach::Operand;
 
 /// Writes one function in AT&T syntax.
 class Emitter : public mach::Emitter {
@@ -96,7 +88,10 @@ private:
         return r;
     }
     /// Prints @p op with its outputs and then its inputs @p ops; a register's width is that of its operand kind.
-    void print(const mach::Opcode& op, std::initializer_list<Operand> ops);
+    void print(const mach::Opcode& op, fe::View<Operand> ops) final;
+    void print(const mach::Opcode& op, std::initializer_list<Operand> ops) {
+        print(op, fe::View<Operand>(ops.begin(), ops.size()));
+    }
 
     /// The slots lie upwards from out() bytes above `rsp`, or from red_zone() bytes below it.
     s64 slot_off(size_t i) const { return s64(out() + 8 * i) - s64(red_zone()); }
@@ -120,6 +115,12 @@ private:
         line("movq {}, {}", reg, mem);
     }
     std::string imm(const Def* lit, u64 w) const;
+    /// A shift count modulo @p w, since x86 masks it; a vector instruction's immediate as it is.
+    Operand imm(const Def* lit, std::string_view kind, u64 w) const final {
+        if (w > 64) return std::format("${}", Lit::as(lit));
+        if (kind == "u8imm") return std::format("${}", Lit::as(lit) % w);
+        return imm(lit, w);
+    }
     std::string addr(const Def*) const;
     /// The constant of @p words in the `.rodata` pool as a memory operand.
     std::string pool(fe::View<u64> words) { return std::format("{}(%rip)", emit_.pool(words)); }
@@ -235,9 +236,9 @@ private:
     size_t sel_ = 0;
 };
 
-void Emitter::print(const mach::Opcode& op, std::initializer_list<Operand> list) {
+void Emitter::print(const mach::Opcode& op, fe::View<Operand> list) {
     auto kinds = mach::operands(op);
-    auto ops   = fe::Vector<Operand>(list);
+    auto ops   = fe::Vector<Operand>(list.begin(), list.end());
     // A VEX unary operation such as `vsqrtss` takes the upper lanes from an extra source, which reuses the result's.
     if (ops.size() + 1 == kinds.size()) ops.insert(ops.begin() + mach::operands(op.outs).size(), ops.front());
     auto texts = fe::Vector<std::string>();
@@ -246,8 +247,11 @@ void Emitter::print(const mach::Opcode& op, std::initializer_list<Operand> list)
         assert(i != ops.end());
         texts.emplace_back(std::visit(
             [&](const auto& o) -> std::string {
-                if constexpr (std::is_same_v<std::decay_t<decltype(o)>, std::string>) {
+                using T = std::decay_t<decltype(o)>;
+                if constexpr (std::is_same_v<T, std::string>) {
                     return o;
+                } else if constexpr (std::is_same_v<T, mach::Imm>) {
+                    return kind == "ccode" ? std::string(ccs[o.val]) : std::format("${}", o.val);
                 } else {
                     if (kind.starts_with("GR")) return std::string(name(o, std::stoull(std::string(kind.substr(2)))));
                     if (kind.starts_with("VK")) return kreg(o);
@@ -354,21 +358,6 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
 
     // The form of a binary instruction whose second operand @p b is a register or an immediate.
     auto ri     = [](const Def* b) { return Lit::isa(b) ? "ri" : "rr"; };
-    auto binary = [&]() {
-        auto [a, b] = x->projs<2>();
-        auto w      = width(res->type());
-        auto dst    = def_reg(res);
-        if (Lit::isa(b)) return print(opcode(id, "ri", w), {dst, tied(id, a, dst), imm(b, w)});
-        print(opcode(id, "rr", w), {dst, tied(id, a, dst), use_reg(b)});
-    };
-    auto shift = [&]() {
-        auto [a, b] = x->projs<2>();
-        auto w      = width(res->type());
-        auto dst    = def_reg(res);
-        assert(use_reg(a) == dst);
-        if (auto l = Lit::isa<u64>(b)) return print(opcode(id, "ri", w), {dst, dst, std::format("${}", *l % w)});
-        print(opcode(id, "rr", w), {dst, dst});
-    };
     auto divide = [&]() {
         auto [a, b]      = x->projs<2>();
         auto w           = width(a->type());
@@ -406,50 +395,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         if (rs != rd) move(Reg{rd, Target::Gpr}, Reg{rs, Target::Gpr}, 0);
     };
 
-    auto lit = [](const Def* c) { return std::format("${}", Lit::as(c)); };
-    if (id == Annex::Base<vshl> || id == Annex::Base<vshr> || id == Annex::Base<vsar>) {
-        auto [a, c] = x->projs<2>();
-        auto dst    = def_reg(res);
-        print(opcode(id, "ri", res->type()), {dst, tied(id, a, dst), lit(c)});
-    } else if ((is_ivalu(id) && id != Annex::Base<vinsert>) || id == Annex::Base<pand> || id == Annex::Base<por>
-               || id == Annex::Base<pxor> || id == Annex::Base<pandn> || id == Annex::Base<packss>) {
-        auto [a, b] = x->projs<2>();
-        auto dst    = def_reg(res);
-        print(opcode(id, "rr", res->type()), {dst, tied(id, a, dst), use_reg(b)});
-    } else if (id == Annex::Base<vinsert>) {
-        auto [v, y, i] = x->projs<3>();
-        auto dst       = def_reg(res);
-        print(opcode(id, "rix", v->type()), {dst, tied(id, v, dst), use_reg(y), lit(i)});
-    } else if (id == Annex::Base<vlane0>) {
-        print(opcode(id, "rrx", x->type()), {def_reg(res), use_reg(x)});
-    } else if (id == Annex::Base<vextract>) {
-        auto [v, i] = x->projs<2>();
-        print(opcode(id, "rix", v->type()), {def_reg(res), use_reg(v), lit(i)});
-    } else if (id == Annex::Base<vmovd>) {
-        print(opcode(id, "rrx", res->type()), {def_reg(res), use_reg(x)});
-    } else if (id == Annex::Base<ibcast> || id == Annex::Base<kmovk> || id == Annex::Base<pmovsx>
-               || id == Annex::Base<fbcast>) {
-        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(x)});
-    } else if (id == Annex::Base<iextract>) {
-        auto [v, k] = x->projs<2>();
-        print(opcode(id, "rix", v->type()), {def_reg(res), use_reg(v), lit(k)});
-    } else if (id == Annex::Base<iinsert>) {
-        auto [v, y, k] = x->projs<3>();
-        print(opcode(id, "ri", res->type()), {def_reg(res), use_reg(v), use_reg(y), lit(k)});
-    } else if (id == Annex::Base<kand> || id == Annex::Base<kor> || id == Annex::Base<kxor>
-               || id == Annex::Base<kandn>) {
-        auto [a, b] = x->projs<2>();
-        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(a), use_reg(b)});
-    } else if (id == Annex::Base<kmovr>) {
-        print(opcode(id, "rr", x->type()), {def_reg(res), use_reg(x)});
-    } else if (id == Annex::Base<shufps>) {
-        auto [a, b, imm] = x->projs<3>();
-        auto dst         = def_reg(res);
-        print(opcode(id, "ri", res->type()), {dst, tied(id, a, dst), use_reg(b), lit(imm)});
-    } else if (id == Annex::Base<permpd> || id == Annex::Base<kshr> || id == Annex::Base<pshufd>) {
-        auto [v, c] = x->projs<2>();
-        print(opcode(id, "ri", res->type()), {def_reg(res), use_reg(v), lit(c)});
-    } else if (id == Annex::Base<kunpck>) {
+    if (id == Annex::Base<kunpck>) {
         auto [a, b] = x->projs<2>();
         print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(b), use_reg(a)});
     } else if (id == Annex::Base<mask>) {
@@ -498,10 +444,6 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
             line("pand {}, {}", c, xmm(dst));
             line("pcmpeq{} {}, {}", q, c, xmm(dst));
         }
-    } else if (id == Annex::Base<pcmpeq> || id == Annex::Base<pcmpgt>) {
-        auto [a, b] = x->projs<2>();
-        auto dst    = def_reg(res);
-        print(opcode(id, "rr", a->type()), {dst, tied(id, a, dst), use_reg(b)});
     } else if (id == Annex::Base<vflip> || id == Annex::Base<pnot>) {
         auto& w  = res->world();
         auto t   = res->type();
@@ -515,30 +457,13 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         if (!vex())
             f->blame("{} backend: `{}` needs AVX", backend(), id == Annex::Base<blendv> ? "blendv" : "iblendv").bail();
         print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(a), use_reg(b), use_reg(p)});
-    } else if (id == Annex::Base<kicmp> || id == Annex::Base<kicmpu> || id == Annex::Base<kcmp>) {
-        auto [a, b, c] = x->projs<3>();
-        print(opcode(id, "ri", a->type()), {def_reg(res), use_reg(a), use_reg(b), lit(c)});
-    } else if (id == Annex::Base<movmsk>) {
-        print(opcode(id, "rr32", x->type()), {def_reg(res), use_reg(x)});
     } else if (id == Annex::Base<fcmpp>) {
         auto [a, b, c] = x->projs<3>();
         auto dst       = def_reg(res);
         auto imm       = Lit::as(c);
         if (imm > 7 && !vex()) f->blame("{} backend: the `cmpps` predicate {} needs AVX", backend(), imm).bail();
         print(opcode(id, "ri", a->type()), {dst, tied(id, a, dst), use_reg(b), std::format("${}", imm)});
-    } else if (is_alu(id) && !mach::is_flanes(res->type()))
-        binary();
-    else if (id == Annex::Base<div> || id == Annex::Base<idiv>)
-        divide();
-    else if (id == Annex::Base<wmul> || id == Annex::Base<iwmul>) {
-        auto [a, b] = x->projs<2>();
-        assert(use_reg(a) == encoding(reg::rax));
-        print(opcode(id, "rr", width(a->type())), {use_reg(b)});
-    } else if (id == Annex::Base<shl> || id == Annex::Base<shr> || id == Annex::Base<sar>)
-        shift();
-    else if (id == Annex::Base<movzx> || id == Annex::Base<movsx>)
-        extend();
-    else if (id == Annex::Base<mov>) {
+    } else if (id == Annex::Base<mov>) {
         if (!Lit::isa(x)) x->blame("{} backend: `x86.mov` of `{}`, which is no literal", backend(), x).bail();
         mov_imm(Reg{def_reg(res), Target::Gpr}, x);
     } else if (id == Annex::Base<zero>) {
@@ -548,14 +473,6 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         if (w <= 32 || rs != rd) print(opcode(id, "rr", w), {rd, rs});
     } else if (id == Annex::Base<lea>) {
         print(opcode(id, "rm", 64), {def_reg(res), addr(x)});
-    } else if (id == Annex::Base<inc> || id == Annex::Base<dec> || id == Annex::Base<neg>) {
-        auto dst = def_reg(res);
-        assert(use_reg(x) == dst);
-        print(opcode(id, "rr", width(res->type())), {dst, dst});
-    } else if (id == Annex::Base<imul3>) {
-        auto [a, b] = x->projs<2>();
-        auto w      = width(res->type());
-        print(opcode(id, "ri", w), {def_reg(res), use_reg(a), imm(b, w)});
     } else if (id == Annex::Base<rsub>) {
         auto [a, b]     = x->projs<2>();
         auto w          = width(res->type());
@@ -583,43 +500,6 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto [copy, mask] = opcodes<2>(id, "rr", w);
         if (rs != rd) print(*copy, {rd, rs});
         if (fe::has_single_bit(n) && n != full) print(*mask, {rd, rd, std::format("${}", n - 1)});
-    } else if (id == Annex::Base<cmp> || id == Annex::Base<test>) {
-        auto [a, b] = x->projs<2>();
-        auto w      = width(a->type());
-        if (Lit::isa(b)) return print(opcode(id, "ri", w), {use_reg(a), imm(b, w)});
-        print(opcode(id, "rr", w), {use_reg(a), use_reg(b)});
-    } else if (id == Annex::Base<cc>) {
-        print(opcode(id, "rr", 8), {def_reg(res), std::string(ccs[axm->sub()])});
-    } else if (id == Annex::Base<adc>) {
-        auto [_, a, b] = x->projs<3>();
-        auto w         = width(res->type());
-        auto dst       = def_reg(res);
-        assert(use_reg(a) == dst);
-        if (Lit::isa(b)) return print(opcode(id, "ri", w), {dst, dst, imm(b, w)});
-        print(opcode(id, "rr", w), {dst, dst, use_reg(b)});
-    } else if (id == Annex::Base<cmovcc>) {
-        auto [_, a, b] = x->projs<3>();
-        auto w         = width(res->type());
-        auto dst       = def_reg(res);
-        assert(use_reg(a) == dst);
-        print(opcode(id, "rr", w), {dst, dst, use_reg(b), std::string(ccs[axm->sub()])});
-    } else if (is_alu(id)) {
-        auto [a, b] = x->projs<2>();
-        auto dst    = def_reg(res);
-        print(opcode(id, "rr", res->type()), {dst, tied(id, a, dst), use_reg(b)});
-    } else if (id == Annex::Base<fextract>) {
-        auto [v, k] = x->projs<2>();
-        print(opcode(id, "ri128", v->type()), {def_reg(res), use_reg(v), lit(k)});
-    } else if (id == Annex::Base<finsert>) {
-        auto [v, y, k] = x->projs<3>();
-        print(opcode(id, "ri", res->type()), {def_reg(res), use_reg(v), use_reg(y), lit(k)});
-    } else if (id == Annex::Base<fsqrt> || id == Annex::Base<i2f> || id == Annex::Base<f2i> || id == Annex::Base<f2u>
-               || id == Annex::Base<f2f>) {
-        unary(id, "rr", use_reg(x), width(x->type()), res);
-    } else if (id == Annex::Base<fma>) {
-        auto [c, a, b] = x->projs<3>();
-        auto dst       = def_reg(res);
-        print(opcode(id, "rr", res->type()), {dst, tied(id, c, dst), use_reg(a), use_reg(b)});
     } else if (id == Annex::Base<fabs>) {
         auto t   = res->type();
         auto dst = def_reg(res);
@@ -656,7 +536,13 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         print(*add, {dst, dst, two32()});
         label_here(l);
         if (wr == 32) print(*narrow, {dst, dst});
-    } else {
+    } else if (id == Annex::Base<div> || id == Annex::Base<idiv>) {
+        divide();
+    } else if (id == Annex::Base<movzx> || id == Annex::Base<movsx>) {
+        extend();
+    } else if (id == Annex::Base<f2u>) {
+        unary(id, "rr", use_reg(x), width(x->type()), res);
+    } else if (!print_insn(res, f, x)) {
         f->blame("{} backend: cannot emit `{}`", backend(), axm).bail();
     }
 }

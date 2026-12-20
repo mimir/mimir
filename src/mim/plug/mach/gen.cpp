@@ -1134,10 +1134,11 @@ std::string sig(const Table& t, u32 n, fe::View<Table::Meta> metas, bool reg) {
     return res + ")";
 }
 
-/// The number of operands and of results of the instruction @p axm.
+/// The number of operands and of results of the instruction @p axm; lanes are one result, as in Target::result.
 std::pair<size_t, size_t> arity(const Axm* axm) {
-    auto pi = axm->innermost_pi();
-    return {pi->dom()->num_projs(), pi->codom()->num_projs()};
+    auto pi    = axm->innermost_pi();
+    auto codom = pi->codom();
+    return {pi->dom()->num_projs(), is_flanes(codom) || is_ilanes(codom) ? 1 : codom->num_projs()};
 }
 
 using OpcodeRow = Gen::OpcodeRow;
@@ -1150,11 +1151,10 @@ struct FactTables {
     std::vector<flags_t> noncommutes; ///< Instructions the catalog marks Commutes although they do not commute.
     std::array<std::array<std::string, 4>, 3> copies;
     const Def* copies_entry = nullptr;
-    std::vector<std::pair<flags_t, std::string>> names;
+    std::vector<const Axm*> axms; ///< The instructions they are about.
 
-    std::string_view name(flags_t base) const {
-        return std::ranges::find(names, base, &std::pair<flags_t, std::string>::first)->second;
-    }
+    std::string name(flags_t base) const { return axm(base)->sym().str(); }
+    const Axm* axm(flags_t base) const { return *std::ranges::find(axms, base, &Axm::base); }
 };
 
 /// Reads the tables of the backend's family `facts`, see Gen::Annexes::facts.
@@ -1173,8 +1173,7 @@ FactTables read_facts(Gen& gen) {
         auto axm = def->isa<Axm>();
         if (!axm || (axm->plugin() != gen.backend_id() && axm->plugin() != Plugin_Id))
             at->blame("{}: `{}` is no instruction of `{}`", gen.isel(), def, gen.backend()).bail();
-        if (!std::ranges::contains(res.names, axm->base(), &std::pair<flags_t, std::string>::first))
-            res.names.emplace_back(axm->base(), axm->sym().str());
+        if (!std::ranges::contains(res.axms, axm->base(), &Axm::base)) res.axms.emplace_back(axm);
         return axm;
     };
     auto row = [&](const Axm* axm) -> Facts& {
@@ -1202,6 +1201,8 @@ FactTables read_facts(Gen& gen) {
         res.noncommutes.emplace_back(insn(op, noncommutes)->base());
     for (auto keeps = table(Annex::flags2sub(mach::facts::keeps_flags)); auto op : keeps->projs())
         row(insn(op, keeps)).keeps_flags = true;
+    for (auto sized = table(Annex::flags2sub(mach::facts::sized_by_op)); auto op : sized->projs())
+        row(insn(op, sized)).sized_by_op = true;
     for (auto f : {mach::facts::operands, mach::facts::results}) {
         auto kind = f == mach::facts::operands ? Fixed::Operand : Fixed::Result;
         for (auto entry : table(Annex::flags2sub(f))->projs()) {
@@ -1341,10 +1342,8 @@ void derive(const Gen& gen, FactTables& t) {
             }
 
         auto f = std::ranges::find(t.facts, axm->base(), &Facts::base);
-        if (f == t.facts.end()) {
-            if (!keeps && tied < 0) continue;
+        if (f == t.facts.end())
             f = t.facts.insert(std::ranges::upper_bound(t.facts, axm->base(), {}, &Facts::base), {axm->base()});
-        }
         auto noncommutes = std::ranges::find(t.noncommutes, axm->base()) != t.noncommutes.end();
         f->keeps_flags |= keeps;
         if (f->tied < 0) f->tied = tied;
@@ -1403,10 +1402,6 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
                     fail(op->name, std::format("has no implicit register {} like the facts", f.reg));
             }
 
-        // AArch64's lane index and vector shift count are immediates, too.
-        auto is_imm = [](std::string_view k) {
-            return k.contains("imm") || k.starts_with("VectorIndex") || k.starts_with("vecshift");
-        };
         if (form.size() >= 2 && form[1] == 'i' && std::ranges::none_of(ins, is_imm))
             fail(op->name, "takes no immediate");
         if (form.starts_with("rr") && std::ranges::any_of(ins, is_imm)) fail(op->name, "takes an immediate");
@@ -1458,8 +1453,8 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
     auto close = [&](size_t n) { std::println(os, "{}}};", n == 0 ? "" : "}"); };
     open("Facts", "facts", t.facts.size());
     for (const auto& f : t.facts)
-        std::println(os, "    {{{}, {}, {}, {}}}, // {}", u128_lit(f.base), int(f.tied), f.commutes, f.keeps_flags,
-                     t.name(f.base));
+        std::println(os, "    {{{}, {}, {}, {}, {}, {}, {}}}, // {}", u128_lit(f.base), int(f.tied), f.commutes,
+                     f.keeps_flags, f.sized_by_op, int(f.num_ops), int(f.num_res), t.name(f.base));
     close(t.facts.size());
     std::println(os);
     open("Fixed", "fixed", t.fixed.size());
@@ -1557,6 +1552,11 @@ void mim_mach_gen(Gen& gen) {
             .entry->blame("{}: the table `opcodes` needs a catalog of LLVM's opcodes", gen.isel())
             .bail();
     derive(gen, facts);
+    for (auto& f : facts.facts) {
+        auto [ops, res] = arity(facts.axm(f.base));
+        f.num_ops       = u8(ops);
+        f.num_res       = u8(res);
+    }
     for (const auto& row : facts.opcodes)
         check(gen, facts, row);
     for (const auto& names : facts.copies)

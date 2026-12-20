@@ -118,6 +118,10 @@
 - Possible direction: the block layout's greedy choice at a select is frequency-blind: it ranks by chain continuation and loop depth, so it can scatter the rest of a state's test cascade, which costs taken branches and op-cache misses on `match_mail`'s separators (+4.9 % cyc/call on Zen5, while mail_long improves by 1.3 %).
   Preferring a select-terminated target at the select cannot fix this: the scattered block is claimed by another chain before the select is scheduled, so no local ranking reaches it.
   A chain builder ordered by edge weights could, derived statically (a loop back-edge, a chain ender, a test-cascade continuation) or from profiling, of which the current greedy is the weight-1 special case.
+- `Emitter::print_insn` prints an instruction by the catalog kinds of the one opcode of its form: its results fill the outputs and its operands the inputs in order, a literal an immediate kind or else `lit_reg`, and a trailing `ccode` the axiom's subtag; `mach.Flags` and the non-literal operands and results in `fixed` registers are implicit.
+  The form is `ri` for a literal last operand, else `rr`, else the conversion `rr<w>` of the result's width, else an instruction's only form; the opcode takes the width and format of the result, unless the result has none, the form is a conversion, or `facts.sized_by_op` says operand 0.
+  `gen` writes each instruction's number of operands and results to `Facts`, lanes being one result; where the opcode takes one operand, a vector argument is that operand, as its lanes would also be a scalar instruction's operands.
+  It declines a sequence, a count that does not match, or a register in an immediate, and the backend prints those itself; the backends try their special cases first, as it would also print a reordered instruction such as x86's `kunpck` in the axiom's order.
 - Inside a class derived from `Emitter`, `FunPhase`, or `FunWalk`, a bare `target()` is the base's accessor; pass the Target to the base constructor explicitly (`Target::of(driver)`, or `AsmEmit::target` for an `Emitter`).
 
 ## Plan: flags

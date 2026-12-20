@@ -93,6 +93,11 @@ opcode_cost(fe::View<Opcode> opcodes, fe::View<Cost> costs, size_t num_archs, st
     return res;
 }
 
+/// Is an operand of the kind @p kind an immediate, like AArch64's lane index and vector shift count?
+inline bool is_imm(std::string_view kind) {
+    return kind.contains("imm") || kind.starts_with("VectorIndex") || kind.starts_with("vecshift");
+}
+
 /// The space-separated words of @p list.
 inline fe::Vector<std::string_view> words(std::string_view list) {
     auto res = fe::Vector<std::string_view>();

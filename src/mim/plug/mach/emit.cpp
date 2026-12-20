@@ -595,4 +595,79 @@ void Emitter::run(bool global) {
 
 void mim_mach_emit(Emitter& emitter, bool global) { emitter.run(global); }
 
+bool mim_mach_print_insn(Emitter& emitter, const Def* res, const Def* f, const Def* x) {
+    return emitter.print_by_kinds(res, f, x);
+}
+
+bool Emitter::print_by_kinds(const Def* res, const Def* f, const Def* x) {
+    auto axm = std::get<0>(Axm::get(f));
+    auto fs  = axm ? target_.facts(axm->base()) : nullptr;
+    if (!fs || fs->num_ops == 0) return false;
+    auto id            = axm->base();
+    const auto& tables = target_.tables();
+
+    // Flags and the operands and results in fixed registers are implicit.
+    auto values = [&](const Def* def, size_t n, Fixed::Kind kind) {
+        auto res = DefVec();
+        for (size_t i = 0; i != n; ++i) {
+            auto v     = n == 1 ? def : def->proj(n, i);
+            auto fixed = !is_lit(v) && std::ranges::any_of(tables.fixed, [&](const Fixed& fx) {
+                return fx.base == id && fx.kind == kind && fx.index == i;
+            });
+            if (!fixed && !Axm::isa<mach::Flags>(v->type())) res.emplace_back(v);
+        }
+        return res;
+    };
+    auto ins  = values(x, fs->num_ops, Fixed::Operand);
+    auto outs = values(res, fs->num_res, Fixed::Result);
+
+    auto rows  = std::ranges::equal_range(tables.opcodes, id, {}, &Opcodes::base);
+    auto has   = [&](std::string_view form) { return std::ranges::contains(rows, form, &Opcodes::form); };
+    auto by_op = fs->sized_by_op || !(has_vec_width(res->type()) || Idx::isa(res->type()));
+    auto form  = std::string();
+    if (!ins.empty() && is_lit(ins.back()) && has("ri"))
+        form = "ri";
+    else if (has("rr"))
+        form = "rr";
+    else if (auto conv = by_op ? std::string() : std::format("rr{}", width(res->type())); has(conv))
+        form = conv, by_op = true;
+    else if (!rows.empty() && std::ranges::all_of(rows, [&](const Opcodes& r) { return r.form == rows.front().form; }))
+        form = rows.front().form;
+    else
+        return false;
+
+    auto type = by_op ? x->proj(fs->num_ops, 0)->type() : res->type();
+    auto fmt  = is_vinsn(tables.opcodes, id) ? lane_format(type) : Format{};
+    auto w    = has_vec_width(type) ? vec_width(type) : Idx::expect_bitwidth(type, "an integer");
+    auto row  = mach::lookup(tables.opcodes, id, form, fmt);
+    auto name = row ? (*row)[fmt == Format{} ? reg_width_bits(w) : w] : std::string_view();
+    auto op   = name.contains('+') ? nullptr : mach::lookup(tables.catalog, name);
+    if (!op) return false;
+
+    auto kinds = operands(op->ins);
+    auto cc    = !kinds.empty() && kinds.back().first == "ccode";
+    // A type cannot tell a vector from the operands of a scalar instruction, so the opcode decides.
+    if (kinds.size() - cc == 1 && ins.size() > 1 && has_vec_width(x->type())) ins = {x};
+    if (operands(op->outs).size() != outs.size() || kinds.size() - cc != ins.size()) return false;
+    for (size_t i = 0; i != ins.size(); ++i)
+        if (is_imm(kinds[i].first) && !is_lit(ins[i])) return false;
+    assert(op->tied < 0 || outs.empty() || use_reg(ins[size_t(op->tied)]) == def_reg(outs.front())
+           || target_.untied(id));
+
+    auto list = fe::Vector<Operand>();
+    for (auto out : outs)
+        list.emplace_back(def_reg(out));
+    auto w_key = fmt == Format{} ? reg_width_bits(w) : w;
+    for (size_t i = 0, l = 0; i != ins.size(); ++i)
+        if (!is_lit(ins[i]))
+            list.emplace_back(use_reg(ins[i]));
+        else if (is_imm(kinds[i].first))
+            list.emplace_back(imm(ins[i], kinds[i].first, w_key));
+        else
+            list.emplace_back(lit_reg(ins[i], l++));
+    if (cc) list.emplace_back(Imm{axm->sub()});
+    print(twin(*op), list);
+    return true;
+}
+
 } // namespace mim::plug::mach
