@@ -71,7 +71,7 @@ extern con select_fcmp (m: mem.M 0, x y: math.F64, return: Cn [mem.M 0, math.F64
 // CHECK-DAG: sxtb w[[A:[0-9]+]], w{{[0-9]+}}
 // CHECK-DAG: scvtf s{{[0-9]+}}, w[[A]]
 // CHECK-DAG: uxth w[[B:[0-9]+]], w{{[0-9]+}}
-// CHECK-DAG: ucvtf s{{[0-9]+}}, w[[B]]
+// CHECK-DAG: scvtf s{{[0-9]+}}, w[[B]]
 // CHECK: fcvtzs w{{[0-9]+}}, s{{[0-9]+}}
 // CHECK: .globl [[SYM]]lits
 // CHECK-DAG: fmov d{{[0-9]+}}, #2.0

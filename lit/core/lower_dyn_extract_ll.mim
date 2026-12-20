@@ -3,6 +3,9 @@
 // RUN: %FileCheck %s < %{s:stem}.ll
 // RUN: clang %{s:stem}.ll -o %t -Wno-override-module
 // RUN: %t ; test $? -eq 42
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 42 %}
 
 plugin core;
 plugin mem;

@@ -1,0 +1,51 @@
+// RUN: %mim -p opt %s -p arm -X arm:o=%t.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=UU < %t.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=SS < %t.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=UI < %t.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=SI < %t.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=UB < %t.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=SB < %t.s
+
+// A 64-bit product of two 32-bit values widened alike is `umull`/`smull` on their `w` registers, also with a literal that fits 32 bits.
+plugin core;
+plugin mem;
+
+// UU: [[SYM]]uu:
+// UU-NEXT: umull x0, w0, w1
+// UU-NEXT: ret
+extern con uu (m: mem.M 0, a b: I32, return: Cn [mem.M 0, I64]) =
+    return (m, core.wrap.mul 0 (core.conv.u 0 i64 a, core.conv.u 0 i64 b));
+
+// SS: [[SYM]]ss:
+// SS-NEXT: smull x0, w0, w1
+// SS-NEXT: ret
+extern con ss (m: mem.M 0, a b: I32, return: Cn [mem.M 0, I64]) =
+    return (m, core.wrap.mul 0 (core.conv.s 0 i64 a, core.conv.s 0 i64 b));
+
+// UI: [[SYM]]ui:
+// UI: umull x0, w0, w17
+// UI-NEXT: ret
+extern con ui (m: mem.M 0, a: I32, return: Cn [mem.M 0, I64]) =
+    return (m, core.wrap.mul 0 (core.conv.u 0 i64 a, 4000000000I64));
+
+// A negative literal that fits 32 bits sign-extended.
+// SI: [[SYM]]si:
+// SI: smull x0, w0, w17
+// SI-NEXT: ret
+extern con si (m: mem.M 0, a: I32, return: Cn [mem.M 0, I64]) =
+    return (m, core.wrap.mul 0 (core.conv.s 0 i64 a, 18446744073709551611I64));
+
+// Beyond 32 bits, or a sign-extended operand with a literal that only fits unsigned, stays a `mul`.
+// UB: [[SYM]]ubig:
+// UB-NOT: umull
+// UB: mul x0, x{{[0-9]+}}, x{{[0-9]+}}
+// UB-NEXT: ret
+extern con ubig (m: mem.M 0, a: I32, return: Cn [mem.M 0, I64]) =
+    return (m, core.wrap.mul 0 (core.conv.u 0 i64 a, 4294967297I64));
+
+// SB: [[SYM]]sbig:
+// SB-NOT: smull
+// SB: mul x0, x{{[0-9]+}}, x{{[0-9]+}}
+// SB-NEXT: ret
+extern con sbig (m: mem.M 0, a: I32, return: Cn [mem.M 0, I64]) =
+    return (m, core.wrap.mul 0 (core.conv.s 0 i64 a, 4000000000I64));

@@ -150,7 +150,7 @@ inline std::optional<fe::Vector<u64>> concat_extents(const Def* Sis, u64 nis, u6
 
 /// The concat cell at the i64 axis coordinate @p o_ax: `read(i, loc)` of the input `i` owning it - the highest one
 /// whose prefix offset is `≤ o_ax` - at the axis coordinate `loc` clamped into that input.
-inline const Def* concat_select(const Def* o_ax, const fe::Vector<u64>& exts, auto read) {
+inline const Def* concat_select(const Def* o_ax, fe::View<u64> exts, auto read) {
     auto& w     = o_ax->world();
     auto off    = u64(0);
     auto read_i = [&](u64 i) {

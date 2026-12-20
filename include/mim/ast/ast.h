@@ -199,7 +199,7 @@ private:
     // Inner map must be pointer-stable: name2annex() hands out `AnnexInfo*`s that are cached in AST nodes,
     // so the elements must not be relocated when further annexes are inserted into the same plugin.
     std::unordered_map<fe::Sym, std::unordered_map<fe::Sym, AnnexInfo>> plugin2sym2annex_;
-    std::unordered_map<fe::Sym, std::vector<ForeignAlias>> plugin2foreign_aliases_;
+    std::unordered_map<fe::Sym, fe::Vector<ForeignAlias>> plugin2foreign_aliases_;
 };
 
 /// Base class of all AST nodes.

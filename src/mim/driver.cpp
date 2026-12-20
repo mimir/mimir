@@ -220,10 +220,9 @@ void* Driver::get_fun_ptr(std::string_view plugin, const char* name) {
     return loaded->handle ? fe::dl::get(loaded->handle.get(), name) : nullptr;
 }
 
-const fe::Vector<std::string>& Driver::args(std::string_view plugin) const {
-    static const fe::Vector<std::string> empty;
+fe::View<std::string> Driver::args(std::string_view plugin) const {
     if (auto args = fe::lookup(plugin_args_, plugin)) return *args;
-    return empty;
+    return {};
 }
 
 std::optional<nat_t> Driver::arg_nat(std::string_view plugin, std::string_view key) {

@@ -82,9 +82,8 @@ private:
     const Nest::Node* node(size_t b) const { return block(b).node; }
     size_t size(size_t b) const { return block(b).insns.size(); }
     bool member(const Def* v) const { return is_value(v, cls_, target_); }
-    DefVec members(DefVec values) const {
-        std::erase_if(values, [&](const Def* v) { return !member(v); });
-        return values;
+    DefVec members(Defs values) const {
+        return DefVec(std::from_range, values | std::views::filter([&](const Def* v) { return member(v); }));
     }
     /// How many values of this class and of @p bits bits may stay in a register across the call at the end of @p b.
     size_t survivors(size_t b, u64 bits = 0) const {
@@ -359,7 +358,7 @@ void Spiller::walk(size_t b) {
     auto w = w_entry_[b];
     auto n = size(b);
 
-    auto use = [&](const DefVec& us, size_t pos, size_t more, const Def* at) {
+    auto use = [&](Defs us, size_t pos, size_t more, const Def* at) {
         if (us.size() + more > k_)
             at->blame("{} backend: `{}` needs more than {} registers", target_.name(), at, k_).bail();
         for (auto v : us)

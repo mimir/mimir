@@ -29,7 +29,7 @@ extern con mask (m: mem.M 0, x: I64, return: Cn [mem.M 0, I64]) =
 extern con bnand (m: mem.M 0, x y: I32, return: Cn [mem.M 0, Bool]) =
     return (m, core.bit2.nand 0 (core.icmp.sl (x, y), core.icmp.ul (x, 3I32)));
 
-/// A literal divisor goes through `mov`.
+/// A literal divisor goes through `mov`, also where its remainder multiplies by it.
 extern con rem (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) =
     return (m, core.divnz.urem (x, 70000I32));
 
@@ -60,4 +60,4 @@ extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
 // CHECK: .globl [[SYM]]rem
 // CHECK: movz w[[D:[0-9]+]], #4464
 // CHECK-NEXT: movk w[[D]], #1, lsl #16
-// CHECK-NEXT: udiv w{{[0-9]+}}, w{{[0-9]+}}, w[[D]]
+// CHECK-NEXT: mul w{{[0-9]+}}, w{{[0-9]+}}, w[[D]]

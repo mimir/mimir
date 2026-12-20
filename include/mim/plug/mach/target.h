@@ -334,6 +334,8 @@ public:
     }
     /// The widest vector that a register of class `Vec` holds, in bits; 0 if it only holds a single float.
     virtual u64 vec_bits() const { return 0; }
+    /// How many instructions after a use of a rematerialized instruction a further use shares its copy.
+    virtual size_t remat_reuse() const { return 3; }
     /// Does the Target compare vectors of floats into a `mach.Pred` and select `mach.pzip`, `mach.pmap`, and
     /// `mach.pbits`?
     virtual bool has_preds() const { return false; }
@@ -433,10 +435,10 @@ public:
         return is_flanes(res->type()) || is_ilanes(res->type()) ? res : res->proj(res->num_projs(), j);
     }
     /// @p insn continuing @p m with @p ops instead of its operands.
-    static const App* rebuild(const App* insn, const Def* m, const DefVec& ops) {
+    static const App* rebuild(const App* insn, const Def* m, Defs ops) {
         auto& w = insn->world();
         if (Axm::isa<sched>(insn)) return w.app(w.app(insn->callee()->as<App>()->callee(), m), ops)->as<App>();
-        auto args = ops;
+        auto args = DefVec(std::from_range, ops);
         args[0]   = m;
         return w.app(insn->callee(), args)->as<App>();
     }

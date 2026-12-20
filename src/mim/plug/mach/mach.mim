@@ -96,6 +96,13 @@ axm pselect: {w n: Nat} → {T: *} → [Pred w n, «n; T», «n; T»] → «n; T
 ///
 axm (vshl, vshr, vsar): {n s: Nat} → [«n; Idx s», Idx s] → «n; Idx s»;
 ///
+/// ### mulh
+///
+/// `mulh.u (a, b)` is the upper half of the unsigned product of `a` and `b` at twice their width, `mulh.s` of the signed one.
+/// `mach.legalize` introduces them for a 64-bit division by a literal.
+///
+axm mulh.(u, s): {s: Nat} → «2; Idx s» → Idx s;
+///
 /// ## Instructions
 ///
 /// ### sched

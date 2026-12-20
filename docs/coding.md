@@ -232,6 +232,19 @@ A, B, and `ll` run alternately under `perf stat`, pinned to one CPU, and it repo
 Cycles are noisy: stop anything else that runs, plug in AC, and use the performance governor.
 The built-in workloads run `lit/regex/match_mail.mim` on long valid, mixed, short, and rejected inputs; a revision other than `live` is built in the scratch worktree that `oracle.sh rev` shares.
 
+To compare a native backend with LLVM's codegen alone, use `scripts/backend_ab.sh`:
+
+```sh
+scripts/backend_ab.sh                          # every built-in workload
+scripts/backend_ab.sh -w hlo_exec -a znver5    # one workload, another µarch for both
+scripts/backend_ab.sh -w "mine=lit/foo.mim lit/foo_aux.cpp foo:3p"
+```
+
+It compiles each workload with the build tree's `mim -p opt` through the host's native backend, and through `-p ll` and `llc -O2` with no `opt` in between, so neither LLVM's vectorizers nor its scalar optimizations take part.
+`clang -O1`, the reference of `native_ab.sh`, is no such baseline: InstCombine and VectorCombine turn the lane-wise vector accumulators of `tensor` back into vector code.
+The built-in workloads are the kernels of the executable `lit/tensor` tests: their unchanged drivers call the kernel, and `ld --wrap` interposes a shim that times it in a loop under `perf_event_open`, so neither startup nor the drivers' reference computations count.
+A `main(argc, argv)` workload is wrapped the same way, such as the `mail_*` inputs of `native_ab.sh`, one input each.
+
 ### Native Backends at Small Register Counts {#mach_ksweep}
 
 Most bugs in the x86 register allocator only show when it has to spill.

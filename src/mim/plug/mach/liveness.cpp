@@ -166,13 +166,13 @@ void Liveness::sweep(Block& block) {
     for (auto value : live)
         ++count[target_->cls(value)];
 
-    auto gen = [&](const DefVec& values) {
+    auto gen = [&](Defs values) {
         for (auto value : values)
             if (live.emplace(value).second) ++count[target_->cls(value)];
         for (size_t c = 0; c != Num_Classes; ++c)
             block.max_live[c] = std::max(block.max_live[c], count[c]);
     };
-    auto kill = [&](const DefVec& values) {
+    auto kill = [&](Defs values) {
         for (auto value : values)
             if (live.erase(value)) --count[target_->cls(value)];
     };

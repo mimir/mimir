@@ -49,16 +49,15 @@ public:
     /// The uses as an operand of everything reachable from the externals of @p world, mutables included.
     explicit UseMap(const World& world);
 
-    const Uses& uses(const Def* def) const {
-        if (auto uses = fe::lookup(def2uses_, def)) return *uses;
-        return empty_;
+    fe::View<Use> uses(const Def* def) const {
+        if (auto uses = fe::lookup(def2uses_, def)) return uses->values();
+        return {};
     }
-    const Uses& operator[](const Def* def) const { return uses(def); }
+    fe::View<Use> operator[](const Def* def) const { return uses(def); }
     size_t num_uses(const Def* def) const { return uses(def).size(); }
     auto defs() const { return def2uses_ | std::views::keys; } ///< Every Def with a use.
 
 private:
-    Uses empty_;
     DefMap<Uses> def2uses_;
 };
 

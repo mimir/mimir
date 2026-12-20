@@ -28,13 +28,13 @@ enum Emit { AST, Dot, H, PY, Md, Mim, NestDot, LateNestDot, Profile, Num_Emits }
 /// Everything the command line configures that neither Flags nor fe::CodeDiag already holds.
 struct Opts {
     std::string input;
-    std::vector<std::string> plugins, search_paths, import_paths, prefix_paths, plugin_args;
+    fe::Vector<std::string> plugins, search_paths, import_paths, prefix_paths, plugin_args;
     std::array<Out, Num_Emits> outs;
     DotConfig dot;
     bool no_opt = false;
 };
 
-int emit_help(fe::Cli& cli, Driver& driver, const std::vector<std::string>& plugins, bool md) {
+int emit_help(fe::Cli& cli, Driver& driver, fe::View<std::string> plugins, bool md) {
     for (auto&& plugin : plugins) // a plugin declares its `-X` arguments in its shared library
         driver.load(plugin);
 
@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
         auto& diag       = driver.diag();
         auto inc_verbose = [&](bool) { ++verbose; };
 #ifdef MIM_ENABLE_CHECKS
-        std::vector<uint32_t> breakpoints, watchpoints;
+        fe::Vector<uint32_t> breakpoints, watchpoints;
 #endif
 
         auto loc_style = [&](std::string_view t) -> std::string {
@@ -322,7 +322,7 @@ int main(int argc, char** argv) {
         }
 
         if (list_search_paths) {
-            auto list = [](std::string_view kind, const fe::Vector<fs::path>& paths) {
+            auto list = [](std::string_view kind, fe::View<fs::path> paths) {
                 std::cout << kind << ':' << std::endl;
                 for (auto&& path : paths)
                     if (!path.empty()) std::cout << "    " << path << std::endl;

@@ -240,9 +240,9 @@ void HostEmitter::emit_gpu_setup(ll::BB& bb, const std::string& name, bool prima
             if (!fatbin_file)
                 fe::throwf(MIM_NVPTX_BE "could not open `{}` as binary file", device_fatbin_file_.value());
 
-            auto start = std::istreambuf_iterator<char>(fatbin_file);
-            auto end   = std::istreambuf_iterator<char>();
-            std::vector<u8> fatbin_bytes(start, end);
+            auto start        = std::istreambuf_iterator<char>(fatbin_file);
+            auto end          = std::istreambuf_iterator<char>();
+            auto fatbin_bytes = fe::Vector<u8>(start, end);
 
             std::print(vars_decls_, "{} = private constant [{} x i8] c\"", fatbin_name_, fatbin_bytes.size());
             for (auto byte : fatbin_bytes) {

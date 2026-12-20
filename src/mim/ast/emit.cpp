@@ -56,7 +56,7 @@ public:
     /// A declared @p variant prints under its name; an anonymous one spells out its cases, named as source does.
     /// Streams lazily so that it still renders under the PlainNames guard Error::msg formats within.
     auto variant_str(const Def* variant) {
-        auto names = std::vector<std::string>();
+        auto names = fe::Vector<std::string>();
         for (auto i : std::views::iota(size_t(0), variant->num_ops())) {
             auto syms = ctor_syms(variant, i);
             names.emplace_back(syms.empty() ? std::format("_{}", i) : syms.front());
@@ -179,8 +179,8 @@ private:
         }
     }
 
-    std::vector<std::string> ctor_syms(const Def* variant, size_t i) {
-        auto names = std::vector<std::string>();
+    fe::Vector<std::string> ctor_syms(const Def* variant, size_t i) {
+        auto names = fe::Vector<std::string>();
         if (auto j = def2sym2idx_.find(variant); j != def2sym2idx_.end())
             for (const auto& [sym, k] : j->second)
                 if (k == i) names.emplace_back(sym.str());
@@ -706,7 +706,7 @@ const Def* MatchExpr::emit_variant(Emitter& e, const Def* scrutinee, const Varia
         sel[i] = arm->emit(e, variant->op(i));
     }
 
-    auto missing = std::vector<std::string>();
+    auto missing = fe::Vector<std::string>();
     for (size_t i = 0, n = sel.size(); i != n; ++i)
         if (!sel[i]) missing.emplace_back(e.ctor_names(variant, i));
     if (!missing.empty()) e.error().e(loc(), "match expression has no arm for {}", fe::Join(missing, ", ")).bail();

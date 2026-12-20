@@ -471,7 +471,7 @@ std::string Emitter::emit_tuple(BB& bb, std::string_view name, const Def* tuple)
     }
 
     auto vec   = vectorize(tuple->type()).has_value();
-    auto elems = std::vector<std::pair<std::string, std::string>>();
+    auto elems = fe::Vector<std::pair<std::string, std::string>>();
     for (size_t i = 0, n = tuple->num_projs(); i != n; ++i) {
         auto e = tuple->proj(n, i);
         if (auto v_elem = emit_unsafe(e); !v_elem.empty()) elems.emplace_back(convert(e->type()), v_elem);
