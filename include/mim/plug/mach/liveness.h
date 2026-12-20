@@ -118,7 +118,7 @@ private:
 
 /// Is @p value a value of class @p cls?
 inline bool is_value(const Def* value, Liveness::Class cls, const Target& target) {
-    return !target.is_mem(value) && !value->type()->isa<Pi>() && target.cls(value) == cls;
+    return !target.is_mem(value) && !Target::is_stk(value) && !value->type()->isa<Pi>() && target.cls(value) == cls;
 }
 
 /// Calls @p f for each use of a value in @p live.
@@ -197,7 +197,7 @@ fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size
 inline size_t num_stack(fe::View<ArgLoc> locs) {
     size_t n = 0;
     for (const auto& loc : locs)
-        if (loc.stack) n = std::max(n, *loc.stack + 1);
+        if (loc.stack) n = std::max(n, *loc.stack + loc.words);
     return n;
 }
 /// Each of the Target::num_values of @p arg but the memory with its return register; @p arg is a return's argument or a

@@ -40,6 +40,13 @@ axm Pred: [w: Nat] → [n: Nat] → *;
 ///
 axm Spill: * → *;
 ///
+/// ### Stk
+///
+/// `size` bytes at a multiple of `align` that a C function takes on the stack, such as an aggregate that SysV passes in memory.
+/// It is no register value: a call passes `⊥` in its place after `put`s of its words, and the function reads it at `argp`.
+///
+axm Stk: [size: Nat, align: Nat] → *;
+///
 /// ## Registers
 ///
 /// ### in
@@ -163,6 +170,12 @@ axm arg: {T: *} → Nat → T;
 /// `mach.spilling` puts it right after the definition of `x` in the block that ends in the call, so `x` needs no register from there on.
 ///
 axm put: {T: *} → Nat → [mem.M 0, T] → mem.M 0;
+///
+/// ### argp
+///
+/// `argp i` yields the address of the `i`-th parameter of the function, a `Stk` that arrives on the stack.
+///
+axm argp: [i: Nat] → mem.M 0 → [mem.M 0, I64];
 ///
 /// ## Floating-Point Formats
 ///

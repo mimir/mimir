@@ -177,11 +177,19 @@ private:
     size_t in_off(size_t i) const { return frame_size() + (calls() ? 16 : 0) + 8 * i; }
     void store_tail_arg(Src src, const Def* type, size_t i) final { put(src, type, in_off(i)); }
     void copy_tail_arg(size_t i) final {
-        line("ldr x{}, {}", Scratch, at(save_off(i)));
+        line("ldr x{}, {}", Scratch, at(8 * i));
         line("str x{}, {}", Scratch, at(in_off(i)));
     }
-    void load_arg(Reg dst, const Def*, size_t i) final { line("ldr {}{}, {}", wide(dst.cls), dst.num, at(in_off(i))); }
+    void load_arg(Reg dst, const Def* type, size_t i) final {
+        if (width(type) > 64) return qmem("ldr", dst.num, in_off(i));
+        line("ldr {}{}, {}", wide(dst.cls), dst.num, at(in_off(i)));
+    }
     void slot_addr(size_t dst, size_t first) final;
+    void arg_addr(size_t dst, size_t i) final {
+        if (auto off = in_off(i); off < 4096) return line("add x{}, sp, #{}", dst, off);
+        mov_int(dst, in_off(i));
+        line("add x{}, sp, x{}", dst, dst);
+    }
     void prologue(std::ostream& os) final;
     void leave() final;
     std::string_view function_type() const final { return "%function"; }

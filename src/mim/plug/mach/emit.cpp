@@ -9,6 +9,12 @@ namespace mim::plug::mach {
 
 namespace {
 
+/// Is @p def the `⊥` that a call passes in place of an argument that a `mach.put` stored, a Pack of them for a vector?
+bool is_put(const Def* def) {
+    if (auto pack = def->isa<Pack>()) def = pack->body();
+    return def->isa<Bot>();
+}
+
 void collect(const Def* def, DefSet& done, DefMap<size_t>& regs) {
     if (def->isa_mut() || def->is_closed() || Target::is_mem(def) || !done.emplace(def).second) return;
     if (Target::is_in(def)) {
@@ -320,13 +326,12 @@ void Emitter::pass(const Def* arg, size_t num_args, const ParamLocs* conv, bool 
         auto cls = target_.cls(Target::strip(x));
         if (auto r = locs[i].reg) moves.emplace_back(Reg{*r, cls}, source(x));
         if (auto s = locs[i].stack) {
-            if (mach::num_slots(x->type()) != 1)
-                x->blame("{} backend: a vector argument on the stack is not supported", backend()).bail();
             // A `mach.put` has stored it in the outgoing area already.
-            if (!x->isa<Bot>())
+            if (!is_put(x))
                 tail ? store_tail_arg(source(x), x->type(), *s) : store_arg(source(x), x->type(), *s);
             else if (tail)
-                copy_tail_arg(*s);
+                for (size_t j = 0; j != locs[i].words; ++j)
+                    copy_tail_arg(*s + j);
         }
     }
     parallel(std::move(moves));
@@ -362,14 +367,13 @@ void Emitter::insn(const App* app) {
         if (Axm::isa<mach::spill, 1>(f)) return spill(source(app->arg()), app->arg()->type(), spill_slot(res));
         if (Axm::isa<mach::reload, 1>(f))
             return reload(Reg{def_reg(res), target_.cls(res)}, res->type(), spill_slot(app->arg()));
-        if (Axm::isa<mach::arg, 1>(f)) {
-            if (mach::num_slots(res->type()) != 1)
-                app->blame("{} backend: a vector argument on the stack is not supported", backend()).bail();
+        if (Axm::isa<mach::arg, 1>(f))
             return load_arg(Reg{def_reg(res), target_.cls(res)}, res->type(),
                             *locs_[Lit::as<size_t>(app->arg())].stack);
-        }
     } else if (Axm::isa<slot>(app)) {
         return slot_addr(def_reg(app->proj(2, 1)), fe::assert_lookup(areas_, app));
+    } else if (Axm::isa<argp>(app)) {
+        return arg_addr(def_reg(app->proj(2, 1)), *locs_[Lit::as<size_t>(app->decurry()->arg())].stack);
     } else if (Axm::isa<mach::put>(app)) {
         auto x = app->arg(2, 1);
         return store_arg(source(x), x->type(), Lit::as<size_t>(app->decurry()->arg()));
@@ -542,11 +546,8 @@ void Emitter::run(bool global) {
 
     parallel(std::move(moves));
     // The argument registers are free once their parameters are in place.
-    for (auto [dst, type, i] : stack_args_) {
-        if (mach::num_slots(type) != 1)
-            fun()->blame("{} backend: a vector argument on the stack is not supported", backend()).bail();
+    for (auto [dst, type, i] : stack_args_)
         load_arg(dst, type, i);
-    }
 
     const auto& order = layout_.order;
     for (size_t i = 0; i != order.size(); ++i) {

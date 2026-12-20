@@ -188,10 +188,12 @@ inline fe::Vector<std::pair<size_t, std::optional<size_t>>> copies(const Constra
     return res;
 }
 
-/// Where an argument goes: a register of its class, an incoming stack slot, or neither (memory or a dead parameter).
+/// Where an argument goes: a register of its class, the first of the 8-byte stack slots it takes, or neither (memory or
+/// a dead parameter).
 struct ArgLoc {
     std::optional<size_t> reg;
     std::optional<size_t> stack;
+    size_t words = 1; ///< The stack slots it takes, to whose number its first one is aligned.
 };
 
 /// The ArgLoc per parameter of a function with a convention of its own.
@@ -394,10 +396,14 @@ public:
     bool is_insn(const App* app) const { return Axm::isa<sched>(app) || is_machine_insn(app); }
     /// Is @p app an instruction that takes the `mem.M 0` it continues as its first argument?
     /// `mach.slot` and `mach.put`; a backend adds its loads and stores.
-    virtual bool is_mem_insn(const App* app) const { return Axm::isa<slot>(app) || Axm::isa<put>(app); }
+    virtual bool is_mem_insn(const App* app) const {
+        return Axm::isa<slot>(app) || Axm::isa<put>(app) || Axm::isa<argp>(app);
+    }
     /// May @p insn go if nothing uses its results, e.g. a load?
-    /// A `mach.sched` and `mach.slot`; a backend adds its loads.
-    virtual bool is_removable(const App* insn) const { return Axm::isa<sched>(insn) || Axm::isa<slot>(insn); }
+    /// A `mach.sched`, `mach.slot`, and `mach.argp`; a backend adds its loads.
+    virtual bool is_removable(const App* insn) const {
+        return Axm::isa<sched>(insn) || Axm::isa<slot>(insn) || Axm::isa<argp>(insn);
+    }
     /// The register constraint of @p insn; by default, it has none.
     /// Its operands are values, so an operand `zext d v` is `v`.
     virtual Constraint constraint(const App* insn) const {
@@ -505,6 +511,11 @@ public:
     static bool is_mem(const Def* def) {
         auto type = def->type(); // Level has no type
         return type && Axm::isa<core::M>(type);
+    }
+    /// Is @p def a `mach.Stk`, which takes stack slots but no register?
+    static bool is_stk(const Def* def) {
+        auto type = def->type();
+        return type && Axm::isa<Stk>(type);
     }
     /// The memory @p app continues, if @p app is an instruction on a `mem.M 0` chain.
     const Def* prev_mem(const App* app) const {

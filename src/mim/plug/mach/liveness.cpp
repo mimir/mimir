@@ -110,7 +110,7 @@ void Liveness::values(const Def* def, DefVec& res, DefSet& done) const {
     if (def->isa_mut() || !done.emplace(def).second) return;
 
     if (local(def)) {
-        if (target_->is_mem(def) || def->type()->isa<Pi>()) return;
+        if (target_->is_mem(def) || Target::is_stk(def) || def->type()->isa<Pi>()) return;
         if (auto n = target_->num_values(def); n == 1)
             res.emplace_back(def);
         else
@@ -189,6 +189,25 @@ void Liveness::sweep(Block& block) {
     }
 }
 
+namespace {
+
+/// Puts a value of @p type at the next of the @p stack slots: a `mach.Stk` at its alignment, else aligned to the slots
+/// it takes.
+void push(ArgLoc& loc, const Def* type, size_t& stack) {
+    auto align = size_t(1);
+    if (auto stk = Axm::isa<Stk>(type)) {
+        auto [size, al] = stk->args<2>([](const Def* n) { return Lit::as<size_t>(n); });
+        loc.words       = fe::pad(size, 8) / 8;
+        align           = std::max(al / 8, size_t(1));
+    } else {
+        loc.words = align = num_slots(type);
+    }
+    loc.stack = stack = fe::pad(stack, align);
+    stack += loc.words;
+}
+
+} // namespace
+
 fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamLocs* conv) {
     auto res   = fe::Vector<ArgLoc>(num);
     auto regs  = std::array<size_t, Target::Num_Classes>{};
@@ -198,10 +217,12 @@ fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size
         if (target.is_mem(x)) continue;
         if (conv)
             res[i] = (*conv)[i];
+        else if (Target::is_stk(x))
+            push(res[i], x->type(), stack);
         else if (auto cls = target.cls(x); regs[cls] != target.num_arg_regs(cls))
             res[i].reg = target.arg_reg(cls, regs[cls]++);
         else
-            res[i].stack = stack++;
+            push(res[i], x->type(), stack);
     }
     return res;
 }
@@ -258,7 +279,7 @@ ParamLocs param_locs(const Target& target, const Liveness& live, const DefMap<si
             res[i].reg = r, t[r] = true;
     }
     for (size_t i = 0, s = 0; i != res.size(); ++i)
-        if (stack.test(i)) res[i].stack = s++;
+        if (stack.test(i)) push(res[i], fun->var(n, i)->type(), s);
     return res;
 }
 
@@ -285,6 +306,8 @@ const Def* BlockRewriter::rewrite(const Def* def) {
     if (auto lam = def->isa_mut<Lam>())
         if (auto new_lam = fe::lookup(fresh_, lam)) return new_lam;
     if (auto var = def->isa<Var>()) {
+        // A block whose only parameter is its memory has that memory as its Var, which store_args() maps.
+        if (auto res = lookup(var)) return res;
         if (auto lam = var->binder()->isa_mut<Lam>())
             if (auto new_lam = fe::lookup(fresh_, lam)) return new_lam->var();
         return def;

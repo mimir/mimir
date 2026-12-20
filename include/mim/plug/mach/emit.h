@@ -105,7 +105,9 @@ protected:
     virtual bool tail_args() const { return true; }
     /// Puts the address of the slot @p first into the register @p dst.
     virtual void slot_addr(size_t dst, size_t first) = 0;
-    virtual void jmp(std::string_view label)         = 0;
+    /// Puts the address of the @p i-th incoming stack slot into the register @p dst.
+    virtual void arg_addr(size_t dst, size_t i) = 0;
+    virtual void jmp(std::string_view label)    = 0;
     /// Branches to @p label if the condition code @p cc holds.
     virtual void branch_cc(size_t cc, std::string_view label) = 0;
     /// Branches to @p label if the `Bool` in register @p r is set, or with @p unless, if it is clear.

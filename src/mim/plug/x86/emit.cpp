@@ -176,15 +176,15 @@ private:
         auto other = std::ranges::any_of(stack_args(), [](const auto& a) { return std::get<0>(a).cls != Target::Gpr; });
         return borrows() || (realigns() && other) ? 1 : 0;
     }
-    /// Stores @p src, a value of @p type, at @p off bytes above `rsp`.
-    void put(Src src, const Def* type, s64 off);
+    /// Stores @p src, a value of @p type, at @p off bytes above `rsp`, which is @p aligned to a vector's size.
+    void put(Src src, const Def* type, s64 off, bool aligned = true);
     void spill(Src src, const Def* type, size_t i) final { put(src, type, slot_off(i)); }
     void reload(Reg dst, const Def* type, size_t i) final;
     void load_arg(Reg dst, const Def* type, size_t i) final;
-    void store_arg(Src src, const Def* type, size_t i) final { put(src, type, s64(8 * i)); }
+    void store_arg(Src src, const Def* type, size_t i) final { put(src, type, s64(8 * i), false); }
     /// The offset from `rsp` of the @p i-th incoming stack argument.
     s64 in_off(size_t i) const { return s64(locals() + 8 * saved(Target::Gpr).size() + 8 + 8 * i); }
-    void store_tail_arg(Src src, const Def* type, size_t i) final { put(src, type, in_arg(i)); }
+    void store_tail_arg(Src src, const Def* type, size_t i) final { put(src, type, in_arg(i), false); }
     /// Copies memory to memory, since nothing tells which register is free there.
     void copy_tail_arg(size_t i) final {
         line("pushq {}", rsp(s64(8 * i)));
@@ -196,8 +196,9 @@ private:
         assert(!realigns());
         return in_off(i);
     }
-    void load_from(Reg dst, const Def* type, std::string_view src);
+    void load_from(Reg dst, const Def* type, std::string_view src, bool aligned = true);
     void slot_addr(size_t dst, size_t first) final { line("leaq {}, {}", slot(first), name(dst, 64)); }
+    void arg_addr(size_t dst, size_t i) final;
     void jmp(std::string_view label) final { line("jmp {}", label); }
     void branch_cc(size_t cc, std::string_view label) final { line("j{} {}", ccs[cc], label); }
     void branch_if(size_t r, std::string_view label, bool unless) final {
@@ -775,7 +776,7 @@ void Emitter::step(const App* app) {
     print(opcode(Annex::Base<store>, "mr", w), {addr(p), use_reg(v)});
 }
 
-void Emitter::put(Src src, const Def* type, s64 off) {
+void Emitter::put(Src src, const Def* type, s64 off, bool aligned) {
     auto w     = width(type);
     auto words = [&](fe::View<u64> ws, bool half = false) {
         for (size_t k = 0; k != ws.size(); ++k) {
@@ -796,15 +797,14 @@ void Emitter::put(Src src, const Def* type, s64 off) {
     } else if (src.reg.cls == Target::Mask) {
         line("kmovq {}, {}", kreg(src.reg.num), rsp(off));
     } else {
-        line("{} {}, {}", vmov(w, std::has_single_bit(w)), vreg(src.reg.num, w), rsp(off));
+        line("{} {}, {}", vmov(w, aligned && std::has_single_bit(w)), vreg(src.reg.num, w), rsp(off));
     }
 }
 
-// A spilled vector's slot is aligned to its size, and a stack argument is never a vector.
-void Emitter::load_from(Reg dst, const Def* type, std::string_view src) {
+void Emitter::load_from(Reg dst, const Def* type, std::string_view src, bool aligned) {
     auto w = width(type);
     if (dst.cls == Target::Vec)
-        line("{} {}, {}", vmov(w, std::has_single_bit(w)), src, vreg(dst.num, w));
+        line("{} {}, {}", vmov(w, aligned && std::has_single_bit(w)), src, vreg(dst.num, w));
     else if (dst.cls == Target::Mask)
         line("kmovq {}, {}", src, kreg(dst.num));
     else
@@ -813,15 +813,21 @@ void Emitter::load_from(Reg dst, const Def* type, std::string_view src) {
 
 void Emitter::reload(Reg dst, const Def* type, size_t i) { load_from(dst, type, slot(i)); }
 
+void Emitter::arg_addr(size_t dst, size_t i) {
+    if (!realigns()) return line("leaq {}, {}", rsp(in_off(i)), name(dst, 64));
+    line("movq {}, {}", slot(num_slots()), name(dst, 64));
+    line("addq ${}, {}", 8 * saved(Target::Gpr).size() + 8 + 8 * i, name(dst, 64));
+}
+
 // Above the pushed registers and the return address are the arguments in 8-byte slots.
 void Emitter::load_arg(Reg dst, const Def* type, size_t i) {
     auto off = 8 * saved(Target::Gpr).size() + 8 + 8 * i;
-    if (!realigns()) return load_from(dst, type, rsp(in_off(i)));
+    if (!realigns()) return load_from(dst, type, rsp(in_off(i)), false);
     auto gpr = dst.cls == Target::Gpr;
     auto r   = gpr ? dst.num : encoding(reg::rax);
     if (!gpr) save(r, 0);
     line("movq {}, {}", slot(num_slots()), name(r, 64));
-    load_from(dst, type, std::format("{}({})", off, name(r, 64)));
+    load_from(dst, type, std::format("{}({})", off, name(r, 64)), false);
     if (!gpr) save(r, 0, true);
 }
 
