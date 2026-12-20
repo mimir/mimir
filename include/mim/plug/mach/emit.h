@@ -79,12 +79,13 @@ protected:
     /// Copies @p src to @p dst; a register of class `Vec` holds a value of @p bits.
     virtual void move(Reg dst, Reg src, u64 bits) = 0;
     virtual void mov_imm(Reg dst, const Def* lit) = 0;
-    /// Exchanges two registers of one class, whose values have at most @p bits; only called if there is no scratch().
+    /// Exchanges two registers of one class, whose values have at most @p bits; only called if neither scratch() nor
+    /// a free register of the function breaks the copy cycle.
     virtual void swap(Reg, Reg, u64 /*bits*/) { std::unreachable(); }
-    /// A register of class @p cls that breaks a copy cycle instead of swap(), if any.
+    /// A reserved register of class @p cls that breaks a copy cycle instead of swap(), if any.
     virtual std::optional<Reg> scratch(Target::Class) const { return {}; }
     /// Copies the spill slots `from` to `to` of @p copies, `(to, from)` pairs, in order.
-    /// @p free is a general-purpose register that the function uses but nothing occupies there, if any.
+    /// @p free is a general-purpose register that the function may clobber and that nothing occupies there, if any.
     virtual void copy_slots(fe::View<std::pair<size_t, size_t>> copies, std::optional<size_t> free) = 0;
     /// The registers that the backend borrows around @p insn, which it keeps in save_slot()s meanwhile.
     virtual size_t saves(const App* /*insn*/) const { return 0; }
@@ -268,9 +269,14 @@ private:
     void insn(const App*);
     void block(Lam* lam, fe::View<const App*> insns);
 
-    void parallel(Moves moves);
-    /// A general-purpose register that the function uses but that holds nothing across the jump to @p target with the
-    /// register moves @p moves and the stores @p stores, which the copies between slots may take.
+    /// Sequentializes the register moves @p moves, after which the live-ins and parameters of @p target, if any,
+    /// must be intact.
+    void parallel(Moves moves, Lam* target = nullptr);
+    /// The registers of class @p cls that the function may clobber, as it uses them or is no known() function, but
+    /// that hold neither a live-in or parameter of @p target, if any, nor a source of @p moves.
+    fe::Bitset free_regs(Target::Class cls, Lam* target, const Moves& moves) const;
+    /// A free_regs() general-purpose register for the jump to @p target with the register moves @p moves that holds no
+    /// source of the stores @p stores either, which the copies between slots may take.
     std::optional<size_t> free_gpr(Lam* target, const Moves& moves, const Stores& stores) const;
     /// The register moves, slot moves, and stores that a jump with @p arg to @p target needs.
     std::tuple<Moves, SlotMoves, Stores> moves(Lam* target, const Def* arg);
@@ -282,7 +288,8 @@ private:
     /// Moves the first @p num_args arguments in @p arg to the registers @p conv or the argument registers.
     /// `mach.put`s have stored the rest after the @p res slots of the results; a @p tail jump copies them into its
     /// incoming slots.
-    void pass(const Def* arg, size_t num_args, const ParamLocs* conv, size_t res, bool tail = false);
+    /// The live-ins of the return continuation @p ret, if any, survive the call.
+    void pass(const Def* arg, size_t num_args, const ParamLocs* conv, size_t res, Lam* ret, bool tail = false);
     /// The param_locs() of @p lam if it is a known() function.
     const ParamLocs* params(Lam* lam);
     void call(Lam* callee, const Def* arg);
@@ -313,7 +320,7 @@ private:
     size_t num_res_ = 0;
     size_t out_res_ = 0; ///< The stack slots of the results of the call that ends the current block.
     bool borrows_   = false;
-    fe::Bitset used_; ///< The general-purpose registers that hold values.
+    std::array<fe::Bitset, Target::Num_Classes> used_; ///< The registers of each class that hold values.
     fe::Vector<std::tuple<Reg, const Def*, size_t>> stack_args_;
     fe::Vector<ArgLoc> locs_;
     LamSet untail_; ///< The blocks that call the function they jump to, which needs more stack arguments than this one.

@@ -156,27 +156,46 @@ Emitter::SlotMoves Emitter::sequence(SlotMoves moves) {
     return res;
 }
 
-std::optional<size_t> Emitter::free_gpr(Lam* target, const Moves& moves, const Stores& stores) const {
-    auto free = used_;
-    for (auto v : live_->block(target)->live_in)
-        if (auto r = fe::lookup(regs_, v); r && target_.cls(v) == Target::Gpr) free.clear(*r);
-    // A parameter may already be in its register, which no move then names.
-    for (size_t i = 0, n = target->num_vars(); i != n; ++i)
-        if (auto x = target->var(n, i); target_.cls(x) == Target::Gpr)
-            if (auto r = fe::lookup(regs_, x)) free.clear(*r);
-    auto mark = [&](const Src& src) {
-        if (!src.imm && src.reg.cls == Target::Gpr) free.clear(src.reg.num);
+fe::Bitset Emitter::free_regs(Target::Class cls, Lam* target, const Moves& moves) const {
+    auto free = used_[cls];
+    // A caller of a known() function keeps values in the caller-saved registers that it does not use.
+    if (!emit_.known().contains(fun_))
+        for (size_t r = 0, e = target_.num_regs(cls); r != e; ++r)
+            if (target_.caller_saved(cls, r) && !target_.reserved(cls, r)) free.set(r);
+    auto take = [&](const Def* v) {
+        if (target_.cls(v) == cls)
+            if (auto r = fe::lookup(regs_, v)) free.clear(*r);
     };
+    if (target) {
+        for (auto v : live_->block(target)->live_in)
+            take(v);
+        // A parameter may already be in its register, which no move then names.
+        for (size_t i = 0, n = target->num_vars(); i != n; ++i)
+            take(target->var(n, i));
+    }
     for (const auto& [_, src] : moves)
-        mark(src);
+        if (!src.imm && src.reg.cls == cls) free.clear(src.reg.num);
+    return free;
+}
+
+std::optional<size_t> Emitter::free_gpr(Lam* target, const Moves& moves, const Stores& stores) const {
+    auto free = free_regs(Target::Gpr, target, moves);
     for (const auto& store : stores)
-        mark(store.src);
+        if (!store.src.imm && store.src.reg.cls == Target::Gpr) free.clear(store.src.reg.num);
     if (auto r = free.next(0); r != fe::Bitset::npos) return r;
     return {};
 }
 
-/// Sequentializes the parallel copies @p moves between registers.
-void Emitter::parallel(Moves moves) {
+void Emitter::parallel(Moves moves, Lam* target) {
+    // The immediates go last, so their destinations are free until then.
+    auto spare = [&, all = moves](Target::Class cls) -> std::optional<Reg> {
+        if (auto r = scratch(cls)) return r;
+        auto free = free_regs(cls, target, all);
+        for (const auto& [dst, src] : all)
+            if (!src.imm && dst.cls == cls) free.clear(dst.num);
+        if (auto r = free.next(0); r != fe::Bitset::npos) return Reg{r, cls};
+        return {};
+    };
     auto imms = Moves();
     for (auto& m : moves)
         if (m.second.imm) imms.emplace_back(m);
@@ -196,7 +215,7 @@ void Emitter::parallel(Moves moves) {
         moves.pop_back();
         auto next   = std::ranges::find(moves, d, [](const auto& m) { return m.second.reg; });
         auto bits_d = next != moves.end() ? next->second.bits : 0;
-        if (auto tmp = scratch(d.cls)) {
+        if (auto tmp = spare(d.cls)) {
             move(*tmp, d, bits_d);
             for (auto& [_, from] : moves)
                 if (from.reg == d) from.reg = *tmp;
@@ -298,7 +317,7 @@ void Emitter::copy(Lam* target, const Def* arg) {
         copy_slots(copies, free_gpr(target, moves, stores));
     for (auto [slot, src, type] : stores)
         spill(src, type, slot);
-    parallel(std::move(moves));
+    parallel(std::move(moves), target);
 }
 
 void Emitter::enter(const Liveness::Block& block) {
@@ -310,7 +329,7 @@ void Emitter::jump(Lam* target) {
     if (target != next_) jmp(label(target));
 }
 
-void Emitter::pass(const Def* arg, size_t num_args, const ParamLocs* conv, size_t res, bool tail) {
+void Emitter::pass(const Def* arg, size_t num_args, const ParamLocs* conv, size_t res, Lam* ret, bool tail) {
     auto n     = target_.num_values(arg);
     auto locs  = arg_locs(target_, arg, n, num_args, conv);
     auto moves = Moves();
@@ -323,32 +342,32 @@ void Emitter::pass(const Def* arg, size_t num_args, const ParamLocs* conv, size_
             for (size_t j = 0; j != locs[i].words; ++j)
                 copy_tail_arg(res + *s + j);
     }
-    parallel(std::move(moves));
+    parallel(std::move(moves), ret);
 }
 
 void Emitter::call(Lam* callee, const Def* arg) {
     auto n    = arg->num_projs();
     auto conv = params(callee);
-    pass(arg, n - 1, conv, out_res_);
+    auto ret  = arg->proj(n, n - 1);
+    auto k    = ret == ret_ ? nullptr : Lam::isa_mut_basicblock(ret);
+    pass(arg, n - 1, conv, out_res_, k);
     if (!conv) to_abi(widest_vec(arg->type()));
     call_insn(symbol(callee));
     clobber_flags();
 
-    auto ret = arg->proj(n, n - 1);
-    if (ret == ret_) {
+    if (!k) {
         for (size_t i = 0; i != out_res_; ++i)
             copy_tail_arg(i);
         return epilogue();
     }
 
-    auto k    = Lam::isa_mut_basicblock(ret);
     auto back = Moves();
     for (auto [x, loc] : ret_locs(target_, k->var())) {
         auto cls = target_.cls(x);
         if (auto r = fe::lookup(regs_, x); r && loc.reg)
             back.emplace_back(Reg{*r, cls}, Src{.reg = {*loc.reg, cls}, .bits = target_.value_bits(x)});
     }
-    parallel(std::move(back));
+    parallel(std::move(back), k);
     jump(k);
 }
 
@@ -447,7 +466,7 @@ void Emitter::block(Lam* lam, fe::View<const App*> insns) {
         // Another function or a bodyless one; this function's frame is dead from here on.
         auto conv = params(bb);
         auto tail = !untail_.contains(lam);
-        pass(arg, target_.num_values(arg), conv, 0, tail);
+        pass(arg, target_.num_values(arg), conv, 0, nullptr, tail);
         if (!conv) to_abi(widest_vec(arg->type()));
         if (tail) {
             leave();
@@ -485,7 +504,7 @@ void Emitter::run(bool global) {
         for (auto r : used[c])
             if (!target_.caller_saved(cls, r) && !target_.reserved(cls, r)) saved_[c].emplace_back(r);
     }
-    used_ = std::move(used[Target::Gpr]);
+    used_ = std::move(used);
 
     auto n     = fun_->num_vars();
     auto moves = Moves();
