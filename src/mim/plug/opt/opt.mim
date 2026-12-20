@@ -102,6 +102,7 @@ extern lam _default_compile (): compile.Phase =
         compile.cond "nvptx" compile.ret_wrap,
         mem.free_locals,
         mem.alloc2malloc_repl,
+        mem.hoist_slots,
         compile.named "refly.remove_dbg_repl",
         compile.named "gpu.check_addr_spaces_repl",
 
@@ -109,8 +110,7 @@ extern lam _default_compile (): compile.Phase =
         compile.named "ll.emit",
         compile.named "nvptx.emit",
 
-        // x86
-        compile.cond "x86" (
+        let native_prologue =
             compile.phases ff (
                 compile.named "ll.drop_hints",
                 compile.named "mach.libcall",
@@ -118,11 +118,27 @@ extern lam _default_compile (): compile.Phase =
                 core.legalize_dyn_idx,
                 compile.named "mach.legalize",
                 compile.named "mach.abi",
-                compile.named "x86.isel",
+                optimize,
+                compile.named "mach.rescale",
+                compile.adce,
+                compile.dispatch_normalize,
+                compile.named "mach.short_circuit",
+            );
+
+        let native_epilogue =
+            compile.phases ff (
                 compile.named "mach.schedule",
                 compile.named "mach.close",
                 compile.named "mach.regalloc",
                 compile.named "mach.peephole",
+            );
+
+        // x86
+        compile.cond "x86" (
+            compile.phases ff (
+                native_prologue,
+                compile.named "x86.isel",
+                native_epilogue,
                 compile.named "x86.emit",
             )
         ),
@@ -130,16 +146,9 @@ extern lam _default_compile (): compile.Phase =
         // arm
         compile.cond "arm" (
             compile.phases ff (
-                compile.named "ll.drop_hints",
-                compile.named "mach.libcall",
-                mem.add_mem,
-                core.legalize_dyn_idx,
-                compile.named "mach.legalize",
-                compile.named "mach.abi",
+                native_prologue,
                 compile.named "arm.isel",
-                compile.named "mach.schedule",
-                compile.named "mach.close",
-                compile.named "mach.regalloc",
+                native_epilogue,
                 compile.named "arm.emit",
             )
         ),

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <string_view>
 
 #include <fe/log.h>
 #include <fe/sys.h>
@@ -10,6 +11,7 @@
 #include <mim/lam.h>
 
 #include <mim/plug/core/core.h>
+#include <mim/plug/core/phase/guard_div.h>
 #include <mim/plug/gpu/gpu.h>
 #include <mim/plug/mem/mem.h>
 
@@ -50,7 +52,7 @@ private:
     static constexpr std::string_view kernel_name_prefix = "@.kname.";
     static constexpr std::string_view session_name_      = "@.mimir_gpu_session";
 
-    void emit_cu_error_handling(ll::BB&, const std::string&);
+    void emit_cu_error_handling(ll::BB&, std::string_view);
     /// Creates a context of its own, or retains the device's primary one if @p primary.
     void emit_gpu_setup(ll::BB&, const std::string& name, bool primary = false);
     void emit_gpu_teardown(ll::BB&, const std::string& name);
@@ -191,7 +193,7 @@ constexpr auto Cu_Stream_Create       = "cuStreamCreate";
 constexpr auto Cu_Stream_Destroy      = "cuStreamDestroy_v2";
 constexpr auto Cu_Stream_Sync         = "cuStreamSynchronize_ptsz";
 
-void HostEmitter::emit_cu_error_handling(ll::BB& bb, const std::string& cu_result) {
+void HostEmitter::emit_cu_error_handling(ll::BB& bb, std::string_view cu_result) {
     // Offload the CUresult check to the C runtime wrapper `mim_cu_check` (see rt/mim_cuda_rt.c)
     // instead of open-coding it here; showcases the C-runtime system on the nvptx backend.
     declare_rt("void @mim_cu_check(i32)");
@@ -238,9 +240,9 @@ void HostEmitter::emit_gpu_setup(ll::BB& bb, const std::string& name, bool prima
             if (!fatbin_file)
                 fe::throwf(MIM_NVPTX_BE "could not open `{}` as binary file", device_fatbin_file_.value());
 
-            auto start = std::istreambuf_iterator<char>(fatbin_file);
-            auto end   = std::istreambuf_iterator<char>();
-            std::vector<u8> fatbin_bytes(start, end);
+            auto start        = std::istreambuf_iterator<char>(fatbin_file);
+            auto end          = std::istreambuf_iterator<char>();
+            auto fatbin_bytes = fe::Vector<u8>(start, end);
 
             std::print(vars_decls_, "{} = private constant [{} x i8] c\"", fatbin_name_, fatbin_bytes.size());
             for (auto byte : fatbin_bytes) {
@@ -722,6 +724,7 @@ std::optional<std::string> DeviceEmitter::isa_targetspecific_intrinsic(ll::BB& b
 }
 
 void emit_host(World& world, std::ostream& ostream, std::optional<std::string> device_fatbin_file, ll::Emitter::Rt rt) {
+    core::phase::GuardDiv(world).run();
     HostEmitter emitter(world, ostream, device_fatbin_file);
     emitter.rt_mode(rt);
     // Same one-liner the `ll` backend uses; each backend just names its own runtime module.
@@ -730,6 +733,7 @@ void emit_host(World& world, std::ostream& ostream, std::optional<std::string> d
 }
 
 DeviceEmitFlags emit_device(World& world, std::ostream& ostream) {
+    core::phase::GuardDiv(world).run();
     DeviceEmitter emitter(world, ostream);
     emitter.run();
 

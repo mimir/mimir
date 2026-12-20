@@ -87,6 +87,8 @@ private:
     size_t frame_size() const { return size_t(fe::pad(slot_off(num_slots()), 16)); }
     /// The saved registers in frame order.
     fe::Vector<Reg> saved_regs() const;
+    /// Stores or loads the saved registers, two of one class at a time.
+    void move_saved(std::ostream&, std::string_view pair, std::string_view single) const;
     /// The opcodes that `arm_isel.facts.opcodes` names for the instruction @p id in the form @p form at width @p w.
     template<size_t N = 1>
     std::array<const mach::Opcode*, N> opcodes(flags_t id, std::string_view form, u64 w) const;
@@ -109,7 +111,7 @@ private:
     }
     /// Appends the operands of the address @p a of an access of @p bytes bytes to @p ops and yields the suffix of its
     /// form: `""` for `[base, #off]` as `ldr`/`str`, `u` for it as `ldur`/`stur`, and `x` for `[base, i, lsl #s]`.
-    std::string_view address(const Def* a, u64 bytes, std::vector<Operand>& ops);
+    std::string_view address(const Def* a, u64 bytes, fe::Vector<Operand>& ops);
     /// Prints the load or store @p id of a value of @p type in the form @p form from @p first and the operands of
     /// @p addr.
     void mem(flags_t id, std::string_view form, const Def* type, Operand first, const Def* addr);
@@ -150,9 +152,7 @@ private:
     void branch_if(size_t r, std::string_view label, bool unless) final {
         line("{} w{}, {}", unless ? "cbz" : "cbnz", r, label);
     }
-    void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>>) final {
-        line("bl {}", sym);
-    }
+    void call_insn(std::string_view sym) final { line("bl {}", sym); }
     /// Stores @p src, a value of @p type, at @p off bytes above `sp`.
     void put(Src src, const Def* type, size_t off) {
         if (src.imm && mach::num_lanes(type) > 1) {
@@ -177,7 +177,7 @@ private:
     size_t in_off(size_t i) const { return frame_size() + (calls() ? 16 : 0) + 8 * i; }
     void store_tail_arg(Src src, const Def* type, size_t i) final { put(src, type, in_off(i)); }
     void copy_tail_arg(size_t i) final {
-        line("ldr x{}, {}", Scratch, at(8 * i));
+        line("ldr x{}, {}", Scratch, at(save_off(i)));
         line("str x{}, {}", Scratch, at(in_off(i)));
     }
     void load_arg(Reg dst, const Def*, size_t i) final { line("ldr {}{}, {}", wide(dst.cls), dst.num, at(in_off(i))); }
@@ -283,12 +283,12 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         binary(fits_imm);
     else if (id == Annex::Base<and_> || id == Annex::Base<or_> || id == Annex::Base<xor_>)
         binary([](const Def* l) { return fits_mask(l); });
-    else if (id == Annex::Base<udiv> || id == Annex::Base<sdiv> || id == Annex::Base<eon> || id == Annex::Base<bic>
-             || id == Annex::Base<orn>)
+    else if (id == Annex::Base<udiv> || id == Annex::Base<sdiv> || id == Annex::Base<umulh> || id == Annex::Base<smulh>
+             || id == Annex::Base<eon> || id == Annex::Base<bic> || id == Annex::Base<orn>)
         binary(none);
     else if (id == Annex::Base<mvn>)
         print(opcode(id, "rr", width(res->type())), {def_reg(res), Zr, use_reg(x)});
-    else if (id == Annex::Base<mul>) {
+    else if (id == Annex::Base<mul> || id == Annex::Base<umull> || id == Annex::Base<smull>) {
         auto [a, b] = x->projs<2>();
         auto ra     = operand(a, Scratch2);
         print(opcode(id, "rr", width(res->type())),
@@ -331,9 +331,14 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto ra        = operand(a, Scratch2);
         auto rb        = operand(b, Lit::isa(a) ? Scratch : Scratch2);
         print(opcode(id, "rr", width(res->type())), {def_reg(res), rb, ra, Imm{axm->sub()}});
+    } else if (id == Annex::Base<cneg>) {
+        // `cneg` is `csneg` of the operand twice under the negated condition.
+        auto rx = operand(x->proj(2, 1), Scratch2);
+        print(opcode(id, "rr", width(res->type())), {def_reg(res), rx, rx, Imm{u64(axm->sub() ^ 1)}});
     } else if (id == Annex::Base<fadd> || id == Annex::Base<fsub> || id == Annex::Base<fmul> || id == Annex::Base<fdiv>
-               || id == Annex::Base<vzip1> || id == Annex::Base<pand> || id == Annex::Base<por>
-               || id == Annex::Base<pxor> || id == Annex::Base<puzp1> || is_ivalu(id)) {
+               || id == Annex::Base<fmin> || id == Annex::Base<fmax> || id == Annex::Base<ieee754min>
+               || id == Annex::Base<ieee754max> || id == Annex::Base<vzip1> || id == Annex::Base<pand>
+               || id == Annex::Base<por> || id == Annex::Base<pxor> || id == Annex::Base<puzp1> || is_ivalu(id)) {
         auto [a, b] = x->projs<2>();
         print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(a), use_reg(b)});
     } else if (id == Annex::Base<vneg> || id == Annex::Base<pnot> || id == Annex::Base<fsqrt>
@@ -387,6 +392,8 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     } else if (id == Annex::Base<i2f> || id == Annex::Base<u2f> || id == Annex::Base<f2i> || id == Annex::Base<f2u>
                || id == Annex::Base<f2f>)
         unary(std::format("rr{}", width(res->type())), width(x->type()));
+    else if (id == Annex::Base<fbits> || id == Annex::Base<bitsf>)
+        unary("rr", width(x->type()));
     else if (id == Annex::Base<fmov>)
         mov_imm(Reg{def_reg(res), Target::Vec}, x);
     else if (id == Annex::Base<fcmp>) {
@@ -512,7 +519,7 @@ void Emitter::step(const App* app) {
     app->blame("{} backend: cannot emit `{}`", backend(), app).bail();
 }
 
-std::string_view Emitter::address(const Def* a, u64 bytes, std::vector<Operand>& ops) {
+std::string_view Emitter::address(const Def* a, u64 bytes, fe::Vector<Operand>& ops) {
     auto ix           = Axm::isa<mach::index>(a);
     auto [disp, base] = Axm::as<mach::addr>(ix ? ix->decurry()->arg() : a)->args<2>();
     auto d            = std::bit_cast<s64>(Lit::as<u64>(disp));
@@ -533,7 +540,7 @@ std::string_view Emitter::address(const Def* a, u64 bytes, std::vector<Operand>&
 }
 
 void Emitter::mem(flags_t id, std::string_view form, const Def* type, Operand first, const Def* addr) {
-    auto ops    = std::vector<Operand>{first};
+    auto ops    = fe::Vector<Operand>{first};
     auto suffix = address(addr, std::max<u64>(width(type) / 8, 1), ops);
     print(opcode(id, std::format("{}{}", form, suffix), type), ops);
 }
@@ -560,6 +567,19 @@ fe::Vector<Reg> Emitter::saved_regs() const {
     return regs;
 }
 
+void Emitter::move_saved(std::ostream& os, std::string_view pair, std::string_view single) const {
+    auto regs = saved_regs();
+    for (size_t i = 0; i != regs.size(); ++i) {
+        auto [num, cls] = regs[i];
+        if (i + 1 != regs.size() && regs[i + 1].cls == cls) {
+            std::println(os, "\t{} {}{}, {}{}, {}", pair, wide(cls), num, wide(cls), regs[i + 1].num, at(save_off(i)));
+            ++i;
+        } else {
+            std::println(os, "\t{} {}{}, {}", single, wide(cls), num, at(save_off(i)));
+        }
+    }
+}
+
 // A leaf keeps its return address in `x30` and needs no frame record.
 void Emitter::prologue(std::ostream& os) {
     auto frame = frame_size();
@@ -568,15 +588,11 @@ void Emitter::prologue(std::ostream& os) {
         std::println(os, "\tmov x29, sp");
     }
     if (frame != 0) std::println(os, "\tsub sp, sp, #{}", frame);
-    auto regs = saved_regs();
-    for (size_t i = 0; i != regs.size(); ++i)
-        std::println(os, "\tstr {}{}, {}", wide(regs[i].cls), regs[i].num, at(save_off(i)));
+    move_saved(os, "stp", "str");
 }
 
 void Emitter::leave() {
-    auto regs = saved_regs();
-    for (size_t i = 0; i != regs.size(); ++i)
-        line("ldr {}{}, {}", wide(regs[i].cls), regs[i].num, at(save_off(i)));
+    move_saved(body(), "ldp", "ldr");
     if (auto frame = frame_size()) line("add sp, sp, #{}", frame);
     if (calls()) line("ldp x29, x30, [sp], #16");
 }

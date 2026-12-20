@@ -61,7 +61,7 @@ const Def* LowerMapReduce::lower_buffer_lit(const App* app) {
     // `compute` ignores the loop counters and writes the (loop-invariant) scalar `ins` everywhere.
     return build_pointwise(
         result_ty, a_mem, buf, val, s_out, *rn, "constant_fill",
-        [](const DefVec&, const Def* ins, const Def* m) -> std::pair<const Def*, const Def*> { return {m, ins}; });
+        [](Defs, const Def* ins, const Def* m) -> std::pair<const Def*, const Def*> { return {m, ins}; });
 }
 
 const Def* LowerMapReduce::lower_map_reduce_post(const App* app) {
@@ -131,7 +131,7 @@ const Def* LowerMapReduce::lower_broadcast(const App* app) {
         return RWPhase::rewrite_imm_App(app);
     }
 
-    auto compute = [&](const DefVec& iters, const Def* in_buf, const Def* mem) -> std::pair<const Def*, const Def*> {
+    auto compute = [&](Defs iters, const Def* in_buf, const Def* mem) -> std::pair<const Def*, const Def*> {
         DefVec coords(*r_l, [&](size_t d) {
             auto extent = s_in->proj(*r_l, d);
             if (extent == s_out->proj(*r_l, d)) return iters[d];
@@ -168,7 +168,7 @@ const Def* LowerMapReduce::lower_pad(const App* app) {
     // Static inputs keep the branch-free read-and-select path; see conditional_read.
     bool runtime_input
         = std::ranges::any_of(s_in->projs(*r_l), [](const Def* extent) { return !Lit::isa<u64>(extent); });
-    auto compute = [&](const DefVec& iters, const Def* ins, const Def* mem) -> std::pair<const Def*, const Def*> {
+    auto compute = [&](Defs iters, const Def* ins, const Def* mem) -> std::pair<const Def*, const Def*> {
         auto [in_buf, fill]  = ins->projs<2>();
         auto [coords, valid] = pad_coords(iters, lo, s_in, *mode_l != 0);
         if (valid && runtime_input) {
@@ -207,10 +207,10 @@ const Def* LowerMapReduce::lower_concat(const App* app) {
         return RWPhase::rewrite_imm_App(app);
     }
 
-    auto compute = [&](const DefVec& iters, const Def* ins, const Def* mem) -> std::pair<const Def*, const Def*> {
+    auto compute = [&](Defs iters, const Def* ins, const Def* mem) -> std::pair<const Def*, const Def*> {
         const Def* cur = mem;
         auto read      = [&](u64 i, const Def* ax_idx) {
-            auto coords = iters;
+            auto coords = DefVec(std::from_range, iters);
             coords[axn] = ax_idx;
             auto [rd_mem, rd_val]
                 = buffer::op_read(cur, ins->proj(nisn, i), folded_idx(Sis->proj(nisn, i), coords))->projs<2>();
@@ -241,10 +241,10 @@ const Def* LowerMapReduce::lower_gather(const App* app) {
         return RWPhase::rewrite_imm_App(app);
     }
 
-    auto compute = [&](const DefVec& iters, const Def* ins, const Def* mem) -> std::pair<const Def*, const Def*> {
+    auto compute = [&](Defs iters, const Def* ins, const Def* mem) -> std::pair<const Def*, const Def*> {
         auto [in_buf, idx_buf]   = ins->projs<2>();
         auto [idx_mem, selected] = buffer::op_read(mem, idx_buf, folded_idx(s_idx, iters))->projs<2>();
-        auto src                 = iters;
+        auto src                 = DefVec(std::from_range, iters);
         src[*dim_l]              = w.call<core::bitcast>(w.type_i64(), selected);
         auto [read_mem, val]     = buffer::op_read(idx_mem, in_buf, folded_idx(s_src, src))->projs<2>();
         return {read_mem, val};

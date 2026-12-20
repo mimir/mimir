@@ -76,7 +76,7 @@ anx lam minus (m: Nat) {pe: «2; Nat»} (a: F pe): F pe =
 /// - `i`:
 ///   Follows the behavior of libm's fmin/fmax.
 ///   If either operand is a NaN, returns the other non-NaN operand.
-///   Returns NaN only if both operands are NaN; the returned NaN is always quiet.
+///   Returns NaN only if both operands are NaN.
 ///   If the operands compare equal, returns a value that compares equal to both operands.
 ///   This means that `fmin(+/-0.0, +/-0.0)` could return either `-0.0` or `0.0`.
 /// - `I`:
@@ -84,16 +84,26 @@ anx lam minus (m: Nat) {pe: «2; Nat»} (a: F pe): F pe =
 ///   If either operand is a NaN, returns NaN.
 ///   Otherwise, returns the lesser/greater of the two arguments.
 ///   `-0.0` is considered to be less than `+0.0`.
+/// - `N`:
+///   Follows IEEE 754-2019 `minimumNumber`/`maximumNumber` (LLVM's `llvm.minimumnum`/`llvm.maximumnum`).
+///   If either operand is a NaN, returns the other non-NaN operand.
+///   Otherwise, returns the lesser/greater of the two arguments.
+///   `-0.0` is considered to be less than `+0.0`.
 ///
-/// | Subtag | Alias        | I | M |
-/// |--------|--------------|---|---|
-/// | `im`   | `fmin`       | o | o |
-/// | `iM`   | `fmax`       | o | x |
-/// | `Im`   | `ieee754min` | x | o |
-/// | `IM`   | `ieee754max` | x | x |
+/// | Subtag | Alias              | NaN        | Zero tie |
+/// |--------|--------------------|------------|----------|
+/// | `im`   | `fmin`             | other      | either   |
+/// | `iM`   | `fmax`             | other      | either   |
+/// | `Im`   | `ieee754min`       | propagates | `-0.0`   |
+/// | `IM`   | `ieee754max`       | propagates | `+0.0`   |
+/// | `Nm`   | `ieee754minnumber` | other      | `-0.0`   |
+/// | `NM`   | `ieee754maxnumber` | other      | `+0.0`   |
 ///
-axm extrema.(im = fmin,       iM = fmax,
-             Im = ieee754min, IM = ieee754max):
+/// Whether a signaling NaN propagates is target-defined.
+///
+axm extrema.(im = fmin,             iM = fmax,
+             Im = ieee754min,       IM = ieee754max,
+             Nm = ieee754minnumber, NM = ieee754maxnumber):
     Nat → {pe: «2; Nat»} → «2; F pe» → F pe, normalize_extrema;
 ///
 /// ### tri

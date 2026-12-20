@@ -132,6 +132,16 @@ std::string tuple2str(const Def* def) {
 }
 
 /*
+ * Pack
+ */
+
+std::optional<nat_t> Pack::unrolls(const Def* index, u64 threshold) const {
+    if (!Lit::isa(index) || shape().is_fused()) return {};
+    if (auto a = Lit::isa(arity()); a && *a < threshold) return a;
+    return {};
+}
+
+/*
  * cat
  */
 

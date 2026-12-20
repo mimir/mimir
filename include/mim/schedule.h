@@ -24,7 +24,7 @@ public:
     World& world() { return nest().world(); }
     const Nest& nest() const { return *nest_; }
     Def* root() const { return nest_->root()->mut(); }
-    const Uses& uses(const Def* def) const { return uses_.uses(def); }
+    fe::View<Use> uses(const Def* def) const { return uses_.uses(def); }
     ///@}
 
     /// @name Compute Schedules

@@ -1,11 +1,11 @@
 // REQUIRES: x86_64-linux
 // The shape holds at the default k; the run below also goes through scripts/mach_ksweep.sh.
 // RUN: %mim -p opt %s -p x86 -X x86:k=14 -X x86:o=%t.k14.s
-// RUN: %FileCheck %s < %t.k14.s
+// RUN: %FileCheck %s %asmdefs < %t.k14.s
 // RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
 // RUN: clang %t.s -o %t
-// RUN: %t A ; test $? -eq 70
-// RUN: %t a ; test $? -eq 230
+// RUN: %t A ; test $? -eq 140
+// RUN: %t a ; test $? -eq 9
 plugin core;
 plugin mem;
 
@@ -17,8 +17,61 @@ extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.P
     let (m, c) = mem.load (m, s);
     let x = c * 3I8;
     let z = c + 1I8;
-    return (m, core.conv.u i32 x + core.conv.u i32 c + core.conv.u i32 z);
+    let q = core.divnz.udiv (x, c);
+    let l = core.icmp.ul (c, 80I8);
+    let s = (x, z)#l;
+    let b = (core.icmp.ul (c, 70I8), core.icmp.ul (c, 90I8))#l;
+    return (m, core.conv.u 0 i32 x + core.conv.u 0 i32 c + core.conv.u 0 i32 z + core.conv.u 0 i32 q + core.conv.u 0 i32 s + core.conv.u 0 i32 b);
 
+/// A `cmov` of zero-extended operands and an unsigned division of them leave a zero-extended result.
+extern fun select_byte(m: mem.M 0, a: I32, x y: I8): [mem.M 0, I64] =
+    return (m, core.conv.u 0 i64 ((x, y)#(core.icmp.ul (a, 80I32))) + 7I64);
+
+extern fun select_bool(m: mem.M 0, a: I32, x y: Bool): [mem.M 0, I32] =
+    return (m, core.conv.u 0 i32 ((x, y)#(core.icmp.ul (a, 80I32))) + 7I32);
+
+extern fun div_byte(m: mem.M 0, x y: I8): [mem.M 0, I32] =
+    return (m, core.conv.u 0 i32 (core.divnz.udiv (x, y)) + 7I32);
+
+/// The `and $1` of a truncation to `Bool` already clears the rest of the register.
+extern fun low_bit(m: mem.M 0, x: I64): [mem.M 0, I32] =
+    return (m, core.conv.u 0 i32 (core.conv.u 0 i1 x) + 7I32);
+
+/// A truncation to a register size reads the low bits of the source register, so the `movzbl` needs no copy of `x` first.
+extern fun low_byte(m: mem.M 0, x: I64): [mem.M 0, I64] =
+    return (m, core.conv.u 0 i64 (core.conv.u 0 i8 x) + x);
+
+// CHECK: {{^}}[[SYM]]div_byte:
+// CHECK: divl
+// CHECK-NOT: movzbl
+// CHECK: addl $7,
+// CHECK: ret
+
+// CHECK: {{^}}[[SYM]]low_bit:
+// CHECK: andl $1, %e{{[a-z0-9]+}}
+// CHECK-NOT: movzbl
+// CHECK: addl $7,
+// CHECK: ret
+
+// CHECK: {{^}}[[SYM]]low_byte:
+// CHECK-NOT: movq
+// CHECK: movzbl %dil, %e{{[a-z0-9]+}}
+// CHECK: ret
+
+// CHECK: {{^}}[[SYM]]main:
 // CHECK: movzbl ({{%[a-z0-9]+}}), %e[[C:[a-z0-9]+]]
 // CHECK-NOT: movzbl %{{[a-z0-9]+}}, %e[[C]]
 // CHECK: imull $3,
+
+// CHECK: {{^}}[[SYM]]select_bool:
+// CHECK: cmovbl
+// CHECK-NOT: andl
+// CHECK-NOT: movzbl
+// CHECK: addl $7,
+// CHECK: ret
+
+// CHECK: {{^}}[[SYM]]select_byte:
+// CHECK: cmovbl
+// CHECK-NOT: movzbl
+// CHECK: addq $7,
+// CHECK: ret

@@ -65,9 +65,9 @@ u32 Gen::cost(const App* insn, size_t arch) const {
 
     if (Axm::isa<mach::Addr>(insn->type()) || base == Annex::Base<mach::index> || base == Annex::Base<mach::slot>)
         return 0;
-    if (base == Annex::Base<x86::rm>) {
-        auto [_, a, p] = insn->args<3>();
-        auto id        = x86::op(insn);
+    if (x86::is_rm_form(insn)) {
+        auto a  = insn->arg(insn->num_args(), 1);
+        auto id = x86::op(insn);
         return opcode_cost(names(id, "rm", width(a->type()), format(id, a->type())), arch);
     }
     if (base == Annex::Base<x86::mr>) {
@@ -109,7 +109,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     if (base == Annex::Base<x86::add3> || base == Annex::Base<x86::fmov>) return of("rm", res_w);
     if (base == Annex::Base<x86::mov> || base == Annex::Base<x86::imul3>) return of("ri", res_w);
     if (base == Annex::Base<x86::zero> || base == Annex::Base<x86::inc> || base == Annex::Base<x86::dec>
-        || base == Annex::Base<x86::kmovr>)
+        || base == Annex::Base<x86::neg> || base == Annex::Base<x86::kmovr>)
         return of("rr", width(insn->arg()->type()));
     if (base == Annex::Base<x86::fsqrt> || base == Annex::Base<x86::fabs>) return on("rr", insn->arg()->type());
     if (base == Annex::Base<x86::cc>) return of("rr", 8);
@@ -144,21 +144,23 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     if (base == Annex::Base<x86::vmovd>) return on("rrx", res_t);
     if (base == Annex::Base<x86::vlane0>) return on("rrx", insn->arg()->type());
     if (base == Annex::Base<x86::cmovcc> || base == Annex::Base<x86::fsel>) return of("rr", res_w);
+    if (base == Annex::Base<x86::adc>) return either(base, "rr", "ri", res_w, insn->arg(3, 2));
     // Comparisons and divisions are as wide as their operands.
     auto [a, b] = insn->args<2>();
     if (base == Annex::Base<x86::pcmpeq> || base == Annex::Base<x86::pcmpgt>) return on("rr", a->type());
     return either(base, "rr", "ri", width(a->type()), b);
 }
 
-/// `x86.rm f (m, a, addr)` overwrites `a` if `f` overwrites its first operand, and `x86.kfload` its pass-through.
+/// `x86.rm f (m, a, addr)` and `x86.rrm f (m, a, b, addr)` overwrite `a` if `f` overwrites its first operand, and
+/// `x86.kfload` its pass-through.
 std::optional<size_t> Gen::tied(const App* insn) const {
     if (Axm::isa<x86::kfload>(insn)) return 3;
-    if (!Axm::isa<x86::rm>(insn)) return mach::Gen::tied(insn);
+    if (!x86::is_rm_form(insn)) return mach::Gen::tied(insn);
     auto f = facts(x86::op(insn));
     return f && f->tied == 0 ? std::optional<size_t>(1) : std::nullopt;
 }
 
-flags_t Gen::tie(const App* insn) const { return Axm::isa<x86::rm>(insn) ? x86::op(insn) : mach::Gen::tie(insn); }
+flags_t Gen::tie(const App* insn) const { return x86::is_rm_form(insn) ? x86::op(insn) : mach::Gen::tie(insn); }
 
 mach::Gen::Catalog Gen::catalog() const { return {catalog::archs, catalog::opcodes, catalog::costs, {}}; }
 

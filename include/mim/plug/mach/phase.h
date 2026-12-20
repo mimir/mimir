@@ -59,7 +59,7 @@ public:
 
     const Target& target() const { return target_; }
     /// The arguments `-X <backend>:<arg>` of the Target's backend plugin.
-    const fe::Vector<std::string>& target_args() { return this->driver().args(target_.name()); }
+    fe::View<std::string> target_args() { return this->driver().args(target_.name()); }
     const LamSet& known() const { return funs_->known(); }
 
 protected:

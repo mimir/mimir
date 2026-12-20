@@ -75,15 +75,15 @@ public:
     const Target& target() const { return *target_; }
     /// Is @p def a parameter of a block or a result of an instruction on a chain, or a projection thereof?
     bool local(const Def* def) const;
-    const DefVec& params(const Block& block) const { return block.params; }
-    const DefVec& defs(const App* insn) const { return at(insn, &Block::defs); }
-    const DefVec& uses(const App* insn) const { return at(insn, &Block::uses); }
+    Defs params(const Block& block) const { return block.params; }
+    Defs defs(const App* insn) const { return at(insn, &Block::defs); }
+    Defs uses(const App* insn) const { return at(insn, &Block::uses); }
     /// The values the jump at the end reads.
-    const DefVec& term_uses(const Block& block) const { return block.term_uses; }
+    Defs term_uses(const Block& block) const { return block.term_uses; }
     /// Where the value @p value is read, in the order of blocks() and their chains.
-    const fe::Vector<Read>& readers(const Def* value) const {
+    fe::View<Read> readers(const Def* value) const {
         if (auto reads = fe::lookup(readers_, value)) return *reads;
-        return no_reads_;
+        return {};
     }
     bool is_read(const Def* value) const { return readers_.contains(value); }
     /// The position of @p value among the params() and defs() of all blocks(), which orders values by their definition.
@@ -100,7 +100,7 @@ private:
     void chain(size_t, Lam* fun);
     void values(const Def*, DefVec&, DefSet&) const;
     void values(size_t);
-    const DefVec& at(const App* insn, fe::Vector<DefVec> Block::* vecs) const {
+    Defs at(const App* insn, fe::Vector<DefVec> Block::* vecs) const {
         auto [b, i] = insn2block_.find(insn)->second;
         return (blocks_[b].*vecs)[i];
     }
@@ -114,7 +114,6 @@ private:
     DefMap<std::pair<size_t, size_t>> insn2block_; ///< Block and position.
     DefMap<fe::Vector<Read>> readers_;
     DefMap<size_t> value2index_;
-    fe::Vector<Read> no_reads_;
 };
 
 /// Is @p value a value of class @p cls?
@@ -252,8 +251,8 @@ void interferences(const Liveness& live, const Liveness::Block& block, Keep keep
         for (auto v : values)
             if (keep(v)) alive.emplace(v);
     };
-    auto def = [&](DefVec ds) {
-        std::erase_if(ds, [&](const Def* d) { return !keep(d); });
+    auto def = [&](Defs defs) {
+        auto ds = DefVec(std::from_range, defs | std::views::filter([&](const Def* d) { return keep(d); }));
         for (auto d : ds)
             alive.erase(d);
         for (size_t i = 0; i != ds.size(); ++i) {

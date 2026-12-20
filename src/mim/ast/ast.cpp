@@ -82,7 +82,7 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
     std::println(h, "{}namespace plug::{} {{\n", tab, plugin);
 
     plugin_t plugin_id = *Annex::mangle(plugin);
-    std::vector<std::ostringstream> normalizers, outer_namespace;
+    fe::Vector<std::ostringstream> normalizers, outer_namespace;
 
     std::println(h, "{}static constexpr plugin_t Plugin_Id = {:#x}_u128;\n", tab, plugin_id);
 
@@ -208,7 +208,7 @@ void AST::bootstrap_py(Sym plugin, std::ostream& h) {
     std::println(h, "class {}(IntEnum):", plugin);
     ++tab;
     std::println(h, "{}ID = 0x{:x}", tab, plugin_id);
-    std::vector<const AnnexInfo*> annexes_with_subs;
+    fe::Vector<const AnnexInfo*> annexes_with_subs;
 
     const auto& unordered = plugin2annexes(plugin);
     std::deque<std::pair<Sym, AnnexInfo>> infos(unordered.begin(), unordered.end());

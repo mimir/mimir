@@ -8,6 +8,7 @@
 #include <ranges>
 #include <sstream>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include <fe/algo.h>
@@ -44,6 +45,14 @@ struct Src {
 };
 
 using Moves = fe::Vector<std::pair<Reg, Src>>;
+
+/// A slot that a jump fills with its argument, since the target block only spills that parameter on entry.
+struct Store {
+    size_t slot;
+    Src src;
+    const Def* type;
+};
+using Stores = fe::Vector<Store>;
 
 /// Writes the GNU assembler code of one function on the registers that Color assigned.
 /// The control flow is target-independent: jumps, calls, returns, and the entry are parallel copies, the blocks are
@@ -99,9 +108,7 @@ protected:
     virtual void branch_cc(size_t cc, std::string_view label) = 0;
     /// Branches to @p label if the `Bool` in register @p r is set, or with @p unless, if it is clear.
     virtual void branch_if(size_t r, std::string_view label, bool unless = false) = 0;
-    /// Calls @p sym with @p num_args arguments per register class in the ABI's argument registers.
-    /// A known() callee has no @p num_args: it is not variadic and its parameters may be in any register.
-    virtual void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>> num_args) = 0;
+    virtual void call_insn(std::string_view sym)                                  = 0;
     /// The code between the function's label and its body; slots() and saved() are final by then.
     virtual void prologue(std::ostream& os) = 0;
     /// Tears down the frame that prologue() built.
@@ -203,7 +210,7 @@ protected:
     /// The bytes at the bottom of the frame for the arguments that calls pass on the stack.
     size_t out() const { return out_; }
     /// The callee-saved registers of class @p cls that hold values.
-    const fe::Vector<size_t>& saved(Target::Class cls) const { return saved_[cls]; }
+    fe::View<size_t> saved(Target::Class cls) const { return saved_[cls]; }
     size_t num_saved() const {
         return std::ranges::fold_left(saved_, size_t(0), [](size_t n, const auto& rs) { return n + rs.size(); });
     }
@@ -247,21 +254,22 @@ private:
     /// Orders the parallel copies @p moves between slots, breaking a cycle through temp_.
     SlotMoves sequence(SlotMoves moves);
     void insn(const App*);
-    void block(Lam* lam, const fe::Vector<const App*>& insns);
+    void block(Lam* lam, fe::View<const App*> insns);
 
     void parallel(Moves moves);
     /// A general-purpose register that the function uses but that holds nothing across the jump to @p target with the
-    /// register @p moves, which the copies between slots may take.
-    std::optional<size_t> free_gpr(Lam* target, const Moves& moves) const;
-    /// The register and slot moves that a jump with @p arg to @p target needs.
-    std::pair<Moves, SlotMoves> moves(Lam* target, const Def* arg);
+    /// register moves @p moves and the stores @p stores, which the copies between slots may take.
+    std::optional<size_t> free_gpr(Lam* target, const Moves& moves, const Stores& stores) const;
+    /// The register moves, slot moves, and stores that a jump with @p arg to @p target needs.
+    std::tuple<Moves, SlotMoves, Stores> moves(Lam* target, const Def* arg);
+    /// Folds each parameter that its block only spills on entry into a store at the jumps to it.
+    void fold_spills(const Liveness& live);
     void copy(Lam* target, const Def* arg);
     Lam* forward(Lam* target) const { return layout_.target(target); }
     void jump(Lam* target);
     /// Moves the first @p num_args arguments in @p arg to the registers @p conv or the argument registers.
-    /// The rest go to the stack, into the incoming slots for a @p tail jump; returns the registers per class.
-    std::array<size_t, Target::Num_Classes>
-    pass(const Def* arg, size_t num_args, const ParamLocs* conv, bool tail = false);
+    /// The rest go to the stack, into the incoming slots for a @p tail jump.
+    void pass(const Def* arg, size_t num_args, const ParamLocs* conv, bool tail = false);
     /// The param_locs() of @p lam if it is a known() function.
     const ParamLocs* params(Lam* lam);
     void call(Lam* callee, const Def* arg);
@@ -280,7 +288,9 @@ private:
     std::ostringstream body_;
     DefMap<size_t> regs_;
     DefMap<size_t> slots_;
-    DefMap<size_t> areas_; ///< The first slot of each `slot` instruction.
+    DefMap<size_t> areas_;  ///< The first slot of each `slot` instruction.
+    DefMap<size_t> folded_; ///< The slot of each parameter whose entry spill a jump stores instead.
+    DefSet folded_spills_;  ///< The `mach.spill` instructions that folded_ replaces.
     size_t num_slots_  = 0;
     size_t slot_align_ = 8;
     size_t saves_      = 0;

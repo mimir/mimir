@@ -42,6 +42,14 @@ const Def* normalize_disp(const Def* type, const Def*, const Def* arg) {
     return type->world().lit_bool(fits_disp(std::max<u64>(u64(*bits / 8), 1), std::bit_cast<s64>(u64(*o))));
 }
 
+template<fits32 id>
+const Def* normalize_fits32(const Def* type, const Def*, const Def* x) {
+    auto l = Lit::isa(x);
+    if (!l) return nullptr;
+    auto v = u64(*l);
+    return type->world().lit_bool(id == fits32::u ? v >> 32 == 0 : u64(s64(s32(v))) == v);
+}
+
 template<csel id>
 const Def* normalize_csel(const Def* type, const Def*, const Def* arg) {
     return fuse_cc<id>(type, arg);

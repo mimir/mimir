@@ -168,13 +168,13 @@ void Liveness::sweep(Block& block) {
     for (auto value : live)
         ++count[target_->cls(value)];
 
-    auto gen = [&](const DefVec& values) {
+    auto gen = [&](Defs values) {
         for (auto value : values)
             if (live.emplace(value).second) ++count[target_->cls(value)];
         for (size_t c = 0; c != Num_Classes; ++c)
             block.max_live[c] = std::max(block.max_live[c], count[c]);
     };
-    auto kill = [&](const DefVec& values) {
+    auto kill = [&](Defs values) {
         for (auto value : values)
             if (live.erase(value)) --count[target_->cls(value)];
     };
@@ -265,10 +265,10 @@ ParamLocs param_locs(const Target& target, const Liveness& live, const DefMap<si
 Lam* BlockRewriter::renamed(Lam* lam, Lam* new_lam) {
     new_lam->set(lam->dbg_key());
     if (auto var = lam->has_var()) {
-        auto n = lam->num_vars();
+        auto n = lam->num_vars(), m = new_lam->num_vars();
         new_lam->var()->set(var->dbg_key());
         for (size_t i = 0; i != n; ++i)
-            new_lam->var(n, i)->set(lam->var(n, i)->dbg_key());
+            new_lam->var(m, i)->set(lam->var(n, i)->dbg_key());
     }
     return fresh_[lam] = new_lam;
 }

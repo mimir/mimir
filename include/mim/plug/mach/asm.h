@@ -6,9 +6,9 @@
 #include <ostream>
 #include <print>
 #include <string>
-#include <vector>
 
 #include <fe/span.h>
+#include <fe/vector.h>
 
 #include <mim/phase.h>
 #include <mim/plugin.h>
@@ -36,7 +36,7 @@ public:
 
     /// The label of the constant of the 64-bit @p words, lowest first, in the `.rodata` pool, aligned to its size.
     std::string pool(fe::View<u64> words) {
-        auto i = pool_.emplace(std::vector<u64>(words.begin(), words.end()), pool_.size()).first->second;
+        auto i = pool_.emplace(fe::Vector<u64>(words.begin(), words.end()), pool_.size()).first->second;
         return std::format("{}pool{}", Target::local_prefix(), i);
     }
 
@@ -62,7 +62,7 @@ private:
 
     void finish(std::ostream& os) {
         if (pool_.empty()) return;
-        auto constants = std::vector<const std::vector<u64>*>(pool_.size());
+        auto constants = fe::Vector<const fe::Vector<u64>*>(pool_.size());
         for (const auto& [words, i] : pool_)
             constants[i] = &words;
         std::println(os, "\t{}", Target::is_elf() ? ".section .rodata" : ".section __TEXT,__const");
@@ -79,7 +79,7 @@ private:
 
     std::ostream* os_ = nullptr;
     LamMap<ParamLocs> params_;
-    std::map<std::vector<u64>, size_t> pool_;
+    std::map<fe::Vector<u64>, size_t> pool_;
 };
 
 } // namespace mim::plug::mach

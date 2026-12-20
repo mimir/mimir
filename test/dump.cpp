@@ -19,7 +19,7 @@ namespace {
 /// Dumps a Def, parses the dump back into the very same World, and checks that both are α-equivalent.
 class RoundTrip {
 public:
-    RoundTrip(std::vector<std::string> plugins = {})
+    RoundTrip(fe::View<std::string> plugins = {})
         : ast_(driver_.world())
         , parser_(ast_) {
         for (const auto& plugin : plugins)

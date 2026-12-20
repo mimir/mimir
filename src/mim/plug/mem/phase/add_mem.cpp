@@ -60,7 +60,7 @@ const Def* AddMem::rewrite(const Def* old_def) {
         if (is_mem(old_def)) return splice(new_def) ? curr_mem_ : new_def;
 
         // An η-reduced result of a memory operation carries its memory along.
-        if (auto type = old_def->type(); type && type->isa<Sigma>() && has_mem_ty(type)) {
+        if (auto type = old_def->type(); type && type->isa<Sigma>() && has_mem_ty(type) && new_def->type()->is_set()) {
             auto n = new_def->num_projs();
             return new_world().tuple(DefVec(n, [&](size_t i) {
                 auto proj = new_def->proj(n, i);
@@ -86,7 +86,7 @@ const Def* AddMem::rewrite_imm_Pi(const Pi* pi) {
         new_sigma->set(0, mem);
         for (size_t i = 0; i != n; ++i) {
             auto shift = w.tuple(DefVec(n, [&](size_t j) { return j < i ? new_sigma->var(n + 1, j + 1) : mem; }));
-            new_sigma->set(i + 1, VarRewriter(old_var, shift).rewrite(sigma->op(i)));
+            new_sigma->set(i + 1, sigma->reduce(shift, i));
         }
         return w.cn(new_sigma);
     }

@@ -7,6 +7,7 @@
 #include <iostream>
 #include <optional>
 #include <ranges>
+#include <string_view>
 
 #include <fe/dl.h>
 #include <fe/sys.h>
@@ -148,7 +149,7 @@ bool Driver::load(std::string_view spec, Loc loc) {
     auto get_info = decltype(&mim_get_plugin){};
 
     // `foo/bar` looks below the `foo` of each search path, so that both halves stay together.
-    auto find = [&, this](const std::string& file, auto&& accept) {
+    auto find = [&, this](std::string_view file, auto&& accept) {
         for (const auto& search : plugin_paths())
             if (std::error_code ec; fs::is_regular_file(search / sub / file, ec) && accept(search / sub / file))
                 return search / sub;
@@ -219,10 +220,9 @@ void* Driver::get_fun_ptr(std::string_view plugin, const char* name) {
     return loaded->handle ? fe::dl::get(loaded->handle.get(), name) : nullptr;
 }
 
-const fe::Vector<std::string>& Driver::args(std::string_view plugin) const {
-    static const fe::Vector<std::string> empty;
+fe::View<std::string> Driver::args(std::string_view plugin) const {
     if (auto args = fe::lookup(plugin_args_, plugin)) return *args;
-    return empty;
+    return {};
 }
 
 std::optional<nat_t> Driver::arg_nat(std::string_view plugin, std::string_view key) {

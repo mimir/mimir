@@ -39,6 +39,10 @@ inline const Def* mode(World& w, VMode m) {
 constexpr wrap wrapping(sat id) { return Annex::id<wrap>(Annex::base<wrap>() | flags_t(Annex::flags2sub(id))); }
 /// The core.sat that clamps core.wrap @p id.
 constexpr sat saturating(wrap id) { return Annex::id<sat>(Annex::base<sat>() | flags_t(Annex::flags2sub(id))); }
+/// The core.div that may trap where core.divnz @p id yields ⊥.
+constexpr div trapping(divnz id) { return Annex::id<div>(Annex::base<div>() | flags_t(Annex::flags2sub(id))); }
+/// The core.divnz that yields ⊥ where core.div @p id may trap.
+constexpr divnz nontrapping(div id) { return Annex::id<divnz>(Annex::base<divnz>() | flags_t(Annex::flags2sub(id))); }
 
 /// The size of the smallest of `I8`, `I16`, `I32`, and `I64` that holds the values of `Idx s`.
 inline nat_t widen_idx(nat_t s) { return Idx::bitwidth2size(std::max<u64>(8, std::bit_ceil(Idx::size2bitwidth(s)))); }
@@ -50,8 +54,39 @@ inline std::optional<nat_t> isa_odd_idx(const Def* type) {
 }
 
 inline const Def* zext(World& w, const Def* x) {
-    return w.call(conv::u, w.lit_i64(), x);
+    return w.call(conv::u, Mode::none, w.lit_i64(), x);
 } ///< Zero-extends @p x to `I64`.
+
+/// The mode of the core.conv @p op.
+inline const Def* conv_mode(const Def* op) { return op->as<App>()->decurry()->decurry()->decurry()->arg(); }
+
+/// The mode of the core.wrap @p op.
+inline const Def* wrap_mode(const Def* op) { return op->as<App>()->decurry()->decurry()->arg(); }
+
+/// Is @p mode a literal that has @p flag?
+inline bool has_flag(const Def* mode, Mode flag) {
+    auto m = Lit::isa<Mode>(mode);
+    return m && (std::to_underlying(*m) & std::to_underlying(flag)) == std::to_underlying(flag);
+}
+
+/// Does every value of the core.conv @p op fit into `Idx d`, by its mode's @p flag or by its source size?
+inline bool conv_fits(const Def* op, Mode flag, nat_t d) {
+    auto src = Idx::isa_lit(op->as<App>()->arg()->type());
+    return has_flag(conv_mode(op), flag) || (src && *src != 0 && *src <= d);
+}
+
+/// `a / b` or `a % b` of @p id that a hardware division does not trap on: a divisor `0` or, if signed, `-1` becomes
+/// `1`. `a / -1` is `0 - a`, which also serves for the ⊥ of `a / 0`.
+inline const Def* guard_div(World& w, divnz id, const Def* a, const Def* b) {
+    if (Lit::isa(b)) return w.call(id, Defs{a, b});
+    auto t   = b->type();
+    auto one = w.lit(t, 1);
+    if (id == divnz::udiv || id == divnz::urem) return w.call(id, Defs{a, w.call(extrema::umax, Defs{b, one})});
+    auto low = w.call(icmp::ule, Defs{w.call(wrap::add, Mode::none, Defs{b, one}), one});
+    auto res = w.call(id, Defs{a, w.select(low, one, b)});
+    if (id == divnz::srem) return res;
+    return w.select(low, w.call(wrap::sub, Mode::none, Defs{w.lit(t, 0), a}), res);
+}
 
 /// Does core.icmp @p id give the same result on the canonical values of any `Idx s`?
 inline bool is_unsigned(icmp id) {
@@ -70,7 +105,7 @@ inline bool is_unsigned(icmp id) {
 
 /// The isa_odd_idx size whose modulus the core operation @p def depends on.
 /// Neither core.wrap without unsigned wrap-around nor core.idx with a mode depends on it.
-/// core.conv.u into such an `Idx` does, but core.legalize_idx emits that itself for values in range.
+/// core.legalize_idx handles core.conv.u into such an `Idx` before it asks.
 inline std::optional<nat_t> isa_odd_idx_op(const Def* def) {
     auto mode = [](const App* op) { return Lit::isa(op->decurry()->decurry()->arg()); };
     if (auto op = Axm::isa<wrap>(def)) {
@@ -85,9 +120,11 @@ inline std::optional<nat_t> isa_odd_idx_op(const Def* def) {
     if (auto op = Axm::isa<shr>(def); op && op.id() == shr::a) return isa_odd_idx(def->type());
     if (auto op = Axm::isa<extrema>(def); op && (op.id() == extrema::smin || op.id() == extrema::smax))
         return isa_odd_idx(def->type());
-    if (auto op = Axm::isa<abs>(def)) return isa_odd_idx(op->arg(2, 1)->type());
+    if (Axm::isa<abs>(def)) return isa_odd_idx(def->type());
     if (auto op = Axm::isa<div>(def); op && (op.id() == div::sdiv || op.id() == div::srem))
         return isa_odd_idx(op->arg(2, 1)->proj(2, 0)->type());
+    if (auto op = Axm::isa<divnz>(def); op && (op.id() == divnz::sdiv || op.id() == divnz::srem))
+        return isa_odd_idx(def->type());
     return {};
 }
 
@@ -121,6 +158,13 @@ inline std::optional<Layout> layout(Defs fields, bool overlap = false) {
 }
 ///@}
 
+/// @name core.nat / core.wrap
+///@{
+inline const Def* op(nat id, const Def* a, const Def* b) { return a->world().call(id, Defs{a, b}); }
+/// Gets Mode::none, as a rewrite cannot vouch for the original overflow flags.
+inline const Def* op(wrap id, const Def* a, const Def* b) { return a->world().call(id, Mode::none, Defs{a, b}); }
+///@}
+
 /// @name core.pe
 ///@{
 inline const Def* op(pe o, const Def* def) {
@@ -152,19 +196,35 @@ inline Lam* mut_con(const Def* dom) {
 /// If @p def is a `core.M`-typed value, yields its memory type `core.M a`; otherwise `nullptr`.
 inline const App* isa_mem(const Def* def) { return Axm::isa<M>(def->type()); }
 
-/// Returns @p def if it is a `core.M a`, or else its first projection that is.
-/// A memory is never nested deeper, which also keeps this from unfolding a recursive type.
-inline const Def* mem_def(const Def* def) {
-    if (isa_mem(def)) return def;
+namespace detail {
+inline const Def* mem_def(const Def* def, auto is_mem) {
+    if (is_mem(def)) return def;
     if (def->isa<Arr>() || def->type()->isa<Arr>()) return {}; // don't look into possibly gigantic arrays
     if (def->num_projs() > 1)
         for (auto proj : def->projs())
-            if (isa_mem(proj)) return proj;
+            if (is_mem(proj)) return proj;
     return {};
+}
+} // namespace detail
+
+/// Returns @p def if it is a `core.M a`, or else its first projection that is.
+/// A memory is never nested deeper, which also keeps this from unfolding a recursive type.
+inline const Def* mem_def(const Def* def) {
+    return detail::mem_def(def, [](const Def* d) { return isa_mem(d) != nullptr; });
+}
+
+/// As above, but only a `core.M` of address space @p a.
+inline const Def* mem_def(const Def* def, const Def* a) {
+    return detail::mem_def(def, [a](const Def* d) {
+        auto m = isa_mem(d);
+        return m && m->arg() == a;
+    });
 }
 
 /// Returns the memory argument of a function if it has one.
 inline const Def* mem_var(Lam* lam) { return mem_def(lam->var()); }
+/// Returns the memory argument of a function in address space @p a if it has one.
+inline const Def* mem_var(Lam* lam, const Def* a) { return mem_def(lam->var(), a); }
 
 /// Is @p type `core.M` or a Sigma with a `core.M` component?
 inline bool has_mem_ty(const Def* type) {

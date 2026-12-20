@@ -3,6 +3,9 @@
 // RUN: %mim -p opt %s -p ll -o - | %FileCheck %s
 // RUN: clang++ -std=c++23 %S/hlo_step_aux.cpp %{s:stem}.ll -o %t -O1 -Wno-override-module
 // RUN: %t
+// RUN: %if x86_64-linux %{ %mim -p opt %s -p x86 -X x86:o=%t.s %}
+// RUN: %if x86_64-linux %{ clang++ -std=c++23 %S/hlo_step_aux.cpp %t.s -o %t.x86 -O1 %}
+// RUN: %if x86_64-linux %{ %t.x86 %}
 
 // Full-size two-layer MLP training step (batch 128, 784→1024→1024→10), an HLO dump lowered through the
 // DEFAULT pipeline all the way to LLVM and executed against a plain C++ reference in hlo_step_aux.cpp.

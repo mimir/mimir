@@ -50,7 +50,7 @@ private:
     /// How the C ABI passes the values @p types; @p ret if they are results.
     std::vector<Pass> plan(Defs types, bool ret, const Def* at);
     /// The parameter types of what @p passes describe.
-    DefVec lower(const std::vector<Pass>& passes);
+    DefVec lower(fe::View<Pass> passes);
 
     /// The address of a stack slot of @p bytes after @p m.
     const Def* slot(const Def*& m, u64 bytes);
@@ -63,7 +63,7 @@ private:
     DefVec ret_args(const Pass& ret, Defs vals, const Def* sret);
     /// A continuation of the lowered type @p passes that rebuilds the values of the continuation @p k, rewritten from
     /// @p old_k, from their pieces; @p sret is the slot of a large result.
-    Lam* unwrap(const std::vector<Pass>& passes, const Def* old_k, const Def* k, const Def* sret);
+    Lam* unwrap(fe::View<Pass> passes, const Def* old_k, const Def* k, const Def* sret);
 
     /// A return continuation of an external with its lowered successor, how it is passed, and the pointer of a large
     /// result.

@@ -157,7 +157,7 @@ private:
 
     /// @name parse decls
     ///@{
-    Ptrs<ValDecl> parse_decls(Mods group = {});
+    Ptrs<ValDecl> parse_decls(fe::Cite ctxt, Mods group = {});
 
     /// Parses any combination of `priv`/`pub`/`extern`/`anx` modifier tokens, in any order.
     /// Only rejects a modifier being repeated (`priv priv`, `extern extern`, ...);

@@ -63,6 +63,12 @@ anx lam logic (s: Nat): Nat =
 ///
 axm rm: {T C: *, i: Bool} → («2; T» → C) → [mem.M 0, T, mach.Addr i] → [mem.M 0, C];
 ///
+/// ### rrm
+///
+/// `op r, r, addr` of a ternary operation: `rrm f (m, a, b, addr)` is `f (a, b, c)` with `c` loaded from `addr`.
+///
+axm rrm: {T C: *, i: Bool} → («3; T» → C) → [mem.M 0, T, T, mach.Addr i] → [mem.M 0, C];
+///
 /// ### rm1
 ///
 /// `op r, addr` of a unary operation: `rm1 f (m, addr)` is `f b` with `b` loaded from `addr`.
@@ -203,15 +209,25 @@ axm imul3: {s: Nat} → «2; Idx s» → Idx (gpr16 s);
 ///
 /// ### inc, dec
 ///
-/// `inc r` and `dec r`, i.e., `a + 1` and `a - 1` in place.
+/// `inc r`, `dec r`, and `neg r`, i.e., `a + 1`, `a - 1`, and `0 - a` in place.
 ///
-axm (inc, dec): {s: Nat} → Idx s → Idx (gpr s);
+axm (inc, dec, neg): {s: Nat} → Idx s → Idx (gpr s);
+///
+/// `adc r, r/imm`: `adc (f, a, b)` is `a + b` plus the carry flag of `f`.
+///
+axm adc: {s: Nat} → [mach.Flags, Idx s, Idx s] → Idx (gpr s);
 ///
 /// ### Division
 ///
 /// `div`/`idiv` yield the quotient (`rax`) and the remainder (`rdx`).
 ///
 axm (div, idiv): {s: Nat} → «2; Idx s» → «2; Idx (gpr16 s)»;
+///
+/// ### Widening multiplication
+///
+/// `wmul`/`iwmul` are the one-operand `mul`/`imul`: they yield the low (`rax`) and the high half (`rdx`) of the unsigned or signed product.
+///
+axm (wmul, iwmul): {s: Nat} → «2; Idx s» → «2; Idx (gpr16 s)»;
 ///
 /// ### Shifts
 ///
@@ -316,6 +332,10 @@ axm fstore: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr 
 /// Two-address arithmetic `op r, r` on `n` lanes; the VEX and EVEX forms of 256 and 512 bits are tied alike.
 ///
 axm (fadd, fsub, fmul, fdiv): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
+///
+/// `fmin`/`fmax` are `minss`/`maxss`, which return their second operand on a NaN or a tie.
+///
+axm (fmin, fmax): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
 /// ### Lanes
 ///

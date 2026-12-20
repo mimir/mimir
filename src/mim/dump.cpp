@@ -787,7 +787,7 @@ fe::Vector<Lam*> curry_chain(Lam* lam) {
 class Instantiation {
 public:
     /// @p chain is the curry_chain of the annex Lam whose body is the generic Nom.
-    explicit Instantiation(const fe::Vector<Lam*>& chain)
+    explicit Instantiation(fe::View<Lam*> chain)
         : chain_(chain) {
         for (auto lam : chain)
             if (auto var = lam->has_var()) vars_.emplace(var);
@@ -900,7 +900,7 @@ private:
         return match(g->type(), i->type());
     }
 
-    const fe::Vector<Lam*>& chain_;
+    fe::View<Lam*> chain_;
     DefSet vars_;
     DefMap<const Def*> subst_;
 };
@@ -1319,7 +1319,7 @@ private:
     /// Groups the Nom%s among @p defs that lie on a cycle, in the order of @p defs.
     /// No immutable refers back to itself, so such a cycle runs through a recursive SCC.
     /// Everything a cycle needs precedes its last member, so that is where the group goes.
-    void group_noms(const Nest& nest, const DefVec& defs) {
+    void group_noms(const Nest& nest, Defs defs) {
         auto grouped = DefSet();
         for (auto def : defs) {
             auto nom = def->isa<Nom>();
@@ -1363,7 +1363,7 @@ private:
         return res;
     }
 
-    void emit_mutual(const DefVec& group, auto emit_member) {
+    void emit_mutual(Defs group, auto emit_member) {
         std::println(os_, "{}mutual", ctx_.tab);
         ++ctx_.tab;
         {
@@ -1461,7 +1461,7 @@ private:
         --ctx_.tab;
     }
 
-    void doms(const fe::Vector<Lam*>& chain, bool fun, bool con) {
+    void doms(fe::View<Lam*> chain, bool fun, bool con) {
         for (auto* c : chain) {
             os_ << ' ';
             lam_ptrn(os_, &ctx_, c, fun, con, c == chain.back(), !fun || c != chain.back());
@@ -1469,7 +1469,7 @@ private:
     }
 
     /// A Lam without a body only ever declares what some backend provides: `extern con f [mem.M 0, I32];`.
-    void emit_bodyless(Lam* lam, const fe::Vector<Lam*>& chain, bool fun, bool con) {
+    void emit_bodyless(Lam* lam, fe::View<Lam*> chain, bool fun, bool con) {
         auto last = chain.back();
         auto dom  = last->type()->dom();
         std::print(os_, "{}extern {} {}", ctx_.tab, fun ? "fun" : con ? "con" : "lam", id(&ctx_, lam));

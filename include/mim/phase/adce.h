@@ -36,7 +36,7 @@ private:
 
     private:
         const Def* rewrite_imm_App(const App*) final;
-        DefVec join_args(Lam*, DefVec&) final;
+        DefVec join_args(const App*, Lam*, DefVec&) final;
 
         void finalize() final { find_unknowns(); }
         bool needs_targ(Lam* lam, size_t i) final { return !is_dead(lam->tvar(i)); }
@@ -61,8 +61,7 @@ private:
 
     Analysis analysis_;
     LamMap<Sieve> lam2sieve_;
-    Lam2Lam lam_old2new_;
-    Lam2Lam lam_new2old_;
+    LamBiMap lam_old2new_;
 };
 
 } // namespace mim

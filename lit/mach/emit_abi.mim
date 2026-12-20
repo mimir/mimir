@@ -16,7 +16,7 @@ extern fun sum_ii (m: mem.M 0, p: [I32, I32]): [mem.M 0, I32] =
 
 extern fun sum_icl (m: mem.M 0, p: [I32, I8, I64]): [mem.M 0, I64] =
     let (a, c, l) = p;
-    return (m, core.wrap.add 0 (core.wrap.add 0 (core.conv.s i64 a, core.conv.s i64 c), l));
+    return (m, core.wrap.add 0 (core.wrap.add 0 (core.conv.s 0 i64 a, core.conv.s 0 i64 c), l));
 
 /// Two doubles and four floats are two XMM registers on SysV and homogeneous aggregates on AArch64.
 extern fun dot_dd (m: mem.M 0, p q: «2; math.F64»): [mem.M 0, math.F64] =

@@ -33,12 +33,12 @@ private:
     bool dead(const Nest::Node* home, const Def* target, const Def* alloc);
 
     /// Rebuilds @p arg with `mem.free`s of the (old-world) @p allocs threaded through its memory @p mem.
-    const Def* thread(const Def* arg, const Def* mem, const DefVec& allocs);
+    const Def* thread(const Def* arg, const Def* mem, Defs allocs);
     /// Rebuilds a control position of a tail, freeing on the way to the targets in @p edges.
     const Def* rewrite_target(const Def* target, const DefMap<DefVec>& edges);
     /// A continuation that frees @p allocs and jumps on to @p cont.
-    const Def* trampoline(const Def* cont, const DefVec& allocs);
-    const Def* free(const Def* mem, const DefVec& allocs);
+    const Def* trampoline(const Def* cont, Defs allocs);
+    const Def* free(const Def* mem, Defs allocs);
 
     EscapeAnalysis escape_;
     GIDMap<const Nest::Node*, DefSet> mentions_;

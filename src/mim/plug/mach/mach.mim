@@ -60,7 +60,7 @@ axm zext: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_zext;
 ///
 /// ### view
 ///
-/// `view T v` is the register of `v` read as a `T` of the same class: lane 0 of a vector as a scalar, or a scalar as a vector whose other lanes are undefined.
+/// `view T v` is the register of `v` read as a `T` of the same class: lane 0 of a vector as a scalar, a scalar as a vector whose other lanes are undefined, or an integer as a narrower one.
 /// Like `zext`, it is no instruction.
 ///
 axm view: {S: *} → [T: *] → S → T, normalize_view;
@@ -96,14 +96,22 @@ axm pselect: {w n: Nat} → {T: *} → [Pred w n, «n; T», «n; T»] → «n; T
 ///
 axm (vshl, vshr, vsar): {n s: Nat} → [«n; Idx s», Idx s] → «n; Idx s»;
 ///
+/// ### mulh
+///
+/// `mulh.u (a, b)` is the upper half of the unsigned product of `a` and `b` at twice their width, `mulh.s` of the signed one.
+/// `mach.legalize` introduces them for a 64-bit division by a literal.
+///
+axm mulh.(u, s): {s: Nat} → «2; Idx s» → Idx s;
+///
 /// ## Instructions
 ///
 /// ### sched
 ///
 /// Places the pure instruction `f x` on the `mem.M 0` chain right after `m`: `let (m, y) = mach.sched x86.add m (a, b)`.
 /// The chain token makes each placement a distinct Def, so copies, spills, and reloads at different points never merge.
+/// A placement right after the same one is that one, so a quotient and a remainder that a trapping division keeps in order share it.
 ///
-axm sched: {D C: *} → (D → C) → mem.M 0 → D → [mem.M 0, C];
+axm sched: {D C: *} → (D → C) → mem.M 0 → D → [mem.M 0, C], normalize_sched;
 ///
 /// ### flagged
 ///
@@ -204,10 +212,16 @@ anx lam fills (b: Nat) (n: Nat, pe: «2; Nat»): Bool =
 ///
 /// `farith v` maps a scalar `math` operation `op` onto a backend's instruction `insn` at one lane, `vfarith (v, ok) n` a `vec.mzip` of it over `n` lanes where `ok (n, pe)` holds; `funary` and `vfunary` are the same for a unary one.
 /// A lane outside the mask is undefined, so the unmasked instruction serves any mask.
+/// `farith_nnan` and `vfarith_nnan` are the same for an extrema operation that the instruction matches exactly only under `math.mode.nnan` (the guard `nnan k`).
 ///
 rule farith (v: [Nat, «2; Nat»] → Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => insn (a, b);
 rule vfarith (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
     vec.mzip (op k @pe) mask (a, b) when ok (n, pe) => insn (a, b);
+axm nnan: Nat → Bool, normalize_nnan;
+rule farith_nnan (v: [Nat, «2; Nat»] → Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, a b: math.F pe):
+    op k (a, b) when nnan k => insn (a, b);
+rule vfarith_nnan (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
+    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (ok (n, pe), nnan k) => insn (a, b);
 rule funary (v: [Nat, «2; Nat»] → Nat) (op: FOp1, insn: VInsn1 v) {pe: «2; Nat»} (k: Nat, x: math.F pe): op k x => insn x;
 rule vfunary (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (op: FOp1, insn: VInsn1 v) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», x: «n; math.F pe»):
     vec.mzip @(1, n) (op k @pe) mask x when ok (n, pe) => insn x;
@@ -308,6 +322,7 @@ pub mod facts
     anx let tied0       = ();
     anx let tied1       = ();
     anx let commutes    = ();
+    anx let noncommutes = ();
     anx let keeps_flags = ();
     anx let operands    = ();
     anx let results     = ();
@@ -342,6 +357,21 @@ axm legalize: compile.Phase;
 /// It runs right after `legalize`.
 ///
 axm abi: compile.Phase;
+///
+/// ### short_circuit
+///
+/// Turns a branch on `core.bit2.or` or `core.bit2.and` into one branch per operand, so isel branches on the flags of each comparison (see mim::plug::mach::ShortCircuit).
+/// Every duplicated edge gets its own wrapper, and every filter becomes `ff`, so no later rewrite inlines a block into such a wrapper.
+/// It runs right before isel.
+///
+axm short_circuit: compile.Phase;
+///
+/// ### rescale
+///
+/// Replaces a loop parameter `j` that always equals `i * c + d`, for another parameter `i`, a scale `c` of the Target, and a literal `d`, by that sum (see mim::plug::mach::Rescale).
+/// It undoes `mem.seo`'s strength reduction where `c` scales an index for free and every use of `j` is an address or a sum, so the loop carries one register less.
+///
+axm rescale: compile.Phase;
 ///
 /// ### schedule
 ///

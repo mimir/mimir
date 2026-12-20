@@ -26,8 +26,8 @@ lam ops (m: mem.M 0, x y: I32, b: Bool): [mem.M 0, «11; I32»] =
     let (m, q) = core.div.udiv (m, (x, 8I32));
     let (m, r) = core.div.urem (m, (x, 8I32));
     (m, (core.bit2.nand 0 (x, y), core.bit2.nor 0 (x, y), core.bit2.nxor 0 (x, y), core.bit2.iff 0 (x, y), core.bit2.niff 0 (x, y),
-         core.bit1.neg 0 x, q, r, core.conv.s i32 b, core.conv.u i32 (core.conv.s i8 b),
-         core.conv.u i32 (core.bit2.nand 0 (b, core.icmp.ul (x, y)))));
+         core.bit1.neg 0 x, q, r, core.conv.s 0 i32 b, core.conv.u 0 i32 (core.conv.s 0 i8 b),
+         core.conv.u 0 i32 (core.bit2.nand 0 (b, core.icmp.ul (x, y)))));
 
 lam diff (got one two: «11; I32», c: Bool) (i: Idx 11): I32 = (0I32, 1I32)#(core.icmp.ne (got#i, (one#i, two#i)#c));
 

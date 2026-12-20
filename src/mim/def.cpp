@@ -143,12 +143,20 @@ bool Def::is_immutabilizable() {
  * reduce
  */
 
-Defs Def::reduce_(const Def* arg) const {
+Defs Def::reduce(const Def* arg) const {
     if (!is_set()) fe::throwf("cannot reduce `{}`: it is not set", this);
     if (auto var = has_var()) return world().reduce(var, arg);
     auto off = reduction_offset();
     assert(off != size_t(-1) && "not a binder");
     return {ops().begin() + off, num_ops() - off};
+}
+
+const Def* Def::reduce(const Def* arg, size_t i) const {
+    if (auto var = has_var()) return world().reduce(var, arg, i);
+    auto off = reduction_offset();
+    assert(off != size_t(-1) && "not a binder");
+    if (auto res = op(off + i)) return res;
+    fe::throwf("cannot reduce `{}`: operand {} is not set", this, off + i);
 }
 
 /*
@@ -596,7 +604,7 @@ const Def* Def::immutabilize() {
             // below the threshold an unrollable Seq becomes an explicit Sigma/Tuple
             if (auto n = seq->shape().is_fused() ? std::nullopt : Lit::isa(seq->arity());
                 n && *n < w.flags().scalarize_threshold) {
-                auto elems = DefVec(size_t(*n), [&](size_t i) { return seq->reduce(w.lit_idx(*n, i)); });
+                auto elems = DefVec(size_t(*n), [&](size_t i) { return seq->reduce_body(w.lit_idx(*n, i)); });
                 return arr ? w.sigma(elems) : w.tuple(elems);
             }
             return nullptr;
@@ -668,7 +676,7 @@ const Def* Def::proj(nat_t a, nat_t i) const {
     if (auto seq = isa<Seq>()) {
         auto& w = world();
         if (seq->shape().is_fused()) return w.peel(seq, w.lit_idx(a, i)); // one axis off a fused shape yields a sub-Seq
-        return seq->reduce(w.lit_idx(a, i));
+        return seq->reduce_body(w.lit_idx(a, i));
     }
 
     if (isa<Prod>()) return op(size_t(i));

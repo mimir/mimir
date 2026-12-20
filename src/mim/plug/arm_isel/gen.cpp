@@ -61,6 +61,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     if (base == Annex::Base<arm::sext>) return of(std::format("bf{}", res_w), width(insn->arg()->type()));
     if (base == Annex::Base<arm::zero>) return of("bf", res_w);
     if (base == Annex::Base<arm::cc>) return of("rr", 8);
+    if (base == Annex::Base<arm::cneg>) return of("rr", res_w);
     // An offset that `ldr`/`str` do not encode is one that `ldur`/`stur` do, which cost the same.
     auto x = [](const Def* addr) { return Axm::isa<mach::index>(addr) ? "x" : ""; };
     if (base == Annex::Base<arm::load>) return of(std::format("rm{}", x(insn->arg(2, 1))), res_w);

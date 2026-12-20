@@ -670,14 +670,14 @@ public:
     const Def* immutabilize();
     bool is_immutabilizable();
 
-    /// @see World::reduce
-    template<size_t N = std::dynamic_extent>
-    constexpr auto reduce(const Def* arg) const {
-        return reduce_(arg).span<N>();
-    }
+    /// `[var -> arg]` applied to every op from Def::reduction_offset on; the World caches the result per `(var, arg)`.
+    Defs reduce(const Def* arg) const;
+    /// As above but reduces only the @p i th of these ops.
+    /// A dependent Sigma is projected while it is still being built, so its later ops may not exist yet.
+    const Def* reduce(const Def* arg, size_t i) const;
 
     /// First Def::op that needs to be dealt with during reduction; e.g. for a Pi we don't reduce the Pi::dom.
-    /// @see World::reduce
+    /// @see reduce
     size_t reduction_offset() const noexcept;
     ///@}
 
@@ -696,7 +696,7 @@ public:
 
     /// Yields `true`, if Def::local_muts() contain a Hole that is set.
     /// Rewriting (Def::zonk%ing) will resolve the Hole to its operand.
-    bool needs_zonk() const;
+    bool needs_zonk() const { return has_hole() && has_set_hole(); }
 
     /// If Hole%s have been filled, reconstruct the program without them.
     /// Only goes up to but excluding other mutables.
@@ -705,6 +705,11 @@ public:
 
     /// If *mutable*, zonk()%s all ops and tries to immutabilize it; otherwise just zonk.
     const Def* zonk_mut() const;
+
+    /// The representative of the class of Def%s that Check has proven α-equivalent to this one.
+    /// A solved Hole joins its solution's class, which an unset Hole represents until it is solved.
+    const Def* repr() const { return repr_ ? repr_root() : this; }
+    void unite(const Def* other) const; ///< The older root becomes the representative.
     ///@}
 
     /// zonk%s all @p defs and returns a new DefVec.
@@ -773,8 +778,6 @@ protected:
     ///@}
 
 private:
-    Defs reduce_(const Def* arg) const;
-
     void watch() const; ///< Trips World::watchpoints in `MIM_ENABLE_CHECKS` builds; a no-op otherwise.
     Def* finalize();    ///< Runs Def::check once the last op has been set; @see @ref set_ops.
 
@@ -784,6 +787,8 @@ private:
     const Def** ops_ptr() const { return &type_ + 1; }
     bool equal(const Def* other) const;
     bool nests(Def*, MutSet&);
+    const Def* repr_root() const;
+    bool has_set_hole() const;
 
     template<Cmp>
     [[nodiscard]] static bool cmp_(const Def* a, const Def* b);
@@ -813,6 +818,7 @@ private:
     size_t hash_;
     Vars vars_; // Mutable: local vars; Immutable: free vars.
     Muts muts_; // Immutable: local_muts; Mutable: users;
+    mutable const Def* repr_ = nullptr;
     /// Handle into the Driver's Dbg table rather than a full Dbg: this keeps `sizeof(Def)` down by
     /// 20 bytes on *every* node, and Dbg%s are shared roughly 10:1 in practice.
     mutable DbgKey dbg_;
@@ -822,6 +828,7 @@ private:
     mutable const Def* type_; ///< Must stay last: Def::ops_ptr places the operands behind it.
 
     friend struct DefKey;
+    friend class Hole;
     friend class World;
     friend void swap(World&, World&) noexcept;
     friend std::ostream& operator<<(std::ostream&, const Def*);

@@ -1,7 +1,6 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <vector>
 
 #include <doctest/doctest.h>
 
@@ -36,9 +35,7 @@ std::string error_of(const fs::path& file) {
 
 std::string error_of(std::string_view text) { return error_of(Manifest_File{text}.path); }
 
-bool same(const fe::Vector<std::string>& list, const std::vector<std::string>& ref) {
-    return std::ranges::equal(list, ref);
-}
+bool same(fe::View<std::string> list, fe::View<std::string> ref) { return std::ranges::equal(list, ref); }
 
 } // namespace
 

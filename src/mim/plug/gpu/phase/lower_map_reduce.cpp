@@ -130,9 +130,9 @@ Lam* rebuild_lam_global_mem(Lam* lam, const Def* Tout, Sym name) {
     return new_lam;
 }
 
-u64 product(const Vector<u64>& dims) { return std::accumulate(dims.begin(), dims.end(), u64(1), std::multiplies<>()); }
+u64 product(fe::View<u64> dims) { return std::accumulate(dims.begin(), dims.end(), u64(1), std::multiplies<>()); }
 
-Vector<u64> row_major_strides(const Vector<u64>& dims) {
+Vector<u64> row_major_strides(fe::View<u64> dims) {
     Vector<u64> strides(dims.size());
     u64 acc = 1;
     for (auto i = dims.size(); i-- != 0;) {
@@ -154,19 +154,18 @@ const Def* mul_i64(const Def* a, u64 b) {
 /// `mem.lea` with an `I64` index, converted to the pointee's index type.
 const Def* lea_i64(const Def* ptr, const Def* i) {
     auto& w = ptr->world();
-    return mem::op_lea(ptr, w.call(core::conv::u, Axm::as<mem::Ptr>(ptr->type())->arg(2, 0)->arity(), i));
+    return mem::op_lea(ptr,
+                       w.call(core::conv::u, core::Mode::nuw, Axm::as<mem::Ptr>(ptr->type())->arg(2, 0)->arity(), i));
 }
 
-/// `{mem', x / c, x mod c}` on the `I64` @p x.
-std::tuple<const Def*, const Def*, const Def*> divmod(const Def* mem, const Def* x, u64 c) {
-    auto& w      = x->world();
-    auto [m1, q] = w.call(core::div::udiv, Defs{mem, w.tuple({x, w.lit_i64(c)})})->projs<2>();
-    auto [m2, r] = w.call(core::div::urem, Defs{m1, w.tuple({x, w.lit_i64(c)})})->projs<2>();
-    return {m2, q, r};
+/// `{x / c, x mod c}` on the `I64` @p x.
+std::pair<const Def*, const Def*> divmod(const Def* x, u64 c) {
+    auto& w = x->world();
+    return {w.call(core::divnz::udiv, Defs{x, w.lit_i64(c)}), w.call(core::divnz::urem, Defs{x, w.lit_i64(c)})};
 }
 
 /// The row-major coordinates of @p flat - an `I64`, i.e. an `Idx 0` - via `affine.delinearize`, which wraps per axis.
-std::pair<const Def*, DefVec> unflatten_index(World& w, const Def* flat, const Vector<u64>& dims, const Def* mem) {
+std::pair<const Def*, DefVec> unflatten_index(World& w, const Def* flat, fe::View<u64> dims, const Def* mem) {
     auto m = dims.size();
     if (m == 0) return {mem, {}};
 
@@ -192,7 +191,7 @@ struct Op {
     World& w;
     const btensor::MapRedPost& mr;
     u64 ro, rr;
-    const Vector<u64>& out_dims;
+    fe::View<u64> out_dims;
     Slots ins, posts;
     Lam *comb, *post; ///< On `gpu.GlobalM`.
     const Def* out_dptr;
@@ -200,7 +199,7 @@ struct Op {
     u64 rn() const { return ro + rr; }
     const Def* n() const { return w.lit_nat(rn()); }
     const Def* extent(u64 pos) const { return mr.Sr->proj(rn(), pos); }
-    const Def* zero(u64 pos) const { return w.call(core::conv::u, extent(pos), w.lit_i64(0)); }
+    const Def* zero(u64 pos) const { return w.call(core::conv::u, core::Mode::none, extent(pos), w.lit_i64(0)); }
 };
 
 struct Kernel {
@@ -248,12 +247,12 @@ Kernel mk_kernel(const Op& op, u64 n_groups, u64 n_items, const Def* shared_ty, 
 
 const Def* group_i64(const Kernel& k) {
     auto& w = k.lam->world();
-    return k.n_groups == 1 ? w.lit_i64(0) : w.call(core::conv::u, w.lit_i64(), k.group);
+    return k.n_groups == 1 ? w.lit_i64(0) : core::zext(w, k.group);
 }
 
 const Def* item_i64(const Kernel& k) {
     auto& w = k.lam->world();
-    return k.n_items == 1 ? w.lit_i64(0) : w.call(core::conv::u, w.lit_i64(), k.item);
+    return k.n_items == 1 ? w.lit_i64(0) : core::zext(w, k.item);
 }
 
 /// Reads @p slot through @p ptr at the indices @p idxs of the rank-`m_in` space `s_in`; @returns `{mem', elem}`.
@@ -272,11 +271,11 @@ void emit_epilogue(const Op& op,
                    const Def* global,
                    const Def* shared,
                    const Def* acc,
-                   const DefVec& par) {
+                   Defs par) {
     auto& w  = op.w;
     auto& mr = op.mr;
 
-    DefVec idx = par;
+    auto idx = DefVec(std::from_range, par);
     for (u64 j = 0; j != op.rr; ++j)
         idx.emplace_back(op.zero(op.ro + j));
     auto [cur, write_coords]
@@ -354,7 +353,7 @@ Kernel build_kernel_pointwise(const Op& op, std::string name, auto compute) {
     k.lam->branch(true, in_range, body, early_return);
 
     auto [cur, coords] = unflatten_index(w, flat, op.out_dims, k.global);
-    auto iters         = DefVec(coords.size(), [&](size_t d) { return w.call(core::conv::u, w.lit_i64(), coords[d]); });
+    auto iters         = DefVec(coords.size(), [&](size_t d) { return core::zext(w, coords[d]); });
 
     auto elem      = compute(k, iters, cur);
     auto final_mem = w.call<mem::store>(Defs{cur, mem::op_lea_tuple(k.out, btensor::folded_idx(mr.So, iters)), elem});
@@ -363,7 +362,7 @@ Kernel build_kernel_pointwise(const Op& op, std::string name, auto compute) {
 }
 
 /// `btensor.concat` along @p ax: every cell copies the cell of the input owning it.
-Kernel build_kernel_concat(const Op& op, u64 ax, const Vector<u64>& exts) {
+Kernel build_kernel_concat(const Op& op, u64 ax, fe::View<u64> exts) {
     auto& w = op.w;
     return build_kernel_pointwise(op, "concatKernel", [&](const Kernel& k, const DefVec& iters, const Def*& mem) {
         auto read = [&](u64 i, const Def* ax_idx) {
@@ -432,7 +431,7 @@ constexpr u64 Gemm_Tile = 16;
 /// Each `Gemm_Tile`² thread block covers one output tile and streams the reduction through shared memory a tile at a
 /// time, so the block reads every row and column from global memory once.
 /// All three flattened extents must be multiples of `Gemm_Tile`.
-Kernel build_kernel_gemm(const Op& op, const Split& split, const Vector<u64>& k_ext) {
+Kernel build_kernel_gemm(const Op& op, const Split& split, fe::View<u64> k_ext) {
     auto& w        = op.w;
     auto& mr       = op.mr;
     auto global_ty = w.annex<gpu::GlobalM>();
@@ -455,18 +454,18 @@ Kernel build_kernel_gemm(const Op& op, const Split& split, const Vector<u64>& k_
     auto shared0   = lea_i64(k.shared_ptr, w.lit_i64(0));
     auto shared1   = lea_i64(k.shared_ptr, w.lit_i64(1));
 
-    auto [g0, block0, block1] = divmod(k.global, group_i64(k), n_blocks1);
-    auto [g1, ty, tx]         = divmod(g0, item_i64(k), tile);
-    auto [g2, m_coords]       = unflatten_index(w, add_i64(mul_i64(block0, tile), ty), m_ext, g1);
-    auto [entry, n_coords]    = unflatten_index(w, add_i64(mul_i64(block1, tile), tx), n_ext, g2);
+    auto [block0, block1]  = divmod(group_i64(k), n_blocks1);
+    auto [ty, tx]          = divmod(item_i64(k), tile);
+    auto [g2, m_coords]    = unflatten_index(w, add_i64(mul_i64(block0, tile), ty), m_ext, k.global);
+    auto [entry, n_coords] = unflatten_index(w, add_i64(mul_i64(block1, tile), tx), n_ext, g2);
 
-    auto ty_idx = w.call(core::conv::u, w.lit_nat(tile), ty);
-    auto tx_idx = w.call(core::conv::u, w.lit_nat(tile), tx);
-    auto ty_pad = w.call(core::conv::u, w.lit_nat(tile + 1), ty);
-    auto tx_pad = w.call(core::conv::u, w.lit_nat(tile + 1), tx);
+    auto ty_idx = w.call(core::conv::u, core::Mode::nuw, w.lit_nat(tile), ty);
+    auto tx_idx = w.call(core::conv::u, core::Mode::nuw, w.lit_nat(tile), tx);
+    auto ty_pad = w.call(core::conv::u, core::Mode::nuw, w.lit_nat(tile + 1), ty);
+    auto tx_pad = w.call(core::conv::u, core::Mode::nuw, w.lit_nat(tile + 1), tx);
 
     // A position the input does not read may hold any in-bounds value.
-    auto iters = [&](const Vector<u64>& pos, const DefVec& coords, const DefVec& k_vals) {
+    auto iters = [&](fe::View<u64> pos, Defs coords, Defs k_vals) {
         auto iv = DefVec(rn, [&](size_t p) { return op.zero(p); });
         for (size_t j = 0; j != pos.size(); ++j)
             iv[pos[j]] = coords[j];
@@ -507,7 +506,7 @@ Kernel build_kernel_gemm(const Op& op, const Split& split, const Vector<u64>& k_
     outer->set(true, inner_for);
     auto [kk, inner_acc, inner_yield] = inner->vars<3>();
     auto [gi, acci]                   = inner_acc->projs<2>();
-    auto kk_idx                       = w.call(core::conv::u, w.lit_nat(tile + 1), kk);
+    auto kk_idx                       = w.call(core::conv::u, core::Mode::nuw, w.lit_nat(tile + 1), kk);
 
     auto [r0, v0] = w.call<mem::load>(Defs{s3, mem::op_lea_tuple(shared0, w.tuple({ty_idx, kk_idx}))})->projs<2>();
     auto [r1, v1] = w.call<mem::load>(Defs{r0, mem::op_lea_tuple(shared1, w.tuple({tx_idx, kk_idx}))})->projs<2>();
@@ -531,9 +530,9 @@ constexpr u64 Conv_Max_Load_Iters = 8;
 /// weights from there, while the data input is read along the row with unit stride.
 Kernel build_kernel_conv(const Op& op,
                          u64 weight_idx,
-                         const Vector<u64>& weight_pos,
-                         const Vector<u64>& data_pos,
-                         const Vector<u64>& filter_ext) {
+                         fe::View<u64> weight_pos,
+                         fe::View<u64> data_pos,
+                         fe::View<u64> filter_ext) {
     auto& w        = op.w;
     auto& mr       = op.mr;
     auto global_ty = w.annex<gpu::GlobalM>();
@@ -545,7 +544,7 @@ Kernel build_kernel_conv(const Op& op,
     auto ow_pos = data_pos.back();
     auto ow     = op.out_dims[ow_pos];
 
-    auto outer_pos = weight_pos;
+    auto outer_pos = Vector<u64>(std::from_range, weight_pos);
     for (auto p : data_pos)
         if (p != ow_pos) outer_pos.emplace_back(p);
     std::ranges::sort(outer_pos);
@@ -566,9 +565,9 @@ Kernel build_kernel_conv(const Op& op,
     auto par                   = DefVec(op.ro);
     for (size_t j = 0; j != outer_pos.size(); ++j)
         par[outer_pos[j]] = outer_coords[j];
-    par[ow_pos] = w.call(core::conv::u, op.extent(ow_pos), item);
+    par[ow_pos] = w.call(core::conv::u, core::Mode::nuw, op.extent(ow_pos), item);
 
-    auto iters = [&](const DefVec& red) {
+    auto iters = [&](Defs red) {
         auto iv = par;
         iv.insert(iv.end(), red.begin(), red.end());
         return w.tuple(iv);
@@ -624,7 +623,7 @@ Kernel select_kernel(const Op& op) {
             return build_kernel(op);
 
     if (auto split = split_parallel(op)) {
-        auto extent_of = [&](const Vector<u64>& pos) {
+        auto extent_of = [&](fe::View<u64> pos) {
             u64 total = 1;
             for (auto p : pos)
                 total *= op.out_dims[p];
@@ -637,7 +636,7 @@ Kernel select_kernel(const Op& op) {
             return build_kernel_gemm(op, *split, red_ext);
 
         // A schedule's neutral splits leave size-1 positions behind; the weight reads one real position.
-        auto single = [&](const Vector<u64>& pos) {
+        auto single = [&](fe::View<u64> pos) {
             return std::ranges::count_if(pos, [&](u64 p) { return op.out_dims[p] != 1; }) == 1;
         };
         if (op.rr >= 2 && single(split->pos0) != single(split->pos1)) {
@@ -853,7 +852,7 @@ const Def* LowerMapReduce::emit(Call& call, Session& s) {
     auto& w  = new_world();
     auto& mr = call.mr;
 
-    auto resolve = [&](const Vector<Call::In>& ins, const Def* Rs, const Def* Ss, const Def* Ts, const Def* maps) {
+    auto resolve = [&](fe::View<Call::In> ins, const Def* Rs, const Def* Ss, const Def* Ts, const Def* maps) {
         auto n = ins.size();
         Slots slots(n);
         for (size_t i = 0; i != n; ++i) {

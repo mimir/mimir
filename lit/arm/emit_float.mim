@@ -26,7 +26,7 @@ extern con conv (m: mem.M 0, argc: I32, n: I64, x: math.F64, return: Cn [mem.M 0
     let b = math.conv.u2f math.f64 n;
     let c = math.conv.f2s i32 (a + b);
     let d = math.conv.f2u i64 (math.conv.f2f math.f32 x);
-    return (m, core.wrap.add 0 (core.conv.s i64 c, d));
+    return (m, core.wrap.add 0 (core.conv.s 0 i64 c, d));
 
 /// An `i8` or `i16` converts through a `w` register.
 extern con conv_narrow (m: mem.M 0, a: I8, b: I16, return: Cn [mem.M 0, I16]) =
@@ -71,7 +71,7 @@ extern con select_fcmp (m: mem.M 0, x y: math.F64, return: Cn [mem.M 0, math.F64
 // CHECK-DAG: sxtb w[[A:[0-9]+]], w{{[0-9]+}}
 // CHECK-DAG: scvtf s{{[0-9]+}}, w[[A]]
 // CHECK-DAG: uxth w[[B:[0-9]+]], w{{[0-9]+}}
-// CHECK-DAG: ucvtf s{{[0-9]+}}, w[[B]]
+// CHECK-DAG: scvtf s{{[0-9]+}}, w[[B]]
 // CHECK: fcvtzs w{{[0-9]+}}, s{{[0-9]+}}
 // CHECK: .globl [[SYM]]lits
 // CHECK-DAG: fmov d{{[0-9]+}}, #2.0

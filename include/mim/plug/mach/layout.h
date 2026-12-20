@@ -20,7 +20,9 @@ struct Layout {
 
 /// Schedules the blocks of @p live.
 /// A block in @p skip is only a jump without moves; it is not placed unless it is part of a cycle of such blocks.
-/// Each block is followed by the one it falls through to, where possible.
+/// Each block is followed by the one it falls through to, where possible: at a select, an unplaced target that
+/// does not end its chain and lies in the deeper loop, else the select's ff target; a block that ends its chain
+/// without a successor is scheduled last.
 /// A loop whose header tests for its exit and is no Layout::dup is rotated: it is entered by a jump to its header,
 /// which follows the latch and falls through to the exit.
 Layout layout(const Liveness& live, const LamSet& skip);

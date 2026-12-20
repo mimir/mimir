@@ -23,6 +23,32 @@ Lam* fall_through(const Liveness::Block& block, const Def* ret) {
     return Lam::isa_mut_basicblock(callee);
 }
 
+/// The successor of @p block to fall through to, if any: at a select, an unplaced target whose own fall-through
+/// continues the chain and which lies in the deeper loop; the select's ff target breaks ties.
+Lam* fall_through(const Liveness::Block& block,
+                  const Def* ret,
+                  const LamSet& placed,
+                  const Liveness& live,
+                  const Layout& res) {
+    auto select = Select(block.lam->body()->as<App>()->callee());
+    if (!select) return fall_through(block, ret);
+    Lam* lam   = nullptr;
+    auto ends  = false;
+    auto depth = uint32_t{};
+    for (auto t : {select.ff(), select.tt()}) {
+        auto bb = Lam::isa_mut_basicblock(t);
+        if (!bb || !live.block(bb) || placed.contains(res.target(bb))) continue;
+        auto s = fall_through(*live.block(bb), ret);
+        // A target like `fail` has basicblock type but is a unit of its own, so only one in `live` continues a chain.
+        auto e = !s || !live.block(s);
+        if (lam && (ends < e || (ends == e && depth >= live.block(bb)->node->loop_depth()))) continue;
+        lam   = bb;
+        ends  = e;
+        depth = live.block(bb)->node->loop_depth();
+    }
+    return lam;
+}
+
 } // namespace
 
 Layout layout(const Liveness& live, const LamSet& skip) {
@@ -78,8 +104,15 @@ Layout layout(const Liveness& live, const LamSet& skip) {
 
     auto placed   = LamSet();
     auto deferred = LamSet(), redirected = LamSet();
+    auto rets  = fe::Vector<const Liveness::Block*>();
     auto queue = fe::VectorQueue<Lam*>();
     for (queue.push(live.blocks().front().lam); !queue.empty(); queue.pop()) {
+        // A block that returns ends its chain; scheduled last, a chain that branches to it can fall through.
+        if (auto b = live.block(queue.front()); !placed.contains(queue.front()) && !fall_through(*b, ret)) {
+            placed.emplace(queue.front());
+            rets.emplace_back(b);
+            continue;
+        }
         for (auto lam = queue.front(); lam && !placed.contains(lam);) {
             auto loop = fe::lookup(loops, lam);
             if (loop && deferred.emplace(lam).second) {
@@ -96,10 +129,12 @@ Layout layout(const Liveness& live, const LamSet& skip) {
             res.order.emplace_back(b);
             for (auto s : b->targets)
                 queue.push(res.target(live.blocks()[s].lam));
-            lam = loop ? loop->exit : fall_through(*b, ret);
+            lam = loop ? loop->exit : fall_through(*b, ret, placed, live, res);
             if (lam) lam = live.block(lam) ? res.target(lam) : nullptr;
         }
     }
+    for (auto b : rets)
+        res.order.emplace_back(b);
     return res;
 }
 

@@ -10,7 +10,9 @@
 #include <utility>
 #include <vector>
 
+#include <fe/bitset.h>
 #include <fe/hash.h>
+#include <fe/vector.h>
 
 #include <mim/driver.h>
 #include <mim/plugin.h>
@@ -110,10 +112,10 @@ struct RefInfo {
 
 /// The shape of an lhs that a matcher records; covers are in walk order until `Code::match` puts them into preorder.
 struct Shape {
-    std::vector<u32> covers;
-    std::vector<RefInfo> refs;
-    std::vector<rules::Use> uses;
-    std::vector<std::pair<u32, u32>> swaps; ///< The operands of each commuting node.
+    fe::Vector<u32> covers;
+    fe::Vector<RefInfo> refs;
+    fe::Vector<rules::Use> uses;
+    fe::Vector<std::pair<u32, u32>> swaps; ///< The operands of each commuting node.
 };
 
 class Table {
@@ -136,6 +138,7 @@ public:
     }
 
     void collect(const Def* def) {
+        def = def->world().force(def);
         if (auto rule = def->isa<Rule>())
             add(rule);
         else if (auto lam = def->isa_mut<Lam>(); lam && lam->type()->as<Pi>()->is_implicit())
@@ -159,8 +162,8 @@ private:
     /// The summed Gen::cost of the instructions of the backend in @p def on the µarch @p arch.
     u32 cost(const Def* def, size_t arch, DefSet& done) const;
     /// The costs of @p def per µarch.
-    std::vector<u32> costs(const Def* def) const {
-        auto res = std::vector<u32>();
+    fe::Vector<u32> costs(const Def* def) const {
+        auto res = fe::Vector<u32>();
         for (size_t a = 0, e = gen_.archs().size(); a != e; ++a) {
             auto done = DefSet();
             res.emplace_back(cost(def, a, done));
@@ -175,12 +178,12 @@ private:
     }
 
     /// Rejects a rule set that cannot cover every program: each root needs an atomic rule and each hole a filler.
-    void check(const std::vector<Shape>&, const std::vector<size_t>& ids) const;
+    void check(fe::View<Shape>, fe::View<size_t> ids) const;
 
     struct Node {
         Kind kind;
         u128 val = 0;
-        std::vector<u32> ops;
+        fe::Vector<u32> ops;
         bool operator==(const Node&) const = default;
 
         struct Hash {
@@ -201,7 +204,7 @@ private:
     struct Conv {
         std::string name;
         std::string rho;
-        std::vector<u32> costs;
+        fe::Vector<u32> costs;
         Ty from, to;
         u32 rhs;
         size_t arity;
@@ -210,23 +213,23 @@ private:
     struct Rewrite {
         std::string name;
         std::string rho;
-        std::vector<u32> costs;
+        fe::Vector<u32> costs;
         flags_t root;
         Ty type;
         u32 lhs, rhs;
         u32 mapped;  ///< The memory Extract the rhs replaces, or `u32(-1)`.
         u32 tied;    ///< The meta variables that a two-address instruction of the rhs overwrites.
         flags_t tie; ///< The instruction that overwrites them, or 0 for several.
-        std::vector<Meta> metas;
-        std::vector<u32> checks; ///< The guard atoms of the backend, which isel evaluates.
+        fe::Vector<Meta> metas;
+        fe::Vector<u32> checks; ///< The guard atoms of the backend, which isel evaluates.
     };
 
     void family(Lam*);
     void add(const Rule*, const Var* param = nullptr);
-    std::vector<Meta> metas(const Rule*);
-    void guard(const Def*, std::vector<Meta>&);
+    fe::Vector<Meta> metas(const Rule*);
+    void guard(const Def*, fe::Span<Meta>);
     /// The guard atoms of the current rule that only the backend's normalizers decide.
-    std::vector<const Def*> checks_;
+    fe::Vector<const Def*> checks_;
     u32 node(const Def*);
     u32 node_(const Def*);
     u32 make(Node, std::string comment = {});
@@ -278,7 +281,7 @@ private:
     fe::Vector<Conv> convs_;
     ankerl::unordered_dense::set<flags_t> commutes_;
     friend class Code;
-    friend std::string sig(const Table&, u32, const std::vector<Meta>&, bool);
+    friend std::string sig(const Table&, u32, fe::View<Meta>, bool);
 };
 
 /// A `mach.Addr i` is a Base, an Index, or, for a dynamic `i`, either.
@@ -480,8 +483,8 @@ std::pair<u32, flags_t> Table::tied(const Def* rhs) const {
     return {res, tie.value_or(0)};
 }
 
-std::vector<Table::Meta> Table::metas(const Rule* rule) {
-    auto res = std::vector<Meta>();
+fe::Vector<Table::Meta> Table::metas(const Rule* rule) {
+    auto res = fe::Vector<Meta>();
     auto n   = num_metas();
     for (size_t i = 0; i != n; ++i) {
         auto meta  = metas_[i];
@@ -515,7 +518,7 @@ std::vector<Table::Meta> Table::metas(const Rule* rule) {
     return res;
 }
 
-void Table::guard(const Def* g, std::vector<Meta>& metas) {
+void Table::guard(const Def* g, fe::Span<Meta> metas) {
     auto& w = g->world();
     if (g == w.lit_tt()) return;
     if (auto conj = Axm::isa(core::bit2::and_, g)) {
@@ -543,7 +546,8 @@ void Table::guard(const Def* g, std::vector<Meta>& metas) {
         // It folds in the World of isel, which has a Target.
         checks_.emplace_back(g);
     } else if (auto [axm, curry, _] = Axm::get(g);
-               axm && curry == 0 && (axm->plugin() == gen_.backend_id() || Axm::isa<contracts>(g))) {
+               axm && curry == 0
+               && (axm->plugin() == gen_.backend_id() || Axm::isa<contracts>(g) || Axm::isa<nnan>(g))) {
         // The normalizer decides it once isel has bound its meta variables to literals.
         auto any = false;
         for (size_t i = 0; i != num_metas(); ++i)
@@ -556,8 +560,8 @@ void Table::guard(const Def* g, std::vector<Meta>& metas) {
         if (!any) g->blame("{}: guard `{}` constrains no meta variable", gen_.isel(), g).bail();
         checks_.emplace_back(g);
     } else {
-        g->blame("{}: guard `{}` is no conjunction of `imm`, `lit`, `mach.has_vec`, `mach.contracts`, and atoms "
-                 "of `{}`",
+        g->blame("{}: guard `{}` is no conjunction of `imm`, `lit`, `mach.has_vec`, `mach.contracts`, `mach.nnan`, "
+                 "and atoms of `{}`",
                  gen_.isel(), g, gen_.backend())
             .bail();
     }
@@ -572,7 +576,7 @@ u32 Table::node(const Def* def) {
 u32 Table::node_(const Def* def) {
     if (auto i = fe::lookup(meta_ids_, def)) return hole(*i);
     if (var_ && def == var_) {
-        auto ops = std::vector<u32>();
+        auto ops = fe::Vector<u32>();
         for (size_t i = num_metas() - var_->num_projs(); i != num_metas(); ++i)
             ops.emplace_back(hole(i));
         return make({Kind::Tuple, 0, std::move(ops)});
@@ -612,7 +616,7 @@ u32 Table::node_(const Def* def) {
     if (auto pi = def->isa_imm<Pi>()) return make({Kind::Pi, pi->is_implicit(), {node(pi->dom()), node(pi->codom())}});
     if (def->isa<Bot>()) return make({Kind::Bot, 0, {}});
 
-    auto ops = std::vector<u32>();
+    auto ops = fe::Vector<u32>();
     if (def->isa<Tuple>() || def->isa_imm<Sigma>())
         for (auto op : def->ops())
             ops.emplace_back(node(op));
@@ -641,7 +645,7 @@ public:
     Shape match(size_t id, u32 lhs, std::span<const u32> types);
     void build(u32 rhs);
     /// Writes `check_{id}`, which builds each of @p atoms and holds if all are `tt`.
-    void check(size_t id, const std::vector<u32>& atoms);
+    void check(size_t id, fe::View<u32> atoms);
 
 private:
     template<class... Args>
@@ -672,7 +676,7 @@ private:
     bool in_type_ = false;
     u32 root_     = 0;
     u8 owner_     = 0;
-    std::vector<bool> bound_;
+    fe::Bitset bound_;
     ankerl::unordered_dense::map<u32, std::string> cover_vars_;
     std::span<const u32> types_;
     ankerl::unordered_dense::map<u32, std::string> built_;
@@ -691,11 +695,11 @@ Shape Code::match(size_t id, u32 lhs, std::span<const u32> types) {
     std::println(os_);
 
     // Number the covers in preorder of the Value refs, so a cover's operands follow it.
-    auto children = std::vector<std::vector<u8>>(shape_.covers.size() + 1);
+    auto children = fe::Vector<fe::Vector<u8>>(shape_.covers.size() + 1);
     for (const auto& r : shape_.refs)
         if (r.kind == Ref::Value) children[r.owner].emplace_back(r.cover);
-    auto perm  = std::vector<u8>(shape_.covers.size(), u8(-1));
-    auto stack = std::vector<u8>(children[0].rbegin(), children[0].rend());
+    auto perm  = fe::Vector<u8>(shape_.covers.size(), u8(-1));
+    auto stack = fe::Vector<u8>(children[0].rbegin(), children[0].rend());
     u8 next    = 0;
     while (!stack.empty()) {
         auto c = stack.back();
@@ -723,7 +727,7 @@ void Code::walk(u32 lhs) {
     root_  = lhs;
     shape_ = {};
     cover_vars_.clear();
-    bound_.assign(types_.size(), false);
+    bound_.clear();
     match(lhs, "def", true);
 }
 
@@ -864,7 +868,7 @@ void Code::match(u32 n, const std::string& e, bool spine) {
     std::unreachable();
 }
 
-void Code::check(size_t id, const std::vector<u32>& atoms) {
+void Code::check(size_t id, fe::View<u32> atoms) {
     next_ = 0;
     built_.clear();
     std::println(os_, "inline bool check_{}([[maybe_unused]] World& w, [[maybe_unused]] const Def* const* h) {{", id);
@@ -903,7 +907,7 @@ std::string Code::build_(u32 n) {
         return built_[n] = res;
     }
 
-    auto ops = std::vector<std::string>();
+    auto ops = fe::Vector<std::string>();
     for (auto op : x.ops)
         ops.emplace_back(build_(op));
     auto res = fresh('b');
@@ -927,7 +931,7 @@ std::string Code::build_(u32 n) {
 
 /// Hashes an lhs followed by the types of its meta variables.
 struct LhsHash {
-    size_t operator()(const std::vector<u32>& v) const noexcept {
+    size_t operator()(fe::View<u32> v) const noexcept {
         size_t h = 0;
         for (auto x : v)
             h = fe::hash_combine(h, x);
@@ -937,9 +941,9 @@ struct LhsHash {
 
 /// The signature of the subpattern @p n under @p metas: equal ones match the same terms.
 /// If @p reg, a RegImm or RegSh hole is a Reg.
-std::string sig(const Table& t, u32 n, const std::vector<Table::Meta>& metas, bool reg);
+std::string sig(const Table& t, u32 n, fe::View<Table::Meta> metas, bool reg);
 
-void Table::check(const std::vector<Shape>& shapes, const std::vector<size_t>& ids) const {
+void Table::check(fe::View<Shape> shapes, fe::View<size_t> ids) const {
     auto chains = rules::Chains(convs_, [&](size_t n) { return convs_[n].costs[0]; });
     auto atomic = ankerl::unordered_dense::set<flags_t>();
     for (size_t i = 0, e = rewrites_.size(); i != e; ++i) {
@@ -973,11 +977,11 @@ void Table::dump(std::ostream& os) const {
     std::println(os);
 
     auto code     = Code(os, *this);
-    auto matchers = ankerl::unordered_dense::map<std::vector<u32>, size_t, LhsHash>();
-    auto shapes   = std::vector<Shape>();
-    auto ids      = std::vector<size_t>();
+    auto matchers = ankerl::unordered_dense::map<fe::Vector<u32>, size_t, LhsHash>();
+    auto shapes   = fe::Vector<Shape>();
+    auto ids      = fe::Vector<size_t>();
     for (const auto& r : rewrites_) {
-        auto types = std::vector<u32>{r.lhs};
+        auto types = fe::Vector<u32>{r.lhs};
         for (auto m : r.metas)
             types.emplace_back(m.type);
         auto [i, fresh] = matchers.emplace(types, matchers.size());
@@ -1117,7 +1121,7 @@ void Table::dump(std::ostream& os) const {
     std::println(os, "}} // namespace mim::plug::{}::rules", gen_.backend());
 }
 
-std::string sig(const Table& t, u32 n, const std::vector<Table::Meta>& metas, bool reg) {
+std::string sig(const Table& t, u32 n, fe::View<Table::Meta> metas, bool reg) {
     const auto& x = t.nodes_[n];
     if (x.kind == Kind::Hole) {
         auto w = metas[size_t(x.val)].want;
@@ -1142,7 +1146,8 @@ using OpcodeRow = Gen::OpcodeRow;
 struct FactTables {
     std::vector<Facts> facts;
     std::vector<Fixed> fixed;
-    std::vector<OpcodeRow> opcodes; ///< Sorted by base.
+    fe::Vector<OpcodeRow> opcodes;    ///< Sorted by base.
+    std::vector<flags_t> noncommutes; ///< Instructions the catalog marks Commutes although they do not commute.
     std::array<std::array<std::string, 4>, 3> copies;
     const Def* copies_entry = nullptr;
     std::vector<std::pair<flags_t, std::string>> names;
@@ -1193,6 +1198,8 @@ FactTables read_facts(Gen& gen) {
     }
     for (auto commutes = table(Annex::flags2sub(mach::facts::commutes)); auto op : commutes->projs())
         row(insn(op, commutes)).commutes = true;
+    for (auto noncommutes = table(Annex::flags2sub(mach::facts::noncommutes)); auto op : noncommutes->projs())
+        res.noncommutes.emplace_back(insn(op, noncommutes)->base());
     for (auto keeps = table(Annex::flags2sub(mach::facts::keeps_flags)); auto op : keeps->projs())
         row(insn(op, keeps)).keeps_flags = true;
     for (auto f : {mach::facts::operands, mach::facts::results}) {
@@ -1338,9 +1345,10 @@ void derive(const Gen& gen, FactTables& t) {
             if (!keeps && tied < 0) continue;
             f = t.facts.insert(std::ranges::upper_bound(t.facts, axm->base(), {}, &Facts::base), {axm->base()});
         }
+        auto noncommutes = std::ranges::find(t.noncommutes, axm->base()) != t.noncommutes.end();
         f->keeps_flags |= keeps;
         if (f->tied < 0) f->tied = tied;
-        f->commutes |= rr && commutes && f->tied >= 0 && n == 2 && !flags_at(0) && !flags_at(1);
+        f->commutes |= rr && commutes && !noncommutes && f->tied >= 0 && n == 2 && !flags_at(0) && !flags_at(1);
     }
 }
 
@@ -1367,8 +1375,8 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
             if (!(op = lookup(catalog.opcodes, name))) fail(name, "is no opcode of the LLVM catalog");
         if (std::ranges::distance(parts(names)) != 1) continue;
 
-        auto ins  = std::vector<std::string_view>();
-        auto regs = std::vector<std::string_view>();
+        auto ins  = fe::Vector<std::string_view>();
+        auto regs = fe::Vector<std::string_view>();
         for (auto k : kinds(op->outs))
             regs.emplace_back(k);
         for (auto k : kinds(op->ins)) {
@@ -1462,7 +1470,7 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
 
     if (!t.opcodes.empty()) {
         auto catalog = gen.catalog();
-        auto names   = std::vector<std::string_view>();
+        auto names   = fe::Vector<std::string_view>();
         for (const auto& row : t.opcodes)
             for (const auto& n : row.names)
                 for (auto part : parts(n))
@@ -1502,7 +1510,7 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
         }
         std::println(os, "}}}};");
         if (!catalog.aliases.empty()) {
-            auto used = std::vector<const Alias*>();
+            auto used = fe::Vector<const Alias*>();
             for (const auto& alias : catalog.aliases)
                 if (std::ranges::binary_search(names, alias.opcode)) used.emplace_back(&alias);
             std::println(os);

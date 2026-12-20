@@ -130,6 +130,12 @@ axm store: [s: Nat] → {i: Bool} → [mem.M 0, mach.Addr i, Idx s] → mem.M 0;
 ///
 axm disp: [T: *, off: I64] → Bool, normalize_disp;
 ///
+/// ### fits32
+///
+/// The isel guards `fits32.u x` and `fits32.s x`: `x` is the zero or sign extension of an `I32`.
+///
+axm fits32.(u, s): I64 → Bool, normalize_fits32;
+///
 /// ### mov
 ///
 /// `movz` or `movn`, and a `movk` for each further 16-bit chunk of `x`.
@@ -166,6 +172,14 @@ axm (shl, shr, sar): {s: Nat} → «2; Idx s» → Idx s;
 /// `udiv`/`sdiv` yield the quotient only; a remainder is a `mul` and a `sub` around them.
 ///
 axm (udiv, sdiv): {s: Nat} → «2; Idx s» → Idx s;
+///
+/// `umulh`/`smulh` yield the high half of the unsigned or signed 128-bit product.
+///
+axm (umulh, smulh): {s: Nat} → «2; Idx s» → Idx s;
+///
+/// `umull`/`smull` yield the 64-bit product of two `w` registers, zero- or sign-extended.
+///
+axm (umull, smull): «2; I32» → I64;
 ///
 /// ### Conversions
 ///
@@ -213,6 +227,12 @@ axm cmp: {s: Nat} → «2; Idx s» → mach.Flags;
 /// `csel.ne (cmp (cc.<c> f, 0), x, y)` normalizes to `csel.<c> (f, x, y)`.
 ///
 axm csel.(eq, ne, cs, cc, mi, pl, vs, vc, hi, ls, ge, lt, gt, le, al, nv): {s: Nat} → [mach.Flags, Idx s, Idx s] → Idx s, normalize_csel;
+///
+/// ### cneg
+///
+/// `cneg.<c> (f, x)` yields `0 - x` if `<c>` holds on `f`, else `x`.
+///
+axm cneg.(eq, ne, cs, cc, mi, pl, vs, vc, hi, ls, ge, lt, gt, le, al, nv): {s: Nat} → [mach.Flags, Idx s] → Idx s;
 ///
 /// ### fcsel
 ///
@@ -264,6 +284,10 @@ axm fstore: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr 
 /// `fadd`, `fsub`, `fmul`, and `fdiv` on `n` lanes.
 ///
 axm (fadd, fsub, fmul, fdiv): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
+///
+/// `fmin`/`fmax` emit `fminnm`/`fmaxnm` (IEEE maxNum/minNum, also `minimumNumber`/`maximumNumber`); `ieee754min`/`ieee754max` emit `fmin`/`fmax` (IEEE 754-2019 `minimum`/`maximum`).
+///
+axm (fmin, fmax, ieee754min, ieee754max): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
 /// `fmadd (c, a, b)` is `c + a * b` on one lane (`fmadd`), `fmla` on 128 bits, where it overwrites `c`.
 ///
@@ -321,6 +345,11 @@ axm u2f: [s: Nat] → [pe: «2; Nat»] → Idx s → math.F (mach.fpe pe);
 axm f2i: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx (mach.fok pe s);
 axm f2u: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx (mach.fok pe s);
 axm f2f: [spe: «2; Nat»] → [dpe: «2; Nat»] → math.F spe → math.F (mach.fpe dpe);
+///
+/// `fbits` moves the bits of a float to a general-purpose register of its size and `bitsf` back (`fmov w, s`, `fmov x, d`).
+///
+axm fbits: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx s;
+axm bitsf: [s: Nat] → [pe: «2; Nat»] → Idx s → math.F pe;
 ///
 /// ## Integer Vector Instructions
 ///

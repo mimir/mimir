@@ -34,9 +34,9 @@ private:
     std::optional<fe::Vector<u64>> chunks(const Def* type) const;
     /// The lane @p j of the rewritten vector @p vec of @p n lanes, which chunks() splits into @p cs unless it is a
     /// parameter list.
-    static const Def* lane(const Def* vec, u64 n, const fe::Vector<u64>& cs, u64 j);
+    static const Def* lane(const Def* vec, u64 n, fe::View<u64> cs, u64 j);
     /// The vector of @p lanes, split into @p cs unless @p like has as many lanes.
-    static const Def* group(World&, Defs lanes, const fe::Vector<u64>& cs, const Def* like);
+    static const Def* group(World&, Defs lanes, fe::View<u64> cs, const Def* like);
 
     /// The core.sat @p id, signed if @p sign, of @p x and @p y, scalars or vectors of the old World, without
     /// saturation.
@@ -54,6 +54,18 @@ private:
     const Def* index(const Def* i);
     /// `core.mulrem` @p mr on `I64`: a product and a remainder, or doubling and adding modulo a modulus beyond 2^32.
     const Def* mulrem(const App* mr);
+    /// The rewritten @p x of another size as @p type: a scalar zero-extended or truncated through its bits, or an array
+    /// of integers packed little-endian; `nullptr` if neither applies.
+    const Def* bitcast(const Def* type, const Def* x);
+    /// Does a division by @p b need a guard against the Target's trap?
+    bool guards_div(const Def* b) const { return target_ && target_->traps_div() && !Lit::isa(b); }
+    /// `a / d` or `a % d` of @p id by a multiplication with a magic number where the normalizer leaves a division.
+    const Def* div_const(core::divnz id, const Def* a, u64 d);
+    /// `a / b` or `a % b` of @p id as the Target divides: by a literal through div_const(), at 32 bits for a narrower
+    /// `a`, and guarded where the Target's division traps.
+    const Def* divide(core::divnz id, const Def* a, const Def* b);
+    /// The integer @p x at @p bits bits, sign-extended if @p sign.
+    const Def* resize(bool sign, const Def* x, u64 bits, core::Mode mode = core::Mode::none);
     /// The element of the rewritten @p level at the old dynamic index @p i as a tree of selects.
     const Def* select_tree(DefVec level, const Def* i);
     /// `t#i` of the rewritten @p t of the old @p type at the old scalar index @p i: a lane of a split vector, a tree of
@@ -62,8 +74,6 @@ private:
     /// `t#(is…)` of the rewritten @p t along the axes of the old @p types.
     const Def* extract(Defs types, const Def* t, Defs is);
 
-    /// Short-circuits a branch on `a ∨ b` or `a ∧ b` into branches on `a` and `b`, so isel branches on their flags.
-    const Def* split(const Def* cond, const Def* ff, const Def* tt, const Def* arg);
     /// The type of a predicate on the lanes of the vector type @p vec of floats or integers, if the Target has
     /// predicates: a `mach.Pred` of their width (1 for Target::mask_preds), or a Sigma of one per chunk if chunks()
     /// splits @p vec, with a single lane as `Bool`.
@@ -72,7 +82,7 @@ private:
     static std::optional<fe::Vector<u64>> pchunks(const Def* type);
     /// The chunk @p c, at lane @p first, of the rewritten vector @p v of @p n lanes that splits into @p cs unless it is
     /// a parameter list.
-    static const Def* chunk(const Def* v, u64 n, const fe::Vector<u64>& cs, size_t c, u64 first);
+    static const Def* chunk(const Def* v, u64 n, fe::View<u64> cs, size_t c, u64 first);
     /// The lanes of the predicate @p p as `Bool`s.
     DefVec bools(const Def* p);
     /// Lane @p i of the predicate or predicates @p p as a `Bool`.
@@ -93,7 +103,6 @@ private:
     /// The rewritten `vec.select` @p sel: blends by a predicate, or selects each lane.
     const Def* select(const App* sel);
 
-    std::array<const Def*, 2> rewrite_filter_body(Lam*, Lam*) final;
     const Def* rewrite_imm_Nat(const Nat*) final { return new_world().type_i64(); }
     const Def* rewrite_imm_Lit(const Lit*) final;
     const Def* rewrite_imm_App(const App*) final;

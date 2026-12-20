@@ -20,7 +20,7 @@ Phase::Phase(World& world, flags_t annex)
     , annex_(annex)
     , name_(world.annex(annex)->sym()) {}
 
-const fe::Vector<std::string>& Phase::args() { return driver().args(Annex::demangle(Annex::flags2plugin(annex_))); }
+fe::View<std::string> Phase::args() { return driver().args(Annex::demangle(Annex::flags2plugin(annex_))); }
 
 std::unique_ptr<Phase> Phase::create(const Flags2Phases& phases, const Def* def) {
     auto& world = def->world();
@@ -162,25 +162,25 @@ bool Analysis::is_cyclic(const Def* def) const {
 const Def* Analysis::rewrite_known(const App* app) {
     auto abstr_arg    = rewrite(app->arg());
     auto abstr_callee = rewrite(app->callee());
-    if (auto lam = Lam::isa_rewritable(abstr_callee)) return known_edge(lam, abstr_arg->projs(lam->num_tvars()));
+    if (auto lam = Lam::isa_rewritable(abstr_callee)) return known_edge(app, lam, abstr_arg->projs(lam->num_tvars()));
     return nullptr;
 }
 
-const Def* Analysis::known_edge(Lam* lam, DefVec abstr_targs) {
+const Def* Analysis::known_edge(const App* site, Lam* lam, DefVec abstr_targs) {
     assert(abstr_targs.size() == lam->num_tvars() && "one abstract arg per tvar");
     if (lam->is_dependent()) {
         log().d("dependent signature; keeping all vars: {}", lam);
         for (auto var : lam->tvars())
             pin(var);
     } else {
-        auto abstr_vars = join_args(lam, abstr_targs);
+        auto abstr_vars = join_args(site, lam, abstr_targs);
         assert(abstr_vars.size() == lam->num_tvars() && abstr_targs.size() == lam->num_tvars());
         lattice(lam->var(), world().tuple(abstr_vars));
     }
     return abstract_app(lam, world().tuple(abstr_targs));
 }
 
-DefVec Analysis::join_args(Lam* lam, DefVec&) {
+DefVec Analysis::join_args(const App*, Lam* lam, DefVec&) {
     auto vars = lam->tvars();
     for (auto var : vars)
         pin(var);
@@ -193,7 +193,7 @@ const Def* Analysis::abstract_app(const Def* callee, const Def* arg) {
     // and World::app would either throw or partially evaluate the callee.
     if (std::get<0>(Axm::next(callee))) return world().app(callee, arg);
     auto pi = callee->type()->isa<Pi>();
-    return world().raw_app(pi ? pi->reduce(arg) : arg->type(), callee, arg);
+    return world().raw_app(pi ? pi->reduce_codom(arg) : arg->type(), callee, arg);
 }
 
 void Analysis::find_unknowns() {
@@ -324,7 +324,15 @@ const Def* RWPhase::rewrite_imm_App(const App* app) {
 /// Is @p tuple%'s type what World::tuple would infer from its ops?
 static bool has_inferred_type(const Tuple* tuple) {
     auto& w = tuple->world();
-    return !w.is_frozen() && tuple->type() == Tuple::infer(w, tuple->ops());
+    if (w.is_frozen()) return false;
+
+    // Only World::sigma builds an immutable Sigma, so ops that are exactly the Tuple's op types settle the matter.
+    auto is_op_type = [](const Def* op, const Def* t) { return op->unfold_type() == t && !t->needs_zonk(); };
+    if (auto sigma = tuple->type()->isa_imm<Sigma>();
+        sigma && std::ranges::equal(tuple->ops(), sigma->ops(), is_op_type))
+        return true;
+
+    return tuple->type() == Tuple::infer(w, tuple->ops());
 }
 
 const Def* RWPhase::rewrite_imm_Tuple(const Tuple* tuple) {
@@ -349,7 +357,7 @@ const Def* RWPhase::rewrite_stub(Def* old_mut, Def* new_mut) {
     auto _  = enter(old_mut);
     auto pi = new_lam->type();
     // Creating the Var just to reduce a non-dependent codomain would mark it as used.
-    auto codom          = pi->has_var() ? pi->reduce(new_lam->var()) : pi->codom();
+    auto codom          = pi->has_var() ? pi->reduce_codom(new_lam->var()) : pi->codom();
     auto [filter, body] = rewrite_filter_body(old_lam, new_lam);
     new_lam->set(filter, coerce(codom, body));
     return seal(old_mut, new_mut);
@@ -405,7 +413,7 @@ const Def* RWPhase::eta_coerce(const Def* type, const Def* val) {
     auto eta   = new_world().mut_lam(dst)->set(val->dbg_key());
     memo       = eta; // before the recursion below may rehash etas_
     auto arg   = coerce(src->dom(), eta->var());
-    auto codom = dst->reduce(eta->var());
+    auto codom = dst->reduce_codom(eta->var());
     log().d("coerce {}: {} → {}", val, src, dst);
     return eta->set(false, coerce(codom, new_world().app(val, arg)));
 }

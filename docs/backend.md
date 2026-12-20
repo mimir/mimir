@@ -34,15 +34,15 @@ mim -p opt foo.mim -p arm -X arm:o=foo.s && clang foo.s -o foo
 Loading the plugin appends the backend's phases to the default pipeline (see `opt.mim`); without `-X <backend>:o=`, the output goes to `<world>.s`.
 Since both backends register the same target-independent machinery, loading `x86` together with `arm` is an error.
 
-| Argument | Meaning |
-| -------- | ------- |
-| `-X x86:o=<file>`, `-X arm:o=<file>` | Assembly output; `-` is stdout. |
-| `-X x86:k=<n>`, `-X arm:k=<n>` | Number of general-purpose registers the spiller may use (default 14 on x86, 26 on AArch64); a small `k` stress-tests spilling. |
-| `-X x86:arch=<µarch>` | The µarch whose `llvm-mca` costs isel minimizes: `x86-64-v3` (default), `skylake`, `alderlake`, `sapphirerapids`, `znver4`, `znver5`, or `native`, which picks the closest of these to the host by `cpuid`. |
-| `-X arm:arch=<µarch>` | Likewise on AArch64: `generic` (default), `cortex-a72`, `neoverse-n1`, `neoverse-n2`, `neoverse-v2`, `apple-m1`, or `native`, which picks Apple's cores or the closest by the part number in `/proc/cpuinfo`. |
-| `-X <backend>:live=<file>` | Where `mach.live` prints its liveness tables. |
-| `-X <backend>:color-dot=<file>` | The register-assignment PBQP of each function as Graphviz DOT, with the chosen options highlighted. |
-| `-X <backend>:isel-dot=<file>` | The instruction-selection PBQP as Graphviz DOT. |
+| Argument                             | Meaning                                                                                                                                                                                                       |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-X x86:o=<file>`, `-X arm:o=<file>` | Assembly output; `-` is stdout.                                                                                                                                                                               |
+| `-X x86:k=<n>`, `-X arm:k=<n>`       | Number of general-purpose registers the spiller may use (default 14 on x86, 26 on AArch64); a small `k` stress-tests spilling.                                                                                |
+| `-X x86:arch=<µarch>`                | The µarch whose `llvm-mca` costs isel minimizes: `x86-64-v3` (default), `skylake`, `alderlake`, `sapphirerapids`, `znver4`, `znver5`, or `native`, which picks the closest of these to the host by `cpuid`.   |
+| `-X arm:arch=<µarch>`                | Likewise on AArch64: `generic` (default), `cortex-a72`, `neoverse-n1`, `neoverse-n2`, `neoverse-v2`, `apple-m1`, or `native`, which picks Apple's cores or the closest by the part number in `/proc/cpuinfo`. |
+| `-X <backend>:live=<file>`           | Where `mach.live` prints its liveness tables.                                                                                                                                                                 |
+| `-X <backend>:color-dot=<file>`      | The register-assignment PBQP of each function as Graphviz DOT, with the chosen options highlighted.                                                                                                           |
+| `-X <backend>:isel-dot=<file>`       | The instruction-selection PBQP as Graphviz DOT.                                                                                                                                                               |
 
 The full lists are generated from the plugins: [`-X x86:<arg>`](@ref xarg_x86) and [`-X arm:<arg>`](@ref xarg_arm).
 
@@ -98,14 +98,14 @@ The entry parameter `a` arrives in `rdi` but lives in `rax`, so the emitter copi
 
 ## Code Organization {#backend_code}
 
-| Where | What |
-| ----- | ---- |
-| `include/mim/target.h` | `mim::Target`: the name and pointer size of the loaded backend, which is all that libmim (`Driver::target`, `core.trait`) needs. |
-| `src/mim/plug/mach/`, `include/mim/plug/mach/` | Everything target-independent: the axioms (`mach.Flags`, `mach.Spill`, `mach.in`, `mach.sched`, `mach.slot`, `mach.load`/`store`, `mach.spill`/`reload`, `mach.flagged`, the float format checks `fpe`/`fok`); the phases `mach::Legalize`, `mach::Schedule`, `mach::ISel`, `mach::Close`, `mach::RegAlloc` (with `mach::Spilling` and `mach::Constrain` as single steps), `mach::Peephole`, and `mach::Live`; `mach::Liveness`; the bases `mach::Emitter` and `mach::AsmEmit`; the rule generator `mach::Gen`; and `mach::Target`, the register classes, the register file and ABI per class, and fixed-register constraints. |
-| `src/mim/plug/x86/`, `src/mim/plug/arm/` | Registers, instructions, and condition codes as axioms; the target description (`target.h`: memory instructions, register file, ABI, constraints); the phases `<backend>.isel` and `<backend>.emit`. |
-| `src/mim/plug/x86_isel/`, `src/mim/plug/arm_isel/` | The instruction-selection rules and the [machine facts](#backend_facts) in Mim, and the phase `<backend>_isel.gen`, which writes them as C++ tables into `build/include/mim/plug/<backend>/isel_rules.h` and `insn_table.h`. |
-| `include/mim/plug/x86_isel/catalog.h`, `include/mim/plug/arm_isel/catalog.h`, `scripts/td2cpp.py` | The [LLVM catalogs](#backend_catalog) of x86 and AArch64 opcodes with their costs per µarch, and the script that generates them. |
-| `src/pbqp/` | The PBQP solver with the RN heuristic and a `rn_priority` hook. |
+| Where                                                                                             | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `include/mim/target.h`                                                                            | `mim::Target`: the name and pointer size of the loaded backend, which is all that libmim (`Driver::target`, `core.trait`) needs.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `src/mim/plug/mach/`, `include/mim/plug/mach/`                                                    | Everything target-independent: the axioms (`mach.Flags`, `mach.Spill`, `mach.in`, `mach.sched`, `mach.slot`, `mach.load`/`store`, `mach.spill`/`reload`, `mach.flagged`, the float format checks `fpe`/`fok`); the phases `mach::Legalize`, `mach::Schedule`, `mach::ISel`, `mach::Close`, `mach::RegAlloc` (with `mach::Spilling` and `mach::Constrain` as single steps), `mach::Peephole`, and `mach::Live`; `mach::Liveness`; the bases `mach::Emitter` and `mach::AsmEmit`; the rule generator `mach::Gen`; and `mach::Target`, the register classes, the register file and ABI per class, and fixed-register constraints. |
+| `src/mim/plug/x86/`, `src/mim/plug/arm/`                                                          | Registers, instructions, and condition codes as axioms; the target description (`target.h`: memory instructions, register file, ABI, constraints); the phases `<backend>.isel` and `<backend>.emit`.                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `src/mim/plug/x86_isel/`, `src/mim/plug/arm_isel/`                                                | The instruction-selection rules and the [machine facts](#backend_facts) in Mim, and the phase `<backend>_isel.gen`, which writes them as C++ tables into `build/include/mim/plug/<backend>/isel_rules.h` and `insn_table.h`.                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `include/mim/plug/x86_isel/catalog.h`, `include/mim/plug/arm_isel/catalog.h`, `scripts/td2cpp.py` | The [LLVM catalogs](#backend_catalog) of x86 and AArch64 opcodes with their costs per µarch, and the script that generates them.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `src/pbqp/`                                                                                       | The PBQP solver with the RN heuristic and a `rn_priority` hook.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 A backend plugin is thin: it registers its `Target` via `Plugin::target` and supplies its instructions, its rules, and the textual form of its instructions; the rest is shared.
 Plugins never link each other, so what a backend derives from or instantiates is header-only, as with `ll::Emitter`: `mach::Emitter` reaches its control flow and `mach::hook_isel` the selector in `libmim_mach` via `GET_FUN_PTR`.
@@ -114,18 +114,18 @@ Plugins never link each other, so what a backend derives from or instantiates is
 
 The backend phases run at the end of the default pipeline, after the usual optimizations and closure conversion:
 
-| Phase | Kind | Purpose |
-| ----- | ---- | ------- |
-| `ll.drop_hints` | rewrite | Removes the loop hints `ll.vec`/`ll.novec`. |
-| `mem.add_mem` | rewrite | Gives every continuation a `mem.M`, so every block can carry the schedule. |
-| `core.legalize_dyn_idx` | rewrite | Turns each `Idx n` with a dynamic `n` into `I64`. |
-| `mach.legalize` | rewrite | Turns every `Nat` value and every pointer into `I64`, every `mem.lea` into a `core.wrap.add` of its byte offset, `mem.load`/`store` into `mach.load`/`store`, and every literal-sized `mem.mslot` into `mach.slot`, so isel only sees register types. |
-| `<backend>.isel` | `RWPhase` | Covers `core`/`mach`/`math` operations with machine instructions by PBQP. |
-| `mach.schedule` | rewrite | Places every instruction and threads it onto its block's `mem.M` chain. |
-| `mach.close` | rewrite | Closes every join over the values it uses, so liveness is local to a tree of nested blocks. |
-| `mach.regalloc` | rewrite | Per function, callees first: spills, splits live ranges, and assigns registers by PBQP. |
-| `mach.peephole` | rewrite | Rewrites short instruction sequences where the target allows it, e.g. drops a `cmp` whose flags an earlier instruction already left (x86 only so far). |
-| `<backend>.emit` | output | Writes the assembly. |
+| Phase                   | Kind      | Purpose                                                                                                                                                                                                                                               |
+| ----------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ll.drop_hints`         | rewrite   | Removes the loop hints `ll.vec`/`ll.novec`.                                                                                                                                                                                                           |
+| `mem.add_mem`           | rewrite   | Gives every continuation a `mem.M`, so every block can carry the schedule.                                                                                                                                                                            |
+| `core.legalize_dyn_idx` | rewrite   | Turns each `Idx n` with a dynamic `n` into `I64`.                                                                                                                                                                                                     |
+| `mach.legalize`         | rewrite   | Turns every `Nat` value and every pointer into `I64`, every `mem.lea` into a `core.wrap.add` of its byte offset, `mem.load`/`store` into `mach.load`/`store`, and every literal-sized `mem.mslot` into `mach.slot`, so isel only sees register types. |
+| `<backend>.isel`        | `RWPhase` | Covers `core`/`mach`/`math` operations with machine instructions by PBQP.                                                                                                                                                                             |
+| `mach.schedule`         | rewrite   | Places every instruction and threads it onto its block's `mem.M` chain.                                                                                                                                                                               |
+| `mach.close`            | rewrite   | Closes every join over the values it uses, so liveness is local to a tree of nested blocks.                                                                                                                                                           |
+| `mach.regalloc`         | rewrite   | Per function, callees first: spills, splits live ranges, and assigns registers by PBQP.                                                                                                                                                               |
+| `mach.peephole`         | rewrite   | Rewrites short instruction sequences where the target allows it, e.g. drops a `cmp` whose flags an earlier instruction already left (x86 only so far).                                                                                                |
+| `<backend>.emit`        | output    | Writes the assembly.                                                                                                                                                                                                                                  |
 
 Only `core.legalize_dyn_idx`, `mach.legalize`, and isel change types; the later phases build a new version of each function (see [Closed Blocks and Functions](#backend_funs)) and then rebuild the whole World with it, without changing types.
 
@@ -190,16 +190,16 @@ edge [color="#555555", fontname="Helvetica", fontsize=9];
 They are declared `BOOTSTRAP`, so they are documented but neither installed nor linked into a static `mim`.
 Each is organized in the same sections:
 
-| Section | Contents |
-| ------- | -------- |
-| Dependencies | `plugin core; plugin math; plugin mach; import x86;` — everything a rule's pattern or replacement mentions. |
-| Guards | Atoms that a rule's `when` may use besides `mach.lit`: `imm` (a literal that fits an immediate); a backend atom such as `arm.disp` is checked at isel time on the matched literals. |
-| Operands | Markers that turn a hole into a non-register want: `addr` (an address operand), `reg_imm`/`reg_sh`/`reg_mask` (a register, or an immediate if the literal fits), `log2` (a power of two as its shift count), `scaled` (an index with its scale), `zx` (a register that holds the value zero-extended). |
-| Commutativity | `commutes`: the operations whose patterns also match with their two operands swapped, so no rule needs a swapped twin. |
-| Machine Facts | The module `facts`, see [below](#backend_facts). |
-| Rules | The `rule` families and the `anx let` tuples that instantiate them, e.g. `alu x86.gpr (core.wrap.add, x86.add) reg_imm`; every annex of the plugin that is or contains a Rule is collected. |
-| Instances | `sizes` and `formats`: the values of a family's implicit `{s: Nat}` or `{pe: «2; Nat»}` that `gen` tries; the `refly.check`s in the instructions' types and the rule's guard keep the valid ones. |
-| Phases | `gen`, which the build runs as `_compile` of a stub that loads the plugin, with `-X x86_isel:o=<isel_rules.h> -X x86_isel:facts=<insn_table.h>` (`mim_isel_rules` in `src/mim/plug/CMakeLists.txt`). |
+| Section       | Contents                                                                                                                                                                                                                                                                                               |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Dependencies  | `plugin core; plugin math; plugin mach; import x86;` — everything a rule's pattern or replacement mentions.                                                                                                                                                                                            |
+| Guards        | Atoms that a rule's `when` may use besides `mach.lit`: `imm` (a literal that fits an immediate); a backend atom such as `arm.disp` is checked at isel time on the matched literals.                                                                                                                    |
+| Operands      | Markers that turn a hole into a non-register want: `addr` (an address operand), `reg_imm`/`reg_sh`/`reg_mask` (a register, or an immediate if the literal fits), `log2` (a power of two as its shift count), `scaled` (an index with its scale), `zx` (a register that holds the value zero-extended). |
+| Commutativity | `commutes`: the operations whose patterns also match with their two operands swapped, so no rule needs a swapped twin.                                                                                                                                                                                 |
+| Machine Facts | The module `facts`, see [below](#backend_facts).                                                                                                                                                                                                                                                       |
+| Rules         | The `rule` families and the `anx let` tuples that instantiate them, e.g. `alu x86.gpr (core.wrap.add, x86.add) reg_imm`; every annex of the plugin that is or contains a Rule is collected.                                                                                                            |
+| Instances     | `sizes` and `formats`: the values of a family's implicit `{s: Nat}` or `{pe: «2; Nat»}` that `gen` tries; the `refly.check`s in the instructions' types and the rule's guard keep the valid ones.                                                                                                      |
+| Phases        | `gen`, which the build runs as `_compile` of a stub that loads the plugin, with `-X x86_isel:o=<isel_rules.h> -X x86_isel:facts=<insn_table.h>` (`mim_isel_rules` in `src/mim/plug/CMakeLists.txt`).                                                                                                   |
 
 ### Machine Facts {#backend_facts}
 
@@ -218,15 +218,15 @@ pub mod facts
 end
 ```
 
-| Table | Entries | Meaning | Read by |
-| ----- | ------- | ------- | ------- |
-| `tied0`, `tied1` | `insn` | Two-address: the result takes the register of operand 0 or 1. | isel (the copy a live tied operand costs), constraints, coloring |
-| `commutes` | `insn` | A tied instruction computes the same with its operands swapped, so the other operand may be overwritten instead. | constraints (`Target::untie`) |
-| `keeps_flags` | `insn` | It leaves the flags alone; every other instruction clobbers them, see [Flags](#backend_flags). | spilling, emission |
-| `operands` | `(insn, i, r)` | Operand `i` must be in register `r`. | constraints, coloring |
-| `results` | `(insn, j, r)` | Result `j` lands in register `r`. | constraints, coloring |
-| `clobbers` | `(insn, r)` | It writes `r` while its operands still occupy theirs. | coloring |
-| `opcodes` | `(insn, form, ops)` | The LLVM opcodes that `emit` prints for `insn` in the form `form`. | isel (costs), emission |
+| Table            | Entries             | Meaning                                                                                                          | Read by                                                          |
+| ---------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `tied0`, `tied1` | `insn`              | Two-address: the result takes the register of operand 0 or 1.                                                    | isel (the copy a live tied operand costs), constraints, coloring |
+| `commutes`       | `insn`              | A tied instruction computes the same with its operands swapped, so the other operand may be overwritten instead. | constraints (`Target::untie`)                                    |
+| `keeps_flags`    | `insn`              | It leaves the flags alone; every other instruction clobbers them, see [Flags](#backend_flags).                   | spilling, emission                                               |
+| `operands`       | `(insn, i, r)`      | Operand `i` must be in register `r`.                                                                             | constraints, coloring                                            |
+| `results`        | `(insn, j, r)`      | Result `j` lands in register `r`.                                                                                | constraints, coloring                                            |
+| `clobbers`       | `(insn, r)`         | It writes `r` while its operands still occupy theirs.                                                            | coloring                                                         |
+| `opcodes`        | `(insn, form, ops)` | The LLVM opcodes that `emit` prints for `insn` in the form `form`.                                               | isel (costs), emission                                           |
 
 - An entry names an axiom, so a typo is an error; a member of a family (`x86.cc.o`) stands for the whole family.
   `gen` checks every entry against its axiom's type, e.g. that an operand index is below its arity.
@@ -253,17 +253,17 @@ Each holds three arrays in the namespace `mim::plug::<isel>::catalog`.
 {"SHL64rCL"sv, "shlq %cl, $src1"sv, "GR64:$dst"sv, "GR64:$src1"sv, 0, mach::OpcodeFlags::None, "EFLAGS"sv, "CL"sv, "NoNDD"sv, ""sv, 3},
 ```
 
-| Column | TableGen source | Meaning |
-| ------ | --------------- | ------- |
-| `name` | the record | LLVM's opcode name, the key that `opcodes` in the facts uses. |
-| `asm_string` | `AsmString` | The GAS template (AT&T on x86) with `$name` placeholders; `emit` fills it via `mach::fill`. |
-| `outs`, `ins` | `OutOperandList`, `InOperandList` | Space-separated `kind:$name`: the register class (`GR64`, `FR32`, `GPR64sp`) or operand kind (`i64mem`, `i32imm`, `uimm12s8`) and the placeholder. |
-| `tied` | `Constraints` | The input the first output is tied to (`$src1 = $dst`), or -1. |
-| `flags` | `isCommutable`, `mayLoad`, `mayStore`, `hasSideEffects`, `isCodeGenOnly` | `mach::OpcodeFlags`. |
-| `defs`, `uses` | `Defs`, `Uses` | Implicitly written and read registers: `EFLAGS`/`NZCV`, `CL`, `RAX RDX`. |
-| `predicates` | `Predicates` | What else the opcode needs, minus `TruePredicate` (`NoNDD`, `HasCMOV`). |
-| `assembles_to` | `llvm-mc --show-inst` | The opcode that the assembler picks for this text if another, as for a `CodeGenOnly` twin; empty otherwise. |
-| `size` | `llvm-mc --show-encoding` | The encoding size in bytes of an instance; 0 if the assembler rejected it. |
+| Column         | TableGen source                                                          | Meaning                                                                                                                                            |
+| -------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`         | the record                                                               | LLVM's opcode name, the key that `opcodes` in the facts uses.                                                                                      |
+| `asm_string`   | `AsmString`                                                              | The GAS template (AT&T on x86) with `$name` placeholders; `emit` fills it via `mach::fill`.                                                        |
+| `outs`, `ins`  | `OutOperandList`, `InOperandList`                                        | Space-separated `kind:$name`: the register class (`GR64`, `FR32`, `GPR64sp`) or operand kind (`i64mem`, `i32imm`, `uimm12s8`) and the placeholder. |
+| `tied`         | `Constraints`                                                            | The input the first output is tied to (`$src1 = $dst`), or -1.                                                                                     |
+| `flags`        | `isCommutable`, `mayLoad`, `mayStore`, `hasSideEffects`, `isCodeGenOnly` | `mach::OpcodeFlags`.                                                                                                                               |
+| `defs`, `uses` | `Defs`, `Uses`                                                           | Implicitly written and read registers: `EFLAGS`/`NZCV`, `CL`, `RAX RDX`.                                                                           |
+| `predicates`   | `Predicates`                                                             | What else the opcode needs, minus `TruePredicate` (`NoNDD`, `HasCMOV`).                                                                            |
+| `assembles_to` | `llvm-mc --show-inst`                                                    | The opcode that the assembler picks for this text if another, as for a `CodeGenOnly` twin; empty otherwise.                                        |
+| `size`         | `llvm-mc --show-encoding`                                                | The encoding size in bytes of an instance; 0 if the assembler rejected it.                                                                         |
 
 `costs` holds a row of `mach::Cost` per opcode, in the order of `opcodes`, with one `{latency, µops, reciprocal throughput × 100}` per µarch of `archs`:
 
@@ -301,21 +301,21 @@ scripts/td2cpp.py --llvm-src <llvm-src> --target AArch64 -o include/mim/plug/arm
 
 `<backend>_isel.gen` writes two headers into `build/include/mim/plug/<backend>/`, which are never checked in:
 
-| Header | Array | Contents |
-| ------ | ----- | -------- |
-| `insn_table.h` | `facts` | A `mach::Facts` per instruction with any: `tied`, `commutes`, `keeps_flags`, keyed by the base of its axiom. |
-| | `fixed` | A `mach::Fixed` per entry of `operands`, `results`, and `clobbers`, with the register's hardware encoding. |
-| | `catalog`, `costs`, `archs`, `aliases` | The rows of the catalog that `opcodes` names, so the backend's library never compiles the whole catalog. |
-| | `opcodes` | A `mach::Opcodes` per entry of `opcodes`: base, form, and the four widths. |
-| `isel_rules.h` | `matchers`, `rewrites`, `roots`, `conversions`, … | The rules as matcher and builder functions and rows, see [Instruction Selection](#backend_isel). |
-| | `costs`, `conversion_costs` | A cost per rule and µarch, from `opcodes` and the catalog's `costs`. |
+| Header         | Array                                             | Contents                                                                                                     |
+| -------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `insn_table.h` | `facts`                                           | A `mach::Facts` per instruction with any: `tied`, `commutes`, `keeps_flags`, keyed by the base of its axiom. |
+|                | `fixed`                                           | A `mach::Fixed` per entry of `operands`, `results`, and `clobbers`, with the register's hardware encoding.   |
+|                | `catalog`, `costs`, `archs`, `aliases`            | The rows of the catalog that `opcodes` names, so the backend's library never compiles the whole catalog.     |
+|                | `opcodes`                                         | A `mach::Opcodes` per entry of `opcodes`: base, form, and the four widths.                                   |
+| `isel_rules.h` | `matchers`, `rewrites`, `roots`, `conversions`, … | The rules as matcher and builder functions and rows, see [Instruction Selection](#backend_isel).             |
+|                | `costs`, `conversion_costs`                       | A cost per rule and µarch, from `opcodes` and the catalog's `costs`.                                         |
 
 `include/mim/plug/x86/facts.h` wraps `facts` and `fixed` for `Target::constraint` and `untie`, and `arm` reads them in its `constraint` alike; `x86.emit` looks up the opcode of an instruction by its form and width (`mach::Emitter::opcodes`) and prints the catalog row's template.
 So the opcode in `opcodes` is both what isel pays for and what `emit` prints.
 
 ## Instruction Selection {#backend_isel}
 
-Instruction selection follows Buchwald & Zwinkau, *Instruction Selection by Graph Transformation* (CASES 2010): the program graph is covered by matches of rewrite rules, and the choice of cover is a PBQP.
+Instruction selection follows Buchwald & Zwinkau, _Instruction Selection by Graph Transformation_ (CASES 2010): the program graph is covered by matches of rewrite rules, and the choice of cover is a PBQP.
 MimIR generalizes the holes of a pattern from "a value in a register" to typed terms, which factors the grammar (Ebner et al., LCTES 2008).
 
 ### Rules
@@ -331,11 +331,11 @@ rule lea   (i: Bool) (a: mach.Addr i): a => x86.lea a;
 ```
 
 - The meta variables are the holes.
-  Each hole has a *want*, derived from its type and markers: a register (`Reg`, `FReg`), an address (`Base`, `Index`, `Addr`), a scaled index, an immediate (`reg_imm`, `reg_sh`, and `reg_mask` let a literal that fits become `Imm`, `Sh`, or `Mask`; `log2` takes a power of two as its logarithm), or a literal (`mach.lit`).
-  The type of the replacement is the rule's *non-terminal*.
+  Each hole has a _want_, derived from its type and markers: a register (`Reg`, `FReg`), an address (`Base`, `Index`, `Addr`), a scaled index, an immediate (`reg_imm`, `reg_sh`, and `reg_mask` let a literal that fits become `Imm`, `Sh`, or `Mask`; `log2` takes a power of two as its logarithm), or a literal (`mach.lit`).
+  The type of the replacement is the rule's _non-terminal_.
 - A pattern may cover several nodes: `rm` folds a load into an arithmetic instruction (`addq (%rdi), %rax`), and `mr` folds a load-operate-store into one instruction.
-  Inner nodes must be *sole*, i.e., have no user outside the match, and a covered memory operation must have nothing in between.
-- A rule whose pattern is a single hole is a *conversion* between non-terminals: `lea` makes a register of an address, `base` an address of a register, `mov` a register of a literal.
+  Inner nodes must be _sole_, i.e., have no user outside the match, and a covered memory operation must have nothing in between.
+- A rule whose pattern is a single hole is a _conversion_ between non-terminals: `lea` makes a register of an address, `base` an address of a register, `mov` a register of a literal.
   Isel chains them at compile time and prices each hole by the cheapest chain.
 - Families are instantiated at every operand size (`x86_isel.sizes`) or float format (`x86_isel.formats`) that the `refly.check`s of the instructions admit; a `when` guard decides what the types cannot, such as whether a conversion narrows or widens.
   A guard atom of the backend's plugin, such as `arm.disp`, makes its meta variables literals and stays in the table: isel builds it on the literals it matched and keeps the match only if the backend's normalizer yields `tt`.
@@ -345,15 +345,15 @@ rule lea   (i: Bool) (a: mach.Addr i): a => x86.lea a;
 At build time, `<backend>_isel.gen` (`mach::Gen`) reads these rules and emits one C++ matcher per distinct pattern, one builder per distinct replacement, and one table row per rule with its root axiom, non-terminal, and wants, and a row of its costs per µarch.
 It also checks the rule set for solvability and fails the build naming the offending rule:
 
-- *Atomic completeness*: every operation has a rule without inner nodes whose holes every non-terminal converts into, which is always a valid fallback cover.
-- *Total conversions*: every non-terminal converts to a register, and every hole type is reachable.
+- _Atomic completeness_: every operation has a rule without inner nodes whose holes every non-terminal converts into, which is always a valid fallback cover.
+- _Total conversions_: every non-terminal converts to a register, and every hole type is reachable.
 
 ### The PBQP
 
 `mach::ISel` builds one PBQP for the whole World:
 
 - Every operation with a matching rule is a node; Vars and literals are not.
-- A node's alternatives are one *root* alternative per rule rooted at it and one *inner* alternative per class of matches that cover it as an inner node.
+- A node's alternatives are one _root_ alternative per rule rooted at it and one _inner_ alternative per class of matches that cover it as an inner node.
   A rule's cost sits on its root alternative.
 - An edge from a user to an operand prices the conversion from the operand's chosen non-terminal to the user's want, ∞ if there is none; an inner alternative must agree with the match that covers it.
 - Conversions live on edges, so each user converts for itself: one shared address can fold into a load and be materialized by `lea` for a call.
@@ -383,9 +383,9 @@ e.g. `let (m, x) = mach.sched x86.add m (a, b)`.
 
 ### Closed Blocks
 
-`mach.close` turns the scheduled program into a form in the spirit of Appel's *Compiling with Continuations*, where no analysis needs to propagate values across jumps:
+`mach.close` turns the scheduled program into a form in the spirit of Appel's _Compiling with Continuations_, where no analysis needs to propagate values across jumps:
 
-- A *join*, a block that several jumps reach or a loop header, takes every value it uses but does not define as a parameter, and every jump to it passes them.
+- A _join_, a block that several jumps reach or a loop header, takes every value it uses but does not define as a parameter, and every jump to it passes them.
 - Every other block (a branch target, a return continuation, a split-off segment) has a single predecessor and stays nested in it, so its live-in values come from the end of that one block.
 - A return continuation with live-ins forwards its parameters and live-ins to a closed block, so a value's life, and with it the restriction to registers that survive the call, ends at the call.
 - A join's tuple parameters are split into values, and its parameters are sorted by register class, the `mem.M` first.
@@ -394,13 +394,13 @@ e.g. `let (m, x) = mach.sched x86.add m (a, b)`.
 
 ### Functions
 
-The backend phases work per *function*: a closed `Cn` with a body, with or without a return continuation.
+The backend phases work per _function_: a closed `Cn` with a body, with or without a return continuation.
 
 - A block that can still return refers to its function's return continuation, so it stays nested in its function; only a block that never returns, e.g. one that ends in `exit`, may be closed and thus a function of its own, like a `[[noreturn]]` function in C.
 - `mach::FunPhase` visits the functions bottom-up, each before the functions that call or jump to it, in reverse [`Nest::pre_order`](@ref mim::Nest::pre_order); `mach::AsmEmit` emits them in the same order.
   Each visit builds a new version of the function in the old World, and the rewrite into the new World puts it in place of the function everywhere.
 - A jump to another function or to a bodyless `Cn` passes its arguments like a call, drops the frame, and jumps to the symbol.
-- A function that is neither external nor recursive and is only ever called or jumped to is *known*: it has no ABI but a convention of its own (`mach::Conv`).
+- A function that is neither external nor recursive and is only ever called or jumped to is _known_: it has no ABI but a convention of its own (`mach::Conv`).
   Its parameters arrive where it computes on them, in caller-saved registers, and a call of it clobbers only the registers it actually writes (interprocedural register allocation).
   Its callers, handled after it, pass its arguments in those registers and keep values across a call of it in any register outside its clobber set.
   The emitter reads the parameter registers back from the callee's `mach.in`s, so nothing but the IR crosses from register allocation to emission.
@@ -425,14 +425,14 @@ A block parameter is defined at the block's entry and a jump uses its arguments,
 
 ### Spilling
 
-The first step of `mach.regalloc` (or `mach.spilling` alone, which assumes the ABI at every call) implements Braun & Hack, *Register Spilling and Live-Range Splitting for SSA-Form Programs* (CC 2009), once per register class, starting with the flags:
+The first step of `mach.regalloc` (or `mach.spilling` alone, which assumes the ABI at every call) implements Braun & Hack, _Register Spilling and Live-Range Splitting for SSA-Form Programs_ (CC 2009), once per register class, starting with the flags:
 
 - Next-use distances, summarized per block along the Nest with a large penalty across a loop exit, decide which values to evict.
 - A nested block starts with what its one predecessor holds in registers.
   At a join, the parameters that all jumps seen so far pass in registers come first, then those that some do; at a loop header, the values used in the loop.
 - Per instruction, missing operands are reloaded and values are evicted until the operands, the results, and the fixed-register copies of the instruction fit into `k`.
 - A call keeps only as many values in registers across it as its callee leaves alone: the callee-saved registers for an ABI call, everything outside the clobber set for a call of a function with a convention of its own.
-- A spilled block parameter becomes a *memory φ* of type `mach.Spill T`.
+- A spilled block parameter becomes a _memory φ_ of type `mach.Spill T`.
 - `mach.spill` and `mach.reload` are pure instructions on the chain; a closed instruction is recomputed instead of reloaded.
 - The flags are a class with one register, which the spiller handles first and recomputes instead of reloading; see [Flags](#backend_flags).
 - A reload is a new version of the value within its block, and a jump passes the current one, so no SSA reconstruction is needed; only a block that gets a memory φ is rebuilt.
@@ -449,7 +449,7 @@ There is no copy instruction: a live-range split is a jump, and a jump is a para
 
 ### Coloring
 
-The last step builds one PBQP per function and register class, following Buchwald, Zwinkau, Bersch, *SSA-based Register Allocation with PBQP* (CC 2011):
+The last step builds one PBQP per function and register class, following Buchwald, Zwinkau, Bersch, _SSA-based Register Allocation with PBQP_ (CC 2011):
 
 - Each value is a node with one option per register; reserved registers (`rsp`, `x16`–`x18`, `x29`, `x30`) cost ∞, callee-saved ones a little.
 - Interfering values get ∞ on the diagonal, a two-address result and its tied operand ∞ off it.
@@ -481,6 +481,7 @@ The condition flags (`EFLAGS` on x86, `NZCV` on AArch64) are a value like any ot
   ```
 
   AArch64 has `arm.cmp`/`arm.fcmp` as setters and `arm.cc`, `arm.csel`, and `arm.fcsel` as readers.
+
 - The condition code is a subtag of the reader, so `x86.cc.l (x86.cmp (a, b))` is `a < b`; `x86.cmovcc`'s normalizer fuses `cmovcc.ne (test (c, c), x, y)` of a condition `c = cc.l f` into `cmovcc.l (f, x, y)`.
 - An instruction that merely clobbers the flags does not say so in its type; its one fact is `Constraint::clobbers_flags`, the negation of `keeps_flags`, which `gen` derives from the catalog's `Defs` (see [Machine Facts](#backend_facts)).
 - A setter and reader that always come together are one instruction whose flags never surface: x86's `fcmp` is `ucomiss`+`setcc` and yields a `Bool`, and `fsel` is `test`+`jcc`+`movaps`.
@@ -527,19 +528,19 @@ The condition flags (`EFLAGS` on x86, `NZCV` on AArch64) are a value like any ot
 
 ## x86-64 and AArch64 Compared {#backend_compare}
 
-| | `x86` | `arm` |
-| - | ----- | ----- |
-| ABI | System V | AAPCS64; Mach-O syntax on Apple hosts |
-| Assembly | GAS, AT&T syntax | GAS |
-| Registers | 15 general-purpose (`rsp` reserved), 16 XMM, all caller-saved | 26 general-purpose (`x16`–`x18`, `x29`, `x30` reserved), `d0`–`d30` (`d31` reserved) |
-| Operand form | two-address, so the constraint step ties results | three-address, so no constraints |
-| Immediates | chosen by isel per use (`Imm`, `x86.mov`) | chosen by isel per use (`Imm`, `arm.mov` as `movz`/`movn`/`movk`) |
-| Address modes | `Base`/`Index` non-terminals, folded loads (`rm`, `mr`) | `[xN]` and `[sp, #off]` only |
-| Fixed registers | `div`/`idiv` (`rax`, `rdx`), shift counts (`cl`) | none |
-| Conditions | `cmp`/`test` + `setcc`/`jcc`/`cmovcc` | `cmp`/`fcmp` + `cset`/`b.cc`/`csel`/`fcsel` |
+|                 | `x86`                                                         | `arm`                                                                                |
+| --------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| ABI             | System V                                                      | AAPCS64; Mach-O syntax on Apple hosts                                                |
+| Assembly        | GAS, AT&T syntax                                              | GAS                                                                                  |
+| Registers       | 15 general-purpose (`rsp` reserved), 16 XMM, all caller-saved | 26 general-purpose (`x16`–`x18`, `x29`, `x30` reserved), `d0`–`d30` (`d31` reserved) |
+| Operand form    | two-address, so the constraint step ties results              | three-address, so no constraints                                                     |
+| Immediates      | chosen by isel per use (`Imm`, `x86.mov`)                     | chosen by isel per use (`Imm`, `arm.mov` as `movz`/`movn`/`movk`)                    |
+| Address modes   | `Base`/`Index` non-terminals, folded loads (`rm`, `mr`)       | `[xN]` and `[sp, #off]` only                                                         |
+| Fixed registers | `div`/`idiv` (`rax`, `rdx`), shift counts (`cl`)              | none                                                                                 |
+| Conditions      | `cmp`/`test` + `setcc`/`jcc`/`cmovcc`                         | `cmp`/`fcmp` + `cset`/`b.cc`/`csel`/`fcsel`                                          |
 
 Both support integers up to 64 bits and `f32`/`f64` floats.
-Vectors, aggregates, `math.is_finite`, more than six (x86) or eight (AArch64) call arguments, and indirect calls are not supported yet; see the *Known gaps* in each backend's `AGENTS.md`.
+Vectors, aggregates, `math.is_finite`, more than six (x86) or eight (AArch64) call arguments, and indirect calls are not supported yet; see the _Known gaps_ in each backend's `AGENTS.md`.
 
 ## Testing and Debugging {#backend_testing}
 
@@ -553,9 +554,17 @@ Vectors, aggregates, `math.is_finite`, more than six (x86) or eight (AArch64) ca
 
 ## References {#backend_refs}
 
-- Buchwald, Zwinkau: *Instruction Selection by Graph Transformation*, CASES 2010.
-- Ebner, Brandner, Scholz, Krall, Wiedermann, Kadlec: *Generalized Instruction Selection using SSA-Graphs*, LCTES 2008.
-- Braun, Hack: *Register Spilling and Live-Range Splitting for SSA-Form Programs*, CC 2009.
-- Buchwald, Zwinkau, Bersch: *SSA-based Register Allocation with PBQP*, CC 2011.
-- Braun, Buchwald, Hack, Leißa, Mallon, Zwinkau: *Simple and Efficient Construction of Static Single Assignment Form*, CC 2013.
-- Hack: *Register Allocation for Programs in SSA Form*, PhD thesis, 2007.
+- Buchwald, Zwinkau: _Instruction Selection by Graph Transformation_, CASES 2010.
+- Ebner, Brandner, Scholz, Krall, Wiedermann, Kadlec: _Generalized Instruction Selection using SSA-Graphs_, LCTES 2008.
+- Braun, Hack: _Register Spilling and Live-Range Splitting for SSA-Form Programs_, CC 2009.
+- Buchwald, Zwinkau, Bersch: _SSA-based Register Allocation with PBQP_, CC 2011.
+- Braun, Buchwald, Hack, Leißa, Mallon, Zwinkau: _Simple and Efficient Construction of Static Single Assignment Form_, CC 2013.
+- Hack: _Register Allocation for Programs in SSA Form_, PhD thesis, 2007.
+
+<div class="section_buttons">
+
+| Previous              |                           Next |
+| :-------------------- | -----------------------------: |
+| [Phases](@ref phases) | [Python Bindings](@ref python) |
+
+</div>

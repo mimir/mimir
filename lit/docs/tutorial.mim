@@ -295,6 +295,7 @@ extern fun fact (n: I32): I32 =
             end;
         use core.ops.s.w;
     end;
+extern let pick_i32 = pick_fun I32; // exports an instance of a polymorphic function
 /// In order to compile to LLVM you have to load the [ll](@ref ll) plugin (implies loading the [opt](@ref opt) plugin):
 ///
 /// ```sh

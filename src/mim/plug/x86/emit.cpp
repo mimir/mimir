@@ -65,8 +65,8 @@ std::string kreg(size_t r) { return std::format("%k{}", r); }
 bool is_alu(flags_t id) {
     return id == Annex::Base<add> || id == Annex::Base<sub> || id == Annex::Base<and_> || id == Annex::Base<or_>
         || id == Annex::Base<xor_> || id == Annex::Base<imul> || id == Annex::Base<fadd> || id == Annex::Base<fsub>
-        || id == Annex::Base<fmul> || id == Annex::Base<fdiv> || id == Annex::Base<funpckl>
-        || id == Annex::Base<fmovlh>;
+        || id == Annex::Base<fmul> || id == Annex::Base<fdiv> || id == Annex::Base<fmin> || id == Annex::Base<fmax>
+        || id == Annex::Base<funpckl> || id == Annex::Base<fmovlh>;
 }
 
 /// An operand of an Opcode's asm template: a register or the text of an immediate, address, label, or condition.
@@ -171,7 +171,6 @@ private:
         }
         if (!free) save(r, 0, true);
     }
-    size_t saves(const App* insn) const final;
     /// A realigned frame borrows `rax` to load an argument into another class.
     size_t saves() const final {
         auto other = std::ranges::any_of(stack_args(), [](const auto& a) { return std::get<0>(a).cls != Target::Gpr; });
@@ -208,11 +207,7 @@ private:
         line("testb {}, {}", n, n);
         line("{} {}", unless ? "je" : "jne", label);
     }
-    void call_insn(std::string_view sym, std::optional<std::array<size_t, Target::Num_Classes>> num_args) final {
-        // A variadic callee reads the number of vector registers used from `al`.
-        if (num_args) line("movl ${}, %eax", (*num_args)[Target::Vec]);
-        line("call {}", sym);
-    }
+    void call_insn(std::string_view sym) final { line("call {}", sym); }
     void prologue(std::ostream& os) final;
     void leave() final;
     /// Code that only knows the ABI may run legacy SSE, which stalls or depends on dirty upper halves.
@@ -339,11 +334,13 @@ void Emitter::mov_imm(Reg dst, const Def* lit) {
     auto l = *Lit::isa<u64>(lit);
     if (dst.cls == Target::Vec) {
         if (w != 32 && w != 64) lit->blame("{} backend: `math.F` of {} bits is not supported", backend(), w).bail();
+        if (l == 0) return vconst(dst.num, lit);
         return print(opcode(Annex::Base<fmov>, "rm", w), {dst.num, pool({l, w == 64 ? 0 : l})});
     }
     // `xorl` clobbers the flags, so only use it while none are pending.
     if (l == 0 && flags_clobbered()) return print(opcode(Annex::Base<xor_>, "rr", 32), {dst.num, dst.num, dst.num});
-    if (w < 64) return print(opcode(Annex::Base<mov>, "ri", 32), {dst.num, std::format("${}", l)});
+    // A 32-bit `mov` zero-extends, which is shorter than a 64-bit one.
+    if (w < 64 || l <= UINT32_MAX) return print(opcode(Annex::Base<mov>, "ri", 32), {dst.num, std::format("${}", l)});
     auto s = std::bit_cast<int64_t>(l);
     print(opcode(Annex::Base<mov>, s < INT32_MIN || s > INT32_MAX ? "ri64" : "ri", 64),
           {dst.num, std::format("${}", s)});
@@ -374,13 +371,29 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto [a, b]      = x->projs<2>();
         auto w           = width(a->type());
         auto [ext, div_] = opcodes<2>(id, "rr", w);
-        assert(use_reg(a) == encoding(reg::rax));
-        auto rdx = encoding(reg::rdx);
+        auto rax         = encoding(reg::rax);
+        auto rdx         = encoding(reg::rdx);
+        assert(use_reg(a) == rax);
+        // Like LLVM, divide operands that both fit 32 bits by the much faster `divl`; then `rdx` is zero already.
+        auto done = std::string();
+        if (w == 64) {
+            auto [mov_, or_, shr_, jcc, div32, jmp_] = opcodes<6>(Annex::Base<div>, "rr32", w);
+            auto slow                                = local("div");
+            done                                     = local("div");
+            print(*mov_, {rdx, rax});
+            print(*or_, {rdx, rdx, use_reg(b)});
+            print(*shr_, {rdx, rdx, "$32"s});
+            print(*jcc, {slow, "ne"s});
+            print(*div32, {use_reg(b)});
+            print(*jmp_, {done});
+            label_here(slow);
+        }
         if (id == Annex::Base<div>)
             print(*ext, {rdx, rdx, rdx});
         else
             print(*ext, {});
         print(*div_, {use_reg(b)});
+        if (!done.empty()) label_here(done);
     };
     auto extend = [&]() {
         auto ws = width(x->type());
@@ -515,7 +528,11 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         binary();
     else if (id == Annex::Base<div> || id == Annex::Base<idiv>)
         divide();
-    else if (id == Annex::Base<shl> || id == Annex::Base<shr> || id == Annex::Base<sar>)
+    else if (id == Annex::Base<wmul> || id == Annex::Base<iwmul>) {
+        auto [a, b] = x->projs<2>();
+        assert(use_reg(a) == encoding(reg::rax));
+        print(opcode(id, "rr", width(a->type())), {use_reg(b)});
+    } else if (id == Annex::Base<shl> || id == Annex::Base<shr> || id == Annex::Base<sar>)
         shift();
     else if (id == Annex::Base<movzx> || id == Annex::Base<movsx>)
         extend();
@@ -529,7 +546,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         if (w <= 32 || rs != rd) print(opcode(id, "rr", w), {rd, rs});
     } else if (id == Annex::Base<lea>) {
         print(opcode(id, "rm", 64), {def_reg(res), addr(x)});
-    } else if (id == Annex::Base<inc> || id == Annex::Base<dec>) {
+    } else if (id == Annex::Base<inc> || id == Annex::Base<dec> || id == Annex::Base<neg>) {
         auto dst = def_reg(res);
         assert(use_reg(x) == dst);
         print(opcode(id, "rr", width(res->type())), {dst, dst});
@@ -556,33 +573,14 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
                                   : std::format("({},{})", ra, name(use_reg(b), 64));
         print(opcode(id, "rm", w), {def_reg(res), src});
     } else if (id == Annex::Base<trunc>) {
-        auto w    = width(res->type());
-        auto rs   = use_reg(x);
-        auto rd   = def_reg(res);
-        auto n    = *Idx::isa_lit(res->type());
-        auto full = 1_n << w;
-        if (!fe::has_single_bit(n)) {
-            auto wx                            = width(x->type());
-            auto [ext, zero, mov_, div_, copy] = opcodes<5>(id, "rem", wx);
-            auto [rax, rcx, rdx]               = std::tuple(encoding(reg::rax), encoding(reg::rcx), encoding(reg::rdx));
-            // Nothing reserves rax, rcx, and rdx for the division, so save them around it.
-            auto kept = fe::Vector<size_t>();
-            for (auto r : {rax, rcx, rdx})
-                if (r != rd) kept.emplace_back(r);
-            for (size_t i = 0; i != kept.size(); ++i)
-                save(kept[i], i);
-            print(*ext, {rax, rs});
-            print(*zero, {rdx, rdx, rdx});
-            print(*mov_, {rcx, std::format("${}", n)});
-            print(*div_, {rcx});
-            if (rd != rdx) print(*copy, {rd, rdx});
-            for (size_t i = 0; i != kept.size(); ++i)
-                save(kept[i], i, true);
-        } else {
-            auto [copy, mask] = opcodes<2>(id, "rr", w);
-            if (rs != rd) print(*copy, {rd, rs});
-            if (n != full) print(*mask, {rd, rd, std::format("${}", n - 1)});
-        }
+        auto w            = width(res->type());
+        auto rs           = use_reg(x);
+        auto rd           = def_reg(res);
+        auto n            = *Idx::isa_lit(res->type());
+        auto full         = 1_n << w;
+        auto [copy, mask] = opcodes<2>(id, "rr", w);
+        if (rs != rd) print(*copy, {rd, rs});
+        if (fe::has_single_bit(n) && n != full) print(*mask, {rd, rd, std::format("${}", n - 1)});
     } else if (id == Annex::Base<cmp> || id == Annex::Base<test>) {
         auto [a, b] = x->projs<2>();
         auto w      = width(a->type());
@@ -590,6 +588,13 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         print(opcode(id, "rr", w), {use_reg(a), use_reg(b)});
     } else if (id == Annex::Base<cc>) {
         print(opcode(id, "rr", 8), {def_reg(res), std::string(ccs[axm->sub()])});
+    } else if (id == Annex::Base<adc>) {
+        auto [_, a, b] = x->projs<3>();
+        auto w         = width(res->type());
+        auto dst       = def_reg(res);
+        assert(use_reg(a) == dst);
+        if (Lit::isa(b)) return print(opcode(id, "ri", w), {dst, dst, imm(b, w)});
+        print(opcode(id, "rr", w), {dst, dst, use_reg(b)});
     } else if (id == Annex::Base<cmovcc>) {
         auto [_, a, b] = x->projs<3>();
         auto w         = width(res->type());
@@ -695,6 +700,13 @@ void Emitter::step(const App* app) {
         if (mach::is_vinsn(insn::opcodes, id))
             return print(opcode(id, "rm", a->type()), {dst, tied(id, a, dst), addr(p)});
         return print(opcode(id, "rm", w), {dst, tied(id, a, dst), addr(p)});
+    }
+
+    if (Axm::isa<rrm>(app)) {
+        auto [_, c, a, p] = app->args<4>();
+        auto dst          = def_reg(app->proj(2, 1));
+        auto id           = x86::op(app);
+        return print(opcode(id, "rm", c->type()), {dst, tied(id, c, dst), use_reg(a), addr(p)});
     }
 
     if (Axm::isa<rm1>(app)) {
@@ -813,14 +825,6 @@ void Emitter::load_arg(Reg dst, const Def* type, size_t i) {
     line("movq {}, {}", slot(num_slots()), name(r, 64));
     load_from(dst, type, std::format("{}({})", off, name(r, 64)));
     if (!gpr) save(r, 0, true);
-}
-
-// A `trunc` to a size that is no power of two divides in `rax`, `rcx`, and `rdx`.
-size_t Emitter::saves(const App* insn) const {
-    if (!Axm::isa<mach::sched>(insn)) return 0;
-    auto axm = std::get<0>(Axm::get(Target::sched_insn(insn)));
-    auto n   = Idx::isa_lit(Target::sched_res(insn)->type());
-    return axm && axm->base() == Annex::Base<trunc> && n && !fe::has_single_bit(*n) ? 3 : 0;
 }
 
 // The return address and the pushed registers count towards the 16-byte alignment of `rsp` at a call.

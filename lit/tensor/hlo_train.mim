@@ -3,6 +3,9 @@
 // RUN: %mim -p opt %s -p ll
 // RUN: clang++ -std=c++23 %S/hlo_train_aux.cpp %{s:stem}.ll -o %t -Wno-override-module
 // RUN: %t
+// RUN: %if x86_64-linux %{ %mim -p opt %s -p x86 -X x86:o=%t.s %}
+// RUN: %if x86_64-linux %{ clang++ -std=c++23 %S/hlo_train_aux.cpp %t.s -o %t.x86 %}
+// RUN: %if x86_64-linux %{ %t.x86 %}
 
 // Executable training step (forward + backward) of a one-layer MLP, lowered all the way to LLVM and
 // checked against a plain C++ reference in hlo_train_aux.cpp. It exercises the full backward-pass op set

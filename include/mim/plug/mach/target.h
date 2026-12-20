@@ -340,6 +340,8 @@ public:
     }
     /// The widest vector that a register of class `Vec` holds, in bits; 0 if it only holds a single float.
     virtual u64 vec_bits() const { return 0; }
+    /// How many instructions after a use of a rematerialized instruction a further use shares its copy.
+    virtual size_t remat_reuse() const { return 3; }
     /// Does the Target compare vectors of floats into a `mach.Pred` and select `mach.pzip`, `mach.pmap`, and
     /// `mach.pbits`?
     virtual bool has_preds() const { return false; }
@@ -350,13 +352,21 @@ public:
     /// Does the Target saturate the core.wrap @p id on vectors of @p bits-bit integers, signed if @p sign, in one
     /// instruction? `mach.legalize` expands the others.
     virtual bool has_sat(core::sat /*id*/, bool /*sign*/, u64 /*bits*/) const { return false; }
+    /// Does its division trap on a zero divisor or the lowest value divided by `-1`, both of which core.div makes ⊥?
+    virtual bool traps_div() const { return true; }
+    /// Does the Target select the `math.extrema` @p id in @p mode natively, so `mach.libcall` leaves it?
+    /// A null @p mode is no literal, so only a Target that has the instruction in every mode can select it.
+    virtual bool has_extrema(math::extrema /*id*/, std::optional<math::Mode> /*mode*/) const { return false; }
+    /// Does an address scale its index by @p c at no cost, see mach::Rescale?
+    virtual bool scales(u64 /*c*/) const { return false; }
     /// Does the encoding that the Target picks for the two-address instruction with the axiom base @p base need no tie?
     virtual bool untied(flags_t /*base*/) const { return false; }
     /// Does a value of @p type live in one register of class `Vec`: `math.F pe`, `«n; math.F pe»` or a vector of
     /// integers (has_ivecs()) of 128 bits up to vec_bits(), or a `mach.Pred w n` of as many bits for `w ≠ 1`?
+    /// A predicate of one lane is a scalar, like `math.F pe`.
     bool is_vec(const Def* type) const {
         auto fits = [this](u64 bits) { return bits >= 128 && bits <= vec_bits() && std::has_single_bit(bits); };
-        if (auto p = isa_pred(type)) return p->first != 1 && fits(u64(p->first * p->second));
+        if (auto p = isa_pred(type)) return p->first != 1 && (p->second == 1 || fits(u64(p->first * p->second)));
         if (is_ilanes(type)) return has_ivecs() && fits(vec_width(type));
         auto w = math::isa_f(lane(type));
         if (!w) return false;
@@ -431,10 +441,10 @@ public:
         return is_flanes(res->type()) || is_ilanes(res->type()) ? res : res->proj(res->num_projs(), j);
     }
     /// @p insn continuing @p m with @p ops instead of its operands.
-    static const App* rebuild(const App* insn, const Def* m, const DefVec& ops) {
+    static const App* rebuild(const App* insn, const Def* m, Defs ops) {
         auto& w = insn->world();
         if (Axm::isa<sched>(insn)) return w.app(w.app(insn->callee()->as<App>()->callee(), m), ops)->as<App>();
-        auto args = ops;
+        auto args = DefVec(std::from_range, ops);
         args[0]   = m;
         return w.app(insn->callee(), args)->as<App>();
     }

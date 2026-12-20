@@ -1,5 +1,6 @@
 #include "mim/plug/mach/isel.h"
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <print>
@@ -210,6 +211,13 @@ void ISel::match(const Def* def, Alts& alts) {
 }
 
 const App* ISel::sole(const Def* parent, const Def* def) const {
+    if (auto ex = parent->isa<Extract>()) {
+        auto [tuple, index] = unfuse(ex);
+        auto in_tuple       = tuple == ex->tuple() && Lit::isa(tuple->arity()) && uses(tuple) == 1
+                                ? std::ranges::count(tuple->projs(), def)
+                                : 0;
+        return (index == def) + in_tuple == 1 && uses(def) == 1 ? def->isa<App>() : nullptr;
+    }
     auto app = parent->isa<App>();
     if (!app || !root_of(app) || uses(app->arg()) != 1) return nullptr;
     if (std::ranges::count(app->arg()->projs(), def) != 1) return nullptr;
@@ -218,15 +226,18 @@ const App* ISel::sole(const Def* parent, const Def* def) const {
 }
 
 bool ISel::holds(const Alt& alt) {
-    // The replacement sits at the inner node whose memory it replaces, so the root's holes must be available there.
-    if (!alt.rule->maps) return true;
-    auto ld = alt.covers[alt.rule->maps - 1].def->as<App>();
+    // The replacement sits at the inner node whose memory it replaces, so all other nodes' holes must be there.
+    auto maps = alt.rule->maps;
+    if (!maps) return true;
+    auto ld = alt.covers[maps - 1].def->as<App>();
     auto bb = chain(ld->arg(2, 0));
     if (!bb) return false;
     // `done` is shared, since a Def that does not reach `ld` never will.
     auto done = DefSet();
-    for (const auto& d : alt.demands)
-        if (!d.inner && (!d.def->in_scope(bb) || depends(d.def, ld, done))) return false;
+    for (size_t o = 0; o <= alt.covers.size(); ++o)
+        if (o != maps)
+            for (const auto& d : o == 0 ? alt.demands : alt.covers[o - 1].demands)
+                if (!d.inner && (!d.def->in_scope(bb) || depends(d.def, ld, done))) return false;
     return true;
 }
 
@@ -274,15 +285,19 @@ bool ISel::analyze() {
 
     // Each inner node of a match becomes an alternative of the node it covers; equal ones are one class.
     // A cover's operands follow it in preorder, so their classes are known before its own.
-    auto resolve = [](const Alt& alt, fe::Vector<Demand>& demands) {
+    auto resolve = [](const Alt& alt, fe::Span<Demand> demands) {
         for (auto& d : demands)
             if (d.inner) d.inner = alt.covers[d.inner - 1].inner;
     };
+    auto throughs = DefSet();
     for (auto def : nodes)
         for (auto& alt : alts_[def]) {
             for (size_t j = alt.covers.size(); j-- != 0;) {
                 auto& cover = alt.covers[j];
-                if (cover.through) continue;
+                if (cover.through) {
+                    throughs.emplace(cover.def);
+                    continue;
+                }
                 resolve(alt, cover.demands);
                 auto& inner = alts_.at(cover.def);
                 auto same   = [&](const Alt& a) { return !a.rule && std::ranges::equal(a.demands, cover.demands); };
@@ -309,6 +324,11 @@ bool ISel::analyze() {
         if (!alts_.contains(def) && !node_args.contains(def) && key(def) == def)
             for (auto op : def->ops())
                 if (op && alts_.contains(key(op))) escapes.emplace(key(op));
+    // Every alternative of a user that needs the node's value is infinitely far from its dead one.
+    for (auto def : throughs) {
+        if (escapes.contains(def) || mem_valued(def)) continue;
+        if (auto i = alts_.find(def); i != alts_.end()) i->second.emplace_back().dead = true;
+    }
 
     auto graph = pbqp::Graph();
     auto ids   = DefMap<pbqp::NodeId>();
@@ -367,6 +387,18 @@ bool ISel::analyze() {
     if (pbqp::evaluate(graph, fallback).is_inf()) fe::throwf("the atomic rules must cover the program");
 #endif
     auto sol = pbqp::solve(graph);
+    // RN is a heuristic that a dead alternative can mislead, so the cover without dead alternatives competes.
+    auto deads = false;
+    for (auto def : nodes)
+        if (alts_[def].back().dead) {
+            auto view    = graph.node_costs(ids[def]);
+            auto costs   = pbqp::Costs(view.begin(), view.end());
+            costs.back() = Inf;
+            graph.set_node_costs(ids[def], costs);
+            deads = true;
+        }
+    if (deads)
+        if (auto live = pbqp::solve(graph); live.cost < sol.cost) sol = std::move(live);
     log().d("{} isel: {} nodes, {} edges, cost {}", target_.name(), graph.num_nodes(), graph.num_edges(),
             sol.cost.value());
     // RN is a heuristic, but the atomic rules always remain a valid cover.
@@ -379,7 +411,8 @@ bool ISel::analyze() {
         pbqp::write_dot(os, graph, picked);
     }
     for (auto def : nodes) {
-        auto c        = picked[ids[def]];
+        // Should a dead node be reached after all, its atomic rule builds it.
+        auto c        = alts_[def][picked[ids[def]]].dead ? fallback[ids[def]] : picked[ids[def]];
         choices_[def] = c;
         for (const auto& cover : alts_[def][c].covers)
             if (!cover.through) roots_[cover.def] = def;

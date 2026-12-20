@@ -15,7 +15,7 @@ use core.ops.u.w;
 extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
     let x = core.bit2.xor 0 (argc, 5I32);
     let p = x * 7I32;
-    return (m, core.conv.u i32 (core.icmp.ul (x, p)) + p);
+    return (m, core.conv.u 0 i32 (core.icmp.ul (x, p)) + p);
 
 // CHECK: imull $7, {{%[a-z0-9]+}}, {{%[a-z0-9]+}}
 // CHECK-NOT: imull $7, {{%[a-z0-9]+}}{{$}}

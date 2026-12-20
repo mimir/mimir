@@ -12,12 +12,12 @@ namespace {
 
 bool is_mem(const Def* type) { return Axm::isa<core::M>(type); }
 
-bool has(const std::vector<Abi::Pass>& passes, Abi::Pass::Kind kind) {
+bool has(fe::View<Abi::Pass> passes, Abi::Pass::Kind kind) {
     return std::ranges::any_of(passes, [kind](const Abi::Pass& p) { return p.kind == kind; });
 }
 
 /// Does a large result of the continuation among @p passes go through a pointer that the caller passes first?
-bool has_sret(const std::vector<Abi::Pass>& passes) {
+bool has_sret(fe::View<Abi::Pass> passes) {
     return std::ranges::any_of(
         passes, [](const Abi::Pass& p) { return p.kind == Abi::Pass::Ret && has(p.ret, Abi::Pass::Sret); });
 }
@@ -115,7 +115,7 @@ const std::vector<Abi::Pass>* Abi::plan(Lam* lam) {
     return plans_.emplace(lam, std::move(res)).first->second.get();
 }
 
-DefVec Abi::lower(const std::vector<Pass>& passes) {
+DefVec Abi::lower(fe::View<Pass> passes) {
     auto& w  = new_world();
     auto res = DefVec();
     for (const auto& p : passes) {
@@ -189,7 +189,7 @@ DefVec Abi::ret_args(const Pass& ret, Defs vals, const Def* sret) {
     return res;
 }
 
-Lam* Abi::unwrap(const std::vector<Pass>& passes, const Def* old_k, const Def* k, const Def* sret) {
+Lam* Abi::unwrap(fe::View<Pass> passes, const Def* old_k, const Def* k, const Def* sret) {
     auto& w    = new_world();
     auto types = lower(passes);
     auto kw    = w.mut_con(types);

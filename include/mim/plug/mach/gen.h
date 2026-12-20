@@ -164,7 +164,7 @@ private:
     Annexes annexes_;
     std::vector<Facts> facts_; ///< Sorted by base.
     std::vector<Fixed> fixed_;
-    std::vector<OpcodeRow> opcodes_; ///< Sorted by base.
+    fe::Vector<OpcodeRow> opcodes_; ///< Sorted by base.
     std::array<std::array<std::string, 4>, 3> copies_;
 };
 
