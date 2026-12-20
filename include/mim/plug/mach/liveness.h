@@ -200,9 +200,18 @@ inline size_t num_stack(fe::View<ArgLoc> locs) {
         if (loc.stack) n = std::max(n, *loc.stack + loc.words);
     return n;
 }
-/// Each of the Target::num_values of @p arg but the memory with its return register; @p arg is a return's argument or a
+/// The ArgLoc of each of the values of type @p dom that a return passes: the result registers of its class in order,
+/// then the stack slots below the arguments; none for the memory.
+fe::Vector<ArgLoc> res_locs(const Target& target, const Def* dom);
+/// The stack slots that the results of a call of @p callee take, below its stack arguments.
+inline size_t res_slots(const Target& target, const Lam* callee) {
+    return callee->ret_pi() ? num_stack(res_locs(target, callee->ret_dom())) : 0;
+}
+/// Each of the Target::num_values of @p arg but the memory with its res_locs(); @p arg is a return's argument or a
 /// return continuation's Var.
-fe::Vector<std::pair<const Def*, size_t>> ret_locs(const Target& target, const Def* arg);
+/// A function of the C ABI (@p c) returns only in the Target::num_c_ret_regs, which come first, so @p c only decides
+/// whether more values are an error.
+fe::Vector<std::pair<const Def*, ArgLoc>> ret_locs(const Target& target, const Def* arg, bool c);
 
 /// The convention of a known() function: its param_locs() and the registers a call of it clobbers, all caller-saved.
 struct Conv {

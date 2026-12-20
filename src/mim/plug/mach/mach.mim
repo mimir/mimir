@@ -177,6 +177,20 @@ axm put: {T: *} → Nat → [mem.M 0, T] → mem.M 0;
 ///
 axm argp: [i: Nat] → mem.M 0 → [mem.M 0, I64];
 ///
+/// ### put_res
+///
+/// `put_res s (m, x)` stores `x` as the result in the `s`-th stack slot of the return, which passes `⊥` in its place.
+/// The results beyond the result registers take the stack slots below the arguments, so a function writes them into the incoming area of its caller.
+///
+axm put_res: {T: *} → Nat → [mem.M 0, T] → mem.M 0;
+///
+/// ### get_res
+///
+/// `get_res s` loads the result in the `s`-th stack slot of the call that the block returns from.
+/// `mach.spilling` puts it in place of such a parameter at the entry of the return continuation, before the next call overwrites the slot.
+///
+axm get_res: {T: *} → Nat → T;
+///
 /// ## Floating-Point Formats
 ///
 /// A backend supports `math.f32` and `math.f64` only; its float instructions check the format in their codomain.

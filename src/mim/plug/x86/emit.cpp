@@ -171,31 +171,50 @@ private:
         }
         if (!free) save(r, 0, true);
     }
-    /// A realigned frame borrows `rax` to load an argument into another class.
+    /// A realigned frame borrows `rax` to load an argument into another class, and a register to reach the incoming
+    /// slots of its results.
     size_t saves() const final {
         auto other = std::ranges::any_of(stack_args(), [](const auto& a) { return std::get<0>(a).cls != Target::Gpr; });
-        return borrows() || (realigns() && other) ? 1 : 0;
+        return borrows() || (realigns() && (other || num_res() != 0)) ? 1 : 0;
     }
-    /// Stores @p src, a value of @p type, at @p off bytes above `rsp`, which is @p aligned to a vector's size.
-    void put(Src src, const Def* type, s64 off, bool aligned = true);
+    /// Stores @p src, a value of @p type, at @p off bytes above @p base, which is @p aligned to a vector's size.
+    void put(Src src, const Def* type, s64 off, bool aligned = true, std::string_view base = "%rsp");
     void spill(Src src, const Def* type, size_t i) final { put(src, type, slot_off(i)); }
     void reload(Reg dst, const Def* type, size_t i) final;
     void load_arg(Reg dst, const Def* type, size_t i) final;
     void store_arg(Src src, const Def* type, size_t i) final { put(src, type, s64(8 * i), false); }
+    void load_res(Reg dst, const Def* type, size_t i) final { load_from(dst, type, rsp(s64(8 * i)), false); }
     /// The offset from `rsp` of the @p i-th incoming stack argument.
     s64 in_off(size_t i) const { return s64(locals() + 8 * saved(Target::Gpr).size() + 8 + 8 * i); }
-    void store_tail_arg(Src src, const Def* type, size_t i) final { put(src, type, in_arg(i), false); }
+    /// The offset of the @p i-th incoming stack argument from the caller's `rsp` that a realigned frame keeps.
+    s64 caller_off(size_t i) const { return s64(8 * saved(Target::Gpr).size() + 8 + 8 * i); }
+    /// Runs @p f with the caller's `rsp` in the general-purpose register @p r, which a save slot keeps meanwhile.
+    void with_caller_rsp(size_t r, auto f) {
+        save(r, 0);
+        line("movq {}, {}", slot(num_slots()), name(r, 64));
+        f();
+        save(r, 0, true);
+    }
+    void store_tail_arg(Src src, const Def* type, size_t i) final {
+        if (!realigns()) return put(src, type, in_off(i), false);
+        auto rax = encoding(reg::rax);
+        auto r   = !src.imm && src.reg == Reg{rax, Target::Gpr} ? encoding(reg::rcx) : rax;
+        with_caller_rsp(r, [&] { put(src, type, caller_off(i), false, name(r, 64)); });
+    }
     /// Copies memory to memory, since nothing tells which register is free there.
     void copy_tail_arg(size_t i) final {
-        line("pushq {}", rsp(s64(8 * i)));
-        line("popq {}", rsp(in_arg(i)));
+        if (!realigns()) {
+            line("pushq {}", rsp(s64(8 * i)));
+            return line("popq {}", rsp(in_off(i)));
+        }
+        auto r = encoding(reg::rax);
+        with_caller_rsp(r, [&] {
+            line("pushq {}", rsp(s64(8 * i)));
+            line("popq {}({})", caller_off(i), name(r, 64));
+        });
     }
     /// A realigned frame knows the caller's `rsp` only in a slot.
     bool tail_args() const final { return !realigns(); }
-    s64 in_arg(size_t i) const {
-        assert(!realigns());
-        return in_off(i);
-    }
     void load_from(Reg dst, const Def* type, std::string_view src, bool aligned = true);
     void slot_addr(size_t dst, size_t first) final { line("leaq {}, {}", slot(first), name(dst, 64)); }
     void arg_addr(size_t dst, size_t i) final;
@@ -776,12 +795,13 @@ void Emitter::step(const App* app) {
     print(opcode(Annex::Base<store>, "mr", w), {addr(p), use_reg(v)});
 }
 
-void Emitter::put(Src src, const Def* type, s64 off, bool aligned) {
+void Emitter::put(Src src, const Def* type, s64 off, bool aligned, std::string_view base) {
+    auto at    = [base](s64 o) { return o == 0 ? std::format("({})", base) : std::format("{}({})", o, base); };
     auto w     = width(type);
     auto words = [&](fe::View<u64> ws, bool half = false) {
         for (size_t k = 0; k != ws.size(); ++k) {
-            line("movl ${}, {}", u32(ws[k]), rsp(off + s64(8 * k)));
-            if (!half) line("movl ${}, {}", u32(ws[k] >> 32), rsp(off + s64(8 * k + 4)));
+            line("movl ${}, {}", u32(ws[k]), at(off + s64(8 * k)));
+            if (!half) line("movl ${}, {}", u32(ws[k] >> 32), at(off + s64(8 * k + 4)));
         }
     };
     if (src.imm && mach::num_lanes(type) > 1) {
@@ -789,15 +809,15 @@ void Emitter::put(Src src, const Def* type, s64 off, bool aligned) {
     } else if (src.imm) {
         auto l = *Lit::isa<u64>(src.imm);
         if (src.reg.cls == Target::Gpr && fits_i32(std::bit_cast<s64>(l)))
-            line("movq ${}, {}", std::bit_cast<s64>(l), rsp(off));
+            line("movq ${}, {}", std::bit_cast<s64>(l), at(off));
         else
             words({l}, src.reg.cls == Target::Vec && w != 64);
     } else if (src.reg.cls == Target::Gpr) {
-        line("movq {}, {}", name(src.reg.num, 64), rsp(off));
+        line("movq {}, {}", name(src.reg.num, 64), at(off));
     } else if (src.reg.cls == Target::Mask) {
-        line("kmovq {}, {}", kreg(src.reg.num), rsp(off));
+        line("kmovq {}, {}", kreg(src.reg.num), at(off));
     } else {
-        line("{} {}, {}", vmov(w, aligned && std::has_single_bit(w)), vreg(src.reg.num, w), rsp(off));
+        line("{} {}, {}", vmov(w, aligned && std::has_single_bit(w)), vreg(src.reg.num, w), at(off));
     }
 }
 

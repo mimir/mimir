@@ -239,8 +239,9 @@ void Colorer::copies() {
         auto callee = term->callee();
         auto freq   = frequency(block);
         if (callee == fun_->ret_var()) {
-            for (auto [a, loc] : ret_locs(target_, term->arg()))
-                if (is_value(a)) prefer(a, loc, freq);
+            // Emitter rejects a return beyond the C ABI's registers, which this version cannot tell.
+            for (auto [a, loc] : ret_locs(target_, term->arg(), false))
+                if (is_value(a) && loc.reg) prefer(a, *loc.reg, freq);
         } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_.block(bb)) {
             // An edge runs at most as often as either end.
             jump(bb, term->arg(), std::min(freq, frequency(*live_.block(bb))));
@@ -254,8 +255,8 @@ void Colorer::copies() {
                     if (auto cs = costs(v))
                         for (size_t r = 0; r != n_; ++r)
                             if (clobbered(target_, conv, cls_, r, target_.value_bits(v))) (*cs)[r] = pbqp::Cost::inf();
-                for (auto [x, loc] : ret_locs(target_, k->lam->var()))
-                    if (is_value(x)) prefer(x, loc, freq);
+                for (auto [x, loc] : ret_locs(target_, k->lam->var(), Target::is_c(f)))
+                    if (is_value(x) && loc.reg) prefer(x, *loc.reg, freq);
             }
         }
     }
@@ -413,8 +414,8 @@ Conv convention(const Target& target,
 
     for (const auto& block : live.blocks()) {
         if (auto term = block.lam->body()->as<App>(); term->callee() == fun->ret_var())
-            for (auto [a, loc] : ret_locs(target, term->arg()))
-                cl[target.cls(Target::strip(a))][loc] = true;
+            for (auto [a, loc] : ret_locs(target, term->arg(), false))
+                if (loc.reg) cl[target.cls(Target::strip(a))][*loc.reg] = true;
         for (auto insn : block.insns) {
             auto c = target.constraint(insn);
             for (auto [_, r] : c.results)

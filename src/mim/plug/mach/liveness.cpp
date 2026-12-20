@@ -227,19 +227,36 @@ fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size
     return res;
 }
 
-fe::Vector<std::pair<const Def*, size_t>> ret_locs(const Target& target, const Def* arg) {
+fe::Vector<ArgLoc> res_locs(const Target& target, const Def* dom) {
+    auto n     = target.is_vec(dom) ? 1 : dom->num_projs();
+    auto res   = fe::Vector<ArgLoc>(n);
+    auto regs  = std::array<size_t, Target::Num_Classes>{};
+    auto stack = size_t(0);
+    for (size_t i = 0; i != n; ++i) {
+        auto type = dom->proj(n, i);
+        if (Axm::isa<core::M>(type)) continue;
+        if (auto cls = target.type_cls(type); regs[cls] != target.num_ret_regs(cls))
+            res[i].reg = target.ret_reg(cls, regs[cls]++);
+        else
+            push(res[i], type, stack);
+    }
+    return res;
+}
+
+fe::Vector<std::pair<const Def*, ArgLoc>> ret_locs(const Target& target, const Def* arg, bool c) {
     auto n    = target.num_values(arg);
-    auto res  = fe::Vector<std::pair<const Def*, size_t>>();
+    auto locs = res_locs(target, arg->type());
+    assert(locs.size() == n);
+    auto res  = fe::Vector<std::pair<const Def*, ArgLoc>>();
     auto regs = std::array<size_t, Target::Num_Classes>{};
     for (size_t i = 0; i != n; ++i) {
         auto a = arg->proj(n, i);
         auto x = Target::strip(a);
         if (target.is_mem(x)) continue;
-        auto cls = target.cls(x);
-        if (regs[cls] == target.num_ret_regs(cls))
-            x->blame("{} backend: more than {} returned values of class {}", target.name(), regs[cls], size_t(cls))
+        if (auto cls = target.cls(x); c && regs[cls]++ == target.num_c_ret_regs(cls))
+            x->blame("{} backend: more than {} returned values of class {}", target.name(), regs[cls] - 1, size_t(cls))
                 .bail();
-        res.emplace_back(a, target.ret_reg(cls, regs[cls]++));
+        res.emplace_back(a, locs[i]);
     }
     return res;
 }

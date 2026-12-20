@@ -93,13 +93,18 @@ protected:
     virtual void spill(Src src, const Def* type, size_t i) = 0;
     /// Loads the spill slot @p i, a value of @p type, into @p dst.
     virtual void reload(Reg dst, const Def* type, size_t i) = 0;
-    /// Loads the @p i-th argument that the caller passed on the stack, a value of @p type, into @p dst.
+    /// The stack slots of a call hold the results beyond the result registers, then the arguments beyond the argument
+    /// registers; @p i counts from the first.
+    /// Loads the @p i-th incoming stack slot, a value of @p type, into @p dst.
     virtual void load_arg(Reg dst, const Def* type, size_t i) = 0;
-    /// Stores @p src, a value of @p type, as the @p i-th argument of a call on the stack, in the out() bytes above it.
+    /// Stores @p src, a value of @p type, into the @p i-th outgoing stack slot, in the out() bytes.
     virtual void store_arg(Src src, const Def* type, size_t i) = 0;
-    /// Stores @p src, a value of @p type, as the @p i-th incoming stack argument, for a tail jump.
+    /// Loads the @p i-th outgoing stack slot, a result of the call that returned last, a value of @p type, into @p dst.
+    virtual void load_res(Reg dst, const Def* type, size_t i) = 0;
+    /// Stores @p src, a value of @p type, into the @p i-th incoming stack slot, for a tail jump or a return.
     virtual void store_tail_arg(Src src, const Def* type, size_t i) = 0;
-    /// Copies the @p i-th outgoing stack argument into the @p i-th incoming slot for a tail jump.
+    /// Copies the @p i-th outgoing stack slot into the @p i-th incoming one, for a tail jump or a call that returns to
+    /// this function's caller.
     virtual void copy_tail_arg(size_t i) = 0;
     /// Can a tail jump reach the incoming slots, or must it call and return?
     virtual bool tail_args() const { return true; }
@@ -211,8 +216,10 @@ protected:
     const auto& stack_args() const { return stack_args_; }
     /// Does the function call another, which needs `sp` aligned to 16 bytes there?
     bool calls() const { return calls_; }
-    /// The bytes at the bottom of the frame for the arguments that calls pass on the stack.
+    /// The bytes at the bottom of the frame for the arguments that calls pass on the stack and their results there.
     size_t out() const { return out_; }
+    /// The incoming stack slots for the results beyond the result registers, which come before the arguments.
+    size_t num_res() const { return num_res_; }
     /// The callee-saved registers of class @p cls that hold values.
     fe::View<size_t> saved(Target::Class cls) const { return saved_[cls]; }
     size_t num_saved() const {
@@ -272,8 +279,8 @@ private:
     Lam* forward(Lam* target) const { return layout_.target(target); }
     void jump(Lam* target);
     /// Moves the first @p num_args arguments in @p arg to the registers @p conv or the argument registers.
-    /// The rest go to the stack, into the incoming slots for a @p tail jump.
-    void pass(const Def* arg, size_t num_args, const ParamLocs* conv, bool tail = false);
+    /// The rest go to the stack after the @p res slots of the results, into the incoming slots for a @p tail jump.
+    void pass(const Def* arg, size_t num_args, const ParamLocs* conv, size_t res, bool tail = false);
     /// The param_locs() of @p lam if it is a known() function.
     const ParamLocs* params(Lam* lam);
     void call(Lam* callee, const Def* arg);
@@ -299,9 +306,11 @@ private:
     size_t slot_align_ = 8;
     size_t saves_      = 0;
     std::optional<size_t> temp_;
-    bool calls_   = false;
-    size_t out_   = 0;
-    bool borrows_ = false;
+    bool calls_     = false;
+    size_t out_     = 0;
+    size_t num_res_ = 0;
+    size_t out_res_ = 0; ///< The stack slots of the results of the call that ends the current block.
+    bool borrows_   = false;
     fe::Vector<bool> used_; ///< The general-purpose registers that hold values.
     fe::Vector<std::tuple<Reg, const Def*, size_t>> stack_args_;
     fe::Vector<ArgLoc> locs_;

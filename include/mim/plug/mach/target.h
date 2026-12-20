@@ -276,6 +276,8 @@ public:
     virtual size_t arg_reg(Class cls, size_t i) const = 0;
     /// The number of registers of class @p cls that return values.
     virtual size_t num_ret_regs(Class cls) const = 0;
+    /// The first of those num_ret_regs() that a function of the C ABI returns in.
+    virtual size_t num_c_ret_regs(Class cls) const = 0;
     /// The register of the @p i-th returned value of class @p cls.
     virtual size_t ret_reg(Class cls, size_t i) const = 0;
     /// The number of registers of @p cls that register allocation may assign.
@@ -333,8 +335,9 @@ public:
     /// @name Instructions
     ///@{
     /// The register class of the value @p def, from its type.
-    Class cls(const Def* def) const {
-        auto type = def->type();
+    Class cls(const Def* def) const { return type_cls(def->type()); }
+    /// The register class of a value of @p type.
+    Class type_cls(const Def* type) const {
         if (Axm::isa<mach::Flags>(type)) return Flags;
         if (is_mask_pred(type)) return Mask;
         if (Axm::isa<Spill>(type)) return Stack;
@@ -395,9 +398,9 @@ public:
     /// Is @p app an instruction that belongs on a `mem.M 0` chain?
     bool is_insn(const App* app) const { return Axm::isa<sched>(app) || is_machine_insn(app); }
     /// Is @p app an instruction that takes the `mem.M 0` it continues as its first argument?
-    /// `mach.slot` and `mach.put`; a backend adds its loads and stores.
+    /// `mach.slot`, `mach.put`, `mach.put_res`, and `mach.argp`; a backend adds its loads and stores.
     virtual bool is_mem_insn(const App* app) const {
-        return Axm::isa<slot>(app) || Axm::isa<put>(app) || Axm::isa<argp>(app);
+        return Axm::isa<slot>(app) || Axm::isa<put>(app) || Axm::isa<put_res>(app) || Axm::isa<argp>(app);
     }
     /// May @p insn go if nothing uses its results, e.g. a load?
     /// A `mach.sched`, `mach.slot`, and `mach.argp`; a backend adds its loads.
@@ -463,6 +466,7 @@ public:
     /// The instruction that reloads a value of @p type from its spill slot.
     static const Def* reload(const Def* type) { return type->world().app(type->world().annex<mach::reload>(), type); }
     static const Def* arg(const Def* type) { return type->world().app(type->world().annex<mach::arg>(), type); }
+    static const Def* get_res(const Def* type) { return type->world().app(type->world().annex<mach::get_res>(), type); }
     /// The type of the spill slot of a value of @p type.
     static const Def* spill_type(const Def* type) { return type->world().app(type->world().annex<Spill>(), type); }
     ///@}
@@ -512,6 +516,8 @@ public:
         auto type = def->type(); // Level has no type
         return type && Axm::isa<core::M>(type);
     }
+    /// Does @p lam follow the C ABI, as an external or a bodyless declaration?
+    static bool is_c(const Lam* lam) { return lam->is_external() || !lam->is_set(); }
     /// Is @p def a `mach.Stk`, which takes stack slots but no register?
     static bool is_stk(const Def* def) {
         auto type = def->type();

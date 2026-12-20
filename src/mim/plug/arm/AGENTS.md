@@ -48,7 +48,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ### Register assignment
 
-- `x0`–`x7` are the argument registers, `x0` the result register, `x19`–`x28` callee-saved, `x29`/`x30` the frame and link register.
+- `x0`–`x7` and `d0`–`d7` are the argument registers and, outside the C ABI (`x0`/`x1`, `d0`–`d3`), the result registers; `x19`–`x28` callee-saved, `x29`/`x30` the frame and link register.
   `x16`, `x17`, and `x18` are reserved: `x17` holds a literal operand that isel did not put into a register, `x16` a second one, the save that breaks a copy cycle, or a spill slot in transit.
 - A spill slot is 8 bytes and holds a whole `x` register; a memory φ is a parallel copy between slots through `x16` (`ldr`, `str`).
 
@@ -133,6 +133,7 @@ Known gaps and bugs, as of 2026-12-19:
 - A frame larger than 4095 bytes materializes a `mach.slot` offset in `x17`, but saved registers, spill slots, and loads/stores still assume an encodable offset.
 - Incoming stack arguments are read as 8-byte slots above the frame and the frame record (`Emitter::load_arg`), as AAPCS64 lays them out, and a call stores its outgoing ones in such slots at the bottom of the frame (`mach.put`, `store_arg`); `lit/mach/emit_call_stack_args.mim` covers both under QEMU, also at `k = 8`, only integer ones incoming; `lit/mach/emit_vec_stack_args.mim` covers `q` registers both ways, and a `ldr`/`str` of one reaches an offset it cannot encode through `qmem`.
   A tail jump copies its outgoing ones into its incoming slots through `x16` (`lit/mach/emit_tail_stack_args.mim`).
+  Results beyond `x0`–`x7` and `d0`–`d7` take the stack slots before the arguments, stored by `str` into the incoming ones and loaded by `ldr` from the outgoing ones (`lit/mach/emit_stack_results.mim`, under QEMU).
 - Apple's arm64 ABI is not implemented beyond the Mach-O syntax: Apple packs stack arguments by their size, which `load_arg` does not know; a call to C does not sign- or zero-extend an `i1`/`i8`/`i16` argument to 32 bits, and variadic arguments go in registers instead of on the stack.
   The extension needs the C parameter's signedness, which an `Idx` does not carry, so an `extern` declaration would have to record it.
   No allowlist test passes either to C yet.

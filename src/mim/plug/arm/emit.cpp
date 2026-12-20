@@ -169,6 +169,10 @@ private:
     }
     void spill(Src src, const Def* type, size_t i) final { put(src, type, slot_off(i)); }
     void store_arg(Src src, const Def* type, size_t i) final { put(src, type, 8 * i); }
+    void load_res(Reg dst, const Def* type, size_t i) final {
+        if (width(type) > 64) return qmem("ldr", dst.num, 8 * i);
+        line("ldr {}{}, {}", wide(dst.cls), dst.num, at(8 * i));
+    }
     void reload(Reg dst, const Def* type, size_t i) final {
         if (width(type) > 64) return qmem("ldr", dst.num, slot_off(i));
         line("ldr {}{}, {}", wide(dst.cls), dst.num, slot(i));

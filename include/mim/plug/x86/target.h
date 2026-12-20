@@ -55,11 +55,10 @@ public:
     /// The XMM registers are their own argument registers.
     size_t num_arg_regs(Class cls) const final { return cls == Gpr ? Arg_Regs.size() : cls == Vec ? 8 : 0; }
     size_t arg_reg(Class cls, size_t i) const final { return cls == Gpr ? Arg_Regs[i] : i; }
-    size_t num_ret_regs(Class cls) const final { return cls == Gpr || cls == Vec ? 2 : 0; }
+    size_t num_ret_regs(Class cls) const final { return cls == Gpr ? Ret_Regs.size() : cls == Vec ? 8 : 0; }
     /// `rax`, `rdx` and `xmm0`, `xmm1`.
-    size_t ret_reg(Class cls, size_t i) const final {
-        return cls == Gpr ? (i == 0 ? encoding(reg::rax) : encoding(reg::rdx)) : i;
-    }
+    size_t num_c_ret_regs(Class cls) const final { return cls == Gpr || cls == Vec ? 2 : 0; }
+    size_t ret_reg(Class cls, size_t i) const final { return cls == Gpr ? Ret_Regs[i] : i; }
     /// An aggregate of at most 16 bytes in eightbytes: in a general-purpose register if one of its scalars is an
     /// integer, else in an XMM register.
     std::optional<fe::Vector<Piece>> pieces(const Def* type) const final;
