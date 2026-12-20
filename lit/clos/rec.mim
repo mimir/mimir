@@ -169,3 +169,27 @@ extern con rec_pullback_pow (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
     con ret_cont (m: mem.M 0, r: I32, pb: PowPb) =
         pb (m, 1I32, cn (m: mem.M 0, (a: I32, _: I64)) = return (m, 10000I32 * r + a));
     pow_aug (m, argc, ret_cont);
+
+// A recursive function stacks pullbacks on the way down, each resuming the previous one through the return continuation of a C function.
+// The bottom of the recursion runs the chain with the function's own return continuation, once for each of two calls.
+// OUT: rec_pullback_recursive 122133 12332144
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, pullback_k{{[_0-9]*}}: Cn core.M 0)
+
+let RecPb = Cn [mem.M 0, Cn [mem.M 0]];
+
+extern con rec_push [mem.M 0, I32, Cn [mem.M 0]];
+extern con rec_pushed [mem.M 0, Cn [mem.M 0, I32]];
+
+con rec_pullbacks (m: mem.M 0, i n: I32, last: RecPb, return: Cn [mem.M 0]) =
+    con body (m: mem.M 0) =
+        con pb (m: mem.M 0, pullback_k: Cn [mem.M 0]) = rec_push (m, i, cn (m: mem.M 0) = last (m, pullback_k));
+        rec_push (m, i, cn (m: mem.M 0) = rec_pullbacks (m, i + 1I32, n, pb, return));
+    con exit (m: mem.M 0) = last (m, return);
+    (exit, body)#(i < n) m;
+
+con rec_pullback_end (m: mem.M 0, k: Cn [mem.M 0]) = k m;
+
+extern con rec_pullback_recursive (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let n = argc + 2I32;
+    rec_pullbacks (m, 1I32, n, rec_pullback_end, cn (m: mem.M 0) =
+        rec_pullbacks (m, n, n + 1I32, rec_pullback_end, cn (m: mem.M 0) = rec_pushed (m, return)));
