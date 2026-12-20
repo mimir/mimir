@@ -122,10 +122,17 @@ optimize → … → cps.conv → affine.lower_for
 
 - No escape check for captured return continuations.
 - Every iteration of a loop through closures is a nested `call`, so the stack grows linearly.
-- Environments are leaked; a payload slot is freed only on the `longjmp` path and leaks on a normal return.
-- Closure type and procedure lift different sets, the context's vars and extracts of the procedure's own environment, so no sort key pairs them; GID order agrees for at most one lifted var.
-- `rewrite_clos_call` lifts the free vars of the argument's type, not those of the closure's domain, which differ for a telescope domain (`bug/dep_forward_telescope.mim`).
-- MimIR's memory model has no edge from `longjmp` to the second return of `clos.setjmp` either; the payload load is only safe because its slot escapes.
+- Environments are leaked on purpose: `mem.heap2stack` and `mem.free_locals` catch some, and a `gc_malloc`-like axiom is meant to hand the rest to the runtime.
+- A payload slot is freed only on the `longjmp` path of its binder; a normal return through the original return continuation leaks it.
+- Lifted free vars (`Lowering::sorted_fvs`) do not correspond between procedure and closure type for more than one lifted var.
+  The procedure lifts extracts of its own environment (`clos#1#i`), the closure type and the call site the vars of the context, so no sort key on either set, GID or `Def::cmp`, pairs them up.
+  Fix: compute the list once from the closure type and order the procedure's by a first-occurrence walk of its domain.
+- `Lowering::rewrite_clos_call` lifts the free vars of the *argument's* type, while procedure and closure type lift those of the closure's *domain*.
+  They differ for a dependent domain: with `Cn [mem.M 0, n: Nat, Idx n, …]` the domain is closed, but a call `f (m, n, i, k)` that forwards its own `n` has the argument type `[mem.M 0, Nat, Idx n, …]`, which is not, so the call passes one lifted arg too many.
+  `dep_telescope_arg` (`dep.mim`) only passes literals and does not see it; `bug/dep_forward_telescope.mim` does.
+  Fix: take the free vars from `Pi::isa_cn(clos_t->op(0))->dom(2, 1)` of the callee's closure type.
+- The load of a payload after `clos.setjmp` is sequenced on the memory of `setjmp`, not on the `store` before `longjmp`: MimIR's memory model has no edge for the second return of `setjmp` either, just like LLVM's.
+  It is only safe because the slot escapes (into the environment and `clos.expose`); a phase that turns the slot into a non-escaping one (`mem.heap2stack`, `mem.seo`, or the TODO to make it a slot) may fold the load just like LLVM's DSE.
 - `Known` lams are duplicated instead of lifted.
 - Externals used first class and closures taking type arguments are unsupported.
 - Raw continuations whose *type* still gets converted to a closure type (implicit axiom arguments, pointees) are not audited yet.
