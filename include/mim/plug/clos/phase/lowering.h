@@ -68,7 +68,7 @@ private:
     }
 
     const Def* rewrite_mut_Sigma(Sigma* sigma) final {
-        if (!closure::isa_closure_type(sigma)) return RWPhase::rewrite_mut_Sigma(sigma);
+        if (!isa_closure_type(sigma)) return RWPhase::rewrite_mut_Sigma(sigma);
         auto& w    = new_world();
         auto arg_t = Pi::isa_cn(sigma->op(0))->dom(2, 1);
         return map(sigma, w.sigma({w.cn(lifted_dom(sorted_fvs(arg_t), arg_t)), void_ptr()}));
@@ -130,7 +130,7 @@ private:
     std::pair<const Def*, const Def*> isa_clos_call(const App* app) {
         if (app->num_args() != 2) return {};
         auto [c, a] = app->args<2>();
-        if (closure::isa_closure_type(c->type())) return {c, a};
+        if (isa_closure_type(c->type())) return {c, a};
         return {};
     }
 
@@ -184,11 +184,11 @@ private:
     }
 
 private:
-    DefSet procedures_{};
-    GIDSet<Sigma*> lifted_doms_{};
+    DefSet procedures_;
+    GIDSet<Sigma*> lifted_doms_;
     const Def* curr_mem_ = nullptr;
-    Def2Def self_clos_{};
-    FVAnalysis fvana_{};
+    Def2Def self_clos_;
+    FVAnalysis fvana_;
 };
 
 } // namespace mim::plug::clos

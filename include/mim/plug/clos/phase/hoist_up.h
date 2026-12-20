@@ -123,11 +123,11 @@ private:
         DefVec mems;                     ///< captured memories, replaced by the procedure's own one
         fe::Vector<const Var*> unpeeled; ///< captured vars that are passed as their components
     };
-    fe::Vector<Stub> worklist_ = {};
-    DefMap<Lam*> outerlams_    = {};
-    FVAnalysis fvana_          = {is_memop_res};
-    DefMap<Pos> pos_           = {};
-    DefSet analyzed_           = {};
+    fe::Vector<Stub> worklist_;
+    DefMap<Lam*> outerlams_;
+    DefMap<Pos> pos_;
+    DefSet analyzed_;
+    FVAnalysis fvana_ = {is_memop_res};
 };
 
 } // namespace mim::plug::clos

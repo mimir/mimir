@@ -100,9 +100,9 @@ private:
 
 private:
     bool found_captured_ret_ = false;
-    DefSet allocsites_{};
-    Def2Def retcons_{};
-    LamMap<fe::Bitset> retslots_{};
+    DefSet allocsites_;
+    Def2Def retcons_;
+    LamMap<fe::Bitset> retslots_;
 };
 
 } // namespace mim::plug::clos

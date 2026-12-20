@@ -10,8 +10,6 @@
 
 namespace mim::plug::clos {
 
-namespace closure {
-
 /// create closure type `rec alpha . [Cn [alpha, dom], Env]`
 inline const Def* closure_type(const Def* dom) {
     auto& w = dom->world();
@@ -95,7 +93,6 @@ inline const Def* closure_apply(const Def* clos, const Def* arg) {
 
     return w.app(proc, {clos, a});
 }
-} // namespace closure
 
 class AbsClosElim : public RWPhase {
 public:
@@ -110,7 +107,7 @@ private:
 
         if (auto it = selfclos_.find(a->arg()); it != selfclos_.end()) {
             auto [proc, env] = it->second->projs<2>();
-            return closure::closure_pack(proc, env, clos_t);
+            return closure_pack(proc, env, clos_t);
         }
 
         auto app = a->arg()->isa<App>();
@@ -121,7 +118,7 @@ private:
         auto new_proc    = rewrite_procedure(old_proc);
         auto environment = rewrite(app->arg());
         assert(Pi::isa_cn(a->type()->as<Pi>()) && "the Pi type of a closure should be a Cn");
-        return closure::closure_pack(new_proc, environment, clos_t);
+        return closure_pack(new_proc, environment, clos_t);
     }
 
     const Def* rewrite_imm_App(const App* app) {
@@ -134,7 +131,7 @@ private:
         auto new_arg    = rewrite(app->arg());
         auto new_callee = rewrite_callee(app->callee());
 
-        if (closure::isa_closure_type(new_callee->type())) return closure::closure_apply(new_callee, new_arg);
+        if (isa_closure_type(new_callee->type())) return closure_apply(new_callee, new_arg);
 
         return new_world().app(new_callee, new_arg);
     }
@@ -153,13 +150,13 @@ private:
 
     const Def* rewrite_target(const Def* target) {
         auto new_target = rewrite_callee(target);
-        auto clos_t     = closure::isa_closure_type(new_target->type());
+        auto clos_t     = isa_closure_type(new_target->type());
         if (!clos_t) return new_target;
 
         auto block = new_world().mut_con(Pi::isa_cn(clos_t->op(0))->dom(2, 1));
         block->set(target->dbg_key());
         block->debug_prefix("eta_");
-        return block->set(false, closure::closure_apply(new_target, block->var()));
+        return block->set(false, closure_apply(new_target, block->var()));
     }
 
     // Every Cn becomes a closure type, except the type of a lam and the return continuation in its domain.
@@ -195,12 +192,12 @@ private:
     }
 
     const Def* rewrite_mut_Pi(Pi* pi) final {
-        if (Pi::isa_cn(pi)) return closure::closure_type(conv_dom(pi));
+        if (Pi::isa_cn(pi)) return closure_type(conv_dom(pi));
         return RWPhase::rewrite_mut_Pi(pi);
     }
 
     const Def* rewrite_imm_Pi(const Pi* pi) final {
-        if (Pi::isa_cn(pi)) return closure::closure_type(conv_dom(pi));
+        if (Pi::isa_cn(pi)) return closure_type(conv_dom(pi));
         return RWPhase::rewrite_imm_Pi(pi);
     }
 
@@ -219,8 +216,8 @@ private:
     }
 
 private:
-    DefMap<Lam*> procedures_{};
-    Def2Def selfclos_{};
+    DefMap<Lam*> procedures_;
+    Def2Def selfclos_;
 };
 
 } // namespace mim::plug::clos
