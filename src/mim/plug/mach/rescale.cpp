@@ -54,10 +54,10 @@ static const Def* isa_iv_step(Lam* lam, const App* app, size_t k) {
     return nullptr;
 }
 
-/// `t / s` if it is integral and a proper scale.
+/// `t / s` if it is integral.
 static std::optional<u64> ratio(const Def* t, const Def* s) {
     auto tl = Lit::as<u64>(t), sl = Lit::as<u64>(s);
-    if (sl != 0 && tl % sl == 0 && tl / sl > 1) return tl / sl;
+    if (sl != 0 && tl % sl == 0 && tl != 0) return tl / sl;
     return {};
 }
 
@@ -112,7 +112,8 @@ bool Rescale::analyze() {
                 if (auto t = isa_iv_step(lam, app, j); t && !scaled_[lam].contains(j))
                     for (size_t i = 0; i < n; ++i)
                         if (auto s = isa_iv_step(lam, app, i); s && i != j && widens(s->type(), t->type()))
-                            if (auto c = ratio(t, s); c && target_.scales(*c))
+                            // Of parameters with the same step, the first one stays.
+                            if (auto c = ratio(t, s); c && (*c == 1 ? i < j : target_.scales(*c)))
                                 if (auto lit = old_world().lit(t->type(), *c); scales(t, s, lit, zero(lit))) {
                                     scaled_[lam].emplace(j, Scaled{i, lit, offset(calls, i, j, lit)});
                                     break;

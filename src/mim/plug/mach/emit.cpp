@@ -47,6 +47,7 @@ const ParamRegs* Emitter::params(Lam* lam) {
 // Groups take the lowest free slots in definition order, which is optimal on the chordal graph of single-slot values.
 // A group of 2, 4, or 8 slots starts at a multiple of its size, an area of several slots at a multiple of 2.
 // Nothing tells how long an area's address lives, so it interferes with everything.
+// Areas go last, so that the values' slots stay within an 8-bit displacement.
 void Emitter::lay_out(const Liveness& live) {
     auto keep      = [&](const Def* v) { return target_.cls(v) == Target::Stack; };
     auto interfere = DefMap<DefSet>();
@@ -96,6 +97,7 @@ void Emitter::lay_out(const Liveness& live) {
         });
     }
 
+    std::ranges::stable_partition(order, [](const Def* v) { return !Axm::isa<slot>(v); });
     auto all   = fe::Vector<std::pair<size_t, size_t>>();
     auto areas = fe::Vector<std::pair<size_t, size_t>>();
     auto busy  = fe::Vector<bool>();
@@ -374,6 +376,11 @@ void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
     auto term   = lam->body()->as<App>();
     auto arg    = term->arg();
     auto callee = term->callee();
+    // Flags that the target does not take are dead, so a copy may clobber them.
+    if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_->block(bb))
+        enter(*live_->block(bb));
+    else if (!target_.isa_cond(callee))
+        clobber_flags();
     if (callee == ret_) {
         auto moves = Moves();
         for (auto [a, loc] : ret_locs(target_, arg))

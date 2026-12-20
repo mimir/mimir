@@ -274,12 +274,12 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         binary(fits_imm);
     else if (id == Annex::Base<and_> || id == Annex::Base<or_> || id == Annex::Base<xor_>)
         binary([](const Def* l) { return fits_mask(l); });
-    else if (id == Annex::Base<udiv> || id == Annex::Base<sdiv> || id == Annex::Base<eon> || id == Annex::Base<bic>
-             || id == Annex::Base<orn>)
+    else if (id == Annex::Base<udiv> || id == Annex::Base<sdiv> || id == Annex::Base<umulh> || id == Annex::Base<smulh>
+             || id == Annex::Base<eon> || id == Annex::Base<bic> || id == Annex::Base<orn>)
         binary(none);
     else if (id == Annex::Base<mvn>)
         print(opcode(id, "rr", width(res->type())), {def_reg(res), Zr, use_reg(x)});
-    else if (id == Annex::Base<mul>) {
+    else if (id == Annex::Base<mul> || id == Annex::Base<umull> || id == Annex::Base<smull>) {
         auto [a, b] = x->projs<2>();
         auto ra     = operand(a, Scratch2);
         print(opcode(id, "rr", width(res->type())),
@@ -383,6 +383,8 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     } else if (id == Annex::Base<i2f> || id == Annex::Base<u2f> || id == Annex::Base<f2i> || id == Annex::Base<f2u>
                || id == Annex::Base<f2f>)
         unary(std::format("rr{}", width(res->type())), width(x->type()));
+    else if (id == Annex::Base<fbits> || id == Annex::Base<bitsf>)
+        unary("rr", width(x->type()));
     else if (id == Annex::Base<fmov>)
         mov_imm(Reg{def_reg(res), Target::Vec}, x);
     else if (id == Annex::Base<fcmp>) {

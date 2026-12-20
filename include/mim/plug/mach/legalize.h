@@ -54,10 +54,18 @@ private:
     const Def* index(const Def* i);
     /// `core.mulrem` @p mr on `I64`: a product and a remainder, or doubling and adding modulo a modulus beyond 2^32.
     const Def* mulrem(const App* mr);
+    /// The rewritten @p x of another size as @p type: a scalar zero-extended or truncated through its bits, or an array
+    /// of integers packed little-endian; `nullptr` if neither applies.
+    const Def* bitcast(const Def* type, const Def* x);
     /// Does a division by @p b need a guard against the Target's trap?
     bool guards_div(const Def* b) const { return target_ && target_->traps_div() && !Lit::isa(b); }
-    /// `a / b` or `a % b` of @p id that does not trap where the Target's division does.
-    const Def* guard_div(core::divnz id, const Def* a, const Def* b);
+    /// `a / d` or `a % d` of @p id by a multiplication with a magic number where the normalizer leaves a division.
+    const Def* div_const(core::divnz id, const Def* a, u64 d);
+    /// `a / b` or `a % b` of @p id as the Target divides: by a literal through div_const(), at 32 bits for a narrower
+    /// `a`, and guarded where the Target's division traps.
+    const Def* divide(core::divnz id, const Def* a, const Def* b);
+    /// The integer @p x at @p bits bits, sign-extended if @p sign.
+    const Def* resize(bool sign, const Def* x, u64 bits, core::Mode mode = core::Mode::none);
     /// The element of the rewritten @p level at the old dynamic index @p i as a tree of selects.
     const Def* select_tree(DefVec level, const Def* i);
     /// `t#i` of the rewritten @p t of the old @p type at the old scalar index @p i: a lane of a split vector, a tree of

@@ -1,5 +1,6 @@
 #include "mim/plug/mach/isel.h"
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <print>
@@ -225,15 +226,18 @@ const App* ISel::sole(const Def* parent, const Def* def) const {
 }
 
 bool ISel::holds(const Alt& alt) {
-    // The replacement sits at the inner node whose memory it replaces, so the root's holes must be available there.
-    if (!alt.rule->maps) return true;
-    auto ld = alt.covers[alt.rule->maps - 1].def->as<App>();
+    // The replacement sits at the inner node whose memory it replaces, so all other nodes' holes must be there.
+    auto maps = alt.rule->maps;
+    if (!maps) return true;
+    auto ld = alt.covers[maps - 1].def->as<App>();
     auto bb = chain(ld->arg(2, 0));
     if (!bb) return false;
     // `done` is shared, since a Def that does not reach `ld` never will.
     auto done = DefSet();
-    for (const auto& d : alt.demands)
-        if (!d.inner && (!d.def->in_scope(bb) || depends(d.def, ld, done))) return false;
+    for (size_t o = 0; o <= alt.covers.size(); ++o)
+        if (o != maps)
+            for (const auto& d : o == 0 ? alt.demands : alt.covers[o - 1].demands)
+                if (!d.inner && (!d.def->in_scope(bb) || depends(d.def, ld, done))) return false;
     return true;
 }
 
