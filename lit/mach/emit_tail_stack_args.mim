@@ -1,5 +1,5 @@
 // RUN: %if native %{ %mim %s -p %native -X %native:output=%t.s %}
-// RUN: %if native %{ %FileCheck %s --check-prefix=%native < %t.s %}
+// RUN: %if native %{ %FileCheck %s --check-prefix=%native %asmdefs < %t.s %}
 // RUN: %if native %{ clang %t.s %S/emit_tail_stack_args_aux.c -o %t.native %}
 // RUN: %if native %{ %t.native %}
 // At `k = 8`, the stack arguments are loaded where used and stored right after.
@@ -40,13 +40,13 @@ extern con grow (m: mem.M 0, a b c d e f: I64) = sink (m, f, e, d, c, b, a, a + 
 // x86: jmp sink
 // arm-LABEL: grow:
 // arm: stp x29, x30
-// arm: bl sink
+// arm: bl [[SYM]]sink
 // arm: ldp x29, x30
 // arm-NEXT: ret
 // arm-LABEL: lit10:
-// arm: b sink
+// arm: b [[SYM]]sink
 // arm-LABEL: swap10:
 // arm-NOT: bl
 // arm: ldr x16, [sp, #0]
 // arm-NEXT: str x16, [sp, #{{[0-9]+}}]
-// arm: b sink
+// arm: b [[SYM]]sink
