@@ -36,7 +36,7 @@ bool Rescale::scales(const Def* y, const Def* x, const Def* c, const Def* d) {
 }
 
 /// `j - i * c` at the first call that passes literals for both.
-static const Def* offset(const fe::Vector<const App*>& calls, size_t i, size_t j, const Def* c) {
+static const Def* offset(fe::View<const App*> calls, size_t i, size_t j, const Def* c) {
     for (auto app : calls)
         if (auto x = app->targ(i), y = app->targ(j); x->isa<Lit>() && y->isa<Lit>())
             if (auto d = core::op(core::wrap::sub, y, scale(x, c, zero(c))); d->isa<Lit>()) return d;

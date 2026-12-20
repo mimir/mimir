@@ -7,10 +7,10 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 #include <fe/enum.h>
 #include <fe/span.h>
+#include <fe/vector.h>
 
 #include <mim/util/types.h>
 
@@ -94,16 +94,16 @@ opcode_cost(fe::View<Opcode> opcodes, fe::View<Cost> costs, size_t num_archs, st
 }
 
 /// The space-separated words of @p list.
-inline std::vector<std::string_view> words(std::string_view list) {
-    auto res = std::vector<std::string_view>();
+inline fe::Vector<std::string_view> words(std::string_view list) {
+    auto res = fe::Vector<std::string_view>();
     for (auto word : list | std::views::split(' '))
         if (auto w = std::string_view(word); !w.empty()) res.emplace_back(w);
     return res;
 }
 
 /// The `(kind, name)` of each `kind:$name` in @p list; another word has an empty name.
-inline std::vector<std::pair<std::string_view, std::string_view>> operands(std::string_view list) {
-    auto res = std::vector<std::pair<std::string_view, std::string_view>>();
+inline fe::Vector<std::pair<std::string_view, std::string_view>> operands(std::string_view list) {
+    auto res = fe::Vector<std::pair<std::string_view, std::string_view>>();
     for (auto w : words(list))
         if (auto colon = w.find(':'); colon != std::string_view::npos)
             res.emplace_back(w.substr(0, colon), w.substr(colon + 2));
@@ -113,7 +113,7 @@ inline std::vector<std::pair<std::string_view, std::string_view>> operands(std::
 }
 
 /// The `(kind, name)` of each operand of @p op, its outputs first.
-inline std::vector<std::pair<std::string_view, std::string_view>> operands(const Opcode& op) {
+inline fe::Vector<std::pair<std::string_view, std::string_view>> operands(const Opcode& op) {
     auto res = operands(op.outs);
     for (auto o : operands(op.ins))
         res.emplace_back(o);
@@ -121,9 +121,8 @@ inline std::vector<std::pair<std::string_view, std::string_view>> operands(const
 }
 
 /// The asm template @p s with each `$name` or `${name}` replaced by the text at its position in @p ops of @p texts.
-inline std::string fill(std::string_view s,
-                        const std::vector<std::pair<std::string_view, std::string_view>>& ops,
-                        fe::View<std::string> texts) {
+inline std::string
+fill(std::string_view s, fe::View<std::pair<std::string_view, std::string_view>> ops, fe::View<std::string> texts) {
     assert(ops.size() == texts.size());
     auto res = std::string();
     for (size_t j = 0; j != s.size();) {
@@ -162,7 +161,7 @@ inline std::string print(const Opcode& op, fe::View<Alias> aliases, auto fixed, 
         if (ok && (!best || i->priority > best->priority)) best = &*i;
     }
     auto ops   = best ? operands(best->ops) : operands(op);
-    auto texts = std::vector<std::string>();
+    auto texts = fe::Vector<std::string>();
     for (size_t k = 0; k != ops.size(); ++k)
         texts.emplace_back(ops[k].second.empty() ? std::string() : text(k, ops[k].first));
     return fill(best ? best->asm_string : op.asm_string, ops, texts);

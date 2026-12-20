@@ -285,7 +285,7 @@ bool ISel::analyze() {
 
     // Each inner node of a match becomes an alternative of the node it covers; equal ones are one class.
     // A cover's operands follow it in preorder, so their classes are known before its own.
-    auto resolve = [](const Alt& alt, fe::Vector<Demand>& demands) {
+    auto resolve = [](const Alt& alt, fe::Span<Demand> demands) {
         for (auto& d : demands)
             if (d.inner) d.inner = alt.covers[d.inner - 1].inner;
     };

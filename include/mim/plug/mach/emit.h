@@ -202,7 +202,7 @@ protected:
     /// Does the function call another, which needs `sp` aligned to 16 bytes there?
     bool calls() const { return calls_; }
     /// The callee-saved registers of class @p cls that hold values.
-    const fe::Vector<size_t>& saved(Target::Class cls) const { return saved_[cls]; }
+    fe::View<size_t> saved(Target::Class cls) const { return saved_[cls]; }
     size_t num_saved() const {
         return std::ranges::fold_left(saved_, size_t(0), [](size_t n, const auto& rs) { return n + rs.size(); });
     }
@@ -246,7 +246,7 @@ private:
     /// Orders the parallel copies @p moves between slots, breaking a cycle through temp_.
     SlotMoves sequence(SlotMoves moves);
     void insn(const App*);
-    void block(Lam* lam, const fe::Vector<const App*>& insns);
+    void block(Lam* lam, fe::View<const App*> insns);
 
     void parallel(Moves moves);
     /// A general-purpose register that the function uses but that holds nothing across the jump to @p target with the

@@ -435,10 +435,10 @@ public:
         return is_flanes(res->type()) || is_ilanes(res->type()) ? res : res->proj(res->num_projs(), j);
     }
     /// @p insn continuing @p m with @p ops instead of its operands.
-    static const App* rebuild(const App* insn, const Def* m, const DefVec& ops) {
+    static const App* rebuild(const App* insn, const Def* m, Defs ops) {
         auto& w = insn->world();
         if (Axm::isa<sched>(insn)) return w.app(w.app(insn->callee()->as<App>()->callee(), m), ops)->as<App>();
-        auto args = ops;
+        auto args = DefVec(std::from_range, ops);
         args[0]   = m;
         return w.app(insn->callee(), args)->as<App>();
     }

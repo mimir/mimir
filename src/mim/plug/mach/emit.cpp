@@ -248,7 +248,7 @@ void Emitter::fold_spills(const Liveness& live) {
         for (size_t i = 0; i != n; ++i) {
             auto x = lam->var(n, i);
             if (Target::is_mem(x) || !fe::lookup(regs_, x)) continue;
-            auto& reads = live.readers(x);
+            auto reads = live.readers(x);
             if (reads.size() != 1 || reads.front().block != b || reads.front().insn == Liveness::npos) continue;
             auto pos = reads.front().insn;
             auto app = blocks[b].insns[pos];
@@ -369,7 +369,7 @@ void Emitter::insn(const App* app) {
     }
 }
 
-void Emitter::block(Lam* lam, const fe::Vector<const App*>& insns) {
+void Emitter::block(Lam* lam, fe::View<const App*> insns) {
     for (auto app : insns)
         insn(app);
 

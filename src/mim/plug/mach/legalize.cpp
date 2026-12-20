@@ -137,7 +137,7 @@ std::optional<fe::Vector<u64>> Legalize::chunks(const Def* type) const {
     return res;
 }
 
-const Def* Legalize::lane(const Def* vec, u64 n, const fe::Vector<u64>& cs, u64 j) {
+const Def* Legalize::lane(const Def* vec, u64 n, fe::View<u64> cs, u64 j) {
     if (Lit::isa(vec->type()->arity()) == n) return vec->proj(n, j);
     size_t c = 0;
     while (j >= cs[c])
@@ -146,7 +146,7 @@ const Def* Legalize::lane(const Def* vec, u64 n, const fe::Vector<u64>& cs, u64 
     return chunk->proj(cs[c], j);
 }
 
-const Def* Legalize::group(World& w, Defs lanes, const fe::Vector<u64>& cs, const Def* like) {
+const Def* Legalize::group(World& w, Defs lanes, fe::View<u64> cs, const Def* like) {
     if (Lit::isa(like->type()->arity()) == lanes.size()) return w.tuple(lanes);
     auto first = size_t(0);
     return w.tuple(DefVec(cs.size(), [&](size_t c) {
@@ -234,7 +234,7 @@ std::optional<fe::Vector<u64>> Legalize::pchunks(const Def* type) {
     return res;
 }
 
-const Def* Legalize::chunk(const Def* v, u64 n, const fe::Vector<u64>& cs, size_t c, u64 first) {
+const Def* Legalize::chunk(const Def* v, u64 n, fe::View<u64> cs, size_t c, u64 first) {
     if (Lit::isa(v->type()->arity()) != n) return v->proj(cs.size(), c);
     if (cs[c] == 1) return v->proj(n, first);
     return v->world().tuple(DefVec(cs[c], [&](size_t j) { return v->proj(n, first + j); }));

@@ -7,7 +7,7 @@ namespace mim::plug::mach {
 
 namespace {
 
-std::string str(const DefVec& values) { return std::format("{}", fe::Join(values, ", ")); }
+std::string str(Defs values) { return std::format("{}", fe::Join(values, ", ")); }
 
 } // namespace
 

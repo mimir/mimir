@@ -122,13 +122,13 @@ const Def* FreeLocals::rewrite_imm_App(const App* app) {
     return w.app(rewrite_target(app->callee(), *edges), args);
 }
 
-const Def* FreeLocals::thread(const Def* arg, const Def* mem, const DefVec& allocs) {
+const Def* FreeLocals::thread(const Def* arg, const Def* mem, Defs allocs) {
     if (arg == mem) return free(rewrite(mem), allocs);
     if (mem_def(arg) != mem) return rewrite(arg);
     return new_world().tuple(arg->projs([&](const Def* proj) { return thread(proj, mem, allocs); }));
 }
 
-const Def* FreeLocals::free(const Def* mem, const DefVec& allocs) {
+const Def* FreeLocals::free(const Def* mem, Defs allocs) {
     // TODO: address spaces other than 0 are barely tested; some, like gpu shared memory, cannot be freed.
     for (auto alloc : allocs)
         mem = new_world().call<mem::free>(Defs{mem, rewrite(alloc->proj(2, 1))});
@@ -144,7 +144,7 @@ const Def* FreeLocals::rewrite_target(const Def* target, const DefMap<DefVec>& e
     return rewrite(target);
 }
 
-const Def* FreeLocals::trampoline(const Def* cont, const DefVec& allocs) {
+const Def* FreeLocals::trampoline(const Def* cont, Defs allocs) {
     auto& w   = new_world();
     auto lam  = w.mut_con(Pi::isa_cn(cont->type())->dom())->set("free_then");
     auto args = DefVec(lam->vars());

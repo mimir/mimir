@@ -65,7 +65,7 @@ public:
 
     /// Command-line arguments passed to this Phase's plugin via `-X <plugin>:<arg>`.
     /// Derived from Phase::annex; yields an empty fe::Vector for name-constructed Phase%s.
-    const fe::Vector<std::string>& args();
+    fe::View<std::string> args();
     ///@}
 
     /// @name Fixed-Point Handling

@@ -34,9 +34,9 @@ private:
     std::optional<fe::Vector<u64>> chunks(const Def* type) const;
     /// The lane @p j of the rewritten vector @p vec of @p n lanes, which chunks() splits into @p cs unless it is a
     /// parameter list.
-    static const Def* lane(const Def* vec, u64 n, const fe::Vector<u64>& cs, u64 j);
+    static const Def* lane(const Def* vec, u64 n, fe::View<u64> cs, u64 j);
     /// The vector of @p lanes, split into @p cs unless @p like has as many lanes.
-    static const Def* group(World&, Defs lanes, const fe::Vector<u64>& cs, const Def* like);
+    static const Def* group(World&, Defs lanes, fe::View<u64> cs, const Def* like);
 
     /// The core.sat @p id, signed if @p sign, of @p x and @p y, scalars or vectors of the old World, without
     /// saturation.
@@ -82,7 +82,7 @@ private:
     static std::optional<fe::Vector<u64>> pchunks(const Def* type);
     /// The chunk @p c, at lane @p first, of the rewritten vector @p v of @p n lanes that splits into @p cs unless it is
     /// a parameter list.
-    static const Def* chunk(const Def* v, u64 n, const fe::Vector<u64>& cs, size_t c, u64 first);
+    static const Def* chunk(const Def* v, u64 n, fe::View<u64> cs, size_t c, u64 first);
     /// The lanes of the predicate @p p as `Bool`s.
     DefVec bools(const Def* p);
     /// Lane @p i of the predicate or predicates @p p as a `Bool`.

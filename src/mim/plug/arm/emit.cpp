@@ -109,7 +109,7 @@ private:
     }
     /// Appends the operands of the address @p a of an access of @p bytes bytes to @p ops and yields the suffix of its
     /// form: `""` for `[base, #off]` as `ldr`/`str`, `u` for it as `ldur`/`stur`, and `x` for `[base, i, lsl #s]`.
-    std::string_view address(const Def* a, u64 bytes, std::vector<Operand>& ops);
+    std::string_view address(const Def* a, u64 bytes, fe::Vector<Operand>& ops);
     /// Prints the load or store @p id of a value of @p type in the form @p form from @p first and the operands of
     /// @p addr.
     void mem(flags_t id, std::string_view form, const Def* type, Operand first, const Def* addr);
@@ -510,7 +510,7 @@ void Emitter::step(const App* app) {
     app->blame("{} backend: cannot emit `{}`", backend(), app).bail();
 }
 
-std::string_view Emitter::address(const Def* a, u64 bytes, std::vector<Operand>& ops) {
+std::string_view Emitter::address(const Def* a, u64 bytes, fe::Vector<Operand>& ops) {
     auto ix           = Axm::isa<mach::index>(a);
     auto [disp, base] = Axm::as<mach::addr>(ix ? ix->decurry()->arg() : a)->args<2>();
     auto d            = std::bit_cast<s64>(Lit::as<u64>(disp));
@@ -531,7 +531,7 @@ std::string_view Emitter::address(const Def* a, u64 bytes, std::vector<Operand>&
 }
 
 void Emitter::mem(flags_t id, std::string_view form, const Def* type, Operand first, const Def* addr) {
-    auto ops    = std::vector<Operand>{first};
+    auto ops    = fe::Vector<Operand>{first};
     auto suffix = address(addr, std::max<u64>(width(type) / 8, 1), ops);
     print(opcode(id, std::format("{}{}", form, suffix), type), ops);
 }
