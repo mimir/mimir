@@ -112,16 +112,6 @@ public:
 private:
     Lam* rewrite_procedure(Lam*);
 
-    void rewrite_external(Def* mut) final {
-        auto new_mut = rewrite(mut);
-        log().d("rewrite_external {}:{}", mut, mut->type());
-        auto fvs = new_mut->free_vars();
-        log().d("new_mut has fvs {}", fvs);
-        for (auto v : fvs)
-            log().d("{} binded by {}", v, v->binder());
-        RWPhase::rewrite_external(mut);
-    }
-
     const Def* create_closure(Axm::IsA<anno, App> a) {
         log().d("create closure {}", a);
 
