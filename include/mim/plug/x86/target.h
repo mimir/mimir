@@ -22,17 +22,13 @@ public:
     }
     /// Is every instruction in a `Vec` register VEX-encoded, as AVX allows, so that no legacy SSE one mixes with it?
     bool vex() const { return vec_bits() > 128; }
-    bool has_preds() const final { return true; }
     /// AVX-512 compares into its `k` registers.
     bool mask_preds() const final { return vec_bits() == 512; }
-    bool has_ivecs() const final { return true; }
     /// Under vex(), does every tied legacy SSE opcode of @p base have an untied VEX twin?
     bool untied(flags_t base) const final;
     /// An aggregate of at most 16 bytes in eightbytes: in a general-purpose register if one of its scalars is an
     /// integer, else in an XMM register.
     std::optional<fe::Vector<Piece>> pieces(const Def* type) const final;
-    bool big_by_reference() const final { return false; }
-    bool sret_first_arg() const final { return true; }
 
     mach::Constraint constraint(const App* insn) const final;
     /// A literal that fits a sign-extended 32-bit immediate.
@@ -43,8 +39,6 @@ public:
         auto& w = lit->world();
         return w.app(w.app(w.annex<fmov>(), lit->type()), lit);
     }
-    /// An instruction whose memory form is one opcode, as `emit` picks it, and `fcmp`, whose `ucomiss` it prints
-    /// itself.
     /// The catalog µarch closest to the host's by `cpuid`; `x86-64-v3` for any other x86-64 host.
     std::optional<std::string_view> host_arch() const final;
 

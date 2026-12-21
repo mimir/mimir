@@ -57,7 +57,7 @@ std::optional<u32> Gen::cost(const App* insn, size_t arch, const DefSet& imms) c
     if (base == Annex::Base<x86::mr>) {
         auto b  = insn->arg(3, 2);
         auto id = x86::op(insn);
-        return either(insn, id, "mr", "mi", width(b->type()), format(id, b->type()), b, arch, imms);
+        return either(insn, id, "mr", b->type(), b, arch, imms);
     }
     if (base == Annex::Base<x86::rm1>) {
         auto id = x86::op(insn);
@@ -74,13 +74,10 @@ std::optional<u32> Gen::cost(const App* insn, size_t arch, const DefSet& imms) c
     return {};
 }
 
-/// `x86.rm f (m, a, addr)` and `x86.rrm f (m, a, b, addr)` overwrite `a` if `f` overwrites its first operand, and
-/// `x86.kfload` its pass-through.
 std::optional<size_t> Gen::tied(const App* insn) const {
-    if (Axm::isa<x86::kfload>(insn)) return 3;
     if (!x86::is_rm_form(insn)) return mach::Gen::tied(insn);
     auto f = facts(x86::op(insn));
-    return f && f->tied == 0 ? std::optional<size_t>(1) : std::nullopt;
+    return x86::mem_tied(insn, f && f->tied >= 0 ? std::optional<size_t>(f->tied) : std::nullopt);
 }
 
 flags_t Gen::tie(const App* insn) const { return x86::is_rm_form(insn) ? x86::op(insn) : mach::Gen::tie(insn); }
@@ -92,7 +89,7 @@ bool Gen::reads_pool(flags_t base, std::string_view names) const {
 }
 
 mach::Gen::Catalog Gen::catalog() const {
-    return {catalog::archs, catalog::opcodes, catalog::costs, {}, catalog::reg_names, catalog::reg_kinds};
+    return {catalog::archs, catalog::opcodes, catalog::costs, {}, catalog::reg_names, catalog::kinds};
 }
 
 bool Gen::is_reg(u8 reg, std::string_view llvm) const {

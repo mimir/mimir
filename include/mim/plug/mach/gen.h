@@ -2,6 +2,7 @@
 
 #include <array>
 #include <bit>
+#include <format>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -108,7 +109,7 @@ public:
         fe::View<Cost> costs;    ///< A row of `archs.size()` per opcode.
         fe::View<Alias> aliases; ///< Sorted by opcode.
         fe::View<RegNames> reg_names;
-        fe::View<RegKind> reg_kinds; ///< Sorted by kind.
+        fe::View<Kind> kinds; ///< Sorted by kind.
     };
     virtual Catalog catalog() const { return {}; }
     /// The µarchs of the catalog, or a single `generic` one without a catalog.
@@ -181,16 +182,18 @@ public:
         return is_marker(annexes_.reg_imm, b) || is_marker(annexes_.reg_sh, b) || is_marker(annexes_.reg_mask, b)
             || imms.contains(b);
     }
-    /// The cost of @p base on the operand @p b in the form @p reg, or @p imm where @p b is or may be an immediate.
+    /// The cost of @p base on @p type with the last operand @p b in the register form @p reg (`rr` or `mr`), or in its
+    /// immediate form (`ri` or `mi`) where @p b is or may be an immediate.
     u32 either(const App* insn,
                flags_t base,
                std::string_view reg,
-               std::string_view imm,
-               u64 w,
-               Format f,
+               const Def* type,
                const Def* b,
                size_t arch,
                const DefSet& imms) const {
+        auto imm = std::format("{}i", reg.front());
+        auto w   = width(type);
+        auto f   = format(base, type);
         if (is_lit(b) || is_log2(b)) return opcode_cost(opcodes_or_bail(insn, base, imm, w, f), arch);
         auto res = opcode_cost(opcodes_or_bail(insn, base, reg, w, f), arch);
         if (auto names = opcodes(base, imm, w, f); !names.empty() && widens(b, imms))

@@ -1264,13 +1264,13 @@ FactTables read_facts(Gen& gen) {
         return u8(*i);
     };
 
-    for (auto f : {mach::facts::tied0, mach::facts::tied1}) {
-        auto t = Annex::flags2sub(f);
-        for (auto tied = table(t); auto op : tied->projs()) {
-            auto axm = insn(op, tied);
-            if (t >= arity(axm).first) tied->blame("{}: `{}` has no operand {}", gen.isel(), op, t).bail();
-            row(axm).tied = s8(t);
-        }
+    // A table of one row is that row, which starts with an instruction.
+    auto tied = table(Annex::flags2sub(mach::facts::tied));
+    for (auto entry : tied->num_projs() == 2 && tied->proj(2, 0)->isa<Axm>() ? DefVec{tied} : DefVec(tied->projs())) {
+        if (entry->num_projs() != 2) tied->blame("{}: `{}` is no `(insn, i)`", gen.isel(), entry).bail();
+        auto [op, i]  = entry->projs<2>();
+        auto axm      = insn(op, entry);
+        row(axm).tied = s8(index(i, arity(axm).first, entry));
     }
     for (auto commutes = table(Annex::flags2sub(mach::facts::commutes)); auto op : commutes->projs())
         row(insn(op, commutes)).commutes = true;
@@ -1345,13 +1345,13 @@ FactTables read_facts(Gen& gen) {
         if (k >= rf.num_regs[c]) t->blame("{}: `{}` is no register of class {} in `{}`", gen.isel(), r, c, t).bail();
         return u8(k);
     };
-    auto set = [&](auto f, std::array<u64, 4>& bits) {
+    auto set = [&](auto f, decltype(rf.reserved)& bits) {
         per_class(f, [&](size_t c, const Def* regs, const Def* t) {
             for (auto r : regs->projs())
                 bits[c] |= u64(1) << reg(c, r, t);
         });
     };
-    auto list = [&](auto f, std::array<RegList, 4>& lists) {
+    auto list = [&](auto f, decltype(rf.arg_regs)& lists) {
         per_class(f, [&](size_t c, const Def* regs, const Def* t) {
             auto n = regs->num_projs();
             if (n > lists[c].regs.size()) t->blame("{}: too many registers in `{}`", gen.isel(), t).bail();
@@ -1405,8 +1405,12 @@ FactTables read_facts(Gen& gen) {
         if (!b) t->blame("{}: `{}` is no `Bool`", gen.isel(), t).bail();
         return *b;
     };
-    res.caps.traps_div   = boolean(mach::facts::traps_div);
-    res.caps.has_extrema = boolean(mach::facts::has_extrema);
+    res.caps.traps_div        = boolean(mach::facts::traps_div);
+    res.caps.has_extrema      = boolean(mach::facts::has_extrema);
+    res.caps.has_preds        = boolean(mach::facts::has_preds);
+    res.caps.has_ivecs        = boolean(mach::facts::has_ivecs);
+    res.caps.big_by_reference = boolean(mach::facts::big_by_reference);
+    res.caps.sret_first_arg   = boolean(mach::facts::sret_first_arg);
 
     for (auto t = table(Annex::flags2sub(mach::facts::untie)); auto entry : t->projs()) {
         if (entry->num_projs() != 3) t->blame("{}: `{}` is no `(insn, twin, how)`", gen.isel(), entry).bail();
@@ -1490,36 +1494,6 @@ auto kinds(std::string_view list) {
     return words(list) | std::views::transform([](std::string_view w) { return w.substr(0, w.find(':')); });
 }
 
-/// The bits of a register or memory operand of the kind @p kind, such as `GR32` or `i32mem`, if @p prefix starts it.
-std::optional<u64> bits(std::string_view kind, std::string_view prefix, std::string_view suffix = {}) {
-    if (!kind.starts_with(prefix) || !kind.ends_with(suffix)) return {};
-    auto digits = kind.substr(prefix.size(), kind.size() - prefix.size() - suffix.size());
-    if (digits.empty() || !std::ranges::all_of(digits, [](char c) { return std::isdigit(c); })) return {};
-    return std::stoull(std::string(digits));
-}
-
-/// The bits of a register of the kind @p kind: x86's `GR32`, `FR64`, `VR128`, or AArch64's `GPR32sp`, `FPR64Op`.
-std::optional<u64> reg_bits(std::string_view kind) {
-    for (auto prefix : {"GPR", "FPR"})
-        if (kind.starts_with(prefix)) {
-            auto end = kind.find_first_not_of("0123456789", 3);
-            return bits(kind.substr(0, end), prefix);
-        }
-    return bits(kind, "GR").or_else([&] { return bits(kind, "FR"); }).or_else([&] { return bits(kind, "VR"); });
-}
-
-/// Is @p kind a memory operand: x86's `i32mem` or the offset `uimm12s4` of AArch64's `[xN, #off]`?
-bool is_mem(std::string_view kind) {
-    return kind.ends_with("mem") || kind.starts_with("uimm12s") || kind == "simm9" || kind.starts_with("ro_Xextend");
-}
-
-/// The bits of memory that a memory operand of the kind @p kind accesses, if it says so.
-std::optional<u64> mem_bits(std::string_view kind) {
-    if (auto scale = bits(kind, "uimm12s")) return 8 * *scale;
-    if (auto n = bits(kind, "ro_Xextend")) return *n;
-    return bits(kind, "i", "mem").or_else([&] { return bits(kind, "f", "mem"); });
-}
-
 bool is_flags(std::string_view reg) { return reg == "EFLAGS" || reg == "NZCV"; }
 
 bool has(std::string_view list, auto pred) { return std::ranges::any_of(words(list), pred); }
@@ -1527,9 +1501,11 @@ bool has(std::string_view list, auto pred) { return std::ranges::any_of(words(li
 /// Can a single opcode in the form @p form tie its result to an operand?
 bool ties(std::string_view form) { return form.starts_with("rr") || form.starts_with("ri") || form.starts_with("rm"); }
 
-/// The Mim operand index of the @p llvm-th operand of @p dom, skipping the implicit `mach.Flags` operands.
+/// The Mim operand index of the @p llvm-th operand of @p dom, skipping the implicit `mach.Flags` operands; -1 for a
+/// memory instruction, whose operands LLVM orders otherwise, such as the address before the registers.
 s8 mim_operand(const Def* dom, s8 llvm) {
     auto n = dom->num_projs();
+    if (n != 0 && Axm::isa<mem::M>(dom->proj(n, 0))) return -1;
     for (size_t m = 0, k = 0; m != n; ++m)
         if (!Axm::isa<mach::Flags>(dom->proj(n, m)) && k++ == size_t(llvm)) return s8(m);
     return -1;
@@ -1592,7 +1568,7 @@ void imm_ops(const Gen& gen, FactTables& t) {
         auto op    = names == row.names.end() ? nullptr : lookup(catalog.opcodes, std::string_view(*names));
         if (!op) continue;
         auto ins = std::ranges::to<std::vector<std::string_view>>(kinds(op->ins));
-        auto k   = std::ranges::find_if(ins, is_imm);
+        auto k   = std::ranges::find_if(ins, [&](auto kind) { return lookup(catalog.kinds, kind).imm; });
         if (k == ins.end()) continue;
         // The opcode's operands are the instruction's without its memory token and flags.
         auto dom = row.axm->innermost_pi()->dom();
@@ -1626,7 +1602,7 @@ void share_bits(const Gen& gen, FactTables& t) {
         for (size_t k = 0; k != 4; ++k) {
             if (auto op = mach::lookup(catalog.opcodes, std::string_view(row->names[k])))
                 for (auto out : kinds(op->outs)) {
-                    if (reg_bits(out) == u64(8) << k) share.bits |= u8(1) << k;
+                    if (lookup(catalog.kinds, out).reg_bits == u64(8) << k) share.bits |= u8(1) << k;
                     break;
                 }
         }
@@ -1671,7 +1647,7 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
         if (op->tied >= 0) {
             auto tied = facts ? facts->tied : s8(-1);
             if (!ties(form)) tied = -1;
-            if (mim_operand(row.axm->innermost_pi()->dom(), op->tied) != tied)
+            if (auto m = mim_operand(row.axm->innermost_pi()->dom(), op->tied); m >= 0 && m != tied)
                 fail(op->name, std::format("ties its result to input {}, unlike the facts", op->tied));
         }
         if (form == "rr" && facts && facts->commutes && !op->is(OpcodeFlags::Commutes))
@@ -1684,19 +1660,21 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
                     fail(op->name, std::format("has no implicit register {} like the facts", f.reg));
             }
 
-        if (form.size() >= 2 && form[1] == 'i' && std::ranges::none_of(ins, is_imm))
-            fail(op->name, "takes no immediate");
-        if (form.starts_with("rr") && std::ranges::any_of(ins, is_imm)) fail(op->name, "takes an immediate");
+        auto kind = [&](std::string_view k) -> const mach::Kind& { return lookup(catalog.kinds, k); };
+        auto imm  = [&](std::string_view k) { return kind(k).imm; };
+        if (form.size() >= 2 && form[1] == 'i' && std::ranges::none_of(ins, imm)) fail(op->name, "takes no immediate");
+        if (form.starts_with("rr") && std::ranges::any_of(ins, imm)) fail(op->name, "takes an immediate");
         if (form.size() >= 2 && (form[0] == 'm' || form[1] == 'm')) {
-            auto mem = std::ranges::find_if(regs, is_mem);
+            auto mem = std::ranges::find_if(regs, [&](auto k) { return kind(k).mem; });
             if (mem == regs.end()) fail(op->name, "takes no memory operand");
-            if (auto n = mem_bits(*mem); n && *n != w && form.size() == 2)
-                fail(op->name, std::format("accesses {} bits of memory", *n));
+            if (auto n = kind(*mem).mem_bits; n != 0 && n != w && form.size() == 2)
+                fail(op->name, std::format("accesses {} bits of memory", n));
         }
+        // An instruction in `sized_by_op` yields no register of its width, such as an AVX-512 mask.
         if (form.size() == 2)
-            for (auto kind : regs)
-                if (auto n = reg_bits(kind)) {
-                    if (*n < w) fail(op->name, std::format("has a register of only {} bits", *n));
+            for (auto k : facts && facts->sized_by_op ? ins : regs)
+                if (auto n = kind(k).reg_bits) {
+                    if (n < w) fail(op->name, std::format("has a register of only {} bits", n));
                     break;
                 }
     }
@@ -1800,10 +1778,11 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
             std::println(os, "    {{{}}},", fe::Join(names | std::views::transform(cstr), ", "));
         close(catalog.reg_names.size());
         std::println(os);
-        open("RegKind", "reg_kinds", catalog.reg_kinds.size());
-        for (const auto& k : catalog.reg_kinds)
-            std::println(os, "    {{{}, {}}},", cstr(k.kind), int(k.names));
-        close(catalog.reg_kinds.size());
+        open("Kind", "kinds", catalog.kinds.size());
+        for (const auto& k : catalog.kinds)
+            std::println(os, "    {{{}, {}, {}, {}, {}, {}}},", cstr(k.kind), int(k.names), k.imm, k.mem, k.reg_bits,
+                         k.mem_bits);
+        close(catalog.kinds.size());
         std::println(os);
         open("Opcodes", "opcodes", t.opcodes.size());
         for (const auto& row : t.opcodes) {
@@ -1851,6 +1830,10 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
         std::println(os, "    .scales = {},", hex(t.caps.scales));
         std::println(os, "    .traps_div = {},", t.caps.traps_div);
         std::println(os, "    .has_extrema = {},", t.caps.has_extrema);
+        std::println(os, "    .has_preds = {},", t.caps.has_preds);
+        std::println(os, "    .has_ivecs = {},", t.caps.has_ivecs);
+        std::println(os, "    .big_by_reference = {},", t.caps.big_by_reference);
+        std::println(os, "    .sret_first_arg = {},", t.caps.sret_first_arg);
         std::println(os, "}};");
         std::println(os);
         auto vec_bits = catalog.archs | std::views::transform([&](auto arch) {
@@ -1879,7 +1862,7 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
         close(t.share_readers.size());
         std::println(os);
         std::println(os, "inline constexpr mach::Tables tables{{archs, catalog, costs, copies, facts, fixed, opcodes, "
-                         "aliases, reg_names, reg_kinds, reg_file, caps, vec_bits, untie, shares, share_readers}};");
+                         "aliases, reg_names, kinds, reg_file, caps, vec_bits, untie, shares, share_readers}};");
     }
     std::println(os, "// clang-format on");
     std::println(os);
@@ -1909,9 +1892,8 @@ u32 Gen::cost_by_form(const App* insn, size_t arch, const DefSet& imms) const {
     auto of    = [&](std::string_view form, const Def* type) {
         return opcode_cost(opcodes_or_bail(insn, base, form, width(type), format(base, type)), arch);
     };
-    auto either = [&](std::string_view reg, std::string_view imm) {
-        return b ? this->either(insn, base, reg, imm, width(type), format(base, type), b, arch, imms) : of(reg, type);
-    };
+    auto either
+        = [&](std::string_view reg) { return b ? this->either(insn, base, reg, type, b, arch, imms) : of(reg, type); };
     auto has = [&](std::string_view form) { return std::ranges::contains(rows, form, &OpcodeRow::form); };
 
     auto conv = by_op ? std::string() : std::format("rr{}", width(res_t));
@@ -1919,9 +1901,9 @@ u32 Gen::cost_by_form(const App* insn, size_t arch, const DefSet& imms) const {
         return is_lit(b) && !opcodes(base, form, width(type), format(base, type)).empty();
     };
     auto form = pick_form(rows, &OpcodeRow::form, b && (is_lit(b) || is_log2(b)), mem, conv);
-    if (form == "rr") return either("rr", "ri");
+    if (form == "rr") return either("rr");
     if (!form.empty()) return form == conv ? of(conv, b->type()) : of(form, type);
-    if (has("mr")) return either("mr", "mi");
+    if (has("mr")) return either("mr");
     if (!has("ri")) insn->blame("{}: no form of `{}` in `{}.facts.opcodes` to price", isel(), insn, isel()).bail();
     return of("ri", type);
 }

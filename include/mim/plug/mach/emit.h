@@ -98,8 +98,26 @@ protected:
     ///@{
     /// Emits the instruction @p app on the chain.
     virtual void step(const App* app) = 0;
-    /// Copies @p src to @p dst; a register of class `Vec` holds a value of @p bits.
-    virtual void move(Reg dst, Reg src, u64 bits) = 0;
+    /// Copies @p src to @p dst, a register of class `Vec` holding a value of @p bits, by the opcode of `facts.copies`.
+    void move(Reg dst, Reg src, u64 bits) {
+        if (dst == src) return;
+        const auto& t  = target_.tables();
+        const auto& op = twin(*mach::lookup(t.catalog, t.copies[dst.cls][copy_column(bits)]));
+        auto ops       = fe::Vector<Operand>(operands(op).size(), src.num);
+        ops.front()    = dst.num;
+        // An alias of one source may fix another input, such as AArch64's `mov` for `orr` with `xzr`.
+        for (auto i = std::ranges::lower_bound(t.aliases, op.name, {}, &Alias::opcode);
+             i != t.aliases.end() && i->opcode == op.name; ++i) {
+            auto ws    = operands(i->ops);
+            auto names = ws | std::views::drop(1) | std::views::values
+                       | std::views::filter([](std::string_view n) { return !n.empty(); });
+            if (std::ranges::adjacent_find(names, std::ranges::not_equal_to{}) != names.end()) continue;
+            for (size_t k = 1; k != ws.size(); ++k)
+                if (ws[k].first[0] == '=') ops[k] = size_t(std::stoull(std::string(ws[k].first.substr(1))));
+            break;
+        }
+        print(op, ops);
+    }
     virtual void mov_imm(Reg dst, const Def* lit) = 0;
     /// Exchanges two registers of one class, whose values have at most @p bits; only called if a copy cycle has no
     /// spare register.
@@ -164,7 +182,7 @@ protected:
     /// The name of the register @p r as an operand of the kind @p kind.
     std::string_view reg_name(std::string_view kind, size_t r) const {
         const auto& t = target_.tables();
-        return mach::reg_name(t.reg_names, t.reg_kinds, kind, r);
+        return mach::reg_name(t.reg_names, t.kinds, kind, r);
     }
     /// The literal @p lit as the immediate of the kind @p kind of an opcode for @p w bits.
     virtual Operand imm(const Def* lit, std::string_view /*kind*/, u64 /*w*/) const { return Imm{Lit::as<u64>(lit)}; }

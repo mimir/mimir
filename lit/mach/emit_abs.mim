@@ -20,4 +20,4 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     return (m, core.wrap.add 0 (core.abs 0 x, core.conv.u 0 i32 (core.abs 0 y)));
 // X86:      negl [[N:%e[a-z0-9]+]]
 // X86-NEXT: cmovsl {{%e[a-z0-9]+}}, [[N]]
-// ARM: csneg {{w[0-9]+}}, [[X:w[0-9]+]], [[X]], ge
+// ARM: cneg {{w[0-9]+}}, {{w[0-9]+}}, lt

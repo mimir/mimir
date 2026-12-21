@@ -75,14 +75,10 @@ std::optional<std::string_view> Target::host_arch() const {
 
 mach::Constraint Target::constraint(const App* insn) const {
     auto res = mach::Target::constraint(insn);
-    if (Axm::isa<mach::sched>(insn)) return res;
-    // `x86.rm f (m, a, addr)` and `x86.rrm f (m, a, b, addr)` overwrite `a` if `f` overwrites its first operand.
-    auto mem_form      = is_rm_form(insn) || Axm::isa<rm1>(insn) || Axm::isa<mr>(insn);
-    res.clobbers_flags = !keeps_flags(mem_form ? op(insn) : insn->axm()->base());
-    res.tied.reset();
-    if (is_rm_form(insn) && !untied(op(insn)) && tied(op(insn)) == 0) res.tied = 1;
-    // The lanes outside the mask keep the pass-through operand.
-    if (Axm::isa<kfload>(insn)) res.tied = 3;
+    if (Axm::isa<mach::sched>(insn) || !is_mem_form(insn)) return res;
+    auto f             = op(insn);
+    res.clobbers_flags = !keeps_flags(f);
+    res.tied           = mem_tied(insn, untied(f) ? std::nullopt : tied(f));
     return res;
 }
 

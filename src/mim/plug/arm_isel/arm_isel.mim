@@ -84,8 +84,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// In every mode, `fminnm`/`fmaxnm` are libm's `fmin`/`fmax` and IEEE 754-2019 `minimumNumber`/`maximumNumber`, and `fmin`/`fmax` are IEEE 754-2019 `minimum`/`maximum`.
 ///
 pub mod facts
-    anx let tied0       = (arm.trunc);
-    anx let tied1       = ();
+    anx let tied        = (arm.trunc, 0);
     anx let commutes    = ();
     anx let noncommutes = ();
     anx let keeps_flags = (arm.trunc, mach.spill, mach.reload, mach.arg, mach.put, mach.slot, mach.put_res, mach.get_res, mach.argp);
@@ -366,6 +365,10 @@ pub mod facts
     anx let sat = ((core.sat.add, (8, 16, 32)), (core.sat.sub, (8, 16, 32)));
     anx let traps_div = ff;
     anx let has_extrema = tt;
+    anx let has_preds = tt;
+    anx let has_ivecs = tt;
+    anx let big_by_reference = tt;
+    anx let sret_first_arg = ff;
     anx let untie = ();
     anx let shares_flags = ();
     anx let imm_ops = ();

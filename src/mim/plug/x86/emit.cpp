@@ -35,9 +35,7 @@ constexpr std::array<std::pair<std::string_view, std::optional<bool>>, 16> fccs 
 }};
 constexpr size_t Fcmp_T                                                         = 15;
 
-std::string_view reg(std::string_view kind, size_t r) {
-    return mach::reg_name(insn::reg_names, insn::reg_kinds, kind, r);
-}
+std::string_view reg(std::string_view kind, size_t r) { return mach::reg_name(insn::reg_names, insn::kinds, kind, r); }
 std::string_view name(size_t r, u64 w) {
     static constexpr std::array<std::string_view, 4> kinds = {"GR8", "GR16", "GR32", "GR64"};
     return reg(kinds[mach::column(mach::Format{}, w)], r);
@@ -129,7 +127,6 @@ private:
     void insn(const Def* res, const Def* f, const Def* x);
 
     void step(const App*) final;
-    void move(Reg dst, Reg src, u64 bits) final;
     /// Swaps the contents of @p a and @p b; the XMM registers have no `xchg`.
     void swap(Reg a, Reg b, u64 bits) final;
     void mov_imm(Reg dst, const Def* lit) final;
@@ -255,15 +252,6 @@ std::string Emitter::addr(const Def* a) const {
         res += std::format(",{},{}", name(use_reg(index), 64), 1 << nat(scale));
     }
     return res + ")";
-}
-
-void Emitter::move(Reg dst, Reg src, u64 bits) {
-    if (dst.cls == Target::Vec)
-        line("{} {}, {}", vx(vex(), "movaps"), vreg(src.num, bits), vreg(dst.num, bits));
-    else if (dst.cls == Target::Mask)
-        line("kmovq {}, {}", kreg(src.num), kreg(dst.num));
-    else
-        line("movq {}, {}", name(src.num, 64), name(dst.num, 64));
 }
 
 /// Swaps the contents of @p a and @p b; the XMM registers have no `xchg`.

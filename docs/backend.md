@@ -207,8 +207,7 @@ What the backend needs to know about an instruction beyond its type sits in the 
 
 ```mim
 pub mod facts
-    anx let tied0       = ();
-    anx let tied1       = (x86.fsel, x86.rsub);
+    anx let tied        = ((x86.fsel, 1), (x86.rsub, 1), (x86.kfload, 3));
     anx let commutes    = ();
     anx let keeps_flags = (mach.spill, mach.reload, mach.slot);
     anx let operands    = ((x86.div, 0, x86.reg.rax), (x86.shl, 1, x86.reg.rcx), …);
@@ -220,7 +219,7 @@ end
 
 | Table            | Entries             | Meaning                                                                                                          | Read by                                                          |
 | ---------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| `tied0`, `tied1` | `insn`              | Two-address: the result takes the register of operand 0 or 1.                                                    | isel (the copy a live tied operand costs), constraints, coloring |
+| `tied`           | `(insn, i)`         | Two-address: the result takes the register of operand `i`.                                                       | isel (the copy a live tied operand costs), constraints, coloring |
 | `commutes`       | `insn`              | A tied instruction computes the same with its operands swapped, so the other operand may be overwritten instead. | constraints (`Target::untie`)                                    |
 | `keeps_flags`    | `insn`              | It leaves the flags alone; every other instruction clobbers them, see [Flags](#backend_flags).                   | spilling, emission                                               |
 | `operands`       | `(insn, i, r)`      | Operand `i` must be in register `r`.                                                                             | constraints, coloring                                            |
@@ -228,7 +227,7 @@ end
 | `clobbers`       | `(insn, r)`         | It writes `r` while its operands still occupy theirs.                                                            | coloring                                                         |
 | `opcodes`        | `(insn, form, ops)` | The LLVM opcodes that `emit` prints for `insn` in the form `form`.                                               | isel (costs), emission                                           |
 
-The tables after these are about the backend as a whole, with one entry per register class `Gpr`, `Vec`, `Mask`, and `Flags` where they name registers: `num_regs`, `reserved`, `callee_saved`, `saved_bits`, `arg_regs`, `ret_regs`, `c_ret_regs`, and `scratch` give the register file and the C ABI; `vec_bits` the widest vector per µarch; `scales`, `sat`, `traps_div`, and `has_extrema` what one instruction does; `untie` the twins of a two-address instruction that `mach.constrain` and spilling may take (`mach.untie`); `shares_flags` the flag setters that `mach.peephole` may drop (`mach.share`); and `imm_ops` the operands that take a marker such as `reg_imm` wherever a rule leaves them bare, beyond those that `gen` derives from the forms `rr` and `ri` (`mr` and `mi`) of one opcode, whose immediate kind picks the marker by `imm_kinds`.
+The tables after these are about the backend as a whole, with one entry per register class `Gpr`, `Vec`, `Mask`, and `Flags` where they name registers: `num_regs`, `reserved`, `callee_saved`, `saved_bits`, `arg_regs`, `ret_regs`, `c_ret_regs`, and `scratch` give the register file and the C ABI; `vec_bits` the widest vector per µarch; `scales`, `sat`, `traps_div`, and `has_extrema` what one instruction does; `has_preds` and `has_ivecs` what a `Vec` register holds; `big_by_reference` and `sret_first_arg` how the C ABI passes a large aggregate; `untie` the twins of a two-address instruction that `mach.constrain` and spilling may take (`mach.untie`); `shares_flags` the flag setters that `mach.peephole` may drop (`mach.share`); and `imm_ops` the operands that take a marker such as `reg_imm` wherever a rule leaves them bare, beyond those that `gen` derives from the forms `rr` and `ri` (`mr` and `mi`) of one opcode, whose immediate kind picks the marker by `imm_kinds`.
 `x86_isel.mim` documents each.
 
 - An entry names an axiom, so a typo is an error; a member of a family (`x86.cc.o`) stands for the whole family.
@@ -237,8 +236,8 @@ The tables after these are about the backend as a whole, with one entry per regi
   Widening is a fact, too: x86 has no 8-bit `imul`, and an 8-bit `add` is `ADD32rr`, since the upper bits of a narrow value are undefined anyway.
 - A form names the kinds of the operands, register `r`, memory `m`, immediate `i`, destination first: x86 has `rr`, `ri`, `rm`, `mr`, `mi`; a conversion indexes `ops` by its source width and appends its destination width (`rr32`); `ri64` is a `mov` of an immediate beyond 32 bits.
   AArch64 adds `u` (`ldur`/`stur`) and `x` (register index) to a memory form, `bf<w>` for a bitfield move, and `rn`/`rl`/`rk` for `movn`, a logical immediate, and `movz`+`movk`.
-- `gen` derives `tied0`/`tied1`, `commutes`, and `keeps_flags` for an instruction with `opcodes` from its catalog rows: the tie of a single opcode in a form `rr`/`ri`/`rm` (counting past `mach.Flags` operands, which LLVM keeps implicit), `commutes` if the instruction is binary and tied and its `rr` opcodes commute, and `keeps_flags` if no opcode in any of its rows defines `EFLAGS`/`NZCV`.
-  So the tables list only what no opcode tells: sequences (`x86.fsel`, `x86.rsub`), instructions without opcodes (`mach.spill`, `arm.trunc`), and the fixed registers.
+- `gen` derives `tied`, `commutes`, and `keeps_flags` for an instruction with `opcodes` from its catalog rows: the tie of a single opcode in a form `rr`/`ri`/`rm` (counting past `mach.Flags` operands, which LLVM keeps implicit, and not for a memory instruction, whose operands LLVM orders otherwise), `commutes` if the instruction is binary and tied and its `rr` opcodes commute, and `keeps_flags` if no opcode in any of its rows defines `EFLAGS`/`NZCV`.
+  So the tables list only what no opcode tells: sequences (`x86.fsel`, `x86.rsub`), instructions without opcodes (`mach.spill`, `arm.trunc`), the tie of a memory instruction (`x86.kfload`), and the fixed registers.
   Which register holds which operand or result is no fact of an LLVM opcode (`DIV64r` defines `RAX` and `RDX` but not which is the quotient, and the `rdx` clobber comes from the `cqo` in front of it), so `operands`, `results`, and `clobbers` stay explicit.
 - `gen` checks every opcode against the catalog, and a single one also against the facts: the flags it defines, the input it ties, whether it commutes, its implicit registers (`CL` for `x86.shl`'s operand 1), whether a form's immediate and memory operands exist, the memory width, and that no register is narrower than the width.
   A sequence is only checked for existence.
@@ -283,14 +282,17 @@ inline constexpr std::array<std::string_view, 6> archs = {"x86-64-v3"sv, "skylak
 {"MADDXrrr"sv, "mul $dst, $src1, $src2"sv, "GPR64:$dst GPR64:$src1 GPR64:$src2 =31"sv, 1},
 ```
 
-Per operand of the opcode, `ops` is `kind:$name` for one the alias prints, `=r` for a register with the encoding `r` (`31` is `xzr`), or `#n` for an immediate; `mach::print` takes the alias of the highest priority whose fixed operands match, so `arm.emit` prints `mul` for a `madd` with `xzr`, as LLVM does.
+Per operand of the opcode, `ops` is `kind:$name` for one the alias prints, `=r` for a register with the encoding `r` (`31` is `xzr`), or `#n` for an immediate; `mach::print` takes the alias of the highest priority whose fixed operands match and whose operands of one name are equal, so `arm.emit` prints `mul` for a `madd` with `xzr` and `mov v0.16b, v1.16b` for an `orr` of `v1` with itself, as LLVM does.
 
-`reg_names` holds the distinct `mach::RegNames`, the name that LLVM's printer gives each register of a class by its encoding, and `reg_kinds` maps each register operand kind of `opcodes` and `aliases` to one of them:
+`reg_names` holds the distinct `mach::RegNames`, the name that LLVM's printer gives each register of a class by its encoding, and `kinds` classifies each operand kind of `opcodes` and `aliases` as a `mach::Kind`: the index of its names if it names a register, whether it is an immediate or a memory operand, and the bits of its register and of the memory it accesses:
 
 ```cpp
 {"%rax"sv, "%rcx"sv, "%rdx"sv, "%rbx"sv, "%rsp"sv, "%rbp"sv, "%rsi"sv, "%rdi"sv, "%r8"sv, ...},
-{"GR64"sv, 7},
+{"GR64"sv, 7, false, false, 64, 0},
+{"i32mem"sv, 255, false, true, 0, 32},
 ```
+
+The register bits are those of the class's first value type, and x86's memory operands take theirs from `X86MemOperand`; the rest is the target's: x86's immediates are `OPERAND_IMMEDIATE`, while AArch64's lane indices and shift counts count as immediates too, and the offset of `[xN, #off]` stands for its memory operand (`aarch64_kind`), so `mach` knows no operand kind by name.
 
 A register operand kind is a register class, a `RegisterOperand` that prints its class plainly or, like AArch64's `V128`, by the alternative name `vreg`, or a shifted register such as `arith_shifted_reg64`; `mach::reg_name` looks a name up, so `GPR64` prints encoding 31 as `xzr` and `GPR64sp` as `sp`.
 Where two registers of a class share an encoding, the target's `shadowed` drops one: x86's `ah` … `bh`, which a REX prefix turns into `spl` … `dil`, and `rip`.

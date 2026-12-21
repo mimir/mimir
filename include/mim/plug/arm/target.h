@@ -19,15 +19,9 @@ public:
     /// any other AArch64 host.
     std::optional<std::string_view> host_arch() const final;
 
-    /// No SVE predicate registers, so a `mach.Pred` of several lanes lives in a `Vec` one.
-    bool has_preds() const final { return true; }
-    bool has_ivecs() const final { return true; }
     /// A homogeneous aggregate of up to four floats of one format, one per register, or any other aggregate of at most
     /// 16 bytes in 8-byte pieces in general-purpose registers.
     std::optional<fe::Vector<Piece>> pieces(const Def* type) const final;
-    bool big_by_reference() const final { return true; }
-    /// A large result goes through `x8`, which `mach.abi` does not support yet.
-    bool sret_first_arg() const final { return false; }
 
     bool fits_imm(const Def* lit) const final { return arm::fits_imm(lit); }
     bool fits_mask(const Def* lit) const final { return arm::fits_mask(lit); }

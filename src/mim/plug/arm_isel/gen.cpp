@@ -59,7 +59,7 @@ std::optional<u32> Gen::cost(const App* insn, size_t arch, const DefSet&) const 
 }
 
 mach::Gen::Catalog Gen::catalog() const {
-    return {catalog::archs, catalog::opcodes, catalog::costs, catalog::aliases, catalog::reg_names, catalog::reg_kinds};
+    return {catalog::archs, catalog::opcodes, catalog::costs, catalog::aliases, catalog::reg_names, catalog::kinds};
 }
 
 } // namespace mim::plug::arm_isel

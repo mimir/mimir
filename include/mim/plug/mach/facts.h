@@ -43,17 +43,17 @@ struct RegList {
     std::array<u8, 16> regs = {};
 };
 
-/// The register file and C ABI of a backend, per register class `Gpr`, `Vec`, `Mask`, and `Flags`; see the tables of
-/// the same names in `x86_isel.mim`.
+/// The register file and C ABI of a backend, per register class `Gpr`, `Vec`, `Mask`, `Flags`, and `Stack`, whose entry
+/// stays empty; see the tables of the same names in `x86_isel.mim`.
 struct RegFile {
-    std::array<u8, 4> num_regs      = {};
-    std::array<u64, 4> reserved     = {}; ///< A bit per register.
-    std::array<u64, 4> callee_saved = {}; ///< A bit per register.
-    std::array<u16, 4> saved_bits   = {};
-    std::array<RegList, 4> arg_regs = {};
-    std::array<RegList, 4> ret_regs = {};
-    std::array<u8, 4> c_ret_regs    = {};
-    std::array<s8, 4> scratch       = {-1, -1, -1, -1};
+    std::array<u8, 5> num_regs      = {};
+    std::array<u64, 5> reserved     = {}; ///< A bit per register.
+    std::array<u64, 5> callee_saved = {}; ///< A bit per register.
+    std::array<u16, 5> saved_bits   = {};
+    std::array<RegList, 5> arg_regs = {};
+    std::array<RegList, 5> ret_regs = {};
+    std::array<u8, 5> c_ret_regs    = {};
+    std::array<s8, 5> scratch       = {-1, -1, -1, -1, -1};
 };
 
 /// What a backend does in one instruction; see the tables of the same names in `x86_isel.mim`.
@@ -62,6 +62,10 @@ struct Caps {
     u64 scales            = 0;  ///< Bit `c` for the scale `c`.
     bool traps_div        = true;
     bool has_extrema      = false;
+    bool has_preds        = false;
+    bool has_ivecs        = false;
+    bool big_by_reference = false;
+    bool sret_first_arg   = false;
 };
 
 /// A row of the table `untie`: @p base becomes @p twin as the subtag @p how of `mach.untie` says.
@@ -158,7 +162,7 @@ struct Tables {
     fe::View<Opcodes> opcodes;
     fe::View<Alias> aliases;
     fe::View<RegNames> reg_names;
-    fe::View<RegKind> reg_kinds;
+    fe::View<Kind> kinds;
     RegFile reg_file;
     Caps caps;
     fe::View<u16> vec_bits; ///< Per µarch of archs.

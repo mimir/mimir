@@ -79,7 +79,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 ///
 /// | Table            | Entries          | Meaning                                                               |
 /// |------------------|------------------|-----------------------------------------------------------------------|
-/// | `tied0`, `tied1` | `insn`           | the result takes the register of operand 0 or 1                       |
+/// | `tied`           | `(insn, i)`      | the result takes the register of operand `i`                          |
 /// | `commutes`       | `insn`           | a two-address instruction computes the same with its operands swapped |
 /// | `noncommutes`    | `insn`           | it does not, although its opcode is marked `Commutes`                 |
 /// | `keeps_flags`    | `insn`           | it leaves the flags alone; every other instruction clobbers them      |
@@ -94,7 +94,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// `ops` names the opcode for a register width of 8, 16, 32, and 64 bits, `""` for none, and `+` joins a sequence.
 /// In `vopcodes` and `copies`, `ops` names it for one lane and for 128, 256, and 512 bits; a copy of class `Gpr` or `Mask` takes the first.
 /// `gen` checks each opcode against the catalog of LLVM's opcodes, `mim/plug/x86_isel/catalog.h`, and a single one also against the facts above.
-/// It derives `tied0`, `tied1`, `commutes`, and `keeps_flags` from the catalog for an instruction with `opcodes`, so these tables only list what a sequence or an instruction without opcodes needs.
+/// It derives `tied`, `commutes`, and `keeps_flags` from the catalog for an instruction with `opcodes`, so these tables only list what a sequence, an instruction without opcodes, or a memory instruction, whose operands LLVM orders otherwise (`kfload`), needs.
 /// `noncommutes` overrides a catalog `Commutes`: `minss`/`maxss` return their second operand if unordered or equal, so they do not.
 /// Which register holds which operand or result is no fact of an LLVM opcode, so `operands`, `results`, and `clobbers` stay explicit.
 /// The forms of a binary instruction are `rr`, `ri`, `rm`, `mr`, and `mi`, with `m` for a memory and `i` for an immediate operand; a unary one has `rr` and `rm`.
@@ -121,6 +121,10 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// | `sat`            | `(core.sat.op, bits)` | one instruction saturates `op` on lanes of `bits`                |
 /// | `traps_div`      | `Bool`           | a division traps on a zero divisor or the lowest value divided by `-1` |
 /// | `has_extrema`    | `Bool`           | it selects `math.extrema` in every mode                               |
+/// | `has_preds`      | `Bool`           | it compares vectors of floats into a `mach.Pred` and selects `mach.pzip`, `mach.pmap`, and `mach.pbits` |
+/// | `has_ivecs`      | `Bool`           | a `Vec` register holds vectors of integers                            |
+/// | `big_by_reference` | `Bool`         | the C ABI passes an aggregate that it puts in memory by reference to a copy, not on the stack |
+/// | `sret_first_arg` | `Bool`           | the C ABI returns such an aggregate through a pointer that the caller passes as the first argument |
 /// | `untie`          | `(insn, twin, how)` | `mach.constrain` replaces `insn` by `twin` as `mach.untie.how` says; spilling takes a `twin` that `keeps_flags` where the flags stay live |
 /// | `shares_flags`   | `(insn, setter, mach.share.ops/res, readers)` | `mach.peephole` drops the setter after `insn` if it reads the operands or the result of `insn` and every reader of the flags is in `readers`, or `()` for any |
 /// | `imm_ops`        | `(insn, i, marker)` | a meta variable that a rhs uses only as operand `i` of `insn` is under `marker`, `reg_imm` or `reg_sh` |
@@ -134,8 +138,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 let zsp = (x86.cc.e, x86.cc.ne, x86.cc.s, x86.cc.ns, x86.cc.p, x86.cc.np, x86.cmovcc.e, x86.cmovcc.ne, x86.cmovcc.s, x86.cmovcc.ns, x86.cmovcc.p, x86.cmovcc.np);
 ///
 pub mod facts
-    anx let tied0       = ();
-    anx let tied1       = (x86.fsel, x86.rsub, x86.mask);
+    anx let tied        = ((x86.fsel, 1), (x86.rsub, 1), (x86.mask, 1), (x86.kfload, 3));
     anx let commutes    = ();
     anx let noncommutes = (x86.fmin, x86.fmax);
     anx let keeps_flags = (mach.spill, mach.reload, mach.arg, mach.put, mach.slot, mach.put_res, mach.get_res, mach.argp);
@@ -583,6 +586,10 @@ pub mod facts
     anx let sat = ((core.sat.add, (8, 16)), (core.sat.sub, (8, 16)));
     anx let traps_div = tt;
     anx let has_extrema = tt;
+    anx let has_preds = tt;
+    anx let has_ivecs = tt;
+    anx let big_by_reference = ff;
+    anx let sret_first_arg = tt;
     anx let untie = (
         (x86.sub,  x86.rsub,  mach.untie.swap),
         (x86.imul, x86.imul3, mach.untie.lit),

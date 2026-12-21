@@ -34,6 +34,15 @@ inline bool is_rm_form(const App* app) { return Axm::isa<rm>(app) || Axm::isa<rr
 /// The operation `f` of the memory form `x86.rm f`, `x86.rrm f`, `x86.rm1 f`, or `x86.mr f` @p app.
 inline flags_t op(const App* app) { return std::get<0>(Axm::get(app->callee()->as<App>()->arg()))->base(); }
 
+/// Is @p app a memory form, whose operation `f` decides its flags?
+inline bool is_mem_form(const App* app) { return is_rm_form(app) || Axm::isa<rm1>(app) || Axm::isa<mr>(app); }
+
+/// The operand that the memory form @p app overwrites if its operation overwrites operand @p tied:
+/// `a` of `rm f (m, a, addr)` and `rrm f (m, a, b, addr)` if `f` overwrites its first operand.
+inline std::optional<size_t> mem_tied(const App* app, std::optional<size_t> tied) {
+    return is_rm_form(app) && tied == 0 ? std::optional<size_t>(1) : std::nullopt;
+}
+
 /// Does the literal @p lit fit a sign-extended 32-bit immediate?
 inline bool fits_imm(const Def* lit) { return fits_imm(Idx::isa_lit(lit->type()), *Lit::isa(lit)); }
 

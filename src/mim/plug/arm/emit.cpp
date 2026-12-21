@@ -79,12 +79,6 @@ private:
     void ldr_pool(size_t dst, fe::View<u64> words);
 
     void step(const App*) final;
-    void move(Reg dst, Reg src, u64 bits) final {
-        auto c = wide(dst.cls);
-        if (dst == src) return;
-        if (bits > 64) return line("mov v{}.16b, v{}.16b", dst.num, src.num);
-        line("{} {}{}, {}{}", c == 'd' ? "fmov" : "mov", c, dst.num, c, src.num);
-    }
     void mov_imm(Reg dst, const Def* lit) final;
     /// Puts @p val into the general-purpose register @p dst.
     void mov_int(size_t dst, u64 val);

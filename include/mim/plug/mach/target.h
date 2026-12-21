@@ -229,6 +229,7 @@ class Target : public mim::Target {
 public:
     /// The register classes; `Stack` values live in a spill slot and are unbounded.
     enum Class : size_t { Gpr, Vec, Mask, Flags, Stack, Num_Classes };
+    static_assert(std::tuple_size_v<decltype(RegFile::num_regs)> == Num_Classes);
     using Tables = mach::Tables;
 
     /// @p plugin is the backend's plugin id.
@@ -309,26 +310,26 @@ public:
     /// @name Register File and ABI
     /// Registers are hardware encodings within their Class; a `Stack` value has none.
     ///@{
-    size_t num_regs(Class cls) const { return cls < Stack ? regs().num_regs[cls] : 0; }
+    size_t num_regs(Class cls) const { return regs().num_regs[cls]; }
     /// Is @p r never available to register allocation?
-    bool reserved(Class cls, size_t r) const { return cls < Stack && (regs().reserved[cls] >> r & 1); }
-    bool caller_saved(Class cls, size_t r) const { return cls >= Stack || !(regs().callee_saved[cls] >> r & 1); }
+    bool reserved(Class cls, size_t r) const { return regs().reserved[cls] >> r & 1; }
+    bool caller_saved(Class cls, size_t r) const { return !(regs().callee_saved[cls] >> r & 1); }
     /// Does a callee that saves register @p r preserve only part of a value of @p bits bits in it, so that the value
     /// does not survive a call there?
     bool saves_part(Class cls, size_t r, u64 bits) const {
-        auto saved = cls < Stack ? u64(regs().saved_bits[cls]) : 0;
+        auto saved = u64(regs().saved_bits[cls]);
         return saved != 0 && bits > saved && !caller_saved(cls, r);
     }
-    size_t num_arg_regs(Class cls) const { return cls < Stack ? regs().arg_regs[cls].size : 0; }
+    size_t num_arg_regs(Class cls) const { return regs().arg_regs[cls].size; }
     /// The register of the @p i-th argument of class @p cls.
     size_t arg_reg(Class cls, size_t i) const {
         assert(i < num_arg_regs(cls));
         return regs().arg_regs[cls].regs[i];
     }
     /// The number of registers of class @p cls that return values.
-    size_t num_ret_regs(Class cls) const { return cls < Stack ? regs().ret_regs[cls].size : 0; }
+    size_t num_ret_regs(Class cls) const { return regs().ret_regs[cls].size; }
     /// The first of those num_ret_regs() that a function of the C ABI returns in.
-    size_t num_c_ret_regs(Class cls) const { return cls < Stack ? regs().c_ret_regs[cls] : 0; }
+    size_t num_c_ret_regs(Class cls) const { return regs().c_ret_regs[cls]; }
     /// The register of the @p i-th returned value of class @p cls.
     size_t ret_reg(Class cls, size_t i) const {
         assert(i < num_ret_regs(cls));
@@ -336,7 +337,7 @@ public:
     }
     /// The register through which the backend's emit breaks a cycle of copies of class @p cls, if any.
     std::optional<size_t> scratch(Class cls) const {
-        if (auto r = cls < Stack ? regs().scratch[cls] : -1; r >= 0) return r;
+        if (auto r = regs().scratch[cls]; r >= 0) return r;
         return {};
     }
     /// The number of registers of @p cls that register allocation may assign.
@@ -386,9 +387,9 @@ public:
         return res;
     }
     /// Does the C ABI pass an aggregate that pieces() puts in memory by reference to a copy, not on the stack?
-    virtual bool big_by_reference() const = 0;
+    bool big_by_reference() const { return tables_.caps.big_by_reference; }
     /// Does the C ABI return such an aggregate through a pointer that the caller passes as the first argument?
-    virtual bool sret_first_arg() const = 0;
+    bool sret_first_arg() const { return tables_.caps.sret_first_arg; }
     ///@}
 
     /// @name Instructions
@@ -430,11 +431,11 @@ public:
     }
     /// Does the Target compare vectors of floats into a `mach.Pred` and select `mach.pzip`, `mach.pmap`, and
     /// `mach.pbits`?
-    virtual bool has_preds() const { return false; }
+    bool has_preds() const { return tables_.caps.has_preds; }
     /// Do its predicates live in mask registers, as `mach.Pred 1 n`?
     virtual bool mask_preds() const { return false; }
     /// Does a register of class `Vec` hold vectors of integers, see is_ilanes()?
-    virtual bool has_ivecs() const { return false; }
+    bool has_ivecs() const { return tables_.caps.has_ivecs; }
     /// Does the Target saturate the core.wrap @p id on vectors of @p bits-bit integers, signed if @p sign, in one
     /// instruction? `mach.legalize` expands the others.
     bool has_sat(core::sat id, bool /*sign*/, u64 bits) const {
