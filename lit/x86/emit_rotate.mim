@@ -11,7 +11,7 @@ plugin core;
 plugin mem;
 plugin x86;
 
-/// The loop is entered by a jump to `head`, which follows `body`, so each iteration takes one branch and no `jmp`.
+/// The loop is entered through a copy of `head`'s test, and `head` follows `body`, so each iteration takes one branch and no `jmp`.
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
     head (m, 0I32, 0I32)
     where
@@ -22,11 +22,14 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     end;
 
 // CHECK-LABEL: main:
-// CHECK: jmp [[HEAD:\.L[a-z_0-9]+]]
+// CHECK: cmpl {{%[a-z0-9]+}}, {{%[a-z0-9]+}}
+// CHECK-NEXT: jge [[DONE:\.L[a-z_0-9]+]]
+// CHECK-NEXT: .p2align 4
 // `s + i` reads `i`, so `i + 1` goes after it and overwrites `i` in place, as `s + i` does `s`: the latch needs no copy.
 // CHECK-NEXT: [[BODY:\.L[a-z_0-9]+]]:
 // CHECK-NEXT: addl [[I:%[a-z0-9]+]], {{%[a-z0-9]+}}
 // CHECK-NEXT: incl [[I]]
-// CHECK-NEXT: [[HEAD]]:
+// CHECK-NEXT: {{\.L[a-z_0-9]+}}:
 // CHECK-NEXT: cmpl {{%[a-z0-9]+}}, {{%[a-z0-9]+}}
 // CHECK-NEXT: jl [[BODY]]
+// CHECK-NEXT: [[DONE]]:

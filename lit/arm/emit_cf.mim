@@ -28,7 +28,8 @@ extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
     end;
 
 // CHECK: .globl [[SYM]]fib
-// CHECK: b [[LBL]]loop
+// CHECK: cmp {{w[0-9]+}}, {{w[0-9]+}}
+// CHECK-NEXT: b.cs [[LBL]]exit
 // CHECK: mov x16, x
 // CHECK: cmp {{w[0-9]+}}, {{w[0-9]+}}
 // CHECK-NEXT: b.cc [[LBL]]body
