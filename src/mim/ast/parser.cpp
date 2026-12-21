@@ -844,6 +844,7 @@ Ptrs<LamDecl::Dom> Parser::parse_doms(Prec prec, fe::Cite entity, DomStyle style
                                  "domain pattern of a {}", entity);
         auto filter = style.filter && accept(Tag::T_at) ? parse_expr("filter") : nullptr;
         doms.emplace_back(ptr<LamDecl::Dom>(track, ptrn, filter, nullptr, nullptr));
+        if (ptrn->isa<ErrorPtrn>()) break;
     } while (ISA(ahead().tag(), C_CURRIED_P));
     return doms;
 }
