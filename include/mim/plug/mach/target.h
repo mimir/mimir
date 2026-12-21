@@ -101,6 +101,13 @@ inline fe::Vector<u64> lit_words(const Def* def) {
     return res;
 }
 
+/// Does the literal @p def take an idiom that loads nothing, as all zeros and all ones do?
+inline bool is_idiom(const Def* def) {
+    auto words = lit_words(def);
+    return std::ranges::all_of(words, [](u64 q) { return q == 0; })
+        || std::ranges::all_of(words, [](u64 q) { return q == ~u64(0); });
+}
+
 /// The words of at least 128 bits whose @p n lanes of @p w bits hold `1 << i % w` in lane `i`, lowest first.
 inline fe::Vector<u64> lane_bit_words(u64 w, u64 n) {
     auto res = fe::Vector<u64>(size_t(std::max<u64>(w * n, 128) / 64), 0);
@@ -395,6 +402,13 @@ public:
     virtual u64 vec_bits() const { return 0; }
     /// How many instructions after a use of a rematerialized instruction a further use shares its copy.
     virtual size_t remat_reuse() const { return 3; }
+    /// Is a register worth more than loading the literal @p lit at each use, as from a constant pool?
+    /// `mach.schedule` then keeps one load_lit() for all its uses where a use is in a loop or there are several.
+    virtual bool holds(const Def* /*lit*/) const { return false; }
+    /// The closed instruction that puts the literal @p lit into a register.
+    virtual const Def* load_lit(const Def* /*lit*/) const { return nullptr; }
+    /// Does emit read a literal last operand of @p insn, an instruction or its `sched`, from the constant pool?
+    virtual bool pools(const App* /*insn*/) const { return false; }
     /// Does the Target compare vectors of floats into a `mach.Pred` and select `mach.pzip`, `mach.pmap`, and
     /// `mach.pbits`?
     virtual bool has_preds() const { return false; }

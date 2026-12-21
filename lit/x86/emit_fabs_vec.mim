@@ -25,7 +25,7 @@ use math.ops.none;
 let sub = math.arith.sub math.mode.none;
 let abs = math.abs math.mode.none;
 
-/// `math.abs` of a vector is an `andps`/`andpd` with a mask from the pool as wide as the vector.
+/// `math.abs` of a vector is an `andps`/`andpd` with a mask from the pool as wide as the vector, which the four chunks of a vector split at 128 bits share in a register.
 extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
     let x      = math.conv.s2f math.f32 argc;
     let y      = math.conv.s2f math.f64 argc;
@@ -47,6 +47,8 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
 // YMM-NOT: %zmm
 // ZMM-DAG: vandps [[LBL]]pool{{[0-9]+}}(%rip), %zmm{{[0-9]+}}, %zmm{{[0-9]+}}
 // ZMM-DAG: vandpd [[LBL]]pool{{[0-9]+}}(%rip), %zmm{{[0-9]+}}, %zmm{{[0-9]+}}
-// XMM-DAG: andps [[LBL]]pool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}
-// XMM-DAG: andpd [[LBL]]pool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}
+// XMM:     movups [[LBL]]pool{{[0-9]+}}(%rip), %xmm[[S:[0-9]+]]
+// XMM-COUNT-4: andps %xmm[[S]], %xmm{{[0-9]+}}
+// XMM:     movups [[LBL]]pool{{[0-9]+}}(%rip), %xmm[[D:[0-9]+]]
+// XMM-COUNT-4: andpd %xmm[[D]], %xmm{{[0-9]+}}
 // XMM-NOT: %ymm

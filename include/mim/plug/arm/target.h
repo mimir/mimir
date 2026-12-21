@@ -67,6 +67,17 @@ public:
 
     bool fits_imm(const Def* lit) const final { return arm::fits_imm(lit); }
     bool fits_mask(const Def* lit) const final { return arm::fits_mask(lit); }
+    /// A float or vector literal that takes a load or a move through `x17`, unlike zeros, ones, and `fmov`'s
+    /// immediates.
+    bool holds(const Def* lit) const final {
+        if (!mach::is_lit(lit) || cls(lit) != Vec || mach::is_idiom(lit)) return false;
+        auto bits = Lit::isa<u64>(lit);
+        return !bits || !is_fimm8(*bits, mach::width(lit->type()));
+    }
+    const Def* load_lit(const Def* lit) const final {
+        auto& w = lit->world();
+        return w.app(w.app(w.annex<fmov>(), lit->type()), lit);
+    }
 
     bool is_removable(const App* insn) const final {
         return mach::Target::is_removable(insn) || Axm::isa<load>(insn) || Axm::isa<fload>(insn)

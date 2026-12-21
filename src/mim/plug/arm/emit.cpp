@@ -25,13 +25,6 @@ namespace {
 constexpr std::array<std::string_view, 16> ccs
     = {"eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al", "nv"};
 
-/// Are the @p bits of a float of width @p w the 8-bit immediate of `fmov`, i.e. `a:¬b:b…b:cdefgh:0…0`?
-bool is_fimm8(u64 bits, u64 w) {
-    auto [zeros, exp] = w == 64 ? std::pair{48, (bits >> 54) & 0x1ff} : std::pair{19, (bits >> 25) & 0x3f};
-    auto b1           = w == 64 ? 0x0ffu : 0x1fu;
-    return (bits & ((u64(1) << zeros) - 1)) == 0 && (exp == b1 || exp == b1 + 1);
-}
-
 /// The encoding of the zero register in an operand that is no `sp`.
 constexpr size_t Zr = 31;
 

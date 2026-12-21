@@ -3,6 +3,7 @@
 #include <array>
 #include <bit>
 #include <string_view>
+#include <utility>
 
 #include <mim/plug/core/core.h>
 #include <mim/plug/mach/mach.h>
@@ -88,6 +89,13 @@ static_assert(!fits_mask(0, 32) && !fits_mask(0xffffffff, 32) && !fits_mask(5, 6
 /// Is the literal @p lit the bitmask immediate of `and`, `orr`, and `eor` in its `w` or `x` register?
 inline bool fits_mask(const Def* lit) {
     return fits_mask(Lit::as<u64>(lit), Idx::size2bitwidth(Idx::isa(lit->type())) <= 32 ? 32 : 64);
+}
+
+/// Are the @p bits of a float of width @p w the 8-bit immediate of `fmov`, i.e. `a:¬b:b…b:cdefgh:0…0`?
+inline bool is_fimm8(u64 bits, u64 w) {
+    auto [zeros, exp] = w == 64 ? std::pair{48, (bits >> 54) & 0x1ff} : std::pair{19, (bits >> 25) & 0x3f};
+    auto b1           = w == 64 ? 0x0ffu : 0x1fu;
+    return (bits & ((u64(1) << zeros) - 1)) == 0 && (exp == b1 || exp == b1 + 1);
 }
 
 /// Is the literal @p lit the 12-bit immediate of `add`, `sub`, and `cmp`?

@@ -452,6 +452,8 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         mov_imm(Reg{def_reg(res), Target::Vec}, x);
     } else if (id == Annex::Base<fcmp>) {
         auto [a, b] = x->projs<2>();
+        if (auto mem = mach::is_lit(b) ? lit_mem(b) : std::nullopt)
+            return ucomi(axm->sub(), width(a->type()), "rm", *mem, use_reg(a), def_reg(res));
         ucomi(axm->sub(), width(a->type()), "rr", use_reg(b), use_reg(a), def_reg(res));
     } else if (id == Annex::Base<fsel>) {
         auto [c, a, b]           = x->projs<3>();
