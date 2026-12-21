@@ -39,7 +39,10 @@ public:
     bool fits_imm(const Def* lit) const final { return x86::fits_imm(lit); }
     /// A float or vector literal that the pool holds, unlike zeros and ones.
     bool holds(const Def* lit) const final { return mach::is_lit(lit) && cls(lit) == Vec && !mach::is_idiom(lit); }
-    const Def* load_lit(const Def* lit) const final;
+    const Def* load_lit(const Def* lit) const final {
+        auto& w = lit->world();
+        return w.app(w.app(w.annex<fmov>(), lit->type()), lit);
+    }
     /// An instruction whose memory form is one opcode, as `emit` picks it, and `fcmp`, whose `ucomiss` it prints
     /// itself.
     bool pools(const App* insn) const final;

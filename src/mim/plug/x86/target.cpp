@@ -92,11 +92,6 @@ std::optional<fe::Vector<mach::Target::Piece>> Target::pieces(const Def* type) c
     return eightbytes(type, parts, true);
 }
 
-const Def* Target::load_lit(const Def* lit) const {
-    auto& w = lit->world();
-    return w.app(w.app(w.annex<fmov>(), lit->type()), lit);
-}
-
 bool Target::pools(const App* insn) const {
     auto sched = Axm::isa<mach::sched>(insn) != nullptr;
     auto axm   = std::get<0>(Axm::get(sched ? sched_insn(insn) : insn->callee()));

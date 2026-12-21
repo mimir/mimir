@@ -1390,13 +1390,13 @@ FactTables read_facts(Gen& gen) {
     }
     for (auto t = table(Annex::flags2sub(mach::facts::sat)); auto entry : t->projs()) {
         auto axm = entry->num_projs() == 2 ? entry->proj(2, 0)->isa<Axm>() : nullptr;
-        if (!axm || Annex::flags2base(axm->flags()) != Annex::Base<core::sat>)
+        if (!axm || axm->base() != Annex::Base<core::sat>)
             t->blame("{}: `{}` is no `(core.sat.op, bits)` in `{}`", gen.isel(), entry, t).bail();
         for (auto b : entry->proj(2, 1)->projs()) {
             auto bits = nat(b, t);
             if (bits < 8 || bits > 64 || !std::has_single_bit(bits))
                 t->blame("{}: no lanes of {} bits in `{}`", gen.isel(), bits, t).bail();
-            res.caps.sat[Annex::flags2sub(axm->flags())] |= u8(1) << std::countr_zero(bits / 8);
+            res.caps.sat[axm->sub()] |= u8(1) << column(Format{}, bits);
         }
     }
     auto boolean = [&](auto f) {
@@ -1764,10 +1764,8 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
 
         auto a = catalog.archs.size();
         std::println(os);
-        std::print(os, "inline constexpr std::array<std::string_view, {}> archs{{{{", a);
-        for (auto arch : catalog.archs)
-            std::print(os, "{}{}", arch == catalog.archs.front() ? "" : ", ", cstr(arch));
-        std::println(os, "}}}};");
+        std::println(os, "inline constexpr std::array<std::string_view, {}> archs{{{{{}}}}};", a,
+                     fe::Join(catalog.archs | std::views::transform(cstr), ", "));
         std::println(os);
         open("Opcode", "catalog", names.size());
         for (auto name : names) {
@@ -1798,12 +1796,8 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
         close(used.size());
         std::println(os);
         open("RegNames", "reg_names", catalog.reg_names.size());
-        for (const auto& names : catalog.reg_names) {
-            std::print(os, "    {{");
-            for (size_t r = 0; r != names.size(); ++r)
-                std::print(os, "{}{}", r == 0 ? "" : ", ", cstr(names[r]));
-            std::println(os, "}},");
-        }
+        for (const auto& names : catalog.reg_names)
+            std::println(os, "    {{{}}},", fe::Join(names | std::views::transform(cstr), ", "));
         close(catalog.reg_names.size());
         std::println(os);
         open("RegKind", "reg_kinds", catalog.reg_kinds.size());
@@ -1813,10 +1807,8 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
         std::println(os);
         open("Opcodes", "opcodes", t.opcodes.size());
         for (const auto& row : t.opcodes) {
-            std::print(os, "    {{{}, {}, {{", u128_lit(row.axm->base()), cstr(row.form));
-            for (size_t k = 0; k != 4; ++k)
-                std::print(os, "{}{}", k == 0 ? "" : ", ", cstr(row.names[k]));
-            std::print(os, "}}");
+            std::print(os, "    {{{}, {}, {{{}}}", u128_lit(row.axm->base()), cstr(row.form),
+                       fe::Join(row.names | std::views::transform(cstr), ", "));
             if (row.format != Format{}) std::print(os, ", {{{}, {}}}", row.format[0], row.format[1]);
             std::println(os, "}}, // {}", t.name(row.axm->base()));
         }
@@ -1829,18 +1821,13 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
 
         const auto& rf = t.reg_file;
         auto array     = [&](std::string_view field, const auto& xs, auto fmt) {
-            std::print(os, "    .{} = {{{{", field);
-            for (size_t c = 0; c != xs.size(); ++c)
-                std::print(os, "{}{}", c == 0 ? "" : ", ", fmt(xs[c]));
-            std::println(os, "}}}},");
+            std::println(os, "    .{} = {{{{{}}}}},", field, fe::Join(xs | std::views::transform(fmt), ", "));
         };
         auto num  = [](auto x) { return std::format("{}", int(x)); };
         auto hex  = [](u64 x) { return std::format("0x{:x}", x); };
         auto regs = [](const RegList& l) {
-            auto res = std::format("{{{}, {{", int(l.size));
-            for (size_t i = 0; i != l.size; ++i)
-                res += std::format("{}{}", i == 0 ? "" : ", ", int(l.regs[i]));
-            return res + "}}";
+            auto regs = std::span(l.regs).first(l.size) | std::views::transform([](auto r) { return int(r); });
+            return std::format("{{{}, {{{}}}}}", int(l.size), fe::Join(regs, ", "));
         };
         std::println(os);
         std::println(os, "inline constexpr mach::RegFile reg_file{{");
@@ -1861,13 +1848,12 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
         std::println(os, "    .has_extrema = {},", t.caps.has_extrema);
         std::println(os, "}};");
         std::println(os);
-        std::print(os, "inline constexpr std::array<u16, {}> vec_bits{{{{", a);
-        for (auto arch : catalog.archs) {
-            auto i = std::ranges::find(t.vec_archs, arch, [](const auto& p) { return std::string_view(p.first); });
-            std::print(os, "{}{}", arch == catalog.archs.front() ? "" : ", ",
-                       i == t.vec_archs.end() ? t.vec_bits : i->second);
-        }
-        std::println(os, "}}}};");
+        auto vec_bits = catalog.archs | std::views::transform([&](auto arch) {
+                            auto i = std::ranges::find(t.vec_archs, arch,
+                                                       [](const auto& p) { return std::string_view(p.first); });
+                            return i == t.vec_archs.end() ? t.vec_bits : i->second;
+                        });
+        std::println(os, "inline constexpr std::array<u16, {}> vec_bits{{{{{}}}}};", a, fe::Join(vec_bits, ", "));
         std::println(os);
         open("Untie", "untie", t.untie.size());
         for (const auto& u : t.untie)

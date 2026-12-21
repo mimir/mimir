@@ -39,7 +39,7 @@ std::string_view reg(std::string_view kind, size_t r) {
 }
 std::string_view name(size_t r, u64 w) {
     static constexpr std::array<std::string_view, 4> kinds = {"GR8", "GR16", "GR32", "GR64"};
-    return reg(kinds[std::countr_zero(w / 8)], r);
+    return reg(kinds[mach::column(mach::Format{}, w)], r);
 }
 /// An 8- or 16-bit write would merge with the stale upper bits, so whatever ignores them writes 32 bits.
 u64 wide(u64 w) { return std::max<u64>(w, 32); }

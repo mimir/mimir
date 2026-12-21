@@ -5,6 +5,8 @@
 
 #include <mim/driver.h>
 
+#include <mim/plug/core/core.h>
+
 #include "mim/plug/mach/liveness.h"
 #include "mim/plug/mach/regalloc.h"
 #include "mim/plug/mach/subst.h"
@@ -45,10 +47,13 @@ bool is_remat(const Def* value) {
 class Spiller {
 public:
     Spiller(const Target& target, Lam* fun, const LamMap<Conv>& convs, Liveness::Class cls, size_t k)
+        : Spiller(target, fun, Liveness(target, fun), convs, cls, k) {}
+    /// @p live is the Liveness of @p fun.
+    Spiller(const Target& target, Lam* fun, Liveness&& live, const LamMap<Conv>& convs, Liveness::Class cls, size_t k)
         : target_(target)
         , world_(fun->world())
         , fun_(fun)
-        , live_(target, fun)
+        , live_(std::move(live))
         , subst_(live_)
         , convs_(convs)
         , cls_(cls)
@@ -128,9 +133,7 @@ private:
     /// Does @p v hold a literal (Target::holds), which unlike `mach.arg` reads no slot that a call may overwrite?
     bool held(const Def* v) const {
         auto app = remat(v);
-        if (!app || !Axm::isa<mach::sched>(app)) return false;
-        auto lit = app->arg();
-        return target_.holds(lit) && target_.load_lit(lit) == world_.app(Target::sched_insn(app), lit);
+        return app && Axm::isa<mach::sched>(app) && target_.loads_held(Target::sched_insn(app), app->arg());
     }
     void next_uses();
     bool summarize(const Nest::Node*);
@@ -295,11 +298,12 @@ void Spiller::limit_wide(size_t b, DefSet& w, size_t pos) const {
 }
 
 const Def* Spiller::pooled(const App* insn) const {
-    if (!Axm::isa<mach::sched>(insn) || !target_.pools(insn)) return nullptr;
-    auto ops  = target_.operands(insn);
-    auto v    = Target::strip(ops.back());
-    auto tied = target_.constraint(insn).tied;
-    if (!member(v) || !held(v) || (tied && *tied + 1 == ops.size())) return nullptr;
+    if (!Axm::isa<mach::sched>(insn)) return nullptr;
+    auto ops = target_.operands(insn);
+    if (ops.empty()) return nullptr;
+    auto v = Target::strip(ops.back());
+    if (!member(v) || !held(v) || !target_.pools(insn)) return nullptr;
+    if (auto tied = target_.constraint(insn).tied; tied && *tied + 1 == ops.size()) return nullptr;
     return std::ranges::count(ops | std::views::transform(Target::strip), v) == 1 ? v : nullptr;
 }
 
@@ -490,7 +494,8 @@ void Spiller::remat_params() {
     };
     auto bad = DefSet();
     for (bool todo = true; todo;) {
-        todo = false;
+        todo      = false;
+        auto fail = [&](const Def* x) { bad.emplace(x), remat_.erase(x), todo = true; };
         for (auto x : xs) {
             if (bad.contains(x)) continue;
             for (auto a : args[x]) {
@@ -500,17 +505,15 @@ void Spiller::remat_params() {
                     app = root(a);
                 else if (xs.contains(a) && !bad.contains(a))
                     app = fe::lookup(remat_, a);
-                else
-                    app = nullptr, bad.emplace(x);
-                if (bad.contains(x)) {
-                    remat_.erase(x), todo = true;
+                else {
+                    fail(x);
                     break;
                 }
                 if (!app) continue;
                 if (auto [i, ins] = remat_.emplace(x, app); ins) {
                     todo = true;
                 } else if (!same(i->second, app)) {
-                    bad.emplace(x), remat_.erase(x), todo = true;
+                    fail(x);
                     break;
                 }
             }
@@ -686,14 +689,13 @@ void Spiller::build(size_t b) {
         reloads(i);
         auto insn = block(b).insns[i];
         auto twin = fe::lookup(twins_, insn);
-        auto lits = Def2Def();
-        if (auto v = fe::lookup(pools_, insn)) {
-            lits    = cur;
-            lits[v] = remat(v)->arg();
-        }
-        auto new_app = subst(lits.empty() ? cur : lits).rewrite_args(twin ? twin : insn);
-        m_           = target_.is_mem(new_app) ? new_app : new_app->proj(2, 0);
-        cur[insn]    = new_app;
+        auto pool = fe::lookup(pools_, insn);
+        auto prev = pool ? fe::lookup(cur, pool) : nullptr;
+        if (pool) cur[pool] = remat(pool)->arg();
+        auto new_app = subst(cur).rewrite_args(twin ? twin : insn);
+        if (pool) prev ? void(cur[pool] = prev) : void(cur.erase(pool));
+        m_        = target_.is_mem(new_app) ? new_app : new_app->proj(2, 0);
+        cur[insn] = new_app;
         for (auto d : live_.defs(insn)) {
             cur[d] = reroot(d, insn, new_app);
             if (spill_.contains(d)) stack_[d] = spill(cur[d]);
@@ -713,37 +715,25 @@ void Spiller::build(size_t b) {
     exit_[b] = std::move(cur);
 }
 
-/// The index of the memory among the parameters of @p lam.
-size_t mem_index(const Target& t, Lam* lam) {
-    auto vars = lam->vars();
-    auto mem  = std::ranges::find_if(vars, [](const Def* x) { return Target::is_mem(x); });
-    if (mem == vars.end()) lam->blame("{} backend: `{}` has no memory", t.name(), lam).bail();
-    return size_t(mem - vars.begin());
-}
-
 /// Parameters of a block, each with the stack slot to load it from.
 using Loads = fe::Vector<std::pair<size_t, size_t>>;
 
 /// Replaces each of the @p loads of a block by `sched (f T) m s` at its entry, in order.
-Lam* load_params(const Target& t,
-                 const Liveness& live,
-                 fe::View<std::pair<Lam*, Loads>> loads,
-                 const Def* (*f)(const Def*)) {
+Lam* load_params(const Liveness& live, fe::View<std::pair<Lam*, Loads>> loads, const Def* (*f)(const Def*)) {
     auto& w = live.blocks().front().lam->world();
     auto rw = BlockRewriter(live);
     for (const auto& block : live.blocks())
         rw.renew(block.lam);
     for (const auto& [lam, ls] : loads) {
-        auto n   = lam->num_vars();
-        auto mem = mem_index(t, lam);
-        auto m   = rw.rewrite(lam)->as_mut<Lam>()->var(n, mem);
+        auto n = lam->num_vars();
+        auto m = core::mem_var(rw.rewrite(lam)->as_mut<Lam>());
         for (auto [i, s] : ls) {
             auto x   = lam->var(n, i);
             auto res = w.call<mach::sched>(f(x->type()), m, w.lit_nat(s));
             m        = res->proj(2, 0);
             rw.map(x, res->proj(2, 1));
         }
-        rw.map(lam->var(n, mem), m);
+        rw.map(core::mem_var(lam), m);
     }
     for (const auto& block : live.blocks())
         rw.set(block.lam, rw.rewrite(block.lam->body()));
@@ -767,7 +757,7 @@ Lam* load_args(const Target& t, Lam* fun, Liveness::Class cls, size_t k, bool kn
 
     std::ranges::reverse(args);
     auto loads = std::array{std::pair{fun, std::move(args)}};
-    return load_params(t, Liveness(t, fun), loads, Target::arg);
+    return load_params(Liveness(t, fun), loads, Target::arg);
 }
 
 /// Is @p def the `⊥` that a call passes in place of an argument that a `mach.put` stored, a Pack of them for a vector?
@@ -875,7 +865,7 @@ Lam* load_results(const Target& t, const Liveness& live) {
             if (!ls.empty()) loads.emplace_back(k, std::move(ls));
         }
     if (loads.empty()) return live.blocks().front().lam;
-    return load_params(t, live, loads, Target::get_res);
+    return load_params(live, loads, Target::get_res);
 }
 
 } // namespace
@@ -891,9 +881,10 @@ std::optional<size_t> arg_k(Driver& driver, const Target& target) {
 Lam* spill_fun(const Target& t, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k, bool known) {
     auto live = Liveness(t, fun);
     if (auto stored = store_args(t, live, convs); stored != fun) fun = stored, live = Liveness(t, fun);
-    fun = load_results(t, live);
+    if (auto loaded = load_results(t, live); loaded != fun) fun = loaded, live = Liveness(t, fun);
     // Recomputing the flags lengthens the lives of their operands, which the other classes then see.
-    if (auto n = t.num_allocatable(Liveness::Flags); n != 0) fun = Spiller(t, fun, convs, Liveness::Flags, n).run();
+    if (auto n = t.num_allocatable(Liveness::Flags); n != 0)
+        fun = Spiller(t, fun, std::move(live), convs, Liveness::Flags, n).run();
     for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask}) {
         if (t.num_regs(cls) == 0) continue;
         auto n  = t.num_allocatable(cls);

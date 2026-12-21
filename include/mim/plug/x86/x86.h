@@ -28,17 +28,6 @@ inline const mach::Opcode* vex_twin(fe::View<mach::Opcode> catalog, const mach::
     return mach::lookup(catalog, std::format("V{}", op.name));
 }
 
-/// Is @p id a two-address instruction on vectors of integers, which VEX unties?
-inline bool is_ivalu(flags_t id) {
-    return id == Annex::Base<vadd> || id == Annex::Base<vsub> || id == Annex::Base<vmul> || id == Annex::Base<vadds>
-        || id == Annex::Base<vaddus> || id == Annex::Base<vsubs> || id == Annex::Base<vsubus> || id == Annex::Base<vand>
-        || id == Annex::Base<vor> || id == Annex::Base<vxor> || id == Annex::Base<vandn> || id == Annex::Base<vmins>
-        || id == Annex::Base<vminu> || id == Annex::Base<vmaxs> || id == Annex::Base<vmaxu> || id == Annex::Base<vshl>
-        || id == Annex::Base<vshr> || id == Annex::Base<vsar> || id == Annex::Base<vshlv> || id == Annex::Base<vshrv>
-        || id == Annex::Base<vsarv> || id == Annex::Base<vshlx> || id == Annex::Base<vshrx> || id == Annex::Base<vsarx>
-        || id == Annex::Base<vinsert>;
-}
-
 /// Is @p app the memory form `x86.rm f` or `x86.rrm f`?
 inline bool is_rm_form(const App* app) { return Axm::isa<rm>(app) || Axm::isa<rrm>(app); }
 

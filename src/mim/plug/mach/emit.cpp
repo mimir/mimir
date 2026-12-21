@@ -628,9 +628,9 @@ bool Emitter::print_by_kinds(const Def* res, const Def* f, const Def* x) {
     auto mem   = std::optional<std::string>();
     if (!ins.empty() && is_lit(ins.back()) && has("ri"))
         form = "ri";
-    else if (auto f = has("rm") ? "rm" : "rmx";
-             !ins.empty() && is_lit(ins.back()) && has(f) && (mem = lit_mem(ins.back())))
-        form = f;
+    else if (auto mem_form = has("rm") ? "rm" : "rmx";
+             !ins.empty() && is_lit(ins.back()) && has(mem_form) && (mem = lit_mem(ins.back())))
+        form = mem_form;
     else if (has("rr"))
         form = "rr";
     else if (auto conv = by_op ? std::string() : std::format("rr{}", width(res->type())); has(conv))
@@ -643,8 +643,9 @@ bool Emitter::print_by_kinds(const Def* res, const Def* f, const Def* x) {
     auto type = by_op ? x->proj(fs->num_ops, 0)->type() : res->type();
     auto fmt  = is_vinsn(tables.opcodes, id) ? lane_format(type) : Format{};
     auto w    = has_vec_width(type) ? vec_width(type) : Idx::expect_bitwidth(type, "an integer");
+    auto key  = fmt == Format{} ? reg_width_bits(w) : w;
     auto row  = mach::lookup(tables.opcodes, id, form, fmt);
-    auto name = row ? (*row)[fmt == Format{} ? reg_width_bits(w) : w] : std::string_view();
+    auto name = row ? (*row)[key] : std::string_view();
     auto op   = name.contains('+') ? nullptr : mach::lookup(tables.catalog, name);
     if (!op) return false;
 
@@ -661,12 +662,11 @@ bool Emitter::print_by_kinds(const Def* res, const Def* f, const Def* x) {
     auto list = fe::Vector<Operand>();
     for (auto out : outs)
         list.emplace_back(def_reg(out));
-    auto w_key = fmt == Format{} ? reg_width_bits(w) : w;
     for (size_t i = 0, l = 0; i != ins.size(); ++i)
         if (!is_lit(ins[i]))
             list.emplace_back(use_reg(ins[i]));
         else if (is_imm(kinds[i].first))
-            list.emplace_back(imm(ins[i], kinds[i].first, w_key));
+            list.emplace_back(imm(ins[i], kinds[i].first, key));
         else if (mem && i + 1 == ins.size())
             list.emplace_back(*mem);
         else

@@ -63,16 +63,9 @@ inline bool is_ilanes(const Def* type) {
     return w && n * *w >= 128 && n != 2;
 }
 
-/// @p def under its `view`s, which a rule puts around a literal of a type without literals, such as a `Pred`.
-inline const Def* unview_lit(const Def* def) {
-    while (auto v = Axm::isa<view>(def))
-        def = v->arg();
-    return def;
-}
-
 /// Is @p def a literal operand: a `Lit`, or a vector of floats or integers whose lanes are all `Lit`s, maybe viewed?
 inline bool is_lit(const Def* def) {
-    def = unview_lit(def);
+    def = Axm::peel<view>(def);
     if (Lit::isa(def)) return true;
     auto type = def->type(); // Level has no type
     if (!type || num_lanes(type) < 2 || !(is_flanes(type) || is_ilanes(type))) return false;
@@ -89,7 +82,7 @@ inline u64 lane_bits(const Def* type) {
 
 /// The bits of the literal @p def of floats or integers (see is_lit()) in 64-bit words, lane 0 lowest.
 inline fe::Vector<u64> lit_words(const Def* def) {
-    def      = unview_lit(def);
+    def      = Axm::peel<view>(def);
     auto n   = num_lanes(def->type());
     auto w   = lane_bits(def->type());
     auto res = fe::Vector<u64>(size_t((n * w + 63) / 64), 0);
@@ -412,6 +405,10 @@ public:
     virtual bool holds(const Def* /*lit*/) const { return false; }
     /// The closed instruction that puts the literal @p lit into a register.
     virtual const Def* load_lit(const Def* /*lit*/) const { return nullptr; }
+    /// Is @p f applied to @p lit the load_lit() of a literal that the Target holds()?
+    bool loads_held(const Def* f, const Def* lit) const {
+        return holds(lit) && load_lit(lit)->as<App>()->callee() == f;
+    }
     /// Does emit read a literal last operand of @p insn, an instruction or its `sched`, from the constant pool?
     virtual bool pools(const App* /*insn*/) const { return false; }
     /// Does the Target compare vectors of floats into a `mach.Pred` and select `mach.pzip`, `mach.pmap`, and
@@ -425,7 +422,7 @@ public:
     /// instruction? `mach.legalize` expands the others.
     bool has_sat(core::sat id, bool /*sign*/, u64 bits) const {
         return bits >= 8 && bits <= 64 && std::has_single_bit(bits)
-            && (tables_.caps.sat[encoding(id)] >> std::countr_zero(bits / 8) & 1);
+            && (tables_.caps.sat[encoding(id)] >> column(Format{}, bits) & 1);
     }
     /// Does its division trap on a zero divisor or the lowest value divided by `-1`, both of which core.div makes ⊥?
     bool traps_div() const { return tables_.caps.traps_div; }
@@ -697,17 +694,18 @@ public:
         if (setter_ops.size() != 2 || setter_ops[0]->type() != x->type()) return false;
         auto a = setter_ops[0], b = setter_ops[1];
         for (const auto& row : tables_.shares) {
-            if (row.producer != p->base() || row.setter != s->base() || !(row.bits >> std::countr_zero(bits / 8) & 1))
+            if (row.producer != p->base() || row.setter != s->base() || !(row.bits >> column(Format{}, bits) & 1))
                 continue;
             auto ops = row.how == encoding(mach::share::ops)
                          ? producer_ops.size() == 2 && a == producer_ops[0] && b == producer_ops[1]
                          : a == x && b == x;
-            auto any = row.first == row.last;
+            if (!ops) continue;
+            if (row.first == row.last) return true;
             auto set = tables_.share_readers.subspan(row.first, row.last - row.first);
-            if (ops && (any || std::ranges::all_of(readers, [set](const Def* r) {
-                            auto axm = std::get<0>(Axm::get(r));
-                            return axm && std::ranges::contains(set, axm->flags());
-                        })))
+            if (std::ranges::all_of(readers, [set](const Def* r) {
+                    auto axm = std::get<0>(Axm::get(r));
+                    return axm && std::ranges::contains(set, axm->flags());
+                }))
                 return true;
         }
         return false;

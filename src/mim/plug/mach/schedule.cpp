@@ -117,18 +117,16 @@ void Schedule::plan(const Nest& nest) {
 const Def* Schedule::held_lit(const Def* def) const {
     auto app = def->isa<App>();
     if (!app || !is_insn(app) || target_.is_cond(app)) return nullptr;
-    if (is_remat(app)) {
-        auto x = app->arg();
-        return target_.holds(x) && target_.load_lit(x) == app ? x : nullptr;
-    }
+    if (is_remat(app)) return target_.loads_held(app->callee(), app->arg()) ? app->arg() : nullptr;
     if (!target_.pools(app)) return nullptr;
     auto lit = Target::strip(target_.operands(app).back());
     return target_.holds(lit) ? lit : nullptr;
 }
 
 void Schedule::hold(const Nest& nest) {
-    auto uses = DefMap<fe::Vector<Lam*>>();
-    auto lits = DefVec();
+    auto uses   = DefMap<fe::Vector<Lam*>>();
+    auto lits   = DefVec();
+    auto lit_of = Def2Def();
     for (auto mut : nest.muts())
         if (auto lam = mut->isa<Lam>(); lam && insns_.contains(lam))
             for (auto def : insns_[lam])
@@ -136,6 +134,7 @@ void Schedule::hold(const Nest& nest) {
                     auto& us = uses[lit];
                     if (us.empty()) lits.emplace_back(lit);
                     us.emplace_back(lam);
+                    lit_of[def] = lit;
                 }
 
     auto chained = [&](const Nest::Node* n) {
@@ -156,13 +155,16 @@ void Schedule::hold(const Nest& nest) {
         // Outside of loops, two pool operands take one instruction less than a load and two register operands.
         if (us.size() < 3 && !loop) continue;
 
-        auto load  = target_.load_lit(lit);
-        auto& at   = insns_[home->mut()->as<Lam>()];
-        auto first = size_t(std::ranges::find_if(at, [&](const Def* d) { return held_lit(d) == lit; }) - at.begin());
-        for (auto lam : us) {
+        auto load = target_.load_lit(lit);
+        auto& at  = insns_[home->mut()->as<Lam>()];
+        auto first
+            = size_t(std::ranges::find_if(at, [&](const Def* d) { return fe::lookup(lit_of, d) == lit; }) - at.begin());
+        // A block's uses are consecutive in `us`.
+        for (Lam* prev = nullptr; auto lam : us) {
+            if (std::exchange(prev, lam) == lam) continue;
             auto& order = insns_[lam];
             for (auto def : order)
-                if (def != load && held_lit(def) == lit) held_[def] = load;
+                if (def != load && fe::lookup(lit_of, def) == lit) held_[def] = load;
             std::erase(order, load);
         }
         at.insert(at.begin() + std::min(first, at.size()), load);
