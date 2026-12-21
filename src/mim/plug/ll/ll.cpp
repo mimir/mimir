@@ -19,18 +19,6 @@ namespace clos = mim::plug::clos;
 namespace core = mim::plug::core;
 namespace vecp = mim::plug::vec;
 
-/// Pipeline phase for `ll.drop_hints`.
-class DropHints : public RWPhase {
-public:
-    using RWPhase::RWPhase;
-
-private:
-    const Def* rewrite_imm_App(const App* app) final {
-        if (Axm::isa<vec>(app) || Axm::isa<novec>(app)) return rewrite(app->arg());
-        return RWPhase::rewrite_imm_App(app);
-    }
-};
-
 /// Pipeline phase for `ll.emit`.
 /// Writes the LLVM IR of the fully lowered world to `<world>.ll` (or `a.ll` if the world is unnamed).
 /// The output path can be overridden via [`-X ll:o=<file>`](@ref xarg_ll) or `-X ll:output=<file>`.
@@ -394,15 +382,15 @@ void Emitter::emit_epilogue_impl(Lam* lam) {
         } else {
             emit_phi_args(callee, app, lam);
         }
-        // A loop header whose exit condition is wrapped in `ll.vec` or `ll.novec` (see affine's LowerFor)
+        // A loop header whose exit condition carries `ll.vec` or `ll.novec` (see affine's LowerFor)
         // carries this loop's `!llvm.loop` vectorize hint on every branch into it; on the latch
         // `ll.vec` lifts LLVM's tiny-trip-count bailout.
         if (callee->is_set()) {
             if (auto head = callee->body()->isa<App>()) {
                 if (auto dispatch = Dispatch(head)) {
-                    auto index = Axm::peel<attr::on>(dispatch.index());
-                    auto vec   = Axm::isa<ll::vec>(index);
-                    auto novec = Axm::isa<ll::novec>(index);
+                    auto attrs = attr::of(dispatch.index());
+                    auto vec   = attr::find<ll::vec>(attrs);
+                    auto novec = attr::find<ll::novec>(attrs);
                     if (vec || novec) {
                         auto [it, _] = loop_md_.emplace(callee, std::pair{LoopMdBase + 2 + loop_md_.size(), bool(vec)});
                         return bb.tail("br label {}, !llvm.loop !{}", id(callee), it->second.first);
@@ -1223,22 +1211,12 @@ std::optional<std::string> Emitter::emit_math(BB& bb, std::string_view name, con
     return std::nullopt;
 }
 
-static const Def* isa_hits(const Def* attr) {
-    if (auto hits = Axm::isa<attr::hits>(attr)) return hits->arg();
-    if (auto both = Axm::isa<attr::all>(attr))
-        for (auto op : both->args<2>())
-            if (auto res = isa_hits(op)) return res;
-    return nullptr;
-}
-
 std::string Emitter::prof_md(const Def* index) {
-    auto on = Axm::isa<attr::on>(index);
-    if (!on) return {};
-    auto hits = isa_hits(on->decurry()->decurry()->arg());
+    auto hits = attr::find<attr::hits>(attr::of(index));
     if (!hits) return {};
 
     auto weights = std::vector<u64>();
-    for (auto count : hits->projs([](const Def* def) { return Lit::isa<u64>(def); })) {
+    for (auto count : hits->as<App>()->arg()->projs([](const Def* def) { return Lit::isa<u64>(def); })) {
         if (!count) return {};
         weights.emplace_back(*count);
     }
@@ -1256,13 +1234,7 @@ std::string Emitter::prof_md(const Def* index) {
 }
 
 std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, const Def* def) {
-    // `ll.vec` annotates a loop's exit condition; as a value it is the identity — the
-    // metadata it requests is attached at the branches into the loop's header.
-    if (auto v = Axm::isa<ll::vec>(def)) {
-        return emit(v->arg());
-    } else if (auto nv = Axm::isa<ll::novec>(def)) {
-        return emit(nv->arg());
-    } else if (auto on = Axm::isa<attr::on>(def)) {
+    if (auto on = Axm::isa<attr::on>(def)) {
         // What it carries is for whoever looks at it; as a value it is the identity.
         return emit(on->arg());
     } else if (auto zip = Axm::isa<vecp::mzip>(def)) {
@@ -1447,7 +1419,6 @@ using namespace mim;
 
 static void reg_phases(Flags2Phases& phases) {
     Phase::hook<plug::ll::emit, plug::ll::Emit>(phases);
-    Phase::hook<plug::ll::drop_hints, plug::ll::DropHints>(phases);
 }
 
 // clang-format off

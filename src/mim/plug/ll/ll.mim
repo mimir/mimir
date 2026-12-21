@@ -14,6 +14,7 @@
 /// ## Dependencies
 ///
 plugin opt;
+plugin attr;
 import compile;
 ///
 /// ## Phases
@@ -25,25 +26,24 @@ import compile;
 ///
 axm emit: compile.Phase;
 ///
-/// ### drop_hints
+/// ## Attributes
 ///
-/// Drops the annotations `vec` and `novec`, which only `emit` reads, so that another backend sees the plain values.
-///
-axm drop_hints: compile.Phase;
-///
-/// ## Annotations
+/// Loop hints, which a value carries through `attr.on`; see the [attr](@ref attr) plugin.
+/// Only `emit` reads them, and `attr.drop` removes them for another backend.
 ///
 /// ### vec
 ///
-/// A mim::Anno%tation nominating a loop for vectorization; it has no normalizer and is an opaque op to every phase.
-/// At the surface, wrapping an `affine.For`'s **body** nominates that loop as a schedule's vector loop while keeping the `For` application's shape intact for every matcher (see `vec_for` in the `btensor` plugin).
-/// `affine.lower_for` moves the wrapper from the body onto the loop's **exit condition** — unique per loop, since the condition reads the header's own variable — but only when this plugin's module is loaded (otherwise the annotation is dropped).
-/// The emitter then attaches `llvm.loop.vectorize.enable` metadata to the branches into the annotated loop's header, which on the latch lifts LLVM's tiny-trip-count (< 16) bailout.
-axm vec: {T: *} → T → T;
+/// Nominates a loop for vectorization.
+/// At the surface, an `affine.For` whose **body** carries it - `affine.For (attr.on ll.vec body) exit …` - is a schedule's vector loop, while the `For` application keeps its shape for every matcher (see `vec_for` in the `btensor` plugin).
+/// `affine.lower_for` moves the attributes of the body onto the loop's **exit condition**, which is unique per loop, since it reads the header's own variable.
+/// The emitter then attaches `llvm.loop.vectorize.enable` metadata to the branches into the loop's header, which on the latch lifts LLVM's tiny-trip-count (< 16) bailout.
+///
+axm vec: attr.Attr;
 ///
 /// ### novec
 ///
-/// The counterpart of `vec`: forbids vectorizing the annotated loop.
+/// The counterpart of `vec`: forbids vectorizing the loop.
 /// A schedule puts it on the loops enclosing its vector loop; left alone, LLVM may vectorize one of those instead, and since they are strided that costs a gather per load.
 /// `affine.lower_for` moves it like `vec`, and the emitter attaches `llvm.loop.vectorize.enable false`.
-axm novec: {T: *} → T → T;
+///
+axm novec: attr.Attr;

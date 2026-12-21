@@ -104,7 +104,7 @@ Done (on `feature/x86`):
   The 256- and 512-bit rules carry no guard on the Target, since `mach.legalize` leaves no wider vector than `vec_bits`.
   Their roots are an Extract at a literal index, a Tuple, and a Pack (`rules::Other`); a vector that is only the operand list of axioms (`(a, b)` of a scalar `fadd`) is no node, and the lanes of a vector that is one (`b#0 + b#1` η-collapses to `fadd b`) or that a select indexes (`(v#0, v#1)#c` is `v#c`) are.
   The World fuses the lane of a chunk, `(v#c)#j`, into `v#(c, j)`, and the vector of a nested Pack into `‹2, 4; x›`, so `mach::unfuse` splits such an index for the generated matchers and `root_of`, and isel selects the inner vector of a fused Pack.
-  `ll.drop_hints` removes the loop hints `ll.vec`/`ll.novec` before (`opt.mim`).
+  `attr.drop` removes every attribute, such as the loop hints `ll.vec`/`ll.novec`, before (`opt.mim`).
   Any other `core`/`mem`/`math` operation or `mach.load`/`mach.store` left in the selected world is an error naming the axiom.
 - `mach.schedule` (`src/mim/plug/mach/schedule.cpp`) is an `RWPhase` that changes no types: it plans each continuation in the old World and threads the instructions onto its `mem.M 0` chain when rewriting that continuation into the new one.
   It places every instruction of a function once with `Scheduler::smart` (as late as possible, but out of loops) in topological order.

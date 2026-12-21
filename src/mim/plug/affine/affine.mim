@@ -25,7 +25,7 @@ plugin refly;
 ///
 /// After termination of the loop, `exit` is invoked with the final accumulator values.
 ///
-/// A `For` whose **body** is wrapped in the identity annotation `ll.vec` is a schedule's nominated vector loop; `affine.lower_for` strips the wrapper and re-attaches it to the loop's exit condition for the backend (when the ll plugin is loaded — otherwise it is dropped).
+/// A `For` whose **body** carries attributes - `affine.For (attr.on ll.vec body) exit …` nominates a schedule's vector loop - passes them on: `affine.lower_for` moves them onto the loop's exit condition for whoever reads them.
 ///
 axm For: {m n: Nat, Ts: «n; *»}
        → [Cn [iter: Idx m, acc: «i: n; Ts#i», yield: Cn «i: n; Ts#i»]] // body

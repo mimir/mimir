@@ -1,4 +1,5 @@
 // RUN: %mim %s -o - | %FileCheck %s
+// RUN: %mim -p opt %s -o - | %FileCheck %s --check-prefix=LOWER
 
 plugin core;
 plugin attr;
@@ -22,18 +23,19 @@ extern lam caller (): I32 = scale 8I32;
 extern lam viol (): I32 = scale 6I32;
 /// A relation refines both of its operands.
 extern lam rel (a b: I32): [I32, I32] = attr.on (attr.lt (a, b)) (a, b);
-/// A hint rides on the condition it describes; a fact and a hint share one wrapper.
+/// A hint rides on the value it describes; a fact and a hint share one wrapper.
 extern lam hint (c: Bool, x: I32): I32 =
-    let x = attr.on (attr.count 7) (attr.on (attr.range (0I32, 8I32) x) x);
-    (0I32, x)#(attr.on (attr.weight 990) c);
+    let x = attr.on attr.cloned (attr.on (attr.range (0I32, 8I32) x) x);
+    (0I32, x)#(attr.on (attr.hits (10, 990)) c);
+
 
 // CHECK-LABEL: extern lam caller
 // CHECK-NEXT: 9I32
 // CHECK-LABEL: extern lam contra
 // CHECK-NEXT: ⊥:I32
 // CHECK-LABEL: extern lam hint
-// CHECK: attr.all (attr.count 7, attr.fact
-// CHECK: attr.on (attr.weight 990) @ Bool c
+// CHECK: attr.all (attr.cloned, attr.fact
+// CHECK: attr.on (attr.hits @ 2 (10, 990)) @ Bool c
 // CHECK-LABEL: extern lam holds
 // CHECK-NEXT: 42I32
 // CHECK-LABEL: extern lam merged
@@ -43,3 +45,8 @@ extern lam hint (c: Bool, x: I32): I32 =
 // CHECK: core.icmp.XygLE @ i32 ({{[_0-9]+}}, 89I32)
 // CHECK-LABEL: extern lam viol
 // CHECK-NEXT: ⊥:I32
+
+// The pipeline spends facts before a backend sees the program, and leaves the counts for it.
+// LOWER-NOT: attr.fact
+// LOWER: attr.on (attr.hits @ 2 (10, 990)) @ Bool c
+// LOWER-NOT: attr.fact

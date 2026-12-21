@@ -19,11 +19,17 @@
 
 namespace mim::plug::attr {
 
+static bool has_attrs(World&);
+
 class Drop : public RWPhase {
 public:
     using RWPhase::RWPhase;
 
 private:
+    void start() final {
+        if (has_attrs(old_world())) RWPhase::start();
+    }
+
     const Def* rewrite_imm_App(const App* app) final {
         if (Axm::isa<on>(app)) return rewrite(app->arg());
         return RWPhase::rewrite_imm_App(app);
@@ -1019,27 +1025,44 @@ private:
     ankerl::unordered_dense::map<u32, fe::Vector<Entry>> profile_;
 };
 
-/// Leaves a backend what it reads: `hits`, which `ll` turns into branch weights; every other attribute goes.
+/// Does anything in @p world carry an attribute? A phase that only deals with them need not rebuild it otherwise.
+static bool has_attrs(World& world) {
+    auto queue = fe::BFSWorklist<DefSet>();
+    for (auto mut : world.externals().muts())
+        queue.push(mut);
+    while (!queue.empty()) {
+        auto def = queue.pop();
+        if (Axm::isa<on>(def)) return true;
+        for (auto dep : def->deps())
+            queue.push(dep);
+    }
+    return false;
+}
+
+/// Spends what this plugin attached for its own phases - facts and the records of a profile but `hits`.
+/// An attribute of another plugin stays for whoever reads it, as `ll` reads `hits` for its branch weights.
 class Lower : public RWPhase {
 public:
     using RWPhase::RWPhase;
 
 private:
-    static const Def* isa_hits(const Def* a) {
-        if (Axm::isa<hits>(a)) return a;
-        if (auto both = Axm::isa<all>(a))
-            for (auto op : both->args<2>())
-                if (auto res = isa_hits(op)) return res;
-        return nullptr;
+    void start() final {
+        if (has_attrs(old_world())) RWPhase::start();
+    }
+
+    const Def* keep(const Def* a) {
+        auto& w = new_world();
+        if (auto both = Axm::isa<all>(a)) {
+            auto [l, r] = both->args<2>([this](const Def* def) { return keep(def); });
+            return w.call<all>(Defs{l, r});
+        }
+        if (Axm::isa<fact>(a) || Axm::isa<work>(a) || Axm::isa<seen>(a) || Axm::isa<joint>(a) || find<cloned>(a))
+            return w.annex<none>();
+        return rewrite(a);
     }
 
     const Def* rewrite_imm_App(const App* app) final {
-        if (auto wrapped = Axm::isa<on>(app)) {
-            auto val = rewrite(wrapped->arg());
-            if (auto counts = isa_hits(wrapped->decurry()->decurry()->arg()))
-                return new_world().call<on>(rewrite(counts), val);
-            return val;
-        }
+        if (auto wrapped = Axm::isa<on>(app)) return new_world().call<on>(keep(of(wrapped)), rewrite(wrapped->arg()));
         return RWPhase::rewrite_imm_App(app);
     }
 };

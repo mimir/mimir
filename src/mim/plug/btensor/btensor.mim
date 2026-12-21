@@ -27,7 +27,8 @@ plugin affine;
 plugin buffer;
 plugin vec; // for vec.fold
 plugin mem;
-import ll;  // for the ll.vec loop annotation (declarations only — no module load, no emit phase)
+plugin attr;
+import ll;  // for the ll.vec loop hint (declarations only — no module load, no emit phase)
 import compile;
 
 use core.ops.n;
@@ -254,23 +255,22 @@ con affine_for {A: *} (body: Cn [I32, [mem.M 0, A], Cn [mem.M 0, A]])
 ///
 /// #### vec_for
 ///
-/// The loop implementation for a schedule's **vector** dim: the same `affine.For`, its body wrapped
-/// in the identity annotation `ll.vec` — the nomination to run this loop as the innermost
-/// unit-stride vectorized loop. `affine.lower_for` moves the wrapper onto the loop's exit
-/// condition for the backend (and drops it when the ll module is not loaded).
+/// The loop implementation for a schedule's **vector** dim: the same `affine.For`, whose body carries the
+/// attribute `ll.vec` — the nomination to run this loop as the innermost unit-stride vectorized loop.
+/// `affine.lower_for` moves the attribute onto the loop's exit condition for the backend.
 con vec_for {A: *} (body: Cn [I32, [mem.M 0, A], Cn [mem.M 0, A]])
             (exit: Cn [mem.M 0, A])
             (begin stop step: I32, init: [mem.M 0, A])@tt =
-    affine.For (ll.vec body) exit (begin, stop, step, init);
+    affine.For (attr.on ll.vec body) exit (begin, stop, step, init);
 ///
 /// #### novec_for
 ///
-/// The loop implementation for the loops enclosing a schedule's vector loop: `affine.For` with its body wrapped
-/// in `ll.novec`, so that LLVM vectorizes the nominated loop and none of the strided loops around it.
+/// The loop implementation for the loops enclosing a schedule's vector loop: `affine.For` whose body carries
+/// `ll.novec`, so that LLVM vectorizes the nominated loop and none of the strided loops around it.
 con novec_for {A: *} (body: Cn [I32, [mem.M 0, A], Cn [mem.M 0, A]])
               (exit: Cn [mem.M 0, A])
               (begin stop step: I32, init: [mem.M 0, A])@tt =
-    affine.For (ll.novec body) exit (begin, stop, step, init);
+    affine.For (attr.on ll.novec body) exit (begin, stop, step, init);
 
 /// ### range_nest
 ///

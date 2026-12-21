@@ -70,18 +70,6 @@ anx lam lt {s: Nat} (a b: Idx s): Attr = fact (core.icmp.ul (a, b));
 ///
 /// ## Hints
 ///
-/// ### weight
-///
-/// On a `Bool`: it is `tt` in `n` out of 1000 evaluations.
-///
-axm weight: Nat → Attr;
-///
-/// ### count
-///
-/// How often the carrier was evaluated in a profiling run.
-///
-axm count: Nat → Attr;
-///
 /// ### hits
 ///
 /// On an `Idx n`: a profiling run saw it be `i` in `ns#i` of its evaluations.

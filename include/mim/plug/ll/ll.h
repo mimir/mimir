@@ -302,7 +302,7 @@ protected:
     std::ostringstream func_impls_;
     LamMap<const Def*> simd_phi_;
 
-    /// Loop-metadata node id per `ll.vec`/`ll.novec`-annotated loop header, and whether it may vectorize;
+    /// Loop-metadata node id per loop header that carries `ll.vec`/`ll.novec`, and whether it may vectorize;
     /// `LoopMdBase` and `LoopMdBase + 1` hold the shared enable/disable hints, the per-loop nodes follow,
     /// clear of the ids the embedded runtime module brings along.
     static constexpr u64 LoopMdBase = 1000;

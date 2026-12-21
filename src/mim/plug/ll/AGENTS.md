@@ -11,3 +11,4 @@
 - `vec.zip` of `core.wrap`, `core.sat`, `core.extrema`, `core.shr`, and `math.extrema` lowers to the vector instructions and intrinsics of the scalar ones (`Emitter::emit_sat`).
   `math.extrema` uses the `llvm.minnum`, `llvm.minimum`, and `llvm.minimumnum` families for the six subtags.
 - `attr.on` is the identity as a value; `attr.hits` on the index of a jump becomes its `!prof` branch weights, the `true` successor first for a `br`.
+- The loop hints `ll.vec`/`ll.novec` are attributes on a loop's exit condition, where `affine.lower_for` puts whatever the `For`'s body carried; there is no `ll.drop_hints` any more, `attr.drop` does that.

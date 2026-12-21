@@ -8,6 +8,7 @@
 // RUN: MIM_PROF=%t.one %t.gen; test $? -eq 31
 // RUN: %mim -p opt %s -X ll:o=%t.one.ll -X attr:prof-use=%t.one -VV 2>&1 | %FileCheck %s --check-prefix=ONE
 // RUN: clang %t.one.ll -o %t.one.bin -Wno-override-module
+// RUN: %FileCheck %s --check-prefix=HINT < %t.one.ll
 
 // Two training runs into one profile: 4 and 5 rounds, so `kernel` gets a clone for each.
 // RUN: rm -f %t.two
@@ -39,9 +40,9 @@ plugin attr;
 
 use core.ops.u.w;
 
-/// `n` rounds of mixing.
+/// `n` rounds of mixing, in a loop that is nominated for vectorization.
 extern con kernel (m: mem.M 0, n x: I32, return: Cn [mem.M 0, I32]) =
-    affine.For round done (0I32, n, 1I32, x)
+    affine.For (attr.on ll.vec round) done (0I32, n, 1I32, x)
     where
         con round (i acc: I32, continue: Cn I32) =
             continue (core.bit2.xor 0 (acc, i) * 31I32 + x);
@@ -63,6 +64,12 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.
                 con exit () = return (m, core.bit2.and 0 (acc, 127I32));
             end;
     end;
+
+// The exit condition of what is left of `kernel` carries its counts and the loop hint in one wrapper,
+// and the emitter reads both.
+// HINT-DAG: br i1 %{{.*}}, !prof !
+// HINT-DAG: br label %{{.*}}, !llvm.loop !
+// HINT-DAG: !{!"llvm.loop.vectorize.enable", i1 true}
 
 // ONE-COUNT-1: profile: cloned `kernel
 

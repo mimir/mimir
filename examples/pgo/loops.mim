@@ -7,7 +7,7 @@ plugin attr;
 use core.ops.u.w;
 
 /// Whether a loop is a vector loop is a knob: any of the three is the same loop.
-lam vec (id: Nat) {T: *} (body: T): T = attr.knob id (body, ll.vec body, ll.novec body);
+lam vec (id: Nat) {T: *} (body: T): T = attr.on (attr.knob id (attr.none, ll.vec, ll.novec)) body;
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
     affine.For (vec 0 hash_body) hash_exit (0I32, 1073741824I32, 1I32, argc)
