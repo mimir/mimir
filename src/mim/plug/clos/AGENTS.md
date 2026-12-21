@@ -134,6 +134,9 @@ optimize → … → cps.conv → affine.lower_for
 - Pairing lifted free vars by position assumes that substituting the environment does not normalize the procedure's argument type into a different shape, e.g. `clos#1#0 + clos#1#1` with the environment `(n, 0)`; then the two sides lift different numbers of vars.
 - The load of a payload after `clos.setjmp` is sequenced on the memory of `setjmp`, not on the `store` before `longjmp`: MimIR's memory model has no edge for the second return of `setjmp` either, just like LLVM's.
   It is only safe because the slot escapes (into the environment and `clos.expose`); a phase that turns the slot into a non-escaping one (`mem.heap2stack`, `mem.seo`, or the TODO to make it a slot) may fold the load just like LLVM's DSE.
+- Lifting does not commute with substitution: `Two (a, b)` lifts `a` and `b`, but its instance `Two (n, n)` only `n`, and an instance with a literal lifts nothing for it.
+  If a closure, or a pointer to one, meets an expected type that lifts other vars, `Lowering::coerce_leaf` reports "closure types lift different free variables" (`restrict_lifted_vars.mim`, `restrict_lifted_vars_mem.mim`, `bug/nested_types.mim`, `bug/existential.mim`).
+  A workaround is to bind the var in the closure type itself, e.g. `Cn [mem.M 0, n: Nat, mem.Ptr0 «n; I32», …]`.
 - `Known` lams are duplicated instead of lifted.
 - Externals used first class and closures taking type arguments are unsupported.
 - Raw continuations whose *type* still gets converted to a closure type (implicit axiom arguments, pointees) are not audited yet.

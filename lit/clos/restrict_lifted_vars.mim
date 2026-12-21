@@ -1,0 +1,24 @@
+// RUN: (! %mim -p opt %s -o - 2>&1) | %FileCheck %s
+
+// `use_two` lifts both `a` and `b` out of `Two (a, b)`, but the closure passed to it has the type `Two (n, n)`, which only lifts `n`; clos has to reject this with a diagnostic.
+
+plugin core;
+plugin mem;
+plugin clos;
+
+use core.ops.u.w;
+
+let R = Cn [mem.M 0, I32];
+lam Two (a b: Nat): * = Cn [mem.M 0, mem.Ptr0 «a; I32», mem.Ptr0 «b; I32», R];
+
+extern con use_two (m: mem.M 0, a b: Nat, f: Two (a, b), x: mem.Ptr0 «a; I32», y: mem.Ptr0 «b; I32», return: R) =
+    f (m, x, y, return);
+
+extern con run (m: mem.M 0, n: Nat, arr: mem.Ptr0 «n; I32», i: Idx n, return: R) =
+    con sum (m: mem.M 0, x y: mem.Ptr0 «n; I32», k: R) =
+        let (m, v) = mem.load (m, mem.lea (x, i));
+        let (m, w) = mem.load (m, mem.lea (y, i));
+        k (m, v + w);
+    use_two (m, n, n, sum, arr, arr, return);
+
+// CHECK: error: closure types lift different free variables

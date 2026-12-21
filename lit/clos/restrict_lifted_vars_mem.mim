@@ -1,0 +1,27 @@
+// RUN: (! %mim -p opt %s -o - 2>&1) | %FileCheck %s
+
+// Like restrict_lifted_vars.mim, but the closure is passed through memory.
+
+plugin core;
+plugin mem;
+plugin clos;
+
+use core.ops.u.w;
+
+let R = Cn [mem.M 0, I32];
+lam Two (a b: Nat): * = Cn [mem.M 0, mem.Ptr0 «a; I32», mem.Ptr0 «b; I32», R];
+
+extern con use_two (m: mem.M 0, a b: Nat, p: mem.Ptr0 (Two (a, b)), x: mem.Ptr0 «a; I32», y: mem.Ptr0 «b; I32», return: R) =
+    let (m, f) = mem.load (m, p);
+    f (m, x, y, return);
+
+extern con run (m: mem.M 0, n: Nat, arr: mem.Ptr0 «n; I32», i: Idx n, return: R) =
+    con sum (m: mem.M 0, x y: mem.Ptr0 «n; I32», k: R) =
+        let (m, v) = mem.load (m, mem.lea (x, i));
+        let (m, w) = mem.load (m, mem.lea (y, i));
+        k (m, v + w);
+    let (m, p) = mem.alloc (Two (n, n), 0) m;
+    let m      = mem.store (m, p, sum);
+    use_two (m, n, n, p, arr, arr, return);
+
+// CHECK: error: closure types lift different free variables

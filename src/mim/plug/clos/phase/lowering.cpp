@@ -110,5 +110,5 @@ const Def* Lowering::rewrite_clos_call(const Def* old_c, const Def* old_a) {
     for (size_t j = 0; j < r; ++j)
         args.emplace_back(rewrite(old_a->proj(r, j)));
     if (is_noreturn(old_a->type())) args.emplace_back(w.bot(noreturn_ret()));
-    return w.app(code, args);
+    return w.app(code, coerce(Pi::isa_cn(code->type())->dom(), w.tuple(args)));
 }

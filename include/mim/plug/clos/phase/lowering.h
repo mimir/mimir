@@ -137,6 +137,29 @@ private:
         return new_world().tuple(DefVec{n, [&](size_t i) { return replace_mem(def->proj(n, i), from, to); }});
     }
 
+    /// Is @p type a lowered closure type `[Cn [..., Ptr0 I8, ...], Ptr0 I8]`?
+    bool isa_lowered_closure_type(const Def* type) {
+        auto sigma = type->isa<Sigma>();
+        return sigma && sigma->num_ops() == 2 && Pi::isa_cn(sigma->op(0)) && sigma->op(1) == void_ptr();
+    }
+
+    /// Blames a closure, or a pointer to one, whose type lifts other free vars than the expected @p type.
+    const Def* coerce_leaf(const Def* type, const Def* val) final {
+        auto dst = type, src = val->type();
+        if (auto dst_ptr = Axm::isa<mem::Ptr>(dst))
+            if (auto src_ptr = Axm::isa<mem::Ptr>(src)) dst = dst_ptr->arg(2, 0), src = src_ptr->arg(2, 0);
+        if (!isa_lowered_closure_type(dst) || !isa_lowered_closure_type(src)) return nullptr;
+
+        if (dst == type) {
+            // code types that merely group their lifted vars differently are still convertible
+            try {
+                auto [code, env] = val->projs<2>();
+                return new_world().tuple(type, {coerce(type->op(0), code), env});
+            } catch (const std::exception&) {}
+        }
+        val->blame("closure types lift different free variables: expected `{}`, got `{}`", dst, src).bail();
+    }
+
     std::pair<const Def*, const Def*> isa_clos_call(const App* app) {
         if (app->num_args() != 2) return {};
         auto [c, a] = app->args<2>();
