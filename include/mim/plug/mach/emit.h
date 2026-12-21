@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <initializer_list>
 #include <optional>
 #include <print>
 #include <ranges>
 #include <sstream>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -140,8 +142,31 @@ protected:
     virtual void to_abi(u64 /*passed*/) {}
     /// The argument of `.type`, e.g. `@function`.
     virtual std::string_view function_type() const { return "@function"; }
-    /// Prints @p op with @p ops, its outputs first.
-    virtual void print(const Opcode& op, fe::View<Operand> ops) = 0;
+    /// Prints @p op with @p ops, its outputs first, through the alias that LLVM's printer prefers.
+    virtual void print(const Opcode& op, fe::View<Operand> ops) {
+        assert(ops.size() == operands(op).size());
+        auto fixed = [&](size_t i, std::string_view w) {
+            auto n = std::stoull(std::string(w.substr(1)));
+            if (w[0] == '=') return std::holds_alternative<size_t>(ops[i]) && std::get<size_t>(ops[i]) == n;
+            return std::holds_alternative<Imm>(ops[i]) && std::get<Imm>(ops[i]).val == n;
+        };
+        auto text = [&](size_t i, std::string_view kind) -> std::string {
+            if (auto r = std::get_if<size_t>(&ops[i])) return std::string(reg_name(kind, *r));
+            if (auto t = std::get_if<std::string>(&ops[i])) return *t;
+            return imm_text(kind, std::get<Imm>(ops[i]).val);
+        };
+        line("{}", mach::print(op, target_.tables().aliases, fixed, text));
+    }
+    void print(const Opcode& op, std::initializer_list<Operand> ops) {
+        print(op, fe::View<Operand>(ops.begin(), ops.size()));
+    }
+    /// The text of the immediate @p n as an operand of the kind @p kind.
+    virtual std::string imm_text(std::string_view kind, u64 n) const = 0;
+    /// The name of the register @p r as an operand of the kind @p kind.
+    std::string_view reg_name(std::string_view kind, size_t r) const {
+        const auto& t = target_.tables();
+        return mach::reg_name(t.reg_names, t.reg_kinds, kind, r);
+    }
     /// The literal @p lit as the immediate of the kind @p kind of an opcode for @p w bits.
     virtual Operand imm(const Def* lit, std::string_view /*kind*/, u64 /*w*/) const { return Imm{Lit::as<u64>(lit)}; }
     /// The register that the literal @p lit, the @p i-th literal register operand of an instruction, goes into.

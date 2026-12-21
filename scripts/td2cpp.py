@@ -4,6 +4,7 @@
 Every opcode that is no pseudo and needs no feature beyond the selected ones becomes one mim::plug::mach::Opcode:
 its operands, tied operand, commutativity, implicit registers, predicates, GAS asm template (AT&T on x86), and encoding size;
 the array `costs` holds its costs per µarch, one row per opcode, from `llvm-mca --instruction-tables` on a concrete instance of its asm string.
+The arrays `reg_names` and `reg_kinds` give the name that LLVM's printer prints for each register encoding of each register operand kind.
 Only this script needs the LLVM source tree; the build reads the checked-in output.
 
 Example:
@@ -155,11 +156,15 @@ class Target:
     features: set[str]
     operand: Callable[[str, int], str | None]
     aliases: bool = False  # whether the catalog carries the aliases that LLVM's printer prefers
+    reg_prefix: str = ""  # what the printer puts before a register's name
+    shadowed: tuple[str, ...] = ()  # registers and register classes whose members lose an encoding they share
 
 
 TARGETS = {
     "X86": Target(
-        "x86_64", "x86_isel", ["x86-64-v3", "skylake", "alderlake", "sapphirerapids", "znver4", "znver5"], X86_FEATURES, x86_operand
+        "x86_64", "x86_isel", ["x86-64-v3", "skylake", "alderlake", "sapphirerapids", "znver4", "znver5"], X86_FEATURES, x86_operand,
+        # A REX prefix turns `ah`, `ch`, `dh`, and `bh` into `spl`, `bpl`, `sil`, and `dil`; `rip` is only an address base.
+        reg_prefix="%", shadowed=("GR8_ABCD_H", "RIP"),
     ),
     "AArch64": Target(
         "aarch64", "arm_isel", ["generic", "cortex-a72", "neoverse-n1", "neoverse-n2", "neoverse-v2", "apple-m1"], AARCH64_FEATURES, aarch64_operand, True
@@ -276,6 +281,78 @@ def load_aliases(args, records, ops: list[Opcode]) -> list[Alias]:
             res.append(Alias(op.name, " ".join(variant0(r["AsmString"]).split()), words, prio))
     res.sort(key=lambda a: (a.opcode, -a.priority))
     return res
+
+
+def members(records, dag) -> list[str]:
+    """The registers of the `MemberList` @p dag of a register class, in order."""
+    if dag.get("kind") == "def":
+        r = records[dag["def"]]
+        return members(records, r["MemberList"]) if "MemberList" in r else [dag["def"]]
+    op, args = dag["operator"]["def"], [a for a, _ in dag["args"]]
+    if op == "sequence":
+        fmt, first, last, *step = args
+        return [fmt % i for i in range(first, last + 1, *step)]
+    sets = [members(records, a) for a in args if isinstance(a, dict)]
+    ints = [a for a in args if isinstance(a, int)]
+    match op:
+        case "add":
+            return [r for s in sets for r in s]
+        case "sub":
+            return [r for r in sets[0] if not any(r in s for s in sets[1:])]
+        case "and":
+            return [r for r in sets[0] if r in sets[1]]
+        case "trunc":
+            return sets[0][: ints[0]]
+        case "shl":
+            return sets[0][ints[0] :]
+        case "rotl":
+            return sets[0][ints[0] :] + sets[0][: ints[0]]
+        case "rotr":
+            return sets[0][-ints[0] :] + sets[0][: -ints[0]]
+        case "decimate":
+            return sets[0][:: ints[0]]
+    raise ValueError(f"register set operator `{op}`")
+
+
+def reg_class(records, kind: str) -> tuple[str, str | None] | None:
+    """The register class that an operand of the kind @p kind prints a register of, and the alternative name it prints."""
+    r, classes = records.get(kind), records["!instanceof"]["RegisterClass"]
+    if kind in classes:
+        return kind, None
+    if kind in records["!instanceof"].get("RegisterOperand", []):
+        alt = {"printOperand": None, "printVRegOperand": "vreg"}
+        return (r["RegClass"]["def"], alt[r["PrintMethod"]]) if r.get("PrintMethod") in alt else None
+    # A shifted register such as AArch64's `(arith_shifted_reg32 GPR32, arith_shift32)` prints the register first.
+    if r and r.get("OperandType") == "OPERAND_SHIFTED_REGISTER":
+        return r["MIOperandInfo"]["args"][0][0]["def"], None
+    return None
+
+
+def load_regs(args, records, ops: list[Opcode], aliases: list[Alias]) -> tuple[list[list[str]], list[tuple[str, int]]]:
+    """The distinct tables of register names by encoding, and the table of each register kind of @p ops and @p aliases."""
+    kinds = {k for op in ops for k, _ in op.outs + op.ins} | {w.split(":")[0] for a in aliases for w in a.ops if ":" in w}
+    shadowed = {r for s in args.shadowed for r in members(records, {"kind": "def", "def": s})}
+    tables, res = [], []
+    for kind in sorted(kinds):
+        if not (rc := reg_class(records, kind)):
+            continue
+        cls, alt = rc
+        regs = [records[m] for m in members(records, records[cls]["MemberList"]) if m not in shadowed]
+        if any("AsmName" not in r for r in regs):
+            continue  # a class of register tuples
+        names = [""] * 32
+        for reg in regs:
+            enc = sum(b << i for i, b in enumerate(reg["HWEncoding"]))
+            name = reg["AsmName"]
+            if alt:
+                name = reg["AltNames"][[i["def"] for i in reg["RegAltNameIndices"]].index(alt)]
+            if names[enc] and names[enc] != args.reg_prefix + name:
+                sys.exit(f"td2cpp: `{cls}` has two registers with the encoding {enc}")
+            names[enc] = args.reg_prefix + name
+        if names not in tables:
+            tables.append(names)
+        res.append((kind, tables.index(names)))
+    return tables, res
 
 
 def dag_args(dag) -> list[tuple[str, str]]:
@@ -462,7 +539,7 @@ def cstr(s: str) -> str:
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"sv'
 
 
-def write(args, ops: list[Opcode], aliases: list[Alias], llvm_version: str, os):
+def write(args, ops: list[Opcode], aliases: list[Alias], regs, llvm_version: str, os):
     archs = args.archs
     p = lambda *a: print(*a, file=os)  # noqa: E731
     date = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
@@ -527,6 +604,17 @@ def write(args, ops: list[Opcode], aliases: list[Alias], llvm_version: str, os):
         for a in aliases:
             p(f"    {{{cstr(a.opcode)}, {cstr(a.template)}, {cstr(' '.join(a.ops))}, {a.priority}}},")
         p("}};")
+    tables, kinds = regs
+    p()
+    p(f"inline constexpr std::array<mach::RegNames, {len(tables)}> reg_names = {{{{")
+    for names in tables:
+        p(f"    {{{', '.join(map(cstr, names))}}},")
+    p("}};")
+    p()
+    p(f"inline constexpr std::array<mach::RegKind, {len(kinds)}> reg_kinds = {{{{")
+    for kind, i in kinds:
+        p(f"    {{{cstr(kind)}, {i}}},")
+    p("}};")
     p()
     p(f"}} // namespace mim::plug::{args.namespace}::catalog")
     p("// clang-format on")
@@ -549,6 +637,7 @@ def main():
     if args.features and set(args.features) != target.features:
         args.options += [f"--feature {f}" for f in sorted(set(args.features))]
     args.triple, args.namespace, args.operand, args.aliases = target.triple, target.namespace, target.operand, target.aliases
+    args.reg_prefix, args.shadowed = target.reg_prefix, target.shadowed
     args.archs = args.archs or target.archs
     args.features = set(args.features or target.features)
     tool = lambda t: str(Path(args.llvm_bin) / t) if args.llvm_bin else shutil.which(t) or sys.exit(f"no {t}")  # noqa: E731
@@ -567,16 +656,17 @@ def main():
         assemble(args, ops, Path(tmp))
         costs(args, ops, Path(tmp))
     aliases = load_aliases(args, records, ops) if args.aliases else []
+    regs = load_regs(args, records, ops, aliases)
 
     unasm = sum(op.canonical is None for op in ops)
     uncosted = {a: sum(op.canonical is not None and a not in op.costs for op in ops) for a in args.archs}
-    print(f"td2cpp: {len(ops)} opcodes, {len(aliases)} aliases, {unasm} without an asm instance, without costs: {uncosted}", file=sys.stderr)
+    print(f"td2cpp: {len(ops)} opcodes, {len(aliases)} aliases, {len(regs[1])} register kinds, {unasm} without an asm instance, without costs: {uncosted}", file=sys.stderr)
 
     if args.output == "-":
-        write(args, ops, aliases, src_version, sys.stdout)
+        write(args, ops, aliases, regs, src_version, sys.stdout)
     else:
         with open(args.output, "w") as os:
-            write(args, ops, aliases, src_version, os)
+            write(args, ops, aliases, regs, src_version, os)
 
 
 if __name__ == "__main__":

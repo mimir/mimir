@@ -91,6 +91,8 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     return of("rr", res_w);
 }
 
-mach::Gen::Catalog Gen::catalog() const { return {catalog::archs, catalog::opcodes, catalog::costs, catalog::aliases}; }
+mach::Gen::Catalog Gen::catalog() const {
+    return {catalog::archs, catalog::opcodes, catalog::costs, catalog::aliases, catalog::reg_names, catalog::reg_kinds};
+}
 
 } // namespace mim::plug::arm_isel

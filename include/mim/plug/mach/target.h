@@ -239,6 +239,9 @@ public:
         fe::View<Facts> facts;
         fe::View<Fixed> fixed;
         fe::View<Opcodes> opcodes;
+        fe::View<Alias> aliases;
+        fe::View<RegNames> reg_names;
+        fe::View<RegKind> reg_kinds;
     };
 
     /// @p plugin is the backend's plugin id.

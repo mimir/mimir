@@ -15,7 +15,8 @@ Target::Target(Driver& driver)
     : mach::Target(driver,
                    "x86",
                    Plugin_Id,
-                   {insn::archs, insn::catalog, insn::costs, insn::copies, insn::facts, insn::fixed, insn::opcodes}) {}
+                   {insn::archs, insn::catalog, insn::costs, insn::copies, insn::facts, insn::fixed, insn::opcodes,
+                    insn::aliases, insn::reg_names, insn::reg_kinds}) {}
 
 u64 Target::find_vec_bits() const {
     auto avx512 = std::array<std::string_view, 3>{"sapphirerapids", "znver4", "znver5"};

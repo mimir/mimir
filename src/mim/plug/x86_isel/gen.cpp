@@ -168,7 +168,9 @@ bool Gen::pools(const App* insn) const {
     return false;
 }
 
-mach::Gen::Catalog Gen::catalog() const { return {catalog::archs, catalog::opcodes, catalog::costs, {}}; }
+mach::Gen::Catalog Gen::catalog() const {
+    return {catalog::archs, catalog::opcodes, catalog::costs, {}, catalog::reg_names, catalog::reg_kinds};
+}
 
 bool Gen::is_reg(u8 reg, std::string_view llvm) const {
     // clang-format off

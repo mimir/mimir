@@ -1528,17 +1528,29 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
             std::println(os, " // {}", name);
         }
         std::println(os, "}}}};");
-        if (!catalog.aliases.empty()) {
-            auto used = fe::Vector<const Alias*>();
-            for (const auto& alias : catalog.aliases)
-                if (std::ranges::binary_search(names, alias.opcode)) used.emplace_back(&alias);
-            std::println(os);
-            open("Alias", "aliases", used.size());
-            for (auto alias : used)
-                std::println(os, "    {{{}, {}, {}, {}}},", cstr(alias->opcode), cstr(alias->asm_string),
-                             cstr(alias->ops), int(alias->priority));
-            close(used.size());
+        auto used = fe::Vector<const Alias*>();
+        for (const auto& alias : catalog.aliases)
+            if (std::ranges::binary_search(names, alias.opcode)) used.emplace_back(&alias);
+        std::println(os);
+        open("Alias", "aliases", used.size());
+        for (auto alias : used)
+            std::println(os, "    {{{}, {}, {}, {}}},", cstr(alias->opcode), cstr(alias->asm_string), cstr(alias->ops),
+                         int(alias->priority));
+        close(used.size());
+        std::println(os);
+        open("RegNames", "reg_names", catalog.reg_names.size());
+        for (const auto& names : catalog.reg_names) {
+            std::print(os, "    {{");
+            for (size_t r = 0; r != names.size(); ++r)
+                std::print(os, "{}{}", r == 0 ? "" : ", ", cstr(names[r]));
+            std::println(os, "}},");
         }
+        close(catalog.reg_names.size());
+        std::println(os);
+        open("RegKind", "reg_kinds", catalog.reg_kinds.size());
+        for (const auto& k : catalog.reg_kinds)
+            std::println(os, "    {{{}, {}}},", cstr(k.kind), int(k.names));
+        close(catalog.reg_kinds.size());
         std::println(os);
         open("Opcodes", "opcodes", t.opcodes.size());
         for (const auto& row : t.opcodes) {

@@ -21,10 +21,6 @@ using mach::width;
 
 namespace {
 
-/// The AAPCS64 condition codes in hardware order; `arm.cc`'s subtag indexes this table.
-constexpr std::array<std::string_view, 16> ccs
-    = {"eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al", "nv"};
-
 /// The encoding of the zero register in an operand that is no `sp`.
 constexpr size_t Zr = 31;
 
@@ -33,20 +29,6 @@ constexpr size_t Scratch = encoding(reg::x16), Scratch2 = encoding(reg::x17);
 
 using mach::Imm;
 using mach::Operand;
-
-/// The register @p r as an operand of the kind @p kind, where `31` is the zero register or, for a `…sp` kind, `sp`.
-std::string reg_text(std::string_view kind, size_t r) {
-    auto x = kind.starts_with("GPR64") || kind.ends_with("reg64");
-    if (kind.starts_with("GPR") || kind.ends_with("reg32") || kind.ends_with("reg64")) {
-        if (r == 31) return kind.ends_with("sp") ? (x ? "sp" : "wsp") : (x ? "xzr" : "wzr");
-        return std::format("{}{}", x ? 'x' : 'w', r);
-    }
-    if (kind.starts_with("FPR")) {
-        auto bits = std::stoull(std::string(kind.substr(3, kind.find_first_not_of("0123456789", 3) - 3)));
-        return std::format("{}{}", "bhsdq"[std::countr_zero(bits / 8)], r);
-    }
-    return std::format("v{}", r);
-}
 
 /// The prefix of a whole 64-bit register of class @p cls.
 char wide(Target::Class cls) { return cls == Target::Vec ? 'd' : 'x'; }
@@ -74,11 +56,7 @@ private:
     /// The `mach.Pred` @p type gathered into or spread from a general-purpose register @p r by pbits/pfrombits.
     void pbits(size_t dst, size_t p, const Def* type);
     void pfrombits(size_t dst, size_t x, const Def* type);
-    /// Prints @p op with its outputs and then its inputs @p ops; a register's name is that of its operand kind.
-    void print(const mach::Opcode& op, fe::View<Operand> ops) final;
-    void print(const mach::Opcode& op, std::initializer_list<Operand> ops) {
-        print(op, fe::View<Operand>(ops.begin(), ops.size()));
-    }
+    std::string imm_text(std::string_view kind, u64 n) const final;
     /// Appends the operands of the address @p a of an access of @p bytes bytes to @p ops and yields the suffix of its
     /// form: `""` for `[base, #off]` as `ldr`/`str`, `u` for it as `ldur`/`stur`, and `x` for `[base, i, lsl #s]`.
     std::string_view address(const Def* a, u64 bytes, fe::Vector<Operand>& ops);
@@ -119,7 +97,7 @@ private:
         }
     }
     void jmp(std::string_view label) final { line("b {}", label); }
-    void branch_cc(size_t cc, std::string_view label) final { line("b.{} {}", ccs[cc], label); }
+    void branch_cc(size_t cc, std::string_view label) final { line("b.{} {}", cc_subs[cc], label); }
     void branch_if(size_t r, std::string_view label, bool unless) final {
         line("{} w{}, {}", unless ? "cbz" : "cbnz", r, label);
     }
@@ -169,25 +147,13 @@ private:
     Emit& emit_;
 };
 
-void Emitter::print(const mach::Opcode& op, fe::View<Operand> os) {
-    assert(os.size() == mach::operands(op).size());
-    auto fixed = [&](size_t i, std::string_view w) {
-        auto n = std::stoull(std::string(w.substr(1)));
-        if (w[0] == '=') return std::holds_alternative<size_t>(os[i]) && std::get<size_t>(os[i]) == n;
-        return std::holds_alternative<Imm>(os[i]) && std::get<Imm>(os[i]).val == n;
-    };
-    auto text = [&](size_t i, std::string_view kind) -> std::string {
-        if (auto r = std::get_if<size_t>(&os[i])) return reg_text(kind, *r);
-        if (auto t = std::get_if<std::string>(&os[i])) return *t;
-        auto n = std::get<Imm>(os[i]).val;
-        if (kind == "ccode") return std::string(ccs[n]);
-        if (kind == "inv_ccode") return std::string(ccs[n ^ 1]);
-        if (kind.starts_with("ro_Xextend")) return std::format("lsl #{}", n);
-        if (kind.starts_with("VectorIndex")) return std::format("[{}]", n);
-        if (kind == "simm9") return std::format("#{}", std::bit_cast<s64>(n));
-        return std::format("#{}", n);
-    };
-    line("{}", mach::print(op, insn::aliases, fixed, text));
+std::string Emitter::imm_text(std::string_view kind, u64 n) const {
+    if (kind == "ccode") return std::string(cc_subs[n]);
+    if (kind == "inv_ccode") return std::string(cc_subs[n ^ 1]);
+    if (kind.starts_with("ro_Xextend")) return std::format("lsl #{}", n);
+    if (kind.starts_with("VectorIndex")) return std::format("[{}]", n);
+    if (kind == "simm9") return std::format("#{}", std::bit_cast<s64>(n));
+    return std::format("#{}", n);
 }
 
 size_t Emitter::operand(const Def* def, size_t scratch) {

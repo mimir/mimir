@@ -3,6 +3,7 @@
 #include <cassert>
 
 #include <algorithm>
+#include <array>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -73,6 +74,26 @@ struct Alias {
     std::string_view ops;
     u8 priority;
 };
+
+/// The names that LLVM's printer gives the registers of a class, by encoding; empty where the class has none.
+using RegNames = std::array<std::string_view, 32>;
+
+/// An operand kind that names a register by the RegNames at the index `names` of a catalog's `reg_names`.
+struct RegKind {
+    std::string_view kind;
+    u8 names;
+};
+
+/// The name of the register @p r as an operand of the kind @p kind, by the @p names and @p kinds of a catalog, the
+/// latter sorted by kind.
+constexpr std::string_view
+reg_name(fe::View<RegNames> names, fe::View<RegKind> kinds, std::string_view kind, size_t r) {
+    auto i = std::ranges::lower_bound(kinds, kind, {}, &RegKind::kind);
+    assert(i != kinds.end() && i->kind == kind && r < 32);
+    auto res = names[i->names][r];
+    assert(!res.empty());
+    return res;
+}
 
 /// The Opcode named @p name in the @p opcodes of a catalog, which are sorted by name.
 constexpr const Opcode* lookup(fe::View<Opcode> opcodes, std::string_view name) {

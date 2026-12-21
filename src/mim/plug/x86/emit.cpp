@@ -24,24 +24,6 @@ using mach::width;
 
 namespace {
 
-using Names = std::array<std::string_view, 4>;
-
-// clang-format off
-constexpr std::array<Names, 16> names = {{
-    {"%al",   "%ax",   "%eax",  "%rax"}, {"%cl",   "%cx",   "%ecx",  "%rcx"},
-    {"%dl",   "%dx",   "%edx",  "%rdx"}, {"%bl",   "%bx",   "%ebx",  "%rbx"},
-    {"%spl",  "%sp",   "%esp",  "%rsp"}, {"%bpl",  "%bp",   "%ebp",  "%rbp"},
-    {"%sil",  "%si",   "%esi",  "%rsi"}, {"%dil",  "%di",   "%edi",  "%rdi"},
-    {"%r8b",  "%r8w",  "%r8d",  "%r8" }, {"%r9b",  "%r9w",  "%r9d",  "%r9" },
-    {"%r10b", "%r10w", "%r10d", "%r10"}, {"%r11b", "%r11w", "%r11d", "%r11"},
-    {"%r12b", "%r12w", "%r12d", "%r12"}, {"%r13b", "%r13w", "%r13d", "%r13"},
-    {"%r14b", "%r14w", "%r14d", "%r14"}, {"%r15b", "%r15w", "%r15d", "%r15"},
-}};
-// clang-format on
-
-constexpr std::array<std::string_view, 16> ccs
-    = {"o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"};
-
 /// Per `x86.fcmp` subtag: the `setcc` after `ucomiss`, and the result of an unordered comparison where `setcc` errs.
 /// An unordered `ucomiss` sets ZF, PF, and CF; isel swaps operands so that only `e` and `une` need the fixup.
 constexpr std::array<std::pair<std::string_view, std::optional<bool>>, 16> fccs = {{
@@ -52,16 +34,21 @@ constexpr std::array<std::pair<std::string_view, std::optional<bool>>, 16> fccs 
 }};
 constexpr size_t Fcmp_T                                                         = 15;
 
-size_t log_bytes(u64 w) { return std::countr_zero(w / 8); }
-std::string_view name(size_t r, u64 w) { return names[r][log_bytes(w)]; }
+std::string_view reg(std::string_view kind, size_t r) {
+    return mach::reg_name(insn::reg_names, insn::reg_kinds, kind, r);
+}
+std::string_view name(size_t r, u64 w) {
+    static constexpr std::array<std::string_view, 4> kinds = {"GR8", "GR16", "GR32", "GR64"};
+    return reg(kinds[std::countr_zero(w / 8)], r);
+}
 /// An 8- or 16-bit write would merge with the stale upper bits, so whatever ignores them writes 32 bits.
 u64 wide(u64 w) { return std::max<u64>(w, 32); }
-std::string xmm(size_t r) { return std::format("%xmm{}", r); }
+std::string_view xmm(size_t r) { return reg("VR128X", r); }
 /// The XMM, YMM, or ZMM register @p r that holds @p w bits.
-std::string vreg(size_t r, u64 w) { return std::format("%{}mm{}", w > 256 ? 'z' : w > 128 ? 'y' : 'x', r); }
+std::string_view vreg(size_t r, u64 w) { return reg(w > 256 ? "VR512" : w > 128 ? "VR256X" : "VR128X", r); }
 /// The mnemonic @p m in the VEX encoding if @p vex.
 std::string vx(bool vex, std::string_view m) { return std::format("{}{}", vex ? "v" : "", m); }
-std::string kreg(size_t r) { return std::format("%k{}", r); }
+std::string_view kreg(size_t r) { return reg("VK64", r); }
 
 using mach::Operand;
 
@@ -87,10 +74,10 @@ private:
         assert(r == dst || target().untied(id));
         return r;
     }
-    /// Prints @p op with its outputs and then its inputs @p ops; a register's width is that of its operand kind.
+    using mach::Emitter::print;
     void print(const mach::Opcode& op, fe::View<Operand> ops) final;
-    void print(const mach::Opcode& op, std::initializer_list<Operand> ops) {
-        print(op, fe::View<Operand>(ops.begin(), ops.size()));
+    std::string imm_text(std::string_view kind, u64 n) const final {
+        return kind == "ccode" ? std::string(cc_subs[n]) : std::format("${}", n);
     }
 
     /// The slots lie upwards from out() bytes above `rsp`, or from red_zone() bytes below it.
@@ -208,7 +195,7 @@ private:
     void slot_addr(size_t dst, size_t first) final { line("leaq {}, {}", slot(first), name(dst, 64)); }
     void arg_addr(size_t dst, size_t i) final;
     void jmp(std::string_view label) final { line("jmp {}", label); }
-    void branch_cc(size_t cc, std::string_view label) final { line("j{} {}", ccs[cc], label); }
+    void branch_cc(size_t cc, std::string_view label) final { line("j{} {}", cc_subs[cc], label); }
     void branch_if(size_t r, std::string_view label, bool unless) final {
         auto n = name(r, 8);
         line("testb {}, {}", n, n);
@@ -233,33 +220,11 @@ private:
 };
 
 void Emitter::print(const mach::Opcode& op, fe::View<Operand> list) {
-    auto kinds = mach::operands(op);
-    auto ops   = fe::Vector<Operand>(list.begin(), list.end());
+    auto ops = fe::Vector<Operand>(list.begin(), list.end());
     // A VEX unary operation such as `vsqrtss` takes the upper lanes from an extra source, which reuses the result's.
-    if (ops.size() + 1 == kinds.size()) ops.insert(ops.begin() + mach::operands(op.outs).size(), ops.front());
-    auto texts = fe::Vector<std::string>();
-    auto i     = ops.begin();
-    for (auto [kind, _] : kinds) {
-        assert(i != ops.end());
-        texts.emplace_back(std::visit(
-            [&](const auto& o) -> std::string {
-                using T = std::decay_t<decltype(o)>;
-                if constexpr (std::is_same_v<T, std::string>) {
-                    return o;
-                } else if constexpr (std::is_same_v<T, mach::Imm>) {
-                    return kind == "ccode" ? std::string(ccs[o.val]) : std::format("${}", o.val);
-                } else {
-                    if (kind.starts_with("GR")) return std::string(name(o, std::stoull(std::string(kind.substr(2)))));
-                    if (kind.starts_with("VK")) return kreg(o);
-                    if (kind.starts_with("VR256")) return vreg(o, 256);
-                    if (kind.starts_with("VR512")) return vreg(o, 512);
-                    return xmm(o);
-                }
-            },
-            *i++));
-    }
-    assert(i == ops.end());
-    line("{}", mach::fill(op, texts));
+    if (ops.size() + 1 == mach::operands(op).size())
+        ops.insert(ops.begin() + mach::operands(op.outs).size(), ops.front());
+    mach::Emitter::print(op, ops);
 }
 
 std::string Emitter::imm(const Def* lit, u64 w) const {

@@ -92,6 +92,8 @@ public:
         fe::View<Opcode> opcodes;
         fe::View<Cost> costs;    ///< A row of `archs.size()` per opcode.
         fe::View<Alias> aliases; ///< Sorted by opcode.
+        fe::View<RegNames> reg_names;
+        fe::View<RegKind> reg_kinds; ///< Sorted by kind.
     };
     virtual Catalog catalog() const { return {}; }
     /// The µarchs of the catalog, or a single `generic` one without a catalog.
