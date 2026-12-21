@@ -625,8 +625,12 @@ bool Emitter::print_by_kinds(const Def* res, const Def* f, const Def* x) {
     auto has   = [&](std::string_view form) { return std::ranges::contains(rows, form, &Opcodes::form); };
     auto by_op = fs->sized_by_op || !(has_vec_width(res->type()) || Idx::isa(res->type()));
     auto form  = std::string();
+    auto mem   = std::optional<std::string>();
     if (!ins.empty() && is_lit(ins.back()) && has("ri"))
         form = "ri";
+    else if (auto f = has("rm") ? "rm" : "rmx";
+             !ins.empty() && is_lit(ins.back()) && has(f) && (mem = lit_mem(ins.back())))
+        form = f;
     else if (has("rr"))
         form = "rr";
     else if (auto conv = by_op ? std::string() : std::format("rr{}", width(res->type())); has(conv))
@@ -663,6 +667,8 @@ bool Emitter::print_by_kinds(const Def* res, const Def* f, const Def* x) {
             list.emplace_back(use_reg(ins[i]));
         else if (is_imm(kinds[i].first))
             list.emplace_back(imm(ins[i], kinds[i].first, w_key));
+        else if (mem && i + 1 == ins.size())
+            list.emplace_back(*mem);
         else
             list.emplace_back(lit_reg(ins[i], l++));
     if (cc) list.emplace_back(Imm{axm->sub()});

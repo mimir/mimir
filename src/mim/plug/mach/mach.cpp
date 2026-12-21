@@ -39,6 +39,7 @@ static const PluginSym known_syms[] = {
     MIM_PLUGIN_SYM(mim_mach_gen),
     MIM_PLUGIN_SYM(mim_mach_emit),
     MIM_PLUGIN_SYM(mim_mach_isel),
+    MIM_PLUGIN_SYM(mim_mach_print_insn),
 };
 
 MIM_PLUGIN_ENTRY(mach) {

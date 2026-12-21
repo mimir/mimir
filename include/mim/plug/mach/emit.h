@@ -146,6 +146,8 @@ protected:
     virtual Operand imm(const Def* lit, std::string_view /*kind*/, u64 /*w*/) const { return Imm{Lit::as<u64>(lit)}; }
     /// The register that the literal @p lit, the @p i-th literal register operand of an instruction, goes into.
     virtual size_t lit_reg(const Def* lit, size_t /*i*/) { return use_reg(lit); }
+    /// The memory operand that holds the literal @p lit, if the backend has one (x86's constant pool).
+    virtual std::optional<std::string> lit_mem(const Def* /*lit*/) { return {}; }
     ///@}
 
     /// Prints the instruction `f x` with the result @p res by the opcode of its form, its operands in order, and a

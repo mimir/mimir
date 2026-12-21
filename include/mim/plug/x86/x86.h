@@ -59,9 +59,7 @@ inline bool is_ivalu(flags_t id) {
 }
 
 /// Does @p id take a single operand, which may be a vector, whose lanes are no operands of their own?
-inline bool is_unary(flags_t id) {
-    return id == Annex::Base<fabs> || id == Annex::Base<fsqrt> || id == Annex::Base<vflip> || id == Annex::Base<pnot>;
-}
+inline bool is_unary(flags_t id) { return id == Annex::Base<fsqrt>; }
 
 /// Is @p app the memory form `x86.rm f` or `x86.rrm f`?
 inline bool is_rm_form(const App* app) { return Axm::isa<rm>(app) || Axm::isa<rrm>(app); }

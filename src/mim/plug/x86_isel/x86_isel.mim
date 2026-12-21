@@ -244,8 +244,6 @@ pub mod facts
         (x86.fsqrt,    "rr",    math.f64, ("SQRTSDr",  "SQRTPDr",     "VSQRTPDYr",        "VSQRTPDZr")),
         (x86.fsqrt,    "rm",    math.f32, ("SQRTSSm",  "",            "",                 "")),
         (x86.fsqrt,    "rm",    math.f64, ("SQRTSDm",  "",            "",                 "")),
-        (x86.fabs,     "rr",    math.f32, ("ANDPSrm",  "ANDPSrm",     "",                 "")),
-        (x86.fabs,     "rr",    math.f64, ("ANDPDrm",  "ANDPDrm",     "",                 "")),
         (x86.funpckl,  "rr",    math.f32, ("",         "UNPCKLPSrr",  "",                 "")),
         (x86.funpckl,  "rr",    math.f64, ("",         "UNPCKLPDrr",  "",                 "")),
         (x86.fmovlh,   "rr",    math.f32, ("",         "MOVLHPSrr",   "",                 "")),
@@ -261,6 +259,8 @@ pub mod facts
         (x86.fcmpp,    "ri",    math.f64, ("CMPSDrri", "CMPPDrri",    "VCMPPDYrri",       "")),
         (x86.pand,     "rr",    math.f32, ("ANDPSrr",  "ANDPSrr",     "VANDPSYrr",        "")),
         (x86.pand,     "rr",    math.f64, ("ANDPDrr",  "ANDPDrr",     "VANDPDYrr",        "")),
+        (x86.pand,     "rmx",   math.f32, ("ANDPSrm",  "ANDPSrm",     "VANDPSYrm",        "VANDPSZrm")),
+        (x86.pand,     "rmx",   math.f64, ("ANDPDrm",  "ANDPDrm",     "VANDPDYrm",        "VANDPDZrm")),
         (x86.por,      "rr",    math.f32, ("ORPSrr",   "ORPSrr",      "VORPSYrr",         "")),
         (x86.por,      "rr",    math.f64, ("ORPDrr",   "ORPDrr",      "VORPDYrr",         "")),
         (x86.pxor,     "rr",    math.f32, ("",         "XORPSrr",     "VXORPSYrr",        "")),
@@ -418,28 +418,28 @@ pub mod facts
         (x86.ibcast, "rr", (0, 64), ("", "VPBROADCASTQrr", "VPBROADCASTQYrr", "VPBROADCASTQZrr")),
         (x86.pcmpeq, "rr", (0, 8), ("", "PCMPEQBrr", "VPCMPEQBYrr", "")),
         (x86.pcmpgt, "rr", (0, 8), ("", "PCMPGTBrr", "VPCMPGTBYrr", "")),
-        (x86.vflip, "rm", (0, 8), ("", "PXORrm", "VPXORYrm", "VPXORQZrm")),
+        (x86.vxor, "rm", (0, 8), ("", "PXORrm", "VPXORYrm", "VPXORQZrm")),
         (x86.iblendv, "rr", (0, 8), ("", "VPBLENDVBrrr", "VPBLENDVBYrrr", "")),
         (x86.kicmp, "ri", (0, 8), ("", "VPCMPBZ128rri", "VPCMPBZ256rri", "VPCMPBZrri")),
         (x86.kicmpu, "ri", (0, 8), ("", "VPCMPUBZ128rri", "VPCMPUBZ256rri", "VPCMPUBZrri")),
         (x86.iblendm, "rr", (0, 8), ("", "VPBLENDMBZ128rrk", "VPBLENDMBZ256rrk", "VPBLENDMBZrrk")),
         (x86.pcmpeq, "rr", (0, 16), ("", "PCMPEQWrr", "VPCMPEQWYrr", "")),
         (x86.pcmpgt, "rr", (0, 16), ("", "PCMPGTWrr", "VPCMPGTWYrr", "")),
-        (x86.vflip, "rm", (0, 16), ("", "PXORrm", "VPXORYrm", "VPXORQZrm")),
+        (x86.vxor, "rm", (0, 16), ("", "PXORrm", "VPXORYrm", "VPXORQZrm")),
         (x86.iblendv, "rr", (0, 16), ("", "VPBLENDVBrrr", "VPBLENDVBYrrr", "")),
         (x86.kicmp, "ri", (0, 16), ("", "VPCMPWZ128rri", "VPCMPWZ256rri", "VPCMPWZrri")),
         (x86.kicmpu, "ri", (0, 16), ("", "VPCMPUWZ128rri", "VPCMPUWZ256rri", "VPCMPUWZrri")),
         (x86.iblendm, "rr", (0, 16), ("", "VPBLENDMWZ128rrk", "VPBLENDMWZ256rrk", "VPBLENDMWZrrk")),
         (x86.pcmpeq, "rr", (0, 32), ("", "PCMPEQDrr", "VPCMPEQDYrr", "")),
         (x86.pcmpgt, "rr", (0, 32), ("", "PCMPGTDrr", "VPCMPGTDYrr", "")),
-        (x86.vflip, "rm", (0, 32), ("", "PXORrm", "VPXORYrm", "VPXORQZrm")),
+        (x86.vxor, "rm", (0, 32), ("", "PXORrm", "VPXORYrm", "VPXORQZrm")),
         (x86.iblendv, "rr", (0, 32), ("", "VPBLENDVBrrr", "VPBLENDVBYrrr", "")),
         (x86.kicmp, "ri", (0, 32), ("", "VPCMPDZ128rri", "VPCMPDZ256rri", "VPCMPDZrri")),
         (x86.kicmpu, "ri", (0, 32), ("", "VPCMPUDZ128rri", "VPCMPUDZ256rri", "VPCMPUDZrri")),
         (x86.iblendm, "rr", (0, 32), ("", "VPBLENDMDZ128rrk", "VPBLENDMDZ256rrk", "VPBLENDMDZrrk")),
         (x86.pcmpeq, "rr", (0, 64), ("", "PCMPEQQrr", "VPCMPEQQYrr", "")),
         (x86.pcmpgt, "rr", (0, 64), ("", "PCMPGTQrr", "VPCMPGTQYrr", "")),
-        (x86.vflip, "rm", (0, 64), ("", "PXORrm", "VPXORYrm", "VPXORQZrm")),
+        (x86.vxor, "rm", (0, 64), ("", "PXORrm", "VPXORYrm", "VPXORQZrm")),
         (x86.iblendv, "rr", (0, 64), ("", "VPBLENDVBrrr", "VPBLENDVBYrrr", "")),
         (x86.kicmp, "ri", (0, 64), ("", "VPCMPQZ128rri", "VPCMPQZ256rri", "VPCMPQZrri")),
         (x86.kicmpu, "ri", (0, 64), ("", "VPCMPUQZ128rri", "VPCMPUQZ256rri", "VPCMPUQZrri")),
@@ -448,14 +448,14 @@ pub mod facts
         (x86.por, "rr", (0, 8), ("", "PORrr", "VPORYrr", "")),
         (x86.pxor, "rr", (0, 8), ("", "PXORrr", "VPXORYrr", "")),
         (x86.pandn, "rr", (0, 8), ("", "PANDNrr", "VPANDNYrr", "")),
-        (x86.pnot, "rm", (0, 8), ("", "PXORrm", "VPXORYrm", "")),
+        (x86.pxor, "rm", (0, 8), ("", "PXORrm", "VPXORYrm", "")),
         (x86.pand, "rr", (0, 16), ("", "PANDrr", "VPANDYrr", "")),
         (x86.por, "rr", (0, 16), ("", "PORrr", "VPORYrr", "")),
         (x86.pxor, "rr", (0, 16), ("", "PXORrr", "VPXORYrr", "")),
         (x86.pandn, "rr", (0, 16), ("", "PANDNrr", "VPANDNYrr", "")),
-        (x86.pnot, "rm", (0, 16), ("", "PXORrm", "VPXORYrm", "")),
-        (x86.pnot, "rm", math.f32, ("", "XORPSrm", "VXORPSYrm", "")),
-        (x86.pnot, "rm", math.f64, ("", "XORPDrm", "VXORPDYrm", "")),
+        (x86.pxor, "rm", (0, 16), ("", "PXORrm", "VPXORYrm", "")),
+        (x86.pxor, "rm", math.f32, ("", "XORPSrm", "VXORPSYrm", "")),
+        (x86.pxor, "rm", math.f64, ("", "XORPDrm", "VXORPDYrm", "")),
         (x86.movmsk, "rr32", (0, 8), ("", "PMOVMSKBrr", "VPMOVMSKBYrr", "")),
         (x86.packss, "rr", (0, 8), ("", "PACKSSWBrr", "VPACKSSWBYrr", "")),
         (x86.pfrombits, "rr32", (0, 8), ("", "MOVDI2PDIrr", "VPBROADCASTDYrr", "")),
@@ -554,7 +554,7 @@ let FCmp = {pe: «2; Nat»} → «2; math.F pe» → Idx (mach.fok pe 2);
 ///
 /// #### Arithmetic
 ///
-/// `farith`, `vfarith`, `farith_nnan`, and `vfarith_nnan` are those of `mach`; `vfabs` covers 128 bits only, the width of its pool mask.
+/// `farith`, `vfarith`, `farith_nnan`, and `vfarith_nnan` are those of `mach`; `fabs` and `vfabs` clear the sign bits by an `andps` with a `mask` from the pool.
 /// Only a scalar folds a load: a packed legacy-SSE memory operand faults when unaligned.
 ///
 /// `simd (n, pe)` holds if the `n` lanes of format `pe` fill an XMM, YMM, or ZMM register (`mach.fills`).
@@ -580,7 +580,6 @@ let vfarith      = mach.vfarith (x86.vec, simd);
 let farith_nnan  = mach.farith_nnan x86.vec;
 let vfarith_nnan = mach.vfarith_nnan (x86.vec, simd);
 let vfunary = mach.vfunary (x86.vec, simd);
-let vfabs   = mach.vfunary (x86.vec, mach.fills 128);
 let vffma   = mach.vffma (x86.vec, simd);
 let vffma_r = mach.vffma_r (x86.vec, simd);
 lam vffmas (n: Nat) = (vffma n x86.fma, vffma_r n x86.fma);
@@ -589,6 +588,16 @@ rule ffma_rm {pe: «2; Nat»} (k l: Nat, a c: math.F pe, m: mem.M 0, p: I64):
     let (mm, v) = mach.load (math.F pe) (m, p); (mm, math.arith.add k (math.arith.mul l (a, v), c))
     when core.bit2.and 0 (mach.contracts k, mach.contracts l) => x86.rrm (x86.fma @1 @pe) (m, c, a, addr p);
 rule fsqrt_rm {pe: «2; Nat»} (k: Nat, m: mem.M 0, p: I64):                                 let (mm, v) = mach.load (math.F pe) (m, p); (mm, math.rt.sq k v) => x86.rm1 (x86.fsqrt @1 @pe) (m, addr p);
+rule fabs (pe: «2; Nat», mask: math.F pe) (k: Nat, x: math.F pe): math.abs k x =>
+    let P = mach.Pred (mach.lbits pe) 1;
+    mach.view (math.F pe) (x86.pand (mach.view P x, mach.view P mask));
+rule vfabs (n: Nat) (pe: «2; Nat», mask: math.F pe) (k: Nat, m: «n; Bool», x: «n; math.F pe»):
+    vec.mzip @(1, n) (math.abs k @pe) m x when simd (n, pe) =>
+    let P = mach.Pred (mach.lbits pe) n;
+    mach.view «n; math.F pe» (x86.pand (mach.view P x, mach.view P ‹n; mask›));
+let abs32 = 0x7fffffff:math.F32;
+let abs64 = 0x7fffffffffffffff:math.F64;
+lam vfabss (n: Nat) = (vfabs n (math.f32, abs32), vfabs n (math.f64, abs64));
 lam vfariths (n: Nat) = (
     vfarith n (math.arith.add, x86.fadd), vfarith n (math.arith.sub, x86.fsub),
     vfarith n (math.arith.mul, x86.fmul), vfarith n (math.arith.div, x86.fdiv));
@@ -717,9 +726,9 @@ anx let farithmetic = (
     vfarith_nnans 2, vfarith_nnans 4, vfarith_nnans 8, vfarith_nnans 16,
     vfextremas 2, vfextremas 4, vfextremas 8, vfextremas 16,
     vfieee754s 2, vfieee754s 4, vfieee754s 8, vfieee754s 16,
-    mach.funary x86.vec (math.abs, x86.fabs), mach.funary x86.vec (math.rt.sq, x86.fsqrt),
+    fabs (math.f32, abs32), fabs (math.f64, abs64), mach.funary x86.vec (math.rt.sq, x86.fsqrt),
     vfunary 2 (math.rt.sq, x86.fsqrt), vfunary 4 (math.rt.sq, x86.fsqrt), vfunary 8 (math.rt.sq, x86.fsqrt), vfunary 16 (math.rt.sq, x86.fsqrt),
-    vfabs 2 (math.abs, x86.fabs), vfabs 4 (math.abs, x86.fabs),
+    vfabss 2, vfabss 4, vfabss 8, vfabss 16,
     mach.ffma x86.vec x86.fma, vffmas 2, vffmas 4, vffmas 8, vffmas 16,
     frm   (math.arith.add, x86.fadd), frm   (math.arith.sub, x86.fsub),
     frm   (math.arith.mul, x86.fmul), frm   (math.arith.div, x86.fdiv), ffma_rm);
@@ -1041,16 +1050,24 @@ anx let ilanes = (
 /// An unsigned comparison compares flipped lanes (`viflip`, `vinflip`) or, for `ule` and `uge` where `pmaxu` and `pminu` exist, tests whether the maximum or minimum of `a` and `b` is `b` (`viminmax`).
 /// `viselect` blends integers with `vpblendvb`, `viselect_sse` bitwise, and `vpbits16` reads the bits of a predicate of words by packing it into bytes first.
 ///
+lam pnot {w n: Nat} (p: mach.Pred w n): mach.Pred w n = x86.pxor (p, mach.view (mach.Pred w n) ‹core.nat.div (core.nat.mul (w, n), 32); 4294967295I32›);
+lam signs (n s: Nat): «n; Idx s» = ‹n; core.idx 0 s (core.nat.div (s, 2))›;
 lam ivfits (n s: Nat): Bool = core.bit2.and 0 (isimd (n, s), core.ncmp.le (core.nat.mul (n, x86.lbits s), 256));
 let IPInsn2 = {n s: Nat} → «2; «n; Idx s»» → mach.Pred (x86.lbits s) (x86.ivec (n, s));
 rule vicmp   (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => insn (a, b);
 rule viswap  (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => insn (b, a);
-rule vinot   (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => x86.pnot (insn (a, b));
-rule vinswap (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => x86.pnot (insn (b, a));
+rule vinot   (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
+    mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => pnot (insn (a, b));
+rule vinswap (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
+    mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => pnot (insn (b, a));
 rule viflip  (n: Nat) (op: ICmp, swap: Bool) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => let (x, y) = ((a, b), (b, a))#swap; x86.pcmpgt (x86.vflip x, x86.vflip y);
+    mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) =>
+    let (x, y) = ((a, b), (b, a))#swap;
+    x86.pcmpgt (x86.vxor (x, signs (n, s)), x86.vxor (y, signs (n, s)));
 rule vinflip (n: Nat) (op: ICmp, swap: Bool) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => let (x, y) = ((a, b), (b, a))#swap; x86.pnot (x86.pcmpgt (x86.vflip x, x86.vflip y));
+    mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) =>
+    let (x, y) = ((a, b), (b, a))#swap;
+    pnot (x86.pcmpgt (x86.vxor (x, signs (n, s)), x86.vxor (y, signs (n, s))));
 rule viminmax (n: Nat) (op: ICmp, insn: IInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
     mach.pzip (x86.lbits s) (op @s) mask (a, b) when core.bit2.and 0 (ext (n, s), ivfits (n, s)) => x86.pcmpeq (mach.view «n; Idx s» (insn (a, b)), b);
 rule viselect (n: Nat) {s: Nat} (x y: «n; Idx s», p: mach.Pred (x86.lbits s) n):
@@ -1122,7 +1139,7 @@ rule f2u_rm {pe: «2; Nat»} (m: mem.M 0, p: I64):                   let (mm, v)
 rule f2f_rm (spe: «2; Nat», dpe: «2; Nat») (m: mem.M 0, p: I64):  let (mm, v) = mach.load (math.F spe) (m, p); (mm, math.conv.f2f dpe v) => x86.rm1 (x86.f2f spe dpe) (m, addr p);
 anx let fconversions = (
     s2f i32, s2f i64, u2f, u2f64,
-    f2s i32, f2s i64, f2u, f2u64 (math.f32, 9223372036854775808.0:math.F32), f2u64 (math.f64, 9223372036854775808.0:math.F64),
+    f2s i32, f2s i64, f2u, f2u64 (math.f32, 0x1p63:math.F32), f2u64 (math.f64, 0x1p63:math.F64),
     f2f (math.f32, math.f64), f2f (math.f64, math.f32),
     fbits (math.f32, i32), fbits (math.f64, i64), bitsf (math.f32, i32), bitsf (math.f64, i64),
     s2f_rm i32, s2f_rm i64,

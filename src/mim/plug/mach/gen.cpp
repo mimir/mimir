@@ -1408,7 +1408,8 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
         if (form.size() >= 2 && (form[0] == 'm' || form[1] == 'm')) {
             auto mem = std::ranges::find_if(regs, is_mem);
             if (mem == regs.end()) fail(op->name, "takes no memory operand");
-            if (auto n = mem_bits(*mem); n && *n != w) fail(op->name, std::format("accesses {} bits of memory", *n));
+            if (auto n = mem_bits(*mem); n && *n != w && form.size() == 2)
+                fail(op->name, std::format("accesses {} bits of memory", *n));
         }
         if (form.size() == 2)
             for (auto kind : regs)

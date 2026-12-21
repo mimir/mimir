@@ -89,8 +89,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
             return copy_cost(mach::Target::Gpr, 0, arch);
         return of(std::format("rr{}", wd), ws);
     }
-    if (base == Annex::Base<x86::load> || base == Annex::Base<x86::fload> || base == Annex::Base<x86::vload>
-        || base == Annex::Base<x86::vflip> || base == Annex::Base<x86::pnot>)
+    if (base == Annex::Base<x86::load> || base == Annex::Base<x86::fload> || base == Annex::Base<x86::vload>)
         return on("rm", res_t);
     if (base == Annex::Base<x86::store> || base == Annex::Base<x86::fstore>) {
         auto v = insn->arg(3, 2);
@@ -102,7 +101,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     if (base == Annex::Base<x86::zero> || base == Annex::Base<x86::inc> || base == Annex::Base<x86::dec>
         || base == Annex::Base<x86::neg> || base == Annex::Base<x86::kmovr>)
         return of("rr", width(insn->arg()->type()));
-    if (base == Annex::Base<x86::fsqrt> || base == Annex::Base<x86::fabs>) return on("rr", insn->arg()->type());
+    if (base == Annex::Base<x86::fsqrt>) return on("rr", insn->arg()->type());
     if (base == Annex::Base<x86::cc>) return of("rr", 8);
     if (base == Annex::Base<x86::pshufd> || base == Annex::Base<x86::finsert> || base == Annex::Base<x86::shufps>
         || base == Annex::Base<x86::permpd> || base == Annex::Base<x86::kshr> || base == Annex::Base<x86::iinsert>
@@ -117,8 +116,11 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         || base == Annex::Base<x86::kand> || base == Annex::Base<x86::kor> || base == Annex::Base<x86::kxor>
         || base == Annex::Base<x86::kandn> || base == Annex::Base<x86::kmovk> || base == Annex::Base<x86::pmovsx>
         || base == Annex::Base<x86::kunpck> || base == Annex::Base<x86::blendm> || base == Annex::Base<x86::ibcast>
-        || x86::is_ivalu(base))
-        return on("rr", res_t);
+        || x86::is_ivalu(base)) {
+        auto x   = insn->arg();
+        auto lit = x->num_projs() == 2 && mach::is_lit(x->proj(2, 1));
+        return on(!lit ? "rr" : base == Annex::Base<x86::pand> ? "rmx" : "rm", res_t);
+    }
     if (base == Annex::Base<x86::pfrombits>) return on("rr32", res_t);
     if (base == Annex::Base<x86::mask> || base == Annex::Base<x86::maskz>) {
         auto id = x86::op(insn);

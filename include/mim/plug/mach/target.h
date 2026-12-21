@@ -63,8 +63,16 @@ inline bool is_ilanes(const Def* type) {
     return w && n * *w >= 128 && n != 2;
 }
 
-/// Is @p def a literal operand: a `Lit`, or a vector of floats or integers whose lanes are all `Lit`s?
+/// @p def under its `view`s, which a rule puts around a literal of a type without literals, such as a `Pred`.
+inline const Def* unview_lit(const Def* def) {
+    while (auto v = Axm::isa<view>(def))
+        def = v->arg();
+    return def;
+}
+
+/// Is @p def a literal operand: a `Lit`, or a vector of floats or integers whose lanes are all `Lit`s, maybe viewed?
 inline bool is_lit(const Def* def) {
+    def = unview_lit(def);
     if (Lit::isa(def)) return true;
     auto type = def->type(); // Level has no type
     if (!type || num_lanes(type) < 2 || !(is_flanes(type) || is_ilanes(type))) return false;
@@ -81,6 +89,7 @@ inline u64 lane_bits(const Def* type) {
 
 /// The bits of the literal @p def of floats or integers (see is_lit()) in 64-bit words, lane 0 lowest.
 inline fe::Vector<u64> lit_words(const Def* def) {
+    def      = unview_lit(def);
     auto n   = num_lanes(def->type());
     auto w   = lane_bits(def->type());
     auto res = fe::Vector<u64>(size_t((n * w + 63) / 64), 0);

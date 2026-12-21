@@ -126,10 +126,11 @@ private:
     std::string pool(fe::View<u64> words) { return std::format("{}(%rip)", emit_.pool(words)); }
     /// The vector literal @p c in the pool.
     std::string pool(const Def* c) { return pool(mach::lit_words(c)); }
-    /// The `andps`/`andpd` mask that clears the sign bit of a value @p w bits wide.
-    std::string abs_mask(u64 w) {
-        return w == 64 ? pool({0x7fff'ffff'ffff'ffff, 0x7fff'ffff'ffff'ffff})
-                       : pool({0x7fff'ffff'7fff'ffff, 0x7fff'ffff'7fff'ffff});
+    /// A packed legacy-SSE memory operand reads 16 bytes, also for a scalar.
+    std::optional<std::string> lit_mem(const Def* lit) final {
+        auto words = mach::lit_words(lit);
+        words.resize(std::max<size_t>(words.size(), 2), 0);
+        return pool(words);
     }
     /// A fresh label for an instruction's own fixup.
     std::string local(std::string_view what) {
@@ -439,14 +440,6 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
             line("pand {}, {}", c, xmm(dst));
             line("pcmpeq{} {}, {}", q, c, xmm(dst));
         }
-    } else if (id == Annex::Base<vflip> || id == Annex::Base<pnot>) {
-        auto& w  = res->world();
-        auto t   = res->type();
-        auto dst = def_reg(res);
-        auto c   = id == Annex::Base<pnot>
-                     ? w.pack(width(t) / 64, w.lit_i64(~u64(0)))
-                     : w.pack(u64(mach::num_lanes(t)), w.lit(mach::lane(t), u64(1) << (mach::lane_bits(t) - 1)));
-        print(opcode(id, "rm", t), {dst, tied(id, x, dst), pool(c)});
     } else if (id == Annex::Base<iblendv> || id == Annex::Base<blendv>) {
         auto [a, b, p] = x->projs<3>();
         if (!vex())
@@ -486,10 +479,6 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto src    = Lit::isa(b) ? std::format("{}({})", imm(b, w).substr(1), ra)
                                   : std::format("({},{})", ra, name(use_reg(b), 64));
         print(opcode(id, "rm", w), {def_reg(res), src});
-    } else if (id == Annex::Base<fabs>) {
-        auto t   = res->type();
-        auto dst = def_reg(res);
-        print(opcode(id, "rr", t), {dst, tied(id, x, dst), abs_mask(width(t->proj(Lit::as(t->arity()), 0)))});
     } else if (id == Annex::Base<fmov>) {
         if (!mach::is_lit(x)) x->blame("{} backend: `x86.fmov` of `{}`, which is no literal", backend(), x).bail();
         mov_imm(Reg{def_reg(res), Target::Vec}, x);

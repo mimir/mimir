@@ -293,7 +293,7 @@ axm cmovcc.(o, no, b, ae, e, ne, be, a, s, ns, p, np, l, ge, le, g): {s: Nat} �
 /// ## Floating-Point Instructions
 ///
 /// Floating-point values live in the XMM registers; the type `math.F pe` is one value, so its format depends on `pe`.
-/// An operand is never an immediate: a literal is materialized by `fmov` first.
+/// An operand is never an immediate: a literal is materialized by `fmov`, except that the last operand of an instruction with a memory form may be a literal, possibly under `mach.view`, which `emit` takes from the constant pool.
 ///
 /// ### Vectors
 ///
@@ -400,9 +400,9 @@ axm fma: {n: Nat} → {pe: «2; Nat»} → «3; «n; math.F pe»» → «vec (n,
 ///
 /// ### Floating-Point Unary
 ///
-/// `sqrtss`/`sqrtps` and `andps` with a 128-bit pool mask clearing the sign bits, on `n` lanes.
+/// `sqrtss`/`sqrtps` on `n` lanes.
 ///
-axm (fsqrt, fabs): {n: Nat} → {pe: «2; Nat»} → «n; math.F pe» → «vec (n, pe); math.F (mach.fpe pe)»;
+axm fsqrt: {n: Nat} → {pe: «2; Nat»} → «n; math.F pe» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
 /// ### fcmp
 ///
@@ -504,13 +504,10 @@ axm ibcast: {n s: Nat} → «n; Idx s» → «ivec (n, s); Idx s»;
 /// ### Comparisons
 ///
 /// `pcmpeq (a, b)` and `pcmpgt (a, b)` compare the lanes of `a` and `b` for equality and for signed greater into a `mach.Pred` of their width (`pcmpeqb`, …, `pcmpgtq`).
-/// `vflip v` flips the sign bit of each lane, so that a signed comparison of flipped lanes is an unsigned one, and `pnot p` complements a predicate; both `pxor` a constant from the pool.
 /// `iblendv (x, y, p)` is `y` where `p` holds and `x` elsewhere (`vpblendvb`, VEX only), and `packss (a, b)` packs the lanes of two predicates of 16 bits into bytes within each 128 bits (`packsswb`).
 /// With AVX-512, `kicmp (a, b, c)` and `kicmpu (a, b, c)` compare signed and unsigned lanes under the `vpcmp` predicate `c` into a mask, and `iblendm (x, y, p)` blends by one (`vpblendmb`, …).
 ///
 axm (pcmpeq, pcmpgt): {n s: Nat} → «2; «n; Idx s»» → mach.Pred (lbits s) (ivec (n, s));
-axm vflip: {n s: Nat} → «n; Idx s» → «ivec (n, s); Idx s»;
-axm pnot: {w n: Nat} → mach.Pred w n → mach.Pred w n;
 axm iblendv: {n s: Nat} → [«n; Idx s», «n; Idx s», mach.Pred (lbits s) n] → «ivec (n, s); Idx s»;
 axm packss: {n: Nat} → «2; mach.Pred 16 n» → mach.Pred 8 (core.nat.add (n, n));
 axm (kicmp, kicmpu): {n s: Nat} → [«n; Idx s», «n; Idx s», I8] → mach.Pred 1 (ivec (n, s));

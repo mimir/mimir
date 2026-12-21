@@ -126,7 +126,7 @@ const App* Target::untie(const App* insn, const DefSet& after, const Def* phi) c
     auto b      = unview(y);
     auto live   = after.contains(a);
     // Overwrite `b` instead, which dies here.
-    auto onto_b = !Lit::isa(b) && b != a && !after.contains(b) && (live || (b == phi && a != phi));
+    auto onto_b = !mach::is_lit(b) && b != a && !after.contains(b) && (live || (b == phi && a != phi));
     auto as     = [&](const Def* annex) {
         return w.call<mach::sched>(w.app(annex, f->as<App>()->arg()), m, insn->arg())->as<App>();
     };
