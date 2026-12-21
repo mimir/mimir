@@ -11,12 +11,16 @@ end
 
 let d = m.c;
 
+rec T [Nat];
+
 mod unclosed
     let e = 1;
 
 // CHECK: error: ignoring stray `bogus_top` while parsing file
 // CHECK: error: expected a declaration after a modifier
 // CHECK: error: ignoring 2 stray tokens starting with `bogus_one` while parsing module
+// CHECK: error: expected pattern, got `[` while parsing domain pattern of a recursive declaration
+// CHECK: error: expected `=`, got `[` while parsing recursive declaration
 // CHECK: error: expected `end`, got `<end of file>` while parsing end of a module
 // CHECK: note: to match this `mod`
-// CHECK: 4 error(s) encountered
+// CHECK: 6 error(s) encountered
