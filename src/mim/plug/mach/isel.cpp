@@ -98,7 +98,7 @@ Ty ISel::leaf_ty(const Def* def) const {
 
 /// The hole of type @p want that @p def fills: a RegImm or RegSh is an immediate if @p def is a literal that fits.
 Want ISel::resolve(const Def* def, Want want) const {
-    if (auto l = rules::literal_of(want); l != want) return literal(def, l) ? l : Want::Reg;
+    if (auto l = rules::literal_of(want); l != want) return literal(def, l) ? l : rules::reg_of(want);
     return want;
 }
 

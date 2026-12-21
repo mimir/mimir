@@ -110,7 +110,65 @@ void Schedule::plan(const Nest& nest) {
     for (auto mut : nest.muts())
         if (auto lam = mut->isa<Lam>(); lam && lam->is_set() && mem_.emplace(lam, mem_index(lam)).second)
             place(lam, lam->body());
+    hold(nest);
     scheduler_ = nullptr;
+}
+
+const Def* Schedule::held_lit(const Def* def) const {
+    auto app = def->isa<App>();
+    if (!app || !is_insn(app) || target_.is_cond(app)) return nullptr;
+    if (is_remat(app)) return target_.loads_held(app->callee(), app->arg()) ? app->arg() : nullptr;
+    if (!target_.pools(app)) return nullptr;
+    auto lit = Target::strip(target_.operands(app).back());
+    return target_.holds(lit) ? lit : nullptr;
+}
+
+void Schedule::hold(const Nest& nest) {
+    auto uses   = DefMap<fe::Vector<Lam*>>();
+    auto lits   = DefVec();
+    auto lit_of = Def2Def();
+    for (auto mut : nest.muts())
+        if (auto lam = mut->isa<Lam>(); lam && insns_.contains(lam))
+            for (auto def : insns_[lam])
+                if (auto lit = held_lit(def)) {
+                    auto& us = uses[lit];
+                    if (us.empty()) lits.emplace_back(lit);
+                    us.emplace_back(lam);
+                    lit_of[def] = lit;
+                }
+
+    auto chained = [&](const Nest::Node* n) {
+        auto lam = n->mut()->isa<Lam>();
+        auto i   = lam ? fe::lookup(mem_, lam) : nullptr;
+        return i && *i != lam->num_vars();
+    };
+    for (auto lit : lits) {
+        const auto& us = uses[lit];
+        auto node      = nest[us.front()];
+        for (auto lam : us)
+            node = Nest::lca(node, nest[lam]);
+        const Nest::Node* home = nullptr;
+        for (auto n = node; n; n = n->inest())
+            if (chained(n) && (!home || n->loop_depth() < home->loop_depth())) home = n;
+        if (!home) continue;
+        auto loop = std::ranges::any_of(us, [&](Lam* lam) { return nest[lam]->loop_depth() > home->loop_depth(); });
+        // Outside of loops, two pool operands take one instruction less than a load and two register operands.
+        if (us.size() < 3 && !loop) continue;
+
+        auto load = target_.load_lit(lit);
+        auto& at  = insns_[home->mut()->as<Lam>()];
+        auto first
+            = size_t(std::ranges::find_if(at, [&](const Def* d) { return fe::lookup(lit_of, d) == lit; }) - at.begin());
+        // A block's uses are consecutive in `us`.
+        for (Lam* prev = nullptr; auto lam : us) {
+            if (std::exchange(prev, lam) == lam) continue;
+            auto& order = insns_[lam];
+            for (auto def : order)
+                if (def != load && fe::lookup(lit_of, def) == lit) held_[def] = load;
+            std::erase(order, load);
+        }
+        at.insert(at.begin() + std::min(first, at.size()), load);
+    }
 }
 
 size_t Schedule::mem_index(Lam* lam) {
@@ -196,7 +254,7 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
     for (auto old_def : order) {
         auto app = old_def->as<App>();
         if (Axm::isa<mach::sched>(app)) {
-            auto res = w.call<mach::sched>(rewrite(Target::sched_insn(app)), m, rewrite(app->arg()));
+            auto res = w.call<mach::sched>(rewrite(Target::sched_insn(app)), m, args(app));
             m        = res->proj(2, 0);
             map(old_def, res);
         } else if (target_.prev_mem(app)) {
@@ -214,7 +272,7 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
                 map(old_def, new_app);
             }
         } else {
-            auto res = w.call<mach::sched>(rewrite(app->callee()), m, rewrite(app->arg()));
+            auto res = w.call<mach::sched>(rewrite(app->callee()), m, args(app));
             m        = res->proj(2, 0);
             map(old_def, res->proj(2, 1));
         }
@@ -225,6 +283,18 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
     // The whole Var may be passed on, so it must carry the end of the chain as well.
     if (n > 1)
         map(old_lam->var(), w.tuple(DefVec(n, [&](size_t j) { return j == i ? m : rewrite(old_lam->var(n, j)); })));
+}
+
+const Def* Schedule::args(const App* app) {
+    auto load = fe::lookup(held_, app);
+    if (!load) return rewrite(app->arg());
+    auto& w    = new_world();
+    auto ops   = target_.operands(app);
+    auto res   = DefVec(ops.size(), [&](size_t i) { return rewrite(ops[i]); });
+    auto last  = ops.back();
+    auto reg   = rewrite(load);
+    res.back() = Target::is_view(last) ? w.app(rewrite(last->as<App>()->callee()), reg) : reg;
+    return w.tuple(res);
 }
 
 } // namespace mim::plug::mach

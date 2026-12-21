@@ -9,7 +9,7 @@ class Gen : public mach::Gen {
 public:
     Gen(World& world, flags_t annex);
 
-    u32 cost(const App* insn, size_t arch) const final;
+    std::optional<u32> cost(const App* insn, size_t arch, const DefSet& imms) const final;
     Catalog catalog() const final;
 };
 

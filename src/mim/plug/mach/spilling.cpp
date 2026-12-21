@@ -1,8 +1,11 @@
 #include <algorithm>
 #include <limits>
 #include <ranges>
+#include <tuple>
 
 #include <mim/driver.h>
+
+#include <mim/plug/core/core.h>
 
 #include "mim/plug/mach/liveness.h"
 #include "mim/plug/mach/regalloc.h"
@@ -42,10 +45,13 @@ bool is_remat(const Def* value) {
 class Spiller {
 public:
     Spiller(const Target& target, Lam* fun, const LamMap<Conv>& convs, Liveness::Class cls, size_t k)
+        : Spiller(target, fun, Liveness(target, fun), convs, cls, k) {}
+    /// @p live is the Liveness of @p fun.
+    Spiller(const Target& target, Lam* fun, Liveness&& live, const LamMap<Conv>& convs, Liveness::Class cls, size_t k)
         : target_(target)
         , world_(fun->world())
         , fun_(fun)
-        , live_(target, fun)
+        , live_(std::move(live))
         , subst_(live_)
         , convs_(convs)
         , cls_(cls)
@@ -66,6 +72,7 @@ public:
         for (size_t b = 0; b != n_; ++b)
             reloads_.emplace_back(size(b) + 1);
         next_uses();
+        remat_params();
         for (size_t b = 0; b != n_; ++b)
             walk(b);
         couple();
@@ -111,6 +118,21 @@ private:
     /// The arguments of the jump @p t to the rebuilt @p s.
     DefVec args(size_t b, const Def2Def& cur);
 
+    /// Finds the parameters of joins that every jump passes the same closed instruction or the parameter itself, as a
+    /// loop passes a held literal around; such a parameter recomputes it instead of becoming a memory φ.
+    void remat_params();
+    /// The instruction that recomputes @p v instead of a reload.
+    const App* remat(const Def* v) const {
+        if (is_remat(v)) return root(v);
+        return fe::lookup(remat_, v);
+    }
+    /// The held() value that @p insn reads as its last operand from the pool (Target::pools) if no register holds it.
+    const Def* pooled(const App* insn) const;
+    /// Does @p v hold a literal (Target::holds), which unlike `mach.arg` reads no slot that a call may overwrite?
+    bool held(const Def* v) const {
+        auto app = remat(v);
+        return app && Axm::isa<mach::sched>(app) && target_.loads_held(Target::sched_insn(app), app->arg());
+    }
     void next_uses();
     bool summarize(const Nest::Node*);
     bool next_uses(size_t b);
@@ -153,6 +175,8 @@ private:
     DefSet spill_;                           ///< Spilled right after their definition.
     DefMap<const App*> twins_;               ///< Instructions replaced by an equivalent that keeps the flags.
     DefSet mphi_;                            ///< Parameters that become memory φs.
+    DefMap<const App*> remat_;               ///< Parameters that remat_params() found.
+    DefMap<const Def*> pools_;               ///< Instructions that read a held() value outside a register ↦ that value.
     fe::Vector<DefVec> pairs_;               ///< Per block, the parameters that also take their slot as a memory φ.
 
     DefMap<const Def*> stack_; ///< The spill slot of a value.
@@ -238,10 +262,14 @@ size_t Spiller::next_use(size_t b, const Def* v, size_t pos) const {
     return Inf;
 }
 
+// A value used only after a loop goes first, then a held literal, so that it takes a register only where one is spare.
 void Spiller::limit(size_t b, DefSet& w, size_t m, size_t pos) const {
     while (w.size() > m) {
-        auto victim = *std::ranges::max_element(
-            w, {}, [&](const Def* v) { return std::pair(next_use(b, v, pos), live_.index(v)); });
+        auto victim = *std::ranges::max_element(w, {}, [&](const Def* v) {
+            auto d    = next_use(b, v, pos);
+            auto tier = d >= Loop_Exit ? 2 : d != 0 && held(v) ? 1 : 0;
+            return std::tuple(tier, d, live_.index(v));
+        });
         w.erase(victim);
     }
 }
@@ -267,11 +295,21 @@ void Spiller::limit_wide(size_t b, DefSet& w, size_t pos) const {
     }
 }
 
+const Def* Spiller::pooled(const App* insn) const {
+    if (!Axm::isa<mach::sched>(insn)) return nullptr;
+    auto ops = target_.operands(insn);
+    if (ops.empty()) return nullptr;
+    auto v = Target::strip(ops.back());
+    if (!member(v) || !held(v) || !target_.pools(insn)) return nullptr;
+    if (auto tied = target_.constraint(insn).tied; tied && *tied + 1 == ops.size()) return nullptr;
+    return std::ranges::count(ops | std::views::transform(Target::strip), v) == 1 ? v : nullptr;
+}
+
 void Spiller::reload(size_t b, size_t pos, const Def* v) {
     auto& rs = reloads_[b][pos];
     if (std::ranges::contains(rs, v)) return;
     rs.emplace_back(v);
-    if (!mphi_.contains(v) && !is_remat(v)) spill_.emplace(v);
+    if (!mphi_.contains(v) && !remat(v)) spill_.emplace(v);
 }
 
 void Spiller::entry(size_t b) {
@@ -285,7 +323,7 @@ void Spiller::entry(size_t b) {
 
     auto take   = DefVec();
     auto by_use = [&](DefVec& vs) {
-        std::ranges::sort(vs, {}, [&](const Def* v) { return std::pair(next(v), live_.index(v)); });
+        std::ranges::sort(vs, {}, [&](const Def* v) { return std::tuple(held(v), next(v), live_.index(v)); });
     };
     auto fill = [&](DefVec vs, size_t cap) {
         by_use(vs);
@@ -325,10 +363,16 @@ void Spiller::entry(size_t b) {
         fill(all, k_);
         fill(some, k_);
     } else {
-        auto in_loop = DefVec(), through = DefVec();
+        auto in_loop = DefVec(), lits = DefVec(), through = DefVec();
         for (auto v : cands)
-            (next(v) < Loop_Exit ? in_loop : through).emplace_back(v);
+            (held(v) ? lits : next(v) < Loop_Exit ? in_loop : through).emplace_back(v);
         fill(in_loop, k_);
+        // A call in the loop that clobbers the register of a held literal would only have it recomputed every
+        // iteration.
+        auto spare = k_;
+        for (size_t x = 0; x != n_; ++x)
+            if (node(x)->in_loop(node(b)) && kind(x) == Term::Call) spare = std::min(spare, survivors(x));
+        fill(lits, std::min(k_, take.size() + spare));
         auto pressure = size_t(0), cap = k_;
         for (size_t x = 0; x != n_; ++x) {
             if (!node(x)->in_loop(node(b))) continue;
@@ -348,7 +392,7 @@ void Spiller::entry(size_t b) {
     }
 
     for (auto x : params)
-        if (!std::ranges::contains(take, x)) mphi_.emplace(x);
+        if (!std::ranges::contains(take, x) && !remat_.contains(x)) mphi_.emplace(x);
     w_entry_[b] = DefSet(take.begin(), take.end());
 }
 
@@ -368,7 +412,11 @@ void Spiller::walk(size_t b) {
     for (size_t i = 0; i != n; ++i) {
         auto insn = block(b).insns[i];
         auto us   = members(live_.uses(insn));
-        auto c    = target_.constraint(insn);
+        if (auto v = pooled(insn); v && !w.contains(v)) {
+            std::erase(us, v);
+            pools_[insn] = v;
+        }
+        auto c = target_.constraint(insn);
         // Fixed operands, results, and clobbers of an instruction are general-purpose registers.
         if (cls_ != Liveness::Gpr) c.fixed.clear(), c.clobbers.clear();
         auto clobbers = c.clobbers.size() + (cls_ == Liveness::Flags && c.clobbers_flags);
@@ -410,6 +458,47 @@ void Spiller::walk(size_t b) {
         for_each_param(b, [&](const Def* x, const Def* a) {
             if (member(x) && (is_lit(a) || w_exit_[b].contains(Target::unview(a)))) ++in_regs_[s][x];
         });
+    }
+}
+
+// After `mach.close`, a join is only jumped to, and only by blocks of its function.
+void Spiller::remat_params() {
+    auto args = DefMap<DefVec>();
+    for (size_t p = 0; p != n_; ++p)
+        if (kind(p) == Term::Jump && !ret_cont_.test(target(p)))
+            for_each_param(p, [&](const Def* x, const Def* a) {
+                if (member(x)) args[x].emplace_back(a);
+            });
+
+    auto same = [](const App* a, const App* b) {
+        return Target::sched_insn(a) == Target::sched_insn(b) && a->arg() == b->arg();
+    };
+    auto bad = DefSet();
+    for (bool todo = true; todo;) {
+        todo      = false;
+        auto fail = [&](const Def* x) { bad.emplace(x), remat_.erase(x), todo = true; };
+        for (const auto& [x, as] : args) {
+            if (bad.contains(x)) continue;
+            for (auto a : as) {
+                if (a == x) continue;
+                const App* app = nullptr;
+                if (is_remat(a) && held(a) && root(a)->proj(2, 1) == a)
+                    app = root(a);
+                else if (args.contains(a) && !bad.contains(a))
+                    app = fe::lookup(remat_, a);
+                else {
+                    fail(x);
+                    break;
+                }
+                if (!app) continue;
+                if (auto [i, ins] = remat_.emplace(x, app); ins) {
+                    todo = true;
+                } else if (!same(i->second, app)) {
+                    fail(x);
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -568,20 +657,26 @@ void Spiller::build(size_t b) {
 
     auto reloads = [&](size_t pos) {
         for (auto v : reloads_[b][pos]) {
-            auto app = root(v);
-            cur[v]   = is_remat(v)
-                         ? reroot(v, app->proj(2, 1), sched(Target::sched_insn(app), subst(cur).rewrite(app->arg())))
-                         : sched(Target::reload(v->type()), slot(v));
+            if (auto app = remat(v)) {
+                auto res = sched(Target::sched_insn(app), subst(cur).rewrite(app->arg()));
+                cur[v]   = is_remat(v) ? reroot(v, app->proj(2, 1), res) : res;
+            } else {
+                cur[v] = sched(Target::reload(v->type()), slot(v));
+            }
         }
     };
 
     for (size_t i = 0, e = size(b); i != e; ++i) {
         reloads(i);
-        auto insn    = block(b).insns[i];
-        auto twin    = fe::lookup(twins_, insn);
+        auto insn = block(b).insns[i];
+        auto twin = fe::lookup(twins_, insn);
+        auto pool = fe::lookup(pools_, insn);
+        auto prev = pool ? fe::lookup(cur, pool) : nullptr;
+        if (pool) cur[pool] = remat(pool)->arg();
         auto new_app = subst(cur).rewrite_args(twin ? twin : insn);
-        m_           = target_.is_mem(new_app) ? new_app : new_app->proj(2, 0);
-        cur[insn]    = new_app;
+        if (pool) prev ? void(cur[pool] = prev) : void(cur.erase(pool));
+        m_        = target_.is_mem(new_app) ? new_app : new_app->proj(2, 0);
+        cur[insn] = new_app;
         for (auto d : live_.defs(insn)) {
             cur[d] = reroot(d, insn, new_app);
             if (spill_.contains(d)) stack_[d] = spill(cur[d]);
@@ -601,37 +696,26 @@ void Spiller::build(size_t b) {
     exit_[b] = std::move(cur);
 }
 
-/// The index of the memory among the parameters of @p lam.
-size_t mem_index(const Target& t, Lam* lam) {
-    auto vars = lam->vars();
-    auto mem  = std::ranges::find_if(vars, [](const Def* x) { return Target::is_mem(x); });
-    if (mem == vars.end()) lam->blame("{} backend: `{}` has no memory", t.name(), lam).bail();
-    return size_t(mem - vars.begin());
-}
-
 /// Parameters of a block, each with the stack slot to load it from.
 using Loads = fe::Vector<std::pair<size_t, size_t>>;
 
-/// Replaces each of the @p loads of a block by `sched (f T) m s` at its entry, in order.
-Lam* load_params(const Target& t,
-                 const Liveness& live,
+/// Replaces each of the @p loads of a block by `load(T, m, s)`, which yields `[mem.M 0, T]`, at its entry, in order.
+Lam* load_params(const Liveness& live,
                  fe::View<std::pair<Lam*, Loads>> loads,
-                 const Def* (*f)(const Def*)) {
-    auto& w = live.blocks().front().lam->world();
+                 const Def* (*load)(const Def*, const Def*, size_t)) {
     auto rw = BlockRewriter(live);
     for (const auto& block : live.blocks())
         rw.renew(block.lam);
     for (const auto& [lam, ls] : loads) {
-        auto n   = lam->num_vars();
-        auto mem = mem_index(t, lam);
-        auto m   = rw.rewrite(lam)->as_mut<Lam>()->var(n, mem);
+        auto n = lam->num_vars();
+        auto m = core::mem_var(rw.rewrite(lam)->as_mut<Lam>());
         for (auto [i, s] : ls) {
             auto x   = lam->var(n, i);
-            auto res = w.call<mach::sched>(f(x->type()), m, w.lit_nat(s));
+            auto res = load(x->type(), m, s);
             m        = res->proj(2, 0);
             rw.map(x, res->proj(2, 1));
         }
-        rw.map(lam->var(n, mem), m);
+        rw.map(core::mem_var(lam), m);
     }
     for (const auto& block : live.blocks())
         rw.set(block.lam, rw.rewrite(block.lam->body()));
@@ -655,7 +739,10 @@ Lam* load_args(const Target& t, Lam* fun, Liveness::Class cls, size_t k, bool kn
 
     std::ranges::reverse(args);
     auto loads = std::array{std::pair{fun, std::move(args)}};
-    return load_params(t, Liveness(t, fun), loads, Target::arg);
+    return load_params(Liveness(t, fun), loads, [](const Def* type, const Def* m, size_t s) {
+        auto& w = type->world();
+        return w.call<sched>(Target::arg(type), m, w.lit_nat(s));
+    });
 }
 
 /// Is @p def the `⊥` that a call passes in place of an argument that a `mach.put` stored, a Pack of them for a vector?
@@ -763,7 +850,10 @@ Lam* load_results(const Target& t, const Liveness& live) {
             if (!ls.empty()) loads.emplace_back(k, std::move(ls));
         }
     if (loads.empty()) return live.blocks().front().lam;
-    return load_params(t, live, loads, Target::get_res);
+    return load_params(live, loads, [](const Def* type, const Def* m, size_t s) {
+        auto& w = type->world();
+        return w.app(w.app(w.app(w.annex<get_res>(), type), w.lit_nat(s)), m);
+    });
 }
 
 } // namespace
@@ -779,9 +869,10 @@ std::optional<size_t> arg_k(Driver& driver, const Target& target) {
 Lam* spill_fun(const Target& t, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k, bool known) {
     auto live = Liveness(t, fun);
     if (auto stored = store_args(t, live, convs); stored != fun) fun = stored, live = Liveness(t, fun);
-    fun = load_results(t, live);
+    if (auto loaded = load_results(t, live); loaded != fun) fun = loaded, live = Liveness(t, fun);
     // Recomputing the flags lengthens the lives of their operands, which the other classes then see.
-    if (auto n = t.num_allocatable(Liveness::Flags); n != 0) fun = Spiller(t, fun, convs, Liveness::Flags, n).run();
+    if (auto n = t.num_allocatable(Liveness::Flags); n != 0)
+        fun = Spiller(t, fun, std::move(live), convs, Liveness::Flags, n).run();
     for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask}) {
         if (t.num_regs(cls) == 0) continue;
         auto n  = t.num_allocatable(cls);

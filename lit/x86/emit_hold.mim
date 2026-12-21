@@ -1,0 +1,54 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -lm -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 131
+// RUN: %t.ll.exe 1 2 3 4 ; test $? -eq 134
+// RUN: %mim -p opt %s -p x86 -X x86:k=16 -X x86:o=%t.s
+// RUN: %FileCheck %s %asmdefs < %t.s
+// RUN: %mim -p opt %s -p x86 -X x86:k=3 -X x86:o=%t3.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=K3 < %t3.s
+// RUN: %if avx2 %{ clang %t.s -lm -o %t %}
+// RUN: %if avx2 %{ %t ; test $? -eq 131 %}
+// RUN: %if avx2 %{ %t 1 2 3 4 ; test $? -eq 134 %}
+// RUN: %if avx2 %{ clang %t3.s -lm -o %t3 %}
+// RUN: %if avx2 %{ %t3 ; test $? -eq 131 %}
+// RUN: %if avx2 %{ %t3 1 2 3 4 ; test $? -eq 134 %}
+plugin core;
+plugin mem;
+plugin math;
+plugin x86;
+
+use math.ops.none;
+
+let F = math.F64;
+
+/// The constants of the first loop are loaded once before it into registers, as far as registers are spare, and the others stay pool operands.
+/// The constant of the second loop stays a pool operand, as `exp` clobbers every XMM register.
+extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
+    let n = core.wrap.mul 0 (argc, 1000I32);
+    con loop (m: mem.M 0, i: I32, x z: F) =
+        con exit (m: mem.M 0) =
+            con eloop (m: mem.M 0, j: I32, e: F) =
+                con done (m: mem.M 0) =
+                    return (m, core.wrap.add 0 (math.conv.f2s i32 (x * 10.0:F), math.conv.f2s i32 (e + z * 100.0:F)));
+                con more (m: mem.M 0) = eloop (m, core.wrap.add 0 (j, 1I32), math.exp.exp math.mode.none (e * 0.5:F));
+                (done, more)#(core.icmp.ul (j, argc)) m;
+            eloop (m, 0I32, 0.0:F);
+        con body (m: mem.M 0) = loop (m, core.wrap.add 0 (i, 1I32), x * 0.5:F + 1.5:F, z * 0.25:F + 0.75:F);
+        (exit, body)#(core.icmp.ul (i, n)) m;
+    loop (m, 0I32, 0.0:F, 0.0:F);
+
+// CHECK:      [[SYM]]main:
+// CHECK-COUNT-4: vmovsd [[LBL]]pool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}
+// CHECK:      [[LBL]]body_{{[0-9]+}}:
+// CHECK-NOT:  pool
+// CHECK:      [[LBL]]exit_{{[0-9]+}}:
+// CHECK:      [[LBL]]more_{{[0-9]+}}:
+// CHECK-NEXT: vmulsd [[LBL]]pool{{[0-9]+}}(%rip), %xmm0, %xmm0
+// CHECK-NEXT: call {{.*}}exp
+// K3:         [[SYM]]main:
+// K3:         vmovsd [[LBL]]pool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}
+// K3:         [[LBL]]body_{{[0-9]+}}:
+// K3-COUNT-3: {{vmulsd|vaddsd}} [[LBL]]pool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// K3-NOT:     vmovsd [[LBL]]pool
+// K3:         [[LBL]]exit_{{[0-9]+}}:

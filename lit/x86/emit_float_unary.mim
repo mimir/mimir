@@ -33,4 +33,4 @@ extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
 // CHECK-DAG: movaps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
 // CHECK-DAG: cvtss2sd %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
 // CHECK-DAG: cvtsd2ss %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
-// CHECK-DAG: .quad 0x7fffffff7fffffff
+// CHECK-DAG: .quad 0x000000007fffffff

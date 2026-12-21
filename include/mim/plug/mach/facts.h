@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <functional>
 #include <string_view>
 
 #include <fe/span.h>
 
 #include <mim/util/types.h>
+
+#include "mim/plug/mach/catalog.h"
 
 namespace mim::plug::mach {
 
@@ -18,6 +21,10 @@ struct Facts {
     s8 tied          = -1;    ///< The operand whose register the result of a two-address instruction takes, or -1.
     bool commutes    = false; ///< Does a two-address instruction compute the same with its operands swapped?
     bool keeps_flags = false; ///< Does it leave the flags alone?
+    bool sized_by_op = false; ///< Does its opcode take the width and format of operand 0 rather than of its result?
+    bool unary       = false; ///< Does it take its argument, which may be a vector, as one operand?
+    u8 num_ops       = 0;     ///< Its operands, `mach.Flags` included.
+    u8 num_res       = 0;     ///< Its results, `mach.Flags` included.
 };
 
 /// An operand or result of an instruction in a given register, or a register that it clobbers.
@@ -28,6 +35,54 @@ struct Fixed {
     Kind kind;
     u8 index; ///< The operand or result; unused for a Clobber.
     u8 reg;   ///< The hardware encoding.
+};
+
+/// The registers of a class in the order of a calling convention.
+struct RegList {
+    u8 size                 = 0;
+    std::array<u8, 16> regs = {};
+};
+
+/// The register file and C ABI of a backend, per register class `Gpr`, `Vec`, `Mask`, `Flags`, and `Stack`, whose entry
+/// stays empty; see the tables of the same names in `x86_isel.mim`.
+struct RegFile {
+    std::array<u8, 5> num_regs      = {};
+    std::array<u64, 5> reserved     = {}; ///< A bit per register.
+    std::array<u64, 5> callee_saved = {}; ///< A bit per register.
+    std::array<u16, 5> saved_bits   = {};
+    std::array<RegList, 5> arg_regs = {};
+    std::array<RegList, 5> ret_regs = {};
+    std::array<u8, 5> c_ret_regs    = {};
+    std::array<s8, 5> scratch       = {-1, -1, -1, -1, -1};
+};
+
+/// What a backend does in one instruction; see the tables of the same names in `x86_isel.mim`.
+struct Caps {
+    std::array<u8, 4> sat = {}; ///< Per subtag of `core.sat`, bit `k` for lanes of `8 << k` bits.
+    u64 scales            = 0;  ///< Bit `c` for the scale `c`.
+    bool traps_div        = true;
+    bool has_extrema      = false;
+    bool has_preds        = false;
+    bool has_ivecs        = false;
+    bool big_by_reference = false;
+    bool sret_first_arg   = false;
+};
+
+/// A row of the table `untie`: @p base becomes @p twin as the subtag @p how of `mach.untie` says.
+struct Untie {
+    flags_t base;
+    flags_t twin;
+    u8 how;
+};
+
+/// A row of the table `shares_flags`, whose readers are `share_readers[first, last)`, or any if empty.
+struct Share {
+    flags_t producer;
+    flags_t setter;
+    u8 how;  ///< The subtag of `mach.share`.
+    u8 bits; ///< Bit `k` for a result of `8 << k` bits, at which the `rr` opcode of @p producer writes all of it.
+    u16 first;
+    u16 last;
 };
 
 /// The Facts of @p base in @p facts, which are sorted by base.
@@ -60,10 +115,27 @@ struct Opcodes {
     std::string_view form;
     std::array<std::string_view, 4> names;
     Format format = {};
+    u8 pools      = 0; ///< Bit column() if the backend's emit reads a literal last operand at that width from its pool.
 
     /// The opcode for a register width of @p w bits.
     constexpr std::string_view operator[](u64 w) const { return names[column(format, w)]; }
 };
+
+/// The form in which `print_insn` prints an instruction whose rows of opcodes, each with the form @p form, are @p rows:
+/// `ri` for a literal last operand (@p lit), for one the memory form `rm`, else `rmx`, if @p mem admits it, `rr`, the
+/// conversion @p conv, or else its only form; empty if none.
+template<class Rows, class Proj, class Mem>
+std::string_view pick_form(Rows&& rows, Proj form, bool lit, Mem&& mem, std::string_view conv) {
+    auto has = [&](std::string_view f) { return !f.empty() && std::ranges::contains(rows, f, form); };
+    if (lit && has("ri")) return "ri";
+    if (auto m = has("rm") ? "rm" : "rmx"; lit && has(m) && mem(std::string_view(m))) return m;
+    if (has("rr")) return "rr";
+    if (has(conv)) return conv;
+    auto first = std::ranges::begin(rows);
+    if (first == std::ranges::end(rows)) return {};
+    std::string_view only = std::invoke(form, *first);
+    return std::ranges::all_of(rows, [&](const auto& r) { return std::invoke(form, r) == only; }) ? only : "";
+}
 
 /// Is @p base generic in the lane count, i.e., has a row of @p opcodes, which are sorted by base, a format?
 inline bool is_vinsn(fe::View<Opcodes> opcodes, flags_t base) {
@@ -78,5 +150,25 @@ inline const Opcodes* lookup(fe::View<Opcodes> opcodes, flags_t base, std::strin
         if (i->form == form && i->format == f) return &*i;
     return nullptr;
 }
+
+/// The tables of a backend's `insn_table.h`.
+struct Tables {
+    fe::View<std::string_view> archs; ///< The µarchs of the cost tables.
+    fe::View<Opcode> catalog;
+    fe::View<Cost> costs;
+    Copies copies;
+    fe::View<Facts> facts;
+    fe::View<Fixed> fixed;
+    fe::View<Opcodes> opcodes;
+    fe::View<Alias> aliases;
+    fe::View<RegNames> reg_names;
+    fe::View<Kind> kinds;
+    RegFile reg_file;
+    Caps caps;
+    fe::View<u16> vec_bits; ///< Per µarch of archs.
+    fe::View<Untie> untie;  ///< Sorted by base.
+    fe::View<Share> shares;
+    fe::View<flags_t> share_readers;
+};
 
 } // namespace mim::plug::mach

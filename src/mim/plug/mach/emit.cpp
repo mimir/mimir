@@ -318,7 +318,7 @@ void Emitter::copy(Lam* target, const Def* arg) {
     if (auto copies = sequence(std::move(slot_moves)); !copies.empty())
         copy_slots(copies, free_gpr(target, moves, stores));
     for (auto [slot, src, type] : stores)
-        spill(src, type, slot);
+        store_slot(src, type, {FrameLoc::Slot, slot});
     parallel(std::move(moves), target);
 }
 
@@ -342,7 +342,7 @@ void Emitter::pass(const Def* arg, size_t num_args, const ParamLocs* conv, size_
         // A `mach.put` has stored it in the outgoing area already.
         if (auto s = locs[i].stack; s && tail)
             for (size_t j = 0; j != locs[i].words; ++j)
-                copy_tail_arg(res + *s + j);
+                copy_word({FrameLoc::In, res + *s + j}, {FrameLoc::Out, res + *s + j});
     }
     parallel(std::move(moves), ret);
 }
@@ -358,7 +358,7 @@ void Emitter::call(Lam* callee, const Def* arg) {
 
     if (!k) {
         for (size_t i = 0; i != out_res_; ++i)
-            copy_tail_arg(i);
+            copy_word({FrameLoc::In, i}, {FrameLoc::Out, i});
         return epilogue();
     }
 
@@ -377,24 +377,29 @@ void Emitter::insn(const App* app) {
     if (Axm::isa<sched>(app)) {
         auto f   = Target::sched_insn(app);
         auto res = app->proj(2, 1);
-        if (Axm::isa<mach::spill, 1>(f)) return spill(source(app->arg()), app->arg()->type(), spill_slot(res));
+        if (Axm::isa<mach::spill, 1>(f))
+            return store_slot(source(app->arg()), app->arg()->type(), {FrameLoc::Slot, spill_slot(res)});
         if (Axm::isa<mach::reload, 1>(f))
-            return reload(Reg{def_reg(res), target_.cls(res)}, res->type(), spill_slot(app->arg()));
+            return load_slot(Reg{def_reg(res), target_.cls(res)}, res->type(),
+                             {FrameLoc::Slot, spill_slot(app->arg())});
         if (Axm::isa<mach::arg, 1>(f))
-            return load_arg(Reg{def_reg(res), target_.cls(res)}, res->type(),
-                            num_res_ + *locs_[Lit::as<size_t>(app->arg())].stack);
-        if (Axm::isa<get_res, 1>(f))
-            return load_res(Reg{def_reg(res), target_.cls(res)}, res->type(), Lit::as<size_t>(app->arg()));
+            return load_slot(Reg{def_reg(res), target_.cls(res)}, res->type(),
+                             {FrameLoc::In, num_res_ + *locs_[Lit::as<size_t>(app->arg())].stack});
     } else if (Axm::isa<slot>(app)) {
-        return slot_addr(def_reg(app->proj(2, 1)), fe::assert_lookup(areas_, app));
+        return slot_addr(def_reg(app->proj(2, 1)), {FrameLoc::Slot, fe::assert_lookup(areas_, app)});
+    } else if (Axm::isa<get_res>(app)) {
+        auto res = app->proj(2, 1);
+        return load_slot(Reg{def_reg(res), target_.cls(res)}, res->type(),
+                         {FrameLoc::Out, Lit::as<size_t>(app->decurry()->arg())});
     } else if (Axm::isa<argp>(app)) {
-        return arg_addr(def_reg(app->proj(2, 1)), num_res_ + *locs_[Lit::as<size_t>(app->decurry()->arg())].stack);
+        return slot_addr(def_reg(app->proj(2, 1)),
+                         {FrameLoc::In, num_res_ + *locs_[Lit::as<size_t>(app->decurry()->arg())].stack});
     } else if (Axm::isa<mach::put>(app)) {
         auto x = app->arg(2, 1);
-        return store_arg(source(x), x->type(), out_res_ + Lit::as<size_t>(app->decurry()->arg()));
+        return store_slot(source(x), x->type(), {FrameLoc::Out, out_res_ + Lit::as<size_t>(app->decurry()->arg())});
     } else if (Axm::isa<put_res>(app)) {
         auto x = app->arg(2, 1);
-        return store_tail_arg(source(x), x->type(), Lit::as<size_t>(app->decurry()->arg()));
+        return store_slot(source(x), x->type(), {FrameLoc::In, Lit::as<size_t>(app->decurry()->arg())});
     }
 
     auto c = target_.constraint(app);
@@ -573,7 +578,7 @@ void Emitter::run(bool global) {
     parallel(std::move(moves));
     // The argument registers are free once their parameters are in place.
     for (auto [dst, type, i] : stack_args_)
-        load_arg(dst, type, i);
+        load_slot(dst, type, {FrameLoc::In, i});
 
     const auto& order = layout_.order;
     for (size_t i = 0; i != order.size(); ++i) {
@@ -594,5 +599,77 @@ void Emitter::run(bool global) {
 }
 
 void mim_mach_emit(Emitter& emitter, bool global) { emitter.run(global); }
+
+bool mim_mach_print_insn(Emitter& emitter, const Def* res, const Def* f, const Def* x) {
+    return emitter.print_by_kinds(res, f, x);
+}
+
+bool Emitter::print_by_kinds(const Def* res, const Def* f, const Def* x) {
+    auto axm = std::get<0>(Axm::get(f));
+    auto fs  = axm ? target_.facts(axm->base()) : nullptr;
+    if (!fs || fs->num_ops == 0) return false;
+    auto id            = axm->base();
+    const auto& tables = target_.tables();
+
+    // Flags and the operands and results in fixed registers are implicit.
+    auto values = [&](const Def* def, size_t n, Fixed::Kind kind) {
+        auto res = DefVec();
+        for (size_t i = 0; i != n; ++i) {
+            auto v     = n == 1 ? def : def->proj(n, i);
+            auto fixed = !is_lit(v) && std::ranges::any_of(tables.fixed, [&](const Fixed& fx) {
+                return fx.base == id && fx.kind == kind && fx.index == i;
+            });
+            if (!fixed && !Axm::isa<mach::Flags>(v->type())) res.emplace_back(v);
+        }
+        return res;
+    };
+    auto ins  = values(x, fs->num_ops, Fixed::Operand);
+    auto outs = values(res, fs->num_res, Fixed::Result);
+
+    auto rows  = std::ranges::equal_range(tables.opcodes, id, {}, &Opcodes::base);
+    auto by_op = sized_by_op(fs, res->type());
+    auto conv  = by_op ? std::string() : std::format("rr{}", width(res->type()));
+    auto mem   = std::optional<std::string>();
+    auto lit   = !ins.empty() && is_lit(ins.back());
+    auto form
+        = pick_form(rows, &Opcodes::form, lit, [&](auto) { return (mem = lit_mem(ins.back())).has_value(); }, conv);
+    if (form.empty()) return false;
+    by_op |= form == conv;
+
+    auto type = by_op ? x->proj(fs->num_ops, 0)->type() : res->type();
+    auto fmt  = is_vinsn(tables.opcodes, id) ? lane_format(type) : Format{};
+    auto w    = has_vec_width(type) ? vec_width(type) : Idx::expect_bitwidth(type, "an integer");
+    auto key  = fmt == Format{} ? reg_width_bits(w) : w;
+    auto row  = mach::lookup(tables.opcodes, id, form, fmt);
+    auto name = row ? (*row)[key] : std::string_view();
+    auto op   = name.contains('+') ? nullptr : mach::lookup(tables.catalog, name);
+    if (!op) return false;
+
+    auto kinds = operands(op->ins);
+    auto cc    = !kinds.empty() && kinds.back().first == "ccode";
+    // A type cannot tell a vector from the operands of a scalar instruction, so the opcode decides.
+    if (kinds.size() - cc == 1 && ins.size() > 1 && has_vec_width(x->type())) ins = {x};
+    if (operands(op->outs).size() != outs.size() || kinds.size() - cc != ins.size()) return false;
+    for (size_t i = 0; i != ins.size(); ++i)
+        if (mach::lookup(tables.kinds, kinds[i].first).imm && !is_lit(ins[i])) return false;
+    assert(op->tied < 0 || outs.empty() || use_reg(ins[size_t(op->tied)]) == def_reg(outs.front())
+           || target_.untied(id));
+
+    auto list = fe::Vector<Operand>();
+    for (auto out : outs)
+        list.emplace_back(def_reg(out));
+    for (size_t i = 0, l = 0; i != ins.size(); ++i)
+        if (!is_lit(ins[i]))
+            list.emplace_back(use_reg(ins[i]));
+        else if (mach::lookup(tables.kinds, kinds[i].first).imm)
+            list.emplace_back(imm(ins[i], kinds[i].first, key));
+        else if (mem && i + 1 == ins.size())
+            list.emplace_back(*mem);
+        else
+            list.emplace_back(lit_reg(ins[i], l++));
+    if (cc) list.emplace_back(Imm{axm->sub()});
+    print(twin(*op), list);
+    return true;
+}
 
 } // namespace mim::plug::mach

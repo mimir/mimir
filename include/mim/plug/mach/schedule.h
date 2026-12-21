@@ -31,6 +31,11 @@ private:
 
     /// Schedules @p nest into insns_ and mems_ before any of its Lams is rewritten.
     void plan(const Nest& nest);
+    /// Loads a literal that Target::holds once for all its uses, in their common dominator outside of loops, if a use
+    /// is in a loop or there are at least three; `mach.spilling` keeps it in a register only where one is spare.
+    void hold(const Nest& nest);
+    /// The literal that @p def loads by Target::load_lit or reads from the pool, if Target::holds it.
+    const Def* held_lit(const Def* def) const;
     /// Returns the index of the `mem.M` Var of @p lam, or `num_vars()` if it has none.
     /// Rejects a body that cannot hold a chain.
     size_t mem_index(Lam* lam);
@@ -38,6 +43,8 @@ private:
     const Def* rewrite_term(const Def* term);
     /// Maps the instructions of @p old_lam onto the chain that starts at the `i`th Var of @p new_lam.
     void chain(Lam* old_lam, Lam* new_lam, size_t i);
+    /// The rewritten argument of @p app, which takes the register of its held literal instead of a pool operand.
+    const Def* args(const App* app);
 
     /// Places the instructions and memory tokens @p def depends on, stopping at mutables.
     /// @p curr is the continuation of the user of @p def.
@@ -85,6 +92,7 @@ private:
     LamMap<DefVec> insns_; ///< Per continuation in a topological order; a closed instruction once per use.
     LamMap<DefVec> mems_;
     LamMap<DefMap<size_t>> last_use_; ///< Where in insns_ a rematerialized instruction was used last.
+    DefMap<const Def*> held_;         ///< An instruction that reads a held literal from the pool ↦ its load.
 };
 
 } // namespace mim::plug::mach
