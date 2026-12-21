@@ -92,6 +92,9 @@ optimize → … → cps.conv → affine.lower_for
 - Creation: `(unsafe_cast f'', unsafe_cast env)`; application `c a` ⇝ `c#0 (c, a)`.
 - A branch only jumps to blocks: every closure among its targets, also in nested branches, is replaced by a fresh block `λx. c#0 (c, x)`.
   A callee `bs#i` over a variable has no tuple to wrap and is applied as a closure.
+- The return continuation of a returning callee (extern, lam or closure) stays a raw `Cn`, so a closure passed there is wrapped in such a block, too (`closure2block`).
+  Only the types decide: a lam in `Ret` position and a binder's own return continuation are raw already.
+  The callee then returns into a block that calls the closure, which costs one stack frame per such return.
 - `A'` converts every `Cn` to a closure type except the trailing return continuation, which stays a raw `Cn`.
   Every place that converts a lam's domain must use `conv_dom` so this rule is applied identically (procedure, lam type, `Pi` rewrites).
 - `closure_pack` and `closure_apply` check that procedure, closure type and argument agree (`Check::alpha<Check::T>`, `Check::coerce`) instead of trusting the casts.
