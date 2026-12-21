@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <functional>
 #include <string_view>
 
 #include <fe/span.h>
@@ -110,10 +111,27 @@ struct Opcodes {
     std::string_view form;
     std::array<std::string_view, 4> names;
     Format format = {};
+    u8 pools      = 0; ///< Bit column() if the backend's emit reads a literal last operand at that width from its pool.
 
     /// The opcode for a register width of @p w bits.
     constexpr std::string_view operator[](u64 w) const { return names[column(format, w)]; }
 };
+
+/// The form in which `print_insn` prints an instruction whose rows of opcodes, each with the form @p form, are @p rows:
+/// `ri` for a literal last operand (@p lit), for one the memory form `rm`, else `rmx`, if @p mem admits it, `rr`, the
+/// conversion @p conv, or else its only form; empty if none.
+template<class Rows, class Proj, class Mem>
+std::string_view pick_form(Rows&& rows, Proj form, bool lit, Mem&& mem, std::string_view conv) {
+    auto has = [&](std::string_view f) { return !f.empty() && std::ranges::contains(rows, f, form); };
+    if (lit && has("ri")) return "ri";
+    if (auto m = has("rm") ? "rm" : "rmx"; lit && has(m) && mem(std::string_view(m))) return m;
+    if (has("rr")) return "rr";
+    if (has(conv)) return conv;
+    auto first = std::ranges::begin(rows);
+    if (first == std::ranges::end(rows)) return {};
+    std::string_view only = std::invoke(form, *first);
+    return std::ranges::all_of(rows, [&](const auto& r) { return std::invoke(form, r) == only; }) ? only : "";
+}
 
 /// Is @p base generic in the lane count, i.e., has a row of @p opcodes, which are sorted by base, a format?
 inline bool is_vinsn(fe::View<Opcodes> opcodes, flags_t base) {

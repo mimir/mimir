@@ -1809,7 +1809,12 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
         for (const auto& row : t.opcodes) {
             std::print(os, "    {{{}, {}, {{{}}}", u128_lit(row.axm->base()), cstr(row.form),
                        fe::Join(row.names | std::views::transform(cstr), ", "));
-            if (row.format != Format{}) std::print(os, ", {{{}, {}}}", row.format[0], row.format[1]);
+            auto pools = 0u;
+            if (row.form == "rm" || row.form == "rmx")
+                for (size_t k = 0; k != row.names.size(); ++k)
+                    if (!row.names[k].empty() && gen.reads_pool(row.axm->base(), row.names[k])) pools |= 1u << k;
+            if (row.format != Format{} || pools) std::print(os, ", {{{}, {}}}", row.format[0], row.format[1]);
+            if (pools) std::print(os, ", {}", pools);
             std::println(os, "}}, // {}", t.name(row.axm->base()));
         }
         close(t.opcodes.size());
@@ -1887,10 +1892,7 @@ u32 Gen::cost_by_form(const App* insn, size_t arch, const DefSet& imms) const {
     auto base = insn->axm()->base();
     if (Axm::isa<mach::Addr>(insn->type()) || base == Annex::base<mach::index>() || base == Annex::base<mach::slot>())
         return 0;
-    auto has = [&](std::string_view form) {
-        return std::ranges::any_of(opcodes_,
-                                   [&](const OpcodeRow& r) { return r.axm->base() == base && r.form == form; });
-    };
+    auto rows = opcodes_ | std::views::filter([&](const OpcodeRow& r) { return r.axm->base() == base; });
     // The memory token, the flags, and an address are no operands of the form's width.
     auto dom = insn->axm()->innermost_pi()->dom();
     auto n   = dom->num_projs();
@@ -1901,27 +1903,27 @@ u32 Gen::cost_by_form(const App* insn, size_t arch, const DefSet& imms) const {
             ops.emplace_back(op);
     auto b     = ops.empty() ? nullptr : ops.back();
     auto res_t = value(insn->type());
-    auto fs    = facts(base);
     // A store is as wide as what it stores.
-    auto by_op = (fs && fs->sized_by_op) || !(has_vec_width(res_t) || Idx::isa(res_t));
+    auto by_op = sized_by_op(facts(base), res_t);
     auto type  = !by_op ? res_t : Axm::isa<mem::M>(res_t) ? b->type() : ops.front()->type();
     auto of    = [&](std::string_view form, const Def* type) {
         return opcode_cost(opcodes_or_bail(insn, base, form, width(type), format(base, type)), arch);
     };
+    auto either = [&](std::string_view reg, std::string_view imm) {
+        return b ? this->either(insn, base, reg, imm, width(type), format(base, type), b, arch, imms) : of(reg, type);
+    };
+    auto has = [&](std::string_view form) { return std::ranges::contains(rows, form, &OpcodeRow::form); };
 
-    if (b && (is_lit(b) || is_log2(b)) && has("ri")) return of("ri", type);
-    if (b && is_lit(b))
-        for (auto form : {"rm", "rmx"})
-            if (!opcodes(base, form, width(type), format(base, type)).empty()) return of(form, type);
-    for (auto [reg, imm] : {std::pair("rr", "ri"), std::pair("mr", "mi")})
-        if (has(reg))
-            return b ? either(insn, base, reg, imm, width(type), format(base, type), b, arch, imms) : of(reg, type);
-    if (auto conv = std::format("rr{}", width(res_t)); has(conv)) return of(conv, b->type());
-    if (has("ri")) return of("ri", type);
-    auto rows = opcodes_ | std::views::filter([&](const OpcodeRow& r) { return r.axm->base() == base; });
-    if (rows.empty() || std::ranges::any_of(rows, [&](const OpcodeRow& r) { return r.form != rows.front().form; }))
-        insn->blame("{}: no form of `{}` in `{}.facts.opcodes` to price", isel(), insn, isel()).bail();
-    return of(rows.front().form, type);
+    auto conv = by_op ? std::string() : std::format("rr{}", width(res_t));
+    auto mem  = [&](std::string_view form) {
+        return is_lit(b) && !opcodes(base, form, width(type), format(base, type)).empty();
+    };
+    auto form = pick_form(rows, &OpcodeRow::form, b && (is_lit(b) || is_log2(b)), mem, conv);
+    if (form == "rr") return either("rr", "ri");
+    if (!form.empty()) return form == conv ? of(conv, b->type()) : of(form, type);
+    if (has("mr")) return either("mr", "mi");
+    if (!has("ri")) insn->blame("{}: no form of `{}` in `{}.facts.opcodes` to price", isel(), insn, isel()).bail();
+    return of("ri", type);
 }
 
 void mim_mach_gen(Gen& gen) {

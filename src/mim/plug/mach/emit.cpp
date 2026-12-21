@@ -318,7 +318,7 @@ void Emitter::copy(Lam* target, const Def* arg) {
     if (auto copies = sequence(std::move(slot_moves)); !copies.empty())
         copy_slots(copies, free_gpr(target, moves, stores));
     for (auto [slot, src, type] : stores)
-        spill(src, type, slot);
+        store_slot(src, type, {FrameLoc::Slot, slot});
     parallel(std::move(moves), target);
 }
 
@@ -342,7 +342,7 @@ void Emitter::pass(const Def* arg, size_t num_args, const ParamLocs* conv, size_
         // A `mach.put` has stored it in the outgoing area already.
         if (auto s = locs[i].stack; s && tail)
             for (size_t j = 0; j != locs[i].words; ++j)
-                copy_tail_arg(res + *s + j);
+                copy_word({FrameLoc::In, res + *s + j}, {FrameLoc::Out, res + *s + j});
     }
     parallel(std::move(moves), ret);
 }
@@ -358,7 +358,7 @@ void Emitter::call(Lam* callee, const Def* arg) {
 
     if (!k) {
         for (size_t i = 0; i != out_res_; ++i)
-            copy_tail_arg(i);
+            copy_word({FrameLoc::In, i}, {FrameLoc::Out, i});
         return epilogue();
     }
 
@@ -377,25 +377,29 @@ void Emitter::insn(const App* app) {
     if (Axm::isa<sched>(app)) {
         auto f   = Target::sched_insn(app);
         auto res = app->proj(2, 1);
-        if (Axm::isa<mach::spill, 1>(f)) return spill(source(app->arg()), app->arg()->type(), spill_slot(res));
+        if (Axm::isa<mach::spill, 1>(f))
+            return store_slot(source(app->arg()), app->arg()->type(), {FrameLoc::Slot, spill_slot(res)});
         if (Axm::isa<mach::reload, 1>(f))
-            return reload(Reg{def_reg(res), target_.cls(res)}, res->type(), spill_slot(app->arg()));
+            return load_slot(Reg{def_reg(res), target_.cls(res)}, res->type(),
+                             {FrameLoc::Slot, spill_slot(app->arg())});
         if (Axm::isa<mach::arg, 1>(f))
-            return load_arg(Reg{def_reg(res), target_.cls(res)}, res->type(),
-                            num_res_ + *locs_[Lit::as<size_t>(app->arg())].stack);
+            return load_slot(Reg{def_reg(res), target_.cls(res)}, res->type(),
+                             {FrameLoc::In, num_res_ + *locs_[Lit::as<size_t>(app->arg())].stack});
     } else if (Axm::isa<slot>(app)) {
-        return slot_addr(def_reg(app->proj(2, 1)), fe::assert_lookup(areas_, app));
+        return slot_addr(def_reg(app->proj(2, 1)), {FrameLoc::Slot, fe::assert_lookup(areas_, app)});
     } else if (Axm::isa<get_res>(app)) {
         auto res = app->proj(2, 1);
-        return load_res(Reg{def_reg(res), target_.cls(res)}, res->type(), Lit::as<size_t>(app->decurry()->arg()));
+        return load_slot(Reg{def_reg(res), target_.cls(res)}, res->type(),
+                         {FrameLoc::Out, Lit::as<size_t>(app->decurry()->arg())});
     } else if (Axm::isa<argp>(app)) {
-        return arg_addr(def_reg(app->proj(2, 1)), num_res_ + *locs_[Lit::as<size_t>(app->decurry()->arg())].stack);
+        return slot_addr(def_reg(app->proj(2, 1)),
+                         {FrameLoc::In, num_res_ + *locs_[Lit::as<size_t>(app->decurry()->arg())].stack});
     } else if (Axm::isa<mach::put>(app)) {
         auto x = app->arg(2, 1);
-        return store_arg(source(x), x->type(), out_res_ + Lit::as<size_t>(app->decurry()->arg()));
+        return store_slot(source(x), x->type(), {FrameLoc::Out, out_res_ + Lit::as<size_t>(app->decurry()->arg())});
     } else if (Axm::isa<put_res>(app)) {
         auto x = app->arg(2, 1);
-        return store_tail_arg(source(x), x->type(), Lit::as<size_t>(app->decurry()->arg()));
+        return store_slot(source(x), x->type(), {FrameLoc::In, Lit::as<size_t>(app->decurry()->arg())});
     }
 
     auto c = target_.constraint(app);
@@ -574,7 +578,7 @@ void Emitter::run(bool global) {
     parallel(std::move(moves));
     // The argument registers are free once their parameters are in place.
     for (auto [dst, type, i] : stack_args_)
-        load_arg(dst, type, i);
+        load_slot(dst, type, {FrameLoc::In, i});
 
     const auto& order = layout_.order;
     for (size_t i = 0; i != order.size(); ++i) {
@@ -623,23 +627,14 @@ bool Emitter::print_by_kinds(const Def* res, const Def* f, const Def* x) {
     auto outs = values(res, fs->num_res, Fixed::Result);
 
     auto rows  = std::ranges::equal_range(tables.opcodes, id, {}, &Opcodes::base);
-    auto has   = [&](std::string_view form) { return std::ranges::contains(rows, form, &Opcodes::form); };
-    auto by_op = fs->sized_by_op || !(has_vec_width(res->type()) || Idx::isa(res->type()));
-    auto form  = std::string();
+    auto by_op = sized_by_op(fs, res->type());
+    auto conv  = by_op ? std::string() : std::format("rr{}", width(res->type()));
     auto mem   = std::optional<std::string>();
-    if (!ins.empty() && is_lit(ins.back()) && has("ri"))
-        form = "ri";
-    else if (auto mem_form = has("rm") ? "rm" : "rmx";
-             !ins.empty() && is_lit(ins.back()) && has(mem_form) && (mem = lit_mem(ins.back())))
-        form = mem_form;
-    else if (has("rr"))
-        form = "rr";
-    else if (auto conv = by_op ? std::string() : std::format("rr{}", width(res->type())); has(conv))
-        form = conv, by_op = true;
-    else if (!rows.empty() && std::ranges::all_of(rows, [&](const Opcodes& r) { return r.form == rows.front().form; }))
-        form = rows.front().form;
-    else
-        return false;
+    auto lit   = !ins.empty() && is_lit(ins.back());
+    auto form
+        = pick_form(rows, &Opcodes::form, lit, [&](auto) { return (mem = lit_mem(ins.back())).has_value(); }, conv);
+    if (form.empty()) return false;
+    by_op |= form == conv;
 
     auto type = by_op ? x->proj(fs->num_ops, 0)->type() : res->type();
     auto fmt  = is_vinsn(tables.opcodes, id) ? lane_format(type) : Format{};

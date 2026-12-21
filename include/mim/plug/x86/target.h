@@ -45,7 +45,6 @@ public:
     }
     /// An instruction whose memory form is one opcode, as `emit` picks it, and `fcmp`, whose `ucomiss` it prints
     /// itself.
-    bool pools(const App* insn) const final;
     /// The catalog µarch closest to the host's by `cpuid`; `x86-64-v3` for any other x86-64 host.
     std::optional<std::string_view> host_arch() const final;
 

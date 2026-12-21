@@ -461,31 +461,14 @@ void Spiller::walk(size_t b) {
     }
 }
 
+// After `mach.close`, a join is only jumped to, and only by blocks of its function.
 void Spiller::remat_params() {
     auto args = DefMap<DefVec>();
-    auto xs   = DefSet();
-    for (size_t b = 1; b != n_; ++b) {
-        if (ret_cont_.test(b)) continue;
-        auto lam   = block(b).lam;
-        auto n     = lam->num_vars();
-        auto jumps = fe::Vector<const App*>();
-        auto other = false;
-        // After `mach.close`, every jump to a join is the body of one of its users.
-        for (auto user : lam->users()) {
-            auto body = user->isa<Lam>() ? user->as<Lam>()->body()->isa<App>() : nullptr;
-            if (body && body->callee() == lam)
-                jumps.emplace_back(body);
-            else
-                other = true;
-        }
-        if (other || jumps.empty()) continue;
-        for (size_t i = 0; i != n; ++i)
-            if (auto x = lam->var(n, i); member(x)) {
-                xs.emplace(x);
-                for (auto jump : jumps)
-                    args[x].emplace_back(jump->arg(n, i));
-            }
-    }
+    for (size_t p = 0; p != n_; ++p)
+        if (kind(p) == Term::Jump && !ret_cont_.test(target(p)))
+            for_each_param(p, [&](const Def* x, const Def* a) {
+                if (member(x)) args[x].emplace_back(a);
+            });
 
     auto same = [](const App* a, const App* b) {
         return Target::sched_insn(a) == Target::sched_insn(b) && a->arg() == b->arg();
@@ -494,14 +477,14 @@ void Spiller::remat_params() {
     for (bool todo = true; todo;) {
         todo      = false;
         auto fail = [&](const Def* x) { bad.emplace(x), remat_.erase(x), todo = true; };
-        for (auto x : xs) {
+        for (const auto& [x, as] : args) {
             if (bad.contains(x)) continue;
-            for (auto a : args[x]) {
+            for (auto a : as) {
                 if (a == x) continue;
                 const App* app = nullptr;
                 if (is_remat(a) && held(a) && root(a)->proj(2, 1) == a)
                     app = root(a);
-                else if (xs.contains(a) && !bad.contains(a))
+                else if (args.contains(a) && !bad.contains(a))
                     app = fe::lookup(remat_, a);
                 else {
                     fail(x);

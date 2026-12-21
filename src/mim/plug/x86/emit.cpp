@@ -18,6 +18,7 @@
 namespace mim::plug::x86 {
 
 using namespace std::string_literals;
+using mach::FrameLoc;
 using mach::Reg;
 using mach::Src;
 using mach::width;
@@ -152,11 +153,6 @@ private:
     }
     /// Stores @p src, a value of @p type, at @p off bytes above @p base, which is @p aligned to a vector's size.
     void put(Src src, const Def* type, s64 off, bool aligned = true, std::string_view base = "%rsp");
-    void spill(Src src, const Def* type, size_t i) final { put(src, type, slot_off(i)); }
-    void reload(Reg dst, const Def* type, size_t i) final;
-    void load_arg(Reg dst, const Def* type, size_t i) final;
-    void store_arg(Src src, const Def* type, size_t i) final { put(src, type, s64(8 * i), false); }
-    void load_res(Reg dst, const Def* type, size_t i) final { load_from(dst, type, rsp(s64(8 * i)), false); }
     /// The offset of the @p i-th incoming stack argument from the caller's `rsp`, above the pushed registers and the
     /// return address.
     s64 caller_off(size_t i) const { return s64(8 * saved(Target::Gpr).size() + 8 + 8 * i); }
@@ -177,23 +173,29 @@ private:
         if (!realigns()) return f(std::string_view("%rsp"), in_off(i));
         with_caller_rsp(r, [&] { f(name(r, 64), caller_off(i)); });
     }
-    void store_tail_arg(Src src, const Def* type, size_t i) final {
+    /// Runs @p f with the base and offset of @p loc, which an `In` slot of a realigned frame reaches through @p r.
+    void locate(FrameLoc loc, size_t r, auto f) {
+        if (loc.area == FrameLoc::In) return incoming(loc.i, r, f);
+        f(std::string_view("%rsp"), loc.area == FrameLoc::Slot ? slot_off(loc.i) : s64(8 * loc.i));
+    }
+    void store_slot(Src src, const Def* type, FrameLoc loc) final {
         auto rax = encoding(reg::rax);
         auto r   = !src.imm && src.reg == Reg{rax, Target::Gpr} ? encoding(reg::rcx) : rax;
-        incoming(i, r, [&](std::string_view base, s64 off) { put(src, type, off, false, base); });
+        locate(loc, r, [&](std::string_view base, s64 off) { put(src, type, off, loc.area == FrameLoc::Slot, base); });
     }
-    /// Copies memory to memory, since nothing tells which register is free there.
-    void copy_tail_arg(size_t i) final {
-        incoming(i, encoding(reg::rax), [&](std::string_view base, s64 off) {
-            line("pushq {}", rsp(s64(8 * i)));
+    void load_slot(Reg dst, const Def* type, FrameLoc loc) final;
+    void slot_addr(size_t dst, FrameLoc loc) final;
+    /// Copies memory to memory by `pushq`/`popq`, as nothing tells which register is free there.
+    void copy_word(FrameLoc to, FrameLoc from) final {
+        assert(from.area != FrameLoc::In);
+        locate(to, encoding(reg::rax), [&](std::string_view base, s64 off) {
+            locate(from, 0, [&](std::string_view b, s64 o) { line("pushq {}", at(o, b)); });
             line("popq {}", at(off, base));
         });
     }
     /// A realigned frame knows the caller's `rsp` only in a slot.
     bool tail_args() const final { return !realigns(); }
     void load_from(Reg dst, const Def* type, std::string_view src, bool aligned = true);
-    void slot_addr(size_t dst, size_t first) final { line("leaq {}, {}", slot(first), name(dst, 64)); }
-    void arg_addr(size_t dst, size_t i) final;
     void jmp(std::string_view label) final { line("jmp {}", label); }
     void branch_cc(size_t cc, std::string_view label) final { line("j{} {}", cc_subs[cc], label); }
     void branch_if(size_t r, std::string_view label, bool unless) final {
@@ -584,19 +586,21 @@ void Emitter::load_from(Reg dst, const Def* type, std::string_view src, bool ali
         line("movq {}, {}", src, name(dst.num, 64));
 }
 
-void Emitter::reload(Reg dst, const Def* type, size_t i) { load_from(dst, type, slot(i)); }
-
-void Emitter::arg_addr(size_t dst, size_t i) {
-    if (!realigns()) return line("leaq {}, {}", rsp(in_off(i)), name(dst, 64));
+// A realigned frame reaches an `In` slot through the caller's `rsp` in @p dst itself where it is general-purpose.
+void Emitter::slot_addr(size_t dst, FrameLoc loc) {
+    if (loc.area != FrameLoc::In || !realigns())
+        return locate(loc, 0,
+                      [&](std::string_view base, s64 off) { line("leaq {}, {}", at(off, base), name(dst, 64)); });
     caller_rsp(dst);
-    line("leaq {}, {}", at(caller_off(i), name(dst, 64)), name(dst, 64));
+    line("leaq {}, {}", at(caller_off(loc.i), name(dst, 64)), name(dst, 64));
 }
 
-void Emitter::load_arg(Reg dst, const Def* type, size_t i) {
-    auto load = [&](std::string_view base, s64 off) { load_from(dst, type, at(off, base), false); };
-    if (!realigns() || dst.cls != Target::Gpr) return incoming(i, encoding(reg::rax), load);
+void Emitter::load_slot(Reg dst, const Def* type, FrameLoc loc) {
+    auto load
+        = [&](std::string_view base, s64 off) { load_from(dst, type, at(off, base), loc.area == FrameLoc::Slot); };
+    if (loc.area != FrameLoc::In || !realigns() || dst.cls != Target::Gpr) return locate(loc, encoding(reg::rax), load);
     caller_rsp(dst.num);
-    load(name(dst.num, 64), caller_off(i));
+    load(name(dst.num, 64), caller_off(loc.i));
 }
 
 // The return address and the pushed registers count towards the 16-byte alignment of `rsp` at a call.

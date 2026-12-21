@@ -60,6 +60,15 @@ struct Src {
 
 using Moves = fe::Vector<std::pair<Reg, Src>>;
 
+/// An 8-byte stack slot: the @p i-th spill slot (`Slot`), or of the stack slots of a call, which hold the results
+/// beyond the result registers and then the arguments beyond the argument registers, the @p i-th of those that this
+/// function passes in the out() bytes (`Out`) or receives from its caller (`In`).
+struct FrameLoc {
+    enum Area : u8 { Slot, Out, In };
+    Area area;
+    size_t i;
+};
+
 /// A slot that a jump fills with its argument, since the target block only spills that parameter on entry.
 struct Store {
     size_t slot;
@@ -107,30 +116,17 @@ protected:
     virtual size_t saves(const App* /*insn*/) const { return 0; }
     /// The registers that the backend borrows elsewhere, such as in copy_slots() if borrows().
     virtual size_t saves() const { return 0; }
-    /// Stores @p src, a value of @p type, into the spill slot @p i.
-    virtual void spill(Src src, const Def* type, size_t i) = 0;
-    /// Loads the spill slot @p i, a value of @p type, into @p dst.
-    virtual void reload(Reg dst, const Def* type, size_t i) = 0;
-    /// The stack slots of a call hold the results beyond the result registers, then the arguments beyond the argument
-    /// registers; @p i counts from the first.
-    /// Loads the @p i-th incoming stack slot, a value of @p type, into @p dst.
-    virtual void load_arg(Reg dst, const Def* type, size_t i) = 0;
-    /// Stores @p src, a value of @p type, into the @p i-th outgoing stack slot, in the out() bytes.
-    virtual void store_arg(Src src, const Def* type, size_t i) = 0;
-    /// Loads the @p i-th outgoing stack slot, a result of the call that returned last, a value of @p type, into @p dst.
-    virtual void load_res(Reg dst, const Def* type, size_t i) = 0;
-    /// Stores @p src, a value of @p type, into the @p i-th incoming stack slot, for a tail jump or a return.
-    virtual void store_tail_arg(Src src, const Def* type, size_t i) = 0;
-    /// Copies the @p i-th outgoing stack slot into the @p i-th incoming one, for a tail jump or a call that returns to
-    /// this function's caller.
-    virtual void copy_tail_arg(size_t i) = 0;
+    /// Stores @p src, a value of @p type, into @p loc.
+    virtual void store_slot(Src src, const Def* type, FrameLoc loc) = 0;
+    /// Loads @p loc, a value of @p type, into @p dst.
+    virtual void load_slot(Reg dst, const Def* type, FrameLoc loc) = 0;
+    /// Puts the address of @p loc into the general-purpose register @p dst.
+    virtual void slot_addr(size_t dst, FrameLoc loc) = 0;
+    /// Copies the 8 bytes of @p from to @p to, which need no free register.
+    virtual void copy_word(FrameLoc to, FrameLoc from) = 0;
     /// Can a tail jump reach the incoming slots, or must it call and return?
     virtual bool tail_args() const { return true; }
-    /// Puts the address of the slot @p first into the register @p dst.
-    virtual void slot_addr(size_t dst, size_t first) = 0;
-    /// Puts the address of the @p i-th incoming stack slot into the register @p dst.
-    virtual void arg_addr(size_t dst, size_t i) = 0;
-    virtual void jmp(std::string_view label)    = 0;
+    virtual void jmp(std::string_view label) = 0;
     /// Branches to @p label if the condition code @p cc holds.
     virtual void branch_cc(size_t cc, std::string_view label) = 0;
     /// Branches to @p label if the `Bool` in register @p r is set, or with @p unless, if it is clear.

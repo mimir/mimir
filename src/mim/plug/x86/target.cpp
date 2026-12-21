@@ -92,26 +92,4 @@ std::optional<fe::Vector<mach::Target::Piece>> Target::pieces(const Def* type) c
     return eightbytes(type, parts, true);
 }
 
-bool Target::pools(const App* insn) const {
-    auto sched = Axm::isa<mach::sched>(insn) != nullptr;
-    auto axm   = std::get<0>(Axm::get(sched ? sched_insn(insn) : insn->callee()));
-    auto fs    = axm ? facts(axm->base()) : nullptr;
-    if (!fs || fs->num_ops < 2) return false;
-    auto id = axm->base();
-    if (id == Annex::Base<fcmp>) return true;
-
-    const auto& opcodes = tables().opcodes;
-    auto rows           = std::ranges::equal_range(opcodes, id, {}, &mach::Opcodes::base);
-    auto form           = std::ranges::contains(rows, "rm", &mach::Opcodes::form) ? "rm" : "rmx";
-    auto res            = (sched ? insn->proj(2, 1) : insn)->type();
-    auto by_op          = fs->sized_by_op || !(mach::has_vec_width(res) || Idx::isa(res));
-    auto type           = by_op ? insn->arg()->proj(fs->num_ops, 0)->type() : res;
-    if (!mach::has_vec_width(type)) return false;
-    auto fmt  = mach::is_vinsn(opcodes, id) ? mach::lane_format(type) : mach::Format{};
-    auto w    = mach::vec_width(type);
-    auto row  = mach::lookup(opcodes, id, form, fmt);
-    auto name = row ? (*row)[fmt == mach::Format{} ? mach::reg_width_bits(w) : w] : std::string_view();
-    return !name.empty() && !name.contains('+');
-}
-
 } // namespace mim::plug::x86

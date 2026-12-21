@@ -15,6 +15,7 @@
 namespace mim::plug::arm {
 
 using namespace std::string_literals;
+using mach::FrameLoc;
 using mach::Reg;
 using mach::Src;
 using mach::width;
@@ -118,23 +119,25 @@ private:
         if (width(type) > 64) return qmem("ldr", dst.num, off);
         line("ldr {}{}, {}", wide(dst.cls), dst.num, at(off));
     }
-    void spill(Src src, const Def* type, size_t i) final { put(src, type, slot_off(i)); }
-    void store_arg(Src src, const Def* type, size_t i) final { put(src, type, 8 * i); }
-    void load_res(Reg dst, const Def* type, size_t i) final { get(dst, type, 8 * i); }
-    void reload(Reg dst, const Def* type, size_t i) final { get(dst, type, slot_off(i)); }
-    /// Above the frame and the frame record are the arguments in 8-byte slots (AAPCS64, not Apple's).
-    size_t in_off(size_t i) const { return frame_size() + (calls() ? 16 : 0) + 8 * i; }
-    void store_tail_arg(Src src, const Def* type, size_t i) final { put(src, type, in_off(i)); }
-    void copy_tail_arg(size_t i) final {
-        line("ldr x{}, {}", Scratch, at(8 * i));
-        line("str x{}, {}", Scratch, at(in_off(i)));
+    /// The offset of @p loc above `sp`; above the frame and the frame record are the `In` slots (AAPCS64, not
+    /// Apple's).
+    size_t off(FrameLoc loc) const {
+        switch (loc.area) {
+            case FrameLoc::Slot: return slot_off(loc.i);
+            case FrameLoc::Out: return 8 * loc.i;
+            case FrameLoc::In: return frame_size() + (calls() ? 16 : 0) + 8 * loc.i;
+        }
+        std::unreachable();
     }
-    void load_arg(Reg dst, const Def* type, size_t i) final { get(dst, type, in_off(i)); }
-    void slot_addr(size_t dst, size_t first) final;
-    void arg_addr(size_t dst, size_t i) final {
-        auto off = in_off(i);
-        if (off < 4096) return line("add x{}, sp, #{}", dst, off);
-        mov_int(dst, off);
+    void store_slot(Src src, const Def* type, FrameLoc loc) final { put(src, type, off(loc)); }
+    void load_slot(Reg dst, const Def* type, FrameLoc loc) final { get(dst, type, off(loc)); }
+    void copy_word(FrameLoc to, FrameLoc from) final {
+        line("ldr x{}, {}", Scratch, at(off(from)));
+        line("str x{}, {}", Scratch, at(off(to)));
+    }
+    void slot_addr(size_t dst, FrameLoc loc) final {
+        if (auto o = off(loc); o < 4096) return line("add x{}, sp, #{}", dst, o);
+        mov_int(dst, off(loc));
         line("add x{}, sp, x{}", dst, dst);
     }
     void prologue(std::ostream& os) final;
@@ -431,13 +434,6 @@ void Emitter::qmem(std::string_view op, size_t r, size_t off) {
     if (off < 256) return line("{}ur q{}, [sp, #{}]", op.substr(0, 2), r, off);
     line("add x{}, sp, #{}", Scratch2, off);
     line("{} q{}, [x{}]", op, r, Scratch2);
-}
-
-void Emitter::slot_addr(size_t dst, size_t first) {
-    auto off = slot_off(first);
-    if (off <= 4095) return line("add x{}, sp, #{}", dst, off);
-    mov_int(Scratch2, off);
-    line("add x{}, sp, x{}", dst, Scratch2);
 }
 
 fe::Vector<Reg> Emitter::saved_regs() const {

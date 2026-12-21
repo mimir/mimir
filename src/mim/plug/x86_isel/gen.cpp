@@ -85,16 +85,10 @@ std::optional<size_t> Gen::tied(const App* insn) const {
 
 flags_t Gen::tie(const App* insn) const { return x86::is_rm_form(insn) ? x86::op(insn) : mach::Gen::tie(insn); }
 
-/// An instruction whose memory form is one opcode takes a literal last operand from the pool, as `emit`'s `lit_mem`;
-/// so does `fcmp`, whose `ucomiss` `emit` prints itself.
-bool Gen::pools(const App* insn) const {
-    auto base = insn->axm()->base();
-    auto x    = insn->arg();
-    auto t    = x->proj(x->num_projs(), x->num_projs() - 1)->type();
-    for (auto form : {"rm", "rmx"})
-        if (auto names = opcodes(base, form, width(t), format(base, t)); !names.empty())
-            return !names.contains('+') || base == Annex::Base<x86::fcmp>;
-    return false;
+/// A memory form of one opcode takes a literal last operand from the pool, as `emit`'s `lit_mem`; so does `fcmp`'s,
+/// whose `ucomiss` `emit` prints itself.
+bool Gen::reads_pool(flags_t base, std::string_view names) const {
+    return !names.contains('+') || base == Annex::Base<x86::fcmp>;
 }
 
 mach::Gen::Catalog Gen::catalog() const {

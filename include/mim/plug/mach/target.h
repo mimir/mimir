@@ -132,6 +132,12 @@ inline u64 vec_width(const Def* type) {
 /// Does @p type have a vec_width(): `math.F pe`, `«n; math.F pe»`, a vector of integers, or a `mach.Pred w n`?
 inline bool has_vec_width(const Def* type) { return isa_pred(type) || is_flanes(type) || is_ilanes(type); }
 
+/// Does the opcode of an instruction with the Facts @p fs and a result of type @p res take the width and format of an
+/// operand, as the result has none or `facts.sized_by_op` says so?
+inline bool sized_by_op(const Facts* fs, const Def* res) {
+    return (fs && fs->sized_by_op) || !(has_vec_width(res) || Idx::isa(res));
+}
+
 /// The bits of the register that holds a value of @p type; a spill slot is as wide as its value.
 inline u64 width(const Def* type) {
     if (has_vec_width(type)) return vec_width(type);
@@ -410,7 +416,18 @@ public:
         return holds(lit) && load_lit(lit)->as<App>()->callee() == f;
     }
     /// Does emit read a literal last operand of @p insn, an instruction or its `sched`, from the constant pool?
-    virtual bool pools(const App* /*insn*/) const { return false; }
+    bool pools(const App* insn) const {
+        auto axm = std::get<0>(Axm::get(Axm::isa<mach::sched>(insn) ? sched_insn(insn) : insn->callee()));
+        auto fs  = axm ? facts(axm->base()) : nullptr;
+        if (!fs || fs->num_ops < 2) return false;
+        auto type = insn->arg()->proj(fs->num_ops, fs->num_ops - 1)->type();
+        if (!has_vec_width(type)) return false;
+        auto rows = std::ranges::equal_range(tables_.opcodes, axm->base(), {}, &Opcodes::base);
+        auto fmt  = is_vinsn(tables_.opcodes, axm->base()) ? lane_format(type) : Format{};
+        auto w    = vec_width(type);
+        auto col  = column(fmt, fmt == Format{} ? reg_width_bits(w) : w);
+        return std::ranges::any_of(rows, [&](const Opcodes& r) { return r.format == fmt && (r.pools >> col & 1); });
+    }
     /// Does the Target compare vectors of floats into a `mach.Pred` and select `mach.pzip`, `mach.pmap`, and
     /// `mach.pbits`?
     virtual bool has_preds() const { return false; }

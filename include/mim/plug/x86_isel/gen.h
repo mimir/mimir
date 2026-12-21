@@ -15,7 +15,7 @@ public:
     bool is_reg(u8 reg, std::string_view llvm) const final;
     const mach::Opcode* twin(const mach::Opcode& op) const final;
     flags_t tie(const App* insn) const final;
-    bool pools(const App* insn) const final;
+    bool reads_pool(flags_t base, std::string_view names) const final;
 };
 
 } // namespace mim::plug::x86_isel

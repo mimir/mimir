@@ -86,8 +86,19 @@ public:
     }
     /// The axiom base whose tie Target::untied decides for the two-address instruction @p insn.
     virtual flags_t tie(const App* insn) const { return insn->axm()->base(); }
-    /// Does the backend's emit read a literal last operand of @p insn from its constant pool?
-    virtual bool pools(const App* /*insn*/) const { return false; }
+    /// Does the backend's emit read a literal last operand from its constant pool where @p base takes the opcodes
+    /// @p names in the form `rm` or `rmx`?
+    virtual bool reads_pool(flags_t /*base*/, std::string_view /*names*/) const { return false; }
+    /// Does the backend's emit read a literal last operand of @p insn from its constant pool (reads_pool)?
+    bool pools(const App* insn) const {
+        auto base = insn->axm()->base();
+        auto x    = insn->arg();
+        auto t    = x->proj(x->num_projs(), x->num_projs() - 1)->type();
+        for (auto form : {"rm", "rmx"})
+            if (auto names = opcodes(base, form, width(t), format(base, t)); !names.empty())
+                return reads_pool(base, names);
+        return false;
+    }
     /// What the backend's `.mim` states about the instruction with the axiom base @p base, if anything.
     const Facts* facts(flags_t base) const { return mach::lookup(facts_, base); }
     /// The catalog of LLVM's opcodes that `scripts/td2cpp.py` writes for the backend, which the table `opcodes` names.
