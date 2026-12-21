@@ -237,12 +237,11 @@ axm (shl, shr, sar): {s: Nat} → «2; Idx s» → Idx (gpr s);
 ///
 /// ### Conversions
 ///
-/// `movzx`, `movsx`, and truncation to the low bits of the register; they fold a literal.
+/// `movzx` and `movsx` fold a literal.
 /// The extensions take their source size explicitly, since a folded load (`x86.rm1`) leaves no operand to infer it from.
 ///
 axm movzx: [s: Nat] → [d: Nat] → Idx s → Idx d, normalize_movzx;
 axm movsx: [s: Nat] → [d: Nat] → Idx s → Idx d, normalize_movsx;
-axm trunc: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_trunc;
 ///
 /// `zero x` is `x` with the bits of its register above `s` cleared, as `mach.zext` expects.
 ///
@@ -442,9 +441,7 @@ axm fsel: {pe: «2; Nat»} → [Bool, math.F pe, math.F pe] → math.F (mach.fpe
 /// The instances of `x86_isel` name the sizes; only `i32` and `i64` are supported.
 ///
 axm i2f: [s: Nat] → [pe: «2; Nat»] → Idx s → math.F (mach.fpe pe);
-axm u2f: [s: Nat] → [pe: «2; Nat»] → Idx s → math.F (mach.fpe pe);
 axm f2i: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx (mach.fok pe s);
-axm f2u: [pe: «2; Nat»] → [s: Nat] → math.F pe → Idx (mach.fok pe s);
 axm f2f: [spe: «2; Nat»] → [dpe: «2; Nat»] → math.F spe → math.F (mach.fpe dpe);
 ///
 /// ## Integer Vector Instructions

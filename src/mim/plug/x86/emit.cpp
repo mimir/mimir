@@ -131,17 +131,12 @@ private:
         return w == 64 ? pool({0x7fff'ffff'ffff'ffff, 0x7fff'ffff'ffff'ffff})
                        : pool({0x7fff'ffff'7fff'ffff, 0x7fff'ffff'7fff'ffff});
     }
-    /// The `f64` 2^32, which turns a signed `i32` into an unsigned one.
-    std::string two32() { return pool({std::bit_cast<u64>(4294967296.0), 0}); }
     /// A fresh label for an instruction's own fixup.
     std::string local(std::string_view what) {
         return std::format("{}{}.{}{}", target().local_prefix(), fun()->unique_name(), what, sel_++);
     }
     /// `ucomiss src, a` in the form @p form and the `setcc` of the `x86.fcmp` subtag @p sub into @p dst.
     void ucomi(size_t sub, u64 w, std::string_view form, Operand src, size_t a, size_t dst);
-    /// The `x86.fsqrt` or conversion @p id in the form @p form of the operand @p src, @p ws bits wide, into the result
-    /// @p res.
-    void unary(flags_t id, std::string_view form, Operand src, u64 ws, const Def* res);
     void insn(const Def* res, const Def* f, const Def* x);
 
     void step(const App*) final;
@@ -491,15 +486,6 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto src    = Lit::isa(b) ? std::format("{}({})", imm(b, w).substr(1), ra)
                                   : std::format("({},{})", ra, name(use_reg(b), 64));
         print(opcode(id, "rm", w), {def_reg(res), src});
-    } else if (id == Annex::Base<trunc>) {
-        auto w            = width(res->type());
-        auto rs           = use_reg(x);
-        auto rd           = def_reg(res);
-        auto n            = *Idx::isa_lit(res->type());
-        auto full         = 1_n << w;
-        auto [copy, mask] = opcodes<2>(id, "rr", w);
-        if (rs != rd) print(*copy, {rd, rs});
-        if (fe::has_single_bit(n) && n != full) print(*mask, {rd, rd, std::format("${}", n - 1)});
     } else if (id == Annex::Base<fabs>) {
         auto t   = res->type();
         auto dst = def_reg(res);
@@ -521,27 +507,10 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         print(*jcc, {l, "e"s});
         print(*movap, {dst, use_reg(b)});
         label_here(l);
-    } else if (id == Annex::Base<u2f>) {
-        auto ws = width(x->type());
-        auto wr = width(res->type());
-        if (ws == 64) f->blame("{} backend: `x86.u2f` from `i64` is not supported yet", backend()).bail();
-        auto [cvt, test_, jcc, add, narrow] = opcodes<5>(id, "rr32", ws);
-        auto src                            = use_reg(x);
-        auto dst                            = def_reg(res);
-        auto l                              = local("u2f");
-        // Exact in `f64`, so an `f32` result rounds only once.
-        print(*cvt, {dst, src});
-        print(*test_, {src, src});
-        print(*jcc, {l, "ns"s});
-        print(*add, {dst, dst, two32()});
-        label_here(l);
-        if (wr == 32) print(*narrow, {dst, dst});
     } else if (id == Annex::Base<div> || id == Annex::Base<idiv>) {
         divide();
     } else if (id == Annex::Base<movzx> || id == Annex::Base<movsx>) {
         extend();
-    } else if (id == Annex::Base<f2u>) {
-        unary(id, "rr", use_reg(x), width(x->type()), res);
     } else if (!print_insn(res, f, x)) {
         f->blame("{} backend: cannot emit `{}`", backend(), axm).bail();
     }
@@ -559,20 +528,6 @@ void Emitter::ucomi(size_t sub, u64 w, std::string_view form, Operand src, size_
     line("jnp {}", l);
     movl(*unordered);
     label_here(l);
-}
-
-void Emitter::unary(flags_t id, std::string_view form, Operand src, u64 ws, const Def* res) {
-    auto wr  = width(res->type());
-    auto dst = def_reg(res);
-    if (id == Annex::Base<movsx>)
-        return print(opcode(id, std::format("{}{}", form, wide(wr)), ws), {dst, std::move(src)});
-    if (id == Annex::Base<fsqrt>) return print(opcode(id, form, res->type()), {dst, std::move(src)});
-    if (id == Annex::Base<f2u> && wr == 64)
-        res->blame("{} backend: `x86.f2u` to `i64` is not supported yet", backend()).bail();
-    if (id != Annex::Base<f2u>) return print(opcode(id, std::format("{}{}", form, wr), ws), {dst, std::move(src)});
-    auto [cvt, zext] = opcodes<2>(id, std::format("{}{}", form, wr), ws);
-    print(*cvt, {dst, std::move(src)});
-    print(*zext, {dst, dst});
 }
 
 void Emitter::step(const App* app) {
@@ -600,7 +555,12 @@ void Emitter::step(const App* app) {
     if (Axm::isa<rm1>(app)) {
         auto [_, p] = app->args<2>();
         auto f      = app->callee()->as<App>()->arg();
-        return unary(x86::op(app), "rm", addr(p), width(f->type()->as<Pi>()->dom()), app->proj(2, 1));
+        auto id     = x86::op(app);
+        auto res    = app->proj(2, 1);
+        auto ws     = width(f->type()->as<Pi>()->dom());
+        auto wr     = id == Annex::Base<movsx> ? wide(width(res->type())) : width(res->type());
+        if (id == Annex::Base<fsqrt>) return print(opcode(id, "rm", res->type()), {def_reg(res), addr(p)});
+        return print(opcode(id, std::format("rm{}", wr), ws), {def_reg(res), addr(p)});
     }
 
     if (auto op = Axm::isa<mr>(app)) {

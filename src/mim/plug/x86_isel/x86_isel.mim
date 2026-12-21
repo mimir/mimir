@@ -99,7 +99,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// Which register holds which operand or result is no fact of an LLVM opcode, so `operands`, `results`, and `clobbers` stay explicit.
 /// The forms of a binary instruction are `rr`, `ri`, `rm`, `mr`, and `mi`, with `m` for a memory and `i` for an immediate operand; a unary one has `rr` and `rm`.
 /// A conversion indexes `ops` by its source and appends the width of its destination to the form; one to a register no wider is a copy.
-/// `ri64` is `mov` of an immediate that does not fit 32 bits, `rem` `trunc` to a size that is no power of two.
+/// `ri64` is `mov` of an immediate that does not fit 32 bits.
 /// x86 has no 8-bit `imul` and `cmov`; the other 8- and 16-bit instructions that ignore the upper bits write 32, see `wide` in `x86.emit`.
 ///
 pub mod facts
@@ -175,8 +175,6 @@ pub mod facts
         (x86.movsx, "rm32", ("MOVSX32rm8", "MOVSX32rm16", "",            "")),
         (x86.movsx, "rm64", ("MOVSX64rm8", "MOVSX64rm16", "MOVSX64rm32", "")),
         (x86.zero, "rr", ("MOVZX32rr8", "MOVZX32rr16", "MOV32rr", "MOV64rr")),
-        (x86.trunc, "rr", ("MOV64rr+AND32ri", "MOV64rr+AND32ri", "MOV64rr+AND32ri", "MOV64rr+AND64ri32")),
-        (x86.trunc, "rem", ("MOVZX32rr8+XOR32rr+MOV32ri+DIV32r+MOV64rr", "MOVZX32rr16+XOR32rr+MOV32ri+DIV32r+MOV64rr", "MOV32rr+XOR32rr+MOV32ri+DIV32r+MOV64rr", "MOV64rr+XOR32rr+MOV64ri32+DIV64r+MOV64rr")),
         (x86.mov,  "ri",   ("MOV32ri", "MOV32ri", "MOV32ri", "MOV64ri32")),
         (x86.mov,  "ri64", ("",        "",        "",        "MOV64ri")),
         (x86.lea,  "rm", ("", "", "", "LEA64r")),
@@ -197,14 +195,10 @@ pub mod facts
         (x86.i2f, "rr64", ("", "", "CVTSI2SDrr", "CVTSI642SDrr")),
         (x86.i2f, "rm32", ("", "", "CVTSI2SSrm", "CVTSI642SSrm")),
         (x86.i2f, "rm64", ("", "", "CVTSI2SDrm", "CVTSI642SDrm")),
-        (x86.u2f, "rr32", ("", "", "CVTSI2SDrr+TEST32rr+JCC_1+ADDSDrm+CVTSD2SSrr", "")),
-        (x86.u2f, "rr64", ("", "", "CVTSI2SDrr+TEST32rr+JCC_1+ADDSDrm", "")),
         (x86.f2i, "rr32", ("", "", "CVTTSS2SIrr", "CVTTSD2SIrr")),
         (x86.f2i, "rr64", ("", "", "CVTTSS2SI64rr", "CVTTSD2SI64rr")),
         (x86.f2i, "rm32", ("", "", "CVTTSS2SIrm", "CVTTSD2SIrm")),
         (x86.f2i, "rm64", ("", "", "CVTTSS2SI64rm", "CVTTSD2SI64rm")),
-        (x86.f2u, "rr32", ("", "", "CVTTSS2SI64rr+MOV32rr", "CVTTSD2SI64rr+MOV32rr")),
-        (x86.f2u, "rm32", ("", "", "CVTTSS2SI64rm+MOV32rr", "CVTTSD2SI64rm+MOV32rr")),
         (x86.f2f, "rr32", ("", "", "",           "CVTSD2SSrr")),
         (x86.f2f, "rr64", ("", "", "CVTSS2SDrr", "")),
         (x86.f2f, "rm32", ("", "", "",           "CVTSD2SSrm")),
@@ -521,8 +515,7 @@ lam rank (s: Nat): Nat = (((1, 2)#(core.ncmp.e (s, i16)), 3)#(core.ncmp.e (s, i3
 lam narrows (s d: Nat): Bool = core.bit2.and 0 (core.ncmp.ne (s, d), core.ncmp.le (rank d, rank s));
 lam widens (s d: Nat): Bool = core.ncmp.l (rank s, rank d);
 rule truncv {s: Nat} {d: Nat} (m: Nat, x: Idx s): core.conv.u m d x when core.bit2.and 0 (narrows (s, d), x86.is_gpr d) => mach.view (Idx d) x;
-rule trunc {s: Nat} {d: Nat} (m: Nat, x: Idx s): core.conv.u m d x when core.bit2.and 0 (narrows (s, d), core.bit2.nor 0 (core.ncmp.e (d, i1), x86.is_gpr d)) => x86.trunc d x;
-rule trunc1 {s: Nat} (m: Nat, x: Idx s): core.conv.u m i1 x when narrows (s, i1) => zx (x86.trunc i1 x);
+rule trunc1 {s: Nat} (m: Nat, x: Idx s): core.conv.u m i1 x when narrows (s, i1) => zx (mach.view Bool (x86.and (mach.view I32 x, 1I32)));
 rule zext  {s: Nat} {d: Nat} (x: Idx s): core.conv.u 0 d x when widens  (s, d) => mach.zext d (zx x);
 rule sext  {s: Nat} {d: Nat} (x: Idx s): core.conv.s 0 d x when core.bit2.and 0 (widens (s, d), core.ncmp.ne (s, i1)) => x86.movsx s d x;
 rule bsext8  (x: Bool): core.conv.s 0 i8  x => x86.sub (x86.mov 0I8,  mach.zext i8  (zx x));
@@ -1100,14 +1093,14 @@ anx let imasks = (kicmps 4, kicmps 8, kicmps 16, kicmps 32, kicmps 64, kplogics 
 ///
 /// The integer size is a family parameter, since neither side determines it.
 /// A float of the same format converts to itself, so `f2f` only has the two mixed pairs.
-/// `u2f` and `f2u` have only the `i32` form: not every `u64` is an exact `f64`; `u2f` reads its operand twice, so it folds no load.
+/// An unsigned `i32` converts as a zero-extended `i64`, and a float to an unsigned `i32` through an `i64`, as LLVM does.
 /// A float's bits move to and from a general-purpose register as lane 0 of a vector; 64-bit lanes form one from 256 bits on.
 /// `u2f64` converts a `u64` with its top bit set at half its value, with the lowest bit kept sticky so that it rounds once, and doubles the result; `f2u64` converts a value from 2^63 on less 2^63 and sets the top bit, as LLVM does without AVX-512.
 ///
 rule s2f (s: Nat) {pe: «2; Nat»} (x: Idx s):             math.conv.s2f pe x  => x86.i2f s pe x;
-rule u2f (s: Nat) {pe: «2; Nat»} (x: Idx s):             math.conv.u2f pe x  => x86.u2f s pe x;
+rule u2f {pe: «2; Nat»} (x: I32):                         math.conv.u2f pe x  => x86.i2f i64 pe (mach.zext i64 (zx x));
 rule f2s (s: Nat) {pe: «2; Nat»} (x: math.F pe):         math.conv.f2s s x   => x86.f2i pe s x;
-rule f2u (s: Nat) {pe: «2; Nat»} (x: math.F pe):         math.conv.f2u s x   => x86.f2u pe s x;
+rule f2u {pe: «2; Nat»} (x: math.F pe):                   math.conv.f2u i32 x => mach.view I32 (x86.f2i pe i64 x);
 rule f2f (spe: «2; Nat», dpe: «2; Nat») (x: math.F spe): math.conv.f2f dpe x => x86.f2f spe dpe x;
 rule fbits (pe: «2; Nat», s: Nat) (x: math.F pe): core.bitcast (Idx s) x    => mach.view (Idx s) (x86.vlane0 (mach.view «4; Idx s» x));
 rule bitsf (pe: «2; Nat», s: Nat) (x: Idx s):     core.bitcast (math.F pe) x => mach.view (math.F pe) (x86.vmovd 4 x);
@@ -1125,15 +1118,15 @@ rule f2u64 (pe: «2; Nat», two63: math.F pe) (x: math.F pe): math.conv.f2u i64 
     x86.cmovcc.ne (x86.test (big, big), lo, hi);
 rule s2f_rm (s: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):         let (mm, v) = mach.load (Idx s) (m, p);      (mm, math.conv.s2f pe  v) => x86.rm1 (x86.i2f s    pe) (m, addr p);
 rule f2s_rm (s: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):         let (mm, v) = mach.load (math.F pe) (m, p);  (mm, math.conv.f2s s   v) => x86.rm1 (x86.f2i pe    s) (m, addr p);
-rule f2u_rm (s: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):         let (mm, v) = mach.load (math.F pe) (m, p);  (mm, math.conv.f2u s   v) => x86.rm1 (x86.f2u pe    s) (m, addr p);
+rule f2u_rm {pe: «2; Nat»} (m: mem.M 0, p: I64):                   let (mm, v) = mach.load (math.F pe) (m, p);  (mm, math.conv.f2u i32 v) => let (mm, v) = x86.rm1 (x86.f2i pe i64) (m, addr p); (mm, mach.view I32 v);
 rule f2f_rm (spe: «2; Nat», dpe: «2; Nat») (m: mem.M 0, p: I64):  let (mm, v) = mach.load (math.F spe) (m, p); (mm, math.conv.f2f dpe v) => x86.rm1 (x86.f2f spe dpe) (m, addr p);
 anx let fconversions = (
-    s2f i32, s2f i64, u2f i32, u2f64,
-    f2s i32, f2s i64, f2u i32, f2u64 (math.f32, 9223372036854775808.0:math.F32), f2u64 (math.f64, 9223372036854775808.0:math.F64),
+    s2f i32, s2f i64, u2f, u2f64,
+    f2s i32, f2s i64, f2u, f2u64 (math.f32, 9223372036854775808.0:math.F32), f2u64 (math.f64, 9223372036854775808.0:math.F64),
     f2f (math.f32, math.f64), f2f (math.f64, math.f32),
     fbits (math.f32, i32), fbits (math.f64, i64), bitsf (math.f32, i32), bitsf (math.f64, i64),
     s2f_rm i32, s2f_rm i64,
-    f2s_rm i32, f2s_rm i64, f2u_rm i32,
+    f2s_rm i32, f2s_rm i64, f2u_rm,
     f2f_rm (math.f32, math.f64), f2f_rm (math.f64, math.f32));
 ///
 /// ### Loads and Stores

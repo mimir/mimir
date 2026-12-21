@@ -8,7 +8,6 @@ namespace mim::plug::x86 {
 
 const Def* normalize_movzx(const Def* type, const Def*, const Def* x) { return mach::fold_ext(type, x, false); }
 const Def* normalize_movsx(const Def* type, const Def*, const Def* x) { return mach::fold_ext(type, x, true); }
-const Def* normalize_trunc(const Def* type, const Def*, const Def* x) { return mach::fold_ext(type, x, false); }
 
 const Def* normalize_absolute(const Def* type, const Def* callee, const Def* x) {
     auto& w = type->world();

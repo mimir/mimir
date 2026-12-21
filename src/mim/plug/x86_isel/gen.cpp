@@ -81,17 +81,8 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         if (id == Annex::Base<x86::fsqrt>) return opcode_cost(names(id, "rm", wd, format(id, res_t)), arch);
         return opcode_cost(names(id, std::format("rm{}", id == Annex::Base<x86::movsx> ? wide(wd) : wd), ws), arch);
     }
-    if (base == Annex::Base<x86::trunc>) {
-        auto w = width(insn->type());
-        auto n = *Idx::isa_lit(insn->type());
-        if (!fe::has_single_bit(n)) return of("rem", width(insn->arg()->type()));
-        // The copy is isel's to count; the mask is the opcode after it.
-        auto seq = names(base, "rr", w);
-        return n == 1_n << w ? 0 : opcode_cost(seq.substr(seq.find('+') + 1), arch);
-    }
     if (base == Annex::Base<x86::movzx> || base == Annex::Base<x86::movsx> || base == Annex::Base<x86::i2f>
-        || base == Annex::Base<x86::u2f> || base == Annex::Base<x86::f2i> || base == Annex::Base<x86::f2u>
-        || base == Annex::Base<x86::f2f>) {
+        || base == Annex::Base<x86::f2i> || base == Annex::Base<x86::f2f>) {
         auto ws = width(insn->arg()->type());
         auto wd = res_w;
         if (ws >= wd && (base == Annex::Base<x86::movzx> || base == Annex::Base<x86::movsx>))

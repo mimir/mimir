@@ -535,8 +535,12 @@ public:
     }
     /// Is @p def a `zext d v` or `view T v`, which reads `v`'s register?
     static bool is_view(const Def* def) { return Axm::isa<zext>(def) || Axm::isa<view>(def); }
-    /// The `v` of a view of `v`, otherwise @p def.
-    static const Def* unview(const Def* def) { return is_view(def) ? def->as<App>()->arg() : def; }
+    /// The `v` under the views of `v`, such as `view T (zext d v)`, otherwise @p def.
+    static const Def* unview(const Def* def) {
+        while (is_view(def))
+            def = def->as<App>()->arg();
+        return def;
+    }
     /// The `v` of `in r v`, a view of `v`, or a view of `in r v`, otherwise @p def.
     static const Def* strip(const Def* def) {
         def = unview(def);
