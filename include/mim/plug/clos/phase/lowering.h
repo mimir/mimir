@@ -71,7 +71,7 @@ private:
         if (!isa_closure_type(sigma)) return RWPhase::rewrite_mut_Sigma(sigma);
         auto& w    = new_world();
         auto arg_t = Pi::isa_cn(sigma->op(0))->dom(2, 1);
-        return map(sigma, w.sigma({w.cn(lifted_dom(sorted_fvs(arg_t), arg_t)), void_ptr()}));
+        return map(sigma, w.sigma({w.cn(lifted_dom(fvana_.sorted_free_vars(arg_t), arg_t)), void_ptr()}));
     }
 
     const Def* rewrite_imm_Tuple(const Tuple* tuple) final {
@@ -135,14 +135,6 @@ private:
     }
 
     const Def* void_ptr() { return new_world().call<mem::Ptr0>(new_world().type_i8()); }
-
-    DefVec sorted_fvs(const Def* type) {
-        auto fvset = fvana_.free_vars(type);
-        auto fvs   = DefVec{fvset.begin(), fvset.end()};
-        // TODO: syntax-driven order; procedure and closure type only agree on GID order for at most one lifted var.
-        std::ranges::sort(fvs, GIDLt<const Def*>());
-        return fvs;
-    }
 
     /// Does a closure with argument type @p arg_t never return, i.e. lack a return continuation?
     static bool is_noreturn(const Def* arg_t) {
