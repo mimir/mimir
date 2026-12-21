@@ -1,0 +1,15 @@
+plugin tensor;
+plugin core;
+plugin math;
+plugin attr;
+
+use tensor;
+
+let F32  = math.F32;
+let fast = math.mode.fast;
+let Ring = (F32, 0:F32, math.arith.add fast, math.arith.mul fast);
+
+/// A matrix product whose first two extents the caller picks at run time.
+/// A dynamic third extent does not reach the `ll` backend yet.
+extern fun mm {m k: Nat} (a: Tensor 2 (m, k) F32, b: Tensor 2 (k, 8) F32): Tensor 2 (m, 8) F32 =
+    return (product_2d Ring (a, b));

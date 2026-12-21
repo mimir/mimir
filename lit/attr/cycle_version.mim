@@ -1,0 +1,74 @@
+// RUN: %mim -p opt %s -X ll:o=%t.base.ll
+// RUN: clang %t.base.ll -o %t.base -Wno-override-module
+// RUN: %mim -p opt %s -X ll:o=%t.gen.ll -X attr:prof-gen=branches
+// RUN: clang %t.gen.ll %libdir/mim/rt/attr_rt.ll -o %t.gen -Wno-override-module
+
+// One training run: the round count is always 4, so `kernel` gets one clone.
+// RUN: rm -f %t.one
+// RUN: MIM_PROF=%t.one %t.gen; test $? -eq 31
+// RUN: %mim -p opt %s -X ll:o=%t.one.ll -X attr:prof-use=%t.one -VV 2>&1 | %FileCheck %s --check-prefix=ONE
+// RUN: clang %t.one.ll -o %t.one.bin -Wno-override-module
+
+// Two training runs into one profile: 4 and 5 rounds, so `kernel` gets a clone for each.
+// RUN: rm -f %t.two
+// RUN: MIM_PROF=%t.two %t.gen; test $? -eq 31
+// RUN: MIM_PROF=%t.two %t.gen a; test $? -eq 28
+// RUN: %FileCheck %s --check-prefix=PROF < %t.two
+// RUN: %mim -p opt %s -X ll:o=%t.two.ll -X attr:prof-use=%t.two -VV 2>&1 | %FileCheck %s --check-prefix=TWO
+// RUN: clang %t.two.ll -o %t.two.bin -Wno-override-module
+
+// A stricter threshold leaves a 50:50 split alone.
+// RUN: %mim -p opt %s -X ll:o=%t.none.ll -X attr:prof-use=%t.two -X attr:spec-min=101 -VV 2>&1 | %FileCheck %s --check-prefix=NONE
+
+// Every build agrees on trained and untrained inputs alike.
+// RUN: %t.base; test $? -eq 31
+// RUN: %t.one.bin; test $? -eq 31
+// RUN: %t.two.bin; test $? -eq 31
+// RUN: %t.base a; test $? -eq 28
+// RUN: %t.one.bin a; test $? -eq 28
+// RUN: %t.two.bin a; test $? -eq 28
+// RUN: %t.base a b c d; test $? -eq 19
+// RUN: %t.one.bin a b c d; test $? -eq 19
+// RUN: %t.two.bin a b c d; test $? -eq 19
+
+plugin core;
+plugin affine;
+plugin ll;
+plugin mem;
+plugin attr;
+
+use core.ops.u.w;
+
+/// `n` rounds of mixing.
+extern con kernel (m: mem.M 0, n x: I32, return: Cn [mem.M 0, I32]) =
+    affine.For round done (0I32, n, 1I32, x)
+    where
+        con round (i acc: I32, continue: Cn I32) =
+            continue (core.bit2.xor 0 (acc, i) * 31I32 + x);
+        con done (acc: I32) = return (m, acc);
+    end;
+
+/// 100 calls with `argc + 3` rounds each.
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
+    loop (m, 0I32, argc)
+    where
+        con loop (m: mem.M 0, i acc: I32) =
+            (exit, call)#(core.icmp.ul (i, 100I32)) ()
+            where
+                con call () =
+                    kernel (m, argc + 3I32, acc + i, next)
+                    where
+                        con next (m: mem.M 0, r: I32) = loop (m, i + 1I32, r);
+                    end;
+                con exit () = return (m, core.bit2.and 0 (acc, 127I32));
+            end;
+    end;
+
+// ONE-COUNT-1: profile: cloned `kernel
+
+// The loop of `kernel` ran 400 rounds for `n = 4` and 500 for `n = 5`.
+// PROF: r {{[0-9]+}} {{[0-9]+}} 1 900 4 5 5 500 4 400
+
+// TWO-COUNT-2: profile: cloned `kernel
+
+// NONE-NOT: profile: cloned

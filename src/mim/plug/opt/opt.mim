@@ -35,6 +35,9 @@ extern lam _default_compile (): compile.Phase =
         );
 
     compile.phases ff (
+        compile.named "attr.early",
+        compile.named "attr.version",
+        compile.named "attr.values",
         optimize,
         // regex
         compile.named "regex.lower_regex",
@@ -65,6 +68,10 @@ extern lam _default_compile (): compile.Phase =
         compile.named "affine.lower_index",
         compile.named "cps.conv",
         compile.named "affine.lower_for",
+
+        // attr: every branch is explicit from here on
+        compile.named "attr.profile",
+        compile.named "attr.version",
 
         // clos conv
         // clos expects CPS, so it must run after cps.conv.
@@ -108,6 +115,8 @@ extern lam _default_compile (): compile.Phase =
         compile.named "refly.remove_dbg_repl",
         compile.named "gpu.check_addr_spaces_repl",
 
+        compile.named "attr.lower",
+
         // llvm
         compile.named "ll.emit",
         compile.named "nvptx.emit",
@@ -115,6 +124,7 @@ extern lam _default_compile (): compile.Phase =
         let native_prologue =
             compile.phases ff (
                 compile.named "ll.drop_hints",
+                compile.named "attr.drop",
                 compile.named "mach.libcall",
                 mem.add_mem,
                 core.legalize_dyn_idx,

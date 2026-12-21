@@ -1,0 +1,54 @@
+// RUN: %mim -p opt %s -X ll:o=- -X attr:prof-gen | %FileCheck %s --check-prefix=GEN
+// RUN: echo "mimprof 1" > %t.prof
+// RUN: echo "t 580800216 4294967295 95 0 1 1 4" >> %t.prof
+// RUN: echo "t 580800216 4294967295 5 0 1 1 9" >> %t.prof
+// RUN: %mim -p opt %s -o - -X ll:o=%t.ll -X attr:prof-use=%t.prof | %FileCheck %s --check-prefix=USE
+// RUN: echo "mimprof 1" > %t.two
+// RUN: echo "t 580800216 4294967295 60 0 1 1 4" >> %t.two
+// RUN: echo "t 580800216 4294967295 40 0 1 1 9" >> %t.two
+// RUN: %mim -p opt %s -o - -X ll:o=%t.ll -X attr:prof-use=%t.two | %FileCheck %s --check-prefix=TWO
+// RUN: echo "mimprof 1" > %t.work
+// RUN: echo "t 580800216 4294967295 99 5 1 1 4" >> %t.work
+// RUN: echo "t 580800216 4294967295 1 95 1 1 9" >> %t.work
+// RUN: %mim -p opt %s -o - -X ll:o=%t.ll -X attr:prof-use=%t.work | %FileCheck %s --check-prefix=WORK
+// RUN: echo "mimprof 1" > %t.many
+// RUN: for v in 4 5 6 7 8; do echo "t 580800216 4294967295 20 0 1 1 $v" >> %t.many; done
+// RUN: %mim -p opt %s -o - -X ll:o=%t.ll -X attr:prof-use=%t.many | %FileCheck %s --check-prefix=MANY
+// RUN: %mim -p opt %s -o - -X ll:o=%t.ll -X attr:prof-use=%t.many -X attr:spec-min=50 | %FileCheck %s --check-prefix=USE
+
+// The profile names `kernel` by the FNV-1a hash of its name, its entry by the target 4294967295, and `n` by its
+// position 1; a line is `t site target count work 1 position value`.
+// One value in 95 of 100 calls gets a clone; so do two values that share the calls 60:40.
+// Where the profile has work, it decides: the value of one call with 95 % of the work gets a clone, the other does not.
+// Five values at 20 % each are too many, unless `spec-min` is content with the four that fit.
+
+plugin core;
+plugin affine;
+plugin ll;
+plugin mem;
+plugin attr;
+
+use core.ops.u.w;
+
+/// The profile names `kernel` by the FNV-1a hash of its name and `n` by its position.
+extern con kernel (m: mem.M 0, n: Nat, x: I32, return: Cn [mem.M 0, I32]) =
+    affine.For round done (0I32, core.bitcast I32 n, 1I32, x)
+    where
+        con round (i acc: I32, continue: Cn I32) = continue (acc * 31I32 + i);
+        con done (acc: I32) = return (m, acc);
+    end;
+
+// GEN: call i64 @mim_prof_value(i32 580800216, i32 1, i32 1, i64 %
+
+// USE-DAG: core.ncmp.glE (n, 4)
+// USE-DAG: con generic
+// USE-DAG: con special
+
+// TWO-DAG: core.ncmp.glE (n, 4)
+// TWO-DAG: core.ncmp.glE (n, 9)
+
+// WORK-NOT: core.ncmp.glE (n, 4)
+// WORK: core.ncmp.glE (n, 9)
+// WORK-NOT: core.ncmp.glE (n, 4)
+
+// MANY-NOT: con special

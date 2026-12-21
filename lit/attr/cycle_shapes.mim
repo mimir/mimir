@@ -1,0 +1,42 @@
+// RUN: %mim -p opt -p ll %s -X ll:o=%t.base.ll
+// RUN: clang %t.base.ll %S/cycle_tensor_aux.c -o %t.base -Wno-override-module
+// RUN: %mim -p opt -p ll %s -X ll:o=%t.gen.ll -X attr:prof-gen
+// RUN: clang %t.gen.ll %S/cycle_tensor_aux.c %libdir/mim/rt/attr_rt.ll -o %t.gen -Wno-override-module
+// RUN: rm -f %t.prof
+// RUN: MIM_PROF=%t.prof %t.gen 4 16 9 > %t.out.gen
+// RUN: %FileCheck %s --check-prefix=PROF < %t.prof
+// RUN: %mim -p opt -p ll %s -X ll:o=%t.use.ll -X attr:prof-use=%t.prof -VV 2>&1 | %FileCheck %s --check-prefix=LOG
+// RUN: clang %t.use.ll %S/cycle_tensor_aux.c -o %t.use -Wno-override-module
+// RUN: %t.base 4 16 9 > %t.out.base
+// RUN: %t.use 4 16 9 > %t.out.use
+// RUN: cmp %t.out.base %t.out.gen
+// RUN: cmp %t.out.base %t.out.use
+// RUN: %t.base 5 40 3 > %t.other.base
+// RUN: %t.use 5 40 3 > %t.other.use
+// RUN: cmp %t.other.base %t.other.use
+
+// A tensor function without a branch of its own that is called with two shapes: 4 x 4 nine times, 16 x 16 once.
+// Its entry records which extents occur together and how much work follows, and it gets a clone for each shape:
+// the one call with 16 x 16 would not count by calls, but it does by work.
+
+plugin tensor;
+plugin core;
+plugin math;
+plugin attr;
+
+use tensor;
+
+let F32  = math.F32;
+let fast = math.mode.fast;
+let Ring = (F32, 0:F32, math.arith.add fast, math.arith.mul fast);
+
+extern fun mm {m k: Nat} (a: Tensor 2 (m, k) F32, b: Tensor 2 (k, 8) F32): Tensor 2 (m, 8) F32 =
+    return (product_2d Ring (a, b));
+
+// `t site 4294967295 calls work 2 0 m 1 k`: the entry of `mm` with its parameters 0 and 1.
+// PROF-DAG: t [[MM:[0-9]+]] 4294967295 9 {{[0-9]+}} 2 0 4 1 4
+// PROF-DAG: t [[MM]] 4294967295 1 {{[0-9]+}} 2 0 16 1 16
+
+// LOG: profile: specialized `mm` for 2 set(s) of values
+// What is left of `mm` serves the shapes that the profile did not see, so the late stage keeps its counts off it.
+// LOG: profile: annotated 0 of 0 branches

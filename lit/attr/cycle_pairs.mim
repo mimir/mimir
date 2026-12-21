@@ -1,0 +1,54 @@
+// RUN: %mim -p opt %s -X ll:o=%t.base.ll
+// RUN: clang %t.base.ll -o %t.base -Wno-override-module
+// RUN: %mim -p opt %s -X ll:o=%t.gen.ll -X attr:prof-gen
+// RUN: clang %t.gen.ll %libdir/mim/rt/attr_rt.ll -o %t.gen -Wno-override-module
+// RUN: rm -f %t.prof
+// RUN: MIM_PROF=%t.prof %t.gen; test $? -eq 76
+// RUN: %FileCheck %s --check-prefix=PROF < %t.prof
+// RUN: %mim -p opt %s -X ll:o=%t.use.ll -X attr:prof-use=%t.prof -VV 2>&1 | %FileCheck %s --check-prefix=LOG
+// RUN: clang %t.use.ll -o %t.use -Wno-override-module
+// RUN: %t.base; test $? -eq 76
+// RUN: %t.use; test $? -eq 76
+// RUN: %t.base a; test $? -eq 20
+// RUN: %t.use a; test $? -eq 20
+
+// Values that go together at a branch: `kernel` is called with (a, b) = (8, 8) and (16, 16) by turns and an `x`
+// that differs every time. Each of `a` and `b` alone is 8 or 16 half of the time; the profile also knows the
+// pairs, as `x` drops out of them for taking too many values. So `kernel` gets a clone per pair with both fixed.
+
+plugin core;
+plugin ll;
+plugin mem;
+plugin attr;
+
+use core.ops.u.w;
+
+extern con kernel (m: mem.M 0, a b x: I32, return: Cn [mem.M 0, I32]) =
+    (no, yes)#(core.bit2.and 0 (core.icmp.ul (x, a), core.icmp.ne (b, 0I32))) ()
+    where
+        con no () = return (m, a * b);
+        con yes () = return (m, a * b + x);
+    end;
+
+/// 64 calls; with an argument the pairs are (9, 9) and (17, 17) instead.
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
+    loop (m, 0I32, 0I32)
+    where
+        con loop (m: mem.M 0, i acc: I32) =
+            (exit, call)#(core.icmp.ul (i, 64I32)) ()
+            where
+                con call () =
+                    let size = 7I32 + argc + core.wrap.shl 0 (core.bit2.and 0 (i, 1I32), 3I32);
+                    kernel (m, size, size, i, next)
+                    where
+                        con next (m: mem.M 0, r: I32) = loop (m, i + 1I32, acc + r);
+                    end;
+                con exit () = return (m, core.bit2.and 0 (acc, 127I32));
+            end;
+    end;
+
+// `t site target count work 2 a 8 b 8`: the pairs, without `x`; `x < a` holds 4 times for 8 and 8 times for 16.
+// PROF-DAG: t {{[0-9]+}} 1 4 0 2 {{[0-9]+}} 8 {{[0-9]+}} 8
+// PROF-DAG: t {{[0-9]+}} 1 8 0 2 {{[0-9]+}} 16 {{[0-9]+}} 16
+
+// LOG-COUNT-2: profile: cloned `kernel{{.*}}` for 2 fixed parameter(s)

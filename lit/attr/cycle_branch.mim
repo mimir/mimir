@@ -1,0 +1,72 @@
+// RUN: %mim -p opt %s -X ll:o=%t.base.ll
+// RUN: clang %t.base.ll -o %t.base -Wno-override-module
+// RUN: %t.base; test $? -eq 25
+// RUN: %mim -p opt %s -X ll:o=%t.gen.ll -X attr:prof-gen=branches
+// RUN: clang %t.gen.ll %libdir/mim/rt/attr_rt.ll -o %t.gen -Wno-override-module
+// RUN: rm -f %t.prof
+// RUN: MIM_PROF=%t.prof %t.gen; test $? -eq 25
+// RUN: %FileCheck %s --check-prefix=PROF < %t.prof
+// RUN: %mim -p opt %s -X ll:o=%t.use.ll -X attr:prof-use=%t.prof -VV 2>&1 | %FileCheck %s --check-prefix=LOG
+// RUN: %FileCheck %s --check-prefix=USE < %t.use.ll
+// RUN: clang %t.use.ll -o %t.use -Wno-override-module
+// RUN: %t.use; test $? -eq 25
+// RUN: %if native %{ %mim -p opt %s -p %native -X ll:o=%t.n.ll -X %native:o=%t.s -X attr:prof-use=%t.prof %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native; test $? -eq 25 %}
+// RUN: sed 's/^b \([0-9]*\) 1 8 0$/b \1 5 8 0/' %t.prof > %t.bad
+// RUN: %mim -p opt %s -X ll:o=%t.bad.ll -X attr:prof-use=%t.bad -VV 2>&1 | %FileCheck %s --check-prefix=BAD
+
+// Generate, train, use: the counts are exact, both branches get them back, and the emitted IR carries them as
+// branch weights.
+// A record that names a target the branch does not have leaves that branch alone.
+// A native backend gets the program without attributes.
+
+plugin core;
+plugin ll;
+plugin mem;
+plugin attr;
+
+use core.ops.u.w;
+
+extern con srand [I32, Cn []];
+
+/// 64 rounds, of which every eighth takes the rare path.
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
+    loop (0I32, argc)
+    where
+        con loop (i acc: I32) =
+            (exit, step)#(core.icmp.ul (i, 64I32)) ()
+            where
+                con step () =
+                    (common, rare)#(core.icmp.e (core.bit2.and 0 (i, 7I32), 0I32)) ()
+                    where
+                        con common () = loop (i + 1I32, acc + i);
+                        con rare () =
+                            srand (i, reseeded)
+                            where
+                                con reseeded () = loop (i + 1I32, acc + 3I32);
+                            end;
+                    end;
+                con exit () = return (m, core.bit2.and 0 (acc, 127I32));
+            end;
+    end;
+
+// PROF: mimprof 1
+// PROF-DAG: b {{[0-9]+}} 0 1 0
+// PROF-DAG: b {{[0-9]+}} 1 64 0
+// PROF-DAG: b {{[0-9]+}} 0 56 0
+// PROF-DAG: b {{[0-9]+}} 1 8 0
+// PROF-DAG: r {{[0-9]+}} {{[0-9]+}} 1 64 0 63
+// PROF-DAG: r {{[0-9]+}} {{[0-9]+}} 0 1 64 64
+// PROF-DAG: r {{[0-9]+}} {{[0-9]+}} 1 8 0 0
+// PROF-DAG: r {{[0-9]+}} {{[0-9]+}} 0 56 1 7
+
+// LOG: profile: annotated 2 of 2 branches
+
+// A `br` lists its `true` successor first: the loop goes on 64 times and ends once; the rare path is taken 8 times.
+// USE-DAG: br i1 %{{[_a-z0-9.]+}}, label %{{[_a-z0-9.]+}}, label %{{[_a-z0-9.]+}}, !prof ![[LOOP:[0-9]+]]
+// USE-DAG: br i1 %{{[_a-z0-9.]+}}, label %{{[_a-z0-9.]+}}, label %{{[_a-z0-9.]+}}, !prof ![[RARE:[0-9]+]]
+// USE-DAG: ![[LOOP]] = !{!"branch_weights", i32 64, i32 1}
+// USE-DAG: ![[RARE]] = !{!"branch_weights", i32 8, i32 56}
+
+// BAD: profile: annotated 1 of 2 branches

@@ -1,5 +1,6 @@
 set(MIM_PLUGINS
     affine
+    attr
     autodiff
     btensor
     buffer

@@ -1,0 +1,18 @@
+plugin tensor;
+plugin core;
+plugin math;
+plugin attr;
+
+use tensor;
+
+let F32  = math.F32;
+let fast = math.mode.fast;
+let Ring = (F32, 0:F32, math.arith.add fast, math.arith.mul fast);
+
+/// Takes one of two paths by the number of rows: a plain matrix product, or the absolute values of one.
+/// The caller picks the extents at run time.
+extern fun mm {m k: Nat} (a: Tensor 2 (m, k) F32, b: Tensor 2 (k, 8) F32): Tensor 2 (m, 8) F32 =
+    con small () = return (product_2d Ring (a, b));
+    con large () =
+        return (unary (math.abs fast) (product_2d Ring (a, b)));
+    (large, small)#(core.ncmp.l (m, 32)) ();

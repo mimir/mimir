@@ -245,6 +245,20 @@ It compiles each workload with the build tree's `mim -p opt` through the host's 
 The built-in workloads are the kernels of the executable `lit/tensor` tests: their unchanged drivers call the kernel, and `ld --wrap` interposes a shim that times it in a loop under `perf_event_open`, so neither startup nor the drivers' reference computations count.
 A `main(argc, argv)` workload is wrapped the same way, such as the `mail_*` inputs of `native_ab.sh`, one input each.
 
+### Profile Feedback {#pgo}
+
+`scripts/pgo.py` builds a program three times through the `ll` backend and `clang`: plain, instrumented with `-X attr:prof-gen`, and with the profile that a run of the instrumented build wrote (`-X attr:prof-use=<file>`).
+It prints what the profile recorded and times the third build against the first; see the [attr](@ref attr) plugin for what the profile is used for.
+
+```sh
+scripts/pgo.py examples/pgo/kernel.mim                      # a program with its own main
+scripts/pgo.py examples/pgo/mixed.mim --mim-flags "-p opt -p ll" --link examples/pgo/mixed_main.c \
+    --cflags "-O2 -lm" --train "8 256 1000 20" -- 8 256 1000 10000
+```
+
+`--train ARGS` gives the arguments of a training run and is repeatable; the arguments after `--` are those of the timed runs.
+The instrumented build links the counters from `<build>/lib/mim/rt/attr_rt.ll`.
+
 ### Native Backends at Small Register Counts {#mach_ksweep}
 
 Most bugs in the x86 register allocator only show when it has to spill.

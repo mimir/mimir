@@ -1,0 +1,31 @@
+// RUN: %mim %s -o -                                  | %FileCheck %s --check-prefix=BASE
+// RUN: %mim %s -o - -X attr:k0=2 -X attr:k7=1        | %FileCheck %s --check-prefix=PICK
+// RUN: %mim %s -o - -V -X attr:k0=9 2>&1             | %FileCheck %s --check-prefix=RANGE
+// RUN: rm -f %t.knobs
+// RUN: %mim %s -o - -X attr:knobs=%t.knobs > /dev/null
+// RUN: sort -u %t.knobs                              | %FileCheck %s --check-prefix=LIST
+
+plugin core;
+plugin attr;
+
+extern lam chunk (): I32 = attr.knob 0 (4I32, 8I32, 16I32);
+/// A knob in a filter decides whether a call is specialized.
+lam twice (x: I32)@(attr.knob 7 (ff, tt)): I32 = core.wrap.add 0 (x, x);
+extern lam call (): I32 = twice 21I32;
+
+// BASE-LABEL: extern lam call
+// BASE-NEXT: twice 21I32
+// BASE-LABEL: extern lam chunk
+// BASE-NEXT: 4I32
+
+// PICK-LABEL: extern lam call
+// PICK-NEXT: 42I32
+// PICK-LABEL: extern lam chunk
+// PICK-NEXT: 16I32
+
+// RANGE: the knob has 3 alternatives
+// RANGE-LABEL: extern lam chunk
+// RANGE-NEXT: 4I32
+
+// LIST: 0 3
+// LIST-NEXT: 7 2

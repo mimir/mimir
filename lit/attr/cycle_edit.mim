@@ -1,0 +1,41 @@
+// RUN: %mim -p opt %s -X ll:o=%t.gen.ll -X attr:prof-gen
+// RUN: clang %t.gen.ll %libdir/mim/rt/attr_rt.ll -o %t.gen -Wno-override-module
+// RUN: rm -f %t.prof
+// RUN: MIM_PROF=%t.prof %t.gen; test $? -eq 2
+// RUN: %mim -p opt %s -X ll:o=%t.same.ll -X attr:prof-use=%t.prof -X attr:spec-min=101 -VV 2>&1 | %FileCheck %s --check-prefix=SAME
+// RUN: sed -e 's|^// EDIT: ||' -e 's/argc, 3I32/argc, 4I32/' %s > %t.edited.mim
+// RUN: %mim -p opt %t.edited.mim -X ll:o=%t.edited.ll -X attr:prof-use=%t.prof -X attr:spec-min=101 -VV 2>&1 | %FileCheck %s --check-prefix=EDITED
+// RUN: clang %t.edited.ll -o %t.edited -Wno-override-module
+// RUN: %t.edited; test $? -eq 2
+// RUN: %mim -p opt %s -X ll:o=%t.none.ll -X attr:prof-use=%t.nonexistent -V 2>&1 | %FileCheck %s --check-prefix=NONE
+// RUN: echo "b 1 1 1 0" > %t.junk
+// RUN: %mim -p opt %s -X ll:o=%t.junk.ll -X attr:prof-use=%t.junk -V 2>&1 | %FileCheck %s --check-prefix=NONE
+
+// A profile outlives an edit: a branch is known by its function, its place in it, and what it tests.
+// The edited copy gains a function ahead of `main`, which moves every gid and every source position, and tests
+// another number in the second branch. The first branch keeps its records, at either stage; the second has none.
+// `spec-min=101` rules out clones, which would fold the branches away before the late stage sees them.
+
+plugin core;
+plugin ll;
+plugin mem;
+plugin attr;
+
+// EDIT: extern con added (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) = return (m, core.wrap.add 0 (x, x));
+
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
+    (first, second)#(core.icmp.ug (argc, 0I32)) ()
+    where
+        con first () = return (m, 1I32);
+        con second () = (few, many)#(core.icmp.ug (argc, 3I32)) ();
+        con few () = return (m, 2I32);
+        con many () = return (m, 3I32);
+    end;
+
+// SAME: profile: annotated 2 of 2 branches
+// SAME: profile: annotated 2 of 2 branches
+
+// EDITED: profile: annotated 1 of 2 branches
+// EDITED: profile: annotated 1 of 2 branches
+
+// NONE: not a profile

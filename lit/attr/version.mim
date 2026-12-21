@@ -1,0 +1,118 @@
+// RUN: %mim -p opt %s -o - -X ll:o=%t.ll -X attr:prof-use=%t.none | %FileCheck %s
+// RUN: %mim -p opt %s -o - -X ll:o=%t.ll -X attr:prof-use=%t.none -X attr:spec-hot=0 | %FileCheck %s --check-prefix=ALL
+// RUN: %mim -p opt %s -o - -X ll:o=%t.ll -X attr:prof-use=%t.none -X attr:spec-size=0 | %FileCheck %s --check-prefix=TIGHT
+
+// `attr.version` only reads `seen` attributes, so hand-written ones stand in for a profile here.
+// The test that guards a clone carries `attr.hits`, which is how the checks tell that there is one.
+
+plugin core;
+plugin ll;
+plugin mem;
+plugin attr;
+
+use core.ops.u.w;
+
+/// Two values make up all cases: one clone each.
+extern con few (m: mem.M 0, n x: I32, return: Cn [mem.M 0, I32]) =
+    let seen = attr.seen n (1, 4, 5, 100, ((4, 60), (5, 40), (0, 0), (0, 0)));
+    (no, yes)#(attr.on seen (core.icmp.ul (x, n))) ()
+    where
+        con no () = return (m, x * n);
+        con yes () = return (m, x + n);
+    end;
+
+/// Six values, none frequent enough: no clone.
+extern con many (m: mem.M 0, n x: I32, return: Cn [mem.M 0, I32]) =
+    let seen = attr.seen n (1, 4, 9, 100, ((4, 17), (5, 17), (6, 17), (7, 17)));
+    (no, yes)#(attr.on seen (core.icmp.ul (x, n))) ()
+    where
+        con no () = return (m, x * n);
+        con yes () = return (m, x + n);
+    end;
+
+/// The two targets see different values: each gets a clone for its own.
+extern con arms (m: mem.M 0, n x: I32, return: Cn [mem.M 0, I32]) =
+    let big   = attr.seen n (0, 100, 100, 50, ((100, 50), (0, 0), (0, 0), (0, 0)));
+    let small = attr.seen n (1, 4, 4, 50, ((4, 50), (0, 0), (0, 0), (0, 0)));
+    (no, yes)#(attr.on (attr.all (big, small)) (core.icmp.ul (n, 32I32))) ()
+    where
+        con no () = return (m, x * n);
+        con yes () = return (m, x + n);
+    end;
+
+/// A parameter of a loop header: a clone would test it anew in every round, so there is none.
+extern con header (m: mem.M 0, n: I32, return: Cn [mem.M 0, I32]) =
+    loop 0I32
+    where
+        con loop (i: I32) =
+            let seen = attr.seen i (1, 4, 4, 100, ((4, 100), (0, 0), (0, 0), (0, 0)));
+            (exit, next)#(attr.on seen (core.icmp.ul (i, n))) ()
+            where
+                con next () = loop (i + 1I32);
+                con exit () = return (m, i);
+            end;
+    end;
+
+/// One recorded case against hundreds elsewhere: too cold for a clone, unless `spec-hot=0` says otherwise.
+extern con cold (m: mem.M 0, n x: I32, return: Cn [mem.M 0, I32]) =
+    let seen = attr.seen n (1, 4, 4, 1, ((4, 1), (0, 0), (0, 0), (0, 0)));
+    (no, yes)#(attr.on seen (core.icmp.ul (x, n))) ()
+    where
+        con no () = return (m, x * n);
+        con yes () = return (m, x + n);
+    end;
+
+/// The branch goes to `no` once in a thousand cases, but most of the work is there.
+/// By work both targets are hot, and each gets a clone for the value it sees; by count `no` would be too cold.
+extern con skew (m: mem.M 0, n x: I32, return: Cn [mem.M 0, I32]) =
+    let rare  = attr.seen n (0, 256, 256, 1, ((256, 1), (0, 0), (0, 0), (0, 0)));
+    let often = attr.seen n (1, 8, 8, 999, ((8, 999), (0, 0), (0, 0), (0, 0)));
+    let attrs = attr.all (attr.all (attr.hits (1, 999), attr.work (900, 100)), attr.all (rare, often));
+    (no, yes)#(attr.on attrs (core.icmp.ul (n, 32I32))) ()
+    where
+        con no () = return (m, x * n);
+        con yes () = return (m, x + n);
+    end;
+
+/// Each parameter alone is 8 or 16 half of the time, which says little; together they are (8, 8) or (16, 16).
+/// So there is a clone for each pair, with both parameters fixed in it.
+extern con pair (m: mem.M 0, a b x: I32, return: Cn [mem.M 0, I32]) =
+    let tops  = ((8, 50), (16, 50), (0, 0), (0, 0));
+    let each  = attr.all (attr.seen a (1, 8, 16, 100, tops), attr.seen b (1, 8, 16, 100, tops));
+    let both  = attr.all (attr.joint (a, b) 2 (1, 100, 50, (8, 8)), attr.joint (a, b) 2 (1, 100, 50, (16, 16)));
+    let attrs = attr.all (attr.hits (0, 100), attr.all (each, both));
+    (no, yes)#(attr.on attrs (core.icmp.ul (x, a))) ()
+    where
+        con no () = return (m, x);
+        con yes () = return (m, a * b + x);
+    end;
+
+// CHECK-LABEL: extern con arms
+// CHECK-DAG: core.wrap.mul 0 @ i32 (x, 100I32)
+// CHECK-DAG: core.wrap.add 0 @ i32 (x, 4I32)
+// CHECK-LABEL: extern con cold
+// CHECK-NOT: attr.hits
+// CHECK-LABEL: extern con few
+// CHECK-DAG: core.icmp.xyglE @ i32 (n{{(_[0-9]+)?}}, 4I32)
+// CHECK-DAG: core.icmp.xyglE @ i32 (n{{(_[0-9]+)?}}, 5I32)
+// CHECK-DAG: core.wrap.mul 0 @ i32 (x{{(_[0-9]+)?}}, 4I32)
+// CHECK-DAG: core.wrap.mul 0 @ i32 (x{{(_[0-9]+)?}}, 5I32)
+// CHECK-LABEL: extern con header
+// CHECK-NOT: attr.hits
+// CHECK-LABEL: extern con many
+// CHECK-NOT: attr.hits
+// CHECK-LABEL: extern con pair
+// CHECK-DAG: core.wrap.add 0 @ i32 (x{{(_[0-9]+)?}}, 64I32)
+// CHECK-DAG: core.wrap.add 0 @ i32 (x{{(_[0-9]+)?}}, 256I32)
+// CHECK-LABEL: extern con skew
+// CHECK-DAG: core.wrap.mul 0 @ i32 (x{{(_[0-9]+)?}}, 256I32)
+// CHECK-DAG: core.wrap.add 0 @ i32 (x{{(_[0-9]+)?}}, 8I32)
+
+// ALL-LABEL: extern con cold
+// ALL: core.icmp.xyglE @ i32 (n{{(_[0-9]+)?}}, 4I32)
+// ALL: attr.hits
+
+// Without a budget nothing is cloned; `skew` keeps the test its `hits` are on.
+// TIGHT-NOT: con special
+// TIGHT-NOT: 100I32
+// TIGHT-NOT: 256I32

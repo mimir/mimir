@@ -1,0 +1,183 @@
+/// # The attr Plugin {#attr}
+///
+/// @see mim::plug::attr
+///
+/// [TOC]
+///
+/// Attributes are ordinary terms of type `Attr` that a value carries through the identity `attr.on`.
+/// A *fact* constrains the value it sits on; every other attribute is a *hint* without meaning.
+///
+/// ## Dependencies
+///
+import compile;
+plugin core;
+///
+/// ## Attributes
+///
+/// ### Attr
+///
+/// The type of all attributes; any plugin may declare its own constructors.
+///
+axm Attr: *;
+///
+/// ### none
+///
+/// The empty attribute.
+///
+axm none: Attr;
+///
+/// ### fact
+///
+/// `fact c` states that `c` holds.
+/// The condition is an ordinary term, so it is normalized, specialized, and matched like any other.
+///
+axm fact: Bool → Attr, normalize_fact;
+///
+/// ### all
+///
+/// The union of two attributes; two facts merge into the fact of their conjunction.
+///
+axm all: «2; Attr» → Attr, normalize_all;
+///
+/// ### on
+///
+/// `on a x` is `x` carrying `a`.
+/// For a hint that is all there is to it; `on (fact c) x` is `(⊥, x)#c`, so whoever uses it may rely on `c`.
+///
+axm on: Attr → {T: *} → T → T, normalize_on;
+///
+/// ## Facts
+///
+/// ### range
+///
+/// `lo ≤ x < hi` (unsigned).
+///
+anx lam range {s: Nat} (lo hi: Idx s) (x: Idx s): Attr =
+    fact (core.bit2.and 0 (core.icmp.uge (x, lo), core.icmp.ul (x, hi)));
+///
+/// ### stride
+///
+/// `x` is a multiple of `k`.
+///
+anx lam stride {s: Nat} (x: Idx s, k: Nat): Attr =
+    fact (core.icmp.e (core.divnz.urem (x, core.idx 0 s k), core.idx 0 s 0));
+///
+/// ### lt
+///
+/// `a < b` (unsigned).
+///
+anx lam lt {s: Nat} (a b: Idx s): Attr = fact (core.icmp.ul (a, b));
+///
+/// ## Hints
+///
+/// ### weight
+///
+/// On a `Bool`: it is `tt` in `n` out of 1000 evaluations.
+///
+axm weight: Nat → Attr;
+///
+/// ### count
+///
+/// How often the carrier was evaluated in a profiling run.
+///
+axm count: Nat → Attr;
+///
+/// ### hits
+///
+/// On an `Idx n`: a profiling run saw it be `i` in `ns#i` of its evaluations.
+/// On a branch condition these are the taken counts of the targets.
+///
+axm hits: {n: Nat} → «n; Nat» → Attr;
+///
+/// ### work
+///
+/// On a branch condition of the early stage: how many branches of any kind a profiling run executed after this branch went to target `i` and before the next early branch.
+/// It stands for the time spent on that path, which the count of a rarely called but long-running path does not show.
+///
+axm work: {n: Nat} → «n; Nat» → Attr;
+///
+/// ### joint
+///
+/// On a branch condition: in `k` of the `n` cases in which the branch went to `arm`, the `m` values `xs` were `vs` all at once.
+/// Unlike `seen`, which describes each value by itself, this tells which values occur together.
+///
+axm joint: {T: *} → [xs: T] → [m: Nat] → [arm n k: Nat, vs: «m; Nat»] → Attr;
+///
+/// ### cloned
+///
+/// On the test that guards a clone made for a profile.
+/// A function that has one is not cloned again by a later stage, whose records describe the same values.
+///
+axm cloned: Attr;
+///
+/// ### seen
+///
+/// On a branch condition: whenever the branch went to `arm`, a profiling run saw `x` within `[lo, hi]`.
+/// `x` is an integer the condition compares or a `Nat` parameter that a target of the branch mentions.
+/// That happened `n` times, and `tops` lists up to four values of `x` with how often each occurred.
+///
+axm seen: {T: *} → [x: T] → [arm lo hi n: Nat, tops: «4; [Nat, Nat]»] → Attr;
+///
+/// ## Tuning
+///
+/// ### knob
+///
+/// `knob id (a_0, ..., a_{n-1})` is one of its alternatives, which the author vouches to be interchangeable.
+/// It is `a_0` unless `-X attr:k<id>=<i>` picks `a_i`; the choice is made on construction, so no phase ever sees a knob.
+/// `-X attr:knobs=<file>` appends `<id> <n>` to `<file>` for each knob, which is how a tuner finds them.
+///
+axm knob: [id: Nat] → {n: Nat, T: *} → «n; T» → T, normalize_knob;
+///
+/// ## Phases
+///
+/// ### early
+///
+/// attr.profile at the start of the pipeline, where the branches are the ones the program spells out.
+/// It records with `-X attr:prof-gen` or `-X attr:prof-gen=early`, so that attr.version can fix a size before the tensors are lowered.
+///
+axm early: compile.Phase;
+///
+/// ### profile
+///
+/// With `-X attr:prof-gen` or `-X attr:prof-gen=branches` it counts each taken edge of each branch and records what the condition tests; the compiled program writes that to `$MIM_PROF` on exit.
+/// With `-X attr:prof-use=<file>` it reads the records back and puts them on the condition of each branch as `hits`, `work`, and `seen`.
+/// A branch is identified by the name of its function, its offset from the start of that function in the source, the shape of its condition, and the number of its targets; branches that agree in all of these are told apart by the order in which they are found.
+/// So a profile still applies to every branch that an edit of the program leaves alone, and the stages do not disturb each other.
+///
+axm profile: compile.Phase;
+///
+/// ### values
+///
+/// With `-X attr:prof-gen` or `-X attr:prof-gen=values` it records what the `Nat` parameters of each external function are together on each call, and how much work follows.
+/// With `-X attr:prof-use=<file>` it clones a function for up to four such sets of values that make up `-X attr:spec-min` percent of that work, each behind a test for its values.
+/// A function is named by its name and a parameter by its position, so these records survive any other change.
+///
+axm values: compile.Phase;
+///
+/// ### version
+///
+/// Reads the `seen` attributes and clones code for the values of the parameters they name.
+/// If the targets of a branch mostly see different values, each target gets a clone with its parameters fixed to its own.
+/// Otherwise, if the parameters of a function mostly have one value each, the function gets one such clone.
+/// Failing both, the function is cloned per set of values that its parameters have together, or per value of the parameter recorded most often, if up to four of them make up `-X attr:spec-min` percent.
+/// Each clone sits behind a test of its parameters, so the program means the same for every other value.
+/// A parameter may belong to an enclosing curried function, as the sizes of a tensor function do.
+///
+/// Two limits keep this to where it pays.
+/// What is cloned must account for at least `-X attr:spec-hot` percent (default 1) of all recorded branch executions, by `work` where the profile has it.
+/// All clones together may add at most `-X attr:spec-size` percent (default 100) to the number of Defs of the program; the hottest candidates go first.
+///
+axm version: compile.Phase;
+///
+/// ### lower
+///
+/// Leaves a backend what it reads and drops every other `on`.
+/// That is `hits`, which the `ll` backend writes as the branch weights of the branch it sits on.
+///
+axm lower: compile.Phase;
+///
+/// ### drop
+///
+/// Replaces each `on a x` by `x`.
+///
+axm drop: compile.Phase;

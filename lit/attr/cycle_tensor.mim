@@ -1,0 +1,51 @@
+// RUN: %mim -p opt -p ll %s -X ll:o=%t.base.ll
+// RUN: clang %t.base.ll %S/cycle_tensor_aux.c -o %t.base -Wno-override-module
+// RUN: %mim -p opt -p ll %s -X ll:o=%t.gen.ll -X attr:prof-gen
+// RUN: clang %t.gen.ll %S/cycle_tensor_aux.c %libdir/mim/rt/attr_rt.ll -o %t.gen -Wno-override-module
+// RUN: rm -f %t.prof
+// RUN: MIM_PROF=%t.prof %t.gen 4 16 9 > %t.out.gen
+// RUN: %FileCheck %s --check-prefix=PROF < %t.prof
+// RUN: %mim -p opt -p ll %s -X ll:o=%t.use.ll -X attr:prof-use=%t.prof -VV 2>&1 | %FileCheck %s --check-prefix=LOG
+// RUN: clang %t.use.ll %S/cycle_tensor_aux.c -o %t.use -Wno-override-module
+// RUN: %t.base 4 16 9 > %t.out.base
+// RUN: %t.use 4 16 9 > %t.out.use
+// RUN: cmp %t.out.base %t.out.gen
+// RUN: cmp %t.out.base %t.out.use
+// RUN: %t.base 5 40 3 > %t.other.base
+// RUN: %t.use 5 40 3 > %t.other.use
+// RUN: cmp %t.other.base %t.other.use
+
+// One training run records everything: both stages and the sizes at the function's entry.
+// The early stage sees the two paths of the tensor function with their own extents, 4 x 4 and 16 x 16, and clones
+// each for them before the tensors are lowered; the later stages then leave the function alone.
+// Other extents still take the generic code.
+
+plugin tensor;
+plugin core;
+plugin math;
+plugin attr;
+
+use tensor;
+
+let F32  = math.F32;
+let fast = math.mode.fast;
+let Ring = (F32, 0:F32, math.arith.add fast, math.arith.mul fast);
+
+extern fun mm {m k: Nat} (a: Tensor 2 (m, k) F32, b: Tensor 2 (k, 8) F32): Tensor 2 (m, 8) F32 =
+    con small () = return (product_2d Ring (a, b));
+    con large () =
+        return (unary (math.abs fast) (product_2d Ring (a, b)));
+    (large, small)#(core.ncmp.l (m, 8)) ();
+
+// PROF: mimprof 1
+// `m` and `k` are 16 on the large path (target 0) and 4 on the small one (target 1), which is taken 9 times.
+// The `t` lines tell that they have these values together.
+// PROF-DAG: r {{[0-9]+}} {{[0-9]+}} 0 1 16 16 16 1
+// PROF-DAG: r {{[0-9]+}} {{[0-9]+}} 1 9 4 4 4 9
+// PROF-DAG: t {{[0-9]+}} 0 1 {{[0-9]+}} 2 {{[0-9]+}} 16 {{[0-9]+}} 16
+// PROF-DAG: t {{[0-9]+}} 1 9 {{[0-9]+}} 2 {{[0-9]+}} 4 {{[0-9]+}} 4
+
+// LOG-DAG: profile: cloned `large{{.*}}` for 2 fixed parameter(s)
+// LOG-DAG: profile: cloned `small{{.*}}` for 2 fixed parameter(s)
+// LOG-NOT: profile: specialized
+// LOG-NOT: profile: cloned `mm

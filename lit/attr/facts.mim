@@ -1,0 +1,45 @@
+// RUN: %mim %s -o - | %FileCheck %s
+
+plugin core;
+plugin attr;
+
+/// A range is one canonical check `x - 10 ≤ᵤ 89`.
+extern lam range (x: I32): I32 = attr.on (attr.range (10I32, 100I32) x) x;
+/// Two facts on one value merge, and the two bounds fold into the same range.
+extern lam merged (x: I32): I32 =
+    let x = attr.on (attr.fact (core.icmp.uge (x, 10I32))) x;
+    attr.on (attr.fact (core.icmp.ul (x, 100I32))) x;
+/// A fact about a literal folds: it holds, or the value is ⊥.
+extern lam holds (): I32 = attr.on (attr.range (10I32, 100I32) 42I32) 42I32;
+extern lam contra (x: I32): I32 =
+    let x = attr.on (attr.fact (core.icmp.ul (x, 10I32))) x;
+    attr.on (attr.fact (core.icmp.ug (x, 20I32))) x;
+/// A precondition refines the Var in the body and is discharged by β-reduction.
+lam scale (x: I32): I32 =
+    let x = attr.on (attr.stride (x, 4)) x;
+    core.wrap.add 0 (x, 1I32);
+extern lam caller (): I32 = scale 8I32;
+extern lam viol (): I32 = scale 6I32;
+/// A relation refines both of its operands.
+extern lam rel (a b: I32): [I32, I32] = attr.on (attr.lt (a, b)) (a, b);
+/// A hint rides on the condition it describes; a fact and a hint share one wrapper.
+extern lam hint (c: Bool, x: I32): I32 =
+    let x = attr.on (attr.count 7) (attr.on (attr.range (0I32, 8I32) x) x);
+    (0I32, x)#(attr.on (attr.weight 990) c);
+
+// CHECK-LABEL: extern lam caller
+// CHECK-NEXT: 9I32
+// CHECK-LABEL: extern lam contra
+// CHECK-NEXT: ⊥:I32
+// CHECK-LABEL: extern lam hint
+// CHECK: attr.all (attr.count 7, attr.fact
+// CHECK: attr.on (attr.weight 990) @ Bool c
+// CHECK-LABEL: extern lam holds
+// CHECK-NEXT: 42I32
+// CHECK-LABEL: extern lam merged
+// CHECK: core.icmp.XygLE @ i32 ({{[_0-9]+}}, 89I32)
+// CHECK-NEXT: attr.on (attr.fact
+// CHECK-LABEL: extern lam range
+// CHECK: core.icmp.XygLE @ i32 ({{[_0-9]+}}, 89I32)
+// CHECK-LABEL: extern lam viol
+// CHECK-NEXT: ⊥:I32

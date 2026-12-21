@@ -7,6 +7,7 @@
 #include <mim/phase.h>
 #include <mim/plugin.h>
 
+#include <mim/plug/attr/attr.h>
 #include <mim/plug/core/core.h>
 #include <mim/plug/core/phase/guard_div.h>
 
@@ -365,18 +366,19 @@ void Emitter::emit_epilogue_impl(Lam* lam) {
                 emit_phi_args(callee, app, lam);
 
         auto v_index = emit(dispatch.index());
+        auto prof    = prof_md(dispatch.index());
         size_t n     = dispatch.num_targets();
         auto bbs     = fe::Vector<std::string>(n);
         for (size_t i = 0; i != n; ++i)
             bbs[i] = emit(dispatch.target(i));
 
-        if (n == 2) return bb.tail("br i1 {}, label {}, label {}", v_index, bbs[1], bbs[0]);
+        if (n == 2) return bb.tail("br i1 {}, label {}, label {}{}", v_index, bbs[1], bbs[0], prof);
 
         auto t_index = convert(dispatch.index()->type());
         bb.tail("switch {} {}, label {} [ ", t_index, v_index, bbs[0]);
         for (size_t i = 1; i != n; ++i)
             std::print(bb.tail().back(), "{} {}, label {} ", t_index, std::to_string(i), bbs[i]);
-        std::print(bb.tail().back(), "]");
+        std::print(bb.tail().back(), "]{}", prof);
     } else if (app->callee()->isa<Bot>()) {
         return bb.tail("ret ; bottom: unreachable");
     } else if (auto callee = Lam::isa_mut_basicblock(app->callee())) { // ordinary jump
@@ -398,8 +400,9 @@ void Emitter::emit_epilogue_impl(Lam* lam) {
         if (callee->is_set()) {
             if (auto head = callee->body()->isa<App>()) {
                 if (auto dispatch = Dispatch(head)) {
-                    auto vec   = Axm::isa<ll::vec>(dispatch.index());
-                    auto novec = Axm::isa<ll::novec>(dispatch.index());
+                    auto index = Axm::peel<attr::on>(dispatch.index());
+                    auto vec   = Axm::isa<ll::vec>(index);
+                    auto novec = Axm::isa<ll::novec>(index);
                     if (vec || novec) {
                         auto [it, _] = loop_md_.emplace(callee, std::pair{LoopMdBase + 2 + loop_md_.size(), bool(vec)});
                         return bb.tail("br label {}, !llvm.loop !{}", id(callee), it->second.first);
@@ -1220,6 +1223,38 @@ std::optional<std::string> Emitter::emit_math(BB& bb, std::string_view name, con
     return std::nullopt;
 }
 
+static const Def* isa_hits(const Def* attr) {
+    if (auto hits = Axm::isa<attr::hits>(attr)) return hits->arg();
+    if (auto both = Axm::isa<attr::all>(attr))
+        for (auto op : both->args<2>())
+            if (auto res = isa_hits(op)) return res;
+    return nullptr;
+}
+
+std::string Emitter::prof_md(const Def* index) {
+    auto on = Axm::isa<attr::on>(index);
+    if (!on) return {};
+    auto hits = isa_hits(on->decurry()->decurry()->arg());
+    if (!hits) return {};
+
+    auto weights = std::vector<u64>();
+    for (auto count : hits->projs([](const Def* def) { return Lit::isa<u64>(def); })) {
+        if (!count) return {};
+        weights.emplace_back(*count);
+    }
+    // A `br` lists its `true` successor first, which is the second of the two values.
+    if (weights.size() == 2) std::swap(weights[0], weights[1]);
+    auto max = std::ranges::max(weights);
+    if (max == 0) return {};
+    // A weight is 32 bits wide.
+    for (; max > std::numeric_limits<u32>::max(); max >>= 1)
+        for (auto& weight : weights)
+            weight >>= 1;
+
+    auto [it, _] = prof_md_.emplace(weights, ProfMdBase + prof_md_.size());
+    return std::format(", !prof !{}", it->second);
+}
+
 std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, const Def* def) {
     // `ll.vec` annotates a loop's exit condition; as a value it is the identity — the
     // metadata it requests is attached at the branches into the loop's header.
@@ -1227,6 +1262,9 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, cons
         return emit(v->arg());
     } else if (auto nv = Axm::isa<ll::novec>(def)) {
         return emit(nv->arg());
+    } else if (auto on = Axm::isa<attr::on>(def)) {
+        // What it carries is for whoever looks at it; as a value it is the identity.
+        return emit(on->arg());
     } else if (auto zip = Axm::isa<vecp::mzip>(def)) {
         // The lanes outside the mask are undefined, so they compute anyway.
         auto ni_n   = vecp::shape(zip);

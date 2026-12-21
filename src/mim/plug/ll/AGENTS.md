@@ -10,3 +10,4 @@
 - `ll` rejects whatever `core::isa_odd_idx_op` still matches after `core.legalize_idx`.
 - `vec.zip` of `core.wrap`, `core.sat`, `core.extrema`, `core.shr`, and `math.extrema` lowers to the vector instructions and intrinsics of the scalar ones (`Emitter::emit_sat`).
   `math.extrema` uses the `llvm.minnum`, `llvm.minimum`, and `llvm.minimumnum` families for the six subtags.
+- `attr.on` is the identity as a value; `attr.hits` on the index of a jump becomes its `!prof` branch weights, the `true` successor first for a `br`.

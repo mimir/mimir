@@ -5,12 +5,14 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <ostream>
 #include <ranges>
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <fe/term.h>
 
@@ -306,6 +308,10 @@ protected:
     static constexpr u64 LoopMdBase = 1000;
     LamMap<std::pair<u64, bool>> loop_md_;
 
+    /// `!prof` node id per list of branch weights; the ids start well above those of the loops.
+    static constexpr u64 ProfMdBase = 1'000'000;
+    std::map<std::vector<u64>, u64> prof_md_;
+
     bool simd_    = true;
     Rt rt_        = Rt::embed;
     Os os_        = native_os();
@@ -325,6 +331,9 @@ private:
     MIM_NOINLINE std::string emit_tuple(BB&, std::string_view name, const Def* tuple);
     /// The typed GEP operands of @p index; a multi-index yields one per axis.
     MIM_NOINLINE std::string emit_gep_index(BB&, std::string_view name, const Def* index);
+    /// `, !prof !N` for the branch on @p index, if an `attr.hits` on it tells how often it took each of its values.
+    /// LLVM wants the weights in the order of the successors: the `true` one first for a `br`.
+    std::string prof_md(const Def* index);
     /// Allocates the stack slot @p slot of @p type in the entry block, so that a loop does not allocate it again.
     /// A non-zero @p align overrides the ABI alignment of @p type.
     void entry_alloca(std::string_view slot, std::string_view type, nat_t align = 0) {
@@ -490,6 +499,17 @@ inline void Emitter::start() {
         for (const auto& [_, md] : loop_md_)
             std::println(md_decls, "!{} = distinct !{{!{}, !{}}}", md.first, md.first,
                          md.second ? LoopMdBase : LoopMdBase + 1);
+        section(md_decls.str());
+    }
+
+    if (!prof_md_.empty()) {
+        std::ostringstream md_decls;
+        for (const auto& [weights, id] : prof_md_) {
+            std::print(md_decls, "!{} = !{{!\"branch_weights\"", id);
+            for (auto weight : weights)
+                std::print(md_decls, ", i32 {}", weight);
+            std::println(md_decls, "}}");
+        }
         section(md_decls.str());
     }
 }

@@ -1,0 +1,31 @@
+plugin core;
+plugin affine;
+plugin ll;
+plugin mem;
+plugin attr;
+
+use core.ops.u.w;
+
+/// `n` rounds of mixing; the caller picks `n` at run time.
+extern con kernel (m: mem.M 0, n: Nat, x: I32, return: Cn [mem.M 0, I32]) =
+    affine.For round done (0I32, core.bitcast I32 n, 1I32, x)
+    where
+        con round (i acc: I32, continue: Cn I32) =
+            continue (core.bit2.xor 0 (acc, i) * 31I32 + x);
+        con done (acc: I32) = return (m, acc);
+    end;
+
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
+    loop (m, 0I32, argc)
+    where
+        con loop (m: mem.M 0, i acc: I32) =
+            (exit, call)#(core.icmp.ul (i, 200000000I32)) ()
+            where
+                con call () =
+                    kernel (m, core.nat.add (core.idx2nat argc, 3), acc + i, next)
+                    where
+                        con next (m: mem.M 0, r: I32) = loop (m, i + 1I32, r);
+                    end;
+                con exit () = return (m, core.bit2.and 0 (acc, 127I32));
+            end;
+    end;

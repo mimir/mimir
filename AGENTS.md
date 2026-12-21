@@ -24,6 +24,7 @@ cmake --build build -j$(nproc)
 | lit, memory-capped | `scripts/lit.sh [FILTER...]` — re-stages, `ulimit -v`, quiet summary, full log in `build/lit.log` |
 | Output oracle | `scripts/oracle.sh snap NAME` / `diff NAME` / `rev REV` (`-m opt\|noopt\|ast\|ll\|nest\|dump5\|…`) — byte-exact A/B over all lit/extra `.mim` |
 | Perf A/B | `scripts/perf_ab.sh snap NAME`, then `scripts/perf_ab.sh cmp NAME live` (instructions:u on a Release tree) |
+| Profile feedback | `scripts/pgo.py examples/pgo/kernel.mim` (generate, train, use; times the result against a build without a profile; `--link FILE` for a C `main`) |
 | Native code A/B | `scripts/native_ab.sh HEAD live [-w W]` (cycles per call of a compiled `main` on `match_mail` inputs, with `ll` + `clang -O1` as reference; needs a quiet machine) |
 | Native backend vs LLVM codegen | `scripts/backend_ab.sh [-w W] [-a ARCH]` (cycles per call of `lit/tensor` kernels and `match_mail`, native vs `-p ll` + bare `llc -O2`; `clang -O1` would rebuild vector code from `tensor`'s lane-wise IR) |
 | Native backend at small `k` | `scripts/mach_ksweep.sh [-k "2 3 4 6"] [--qemu]` (= `scripts/lit.sh --param <x86\|arm>_k=<k>` over the native allowlist, host's backend or `arm` under QEMU) |

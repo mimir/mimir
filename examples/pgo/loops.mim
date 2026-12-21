@@ -1,0 +1,25 @@
+plugin core;
+plugin affine;
+plugin ll;
+plugin mem;
+plugin attr;
+
+use core.ops.u.w;
+
+/// Whether a loop is a vector loop is a knob: any of the three is the same loop.
+lam vec (id: Nat) {T: *} (body: T): T = attr.knob id (body, ll.vec body, ll.novec body);
+
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
+    affine.For (vec 0 hash_body) hash_exit (0I32, 1073741824I32, 1I32, argc)
+    where
+        con hash_body (i acc: I32, continue: Cn I32) =
+            let h = core.bit2.xor 0 (i, core.shr.l (i, 3I32));
+            continue (acc + h * 2654435761I32);
+        con hash_exit (acc: I32) =
+            affine.For (vec 1 mix_body) mix_exit (0I32, 268435456I32, 1I32, acc)
+            where
+                con mix_body (i acc: I32, continue: Cn I32) =
+                    continue (core.bit2.xor 0 (acc * 31I32, i));
+                con mix_exit (acc: I32) = return (m, core.bit2.and 0 (acc, 127I32));
+            end;
+    end;
