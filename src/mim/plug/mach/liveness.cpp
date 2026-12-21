@@ -1,5 +1,6 @@
 #include "mim/plug/mach/liveness.h"
 
+#include <algorithm>
 #include <ranges>
 
 #include <fe/bitset.h>
@@ -243,9 +244,9 @@ fe::Vector<ArgLoc> res_locs(const Target& target, const Def* dom) {
     return res;
 }
 
-fe::Vector<std::pair<const Def*, ArgLoc>> ret_locs(const Target& target, const Def* arg) {
+fe::Vector<std::pair<const Def*, ArgLoc>> ret_locs(const Target& target, const Def* arg, const ParamLocs* conv) {
     auto n    = target.num_values(arg);
-    auto locs = res_locs(target, arg->type());
+    auto locs = conv ? *conv : res_locs(target, arg->type());
     assert(locs.size() == n);
     auto res = fe::Vector<std::pair<const Def*, ArgLoc>>();
     for (size_t i = 0; i != n; ++i)
@@ -287,6 +288,47 @@ ParamLocs param_locs(const Target& target, const Liveness& live, const DefMap<si
     }
     for (size_t i = 0, s = 0; i != res.size(); ++i)
         if (stack.test(i)) push(res[i], fun->var(n, i)->type(), s);
+    return res;
+}
+
+ParamLocs result_locs(const Target& target, const Liveness& live, const DefMap<size_t>& regs) {
+    auto fun  = live.blocks().front().lam;
+    auto dom  = fun->ret_dom();
+    auto res  = res_locs(target, dom);
+    auto n    = res.size();
+    auto rets = fe::Vector<const Liveness::Block*>();
+    for (const auto& block : live.blocks())
+        if (block.lam->body()->as<App>()->callee() == fun->ret_var()) rets.emplace_back(&block);
+    std::ranges::stable_sort(rets, std::greater{}, [](const Liveness::Block* b) { return b->node->loop_depth(); });
+
+    auto taken = std::array<fe::Bitset, Target::Num_Classes>{};
+    auto free  = [&](Target::Class cls, size_t r) {
+        return !taken[cls].test(r) && target.caller_saved(cls, r) && !target.reserved(cls, r);
+    };
+    auto rest = fe::Vector<size_t>();
+    for (size_t i = 0; i != n; ++i) {
+        if (!res[i].reg) continue;
+        auto cls  = target.type_cls(dom->proj(n, i));
+        auto pick = std::optional<size_t>();
+        for (auto ret : rets)
+            if (auto r = fe::lookup(regs, Target::strip(ret->lam->body()->as<App>()->arg()->proj(n, i)));
+                r && free(cls, *r)) {
+                pick = *r;
+                break;
+            }
+        if (pick)
+            res[i].reg = *pick, taken[cls].set(*pick);
+        else
+            rest.emplace_back(i);
+    }
+    for (auto i : rest) {
+        auto cls = target.type_cls(dom->proj(n, i));
+        auto r   = *res[i].reg;
+        if (!free(cls, r))
+            for (r = 0; !free(cls, r); ++r)
+                assert(r + 1 != target.num_regs(cls) && "more caller-saved registers than result registers");
+        res[i].reg = r, taken[cls].set(r);
+    }
     return res;
 }
 

@@ -38,15 +38,37 @@ public:
                 }
             }
         }
+        auto forwards = LamSet();
+        for (auto def : uses.defs()) {
+            auto callee = Lam::isa_mut_returning(def);
+            if (!callee) continue;
+            for (auto u : uses[callee]) {
+                auto app = u->isa<App>();
+                if (!app || u.index() != 0) continue;
+                auto n = app->num_args();
+                auto k = app->arg(n, n - 1);
+                if (Lam::isa_mut_basicblock(k)) continue;
+                forwards.emplace(callee);
+                if (auto ex = k->isa<Extract>()) k = ex->tuple();
+                if (auto var = k->isa<Var>())
+                    if (auto caller = var->binder()->isa_mut<Lam>()) forwards.emplace(caller);
+            }
+        }
+        for (auto lam : known_)
+            if (lam->ret_pi() && !forwards.contains(lam)) own_results_.emplace(lam);
     }
 
     const auto& funs() const { return funs_; }
     /// The functions with a convention of their own: neither external nor recursive, and only ever called or jumped to.
     const LamSet& known() const { return known_; }
+    /// The known() functions that return in registers of their own: no call passes a return continuation on to them,
+    /// and they pass on none of their own, whose caller would expect its results elsewhere.
+    const LamSet& own_results() const { return own_results_; }
 
 private:
     fe::Vector<Lam*> funs_;
     LamSet known_;
+    LamSet own_results_;
 };
 
 /// What FunWalk and FunPhase share: the Target and the Funs of the World, once start() computed them.
@@ -61,6 +83,7 @@ public:
     /// The arguments `-X <backend>:<arg>` of the Target's backend plugin.
     fe::View<std::string> target_args() { return this->driver().args(target_.name()); }
     const LamSet& known() const { return funs_->known(); }
+    const LamSet& own_results() const { return funs_->own_results(); }
 
 protected:
     const Funs& funs(World& world) { return funs_.emplace(world); }
