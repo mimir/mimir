@@ -5,6 +5,8 @@
 #include <memory>
 #include <ranges>
 
+#include <fe/bitset.h>
+
 #include <mim/def.h>
 #include <mim/lam.h>
 #include <mim/nest.h>
@@ -118,7 +120,7 @@ private:
 
 /// Is @p value a value of class @p cls?
 inline bool is_value(const Def* value, Liveness::Class cls, const Target& target) {
-    return !target.is_mem(value) && !value->type()->isa<Pi>() && target.cls(value) == cls;
+    return !target.is_mem(value) && !Target::is_stk(value) && !value->type()->isa<Pi>() && target.cls(value) == cls;
 }
 
 /// Calls @p f for each use of a value in @p live.
@@ -186,31 +188,52 @@ private:
 /// The parameters of @p lam without its return continuation.
 inline size_t num_params(Lam* lam) { return lam->num_vars() - (lam->ret_pi() ? 1 : 0); }
 
-/// Where the known() function @p fun receives its parameters, given the registers @p regs that Color assigned to them.
+/// Where the known() function of @p live receives its parameters, given the registers @p regs that Color assigned.
 /// A parameter in a callee-saved register arrives in a free caller-saved one, so the callee clobbers only those.
-ParamRegs param_regs(const Target& target, Lam* fun, const DefMap<size_t>& regs);
-
-/// Where an argument goes: a register of its class, an incoming stack slot, or neither (memory or a dead parameter).
-struct ArgLoc {
-    std::optional<size_t> reg;
-    std::optional<size_t> stack;
-};
+/// Without a free one, it arrives on the stack, as does one that a `mach.arg` loads.
+ParamLocs param_locs(const Target& target, const Liveness& live, const DefMap<size_t>& regs);
+/// Where the known() function of @p live returns the results that res_locs() puts in registers, given @p regs.
+/// Each takes the caller-saved register of its value at the most deeply nested return, else its own or a free one.
+ParamLocs result_locs(const Target& target, const Liveness& live, const DefMap<size_t>& regs);
 
 /// The ArgLoc%s of the first @p num of the @p n arguments in @p arg under @p conv, or the ABI if it is `nullptr`.
-fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamRegs* conv);
-/// Each of the Target::num_values of @p arg but the memory with its return register; @p arg is a return's argument or a
-/// return continuation's Var.
-fe::Vector<std::pair<const Def*, size_t>> ret_locs(const Target& target, const Def* arg);
+fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamLocs* conv);
+/// The stack slots that the ArgLoc%s @p locs take.
+inline size_t num_stack(fe::View<ArgLoc> locs) {
+    size_t n = 0;
+    for (const auto& loc : locs)
+        if (loc.stack) n = std::max(n, *loc.stack + loc.words);
+    return n;
+}
+/// The ArgLoc of each of the values of type @p dom that a return passes: the result registers of its class in order,
+/// then the stack slots below the arguments; none for the memory.
+fe::Vector<ArgLoc> res_locs(const Target& target, const Def* dom);
+/// The stack slots that the results of a call of @p callee take, below its stack arguments.
+inline size_t res_slots(const Target& target, const Lam* callee) {
+    return callee->ret_pi() ? num_stack(res_locs(target, callee->ret_dom())) : 0;
+}
+/// Each of the Target::num_values of @p arg but the memory with its ArgLoc in @p conv, or its res_locs() if it is
+/// `nullptr`; @p arg is a return's argument or a return continuation's Var.
+/// The Target::num_c_ret_regs come first, and mach::Abi rejects a function of the C ABI that returns more.
+fe::Vector<std::pair<const Def*, ArgLoc>> ret_locs(const Target& target, const Def* arg, const ParamLocs* conv);
 
-/// The convention of a known() function: its param_regs() and the registers a call of it clobbers, all caller-saved.
+/// The convention of a known() function: its param_locs(), where it returns, and the registers a call of it clobbers,
+/// all caller-saved.
 struct Conv {
-    ParamRegs params;
-    std::array<fe::Vector<bool>, Target::Num_Classes> clobbers;
+    ParamLocs params;
+    ParamLocs results; ///< Its result_locs() if it has Funs::own_results(), else its res_locs().
+    std::array<fe::Bitset, Target::Num_Classes> clobbers;
 };
 
 /// The function that @p block calls at its end, if any.
 inline Lam* called(const Liveness::Block& block) {
     return Lam::isa_mut_returning(block.lam->body()->as<App>()->callee());
+}
+
+/// The other function or bodyless continuation that @p block jumps to at its end, if any.
+inline Lam* tail_callee(const Liveness& live, const Liveness::Block& block) {
+    auto bb = Lam::isa_mut_basicblock(block.lam->body()->as<App>()->callee());
+    return bb && !live.block(bb) ? bb : nullptr;
 }
 
 /// The Conv of the callee that the call at the end of @p block returns from, if it has one.
@@ -223,7 +246,7 @@ inline const Conv* callee_conv(const LamMap<Conv>& convs, const Liveness::Block&
 /// value of @p bits bits?
 inline bool clobbered(const Target& target, const Conv* conv, Target::Class cls, size_t r, u64 bits = 0) {
     if (target.saves_part(cls, r, bits)) return true;
-    return conv ? conv->clobbers[cls][r] : target.caller_saved(cls, r);
+    return conv ? conv->clobbers[cls].test(r) : target.caller_saved(cls, r);
 }
 
 /// The block that a call at the end of @p block returns to, if any.

@@ -20,6 +20,7 @@
 - `scripts/mach_ksweep.sh` at `k = 2` has known failures, all "needs more than 2 registers" or "takes more than 2 register arguments" (about 22 on x86, 7 on arm as of 2026-12-05); compare a sweep against HEAD's failure set, not against zero.
 - A FileCheck of code shape that spilling perturbs pins `-X x86:k=14` between `-p x86` and `-X x86:o=`, which keeps the sweep's k out of that run; the run lines compile again with the adjacent spelling (`lit/x86/emit_rotate.mim`).
 - Assembly checks spell external symbols `[[SYM]]main` and local labels `[[LBL]]` and pass `%asmdefs` to FileCheck, which defines both for the host's object format.
+  This also holds for a `%native` leg, since macOS CI emits Mach-O for `arm`; an internal function such as `rot_42` keeps its bare name (`AsmEmit::symbol`).
 - `mem.mslot (T, a) $ (m, size)` takes its size in bytes; `ll` allocates a `T` and ignores it, so a size too small only breaks the native legs.
 - New `main`s take a dependent `argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»`; read memory of unknown length from C through `mem.assume (p, n)` and pass C element pointers as `mem.decay p`.
 

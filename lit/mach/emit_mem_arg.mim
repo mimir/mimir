@@ -1,0 +1,59 @@
+// Not in the k sweep (`output=` instead of `o=`): `mixed` takes six register arguments from C.
+// RUN: %if native %{ %mim %s -p %native -X %native:output=%t.s %}
+// RUN: %if native %{ %FileCheck %s --check-prefix=%native < %t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_mem_arg_aux.c -fno-stack-protector -o %t.native %}
+// RUN: %if native %{ %t.native %}
+
+plugin core;
+plugin mem;
+plugin math;
+
+use core.ops.u.w;
+use math.ops.none;
+
+let L3 = [I64, I64, I64];
+
+/// SysV passes a struct of more than 16 bytes on the stack and AAPCS64 by reference to a copy.
+extern fun big (m: mem.M 0, p: L3, x: I64): [mem.M 0, I64] =
+    let (a, b, c) = p;
+    return (m, a + 2I64 * b + 3I64 * c + 4I64 * x);
+
+/// The struct takes the first three stack slots, and `g`, for which no register is left, the fourth.
+extern fun mixed (m: mem.M 0, a b c d e f: I64, p: [I64, math.F64, I64], g: I64): [mem.M 0, I64] =
+    let (u, v, w) = p;
+    return (m, a + b + c + d + e + f + 10I64 * u + 100I64 * math.conv.f2s i64 v + 1000I64 * w + 10000I64 * g);
+
+/// 25 bytes in four slots.
+extern fun odd (m: mem.M 0, p: [I64, I64, I64, I8]): [mem.M 0, I64] =
+    let (a, b, c, d) = p;
+    return (m, a + b + c + core.conv.s 0 i64 d);
+
+extern fun c_big [mem.M 0, L3, I64]: [mem.M 0, I64];
+extern con c_sink [mem.M 0, L3];
+
+/// The same in the other direction: a call of C.
+extern fun call_big (m: mem.M 0, x: I64): [mem.M 0, I64] =
+    ret (m, r) = c_big $ (m, (x, x + 1I64, x + 2I64), 5I64);
+    return (m, r + x);
+
+/// A jump to C that passes more on the stack than it received, so it calls and returns.
+extern con jump_big (m: mem.M 0, x: I64) = c_sink (m, (x, 2I64 * x, 3I64 * x));
+
+/// A jump to C that passes on the struct it received.
+extern con forward (m: mem.M 0, p: L3) = c_sink (m, p);
+
+// x86-LABEL: big:
+// x86: leaq 8(%rsp), %[[P:[a-z0-9]+]]
+// x86: movq 16(%[[P]]), %{{[a-z0-9]+}}
+// x86-LABEL: call_big:
+// x86-DAG: movq %{{[a-z0-9]+}}, (%rsp)
+// x86-DAG: movq %{{[a-z0-9]+}}, 8(%rsp)
+// x86-DAG: movq %{{[a-z0-9]+}}, 16(%rsp)
+// x86: call c_big
+// x86-LABEL: forward:
+// x86: popq 80(%rsp)
+// x86: jmp c_sink
+// x86-LABEL: jump_big:
+// x86: call c_sink
+// arm-LABEL: big:
+// arm: ldr x{{[0-9]+}}, [x0, #16]

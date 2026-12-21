@@ -31,8 +31,10 @@ public:
         return lam->unique_name();
     }
 
-    /// The param_regs() of the known() functions emitted so far.
-    LamMap<ParamRegs>& params() { return params_; }
+    /// The param_locs() of the known() functions emitted so far.
+    LamMap<ParamLocs>& params() { return params_; }
+    /// Where the known() functions emitted so far return, as in Conv::results.
+    LamMap<ParamLocs>& results() { return results_; }
 
     /// The label of the constant of the 64-bit @p words, lowest first, in the `.rodata` pool, aligned to its size.
     std::string pool(fe::View<u64> words) {
@@ -78,7 +80,8 @@ private:
     void visit(Lam* lam) final { emit(*os_, lam, lam->is_external()); }
 
     std::ostream* os_ = nullptr;
-    LamMap<ParamRegs> params_;
+    LamMap<ParamLocs> params_;
+    LamMap<ParamLocs> results_;
     std::map<fe::Vector<u64>, size_t> pool_;
 };
 

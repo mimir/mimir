@@ -1,6 +1,9 @@
 #include "mim/plug/mach/liveness.h"
 
+#include <algorithm>
 #include <ranges>
+
+#include <fe/bitset.h>
 
 #include <mim/tuple.h>
 #include <mim/world.h>
@@ -108,7 +111,7 @@ void Liveness::values(const Def* def, DefVec& res, DefSet& done) const {
     if (def->isa_mut() || !done.emplace(def).second) return;
 
     if (local(def)) {
-        if (target_->is_mem(def) || def->type()->isa<Pi>()) return;
+        if (target_->is_mem(def) || Target::is_stk(def) || def->type()->isa<Pi>()) return;
         if (auto n = target_->num_values(def); n == 1)
             res.emplace_back(def);
         else
@@ -187,7 +190,26 @@ void Liveness::sweep(Block& block) {
     }
 }
 
-fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamRegs* conv) {
+namespace {
+
+/// Puts a value of @p type at the next of the @p stack slots: a `mach.Stk` at its alignment, else aligned to the slots
+/// it takes.
+void push(ArgLoc& loc, const Def* type, size_t& stack) {
+    auto align = size_t(1);
+    if (auto stk = Axm::isa<Stk>(type)) {
+        auto [size, al] = stk->args<2>([](const Def* n) { return Lit::as<size_t>(n); });
+        loc.words       = fe::pad(size, 8) / 8;
+        align           = std::max(al / 8, size_t(1));
+    } else {
+        loc.words = align = num_slots(type);
+    }
+    loc.stack = stack = fe::pad(stack, align);
+    stack += loc.words;
+}
+
+} // namespace
+
+fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamLocs* conv) {
     auto res   = fe::Vector<ArgLoc>(num);
     auto regs  = std::array<size_t, Target::Num_Classes>{};
     auto stack = size_t(0);
@@ -195,45 +217,59 @@ fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size
         auto x = Target::strip(arg->proj(n, i));
         if (target.is_mem(x)) continue;
         if (conv)
-            res[i].reg = (*conv)[i];
+            res[i] = (*conv)[i];
+        else if (Target::is_stk(x))
+            push(res[i], x->type(), stack);
         else if (auto cls = target.cls(x); regs[cls] != target.num_arg_regs(cls))
             res[i].reg = target.arg_reg(cls, regs[cls]++);
         else
-            res[i].stack = stack++;
+            push(res[i], x->type(), stack);
     }
     return res;
 }
 
-fe::Vector<std::pair<const Def*, size_t>> ret_locs(const Target& target, const Def* arg) {
-    auto n    = target.num_values(arg);
-    auto res  = fe::Vector<std::pair<const Def*, size_t>>();
-    auto regs = std::array<size_t, Target::Num_Classes>{};
+fe::Vector<ArgLoc> res_locs(const Target& target, const Def* dom) {
+    auto n     = target.is_vec(dom) ? 1 : dom->num_projs();
+    auto res   = fe::Vector<ArgLoc>(n);
+    auto regs  = std::array<size_t, Target::Num_Classes>{};
+    auto stack = size_t(0);
     for (size_t i = 0; i != n; ++i) {
-        auto a = arg->proj(n, i);
-        auto x = Target::strip(a);
-        if (target.is_mem(x)) continue;
-        auto cls = target.cls(x);
-        if (regs[cls] == target.num_ret_regs(cls))
-            x->blame("{} backend: more than {} returned values of class {}", target.name(), regs[cls], size_t(cls))
-                .bail();
-        res.emplace_back(a, target.ret_reg(cls, regs[cls]++));
+        auto type = dom->proj(n, i);
+        if (Axm::isa<core::M>(type)) continue;
+        if (auto cls = target.type_cls(type); regs[cls] != target.num_ret_regs(cls))
+            res[i].reg = target.ret_reg(cls, regs[cls]++);
+        else
+            push(res[i], type, stack);
     }
     return res;
 }
 
-ParamRegs param_regs(const Target& target, Lam* fun, const DefMap<size_t>& regs) {
+fe::Vector<std::pair<const Def*, ArgLoc>> ret_locs(const Target& target, const Def* arg, const ParamLocs* conv) {
+    auto n    = target.num_values(arg);
+    auto locs = conv ? *conv : res_locs(target, arg->type());
+    assert(locs.size() == n);
+    auto res = fe::Vector<std::pair<const Def*, ArgLoc>>();
+    for (size_t i = 0; i != n; ++i)
+        if (auto a = arg->proj(n, i); !target.is_mem(Target::strip(a))) res.emplace_back(a, locs[i]);
+    return res;
+}
+
+ParamLocs param_locs(const Target& target, const Liveness& live, const DefMap<size_t>& regs) {
+    auto fun   = live.blocks().front().lam;
     auto n     = fun->num_vars();
-    auto res   = ParamRegs(num_params(fun));
-    auto taken = std::array<fe::Vector<bool>, Target::Num_Classes>{};
-    for (size_t c = 0; c != Target::Num_Classes; ++c)
-        taken[c].resize(target.num_regs(Target::Class(c)));
+    auto res   = ParamLocs(num_params(fun));
+    auto stack = fe::Bitset();
+    for (const auto& block : live.blocks())
+        for (auto insn : block.insns)
+            if (Target::isa_sched<mach::arg>(insn)) stack.set(Lit::as<size_t>(insn->arg()));
+    auto taken = std::array<fe::Bitset, Target::Num_Classes>{};
 
     auto moved = fe::Vector<size_t>();
     for (size_t i = 0; i != res.size(); ++i) {
         auto x = fun->var(n, i);
         if (auto r = fe::lookup(regs, x); r && !target.is_mem(x)) {
             if (auto cls = target.cls(x); target.caller_saved(cls, *r))
-                res[i] = *r, taken[cls][*r] = true;
+                res[i].reg = *r, taken[cls].set(*r);
             else
                 moved.emplace_back(i);
         }
@@ -241,11 +277,57 @@ ParamRegs param_regs(const Target& target, Lam* fun, const DefMap<size_t>& regs)
     for (auto i : moved) {
         auto cls = target.cls(fun->var(n, i));
         auto& t  = taken[cls];
+        auto num = target.num_regs(cls);
         auto r   = size_t(0);
-        while (r != t.size() && (t[r] || !target.caller_saved(cls, r) || target.reserved(cls, r)))
+        while (r != num && (t.test(r) || !target.caller_saved(cls, r) || target.reserved(cls, r)))
             ++r;
-        if (r == t.size()) fun->blame("{} backend: too many arguments are not supported yet", target.name()).bail();
-        res[i] = r, t[r] = true;
+        if (r == num)
+            stack.set(i);
+        else
+            res[i].reg = r, t.set(r);
+    }
+    for (size_t i = 0, s = 0; i != res.size(); ++i)
+        if (stack.test(i)) push(res[i], fun->var(n, i)->type(), s);
+    return res;
+}
+
+ParamLocs result_locs(const Target& target, const Liveness& live, const DefMap<size_t>& regs) {
+    auto fun  = live.blocks().front().lam;
+    auto dom  = fun->ret_dom();
+    auto res  = res_locs(target, dom);
+    auto n    = res.size();
+    auto rets = fe::Vector<const Liveness::Block*>();
+    for (const auto& block : live.blocks())
+        if (block.lam->body()->as<App>()->callee() == fun->ret_var()) rets.emplace_back(&block);
+    std::ranges::stable_sort(rets, std::greater{}, [](const Liveness::Block* b) { return b->node->loop_depth(); });
+
+    auto taken = std::array<fe::Bitset, Target::Num_Classes>{};
+    auto free  = [&](Target::Class cls, size_t r) {
+        return !taken[cls].test(r) && target.caller_saved(cls, r) && !target.reserved(cls, r);
+    };
+    auto rest = fe::Vector<size_t>();
+    for (size_t i = 0; i != n; ++i) {
+        if (!res[i].reg) continue;
+        auto cls  = target.type_cls(dom->proj(n, i));
+        auto pick = std::optional<size_t>();
+        for (auto ret : rets)
+            if (auto r = fe::lookup(regs, Target::strip(ret->lam->body()->as<App>()->arg()->proj(n, i)));
+                r && free(cls, *r)) {
+                pick = *r;
+                break;
+            }
+        if (pick)
+            res[i].reg = *pick, taken[cls].set(*pick);
+        else
+            rest.emplace_back(i);
+    }
+    for (auto i : rest) {
+        auto cls = target.type_cls(dom->proj(n, i));
+        auto r   = *res[i].reg;
+        if (!free(cls, r))
+            for (r = 0; !free(cls, r); ++r)
+                assert(r + 1 != target.num_regs(cls) && "more caller-saved registers than result registers");
+        res[i].reg = r, taken[cls].set(r);
     }
     return res;
 }
@@ -273,6 +355,8 @@ const Def* BlockRewriter::rewrite(const Def* def) {
     if (auto lam = def->isa_mut<Lam>())
         if (auto new_lam = fe::lookup(fresh_, lam)) return new_lam;
     if (auto var = def->isa<Var>()) {
+        // A block whose only parameter is its memory has that memory as its Var, which store_args() maps.
+        if (auto res = lookup(var)) return res;
         if (auto lam = var->binder()->isa_mut<Lam>())
             if (auto new_lam = fe::lookup(fresh_, lam)) return new_lam->var();
         return def;

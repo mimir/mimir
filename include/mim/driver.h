@@ -198,11 +198,14 @@ public:
         auto loaded = fe::lookup(plugins_, name);
         return loaded && !loaded->dir.empty() ? &loaded->dir : nullptr;
     }
+    /// The symbol @p name of @p plugin, from its PluginSym% table or else from its shared object.
     void* get_fun_ptr(std::string_view plugin, const char* name);
 
+    /// The same, but bails on a null pointer: a statically linked Plugin has no shared object to fall back to.
     template<class F>
     auto get_fun_ptr(std::string_view plugin, const char* name) {
-        return reinterpret_cast<F*>(get_fun_ptr(plugin, name));
+        if (auto fun = reinterpret_cast<F*>(get_fun_ptr(plugin, name))) return fun;
+        error().e(Loc(), "plugin `{}` offers no symbol `{}`", plugin, name).bail();
     }
     ///@}
 

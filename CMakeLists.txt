@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(MimIR VERSION 0.6)
+project(MimIR VERSION 0.7)
 set(MIM_VER_SUFFIX "-dev" CACHE STRING "Suffix for version string (e.g., '-dev', '' for release)")
 
 include(CMakeDependentOption)

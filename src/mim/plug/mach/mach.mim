@@ -40,6 +40,13 @@ axm Pred: [w: Nat] → [n: Nat] → *;
 ///
 axm Spill: * → *;
 ///
+/// ### Stk
+///
+/// `size` bytes at a multiple of `align` that a C function takes on the stack, such as an aggregate that SysV passes in memory.
+/// It is no register value: a call passes `⊥` in its place after `put`s of its words, and the function reads it at `argp`.
+///
+axm Stk: [size: Nat, align: Nat] → *;
+///
 /// ## Registers
 ///
 /// ### in
@@ -149,6 +156,40 @@ axm spill: {T: *} → T → Spill T;
 /// `reload x` loads `x` from its spill slot.
 ///
 axm reload: {T: *} → Spill T → T;
+///
+/// ### arg
+///
+/// `arg i` loads the `i`-th parameter of the function from the stack, where it arrives in place of a register.
+/// `mach.spilling` puts it in place of the parameters that do not fit into `k` registers at the entry; it rematerializes like a closed instruction.
+///
+axm arg: {T: *} → Nat → T;
+///
+/// ### put
+///
+/// `put s (m, x)` stores `x` as the argument in the `s`-th stack slot of the next call, which passes `⊥` in its place.
+/// `mach.spilling` puts it right after the definition of `x` in the block that ends in the call, so `x` needs no register from there on.
+///
+axm put: {T: *} → Nat → [mem.M 0, T] → mem.M 0;
+///
+/// ### argp
+///
+/// `argp i` yields the address of the `i`-th parameter of the function, a `Stk` that arrives on the stack.
+///
+axm argp: [i: Nat] → mem.M 0 → [mem.M 0, I64];
+///
+/// ### put_res
+///
+/// `put_res s (m, x)` stores `x` as the result in the `s`-th stack slot of the return, which passes `⊥` in its place.
+/// The results beyond the result registers take the stack slots below the arguments, so a function writes them into the incoming area of its caller.
+///
+axm put_res: {T: *} → Nat → [mem.M 0, T] → mem.M 0;
+///
+/// ### get_res
+///
+/// `get_res s m` loads the result in the `s`-th stack slot of the call that the block returns from.
+/// `mach.spilling` puts it in place of such a parameter at the entry of the return continuation; it reads memory, as the next call overwrites the slot.
+///
+axm get_res: {T: *} → Nat → mem.M 0 → [mem.M 0, T];
 ///
 /// ## Floating-Point Formats
 ///
@@ -304,18 +345,67 @@ axm has_vec: Nat → Bool, normalize_has_vec;
 ///
 /// ## Stub Facts table
 ///
+/// A backend's isel plugin declares the same tables in this order, see `x86_isel.mim`.
+///
 pub mod facts
-    anx let tied0       = ();
-    anx let tied1       = ();
-    anx let commutes    = ();
-    anx let noncommutes = ();
-    anx let keeps_flags = ();
-    anx let operands    = ();
-    anx let results     = ();
-    anx let clobbers    = ();
-    anx let opcodes     = ();
-    anx let vopcodes    = ();
-    anx let copies      = ();
+    anx let tied             = ();
+    anx let commutes         = ();
+    anx let noncommutes      = ();
+    anx let keeps_flags      = ();
+    anx let operands         = ();
+    anx let results          = ();
+    anx let clobbers         = ();
+    anx let opcodes          = ();
+    anx let vopcodes         = ();
+    anx let copies           = ();
+    anx let sized_by_op      = ();
+    anx let unary            = ();
+    anx let num_regs         = ();
+    anx let reserved         = ();
+    anx let callee_saved     = ();
+    anx let saved_bits       = ();
+    anx let arg_regs         = ();
+    anx let ret_regs         = ();
+    anx let c_ret_regs       = ();
+    anx let scratch          = ();
+    anx let vec_bits         = ();
+    anx let scales           = ();
+    anx let sat              = ();
+    anx let traps_div        = ();
+    anx let has_extrema      = ();
+    anx let has_preds        = ();
+    anx let has_ivecs        = ();
+    anx let big_by_reference = ();
+    anx let sret_first_arg   = ();
+    anx let untie            = ();
+    anx let shares_flags     = ();
+    anx let imm_ops          = ();
+    anx let imm_kinds        = ();
+end
+///
+/// ### untie
+///
+/// How a row `(insn, twin, how)` of a backend's `facts.untie` replaces a two-address `insn` by `twin`.
+/// `live`: if operand 0 stays live, as `twin` of the same operands, which needs no tie.
+/// `swap`: if operand 1 dies, as `twin` of the same operands, which ties operand 1.
+/// `lit`: like `live`, if operand 1 is a literal.
+/// `inc`/`dec`: if the operand stays live, as `twin` of it and `1`/`-1`.
+///
+pub mod untie
+    anx let live = 0;
+    anx let swap = 1;
+    anx let lit  = 2;
+    anx let inc  = 3;
+    anx let dec  = 4;
+end
+///
+/// ### share
+///
+/// The operands of the flag setter of a row of a backend's `facts.shares_flags`: those of the producer, or its result twice.
+///
+pub mod share
+    anx let ops = 0;
+    anx let res = 1;
 end
 ///
 /// ## Phases

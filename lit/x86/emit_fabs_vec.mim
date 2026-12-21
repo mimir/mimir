@@ -1,0 +1,54 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=YMM < %t.s
+// RUN: %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:o=%t512.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=ZMM < %t512.s
+// RUN: %mim -p opt %s -p x86 -X x86:vec=128 -X x86:o=%t128.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=XMM < %t128.s
+// RUN: clang %t128.s -o %t128
+// RUN: %t128 ; test $? -eq 40
+// RUN: %t128 1 2 3 4 5 6 ; test $? -eq 30
+// RUN: %if avx2 %{ clang %t.s -o %t %}
+// RUN: %if avx2 %{ %t ; test $? -eq 40 %}
+// RUN: %if avx2 %{ %t 1 2 3 4 5 6 ; test $? -eq 30 %}
+// RUN: %if avx512 %{ clang %t512.s -o %t512 %}
+// RUN: %if avx512 %{ %t512 ; test $? -eq 40 %}
+// RUN: %if avx512 %{ %t512 1 2 3 4 5 6 ; test $? -eq 30 %}
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+plugin x86;
+
+use math.ops.none;
+
+let sub = math.arith.sub math.mode.none;
+let abs = math.abs math.mode.none;
+
+/// `math.abs` of a vector is an `andps`/`andpd` with a mask from the pool as wide as the vector, which the four chunks of a vector split at 128 bits share in a register.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x      = math.conv.s2f math.f32 argc;
+    let y      = math.conv.s2f math.f64 argc;
+    ret (m, p) = mem.mslot («16; math.F32», 0) $ (m, 64);
+    ret (m, r) = mem.mslot («8; math.F64», 0) $ (m, 64);
+    let v      = (1.0:math.F32, 2.0:math.F32, 3.0:math.F32, 4.0:math.F32, 5.0:math.F32, 6.0:math.F32, 7.0:math.F32, 8.0:math.F32,
+                  9.0:math.F32, 10.0:math.F32, 11.0:math.F32, 12.0:math.F32, 13.0:math.F32, 14.0:math.F32, 15.0:math.F32, 16.0:math.F32);
+    let d      = (1.0:math.F64, 3.0:math.F64, 5.0:math.F64, 7.0:math.F64, 9.0:math.F64, 11.0:math.F64, 13.0:math.F64, 15.0:math.F64);
+    let m      = mem.store (m, p, vec.zip abs (vec.zip sub (‹16; x›, v)));
+    let m      = mem.store (m, r, vec.zip abs (vec.zip sub (‹8; y›, d)));
+    let (m, a) = mem.load (m, p);
+    let (m, b) = mem.load (m, r);
+    let sf     = math.conv.f2s i32 (a#0_16 + a#5_16 + a#15_16);
+    let sd     = math.conv.f2s i32 (b#0_8 + b#3_8 + b#7_8);
+    return (m, core.wrap.add 0 (sf, sd));
+
+// YMM-DAG: vandps [[LBL]]pool{{[0-9]+}}(%rip), %ymm{{[0-9]+}}, %ymm{{[0-9]+}}
+// YMM-DAG: vandpd [[LBL]]pool{{[0-9]+}}(%rip), %ymm{{[0-9]+}}, %ymm{{[0-9]+}}
+// YMM-NOT: %zmm
+// ZMM-DAG: vandps [[LBL]]pool{{[0-9]+}}(%rip), %zmm{{[0-9]+}}, %zmm{{[0-9]+}}
+// ZMM-DAG: vandpd [[LBL]]pool{{[0-9]+}}(%rip), %zmm{{[0-9]+}}, %zmm{{[0-9]+}}
+// XMM:     movups [[LBL]]pool{{[0-9]+}}(%rip), %xmm[[S:[0-9]+]]
+// XMM-COUNT-4: andps %xmm[[S]], %xmm{{[0-9]+}}
+// XMM:     movups [[LBL]]pool{{[0-9]+}}(%rip), %xmm[[D:[0-9]+]]
+// XMM-COUNT-4: andpd %xmm[[D]], %xmm{{[0-9]+}}
+// XMM-NOT: %ymm

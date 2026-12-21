@@ -88,14 +88,16 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
 // YMM-DAG: vblendvps %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, %ymm{{[0-9]+}}
 // YMM-DAG: vpmovsxdq %xmm{{[0-9]+}}, %ymm{{[0-9]+}}
 // YMM-DAG: vpermpd $216, %ymm{{[0-9]+}}, %ymm{{[0-9]+}}
-// YMM-DAG: vpcmpeqq {{.*}}pool{{[0-9]+}}(%rip), %ymm{{[0-9]+}}, %ymm{{[0-9]+}}
+// YMM-DAG: vpcmpeqd {{.*}}pool{{[0-9]+}}(%rip), %ymm{{[0-9]+}}, %ymm{{[0-9]+}}
+// YMM-DAG: vpshufb {{.*}}pool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
 // SSE-DAG: cmppd $1, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
 // SSE-DAG: movmskpd %xmm{{[0-9]+}}, %{{[re][a-z0-9]+}}
 // SSE-DAG: andnps %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
 // SSE-DAG: andnpd %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
 // SSE-DAG: pmovsxdq %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
 // SSE-DAG: shufps $136, %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
-// SSE-DAG: pcmpeqq {{.*}}pool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}
+// SSE-DAG: pshufb {{.*}}pool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}
+// SSE-DAG: pcmpeqb {{.*}}pool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}
 // SSE-NOT: blendv
 // ZMM-DAG: vcmppd $1, %zmm{{[0-9]+}}, %zmm{{[0-9]+}}, %k{{[1-7]}}
 // ZMM-DAG: vcmpps $1, %zmm{{[0-9]+}}, %zmm{{[0-9]+}}, %k{{[1-7]}}

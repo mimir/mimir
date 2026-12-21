@@ -69,7 +69,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 ///
 /// ## Machine Facts
 ///
-/// The tables of `x86_isel.facts`; AArch64 has no fixed registers, and only `cmp` and `fcmp` set the flags, as their `mach.Flags` result, so every other instruction keeps them.
+/// The tables of `x86_isel.facts`, whose ABI here is AAPCS64; AArch64 has no fixed registers, and only `cmp` and `fcmp` set the flags, as their `mach.Flags` result, so every other instruction keeps them.
 /// `trunc` is tied, since its result is its operand's register, whose upper bits a narrow value leaves undefined anyway; it costs only the copy that isel charges where the operand stays live.
 /// `ops` names the opcode for a register width of 8, 16, 32, and 64 bits, `""` for none, and `+` joins a sequence.
 /// `gen` checks each opcode against the catalog of LLVM's opcodes, `mim/plug/arm_isel/catalog.h`, and derives `keeps_flags` from it for an instruction with `opcodes`; `trunc` has none.
@@ -78,13 +78,16 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// The 8- and 16-bit instructions work on `w` registers.
 /// `vopcodes` names the opcodes of an instruction generic in the lane count per float format, or `(0, w)` for integer lanes of `w` bits, for one lane and for 128 bits; `vfcmp` has a form per predicate.
 /// `copies` names the copy of a register of class `Gpr`, `Vec`, and `Mask` (none) the same way.
+/// `sized_by_op` lists the instructions whose opcode takes the width and format of operand 0 rather than of the result.
+/// `gen` puts the operands that may be an immediate under `reg_imm`, or `reg_mask` or `reg_sh` by the kind that `imm_kinds` gives, so the rules leave them bare and `imm_ops` lists none.
+/// `x16`/`x17`/`x18` are the scratch and platform registers, `x29`/`x30` the frame pointer and link register, and `d31` the scratch register of `emit`; AAPCS64 preserves only the low 64 bits of `v8`–`v15`.
+/// In every mode, `fminnm`/`fmaxnm` are libm's `fmin`/`fmax` and IEEE 754-2019 `minimumNumber`/`maximumNumber`, and `fmin`/`fmax` are IEEE 754-2019 `minimum`/`maximum`.
 ///
 pub mod facts
-    anx let tied0       = (arm.trunc);
-    anx let tied1       = ();
+    anx let tied        = (arm.trunc, 0);
     anx let commutes    = ();
     anx let noncommutes = ();
-    anx let keeps_flags = (arm.trunc, mach.spill, mach.reload, mach.slot);
+    anx let keeps_flags = (arm.trunc, mach.spill, mach.reload, mach.arg, mach.put, mach.slot, mach.put_res, mach.get_res, mach.argp);
     anx let operands    = ();
     anx let results     = ();
     anx let clobbers    = ();
@@ -344,6 +347,32 @@ pub mod facts
         (arm.pfrombits, "rr32", (0, 8), ("", "DUPv8i8gpr+UBFMWri+DUPv8i8gpr+INSvi64lane+ADRP+LDRQui+CMTSTv16i8", "", "")),
         (arm.pfrombits, "rr32", (0, 16), ("", "DUPv8i16gpr+ADRP+LDRQui+CMTSTv8i16", "", "")));
     anx let copies = (("ORRXrs", "", "", ""), ("FMOVDr", "ORRv16i8", "", ""), ("", "", "", ""));
+    anx let sized_by_op = (arm.vumov);
+    anx let unary = ();
+    anx let num_regs = (31, 32, 0, 1);
+    anx let reserved = ((arm.reg.x16, arm.reg.x17, arm.reg.x18, arm.reg.x29, arm.reg.x30), arm.fpr.d31, (), ());
+    anx let callee_saved = (
+        (arm.reg.x16, arm.reg.x17, arm.reg.x18, arm.reg.x19, arm.reg.x20, arm.reg.x21, arm.reg.x22, arm.reg.x23, arm.reg.x24, arm.reg.x25, arm.reg.x26, arm.reg.x27, arm.reg.x28, arm.reg.x29, arm.reg.x30),
+        (arm.fpr.d8, arm.fpr.d9, arm.fpr.d10, arm.fpr.d11, arm.fpr.d12, arm.fpr.d13, arm.fpr.d14, arm.fpr.d15),
+        (), ());
+    anx let saved_bits = (0, 64, 0, 0);
+    anx let arg_regs = ((arm.reg.x0, arm.reg.x1, arm.reg.x2, arm.reg.x3, arm.reg.x4, arm.reg.x5, arm.reg.x6, arm.reg.x7), (arm.fpr.d0, arm.fpr.d1, arm.fpr.d2, arm.fpr.d3, arm.fpr.d4, arm.fpr.d5, arm.fpr.d6, arm.fpr.d7), (), ());
+    anx let ret_regs = ((arm.reg.x0, arm.reg.x1, arm.reg.x2, arm.reg.x3, arm.reg.x4, arm.reg.x5, arm.reg.x6, arm.reg.x7), (arm.fpr.d0, arm.fpr.d1, arm.fpr.d2, arm.fpr.d3, arm.fpr.d4, arm.fpr.d5, arm.fpr.d6, arm.fpr.d7), (), ());
+    anx let c_ret_regs = (2, 4, 0, 0);
+    anx let scratch = (arm.reg.x16, arm.fpr.d31, (), ());
+    anx let vec_bits = (128, ());
+    anx let scales = (2, 4, 8, 16);
+    anx let sat = ((core.sat.add, (8, 16, 32)), (core.sat.sub, (8, 16, 32)));
+    anx let traps_div = ff;
+    anx let has_extrema = tt;
+    anx let has_preds = tt;
+    anx let has_ivecs = tt;
+    anx let big_by_reference = tt;
+    anx let sret_first_arg = ff;
+    anx let untie = ();
+    anx let shares_flags = ();
+    anx let imm_ops = ();
+    anx let imm_kinds = (("logical_imm32", reg_mask), ("logical_imm64", reg_mask), ("imm0_31", reg_sh), ("imm0_63", reg_sh));
 end
 ///
 /// ## Rules
@@ -355,10 +384,7 @@ end
 lam narrow (s: Nat): Bool = core.bit2.or 0 (core.ncmp.e (s, i8), core.ncmp.e (s, i16));
 lam wide (s: Nat): Bool = core.bit2.or 0 (core.ncmp.e (s, i1), core.bit2.or 0 (core.ncmp.e (s, i32), core.ncmp.e (s, i64)));
 rule alu     (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, b);
-rule alu_imm (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, reg_imm b);
-rule alu_mask (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, reg_mask b);
-rule alu_sh  (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, reg_sh b);
-rule shift   (op: {s: Nat} → «2; Idx s» → Idx s,       insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (a b: Idx s):         op (a, b)   when wide s => insn (a, reg_sh b);
+rule shift   (op: {s: Nat} → «2; Idx s» → Idx s,       insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (a b: Idx s):         op (a, b)   when wide s => insn (a, b);
 rule pow2    (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx s) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, log2 b);
 rule upow2   {s: Nat} (a b: Idx s): core.divnz.udiv (a, b) when wide s => arm.shr (a, log2 b);
 lam nonbool (s: Nat): Bool = core.ncmp.ne (s, i1);
@@ -372,8 +398,8 @@ rule orn  {s: Nat} (m n: Nat, a b: Idx s):      core.bit2.or m (a, core.bit1.neg
 /// A product with a power of two is a left shift, a quotient by one a right shift.
 ///
 anx let arithmetic = (
-    alu_imm (core.wrap.add, arm.add), alu_imm (core.wrap.sub, arm.sub), alu (core.wrap.mul, arm.mul), pow2 (core.wrap.mul, arm.shl), alu_sh (core.wrap.shl, arm.shl),
-    alu_mask (core.bit2.and, arm.and), alu_mask (core.bit2.or,  arm.or),  alu_mask (core.bit2.xor, arm.xor),
+    alu (core.wrap.add, arm.add), alu (core.wrap.sub, arm.sub), alu (core.wrap.mul, arm.mul), pow2 (core.wrap.mul, arm.shl), alu (core.wrap.shl, arm.shl),
+    alu (core.bit2.and, arm.and), alu (core.bit2.or,  arm.or),  alu (core.bit2.xor, arm.xor),
     not, not1, nxor, bic, orn,
     shift (core.shr.l, arm.shr), shift (core.shr.a, arm.sar), upow2);
 ///
@@ -431,7 +457,7 @@ rule sext  {s: Nat} {d: Nat} (x: Idx s): core.conv.s 0 d x when widens (s, d)  =
 /// A literal right operand that fits widens as it is (`icmp_zx_imm`, `icmp_sx_imm`), since `mach.zext` and `arm.sext` fold it.
 ///
 let ICmp = {s: Nat} → «2; Idx s» → Bool;
-rule icmp        (p: ICmp, c: mach.Flags → Bool) {s: Nat} (a b: Idx s): p (a, b) when wide s   => c (arm.cmp (a, reg_imm b));
+rule icmp        (p: ICmp, c: mach.Flags → Bool) {s: Nat} (a b: Idx s): p (a, b) when wide s   => c (arm.cmp (a, b));
 rule icmp_zx     (p: ICmp, c: mach.Flags → Bool) {s: Nat} (a b: Idx s): p (a, b) when narrow s => c (arm.cmp (mach.zext i32 (zx a), mach.zext i32 (zx b)));
 rule icmp_sx     (p: ICmp, c: mach.Flags → Bool) {s: Nat} (a b: Idx s): p (a, b) when narrow s => c (arm.cmp (arm.sext i32 a, arm.sext i32 b));
 rule icmp_zx_imm (p: ICmp, c: mach.Flags → Bool) {s: Nat} (a b: Idx s): p (a, b) when core.bit2.and 0 (narrow s, imm b) => c (arm.cmp (mach.zext i32 (zx a), mach.zext i32 b));

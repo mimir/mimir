@@ -197,7 +197,7 @@ Each is organized in the same sections:
 | Operands      | Markers that turn a hole into a non-register want: `addr` (an address operand), `reg_imm`/`reg_sh`/`reg_mask` (a register, or an immediate if the literal fits), `log2` (a power of two as its shift count), `scaled` (an index with its scale), `zx` (a register that holds the value zero-extended). |
 | Commutativity | `commutes`: the operations whose patterns also match with their two operands swapped, so no rule needs a swapped twin.                                                                                                                                                                                 |
 | Machine Facts | The module `facts`, see [below](#backend_facts).                                                                                                                                                                                                                                                       |
-| Rules         | The `rule` families and the `anx let` tuples that instantiate them, e.g. `alu x86.gpr (core.wrap.add, x86.add) reg_imm`; every annex of the plugin that is or contains a Rule is collected.                                                                                                            |
+| Rules         | The `rule` families and the `anx let` tuples that instantiate them, e.g. `alu x86.gpr (core.wrap.add, x86.add)`; every annex of the plugin that is or contains a Rule is collected.                                                                                                            |
 | Instances     | `sizes` and `formats`: the values of a family's implicit `{s: Nat}` or `{pe: «2; Nat»}` that `gen` tries; the `refly.check`s in the instructions' types and the rule's guard keep the valid ones.                                                                                                      |
 | Phases        | `gen`, which the build runs as `_compile` of a stub that loads the plugin, with `-X x86_isel:o=<isel_rules.h> -X x86_isel:facts=<insn_table.h>` (`mim_isel_rules` in `src/mim/plug/CMakeLists.txt`).                                                                                                   |
 
@@ -207,8 +207,7 @@ What the backend needs to know about an instruction beyond its type sits in the 
 
 ```mim
 pub mod facts
-    anx let tied0       = ();
-    anx let tied1       = (x86.fsel, x86.rsub);
+    anx let tied        = ((x86.fsel, 1), (x86.rsub, 1), (x86.kfload, 3));
     anx let commutes    = ();
     anx let keeps_flags = (mach.spill, mach.reload, mach.slot);
     anx let operands    = ((x86.div, 0, x86.reg.rax), (x86.shl, 1, x86.reg.rcx), …);
@@ -220,7 +219,7 @@ end
 
 | Table            | Entries             | Meaning                                                                                                          | Read by                                                          |
 | ---------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| `tied0`, `tied1` | `insn`              | Two-address: the result takes the register of operand 0 or 1.                                                    | isel (the copy a live tied operand costs), constraints, coloring |
+| `tied`           | `(insn, i)`         | Two-address: the result takes the register of operand `i`.                                                       | isel (the copy a live tied operand costs), constraints, coloring |
 | `commutes`       | `insn`              | A tied instruction computes the same with its operands swapped, so the other operand may be overwritten instead. | constraints (`Target::untie`)                                    |
 | `keeps_flags`    | `insn`              | It leaves the flags alone; every other instruction clobbers them, see [Flags](#backend_flags).                   | spilling, emission                                               |
 | `operands`       | `(insn, i, r)`      | Operand `i` must be in register `r`.                                                                             | constraints, coloring                                            |
@@ -228,14 +227,17 @@ end
 | `clobbers`       | `(insn, r)`         | It writes `r` while its operands still occupy theirs.                                                            | coloring                                                         |
 | `opcodes`        | `(insn, form, ops)` | The LLVM opcodes that `emit` prints for `insn` in the form `form`.                                               | isel (costs), emission                                           |
 
+The tables after these are about the backend as a whole, with one entry per register class `Gpr`, `Vec`, `Mask`, and `Flags` where they name registers: `num_regs`, `reserved`, `callee_saved`, `saved_bits`, `arg_regs`, `ret_regs`, `c_ret_regs`, and `scratch` give the register file and the C ABI; `vec_bits` the widest vector per µarch; `scales`, `sat`, `traps_div`, and `has_extrema` what one instruction does; `has_preds` and `has_ivecs` what a `Vec` register holds; `big_by_reference` and `sret_first_arg` how the C ABI passes a large aggregate; `untie` the twins of a two-address instruction that `mach.constrain` and spilling may take (`mach.untie`); `shares_flags` the flag setters that `mach.peephole` may drop (`mach.share`); and `imm_ops` the operands that take a marker such as `reg_imm` wherever a rule leaves them bare, beyond those that `gen` derives from the forms `rr` and `ri` (`mr` and `mi`) of one opcode, whose immediate kind picks the marker by `imm_kinds`.
+`x86_isel.mim` documents each.
+
 - An entry names an axiom, so a typo is an error; a member of a family (`x86.cc.o`) stands for the whole family.
   `gen` checks every entry against its axiom's type, e.g. that an operand index is below its arity.
 - `ops` in `opcodes` has one entry per register width of 8, 16, 32, and 64 bits: `""` where the instruction has no such width, and `+` joins a sequence (`x86.rsub` ↦ `NEG64r+ADD64rr`, `x86.idiv` ↦ `CQO+IDIV64r`).
   Widening is a fact, too: x86 has no 8-bit `imul`, and an 8-bit `add` is `ADD32rr`, since the upper bits of a narrow value are undefined anyway.
 - A form names the kinds of the operands, register `r`, memory `m`, immediate `i`, destination first: x86 has `rr`, `ri`, `rm`, `mr`, `mi`; a conversion indexes `ops` by its source width and appends its destination width (`rr32`); `ri64` is a `mov` of an immediate beyond 32 bits.
   AArch64 adds `u` (`ldur`/`stur`) and `x` (register index) to a memory form, `bf<w>` for a bitfield move, and `rn`/`rl`/`rk` for `movn`, a logical immediate, and `movz`+`movk`.
-- `gen` derives `tied0`/`tied1`, `commutes`, and `keeps_flags` for an instruction with `opcodes` from its catalog rows: the tie of a single opcode in a form `rr`/`ri`/`rm` (counting past `mach.Flags` operands, which LLVM keeps implicit), `commutes` if the instruction is binary and tied and its `rr` opcodes commute, and `keeps_flags` if no opcode in any of its rows defines `EFLAGS`/`NZCV`.
-  So the tables list only what no opcode tells: sequences (`x86.fsel`, `x86.rsub`), instructions without opcodes (`mach.spill`, `arm.trunc`), and the fixed registers.
+- `gen` derives `tied`, `commutes`, and `keeps_flags` for an instruction with `opcodes` from its catalog rows: the tie of a single opcode in a form `rr`/`ri`/`rm` (counting past `mach.Flags` operands, which LLVM keeps implicit, and not for a memory instruction, whose operands LLVM orders otherwise), `commutes` if the instruction is binary and tied and its `rr` opcodes commute, and `keeps_flags` if no opcode in any of its rows defines `EFLAGS`/`NZCV`.
+  So the tables list only what no opcode tells: sequences (`x86.fsel`, `x86.rsub`), instructions without opcodes (`mach.spill`, `arm.trunc`), the tie of a memory instruction (`x86.kfload`), and the fixed registers.
   Which register holds which operand or result is no fact of an LLVM opcode (`DIV64r` defines `RAX` and `RDX` but not which is the quotient, and the `rdx` clobber comes from the `cqo` in front of it), so `operands`, `results`, and `clobbers` stay explicit.
 - `gen` checks every opcode against the catalog, and a single one also against the facts: the flags it defines, the input it ties, whether it commutes, its implicit registers (`CL` for `x86.shl`'s operand 1), whether a form's immediate and memory operands exist, the memory width, and that no register is narrower than the width.
   A sequence is only checked for existence.
@@ -244,7 +246,7 @@ end
 
 `include/mim/plug/x86_isel/catalog.h` and `include/mim/plug/arm_isel/catalog.h` list the x86 and AArch64 opcodes as LLVM describes them.
 They are checked in and generated by `scripts/td2cpp.py`, so the build needs neither the LLVM sources nor the LLVM tools.
-Each holds three arrays in the namespace `mim::plug::<isel>::catalog`.
+Each holds these arrays in the namespace `mim::plug::<isel>::catalog`.
 
 `opcodes` is a `mach::Opcode` per opcode (`include/mim/plug/mach/catalog.h`) that is no pseudo and whose `Has*` predicates are all admitted, sorted by name:
 
@@ -280,7 +282,20 @@ inline constexpr std::array<std::string_view, 6> archs = {"x86-64-v3"sv, "skylak
 {"MADDXrrr"sv, "mul $dst, $src1, $src2"sv, "GPR64:$dst GPR64:$src1 GPR64:$src2 =31"sv, 1},
 ```
 
-Per operand of the opcode, `ops` is `kind:$name` for one the alias prints, `=r` for a register with the encoding `r` (`31` is `xzr`), or `#n` for an immediate; `mach::print` takes the alias of the highest priority whose fixed operands match, so `arm.emit` prints `mul` for a `madd` with `xzr`, as LLVM does.
+Per operand of the opcode, `ops` is `kind:$name` for one the alias prints, `=r` for a register with the encoding `r` (`31` is `xzr`), or `#n` for an immediate; `mach::print` takes the alias of the highest priority whose fixed operands match and whose operands of one name are equal, so `arm.emit` prints `mul` for a `madd` with `xzr` and `mov v0.16b, v1.16b` for an `orr` of `v1` with itself, as LLVM does.
+
+`reg_names` holds the distinct `mach::RegNames`, the name that LLVM's printer gives each register of a class by its encoding, and `kinds` classifies each operand kind of `opcodes` and `aliases` as a `mach::Kind`: the index of its names if it names a register, whether it is an immediate or a memory operand, and the bits of its register and of the memory it accesses:
+
+```cpp
+{"%rax"sv, "%rcx"sv, "%rdx"sv, "%rbx"sv, "%rsp"sv, "%rbp"sv, "%rsi"sv, "%rdi"sv, "%r8"sv, ...},
+{"GR64"sv, 7, false, false, 64, 0},
+{"i32mem"sv, 255, false, true, 0, 32},
+```
+
+The register bits are those of the class's first value type, and x86's memory operands take theirs from `X86MemOperand`; the rest is the target's: x86's immediates are `OPERAND_IMMEDIATE`, while AArch64's lane indices and shift counts count as immediates too, and the offset of `[xN, #off]` stands for its memory operand (`aarch64_kind`), so `mach` knows no operand kind by name.
+
+A register operand kind is a register class, a `RegisterOperand` that prints its class plainly or, like AArch64's `V128`, by the alternative name `vreg`, or a shifted register such as `arith_shifted_reg64`; `mach::reg_name` looks a name up, so `GPR64` prints encoding 31 as `xzr` and `GPR64sp` as `sp`.
+Where two registers of a class share an encoding, the target's `shadowed` drops one: x86's `ah` … `bh`, which a REX prefix turns into `spl` … `dil`, and `rip`.
 
 To regenerate the catalogs, check out the LLVM release that matches the installed `llvm-tblgen`, `llvm-mc`, and `llvm-mca`, and run the script from the repository root:
 
@@ -310,7 +325,7 @@ scripts/td2cpp.py --llvm-src <llvm-src> --target AArch64 -o include/mim/plug/arm
 | `isel_rules.h` | `matchers`, `rewrites`, `roots`, `conversions`, … | The rules as matcher and builder functions and rows, see [Instruction Selection](#backend_isel).             |
 |                | `costs`, `conversion_costs`                       | A cost per rule and µarch, from `opcodes` and the catalog's `costs`.                                         |
 
-`include/mim/plug/x86/facts.h` wraps `facts` and `fixed` for `Target::constraint` and `untie`, and `arm` reads them in its `constraint` alike; `x86.emit` looks up the opcode of an instruction by its form and width (`mach::Emitter::opcodes`) and prints the catalog row's template.
+`mach::Target` reads `facts` and `fixed` for both backends (`Target::tables`, `Target::constraint`, and `untie`), and the tables about the backend as a whole, `reg_file`, `caps`, `vec_bits`, `untie`, and `shares`, for its register file, ABI, and capabilities; `x86.emit` looks up the opcode of an instruction by its form and width (`mach::Emitter::opcodes`) and prints the catalog row's template.
 So the opcode in `opcodes` is both what isel pays for and what `emit` prints.
 
 ## Instruction Selection {#backend_isel}
@@ -324,14 +339,14 @@ A rule rewrites a `core`/`mach`/`math` pattern into machine instructions:
 
 ```mim
 rule load  {s: Nat} (m: mem.M 0, p: I64): mach.load (Idx s) (m, p) => x86.load s (m, addr p);
-rule icmp  (p: …, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b) => c (x86.cmp (a, reg_imm b));
+rule icmp  (p: …, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b) => c (x86.cmp (a, b));
 rule rm    … (k: Nat, a: Idx s, m: mem.M 0, p: I64):
     let (mm, v) = mach.load (Idx s) (m, p); (mm, op k (a, v)) when x86.is_gpr s => x86.rm insn (m, a, addr p);
 rule lea   (i: Bool) (a: mach.Addr i): a => x86.lea a;
 ```
 
 - The meta variables are the holes.
-  Each hole has a _want_, derived from its type and markers: a register (`Reg`, `FReg`), an address (`Base`, `Index`, `Addr`), a scaled index, an immediate (`reg_imm`, `reg_sh`, and `reg_mask` let a literal that fits become `Imm`, `Sh`, or `Mask`; `log2` takes a power of two as its logarithm), or a literal (`mach.lit`).
+  Each hole has a _want_, derived from its type and markers: a register (`Reg`, `FReg`), an address (`Base`, `Index`, `Addr`), a scaled index, an immediate (`reg_imm`, `reg_sh`, and `reg_mask` let a literal that fits become `Imm`, `Sh`, or `Mask`, and the table `facts.imm_ops` puts an operand that a rule leaves bare under them, as `b` of `x86.cmp` above; `log2` takes a power of two as its logarithm), or a literal (`mach.lit`).
   The type of the replacement is the rule's _non-terminal_.
 - A pattern may cover several nodes: `rm` folds a load into an arithmetic instruction (`addq (%rdi), %rax`), and `mr` folds a load-operate-store into one instruction.
   Inner nodes must be _sole_, i.e., have no user outside the match, and a covered memory operation must have nothing in between.
@@ -341,6 +356,7 @@ rule lea   (i: Bool) (a: mach.Addr i): a => x86.lea a;
   A guard atom of the backend's plugin, such as `arm.disp`, makes its meta variables literals and stays in the table: isel builds it on the literals it matched and keeps the match only if the backend's normalizer yields `tt`.
 - A rule costs the summed cost of the instructions of its replacement: each one's latency plus one, so of two equally fast covers the shorter one wins.
   The latency is that of the opcodes that `opcodes` names, from the [catalog](#backend_catalog), so a rule has a cost per µarch, which `-X <backend>:arch=` picks.
+  `mach::Gen::cost_by_form` takes the form that the emitter would print and the cheaper of `rr` and `ri` for an operand that may become an immediate; a backend's `Gen::cost` only prices what depends on more than the operands and the result.
 
 At build time, `<backend>_isel.gen` (`mach::Gen`) reads these rules and emits one C++ matcher per distinct pattern, one builder per distinct replacement, and one table row per rule with its root axiom, non-terminal, and wants, and a row of its costs per µarch.
 It also checks the rule set for solvability and fails the build naming the offending rule:
@@ -489,7 +505,7 @@ The condition flags (`EFLAGS` on x86, `NZCV` on AArch64) are a value like any ot
 ### Through the Pipeline
 
 - **Legalization**: `mach.legalize` turns a branch on `core.bit2.or`/`and` into one branch per operand, so each comparison's flags feed a branch directly instead of going through `setcc`/`or`/`test`.
-- **Isel**: a comparison rule yields the reader of a setter, `c (x86.cmp (a, reg_imm b))`, where `c` is the family member of the predicate.
+- **Isel**: a comparison rule yields the reader of a setter, `c (x86.cmp (a, b))`, where `c` is the family member of the predicate.
 - **Scheduling**: a reader that is the condition of a branch (`Target::is_cond`) is no instruction and stays unscheduled, like `mach.in`; the branch uses the flags directly, and `emit` prints the reader as `jcc`/`b.cc`.
   Every other reader (`setcc`, `cmovcc`, `cset`, `csel`) is scheduled like any instruction.
   A setter is placed once per continuation that reads its flags, right before the first reader, so a flags value never reaches a join, where `mach.close` would make it a parameter that no copy can move.
@@ -501,7 +517,7 @@ The condition flags (`EFLAGS` on x86, `NZCV` on AArch64) are a value like any ot
 - **Calls**: every call clobbers the flags, a known callee's `mach::Conv` included.
 - **Peephole**: after register allocation, `mach.peephole` drops a setter if its readers may read the flags that the instruction right before it left, as LLVM's `X86InstrInfo::optimizeCompareInstr` does.
   That instruction becomes `mach.sched (mach.flagged f) m x`, which yields `f x` and its flags, and the readers take those: `subq %rsi, %rax` + `cmpq %rsi, %rdi` lose the `cmpq` if `%rax` held a copy of `%rdi`, and `andq` + `testq` of its result lose the `testq`.
-  Which readers may switch is the target's call (`Target::shares_flags`): after `and`/`or`/`xor` every condition (CF = OF = 0, as after `test`), after `add`/`sub`/`inc`/`dec` only those on ZF, SF, and PF, and after `sub (a, b)` every condition of `cmp (a, b)`; an 8- or 16-bit instruction is emitted at 32 bits and never shares.
+  Which readers may switch is the target's table `facts.shares_flags` (`Target::shares_flags`): after `and`/`or`/`xor` every condition (CF = OF = 0, as after `test`), after `add`/`sub`/`inc`/`dec` only those on ZF, SF, and PF, and after `sub (a, b)` every condition of `cmp (a, b)`; an 8- or 16-bit instruction is emitted at 32 bits and never shares.
   The phase compares operands as the values they copy, through the parameters of a block with one predecessor, and keeps the setter if nothing else reads the producer's value, since that value then has no register.
 - **Emission**: `mach::Emitter` tracks which setter the flags currently hold, keeps them into a block only if they are live into it, and rejects a reader whose flags something clobbered in between.
   It also lets x86 zero a register by `xorl` only where no flags are live and by `movl $0` otherwise.
@@ -517,7 +533,7 @@ The condition flags (`EFLAGS` on x86, `NZCV` on AArch64) are a value like any ot
 `mach::Emitter` handles everything that is not an instruction, and `x86.emit`/`arm.emit` print the instructions:
 
 - **Blocks** are laid out by chasing each block's last jump, so a block falls through to its successor where possible.
-- **Jumps, calls, returns, and the entry are parallel copies**, which is where SSA destruction happens: spill slots first, then register moves in dependency order, breaking cycles with `xchg` (x86) or a scratch register (AArch64), then immediates.
+- **Jumps, calls, returns, and the entry are parallel copies**, which is where SSA destruction happens: spill slots first, then register moves in dependency order, breaking cycles through a scratch register (AArch64) or a free one, else with `xchg` (x86), then immediates.
   A call copies its arguments into the ABI registers or a known callee's parameter registers, and its return continuation's parameter out of the result register.
 - **The frame** holds the callee-saved registers in use, the spill slots, and the `mach.slot` areas, keeping the stack 16-byte aligned at calls.
   Spilled values that do not interfere share slots, and a vector of 16, 32, or 64 bytes gets a slot aligned to its size.

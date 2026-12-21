@@ -2,6 +2,7 @@
 
 #include <array>
 #include <bit>
+#include <format>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -43,8 +44,8 @@ public:
         flags_t commutes;     ///< The tuple of the operations whose two operands a rule also matches swapped.
         flags_t formats;      ///< The values of a family parameter of type `«2; Nat»`.
         flags_t sizes;        ///< The values of a family parameter of type `Nat`.
-        /// The base of the backend's family `facts`: the tables `tied0`, `tied1`, `commutes`, `keeps_flags`,
-        /// `operands`, `results`, `clobbers`, `opcodes`, and `vopcodes`, in this order; see `x86_isel.mim`.
+        /// The base of the backend's family `facts`, whose tables are those of `mach.facts` in that order; see
+        /// `x86_isel.mim`.
         flags_t facts = 0;
     };
 
@@ -73,8 +74,12 @@ public:
 
     /// @name Machine Facts
     ///@{
-    /// The cost of the instruction @p insn of the backend on the µarch @p arch of archs(), which a rule's cost sums up.
-    virtual u32 cost(const App* insn, size_t arch) const = 0;
+    /// The cost of the instruction @p insn of the backend on the µarch @p arch of archs(), which a rule's cost sums up,
+    /// where the meta variables @p imms may become immediates; by default, that of its form (cost_by_form).
+    virtual std::optional<u32> cost(const App* /*insn*/, size_t /*arch*/, const DefSet& /*imms*/) const { return {}; }
+    /// The cost of the opcodes of the form that `print_insn` picks for @p insn, where a literal last operand is an
+    /// immediate (`ri`, `mi`) or from the pool (`rm`, `rmx`), and one that @p imms holds the cheaper of both.
+    u32 cost_by_form(const App* insn, size_t arch, const DefSet& imms) const;
     /// The operand whose register the result of the two-address instruction @p insn takes; by default, from its Facts.
     virtual std::optional<size_t> tied(const App* insn) const {
         if (auto f = facts(insn->axm()->base()); f && f->tied >= 0) return size_t(f->tied);
@@ -82,6 +87,19 @@ public:
     }
     /// The axiom base whose tie Target::untied decides for the two-address instruction @p insn.
     virtual flags_t tie(const App* insn) const { return insn->axm()->base(); }
+    /// Does the backend's emit read a literal last operand from its constant pool where @p base takes the opcodes
+    /// @p names in the form `rm` or `rmx`?
+    virtual bool reads_pool(flags_t /*base*/, std::string_view /*names*/) const { return false; }
+    /// Does the backend's emit read a literal last operand of @p insn from its constant pool (reads_pool)?
+    bool pools(const App* insn) const {
+        auto base = insn->axm()->base();
+        auto x    = insn->arg();
+        auto t    = x->proj(x->num_projs(), x->num_projs() - 1)->type();
+        for (auto form : {"rm", "rmx"})
+            if (auto names = opcodes(base, form, width(t), format(base, t)); !names.empty())
+                return reads_pool(base, names);
+        return false;
+    }
     /// What the backend's `.mim` states about the instruction with the axiom base @p base, if anything.
     const Facts* facts(flags_t base) const { return mach::lookup(facts_, base); }
     /// The catalog of LLVM's opcodes that `scripts/td2cpp.py` writes for the backend, which the table `opcodes` names.
@@ -90,6 +108,8 @@ public:
         fe::View<Opcode> opcodes;
         fe::View<Cost> costs;    ///< A row of `archs.size()` per opcode.
         fe::View<Alias> aliases; ///< Sorted by opcode.
+        fe::View<RegNames> reg_names;
+        fe::View<Kind> kinds; ///< Sorted by kind.
     };
     virtual Catalog catalog() const { return {}; }
     /// The µarchs of the catalog, or a single `generic` one without a catalog.
@@ -143,6 +163,43 @@ public:
     virtual bool is_reg(u8 /*reg*/, std::string_view /*llvm*/) const { return false; }
     /// Another encoding of the opcode @p op that the emitter may print instead, such as the VEX form of an SSE one.
     virtual const Opcode* twin(const Opcode& /*op*/) const { return nullptr; }
+    /// An operand that the table `imm_ops` puts under a marker such as `reg_imm` wherever a rule leaves it bare.
+    struct ImmOp {
+        flags_t base;
+        size_t index;
+        rules::Want want;
+    };
+    /// The Want of operand @p i of @p insn by the table `imm_ops`, if any.
+    std::optional<rules::Want> imm_op(flags_t base, size_t i) const {
+        for (const auto& op : imm_ops_)
+            if (op.base == base && op.index == i) return op.want;
+        return {};
+    }
+    /// Is @p b under `log2`, i.e., always an immediate?
+    bool is_log2(const Def* b) const { return is_marker(annexes_.log2, b); }
+    /// Is the operand @p b a register or an immediate, by a marker or as one of the meta variables @p imms?
+    bool widens(const Def* b, const DefSet& imms) const {
+        return is_marker(annexes_.reg_imm, b) || is_marker(annexes_.reg_sh, b) || is_marker(annexes_.reg_mask, b)
+            || imms.contains(b);
+    }
+    /// The cost of @p base on @p type with the last operand @p b in the register form @p reg (`rr` or `mr`), or in its
+    /// immediate form (`ri` or `mi`) where @p b is or may be an immediate.
+    u32 either(const App* insn,
+               flags_t base,
+               std::string_view reg,
+               const Def* type,
+               const Def* b,
+               size_t arch,
+               const DefSet& imms) const {
+        auto imm = std::format("{}i", reg.front());
+        auto w   = width(type);
+        auto f   = format(base, type);
+        if (is_lit(b) || is_log2(b)) return opcode_cost(opcodes_or_bail(insn, base, imm, w, f), arch);
+        auto res = opcode_cost(opcodes_or_bail(insn, base, reg, w, f), arch);
+        if (auto names = opcodes(base, imm, w, f); !names.empty() && widens(b, imms))
+            res = std::min(res, opcode_cost(names, arch));
+        return res;
+    }
     ///@}
 
     /// An entry `(insn, form, names)` of the table `opcodes` or `(insn, form, format, names)` of `vopcodes`.
@@ -155,6 +212,11 @@ public:
     };
 
 private:
+    static bool is_marker(flags_t m, const Def* def) {
+        auto [axm, curry, _] = Axm::get(def);
+        return m != 0 && axm && curry == 0 && axm->flags() == m;
+    }
+
     friend void mim_mach_gen(Gen&);
 
     std::string_view backend_;
@@ -165,6 +227,7 @@ private:
     std::vector<Facts> facts_; ///< Sorted by base.
     std::vector<Fixed> fixed_;
     fe::Vector<OpcodeRow> opcodes_; ///< Sorted by base.
+    std::vector<ImmOp> imm_ops_;
     std::array<std::array<std::string, 4>, 3> copies_;
 };
 

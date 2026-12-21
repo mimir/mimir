@@ -15,20 +15,6 @@ namespace mim::plug::x86 {
 using mach::encoding;
 using mach::reg_width;
 
-constexpr size_t Num_Regs = Annex::num<reg>();
-constexpr size_t Num_Xmm  = Annex::num<xmm>();
-constexpr size_t Num_Mask = Annex::num<kreg>();
-
-/// System V AMD64 ABI.
-// clang-format off
-constexpr std::array<size_t, 6> Arg_Regs = {
-    encoding(reg::rdi), encoding(reg::rsi), encoding(reg::rdx),
-    encoding(reg::rcx), encoding(reg::r8),  encoding(reg::r9),
-};
-// clang-format on
-constexpr std::array<bool, Num_Regs> Caller_Saved = {1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0};
-constexpr bool reserved(size_t r) { return r == encoding(reg::rsp); }
-
 inline bool fits_i32(s64 x) { return INT32_MIN <= x && x <= INT32_MAX; }
 
 /// Does the literal @p val fit a sign-extended 32-bit immediate, if it is an `Idx size`?
@@ -42,27 +28,20 @@ inline const mach::Opcode* vex_twin(fe::View<mach::Opcode> catalog, const mach::
     return mach::lookup(catalog, std::format("V{}", op.name));
 }
 
-/// Is @p id a two-address instruction on vectors of integers, which VEX unties?
-inline bool is_ivalu(flags_t id) {
-    return id == Annex::Base<vadd> || id == Annex::Base<vsub> || id == Annex::Base<vmul> || id == Annex::Base<vadds>
-        || id == Annex::Base<vaddus> || id == Annex::Base<vsubs> || id == Annex::Base<vsubus> || id == Annex::Base<vand>
-        || id == Annex::Base<vor> || id == Annex::Base<vxor> || id == Annex::Base<vandn> || id == Annex::Base<vmins>
-        || id == Annex::Base<vminu> || id == Annex::Base<vmaxs> || id == Annex::Base<vmaxu> || id == Annex::Base<vshl>
-        || id == Annex::Base<vshr> || id == Annex::Base<vsar> || id == Annex::Base<vshlv> || id == Annex::Base<vshrv>
-        || id == Annex::Base<vsarv> || id == Annex::Base<vshlx> || id == Annex::Base<vshrx> || id == Annex::Base<vsarx>
-        || id == Annex::Base<vinsert>;
-}
-
-/// Does @p id take a single operand, which may be a vector, whose lanes are no operands of their own?
-inline bool is_unary(flags_t id) {
-    return id == Annex::Base<fabs> || id == Annex::Base<fsqrt> || id == Annex::Base<vflip> || id == Annex::Base<pnot>;
-}
-
 /// Is @p app the memory form `x86.rm f` or `x86.rrm f`?
 inline bool is_rm_form(const App* app) { return Axm::isa<rm>(app) || Axm::isa<rrm>(app); }
 
 /// The operation `f` of the memory form `x86.rm f`, `x86.rrm f`, `x86.rm1 f`, or `x86.mr f` @p app.
 inline flags_t op(const App* app) { return std::get<0>(Axm::get(app->callee()->as<App>()->arg()))->base(); }
+
+/// Is @p app a memory form, whose operation `f` decides its flags?
+inline bool is_mem_form(const App* app) { return is_rm_form(app) || Axm::isa<rm1>(app) || Axm::isa<mr>(app); }
+
+/// The operand that the memory form @p app overwrites if its operation overwrites operand @p tied:
+/// `a` of `rm f (m, a, addr)` and `rrm f (m, a, b, addr)` if `f` overwrites its first operand.
+inline std::optional<size_t> mem_tied(const App* app, std::optional<size_t> tied) {
+    return is_rm_form(app) && tied == 0 ? std::optional<size_t>(1) : std::nullopt;
+}
 
 /// Does the literal @p lit fit a sign-extended 32-bit immediate?
 inline bool fits_imm(const Def* lit) { return fits_imm(Idx::isa_lit(lit->type()), *Lit::isa(lit)); }

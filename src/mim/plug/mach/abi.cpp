@@ -4,6 +4,7 @@
 #include <mim/plug/math/math.h>
 
 #include "mim/plug/mach/aggregate.h"
+#include "mim/plug/mach/liveness.h"
 #include "mim/plug/mach/mach.h"
 
 namespace mim::plug::mach {
@@ -85,8 +86,8 @@ std::vector<Abi::Pass> Abi::plan(Defs types, bool ret, const Def* at) {
                 p.pieces = std::move(*pieces);
             } else if (ret && target_.sret_first_arg()) {
                 p.kind = Pass::Sret;
-            } else if (!ret && target_.big_by_reference()) {
-                p.kind = Pass::Ref;
+            } else if (!ret) {
+                p.kind = target_.big_by_reference() ? Pass::Ref : Pass::Stack;
             } else {
                 at->blame("{} backend: {} the aggregate `{}` of {} bytes in memory is not supported yet",
                           target_.name(), ret ? "returning" : "passing", t, trait(core::trait::size, t))
@@ -96,6 +97,15 @@ std::vector<Abi::Pass> Abi::plan(Defs types, bool ret, const Def* at) {
     }
     if (ret && has(res, Pass::Sret) && std::ranges::count_if(res, [](const Pass& p) { return !is_mem(p.type); }) != 1)
         at->blame("{} backend: a large aggregate result must be the only value returned", target_.name()).bail();
+    if (ret) {
+        auto regs = std::array<size_t, Target::Num_Classes>{};
+        for (auto t : lower(res))
+            if (!is_mem(t))
+                if (auto cls = target_.type_cls(t); regs[cls]++ == target_.num_c_ret_regs(cls))
+                    at->blame("{} backend: more than {} returned values of class {}", target_.name(), regs[cls] - 1,
+                              size_t(cls))
+                        .bail();
+    }
     return res;
 }
 
@@ -127,6 +137,7 @@ DefVec Abi::lower(fe::View<Pass> passes) {
                 break;
             case Pass::Ref:
             case Pass::Sret: res.emplace_back(w.type_i64()); break;
+            case Pass::Stack: res.emplace_back(stk(p.type)); break;
             case Pass::Ret: res.emplace_back(w.cn(lower(p.ret))); break;
         }
     }
@@ -143,6 +154,28 @@ const Def* Abi::slot(const Def*& m, u64 bytes) {
     auto s  = w.call<mach::slot>(w.lit_nat(fe::pad(bytes, 8)), m);
     m       = s->proj(2, 0);
     return s->proj(2, 1);
+}
+
+const Def* Abi::stk(const Def* type) {
+    auto& w = new_world();
+    return w.app(w.annex<Stk>(),
+                 {w.lit_nat(trait(core::trait::size, type)), w.lit_nat(trait(core::trait::align, type))});
+}
+
+const Def* Abi::put_stack(const Def* m, Defs args, fe::View<std::pair<size_t, const Def*>> slots) {
+    auto& w   = new_world();
+    auto num  = args.size() - (args.back()->type()->isa<Pi>() ? 1 : 0);
+    auto locs = arg_locs(target_, w.tuple(args), args.size(), num, nullptr);
+    auto i64  = w.type_i64();
+    auto put  = w.app(w.annex<mach::put>(), i64);
+    for (auto [i, s] : slots) {
+        const auto& loc = locs[i];
+        for (size_t j = 0; j != loc.words; ++j) {
+            auto word = load_leaves(&target_, m, at(s, 8 * j), i64, false);
+            m         = w.app(w.app(put, w.lit_nat(*loc.stack + j)), {m, word});
+        }
+    }
+    return m;
 }
 
 DefVec Abi::split(const Def*& m, const Pass& pass, const Def* val) {
@@ -260,6 +293,12 @@ const Def* Abi::rewrite_mut_Lam(Lam* old) {
                 break;
             }
             case Pass::Ref: vals.emplace_back(load_leaves(&target_, m, fun->var(n, v++), p.type, false)); break;
+            case Pass::Stack: {
+                auto a = w.call<argp>(w.lit_nat(v++), m);
+                m      = a->proj(2, 0);
+                vals.emplace_back(load_leaves(&target_, m, a->proj(2, 1), p.type, false));
+                break;
+            }
             case Pass::Ret: {
                 // A call of the return continuation splits its values in place; any other use goes through a wrapper.
                 auto ret                           = fun->var(n, v++);
@@ -313,8 +352,9 @@ const Def* Abi::rewrite_imm_App(const App* app) {
                 for (const auto& r : p.ret)
                     if (r.kind == Pass::Sret) sret = slot(m, trait(core::trait::size, r.type));
 
-    auto args = DefVec();
-    auto mem  = size_t(0);
+    auto args  = DefVec();
+    auto mem   = size_t(0);
+    auto slots = fe::Vector<std::pair<size_t, const Def*>>();
     for (size_t i = 0; i != n; ++i) {
         const auto& p = (*passes)[i];
         if (is_mem(p.type)) mem = args.size();
@@ -330,15 +370,27 @@ const Def* Abi::rewrite_imm_App(const App* app) {
                 args.emplace_back(s);
                 break;
             }
+            case Pass::Stack: {
+                auto s = slot(m, trait(core::trait::size, p.type));
+                m      = store_leaves(&target_, m, s, old[i]);
+                slots.emplace_back(args.size(), s);
+                args.emplace_back(w.bot(stk(p.type)));
+                break;
+            }
             case Pass::Ret: args.emplace_back(unwrap(p.ret, app->arg()->proj(n, i), old[i], sret)); break;
             default: std::unreachable();
         }
     }
-    args[mem] = m;
     if (sret) {
         auto types = DefVec(args.size(), [&](size_t i) { return args[i]->type(); });
-        args.insert(args.begin() + sret_pos(types), sret);
+        auto pos   = sret_pos(types);
+        args.insert(args.begin() + pos, sret);
+        for (auto& [j, _] : slots)
+            if (j >= pos) ++j;
+        if (mem >= pos) ++mem;
     }
+    // The puts come last, since a call reads the outgoing area that no other call may overwrite in between.
+    args[mem] = slots.empty() ? m : put_stack(m, args, slots);
     return w.app(callee, w.tuple(args));
 }
 

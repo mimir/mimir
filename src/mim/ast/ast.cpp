@@ -66,6 +66,8 @@ std::string_view kind(const AnnexInfo& annex) { return annex.fields ? "field" : 
 void AST::bootstrap(Sym plugin, std::ostream& h) {
     auto tab = fe::Tab::spaces();
     std::println(h, "{}#pragma once\n", tab);
+    std::println(h, "{}#include <array>", tab);
+    std::println(h, "{}#include <string_view>\n", tab);
     std::println(h, "{}#include <mim/axm.h>", tab);
     std::println(h, "{}#include <mim/plugin.h>\n", tab);
 
@@ -133,6 +135,14 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
         }
         --tab;
         std::println(h, "{}}};\n", tab);
+
+        if (auto& subs = annex.subs; !subs.empty()) {
+            std::println(h, "{}/// The subtags of `{}.{}`, by index.", tab, plugin, sym.tag);
+            std::print(h, "{}inline constexpr std::array<std::string_view, {}> {}_subs = {{", tab, subs.size(), sym.tag);
+            for (size_t i = 0, e = subs.size(); i != e; ++i)
+                std::print(h, "{}\"{}\"", i == 0 ? "" : ", ", subs[i].front());
+            std::println(h, "}};\n");
+        }
 
         std::println(outer_namespace.emplace_back(), "template<> constexpr size_t Annex::Num<plug::{}::{}> = {};", plugin, tag, annex.subs.size());
 

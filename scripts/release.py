@@ -175,6 +175,31 @@ def watch_workflow_run(workflow, sha, ref_name, dry_run=False):
     return True
 
 
+def busy_deploy_runs():
+    """Return the ids of doxygen and playground runs that deploy to mimir.github.io and have not completed yet."""
+    jq = ('.[] | select(.status != "completed")'
+          ' | select(.event == "workflow_dispatch" or (.event == "push" and (.headBranch == "master" or (.headBranch | test("^v[0-9]")))))'
+          ' | .databaseId')
+    ids = []
+    for workflow in (DOXYGEN_WORKFLOW, PLAYGROUND_WORKFLOW):
+        out = capture(['gh', 'run', 'list', '--workflow', workflow, '--limit', '20', '--json', 'databaseId,status,event,headBranch', '--jq', jq])
+        ids += out.split()
+    return ids
+
+
+def wait_for_idle_deploys(dry_run=False):
+    """Block until no deploy is running or queued, so the runs of the next push cannot evict each other."""
+    # GitHub keeps one pending run per concurrency group: if a deploy is busy, pushing master and a tag
+    # at once queues both, and the later one cancels the earlier, possibly the tag's.
+    if dry_run:
+        print('+ wait until no doxygen/playground deploy is running or queued')
+        return
+    while ids := busy_deploy_runs():
+        print(f'waiting for deploy runs {", ".join(ids)} to finish before pushing...')
+        for run_id in ids:
+            subprocess.run(['gh', 'run', 'watch', run_id], cwd=ROOT, check=False, stdout=subprocess.DEVNULL)
+
+
 def released_version():
     """Return the latest release as "major.minor": the current version, or the previous minor while at -dev."""
     major, minor, suffix = read_version()
@@ -261,6 +286,7 @@ def cmd_cut(args):
     if not confirm(f'Push master + tag {tag} to origin?', args.yes):
         sys.exit(f'aborted before push; local commit/tag for {tag} are in place, push manually when ready')
 
+    wait_for_idle_deploys(args.dry_run)
     run(['git', 'push', '--atomic', 'origin', 'master', tag], args.dry_run)
 
     # Each deploying workflow keeps at most one queued run per concurrency group, so pushing again before
@@ -300,6 +326,7 @@ def cmd_bump(args):
 
     if not confirm('Push master to origin?', args.yes):
         sys.exit('aborted before push; local commit is in place, push manually when ready')
+    wait_for_idle_deploys(args.dry_run)
     run(['git', 'push', 'origin', 'master'], args.dry_run)
 
 

@@ -38,7 +38,7 @@ extern con mem_ (m: mem.M 0, p: mem.Ptr0 math.F64, return: Cn [mem.M 0, math.F64
 // CHECK-NOT:  mem.load
 // CHECK-NOT:  mem.store
 // CHECK-DAG:  (x86.fadd @ 1 @ (23, 8))
-// CHECK-DAG:  (x86.fabs @ 1 @ (23, 8))
+// CHECK-DAG:  (x86.pand @ (32, 1)) {{.*}} 2147483647:(math.F (23, 8))
 // CHECK-DAG:  (x86.fdiv @ 1 @ (23, 8))
 // CHECK-DAG:  (x86.fsqrt @ 1 @ (23, 8))
 // CHECK-DAG:  (x86.fcmp.ge @ (23, 8)) m_{{[0-9]+}} (b{{[_0-9]*}}, a{{[_0-9]*}})

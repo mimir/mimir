@@ -1,0 +1,61 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 65
+// RUN: %t.ll.exe 1 2 3 ; test $? -eq 93
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=YMM < %t.s
+// RUN: %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:o=%t512.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=ZMM < %t512.s
+// RUN: %mim -p opt %s -p x86 -X x86:vec=128 -X x86:o=%t128.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=XMM < %t128.s
+// RUN: clang %t128.s -o %t128
+// RUN: %t128 ; test $? -eq 65
+// RUN: %t128 1 2 3 ; test $? -eq 93
+// RUN: %if avx2 %{ clang %t.s -o %t %}
+// RUN: %if avx2 %{ %t ; test $? -eq 65 %}
+// RUN: %if avx2 %{ %t 1 2 3 ; test $? -eq 93 %}
+// RUN: %if avx512 %{ clang %t512.s -o %t512 %}
+// RUN: %if avx512 %{ %t512 ; test $? -eq 65 %}
+// RUN: %if avx512 %{ %t512 1 2 3 ; test $? -eq 93 %}
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+plugin x86;
+
+use math.ops.none;
+
+let F   = math.F32;
+let add = math.arith.add math.mode.none;
+let mul = math.arith.mul math.mode.none;
+
+/// A literal last operand of an instruction with a memory form is a memory operand into the pool, also of a scalar and of integers.
+/// Each chunk of `c` and `h` differs, as one used twice would take a register instead.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x      = math.conv.s2f math.f32 argc;
+    let y      = math.conv.s2f math.f64 argc;
+    ret (m, p) = mem.mslot («16; F», 0) $ (m, 64);
+    ret (m, q) = mem.mslot («8; I32», 0) $ (m, 32);
+    let c      = (1.0:F, 2.0:F, 3.0:F, 4.0:F, 5.0:F, 6.0:F, 7.0:F, 8.0:F, 9.0:F, 10.0:F, 11.0:F, 12.0:F, 13.0:F, 14.0:F, 15.0:F, 16.0:F);
+    let h      = (0.5:F, 2.0:F, 0.25:F, 4.0:F, 1.0:F, 2.0:F, 0.5:F, 0.25:F, 4.0:F, 1.0:F, 0.5:F, 2.0:F, 0.25:F, 4.0:F, 1.0:F, 2.0:F);
+    let m      = mem.store (m, p, vec.zip mul (vec.zip add (‹16; x›, c), h));
+    let m      = mem.store (m, q, vec.zip (core.wrap.add 0) (‹8; argc›, (1I32, 2I32, 3I32, 4I32, 5I32, 6I32, 7I32, 8I32)));
+    let (m, a) = mem.load (m, p);
+    let (m, b) = mem.load (m, q);
+    let sf     = math.conv.f2s i32 (a#0_16 + a#5_16 + a#15_16);
+    let sd     = math.conv.f2s i32 (y * 3.0:math.F64);
+    return (m, core.wrap.add 0 (core.wrap.add 0 (sf, sd), core.wrap.add 0 (b#2_8, b#7_8)));
+
+// YMM-DAG: vaddps [[LBL]]pool{{[0-9]+}}(%rip), %ymm{{[0-9]+}}, %ymm{{[0-9]+}}
+// YMM-DAG: vmulps [[LBL]]pool{{[0-9]+}}(%rip), %ymm{{[0-9]+}}, %ymm{{[0-9]+}}
+// YMM-DAG: vpaddd [[LBL]]pool{{[0-9]+}}(%rip), %ymm{{[0-9]+}}, %ymm{{[0-9]+}}
+// YMM-DAG: vmulsd [[LBL]]pool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// ZMM-DAG: vaddps [[LBL]]pool{{[0-9]+}}(%rip), %zmm{{[0-9]+}}, %zmm{{[0-9]+}}
+// ZMM-DAG: vmulps [[LBL]]pool{{[0-9]+}}(%rip), %zmm{{[0-9]+}}, %zmm{{[0-9]+}}
+// XMM-DAG: addps [[LBL]]pool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}
+// XMM-DAG: mulps [[LBL]]pool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}
+// XMM-DAG: paddd [[LBL]]pool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}
+// XMM-DAG: mulsd [[LBL]]pool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}
+// YMM-NOT: vmovups [[LBL]]pool
+// XMM-NOT: movups [[LBL]]pool

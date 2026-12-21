@@ -96,6 +96,7 @@ private:
     Ty leaf_ty(const Def* def) const;
     pbqp::Cost leaf(const Def* def, Want want) const { return conv(leaf_ty(def), want); }
     bool literal(const Def* def, Want want) const {
+        if (want == Want::Pool) return is_lit(def) && !is_idiom(def);
         if (!Lit::isa(def)) return false;
         if (want == Want::Log2) return std::has_single_bit(Lit::as<u64>(def));
         if (want == Want::Mask) return target_.fits_mask(def);
