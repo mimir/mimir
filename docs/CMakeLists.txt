@@ -97,6 +97,7 @@ set(DOXY_ASSETS
     "${CMAKE_CURRENT_SOURCE_DIR}/llvm.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/share-link.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/mim.js"
+    "${PROJECT_SOURCE_DIR}/assets/logo-1280x640.png"
 )
 set(DOXY_FILTER     "${CMAKE_CURRENT_SOURCE_DIR}/fences.py")
 set(DOXY_HEADER     "${CMAKE_CURRENT_SOURCE_DIR}/header.html")
