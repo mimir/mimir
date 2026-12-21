@@ -42,8 +42,15 @@ Lam* constrain_fun(const Liveness& live);
 /// Removes chain instructions whose results are all dead, so its instruction implies the register of any unused result.
 /// A checker verifies the assignment on a fresh Liveness.
 /// A known() function passes itself as @p known, which gets a Conv in @p convs for its callers, colored after it.
+/// With @p own_results, its results go where their values are (result_locs()), not in the result registers.
 /// Returns the new version of @p fun.
-Lam* color_fun(const Target&, Lam* fun, Liveness live, LamMap<Conv>& convs, Lam* known, std::ostream* dot);
+Lam* color_fun(const Target&,
+               Lam* fun,
+               Liveness live,
+               LamMap<Conv>& convs,
+               Lam* known,
+               bool own_results,
+               std::ostream* dot);
 
 /// The `k` of spill_fun(): `-X <backend>:k=<n>`, if given.
 std::optional<size_t> arg_k(Driver&, const Target&);

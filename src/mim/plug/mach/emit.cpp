@@ -43,6 +43,13 @@ const ParamLocs* Emitter::params(Lam* lam) {
     return res;
 }
 
+const ParamLocs* Emitter::results(Lam* lam) {
+    if (!emit_.known().contains(lam)) return nullptr;
+    auto res = fe::lookup(emit_.results(), lam);
+    assert(res && "a known function is emitted before its callers");
+    return res;
+}
+
 // A memory φ shares its argument's slot unless their groups interfere.
 // Groups take the lowest free slots in definition order, which is optimal on the chordal graph of single-slot values.
 // A group of 2, 4, or 8 slots starts at a multiple of its size, an area of several slots at a multiple of 2.
@@ -363,7 +370,7 @@ void Emitter::call(Lam* callee, const Def* arg) {
     }
 
     auto back = Moves();
-    for (auto [x, loc] : ret_locs(target_, k->var())) {
+    for (auto [x, loc] : ret_locs(target_, k->var(), results(callee))) {
         auto cls = target_.cls(x);
         if (auto r = fe::lookup(regs_, x); r && loc.reg)
             back.emplace_back(Reg{*r, cls}, Src{.reg = {*loc.reg, cls}, .bits = target_.value_bits(x)});
@@ -430,7 +437,7 @@ void Emitter::block(Lam* lam, fe::View<const App*> insns) {
     if (callee == ret_) {
         auto moves = Moves();
         // A `mach.put_res` has stored each result on the stack already.
-        for (auto [a, loc] : ret_locs(target_, arg))
+        for (auto [a, loc] : ret_locs(target_, arg, results(fun_)))
             if (loc.reg) moves.emplace_back(Reg{*loc.reg, target_.cls(Target::strip(a))}, source(a));
         parallel(std::move(moves));
         epilogue();
@@ -518,7 +525,12 @@ void Emitter::run(bool global) {
 
     auto n     = fun_->num_vars();
     auto moves = Moves();
-    if (emit_.known().contains(fun_)) emit_.params()[fun_] = param_locs(target_, live, regs_);
+    if (emit_.known().contains(fun_)) {
+        emit_.params()[fun_]  = param_locs(target_, live, regs_);
+        emit_.results()[fun_] = emit_.own_results().contains(fun_) ? result_locs(target_, live, regs_)
+                              : fun_->ret_pi()                     ? res_locs(target_, fun_->ret_dom())
+                                                                   : ParamLocs();
+    }
     locs_ = arg_locs(target_, fun_->var(), n, num_params(fun_), params(fun_));
     for (size_t i = 0; i != locs_.size(); ++i) {
         auto x = fun_->var(n, i);

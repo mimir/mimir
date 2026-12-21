@@ -25,7 +25,7 @@ fun spin (m: mem.M 0, n: I32, a b c d e f g h: I64, p q r s t u v w: F): [mem.M 
         end
     end;
 
-/// Known, as only `main` calls it, with more results than C returns in registers.
+/// Known, as only `main` calls it, with more results than C returns in registers, each where its value is.
 fun quad (m: mem.M 0, a b: I64): [mem.M 0, I64, I32, I64, I64] = return (m, a + b, core.conv.u 0 i32 (a - b), a * b, 3I64 * b);
 
 lam weigh (a b c d e f g h: I64): I64 = a + 2I64 * b + 3I64 * c + 4I64 * d + 5I64 * e + 6I64 * f + 7I64 * g + 8I64 * h;
@@ -42,15 +42,16 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     return (m, (1I32, 0I32)#(all % 251I64 == 198I64));
 
 // x86-LABEL: quad_{{[0-9]+}}:
-// x86:       leaq (%rdi,%rsi), %rax
-// x86:       subq %rsi, %rdx
-// x86:       imulq %rsi, %rdi
-// x86:       imulq $3, %rsi, %rsi
+// x86-NEXT:  leaq (%rax,%rcx), %rdx
+// x86-NEXT:  movq %rax, %rsi
+// x86:       subq %rcx, %rsi
+// x86-NEXT:  imulq %rcx, %rax
+// x86-NEXT:  imulq $3, %rcx, %rcx
 // x86-NEXT:  ret
 
 // arm-LABEL: quad_{{[0-9]+}}:
-// arm:       add x0, x2, x3
-// arm-NEXT:  sub x1, x2, x3
-// arm-NEXT:  mul x2, x2, x3
-// arm:       mul x3, x3, x{{[0-9]+}}
+// arm-NEXT:  add x2, x0, x1
+// arm-NEXT:  sub x3, x0, x1
+// arm-NEXT:  mul x4, x0, x1
+// arm:       mul x0, x1, x{{[0-9]+}}
 // arm-NEXT:  ret

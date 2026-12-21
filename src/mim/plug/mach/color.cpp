@@ -84,6 +84,7 @@ public:
             const Liveness& live,
             const LamMap<Conv>& convs,
             bool known,
+            bool own_results,
             Liveness::Class cls,
             std::ostream* dot = nullptr)
         : target_(target)
@@ -91,6 +92,7 @@ public:
         , live_(live)
         , convs_(convs)
         , known_(known)
+        , own_results_(own_results)
         , cls_(cls)
         , dot_(dot)
         , n_(target.num_regs(cls))
@@ -168,6 +170,7 @@ private:
     const Liveness& live_;
     const LamMap<Conv>& convs_;
     bool known_;
+    bool own_results_;
     Liveness::Class cls_;
     std::ostream* dot_;
     size_t n_;
@@ -239,8 +242,9 @@ void Colorer::copies() {
         auto callee = term->callee();
         auto freq   = frequency(block);
         if (callee == fun_->ret_var()) {
+            if (own_results_) continue;
             // Emitter rejects a return beyond the C ABI's registers, which this version cannot tell.
-            for (auto [a, loc] : ret_locs(target_, term->arg()))
+            for (auto [a, loc] : ret_locs(target_, term->arg(), nullptr))
                 if (is_value(a) && loc.reg) prefer(a, *loc.reg, freq);
         } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_.block(bb)) {
             // An edge runs at most as often as either end.
@@ -255,7 +259,7 @@ void Colorer::copies() {
                     if (auto cs = costs(v))
                         for (size_t r = 0; r != n_; ++r)
                             if (clobbered(target_, conv, cls_, r, target_.value_bits(v))) (*cs)[r] = pbqp::Cost::inf();
-                for (auto [x, loc] : ret_locs(target_, k->lam->var()))
+                for (auto [x, loc] : ret_locs(target_, k->lam->var(), conv ? &conv->results : nullptr))
                     if (is_value(x) && loc.reg) prefer(x, *loc.reg, freq);
             }
         }
@@ -397,8 +401,12 @@ Conv convention(const Target& target,
                 Lam* fun,
                 const Liveness& live,
                 const LamMap<Conv>& convs,
-                const DefMap<size_t>& regs) {
-    auto res     = Conv{.params = param_locs(target, live, regs), .clobbers = {}};
+                const DefMap<size_t>& regs,
+                bool own_results) {
+    auto results = own_results   ? result_locs(target, live, regs)
+                 : fun->ret_pi() ? res_locs(target, fun->ret_dom())
+                                 : ParamLocs();
+    auto res     = Conv{.params = param_locs(target, live, regs), .results = std::move(results), .clobbers = {}};
     auto& cl     = res.clobbers;
     auto classes = {Liveness::Gpr, Liveness::Vec};
     for (auto cls : classes)
@@ -413,7 +421,7 @@ Conv convention(const Target& target,
 
     for (const auto& block : live.blocks()) {
         if (auto term = block.lam->body()->as<App>(); term->callee() == fun->ret_var())
-            for (auto [a, loc] : ret_locs(target, term->arg()))
+            for (auto [a, loc] : ret_locs(target, term->arg(), &res.results))
                 if (loc.reg) cl[target.cls(Target::strip(a))].set(*loc.reg);
         for (auto insn : block.insns) {
             auto c = target.constraint(insn);
@@ -434,16 +442,22 @@ Conv convention(const Target& target,
 
 } // namespace
 
-Lam* color_fun(const Target& t, Lam* fun, Liveness live, LamMap<Conv>& convs, Lam* known, std::ostream* dot) {
+Lam* color_fun(const Target& t,
+               Lam* fun,
+               Liveness live,
+               LamMap<Conv>& convs,
+               Lam* known,
+               bool own_results,
+               std::ostream* dot) {
     if (auto pruned = prune(t, fun, live); pruned != fun) fun = pruned, live = Liveness(t, fun);
     auto regs = DefMap<size_t>();
     for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask}) {
         if (t.num_regs(cls) == 0) continue;
-        auto colorer = Colorer(t, fun, live, convs, known != nullptr, cls, dot);
+        auto colorer = Colorer(t, fun, live, convs, known != nullptr, own_results, cls, dot);
         colorer.run();
         regs.insert(colorer.regs().begin(), colorer.regs().end());
     }
-    if (known) convs[known] = convention(t, fun, live, convs, regs);
+    if (known) convs[known] = convention(t, fun, live, convs, regs, own_results);
     fun = Assign(live, regs).rewrite_blocks();
 
     live = Liveness(t, fun);
@@ -458,7 +472,8 @@ Lam* RegAlloc::visit(Lam* fun) {
     auto live     = Liveness(t, version);
     if (auto constrained = constrain_fun(live); constrained != version)
         version = constrained, live = Liveness(t, version);
-    return color_fun(t, version, std::move(live), convs_, known().contains(fun) ? fun : nullptr, dot());
+    return color_fun(t, version, std::move(live), convs_, known().contains(fun) ? fun : nullptr,
+                     own_results().contains(fun), dot());
 }
 
 std::ostream* RegAlloc::dot() {

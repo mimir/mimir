@@ -104,6 +104,8 @@
   A jump to another function or to a bodyless `Cn` passes its arguments like a call, drops the frame (`Emitter::leave`), and jumps to the symbol.
 - A function that is neither external nor recursive and is only ever called or jumped to (`known()`) has no ABI but a `Conv`: `mach.regalloc` colors it without argument-register preferences, and its callers, spilled and colored after it, pass its arguments in its `param_locs` and keep values across a call of it in any register outside its clobber set.
   `param_locs` moves a parameter colored callee-saved to a free caller-saved register, or to the stack once none is free, so the clobber set is caller-saved and the spiller's ABI cap at calls stays sound.
+  Likewise, it returns each result that `res_locs` puts in a register in the caller-saved register of its value at the most deeply nested return, else in its own or a free one (`result_locs`), and colors its returns without result-register preferences; results on the stack stay where `res_locs` puts them.
+  This needs `Funs::own_results`: a call that passes its own return continuation on returns in its callee's registers, so neither side of it may choose them, and both keep `res_locs`.
   A parameter that a `mach.arg` loads arrives on the stack, too, and `param_locs` finds it among the instructions, since it is dead as a parameter.
   A caller stores its arguments on the stack by `mach.put`s right after their definitions in the calling block into the bottom of its frame (`Emitter::out`), so none of them needs a register at the call.
   A tail jump stages them there too and copies them into its own incoming slots right before it jumps (`Emitter::copy_word`), since its own incoming arguments may still be read until then.

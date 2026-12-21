@@ -365,6 +365,8 @@ private:
     void pass(const Def* arg, size_t num_args, const ParamLocs* conv, size_t res, Lam* ret, bool tail = false);
     /// The param_locs() of @p lam if it is a known() function.
     const ParamLocs* params(Lam* lam);
+    /// The Conv::results of @p lam if it is a known() function.
+    const ParamLocs* results(Lam* lam);
     void call(Lam* callee, const Def* arg);
     void epilogue() {
         if (!emit_.known().contains(fun_)) to_abi(widest_vec(ret_->type()->as<Pi>()->dom()));

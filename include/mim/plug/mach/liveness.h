@@ -192,6 +192,9 @@ inline size_t num_params(Lam* lam) { return lam->num_vars() - (lam->ret_pi() ? 1
 /// A parameter in a callee-saved register arrives in a free caller-saved one, so the callee clobbers only those.
 /// Without a free one, it arrives on the stack, as does one that a `mach.arg` loads.
 ParamLocs param_locs(const Target& target, const Liveness& live, const DefMap<size_t>& regs);
+/// Where the known() function of @p live returns the results that res_locs() puts in registers, given @p regs.
+/// Each takes the caller-saved register of its value at the most deeply nested return, else its own or a free one.
+ParamLocs result_locs(const Target& target, const Liveness& live, const DefMap<size_t>& regs);
 
 /// The ArgLoc%s of the first @p num of the @p n arguments in @p arg under @p conv, or the ABI if it is `nullptr`.
 fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamLocs* conv);
@@ -209,14 +212,16 @@ fe::Vector<ArgLoc> res_locs(const Target& target, const Def* dom);
 inline size_t res_slots(const Target& target, const Lam* callee) {
     return callee->ret_pi() ? num_stack(res_locs(target, callee->ret_dom())) : 0;
 }
-/// Each of the Target::num_values of @p arg but the memory with its res_locs(); @p arg is a return's argument or a
-/// return continuation's Var.
+/// Each of the Target::num_values of @p arg but the memory with its ArgLoc in @p conv, or its res_locs() if it is
+/// `nullptr`; @p arg is a return's argument or a return continuation's Var.
 /// The Target::num_c_ret_regs come first, and mach::Abi rejects a function of the C ABI that returns more.
-fe::Vector<std::pair<const Def*, ArgLoc>> ret_locs(const Target& target, const Def* arg);
+fe::Vector<std::pair<const Def*, ArgLoc>> ret_locs(const Target& target, const Def* arg, const ParamLocs* conv);
 
-/// The convention of a known() function: its param_locs() and the registers a call of it clobbers, all caller-saved.
+/// The convention of a known() function: its param_locs(), where it returns, and the registers a call of it clobbers,
+/// all caller-saved.
 struct Conv {
     ParamLocs params;
+    ParamLocs results; ///< Its result_locs() if it has Funs::own_results(), else its res_locs().
     std::array<fe::Bitset, Target::Num_Classes> clobbers;
 };
 
