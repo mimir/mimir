@@ -377,6 +377,7 @@ pub mod facts
     anx let untie        = ();
     anx let shares_flags = ();
     anx let imm_ops      = ();
+    anx let imm_kinds    = ();
 end
 ///
 /// ### untie

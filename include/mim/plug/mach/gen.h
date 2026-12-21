@@ -73,8 +73,12 @@ public:
 
     /// @name Machine Facts
     ///@{
-    /// The cost of the instruction @p insn of the backend on the µarch @p arch of archs(), which a rule's cost sums up.
-    virtual u32 cost(const App* insn, size_t arch) const = 0;
+    /// The cost of the instruction @p insn of the backend on the µarch @p arch of archs(), which a rule's cost sums up,
+    /// where the meta variables @p imms may become immediates; by default, that of its form (cost_by_form).
+    virtual std::optional<u32> cost(const App* /*insn*/, size_t /*arch*/, const DefSet& /*imms*/) const { return {}; }
+    /// The cost of the opcodes of the form that `print_insn` picks for @p insn, where a literal last operand is an
+    /// immediate (`ri`, `mi`) or from the pool (`rm`, `rmx`), and one that @p imms holds the cheaper of both.
+    u32 cost_by_form(const App* insn, size_t arch, const DefSet& imms) const;
     /// The operand whose register the result of the two-address instruction @p insn takes; by default, from its Facts.
     virtual std::optional<size_t> tied(const App* insn) const {
         if (auto f = facts(insn->axm()->base()); f && f->tied >= 0) return size_t(f->tied);
@@ -159,14 +163,28 @@ public:
             if (op.base == base && op.index == i) return op.want;
         return {};
     }
-    /// Is operand @p i of @p insn, which is @p b, a register or an immediate, by a marker or the table `imm_ops`?
-    bool widens(const App* insn, size_t i, const Def* b) const {
-        auto marked = [b](flags_t m) {
-            auto [axm, curry, _] = Axm::get(b);
-            return m != 0 && axm && curry == 0 && axm->flags() == m;
-        };
-        return marked(annexes_.reg_imm) || marked(annexes_.reg_sh) || marked(annexes_.reg_mask)
-            || imm_op(insn->axm()->base(), i);
+    /// Is @p b under `log2`, i.e., always an immediate?
+    bool is_log2(const Def* b) const { return is_marker(annexes_.log2, b); }
+    /// Is the operand @p b a register or an immediate, by a marker or as one of the meta variables @p imms?
+    bool widens(const Def* b, const DefSet& imms) const {
+        return is_marker(annexes_.reg_imm, b) || is_marker(annexes_.reg_sh, b) || is_marker(annexes_.reg_mask, b)
+            || imms.contains(b);
+    }
+    /// The cost of @p base on the operand @p b in the form @p reg, or @p imm where @p b is or may be an immediate.
+    u32 either(const App* insn,
+               flags_t base,
+               std::string_view reg,
+               std::string_view imm,
+               u64 w,
+               Format f,
+               const Def* b,
+               size_t arch,
+               const DefSet& imms) const {
+        if (is_lit(b) || is_log2(b)) return opcode_cost(opcodes_or_bail(insn, base, imm, w, f), arch);
+        auto res = opcode_cost(opcodes_or_bail(insn, base, reg, w, f), arch);
+        if (auto names = opcodes(base, imm, w, f); !names.empty() && widens(b, imms))
+            res = std::min(res, opcode_cost(names, arch));
+        return res;
     }
     ///@}
 
@@ -180,6 +198,11 @@ public:
     };
 
 private:
+    static bool is_marker(flags_t m, const Def* def) {
+        auto [axm, curry, _] = Axm::get(def);
+        return m != 0 && axm && curry == 0 && axm->flags() == m;
+    }
+
     friend void mim_mach_gen(Gen&);
 
     std::string_view backend_;

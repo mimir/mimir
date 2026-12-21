@@ -124,7 +124,9 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// | `untie`          | `(insn, twin, how)` | `mach.constrain` replaces `insn` by `twin` as `mach.untie.how` says; spilling takes a `twin` that `keeps_flags` where the flags stay live |
 /// | `shares_flags`   | `(insn, setter, mach.share.ops/res, readers)` | `mach.peephole` drops the setter after `insn` if it reads the operands or the result of `insn` and every reader of the flags is in `readers`, or `()` for any |
 /// | `imm_ops`        | `(insn, i, marker)` | a meta variable that a rhs uses only as operand `i` of `insn` is under `marker`, `reg_imm` or `reg_sh` |
+/// | `imm_kinds`      | `(kind, marker)` | an immediate of the catalog's operand kind `kind` takes `marker` rather than `reg_imm` |
 ///
+/// `gen` adds to `imm_ops` the last operand of an instruction whose forms `rr` and `ri`, or `mr` and `mi`, take it as a register and as an immediate of one opcode, so the table only lists the displacement of `add3` and the source of `mr`.
 /// The ABI is System V AMD64; `ret_regs` goes on from its `rax` and `rdx` with the other caller-saved registers, which only a function without the C ABI returns in.
 /// A row of `shares_flags` holds at a width at which the `rr` opcode of `insn` writes its whole register, as an 8- or 16-bit one that `x86.emit` widens to 32 bits sees the undefined upper bits.
 /// `minss`/`maxss` return their second operand on a NaN or a tie, so the other extrema select around them: `fmin`/`fmax` select the non-NaN operand, `ieee754minnumber`/`ieee754maxnumber` also fix up a zero tie, and `ieee754min`/`ieee754max` propagate a NaN.
@@ -560,7 +562,7 @@ pub mod facts
         ("MOV64rr",  "",         "",           ""),
         ("MOVAPSrr", "MOVAPSrr", "VMOVAPSYrr", "VMOVAPSZrr"),
         ("KMOVQkk",  "",         "",           ""));
-    anx let sized_by_op = (x86.vlane0, x86.vextract, x86.iextract, x86.fextract, x86.kmovr, x86.kicmp, x86.kicmpu, x86.kcmp, x86.pcmpeq, x86.pcmpgt);
+    anx let sized_by_op = (x86.fcmp.o, x86.vlane0, x86.vextract, x86.iextract, x86.fextract, x86.kmovr, x86.kicmp, x86.kicmpu, x86.kcmp, x86.pcmpeq, x86.pcmpgt);
     anx let unary = x86.fsqrt;
     anx let num_regs = (16, 16, 8, 1);
     anx let reserved = (x86.reg.rsp, (), x86.kreg.k0, ());
@@ -597,11 +599,8 @@ pub mod facts
         (x86.neg, x86.test, mach.share.res, zsp),
         (x86.inc, x86.test, mach.share.res, zsp),
         (x86.dec, x86.test, mach.share.res, zsp));
-    anx let imm_ops = (
-        (x86.add,   1, reg_imm), (x86.add3, 1, reg_imm), (x86.sub, 1, reg_imm), (x86.imul, 1, reg_imm),
-        (x86.and,   1, reg_imm), (x86.or,   1, reg_imm), (x86.xor, 1, reg_imm), (x86.cmp,  1, reg_imm),
-        (x86.store, 2, reg_imm), (x86.mr,   2, reg_imm),
-        (x86.shl,   1, reg_sh),  (x86.shr,  1, reg_sh),  (x86.sar, 1, reg_sh));
+    anx let imm_ops = ((x86.add3, 1, reg_imm), (x86.mr, 2, reg_imm));
+    anx let imm_kinds = ("u8imm", reg_sh);
 end
 ///
 /// ## Rules
@@ -610,7 +609,7 @@ end
 /// A meta variable that the right-hand side uses and no other meta variable's type mentions is an operand, unless it is a memory.
 /// An lhs `(m, e)` replaces `e` and, by the memory of the rhs, the memory `m` of an inner node of `e`.
 /// `c` is the size of what the instruction yields, which the frontend cannot infer.
-/// An operand that `facts.imm_ops` lists is under its marker, so `alu` and `shift` leave it bare; `pow2` and `upow2` put a power of two under `log2`.
+/// An operand that `facts.imm_ops` lists or `gen` adds to it is under its marker, so `alu` and `shift` leave it bare; `pow2` and `upow2` put a power of two under `log2`.
 ///
 /// ### ALU
 ///

@@ -160,16 +160,9 @@ private:
     /// The non-terminal the rhs of @p rule yields; that of a memory operation is its value.
     Ty type(const Rule* rule) const;
     /// The summed Gen::cost of the instructions of the backend in @p def on the µarch @p arch.
-    u32 cost(const Def* def, size_t arch, DefSet& done) const;
+    u32 cost(const Def* def, size_t arch, const DefSet& imms, DefSet& done) const;
     /// The costs of @p def per µarch.
-    fe::Vector<u32> costs(const Def* def) const {
-        auto res = fe::Vector<u32>();
-        for (size_t a = 0, e = gen_.archs().size(); a != e; ++a) {
-            auto done = DefSet();
-            res.emplace_back(cost(def, a, done));
-        }
-        return res;
-    }
+    fe::Vector<u32> costs(const Def* def) const;
     /// Is @p def the marker or guard @p flags of the isel plugin applied to an argument?
     const App* isa_marker(flags_t flags, const Def* def) const {
         if (flags == 0) return nullptr;
@@ -323,14 +316,29 @@ Ty Table::type(const Rule* rule) const {
     return nonterminal(rule, type);
 }
 
-u32 Table::cost(const Def* def, size_t arch, DefSet& done) const {
+u32 Table::cost(const Def* def, size_t arch, const DefSet& imms, DefSet& done) const {
     if (def->isa_mut() || !done.emplace(def).second) return 0;
     u32 n = 0;
-    if (auto [axm, curry, _] = Axm::get(def); axm && curry == 0 && axm->plugin() == gen_.backend_id())
-        n += gen_.cost(def->as<App>(), arch);
+    if (auto [axm, curry, _] = Axm::get(def); axm && curry == 0 && axm->plugin() == gen_.backend_id()) {
+        auto insn = def->as<App>();
+        auto c    = gen_.cost(insn, arch, imms);
+        n += c ? *c : gen_.cost_by_form(insn, arch, imms);
+    }
     for (auto op : def->ops())
-        n += cost(op, arch, done);
+        n += cost(op, arch, imms, done);
     return n;
+}
+
+fe::Vector<u32> Table::costs(const Def* def) const {
+    auto imms = DefSet();
+    for (auto [m, want] : marks_)
+        if (want == Want::RegImm || want == Want::RegSh || want == Want::RegMask) imms.emplace(metas_[m]);
+    auto res = fe::Vector<u32>();
+    for (size_t a = 0, e = gen_.archs().size(); a != e; ++a) {
+        auto done = DefSet();
+        res.emplace_back(cost(def, a, imms, done));
+    }
+    return res;
 }
 
 /// Adds the Rule in the body of the implicit family @p lam, possibly under further implicit families.
@@ -478,9 +486,11 @@ void Table::imm_ops(const Def* rhs) {
                 if (auto want = gen_.imm_op(axm->base(), i))
                     if (auto m = fe::lookup(meta_ids_, arg->proj(n, i))) ops.emplace_back(*m, *want);
         }
+        // `(c, c)` is the Pack `‹2; c›`.
+        auto times = def->isa<Pack>() ? size_t(Lit::isa(def->arity()).value_or(2)) : 1;
         for (auto op : def->ops()) {
             if (auto m = fe::lookup(meta_ids_, op)) {
-                ++num[*m];
+                num[*m] += times;
             } else if (var_ && op == var_) {
                 for (size_t m = 0; m != num_metas(); ++m)
                     if (auto ex = metas_[m]->isa<Extract>(); ex && ex->tuple() == var_) ++num[m];
@@ -1217,7 +1227,8 @@ struct FactTables {
     std::vector<flags_t> share_readers;
     const Def* shares_entry = nullptr;
     std::vector<Gen::ImmOp> imm_ops;
-    std::vector<const Axm*> axms; ///< The instructions they are about.
+    std::vector<std::pair<std::string, Want>> imm_kinds; ///< The immediate kinds of the catalog that take no `reg_imm`.
+    std::vector<const Axm*> axms;                        ///< The instructions they are about.
 
     std::string name(flags_t base) const { return axm(base)->sym().str(); }
     const Axm* axm(flags_t base) const { return *std::ranges::find(axms, base, &Axm::base); }
@@ -1426,21 +1437,34 @@ FactTables read_facts(Gen& gen) {
         res.shares.push_back({insn(i, entry)->base(), insn(j, entry)->base(), u8(h), 0, u16(first), u16(last)});
     }
 
-    for (auto t = table(Annex::flags2sub(mach::facts::imm_ops)); auto entry : t->projs()) {
+    auto want = [&](const Def* marker, const Def* entry) {
+        const auto& a = gen.annexes();
+        auto m        = marker->isa<Axm>();
+        auto flags    = m ? m->flags() : flags_t(0);
+        auto res      = flags == a.reg_imm  ? std::optional(Want::RegImm)
+                      : flags == a.reg_sh   ? std::optional(Want::RegSh)
+                      : flags == a.reg_mask ? std::optional(Want::RegMask)
+                                            : std::nullopt;
+        if (!m || !res) entry->blame("{}: `{}` is no `reg_imm`, `reg_sh`, or `reg_mask`", gen.isel(), marker).bail();
+        return *res;
+    };
+    // A table of one row is that row, whose last component is a marker.
+    auto rows = [](const Def* t) {
+        return t->num_projs() != 0 && t->proj(t->num_projs(), t->num_projs() - 1)->isa<Axm>() ? DefVec{t}
+                                                                                              : DefVec(t->projs());
+    };
+    for (auto t = table(Annex::flags2sub(mach::facts::imm_ops)); auto entry : rows(t)) {
         if (entry->num_projs() != 3) t->blame("{}: `{}` is no `(insn, i, marker)`", gen.isel(), entry).bail();
         auto [i, j, marker] = entry->projs<3>();
         auto axm            = insn(i, entry);
         auto k              = nat(j, entry);
         if (k >= arity(axm).first) entry->blame("{}: `{}` has no operand {}", gen.isel(), i, k).bail();
-        const auto& a = gen.annexes();
-        auto m        = marker->isa<Axm>();
-        auto flags    = m ? m->flags() : flags_t(0);
-        auto want     = flags == a.reg_imm  ? std::optional(Want::RegImm)
-                      : flags == a.reg_sh   ? std::optional(Want::RegSh)
-                      : flags == a.reg_mask ? std::optional(Want::RegMask)
-                                            : std::nullopt;
-        if (!m || !want) entry->blame("{}: `{}` is no `reg_imm`, `reg_sh`, or `reg_mask`", gen.isel(), marker).bail();
-        res.imm_ops.push_back({axm->base(), size_t(k), *want});
+        res.imm_ops.push_back({axm->base(), size_t(k), want(marker, entry)});
+    }
+    for (auto t = table(Annex::flags2sub(mach::facts::imm_kinds)); auto entry : rows(t)) {
+        if (entry->num_projs() != 2) t->blame("{}: `{}` is no `(kind, marker)`", gen.isel(), entry).bail();
+        auto [kind, marker] = entry->projs<2>();
+        res.imm_kinds.emplace_back(tuple2str(kind), want(marker, entry));
     }
 
     std::ranges::sort(facts, {}, &Facts::base);
@@ -1550,6 +1574,40 @@ void derive(const Gen& gen, FactTables& t) {
         f->keeps_flags |= keeps;
         if (f->tied < 0) f->tied = tied;
         f->commutes |= rr && commutes && !noncommutes && f->tied >= 0 && n == 2 && !flags_at(0) && !flags_at(1);
+    }
+}
+
+/// Adds to `imm_ops` the last operand of an instruction whose form `ri` or `mi` is one opcode that takes it as an
+/// immediate where the form `rr` or `mr` takes a register; the kind of that immediate picks its marker by `imm_kinds`.
+void imm_ops(const Gen& gen, FactTables& t) {
+    auto catalog = gen.catalog();
+    for (const auto& row : t.opcodes) {
+        if (row.format != Format{} || (row.form != "ri" && row.form != "mi")) continue;
+        auto reg = row.form == "ri" ? "rr" : "mr";
+        if (!std::ranges::any_of(t.opcodes, [&](const OpcodeRow& r) {
+                return r.axm == row.axm && r.form == reg && r.format == Format{};
+            }))
+            continue;
+        auto names = std::ranges::find_if(row.names, [](const std::string& n) { return !n.empty(); });
+        auto op    = names == row.names.end() ? nullptr : lookup(catalog.opcodes, std::string_view(*names));
+        if (!op) continue;
+        auto ins = std::ranges::to<std::vector<std::string_view>>(kinds(op->ins));
+        auto k   = std::ranges::find_if(ins, is_imm);
+        if (k == ins.end()) continue;
+        // The opcode's operands are the instruction's without its memory token and flags.
+        auto dom = row.axm->innermost_pi()->dom();
+        auto n   = dom->num_projs();
+        auto i   = std::optional<size_t>();
+        for (size_t m = 0, l = 0; m != n && !i; ++m)
+            if (auto d = dom->proj(n, m);
+                !Axm::isa<mem::M>(d) && !Axm::isa<mach::Flags>(d) && l++ == size_t(k - ins.begin()))
+                i = m;
+        if (!i || std::ranges::contains(t.imm_ops, std::pair(row.axm->base(), *i), [](const Gen::ImmOp& o) {
+                return std::pair(o.base, o.index);
+            }))
+            continue;
+        auto kind = std::ranges::find(t.imm_kinds, *k, [](const auto& p) { return std::string_view(p.first); });
+        t.imm_ops.push_back({row.axm->base(), *i, kind == t.imm_kinds.end() ? Want::RegImm : kind->second});
     }
 }
 
@@ -1839,6 +1897,47 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
 
 } // namespace
 
+u32 Gen::cost_by_form(const App* insn, size_t arch, const DefSet& imms) const {
+    auto base = insn->axm()->base();
+    if (Axm::isa<mach::Addr>(insn->type()) || base == Annex::base<mach::index>() || base == Annex::base<mach::slot>())
+        return 0;
+    auto has = [&](std::string_view form) {
+        return std::ranges::any_of(opcodes_,
+                                   [&](const OpcodeRow& r) { return r.axm->base() == base && r.form == form; });
+    };
+    // The memory token, the flags, and an address are no operands of the form's width.
+    auto dom = insn->axm()->innermost_pi()->dom();
+    auto n   = dom->num_projs();
+    auto ops = DefVec();
+    for (size_t i = 0; i != n; ++i)
+        if (auto op = insn->arg(n, i);
+            !Axm::isa<mem::M>(op->type()) && !Axm::isa<mach::Flags>(op->type()) && !Axm::isa<mach::Addr>(op->type()))
+            ops.emplace_back(op);
+    auto b     = ops.empty() ? nullptr : ops.back();
+    auto res_t = value(insn->type());
+    auto fs    = facts(base);
+    // A store is as wide as what it stores.
+    auto by_op = (fs && fs->sized_by_op) || !(has_vec_width(res_t) || Idx::isa(res_t));
+    auto type  = !by_op ? res_t : Axm::isa<mem::M>(res_t) ? b->type() : ops.front()->type();
+    auto of    = [&](std::string_view form, const Def* type) {
+        return opcode_cost(opcodes_or_bail(insn, base, form, width(type), format(base, type)), arch);
+    };
+
+    if (b && (is_lit(b) || is_log2(b)) && has("ri")) return of("ri", type);
+    if (b && is_lit(b))
+        for (auto form : {"rm", "rmx"})
+            if (!opcodes(base, form, width(type), format(base, type)).empty()) return of(form, type);
+    for (auto [reg, imm] : {std::pair("rr", "ri"), std::pair("mr", "mi")})
+        if (has(reg))
+            return b ? either(insn, base, reg, imm, width(type), format(base, type), b, arch, imms) : of(reg, type);
+    if (auto conv = std::format("rr{}", width(res_t)); has(conv)) return of(conv, b->type());
+    if (has("ri")) return of("ri", type);
+    auto rows = opcodes_ | std::views::filter([&](const OpcodeRow& r) { return r.axm->base() == base; });
+    if (rows.empty() || std::ranges::any_of(rows, [&](const OpcodeRow& r) { return r.form != rows.front().form; }))
+        insn->blame("{}: no form of `{}` in `{}.facts.opcodes` to price", isel(), insn, isel()).bail();
+    return of(rows.front().form, type);
+}
+
 void mim_mach_gen(Gen& gen) {
     auto& lib  = *gen.driver().library();
     auto flags = std::vector<flags_t>();
@@ -1853,6 +1952,7 @@ void mim_mach_gen(Gen& gen) {
             .bail();
     derive(gen, facts);
     share_bits(gen, facts);
+    imm_ops(gen, facts);
     for (auto& f : facts.facts) {
         auto [ops, res] = arity(facts.axm(f.base));
         f.num_ops       = u8(ops);

@@ -228,7 +228,7 @@ end
 | `clobbers`       | `(insn, r)`         | It writes `r` while its operands still occupy theirs.                                                            | coloring                                                         |
 | `opcodes`        | `(insn, form, ops)` | The LLVM opcodes that `emit` prints for `insn` in the form `form`.                                               | isel (costs), emission                                           |
 
-The tables after these are about the backend as a whole, with one entry per register class `Gpr`, `Vec`, `Mask`, and `Flags` where they name registers: `num_regs`, `reserved`, `callee_saved`, `saved_bits`, `arg_regs`, `ret_regs`, `c_ret_regs`, and `scratch` give the register file and the C ABI; `vec_bits` the widest vector per µarch; `scales`, `sat`, `traps_div`, and `has_extrema` what one instruction does; `untie` the twins of a two-address instruction that `mach.constrain` and spilling may take (`mach.untie`); `shares_flags` the flag setters that `mach.peephole` may drop (`mach.share`); and `imm_ops` the operands that take a marker such as `reg_imm` wherever a rule leaves them bare.
+The tables after these are about the backend as a whole, with one entry per register class `Gpr`, `Vec`, `Mask`, and `Flags` where they name registers: `num_regs`, `reserved`, `callee_saved`, `saved_bits`, `arg_regs`, `ret_regs`, `c_ret_regs`, and `scratch` give the register file and the C ABI; `vec_bits` the widest vector per µarch; `scales`, `sat`, `traps_div`, and `has_extrema` what one instruction does; `untie` the twins of a two-address instruction that `mach.constrain` and spilling may take (`mach.untie`); `shares_flags` the flag setters that `mach.peephole` may drop (`mach.share`); and `imm_ops` the operands that take a marker such as `reg_imm` wherever a rule leaves them bare, beyond those that `gen` derives from the forms `rr` and `ri` (`mr` and `mi`) of one opcode, whose immediate kind picks the marker by `imm_kinds`.
 `x86_isel.mim` documents each.
 
 - An entry names an axiom, so a typo is an error; a member of a family (`x86.cc.o`) stands for the whole family.
@@ -354,6 +354,7 @@ rule lea   (i: Bool) (a: mach.Addr i): a => x86.lea a;
   A guard atom of the backend's plugin, such as `arm.disp`, makes its meta variables literals and stays in the table: isel builds it on the literals it matched and keeps the match only if the backend's normalizer yields `tt`.
 - A rule costs the summed cost of the instructions of its replacement: each one's latency plus one, so of two equally fast covers the shorter one wins.
   The latency is that of the opcodes that `opcodes` names, from the [catalog](#backend_catalog), so a rule has a cost per µarch, which `-X <backend>:arch=` picks.
+  `mach::Gen::cost_by_form` takes the form that the emitter would print and the cheaper of `rr` and `ri` for an operand that may become an immediate; a backend's `Gen::cost` only prices what depends on more than the operands and the result.
 
 At build time, `<backend>_isel.gen` (`mach::Gen`) reads these rules and emits one C++ matcher per distinct pattern, one builder per distinct replacement, and one table row per rule with its root axiom, non-terminal, and wants, and a row of its costs per µarch.
 It also checks the rule set for solvability and fails the build naming the offending rule:
