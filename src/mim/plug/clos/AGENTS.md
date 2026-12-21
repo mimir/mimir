@@ -50,8 +50,7 @@ optimize → … → cps.conv → affine.lower_for
 | 6 | A captured return continuation is used at most once and only while its binder's frame is live | not checked | `longjmp` into a dead frame |
 | 7 | No polymorphic closures: environments live in `*` | `hoist_up` blames a captured type | `restrict_*.mim` expect the diagnostic; `bug/dep_poly.mim` is `XFAIL` |
 | 8 | Externals are not used as first-class values | not checked | `absclos_elim` changes extern ABIs; `call.mim` (`call_eta_wrapper`, `call_extern_first_class`) and `shape.mim` check extern signatures |
-| 9 | Free variables are created in dependency order | MimIR GID order | environment telescope out of order |
-| 10 | `clos.anno` only comes from `hoist_up` | phase order | `absclos_to_sjlj`/`absclos_elim` blame |
+| 9 | `clos.anno` only comes from `hoist_up` | phase order | `absclos_to_sjlj`/`absclos_elim` blame |
 
 `clos.mim` documents these with the phases that rely on each; keep both in sync.
 
@@ -73,7 +72,7 @@ optimize → … → cps.conv → affine.lower_for
 - A `mem.M` is never captured: a captured var that contains a memory or belongs to a returning lam is unpeeled into its components, memory components are dropped, and inside the procedure they map to the procedure's own memory.
   A memory nested deeper, or a closure without its own memory, is blamed.
 - A captured return continuation gets its own environment slot and is wrapped in `clos.anno.captured_ret`.
-- The environment is a telescope sorted by GID (TODO: syntax-driven order).
+- The environment is a telescope in the order of `FVAnalysis::sorted_free_vars`: a post-order walk of the lam, so each free var comes after those its type mentions.
 - An environment whose type is not in `*` (a captured type) is blamed (assumption 7).
 - `HoistUp::lookup` shadows: a scope that binds a var hides all outer mappings of defs depending on it.
   Without this, a copied `Known` lam reads the procedure's environment instead of its own parameters.
@@ -104,6 +103,7 @@ optimize → … → cps.conv → affine.lower_for
 - Closure = `(code, env: Ptr0 I8)`.
 - Code signature: `[lifted free vars…, env: Ptr0 I8, arguments…]`, plus a dummy `Cn [mem.M 0]` return continuation if the closure never returns.
   The free vars of the argument type are lambda-lifted because the casts hide the environment that types could refer to; closure type, procedure and call site must lift the same vars in the same order.
+  Closure type and call site take `sorted_free_vars` of the closure type's domain, the procedure of its own argument type (`clos#1#i` instead of context vars); the walk pairs them by position, as `absclos_elim` checks both types to be α-equivalent after substituting the environment.
 - `lifted_dom` builds each lifted telescope once and returns an α-equivalent one it already built (`lifted_doms_`).
   `absclos_elim` creates a fresh closure type per occurrence and a procedure gets its own signature, but `Check` binds a mutable with a Var to a single partner per comparison, so a `mem.store` whose type argument, pointer and value each had their own copy failed.
   `mem.scalarize` later gives an extern's signature its own copy again, which is harmless while at most two copies meet.
@@ -125,13 +125,7 @@ optimize → … → cps.conv → affine.lower_for
 - Every iteration of a loop through closures is a nested `call`, so the stack grows linearly.
 - Environments are leaked on purpose: `mem.heap2stack` and `mem.free_locals` catch some, and a `gc_malloc`-like axiom is meant to hand the rest to the runtime.
 - A payload slot is freed only on the `longjmp` path of its binder; a normal return through the original return continuation leaks it.
-- Lifted free vars (`Lowering::sorted_fvs`) do not correspond between procedure and closure type for more than one lifted var.
-  The procedure lifts extracts of its own environment (`clos#1#i`), the closure type and the call site the vars of the context, so no sort key on either set, GID or `Def::cmp`, pairs them up.
-  Fix: compute the list once from the closure type and order the procedure's by a first-occurrence walk of its domain.
-- `Lowering::rewrite_clos_call` lifts the free vars of the *argument's* type, while procedure and closure type lift those of the closure's *domain*.
-  They differ for a dependent domain: with `Cn [mem.M 0, n: Nat, Idx n, …]` the domain is closed, but a call `f (m, n, i, k)` that forwards its own `n` has the argument type `[mem.M 0, Nat, Idx n, …]`, which is not, so the call passes one lifted arg too many.
-  `dep_telescope_arg` (`dep.mim`) only passes literals and does not see it; `bug/dep_forward_telescope.mim` does.
-  Fix: take the free vars from `Pi::isa_cn(clos_t->op(0))->dom(2, 1)` of the callee's closure type.
+- Pairing lifted free vars by position assumes that substituting the environment does not normalize the procedure's argument type into a different shape, e.g. `clos#1#0 + clos#1#1` with the environment `(n, 0)`; then the two sides lift different numbers of vars.
 - The load of a payload after `clos.setjmp` is sequenced on the memory of `setjmp`, not on the `store` before `longjmp`: MimIR's memory model has no edge for the second return of `setjmp` either, just like LLVM's.
   It is only safe because the slot escapes (into the environment and `clos.expose`); a phase that turns the slot into a non-escaping one (`mem.heap2stack`, `mem.seo`, or the TODO to make it a slot) may fold the load just like LLVM's DSE.
 - `Known` lams are duplicated instead of lifted.
