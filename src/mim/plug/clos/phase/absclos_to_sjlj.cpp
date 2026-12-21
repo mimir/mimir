@@ -1,7 +1,5 @@
 #include "mim/plug/clos/phase/absclos_to_sjlj.h"
 
-#include <mim/tuple.h>
-
 #include <mim/plug/core/core.h>
 #include <mim/plug/mem/mem.h>
 
@@ -56,9 +54,10 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
         return_body->set(true, w.app(new_lam->ret_var(), ret_m));
     else {
         auto [ret_new_m, ret_value] = w.call<mem::load>(Defs{ret_m, ret_ptr})->projs<2>();
-        auto ret_actual_value
-            = Prod::cat(true, 1, ret_value->num_projs(), w.call<mem::free>(Defs{ret_new_m, ret_ptr}), ret_value);
-        return_body->set(true, w.app(new_lam->ret_var(), ret_actual_value));
+        auto free_m                 = w.call<mem::free>(Defs{ret_new_m, ret_ptr});
+        auto n                      = new_lam->ret_pi()->num_doms();
+        auto args = DefVec{n, [&](size_t i) { return i == 0 ? free_m : ret_value->proj(n - 1, i - 1); }};
+        return_body->set(true, w.app(new_lam->ret_var(), args));
     }
 
     auto body = mem::mut_con(w);
