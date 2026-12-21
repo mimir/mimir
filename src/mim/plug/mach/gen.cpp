@@ -227,6 +227,7 @@ private:
     void family(Lam*);
     void add(const Rule*, const Var* param = nullptr);
     fe::Vector<Meta> metas(const Rule*);
+    bool pooled(const Def* def, const Def* meta, bool& any, DefSet& done) const;
     void guard(const Def*, fe::Span<Meta>);
     /// The guard atoms of the current rule that only the backend's normalizers decide.
     fe::Vector<const Def*> checks_;
@@ -500,7 +501,9 @@ fe::Vector<Table::Meta> Table::metas(const Rule* rule) {
             if (Idx::isa(type)) {
                 want = marked(Want::Reg);
             } else if (is_flanes(type) || is_ilanes(type) || Axm::isa<mach::Pred>(type)) {
-                want = marked(Want::FReg);
+                auto any  = false;
+                auto done = DefSet();
+                want      = marked(pooled(rule->rhs(), meta, any, done) && any ? Want::FRegPool : Want::FReg);
             } else if (type->isa<Nat>() || Axm::isa<core::M>(type) || type->isa<Pi>()) {
                 want = Want::Param;
             } else if (auto addr = address(type)) {
@@ -516,6 +519,26 @@ fe::Vector<Table::Meta> Table::metas(const Rule* rule) {
     checks_.clear();
     guard(rule->guard(), res);
     return res;
+}
+
+/// Is @p meta, wherever @p def uses it, the last operand of an instruction that Gen::pools, as @p any is set once?
+bool Table::pooled(const Def* def, const Def* meta, bool& any, DefSet& done) const {
+    if (def == meta) return false;
+    if (!def || def->isa_mut() || !done.emplace(def).second) return true;
+    if (auto ex = meta->isa<Extract>(); def == var_ && ex && ex->tuple() == var_) return false;
+    if (auto ex = def->isa<Extract>(); ex && ex->tuple() == var_ && Lit::isa(ex->index())) return true;
+    if (auto type = def->type(); type && !pooled(type, meta, any, done)) return false;
+    if (auto [axm, curry, _] = Axm::get(def); axm && curry == 0 && axm->plugin() == gen_.backend_id())
+        if (auto app = def->as<App>(); auto ops = app->arg()->isa<Tuple>())
+            if (ops->num_ops() >= 2 && ops->ops().back() == meta && gen_.pools(app)) {
+                any = true;
+                for (size_t i = 0, e = ops->num_ops() - 1; i != e; ++i)
+                    if (!pooled(ops->op(i), meta, any, done)) return false;
+                return pooled(app->callee(), meta, any, done);
+            }
+    for (auto op : def->ops())
+        if (!pooled(op, meta, any, done)) return false;
+    return true;
 }
 
 void Table::guard(const Def* g, fe::Span<Meta> metas) {
@@ -1125,7 +1148,7 @@ std::string sig(const Table& t, u32 n, fe::View<Table::Meta> metas, bool reg) {
     const auto& x = t.nodes_[n];
     if (x.kind == Kind::Hole) {
         auto w = metas[size_t(x.val)].want;
-        if (reg && rules::literal_of(w) != w) w = Want::Reg;
+        if (reg) w = rules::reg_of(w);
         return std::format("{}:{}", name(w), sig(t, metas[size_t(x.val)].type, metas, reg));
     }
     auto res = std::format("{}.{}(", size_t(x.kind), x.val);

@@ -82,6 +82,8 @@ public:
     }
     /// The axiom base whose tie Target::untied decides for the two-address instruction @p insn.
     virtual flags_t tie(const App* insn) const { return insn->axm()->base(); }
+    /// Does the backend's emit read a literal last operand of @p insn from its constant pool?
+    virtual bool pools(const App* /*insn*/) const { return false; }
     /// What the backend's `.mim` states about the instruction with the axiom base @p base, if anything.
     const Facts* facts(flags_t base) const { return mach::lookup(facts_, base); }
     /// The catalog of LLVM's opcodes that `scripts/td2cpp.py` writes for the backend, which the table `opcodes` names.

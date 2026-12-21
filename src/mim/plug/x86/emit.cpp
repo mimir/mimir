@@ -126,10 +126,10 @@ private:
     std::string pool(fe::View<u64> words) { return std::format("{}(%rip)", emit_.pool(words)); }
     /// The vector literal @p c in the pool.
     std::string pool(const Def* c) { return pool(mach::lit_words(c)); }
-    /// A packed legacy-SSE memory operand reads 16 bytes, also for a scalar.
+    /// A packed legacy-SSE memory operand reads 16 bytes, also for a scalar, which takes the words of its `fmov`.
     std::optional<std::string> lit_mem(const Def* lit) final {
         auto words = mach::lit_words(lit);
-        words.resize(std::max<size_t>(words.size(), 2), 0);
+        if (words.size() == 1) words.emplace_back(width(lit->type()) == 64 ? 0 : words.front());
         return pool(words);
     }
     /// A fresh label for an instruction's own fixup.
@@ -408,38 +408,6 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     } else if (id == Annex::Base<blendm> || id == Annex::Base<iblendm>) {
         auto [a, b, p] = x->projs<3>();
         print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(p), use_reg(a), use_reg(b)});
-    } else if (id == Annex::Base<pfrombits>) {
-        auto dst    = def_reg(res);
-        auto [w, n] = *mach::isa_pred(res->type());
-        auto bits   = u64(w * n);
-        auto q      = w == 64 ? "q" : w == 32 ? "d" : w == 16 ? "w" : "b";
-        auto c      = pool(mach::lane_bit_words(u64(w), u64(n)));
-        line("{} {}, {}", vx(vex(), "movd"), name(use_reg(x), 32), xmm(dst));
-        if (w == 8) {
-            // Byte `i` of the predicate tests bit `i % 8` of byte `i / 8` of `x`.
-            auto sel = std::array<u64, 4>{0x0000'0000'0000'0000, 0x0101'0101'0101'0101, 0x0202'0202'0202'0202,
-                                          0x0303'0303'0303'0303};
-            if (bits == 256) line("vpbroadcastd {}, {}", xmm(dst), vreg(dst, bits));
-            if (vex())
-                line("vpshufb {}, {}, {}", pool(fe::View<u64>(sel.data(), bits / 64)), vreg(dst, bits),
-                     vreg(dst, bits));
-            else
-                line("pshufb {}, {}", pool(fe::View<u64>(sel.data(), bits / 64)), xmm(dst));
-        } else if (vex()) {
-            line("vpbroadcast{} {}, {}", q, xmm(dst), vreg(dst, bits));
-        } else if (w == 16) {
-            line("pshuflw $0, {}, {}", xmm(dst), xmm(dst));
-            line("pshufd $0, {}, {}", xmm(dst), xmm(dst));
-        } else {
-            line("pshufd ${}, {}, {}", w == 64 ? 0x44 : 0, xmm(dst), xmm(dst));
-        }
-        if (vex()) {
-            line("vpand {}, {}, {}", c, vreg(dst, bits), vreg(dst, bits));
-            line("vpcmpeq{} {}, {}, {}", q, c, vreg(dst, bits), vreg(dst, bits));
-        } else {
-            line("pand {}, {}", c, xmm(dst));
-            line("pcmpeq{} {}, {}", q, c, xmm(dst));
-        }
     } else if (id == Annex::Base<iblendv> || id == Annex::Base<blendv>) {
         auto [a, b, p] = x->projs<3>();
         if (!vex())

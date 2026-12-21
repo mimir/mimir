@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <bit>
 #include <optional>
 #include <span>
@@ -96,6 +97,13 @@ private:
     Ty leaf_ty(const Def* def) const;
     pbqp::Cost leaf(const Def* def, Want want) const { return conv(leaf_ty(def), want); }
     bool literal(const Def* def, Want want) const {
+        // Zeros and ones take an idiom that loads nothing.
+        if (want == Want::Pool) {
+            if (!is_lit(def)) return false;
+            auto words = lit_words(def);
+            return !std::ranges::all_of(words, [](u64 q) { return q == 0; })
+                && !std::ranges::all_of(words, [](u64 q) { return q == ~u64(0); });
+        }
         if (!Lit::isa(def)) return false;
         if (want == Want::Log2) return std::has_single_bit(Lit::as<u64>(def));
         if (want == Want::Mask) return target_.fits_mask(def);

@@ -116,12 +116,12 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         || base == Annex::Base<x86::kand> || base == Annex::Base<x86::kor> || base == Annex::Base<x86::kxor>
         || base == Annex::Base<x86::kandn> || base == Annex::Base<x86::kmovk> || base == Annex::Base<x86::pmovsx>
         || base == Annex::Base<x86::kunpck> || base == Annex::Base<x86::blendm> || base == Annex::Base<x86::ibcast>
-        || x86::is_ivalu(base)) {
+        || base == Annex::Base<x86::pshufb> || x86::is_ivalu(base)) {
         auto x   = insn->arg();
         auto lit = x->num_projs() == 2 && mach::is_lit(x->proj(2, 1));
-        return on(!lit ? "rr" : base == Annex::Base<x86::pand> ? "rmx" : "rm", res_t);
+        if (!lit) return on("rr", res_t);
+        return on(opcodes(base, "rm", res_w, format(base, res_t)).empty() ? "rmx" : "rm", res_t);
     }
-    if (base == Annex::Base<x86::pfrombits>) return on("rr32", res_t);
     if (base == Annex::Base<x86::mask> || base == Annex::Base<x86::maskz>) {
         auto id = x86::op(insn);
         return opcode_cost(names(id, base == Annex::Base<x86::mask> ? "rrk" : "rrkz", res_w, format(id, res_t)), arch);
@@ -140,7 +140,8 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     if (base == Annex::Base<x86::adc>) return either(base, "rr", "ri", res_w, insn->arg(3, 2));
     // Comparisons and divisions are as wide as their operands.
     auto [a, b] = insn->args<2>();
-    if (base == Annex::Base<x86::pcmpeq> || base == Annex::Base<x86::pcmpgt>) return on("rr", a->type());
+    if (base == Annex::Base<x86::pcmpeq> || base == Annex::Base<x86::pcmpgt>)
+        return on(mach::is_lit(b) ? "rm" : "rr", a->type());
     return either(base, "rr", "ri", width(a->type()), b);
 }
 
@@ -154,6 +155,16 @@ std::optional<size_t> Gen::tied(const App* insn) const {
 }
 
 flags_t Gen::tie(const App* insn) const { return x86::is_rm_form(insn) ? x86::op(insn) : mach::Gen::tie(insn); }
+
+/// An instruction whose memory form is one opcode takes a literal last operand from the pool, as `emit`'s `lit_mem`.
+bool Gen::pools(const App* insn) const {
+    auto base = insn->axm()->base();
+    auto x    = insn->arg();
+    auto t    = x->proj(x->num_projs(), x->num_projs() - 1)->type();
+    for (auto form : {"rm", "rmx"})
+        if (auto names = opcodes(base, form, width(t), format(base, t)); !names.empty()) return !names.contains('+');
+    return false;
+}
 
 mach::Gen::Catalog Gen::catalog() const { return {catalog::archs, catalog::opcodes, catalog::costs, {}}; }
 

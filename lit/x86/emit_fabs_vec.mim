@@ -1,10 +1,10 @@
 // REQUIRES: x86_64-linux
 // RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
-// RUN: %FileCheck %s --check-prefix=YMM < %t.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=YMM < %t.s
 // RUN: %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:o=%t512.s
-// RUN: %FileCheck %s --check-prefix=ZMM < %t512.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=ZMM < %t512.s
 // RUN: %mim -p opt %s -p x86 -X x86:vec=128 -X x86:o=%t128.s
-// RUN: %FileCheck %s --check-prefix=XMM < %t128.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=XMM < %t128.s
 // RUN: clang %t128.s -o %t128
 // RUN: %t128 ; test $? -eq 40
 // RUN: %t128 1 2 3 4 5 6 ; test $? -eq 30

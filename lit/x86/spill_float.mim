@@ -24,4 +24,4 @@ extern lam _compile (): compile.Phase =
 
 // CHECK-DAG: (mach.spill @ (math.F (23, 8)))
 // CHECK-DAG: (mach.reload @ (math.F (23, 8)))
-// CHECK-DAG: k{{[_0-9]*}}: {{.*}} fpr 3 flags 0
+// CHECK-DAG: k{{[_0-9]*}}: {{.*}} fpr 2 flags 0
