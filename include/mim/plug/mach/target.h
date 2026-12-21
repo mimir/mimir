@@ -230,19 +230,7 @@ class Target : public mim::Target {
 public:
     /// The register classes; `Stack` values live in a spill slot and are unbounded.
     enum Class : size_t { Gpr, Vec, Mask, Flags, Stack, Num_Classes };
-    /// The tables of a backend's `insn_table.h`.
-    struct Tables {
-        fe::View<std::string_view> archs; ///< The µarchs of the cost tables.
-        fe::View<Opcode> catalog;
-        fe::View<Cost> costs;
-        Copies copies;
-        fe::View<Facts> facts;
-        fe::View<Fixed> fixed;
-        fe::View<Opcodes> opcodes;
-        fe::View<Alias> aliases;
-        fe::View<RegNames> reg_names;
-        fe::View<RegKind> reg_kinds;
-    };
+    using Tables = mach::Tables;
 
     /// @p plugin is the backend's plugin id.
     Target(Driver& driver, std::string_view name, plugin_t plugin, const Tables& tables)
@@ -320,24 +308,38 @@ public:
     ///@}
 
     /// @name Register File and ABI
-    /// Registers are hardware encodings within their Class.
+    /// Registers are hardware encodings within their Class; a `Stack` value has none.
     ///@{
-    virtual size_t num_regs(Class cls) const = 0;
+    size_t num_regs(Class cls) const { return cls < Stack ? regs().num_regs[cls] : 0; }
     /// Is @p r never available to register allocation?
-    virtual bool reserved(Class cls, size_t r) const     = 0;
-    virtual bool caller_saved(Class cls, size_t r) const = 0;
+    bool reserved(Class cls, size_t r) const { return cls < Stack && (regs().reserved[cls] >> r & 1); }
+    bool caller_saved(Class cls, size_t r) const { return cls >= Stack || !(regs().callee_saved[cls] >> r & 1); }
     /// Does a callee that saves register @p r preserve only part of a value of @p bits bits in it, so that the value
     /// does not survive a call there?
-    virtual bool saves_part(Class /*cls*/, size_t /*r*/, u64 /*bits*/) const { return false; }
-    virtual size_t num_arg_regs(Class cls) const = 0;
+    bool saves_part(Class cls, size_t r, u64 bits) const {
+        auto saved = cls < Stack ? u64(regs().saved_bits[cls]) : 0;
+        return saved != 0 && bits > saved && !caller_saved(cls, r);
+    }
+    size_t num_arg_regs(Class cls) const { return cls < Stack ? regs().arg_regs[cls].size : 0; }
     /// The register of the @p i-th argument of class @p cls.
-    virtual size_t arg_reg(Class cls, size_t i) const = 0;
+    size_t arg_reg(Class cls, size_t i) const {
+        assert(i < num_arg_regs(cls));
+        return regs().arg_regs[cls].regs[i];
+    }
     /// The number of registers of class @p cls that return values.
-    virtual size_t num_ret_regs(Class cls) const = 0;
+    size_t num_ret_regs(Class cls) const { return cls < Stack ? regs().ret_regs[cls].size : 0; }
     /// The first of those num_ret_regs() that a function of the C ABI returns in.
-    virtual size_t num_c_ret_regs(Class cls) const = 0;
+    size_t num_c_ret_regs(Class cls) const { return cls < Stack ? regs().c_ret_regs[cls] : 0; }
     /// The register of the @p i-th returned value of class @p cls.
-    virtual size_t ret_reg(Class cls, size_t i) const = 0;
+    size_t ret_reg(Class cls, size_t i) const {
+        assert(i < num_ret_regs(cls));
+        return regs().ret_regs[cls].regs[i];
+    }
+    /// The register through which the backend's emit breaks a cycle of copies of class @p cls, if any.
+    std::optional<size_t> scratch(Class cls) const {
+        if (auto r = cls < Stack ? regs().scratch[cls] : -1; r >= 0) return r;
+        return {};
+    }
     /// The number of registers of @p cls that register allocation may assign.
     size_t num_allocatable(Class cls) const {
         size_t n = 0;
@@ -401,8 +403,8 @@ public:
         if (Axm::isa<Spill>(type)) return Stack;
         return is_vec(type) ? Vec : Gpr;
     }
-    /// The widest vector that a register of class `Vec` holds, in bits; 0 if it only holds a single float.
-    virtual u64 vec_bits() const { return 0; }
+    /// The widest vector that a register of class `Vec` holds on arch(), in bits; 0 if it only holds a single float.
+    virtual u64 vec_bits() const { return tables_.vec_bits[arch_index()]; }
     /// How many instructions after a use of a rematerialized instruction a further use shares its copy.
     virtual size_t remat_reuse() const { return 3; }
     /// Is a register worth more than loading the literal @p lit at each use, as from a constant pool?
@@ -421,14 +423,19 @@ public:
     virtual bool has_ivecs() const { return false; }
     /// Does the Target saturate the core.wrap @p id on vectors of @p bits-bit integers, signed if @p sign, in one
     /// instruction? `mach.legalize` expands the others.
-    virtual bool has_sat(core::sat /*id*/, bool /*sign*/, u64 /*bits*/) const { return false; }
+    bool has_sat(core::sat id, bool /*sign*/, u64 bits) const {
+        return bits >= 8 && bits <= 64 && std::has_single_bit(bits)
+            && (tables_.caps.sat[encoding(id)] >> std::countr_zero(bits / 8) & 1);
+    }
     /// Does its division trap on a zero divisor or the lowest value divided by `-1`, both of which core.div makes ⊥?
-    virtual bool traps_div() const { return true; }
+    bool traps_div() const { return tables_.caps.traps_div; }
     /// Does the Target select the `math.extrema` @p id in @p mode natively, so `mach.libcall` leaves it?
     /// A null @p mode is no literal, so only a Target that has the instruction in every mode can select it.
-    virtual bool has_extrema(math::extrema /*id*/, std::optional<math::Mode> /*mode*/) const { return false; }
+    bool has_extrema(math::extrema /*id*/, std::optional<math::Mode> /*mode*/) const {
+        return tables_.caps.has_extrema;
+    }
     /// Does an address scale its index by @p c at no cost, see mach::Rescale?
-    virtual bool scales(u64 /*c*/) const { return false; }
+    bool scales(u64 c) const { return c < 64 && (tables_.caps.scales >> c & 1); }
     /// Does the encoding that the Target picks for the two-address instruction with the axiom base @p base need no tie?
     virtual bool untied(flags_t /*base*/) const { return false; }
     /// Does a value of @p type live in one register of class `Vec`: `math.F pe`, `«n; math.F pe»` or a vector of
@@ -463,14 +470,17 @@ public:
     /// Is @p app an instruction that belongs on a `mem.M 0` chain?
     bool is_insn(const App* app) const { return Axm::isa<sched>(app) || is_machine_insn(app); }
     /// Is @p app an instruction that takes the `mem.M 0` it continues as its first argument?
-    /// `mach.slot`, `mach.put`, `mach.put_res`, and `mach.argp`; a backend adds its loads and stores.
-    virtual bool is_mem_insn(const App* app) const {
-        return Axm::isa<slot>(app) || Axm::isa<put>(app) || Axm::isa<put_res>(app) || Axm::isa<argp>(app);
+    /// A full application of an axiom of the backend or of `mach`, other than `sched` and what is_lowered(), whose
+    /// first argument is a `mem.M`.
+    bool is_mem_insn(const App* app) const {
+        auto axm = app->axm();
+        return axm && (axm->plugin() == plugin_ || axm->plugin() == Plugin_Id) && axm->base() != Annex::Base<sched>
+            && !is_lowered(axm) && !app->type()->isa<Pi>() && is_mem(app->arg(app->num_args(), 0));
     }
-    /// May @p insn go if nothing uses its results, e.g. a load?
-    /// A `mach.sched`, `mach.slot`, and `mach.argp`; a backend adds its loads.
-    virtual bool is_removable(const App* insn) const {
-        return Axm::isa<sched>(insn) || Axm::isa<slot>(insn) || Axm::isa<argp>(insn);
+    /// May @p insn go if nothing uses its results?
+    /// A `mach.sched` and a memory instruction that yields a value besides its memory, i.e., one that only reads it.
+    bool is_removable(const App* insn) const {
+        return Axm::isa<sched>(insn) || (is_mem_insn(insn) && insn->type()->num_projs() == 2);
     }
     /// The register constraint of @p insn from the facts() of its instruction, unless untied().
     /// Its operands are values, so an operand `zext d v` is `v`, and a literal one is neither fixed nor tied.
@@ -493,10 +503,39 @@ public:
     }
     /// An equivalent of @p insn that needs no copy of its tied operand if the values @p after the instruction hold it,
     /// or that ties the parameter @p phi which its result replaces at the block's jump; none if there is no better one.
-    virtual const App* untie(const App*, const DefSet& /*after*/, const Def* /*phi*/) const { return nullptr; }
+    /// A commutative instruction swaps its operands if the second one dies; otherwise, the table `untie` says.
+    const App* untie(const App* insn, const DefSet& after, const Def* phi) const {
+        if (!Axm::isa<sched>(insn)) return nullptr;
+        auto id   = std::get<0>(Axm::get(sched_insn(insn)))->base();
+        auto rows = untie_rows(id);
+        if (!rows.empty() && is_step(rows.front()))
+            return after.contains(unview(insn->arg())) ? twin(insn, rows.front()) : nullptr;
+        if (rows.empty() && !commutes(id)) return nullptr;
+        auto [x, y] = insn->arg()->projs<2>();
+        auto a      = unview(x);
+        auto b      = unview(y);
+        auto live   = after.contains(a);
+        // Overwrite `b` instead, which dies here.
+        auto onto_b = !is_lit(b) && b != a && !after.contains(b) && (live || (b == phi && a != phi));
+        if (onto_b && commutes(id)) {
+            auto& w = insn->world();
+            return w.call<sched>(sched_insn(insn), insn->callee()->as<App>()->arg(), Defs{y, x})->as<App>();
+        }
+        for (const auto& row : rows)
+            if ((is(row, mach::untie::swap) && onto_b) || (is(row, mach::untie::lit) && live && Lit::isa(b))
+                || (is(row, mach::untie::live) && live))
+                return twin(insn, row);
+        return nullptr;
+    }
     /// An equivalent of @p insn that leaves the flags alone, if any; spilling takes it where the flags stay live
     /// across.
-    virtual const App* keep_flags(const App*) const { return nullptr; }
+    /// A twin of the table `untie` that keeps the flags and needs no dying or literal operand.
+    const App* keep_flags(const App* insn) const {
+        if (!Axm::isa<sched>(insn)) return nullptr;
+        for (const auto& row : untie_rows(std::get<0>(Axm::get(sched_insn(insn)))->base()))
+            if (keeps_flags(row.twin) && (is(row, mach::untie::live) || is_step(row))) return twin(insn, row);
+        return nullptr;
+    }
     /// Does the literal @p lit fit a hole of type `Want::Imm`?
     virtual bool fits_imm(const Def*) const { return true; }
     /// Does the literal @p lit fit a hole of type `Want::Mask`?
@@ -511,7 +550,11 @@ public:
     }
     /// Does the instruction @p f take its argument as one operand, which may be a vector of lanes?
     /// A type cannot tell, since `«2; F64»` is both one vector and the operands of a binary scalar instruction.
-    virtual bool is_unary(const Def* /*f*/) const { return false; }
+    bool is_unary(const Def* f) const {
+        auto axm = std::get<0>(Axm::get(f));
+        auto fs  = axm ? facts(axm->base()) : nullptr;
+        return fs && fs->unary;
+    }
     /// The operands of @p insn: the argument of a `sched`'s instruction, otherwise the arguments including the memory.
     DefVec operands(const App* insn) const {
         if (Axm::isa<sched>(insn) && is_unary(sched_insn(insn))) return {insn->arg()};
@@ -638,11 +681,35 @@ public:
     /// A reader is the instruction `f` of a `sched f m x` or the condition of a branch; @p producer_ops and @p
     /// setter_ops are the operands as the values they copy, without `in`, views, and the parameters that a split passes
     /// on.
-    virtual bool shares_flags(const App* /*producer*/,
-                              fe::View<const Def*> /*producer_ops*/,
-                              const App* /*setter*/,
-                              fe::View<const Def*> /*setter_ops*/,
-                              fe::View<const Def*> /*readers*/) const {
+    /// A row of the table `shares_flags` says so.
+    bool shares_flags(const App* producer,
+                      fe::View<const Def*> producer_ops,
+                      const App* setter,
+                      fe::View<const Def*> setter_ops,
+                      fe::View<const Def*> readers) const {
+        auto p = std::get<0>(Axm::get(sched_insn(producer)));
+        auto s = std::get<0>(Axm::get(sched_insn(setter)));
+        if (!p || !s) return false;
+        auto x    = sched_res(producer);
+        auto size = Idx::isa_lit(x->type());
+        auto bits = size ? Idx::size2bitwidth(*size) : 0;
+        if (bits < 8 || bits > 64 || !std::has_single_bit(bits)) return false;
+        if (setter_ops.size() != 2 || setter_ops[0]->type() != x->type()) return false;
+        auto a = setter_ops[0], b = setter_ops[1];
+        for (const auto& row : tables_.shares) {
+            if (row.producer != p->base() || row.setter != s->base() || !(row.bits >> std::countr_zero(bits / 8) & 1))
+                continue;
+            auto ops = row.how == encoding(mach::share::ops)
+                         ? producer_ops.size() == 2 && a == producer_ops[0] && b == producer_ops[1]
+                         : a == x && b == x;
+            auto any = row.first == row.last;
+            auto set = tables_.share_readers.subspan(row.first, row.last - row.first);
+            if (ops && (any || std::ranges::all_of(readers, [set](const Def* r) {
+                            auto axm = std::get<0>(Axm::get(r));
+                            return axm && std::ranges::contains(set, axm->flags());
+                        })))
+                return true;
+        }
         return false;
     }
     /// The subtag of the backend's condition that holds iff the one with subtag @p cc does not.
@@ -661,6 +728,26 @@ private:
             fe::throwf("{}: unknown µarch `{}`; `-X {}:arch=` takes {}", this->name(), *name, this->name(),
                        fe::Join(tables_.archs, ", "));
         return size_t(i - tables_.archs.begin());
+    }
+
+    const RegFile& regs() const { return tables_.reg_file; }
+    fe::View<Untie> untie_rows(flags_t base) const {
+        auto [first, last] = std::ranges::equal_range(tables_.untie, base, {}, &Untie::base);
+        return {first, last};
+    }
+    static bool is(const Untie& row, mach::untie how) { return row.how == encoding(how); }
+    static bool is_step(const Untie& row) { return is(row, mach::untie::inc) || is(row, mach::untie::dec); }
+    /// The twin of the `sched`uled @p insn by @p row of the table `untie`.
+    static const App* twin(const App* insn, const Untie& row) {
+        auto& w    = insn->world();
+        auto f     = sched_insn(insn);
+        auto m     = insn->callee()->as<App>()->arg();
+        auto annex = w.app(w.annex(row.twin), f->as<App>()->arg());
+        if (!is_step(row)) return w.call<sched>(annex, m, insn->arg())->as<App>();
+        auto x    = insn->arg();
+        auto size = *Idx::isa_lit(x->type());
+        auto step = is(row, mach::untie::inc) ? w.lit_idx(size, 1) : w.lit_idx(size, size - 1);
+        return w.call<sched>(annex, m, Defs{x, step})->as<App>();
     }
 
     /// The `f` of `sched f m x`, possibly a `flagged f`.

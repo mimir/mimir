@@ -52,12 +52,13 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     // The opcodes of an instruction generic in the lane count depend on the format of the lanes of @p type.
     auto on = [&](std::string_view form, const Def* type) { return of(form, width(type), format(base, type)); };
     // A marked operand becomes an immediate where isel finds a literal that fits, one under `log2` always.
-    auto either = [&](flags_t id, std::string_view reg, std::string_view imm, u64 w, const Def* b) {
+    auto either = [&](flags_t id, std::string_view reg, std::string_view imm, u64 w, size_t i) {
+        auto b = insn->arg(insn->num_args(), i);
         auto f = format(id, b->type());
         if (Lit::isa(b) || Axm::isa<log2>(b)) return opcode_cost(names(id, imm, w, f), arch);
         auto res = opcode_cost(names(id, reg, w, f), arch);
-        if (auto i = opcodes(id, imm, w, f); !i.empty() && (Axm::isa<reg_imm>(b) || Axm::isa<reg_sh>(b)))
-            res = std::min(res, opcode_cost(i, arch));
+        if (auto names = opcodes(id, imm, w, f); !names.empty() && widens(insn, i, b))
+            res = std::min(res, opcode_cost(names, arch));
         return res;
     };
     auto res_t = value(insn->type());
@@ -72,7 +73,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     }
     if (base == Annex::Base<x86::mr>) {
         auto b = insn->arg(3, 2);
-        return either(x86::op(insn), "mr", "mi", width(b->type()), b);
+        return either(x86::op(insn), "mr", "mi", width(b->type()), 2);
     }
     if (base == Annex::Base<x86::rm1>) {
         auto id = x86::op(insn);
@@ -93,7 +94,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         return on("rm", res_t);
     if (base == Annex::Base<x86::store> || base == Annex::Base<x86::fstore>) {
         auto v = insn->arg(3, 2);
-        return either(base, "mr", "mi", width(v->type()), v);
+        return either(base, "mr", "mi", width(v->type()), 2);
     }
     if (base == Annex::Base<x86::lea>) return of("rm", 64);
     if (base == Annex::Base<x86::add3> || base == Annex::Base<x86::fmov>) return of("rm", res_w);
@@ -137,12 +138,12 @@ u32 Gen::cost(const App* insn, size_t arch) const {
     if (base == Annex::Base<x86::vmovd>) return on("rrx", res_t);
     if (base == Annex::Base<x86::vlane0>) return on("rrx", insn->arg()->type());
     if (base == Annex::Base<x86::cmovcc> || base == Annex::Base<x86::fsel>) return of("rr", res_w);
-    if (base == Annex::Base<x86::adc>) return either(base, "rr", "ri", res_w, insn->arg(3, 2));
+    if (base == Annex::Base<x86::adc>) return either(base, "rr", "ri", res_w, 2);
     // Comparisons and divisions are as wide as their operands.
     auto [a, b] = insn->args<2>();
     if (base == Annex::Base<x86::pcmpeq> || base == Annex::Base<x86::pcmpgt>)
         return on(mach::is_lit(b) ? "rm" : "rr", a->type());
-    return either(base, "rr", "ri", width(a->type()), b);
+    return either(base, "rr", "ri", width(a->type()), 1);
 }
 
 /// `x86.rm f (m, a, addr)` and `x86.rrm f (m, a, b, addr)` overwrite `a` if `f` overwrites its first operand, and

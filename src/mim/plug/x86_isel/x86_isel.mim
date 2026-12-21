@@ -102,6 +102,35 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// `ri64` is `mov` of an immediate that does not fit 32 bits.
 /// x86 has no 8-bit `imul` and `cmov`; the other 8- and 16-bit instructions that ignore the upper bits write 32, see `wide` in `x86.emit`.
 ///
+/// The tables below `sized_by_op` are about the backend as a whole.
+/// Those with four entries have one per register class `Gpr`, `Vec`, `Mask`, and `Flags`, and a register is its hardware encoding.
+///
+/// | Table            | Entries          | Meaning                                                               |
+/// |------------------|------------------|-----------------------------------------------------------------------|
+/// | `unary`          | `insn`           | it takes its argument, which may be a vector, as one operand          |
+/// | `num_regs`       | per class `n`    | the class has `n` registers                                           |
+/// | `reserved`       | per class `regs` | register allocation leaves them alone                                 |
+/// | `callee_saved`   | per class `regs` | a call preserves them; it may clobber every other register            |
+/// | `saved_bits`     | per class `b`    | a call preserves only the low `b` bits of a callee-saved register, `0` for all |
+/// | `arg_regs`       | per class `regs` | the C ABI passes arguments in them, in this order                     |
+/// | `ret_regs`       | per class `regs` | a function returns in them, in this order                             |
+/// | `c_ret_regs`     | per class `n`    | a function of the C ABI returns in the first `n` of `ret_regs`        |
+/// | `scratch`        | per class `regs` | the register that `emit` breaks a cycle of copies through, if any     |
+/// | `vec_bits`       | `(b, ((arch, b'), …))` | the widest vector in a `Vec` register has `b` bits, `b'` on the µarch `arch` |
+/// | `scales`         | `c`              | an address scales its index by `c` at no cost                         |
+/// | `sat`            | `(core.sat.op, bits)` | one instruction saturates `op` on lanes of `bits`                |
+/// | `traps_div`      | `Bool`           | a division traps on a zero divisor or the lowest value divided by `-1` |
+/// | `has_extrema`    | `Bool`           | it selects `math.extrema` in every mode                               |
+/// | `untie`          | `(insn, twin, how)` | `mach.constrain` replaces `insn` by `twin` as `mach.untie.how` says; spilling takes a `twin` that `keeps_flags` where the flags stay live |
+/// | `shares_flags`   | `(insn, setter, mach.share.ops/res, readers)` | `mach.peephole` drops the setter after `insn` if it reads the operands or the result of `insn` and every reader of the flags is in `readers`, or `()` for any |
+/// | `imm_ops`        | `(insn, i, marker)` | a meta variable that a rhs uses only as operand `i` of `insn` is under `marker`, `reg_imm` or `reg_sh` |
+///
+/// The ABI is System V AMD64; `ret_regs` goes on from its `rax` and `rdx` with the other caller-saved registers, which only a function without the C ABI returns in.
+/// A row of `shares_flags` holds at a width at which the `rr` opcode of `insn` writes its whole register, as an 8- or 16-bit one that `x86.emit` widens to 32 bits sees the undefined upper bits.
+/// `minss`/`maxss` return their second operand on a NaN or a tie, so the other extrema select around them: `fmin`/`fmax` select the non-NaN operand, `ieee754minnumber`/`ieee754maxnumber` also fix up a zero tie, and `ieee754min`/`ieee754max` propagate a NaN.
+///
+let zsp = (x86.cc.e, x86.cc.ne, x86.cc.s, x86.cc.ns, x86.cc.p, x86.cc.np, x86.cmovcc.e, x86.cmovcc.ne, x86.cmovcc.s, x86.cmovcc.ns, x86.cmovcc.p, x86.cmovcc.np);
+///
 pub mod facts
     anx let tied0       = ();
     anx let tied1       = (x86.fsel, x86.rsub, x86.mask);
@@ -532,6 +561,47 @@ pub mod facts
         ("MOVAPSrr", "MOVAPSrr", "VMOVAPSYrr", "VMOVAPSZrr"),
         ("KMOVQkk",  "",         "",           ""));
     anx let sized_by_op = (x86.vlane0, x86.vextract, x86.iextract, x86.fextract, x86.kmovr, x86.kicmp, x86.kicmpu, x86.kcmp, x86.pcmpeq, x86.pcmpgt);
+    anx let unary = x86.fsqrt;
+    anx let num_regs = (16, 16, 8, 1);
+    anx let reserved = (x86.reg.rsp, (), x86.kreg.k0, ());
+    anx let callee_saved = ((x86.reg.rbx, x86.reg.rsp, x86.reg.rbp, x86.reg.r12, x86.reg.r13, x86.reg.r14, x86.reg.r15), (), (), ());
+    anx let saved_bits = (0, 0, 0, 0);
+    anx let arg_regs = (
+        (x86.reg.rdi, x86.reg.rsi, x86.reg.rdx, x86.reg.rcx, x86.reg.r8, x86.reg.r9),
+        (x86.xmm.xmm0, x86.xmm.xmm1, x86.xmm.xmm2, x86.xmm.xmm3, x86.xmm.xmm4, x86.xmm.xmm5, x86.xmm.xmm6, x86.xmm.xmm7),
+        (), ());
+    anx let ret_regs = (
+        (x86.reg.rax, x86.reg.rdx, x86.reg.rdi, x86.reg.rsi, x86.reg.rcx, x86.reg.r8, x86.reg.r9, x86.reg.r10, x86.reg.r11),
+        (x86.xmm.xmm0, x86.xmm.xmm1, x86.xmm.xmm2, x86.xmm.xmm3, x86.xmm.xmm4, x86.xmm.xmm5, x86.xmm.xmm6, x86.xmm.xmm7),
+        (), ());
+    anx let c_ret_regs = (2, 2, 0, 0);
+    anx let scratch = ((), (), (), ());
+    anx let vec_bits = (256, (("sapphirerapids", 512), ("znver4", 512), ("znver5", 512)));
+    anx let scales = (2, 4, 8);
+    anx let sat = ((core.sat.add, (8, 16)), (core.sat.sub, (8, 16)));
+    anx let traps_div = tt;
+    anx let has_extrema = tt;
+    anx let untie = (
+        (x86.sub,  x86.rsub,  mach.untie.swap),
+        (x86.imul, x86.imul3, mach.untie.lit),
+        (x86.add,  x86.add3,  mach.untie.live),
+        (x86.inc,  x86.add3,  mach.untie.inc),
+        (x86.dec,  x86.add3,  mach.untie.dec));
+    anx let shares_flags = (
+        (x86.and, x86.test, mach.share.res, ()),
+        (x86.or,  x86.test, mach.share.res, ()),
+        (x86.xor, x86.test, mach.share.res, ()),
+        (x86.sub, x86.cmp,  mach.share.ops, ()),
+        (x86.add, x86.test, mach.share.res, zsp),
+        (x86.sub, x86.test, mach.share.res, zsp),
+        (x86.neg, x86.test, mach.share.res, zsp),
+        (x86.inc, x86.test, mach.share.res, zsp),
+        (x86.dec, x86.test, mach.share.res, zsp));
+    anx let imm_ops = (
+        (x86.add,   1, reg_imm), (x86.add3, 1, reg_imm), (x86.sub, 1, reg_imm), (x86.imul, 1, reg_imm),
+        (x86.and,   1, reg_imm), (x86.or,   1, reg_imm), (x86.xor, 1, reg_imm), (x86.cmp,  1, reg_imm),
+        (x86.store, 2, reg_imm), (x86.mr,   2, reg_imm),
+        (x86.shl,   1, reg_sh),  (x86.shr,  1, reg_sh),  (x86.sar, 1, reg_sh));
 end
 ///
 /// ## Rules
@@ -539,15 +609,15 @@ end
 /// Each family takes the operand size as `{s: Nat}`, which gen instantiates at each of `sizes` that the `refly.check`s of its instructions and its guard admit.
 /// A meta variable that the right-hand side uses and no other meta variable's type mentions is an operand, unless it is a memory.
 /// An lhs `(m, e)` replaces `e` and, by the memory of the rhs, the memory `m` of an inner node of `e`.
-/// A family that takes a marker `r` puts its second operand under `reg_imm`, `reg_sh`, or `log2`.
 /// `c` is the size of what the instruction yields, which the frontend cannot infer.
-///
-let mark = {s: Nat} → Idx s → Idx s;
+/// An operand that `facts.imm_ops` lists is under its marker, so `alu` and `shift` leave it bare; `pow2` and `upow2` put a power of two under `log2`.
 ///
 /// ### ALU
 ///
-rule alu   (c: Nat → Nat) (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (c s)) (r: mark) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, r b);
-rule shift (op: {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (x86.gpr s))                (r: mark) {s: Nat} (        a b: Idx s): op (a, b)   => insn (a, r b);
+rule alu   (c: Nat → Nat) (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (c s)) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, b);
+rule pow2  (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (x86.gpr s))           {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, log2 b);
+rule shift (op: {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (x86.gpr s))                {s: Nat} (        a b: Idx s): op (a, b)   => insn (a, b);
+rule upow2 {s: Nat} (a b: Idx s): core.divnz.udiv (a, b) => x86.shr (a, log2 b);
 rule not     {s: Nat} (m: Nat, a: Idx s): core.bit1.neg m a                       => x86.xor (a, core.bit1.t 0 a);
 rule inc     {s: Nat} (m: Nat, a: Idx s): core.wrap.add m (a, core.idx 0 s 1)   => x86.inc a;
 rule dec     {s: Nat} (m: Nat, a: Idx s): core.wrap.add m (a, core.bit1.t 0 a)  => x86.dec a;
@@ -596,7 +666,7 @@ rule bsext64 (x: Bool): core.conv.s 0 i64 x => x86.sub (x86.mov 0I64, mach.zext 
 /// `test a, a` sets the flags as `cmp a, 0` does, in one byte less; `icmps` puts it first to win the tie.
 ///
 let ICmp = {s: Nat} → «2; Idx s» → Bool;
-rule icmp  (p: ICmp, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b)              => c (x86.cmp (a, reg_imm b));
+rule icmp  (p: ICmp, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b)              => c (x86.cmp (a, b));
 rule icmp0 (p: ICmp, c: mach.Flags → Bool) (s: Nat, a: Idx s):   p (a, core.idx 0 s 0) => c (x86.test (a, a));
 lam icmp2 (p: ICmp, c: mach.Flags → Bool) = (icmp0 (p, c), icmp (p, c));
 ///
@@ -1241,7 +1311,7 @@ anx let fconversions = (
 /// `mach.legalize` has turned every pointer into an `I64` and every `mem.load` and `mem.store` into a `mach.load` and `mach.store`.
 ///
 rule load  {s: Nat} (m: mem.M 0, p: I64):          mach.load (Idx s) (m, p) => let (mm, v) = x86.load s (m, addr p); (mm, zx v);
-rule store (s: Nat, m: mem.M 0, p: I64, x: Idx s): mach.store (m, p, x)     => x86.store (m, addr p, reg_imm x);
+rule store (s: Nat, m: mem.M 0, p: I64, x: Idx s): mach.store (m, p, x)     => x86.store (m, addr p, x);
 rule sext_rm {s: Nat} {d: Nat} (m: mem.M 0, p: I64): let (mm, v) = mach.load (Idx s) (m, p); (mm, core.conv.s 0 d v) when core.bit2.and 0 (widens (s, d), x86.is_gpr s) => x86.rm1 (x86.movsx s d) (m, addr p);
 ///
 /// ### Memory Operands
@@ -1250,7 +1320,7 @@ rule sext_rm {s: Nat} {d: Nat} (m: mem.M 0, p: I64): let (mm, v) = mach.load (Id
 /// Either takes only a size that `x86.load` takes.
 ///
 rule rm (c: Nat → Nat) (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (c s)) {s: Nat} (k: Nat, a: Idx s, m: mem.M 0, p: I64): let (mm, v) = mach.load (Idx s) (m, p); (mm, op k (a, v))              when x86.is_gpr s => x86.rm insn (m, a, addr p);
-rule mr (c: Nat → Nat) (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (c s)) {s: Nat} (k: Nat, b: Idx s, m: mem.M 0, p: I64): let (mm, v) = mach.load (Idx s) (m, p); mach.store (mm, p, op k (v, b)) when x86.is_gpr s => x86.mr (insn @ s) (m, addr p, reg_imm b);
+rule mr (c: Nat → Nat) (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (c s)) {s: Nat} (k: Nat, b: Idx s, m: mem.M 0, p: I64): let (mm, v) = mach.load (Idx s) (m, p); mach.store (mm, p, op k (v, b)) when x86.is_gpr s => x86.mr (insn @ s) (m, addr p, b);
 ///
 /// ### Addresses
 ///
@@ -1296,20 +1366,20 @@ let icmps = (
 /// A complement is an `xor` with all ones.
 ///
 anx let arithmetic = (
-    alu x86.gpr   (core.wrap.add, x86.add)  reg_imm,
-    alu x86.gpr   (core.wrap.add, x86.add3) reg_imm,
-    alu x86.gpr   (core.wrap.sub, x86.sub)  reg_imm,
+    alu x86.gpr   (core.wrap.add, x86.add),
+    alu x86.gpr   (core.wrap.add, x86.add3),
+    alu x86.gpr   (core.wrap.sub, x86.sub),
     mul8,
-    alu x86.gpr16 (core.wrap.mul, x86.imul) reg_imm,
-    alu x86.logic (core.bit2.and, x86.and)  reg_imm,
-    alu x86.logic (core.bit2.or,  x86.or)   reg_imm,
-    alu x86.logic (core.bit2.xor, x86.xor)  reg_imm,
+    alu x86.gpr16 (core.wrap.mul, x86.imul),
+    alu x86.logic (core.bit2.and, x86.and),
+    alu x86.logic (core.bit2.or,  x86.or),
+    alu x86.logic (core.bit2.xor, x86.xor),
     not,
-    alu x86.gpr   (core.wrap.mul, x86.shl)  log2,
-    alu x86.gpr   (core.wrap.shl, x86.shl)  reg_sh,
-    shift (core.shr.l, x86.shr) reg_sh,
-    shift (core.shr.a, x86.sar) reg_sh,
-    shift (core.divnz.udiv, x86.shr) log2);
+    pow2  (core.wrap.mul, x86.shl),
+    alu x86.gpr   (core.wrap.shl, x86.shl),
+    shift (core.shr.l, x86.shr),
+    shift (core.shr.a, x86.sar),
+    upow2);
 ///
 /// A closed rule is an annex of its own, so the address forms follow `arithmetic` to lose a tie against its `add`.
 ///

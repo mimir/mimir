@@ -10,11 +10,7 @@
 namespace mim::plug::arm {
 
 Target::Target(Driver& driver)
-    : mach::Target(driver,
-                   "arm",
-                   Plugin_Id,
-                   {insn::archs, insn::catalog, insn::costs, insn::copies, insn::facts, insn::fixed, insn::opcodes,
-                    insn::aliases, insn::reg_names, insn::reg_kinds}) {}
+    : mach::Target(driver, "arm", Plugin_Id, insn::tables) {}
 
 std::optional<std::string_view> Target::host_arch() const {
 #if !defined(__aarch64__) && !defined(_M_ARM64)

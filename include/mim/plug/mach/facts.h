@@ -9,6 +9,8 @@
 
 #include <mim/util/types.h>
 
+#include "mim/plug/mach/catalog.h"
+
 namespace mim::plug::mach {
 
 /// What a backend's `.mim` states about one of its instructions, keyed by the base of its axiom.
@@ -19,6 +21,7 @@ struct Facts {
     bool commutes    = false; ///< Does a two-address instruction compute the same with its operands swapped?
     bool keeps_flags = false; ///< Does it leave the flags alone?
     bool sized_by_op = false; ///< Does its opcode take the width and format of operand 0 rather than of its result?
+    bool unary       = false; ///< Does it take its argument, which may be a vector, as one operand?
     u8 num_ops       = 0;     ///< Its operands, `mach.Flags` included.
     u8 num_res       = 0;     ///< Its results, `mach.Flags` included.
 };
@@ -31,6 +34,50 @@ struct Fixed {
     Kind kind;
     u8 index; ///< The operand or result; unused for a Clobber.
     u8 reg;   ///< The hardware encoding.
+};
+
+/// The registers of a class in the order of a calling convention.
+struct RegList {
+    u8 size                 = 0;
+    std::array<u8, 16> regs = {};
+};
+
+/// The register file and C ABI of a backend, per register class `Gpr`, `Vec`, `Mask`, and `Flags`; see the tables of
+/// the same names in `x86_isel.mim`.
+struct RegFile {
+    std::array<u8, 4> num_regs      = {};
+    std::array<u64, 4> reserved     = {}; ///< A bit per register.
+    std::array<u64, 4> callee_saved = {}; ///< A bit per register.
+    std::array<u16, 4> saved_bits   = {};
+    std::array<RegList, 4> arg_regs = {};
+    std::array<RegList, 4> ret_regs = {};
+    std::array<u8, 4> c_ret_regs    = {};
+    std::array<s8, 4> scratch       = {-1, -1, -1, -1};
+};
+
+/// What a backend does in one instruction; see the tables of the same names in `x86_isel.mim`.
+struct Caps {
+    std::array<u8, 4> sat = {}; ///< Per subtag of `core.sat`, bit `k` for lanes of `8 << k` bits.
+    u64 scales            = 0;  ///< Bit `c` for the scale `c`.
+    bool traps_div        = true;
+    bool has_extrema      = false;
+};
+
+/// A row of the table `untie`: @p base becomes @p twin as the subtag @p how of `mach.untie` says.
+struct Untie {
+    flags_t base;
+    flags_t twin;
+    u8 how;
+};
+
+/// A row of the table `shares_flags`, whose readers are `share_readers[first, last)`, or any if empty.
+struct Share {
+    flags_t producer;
+    flags_t setter;
+    u8 how;  ///< The subtag of `mach.share`.
+    u8 bits; ///< Bit `k` for a result of `8 << k` bits, at which the `rr` opcode of @p producer writes all of it.
+    u16 first;
+    u16 last;
 };
 
 /// The Facts of @p base in @p facts, which are sorted by base.
@@ -81,5 +128,25 @@ inline const Opcodes* lookup(fe::View<Opcodes> opcodes, flags_t base, std::strin
         if (i->form == form && i->format == f) return &*i;
     return nullptr;
 }
+
+/// The tables of a backend's `insn_table.h`.
+struct Tables {
+    fe::View<std::string_view> archs; ///< The µarchs of the cost tables.
+    fe::View<Opcode> catalog;
+    fe::View<Cost> costs;
+    Copies copies;
+    fe::View<Facts> facts;
+    fe::View<Fixed> fixed;
+    fe::View<Opcodes> opcodes;
+    fe::View<Alias> aliases;
+    fe::View<RegNames> reg_names;
+    fe::View<RegKind> reg_kinds;
+    RegFile reg_file;
+    Caps caps;
+    fe::View<u16> vec_bits; ///< Per µarch of archs.
+    fe::View<Untie> untie;  ///< Sorted by base.
+    fe::View<Share> shares;
+    fe::View<flags_t> share_readers;
+};
 
 } // namespace mim::plug::mach

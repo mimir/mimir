@@ -84,9 +84,6 @@ private:
         if (bits > 64) return line("mov v{}.16b, v{}.16b", dst.num, src.num);
         line("{} {}{}, {}{}", c == 'd' ? "fmov" : "mov", c, dst.num, c, src.num);
     }
-    std::optional<Reg> scratch(Target::Class cls) const final {
-        return cls == Target::Vec ? Reg{Fpr_Scratch, Target::Vec} : Reg{Scratch};
-    }
     void mov_imm(Reg dst, const Def* lit) final;
     /// Puts @p val into the general-purpose register @p dst.
     void mov_int(size_t dst, u64 val);
@@ -293,7 +290,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
 
 // Shifts each lane's top bit down and accumulates neighbors into ever wider lanes of `v31`, down to the low bits.
 void Emitter::pbits(size_t dst, size_t p, const Def* type) {
-    auto v = Fpr_Scratch;
+    auto v = scratch(Target::Vec)->num;
     // The lane bits sum pairwise into a byte per half, or into one halfword.
     if (auto w = mach::isa_pred(type)->first; w == 8 || w == 16) {
         ldr_pool(v, mach::lane_bit_words(w, 128 / w));
@@ -322,7 +319,7 @@ void Emitter::pbits(size_t dst, size_t p, const Def* type) {
 
 // The lane bits `1 << i` go through `x17` into `v31`, against which `cmtst` tests the broadcast bits.
 void Emitter::pfrombits(size_t dst, size_t x, const Def* type) {
-    auto v = Fpr_Scratch;
+    auto v = scratch(Target::Vec)->num;
     if (auto w = mach::isa_pred(type)->first; w == 8 || w == 16) {
         if (w == 16) {
             line("dup v{}.8h, w{}", dst, x);

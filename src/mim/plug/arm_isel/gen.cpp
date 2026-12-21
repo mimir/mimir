@@ -48,7 +48,7 @@ u32 Gen::cost(const App* insn, size_t arch) const {
         auto b = insn->arg(2, 1);
         if (Lit::isa(b) || Axm::isa<log2>(b)) return of("ri", w);
         auto res = of("rr", w);
-        return Axm::isa<reg_imm>(b) || Axm::isa<reg_sh>(b) || Axm::isa<reg_mask>(b) ? std::min(res, of("ri", w)) : res;
+        return widens(insn, 1, b) ? std::min(res, of("ri", w)) : res;
     };
 
     if (base == Annex::Base<arm::add> || base == Annex::Base<arm::sub> || base == Annex::Base<arm::and_>

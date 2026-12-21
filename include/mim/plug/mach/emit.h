@@ -96,7 +96,10 @@ protected:
     /// spare register.
     virtual void swap(Reg, Reg, u64 /*bits*/) { std::unreachable(); }
     /// A reserved register of class @p cls that breaks a copy cycle instead of swap(), if any.
-    virtual std::optional<Reg> scratch(Target::Class) const { return {}; }
+    std::optional<Reg> scratch(Target::Class cls) const {
+        if (auto r = target_.scratch(cls)) return Reg{*r, cls};
+        return {};
+    }
     /// Copies the spill slots `from` to `to` of @p copies, `(to, from)` pairs, in order.
     /// @p free is a general-purpose register that the function may clobber and that nothing occupies there, if any.
     virtual void copy_slots(fe::View<std::pair<size_t, size_t>> copies, std::optional<size_t> free) = 0;

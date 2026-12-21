@@ -265,6 +265,7 @@ private:
         return {};
     }
     std::pair<u32, flags_t> tied(const Def* rhs) const;
+    void imm_ops(const Def* rhs);
 
     const Gen& gen_;
     DefSet seen_;
@@ -404,6 +405,7 @@ void Table::add(const Rule* rule, const Var* param) {
     for (size_t i = 0; i != metas_.size(); ++i)
         meta_ids_[metas_[i]] = i;
     marks_.clear();
+    imm_ops(rule->rhs());
     auto mapped = u32(-1);
     auto zx     = isa_marker(gen_.annexes().zx, lhs);
     if (var_ && !lanes && (lhs == var_ || (zx && zx->arg() == var_))) {
@@ -458,6 +460,37 @@ void Table::add(const Rule* rule, const Var* param) {
     for (auto c : checks_)
         rewrites_.back().checks.emplace_back(node(c));
     var_ = nullptr;
+}
+
+/// Marks a meta variable that @p rhs uses only once, as an operand of `imm_ops`, as if under its marker.
+void Table::imm_ops(const Def* rhs) {
+    auto num  = fe::Vector<size_t>(num_metas(), 0);
+    auto done = DefSet();
+    auto todo = DefVec{rhs};
+    auto ops  = fe::Vector<std::pair<size_t, Want>>();
+    while (!todo.empty()) {
+        auto def = todo.back();
+        todo.pop_back();
+        if (def->isa_mut() || !done.emplace(def).second) continue;
+        if (auto [axm, curry, _] = Axm::get(def); axm && curry == 0 && axm->plugin() == gen_.backend_id()) {
+            auto arg = def->as<App>()->arg();
+            for (size_t i = 0, n = arg->num_projs(); i != n; ++i)
+                if (auto want = gen_.imm_op(axm->base(), i))
+                    if (auto m = fe::lookup(meta_ids_, arg->proj(n, i))) ops.emplace_back(*m, *want);
+        }
+        for (auto op : def->ops()) {
+            if (auto m = fe::lookup(meta_ids_, op)) {
+                ++num[*m];
+            } else if (var_ && op == var_) {
+                for (size_t m = 0; m != num_metas(); ++m)
+                    if (auto ex = metas_[m]->isa<Extract>(); ex && ex->tuple() == var_) ++num[m];
+            } else {
+                todo.emplace_back(op);
+            }
+        }
+    }
+    for (auto [m, want] : ops)
+        if (num[m] == 1) marks_.try_emplace(m, want);
 }
 
 std::pair<u32, flags_t> Table::tied(const Def* rhs) const {
@@ -1174,6 +1207,16 @@ struct FactTables {
     std::vector<flags_t> noncommutes; ///< Instructions the catalog marks Commutes although they do not commute.
     std::array<std::array<std::string, 4>, 3> copies;
     const Def* copies_entry = nullptr;
+    RegFile reg_file;
+    Caps caps;
+    u16 vec_bits = 0;
+    std::vector<std::pair<std::string, u16>> vec_archs;
+    const Def* vec_entry = nullptr;
+    std::vector<Untie> untie; ///< Sorted by base.
+    std::vector<Share> shares;
+    std::vector<flags_t> share_readers;
+    const Def* shares_entry = nullptr;
+    std::vector<Gen::ImmOp> imm_ops;
     std::vector<const Axm*> axms; ///< The instructions they are about.
 
     std::string name(flags_t base) const { return axm(base)->sym().str(); }
@@ -1265,7 +1308,143 @@ FactTables read_facts(Gen& gen) {
                 res.copies[c][k] = tuple2str(copies->proj(3, c)->proj(4, k));
     }
 
+    for (auto unary = table(Annex::flags2sub(mach::facts::unary)); auto op : unary->projs())
+        row(insn(op, unary)).unary = true;
+
+    auto nat = [&](const Def* def, const Def* entry) {
+        auto n = Lit::isa<u64>(def);
+        if (!n) entry->blame("{}: `{}` is no literal in `{}`", gen.isel(), def, entry).bail();
+        return *n;
+    };
+    // A table with one entry per register class `Gpr`, `Vec`, `Mask`, and `Flags`.
+    auto per_class = [&](auto f, auto&& each) {
+        auto t = table(Annex::flags2sub(f));
+        if (t->num_projs() != 4) t->blame("{}: `{}` has no entry per register class", gen.isel(), t).bail();
+        for (size_t c = 0; c != 4; ++c)
+            each(c, t->proj(4, c), t);
+    };
+    auto& rf = res.reg_file;
+    per_class(mach::facts::num_regs, [&](size_t c, const Def* n, const Def* t) {
+        auto k = nat(n, t);
+        if (k > 64) t->blame("{}: more than 64 registers in `{}`", gen.isel(), t).bail();
+        rf.num_regs[c] = u8(k);
+    });
+    auto reg = [&](size_t c, const Def* r, const Def* t) {
+        auto k = nat(r, t);
+        if (k >= rf.num_regs[c]) t->blame("{}: `{}` is no register of class {} in `{}`", gen.isel(), r, c, t).bail();
+        return u8(k);
+    };
+    auto set = [&](auto f, std::array<u64, 4>& bits) {
+        per_class(f, [&](size_t c, const Def* regs, const Def* t) {
+            for (auto r : regs->projs())
+                bits[c] |= u64(1) << reg(c, r, t);
+        });
+    };
+    auto list = [&](auto f, std::array<RegList, 4>& lists) {
+        per_class(f, [&](size_t c, const Def* regs, const Def* t) {
+            auto n = regs->num_projs();
+            if (n > lists[c].regs.size()) t->blame("{}: too many registers in `{}`", gen.isel(), t).bail();
+            lists[c].size = u8(n);
+            for (size_t i = 0; i != n; ++i)
+                lists[c].regs[i] = reg(c, regs->proj(n, i), t);
+        });
+    };
+    set(mach::facts::reserved, rf.reserved);
+    set(mach::facts::callee_saved, rf.callee_saved);
+    per_class(mach::facts::saved_bits,
+              [&](size_t c, const Def* b, const Def* t) { rf.saved_bits[c] = u16(nat(b, t)); });
+    list(mach::facts::arg_regs, rf.arg_regs);
+    list(mach::facts::ret_regs, rf.ret_regs);
+    per_class(mach::facts::c_ret_regs, [&](size_t c, const Def* n, const Def* t) {
+        if (nat(n, t) > rf.ret_regs[c].size)
+            t->blame("{}: more C than other return registers in `{}`", gen.isel(), t).bail();
+        rf.c_ret_regs[c] = u8(nat(n, t));
+    });
+    per_class(mach::facts::scratch, [&](size_t c, const Def* regs, const Def* t) {
+        if (regs->num_projs() > 1) t->blame("{}: more than one scratch register in `{}`", gen.isel(), t).bail();
+        if (regs->num_projs() == 1) rf.scratch[c] = s8(reg(c, regs, t));
+    });
+
+    auto vec = res.vec_entry = table(Annex::flags2sub(mach::facts::vec_bits));
+    if (vec->num_projs() != 2) vec->blame("{}: `{}` is no `(bits, ((arch, bits), …))`", gen.isel(), vec).bail();
+    res.vec_bits = u16(nat(vec->proj(2, 0), vec));
+    for (auto arch : vec->proj(2, 1)->projs()) {
+        if (arch->num_projs() != 2) vec->blame("{}: `{}` is no `(arch, bits)` in `{}`", gen.isel(), arch, vec).bail();
+        res.vec_archs.emplace_back(tuple2str(arch->proj(2, 0)), u16(nat(arch->proj(2, 1), vec)));
+    }
+    for (auto t = table(Annex::flags2sub(mach::facts::scales)); auto c : t->projs()) {
+        auto k = nat(c, t);
+        if (k >= 64) t->blame("{}: no scale {} below 64 in `{}`", gen.isel(), k, t).bail();
+        res.caps.scales |= u64(1) << k;
+    }
+    for (auto t = table(Annex::flags2sub(mach::facts::sat)); auto entry : t->projs()) {
+        auto axm = entry->num_projs() == 2 ? entry->proj(2, 0)->isa<Axm>() : nullptr;
+        if (!axm || Annex::flags2base(axm->flags()) != Annex::Base<core::sat>)
+            t->blame("{}: `{}` is no `(core.sat.op, bits)` in `{}`", gen.isel(), entry, t).bail();
+        for (auto b : entry->proj(2, 1)->projs()) {
+            auto bits = nat(b, t);
+            if (bits < 8 || bits > 64 || !std::has_single_bit(bits))
+                t->blame("{}: no lanes of {} bits in `{}`", gen.isel(), bits, t).bail();
+            res.caps.sat[Annex::flags2sub(axm->flags())] |= u8(1) << std::countr_zero(bits / 8);
+        }
+    }
+    auto boolean = [&](auto f) {
+        auto t = table(Annex::flags2sub(f));
+        auto b = Lit::isa<bool>(t);
+        if (!b) t->blame("{}: `{}` is no `Bool`", gen.isel(), t).bail();
+        return *b;
+    };
+    res.caps.traps_div   = boolean(mach::facts::traps_div);
+    res.caps.has_extrema = boolean(mach::facts::has_extrema);
+
+    for (auto t = table(Annex::flags2sub(mach::facts::untie)); auto entry : t->projs()) {
+        if (entry->num_projs() != 3) t->blame("{}: `{}` is no `(insn, twin, how)`", gen.isel(), entry).bail();
+        auto [i, j, how] = entry->projs<3>();
+        auto h           = nat(how, entry);
+        if (h > encoding(mach::untie::dec)) entry->blame("{}: `{}` is no `mach.untie`", gen.isel(), how).bail();
+        res.untie.emplace_back(insn(i, entry)->base(), insn(j, entry)->base(), u8(h));
+    }
+    auto shares = res.shares_entry = table(Annex::flags2sub(mach::facts::shares_flags));
+    auto reader_sets               = DefMap<std::pair<size_t, size_t>>();
+    for (auto entry : shares->projs()) {
+        if (entry->num_projs() != 4)
+            shares->blame("{}: `{}` is no `(insn, setter, how, readers)`", gen.isel(), entry).bail();
+        auto [i, j, how, readers] = entry->projs<4>();
+        auto h                    = nat(how, entry);
+        if (h > encoding(mach::share::res)) entry->blame("{}: `{}` is no `mach.share`", gen.isel(), how).bail();
+        auto [it, fresh] = reader_sets.emplace(readers, std::pair{res.share_readers.size(), size_t(0)});
+        if (fresh) {
+            for (auto r : readers->projs()) {
+                auto axm = r->isa<Axm>();
+                if (!axm || axm->plugin() != gen.backend_id())
+                    entry->blame("{}: `{}` is no condition of `{}`", gen.isel(), r, gen.backend()).bail();
+                res.share_readers.emplace_back(axm->flags());
+            }
+            it->second.second = res.share_readers.size();
+        }
+        auto [first, last] = it->second;
+        res.shares.push_back({insn(i, entry)->base(), insn(j, entry)->base(), u8(h), 0, u16(first), u16(last)});
+    }
+
+    for (auto t = table(Annex::flags2sub(mach::facts::imm_ops)); auto entry : t->projs()) {
+        if (entry->num_projs() != 3) t->blame("{}: `{}` is no `(insn, i, marker)`", gen.isel(), entry).bail();
+        auto [i, j, marker] = entry->projs<3>();
+        auto axm            = insn(i, entry);
+        auto k              = nat(j, entry);
+        if (k >= arity(axm).first) entry->blame("{}: `{}` has no operand {}", gen.isel(), i, k).bail();
+        const auto& a = gen.annexes();
+        auto m        = marker->isa<Axm>();
+        auto flags    = m ? m->flags() : flags_t(0);
+        auto want     = flags == a.reg_imm  ? std::optional(Want::RegImm)
+                      : flags == a.reg_sh   ? std::optional(Want::RegSh)
+                      : flags == a.reg_mask ? std::optional(Want::RegMask)
+                                            : std::nullopt;
+        if (!m || !want) entry->blame("{}: `{}` is no `reg_imm`, `reg_sh`, or `reg_mask`", gen.isel(), marker).bail();
+        res.imm_ops.push_back({axm->base(), size_t(k), *want});
+    }
+
     std::ranges::sort(facts, {}, &Facts::base);
+    std::ranges::stable_sort(res.untie, {}, &Untie::base);
     std::ranges::stable_sort(fixed, {}, &Fixed::base);
     std::ranges::stable_sort(res.opcodes, {}, [](const OpcodeRow& r) { return r.axm->base(); });
     return res;
@@ -1374,6 +1553,28 @@ void derive(const Gen& gen, FactTables& t) {
     }
 }
 
+/// Sets the widths of each row of `shares_flags` at which the single `rr` opcode of its producer writes its whole
+/// register.
+void share_bits(const Gen& gen, FactTables& t) {
+    auto catalog = gen.catalog();
+    for (auto& share : t.shares) {
+        auto row = std::ranges::find_if(t.opcodes, [&](const OpcodeRow& r) {
+            return r.axm->base() == share.producer && r.form == "rr" && r.format == Format{};
+        });
+        if (row == t.opcodes.end())
+            t.shares_entry
+                ->blame("{}: `{}` in `{}` has no form `rr`", gen.isel(), t.name(share.producer), t.shares_entry)
+                .bail();
+        for (size_t k = 0; k != 4; ++k) {
+            if (auto op = mach::lookup(catalog.opcodes, std::string_view(row->names[k])))
+                for (auto out : kinds(op->outs)) {
+                    if (reg_bits(out) == u64(8) << k) share.bits |= u8(1) << k;
+                    break;
+                }
+        }
+    }
+}
+
 /// Checks the opcodes of @p row against the Catalog and a single one also against the facts of its instruction.
 void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
     auto catalog = gen.catalog();
@@ -1477,8 +1678,8 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
     auto close = [&](size_t n) { std::println(os, "{}}};", n == 0 ? "" : "}"); };
     open("Facts", "facts", t.facts.size());
     for (const auto& f : t.facts)
-        std::println(os, "    {{{}, {}, {}, {}, {}, {}, {}}}, // {}", u128_lit(f.base), int(f.tied), f.commutes,
-                     f.keeps_flags, f.sized_by_op, int(f.num_ops), int(f.num_res), t.name(f.base));
+        std::println(os, "    {{{}, {}, {}, {}, {}, {}, {}, {}}}, // {}", u128_lit(f.base), int(f.tied), f.commutes,
+                     f.keeps_flags, f.sized_by_op, f.unary, int(f.num_ops), int(f.num_res), t.name(f.base));
     close(t.facts.size());
     std::println(os);
     open("Fixed", "fixed", t.fixed.size());
@@ -1567,6 +1768,69 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
         for (const auto& row : t.copies)
             std::println(os, "    {{{}, {}, {}, {}}},", cstr(row[0]), cstr(row[1]), cstr(row[2]), cstr(row[3]));
         std::println(os, "}}}};");
+
+        const auto& rf = t.reg_file;
+        auto array     = [&](std::string_view field, const auto& xs, auto fmt) {
+            std::print(os, "    .{} = {{{{", field);
+            for (size_t c = 0; c != xs.size(); ++c)
+                std::print(os, "{}{}", c == 0 ? "" : ", ", fmt(xs[c]));
+            std::println(os, "}}}},");
+        };
+        auto num  = [](auto x) { return std::format("{}", int(x)); };
+        auto hex  = [](u64 x) { return std::format("0x{:x}", x); };
+        auto regs = [](const RegList& l) {
+            auto res = std::format("{{{}, {{", int(l.size));
+            for (size_t i = 0; i != l.size; ++i)
+                res += std::format("{}{}", i == 0 ? "" : ", ", int(l.regs[i]));
+            return res + "}}";
+        };
+        std::println(os);
+        std::println(os, "inline constexpr mach::RegFile reg_file{{");
+        array("num_regs", rf.num_regs, num);
+        array("reserved", rf.reserved, hex);
+        array("callee_saved", rf.callee_saved, hex);
+        array("saved_bits", rf.saved_bits, num);
+        array("arg_regs", rf.arg_regs, regs);
+        array("ret_regs", rf.ret_regs, regs);
+        array("c_ret_regs", rf.c_ret_regs, num);
+        array("scratch", rf.scratch, num);
+        std::println(os, "}};");
+        std::println(os);
+        std::println(os, "inline constexpr mach::Caps caps{{");
+        array("sat", t.caps.sat, hex);
+        std::println(os, "    .scales = {},", hex(t.caps.scales));
+        std::println(os, "    .traps_div = {},", t.caps.traps_div);
+        std::println(os, "    .has_extrema = {},", t.caps.has_extrema);
+        std::println(os, "}};");
+        std::println(os);
+        std::print(os, "inline constexpr std::array<u16, {}> vec_bits{{{{", a);
+        for (auto arch : catalog.archs) {
+            auto i = std::ranges::find(t.vec_archs, arch, [](const auto& p) { return std::string_view(p.first); });
+            std::print(os, "{}{}", arch == catalog.archs.front() ? "" : ", ",
+                       i == t.vec_archs.end() ? t.vec_bits : i->second);
+        }
+        std::println(os, "}}}};");
+        std::println(os);
+        open("Untie", "untie", t.untie.size());
+        for (const auto& u : t.untie)
+            std::println(os, "    {{{}, {}, {}}}, // {} as {}", u128_lit(u.base), u128_lit(u.twin), int(u.how),
+                         t.name(u.base), t.name(u.twin));
+        close(t.untie.size());
+        std::println(os);
+        open("Share", "shares", t.shares.size());
+        for (const auto& sh : t.shares)
+            std::println(os, "    {{{}, {}, {}, {}, {}, {}}}, // {} and {}", u128_lit(sh.producer), u128_lit(sh.setter),
+                         int(sh.how), hex(sh.bits), sh.first, sh.last, t.name(sh.producer), t.name(sh.setter));
+        close(t.shares.size());
+        std::println(os);
+        std::print(os, "inline constexpr std::array<flags_t, {}> share_readers{{", t.share_readers.size());
+        std::println(os, "{}", t.share_readers.empty() ? "" : "{");
+        for (auto f : t.share_readers)
+            std::println(os, "    {},", u128_lit(f));
+        close(t.share_readers.size());
+        std::println(os);
+        std::println(os, "inline constexpr mach::Tables tables{{archs, catalog, costs, copies, facts, fixed, opcodes, "
+                         "aliases, reg_names, reg_kinds, reg_file, caps, vec_bits, untie, shares, share_readers}};");
     }
     std::println(os, "// clang-format on");
     std::println(os);
@@ -1588,6 +1852,7 @@ void mim_mach_gen(Gen& gen) {
             .entry->blame("{}: the table `opcodes` needs a catalog of LLVM's opcodes", gen.isel())
             .bail();
     derive(gen, facts);
+    share_bits(gen, facts);
     for (auto& f : facts.facts) {
         auto [ops, res] = arity(facts.axm(f.base));
         f.num_ops       = u8(ops);
@@ -1599,6 +1864,9 @@ void mim_mach_gen(Gen& gen) {
         for (const auto& name : names)
             if (!name.empty() && !lookup(gen.catalog().opcodes, name))
                 facts.copies_entry->blame("{}: `{}` is no opcode of the catalog", gen.isel(), name).bail();
+    for (const auto& [arch, _] : facts.vec_archs)
+        if (!std::ranges::contains(gen.catalog().archs, std::string_view(arch)))
+            facts.vec_entry->blame("{}: `{}` is no µarch of the catalog", gen.isel(), arch).bail();
     if (auto name = arg_value(gen.args(), "facts")) {
         auto out = Out(std::string(*name));
         write_facts(*out.os(), gen, facts);
@@ -1607,6 +1875,7 @@ void mim_mach_gen(Gen& gen) {
     gen.fixed_   = std::move(facts.fixed);
     gen.opcodes_ = std::move(facts.opcodes);
     gen.copies_  = std::move(facts.copies);
+    gen.imm_ops_ = std::move(facts.imm_ops);
 
     auto& w    = gen.world();
     auto table = Table(gen);

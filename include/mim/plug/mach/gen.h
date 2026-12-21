@@ -43,8 +43,8 @@ public:
         flags_t commutes;     ///< The tuple of the operations whose two operands a rule also matches swapped.
         flags_t formats;      ///< The values of a family parameter of type `«2; Nat»`.
         flags_t sizes;        ///< The values of a family parameter of type `Nat`.
-        /// The base of the backend's family `facts`: the tables `tied0`, `tied1`, `commutes`, `keeps_flags`,
-        /// `operands`, `results`, `clobbers`, `opcodes`, and `vopcodes`, in this order; see `x86_isel.mim`.
+        /// The base of the backend's family `facts`, whose tables are those of `mach.facts` in that order; see
+        /// `x86_isel.mim`.
         flags_t facts = 0;
     };
 
@@ -147,6 +147,27 @@ public:
     virtual bool is_reg(u8 /*reg*/, std::string_view /*llvm*/) const { return false; }
     /// Another encoding of the opcode @p op that the emitter may print instead, such as the VEX form of an SSE one.
     virtual const Opcode* twin(const Opcode& /*op*/) const { return nullptr; }
+    /// An operand that the table `imm_ops` puts under a marker such as `reg_imm` wherever a rule leaves it bare.
+    struct ImmOp {
+        flags_t base;
+        size_t index;
+        rules::Want want;
+    };
+    /// The Want of operand @p i of @p insn by the table `imm_ops`, if any.
+    std::optional<rules::Want> imm_op(flags_t base, size_t i) const {
+        for (const auto& op : imm_ops_)
+            if (op.base == base && op.index == i) return op.want;
+        return {};
+    }
+    /// Is operand @p i of @p insn, which is @p b, a register or an immediate, by a marker or the table `imm_ops`?
+    bool widens(const App* insn, size_t i, const Def* b) const {
+        auto marked = [b](flags_t m) {
+            auto [axm, curry, _] = Axm::get(b);
+            return m != 0 && axm && curry == 0 && axm->flags() == m;
+        };
+        return marked(annexes_.reg_imm) || marked(annexes_.reg_sh) || marked(annexes_.reg_mask)
+            || imm_op(insn->axm()->base(), i);
+    }
     ///@}
 
     /// An entry `(insn, form, names)` of the table `opcodes` or `(insn, form, format, names)` of `vopcodes`.
@@ -169,6 +190,7 @@ private:
     std::vector<Facts> facts_; ///< Sorted by base.
     std::vector<Fixed> fixed_;
     fe::Vector<OpcodeRow> opcodes_; ///< Sorted by base.
+    std::vector<ImmOp> imm_ops_;
     std::array<std::array<std::string, 4>, 3> copies_;
 };
 
