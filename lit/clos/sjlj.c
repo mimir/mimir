@@ -12,6 +12,7 @@ int main(void) {
     RUN(sjlj_stored_return, 1, 3);
     RUN(sjlj_payload_none, 1, 3);
     RUN(sjlj_payload_two, 1, 3);
+    RUN(sjlj_payload_tuple, 1, 3);
     RUN(sjlj_payload_closure, 1, 3);
     RUN(sjlj_dependent_payload, 1, 3);
     RUN(sjlj_branch_to_captured_return, 1, 3);
