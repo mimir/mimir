@@ -107,8 +107,9 @@ optimize → … → cps.conv → affine.lower_for
 - Code signature: `[lifted free vars…, env: Ptr0 I8, arguments…]`, plus a dummy `Cn [mem.M 0]` return continuation if the closure never returns.
   The free vars of the argument type are lambda-lifted because the casts hide the environment that types could refer to; closure type, procedure and call site must lift the same vars in the same order.
   Closure type and call site take `sorted_free_vars` of the closure type's domain, the procedure of its own argument type (`clos#1#i` instead of context vars); the walk pairs them by position, as `absclos_elim` checks both types to be α-equivalent after substituting the environment.
-- `lifted_dom` maps the lifted free vars to its own Vars and binds their roots in its scope, and `Lowering::lookup` stops at the innermost scope binding a var that a def depends on.
+- `lifted_dom` maps the lifted free vars to its own Vars and binds their roots in its scope; while it runs, `Lowering::lookup` shadows exactly like `HoistUp::lookup`.
   Otherwise a def such as `Idx n` that the enclosing lam had rewritten already would be found in an outer scope and keep the concrete `n` (`dep_shape.mim`, `dep_codomain.mim`).
+  Shadowing costs a `has_free_vars_in` per scope on every miss, so outside `lifted_dom` lowering uses `RWPhase::lookup`.
 - `lifted_dom` builds each lifted telescope once and returns an α-equivalent one it already built (`lifted_doms_`).
   `absclos_elim` creates a fresh closure type per occurrence and a procedure gets its own signature, but `Check` binds a mutable with a Var to a single partner per comparison, so a `mem.store` whose type argument, pointer and value each had their own copy failed.
   `mem.scalarize` later gives an extern's signature its own copy again, which is harmless while at most two copies meet.

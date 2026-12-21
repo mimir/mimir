@@ -38,8 +38,9 @@ private:
         return false;
     }
 
-    // lifted_dom rebinds free vars, so a mapping cached outside must not leak in
+    /// HoistUp::lookup's shadowing, needed only while lifted_dom rebinds free vars.
     const Def* lookup(const Def* old_def) final {
+        if (!lifting_) return RWPhase::lookup(old_def);
         for (const auto& scope : scopes_ | std::views::reverse) {
             if (auto new_def = fe::lookup(scope.old2new, old_def)) return new_def;
             if (old_def->has_free_vars_in(scope.old_vars)) return nullptr;
@@ -162,6 +163,7 @@ private:
         auto n   = k + 1 + r + (is_noreturn(arg_t) ? 1 : 0);
         auto dom = w.mut_sigma(w.type_pending(), n);
 
+        auto _ = fe::Restore(lifting_, true);
         push();
         bind_old(arg_t->has_var());
         bind_new(dom->var()->isa<Var>());
@@ -191,6 +193,7 @@ private:
     DefSet procedures_;
     GIDSet<Sigma*> lifted_doms_;
     const Def* curr_mem_ = nullptr;
+    bool lifting_        = false;
     Def2Def self_clos_;
     FVAnalysis fvana_;
 };

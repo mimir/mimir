@@ -57,10 +57,11 @@ extern con dep_telescope_arg (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) 
     apply_tel (m, g, argc, return);
 
 // The closure of the telescope type `Tel` is called with a runtime `n`, so the argument's type `[mem.M 0, Nat, Idx n, …]` mentions the caller's `n`, while the closure's domain is closed.
+// `apply_tel_n` spells out `Tel`: the dumper prints a telescope shared by two externs with the same binder name twice, which does not round-trip.
 // OUT: dep_forward_telescope 13 35
 // CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, forward_telescope_n{{[_0-9]*}}:
 
-extern con apply_tel_n (m: mem.M 0, f: Tel, n: Nat, i: Idx n, return: Cn [mem.M 0, I32]) = f (m, n, i, return);
+extern con apply_tel_n (m: mem.M 0, f: Cn [mem.M 0, k: Nat, Idx k, Cn [mem.M 0, I32]], n: Nat, i: Idx n, return: Cn [mem.M 0, I32]) = f (m, n, i, return);
 
 extern con dep_forward_telescope_run (m: mem.M 0, n: Nat, i: Idx n, x: I32, return: Cn [mem.M 0, I32]) =
     con g (m: mem.M 0, forward_telescope_n: Nat, j: Idx forward_telescope_n, k: Cn [mem.M 0, I32]) = k (m, core.conv.u 0 i32 j + x * 10I32);
