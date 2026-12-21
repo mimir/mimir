@@ -186,10 +186,10 @@ axm put_res: {T: *} → Nat → [mem.M 0, T] → mem.M 0;
 ///
 /// ### get_res
 ///
-/// `get_res s` loads the result in the `s`-th stack slot of the call that the block returns from.
-/// `mach.spilling` puts it in place of such a parameter at the entry of the return continuation, before the next call overwrites the slot.
+/// `get_res s m` loads the result in the `s`-th stack slot of the call that the block returns from.
+/// `mach.spilling` puts it in place of such a parameter at the entry of the return continuation; it reads memory, as the next call overwrites the slot.
 ///
-axm get_res: {T: *} → Nat → T;
+axm get_res: {T: *} → Nat → mem.M 0 → [mem.M 0, T];
 ///
 /// ## Floating-Point Formats
 ///

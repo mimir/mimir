@@ -581,7 +581,6 @@ public:
     /// The instruction that reloads a value of @p type from its spill slot.
     static const Def* reload(const Def* type) { return type->world().app(type->world().annex<mach::reload>(), type); }
     static const Def* arg(const Def* type) { return type->world().app(type->world().annex<mach::arg>(), type); }
-    static const Def* get_res(const Def* type) { return type->world().app(type->world().annex<mach::get_res>(), type); }
     /// The type of the spill slot of a value of @p type.
     static const Def* spill_type(const Def* type) { return type->world().app(type->world().annex<Spill>(), type); }
     ///@}

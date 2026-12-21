@@ -35,8 +35,6 @@ const Def* reroot(const Def* value, const Def* old_app, const Def* new_app) {
 }
 
 /// A closed instruction and the flags are recomputed instead of reloaded.
-/// FIXME: `mach.get_res` is closed too, but reads a slot that the next call overwrites, so it must not be recomputed
-/// after one.
 bool is_remat(const Def* value) {
     if (auto app = root(value); app && Axm::isa<sched>(app))
         return Axm::isa<mach::Flags>(value->type())
@@ -718,9 +716,10 @@ void Spiller::build(size_t b) {
 /// Parameters of a block, each with the stack slot to load it from.
 using Loads = fe::Vector<std::pair<size_t, size_t>>;
 
-/// Replaces each of the @p loads of a block by `sched (f T) m s` at its entry, in order.
-Lam* load_params(const Liveness& live, fe::View<std::pair<Lam*, Loads>> loads, const Def* (*f)(const Def*)) {
-    auto& w = live.blocks().front().lam->world();
+/// Replaces each of the @p loads of a block by `load(T, m, s)`, which yields `[mem.M 0, T]`, at its entry, in order.
+Lam* load_params(const Liveness& live,
+                 fe::View<std::pair<Lam*, Loads>> loads,
+                 const Def* (*load)(const Def*, const Def*, size_t)) {
     auto rw = BlockRewriter(live);
     for (const auto& block : live.blocks())
         rw.renew(block.lam);
@@ -729,7 +728,7 @@ Lam* load_params(const Liveness& live, fe::View<std::pair<Lam*, Loads>> loads, c
         auto m = core::mem_var(rw.rewrite(lam)->as_mut<Lam>());
         for (auto [i, s] : ls) {
             auto x   = lam->var(n, i);
-            auto res = w.call<mach::sched>(f(x->type()), m, w.lit_nat(s));
+            auto res = load(x->type(), m, s);
             m        = res->proj(2, 0);
             rw.map(x, res->proj(2, 1));
         }
@@ -757,7 +756,10 @@ Lam* load_args(const Target& t, Lam* fun, Liveness::Class cls, size_t k, bool kn
 
     std::ranges::reverse(args);
     auto loads = std::array{std::pair{fun, std::move(args)}};
-    return load_params(Liveness(t, fun), loads, Target::arg);
+    return load_params(Liveness(t, fun), loads, [](const Def* type, const Def* m, size_t s) {
+        auto& w = type->world();
+        return w.call<sched>(Target::arg(type), m, w.lit_nat(s));
+    });
 }
 
 /// Is @p def the `⊥` that a call passes in place of an argument that a `mach.put` stored, a Pack of them for a vector?
@@ -865,7 +867,10 @@ Lam* load_results(const Target& t, const Liveness& live) {
             if (!ls.empty()) loads.emplace_back(k, std::move(ls));
         }
     if (loads.empty()) return live.blocks().front().lam;
-    return load_params(live, loads, Target::get_res);
+    return load_params(live, loads, [](const Def* type, const Def* m, size_t s) {
+        auto& w = type->world();
+        return w.app(w.app(w.app(w.annex<get_res>(), type), w.lit_nat(s)), m);
+    });
 }
 
 } // namespace

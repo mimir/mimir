@@ -383,10 +383,11 @@ void Emitter::insn(const App* app) {
         if (Axm::isa<mach::arg, 1>(f))
             return load_arg(Reg{def_reg(res), target_.cls(res)}, res->type(),
                             num_res_ + *locs_[Lit::as<size_t>(app->arg())].stack);
-        if (Axm::isa<get_res, 1>(f))
-            return load_res(Reg{def_reg(res), target_.cls(res)}, res->type(), Lit::as<size_t>(app->arg()));
     } else if (Axm::isa<slot>(app)) {
         return slot_addr(def_reg(app->proj(2, 1)), fe::assert_lookup(areas_, app));
+    } else if (Axm::isa<get_res>(app)) {
+        auto res = app->proj(2, 1);
+        return load_res(Reg{def_reg(res), target_.cls(res)}, res->type(), Lit::as<size_t>(app->decurry()->arg()));
     } else if (Axm::isa<argp>(app)) {
         return arg_addr(def_reg(app->proj(2, 1)), num_res_ + *locs_[Lit::as<size_t>(app->decurry()->arg())].stack);
     } else if (Axm::isa<mach::put>(app)) {
