@@ -1,0 +1,43 @@
+// RUN: %mim -p opt %s -o - | %FileCheck %s --implicit-check-not=clos.anno --implicit-check-not=clos.Env --implicit-check-not=clos.unsafe_cast
+
+// Closure types that mention a free variable of their creator, which lowering lifts into a leading `Nat` parameter of the procedure and of the closure type.
+// These cases capture an `Idx n` with a runtime `n` and are only compiled, not run, until *Open: dynamic `Idx`* in `src/mim/plug/clos/AGENTS.md` is settled.
+
+plugin core;
+plugin mem;
+plugin clos;
+
+// Blocks whose domain `Idx n` mentions the creator's `n` stay basic blocks as branch targets.
+// CHECK-DAG: con snd{{[_0-9]*}} ({{[^:]*}}: core.M 0) =
+
+extern con pick (m: mem.M 0, n: Nat, i j: Idx n, c: Bool, return: Cn [mem.M 0, Idx n]) =
+    con choose (m: mem.M 0, k: Cn [mem.M 0, Idx n]) =
+        (snd, fst)#c (m, k)
+        where
+            con fst (m: mem.M 0, k: Cn [mem.M 0, Idx n]) = k (m, i);
+            con snd (m: mem.M 0, k: Cn [mem.M 0, Idx n]) = k (m, j);
+        end;
+    choose (m, return);
+
+// A return continuation of type `Cn [mem.M 0, Idx n]` is stored, so the slot's closure type lifts `n`.
+// CHECK-DAG: extern con stash ({{.*}}, slot{{[_0-9]*}}: core.Ptr ([Cn [[[N:_[0-9]+]]: Nat, core.Ptr (I8, 0), core.M 0, Idx [[N]], Cn core.M 0], core.Ptr (I8, 0)], 0),
+
+extern con stash (m: mem.M 0, n: Nat, i: Idx n, slot: mem.Ptr0 (Cn [mem.M 0, Idx n]), return: Cn [mem.M 0, Idx n]) =
+    let m      = mem.store (m, slot, return);
+    let (m, k) = mem.load (m, slot);
+    k (m, i);
+
+// The implicit `{n: Nat}` only shows up in the type of a stored closure; the closure type of `out` lifts it like the procedure does.
+// CHECK-DAG: con {{[^ ]+}} ([[M:_[0-9]+]]: Nat, {{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, implicit_k{{[_0-9]*}}: Cn [core.M 0, Idx [[M]]])
+// CHECK-DAG: extern con store_idx ({{.*}}, out{{[_0-9]*}}: core.Ptr ([Cn [[[K:_[0-9]+]]: Nat, core.Ptr (I8, 0), core.M 0, Cn [core.M 0, Idx [[K]]]], core.Ptr (I8, 0)], 0),
+// CHECK-DAG: extern con store_idx_lit ({{.*}}, out{{[_0-9]*}}: core.Ptr ([Cn [core.Ptr (I8, 0), core.M 0, Cn [core.M 0, I8]], core.Ptr (I8, 0)], 0),
+
+con with_idx {n: Nat} (m: mem.M 0, i: Idx n, out: mem.Ptr0 (Cn [mem.M 0, Cn [mem.M 0, Idx n]]), return: Cn [mem.M 0]) =
+    con get (m: mem.M 0, implicit_k: Cn [mem.M 0, Idx n]) = implicit_k (m, i);
+    return (mem.store (m, out, get));
+
+extern con store_idx (m: mem.M 0, n: Nat, i: Idx n, out: mem.Ptr0 (Cn [mem.M 0, Cn [mem.M 0, Idx n]]), return: Cn [mem.M 0]) =
+    with_idx (m, i, out, return);
+
+extern con store_idx_lit (m: mem.M 0, out: mem.Ptr0 (Cn [mem.M 0, Cn [mem.M 0, Idx 5]]), return: Cn [mem.M 0]) =
+    with_idx (m, 3₅, out, return);

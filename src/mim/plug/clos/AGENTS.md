@@ -107,6 +107,8 @@ optimize → … → cps.conv → affine.lower_for
 - Code signature: `[lifted free vars…, env: Ptr0 I8, arguments…]`, plus a dummy `Cn [mem.M 0]` return continuation if the closure never returns.
   The free vars of the argument type are lambda-lifted because the casts hide the environment that types could refer to; closure type, procedure and call site must lift the same vars in the same order.
   Closure type and call site take `sorted_free_vars` of the closure type's domain, the procedure of its own argument type (`clos#1#i` instead of context vars); the walk pairs them by position, as `absclos_elim` checks both types to be α-equivalent after substituting the environment.
+- `lifted_dom` maps the lifted free vars to its own Vars and binds their roots in its scope, and `Lowering::lookup` stops at the innermost scope binding a var that a def depends on.
+  Otherwise a def such as `Idx n` that the enclosing lam had rewritten already would be found in an outer scope and keep the concrete `n` (`dep_shape.mim`, `dep_codomain.mim`).
 - `lifted_dom` builds each lifted telescope once and returns an α-equivalent one it already built (`lifted_doms_`).
   `absclos_elim` creates a fresh closure type per occurrence and a procedure gets its own signature, but `Check` binds a mutable with a Var to a single partner per comparison, so a `mem.store` whose type argument, pointer and value each had their own copy failed.
   `mem.scalarize` later gives an extern's signature its own copy again, which is harmless while at most two copies meet.
@@ -196,7 +198,7 @@ Undecided, to be settled with the main developer: which dependent types an envir
 
 - lit: `lit/clos/`; every test runs the default pipeline (`// RUN: %mim -p opt %s …`) and loads the plugin with `plugin clos;`.
   One file per topic: `env`, `call`, `branch` (blocks that stay basic blocks), `branch_values` (closures among branch targets), `sjlj`, `dep`, `memory`, `rec`,
-  and `shape` (only compiled, not run); `restrict_*.mim` expect a diagnostic for input that breaks an assumption above, not a crash or a silent miscompile.
+  and `shape` (only compiled, not run); `dep_shape` and `dep_codomain` are compiled only, because they capture an `Idx n` with a runtime `n` (see *Open: dynamic `Idx`*); `restrict_*.mim` expect a diagnostic for input that breaks an assumption above, not a crash or a silent miscompile.
   `examples/example1.mim` to `example5.mim` are whole programs with their own `main`, checked by their exit code.
   Run them with `scripts/lit.sh clos/` or one file with `cd lit && ../scripts/probe.sh clos/<file>.mim`.
   Do not name a test file after a plugin: a `mem.mim` next to the test shadows `plugin mem;` when `mim` runs in that directory.
@@ -207,7 +209,7 @@ Undecided, to be settled with the main developer: which dependent types an envir
   IR checks are `CHECK-DAG` lines, one per expected procedure; the RUN line forbids leftovers with `--implicit-check-not` (`clos.anno`, `clos.Env`, `clos.unsafe_cast`, and `clos.setjmp` where no case escapes).
 - `bug/` holds one reproducer per open bug, marked `// XFAIL: !roundtrip` (roundtrip modes ignore RUN lines), so a fix shows up as an unexpected pass.
   A `// TODO(clos):` line below the description says what goes wrong, and says so when the culprit is another phase; move the test back into a topic file together with the fix.
-  The type checker rejects the dumped `mem.store` of `dep_codomain` and `dep_nested` and the input `dep_returned_closure` itself, so they fail in `roundtrip=mim` too and are `UNSUPPORTED: roundtrip` plus `XFAIL: *`.
+  The type checker rejects the dumped `mem.store` of `dep_codomain` and `bug/dep_nested` and the input `bug/dep_returned_closure` itself, so they fail in `roundtrip=mim` and are `UNSUPPORTED: roundtrip`, the two in `bug/` also `XFAIL: *`.
   Only deterministic failures are marked `XFAIL`.
 - The optimizer runs before clos, so build each input such that the closure under test survives it (e.g. pass it to an `extern` helper or through memory; a trivial `extern` is still inlined).
   Check positively that a closure was built, e.g. a procedure whose first parameters are `core.Ptr (I8, 0)` and `core.M 0`; `CHECK-NOT: clos.anno` alone also passes when clos had nothing to convert.

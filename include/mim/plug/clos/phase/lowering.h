@@ -38,6 +38,15 @@ private:
         return false;
     }
 
+    // lifted_dom rebinds free vars, so a mapping cached outside must not leak in
+    const Def* lookup(const Def* old_def) final {
+        for (const auto& scope : scopes_ | std::views::reverse) {
+            if (auto new_def = fe::lookup(scope.old2new, old_def)) return new_def;
+            if (old_def->has_free_vars_in(scope.old_vars)) return nullptr;
+        }
+        return RWPhase::lookup(old_def);
+    }
+
     const Def* rewrite_procedure(Lam*);
     const Def* rewrite_mut_Lam(Lam* old_lam) final {
         if (procedures_.contains(old_lam)) return rewrite_procedure(old_lam);
@@ -156,6 +165,9 @@ private:
         push();
         bind_old(arg_t->has_var());
         bind_new(dom->var()->isa<Var>());
+        for (auto fv : fvs)
+            for (auto v : fv->free_vars())
+                bind_old(v);
         for (size_t i = 0; i < k; ++i) {
             dom->set(i, rewrite(fvs[i]->type()));
             map(fvs[i], dom->var(n, i));

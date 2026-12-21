@@ -1,0 +1,23 @@
+// RUN: %mim -p opt %s -o - | %FileCheck %s --implicit-check-not=clos.anno --implicit-check-not=clos.Env --implicit-check-not=clos.unsafe_cast
+// UNSUPPORTED: roundtrip
+
+// The closures' own types are dependent: `fill`'s continuation domain depends on its argument `k`, and in `store_fill_idx` on the captured `n` as well.
+// The type checker rejects the dumped `mem.store @ (…)`, whose explicit telescope is only α-equivalent to the stored value's type, so this test cannot round-trip.
+// `store_fill_idx` captures an `Idx n` with a runtime `n`, so it is only compiled, not run, like `dep_shape.mim`.
+
+plugin core;
+plugin mem;
+plugin clos;
+
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, k{{[_0-9]*}}: Nat, cont{{[_0-9]*}}:
+
+extern con store_fill (m: mem.M 0, x: I32, out: mem.Ptr0 (Cn [mem.M 0, k: Nat, Cn [mem.M 0, «k; I32»]]), return: Cn [mem.M 0]) =
+    con fill (m: mem.M 0, k: Nat, cont: Cn [mem.M 0, «k; I32»]) = cont (m, ‹k; x›);
+    return (mem.store (m, out, fill));
+
+// CHECK-DAG: con {{[^ ]+}} ([[N:_[0-9]+]]: Nat, {{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, [[K:k_[0-9]+]]: Nat, {{[^:]*}}: Cn [core.M 0, «[[K]]; Idx [[N]]»])
+// CHECK-DAG: extern con store_fill_idx ({{.*}}, out{{[_0-9]*}}: core.Ptr ([Cn [[[M:_[0-9]+]]: Nat, core.Ptr (I8, 0), core.M 0, [[J:_[0-9]+]]: Nat, Cn [core.M 0, «[[J]]; Idx [[M]]»]], core.Ptr (I8, 0)], 0),
+
+extern con store_fill_idx (m: mem.M 0, n: Nat, i: Idx n, out: mem.Ptr0 (Cn [mem.M 0, k: Nat, Cn [mem.M 0, «k; Idx n»]]), return: Cn [mem.M 0]) =
+    con fill (m: mem.M 0, k: Nat, cont: Cn [mem.M 0, «k; Idx n»]) = cont (m, ‹k; i›);
+    return (mem.store (m, out, fill));
