@@ -5,6 +5,7 @@
 #include <mim/check.h>
 #include <mim/driver.h>
 #include <mim/rewrite.h>
+#include <mim/rule.h>
 
 using namespace mim;
 
@@ -272,6 +273,157 @@ TEST_CASE("Recover: declared sigma sort") {
     CHECK(sig->has_poison());
     REQUIRE(w.error().num_errors() == 1);
     CHECK(w.error().msgs().front().str.contains("declared sort of sigma"));
+    CHECK_THROWS_AS(w.error().ack(), Error::Bail);
+}
+
+TEST_CASE("Poison: normalizer skips poison behind mutable references") {
+    Driver driver;
+    World& w = driver.world();
+    auto nat = w.type_nat();
+    auto pi  = w.pi(nat, nat);
+
+    auto leaf = w.mut_lam(pi);
+    auto mid  = w.mut_lam(pi);
+    auto root = w.mut_lam(pi);
+    mid->set(false, w.app(leaf, w.lit_nat(0)));
+    root->set(false, w.app(mid, w.lit_nat(0)));
+
+    auto normalize = [](const Def*, const Def*, const Def* arg) -> const Def* { return arg->world().lit_nat(42); };
+    auto axm       = w.axm(normalize, 1, 0, w.pi(pi, nat));
+    auto marker    = w.lit_nat(42);
+
+    SUBCASE("clean argument reaches the normalizer") {
+        leaf->set(false, w.lit_nat(0));
+        CHECK(w.app(axm, root) == marker);
+    }
+
+    SUBCASE("argument with late poison skips the normalizer") {
+        leaf->set(false, w.poison(nat));
+        CHECK(w.app(axm, root) == w.poison(nat));
+    }
+
+    SUBCASE("poison in the argument's binder skips the normalizer") {
+        auto unary = w.axm(normalize, 1, 0, pi);
+        auto arg   = leaf->var();
+        leaf->set(false, w.poison(nat));
+        REQUIRE_FALSE(arg->has_poison());
+        CHECK(w.app(unary, arg) == w.poison(nat));
+    }
+
+    SUBCASE("a hole solved to poison skips the normalizer") {
+        auto hole = w.mut_hole(nat);
+        leaf->set(false, hole);
+        hole->set(w.poison(nat));
+        REQUIRE_FALSE(root->has_poison());
+        CHECK(w.app(axm, root) == w.poison(nat));
+    }
+
+    SUBCASE("late poison in an earlier argument skips the normalizer") {
+        auto curried = w.axm(normalize, 2, 0, w.pi(pi, pi));
+        auto partial = w.app(curried, root);
+        REQUIRE(partial->isa<App>());
+        leaf->set(false, w.poison(nat));
+        REQUIRE_FALSE(partial->has_poison());
+        CHECK(w.app(partial, w.lit_nat(0)) == w.poison(nat));
+    }
+
+    SUBCASE("an unknown index extent stays out of the normalizer") {
+        auto ctor = w.axm(normalize, 1, 0, w.pi(w.type(), nat));
+        auto size = w.poison(nat);
+        auto idx  = w.type_idx(size);
+        CHECK(Idx::isa(idx) == size);
+        CHECK(idx->type() == w.type());
+        CHECK(idx->has_poison());
+        CHECK(w.app(ctor, idx) == w.poison(nat));
+        CHECK(w.app(ctor, w.type_idx(3)) == marker);
+    }
+
+    SUBCASE("clean recursive argument reaches the normalizer") {
+        w.poison(nat);
+        leaf->set(false, w.app(root, w.lit_nat(0)));
+        CHECK(w.app(axm, root) == marker);
+    }
+}
+
+TEST_CASE("Recover: normalizers suspend recovery and beta skips 2-hop poison") {
+    Driver driver;
+    World& w = driver.world();
+    auto nat = w.type_nat();
+    auto _   = w.recover();
+
+    static bool continued = false;
+    continued             = false;
+    auto bad_norm         = [](const Def*, const Def*, const Def* arg) -> const Def* {
+        auto& nw  = arg->world();
+        auto res  = nw.app(arg, arg);
+        continued = true;
+        return res;
+    };
+    auto axm = w.axm(bad_norm, 1, 0, w.pi(nat, nat));
+    CHECK_THROWS_AS(w.app(axm, w.lit_nat(1)), Error::Bail);
+    CHECK_FALSE(continued);
+
+    auto pi_nn = w.pi(nat, nat);
+    auto leaf  = w.mut_lam(pi_nn);
+    auto mid   = w.mut_lam(pi_nn)->set(false, w.app(leaf, w.lit_nat(0)));
+    auto root  = w.mut_lam(pi_nn)->set(true, w.app(mid, w.lit_nat(0)));
+    leaf->set(false, w.poison(nat));
+    REQUIRE_FALSE(root->has_poison());
+    CHECK(w.app(root, w.lit_nat(0)) == w.poison(nat));
+}
+
+TEST_CASE("Recover: app, fire, Rule::fire and pe-fuel") {
+    Driver driver;
+    World& w   = driver.world();
+    auto nat   = w.type_nat();
+    auto b     = w.type_bool();
+    auto p     = w.poison();
+    auto pnat  = w.poison(nat);
+    auto pbool = w.poison(b);
+    auto one   = w.lit_nat(1);
+    auto tt    = w.lit_tt();
+
+    CHECK_THROWS_AS(w.app(one, w.lit_nat(2)), Error::Bail);
+
+    auto _      = w.recover();
+    size_t errs = 0;
+    CHECK(w.app(one, w.lit_nat(2)) == p);
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto dep_pi = w.mut_pi(w.type());
+    dep_pi->set_dom(nat);
+    dep_pi->set_codom(w.type_idx(dep_pi->var()));
+    auto dep_fn = w.mut_lam(dep_pi)->set(false, p);
+    CHECK(w.app(dep_fn, pnat) == w.poison(w.type_idx(pnat)));
+    CHECK(w.error().num_errors() == errs);
+
+    auto rho  = w.rho(nat, b);
+    auto rule = w.mut_rule(rho);
+    rule->set_meta(nat);
+    rule->set(nat, rule->var(), tt, tt);
+    CHECK(rule->fire(w.lit_nat(3)) == tt);
+    CHECK(rule->fire(pnat) == nullptr);
+    CHECK(w.fire(p, one) == p);
+    CHECK(w.fire(w.poison(rho), one) == pbool);
+    CHECK(w.fire(rule, pnat) == pbool);
+    CHECK(w.error().num_errors() == errs);
+    CHECK(w.fire(pnat, one) == p);
+    CHECK(w.error().num_errors() == ++errs);
+    CHECK(w.fire(rule, pbool) == pbool);
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto kind = w.type<1>();
+    auto id   = w.mut_rule(w.rho(kind, kind))->set_meta(kind);
+    id->set_lhs(id->var())->set_guard(tt)->set_rhs(id->var());
+    CHECK(w.fire(id, w.type()) == w.type());
+    CHECK(id->fire(w.type_level()) == nullptr);
+
+    auto _fuel = fe::Restore(w.flags().pe_fuel, u32(4));
+    auto step  = w.axm(w.pi(nat, nat));
+    auto loop  = w.mut_lam(w.pi(nat, nat));
+    loop->set(true, w.app(loop, w.app(step, loop->var())));
+    CHECK(w.app(loop, one) == pnat);
+    CHECK(w.error().num_errors() == ++errs);
     CHECK_THROWS_AS(w.error().ack(), Error::Bail);
 }
 

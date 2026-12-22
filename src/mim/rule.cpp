@@ -16,18 +16,21 @@ public:
 
     bool match(const Def* ptrn, const Def* term) {
         ptrn = ptrn->zonk();
+        if (world_.has_poison() && (term->has_poison() || ptrn->has_poison())) return false;
         if (ptrn == term) return true;
         if (is_meta(ptrn)) {
             if (auto val = bound(ptrn)) return val == term;
             binds_[ptrn] = term;
-            return match(ptrn->type(), term->type());
+            auto type    = term->unfold_type();
+            return type && match(ptrn->type(), type);
         }
         // Hash-consing makes a pattern without Var%s match only itself.
         if (ptrn->local_vars().empty()) return false;
 
         // η: a tuple pattern matches any term of its type by its projections.
         if (auto tuple = ptrn->isa<Tuple>(); tuple && !term->isa<Tuple>()) {
-            if (!match(ptrn->type(), term->type())) return false;
+            auto type = term->unfold_type();
+            if (!type || !match(ptrn->type(), type)) return false;
             auto n = tuple->num_ops();
             for (size_t i = 0; i != n; ++i)
                 if (!match(tuple->op(i), term->proj(n, i))) return false;
@@ -78,7 +81,8 @@ private:
 
 const Def* Rule::fire(const Def* arg) const {
     if (isa_mut() && !is_set()) return nullptr;
-    auto& w  = world();
+    auto& w = world();
+    if (w.has_poison() && World::has_reachable_poison({this, arg})) return nullptr;
     auto var = has_var();
     if (!var) return lhs() == arg && guard() == w.lit_tt() ? rhs() : nullptr;
 

@@ -55,6 +55,16 @@ const Def* assign_or_bail(const Def* elem_type, const Def* val) {
     return res;
 }
 
+const Def* recover_codom(const auto* binder, const Def* arg) {
+    return binder->is_set() ? binder->reduce_codom(arg) : nullptr;
+}
+
+const Def* recover_codom(const auto* binder) {
+    auto& w = binder->world();
+    if (!w.is_recovering() || !binder->is_set()) return nullptr;
+    return binder->reduce_codom(w.poison(binder->dom()));
+}
+
 /// Checks the multi-dimensional @p index against @p d and yields the type it peels to.
 const Def* nary_elem_type(const Def* d, Shape index) {
     auto type = d->unfold_type();
@@ -451,6 +461,7 @@ template<bool Normalize>
 const Def* World::app(const Def* callee, const Def* arg) {
     callee = callee->zonk();
     arg    = arg->zonk();
+    if (auto t = callee->type(); t && t->zonk()->isa<Poison>()) return poison();
 
     // Any other hash-consed callee keeps the Loc of wherever it was first built, if any.
     auto declared_here = [callee](fe::Error& err) -> fe::Error& {
@@ -461,9 +472,8 @@ const Def* World::app(const Def* callee, const Def* arg) {
 
     auto pi = callee->isa_type<Pi>();
     if (!pi)
-        declared_here(
-            callee->blame("callee is not of function type").n("callee `{}` has type `{}`", callee, type_of(callee)))
-            .bail();
+        return fail(declared_here(
+            callee->blame("callee is not of function type").n("callee `{}` has type `{}`", callee, type_of(callee))));
 
     auto new_arg = Check::coerce(pi->dom(), arg);
     if (!new_arg && is_lenient()) new_arg = arg;
@@ -474,29 +484,42 @@ const Def* World::app(const Def* callee, const Def* arg) {
             err.n("`{}` is a type, but the callee expects a term of type `{}`", arg, pi->dom());
         else if (pi->dom()->isa<Type>() && arg->is_term())
             err.n("`{}` is a term, but the callee expects a type", arg);
-        declared_here(err).bail();
+        new_arg = fail(declared_here(err), pi->dom());
+        if (!new_arg) return nullptr;
     }
 
     // re-zonk after assignable check above - we might have inferred new stuff
     arg    = new_arg->zonk();
     callee = callee->zonk();
     pi     = callee->isa_type<Pi>();
+    if (!pi) return poison();
+
+    if (data_.poison_used && (callee->has_poison() || arg->has_poison() || pi->has_poison())) {
+        if (callee == type_idx() && arg->type() == type_nat()) return raw_app(type(), callee, poison(type_nat()));
+        return poison(recover_codom(pi, arg));
+    }
 
     // always β-reduce non-recursive, non-parametric lambdas
     if (auto imm = callee->isa_imm<Lam>()) return imm->body();
 
     if (!std::get<0>(Axm::get(callee))) {
-        if (auto lam = App::uncurry_callee(callee)->isa_mut<Lam>(); lam && lam->is_set())
+        if (auto lam = App::uncurry_callee(callee)->isa_mut<Lam>(); lam && lam->is_set()) {
+            if (data_.poison_used && has_reachable_poison({callee, arg})) return poison(recover_codom(pi, arg));
             if (auto res = beta(lam, callee, arg)) return res;
+        }
     }
 
     auto type               = pi->reduce_codom(arg)->zonk();
     callee                  = callee->zonk();
     auto [axm, curry, trip] = Axm::next(callee);
 
-    if (axm)
-        if (auto normalizer = axm->normalizer(); Normalize && normalizer && curry == 0)
-            if (auto norm = normalizer(type, callee, arg)) return norm;
+    if (data_.poison_used && type->has_poison()) return poison(type);
+
+    if (auto normalizer = Normalize && axm && curry == 0 ? axm->normalizer() : nullptr) {
+        if (data_.poison_used && has_reachable_poison({type, callee, arg})) return poison(type);
+        auto _ = fe::Restore(state_.pod.recovering, false);
+        if (auto norm = normalizer(type, callee, arg)) return norm;
+    }
 
     return raw_app(axm, curry, trip, type, callee, arg);
 }
@@ -539,9 +562,10 @@ const Def* World::beta(Lam* lam, const Def* callee, const Def* arg) {
     if (body == Filling) return nullptr;
     if (body) return reduce(var, arg, 1);
     if (data_.pe_depth == flags().pe_fuel)
-        callee->blame("partial evaluation of `{}` ran out of fuel", l)
-            .n("nested more than {} partial evaluations; raise the limit with `--pe-fuel`", flags().pe_fuel)
-            .bail();
+        return fail(
+            callee->blame("partial evaluation of `{}` ran out of fuel", l)
+                .n("nested more than {} partial evaluations; raise the limit with `--pe-fuel`", flags().pe_fuel),
+            recover_codom(l->type()->as<Pi>(), arg));
     log().d("partially evaluate `{} ({})`", l, arg);
     auto _ = fe::Restore(data_.pe_depth, data_.pe_depth + 1);
     return reduce(var, arg, 1);
@@ -595,22 +619,28 @@ const Rule* World::rule(const Rho* rho, const Def* meta, const Def* lhs, const D
 const Def* World::fire(const Def* callee, const Def* arg) {
     callee = callee->zonk();
     arg    = arg->zonk();
+    if (auto t = callee->type(); t && t->zonk()->isa<Poison>()) return poison();
 
     auto rho = callee->isa_type<Rho>();
     if (!rho)
-        callee->blame("callee is not a rewrite rule").n("callee `{}` has type `{}`", callee, type_of(callee)).bail();
+        return fail(
+            callee->blame("callee is not a rewrite rule").n("callee `{}` has type `{}`", callee, type_of(callee)));
 
     auto new_arg = Check::coerce(rho->dom(), arg);
     if (!new_arg)
-        arg->blame("argument is not assignable to the rule's domain")
-            .n("expected `{}`, got `{}`", rho->dom(), type_of(arg))
-            .bail();
+        return fail(arg->blame("argument is not assignable to the rule's domain")
+                        .n("expected `{}`, got `{}`", rho->dom(), type_of(arg)),
+                    recover_codom(rho));
 
     arg    = new_arg->zonk();
     callee = callee->zonk();
+    rho    = callee->isa_type<Rho>();
+    if (!rho) return poison();
+    if (data_.poison_used && (callee->has_poison() || arg->has_poison() || rho->has_poison()))
+        return poison(recover_codom(rho, arg));
     if (auto rule = callee->isa<Rule>())
         if (auto res = rule->fire(arg)) return res;
-    return unify<Fire>(callee->type()->as<Rho>()->reduce_codom(arg)->zonk(), callee, arg);
+    return unify<Fire>(rho->reduce_codom(arg)->zonk(), callee, arg);
 }
 
 const Def* World::raw_app(const Def* type, const Def* callee, const Def* arg) {
