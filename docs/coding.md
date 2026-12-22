@@ -70,7 +70,7 @@ The following CMake switches are available:
 | `BUILD_TESTING`         | `ON` \| `OFF`                            | `OFF`        | If `ON`, build all unit tests and `lit` tests.                                                                                                                                                      |
 | `MIM_FILECHECK`         | `<filecheck_cmd>`                        | autodetected | `FileCheck` command used by the `lit` tests. <br> (requires `BUILD_TESTING=ON`).                                                                                                                    |
 | `MIM_LIT_TIMEOUT`       | `<timeout_in_sec>`                       | `120`        | Timeout for `lit` tests. <br> (requires `BUILD_TESTING=ON`).                                                                                                                                        |
-| `MIM_LIT_WITH_VALGRIND` | `ON` \| `OFF`                            | `OFF`        | If `ON`, run the Mim CLI in the `lit` tests under Valgrind. <br> (requires `BUILD_TESTING=ON`).                                                                                                     |
+| `MIM_LIT_WITH_VALGRIND` | `ON` \| `OFF`                            | `OFF`        | If `ON`, run the Mim CLI in the `lit` tests (but not the round-trip checks) under Valgrind. <br> (requires `BUILD_TESTING=ON`).                                                                                                     |
 | `MIM_TEST_ROUNDTRIP`    | `ON` \| `OFF`                            | `ON`         | If `ON`, `test-all` also checks that `-o` and `--output-ast` round-trip. <br> (requires `BUILD_TESTING=ON`). |
 
 ### Dependencies
