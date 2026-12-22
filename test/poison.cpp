@@ -540,6 +540,90 @@ TEST_CASE("Recover: sequence and index-type construction") {
     if (errs) CHECK_THROWS_AS(w.error().ack(), Error::Bail);
 }
 
+TEST_CASE("Recover: indexing, extraction, and insertion") {
+    Driver driver;
+    World& w    = driver.world();
+    auto _      = w.recover();
+    size_t errs = 0;
+
+    auto nat     = w.type_nat();
+    auto b       = w.type_bool();
+    auto p       = w.poison();
+    auto pnat    = w.poison(nat);
+    auto one     = w.lit_nat(1);
+    auto two     = w.lit_nat(2);
+    auto tt      = w.lit_tt();
+    auto idx2    = w.type_idx(2);
+    auto i0_2    = w.lit_idx(2, 0);
+    auto i1_3    = w.lit_idx(3, 1);
+    auto i5_6    = w.lit_idx(6, 5);
+    auto psig    = w.poison(w.sigma({nat, b}));
+    auto tup     = w.tuple({one, tt});
+    auto arr_t   = w.arr(two, nat);
+    auto arr_val = w.pack(two, w.lit_nat_0());
+    auto arr_23  = w.arr({two, w.lit_nat(3)}, nat);
+    auto pack_22 = w.pack({two, two}, w.lit_nat_0());
+
+    CHECK(w.extract(p, i0_2) == p);
+    CHECK(w.extract(tup, p) == p);
+    CHECK(w.extract(psig, i0_2) == pnat);
+    CHECK(w.extract(w.poison(arr_t), i0_2) == pnat);
+    CHECK(w.extract(arr_val, w.poison(idx2)) == pnat);
+    CHECK(w.extract(w.poison(arr_23), w.tuple({i0_2, i1_3})) == pnat);
+    CHECK(w.extract(w.tuple({one, p}), i0_2) == one);
+    CHECK(w.extract(pack_22, w.tuple({i0_2, p})) == p);
+
+    // Unknown-extent index simplifies directly to poison / poison(type).
+    auto unknown_i = w.poison(w.type_idx(pnat));
+    CHECK(w.extract(arr_val, unknown_i) == p);
+    CHECK(w.insert(arr_val, unknown_i, tt) == w.poison(arr_t));
+
+    // Dynamic-rank extract on Level suppresses poisoned indices and diagnoses valid ones.
+    auto r             = w.mut_pi(w.type())->set_dom(nat)->var();
+    auto s             = w.mut_pi(w.type())->set_dom(w.arr(r, nat))->var();
+    auto dyn_idx       = w.poison(w.type_indices(s));
+    auto valid_dyn_idx = w.mut_pi(w.type())->set_dom(w.type_indices(s))->var();
+    CHECK(w.extract(w.type_level(), dyn_idx) == p);
+    CHECK(w.error().num_errors() == 0);
+    CHECK(w.extract(w.type_level(), valid_dyn_idx) == p);
+    CHECK(w.error().num_errors() == ++errs);
+
+    // Dynamic Sigma insert shares universe-level validation with dynamic extract.
+    auto i_dyn     = w.mut_pi(w.type())->set_dom(idx2)->var();
+    auto mixed_sig = w.sigma({nat, w.type()});
+    auto t_mixed   = w.mut_pi(w.type())->set_dom(mixed_sig)->var();
+    CHECK(w.insert(t_mixed, i_dyn, one) == w.poison(mixed_sig));
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto dep_sig = w.mut_sigma(w.type<1>(), 2);
+    dep_sig->set(0, w.type());
+    dep_sig->set(1, dep_sig->var()->proj(2, 0));
+    auto t_dep = w.mut_pi(w.type())->set_dom(dep_sig)->var();
+    CHECK(w.insert(t_dep, i_dyn, one) == w.poison(dep_sig));
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto ok_sig = w.sigma({nat, b});
+    auto t_ok   = w.mut_pi(w.type())->set_dom(ok_sig)->var();
+    CHECK(w.insert(t_ok, i_dyn, one)->isa<Insert>());
+    CHECK(w.error().num_errors() == errs);
+
+    CHECK(w.extract(psig, i5_6) == p);
+    CHECK(w.error().num_errors() == ++errs);
+    CHECK(w.insert(psig, i0_2, tt) == psig);
+    CHECK(w.error().num_errors() == ++errs);
+    CHECK(w.insert(tup, pnat, two) == psig);
+    CHECK(w.error().num_errors() == ++errs);
+
+    // Multi-axis index check in nary_elem_type reports all out-of-range axes.
+    auto i0      = w.mut_pi(w.type())->set_dom(idx2)->var();
+    auto arr_var = w.mut_pi(w.type())->set_dom(w.arr({two, two, two}, nat))->var();
+    w.extract(arr_var, w.tuple({i0, w.lit_idx(4, 0), w.lit_idx(5, 0)}));
+    errs += 2;
+    CHECK(w.error().num_errors() == errs);
+
+    if (errs) CHECK_THROWS_AS(w.error().ack(), Error::Bail);
+}
+
 TEST_CASE("Recover: level solving and type formers") {
     Driver driver;
     World& w    = driver.world();

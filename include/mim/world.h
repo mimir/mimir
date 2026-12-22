@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -813,8 +814,12 @@ private:
     bool check_tuple(const Tuple*);
 
     Shape check_index(const Def* index); ///< Validates @p index and folds its size-1 axes away.
-    /// Type-checks a *scalar* @p index of `Idx size`; `true` if the axis has folded out of @p type.
-    bool is_folded_axis(const Def* type, const Def* index, const Def* size);
+    /// Type-checks a *scalar* @p index of `Idx size`; `true` if the axis folded out, `std::nullopt` on error.
+    std::optional<bool> is_folded_axis(const Def* type, const Def* index, const Def* size);
+    /// Validates that @p sigma's components share a universe level for dynamic indexing by @p index.
+    /// Writes the instantiated component types to @p out when non-null; returns `std::nullopt` if frozen.
+    std::optional<bool>
+    check_dyn_sigma(const Def* d, const Sigma* sigma, const Def* index, bool is_insert, DefVec* out = nullptr);
     const Def* extract1(const Def* d, const Def* i); ///< World::extract for a *scalar* @p i.
     const Def* extract_fused(const Def* d, Shape i); ///< World::extract for an @p i that no longer folds.
     const Def* inhabitant_(const Def* type);         ///< World::inhabitant for an aggregate or Single @p type.
