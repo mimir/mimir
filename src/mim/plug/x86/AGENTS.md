@@ -163,8 +163,7 @@ Done (on `feature/x86`):
   - It walks each function's blocks with their chains from `Liveness` and reads "where does `v` live" off the `mach.in` nodes (plus the implied registers of fixed results); an operand that is no `mach.in` and no literal is an error.
   - Instructions use the registers directly; a two-address result is in the register of its tied operand, which `assert`s check.
   - A jump, a call (arguments into the SysV registers, then the results from `rax`/`rdx` and `xmm0`/`xmm1`, or more result registers, into the return continuation's parameters), a return (into the same registers), and the entry (from the SysV registers into the parameters) are parallel copies: spill slots first through a free register (see `../mach/AGENTS.md`), else through `rax`, which a save slot keeps meanwhile (memory φs, in dependency order with a slot that breaks cycles, `mach::Emitter::sequence`, `lit/x86/emit_slot_copy.mim`), then the stores that `mach::Emitter::fold_spills` folds an entry spill into, register moves in dependency order with three `movq`/`movaps` through a free register for a cycle, else an `xchg` (three `xorps` for XMM ones, `kxorq` for masks), then immediates; a dead parameter receives nothing.
-  - Flags are emitted where `mach.schedule` placed the `cmp`/`test`; `mach::Emitter` tracks which result the flags hold, clears them at an instruction whose `Constraint::clobbers_flags` is set (`x86_isel.facts.keeps_flags`), and rejects a consumer whose flags something clobbered in between.
-    It keeps them into a block they live into, as `mach.constrain` may split a block between a `cmp` and its `cmov` (`lit/x86/emit_cmov_split.mim`, `lit/x86/emit_flags_clobber.mim`); a call clobbers them.
+  - Flags are emitted where `mach.schedule` placed the `cmp`/`test`; `mach.regalloc`'s checker has verified that nothing clobbers them before their last reader, also across a `mach.constrain` split between a `cmp` and its `cmov` (`lit/x86/emit_cmov_split.mim`, `lit/x86/emit_flags_clobber.mim`).
   - The frame is `rsp`-based and has no frame pointer, so `rbp` is an ordinary callee-saved register: the callee-saved general-purpose registers that hold values are pushed, and `subq` makes room for the outgoing stack arguments of calls at the bottom (`Emitter::out`) and the spill slots and `mach.slot` areas above them, so that `rsp` is a multiple of 16 at calls; a leaf without slots or saved registers has no prologue at all.
     A leaf keeps up to 128 bytes of slots in SysV's red zone below `rsp` without a `subq` (`Emitter::red_zone`), since nothing in the body pushes (`lit/x86/emit_red_zone.mim`).
     A spilled vector of 16, 32, or 64 bytes takes a slot aligned to its size and moves with `movaps`/`vmovaps`; beyond 16 bytes, the prologue realigns `rsp` with `andq` and keeps the caller's `rsp` in the slot after the others, through `rax`, which it pushes and restores, since no register is free there yet; the epilogue reloads `rsp` from that slot, and `load_slot` finds the stack arguments through it, borrowing `rax` for one of another class (`Emitter::realigns`, `lit/x86/emit_stack_args.mim`).
@@ -262,7 +261,7 @@ Open bugs and risks (wrong code or a crash is possible, or only a later check ca
 - A vector reaches the stack only between Mim functions, since C sees an array (`mach.abi`): from a known function out of registers or a recursive one beyond the eighth `Vec` argument; its slots are aligned to its size like SysV's, but it moves with `vmovups`, so no frame realigns for it (`lit/mach/emit_vec_stack_args.mim`).
 - PBQP coloring has no fallback: an infeasible solution is an error naming the conflicting values.
   Chordality plus the PEO priority rules this out for unconstrained values, but precolored values and the ∞ entries for clobbers and calls void that guarantee in theory.
-- `emit`'s flags tracking turns a clobbered flags value into a compile error; spilling rules it out for instructions on the chain, so only code that `emit` itself inserts can still trigger it.
+- Nothing checks the flags after `mach.peephole` or in the sequences that `emit` prints for one instruction; such a sequence must clobber the flags only if its instruction does.
 - `prune` in `mach.regalloc` drops a dead `load`, which removes a possible fault; volatile accesses are not modeled.
 - `prune` sets every block's filter to `ff` for good, so backend dumps show η-wrappers without their `tt` filter.
 
@@ -674,6 +673,7 @@ Invariants after coloring, checked by `mach.regalloc` over a fresh `Liveness`:
 5. Every result whose register its instruction does not imply has a use.
 6. No value live across a call is in a caller-saved register.
 7. No instruction is off the chain.
+8. No two flags values and no flags value and a clobber of the flags (an instruction with `Constraint::clobbers_flags` or a call) are live at the same point.
 
 Call arguments and results, entry parameters, and returned values are no invariant: they are parallel copies that `emit` performs.
 `mach.regalloc` checks all of these after every function (there is no separate `x86.check_ra` phase).

@@ -308,6 +308,7 @@ public:
         , cls_(cls) {}
 
     void run();
+    void flags();
 
 private:
     bool is_value(const Def* v) const { return mach::is_value(v, cls_, target_); }
@@ -397,6 +398,35 @@ void Checker::run() {
     }
 }
 
+void Checker::flags() {
+    for (const auto& block : live_.blocks()) {
+        interferences(
+            live_, block, [&](const Def* v) { return is_value(v); },
+            [&](const Def* a, const Def* b) {
+                fail(block.lam, std::format("`{}` and `{}` interfere but share the flags", a, b));
+            });
+        auto alive = DefSet();
+        auto gen   = [&](const auto& values) {
+            for (auto v : values)
+                if (is_value(v)) alive.emplace(v);
+        };
+        gen(block.live_out);
+        gen(block.term_uses);
+        for (size_t i = block.insns.size(); i-- != 0;) {
+            for (auto d : block.defs[i])
+                alive.erase(d);
+            if (!alive.empty() && target_.constraint(block.insns[i]).clobbers_flags)
+                fail(block.insns[i],
+                     std::format("`{}` lives across a clobber of the flags", live_.sorted(alive).front()));
+            gen(block.uses[i]);
+        }
+        if (auto k = call_cont(live_, fun_, block))
+            for (auto v : k->live_in)
+                if (is_value(v) && clobbered(target_, callee_conv(convs_, block), cls_, 0))
+                    fail(block.lam, std::format("`{}` lives across a call that clobbers the flags", v));
+    }
+}
+
 Conv convention(const Target& target,
                 Lam* fun,
                 const Liveness& live,
@@ -463,6 +493,7 @@ Lam* color_fun(const Target& t,
     live = Liveness(t, fun);
     for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask})
         if (t.num_regs(cls) != 0) Checker(t, fun, live, convs, cls).run();
+    if (t.num_regs(Liveness::Flags) == 1) Checker(t, fun, live, convs, Liveness::Flags).flags();
     return fun;
 }
 

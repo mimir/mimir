@@ -295,7 +295,7 @@ void Emitter::mov_imm(Reg dst, const Def* lit) {
         return print(opcode(Annex::Base<fmov>, "rm", w), {dst.num, pool({l, w == 64 ? 0 : l})});
     }
     // `xorl` clobbers the flags, so only use it while none are pending.
-    if (l == 0 && flags_clobbered()) return print(opcode(Annex::Base<xor_>, "rr", 32), {dst.num, dst.num, dst.num});
+    if (l == 0 && !flags_live()) return print(opcode(Annex::Base<xor_>, "rr", 32), {dst.num, dst.num, dst.num});
     // A 32-bit `mov` zero-extends, which is shorter than a 64-bit one.
     if (w < 64 || l <= UINT32_MAX) return print(opcode(Annex::Base<mov>, "ri", 32), {dst.num, std::format("${}", l)});
     auto s = std::bit_cast<int64_t>(l);

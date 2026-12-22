@@ -116,7 +116,7 @@
   `Emitter::move` prints that opcode, through an alias of one source that may fix another input (AArch64's `mov` for `orr` with `xzr`).
 - `Emitter::run` lays out the whole frame before the body: `lay_out` gives spilled values and then `mach.slot` areas slots by first fit in definition order, so values that do not interfere share them, and an area interferes with everything, since nothing tells how long its address lives.
   Areas go last, so that the spill slots stay within an 8-bit displacement of the stack pointer (`hlo_exec`'s 4 KiB array had pushed every spill to a 32-bit one).
-  A block's last copies may clobber flags that its target does not take (`Emitter::enter` before them), and those of a jump that branches on no condition (`Target::isa_cond`) any flags, so x86 zeroes by `xorl` there.
+  An instruction, or a block's last copies, may clobber the flags where `Liveness` has none live (`Emitter::flags_live`), so x86 zeroes by `xorl` there.
   A jump copies between slots in the order of `Emitter::sequence`, through one more slot for a cycle, and the backend's `copy_slots` moves each word through a register: `free_gpr` finds such a free register that also holds no value that the jump stores into a slot, else a backend without a scratch register borrows one and keeps it in a save slot (`Emitter::borrows`, `Emitter::saves`), so nothing pushes, which x86's red zone relies on.
   A parameter that its block only spills on entry holds its value in no register of the block: `Emitter::fold_spills` stores the argument straight into that slot at the jumps to it, which saves the move and the spill and turns a swap at a call result into a store; the slot copies of the jump, which may read a value that the slot then overwrites, precede the stores (`Emitter::copy`).
 - The spiller stores a value right after its definition, so a spilled parameter of a join would store on every jump to it, also on a loop's back edge that reloaded it from that very slot.
@@ -158,7 +158,6 @@ Each step below stands on its own:
    `schedule` places a flag setter once per continuation that reads it, right before the first reader, so a flags value never reaches a join, where `mach.close` would make it a parameter that no copy can move; readers in one block share it unless something clobbers it in between (`lit/x86/emit_flags_clobber.mim`, the former shared-`cmp` gap).
    The flag setter of a branch goes last, after the instructions hoisted into its block, so `cmp` and `jcc` stay adjacent and fuse; a fresh one, if other instructions of the block read the old one.
    A condition used as a value stays rematerialized per use: shared and hoisted, its `Bool` lived longer and cost spills at small `k` (`lit/tensor/pool.mim`).
-   `mach::Emitter` keeps the flags into a block only if they live into it (`enter`), which replaced `fell_`; its dynamic check stays the only one, as the coloring checker does not verify flags.
 4. Done: where the flags stay live across an instruction that clobbers them, the flags pass of spilling takes `Target::keep_flags`, an equivalent that leaves them alone (x86: `add` as `add3`, a `lea`), while isel keeps picking the clobbering form (`lit/x86/emit_flags_lea.mim`).
    It is a hook of its own rather than part of `untie`, which only `mach.constrain` calls, after the flags pass decided; a twin only drops constraints, so the later phases need not know; without one, step 3 recomputes the flag setter.
    arm needs none, since its arithmetic leaves the flags alone.
@@ -175,6 +174,7 @@ Each step below stands on its own:
    1. Done: `mach.schedule` wraps every instruction with `Constraint::clobbers_flags` but a setter, so the flag only remains for x86's memory forms, calls, and what later phases insert.
       `Target::sched_insn`/`sched_res`/`result` see through `flagged`; a twin keeps it only if it clobbers the flags too, so `mach.constrain` and spilling map the old `sched_res` (`Target::reroot`), and remat keeps the wrapper.
       `mach::Emitter` counts flags that nothing reads as clobbered, so x86 still zeroes by `xorl` after them; the assembly of all lit/extra `.mim` stayed byte-identical up to labels, and MaxLive of `Flags` counts the dead def.
-   2. The coloring checker verifies the flags, and `mach::Emitter` drops its tracking.
-   3. `mach.peephole` has a setter read the flags of its producer and creates no `flagged` of its own.
+   2. Done: the coloring checker verifies that no two flags values and no flags value and a clobber (`Constraint::clobbers_flags`, a call) overlap, and `mach::Emitter` asks `Liveness` instead of tracking the flags (`flags_live`).
+      So x86 also zeroes by `xorl` after the last reader of flags, which changed three lines of the assembly of all lit/extra `.mim`; `mach.peephole` runs after the checker, but it only lets a reader read flags that are set right before the setter it drops.
+   3. Done with 7.1: `mach.peephole` has a setter read the flags of its producer and creates no `flagged` of its own.
    4. Rules read flags: `adc` chains for wide additions, and `sub` sharing its flags with a `cmp` of the same operands, which isel underprices now (see *Pattern Database* in `../x86/AGENTS.md`).
