@@ -420,9 +420,11 @@ void Spiller::walk(size_t b) {
         // Fixed operands, results, and clobbers of an instruction are general-purpose registers.
         if (cls_ != Liveness::Gpr) c.fixed.clear(), c.clobbers.clear();
         auto clobbers = c.clobbers.size() + (cls_ == Liveness::Flags && c.clobbers_flags);
-        if (clobbers != 0 && cls_ == Liveness::Flags
+        auto flagged  = cls_ == Liveness::Flags && Axm::isa<mach::sched>(insn) && Target::is_flagged(insn);
+        auto twin     = static_cast<const App*>(nullptr);
+        if ((clobbers != 0 || flagged) && cls_ == Liveness::Flags
             && std::ranges::any_of(w, [&](const Def* v) { return next_use(b, v, i + 1) != Inf; }))
-            if (auto twin = target_.keep_flags(insn)) twins_[insn] = twin, clobbers = 0;
+            if ((twin = target_.keep_flags(insn))) twins_[insn] = twin, clobbers = 0;
         if (c.tied && !member(c.ops[*c.tied])) c.tied.reset();
         auto live = [&](const Def* v) { return next_use(b, v, i + 1) != Inf; };
         // An instruction reads the flags before it clobbers them (`adc`), so flags that die at it make room.
@@ -438,6 +440,7 @@ void Spiller::walk(size_t b) {
             for (auto v : cp)
                 w.erase(v);
         auto ds = members(live_.defs(insn));
+        if (twin && flagged) std::erase(ds, Target::sched_flags(insn));
         if (ds.size() > k_)
             insn->blame("{} backend: `{}` defines more than {} registers", target_.name(), insn, k_).bail();
         limit(b, w, k_ - ds.size(), i + 1);
@@ -482,7 +485,7 @@ void Spiller::remat_params() {
             for (auto a : as) {
                 if (a == x) continue;
                 const App* app = nullptr;
-                if (is_remat(a) && held(a) && root(a)->proj(2, 1) == a)
+                if (is_remat(a) && held(a) && Target::sched_res(root(a)) == a)
                     app = root(a);
                 else if (args.contains(a) && !bad.contains(a))
                     app = fe::lookup(remat_, a);
@@ -658,7 +661,7 @@ void Spiller::build(size_t b) {
     auto reloads = [&](size_t pos) {
         for (auto v : reloads_[b][pos]) {
             if (auto app = remat(v)) {
-                auto res = sched(Target::sched_insn(app), subst(cur).rewrite(app->arg()));
+                auto res = sched(Target::sched_arg(app), subst(cur).rewrite(app->arg()));
                 cur[v]   = is_remat(v) ? reroot(v, app->proj(2, 1), res) : res;
             } else {
                 cur[v] = sched(Target::reload(v->type()), slot(v));
@@ -678,7 +681,10 @@ void Spiller::build(size_t b) {
         m_        = target_.is_mem(new_app) ? new_app : new_app->proj(2, 0);
         cur[insn] = new_app;
         for (auto d : live_.defs(insn)) {
-            cur[d] = reroot(d, insn, new_app);
+            auto nd
+                = Axm::isa<mach::sched>(insn) ? Target::reroot(d, insn, new_app->as<App>()) : reroot(d, insn, new_app);
+            if (!nd) continue;
+            cur[d] = nd;
             if (spill_.contains(d)) stack_[d] = spill(cur[d]);
         }
     }

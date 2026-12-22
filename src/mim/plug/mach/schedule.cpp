@@ -272,9 +272,12 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
                 map(old_def, new_app);
             }
         } else {
-            auto res = w.call<mach::sched>(rewrite(app->callee()), m, args(app));
+            auto f = rewrite(app->callee());
+            if (target_.constraint(app).clobbers_flags && target_.cls(app) != Target::Flags)
+                f = w.call<mach::flagged>(f);
+            auto res = w.call<mach::sched>(f, m, args(app))->as<App>();
             m        = res->proj(2, 0);
-            map(old_def, res->proj(2, 1));
+            map(old_def, Target::sched_res(res));
         }
     }
 

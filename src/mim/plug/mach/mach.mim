@@ -123,7 +123,7 @@ axm sched: {D C: *} → (D → C) → mem.M 0 → D → [mem.M 0, C], normalize_
 /// ### flagged
 ///
 /// `f x` and the flags it leaves, which `peephole` lets a condition read instead of those of a later `cmp` or `test`.
-/// Only `peephole` introduces it, so the phases before it never see it.
+/// `schedule` wraps every instruction that clobbers the flags into it, so a clobber is a `Flags` def that nothing reads.
 ///
 axm flagged: {D C: *} → (D → C) → D → [C, Flags];
 ///
@@ -495,7 +495,7 @@ axm regalloc: compile.Phase;
 /// ### peephole
 ///
 /// Rewrites short instruction sequences after `regalloc`, where the backend's Target allows it.
-/// A flag setter whose flags equal, for each of its readers, those of the instruction that clobbered the flags right before it goes, and that instruction becomes `flagged`: `subq` + `cmpq` of the same operands, or `andq` + `testq` of its result.
+/// A flag setter whose flags equal, for each of its readers, those of the instruction that clobbered the flags right before it goes, and its readers read the flags of that `flagged` instruction: `subq` + `cmpq` of the same operands, or `andq` + `testq` of its result.
 ///
 axm peephole: compile.Phase;
 ///

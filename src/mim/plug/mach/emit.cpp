@@ -416,7 +416,7 @@ void Emitter::insn(const App* app) {
     step(app);
     if (Axm::isa<sched>(app)) {
         auto res = Target::sched_flags(app);
-        if (target_.cls(res) == Target::Flags) set_flags(res);
+        if (target_.cls(res) == Target::Flags) live_->is_read(res) ? set_flags(res) : clobber_flags();
     }
 }
 

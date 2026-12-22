@@ -508,7 +508,7 @@ public:
         auto axm      = std::get<0>(Axm::get(is_sched ? sched_insn(insn) : insn));
         if (!axm) return res;
         auto id            = axm->base();
-        res.clobbers_flags = !keeps_flags(id);
+        res.clobbers_flags = !keeps_flags(id) && !(is_sched && is_flagged(insn));
         if (!untied(id)) res.tied = tied(id);
         if (!is_sched) return res;
         fix(id, res);
@@ -534,7 +534,7 @@ public:
         auto onto_b = !is_lit(b) && b != a && !after.contains(b) && (live || (b == phi && a != phi));
         if (onto_b && commutes(id)) {
             auto& w = insn->world();
-            return w.call<sched>(sched_insn(insn), insn->callee()->as<App>()->arg(), Defs{y, x})->as<App>();
+            return w.call<sched>(sched_arg(insn), insn->callee()->as<App>()->arg(), Defs{y, x})->as<App>();
         }
         for (const auto& row : rows)
             if ((is(row, mach::untie::swap) && onto_b) || (is(row, mach::untie::lit) && live && Lit::isa(b))
@@ -578,7 +578,7 @@ public:
     }
     /// The @p j-th projection of the non-memory result of @p insn.
     static const Def* result(const App* insn, size_t j) {
-        auto res = insn->proj(2, 1);
+        auto res = Axm::isa<sched>(insn) ? sched_res(insn) : insn->proj(2, 1);
         // No instruction yields several floats or integers other than a division's pair, so lanes are one vector.
         return is_flanes(res->type()) || is_ilanes(res->type()) ? res : res->proj(res->num_projs(), j);
     }
@@ -652,6 +652,21 @@ public:
     static const Def* sched_flags(const App* app) {
         auto res = app->proj(2, 1);
         return is_flagged(app) ? res->proj(2, 1) : res;
+    }
+    /// The `f` of `sched f m x`, possibly a `flagged f`.
+    static const Def* sched_arg(const App* app) { return app->callee()->as<App>()->callee()->as<App>()->arg(); }
+    /// Is @p app a `sched (flagged f) m x`?
+    static bool is_flagged(const App* app) { return Axm::isa<flagged, 1>(sched_arg(app)); }
+    /// @p value, a result of the `sched` @p old_insn or a projection thereof, as the one of @p new_insn, which may
+    /// differ in whether it is `flagged`; none for the `Flags` that @p new_insn no longer defines.
+    static const Def* reroot(const Def* value, const App* old_insn, const App* new_insn) {
+        if (value == old_insn) return new_insn;
+        if (value == sched_res(old_insn)) return sched_res(new_insn);
+        if (is_flagged(old_insn) && value == sched_flags(old_insn))
+            return is_flagged(new_insn) ? sched_flags(new_insn) : nullptr;
+        auto ex  = value->as<Extract>();
+        auto tup = reroot(ex->tuple(), old_insn, new_insn);
+        return value->world().extract(tup, ex->index());
     }
     static bool is_mem(const Def* def) {
         auto type = def->type(); // Level has no type
@@ -752,23 +767,19 @@ private:
     }
     static bool is(const Untie& row, mach::untie how) { return row.how == encoding(how); }
     static bool is_step(const Untie& row) { return is(row, mach::untie::inc) || is(row, mach::untie::dec); }
-    /// The twin of the `sched`uled @p insn by @p row of the table `untie`.
-    static const App* twin(const App* insn, const Untie& row) {
+    /// The twin of the `sched`uled @p insn by @p row of the table `untie`, `flagged` if both clobber the flags.
+    const App* twin(const App* insn, const Untie& row) const {
         auto& w    = insn->world();
         auto f     = sched_insn(insn);
         auto m     = insn->callee()->as<App>()->arg();
         auto annex = w.app(w.annex(row.twin), f->as<App>()->arg());
+        if (is_flagged(insn) && !keeps_flags(row.twin)) annex = w.call<flagged>(annex);
         if (!is_step(row)) return w.call<sched>(annex, m, insn->arg())->as<App>();
         auto x    = insn->arg();
         auto size = *Idx::isa_lit(x->type());
         auto step = is(row, mach::untie::inc) ? w.lit_idx(size, 1) : w.lit_idx(size, size - 1);
         return w.call<sched>(annex, m, Defs{x, step})->as<App>();
     }
-
-    /// The `f` of `sched f m x`, possibly a `flagged f`.
-    static const Def* sched_arg(const App* app) { return app->callee()->as<App>()->callee()->as<App>()->arg(); }
-    /// Is @p app a `sched (flagged f) m x`?
-    static bool is_flagged(const App* app) { return Axm::isa<flagged, 1>(sched_arg(app)); }
 
     Driver& driver_;
     plugin_t plugin_;

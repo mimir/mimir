@@ -105,6 +105,7 @@ Lam* constrain_fun(const Liveness& live) {
             auto new_app = t.rebuild(src, m, ops);
             map[insn]    = new_app;
             m            = t.is_mem(new_app) ? new_app : new_app->proj(2, 0);
+            if (Axm::isa<sched>(insn)) map[Target::sched_res(insn)] = Target::sched_res(new_app);
 
             // A fixed result leaves its register right away, so its own live range is short.
             if (const auto& post = all[b][i].post; !post.empty()) {

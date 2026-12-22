@@ -162,8 +162,19 @@ Each step below stands on its own:
 4. Done: where the flags stay live across an instruction that clobbers them, the flags pass of spilling takes `Target::keep_flags`, an equivalent that leaves them alone (x86: `add` as `add3`, a `lea`), while isel keeps picking the clobbering form (`lit/x86/emit_flags_lea.mim`).
    It is a hook of its own rather than part of `untie`, which only `mach.constrain` calls, after the flags pass decided; a twin only drops constraints, so the later phases need not know; without one, step 3 recomputes the flag setter.
    arm needs none, since its arithmetic leaves the flags alone.
-5. Done for x86: `mach.peephole`, an `RWPhase` after `regalloc`, drops a flag setter whose readers may read the flags of the clobbering instruction right before it (`Target::shares_flags`) and turns that instruction into `sched (flagged f) m x`, which yields `[C, Flags]`; LLVM does the same late (`X86InstrInfo::optimizeCompareInstr`).
-   It only fuses within a block, compares operands through the parameters of a block with one predecessor (`Peephole::origin`), and keeps a setter whose producer's value nothing else reads, as that value has no register; `Target::sched_insn`/`sched_res` see through `flagged`, so the emitters print `f`.
+5. Done for x86: `mach.peephole`, an `RWPhase` after `regalloc`, drops a flag setter whose readers may read the flags of the clobbering instruction right before it (`Target::shares_flags`), and the readers read the flags of that instruction, a `sched (flagged f) m x` (step 7); LLVM does the same late (`X86InstrInfo::optimizeCompareInstr`).
+   It only fuses within a block, compares operands through the parameters of a block with one predecessor (`Peephole::origin`), and keeps a setter whose producer's value nothing else reads, as that value has no register.
    With `shares_flags` false, it leaves the assembly of all lit/extra `.mim` byte-identical up to gid-suffixed labels.
-   Typing every instruction as `[Flags, Idx s]` from isel on is rejected: nearly every x86 ALU instruction would carry an unread `Flags`, and isel, scheduling, and spilling would all have to handle it for a gain of one µop per fused pair.
+   Typing the axioms as `[Idx s, Flags]` is rejected: every rule and isel dump would carry an unread `Flags`; step 7 makes the def explicit from `mach.schedule` on instead.
    Giving the flags per-flag Boolean semantics is rejected too: normalizing a reader would turn `cc.l (sub (a, b))` back into `icmp.sl (a, b)` and undo isel.
+6. Todo: flags that stay live across a clobber are recomputed or saved into a `Gpr` per distinct condition that reads them (`setcc`/`cset`, then `test r, r`/`cmp r, #0` read as `ne`), whichever costs fewer `Gpr` lives; LLVM's `X86FlagsCopyLowering` always saves.
+   Recomputing keeps both operands of the setter live up to its last reader; saving keeps one `Bool`, which the `Gpr` pass may spill in turn, as it runs after the `Flags` pass.
+   `normalize_cmovcc` folds such a reload back into the saved flags, so it must not fire on the spiller's form.
+7. In progress: an instruction that clobbers the flags defines them, as `sched (flagged f) m x`, so a clobber is a dead `Flags` def that liveness, spilling, and coloring handle like any other.
+   The axioms and isel keep their types; a rule that reads the flags of an instruction writes `mach.flagged` itself, which the wrapping of `mach.schedule` hash-conses with.
+   1. Done: `mach.schedule` wraps every instruction with `Constraint::clobbers_flags` but a setter, so the flag only remains for x86's memory forms, calls, and what later phases insert.
+      `Target::sched_insn`/`sched_res`/`result` see through `flagged`; a twin keeps it only if it clobbers the flags too, so `mach.constrain` and spilling map the old `sched_res` (`Target::reroot`), and remat keeps the wrapper.
+      `mach::Emitter` counts flags that nothing reads as clobbered, so x86 still zeroes by `xorl` after them; the assembly of all lit/extra `.mim` stayed byte-identical up to labels, and MaxLive of `Flags` counts the dead def.
+   2. The coloring checker verifies the flags, and `mach::Emitter` drops its tracking.
+   3. `mach.peephole` has a setter read the flags of its producer and creates no `flagged` of its own.
+   4. Rules read flags: `adc` chains for wide additions, and `sub` sharing its flags with a `cmp` of the same operands, which isel underprices now (see *Pattern Database* in `../x86/AGENTS.md`).
