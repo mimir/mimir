@@ -124,6 +124,7 @@ axm sched: {D C: *} → (D → C) → mem.M 0 → D → [mem.M 0, C], normalize_
 ///
 /// `f x` and the flags it leaves, which `peephole` lets a condition read instead of those of a later `cmp` or `test`.
 /// `schedule` wraps every instruction that clobbers the flags into it, so a clobber is a `Flags` def that nothing reads.
+/// An isel rule reads the flags of one before `schedule` (`x86_isel.icmp_sub`), which places it as the `f x` of the program in the reader's continuation, or else as `Target::flags_setter`.
 ///
 axm flagged: {D C: *} → (D → C) → D → [C, Flags];
 ///

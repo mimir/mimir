@@ -520,7 +520,7 @@ public:
     /// or that ties the parameter @p phi which its result replaces at the block's jump; none if there is no better one.
     /// A commutative instruction swaps its operands if the second one dies; otherwise, the table `untie` says.
     const App* untie(const App* insn, const DefSet& after, const Def* phi) const {
-        if (!Axm::isa<sched>(insn)) return nullptr;
+        if (!Axm::isa<sched>(insn) || (is_flagged(insn) && after.contains(sched_flags(insn)))) return nullptr;
         auto id   = std::get<0>(Axm::get(sched_insn(insn)))->base();
         auto rows = untie_rows(id);
         if (!rows.empty() && is_step(rows.front()))
@@ -741,6 +741,25 @@ public:
                 return true;
         }
         return false;
+    }
+    /// The setter whose flags on the operands of the instruction @p f are those that @p f leaves for any reader, as
+    /// `cmp` for `sub`, applied to the implicit arguments of @p f; none if no row of `shares_flags` says so.
+    /// With @p whole, only at a width at which @p f writes its whole register, so that `x86.emit` leaves these flags.
+    const Def* flags_setter(const Def* f, bool whole) const {
+        auto app = f->isa<App>();
+        auto axm = std::get<0>(Axm::get(f));
+        auto pi  = f->type()->isa<Pi>();
+        if (!app || !axm || !pi) return nullptr;
+        auto size = Idx::isa_lit(pi->codom());
+        auto bits = size ? Idx::size2bitwidth(*size) : 0;
+        if (bits < 8 || bits > 64 || !std::has_single_bit(bits)) return nullptr;
+        for (const auto& row : tables_.shares)
+            if (row.producer == axm->base() && row.how == encoding(mach::share::ops) && row.first == row.last
+                && (!whole || row.bits >> column(Format{}, bits) & 1)) {
+                auto& w = f->world();
+                return w.app(w.annex(row.setter), app->arg());
+            }
+        return nullptr;
     }
     /// The subtag of the backend's condition that holds iff the one with subtag @p cc does not.
     virtual size_t negate_cc(size_t cc) const = 0;

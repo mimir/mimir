@@ -169,7 +169,7 @@ Each step below stands on its own:
 6. Todo: flags that stay live across a clobber are recomputed or saved into a `Gpr` per distinct condition that reads them (`setcc`/`cset`, then `test r, r`/`cmp r, #0` read as `ne`), whichever costs fewer `Gpr` lives; LLVM's `X86FlagsCopyLowering` always saves.
    Recomputing keeps both operands of the setter live up to its last reader; saving keeps one `Bool`, which the `Gpr` pass may spill in turn, as it runs after the `Flags` pass.
    `normalize_cmovcc` folds such a reload back into the saved flags, so it must not fire on the spiller's form.
-7. In progress: an instruction that clobbers the flags defines them, as `sched (flagged f) m x`, so a clobber is a dead `Flags` def that liveness, spilling, and coloring handle like any other.
+7. Done but `adc` chains: an instruction that clobbers the flags defines them, as `sched (flagged f) m x`, so a clobber is a dead `Flags` def that liveness, spilling, and coloring handle like any other.
    The axioms and isel keep their types; a rule that reads the flags of an instruction writes `mach.flagged` itself, which the wrapping of `mach.schedule` hash-conses with.
    1. Done: `mach.schedule` wraps every instruction with `Constraint::clobbers_flags` but a setter, so the flag only remains for x86's memory forms, calls, and what later phases insert.
       `Target::sched_insn`/`sched_res`/`result` see through `flagged`; a twin keeps it only if it clobbers the flags too, so `mach.constrain` and spilling map the old `sched_res` (`Target::reroot`), and remat keeps the wrapper.
@@ -177,4 +177,7 @@ Each step below stands on its own:
    2. Done: the coloring checker verifies that no two flags values and no flags value and a clobber (`Constraint::clobbers_flags`, a call) overlap, and `mach::Emitter` asks `Liveness` instead of tracking the flags (`flags_live`).
       So x86 also zeroes by `xorl` after the last reader of flags, which changed three lines of the assembly of all lit/extra `.mim`; `mach.peephole` runs after the checker, but it only lets a reader read flags that are set right before the setter it drops.
    3. Done with 7.1: `mach.peephole` has a setter read the flags of its producer and creates no `flagged` of its own.
-   4. Rules read flags: `adc` chains for wide additions, and `sub` sharing its flags with a `cmp` of the same operands, which isel underprices now (see *Pattern Database* in `../x86/AGENTS.md`).
+   4. Done for `sub`/`cmp`: the rule `icmp_sub` of `x86_isel` reads the flags of `(mach.flagged (x86.sub @s) (a, b))#1` and wins the tie with `icmp`, priced like the `cmp`.
+      `mach.schedule` places such a `flagged f x` as the `f x` of the program if `Scheduler::smart` puts that into the continuation of the reader (`Schedule::fuse`), and otherwise as the setter of `Target::flags_setter` (a row of `shares_flags` on the operands for any reader, at a width at which `f` writes its whole register for the former); spilling recomputes these flags by that setter too, and `Target::untie` leaves an instruction whose flags are read alone (`lit/x86/emit_flags_sub.mim`).
+      Over lit/extra, seven programs lost instructions (`lit/core/legalize_idx.mim` 1920 → 1728 at `k = 3`), mostly a copy of the tied operand that a later `cmp` read; where the flags are read before the value, the `sub` moves up to the reader and lives longer.
+      `adc` chains wait for integers wider than 64 bits, which no native backend legalizes yet.

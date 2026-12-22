@@ -423,7 +423,8 @@ void Spiller::walk(size_t b) {
         auto flagged  = cls_ == Liveness::Flags && Axm::isa<mach::sched>(insn) && Target::is_flagged(insn);
         auto twin     = static_cast<const App*>(nullptr);
         if ((clobbers != 0 || flagged) && cls_ == Liveness::Flags
-            && std::ranges::any_of(w, [&](const Def* v) { return next_use(b, v, i + 1) != Inf; }))
+            && std::ranges::any_of(w, [&](const Def* v) { return next_use(b, v, i + 1) != Inf; })
+            && !(flagged && next_use(b, Target::sched_flags(insn), i + 1) != Inf))
             if ((twin = target_.keep_flags(insn))) twins_[insn] = twin, clobbers = 0;
         if (c.tied && !member(c.ops[*c.tied])) c.tied.reset();
         auto live = [&](const Def* v) { return next_use(b, v, i + 1) != Inf; };
@@ -660,7 +661,13 @@ void Spiller::build(size_t b) {
 
     auto reloads = [&](size_t pos) {
         for (auto v : reloads_[b][pos]) {
-            if (auto app = remat(v)) {
+            if (auto app = remat(v); app && Target::is_flagged(app) && v == Target::sched_flags(app)) {
+                // A second `f x` would clobber a register of its own; its flags come from a setter instead.
+                auto setter = target_.flags_setter(Target::sched_insn(app), false);
+                if (!setter)
+                    v->blame("{} backend: no instruction recomputes the flags of `{}`", target_.name(), app).bail();
+                cur[v] = sched(setter, subst(cur).rewrite(app->arg()));
+            } else if (auto app = remat(v)) {
                 auto res = sched(Target::sched_arg(app), subst(cur).rewrite(app->arg()));
                 cur[v]   = is_remat(v) ? reroot(v, app->proj(2, 1), res) : res;
             } else {

@@ -4,6 +4,11 @@ namespace mim::plug::mach {
 
 void Schedule::place(Lam* curr, const Def* def) {
     if (def->isa_mut()) return;
+    if (auto fl = isa_flagged(def))
+        if (auto plain = fuse(curr, fl)) {
+            fused_[plain] = fl;
+            return place(curr, plain);
+        }
 
     auto insn  = is_insn(def);
     auto remat = is_remat(def);
@@ -15,13 +20,25 @@ void Schedule::place(Lam* curr, const Def* def) {
 
     auto app  = def->isa<App>();
     auto ops  = app && def == curr->body() ? terminator_ops(curr, app) : DefVec(def->ops().begin(), def->ops().end());
-    auto last = [&](const Def* op) { return is_remat(op) || sets_flags(op); };
+    auto last = [&](const Def* op) {
+        auto ex = op->isa<Extract>();
+        return is_remat(op) || sets_flags(op) || (ex && isa_flagged(ex->tuple()));
+    };
     for (auto op : ops)
         if (!last(op)) place(curr, op);
     // Last, so that nothing separates a rematerialized operand or the flags from their user.
     for (auto op : ops)
         if (last(op)) place(curr, op);
     if (insn) insns_[curr].emplace_back(def);
+}
+
+const App* Schedule::fuse(Lam* curr, const App* flagged) {
+    auto f = flagged->callee()->as<App>()->arg();
+    if (!target_.flags_setter(f, true)) return nullptr;
+    for (auto use : scheduler_->uses(flagged->arg()))
+        if (auto app = use->isa<App>(); app && app->callee() == f && app->arg() == flagged->arg())
+            if (auto node = scheduler_->smart(curr, app); node && node->mut() == curr) return app;
+    return nullptr;
 }
 
 DefVec Schedule::terminator_ops(Lam* curr, const App* app) {
@@ -243,11 +260,14 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
 
     // The flags of the branch go after the instructions hoisted into lam, so the CPU fuses them with the branch.
     if (auto cond = target_.isa_cond(old_lam->body()->as<App>()->callee())) {
-        auto fl = cond->arg();
-        if (sets_flags(fl) && !order.empty() && order.back() != fl) {
-            auto reads = [&](const Def* d) { return std::ranges::contains(target_.operands(d->as<App>()), fl); };
-            if (!std::ranges::any_of(order, reads)) std::erase(order, fl);
-            order.emplace_back(fl);
+        auto fl  = cond->arg();
+        auto ex  = fl->isa<Extract>();
+        auto set = ex && isa_flagged(ex->tuple()) ? ex->tuple() : fl;
+        if (sets_flags(set) && std::ranges::contains(order, set) && order.back() != set) {
+            auto reads
+                = [&](const Def* d) { return d != set && std::ranges::contains(target_.operands(d->as<App>()), fl); };
+            if (!std::ranges::any_of(order, reads)) std::erase(order, set);
+            order.emplace_back(set);
         }
     }
 
@@ -271,6 +291,12 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
                 m = new_app->proj(2, 0);
                 map(old_def, new_app);
             }
+        } else if (auto fl = isa_flagged(app)) {
+            auto setter = target_.flags_setter(rewrite(fl->callee()->as<App>()->arg()), false);
+            if (!setter) app->blame("{} backend: no instruction sets the flags of `{}`", target_.name(), app).bail();
+            auto res = w.call<mach::sched>(setter, m, args(app));
+            m        = res->proj(2, 0);
+            map(app->proj(2, 1), res->proj(2, 1));
         } else {
             auto f = rewrite(app->callee());
             if (target_.constraint(app).clobbers_flags && target_.cls(app) != Target::Flags)
@@ -278,6 +304,8 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
             auto res = w.call<mach::sched>(f, m, args(app))->as<App>();
             m        = res->proj(2, 0);
             map(old_def, Target::sched_res(res));
+            if (auto fl = fe::lookup(fused_, old_def); fl && Target::is_flagged(res))
+                map(fl->proj(2, 1), Target::sched_flags(res));
         }
     }
 
