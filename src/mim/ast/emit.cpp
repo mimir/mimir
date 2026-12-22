@@ -78,17 +78,19 @@ public:
         if (auto i = def2sym2idx_.find(def); i != def2sym2idx_.end()) {
             if (auto j = i->second.find(dbg.sym()); j != i->second.end()) {
                 if (j->second == Ambiguous) {
-                    if (def->isa<Variant>())
-                        error()
-                            .e(dbg.loc(), "constructor `{}` is ambiguous in variant `{}`", dbg, variant_str(def))
-                            .n("variants of the same shape name it at different positions")
-                            .n("select the case by index instead, as in `T#0`")
-                            .bail();
-                    error()
-                        .e(dbg.loc(), "field `{}` is ambiguous in `{}`", dbg, def)
-                        .n("sigmas of the same shape name it at different positions")
-                        .n("select the field by index instead, as in `t#0_2`")
-                        .bail();
+                    if (def->isa<Variant>()) {
+                        world().fail(
+                            error()
+                                .e(dbg.loc(), "constructor `{}` is ambiguous in variant `{}`", dbg, variant_str(def))
+                                .n("variants of the same shape name it at different positions")
+                                .n("select the case by index instead, as in `T#0`"));
+                        return Ambiguous;
+                    }
+                    world().fail(error()
+                                     .e(dbg.loc(), "field `{}` is ambiguous in `{}`", dbg, def)
+                                     .n("sigmas of the same shape name it at different positions")
+                                     .n("select the field by index instead, as in `t#0_2`"));
+                    return Ambiguous;
                 }
                 return j->second;
             }
@@ -118,9 +120,10 @@ public:
         return i;
     }
 
-    size_t ctor(const Def* variant, Dbg dbg) {
-        if (auto i = find_ctor(variant, dbg)) return *i;
-        error().e(dbg.loc(), "variant `{}` has no constructor `{}`", variant_str(variant), dbg).bail();
+    std::optional<size_t> ctor(const Def* variant, Dbg dbg) {
+        if (auto i = find_ctor(variant, dbg)) return *i == Ambiguous ? std::nullopt : i;
+        world().fail(error().e(dbg.loc(), "variant `{}` has no constructor `{}`", variant_str(variant), dbg));
+        return {};
     }
 
     /// Every name case @p i goes by, sorted for a deterministic diagnostic; its index if it has none.
@@ -159,9 +162,9 @@ public:
     bool within(const ModDecl* mod) const { return std::ranges::find(mods_, mod) != mods_.end(); }
     ///@}
 
-private:
     static constexpr size_t Ambiguous = size_t(-1);
 
+private:
     /// Walks @p decl and @p inst in lockstep; a `Sigma` may have normalized to an `Arr` in @p inst.
     void adopt_names(const Def* decl, const Def* inst, DefSet& visited) {
         if (decl == inst || decl->isa<Nom>() || inst->isa<Nom>() || !visited.emplace(decl).second) return;
@@ -528,17 +531,21 @@ const Def* InfixExpr::emit_index(Emitter& e, const Def* tup) const {
     auto& w = e.world();
     // A simple path names a field of tup's Sigma before anything the binder resolved it to.
     if (auto path = rhs()->isa<PathExpr>(); path && path->path()->dbgs().size() == 1) {
+        auto type = tup->type();
+        if (type && type->zonk()->isa<Poison>()) return w.poison();
         auto dbg = path->dbg();
-        if (auto i = e.find_name(tup->type(), dbg)) {
-            if (auto decl = path->decl())
-                e.error()
-                    .w(dbg.loc(), "`{}` names both field {} of `{}` and a declaration in scope; using the field", dbg,
-                       *i, tup->type())
-                    .n(decl->loc(), "declaration here")
-                    .n("parenthesize it, as in `#({})`, to extract by the declaration instead", dbg);
-            return w.lit(w.type_idx(tup->type()->arity()), *i);
-        }
-        if (!path->decl()) e.error().e(dbg.loc(), "cannot resolve field `{}` for extraction", dbg).bail();
+        if (type)
+            if (auto i = e.find_name(type, dbg)) {
+                if (*i == Emitter::Ambiguous) return w.poison();
+                if (auto decl = path->decl())
+                    e.error()
+                        .w(dbg.loc(), "`{}` names both field {} of `{}` and a declaration in scope; using the field",
+                           dbg, *i, type)
+                        .n(decl->loc(), "declaration here")
+                        .n("parenthesize it, as in `#({})`, to extract by the declaration instead", dbg);
+                return w.lit(w.type_idx(type->arity()), *i);
+            }
+        if (!path->decl()) return w.fail(e.error().e(dbg.loc(), "cannot resolve field `{}` for extraction", dbg));
     }
     return rhs()->emit(e);
 }
@@ -549,10 +556,10 @@ static void check_nom_scope(Emitter& e, Loc loc, const Nom* nom) {
     if (!owner || e.within(owner)) return;
     auto where = owner->isa<File>() ? fe::format_cite("file `{}`", owner->loc().src->path().filename().string())
                                     : fe::format_cite("module `{}`", owner->dbg());
-    e.error()
-        .e(loc, "the representation of private nominal type `{}` is only accessible within {}", nom, where)
-        .n(decl->loc(), "declared here")
-        .bail();
+    e.world().fail(
+        e.error()
+            .e(loc, "the representation of private nominal type `{}` is only accessible within {}", nom, where)
+            .n(decl->loc(), "declared here"));
 }
 
 /// Checks and prepares access to @p nom's representation.
@@ -567,7 +574,9 @@ static const Def* unwrap_field(Emitter& e, const InfixExpr* ex, const Def* tup) 
     auto path = ex->rhs()->isa<PathExpr>();
     if (!nom || !path || path->path()->dbgs().size() != 1) return nullptr;
     e.adopt_names(nom);
-    if (!e.find_name(nom->op(), path->dbg())) return nullptr;
+    auto i = e.find_name(nom->op(), path->dbg());
+    if (!i) return nullptr;
+    if (*i == Emitter::Ambiguous) return e.world().poison();
     open_nom(e, ex->loc(), nom);
     return e.world().struc(tup);
 }
@@ -600,19 +609,24 @@ static const Def* emit_ctor(Emitter& e, const Variant* variant, const Expr* inde
     auto i  = std::optional<nat_t>();
 
     if (auto path = index->isa<PathExpr>(); path && path->path()->dbgs().size() == 1) {
-        i = e.find_ctor(variant, path->dbg());
-        if (!i && !path->decl())
-            e.error()
-                .e(path->dbg().loc(), "variant `{}` has no constructor `{}`", e.variant_str(variant), path->dbg())
-                .bail();
+        if (auto idx = e.find_ctor(variant, path->dbg())) {
+            if (*idx == Emitter::Ambiguous) return w.poison();
+            i = *idx;
+        } else if (!path->decl()) {
+            return w.fail(e.error().e(path->dbg().loc(), "variant `{}` has no constructor `{}`", e.variant_str(variant),
+                                      path->dbg()));
+        }
     }
-    if (!i) i = Lit::isa(index->emit(e));
-    if (!i) e.error().e(index->loc(), "a case of a variant must be selected by name or by literal index").bail();
+    if (!i) {
+        auto idx = index->emit(e)->zonk();
+        if (idx->isa<Poison>()) return w.poison();
+        i = Lit::isa(idx);
+    }
+    if (!i)
+        return w.fail(e.error().e(index->loc(), "a case of a variant must be selected by name or by literal index"));
     if (*i >= variant->num_ops())
-        e.error()
-            .e(index->loc(), "variant `{}` has {} cases but case {} was requested", e.variant_str(variant),
-               variant->num_ops(), *i)
-            .bail();
+        return w.fail(e.error().e(index->loc(), "variant `{}` has {} cases but case {} was requested",
+                                  e.variant_str(variant), variant->num_ops(), *i));
 
     auto type    = nom ? static_cast<const Def*>(nom) : variant;
     auto payload = variant->op(size_t(*i));
@@ -646,22 +660,22 @@ const Def* InfixExpr::emit_(Emitter& e) const {
             }
 
             if (exs.empty())
-                e.error()
-                    .e(lhs()->loc(), "expected `#` on the left-hand side of `{}`", Tok::tag2str(op().tag()))
-                    .n("an update needs a component, as in `tuple#index {} value`", Tok::tag2str(op().tag()))
-                    .bail();
+                return w.fail(
+                    e.error()
+                        .e(lhs()->loc(), "expected `#` on the left-hand side of `{}`", Tok::tag2str(op().tag()))
+                        .n("an update needs a component, as in `tuple#index {} value`", Tok::tag2str(op().tag())));
 
             auto tup = base->emit(e);
             DefVec tups, idxs;
             fe::Vector<const Nom*> noms;
             for (auto ex : exs | std::views::reverse) {
                 auto value = unwrap_field(e, ex, tup);
-                noms.emplace_back(value ? tup->isa_type<Nom>() : nullptr);
+                noms.emplace_back(value && !value->isa<Poison>() ? tup->isa_type<Nom>() : nullptr);
                 if (value) tup = value;
                 auto idx = ex->emit_index(e, tup);
                 tups.emplace_back(tup);
                 idxs.emplace_back(idx);
-                tup = w.extract(tup, idx);
+                if (ex != exs.front()) tup = w.extract(tup, idx);
             }
 
             auto val = rhs()->emit(e);
@@ -692,71 +706,85 @@ const Def* InfixExpr::emit_(Emitter& e) const {
 }
 
 Lam* MatchExpr::Arm::emit(Emitter& e, const Def* dom) const {
-    auto _ = e.world().push(loc());
-    if (ptrn()) {
-        auto dom_t = ptrn()->emit_type(e);
-        if (!Check::alpha(dom_t, dom))
-            e.error()
-                .e(ptrn()->loc(), "pattern of type `{}` does not match the constructor's payload `{}`", dom_t, dom)
-                .bail();
+    auto& w    = e.world();
+    auto _     = w.push(loc());
+    auto dom_t = ptrn() ? ptrn()->emit_type(e) : nullptr;
+    auto lam   = w.mut_lam(w.pi(dom, w.mut_hole_type()));
+    if (dom_t && !Check::alpha(dom_t, dom)) {
+        w.fail(e.error().e(ptrn()->loc(), "pattern of type `{}` does not match the constructor's payload `{}`", dom_t,
+                           dom));
+        ptrn()->emit_value(e, w.poison());
+        return lam->set(true, w.poison(body()->emit(e)->unfold_type()));
     }
-    auto lam = e.world().mut_lam(e.world().pi(dom, e.world().mut_hole_type()));
-    if (ptrn()) ptrn()->emit_value(e, lam->var());
+    if (ptrn()) ptrn()->emit_value(e, dom->isa<Poison>() ? w.poison() : lam->var());
     return lam->set(true, body()->emit(e));
 }
 
 const Def* MatchExpr::emit_variant(Emitter& e, const Def* scrutinee, const Variant* variant) const {
-    auto sel = DefVec(variant->num_ops());
+    auto& w         = e.world();
+    auto sel        = DefVec(variant->num_ops());
+    auto ops        = DefVec{scrutinee};
+    bool unresolved = false;
     for (auto arm : arms()) {
-        auto i = size_t();
+        std::optional<size_t> i;
         if (auto index = arm->index()) {
-            if (*index >= variant->num_ops())
-                e.error()
-                    .e(arm->loc(), "variant `{}` has {} cases but case {} was requested", e.variant_str(variant),
-                       variant->num_ops(), *index)
-                    .bail();
-            i = size_t(*index);
+            if (*index < variant->num_ops())
+                i = size_t(*index);
+            else
+                w.fail(e.error().e(arm->loc(), "variant `{}` has {} cases but case {} was requested",
+                                   e.variant_str(variant), variant->num_ops(), *index));
         } else if (auto ctor = arm->ctor()) {
             i = e.ctor(variant, ctor);
         } else if (auto id = arm->ptrn()->isa<IdPtrn>(); id && !id->type()) {
             i = e.ctor(variant, id->dbg());
         } else {
-            e.error()
-                .e(arm->ptrn()->loc(), "an arm of a match on variant `{}` must name a constructor",
-                   e.variant_str(variant))
-                .bail();
+            w.fail(e.error().e(arm->ptrn()->loc(), "an arm of a match on variant `{}` must name a constructor",
+                               e.variant_str(variant)));
         }
-        if (sel[i]) {
-            e.error().w(arm->loc(), "this arm is unreachable: constructor {} is already handled",
-                        e.ctor_names(variant, i));
+        if (!i) {
+            unresolved = true;
+            ops.emplace_back(arm->emit(e, w.poison()));
             continue;
         }
-        sel[i] = arm->emit(e, variant->op(i));
+        if (sel[*i]) {
+            e.error().w(arm->loc(), "this arm is unreachable: constructor {} is already handled",
+                        e.ctor_names(variant, *i));
+            continue;
+        }
+        sel[*i] = arm->emit(e, variant->op(*i));
     }
 
+    if (unresolved) ops.front() = w.poison();
     auto missing = fe::Vector<std::string>();
     for (size_t i = 0, n = sel.size(); i != n; ++i)
-        if (!sel[i]) missing.emplace_back(e.ctor_names(variant, i));
-    if (!missing.empty()) e.error().e(loc(), "match expression has no arm for {}", fe::Join(missing, ", ")).bail();
+        if (!sel[i]) {
+            if (!unresolved) missing.emplace_back(e.ctor_names(variant, i));
+            sel[i] = w.poison();
+        }
+    if (!missing.empty()) w.fail(e.error().e(loc(), "match expression has no arm for {}", fe::Join(missing, ", ")));
 
-    auto ops = DefVec{scrutinee};
     ops.append_range(sel);
-    return e.world().match(ops);
+    return w.match(ops);
 }
 
 const Def* MatchExpr::emit_(Emitter& e) const {
+    auto& w    = e.world();
     auto scrut = scrutinee()->emit(e);
     if (auto variant = scrut->isa_type<Variant>()) return emit_variant(e, scrut, variant);
     if (auto nom = scrut->isa_type<Nom>())
         if (auto variant = nom->op()->isa<Variant>()) {
             open_nom(e, loc(), nom);
-            return emit_variant(e, e.world().struc(scrut), variant);
+            return emit_variant(e, w.struc(scrut), variant);
         }
 
-    e.error()
-        .e(scrutinee()->loc(), "scrutinee of a match expression must be of variant type")
-        .n("but it has type `{}`", type_of(scrut))
-        .bail();
+    if (auto t = scrut->type(); !t || !t->zonk()->isa<Poison>())
+        w.fail(e.error()
+                   .e(scrutinee()->loc(), "scrutinee of a match expression must be of variant type")
+                   .n("but it has type `{}`", type_of(scrut)));
+    auto ops = DefVec{w.poison()};
+    for (auto arm : arms())
+        ops.emplace_back(arm->emit(e, w.poison()));
+    return w.match(ops);
 }
 
 void PiExpr::Dom::emit_type(Emitter& e) const {
