@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include <fe/dl.h>
+#include <fe/restore.h>
 #include <fe/sys.h>
 
 #include "mim/config.h"
@@ -262,6 +263,7 @@ bool PlainNames::claim(const Driver& driver, Sym sym, u32 gid) {
 }
 
 std::string Diag::render(const std::function<std::string()>& fmt) const {
+    auto _       = fe::Restore(driver_.names().in_diag, true);
     bool clashed = false;
     auto str     = std::string();
     {

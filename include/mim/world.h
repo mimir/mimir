@@ -61,8 +61,9 @@ public:
             u32 curr_sub     = 0;
             CurrLoc curr_loc = {};
             Sym name;
-            mutable bool frozen  = false;
-            mutable bool lenient = false;
+            mutable bool frozen     = false;
+            mutable bool lenient    = false;
+            mutable bool recovering = false;
         } pod;
 
 #ifdef MIM_ENABLE_CHECKS
@@ -166,6 +167,14 @@ public:
     ///@{
     bool is_lenient() const { return state_.pod.lenient; }
     [[nodiscard]] auto lenient() const { return fe::Restore(state_.pod.lenient, true); }
+    ///@}
+
+    /// @name Recover
+    /// A recovering World returns Poison from World::fail and keeps collecting errors.
+    ///@{
+    bool is_recovering() const noexcept { return state_.pod.recovering; }
+    [[nodiscard]] auto recover() const { return fe::Restore(state_.pod.recovering, true); }
+    const Def* fail(fe::Error& diagnostic, const Def* type = nullptr);
     ///@}
 
     /// @name Debugging Features
@@ -494,6 +503,21 @@ public:
     }
     const Def* sigma(Defs ops);
     const Sigma* sigma() { return data_.sigma; } ///< The unit type within Type 0.
+    ///@}
+
+    /// @name Poison
+    ///@{
+    bool has_poison() const noexcept { return data_.poison_used; }
+    const Poison* poison() const noexcept {
+        data_.poison_used = true;
+        return data_.poison;
+    }
+    const Poison* poison(const Def* type) {
+        if (!type) return poison();
+        type              = type->zonk();
+        data_.poison_used = true;
+        return type->isa<Poison>() ? poison() : unify<Poison>(type);
+    }
     ///@}
 
     /// @name Arr & Pack
@@ -1013,6 +1037,8 @@ private:
         const Lit* lit_level_1;
         const Lit* lit_nat_max;
         const Lit* lit_idx_1_0;
+        const Poison* poison;
+        mutable bool poison_used = false;
         std::array<const Lit*, 2> lit_bool;
         std::array<const Lit*, Num_Lit_Nats> lit_nats = {}; ///< @see World::lit_nat
         u32 curr_run                                  = 0;
@@ -1033,6 +1059,7 @@ private:
         // clang-format on
 
         swap(w1.data_.type_level->world_, w2.data_.type_level->world_);
+        swap(w1.data_.poison->world_, w2.data_.poison->world_);
         assert(&w1.type_level()->world() == &w1);
         assert(&w2.type_level()->world() == &w2);
     }

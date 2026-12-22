@@ -607,6 +607,10 @@ void full(std::ostream& os, Full d) {
         return std::print(os, "Idx");
     } else if (auto ext = d->isa<Ext>()) {
         return std::print(os, "{}:{}", ext->isa<Bot>() ? bot : top, d.r(ext->type(), Prec::Lit));
+    } else if (auto poison = d->isa<Poison>()) {
+        if (d->world().driver().names().in_diag) return std::print(os, "<error>");
+        if (poison->is_untyped()) return std::print(os, "<poison>");
+        return std::print(os, "<poison>:{}", d.r(poison->type(), Prec::Lit));
     } else if (d->isa<Axm>() || is_anx_nom(*d)) {
         return std::print(os, "{}", annex_sym(d.ctx(), d->sym()));
     } else if (auto inst = isa_inst(d.ctx(), *d)) {
@@ -1106,7 +1110,9 @@ private:
                 f(op);
             return;
         }
-        if (typed_let_ || def->isa<Lit>() || def->isa<Ext>() || def->isa<Inj>() || def->isa<Name>()) f(def->type());
+        if (typed_let_ || def->isa<Lit>() || def->isa<Ext>() || def->isa<Inj>() || def->isa<Name>()
+            || def->isa<Poison>())
+            if (auto t = def->type(); t && t != def) f(t);
         for (auto op : def->ops())
             f(op);
     }

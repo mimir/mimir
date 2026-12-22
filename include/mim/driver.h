@@ -103,6 +103,7 @@ public:
     struct Names {
         size_t depth = 0;
         bool clashed = false;
+        bool in_diag = false;
         fe::SymMap<u32> sym2gid;
     };
 
