@@ -196,15 +196,16 @@ Undecided, to be settled with the main developer: which dependent types an envir
   2. clos: a fixed layout: replace each dynamic `Idx` in an environment or payload type by `I64`, convert with `core.conv.u` at the store and back after the load.
      Robust against later specialization and no core change; it touches the creation, the procedure's load (including the precedence of lifted vars), and the sjlj slot and its wrapper.
   3. pipeline: run `core.legalize_dyn_idx` before `ll`.
-     `env_telescope` then passes (a `malloc` of 24 bytes, expected exit codes), but `legalize_dyn_idx` itself fails on `implicit` and `dependent_payload` ("cannot coerce `[eta_return, _]` to `I64`" in `RWPhase::reshape`, also under `-p x86`), and it changes the `ll` output of every dynamic `Idx`.
+     `dep_env_telescope` then passes (a `malloc` of 24 bytes, expected exit codes), but `legalize_dyn_idx` itself fails on `dep_implicit` and `sjlj_dependent_payload` ("cannot coerce `[eta_return, _]` to `I64`" in `RWPhase::reshape`, also under `-p x86`), and it changes the `ll` output of every dynamic `Idx`.
+     A prototype that runs it before `clos.hoist_up` and lets `LegalizeIdx::coerce_leaf` convert between two literal sizes fixes `bug/existential.mim` and `bug/nested_types.mim`, but `dep_codomain.mim` then recurses endlessly in `ll`.
   4. a legalization phase before clos, like the monomorphization clos already requires, that removes dynamic `Idx` (or whatever dependent types environments must not have) from captured values; it would add an assumption to the table above.
 
 ## Tests
 
 - lit: `lit/clos/`; every test runs the default pipeline (`// RUN: %mim -p opt %s …`) and loads the plugin with `plugin clos;`.
   One file per topic: `env`, `call`, `branch` (blocks that stay basic blocks), `branch_values` (closures among branch targets), `sjlj`, `dep`, `memory`, `rec`,
-  and `shape` (only compiled, not run); `dep_shape` and `dep_codomain` are compiled only, because they capture an `Idx n` with a runtime `n` (see *Open: dynamic `Idx`*); `restrict_*.mim` expect a diagnostic for input that breaks an assumption above, not a crash or a silent miscompile.
-  `examples/example1.mim` to `example5.mim` are whole programs with their own `main`, checked by their exit code.
+  and `shape` (only compiled, not run); `dep_shape` and `dep_codomain` are compiled only, because they capture an `Idx n` with a runtime `n` (see *Open: dynamic `Idx`*); `restrict_*.mim` expect a diagnostic for input that breaks an assumption or hits a limitation above, not a crash or a silent miscompile.
+  `examples/` holds whole programs (`adder`, `compose`, `counter`, `early_exit`, `map`) with their own `main`, checked by their exit code.
   Run them with `scripts/lit.sh clos/` or one file with `cd lit && ../scripts/probe.sh clos/<file>.mim`.
   Do not name a test file after a plugin: a `mem.mim` next to the test shadows `plugin mem;` when `mim` runs in that directory.
 - Each case of a runtime test is an `extern` named `<file>_<case>` with the signature of `main` without `argv`, plus helpers prefixed the same way.
