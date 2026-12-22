@@ -1,0 +1,15 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s --implicit-check-not='error:'
+
+mod m
+    pub let i = 0_2;
+    priv let j = 1_2;
+end
+
+extern lam good () @ff: Nat = (1, 2)#m.i;
+extern lam unknown () @ff: Nat = (1, 2)#absent.i;
+extern lam missing () @ff: Nat = (1, 2)#m.k;
+extern lam hidden () @ff: Nat = (1, 2)#m.j;
+
+// CHECK: error: identifier `absent` not found
+// CHECK: error: `m` has no member `k`
+// CHECK: error: `j` is private to its enclosing `mod`

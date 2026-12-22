@@ -296,7 +296,6 @@ Ptr<Expr> Ptrn::to_expr(AST& ast, Ptr<Ptrn> ptrn) {
 
 void File::compile(AST& ast) const {
     bind(ast);
-    ast.error().ack();
     emit(ast);
     ast.error().ack();
 }

@@ -335,6 +335,12 @@ const Def* Zonker::rewrite(const Def* def) {
     return def->needs_zonk() ? Rewriter::rewrite(def) : def;
 }
 
+const Def* Zonker::rewrite_imm_Extract(const Extract* ex) {
+    // A projection can recur through a solved hole in its binder's domain.
+    map(ex, ex);
+    return Rewriter::rewrite_imm_Extract(ex);
+}
+
 const Def* Zonker::rewire_mut(Def* mut) {
     map(mut, mut);
 

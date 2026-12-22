@@ -1,0 +1,7 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s --implicit-check-not='error:'
+
+let (x, y, z) = [Nat, missing];
+let later: Bool = 42;
+
+// CHECK: error: identifier `missing` not found
+// CHECK: error: value bound to `later` is not assignable to its annotated type

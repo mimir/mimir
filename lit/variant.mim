@@ -105,8 +105,7 @@ lam twice (c: Color): Nat =
 // CHECK:      {{.*}}variant.mim:{{[0-9]+}}:8: warning: payload of constructor `X` swallows the remaining constructors
 // CHECK:      note: drop the `:` if `X` carries no payload
 // CHECK-NEXT: note: parenthesize the payload if a nested variant is intended
-// CHECK-NEXT: 1 warning(s) encountered
 // CHECK:      {{.*}}variant.mim:{{[0-9]+}}:11-{{[0-9]+}}:20: warning: this arm is unreachable: constructor `Red` is already handled
 // CHECK-NEXT: {{[0-9]+}} | | Red => 3;
 // CHECK-NEXT: | ^^^^^^^^^^
-// CHECK-NEXT: 1 warning(s) encountered
+// CHECK-NEXT: 2 warning(s) encountered

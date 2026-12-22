@@ -1,0 +1,17 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s
+// RUN: rm -f %t.ast && (! %mim --output-ast %t.ast %s 2>&1) && (! test -e %t.ast)
+// RUN: rm -f %t.h   && (! %mim --output-h   %t.h   %s 2>&1) && (! test -e %t.h)
+// RUN: rm -f %t.py  && (! %mim --output-py  %t.py  %s 2>&1) && (! test -e %t.py)
+// RUN: rm -f %t.md  && (! %mim --output-md  %t.md  %s 2>&1) && (! test -e %t.md)
+
+bogus_top
+
+let b = unknown_id;
+rec bad_rec = 1;
+
+let e: Bool = 5;
+
+// CHECK: error: ignoring stray `bogus_top` while parsing file
+// CHECK: error: identifier `unknown_id` not found
+// CHECK: error: unsupported expression in a recursive declaration
+// CHECK: error: value bound to `e` is not assignable to its annotated type

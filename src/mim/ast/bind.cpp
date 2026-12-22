@@ -277,7 +277,7 @@ void InfixExpr::bind(Scopes& s) const {
     lhs()->bind(s);
     // `t#x` may name a field of `t`'s Sigma rather than anything in scope; InfixExpr::emit_ resolves that.
     if (auto path = op().isa(Tag::T_extract) ? rhs()->isa<PathExpr>() : nullptr)
-        path->path()->bind(s, true);
+        path->path()->bind(s, path->path()->dbgs().size() == 1);
     else
         rhs()->bind(s);
 }

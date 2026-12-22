@@ -109,7 +109,9 @@ int compile(Driver& driver, Opts& opts) {
         }
 
         file->bind(ast);
-        ast.error().ack();
+        if (!outs[AST].name().empty() || !outs[Md].name().empty() || !outs[H].name().empty()
+            || !outs[PY].name().empty())
+            ast.error().ack();
         if (auto s = outs[Md].os()) *s << md.str();
 
         if (auto s = outs[AST].os()) {
