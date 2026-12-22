@@ -1,4 +1,5 @@
 #include <format>
+#include <sstream>
 
 #include <doctest/doctest.h>
 
@@ -6,6 +7,9 @@
 #include <mim/driver.h>
 #include <mim/rewrite.h>
 #include <mim/rule.h>
+
+#include <mim/ast/ast.h>
+#include <mim/ast/parser.h>
 
 using namespace mim;
 
@@ -813,6 +817,57 @@ TEST_CASE("Recover: level solving and type formers") {
 
     check_world_invariants(w);
     if (errs) CHECK_THROWS_AS(w.error().ack(), Error::Bail);
+}
+
+TEST_CASE("Recover: emit after parse and binding errors") {
+    auto run_emit = [](const char* code, std::initializer_list<std::string_view> expected) {
+        Driver driver;
+        World& w = driver.world();
+        ast::AST ast(w);
+        ast::Parser parser(ast);
+        std::istringstream input(code);
+        auto file = parser.import(input, "step5.mim");
+        REQUIRE(file);
+        file->bind(ast);
+        file->emit(ast);
+        CHECK(w.error().num_errors() == expected.size());
+        auto msg = w.error().msgs().begin();
+        for (auto needle : expected) {
+            if (msg == w.error().msgs().end()) break;
+            CHECK_MESSAGE(msg->str.contains(needle), msg->str);
+            ++msg;
+        }
+        for (; msg != w.error().msgs().end(); ++msg)
+            FAIL_CHECK("unexpected diagnostic: ", msg->str);
+        CHECK_THROWS_AS(w.error().ack(), Error::Bail);
+    };
+
+    SUBCASE("ErrorExpr emits poison and continues") {
+        run_emit("let x = ;\nlet y: Bool = 5;\n", {"expected", "value bound to `y` is not assignable"});
+    }
+
+    SUBCASE("ErrorPtrn emits poison and continues") {
+        run_emit("let (, x) = (1, 2);\nlet y: Bool = 5;\n", {"expected", "value bound to `y` is not assignable"});
+    }
+
+    SUBCASE("non-mutable RecDecl skips allocation and continues") {
+        run_emit("rec bad_rec = 1;\nlet ok: Nat = 42;\nlet bad: Bool = 5;\n",
+                 {"unsupported expression in a recursive declaration", "value bound to `bad` is not assignable"});
+    }
+
+    SUBCASE("mixed parse, bind and emit errors all report in File::compile") {
+        Driver driver;
+        World& w = driver.world();
+        ast::AST ast(w);
+        ast::Parser parser(ast);
+        std::istringstream input("bogus_top\nlet b = unknown_id;\nrec bad_rec = 1;\nlet e: Bool = 5;\n");
+        auto file = parser.import(input, "mixed.mim");
+        REQUIRE(file);
+        file->bind(ast);
+        file->emit(ast);
+        CHECK(w.error().num_errors() == 4);
+        CHECK_THROWS_AS(w.error().ack(), Error::Bail);
+    }
 }
 
 TEST_CASE("World: dynamic type level") {

@@ -314,7 +314,7 @@ const Def* TuplePtrn::emit_value(Emitter& e, const Def* def) const {
  * Ptrn::emit_Type
  */
 
-const Def* ErrorPtrn::emit_type(Emitter&) const { std::unreachable(); }
+const Def* ErrorPtrn::emit_type(Emitter& e) const { return e.world().poison(); }
 
 const Def* IdPtrn::emit_type(Emitter& e) const {
     auto _               = e.world().push(loc());
@@ -378,20 +378,21 @@ void Expr::emit_body(Emitter& e, const Def* decl) const {
     emit_body_(e, decl);
 }
 
-const Def* ErrorExpr::emit_(Emitter&) const { std::unreachable(); }
+const Def* ErrorExpr::emit_(Emitter& e) const { return e.world().poison(); }
 const Def* HoleExpr::emit_(Emitter& e) const { return e.world().mut_hole(e.world().mut_hole_type()); }
 
 const Def* PathExpr::emit_(Emitter& e) const {
-    assert(decl());
+    if (!decl()) return e.world().poison();
     if (auto def = decl()->def()) return def;
     if (auto nom = decl()->isa<NomDecl>()) {
         if (auto def = nom->emit_ahead(e)) return def;
-        e.error()
-            .e(loc(), "nominal type `{}` refers to itself", dbg().sym())
-            .n("a `nom` can only refer to itself through a sigma, a variant, or a function type")
-            .bail();
+        return e.world().fail(
+            e.error()
+                .e(loc(), "nominal type `{}` refers to itself", dbg().sym())
+                .n("a `nom` can only refer to itself through a sigma, a variant, or a function type"));
     }
-    e.error().e(loc(), "`{}` is a module and not a value", dbg().sym()).bail();
+    if (!decl()->scope()) return e.world().poison();
+    return e.world().fail(e.error().e(loc(), "`{}` is a module and not a value", dbg().sym()));
 }
 
 const Def* TypeExpr::emit_(Emitter& e) const { return e.world().type(level()->emit(e)); }
@@ -1099,12 +1100,17 @@ void MutualDecl::emit(Emitter& e) const {
 }
 
 void RecDecl::emit_decl(Emitter& e) const {
+    if (!has_mut_body()) {
+        def_ = e.world().poison();
+        return;
+    }
     auto _ = e.world().push(loc());
     def_   = body()->emit_decl(e, e.world().type_infer_level());
     def_->set(dbg().sym());
 }
 
 void RecDecl::emit_body(Emitter& e) const {
+    if (!has_mut_body()) return;
     auto _ = e.world().push(loc());
     body()->emit_body(e, def_);
     // TODO immutabilize?
@@ -1208,8 +1214,10 @@ void LamDecl::emit_decl(Emitter& e) const {
 }
 
 void LamDecl::emit_filter(Emitter& e) const {
+    if (doms().empty()) return;
     // A regular type constructor unfolds; any other reference puts it on a cycle, whose copies would unfold in turn.
     auto lam = doms().back()->lam_;
+    if (!lam) return;
     if (auto hole = Hole::isa_unset(lam->filter())) {
         hole->set(e.world().lit_bool(e.world().is_recursive(doms().front()->lam_) != true));
         lam->zonk_mut();
@@ -1217,12 +1225,13 @@ void LamDecl::emit_filter(Emitter& e) const {
 }
 
 void LamDecl::emit_body(Emitter& e) const {
-    if (!body()) return; // extern forward declaration: the implementation lives in a native translation unit
+    if (!body() || doms().empty()) return; // extern forward declaration: the implementation lives in a native TU
 
     auto _ = e.world().push(loc());
     {
         auto _body = e.world().push(body()->loc());
         auto lam   = doms().back()->lam_;
+        if (!lam) return;
         if (auto rec = rec_sugar())
             rec->emit_sugar(e, lam);
         else
@@ -1233,7 +1242,8 @@ void LamDecl::emit_body(Emitter& e) const {
     for (size_t i = 0, n = num_doms(); i != n; ++i) {
         auto rw  = VarRewriter(e.world());
         auto lam = dom(i)->lam_;
-        auto pi  = lam->type()->as_mut<Pi>();
+        auto pi  = lam ? lam->type()->isa_mut<Pi>() : nullptr;
+        if (!pi) continue;
         for (auto dom : doms() | std::views::drop(i)) {
             // A Lam's Var that was never created cannot occur in the codomain.
             if (auto var = pi->has_var())
