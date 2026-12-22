@@ -871,10 +871,12 @@ const Def* World::fuse(Seq* seq) {
 }
 
 const Def* World::type_indices(Shape shape) {
+    if (data_.poison_used && shape->has_poison()) return poison();
     if (shape.is_dim()) return type_idx(*shape);
     if (auto r = shape.rank()) return sigma(shape->projs(*r, [this](const Def* e) { return type_idx(e); }));
 
     // `«i: r; Idx (s#i)»` - a dynamic rank cannot spell out its axes.
+    if (is_frozen()) return nullptr;
     auto res = mut_arr(type())->set_shape(shape->arity());
     return res->set_body(type_idx(extract(*shape, res->var())))->zonk_mut();
 }
@@ -1096,16 +1098,20 @@ const Def* World::insert(const Def* d, const Def* index_, const Def* val) {
 }
 
 const Def* World::seq(bool is_pack, Shape shape, const Def* body) {
-    shape = shape.zonk();
-    body  = body->zonk();
+    if (!shape) return nullptr;
+    shape         = shape.zonk();
+    body          = body->zonk();
+    auto shape_ty = shape->unfold_type();
+    if (shape_ty) shape_ty = shape_ty->zonk();
 
     // A literal extent beyond 1 is a well-formed shape that neither folds nor empties.
     auto n   = Lit::isa(*shape);
-    auto lit = n && *n >= 2 && shape->type() == type_nat();
+    auto lit = n && *n >= 2 && shape_ty == type_nat();
     if (!lit) {
-        auto shape_ty = shape->unfold_type(); // nullptr for Level, which the diagnostic below reports
+        if (data_.poison_used && shape_ty && shape_ty->has_poison()) return poison();
         if (!shape_ty || !Shape::isa_extents(shape_ty))
-            shape->blame("expected a shape but got a value of type `{}`", type_of(*shape)).bail();
+            return fail(shape->blame("expected a shape but got a value of type `{}`", type_of(*shape)));
+        if (data_.poison_used && shape->has_poison()) return poison();
 
         // `«1; T»` ≡ `T`, mirroring `[T]` ≡ `T`, so a literal size-1 axis folds out of the shape.
         shape = shape.fold();
@@ -1118,13 +1124,22 @@ const Def* World::seq(bool is_pack, Shape shape, const Def* body) {
         }
     }
 
+    auto body_t = body->unfold_type();
+    if (!body_t) return fail(body->blame("`Level` has no type and cannot be {} body", is_pack ? "a pack" : "an array"));
+    if (body_t->isa<Poison>()) return poison();
+    if (is_pack && body->isa<Poison>()) {
+        auto type = arr(shape, body_t);
+        return type ? poison(type) : nullptr;
+    }
+    if (body->isa<Poison>() && !body_t->isa<Type>()) return poison();
+
     // `«a; «b; T»»` ≡ `«a, b; T»` - the very compression that already makes `«3; T»` out of `[T, T, T]`,
     // one level up. A *mutable* body binds an index the fused shape could not express, so it stops fusion.
     if (auto inner = body->isa_imm<Seq>(); inner && inner->is_intro() == is_pack)
         if (auto fused = shape + inner->shape()) return seq(is_pack, fused, inner->body());
 
-    if (is_pack) return unify<Pack>(arr(shape, body->unfold_type()), *shape, body);
-    return unify<Arr>(body->unfold_type(), *shape, body);
+    if (is_pack) return unify<Pack>(arr(shape, body_t), *shape, body);
+    return unify<Arr>(body_t, *shape, body);
 }
 
 const Def* World::seq(bool is_pack, Defs shape, const Def* body) {

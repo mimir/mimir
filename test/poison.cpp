@@ -510,6 +510,36 @@ TEST_CASE("Recover: tuple construction") {
     if (errs) CHECK_THROWS_AS(w.error().ack(), Error::Bail);
 }
 
+TEST_CASE("Recover: sequence and index-type construction") {
+    Driver driver;
+    World& w    = driver.world();
+    auto _      = w.recover();
+    size_t errs = 0;
+
+    auto nat   = w.type_nat();
+    auto p     = w.poison();
+    auto pnat  = w.poison(nat);
+    auto pbool = w.poison(w.type_bool());
+    auto one   = w.lit_nat(1);
+    auto two   = w.lit_nat(2);
+
+    CHECK(w.type_indices(w.tuple({two, p})) == p);
+    CHECK(w.type_indices(pnat) == p);
+    CHECK(w.seq(false, w.tuple({two, p}), nat) == p);
+    CHECK(w.seq(true, w.tuple({two, p}), one) == p);
+    CHECK(w.seq(true, two, pnat) == w.poison(w.arr(two, nat)));
+    CHECK(w.seq(false, p, nat) == p);
+    CHECK(w.seq(true, two, p) == p);
+    CHECK(w.error().num_errors() == 0);
+
+    CHECK(w.seq(false, pbool, nat) == p);
+    CHECK(w.error().num_errors() == ++errs);
+    CHECK(w.seq(false, two, w.type_level()) == p);
+    CHECK(w.error().num_errors() == ++errs);
+
+    if (errs) CHECK_THROWS_AS(w.error().ack(), Error::Bail);
+}
+
 TEST_CASE("Recover: level solving and type formers") {
     Driver driver;
     World& w    = driver.world();
