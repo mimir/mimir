@@ -128,3 +128,75 @@ TEST_CASE("World: recover and fail") {
     CHECK(w.error().num_errors() == 2);
     CHECK_THROWS_AS(w.error().ack(), Error::Bail);
 }
+
+TEST_CASE("Recover: Check") {
+    Driver driver;
+    World& w = driver.world();
+
+    auto nat   = w.type_nat();
+    auto b     = w.type_bool();
+    auto p     = w.poison();
+    auto pnat  = w.poison(nat);
+    auto pbool = w.poison(b);
+    auto ptype = w.poison(w.type());
+
+    CHECK(Check::alpha(p, nat));
+    CHECK(!Check::test_alpha(p, nat));
+    CHECK(!Check::is_uniform({p, p}));
+
+    CHECK(!Check::alpha(pbool, nat));
+    CHECK(!Check::alpha(nat, pbool));
+    CHECK(!Check::alpha(pbool, w.lit_nat(1)));
+    CHECK(!Check::alpha(pbool, pnat));
+    CHECK(!Check::alpha(pbool, w.type_level()));
+    CHECK(Check::alpha(pnat, w.lit_nat(1)));
+    CHECK(Check::alpha(ptype, nat));
+    CHECK(Check::alpha(nat, ptype));
+    CHECK(!Check::test_alpha(ptype, nat));
+
+    auto h1 = w.mut_hole_type();
+    CHECK(Check::alpha(h1, p));
+    CHECK(h1->op() == p);
+
+    auto h_ty_bad = w.mut_hole_type();
+    CHECK(!Check::alpha(h_ty_bad, pbool));
+    CHECK(!h_ty_bad->is_set());
+
+    auto h_nat_bad = w.mut_hole(nat);
+    CHECK(!Check::alpha(h_nat_bad, pbool));
+    CHECK(!h_nat_bad->is_set());
+
+    auto h_nat_ok = w.mut_hole(nat);
+    CHECK(Check::alpha(h_nat_ok, pnat));
+    CHECK(h_nat_ok->op() == pnat);
+
+    auto h_ty_ok = w.mut_hole_type();
+    CHECK(Check::alpha(h_ty_ok, ptype));
+    CHECK(h_ty_ok->op() == ptype);
+
+    CHECK(Check::coerce(p, w.lit_nat(1)) == w.lit_nat(1));
+    CHECK(Check::coerce(p, w.type_level()) == p);
+    CHECK(Check::coerce(nat, p) == pnat);
+    CHECK(Check::coerce(pbool, w.lit_nat(1)) == nullptr);
+    CHECK(Check::coerce(pbool, w.type_level()) == nullptr);
+    CHECK(Check::coerce(ptype, w.lit_nat(1)) == w.lit_nat(1));
+
+    auto h2 = w.mut_hole_type();
+    CHECK(Check::coerce(h2, p) == p);
+    CHECK(h2->op() == p);
+
+    CHECK(Check::coerce(nat, pnat) == pnat);
+    CHECK(Check::coerce(b, pnat) == nullptr);
+
+    // 2-hop mutable poison must not unite unrelated defs.
+    auto pi_nn = w.pi(nat, nat);
+    auto leaf  = w.mut_lam(pi_nn);
+    auto mid   = w.mut_lam(pi_nn)->set(false, w.app(leaf, w.lit_nat(0)));
+    auto root1 = w.mut_lam(pi_nn)->set(false, w.app(mid, w.lit_nat(0)));
+    auto root2 = w.mut_lam(pi_nn)->set(false, w.app(mid, w.lit_nat(0)));
+    leaf->set(false, pnat);
+    CHECK(!root1->has_poison());
+    CHECK(World::has_reachable_poison({root1}));
+    CHECK(Check::alpha(root1, root2));
+    CHECK(root1->repr() != root2->repr());
+}

@@ -100,6 +100,27 @@ void sort_unique(DefVec& defs) {
 
 } // namespace
 
+bool World::has_reachable_poison(Defs roots) {
+    auto todo = fe::DFSWorklist<DefSet>();
+    todo.push(roots);
+
+    while (!todo.empty()) {
+        auto def = todo.pop();
+        if (def->isa<Poison>()) return true;
+
+        if (auto var = def->isa<Var>()) {
+            todo.push(var->binder());
+            continue;
+        }
+
+        if (auto type = def->type()) todo.push(type);
+        if (auto resolved = Hole::find(def); resolved != def) todo.push(resolved);
+        for (auto op : def->ops())
+            if (op) todo.push(op);
+    }
+    return false;
+}
+
 void World::Externals::externalize(Def* def) {
     assert(!def->is_external());
     assert(def->is_closed());

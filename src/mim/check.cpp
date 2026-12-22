@@ -157,7 +157,8 @@ static bool differ(const Def* d1, const Def* d2, int& budget, const Lam* l1 = nu
 const Def* Check::is_uniform(Defs defs) {
     if (defs.empty()) return nullptr;
     auto first = defs.front();
-    auto same  = [first](const Def* def) {
+    if (Poison::isa_untyped(first)) return nullptr;
+    auto same = [first](const Def* def) {
         int budget = 512;
         return first == def || (!differ(first, def, budget) && alpha<T>(first, def));
     };
@@ -166,11 +167,17 @@ const Def* Check::is_uniform(Defs defs) {
 
 const Def* Check::coerce_(const Def* type, const Def* val) {
     auto val_t = val->unfold_type();
-    if (!val_t) return fail(); // Level has no type, so it is assignable to nothing
+    auto& w    = world();
+    if (!val_t)
+        return Poison::isa_untyped(type) ? w.poison() : fail(); // Level has no type, so it is assignable to nothing
     auto val_ty = val_t->zonk();
     if (type == val_ty) return val;
-
-    auto& w = world();
+    if (Poison::isa_untyped(type)) return val;
+    if (auto p = val->isa<Poison>()) {
+        if (!p->is_untyped()) return alpha_<C>(type, val_ty) ? val : fail();
+        if (auto hole = Hole::isa_unset(type)) return hole->set(w.poison()), val;
+        return w.poison(type);
+    }
 
     // Implicit insertion at a coercion site: @p val expects implicit arguments, but @p type is an
     // *explicit* function type. Fill them with Hole%s, as World::implicit_app does at application sites.
@@ -257,7 +264,7 @@ static Hole* isa_flex_rank(const Def* def) {
 // These may be α-equivalent to a Def with a different Node or Def::flags(); see alpha_impl_.
 static bool is_flex(const Def* def) {
     auto n = def->node();
-    return n == Node::Hole || Prod::isa_node(n) || Seq::isa_node(n);
+    return n == Node::Hole || Prod::isa_node(n) || Seq::isa_node(n) || n == Node::Poison;
 }
 
 template<Check::Mode mode>
@@ -301,7 +308,10 @@ bool Check::alpha_(const Def* d1, const Def* d2) {
     memo.emplace(key);
     // A deferred_ level constraint may still fail, and testing a pair under binders_ costs more than its union saves.
     // A root must not mention a Hole, as Hole::set adopts the root of its solution: `max(?a, 1) = 2` would loop.
-    if (unbound && num_deferred == deferred_.size() && !d1->has_hole() && !d2->has_hole()) unite_.emplace_back(d1, d2);
+    // Never unite poisoned Def%s, as transitivity through Poison would equate unrelated Def%s.
+    if (unbound && num_deferred == deferred_.size() && !d1->has_hole() && !d2->has_hole()
+        && (!world().has_poison() || !World::has_reachable_poison({d1, d2})))
+        unite_.emplace_back(d1, d2);
     return true;
 }
 
@@ -319,10 +329,21 @@ bool Check::alpha_impl_(const Def* d1, const Def* d2) {
         auto h2 = d2->isa_mut<Hole>();
 
         if constexpr (mode == C) {
-            if (h1) return check(h1, d2);
-            if (h2) return check(h2, d1);
-        } else if (h1 || h2) // mode == Test and h1 or h2 is an unresolved Hole
+            if (h1) return Poison::isa_untyped(d2) ? (h1->set(world().poison()), true) : check(h1, d2);
+            if (h2) return Poison::isa_untyped(d1) ? (h2->set(world().poison()), true) : check(h2, d1);
+            if (auto p1 = d1->isa<Poison>()) {
+                if (p1->is_untyped()) return true;
+                auto t2 = d2->unfold_type();
+                return t2 && alpha_<C>(p1->type(), t2);
+            }
+            if (auto p2 = d2->isa<Poison>()) {
+                if (p2->is_untyped()) return true;
+                auto t1 = d1->unfold_type();
+                return t1 && alpha_<C>(t1, p2->type());
+            }
+        } else if (h1 || h2 || d1->isa<Poison>() || d2->isa<Poison>()) {
             return fail<T>();
+        }
 
         if (!d1->is_set() || !d2->is_set()) return fail<mode>();
 
