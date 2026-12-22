@@ -332,10 +332,10 @@ public:
     const Def* lsucc(const Def* op, level_t offset = 1);
     const Def* lmax(Defs levels);
     const Def* level(Defs types); ///< The lmax of the levels of all @p types, each of which must be a `Type level`.
-    const Type* type(const Def* level);
+    const Def* type(const Def* level);
     /// Placeholder type of a mutable whose sort Def::finalize infers from its ops.
     const Level* type_pending() { return type_level(); }
-    const Type* type_infer_level() { return type(mut_hole_level()); }
+    const Type* type_infer_level() { return type_unchecked(mut_hole_level()); }
     /// Postpones `lmax = level` as it does not determine the level Hole%s of @p lmax yet.
     void postpone(const LMax* lmax, const Def* level) { move_.levels.push_back({lmax, level, get_loc()}); }
     /// Defaults the level Hole%s of all postponed constraints that are still unknown to `0` and checks them.
@@ -347,7 +347,7 @@ public:
         else if constexpr (level == 1)
             return data_.type_1;
         else
-            return type(lit_level(level));
+            return type_unchecked(lit_level(level));
     }
     const Def* var(Def* mut);
     /// The sole inhabitant of @p type, if it has exactly one, `nullptr` otherwise.
@@ -395,7 +395,7 @@ public:
     /// @name Pi
     ///@{
     // clang-format off
-    const Pi* pi(const Def* dom, const Def* codom, bool implicit = false) { return unify<Pi>(Pi::infer(dom, codom), dom, codom, implicit); }
+    const Pi* pi(const Def* dom, const Def* codom, bool implicit = false);
     const Pi* pi(Defs       dom, const Def* codom, bool implicit = false) { return pi(sigma(dom), codom, implicit); }
     const Pi* pi(const Def* dom, Defs       codom, bool implicit = false) { return pi(dom, sigma(codom), implicit); }
     const Pi* pi(Defs       dom, Defs       codom, bool implicit = false) { return pi(sigma(dom), sigma(codom), implicit); }
@@ -452,7 +452,7 @@ public:
     /// @name Rho
     ///@{
     // clang-format off
-    const Rho* rho(const Def* dom, const Def* codom) { return unify<Rho>(Rho::infer(dom, codom), dom, codom); }
+    const Rho* rho(const Def* dom, const Def* codom);
     const Rho* rho(Defs       dom, const Def* codom) { return rho(sigma(dom), codom); }
     const Rho* rho(const Def* dom, Defs       codom) { return rho(dom, sigma(codom)); }
     const Rho* rho(Defs       dom, Defs       codom) { return rho(sigma(dom), sigma(codom)); }
@@ -807,6 +807,7 @@ public:
     ///@}
 
 private:
+    const Type* type_unchecked(const Def* level);
     const Def* annex_miss(flags_t);
     const Def* tuple(const Def* type, Defs ops, bool may_be_uniform);
     void check_tuple(const Tuple*);
