@@ -681,40 +681,55 @@ const Def* World::sigma(Defs ops) {
     return unify<Sigma>(Sigma::infer(*this, zops), zops);
 }
 
+static const Def* infer_tuple_type(World& w, DefVec& ops) {
+    for (auto& op : ops) {
+        if (op->type() || op->isa<Type>()) continue;
+        if (op->isa<Level>()) {
+            op = w.fail(op->blame("`Level` has no type and cannot be a tuple element"));
+            continue;
+        }
+        static constexpr auto msg = "a tuple element projects out of a mutable that is not set yet";
+        auto ex                   = op->isa<Extract>();
+        op = w.fail(ex && ex->tuple()->type() ? ex->tuple()->blame(msg) : w.error().e(w.get_loc(), msg));
+    }
+    return Tuple::infer(w, ops);
+}
+
 const Def* World::tuple(Defs ops) {
     auto n = ops.size();
     if (n == 0) return tuple();
     if (n == 1) return ops[0]->zonk();
 
-    auto zops = Def::zonk(ops);
-    for (auto op : zops)
-        if (!op->type() && !op->isa<Type>()) {
-            if (op->isa<Level>()) op->blame("`Level` has no type and cannot be a tuple element").bail();
-            // Only a projection out of a mutable that is not set yet has no type, and blaming it would need one.
-            static constexpr auto msg = "a tuple element projects out of a mutable that is not set yet";
-            if (auto ex = op->isa<Extract>(); ex && ex->tuple()->type()) ex->tuple()->blame(msg).bail();
-            error().e(get_loc(), msg).bail();
-        }
-    auto sigma = Tuple::infer(*this, zops);
+    auto zops  = Def::zonk(ops);
+    auto sigma = infer_tuple_type(*this, zops)->zonk();
+    if (sigma->isa<Poison>()) return poison();
     // An immutable Sigma means the ops' types differ, so the ops can't be uniform either.
     auto t     = tuple(sigma, zops, !sigma->isa_imm<Sigma>());
     auto new_t = Check::coerce(sigma, t);
-    if (!new_t) t->blame("tuple of type `{}` is not assignable to inferred type `{}`", type_of(t), sigma).bail();
+    if (!new_t) return fail(t->blame("tuple of type `{}` is not assignable to inferred type `{}`", type_of(t), sigma));
 
     return new_t;
 }
 
 const Def* World::tuple(const Def* type, Defs ops) {
-    auto t = tuple(type, ops, true);
-    if (auto tup = t->isa<Tuple>()) check_tuple(tup);
+    type      = type->zonk();
+    auto zops = Def::zonk(ops);
+    if (type->isa<Poison>()) {
+        if (zops.size() == 1) {
+            auto elem = zops.front();
+            if (auto t = elem->type()) return poison(t);
+            if (elem->isa<Type>()) return poison(elem->unfold_type());
+            return poison();
+        }
+        return poison(infer_tuple_type(*this, zops));
+    }
+    auto t = tuple(type, zops, true);
+    if (auto tup = t->isa<Tuple>(); tup && !check_tuple(tup)) return poison(type);
     return t;
 }
 
-const Def* World::tuple(const Def* type, Defs ops_, bool may_be_uniform) {
+const Def* World::tuple(const Def* type, Defs ops, bool may_be_uniform) {
     // TODO type-check type vs inferred type
-    type     = type->zonk();
-    auto ops = Def::zonk(ops_);
-
     auto n = ops.size();
     if (!type->isa_mut<Sigma>()) {
         if (n == 0) return tuple();
@@ -739,21 +754,26 @@ const Def* World::tuple(const Def* type, Defs ops_, bool may_be_uniform) {
     return unify<Tuple>(type, ops);
 }
 
-void World::check_tuple(const Tuple* t) {
+bool World::check_tuple(const Tuple* t) {
     auto type = t->type();
     auto n    = t->num_ops();
-    if (!type->isa<Sigma>() && !type->isa<Arr>()) return;
-    if (auto a = Lit::isa(type->arity()); a && *a != n)
-        t->blame("tuple has {} elements but its type `{}` has arity `{}`", n, type, type->arity()).bail();
+    if (!type->isa<Sigma>() && !type->isa<Arr>()) return true;
+    if (auto a = Lit::isa(type->arity()); a && *a != n) {
+        fail(t->blame("tuple has {} elements but its type `{}` has arity `{}`", n, type, type->arity()));
+        return false;
+    }
 
+    bool ok = true;
     for (size_t i = 0; i != n; ++i) {
         auto expected = component(type, t->ops(), n, i);
         auto op       = t->op(i);
-        if (!Check::coerce(expected, op) && !is_lenient())
-            op->blame("tuple element is not assignable to its type")
-                .n("expected `{}`, got `{}` in `{}`", expected, type_of(op), type)
-                .bail();
+        if (!Check::coerce(expected, op) && !is_lenient()) {
+            fail(op->blame("tuple element is not assignable to its type")
+                     .n("expected `{}`, got `{}` in `{}`", expected, type_of(op), type));
+            ok = false;
+        }
     }
+    return ok;
 }
 
 const Def* World::component(const Def* type, Defs parts, size_t n, size_t i) {
