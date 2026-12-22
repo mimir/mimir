@@ -482,6 +482,23 @@ TEST_CASE("Recover: tuple construction") {
     CHECK(w.app(axm, ok_tup) == w.lit_nat(42));
     CHECK(norm_called);
 
+    // An external reaching the failed explicitly typed tuple cannot survive export pruning.
+    auto ext_bad = w.mut_lam(w.pi(nat, sig))->set("ext_bad")->set(false, bad_tup);
+    ext_bad->externalize();
+    CHECK_FALSE(ext_bad->is_external());
+    CHECK_FALSE(w.externals()[w.sym("ext_bad")]);
+
+    auto hole     = w.mut_hole(sig);
+    auto ext_late = w.mut_lam(w.pi(nat, sig))->set("ext_late")->set(false, hole);
+    auto ext_ok   = w.mut_lam(w.pi(nat, sig))->set("ext_ok")->set(false, ok_tup);
+    ext_late->externalize();
+    ext_ok->externalize();
+    hole->set(bad_tup);
+    w.prune_exports();
+    CHECK_FALSE(ext_late->is_external());
+    CHECK_FALSE(w.externals()[w.sym("ext_late")]);
+    CHECK(w.externals()[w.sym("ext_ok")] == ext_ok);
+
     // Arity mismatch returns typed poison without accessing invalid components.
     CHECK(w.tuple(sig, {one, tt, one}) == w.poison(sig));
     CHECK(w.error().num_errors() == ++errs);

@@ -157,7 +157,26 @@ const Def* World::check_type_op(const Def* def) {
     return fail(def->blame("`{}` is not a type", def));
 }
 
+void World::prune_exports() {
+    if (!data_.poison_used) return;
+    std::erase_if(externals().sym2mut_, [](auto& entry) {
+        if (!has_reachable_poison({entry.second})) return false;
+        entry.second->external_ = false;
+        return true;
+    });
+    auto& a      = annexes();
+    auto removed = std::erase_if(a.flags2entry_, [&](auto& entry) {
+        auto def = entry.second.def;
+        if (!has_reachable_poison({def})) return false;
+        def->annex_ = false;
+        a.def2flags_.erase(def);
+        return true;
+    });
+    if (removed) std::erase_if(a.sym2flags_, [&](auto& entry) { return !a.flags2entry_.contains(entry.second); });
+}
+
 void World::Externals::externalize(Def* def) {
+    if (def->world().has_poison() && has_reachable_poison({def})) return;
     assert(!def->is_external());
     assert(def->is_closed());
     def->external_ = true;
@@ -172,8 +191,10 @@ void World::Externals::internalize(Def* def) {
 }
 
 const Def* World::Annexes::attach(flags_t flags, Sym sym, const Def* def) {
+    if (def->world().has_poison() && has_reachable_poison({def})) return nullptr;
     driver().log().t("register annex `{}` 0x{:x} → {}", sym, flags, def);
     if (driver().is_loaded(Annex::demangle(flags))) {
+        if (!driver().error().ok() && (flags2entry_.contains(flags) || sym2flags_.contains(sym))) return def;
         fe::assert_emplace(flags2entry_, flags, Annexes::Entry{sym, def});
         fe::assert_emplace(sym2flags_, sym, flags);
         def2flags_.emplace(def, flags);
@@ -184,10 +205,10 @@ const Def* World::Annexes::attach(flags_t flags, Sym sym, const Def* def) {
 }
 
 void World::Annexes::attach_alias(flags_t flags, Sym sym) {
-    if (!driver().is_loaded(Annex::demangle(flags))) return;
+    if (!flags2entry_.contains(flags)) return;
     // An alias spelled the same as its target's own (unqualified) name registers the identical
     // qualified string as the target - a benign no-op, not a conflict.
-    if (auto [i, ins] = sym2flags_.try_emplace(sym, flags); !ins) assert(i->second == flags);
+    if (auto [i, ins] = sym2flags_.try_emplace(sym, flags); !ins && driver().error().ok()) assert(i->second == flags);
 }
 
 /*

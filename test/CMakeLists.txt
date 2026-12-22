@@ -45,6 +45,7 @@ add_mim_test(mim-test
     SOURCES
         cast.cpp
         dump.cpp
+        export_recovery.cpp
         level.cpp
         lexer.cpp
         manifest.cpp

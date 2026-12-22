@@ -28,7 +28,7 @@ public:
     /// hash-consing can make several annexes share a single Def (e.g. `mod foo anx let bar = 23; anx let baz = 23;
     /// end`).
     void attach(AnnexInfo* annex, sub_t sub, Sym name, const Def* def) {
-        if (annex)
+        if (annex && def && !def->isa<Poison>())
             world().annexes().attach(annex->plugin_id(), annex->id.tag, sub, annex->qualified(driver(), name), def);
     }
 
@@ -203,6 +203,10 @@ private:
  */
 
 void File::emit(AST& ast) const {
+    struct Prune {
+        World& world;
+        ~Prune() { world.prune_exports(); }
+    } prune{ast.world()};
     auto emitter = Emitter(ast);
     emit(emitter);
 }
@@ -326,6 +330,7 @@ const Def* TuplePtrn::emit_type(Emitter& e) const { return emit_body(e, {}); }
 const Def* TuplePtrn::emit_body(Emitter& e, const Def* decl) const {
     auto _ = e.world().push(loc());
     auto n = num_ptrns();
+    if (n == 1 && !decl) return ptrn(0)->emit_type(e);
     Sigma* sigma;
     if (decl)
         sigma = decl->as_mut<Sigma>();
@@ -961,24 +966,32 @@ const Def* SingleExpr::emit_(Emitter& e) const {
  */
 
 void AxmDecl::emit(Emitter& e) const {
-    auto _                 = e.world().push(loc());
-    auto type              = type_->emit(e);
+    auto _    = e.world().push(loc());
+    auto type = type_->emit(e);
+    if (e.world().has_poison() && type->has_poison()) return;
     auto [n_curry, n_trip] = Axm::infer_curry_and_trip(type);
     // An Axm cannot be replaced by the inhabitant, which all other values of a singleton type collapse to.
-    if (e.world().inhabitant(type))
-        e.error().e(type_->loc(), "axiom of singleton type `{}` carries no information", type).bail();
+    if (e.world().inhabitant(type)) {
+        e.world().fail(e.error().e(type_->loc(), "axiom of singleton type `{}` carries no information", type));
+        return;
+    }
     if (curry_) {
-        if (curry_.lit_u() > n_curry)
-            e.error().e(curry_.loc(), "curry counter cannot be greater than {}", n_curry).bail();
-        else
+        if (curry_.lit_u() > n_curry) {
+            e.world().fail(e.error().e(curry_.loc(), "curry counter cannot be greater than {}", n_curry));
+            return;
+        } else {
             n_curry = u8(curry_.lit_u());
+        }
     }
 
     if (trip_) {
-        if (trip_.lit_u() > n_curry)
-            e.error().e(trip_.loc(), "trip counter cannot be greater than curry counter {}", (int)n_curry).bail();
-        else
+        if (trip_.lit_u() > n_curry) {
+            e.world().fail(
+                e.error().e(trip_.loc(), "trip counter cannot be greater than curry counter {}", (int)n_curry));
+            return;
+        } else {
             n_trip = u8(trip_.lit_u());
+        }
     }
 
     for (auto name : names()) {
@@ -1000,7 +1013,8 @@ void AxmDecl::emit(Emitter& e) const {
 void AliasDecl::emit(Emitter& e) const {
     if (!annex_) return; // skip emit if binding failed
     auto target = path()->decl();
-    def_        = target->def();
+    if (!target || !target->def()) return;
+    def_ = target->def();
     if (foreign_)
         e.world().annexes().attach_alias(annex_->plugin_id(), annex_->id.tag, sub_, foreign_);
     else
@@ -1021,19 +1035,22 @@ void ModDecl::emit(Emitter& e) const {
 }
 
 static void externalize(Emitter& e, Loc loc, Sym sym, Lam* lam) {
-    if (!lam->is_closed())
-        e.error()
-            .e(loc,
-               "external function `{}` is not closed: its inferred type escapes into the scope of `{}`. This "
-               "usually means an unannotated parameter's type could only be inferred to depend on a variable bound "
-               "in an inner/sibling scope; add an explicit type annotation to the offending parameter.",
-               sym, lam->free_vars().min()->binder()->sym())
-            .bail();
-    if (auto prev = e.world().externals()[sym])
-        e.error()
-            .e(loc, "external function `{}` is already defined", sym)
-            .n(prev->loc(), "previous definition here")
-            .bail();
+    if (e.world().has_poison() && lam->has_poison()) return;
+    if (!lam->is_closed()) {
+        e.world().fail(e.error().e(
+            loc,
+            "external function `{}` is not closed: its inferred type escapes into the scope of `{}`. This "
+            "usually means an unannotated parameter's type could only be inferred to depend on a variable bound "
+            "in an inner/sibling scope; add an explicit type annotation to the offending parameter.",
+            sym, lam->free_vars().min()->binder()->sym()));
+        return;
+    }
+    if (auto prev = e.world().externals()[sym]) {
+        e.world().fail(e.error()
+                           .e(loc, "external function `{}` is already defined", sym)
+                           .n(prev->loc(), "previous definition here"));
+        return;
+    }
     lam->externalize();
 }
 
@@ -1048,11 +1065,19 @@ void LetDecl::emit(Emitter& e) const {
 }
 
 void LetDecl::emit_external(Emitter& e, Sym name, const Def* value) const {
-    auto lam = value->zonk()->isa_mut<Lam>();
-    if (!lam || !lam->is_set())
-        e.error().e(this->value()->loc(), "`extern let` names a function, not `{}`", value).bail();
-    if (lam->is_external())
-        e.error().e(this->value()->loc(), "`{}` is external already and cannot take a second name", lam).bail();
+    auto v = value->zonk();
+    if (v->isa<Poison>()) return;
+    auto lam = v->isa_mut<Lam>();
+    if (!lam || !lam->is_set()) {
+        e.world().fail(e.error().e(this->value()->loc(), "`extern let` names a function, not `{}`", value));
+        return;
+    }
+    if (lam->is_external()) {
+        e.world().fail(
+            e.error().e(this->value()->loc(), "`{}` is external already and cannot take a second name", lam));
+        return;
+    }
+    if (e.world().has_poison() && lam->has_poison()) return;
     lam->set<true>(name);
     externalize(e, loc(), name, lam);
 }
@@ -1100,12 +1125,14 @@ void NomDecl::emit_decl(Emitter& e) const {
 void NomDecl::emit_body(Emitter& e) const {
     auto _ = e.world().push(loc());
     if (has_mut_body()) {
+        if (!def_ || def_->isa<Poison>()) return;
         body()->emit_body(e, def_->as<Nom>()->op());
     } else {
         if (def_) return; // see emit_ahead
         emitting_ = true;
         emit_nom(e, body()->emit(e));
     }
+    if (!def_ || def_->isa<Poison>()) return;
     e.attach(annex_, sub_, dbg().sym(), def_);
 }
 

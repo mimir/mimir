@@ -178,6 +178,9 @@ public:
     const Def* fail(fe::Error& diagnostic, const Def* type = nullptr);
     ///@}
 
+    /// Removes external functions and annexes that reach Poison during or after recovery.
+    void prune_exports();
+
     /// @name Debugging Features
     ///@{
 #ifdef MIM_ENABLE_CHECKS
@@ -225,6 +228,7 @@ public:
 
     private:
         std::map<Sym, Def*> sym2mut_;
+        friend class World;
     };
 
     class Annexes {
@@ -241,13 +245,11 @@ public:
         ///@{
         Driver& driver() { return *driver_; }
         /// An annex's flags map to its full name and its Def.
-        auto& flags2entry() { return flags2entry_; }
         const auto& flags2entry() const { return flags2entry_; }
         auto entries() const { return flags2entry_ | std::views::values; }
         auto defs() const {
             return entries() | std::views::transform([](const Entry& e) { return e.def; });
         }
-        auto& sym2flags() { return sym2flags_; }
         const auto& sym2flags() const { return sym2flags_; }
         /// The flags of the annex @p def, if it is one.
         const flags_t* flags(const Def* d) const { return d->is_annex() ? fe::lookup(def2flags_, d) : nullptr; }
@@ -292,6 +294,7 @@ public:
         std::map<flags_t, Entry> flags2entry_; ///< Authoritative annex table; iterated in flags order.
         std::map<Sym, flags_t> sym2flags_;     ///< Reverse index: an annex's full name to its flags.
         DefMap<flags_t> def2flags_;            ///< Reverse index: an annex's Def to its flags.
+        friend class World;
     };
 
     /// @name Externals & Annexes
