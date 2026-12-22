@@ -12,7 +12,7 @@ TEST_CASE("Nom: each nom is a distinct type") {
     World& w = driver.world();
 
     auto i32   = w.type_i32();
-    auto meter = w.nom(1, i32);
+    auto meter = w.nom(1, i32)->as<Nom>();
     auto foot  = w.nom(2, i32);
 
     CHECK(meter->op() == i32);
@@ -30,7 +30,7 @@ TEST_CASE("Nom: name and struc") {
     World& w = driver.world();
 
     auto i32   = w.type_i32();
-    auto meter = w.nom(1, i32);
+    auto meter = w.nom(1, i32)->as<Nom>();
     auto v     = w.lit_i32(23);
 
     auto named = w.name(meter, v);
@@ -79,7 +79,7 @@ TEST_CASE("NomErasure: nominals erase to what they wrap") {
     World& w = driver.world();
 
     auto i32   = w.type_i32();
-    auto meter = w.nom(1, i32);
+    auto meter = w.nom(1, i32)->as<Nom>();
     auto lam   = w.mut_lam(w.pi(meter, meter))->set("id");
     lam->set(false, w.name(meter, w.struc(lam->var())));
     w.externals().externalize(lam);

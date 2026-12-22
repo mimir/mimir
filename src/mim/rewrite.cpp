@@ -104,7 +104,7 @@ DefVec Rewriter::rewrite(Defs ops) {
 const Def* Rewriter::rewrite_imm_Idx    (const Idx*      ) { return world().type_idx();                                   }
 const Def* Rewriter::rewrite_imm_Nat    (const Nat*      ) { return world().type_nat();                                   }
 const Def* Rewriter::rewrite_imm_Level  (const Level*    ) { return world().type_level();                                 }
-const Def* Rewriter::rewrite_imm_Lit    (const Lit*     d) { return world().lit    (rewrite(d->type()),   d->get());      }
+const Def* Rewriter::rewrite_imm_Lit    (const Lit*     d) { return world().checked_lit(rewrite(d->type()), d->get());    }
 const Def* Rewriter::rewrite_imm_Match  (const Match*   d) { return world().match  (rewrite(d->ops()));                   }
 const Def* Rewriter::rewrite_imm_Sigma  (const Sigma*   d) { return world().sigma  (rewrite(d->ops()));                   }
 const Def* Rewriter::rewrite_imm_Type   (const Type*    d) { return world().type   (rewrite(d->level()));                 }
