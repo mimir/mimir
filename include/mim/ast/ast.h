@@ -327,7 +327,7 @@ public:
 
     /// Ptrn::emit_value on @p def's @p i-th of @p n projections - with this Ptrn's Loc, so the
     /// projection is blamed on the binder it introduces instead of on the enclosing pattern.
-    const Def* emit_proj(Emitter&, const Def* def, size_t n, size_t i) const;
+    const Def* emit_proj(Emitter&, const Def* def, nat_t n, size_t i) const;
 
     [[nodiscard]] static Ptr<Expr> to_expr(AST&, Ptr<Ptrn>);
 };

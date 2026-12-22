@@ -239,10 +239,11 @@ const Def* ErrorPtrn::emit_value(Emitter&, const Def* def) const { return def; }
 static const Def* assign(Emitter& e, const Ptrn* ptrn, const Def* type, const Def* def) {
     if (auto res = Check::coerce(type, def)) return res->set(ptrn->dbg());
 
-    e.error()
-        .e(ptrn->loc(), "value bound to `{}` is not assignable to its annotated type", ptrn->dbg().sym())
-        .n("expected `{}`, got `{}`", type, type_of(def))
-        .bail();
+    return e.world().fail(
+        e.error()
+            .e(ptrn->loc(), "value bound to `{}` is not assignable to its annotated type", ptrn->dbg().sym())
+            .n("expected `{}`, got `{}`", type, type_of(def)),
+        type);
 }
 
 const Def* IdPtrn::emit_value(Emitter& e, const Def* def) const {
@@ -257,7 +258,7 @@ const Def* AliasPtrn::emit_value(Emitter& e, const Def* def) const {
     return def_ = ptrn()->emit_value(e, def)->set(dbg());
 }
 
-const Def* Ptrn::emit_proj(Emitter& e, const Def* def, size_t n, size_t i) const {
+const Def* Ptrn::emit_proj(Emitter& e, const Def* def, nat_t n, size_t i) const {
     auto _ = e.world().push(loc());
     if (is_wildcard(this)) return emit_type(e), nullptr;
     return emit_value(e, def->proj(n, i));
@@ -274,14 +275,34 @@ static void emit_var(Emitter& e, const Ptrn* ptrn, Def* mut) {
 const Def* TuplePtrn::emit_value(Emitter& e, const Def* def) const {
     auto _ = e.world().push(loc());
     emit_type(e);
-    auto n = num_ptrns();
+    auto n          = num_ptrns();
+    nat_t available = n;
+    def_            = def;
+
     // An unset Hole type has arity 1 until inference resolves it, so only a known arity may be rejected.
-    if (auto t = def->type()->zonk(); n != 1 && !Hole::isa_unset(t))
-        if (auto a = Lit::isa(t->arity()); a && *a != n)
-            e.error().e(loc(), "pattern has {} components, but a value of type `{}` has {}", n, t, *a).bail();
+    if (n != 1) {
+        auto t = def->unfold_type();
+        if (!t) {
+            def_      = e.world().fail(e.error().e(loc(), "`Level` has no type and hence no elements to extract"));
+            available = 0;
+        } else if ((t = t->zonk())->isa<Poison>()) {
+            def_      = e.world().poison();
+            available = 0;
+        } else if (!Hole::isa_unset(t)) {
+            if (auto a = Lit::isa(t->arity()); a && *a != n) {
+                def_ = e.world().fail(
+                    e.error().e(loc(), "pattern has {} components, but a value of type `{}` has {}", n, t, *a));
+                available = t->isa<Sigma>() || t->isa<Arr>() ? *a : 0;
+            }
+        }
+    }
+
     for (size_t i = 0; i != n; ++i)
-        ptrn(i)->emit_proj(e, def, n, i);
-    return def_ = def;
+        if (i < available)
+            ptrn(i)->emit_proj(e, def, available, i);
+        else
+            ptrn(i)->emit_value(e, def_);
+    return def_;
 }
 
 /*
@@ -291,8 +312,11 @@ const Def* TuplePtrn::emit_value(Emitter& e, const Def* def) const {
 const Def* ErrorPtrn::emit_type(Emitter&) const { std::unreachable(); }
 
 const Def* IdPtrn::emit_type(Emitter& e) const {
+    if (emitted_type_ && e.world().has_poison() && emitted_type_->has_poison())
+        return emitted_type_->is_closed() ? emitted_type_ : e.world().poison();
+    if (type()) return emitted_type_ = e.world().check_type_op(type()->emit(e));
     auto _               = e.world().push(loc());
-    return emitted_type_ = type() ? type()->emit(e) : e.world().mut_hole_type();
+    return emitted_type_ = e.world().mut_hole_type();
 }
 
 const Def* AliasPtrn::emit_type(Emitter& e) const { return ptrn()->emit_type(e); }
@@ -378,16 +402,20 @@ const Def* RuleExpr::emit_(Emitter& e) const {
     rule->set_lhs(lhs()->emit(e));
     rule->set_guard(guard()->emit(e));
     rule->set_rhs(rhs()->emit(e));
-    if (auto var = rule->has_var(); var && rule->type()->has_free_var(var))
-        e.error()
-            .e(loc(), "the type of a rule must not depend on its meta variables")
-            .n("its type is `{}`; make what it depends on a parameter of the family", rule->type()->zonk())
-            .bail();
-    if (auto rho = rule->type(); is_norm() && !Check::alpha(rho->dom(), rho->codom()))
-        e.error()
-            .e(loc(), "a normalizing rule must not change the type")
-            .n("its left-hand side has type `{}` but its right-hand side has type `{}`", rho->dom(), rho->codom())
-            .bail();
+
+    auto rho       = rule->type();
+    auto var       = rule->has_var();
+    auto dependent = var && rho->has_free_var(var);
+    if (w.has_poison() && rule->has_poison()) return dependent ? w.poison() : w.poison(rho);
+    if (dependent)
+        return w.fail(e.error()
+                          .e(loc(), "the type of a rule must not depend on its meta variables")
+                          .n("its type is `{}`; make what it depends on a parameter of the family", rho->zonk()));
+    if (is_norm() && !Check::alpha(rho->dom(), rho->codom()))
+        return w.fail(
+            e.error()
+                .e(loc(), "a normalizing rule must not change the type")
+                .n("its left-hand side has type `{}` but its right-hand side has type `{}`", rho->dom(), rho->codom()));
     return rule;
 }
 
@@ -436,14 +464,16 @@ static std::optional<nat_t> isa_math_f(Emitter& e, const Def* type) {
 }
 
 /// A float Tok stores its value as mim::f64 bits; re-encode them for the width of the annotated type @p t.
-static u64 encode_f(Emitter& e, [[maybe_unused]] Loc loc, const Def* t, u64 bits) {
+static std::optional<u64> encode_f(Emitter& e, [[maybe_unused]] Loc loc, const Def* t, u64 bits) {
     if (auto width = isa_math_f(e, t)) {
         auto val = std::bit_cast<f64>(bits);
         switch (size_t(*width)) {
 #if defined(__STDCPP_FLOAT16_T__)
             case 16: return std::bit_cast<u16>(f16(val));
 #else
-            case 16: e.error().e(loc, "16-bit floating-point literals are not supported on this platform").bail();
+            case 16:
+                e.world().fail(e.error().e(loc, "16-bit floating-point literals are not supported on this platform"));
+                return std::nullopt;
 #endif
             case 32: return std::bit_cast<u32>(f32(val));
             default: break;
@@ -453,18 +483,25 @@ static u64 encode_f(Emitter& e, [[maybe_unused]] Loc loc, const Def* t, u64 bits
 }
 
 const Def* LitExpr::emit_(Emitter& e) const {
-    auto t = type() ? type()->emit(e) : nullptr;
+    auto t = type() ? type()->emit(e)->zonk() : nullptr;
+    if (t && t->isa<Poison>()) return e.world().poison();
+
     // clang-format off
     switch (tag()) {
-        case Tag::L_f:   return t ? e.world().lit(t, encode_f(e, loc(), t, std::bit_cast<u64>(tok().lit_f()))) : e.world().lit_nat(std::bit_cast<u64>(tok().lit_f()));
+        case Tag::L_f:
+            if (t) {
+                auto bits = encode_f(e, loc(), t, std::bit_cast<u64>(tok().lit_f()));
+                return bits ? e.world().checked_lit(t, *bits) : e.world().poison(t);
+            }
+            return e.world().lit_nat(std::bit_cast<u64>(tok().lit_f()));
         case Tag::L_s:
             if (auto size = t ? Idx::isa_lit(t) : std::nullopt; size && *size != 0) {
                 auto mag = -tok().lit_u();
-                return e.world().lit(t, (*size - mag % *size) % *size);
+                return e.world().checked_lit(t, (*size - mag % *size) % *size);
             }
             [[fallthrough]];
-        case Tag::L_u:   return t ? e.world().lit(t, tok().lit_u()) : e.world().lit_nat(tok().lit_u());
-        case Tag::L_i:   { auto [size, val] = tok().lit_i(); return e.world().lit_idx(size, val); }
+        case Tag::L_u:   return t ? e.world().checked_lit(t, tok().lit_u()) : e.world().lit_nat(tok().lit_u());
+        case Tag::L_i:   { auto [size, val] = tok().lit_i(); return e.world().checked_lit(e.world().type_idx(size), val); }
         case Tag::L_c:   return e.world().lit_i8(tok().lit_c());
         case Tag::L_str: return e.world().tuple(tok().sym());
         case Tag::T_bot: return t ? e.world().bot(t) : e.world().type_bot();
@@ -544,6 +581,7 @@ static const Def* unwrap_field(Emitter& e, const InfixExpr* ex, const Def* tup) 
 
 const Def* PrefixExpr::emit_(Emitter& e) const {
     auto def = rhs()->emit(e);
+    if (auto t = def->type(); t && t->zonk()->isa<Poison>()) return e.world().poison();
     switch (op().tag()) {
         case Tag::T_extract:
             if (auto nom = def->isa_type<Nom>()) {
@@ -555,7 +593,7 @@ const Def* PrefixExpr::emit_(Emitter& e) const {
                     loc(), "operand of prefix `#` is of type `{}` but must be of nominal or singleton type",
                     type_of(def));
                 if (def->zonk()->isa<Nom>()) err.n("`{}` is a nominal type itself; `#` unwraps a value of it", def);
-                err.bail();
+                return e.world().fail(err);
             }
             return e.world().unwrap(def);
         default: std::unreachable();
@@ -782,16 +820,20 @@ const Def* AppExpr::emit_(Emitter& e) const {
 const Def* RetExpr::emit_(Emitter& e) const {
     auto& w = e.world();
     auto c  = callee()->emit(e);
-    if (auto pi = c->type()->isa<Pi>())
+    if (auto pi = c->isa_type<Pi>())
         if (auto cn = pi->ret_pi()) {
             auto a = arg()->emit(e);
             // A dependent domain's ret type refers to the other arguments, so instantiate it with them.
             if (auto sigma = pi->dom()->isa_mut<Sigma>()) {
-                auto n    = sigma->num_ops();
-                auto args = DefVec(n, [&](size_t i) {
-                    return i + 1 == n ? w.bot(sigma->op(i)) : n == 2 ? a : a->proj(n - 1, i);
-                });
-                if (auto inst = sigma->reduce(w.tuple(args), n - 1)->isa<Pi>()) cn = inst;
+                auto n        = sigma->num_ops();
+                auto a_t      = a->unfold_type();
+                bool poisoned = a->isa<Poison>() || !a_t || a_t->zonk()->isa<Poison>();
+                if (!poisoned && (n == 2 || Lit::isa(a->arity()) == n - 1)) {
+                    auto args = DefVec(n, [&](size_t i) {
+                        return i + 1 == n ? w.bot(sigma->op(i)) : n == 2 ? a : a->proj(n - 1, i);
+                    });
+                    if (auto inst = sigma->reduce(w.tuple(args), n - 1)->isa<Pi>()) cn = inst;
+                }
             }
             auto con  = w.mut_lam(cn);
             auto pair = w.tuple({a, con});
@@ -801,10 +843,14 @@ const Def* RetExpr::emit_(Emitter& e) const {
             return app;
         }
 
-    e.error()
-        .e(callee()->loc(), "callee of a `ret` expression must be a returning continuation, but `{}` has type `{}`", c,
-           c->type())
-        .bail();
+    if (auto t = c->type(); !t || !t->zonk()->isa<Poison>())
+        w.fail(e.error().e(callee()->loc(),
+                           "callee of a `ret` expression must be a returning continuation, but `{}` has type `{}`", c,
+                           type_of(c)));
+    arg()->emit(e);
+    ptrn()->emit_value(e, w.poison());
+    body()->emit(e);
+    return w.poison();
 }
 
 const Def* SigmaExpr::emit_decl_(Emitter& e, const Def* type) const { return ptrn()->emit_decl(e, type); }
@@ -840,35 +886,51 @@ const Def* TupleExpr::emit_(Emitter& e) const {
 }
 
 const Def* SeqExpr::emit_(Emitter& e) const {
-    auto s = shape()->emit(e);
-    if (auto lit_s = Lit::isa(s); lit_s && *lit_s == 0) return e.world().prod(is_pack());
+    auto& w = e.world();
+    auto s  = shape()->emit(e)->zonk();
+    if (auto n = Lit::isa(s); n && *n == 0) return w.prod(is_pack());
+    if (index()->dbg().is_anon()) return w.seq(is_pack(), s, body()->emit(e));
 
-    if (index()->dbg().is_anon()) { // immutable
-        auto b = body()->emit(e);
-        return e.world().seq(is_pack(), s, b);
+    auto recover = [&] {
+        index()->emit(w.poison());
+        body()->emit(e);
+        return w.poison();
+    };
+    auto s_ty = s->unfold_type();
+    if (s_ty) s_ty = s_ty->zonk();
+    if (w.has_poison() && s_ty && s_ty->has_poison()) return recover();
+    if (!s_ty || !Shape::isa_extents(s_ty)) {
+        w.fail(s->blame("expected a shape but got a value of type `{}`", type_of(s)));
+        return recover();
     }
+    if (w.has_poison() && s->has_poison()) return recover();
 
-    auto a = e.world().mut_arr(e.world().type_pending());
+    auto a = w.mut_arr(w.type_pending());
     a->set_shape(s);
 
     if (is_pack()) {
-        auto p = e.world().mut_pack(a);
+        auto p = w.mut_pack(a);
         p->set_shape(s);
         auto var = p->var();
         index()->emit(var);
         auto b = body()->emit(e);
         p->set_body(b);
-        auto arr_b = b->type();
+        auto arr_b = b->unfold_type();
+        if (!arr_b) return w.fail(b->blame("`Level` has no type and cannot be a pack body"));
+        arr_b = arr_b->zonk();
+        if (!arr_b->unfold_type()) return w.fail(b->blame("`Level` has no type and cannot be an array body"));
         if (auto pvar = var->isa<Var>())
             // Use array var in array body instead of pack var
             arr_b = VarRewriter(pvar, a->var()).rewrite(arr_b);
         a->set_body(arr_b);
-        return e.world().fuse(p);
+        return w.fuse(p);
     } else {
         auto var = a->var();
         index()->emit(var);
-        a->set_body(body()->emit(e));
-        return e.world().fuse(a);
+        auto b = body()->emit(e);
+        if (!b->unfold_type()) return w.fail(b->blame("`Level` has no type and cannot be an array body"));
+        a->set_body(b);
+        return w.fuse(a);
     }
 }
 

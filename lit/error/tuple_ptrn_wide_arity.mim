@@ -1,0 +1,5 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s --implicit-check-not='error:'
+
+let (x, y) = ‹18446744073709551618; 7›;
+
+// CHECK: error: pattern has 2 components, but a value of type `«18446744073709551618; Nat»` has 18446744073709551618

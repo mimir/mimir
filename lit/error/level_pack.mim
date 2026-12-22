@@ -1,0 +1,6 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s
+
+// `Level` has no type at all, so it cannot be a pack body; asking must report, not crash.
+let p = ‹i: 2; Level›;
+
+// CHECK: error: `Level` has no type and cannot be a pack body
