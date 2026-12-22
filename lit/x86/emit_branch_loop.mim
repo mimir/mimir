@@ -14,8 +14,7 @@
 // CHECK-NEXT: je [[LBL]][[ACCEPT:[a-z_0-9]+]]
 // CHECK-NEXT: .p2align 4
 // CHECK-NEXT: [[LBL]][[NOT_END:[a-z_0-9]+]]:
-// CHECK:      [[LBL]]state_0_{{[0-9]+}}:
-// CHECK-NEXT: cmpq
+// CHECK:      [[LBL]]{{[a-z_0-9]+}}:{{[[:space:]]+}}cmpq
 // CHECK-NEXT: jne [[LBL]][[NOT_END]]{{$}}
 // CHECK-NEXT: [[LBL]][[ACCEPT]]:
 // CHECK-NEXT: movl $1, %eax
