@@ -44,6 +44,7 @@ set(MIM_TEST_TARGETS "" CACHE INTERNAL "MIM_TEST_TARGETS" FORCE)
 add_mim_test(mim-test
     SOURCES
         cast.cpp
+        decl_recovery.cpp
         dump.cpp
         level.cpp
         lexer.cpp

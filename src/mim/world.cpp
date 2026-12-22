@@ -183,22 +183,21 @@ void World::Externals::internalize(Def* def) {
 }
 
 const Def* World::Annexes::attach(flags_t flags, Sym sym, const Def* def) {
+    if (!driver().is_loaded(Annex::demangle(flags))) return nullptr;
+    if (!driver().error().ok() && (flags2entry_.contains(flags) || sym2flags_.contains(sym))) return nullptr;
     driver().log().t("register annex `{}` 0x{:x} → {}", sym, flags, def);
-    if (driver().is_loaded(Annex::demangle(flags))) {
-        fe::assert_emplace(flags2entry_, flags, Annexes::Entry{sym, def});
-        fe::assert_emplace(sym2flags_, sym, flags);
-        def2flags_.emplace(def, flags);
-        def->annex_ = true;
-        return def;
-    }
-    return nullptr;
+    fe::assert_emplace(flags2entry_, flags, Annexes::Entry{sym, def});
+    fe::assert_emplace(sym2flags_, sym, flags);
+    def2flags_.emplace(def, flags);
+    def->annex_ = true;
+    return def;
 }
 
 void World::Annexes::attach_alias(flags_t flags, Sym sym) {
-    if (!driver().is_loaded(Annex::demangle(flags))) return;
+    if (!flags2entry_.contains(flags)) return;
     // An alias spelled the same as its target's own (unqualified) name registers the identical
     // qualified string as the target - a benign no-op, not a conflict.
-    if (auto [i, ins] = sym2flags_.try_emplace(sym, flags); !ins) assert(i->second == flags);
+    if (auto [i, ins] = sym2flags_.try_emplace(sym, flags); !ins && driver().error().ok()) assert(i->second == flags);
 }
 
 /*
