@@ -33,6 +33,23 @@ TEST_CASE("World: one-tuples fold away") {
     CHECK(w.tuple({v}) == v);
 }
 
+TEST_CASE("World: tuple with Type elements") {
+    Driver driver;
+    World& w = driver.world();
+
+    auto pair = w.tuple({w.type<0>(), w.lit_nat(1)});
+    CHECK(pair->type() == w.sigma({w.type<1>(), w.type_nat()}));
+    CHECK(w.extract(pair, 2, 0) == w.type<0>());
+    CHECK(w.extract(pair, 2, 1) == w.lit_nat(1));
+
+    auto same = w.tuple({w.type<0>(), w.type<0>()});
+    CHECK(same == w.pack(2, w.type<0>()));
+    CHECK(same->type() == w.arr(2, w.type<1>()));
+
+    auto kinds = w.tuple({w.type<0>(), w.type<1>()});
+    CHECK(kinds->type() == w.sigma({w.type<1>(), w.type<2>()}));
+}
+
 TEST_CASE("World: dependent extract") {
     Driver driver;
     World& w = driver.world();
