@@ -16,3 +16,8 @@ let k: kinds Nat (*) = (23, Bool);
 let _ = refly.struc.e (id Nat 23, 23);
 let _ = refly.struc.e (p#0_2, 23);
 let _ = refly.struc.e (k#0_2, 23);
+
+let tup_t = (*, 1);
+let _: [□, Nat] = tup_t;
+let _: «2; □» = (*, *);
+let _ = refly.struc.e (tup_t#1_2, 1);
