@@ -49,6 +49,7 @@ add_mim_test(mim-test
         lexer.cpp
         manifest.cpp
         nom.cpp
+        poison.cpp
         tensor.cpp
         test.cpp
         variant.cpp

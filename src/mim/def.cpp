@@ -34,10 +34,16 @@ Def::Def(World* world, Node node, const Def* type, Defs ops, flags_t flags)
     , external_(false)
     , annex_(false)
     , has_hole_(false)
+    , has_poison_(node == Node::Poison || (type && type->has_poison_))
     , num_ops_(ops.size())
     , type_(type) {
     if (node == Node::Level) {
         hash_ = fe::hash_combine(0, node_t(Node::Level));
+        return;
+    }
+    if (node == Node::Poison && !type) {
+        type_ = this;
+        hash_ = fe::hash_combine(0, node_t(Node::Poison));
         return;
     }
 
@@ -53,6 +59,7 @@ Def::Def(World* world, Node node, const Def* type, Defs ops, flags_t flags)
         auto op = ops[i];
         ptr[i]  = op;
         gids    = gids << 32 | op->gid();
+        has_poison_ |= op->has_poison_;
         if (i & 1) h = fe::hash_combine(h, gids), gids = 0;
         if (node != Node::Proxy || flags & (Proxy::Vars_Bit | Proxy::Muts_Bit)) has_hole |= op->has_hole_;
     }
@@ -98,6 +105,7 @@ Def::Def(Node node, const Def* type, size_t num_ops, flags_t flags)
     , external_(false)
     , annex_(false)
     , has_hole_(node == Node::Hole)
+    , has_poison_(type && type->has_poison_)
     , num_ops_(num_ops)
     , type_(type) {
     var_ = nullptr;
@@ -112,6 +120,7 @@ Def::Def(Node node, Def* binder)
     , external_(false)
     , annex_(false)
     , has_hole_(false)
+    , has_poison_(false)
     , num_ops_(0)
     , type_(nullptr) {
     vars_ = Vars(as<Var>());
@@ -170,7 +179,10 @@ void Def::watch() const {
 }
 
 Def* Def::finalize() {
-    if (auto t = check()->zonk(); t != type()) type_ = t;
+    if (auto t = check()->zonk(); t != type()) {
+        type_ = t;
+        has_poison_ |= t->has_poison_;
+    }
     return this;
 }
 
@@ -185,6 +197,7 @@ Def* Def::set(Defs ops) {
         auto def = check(i, ops[i]);
         assert(def);
         ops_ptr()[i] = def;
+        has_poison_ |= def->has_poison_;
     }
 #ifndef NDEBUG
     curr_op_ = n;
@@ -199,6 +212,7 @@ Def* Def::set(size_t i, const Def* def) {
     def = check(i, def);
     assert(def && !op(i) && curr_op_++ == i);
     ops_ptr()[i] = def;
+    has_poison_ |= def->has_poison_;
 
     if (i + 1 == num_ops()) return finalize(); // set last op, so check kind
     return this;
@@ -207,6 +221,7 @@ Def* Def::set(size_t i, const Def* def) {
 Def* Def::set_type(const Def* type) {
     invalidate();
     type_ = type;
+    has_poison_ |= type->has_poison_;
     return this;
 }
 
@@ -216,6 +231,7 @@ Def* Def::unset() {
     curr_op_ = 0;
 #endif
     std::fill_n(ops_ptr(), num_ops(), nullptr);
+    has_poison_ = type_ && type_->has_poison_;
     return this;
 }
 
@@ -293,6 +309,31 @@ bool Def::has_free_vars() const {
 
 bool Def::has_free_vars_in(Vars vars) const {
     return vars && any_free_vars(this, [vars](Vars fvs) { return vars.has_intersection(fvs); });
+}
+
+bool Def::has_poison() const {
+    if (has_poison_ || repr()->has_poison_) return true;
+    if (auto var = isa<Var>()) {
+        auto binder = var->binder();
+        if (auto seq = binder->isa<Seq>()) {
+            auto s = seq->op(0); // avoid Seq::var_type(), which allocates in World
+            return s && s->has_poison();
+        }
+        auto var_type = binder->var_type();
+        return var_type && var_type->has_poison();
+    }
+    auto mut_has_poison = [](Def* m) { return m->has_poison_ || m->repr()->has_poison_; };
+    if (isa_mut()) {
+        if (type() && type()->has_poison()) return true;
+        for (auto op : ops()) {
+            if (!op) continue;
+            if (op->has_poison_ || op->repr()->has_poison_) return true;
+            if (auto var = op->isa<Var>(); var && var->has_poison()) return true;
+            if (std::ranges::any_of(op->local_muts(), mut_has_poison)) return true;
+        }
+        return false;
+    }
+    return std::ranges::any_of(local_muts(), mut_has_poison);
 }
 
 Vars Def::free_vars() {
@@ -493,6 +534,8 @@ std::string_view Def::node_name() const {
 }
 
 Defs Def::deps() const noexcept {
+    if (type_ == this) return Defs();
+
     // Level, Type, and Var are the only nodes built without a type - and none of them has deps.
     if (!type_) {
         assert(isa<Level>() || isa<Type>() || isa<Var>());
@@ -635,7 +678,7 @@ const Def* Def::arity() const {
         case Node::Pack:  return Shape(op(0)).front();
         case Node::Sigma: return num_ops() != 1 || isa_mut() ? world().lit_nat(num_ops()) : op(0)->arity();
         default:
-            if (auto t = type(); t && !t->isa<Type>()) return t->arity();
+            if (auto t = type(); t && t != this && !t->isa<Type>()) return t->arity();
             return world().lit_nat_1();
     }
 }
@@ -655,7 +698,7 @@ std::string Def::unique_name() const { return sym().str() + "_"s + std::to_strin
 
 static bool is_seq_arity(const Def* def) {
     if (def->isa<Seq>()) return true;
-    if (auto t = def->type(); t && !t->isa<Type>()) return is_seq_arity(t);
+    if (auto t = def->type(); t && t != def && !t->isa<Type>()) return is_seq_arity(t);
     return false;
 }
 

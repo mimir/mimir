@@ -118,6 +118,7 @@ const Def* Rewriter::rewrite_imm_Struc  (const Struc*   d) { return world().stru
 const Def* Rewriter::rewrite_imm_Var    (const Var*     d) { return world().var    (rewrite(d->binder())->as_mut());      }
 const Def* Rewriter::rewrite_imm_Top    (const Top*     d) { return world().top    (rewrite(d->type()));                  }
 const Def* Rewriter::rewrite_imm_Bot    (const Bot*     d) { return world().bot    (rewrite(d->type()));                  }
+const Def* Rewriter::rewrite_imm_Poison (const Poison*  d) { return d->is_untyped() ? world().poison() : world().poison(rewrite(d->type())); }
 const Def* Rewriter::rewrite_imm_Variant(const Variant* d) { return world().variant(rewrite(d->ops()));                   }
 
 const Def* Rewriter::rewrite_imm_Arr (const Arr*  d) { return rewrite_imm_Seq(d); }

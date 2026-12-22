@@ -32,7 +32,7 @@
     X(Proxy,  Judge::Intro)                                                                                        \
     X(Hole,   Judge::Hole )                                                                                        \
     X(Type,   Judge::Meta ) X(Level, Judge::Meta ) X(LMax,    Judge::Meta) X(LSucc,  (Judge::Meta               )) \
-    X(Pi,     Judge::Form ) X(Lam,   Judge::Intro) X(App,     Judge::Elim)                                         \
+    X(Pi,     Judge::Form ) X(Lam,   Judge::Intro) X(App,     Judge::Elim) X(Poison, Judge::Poison)                \
     X(Sigma,  Judge::Form ) X(Tuple, Judge::Intro) X(Extract, Judge::Elim) X(Insert, (Judge::Intro | Judge::Elim)) \
     X(Arr,    Judge::Form ) X(Pack,  Judge::Intro)                                                                 \
     X(Variant, Judge::Form) X(Inj,  Judge::Intro) X(Match,   Judge::Elim)                                         \
@@ -49,7 +49,7 @@
     X(Var)                                                                                                         \
     X(Proxy)                                                                                                       \
     X(Type)   X(Level) X(LMax)    X(LSucc)                                                                         \
-    X(Pi)     X(Lam)   X(App)                                                                                      \
+    X(Pi)     X(Lam)   X(App)     X(Poison)                                                                        \
     X(Sigma)  X(Tuple) X(Extract) X(Insert)                                                                        \
     X(Arr)    X(Pack)                                                                                              \
     X(Variant) X(Inj)  X(Match)                                                                                    \
@@ -160,11 +160,12 @@ static_assert(
 /// [Judgement](https://ncatlab.org/nlab/show/judgment).
 enum class Judge : u32 {
     // clang-format off
-    Form  = 1 << 0, ///< [Type Formation](https://ncatlab.org/nlab/show/type+formation) like `T -> T`.
-    Intro = 1 << 1, ///< [Term Introduction](https://ncatlab.org/nlab/show/natural+deduction) like `λ(x: Nat): Nat = x`.
-    Elim  = 1 << 2, ///< [Term Elimination](https://ncatlab.org/nlab/show/term+elimination) like `f a`.
-    Meta  = 1 << 3, ///< Meta rules for universe and Type levels.
-    Hole  = 1 << 4, ///< Special rule for Hole.
+    Form   = 1 << 0, ///< [Type Formation](https://ncatlab.org/nlab/show/type+formation) like `T -> T`.
+    Intro  = 1 << 1, ///< [Term Introduction](https://ncatlab.org/nlab/show/natural+deduction) like `λ(x: Nat): Nat = x`.
+    Elim   = 1 << 2, ///< [Term Elimination](https://ncatlab.org/nlab/show/term+elimination) like `f a`.
+    Meta   = 1 << 3, ///< Meta rules for universe and Type levels.
+    Hole   = 1 << 4, ///< Special rule for Hole.
+    Poison = 1 << 5, ///< Placeholder for a failed expression or type.
     // clang-format on
 };
 ///@}
@@ -417,6 +418,9 @@ public:
     /// Is this a Hole or does it reach one through Def::deps() up to (and excluding) the next *mutable*?
     /// E.g., `(?, lam (x: Nat) = ?)` has a Hole, while `(0, lam (x: Nat) = ?)` doesn't.
     bool has_hole() const noexcept { return has_hole_; }
+
+    /// Like Def::has_hole for Poison, but also checks Def::repr, a Var's type, and Def::local_muts.
+    bool has_poison() const;
 
     /// @name proj
     /// @anchor proj
@@ -811,7 +815,8 @@ private:
     bool external_      : 1;
     mutable bool annex_ : 1;
     bool has_hole_      : 1;
-    bool                : 4; // free for future flags
+    bool has_poison_    : 1;
+    bool                : 3; // free for future flags
     u32 mark_ = 0;
     u32 gid_;
     u32 num_ops_;
@@ -1108,18 +1113,41 @@ private:
     friend class World;
 };
 
+class Poison : public Def {
+public:
+    static constexpr auto Node      = mim::Node::Poison;
+    static constexpr size_t Num_Ops = 0;
+    bool is_untyped() const noexcept { return type() == this; }
+    static bool isa_untyped(const Def* d) noexcept {
+        auto p = d->isa<Poison>();
+        return p && p->is_untyped();
+    }
+
+private:
+    explicit Poison(World& world)
+        : Def(&world, Node, nullptr, Defs{}, 0) {}
+    explicit Poison(const Def* type)
+        : Def(Node, type, Defs{}, 0) {}
+
+    friend class World;
+};
+
 // Def - hot inline definitions
 // These need Level, Type, Var, and Lit to be complete, so they live here rather than in the class body.
 // They are tiny and called millions of times, and `libmim` is a shared object - out of line they would be
 // opaque PLT calls in every other TU.
 inline World& Def::world() const noexcept {
-    // Walks up the type chain till it bottoms out in Level - the only node that actually stores its World.
+    // Walks up the type chain till it bottoms out in Level or untyped Poison - the only nodes that store their World.
     // clang-format off
     for (auto def = this;;) {
         switch (def->node_) {
             case Node::Level: return *def->world_;
             case Node::Type: return *def->op(0)->type()->as<Level>()->world_; // op(0) is Type::level
             case Node::Var:  def = def->binder_; break;                      // a Var has no type_ of its own
+            case Node::Poison:
+                if (def->type_ == def) return *def->world_;
+                def = def->type_;
+                break;
             default:         def = def->type_;   break;
         }
     }
