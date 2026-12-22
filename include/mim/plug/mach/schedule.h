@@ -81,7 +81,18 @@ private:
         return is_insn(def) && (Scheduler::is_remat(def) || target_.is_cond(app));
     }
     /// An instruction that sets the flags goes right before its first user in each continuation that uses it.
-    bool sets_flags(const Def* def) const { return is_insn(def) && target_.cls(def) == Target::Flags; }
+    bool sets_flags(const Def* def) const {
+        return is_insn(def) && (target_.cls(def) == Target::Flags || isa_flagged(def));
+    }
+    /// A `flagged f x` (Target::isa_flagged) is placed as `f x` itself or as the setter that Target::flags_setter
+    /// yields.
+    static const App* isa_flagged(const Def* def) { return Target::isa_flagged(def); }
+    /// Wrap @p app, which yields @p res, into `flagged`?
+    bool clobbers(const App* app, const Def* res) const {
+        return target_.cls(res) != Target::Flags && target_.constraint(app).clobbers_flags;
+    }
+    /// The `f x` of @p flagged that the program computes in @p curr, where its flags are those of @p flagged.
+    const App* fuse(Lam* curr, const App* flagged);
 
     const Target& target_;
     Scheduler* scheduler_ = nullptr;
@@ -93,6 +104,7 @@ private:
     LamMap<DefVec> mems_;
     LamMap<DefMap<size_t>> last_use_; ///< Where in insns_ a rematerialized instruction was used last.
     DefMap<const Def*> held_;         ///< An instruction that reads a held literal from the pool ↦ its load.
+    DefMap<const App*> fused_;        ///< `f x` ↦ the `flagged f x` whose flags it leaves.
 };
 
 } // namespace mim::plug::mach

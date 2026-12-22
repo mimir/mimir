@@ -28,7 +28,7 @@ extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.c
 // BODY-NEXT:  (x86.add @ i32)
 // BODY-NEXT:  head
 // EXIT:       con exit
-// EXIT-NEXT:  (x86.add @ i32) {{.*}} (acc, a{{[_0-9]*}});
+// EXIT-NEXT:  (x86.add @ i32)) {{.*}} (acc, a{{[_0-9]*}});
 // EXIT-NEXT:  (mach.reload @ I32)
 // EXIT-NEXT:  (x86.add @ i32)
 // EXIT-NEXT:  (mach.reload @ I32)
