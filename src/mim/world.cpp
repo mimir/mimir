@@ -257,13 +257,19 @@ Sym World::sym(const std::string& s) { return driver().sym(s); }
  * factory methods
  */
 
-const Type* World::type(const Def* level) {
+const Def* World::type(const Def* level) {
     if (!level) return nullptr;
     level = level->zonk();
+    if (auto t = level->type(); t && t->zonk()->isa<Poison>()) return poison();
 
     if (!level->isa_type<Level>())
-        level->blame("argument to `Type` must be of type `Level` but is of type `{}`", type_of(level)).bail();
+        return fail(level->blame("argument to `Type` must be of type `Level` but is of type `{}`", type_of(level)));
+    if (level->isa<Poison>()) return poison();
+    return type_unchecked(level);
+}
 
+const Type* World::type_unchecked(const Def* level) {
+    if (!level) return nullptr;
     if (level == lit_level_0()) return data_.type_0;
     if (level == lit_level_1()) return data_.type_1;
     return unify<Type>(level);
@@ -271,9 +277,11 @@ const Type* World::type(const Def* level) {
 
 const Def* World::lsucc(const Def* op, level_t offset) {
     op = op->zonk();
+    if (auto t = op->type(); t && t->zonk()->isa<Poison>()) return poison();
 
     if (!op->isa_type<Level>())
-        op->blame("operand of a level successor must be of type `Level` but is of type `{}`", type_of(op)).bail();
+        return fail(op->blame("operand of a level successor must be of type `Level` but is of type `{}`", type_of(op)));
+    if (op->isa<Poison>()) return poison();
 
     if (offset == 0) return op;
     if (auto l = Lit::isa<level_t>(op)) return lit_level(*l + offset);
@@ -294,8 +302,11 @@ const Def* World::lmax(Defs levels) {
 
     for (auto level : levels) {
         level = level->zonk();
+        if (auto t = level->type(); t && t->zonk()->isa<Poison>()) return poison();
         if (!level->isa_type<Level>())
-            level->blame("operand of a level max must be of type `Level` but is of type `{}`", type_of(level)).bail();
+            return fail(
+                level->blame("operand of a level max must be of type `Level` but is of type `{}`", type_of(level)));
+        if (level->isa<Poison>()) return poison();
 
         // A zonked LMax is already flat, so one level suffices.
         if (auto max = level->isa<LMax>())
@@ -310,14 +321,15 @@ const Def* World::lmax(Defs levels) {
     return ops.size() == 1 ? ops.front() : unify<LMax>(*this, ops);
 }
 
-static void default_level(const Def* level) {
+static void fill_level(const Def* level, const Def* val) {
+    level = level->repr();
     if (auto hole = Hole::isa_unset(level))
-        hole->set(hole->world().lit_level(0));
+        hole->set(val);
     else if (auto inc = level->isa<LSucc>())
-        default_level(inc->op()->zonk());
+        fill_level(inc->op(), val);
     else if (auto max = level->isa<LMax>())
         for (auto op : max->ops())
-            default_level(op->zonk());
+            fill_level(op, val);
 }
 
 // The value of @p level with all its unset Hole%s read as `0`.
@@ -336,24 +348,37 @@ static level_t eval0(const Def* level) {
 }
 
 void World::solve_levels() {
+    auto poison_eq = [this](const LevelEq& eq) {
+        auto p = poison(type_level());
+        fill_level(eq.lmax, p);
+        fill_level(eq.level, p);
+    };
+
     // Retry first: Hole%s solved in the meantime may have turned a constraint into one that determines the rest.
     for (auto eq : std::exchange(move_.levels, {})) {
+        if (data_.poison_used && (eq.lmax->zonk()->has_poison() || eq.level->zonk()->has_poison())) continue;
         auto _ = push(eq.loc);
-        if (!Check::alpha(eq.lmax, eq.level))
-            error().e(eq.loc, "universe level `{}` does not match `{}`", eq.lmax->zonk(), eq.level->zonk()).bail();
+        if (!Check::alpha(eq.lmax, eq.level)) {
+            fail(error().e(eq.loc, "universe level `{}` does not match `{}`", eq.lmax->zonk(), eq.level->zonk()));
+            poison_eq(eq);
+        }
     }
 
     auto eqs = std::exchange(move_.levels, {});
-    for (auto eq : eqs)
-        if (eval0(eq.lmax) != eval0(eq.level))
-            error()
-                .e(eq.loc, "ambiguous universe levels: `{}` = `{}` has no unique solution", eq.lmax->zonk(),
-                   eq.level->zonk())
-                .bail();
-
     for (auto eq : eqs) {
-        default_level(eq.lmax->zonk());
-        default_level(eq.level->zonk());
+        if (data_.poison_used && (eq.lmax->zonk()->has_poison() || eq.level->zonk()->has_poison())) continue;
+        if (eval0(eq.lmax) != eval0(eq.level)) {
+            fail(error().e(eq.loc, "ambiguous universe levels: `{}` = `{}` has no unique solution", eq.lmax->zonk(),
+                           eq.level->zonk()));
+            poison_eq(eq);
+        }
+    }
+
+    auto l0 = lit_level_0();
+    for (auto eq : eqs) {
+        if (data_.poison_used && (eq.lmax->zonk()->has_poison() || eq.level->zonk()->has_poison())) continue;
+        fill_level(eq.lmax, l0);
+        fill_level(eq.level, l0);
     }
 }
 
@@ -361,6 +386,7 @@ void World::solve_levels() {
 static const Def* level_of(const Def* type) {
     if (auto kind = type->zonk()->unfold_type()) {
         kind = kind->zonk();
+        if (kind->isa<Poison>()) return type->world().poison();
         if (auto t = kind->isa<Type>()) return t->level();
         if (auto hole = Hole::isa_unset(kind)) {
             auto& w    = type->world();
@@ -368,7 +394,7 @@ static const Def* level_of(const Def* type) {
             if (Check::alpha(hole, w.type(level))) return level;
         }
     }
-    type->blame("`{}` is not a type", type).bail();
+    return type->world().fail(type->blame("`{}` is not a type", type));
 }
 
 const Def* World::level(Defs types) {
@@ -617,12 +643,26 @@ const Def* World::raw_app(const Axm* axm, u8 curry, u8 trip, const Def* type, co
     return unify<App>(axm, curry, trip, type, callee, arg);
 }
 
+const Pi* World::pi(const Def* dom, const Def* codom, bool implicit) {
+    dom   = check_type_op(dom);
+    codom = check_type_op(codom);
+    return unify<Pi>(Pi::infer(dom, codom), dom, codom, implicit);
+}
+
+const Rho* World::rho(const Def* dom, const Def* codom) {
+    dom   = check_type_op(dom);
+    codom = check_type_op(codom);
+    return unify<Rho>(Rho::infer(dom, codom), dom, codom);
+}
+
 const Def* World::sigma(Defs ops) {
     auto n = ops.size();
     if (n == 0) return sigma();
     if (n == 1) return ops[0]->zonk();
 
     auto zops = Def::zonk(ops);
+    for (auto& op : zops)
+        op = check_type_op(op);
     if (auto uni = Check::is_uniform(zops)) return arr(n, uni);
     return unify<Sigma>(Sigma::infer(*this, zops), zops);
 }
@@ -1116,6 +1156,8 @@ const Def* World::inj(const Def* type, nat_t index, const Def* value) {
 
 const Def* World::variant(Defs ops) {
     auto zops = Def::zonk(ops);
+    for (auto& op : zops)
+        op = check_type_op(op);
     auto kind = Variant::infer(*this, zops);
     if (zops.empty()) return bot(kind);
     return unify<Variant>(kind, zops);

@@ -367,10 +367,7 @@ const Def* PathExpr::emit_(Emitter& e) const {
     e.error().e(loc(), "`{}` is a module and not a value", dbg().sym()).bail();
 }
 
-const Def* TypeExpr::emit_(Emitter& e) const {
-    auto l = level()->emit(e);
-    return e.world().type(l);
-}
+const Def* TypeExpr::emit_(Emitter& e) const { return e.world().type(level()->emit(e)); }
 
 const Def* RuleExpr::emit_(Emitter& e) const {
     auto& w   = e.world();

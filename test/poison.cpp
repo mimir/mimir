@@ -8,6 +8,51 @@
 
 using namespace mim;
 
+namespace {
+
+void check_world_invariants(World& w) {
+#ifdef MIM_ENABLE_CHECKS
+    for (u32 gid = 1; gid <= w.curr_gid(); ++gid) {
+        auto def = w.gid2def(gid);
+        if (!def) continue;
+        bool is_type_former = def->isa<Pi>() || def->isa<Sigma>() || def->isa<Variant>() || def->isa<Rho>();
+        if (!def->isa<Poison>() && !def->isa<Var>() && !def->isa<Hole>() && !is_type_former) {
+            auto t = def->type();
+            CHECK(!(t && t->zonk()->isa<Poison>()));
+        }
+        if (auto app = def->isa<App>()) {
+            CHECK(!app->callee()->has_poison());
+            if (app->callee() == w.type_idx() && app->arg()->has_poison())
+                CHECK(app->arg() == w.poison(w.type_nat()));
+            else
+                CHECK(!app->arg()->has_poison());
+        }
+        if (auto fire = def->isa<Fire>()) {
+            CHECK(!fire->callee()->has_poison());
+            CHECK(!fire->arg()->has_poison());
+        }
+        if (auto ex = def->isa<Extract>()) {
+            CHECK(!ex->tuple()->isa<Poison>());
+            CHECK(!ex->index()->has_poison());
+        }
+        if (auto ins = def->isa<Insert>()) {
+            CHECK(!ins->tuple()->isa<Poison>());
+            CHECK(!ins->index()->has_poison());
+        }
+        if (auto m = def->isa<Match>()) {
+            CHECK(!m->scrutinee()->isa<Poison>());
+            for (auto arm : m->arms())
+                CHECK(!arm->isa<Poison>());
+        }
+        if (auto s = def->isa<Struc>()) CHECK(!s->op()->isa<Poison>());
+    }
+#else
+    (void)w;
+#endif
+}
+
+} // namespace
+
 TEST_CASE("Poison: node, propagation, rewrite, dump") {
     Driver d1, d2;
     World& w1 = d1.world();
@@ -30,7 +75,7 @@ TEST_CASE("Poison: node, propagation, rewrite, dump") {
     h_n->set(nat);
     CHECK(w1.poison(h_n) == pt);
 
-    auto partial = w1.mut_pi(w1.type())->set_dom(p);
+    auto partial = w1.sigma({nat, p});
     CHECK(w1.poison(partial)->type() == partial);
 
     CHECK(std::format("{}", p) == "<poison>");
@@ -53,10 +98,10 @@ TEST_CASE("Poison: node, propagation, rewrite, dump") {
     CHECK(&p->world() == &w2);
 
     auto pi = w1.mut_pi(w1.type());
-    pi->set_dom(w1.poison());
+    pi->set(w1.poison(), w1.type_nat());
     CHECK(pi->var()->has_poison());
     pi->unset();
-    CHECK(!pi->has_poison());
+    CHECK(pi->has_poison()); // type_ remains <poison> after unset
 
     auto lam = w1.mut_lam(w1.pi(w1.type_nat(), w1.type_nat()));
     lam->set(false, w1.lit_nat(0));
@@ -64,6 +109,8 @@ TEST_CASE("Poison: node, propagation, rewrite, dump") {
     CHECK(!tup->has_poison());
     lam->set(false, w1.poison(w1.type_nat()));
     CHECK(tup->has_poison());
+    lam->unset();
+    CHECK(!lam->has_poison());
 
     auto r       = w1.mut_pi(w1.type())->set_dom(w1.type_nat())->var();
     auto s       = w1.mut_pi(w1.type())->set_dom(w1.arr(r, w1.type_nat()))->var();
@@ -109,6 +156,14 @@ TEST_CASE("Poison: node, propagation, rewrite, dump") {
     h3->set(w1.poison());
     CHECK(pi_h1->has_poison());
     CHECK(h1->has_poison());
+
+    auto var_binder = w1.mut_pi(w1.type())->set_dom(n1);
+    auto holder     = w1.mut_lam(w1.pi(n1, n1));
+    holder->set(false, var_binder->var());
+    CHECK(!holder->has_poison());
+    var_binder->set_codom(n1);
+    var_binder->unset()->set(w1.poison(), n1);
+    CHECK(holder->has_poison());
 }
 
 TEST_CASE("World: recover and fail") {
@@ -142,7 +197,9 @@ TEST_CASE("Recover: Check") {
 
     CHECK(Check::alpha(p, nat));
     CHECK(!Check::test_alpha(p, nat));
+    CHECK(w.sigma({nat, p})->isa<Sigma>());
     CHECK(!Check::is_uniform({p, p}));
+    CHECK(w.sigma({p, p})->isa<Sigma>());
 
     CHECK(!Check::alpha(pbool, nat));
     CHECK(!Check::alpha(nat, pbool));
@@ -216,4 +273,120 @@ TEST_CASE("Recover: declared sigma sort") {
     REQUIRE(w.error().num_errors() == 1);
     CHECK(w.error().msgs().front().str.contains("declared sort of sigma"));
     CHECK_THROWS_AS(w.error().ack(), Error::Bail);
+}
+
+TEST_CASE("Recover: level solving and type formers") {
+    Driver driver;
+    World& w    = driver.world();
+    auto _      = w.recover();
+    size_t errs = 0;
+
+    auto nat   = w.type_nat();
+    auto p     = w.poison();
+    auto pnat  = w.poison(nat);
+    auto pbool = w.poison(w.type_bool());
+    auto one   = w.lit_nat(1);
+    auto l0    = w.lit_level_0();
+    auto lvl   = w.type_level();
+
+    CHECK(w.lsucc(p) == p);
+    CHECK(w.lsucc(w.poison(lvl)) == p);
+    CHECK(w.lmax({p, l0}) == p);
+    CHECK(w.lmax({w.poison(lvl), l0}) == p);
+    CHECK(w.type(p) == p);
+    CHECK(w.type(w.poison(lvl)) == p);
+    CHECK(w.level({w.poison(w.type()), nat}) == l0);
+    CHECK(w.level({w.poison(w.type<1>()), nat}) == w.lit_level_1());
+    CHECK(w.level({p, nat}) == p);
+    // [Nat, <poison>] has unknown sort, so it fits Type 1 without cascading.
+    auto partial_sig = w.sigma({nat, p});
+    CHECK(partial_sig->type() == p);
+    CHECK(Check::coerce(w.type<1>(), partial_sig) == partial_sig);
+    CHECK(w.error().num_errors() == 0);
+
+    CHECK(w.lsucc(pnat) == p);
+    CHECK(w.error().num_errors() == ++errs);
+    CHECK(w.lmax({pnat, l0}) == p);
+    CHECK(w.error().num_errors() == ++errs);
+    CHECK(w.type(pnat) == p);
+    CHECK(w.error().num_errors() == ++errs);
+    CHECK(w.level({pbool, nat}) == p);
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto bad_pi = w.pi(pbool, nat);
+    CHECK(bad_pi->dom() == p);
+    CHECK(bad_pi->type() == p);
+    CHECK(World::has_reachable_poison({bad_pi}));
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto bad_sig = w.sigma({pbool, nat});
+    CHECK(bad_sig->op(0) == p);
+    CHECK(bad_sig->type() == p);
+    CHECK(World::has_reachable_poison({bad_sig}));
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto bad_var = w.variant({one, nat});
+    CHECK(bad_var->op(0) == p);
+    CHECK(bad_var->type() == p);
+    CHECK(World::has_reachable_poison({bad_var}));
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto bad_rho = w.rho(one, nat);
+    CHECK(bad_rho->dom() == p);
+    CHECK(bad_rho->type() == p);
+    CHECK(World::has_reachable_poison({bad_rho}));
+    CHECK(w.error().num_errors() == ++errs);
+
+    // solve_levels continues defaulting valid constraints after an ambiguous one.
+    auto h_amb1 = w.mut_hole_level();
+    auto h_amb2 = w.mut_hole_level();
+    auto h_ok1  = w.mut_hole_level();
+    auto h_ok2  = w.mut_hole_level();
+    w.postpone(w.lmax({h_amb1, h_amb2})->as<LMax>(), w.lit_level_1());
+    w.postpone(w.lmax({h_ok1, h_ok2})->as<LMax>(), l0);
+    w.solve_levels();
+    CHECK(h_ok1->zonk() == l0);
+    CHECK(h_ok2->zonk() == l0);
+    CHECK(w.error().num_errors() == ++errs);
+
+    check_world_invariants(w);
+    if (errs) CHECK_THROWS_AS(w.error().ack(), Error::Bail);
+}
+
+TEST_CASE("World: dynamic type level") {
+    Driver driver;
+    auto& w = driver.world();
+    CHECK(w.type(nullptr) == nullptr);
+    CHECK(w.type(w.lit_level(2)) == w.type<2>());
+    CHECK(w.type_infer_level()->level()->isa<Hole>());
+    {
+        auto _ = w.freeze();
+        CHECK(w.type<45678>() == nullptr);
+    }
+    CHECK(w.type(w.poison()) == w.poison());
+    CHECK(w.type(w.poison(w.type_level())) == w.poison());
+    CHECK_THROWS_AS(w.type(w.lit_nat(1)), Error::Bail);
+}
+
+TEST_CASE("Recover: invalid level in a higher universe") {
+    Driver driver;
+    auto& w  = driver.world();
+    auto _   = w.recover();
+    auto bad = w.type(w.lit_nat(1));
+    CHECK(bad == w.poison());
+    CHECK(Check::coerce(w.type<2>(), bad));
+    CHECK(w.error().num_errors() == 1);
+    CHECK_THROWS_AS(w.error().ack(), Error::Bail);
+}
+
+TEST_CASE("Recover: level hole resolves to poison") {
+    Driver driver;
+    auto& w   = driver.world();
+    auto _    = w.recover();
+    auto hole = w.mut_hole_level();
+    auto t    = w.type(hole);
+    hole->set(w.poison(w.type_level()));
+    CHECK(t->zonk() == w.poison());
+    CHECK(Check::coerce(w.type<2>(), t->zonk()) == w.poison(w.type<2>()));
+    CHECK(w.error().num_errors() == 0);
 }
