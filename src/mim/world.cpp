@@ -589,7 +589,7 @@ const Def* World::tuple(Defs ops) {
 
     auto zops = Def::zonk(ops);
     for (auto op : zops)
-        if (!op->type()) {
+        if (!op->type() && !op->isa<Type>()) {
             if (op->isa<Level>()) op->blame("`Level` has no type and cannot be a tuple element").bail();
             // Only a projection out of a mutable that is not set yet has no type, and blaming it would need one.
             static constexpr auto msg = "a tuple element projects out of a mutable that is not set yet";
