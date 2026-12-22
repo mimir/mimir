@@ -596,7 +596,11 @@ void Emitter::run(bool global) {
     for (size_t i = 0; i != order.size(); ++i) {
         auto b = order[i];
         next_  = i + 1 != order.size() ? order[i + 1]->lam : nullptr;
-        if (i != 0) label_here(label(b->lam));
+        if (i != 0) {
+            // A loop's hot code would otherwise straddle fetch blocks wherever the function happens to land.
+            if (b->node->loop_depth() > order[i - 1]->node->loop_depth()) line(".p2align 4");
+            label_here(label(b->lam));
+        }
         enter(*b);
         block(b->lam, b->insns);
     }
@@ -604,6 +608,7 @@ void Emitter::run(bool global) {
     auto sym = symbol(fun_);
     if (global) std::println(os_, "\t.globl {}", sym);
     if (Target::is_elf()) std::println(os_, "\t.type {}, {}", sym, function_type());
+    std::println(os_, "\t.p2align 4");
     std::println(os_, "{}:", sym);
     prologue(os_);
     os_ << body_.view();

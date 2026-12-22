@@ -27,6 +27,8 @@ if roundtrip:
     config.name = f'mim roundtrip-{roundtrip}'
     config.test_format = MimRoundTripTest(*flags[roundtrip])
     config.test_exec_root = os.path.join(config.my_obj_root, 'roundtrip', roundtrip)
+    # Valgrind costs about a second per process, and the plain lit run already covers the parser and dumper under it.
+    config.mim = config.mim_bin
     # `UNSUPPORTED: roundtrip` opts out an input that only compiles with flags from its RUN lines.
     config.available_features.add('roundtrip')
 
