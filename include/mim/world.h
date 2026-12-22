@@ -810,7 +810,7 @@ private:
     const Type* type_unchecked(const Def* level);
     const Def* annex_miss(flags_t);
     const Def* tuple(const Def* type, Defs ops, bool may_be_uniform);
-    void check_tuple(const Tuple*);
+    bool check_tuple(const Tuple*);
 
     Shape check_index(const Def* index); ///< Validates @p index and folds its size-1 axes away.
     /// Type-checks a *scalar* @p index of `Idx size`; `true` if the axis has folded out of @p type.

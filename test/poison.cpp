@@ -427,6 +427,89 @@ TEST_CASE("Recover: app, fire, Rule::fire and pe-fuel") {
     CHECK_THROWS_AS(w.error().ack(), Error::Bail);
 }
 
+TEST_CASE("Recover: tuple construction") {
+    Driver driver;
+    World& w    = driver.world();
+    auto _      = w.recover();
+    size_t errs = 0;
+
+    auto nat  = w.type_nat();
+    auto b    = w.type_bool();
+    auto p    = w.poison();
+    auto pnat = w.poison(nat);
+    auto one  = w.lit_nat(1);
+    auto two  = w.lit_nat(2);
+    auto tt   = w.lit_tt();
+
+    CHECK(w.tuple(p, {}) == w.poison(w.sigma()));
+    CHECK(w.tuple(p, {one}) == pnat);
+    CHECK(w.tuple(p, {w.type<0>()}) == w.poison(w.type<1>()));
+    CHECK(w.tuple(p, {w.type<0>(), one}) == w.poison(w.sigma({w.type<1>(), nat})));
+    CHECK(w.tuple(p, {one, two}) == w.poison(w.arr(two, nat)));
+    auto pp = w.tuple({p, p});
+    CHECK(pp->isa<Tuple>());
+    CHECK(pp->type() == w.sigma({p, p}));
+    CHECK(pp->arity() == two);
+    CHECK(Check::coerce(nat, pp) == nullptr);
+    CHECK(w.extract(pp, w.lit_idx(2, 0)) == p);
+    CHECK(w.error().num_errors() == 0);
+
+    // Valid explicit tuple stays unchanged.
+    auto sig    = w.sigma({nat, b});
+    auto ok_tup = w.tuple(sig, {one, tt});
+    REQUIRE(ok_tup->isa<Tuple>());
+    CHECK(ok_tup->type() == sig);
+    CHECK(ok_tup->op(0) == one);
+    CHECK(ok_tup->op(1) == tt);
+    CHECK(w.error().num_errors() == 0);
+
+    // check_tuple reports all mismatched elements and returns typed poison for the entire tuple.
+    auto bad_tup = w.tuple(sig, {tt, one});
+    CHECK(bad_tup == w.poison(sig));
+    errs += 2;
+    CHECK(w.error().num_errors() == errs);
+
+    // A plugin normalizer does not receive the failed explicitly typed tuple.
+    static bool norm_called = false;
+    norm_called             = false;
+    auto norm               = [](const Def*, const Def*, const Def* arg) -> const Def* {
+        norm_called = true;
+        return arg->world().lit_nat(42);
+    };
+    auto axm = w.axm(norm, 1, 0, w.pi(sig, nat));
+    CHECK(w.app(axm, bad_tup) == pnat);
+    CHECK_FALSE(norm_called);
+    CHECK(w.app(axm, ok_tup) == w.lit_nat(42));
+    CHECK(norm_called);
+
+    // Arity mismatch returns typed poison without accessing invalid components.
+    CHECK(w.tuple(sig, {one, tt, one}) == w.poison(sig));
+    CHECK(w.error().num_errors() == ++errs);
+
+    // Lenient mode preserves tuple construction without diagnostics.
+    {
+        auto _l  = w.lenient();
+        auto len = w.tuple(sig, {tt, one});
+        CHECK(len->isa<Tuple>());
+        CHECK(w.error().num_errors() == errs);
+    }
+
+    // Elements of a type whose own type is poison infer a poisoned sigma.
+    auto T = w.mut_pi(w.type())->set(p, nat)->var();
+    auto x = w.mut_pi(w.type())->set(T, nat)->var();
+    auto y = w.mut_pi(w.type())->set(T, nat)->var();
+    CHECK(w.tuple({x, y}) == p);
+    CHECK(w.error().num_errors() == errs);
+
+    auto levels_tup = w.tuple({w.lit_level_0(), w.lit_level(1)});
+    CHECK(levels_tup->has_poison());
+    CHECK(levels_tup->arity() == two);
+    errs += 2;
+    CHECK(w.error().num_errors() == errs);
+
+    if (errs) CHECK_THROWS_AS(w.error().ack(), Error::Bail);
+}
+
 TEST_CASE("Recover: level solving and type formers") {
     Driver driver;
     World& w    = driver.world();
