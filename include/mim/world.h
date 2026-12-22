@@ -509,6 +509,7 @@ public:
     ///@{
     bool has_poison() const noexcept { return data_.poison_used; }
     static bool has_reachable_poison(Defs roots);
+    const Def* check_type_op(const Def* def);
     const Poison* poison() const noexcept {
         data_.poison_used = true;
         return data_.poison;

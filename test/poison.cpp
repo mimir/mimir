@@ -200,3 +200,20 @@ TEST_CASE("Recover: Check") {
     CHECK(Check::alpha(root1, root2));
     CHECK(root1->repr() != root2->repr());
 }
+
+TEST_CASE("Recover: declared sigma sort") {
+    Driver driver;
+    World& w    = driver.world();
+    auto fields = DefVec{w.type(), w.type_nat()};
+
+    CHECK(w.mut_sigma(w.type_pending(), 2)->set(fields)->type() == w.type<1>());
+    CHECK_THROWS_AS(w.mut_sigma(w.type(), 2)->set(fields), Error::Bail);
+
+    auto _   = w.recover();
+    auto sig = w.mut_sigma(w.type(), 2)->set(fields);
+    CHECK(sig->type() == w.poison());
+    CHECK(sig->has_poison());
+    REQUIRE(w.error().num_errors() == 1);
+    CHECK(w.error().msgs().front().str.contains("declared sort of sigma"));
+    CHECK_THROWS_AS(w.error().ack(), Error::Bail);
+}
