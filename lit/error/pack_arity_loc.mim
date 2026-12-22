@@ -4,7 +4,6 @@
 // instead of claiming the opening delimiter of the outer one.
 let p = ‹i: 4, j: 1I32; (i, j)›;
 
-// CHECK:      {{.*}}pack_arity_loc.mim:5:16-5:31: error: argument is not assignable to callee's domain
+// CHECK:      {{.*}}pack_arity_loc.mim:5:16-5:31: error: expected a shape but got a value of type `I32`
 // CHECK-NEXT: 5 | let p = ‹i: 4, j: 1I32; (i, j)›;
 // CHECK-NEXT:   |                ^^^^^^^^^^^^^^^^
-// CHECK-NEXT:   = note: expected `Nat`, got `I32`
