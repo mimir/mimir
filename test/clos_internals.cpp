@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include <doctest/doctest.h>
 
 #include <mim/driver.h>
@@ -633,4 +635,91 @@ TEST_CASE("clos.internals_atom_cached_expansion") {
     fvs = ana.free_vars(wrap);
     CHECK(fvs.size() == 1);
     CHECK(fvs.contains(q));
+}
+
+// each free var comes after those its type mentions, although the body uses them the other way around
+// lam outer (n: Nat, i: Idx n, ptr: Ptr0 «core.bitcast @ Nat i; I32», _: Nat) = ...
+// where lam body (_: Nat) = (ptr, i, n)
+TEST_CASE("clos.internals_sorted_type_order") {
+    Driver driver;
+    auto& w = driver.world();
+    ast::load_plugins(w, {"core"s, "mem"s});
+
+    auto dom = w.mut_sigma(4);
+    dom->set(0, w.type_nat());
+    dom->set(1, w.type_idx(dom->var(4, 0)));
+    dom->set(2, w.call<mem::Ptr0>(w.arr(w.call<core::bitcast>(w.type_nat(), dom->var(4, 1)), w.type_i32())));
+    dom->set(3, w.type_nat()); // never captured, which keeps the other projections from being merged into outer's var
+
+    auto outer          = w.mut_con(dom);
+    auto [n, i, ptr, _] = outer->vars<4>();
+    auto res            = w.tuple({ptr, i, n});
+    auto body           = w.mut_lam(w.type_nat(), res->type());
+    body->set(false, res);
+
+    clos::FVAnalysis ana;
+    CHECK(std::ranges::equal(ana.sorted_free_vars(body), DefVec{n, i, ptr}));
+}
+
+// clos.lowering pairs the free vars of two instances of a type by position, so only their place in the type may matter
+// lam outer (a b _: Nat) = ...
+// where T x y = Cn [Idx x, Idx y, Idx x]
+TEST_CASE("clos.internals_sorted_pairing") {
+    Driver driver;
+    auto& w = driver.world();
+
+    auto outer     = w.mut_con(w.arr(3, w.type_nat()));
+    auto [a, b, _] = outer->vars<3>();
+    auto inst      = [&](const Def* x, const Def* y) { return w.cn({w.type_idx(x), w.type_idx(y), w.type_idx(x)}); };
+    REQUIRE(a->gid() < b->gid());
+
+    clos::FVAnalysis ana;
+    CHECK(std::ranges::equal(ana.sorted_free_vars(inst(a, b)), DefVec{a, b}));
+    CHECK(std::ranges::equal(ana.sorted_free_vars(inst(b, a)), DefVec{b, a}));
+    CHECK(std::ranges::equal(ana.sorted_free_vars(inst(a, a)), DefVec{a}));
+}
+
+// an atom comes after the free vars of its type, and what it is computed from stays hidden
+// lam outer (m: M, n: Nat, x: I32) = ...
+// where (m1, ptr) = mem.alloc («n; I32», 0) m
+//       lam body (m2: M) = (m2, ptr, x)
+TEST_CASE("clos.internals_sorted_atom") {
+    Driver driver;
+    auto& w = driver.world();
+    ast::load_plugins(w, {"core"s, "mem"s});
+
+    auto mem_t     = w.call<mem::M>(0);
+    auto outer     = w.mut_con({mem_t, w.type_nat(), w.type_i32()});
+    auto [m, n, x] = outer->vars<3>();
+    auto [m1, ptr] = mem::op_alloc(w.arr(n, w.type_i32()), m)->projs<2>();
+    auto body      = w.mut_lam(mem_t, w.sigma({mem_t, ptr->type(), w.type_i32()}));
+    body->set(false, w.tuple({body->var(), ptr, x}));
+
+    clos::FVAnalysis ana{is_memop_res};
+    CHECK(std::ranges::equal(ana.sorted_free_vars(body), DefVec{n, ptr, x}));
+}
+
+// the walk enters nested mutables, stops at cycles, and yields a var once if its projections are captured separately
+// lam outer (b: I32, p: [I32, I32], _: I32) = ...
+// where lam up (x : I32) : I32 = h (in x)
+//       lam h  (z : I32) : I32 = z + p#1
+//       lam in (y : I32) : I32 = up ((y + b) + p#0)   <- cycle up -> in -> up
+TEST_CASE("clos.internals_sorted_cyclic") {
+    Driver driver;
+    auto& w = driver.world();
+    ast::load_plugin(w, "core");
+
+    auto i32       = w.type_i32();
+    auto outer     = w.mut_con({i32, w.sigma({i32, i32}), i32});
+    auto [b, p, _] = outer->vars<3>();
+    auto up        = w.mut_lam(i32, i32);
+    auto h         = w.mut_lam(i32, i32);
+    auto in        = w.mut_lam(i32, i32);
+    auto add       = [&](const Def* x, const Def* y) { return w.call(core::wrap::add, core::Mode::none, Defs{x, y}); };
+    h->set(false, add(h->var(), p->proj(2, 1)));
+    in->set(false, w.app(up, add(add(in->var(), b), p->proj(2, 0))));
+    up->set(false, w.app(h, w.app(in, up->var())));
+
+    clos::FVAnalysis ana;
+    CHECK(std::ranges::equal(ana.sorted_free_vars(up), DefVec{p, b}));
 }
