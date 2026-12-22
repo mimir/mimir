@@ -50,6 +50,7 @@
 /// | 7  | No polymorphic closures (everything lives in `*`)          | `hoist_up` checks    | ✓          | ✓                 | ✓              |
 /// | 8  | Externals are not used as first-class values               | not checked          | ✓          |                   | ✓              |
 /// | 9  | The `clos` annotations come only from `clos.hoist_up`      | phase order          |            | ✓                 | ✓              |
+/// | 10 | No function returns a block                                | not checked          | ✓          |                   | ✓              |
 ///
 /// 1. **The program is in CPS.**
 ///    Every function is a continuation (`Cn`), and a returning function takes its return continuation as its last parameter.
@@ -91,6 +92,15 @@
 ///    - `absclos_to_sjlj` expects every `clos.anno.absclos` to wrap a procedure applied to its environment and every `clos.anno.captured_ret` to be a top-level slot of such an environment.
 ///      `hoist_up` guarantees the latter by splitting a captured variable of a returning lam into its components.
 ///    - `absclos_elim` rejects every annotation other than `clos.anno.absclos`, so `absclos_to_sjlj` must have run before it.
+/// 10. **No function returns a block.**
+///     A return continuation must not receive a `Cn` that never returns as its last argument, as in `return: Cn [mem.M 0, Cn [mem.M 0]]`.
+///     This is also the type of a function without a result, so mim::Pi::isa_returning takes `return` for an ordinary parameter and the function for one that never returns.
+///     - `hoist_up` does not classify the last argument of a call to such a function as a return continuation.
+///     - `absclos_elim` turns the `return` of such a function into a closure.
+///
+///     @warning This is not checked, because a callback without a result has the same type and is fine.
+///
+///     Return a function without a result instead: `return: Cn [mem.M 0, Cn [mem.M 0, Cn [mem.M 0]]]`.
 ///
 /// ## Dependencies
 ///
