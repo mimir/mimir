@@ -274,6 +274,8 @@ Scheduling:
 - A closed instruction below a shared non-instruction Def (a tuple, an `mach.addr`) is rematerialized once per continuation only, and a copy can end up unused on the chain.
 - Recomputing the flags keeps the operands of a `cmp`/`test` live up to its last reader.
   Only an `add` has a flag-preserving twin (`add3`); any other instruction that clobbers live flags forces a recomputation.
+- The memory forms (`rm`, `rrm`, `rm1`, `mr`) sit on the chain without `mach.flagged`, so `Constraint::clobbers_flags` alone says that they clobber the flags: where live flags cross one, the spiller recomputes their setter, and no twin, nor APX's NF, can keep them.
+  None does over lit at default `k` or `k = 3` (2026-12-22); wrapping them needs a `flagged` of an instruction that yields `[M, C]`.
 - In a target `t_k` of a dispatch `(t_0, …, t_n)#c`, `c` is `k`, but nothing propagates that, so a `select` on `c` that several targets share is placed before the branch as a `cmovcc`.
   On a loop index this makes the next load's address depend on the loaded data (`lit/regex/match_mail.mim` ran 2.2× slower); `dfa2matcher` now jumps through a per-edge `take` continuation, but the general fix is open.
 - `mem.add_mem` places a memory operation with `Scheduler::late`, so sibling continuations share it; a closed one (a placeholder memory and constant operands) has no registered uses and still goes to its first user only.
@@ -491,6 +493,23 @@ A C function, an external or bodyless `Cn` with a memory token, only loses the o
 4. Done: 256 and 512 bits for the operations of step 2 and the lanes of step 1, VEX for scalars and 128 bits, untied VEX, and `vzeroupper` (`lit/x86/emit_avx.mim`).
 5. Done: `mach.Pred` from comparisons, split or in one register, their logic, `vec.select` as `blendv` or `andps`/`andnps`/`orps`, their propagation through block parameters, direct conversions between widths, conversions through `Bool` lanes and memory as bytes, and `vec.bits`/`vec.unbits` and scans by `movmskps` (`lit/x86/emit_pred.mim`, `lit/x86/emit_pred_conv.mim`).
 6. Done: AVX-512 `vec.mzip`, comparisons into `Mask` registers at 128, 256, and 512 bits, `vblendmps`, masked arithmetic, masked loads and stores (`lit/x86/emit_mask.mim`, `lit/x86/emit_mask_mem.mim`).
+
+## Plan: APX
+
+APX (Intel's Advanced Performance Extensions) adds 16 general-purpose registers, a form without a tie (NDD) and one that leaves the flags alone (NF) for most ALU instructions, conditional compares, and `setcc` that zeroes its register; none of this needs new axioms, as each is an encoding of one that exists or a rule.
+Each step below stands on its own once the catalog has the opcodes:
+
+1. Catalog: `scripts/td2cpp.py` drops every EVEX opcode without an AVX-512 predicate, which are the promoted APX forms (LLVM's `ADD32rr_ND`, `ADD32rr_NF`, `ADD32rr_NF_ND`, `CCMP32rr`, …), and admits no APX feature; an `arch` with APX needs costs from `llvm-mca`, and native lit legs need hardware or an emulator, like `arm` under QEMU.
+2. Registers: `r16`–`r31` raise `num_regs` of `Gpr` to 32, so the register of `mach.in` becomes an `I5` (*Register Assignment*); they are caller-saved, and a legacy instruction reaches them by REX2.
+3. NF: the `flagged` wrapper is the clobber of a `sched` (*Plan: flags* in `../mach/AGENTS.md`, step 7.1), so keeping the flags across an instruction means dropping its wrapper, where `Target::keep_flags` now takes a twin (`add3`).
+   First, `Target::constraint` must decide `clobbers_flags` of a `sched` by the wrapper alone; today an unwrapped `sched` of a clobbering instruction counts as clobbering by `keeps_flags`.
+   Then `keep_flags` drops the wrapper where the instruction has an NF opcode, before it tries an `untie` twin, and the emitter prints that opcode for an unwrapped `sched` whose instruction clobbers the flags otherwise.
+   The EVEX prefix costs bytes, so isel keeps picking the legacy form, and the spiller takes NF only where flags stay live; the memory forms stay unwrapped (see *Known gaps*, *Scheduling*).
+4. NDD: unlike VEX, which `Target::untied` takes everywhere, an NDD form is longer than the legacy one, so it is a twin where a tie would copy, in `facts.untie` (`mach.untie.live`), as `add3` is for `add`; isel's copy charge (`Rewrite::tie`) does not see it, like `add3` today.
+5. CCMP/CTEST read flags and define them, so `cmp; ccmp` is a rule over `core.bit2.and`/`or` of comparisons whose `ccmp` reads `cmp`'s flags.
+   `mach.short_circuit` splits exactly such branches before isel, so it must ask the Target whether it has conditional compares.
+   AArch64 has `ccmp`/`ccmn` since v8 and the `arm` backend uses neither, so the rule shape can be tried there first.
+6. `SETcc.zu` makes the `movzbl` after a `setcc` unnecessary; a rule.
 
 ## Instruction Selection with PBQP
 

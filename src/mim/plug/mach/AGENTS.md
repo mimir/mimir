@@ -173,7 +173,8 @@ Each step below stands on its own:
    Revisit when a program spills a `Gpr` that only a recomputed setter keeps live.
 7. Done but `adc` chains: an instruction that clobbers the flags defines them, as `sched (flagged f) m x`, so a clobber is a dead `Flags` def that liveness, spilling, and coloring handle like any other.
    The axioms and isel keep their types; a rule that reads the flags of an instruction writes `mach.flagged` itself, which the wrapping of `mach.schedule` hash-conses with.
-   1. Done: `mach.schedule` wraps every instruction with `Constraint::clobbers_flags` but a setter, so the flag only remains for x86's memory forms, calls, and what later phases insert.
+   1. Done: `mach.schedule` wraps every instruction with `Constraint::clobbers_flags` but a setter, also a `sched` that isel built (x86's `div`) or that an earlier `mach.schedule` wrapped, so the flag only remains for x86's memory forms, calls, and what later phases insert.
+      The memory forms stay unwrapped, a gap that lit does not hit yet (see *Known gaps* in `../x86/AGENTS.md`).
       `Target::sched_insn`/`sched_res`/`result` see through `flagged`; a twin keeps it only if it clobbers the flags too, so `mach.constrain` and spilling map the old `sched_res` (`Target::reroot`), and remat keeps the wrapper.
       `mach::Emitter` counts flags that nothing reads as clobbered, so x86 still zeroes by `xorl` after them; the assembly of all lit/extra `.mim` stayed byte-identical up to labels, and MaxLive of `Flags` counts the dead def.
    2. Done: the coloring checker verifies that no two flags values and no flags value and a clobber (`Constraint::clobbers_flags`, a call) overlap, and `mach::Emitter` asks `Liveness` instead of tracking the flags (`flags_live`).

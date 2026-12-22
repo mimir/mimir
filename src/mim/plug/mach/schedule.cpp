@@ -274,9 +274,15 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
     for (auto old_def : order) {
         auto app = old_def->as<App>();
         if (Axm::isa<mach::sched>(app)) {
-            auto res = w.call<mach::sched>(rewrite(Target::sched_insn(app)), m, args(app));
+            auto f = rewrite(Target::sched_insn(app));
+            if (Target::is_flagged(app)
+                || (target_.constraint(app).clobbers_flags && target_.cls(Target::sched_res(app)) != Target::Flags))
+                f = w.call<mach::flagged>(f);
+            auto res = w.call<mach::sched>(f, m, args(app))->as<App>();
             m        = res->proj(2, 0);
-            map(old_def, res);
+            map(old_def, Target::is_flagged(app) == Target::is_flagged(res)
+                             ? res
+                             : w.tuple({res->proj(2, 0), Target::sched_res(res)}));
         } else if (target_.prev_mem(app)) {
             auto old_arg = app->arg();
             auto k       = old_arg->num_projs();
