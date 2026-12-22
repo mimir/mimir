@@ -1,0 +1,10 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s
+
+let a = ‹2, 3; 42›;
+let i: [Idx 2, Idx 3] = 42;
+let b = a#i ← tt;
+
+// CHECK: error: value bound to `i` is not assignable to its annotated type
+// CHECK: error: value is not assignable to element type
+// CHECK: expected `Nat`, got `Bool`
+// CHECK: 2 error(s) encountered

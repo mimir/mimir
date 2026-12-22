@@ -1,0 +1,8 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s --implicit-check-not='error:'
+
+extern lam bad_paren (n: Nat, i: «n; Idx 2») @ff: Nat = Level#(i);
+extern lam bad_name (n: Nat, i: «n; Idx 2») @ff: Nat = Level#i;
+extern lam good () @ff: Nat = 1;
+
+// CHECK: error: `Level` has no type and hence no elements to extract
+// CHECK: error: `Level` has no type and hence no elements to extract

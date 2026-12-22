@@ -203,6 +203,7 @@ private:
  */
 
 void File::emit(AST& ast) const {
+    auto _ = ast.world().recover();
     struct Prune {
         World& world;
         ~Prune() { world.prune_exports(); }

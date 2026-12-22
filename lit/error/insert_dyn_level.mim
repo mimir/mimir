@@ -1,0 +1,7 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s --implicit-check-not='error:'
+
+extern lam f (t: [Nat, *], i: Idx 2) @ff = t#i ← 7;
+extern lam dep (t: [T: *, T], i: Idx 2) @ff = t#i ← 7;
+
+// CHECK: error: cannot insert dynamically into `[Nat, *]`: its components live on different type levels
+// CHECK: error: cannot insert dynamically into {{.*}}: its components live on different type levels

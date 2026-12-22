@@ -1,0 +1,23 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s --implicit-check-not='error:'
+
+let S1 = [x: Nat, y: Nat];
+let S2 = [y: Nat, x: Nat];
+lam ambig_field (t: [x: Nat, y: Nat]): Nat = t#x;
+// CHECK: error: field `x` is ambiguous in `«2; Nat»`
+
+let V1 = | A: Nat | B: Nat;
+let V2 = | B: Nat | A: Nat;
+let ambig_ctor = V1#A;
+// CHECK: error: constructor `A` is ambiguous in variant
+lam ambig_match (x: V1): Nat = match x with | A a => a | B b => b;
+// CHECK: error: constructor `A` is ambiguous in variant
+// CHECK: error: constructor `B` is ambiguous in variant
+
+nom BadNom = 1 2;
+// CHECK: error: callee is not of function type
+let bad_nom_use = BadNom#0;
+
+// Separate modules bypass Bind redeclaration to hit Externals::externalize.
+mod m1 extern lam dup () = (); end
+mod m2 extern lam dup () = (); end
+// CHECK: error: external function `dup` is already defined

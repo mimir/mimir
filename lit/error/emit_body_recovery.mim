@@ -1,0 +1,36 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s --implicit-check-not='error:'
+
+lam bad_match (u: Nat): Nat = match u with | x => (let m: Bool = 7; x);
+// CHECK: error: scrutinee of a match expression must be of variant type
+// CHECK: error: value bound to `m` is not assignable to its annotated type
+
+let bad_seq = ‹tt; let s: Bool = 9; 0›;
+// CHECK: error: value bound to `s` is not assignable to its annotated type
+// CHECK: error: expected a shape but got a value of type `Bool`
+
+let bad_named_seq = ‹i: tt; let ns: Bool = 9; 0›;
+// CHECK: error: expected a shape but got a value of type `Bool`
+// CHECK: error: value bound to `ns` is not assignable to its annotated type
+
+let bad_callee = 1 2;
+// CHECK: error: callee is not of function type
+con bad_ret () = ret x = bad_callee $ (); let r: Bool = 11; bad_ret ();
+// CHECK: error: value bound to `r` is not assignable to its annotated type
+
+let n: Nat = tt;
+let partial = ‹i: (3, n);
+    let first: Nat = i#0_2;
+    let second: Nat = i#1_2;
+    0
+›;
+// CHECK: error: value bound to `n` is not assignable to its annotated type
+
+let wrong_axis = partial#0_4;
+
+let repeated = ‹n; 42›;
+let wrong_element: Bool = repeated#0_2;
+
+let T: * = 42;
+lam read (a: «2; T»): Nat = let ok = a#0_2; a#0_4;
+// CHECK: error: value bound to `T` is not assignable to its annotated type
+// CHECK: error: index does not fit within arity `2`
