@@ -27,13 +27,6 @@ const App* root(const Def* value) {
     return value->isa<App>();
 }
 
-/// @p value with its instruction @p old_app replaced by @p new_app.
-const Def* reroot(const Def* value, const Def* old_app, const Def* new_app) {
-    if (value == old_app) return new_app;
-    auto ex = value->as<Extract>();
-    return value->world().extract(reroot(ex->tuple(), old_app, new_app), ex->index());
-}
-
 /// A closed instruction and the flags are recomputed instead of reloaded.
 bool is_remat(const Def* value) {
     if (auto app = root(value); app && Axm::isa<sched>(app))
@@ -419,15 +412,14 @@ void Spiller::walk(size_t b) {
         auto c = target_.constraint(insn);
         // Fixed operands, results, and clobbers of an instruction are general-purpose registers.
         if (cls_ != Liveness::Gpr) c.fixed.clear(), c.clobbers.clear();
-        auto clobbers = c.clobbers.size() + (cls_ == Liveness::Flags && c.clobbers_flags);
-        auto flagged  = cls_ == Liveness::Flags && Axm::isa<mach::sched>(insn) && Target::is_flagged(insn);
-        auto twin     = static_cast<const App*>(nullptr);
-        if ((clobbers != 0 || flagged) && cls_ == Liveness::Flags
-            && std::ranges::any_of(w, [&](const Def* v) { return next_use(b, v, i + 1) != Inf; })
-            && !(flagged && next_use(b, Target::sched_flags(insn), i + 1) != Inf))
+        auto clobbers   = c.clobbers.size() + (cls_ == Liveness::Flags && c.clobbers_flags);
+        auto flagged    = Axm::isa<mach::sched>(insn) && Target::is_flagged(insn);
+        auto live       = [&](const Def* v) { return next_use(b, v, i + 1) != Inf; };
+        const App* twin = nullptr;
+        if (cls_ == Liveness::Flags && (clobbers != 0 || flagged) && std::ranges::any_of(w, live)
+            && !(flagged && live(Target::sched_flags(insn))))
             if ((twin = target_.keep_flags(insn))) twins_[insn] = twin, clobbers = 0;
         if (c.tied && !member(c.ops[*c.tied])) c.tied.reset();
-        auto live = [&](const Def* v) { return next_use(b, v, i + 1) != Inf; };
         // An instruction reads the flags before it clobbers them (`adc`), so flags that die at it make room.
         if (clobbers != 0 && cls_ == Liveness::Flags && std::ranges::any_of(us, [&](const Def* v) { return !live(v); }))
             clobbers = 0;
@@ -667,9 +659,9 @@ void Spiller::build(size_t b) {
                 if (!setter)
                     v->blame("{} backend: no instruction recomputes the flags of `{}`", target_.name(), app).bail();
                 cur[v] = sched(setter, subst(cur).rewrite(app->arg()));
-            } else if (auto app = remat(v)) {
+            } else if (app) {
                 auto res = sched(Target::sched_arg(app), subst(cur).rewrite(app->arg()));
-                cur[v]   = is_remat(v) ? reroot(v, app->proj(2, 1), res) : res;
+                cur[v]   = is_remat(v) ? Target::reroot(v, app->proj(2, 1), res) : res;
             } else {
                 cur[v] = sched(Target::reload(v->type()), slot(v));
             }
@@ -688,8 +680,7 @@ void Spiller::build(size_t b) {
         m_        = target_.is_mem(new_app) ? new_app : new_app->proj(2, 0);
         cur[insn] = new_app;
         for (auto d : live_.defs(insn)) {
-            auto nd
-                = Axm::isa<mach::sched>(insn) ? Target::reroot(d, insn, new_app->as<App>()) : reroot(d, insn, new_app);
+            auto nd = Target::reroot(d, insn, new_app);
             if (!nd) continue;
             cur[d] = nd;
             if (spill_.contains(d)) stack_[d] = spill(cur[d]);

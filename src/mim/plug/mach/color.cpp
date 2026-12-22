@@ -420,10 +420,9 @@ void Checker::flags() {
                      std::format("`{}` lives across a clobber of the flags", live_.sorted(alive).front()));
             gen(block.uses[i]);
         }
-        if (auto k = call_cont(live_, fun_, block))
+        if (auto k = call_cont(live_, fun_, block); k && clobbered(target_, callee_conv(convs_, block), cls_, 0))
             for (auto v : k->live_in)
-                if (is_value(v) && clobbered(target_, callee_conv(convs_, block), cls_, 0))
-                    fail(block.lam, std::format("`{}` lives across a call that clobbers the flags", v));
+                if (is_value(v)) fail(block.lam, std::format("`{}` lives across a call that clobbers the flags", v));
     }
 }
 

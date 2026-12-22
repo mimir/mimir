@@ -274,15 +274,13 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
     for (auto old_def : order) {
         auto app = old_def->as<App>();
         if (Axm::isa<mach::sched>(app)) {
-            auto f = rewrite(Target::sched_insn(app));
-            if (Target::is_flagged(app)
-                || (target_.constraint(app).clobbers_flags && target_.cls(Target::sched_res(app)) != Target::Flags))
-                f = w.call<mach::flagged>(f);
+            auto f       = rewrite(Target::sched_insn(app));
+            auto flagged = Target::is_flagged(app);
+            auto wrap    = flagged || clobbers(app, Target::sched_res(app));
+            if (wrap) f = w.call<mach::flagged>(f);
             auto res = w.call<mach::sched>(f, m, args(app))->as<App>();
             m        = res->proj(2, 0);
-            map(old_def, Target::is_flagged(app) == Target::is_flagged(res)
-                             ? res
-                             : w.tuple({res->proj(2, 0), Target::sched_res(res)}));
+            map(old_def, flagged == wrap ? res : w.tuple({res->proj(2, 0), Target::sched_res(res)}));
         } else if (target_.prev_mem(app)) {
             auto old_arg = app->arg();
             auto k       = old_arg->num_projs();
@@ -305,8 +303,7 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
             map(app->proj(2, 1), res->proj(2, 1));
         } else {
             auto f = rewrite(app->callee());
-            if (target_.constraint(app).clobbers_flags && target_.cls(app) != Target::Flags)
-                f = w.call<mach::flagged>(f);
+            if (clobbers(app, app)) f = w.call<mach::flagged>(f);
             auto res = w.call<mach::sched>(f, m, args(app))->as<App>();
             m        = res->proj(2, 0);
             map(old_def, Target::sched_res(res));

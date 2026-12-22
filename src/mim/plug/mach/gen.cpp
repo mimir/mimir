@@ -318,8 +318,8 @@ Ty Table::type(const Rule* rule) const {
 
 u32 Table::cost(const Def* def, size_t arch, const DefSet& imms, DefSet& done) const {
     if (def->isa_mut() || !done.emplace(def).second) return 0;
-    if (auto app = def->isa<App>(); app && Axm::isa<mach::flagged, 1>(app->callee()))
-        return cost(def->world().app(app->callee()->as<App>()->arg(), app->arg()), arch, imms, done);
+    if (auto fl = Target::isa_flagged(def))
+        return cost(def->world().app(fl->callee()->as<App>()->arg(), fl->arg()), arch, imms, done);
     u32 n = 0;
     if (auto [axm, curry, _] = Axm::get(def); axm && curry == 0 && axm->plugin() == gen_.backend_id()) {
         auto insn = def->as<App>();

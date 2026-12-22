@@ -84,11 +84,12 @@ private:
     bool sets_flags(const Def* def) const {
         return is_insn(def) && (target_.cls(def) == Target::Flags || isa_flagged(def));
     }
-    /// The `flagged f x` that a rule writes to read the flags of `f x`; it is placed as `f x` itself or as the setter
-    /// that Target::flags_setter yields.
-    static const App* isa_flagged(const Def* def) {
-        auto app = def->isa<App>();
-        return app && Axm::isa<flagged, 1>(app->callee()) ? app : nullptr;
+    /// A `flagged f x` (Target::isa_flagged) is placed as `f x` itself or as the setter that Target::flags_setter
+    /// yields.
+    static const App* isa_flagged(const Def* def) { return Target::isa_flagged(def); }
+    /// Wrap @p app, which yields @p res, into `flagged`?
+    bool clobbers(const App* app, const Def* res) const {
+        return target_.cls(res) != Target::Flags && target_.constraint(app).clobbers_flags;
     }
     /// The `f x` of @p flagged that the program computes in @p curr, where its flags are those of @p flagged.
     const App* fuse(Lam* curr, const App* flagged);

@@ -657,13 +657,20 @@ public:
     static const Def* sched_arg(const App* app) { return app->callee()->as<App>()->callee()->as<App>()->arg(); }
     /// Is @p app a `sched (flagged f) m x`?
     static bool is_flagged(const App* app) { return Axm::isa<flagged, 1>(sched_arg(app)); }
-    /// @p value, a result of the `sched` @p old_insn or a projection thereof, as the one of @p new_insn, which may
-    /// differ in whether it is `flagged`; none for the `Flags` that @p new_insn no longer defines.
-    static const Def* reroot(const Def* value, const App* old_insn, const App* new_insn) {
+    /// The `flagged f x` that a rule writes to read the flags of `f x`, if @p def is one.
+    static const App* isa_flagged(const Def* def) {
+        auto app = def->isa<App>();
+        return app && Axm::isa<flagged, 1>(app->callee()) ? app : nullptr;
+    }
+    /// @p value, a result of @p old_insn or a projection thereof, as the one of @p new_insn.
+    /// A `sched` may differ in whether it is `flagged`; none for the `Flags` that @p new_insn no longer defines.
+    static const Def* reroot(const Def* value, const Def* old_insn, const Def* new_insn) {
         if (value == old_insn) return new_insn;
-        if (value == sched_res(old_insn)) return sched_res(new_insn);
-        if (is_flagged(old_insn) && value == sched_flags(old_insn))
-            return is_flagged(new_insn) ? sched_flags(new_insn) : nullptr;
+        if (auto old = old_insn->isa<App>(); old && Axm::isa<sched>(old)) {
+            auto nu = new_insn->as<App>();
+            if (value == sched_res(old)) return sched_res(nu);
+            if (is_flagged(old) && value == sched_flags(old)) return is_flagged(nu) ? sched_flags(nu) : nullptr;
+        }
         auto ex  = value->as<Extract>();
         auto tup = reroot(ex->tuple(), old_insn, new_insn);
         return value->world().extract(tup, ex->index());
