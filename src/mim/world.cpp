@@ -121,6 +121,19 @@ bool World::has_reachable_poison(Defs roots) {
     return false;
 }
 
+const Def* World::check_type_op(const Def* def) {
+    def = def->zonk();
+    if (!def->type() && def->isa<Type>()) return def;
+    if (auto kind = def->unfold_type()) {
+        kind = kind->zonk();
+        if (kind->isa<Type>() || kind->isa<Poison>()) return def;
+        if (auto hole = Hole::isa_unset(kind)) {
+            if (is_frozen() || Check::alpha(hole, type(mut_hole_level()))) return def;
+        }
+    }
+    return fail(def->blame("`{}` is not a type", def));
+}
+
 void World::Externals::externalize(Def* def) {
     assert(!def->is_external());
     assert(def->is_closed());

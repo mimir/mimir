@@ -591,8 +591,10 @@ const Def* Pi::infer(const Def* dom, const Def* codom) {
 const Def* Rho::infer(const Def* dom, const Def* codom) { return Pi::infer(dom, codom); }
 
 const Def* Rule::check_guard(const Def* guard) {
-    if (auto res = Check::coerce(guard->world().type_bool(), guard)) return res;
-    guard->blame("guard of a rewrite rule is of type `{}` but must be of type `Bool`", type_of(guard)).bail();
+    auto& w = guard->world();
+    if (auto res = Check::coerce(w.type_bool(), guard)) return res;
+    return w.fail(guard->blame("guard of a rewrite rule is of type `{}` but must be of type `Bool`", type_of(guard)),
+                  w.type_bool());
 }
 
 /*
@@ -605,16 +607,16 @@ const Def* check_rule(const Rule* rule, size_t i, const Def* def) {
     if (i == 0) return def;
     if (i == 1) {
         if (auto lhs = Check::coerce(rule->dom(), def)) return lhs;
-        def->blame("left-hand side of a rewrite rule is not assignable to its domain")
-            .n("expected `{}`, got `{}`", rule->dom(), type_of(def))
-            .bail();
+        return rule->world().fail(def->blame("left-hand side of a rewrite rule is not assignable to its domain")
+                                      .n("expected `{}`, got `{}`", rule->dom(), type_of(def)),
+                                  rule->dom());
     }
     if (i == 2) return Rule::check_guard(def);
     assert(i == 3);
     if (auto rhs = Check::coerce(rule->codom(), def)) return rhs;
-    def->blame("right-hand side of a rewrite rule is not assignable to its codomain")
-        .n("expected `{}`, got `{}`", rule->codom(), type_of(def))
-        .bail();
+    return rule->world().fail(def->blame("right-hand side of a rewrite rule is not assignable to its codomain")
+                                  .n("expected `{}`, got `{}`", rule->codom(), type_of(def)),
+                              rule->codom());
 }
 
 } // namespace
@@ -622,11 +624,20 @@ const Def* check_rule(const Rule* rule, size_t i, const Def* def) {
 const Def* Def::check(size_t i, const Def* def) {
     if (auto rule = isa<Rule>()) return check_rule(rule, i, def);
     auto lam = isa<Lam>();
-    if (!lam) return def; // TODO Pi/Sigma/Arr/Rho accept any op for now
+    if (!lam) {
+        switch (mut_node()) {
+            case MutNode::Pi:
+            case MutNode::Rho:
+            case MutNode::Sigma:
+            case MutNode::Variant: return world().check_type_op(def);
+            default: return def;
+        }
+    }
 
     if (i == 0) {
         if (auto filter = Check::coerce(world().type_bool(), def)) return filter;
-        def->blame("filter of a lambda is of type `{}` but must be of type `Bool`", type_of(def)).bail();
+        return world().fail(def->blame("filter of a lambda is of type `{}` but must be of type `Bool`", type_of(def)),
+                            world().type_bool());
     }
     assert(i == 1);
     // The body sees the Lam's own Var where its Pi::codom sees the Pi's.
@@ -635,7 +646,7 @@ const Def* Def::check(size_t i, const Def* def) {
     auto& err = def->blame("function body is not assignable to its declared codomain")
                     .n("expected `{}`, got `{}`", codom, type_of(def));
     if (codom->isa_mut() || codom->isa<Var>()) err.n(codom->loc(), "codomain `{}` declared here", codom);
-    err.bail();
+    return world().fail(err, codom);
 }
 
 const Def* Def::check() {
@@ -647,32 +658,33 @@ const Def* Def::check() {
             auto pi = as<Pi>();
             auto t  = Pi::infer(pi->dom(), pi->codom());
             if (!pending && !Check::alpha(t, type()))
-                type()->blame("declared sort of function type does not match inferred sort `{}`", t).bail();
+                return w.fail(type()->blame("declared sort of function type does not match inferred sort `{}`", t));
             return t;
         }
         case MutNode::Arr: {
             auto t = as<Arr>()->body()->unfold_type();
+            if (!t) return w.fail(as<Arr>()->body()->blame("`Level` has no type and cannot be an array body"));
             if (!pending && !Check::alpha(t, type()))
-                type()->blame("declared sort of array does not match inferred sort `{}`", t).bail();
+                return w.fail(type()->blame("declared sort of array does not match inferred sort `{}`", t));
             return t;
         }
         case MutNode::Sigma: {
             auto t = Sigma::infer(w, ops());
             if (!pending && !Check::alpha(t, type()))
-                type()->blame("declared sort of sigma does not match inferred sort `{}`", t).bail();
+                return w.fail(type()->blame("declared sort of sigma does not match inferred sort `{}`", t));
             return t;
         }
         case MutNode::Variant: {
             auto t = Variant::infer(w, ops());
             if (!Check::alpha(t, type()))
-                type()->blame("declared sort of variant does not match inferred sort `{}`", t).bail();
+                return w.fail(type()->blame("declared sort of variant does not match inferred sort `{}`", t));
             return t;
         }
         case MutNode::Rho: {
             auto rho = as<Rho>();
             auto t   = Rho::infer(rho->dom(), rho->codom());
             if (!pending && !Check::alpha(t, type()))
-                type()->blame("declared sort of rule type does not match inferred sort `{}`", t).bail();
+                return w.fail(type()->blame("declared sort of rule type does not match inferred sort `{}`", t));
             return t;
         }
         // A Lam's and a Rule's ops are checked one by one in Def::check(size_t, const Def*).
