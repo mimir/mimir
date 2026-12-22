@@ -298,7 +298,7 @@ void File::compile(AST& ast) const {
     bind(ast);
     ast.error().ack();
     emit(ast);
-    ast.error().report();
+    ast.error().ack();
 }
 
 AST load_plugins(World& world, fe::View<std::string> plugins) {

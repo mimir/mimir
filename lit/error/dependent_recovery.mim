@@ -1,0 +1,16 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s
+
+plugin core;
+
+lam f (n: Nat): [Bool, Idx n] = (tt, core.idx 0 n 42);
+let x = f ff;
+let a: Nat = x#0_2;
+let b: Nat = x#1_2;
+let c: Idx 3 = x#1_2;
+
+// CHECK: error: argument is not assignable to callee's domain
+// CHECK: error: value bound to `a` is not assignable to its annotated type
+// CHECK: expected `Nat`, got `Bool`
+// CHECK: error: value bound to `b` is not assignable to its annotated type
+// CHECK: expected `Nat`, got `Idx <error>`
+// CHECK: 3 error(s) encountered

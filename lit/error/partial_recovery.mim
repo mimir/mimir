@@ -1,0 +1,69 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s --implicit-check-not='error:'
+
+let pair = (42, Level);
+let field: Bool = pair#0_2;
+// CHECK: error: `Level` has no type and cannot be a tuple element
+// CHECK: error: value bound to `field`
+// CHECK: expected `Bool`, got `Nat`
+
+let (a, b, c) = (42, tt);
+let first: Bool = a;
+let second: Nat = b;
+let unknown: Nat = c;
+// CHECK: error: pattern has 3 components
+// CHECK: error: value bound to `first`
+// CHECK: error: value bound to `second`
+
+let n: Nat = tt;
+let unwrapped: Bool = #‹n›;
+let xs = ‹i: n; let bad: Nat = i; 42›;
+lam read (i: Idx n): Bool = ‹3; 42›#i;
+lam write (i: Idx n) = ‹3; 42›#i ← tt;
+// CHECK: error: value bound to `n`
+// CHECK: error: value bound to `unwrapped`
+
+let V = | A: Nat | B: Bool;
+lam f (v: V): Nat = match v with | A (x: Bool) => (let inside: Bool = 1; 42) | B y => 0;
+// CHECK: error: pattern of type `Bool`
+// CHECK: error: value bound to `inside`
+
+let missing: Bool = match V#A 3 with | A x => 0;
+// CHECK: error: match expression has no arm for `B`
+// CHECK: error: value bound to `missing`
+
+let invalid: Bool = match 1 with | x => 0;
+// CHECK: error: scrutinee of a match expression must be of variant type
+// CHECK: error: value bound to `invalid`
+
+rule broken (k: Nat): k when 1 => tt;
+let result: Nat = broken ▷ 0;
+// CHECK: error: guard of a rewrite rule
+// CHECK: error: value bound to `result`
+// CHECK: expected `Nat`, got `Bool`
+
+let bad: Bool = match V#A 1 with
+    | C x => (let inner: Bool = 0; 1)
+    | B y => (let other: Nat = y; 2);
+// CHECK: error: variant {{.*}} has no constructor `C`
+// CHECK: error: value bound to `inner`
+// CHECK: error: value bound to `other`
+// CHECK: error: value bound to `bad`
+
+let extent = 1 2;
+let grid = ‹(3, extent); 1›;
+let bad_axis = grid#0_4;
+let bad_elem: Bool = grid#(0_3, 0_2);
+// CHECK: error: callee is not of function type
+
+let update = (1, 2)#0_3 ← 42;
+// CHECK: error: index does not fit within arity `2`
+
+let unknown_pair = (1 2, 3 4);
+let bad_pair: Nat = unknown_pair;
+let bad_proj = unknown_pair#0_3;
+lam dyn_proj (i: Idx 2) = unknown_pair#i;
+// CHECK: error: callee is not of function type
+// CHECK: error: callee is not of function type
+// CHECK: error: value bound to `bad_pair`
+// CHECK: expected `Nat`, got `[<error>, <error>]`
+// CHECK: error: index does not fit within arity `2`

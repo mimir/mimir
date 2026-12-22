@@ -203,6 +203,7 @@ private:
  */
 
 void File::emit(AST& ast) const {
+    auto _       = ast.world().recover();
     auto emitter = Emitter(ast);
     emit(emitter);
 }

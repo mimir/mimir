@@ -1,0 +1,12 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s --implicit-check-not='error:'
+
+extern lam f (t: [Nat, *], i: Idx 2) @ff = t#i ← 7;
+extern lam dep (t: [T: *, T], i: Idx 2) @ff = t#i ← 7;
+extern lam valid (t: [Nat, Bool], i: Idx 2, v: (Nat, Bool)#i) @ff = t#i ← v;
+extern lam arrays (t: [«2; Nat», «3; Nat»], i: Idx 2) @ff = t#i ← t#i;
+extern lam invalid (t: [Nat, Bool], i: Idx 2) @ff = t#i ← (7, tt);
+
+// CHECK: error: cannot insert dynamically into `[Nat, *]`: its components live on different type levels
+// CHECK: error: cannot insert dynamically into {{.*}}: its components live on different type levels
+// CHECK: error: value is not assignable to element type
+// CHECK: expected `(Nat, Bool)#i`, got `[Nat, Bool]`

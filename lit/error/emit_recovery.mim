@@ -1,0 +1,41 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s --implicit-check-not='error:'
+
+plugin core;
+
+let bad_let: Bool = 5;
+// CHECK: error: value bound to `bad_let` is not assignable to its annotated type
+
+lam takes_nat (x: Nat): Nat = x;
+let bad_call = takes_nat tt;
+// CHECK: error: argument is not assignable to callee's domain
+
+extern lam bad_codom (x: I32): Nat = x;
+// CHECK: error: function body is not assignable to its declared codomain
+
+let bad_callee = 1 2;
+// CHECK: error: callee is not of function type
+
+let hole_ok = (lm (x: ?) = x) bad_callee;
+let pe_skip = takes_nat bad_callee;
+let norm_skip = core.wrap.add 0 (bad_callee, 1I32);
+let (pa, pb) = bad_callee;
+let bad_prefix = #bad_callee;
+extern let bad_ext = bad_callee;
+
+let bad_tup: [Nat, Bool] = 5;
+// CHECK: error: value bound to `bad_tup` is not assignable to its annotated type
+let bad_tup_proj: Bool = bad_tup#0_2;
+// CHECK: error: value bound to `bad_tup_proj` is not assignable to its annotated type
+
+let bad_anon_pack = ‹2; Level›;
+// CHECK: error: `Level` has no type and cannot be a pack body
+let bad_anon_arr = «2; Level»;
+// CHECK: error: `Level` has no type and cannot be an array body
+
+let bad_annot: bad_let = 42;
+// CHECK: error: value bound to `bad_annot` is not assignable to its annotated type
+
+let BadTy: * = 5;
+// CHECK: error: value bound to `BadTy` is not assignable to its annotated type
+let ok_ty_poison: BadTy = 42;
+lam ok_ty_lam (x: BadTy): Nat = x;

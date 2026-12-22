@@ -1,0 +1,11 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s --implicit-check-not='error:'
+
+let x = ⊥:(Nat, Bool);
+let y = x#0_2 ← 7;
+let z = y#0_2;
+// CHECK: error: cannot insert into a value of type `(Nat, Bool)`
+
+let n: Nat = tt;
+let t = ⊥:(Idx n, Bool);
+let result: Nat = t#0_2 ← 7;
+// CHECK: error: value bound to `n`
