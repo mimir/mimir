@@ -624,6 +624,102 @@ TEST_CASE("Recover: indexing, extraction, and insertion") {
     if (errs) CHECK_THROWS_AS(w.error().ack(), Error::Bail);
 }
 
+TEST_CASE("Recover: literal, variant, match, singleton, and nominal constructors") {
+    Driver driver;
+    World& w    = driver.world();
+    auto _      = w.recover();
+    size_t errs = 0;
+
+    auto nat   = w.type_nat();
+    auto b     = w.type_bool();
+    auto p     = w.poison();
+    auto pnat  = w.poison(nat);
+    auto pbool = w.poison(b);
+    auto one   = w.lit_nat(1);
+    auto two   = w.lit_nat(2);
+    auto tt    = w.lit_tt();
+    auto lvl   = w.type_level();
+
+    SUBCASE("a failed type argument rewrites a literal in the codomain") {
+        auto pi = w.mut_pi(w.type<1>())->set_dom(w.type());
+        pi->set_codom(w.single(w.lit(pi->var(), 0)));
+        CHECK(w.app(w.mut_lam(pi), one) == p);
+        CHECK(w.error().num_errors() == ++errs);
+    }
+
+    SUBCASE("inj, match, single, nom, checked_lit, ext") {
+        auto var     = w.variant({nat, b});
+        auto nom_var = w.nom(2, var);
+
+        CHECK(w.inj(p, one) == p);
+        CHECK(w.inj(p, 0, one) == p);
+        CHECK(w.inj(var, 0, pnat)->type() == var);
+        CHECK(w.error().num_errors() == errs);
+
+        CHECK(w.inj(var, 0, pbool) == w.poison(var));
+        CHECK(w.error().num_errors() == ++errs);
+        CHECK(w.inj(var, 9, one) == w.poison(var));
+        CHECK(w.error().num_errors() == ++errs);
+        CHECK(w.inj(nom_var, 0, pbool) == w.poison(nom_var));
+        CHECK(w.error().num_errors() == ++errs);
+
+        auto nom = w.nom(1, nat);
+        CHECK(w.nom(99, lvl) == p);
+        CHECK(w.error().num_errors() == ++errs);
+        CHECK(w.name(p, one) == p);
+        CHECK(w.name(nom, pnat)->type() == nom);
+        CHECK(w.struc(p) == p);
+        CHECK(w.struc(w.poison(nom)) == pnat);
+        CHECK(w.name(nom, pbool) == w.poison(nom));
+        CHECK(w.error().num_errors() == ++errs);
+        CHECK(w.struc(pnat) == p);
+        CHECK(w.error().num_errors() == ++errs);
+
+        auto var_of_p = w.mut_pi(w.type())->set(p, nat)->var();
+        CHECK(w.unwrap(w.wrap(pnat)) == pnat);
+        CHECK(w.single(p) == p);
+        CHECK(w.single(var_of_p) == p);
+        CHECK(w.wrap(p) == p);
+        CHECK(w.unwrap(p) == p);
+        CHECK(w.unwrap(w.poison(w.single(one))) == one);
+        CHECK(w.unwrap(pnat) == p);
+        CHECK(w.error().num_errors() == ++errs);
+
+        auto arm_nat        = w.mut_lam(w.pi(nat, nat))->set(false, one);
+        auto arm_b          = w.mut_lam(w.pi(b, nat))->set(false, two);
+        auto arm_poison     = w.mut_lam(w.pi(nat, p))->set(false, p);
+        auto arm_bool_codom = w.mut_lam(w.pi(b, b))->set(false, tt);
+        auto scrut_var      = w.mut_lam(w.pi(var, nat))->var();
+        CHECK(w.match({p, arm_nat, arm_b}) == pnat);
+        CHECK(w.match({scrut_var, p, arm_b}) == pnat);
+        CHECK(w.match({w.poison(var), arm_nat, arm_b}) == pnat);
+        CHECK(w.match({scrut_var, arm_poison, arm_b})->type() == nat);
+        CHECK(w.error().num_errors() == errs);
+
+        // Multiple bad arms in match are all reported.
+        CHECK(w.match({scrut_var, pnat, pbool}) == p);
+        errs += 2;
+        CHECK(w.error().num_errors() == errs);
+        CHECK(w.match({scrut_var, arm_nat, arm_bool_codom}) == pnat);
+        CHECK(w.error().num_errors() == ++errs);
+
+        auto idx2 = w.type_idx(2);
+        CHECK(w.checked_lit(p, 5) == p);
+        CHECK(w.checked_lit(idx2, 5) == w.poison(idx2));
+        CHECK(w.error().num_errors() == ++errs);
+
+        CHECK(w.bot(p) == p);
+        auto bot_tup = w.bot(w.sigma({nat, p}));
+        CHECK(bot_tup->isa<Tuple>());
+        CHECK(bot_tup->op(0) == w.bot(nat));
+        CHECK(bot_tup->op(1) == p);
+        CHECK(w.top(w.arr(two, p)) == p);
+    }
+
+    check_world_invariants(w);
+    if (errs) CHECK_THROWS_AS(w.error().ack(), Error::Bail);
+}
+
 TEST_CASE("Recover: level solving and type formers") {
     Driver driver;
     World& w    = driver.world();

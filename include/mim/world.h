@@ -603,6 +603,7 @@ public:
     /// @name Lit
     ///@{
     const Lit* lit(const Def* type, flags_t val);
+    const Def* checked_lit(const Def* type, flags_t val);
     const Lit* lit_level(u64 level) {
         return level == 0 ? lit_level_0() : level == 1 ? lit_level_1() : lit(type_level(), level);
     }
@@ -695,7 +696,7 @@ public:
 
     /// @name Nominal Newtypes
     ///@{
-    const Nom* nom(flags_t key, const Def* type);      ///< Make @p type Nom%inal under @p key.
+    const Def* nom(flags_t key, const Def* type);      ///< Make @p type Nom%inal under @p key.
     const Def* name(const Def* nom, const Def* struc); ///< Name a @p struc%tural to make it @p nom%inal.
     const Def* struc(const Def* nom);                  ///< Get the structural part of a @p nom%inal.
     ///@}

@@ -1262,20 +1262,29 @@ const Def* World::seq(bool is_pack, Defs shape, const Def* body) {
     return seq(is_pack, tuple(shape), body);
 }
 
-const Lit* World::lit(const Def* type, flags_t val) {
+const Def* World::checked_lit(const Def* type, flags_t val) {
     if (!type) return nullptr;
     type = type->zonk();
+    if (type->isa<Poison>()) return poison();
 
     if (auto size = Idx::isa(type)) {
         if (auto s = Lit::isa(size)) {
             // `0` stays a placeholder even of the empty `Idx 0`, since a symbolic size may turn out to be `0`.
-            if (val != 0 && val >= *s) type->blame("index `{}` does not fit within arity `{}`", val, size).bail();
+            if (val != 0 && val >= *s)
+                return fail(type->blame("index `{}` does not fit within arity `{}`", val, size), type);
         } else if (val != 0) { // 0 of any size is allowed
-            type->blame("cannot create literal `{}` of `Idx {}` as size is unknown", val, size).bail();
+            return fail(type->blame("cannot create literal `{}` of `Idx {}` as size is unknown", val, size), type);
         }
     }
 
     return unify<Lit>(type, val);
+}
+
+const Lit* World::lit(const Def* type, flags_t val) {
+    if (!type) return nullptr;
+    auto _   = fe::Restore(state_.pod.recovering, false);
+    auto res = checked_lit(type, val);
+    return res ? res->as<Lit>() : nullptr;
 }
 
 /*
@@ -1285,6 +1294,7 @@ const Lit* World::lit(const Def* type, flags_t val) {
 template<bool Up>
 const Def* World::ext(const Def* type) {
     type = type->zonk();
+    if (type->isa<Poison>()) return poison();
 
     if (auto arr = type->isa<Arr>()) return pack(arr->shape(), ext<Up>(arr->body()));
     if (auto sigma = type->isa<Sigma>())
@@ -1295,27 +1305,34 @@ const Def* World::ext(const Def* type) {
 const Def* World::inj(const Def* type, const Def* value) {
     type  = type->zonk();
     value = value->zonk();
+    if (type->isa<Poison>()) return poison();
 
     if (type->isa<Variant>())
-        value->blame("injecting into variant type `{}` requires the index of a case", type).bail();
+        return fail(value->blame("injecting into variant type `{}` requires the index of a case", type));
     if (type->isa<Nom>()) return name(type, value);
-    value->blame("cannot inject into `{}`, which is not a nominal type", type).bail();
+    return fail(value->blame("cannot inject into `{}`, which is not a nominal type", type));
 }
 
 const Def* World::inj(const Def* type, nat_t index, const Def* value) {
     type  = type->zonk();
     value = value->zonk();
+    if (type->isa<Poison>()) return poison();
 
-    if (auto nom = type->isa<Nom>()) return unify<Name>(nom, inj(nom->op(), index, value));
+    if (auto nom = type->isa<Nom>()) {
+        auto inner = inj(nom->op(), index, value);
+        if (inner->isa<Poison>()) return poison(nom);
+        return unify<Name>(nom, inner);
+    }
     auto variant = type->isa<Variant>();
-    if (!variant) value->blame("cannot inject into case {} of non-variant type `{}`", index, type).bail();
+    if (!variant) return fail(value->blame("cannot inject into case {} of non-variant type `{}`", index, type));
     if (index >= variant->num_ops())
-        value->blame("variant type `{}` has {} cases but case {} was requested", type, variant->num_ops(), index)
-            .bail();
+        return fail(
+            value->blame("variant type `{}` has {} cases but case {} was requested", type, variant->num_ops(), index),
+            type);
     if (auto v = Check::coerce(variant->op(size_t(index)), value)) return unify<Inj>(type, v, flags_t(index));
-    value->blame("value is not assignable to case {} of variant type `{}`", index, type)
-        .n("expected `{}`, got `{}`", variant->op(size_t(index)), type_of(value))
-        .bail();
+    return fail(value->blame("value is not assignable to case {} of variant type `{}`", index, type)
+                    .n("expected `{}`, got `{}`", variant->op(size_t(index)), type_of(value)),
+                type);
 }
 
 const Def* World::variant(Defs ops) {
@@ -1333,87 +1350,115 @@ const Def* World::match(Defs ops_) {
 
     auto scrutinee = ops.front();
     auto arms      = ops.span().subspan(1);
+    auto scrut_t   = scrutinee->unfold_type();
+    if (!scrut_t) return fail(scrutinee->blame("scrutinee of a match expression has no type"));
 
-    for (auto arm : arms)
-        if (!arm->isa_type<Pi>())
-            arm->blame("arm of a match expression does not have a function type but has type `{}`", type_of(arm))
-                .bail();
-
-    auto scrut_t = scrutinee->unfold_type();
-    if (!scrut_t) scrutinee->blame("scrutinee of a match expression has no type").bail();
-
+    scrut_t      = scrut_t->zonk();
     auto variant = scrut_t->isa<Variant>();
-    if (!variant)
-        scrutinee->blame("scrutinee of a match expression is of type `{}` but must be of variant type", scrut_t).bail();
-    if (arms.size() != variant->num_ops())
-        scrutinee->blame("match expression has {} arms but variant type has {} cases", arms.size(), variant->num_ops())
-            .bail();
+    if (!variant && !scrut_t->isa<Poison>())
+        return fail(
+            scrutinee->blame("scrutinee of a match expression is of type `{}` but must be of variant type", scrut_t));
+    if (variant && arms.size() != variant->num_ops())
+        return fail(scrutinee->blame("match expression has {} arms but variant type has {} cases", arms.size(),
+                                     variant->num_ops()));
 
     const Def* type = nullptr;
+    bool incomplete = !variant || scrutinee->isa<Poison>();
     for (size_t i = 0, e = arms.size(); i != e; ++i) {
-        auto pi = arms[i]->isa_type<Pi>();
-        if (!Check::alpha(pi->dom(), variant->op(i)))
-            arms[i]
-                ->blame("domain type `{}` of match-expression arm does not match variant case `{}`", pi->dom(),
-                        variant->op(i))
-                .bail();
+        auto arm   = arms[i];
+        auto arm_t = arm->unfold_type();
+        if (arm_t) arm_t = arm_t->zonk();
+        if (arm_t && arm_t->isa<Poison>()) {
+            incomplete = true;
+            continue;
+        }
+        auto pi = arm_t ? arm_t->isa<Pi>() : nullptr;
+        if (!pi) {
+            fail(arm->blame("arm of a match expression does not have a function type but has type `{}`", type_of(arm)));
+            incomplete = true;
+            continue;
+        }
+        if (arm->isa<Poison>()) incomplete = true;
+        if (variant && !Check::alpha(pi->dom(), variant->op(i))) {
+            fail(arm->blame("domain type `{}` of match-expression arm does not match variant case `{}`", pi->dom(),
+                            variant->op(i)));
+            incomplete = true;
+            continue;
+        }
+        auto codom = pi->codom()->zonk();
         // A diverging arm fits any result type.
-        if (pi->codom()->isa<Bot>()) continue;
-        if (!type)
-            type = pi->codom();
-        else if (!Check::alpha(type, pi->codom()))
-            arms[i]
-                ->blame("codomain `{}` of match-expression arm differs from `{}` of the preceding arms", pi->codom(),
-                        type)
-                .bail();
+        if (codom->isa<Bot>()) continue;
+        if (!type || type->isa<Poison>())
+            type = codom;
+        else if (!Check::alpha(type, codom)) {
+            fail(arm->blame("codomain `{}` of match-expression arm differs from `{}` of the preceding arms", codom,
+                            type),
+                 type);
+            incomplete = true;
+            continue;
+        }
     }
-    if (!type) type = arms.front()->isa_type<Pi>()->codom();
-
+    if (incomplete) return poison(type);
+    if (!type) type = arms.front()->isa_type<Pi>()->codom()->zonk();
     if (auto inj = scrutinee->isa<Inj>()) return app(arms[inj->index()], inj->value());
     return unify_elim<Match>(type, ops);
 }
 
 const Def* World::single(const Def* op) {
     op = op->zonk();
-    if (auto t = op->unfold_type())
-        if (auto tt = t->unfold_type()) return unify<Single>(tt, op);
-    op->blame("operand is too high in the universe hierarchy to inhabit a singleton type")
-        .n("a singleton type sits one level above its inhabitant, and nothing sits above `Level`")
-        .bail();
+    if (auto t = op->unfold_type()) {
+        if (t->zonk()->isa<Poison>()) return poison();
+        if (auto tt = t->unfold_type()) {
+            if (tt->zonk()->isa<Poison>()) return poison();
+            return unify<Single>(tt, op);
+        }
+    }
+    return fail(op->blame("operand is too high in the universe hierarchy to inhabit a singleton type")
+                    .n("a singleton type sits one level above its inhabitant, and nothing sits above `Level`"));
 }
 
 const Def* World::wrap(const Def* op) {
-    op = op->zonk();
-    return unify<Wrap>(single(op), op);
+    op     = op->zonk();
+    auto s = single(op);
+    if (s->isa<Poison>()) return poison();
+    return unify<Wrap>(s, op);
 }
 
 const Def* World::unwrap(const Def* op) {
     op = op->zonk();
+    if (auto t = op->type(); t && t->zonk()->isa<Poison>()) return poison();
     if (auto single = op->isa_type<Single>()) return single->op();
-    op->blame("operand of a singleton elimination is of type `{}` but must be of singleton type", type_of(op)).bail();
+    return fail(
+        op->blame("operand of a singleton elimination is of type `{}` but must be of singleton type", type_of(op)));
 }
 
-const Nom* World::nom(flags_t key, const Def* type) {
+const Def* World::nom(flags_t key, const Def* type) {
     type = type->zonk();
+    if (type->isa<Poison>()) return poison();
     if (auto t = type->unfold_type()) return unify<Nom>(t, type, key);
-    type->blame("`Level` cannot be wrapped in a nominal newtype").bail();
+    return fail(type->blame("`Level` cannot be wrapped in a nominal newtype"));
 }
 
 const Def* World::name(const Def* n, const Def* value) {
-    auto nom = n->zonk()->isa<Nom>();
-    value    = value->zonk();
-    if (!nom) value->blame("cannot inject into non-nominal type `{}`", n).bail();
+    n     = n->zonk();
+    value = value->zonk();
+    if (n->isa<Poison>()) return poison();
+    auto nom = n->isa<Nom>();
+    if (!nom) return fail(value->blame("cannot inject into non-nominal type `{}`", n));
     if (auto v = Check::coerce(nom->op(), value)) return unify<Name>(nom, v);
-    value->blame("value is not assignable to nominal type `{}`", nom)
-        .n("expected `{}`, got `{}`", nom->op(), type_of(value))
-        .bail();
+    return fail(value->blame("value is not assignable to nominal type `{}`", nom)
+                    .n("expected `{}`, got `{}`", nom->op(), type_of(value)),
+                nom);
 }
 
 const Def* World::struc(const Def* value) {
     value = value->zonk();
+    if (auto t = value->type(); t && t->zonk()->isa<Poison>()) return poison();
     if (auto name = value->isa<Name>()) return name->op();
-    if (auto nom = value->isa_type<Nom>()) return unify_elim<Struc>(nom->op(), value);
-    value->blame("operand of a nominal elimination is of type `{}` but must be of nominal type", type_of(value)).bail();
+    if (auto nom = value->isa_type<Nom>())
+        return value->isa<Poison>() ? poison(nom->op()) : unify_elim<Struc>(nom->op(), value);
+    return fail(
+        value->blame("operand of a nominal elimination is of type `{}` but must be of nominal type", type_of(value)));
 }
 
 Sym World::append_suffix(Sym symbol, std::string suffix) {

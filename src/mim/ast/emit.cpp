@@ -1045,10 +1045,12 @@ void NomDecl::emit_sugar(Emitter& e, Lam* lam) const {
 void NomDecl::emit_nom(Emitter& e, const Def* body) const {
     // World::dump finds a file's annexes by their qualified sym.
     auto sym = annex_ ? annex_->qualified(e.driver(), dbg().sym()) : dbg().sym();
-    auto nom = e.world().nom(e.world().next_gid(), body);
-    nom->set(sym);
-    e.add_nom(nom, this);
-    def_ = nom;
+    auto res = e.world().nom(e.world().next_gid(), body);
+    if (auto nom = res->isa<Nom>()) {
+        nom->set(sym);
+        e.add_nom(nom, this);
+    }
+    def_ = res;
 }
 
 Lam* LamDecl::Dom::emit_value(Emitter& e) const {
