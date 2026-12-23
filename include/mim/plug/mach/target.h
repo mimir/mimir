@@ -143,6 +143,7 @@ inline bool sized_by_op(const Facts* fs, const Def* res) {
 inline u64 width(const Def* type) {
     if (has_vec_width(type)) return vec_width(type);
     if (auto spill = Axm::isa<Spill>(type)) return width(spill->arg());
+    if (Axm::isa<Sret>(type)) return 64;
     return reg_width_bits(Idx::expect_bitwidth(type, "an integer"));
 }
 
@@ -361,8 +362,12 @@ public:
     }
     /// Does the C ABI pass an aggregate that pieces() puts in memory by reference to a copy, not on the stack?
     bool big_by_reference() const { return tables_.caps.big_by_reference; }
-    /// Does the C ABI return such an aggregate through a pointer that the caller passes as the first argument?
-    bool sret_first_arg() const { return tables_.caps.sret_first_arg; }
+    /// The `Gpr` in which the caller passes the address of such an aggregate as a result, a `mach.Sret`.
+    /// If there is none, the address is the first argument, which the callee returns.
+    std::optional<size_t> sret_reg() const {
+        if (auto r = regs().sret_reg; r >= 0) return r;
+        return {};
+    }
     ///@}
 
     /// @name Instructions

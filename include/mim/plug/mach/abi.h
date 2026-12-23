@@ -54,6 +54,8 @@ private:
 
     /// The address of a stack slot of @p bytes after @p m.
     const Def* slot(const Def*& m, u64 bytes);
+    /// The type of the address of a large result, see Target::sret_reg.
+    const Def* sret_type();
     /// The `mach.Stk` that passes a value of @p type.
     const Def* stk(const Def* type);
     /// `put`s the words of the aggregates that @p slots hold after @p m, for their `mach.Stk` arguments in @p args.

@@ -1366,6 +1366,8 @@ FactTables read_facts(Gen& gen) {
         if (regs->num_projs() > 1) t->blame("{}: more than one scratch register in `{}`", gen.isel(), t).bail();
         if (regs->num_projs() == 1) rf.scratch[c] = s8(reg(c, regs, t));
     });
+    if (auto t = table(Annex::flags2sub(mach::facts::sret_reg)); t->num_projs() != 0)
+        rf.sret_reg = s8(reg(Target::Gpr, t, t));
 
     auto vec = res.vec_entry = table(Annex::flags2sub(mach::facts::vec_bits));
     if (vec->num_projs() != 2) vec->blame("{}: `{}` is no `(bits, ((arch, bits), …))`", gen.isel(), vec).bail();
@@ -1402,7 +1404,6 @@ FactTables read_facts(Gen& gen) {
     res.caps.has_preds        = boolean(mach::facts::has_preds);
     res.caps.has_ivecs        = boolean(mach::facts::has_ivecs);
     res.caps.big_by_reference = boolean(mach::facts::big_by_reference);
-    res.caps.sret_first_arg   = boolean(mach::facts::sret_first_arg);
 
     for (auto t = table(Annex::flags2sub(mach::facts::untie)); auto entry : t->projs()) {
         if (entry->num_projs() != 3) t->blame("{}: `{}` is no `(insn, twin, how)`", gen.isel(), entry).bail();
@@ -1809,6 +1810,7 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
         array("ret_regs", rf.ret_regs, regs);
         array("c_ret_regs", rf.c_ret_regs, num);
         array("scratch", rf.scratch, num);
+        std::println(os, "    .sret_reg = {},", int(rf.sret_reg));
         std::println(os, "}};");
         std::println(os);
         std::println(os, "inline constexpr mach::Caps caps{{");
@@ -1818,7 +1820,6 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
         std::println(os, "    .has_preds = {},", t.caps.has_preds);
         std::println(os, "    .has_ivecs = {},", t.caps.has_ivecs);
         std::println(os, "    .big_by_reference = {},", t.caps.big_by_reference);
-        std::println(os, "    .sret_first_arg = {},", t.caps.sret_first_arg);
         std::println(os, "}};");
         std::println(os);
         auto vec_bits = catalog.archs | std::views::transform([&](auto arch) {

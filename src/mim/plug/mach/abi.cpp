@@ -84,14 +84,10 @@ std::vector<Abi::Pass> Abi::plan(Defs types, bool ret, const Def* at) {
             if (auto pieces = target_.pieces(t)) {
                 p.kind   = Pass::Split;
                 p.pieces = std::move(*pieces);
-            } else if (ret && target_.sret_first_arg()) {
+            } else if (ret) {
                 p.kind = Pass::Sret;
-            } else if (!ret) {
-                p.kind = target_.big_by_reference() ? Pass::Ref : Pass::Stack;
             } else {
-                at->blame("{} backend: {} the aggregate `{}` of {} bytes in memory is not supported yet",
-                          target_.name(), ret ? "returning" : "passing", t, trait(core::trait::size, t))
-                    .bail();
+                p.kind = target_.big_by_reference() ? Pass::Ref : Pass::Stack;
             }
         }
     }
@@ -135,13 +131,15 @@ DefVec Abi::lower(fe::View<Pass> passes) {
                 for (const auto& piece : p.pieces)
                     res.emplace_back(piece.type);
                 break;
-            case Pass::Ref:
-            case Pass::Sret: res.emplace_back(w.type_i64()); break;
+            case Pass::Ref: res.emplace_back(w.type_i64()); break;
+            case Pass::Sret:
+                if (!target_.sret_reg()) res.emplace_back(w.type_i64());
+                break;
             case Pass::Stack: res.emplace_back(stk(p.type)); break;
             case Pass::Ret: res.emplace_back(w.cn(lower(p.ret))); break;
         }
     }
-    if (has_sret(passes)) res.insert(res.begin() + sret_pos(res), w.type_i64());
+    if (has_sret(passes)) res.insert(res.begin() + sret_pos(res), sret_type());
     return res;
 }
 
@@ -154,6 +152,11 @@ const Def* Abi::slot(const Def*& m, u64 bytes) {
     auto s  = w.call<mach::slot>(w.lit_nat(fe::pad(bytes, 8)), m);
     m       = s->proj(2, 0);
     return s->proj(2, 1);
+}
+
+const Def* Abi::sret_type() {
+    auto& w = new_world();
+    return target_.sret_reg() ? w.annex<Sret>() : w.type_i64();
 }
 
 const Def* Abi::stk(const Def* type) {
@@ -213,7 +216,7 @@ DefVec Abi::ret_args(const Pass& ret, Defs vals, const Def* sret) {
                 res.emplace_back(piece);
         } else if (r.kind == Pass::Sret) {
             m = store_leaves(&target_, m, sret, vals[j]);
-            res.emplace_back(sret);
+            if (!target_.sret_reg()) res.emplace_back(sret);
         } else {
             res.emplace_back(vals[j]);
         }
@@ -241,7 +244,10 @@ Lam* Abi::unwrap(fe::View<Pass> passes, const Def* old_k, const Def* k, const De
                 vals.emplace_back(join(m, p, pieces));
                 break;
             }
-            case Pass::Sret: vals.emplace_back(load_leaves(&target_, m, sret, p.type, false)), ++v; break;
+            case Pass::Sret:
+                vals.emplace_back(load_leaves(&target_, m, sret, p.type, false));
+                if (!target_.sret_reg()) ++v;
+                break;
             default: std::unreachable();
         }
     }
@@ -277,7 +283,8 @@ const Def* Abi::rewrite_mut_Lam(Lam* old) {
 
     auto n    = types.size();
     auto sret = has_sret(*passes) ? fun->var(n, sret_pos(types)) : nullptr;
-    auto m    = core::mem_var(fun);
+    if (sret && target_.sret_reg()) sret = w.call<view>(w.type_i64(), sret);
+    auto m = core::mem_var(fun);
 
     auto vals = DefVec();
     auto mem  = size_t(0);
@@ -382,7 +389,7 @@ const Def* Abi::rewrite_imm_App(const App* app) {
     if (sret) {
         auto types = DefVec(args.size(), [&](size_t i) { return args[i]->type(); });
         auto pos   = sret_pos(types);
-        args.insert(args.begin() + pos, sret);
+        args.insert(args.begin() + pos, target_.sret_reg() ? w.call<view>(sret_type(), sret) : sret);
         for (auto& [j, _] : slots)
             if (j >= pos) ++j;
         if (mem >= pos) ++mem;

@@ -105,7 +105,7 @@ if qemu:
         lit_config.fatal(f"qemu=arm needs {', '.join(missing)} on the PATH")
     os.makedirs(config.test_exec_root, exist_ok=True)
     rt = os.path.join(config.test_exec_root, 'qemu_rt.o')
-    target = ['clang', '--target=aarch64-linux-gnu']
+    target = ['clang', '--target=aarch64-linux-gnu', '-fno-stack-protector']
     subprocess.run(target + ['-ffreestanding', '-fno-builtin', '-O1', '-c', os.path.join(config.my_src_root, 'lit', 'qemu_rt.c'), '-o', rt], check=True)
     native = 'arm'
     config.available_features.add('qemu')

@@ -47,6 +47,13 @@ axm Spill: * → *;
 ///
 axm Stk: [size: Nat, align: Nat] → *;
 ///
+/// ### Sret
+///
+/// The address to which a C function writes a large result, where the C ABI passes it in a register of its own (`sret_reg`), such as AArch64's `x8`.
+/// It is an `I64` otherwise, which `view` converts from and to.
+///
+axm Sret: *;
+///
 /// ## Registers
 ///
 /// ### in
@@ -377,7 +384,7 @@ pub mod facts
     anx let has_preds        = ();
     anx let has_ivecs        = ();
     anx let big_by_reference = ();
-    anx let sret_first_arg   = ();
+    anx let sret_reg         = ();
     anx let untie            = ();
     anx let shares_flags     = ();
     anx let imm_ops          = ();

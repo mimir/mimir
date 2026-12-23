@@ -376,7 +376,7 @@ pub mod facts
     anx let has_preds = tt;
     anx let has_ivecs = tt;
     anx let big_by_reference = tt;
-    anx let sret_first_arg = ff;
+    anx let sret_reg = arm.reg.x8;
     anx let untie = ();
     anx let shares_flags = ();
     anx let imm_ops = ();

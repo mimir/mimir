@@ -54,6 +54,7 @@ struct RegFile {
     std::array<RegList, 5> ret_regs = {};
     std::array<u8, 5> c_ret_regs    = {};
     std::array<s8, 5> scratch       = {-1, -1, -1, -1, -1};
+    s8 sret_reg                     = -1; ///< A `Gpr`.
 };
 
 /// What a backend does in one instruction; see the tables of the same names in `x86_isel.mim`.
@@ -64,7 +65,6 @@ struct Caps {
     bool has_preds        = false;
     bool has_ivecs        = false;
     bool big_by_reference = false;
-    bool sret_first_arg   = false;
 };
 
 /// A row of the table `vops`: isel covers the operation @p op on vectors of integers, given wide enough registers.

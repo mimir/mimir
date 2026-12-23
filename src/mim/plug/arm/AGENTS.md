@@ -58,7 +58,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 - A vector of 128 bits (`vec_bits`, `«4; F32»` or `«2; F64»`) is the whole `v`/`q` register, and a `mach.Pred` of either width lives in one too (`has_preds`, no `Mask` registers until SVE); `mach.legalize` splits anything wider or narrower.
 - `d0`–`d7` are the floating-point argument registers and `d0` the result, `d8`–`d15` callee-saved (only their low 64 bits under AAPCS64, which is all a `d` save holds), and `d31` the reserved copy-cycle scratch.
 - Only `math.f32` and `math.f64` are supported, checked by `mach.fpe`/`mach.fok`, which `x86` shares.
-- `Target::pieces` classifies a C aggregate by AAPCS64: up to four floats of one format each in a `d` register, anything else of at most 16 bytes in 8-byte pieces in `x` registers, and a larger argument by reference; a larger result goes through `x8`, which `mach.abi` does not support yet.
+- `Target::pieces` classifies a C aggregate by AAPCS64: up to four floats of one format each in a `d` register, anything else of at most 16 bytes in 8-byte pieces in `x` registers, and a larger argument by reference; a larger result goes through the address in `x8`, which the callee neither preserves nor returns (`lit/mach/emit_sret.mim`).
   Results come back in `x0`/`x1` and `d0`–`d3`.
 - An operand is always a register: a float literal becomes one with `fmov dD, xzr` for `+0.0`, `fmov dD, #imm` for an 8-bit immediate, and `mov` of its bits into `x17` and `fmov dD, x17` (or the `w17`/`sD` form) otherwise.
 - AArch64 scalar FP has no memory operand, so no rule folds a load, and `mem.load`/`mem.store` of a float are `arm.fload`/`arm.fstore`.

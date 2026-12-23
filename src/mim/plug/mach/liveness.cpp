@@ -214,10 +214,13 @@ fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size
     auto regs  = std::array<size_t, Target::Num_Classes>{};
     auto stack = size_t(0);
     for (size_t i = 0; i != num; ++i) {
-        auto x = Target::strip(arg->proj(n, i));
+        auto a = arg->proj(n, i);
+        auto x = Target::strip(a);
         if (target.is_mem(x)) continue;
         if (conv)
             res[i] = (*conv)[i];
+        else if (Axm::isa<Sret>(a->type())) // strip() drops the view that makes it one
+            res[i].reg = *target.sret_reg();
         else if (Target::is_stk(x))
             push(res[i], x->type(), stack);
         else if (auto cls = target.cls(x); regs[cls] != target.num_arg_regs(cls))
