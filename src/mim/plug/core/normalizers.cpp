@@ -1134,12 +1134,12 @@ const Def* normalize_sat(const Def* type, const Def* c, const Def* arg) {
 }
 
 template<div id>
-const Def* normalize_div(const Def* full_type, const Def*, const Def* arg) {
+const Def* normalize_div(const Def* full_type, const Def* c, const Def* arg) {
     auto& world    = full_type->world();
-    auto [mem, ab] = arg->projs<2>();
-    auto [a, b]    = ab->projs<2>();
+    auto mem       = c->as<App>()->arg();
+    auto [a, b]    = arg->projs<2>();
     auto [_, type] = full_type->projs<2>(); // peel off actual type
-    auto make_res  = [&, mem = mem](const Def* res) { return world.tuple({mem, res}); };
+    auto make_res  = [&](const Def* res) { return world.tuple({mem, res}); };
 
     if (auto result = fold<div, id>(world, type, a, b)) return make_res(result);
     if (Lit::isa(a) == 0) return make_res(a); // 0 / b -> 0 and 0 % b -> 0

@@ -10,7 +10,7 @@
 - `ll` rejects whatever `core::isa_odd_idx_op` still matches after `core.legalize_idx`.
 - `Emitter::emit_elementwise` emits an operation for scalars and, zipped, for LLVM vectors alike; `is_elementwise` lists what it covers, and both must agree.
   `math.extrema` uses the `llvm.minnum`, `llvm.minimum`, and `llvm.minimumnum` families for the six subtags.
-- `Legalize` runs before the `Emitter`: it unrolls each `vec.pzip` and `vec.select` without a vector instruction (a libm call, a `lam`, `core.divnz`, a lane count that is no power of two), guards `core.divnz`, and closes a function that captures only `mem.M`s by a ⊥ memory.
+- `Legalize` runs before the `Emitter`: it unrolls each `vec.pzip`, `vec.pmzip`, and `vec.select` without a vector instruction (a libm call, a `lam`, `core.divnz`, a lane count that is no power of two), divides by 1 in the inactive lanes of a `vec.pmzip` of `core.div`, which LLVM has vector instructions for, guards `core.divnz`, and closes a function that captures only `mem.M`s by a ⊥ memory.
   It refuses to close a function if a memory operation would then depend on nothing but that ⊥, as that operation belongs to the outer function.
   `mem.add_mem` would close them too, but breaks a `Cn` inside a Variant (`lit/tuple/scalarize_variant.mim`).
 - `Emitter::is_fun` tells functions from basic blocks: a closed `Cn` without a return continuation is a function that returns `void`, since a C function of that type may return; a call of it ends in `unreachable` if the caller has a return continuation.

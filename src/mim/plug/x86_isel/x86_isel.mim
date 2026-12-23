@@ -637,10 +637,10 @@ rule mul8  (m: Nat, a b: I8): core.wrap.mul m (a, b) => mach.view (Idx i8) (x86.
 /// `mach.mulh` is the high half of `wmul` or `iwmul`.
 /// They trap like core.div, whose rules hence place them with `mach.sched` on its `M`; `mach.legalize` guards the divisor of a core.divnz, an unsigned one as `umax (b, 1)`, which `cmp b, 1` sets the carry for and `adc b, 0` adds.
 ///
-let MDiv = {s a: Nat} → [mem.M a, «2; Idx s»] → [mem.M a, Idx s];
+let MDiv = {s a: Nat} → mem.M a → «2; Idx s» → [mem.M a, Idx s];
 let Div  = {s: Nat} → «2; Idx s» → Idx s;
 let Insn = {s: Nat} → «2; Idx s» → «2; Idx (x86.gpr16 s)»;
-rule mdiv   (op: MDiv, insn: Insn, i: Idx 2) {s: Nat} (m: mem.M 0, a b: Idx s): op (m, (a, b)) => ((mach.sched insn m (a, b))#0_2, ((mach.sched insn m (a, b))#1_2)#i);
+rule mdiv   (op: MDiv, insn: Insn, i: Idx 2) {s: Nat} (m: mem.M 0, a b: Idx s): op m (a, b) => ((mach.sched insn m (a, b))#0_2, ((mach.sched insn m (a, b))#1_2)#i);
 rule div    (op: Div,  insn: Insn, i: Idx 2) {s: Nat} (a b: Idx s): op (a, b) => (insn (a, b))#i;
 rule udiv8  (a b: I8): core.divnz.udiv (a, b) => zx (mach.view (Idx i8) (x86.div (mach.zext i32 (zx a), mach.zext i32 (zx b)))#0_2);
 rule mulh   (op: Div,  insn: Insn)       (a b: I64): op (a, b) => (insn (a, b))#1_2;

@@ -1,0 +1,31 @@
+// RUN: %mim --no-opt %s -o - | %FileCheck %s
+
+plugin core;
+plugin mem;
+plugin vec;
+
+lam lift (n: Nat, T: *) (x: vec.Lift n [mem.M 0, T]): [mem.M 0, «n; T»] = x;
+lam lift_mem (n: Nat) (m: vec.Lift n (mem.M 0)): mem.M 0 = m;
+
+// A bare operation and a partial `vec.pmzip` both fit where a function over memory is expected.
+// CHECK-LABEL: extern con all
+// CHECK: vec.pmzip {{.*}} (core.div.sdiv {{.*}}) ‹4; tt› m{{(_[0-9]+)?}} (a{{(_[0-9]+)?}}, b{{(_[0-9]+)?}})
+extern con all (m: mem.M 0, a b: «4; I32», return: Cn [mem.M 0, «4; I32»]) = return (vec.mzip core.div.sdiv m (a, b));
+
+// No divisor traps if all are literals.
+// CHECK-LABEL: extern con lits
+// CHECK: vec.pzip {{.*}} (core.divnz.srem {{.*}}) (tt, ff)
+extern con lits (m: mem.M 0, a: «2; I32», return: Cn [mem.M 0, «2; I32»]) = return (vec.pmzip core.div.srem (tt, ff) m (a, (3I32, 0I32)));
+
+// CHECK-LABEL: extern con nested
+// CHECK: vec.pmzip {{.*}} (vec.pmzip {{.*}} (core.div.udiv {{.*}}) (tt, ff)) ‹2; tt›
+extern con nested (m: mem.M 0, a b: «2; «2; I32»», return: Cn [mem.M 0, «2, 2; I32»]) = return (vec.mzip (vec.pmzip core.div.udiv (tt, ff)) m (a, b));
+
+// CHECK-LABEL: extern con none
+// CHECK-NOT: vec.
+// CHECK: return{{(_[0-9]+)?}} (m{{(_[0-9]+)?}}, ‹4; ⊥:I32›)
+extern con none (m: mem.M 0, a b: «4; I32», return: Cn [mem.M 0, «4; I32»]) = return (vec.pmzip core.div.urem ‹4; ff› m (a, b));
+
+// CHECK-LABEL: extern con one
+// CHECK: = core.div.udiv {{.*}} m{{(_[0-9]+)?}} (a{{(_[0-9]+)?}}, b{{(_[0-9]+)?}})
+extern con one (m: mem.M 0, a b: I32, return: Cn [mem.M 0, I32]) = return (vec.mzip @(2, 1) core.div.udiv m (a, b));

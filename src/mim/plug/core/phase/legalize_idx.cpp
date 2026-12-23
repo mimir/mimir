@@ -211,9 +211,9 @@ const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
     } else if (auto op = Axm::isa<abs>(app)) {
         return from_signed(w, *s, w.call<abs>(Mode::none, sx(*s, op->arg())));
     } else if (auto op = Axm::isa<div>(app)) {
-        auto [m, xy] = op->args<2>();
-        auto [x, y]  = xy->projs<2>();
-        auto [mm, v] = w.call(op.id(), Defs{rewrite(m), w.tuple({sx(*s, x), sx(*s, y)})})->projs<2>();
+        auto m       = op->decurry()->arg();
+        auto [x, y]  = op->args<2>();
+        auto [mm, v] = w.call(op.id(), rewrite(m), Defs{sx(*s, x), sx(*s, y)})->projs<2>();
         return w.tuple({mm, from_signed(w, *s, v)});
     } else if (auto op = Axm::isa<divnz>(app)) {
         auto [x, y] = op->args<2>();

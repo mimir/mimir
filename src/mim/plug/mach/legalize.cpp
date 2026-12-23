@@ -941,6 +941,11 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         return rewrite(desat(app, sat.id(), sign, x, y));
     }
 
+    if (auto zip = Axm::isa<vec::pmzip>(app); zip && target_) {
+        if (auto res = vec::unroll(zip)) return rewrite(res);
+        app->blame("native backend: cannot tell which lanes of `{}` run", app).bail();
+    }
+
     // No rule reads a mask yet, so zips that differ only in their masks become one.
     if (auto zip = Axm::isa<vec::pzip>(app); zip && target_) {
         if (auto p = predicate(zip)) return p;
@@ -1022,15 +1027,15 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
     }
 
     if (auto div = Axm::isa<core::div>(app); div && target_) {
-        auto [m, ab] = div->args<2>();
-        auto [a, b]  = ab->projs<2>([this](const Def* x) { return rewrite(x); });
-        auto id      = core::nontrapping(div.id());
+        auto m      = div->decurry()->arg();
+        auto [a, b] = div->args<2>([this](const Def* x) { return rewrite(x); });
+        auto id     = core::nontrapping(div.id());
         // Without a trap, a division needs no place in the memory order.
         if (!target_->traps_div()) return w.tuple({rewrite(m), divide(id, a, b)});
         if (auto bits = scalar_bits(a->type()); narrow(bits)) {
             auto sign    = is_signed(id);
             auto ab32    = w.tuple({resize(sign, a, 32), resize(sign, b, 32)});
-            auto [mm, q] = w.call(div.id(), Defs{rewrite(m), ab32})->projs<2>();
+            auto [mm, q] = w.call(div.id(), rewrite(m), ab32)->projs<2>();
             return w.tuple({mm, resize(false, q, bits, narrowed(sign))});
         }
     }

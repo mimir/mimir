@@ -50,13 +50,14 @@ static bool is_elementwise(const Def* f) {
 /// Skips the mutables up to gid @p old.
 static bool lost_mem(const Def* def, u32 old, DefSet& seen) {
     if ((def->isa_mut() && def->gid() <= old) || !seen.emplace(def).second) return false;
-    if (auto app = def->isa<App>(); app && app->axm() && app->is_closed())
-        if (std::ranges::any_of(app->args(), [](const Def* arg) { return arg->isa<Bot>() && mem::isa_mem(arg); }))
-            return true;
+    if (auto app = def->isa<App>(); app && app->axm() && !app->type()->isa<Pi>() && app->is_closed())
+        for (; app; app = app->callee()->isa<App>())
+            if (std::ranges::any_of(app->args(), [](const Def* arg) { return arg->isa<Bot>() && mem::isa_mem(arg); }))
+                return true;
     return std::ranges::any_of(def->deps(), [&](const Def* d) { return lost_mem(d, old, seen); });
 }
 
-/// Computes each `vec.pzip` and `vec.select` lane by lane that LLVM has no vector instruction for.
+/// Computes each `vec.pzip`, `vec.pmzip`, and `vec.select` lane by lane that LLVM has no vector instruction for.
 /// Closes each function that captures nothing but memory, which LLVM does not pass anyway.
 class Legalize : public core::phase::GuardDiv {
 public:
@@ -93,6 +94,17 @@ private:
             auto n    = Lit::isa(vecp::shape(zip)->proj(2, 1));
             if (n && !(is_elementwise(f) && simd(app) && std::ranges::all_of(vecs, simd)))
                 return rewrite(vecp::unroll(zip, u64(*n)));
+        } else if (auto zip = Axm::isa<vecp::pmzip>(app)) {
+            auto z = vecp::PMZip(zip);
+            if (Axm::isa<core::div, 2>(z.f) && std::ranges::all_of(z.vecs, simd)) {
+                auto all = w.pack(u64(*z.n), w.lit_tt());
+                if (z.pred == all) return GuardDiv::rewrite_imm_App(app);
+                auto one = w.pack(u64(*z.n), w.lit(z.vecs[1]->type()->as<Arr>()->body(), 1));
+                auto b   = w.call<vecp::select>(Defs{z.pred, one, z.vecs[1]});
+                return rewrite(w.call<vecp::pmzip>(z.f, all, z.mem, Defs{z.vecs[0], b}));
+            }
+            if (auto res = vecp::unroll(zip)) return rewrite(res);
+            app->blame(MIM_LL_BE "cannot tell which lanes of `{}` run", app).bail();
         } else if (auto sel = Axm::isa<vecp::select>(app)) {
             auto [c, x, y] = sel->args<3>();
             if (auto n = Lit::isa(c->type()->arity()); n && !(simd(app) && simd(c)))
@@ -1051,10 +1063,9 @@ std::optional<std::string> Emitter::emit_core(BB& bb, std::string_view name, con
         return emit_elementwise(bb, name, app->callee(), app->arg(), app->arg()->num_projs(), app->type());
 
     if (auto div = Axm::isa<core::div>(def)) {
-        auto [m, xy] = div->args<2>();
-        auto [x, y]  = xy->projs<2>();
-        auto t       = convert(x->type());
-        emit_unsafe(m);
+        auto [x, y] = div->args<2>();
+        auto t      = convert(x->type());
+        emit_unsafe(div->decurry()->arg());
         auto a = emit(x);
         auto b = emit(y);
         return bb.assign(name, "{} {} {}, {}", div_insn(div.id()), t, a, b);
@@ -1307,6 +1318,14 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, cons
         auto f = vecp::fn(zip);
         if (!is_elementwise(f)) f->blame(MIM_LL_BE "unhandled `vec.zip` operation").bail();
         return emit_elementwise(bb, name, f, zip->arg(), vecp::num_vecs(zip), def->type());
+    } else if (auto zip = Axm::isa<vecp::pmzip>(def)) {
+        auto z   = vecp::PMZip(zip);
+        auto div = Axm::isa<core::div, 2>(z.f);
+        if (!div) z.f->blame(MIM_LL_BE "unhandled `vec.pmzip` operation").bail();
+        emit_unsafe(z.mem);
+        auto a = emit(z.vecs[0]);
+        auto b = emit(z.vecs[1]);
+        return bb.assign(name, "{} {} {}, {}", div_insn(div.id()), convert(z.vecs[0]->type()), a, b);
     } else if (auto sel = Axm::isa<vecp::select>(def)) {
         auto [c, x, y] = sel->args<3>();
         auto t         = convert(def->type());

@@ -363,50 +363,50 @@ mod conv
 end
 
 lam div_rem (m: mem.M 0): mem.M 0 =
-    let (m, _) = refly.struc.e (core.div.udiv (m, (7I8, 2I8)), (m, 3I8));
-    let (m, _) = refly.struc.e (core.div.udiv (m, (255I8, 2I8)), (m, 127I8));
-    let (m, _) = refly.struc.e (core.div.udiv (m, (0I8, 7I8)), (m, 0I8));
-    let (m, r) = core.div.udiv (m, (7I8, 0I8));
+    let (m, _) = refly.struc.e (core.div.udiv m (7I8, 2I8), (m, 3I8));
+    let (m, _) = refly.struc.e (core.div.udiv m (255I8, 2I8), (m, 127I8));
+    let (m, _) = refly.struc.e (core.div.udiv m (0I8, 7I8), (m, 0I8));
+    let (m, r) = core.div.udiv m (7I8, 0I8);
     let _ = refly.check_bot r;
 
-    let (m, _) = refly.struc.e (core.div.urem (m, (7I8, 2I8)), (m, 1I8));
-    let (m, _) = refly.struc.e (core.div.urem (m, (255I8, 2I8)), (m, 1I8));
-    let (m, _) = refly.struc.e (core.div.urem (m, (8I8, 2I8)), (m, 0I8));
-    let (m, r) = core.div.urem (m, (7I8, 0I8));
+    let (m, _) = refly.struc.e (core.div.urem m (7I8, 2I8), (m, 1I8));
+    let (m, _) = refly.struc.e (core.div.urem m (255I8, 2I8), (m, 1I8));
+    let (m, _) = refly.struc.e (core.div.urem m (8I8, 2I8), (m, 0I8));
+    let (m, r) = core.div.urem m (7I8, 0I8);
     let _ = refly.check_bot r;
 
-    let (m, _) = refly.struc.e (core.div.sdiv (m, (254I8, 2I8)), (m, 255I8));
-    let (m, _) = refly.struc.e (core.div.sdiv (m, (255I8, 2I8)), (m, 0I8));
-    let (m, _) = refly.struc.e (core.div.sdiv (m, (127I8, 255I8)), (m, 129I8));
-    let (m, r) = core.div.sdiv (m, (7I8, 0I8));
-    let (m, s) = core.div.sdiv (m, (128I8, 255I8));
-    let _ = refly.check_bot r;
-    let _ = refly.check_bot s;
-
-    let (m, _) = refly.struc.e (core.div.srem (m, (254I8, 2I8)), (m, 0I8));
-    let (m, _) = refly.struc.e (core.div.srem (m, (255I8, 2I8)), (m, 255I8));
-    let (m, _) = refly.struc.e (core.div.srem (m, (127I8, 255I8)), (m, 0I8));
-    let (m, r) = core.div.srem (m, (7I8, 0I8));
-    let (m, s) = core.div.srem (m, (128I8, 255I8));
+    let (m, _) = refly.struc.e (core.div.sdiv m (254I8, 2I8), (m, 255I8));
+    let (m, _) = refly.struc.e (core.div.sdiv m (255I8, 2I8), (m, 0I8));
+    let (m, _) = refly.struc.e (core.div.sdiv m (127I8, 255I8), (m, 129I8));
+    let (m, r) = core.div.sdiv m (7I8, 0I8);
+    let (m, s) = core.div.sdiv m (128I8, 255I8);
     let _ = refly.check_bot r;
     let _ = refly.check_bot s;
 
-    let (m, _) = refly.struc.e (core.div.udiv (m, (9₁₀, 2₁₀)), (m, 4₁₀));
-    let (m, _) = refly.struc.e (core.div.urem (m, (9₁₀, 2₁₀)), (m, 1₁₀));
-    let (m, _) = refly.struc.e (core.div.udiv (m, (4₅, 2₅)), (m, 2₅));
-    let (m, _) = refly.struc.e (core.div.urem (m, (4₅, 3₅)), (m, 1₅));
+    let (m, _) = refly.struc.e (core.div.srem m (254I8, 2I8), (m, 0I8));
+    let (m, _) = refly.struc.e (core.div.srem m (255I8, 2I8), (m, 255I8));
+    let (m, _) = refly.struc.e (core.div.srem m (127I8, 255I8), (m, 0I8));
+    let (m, r) = core.div.srem m (7I8, 0I8);
+    let (m, s) = core.div.srem m (128I8, 255I8);
+    let _ = refly.check_bot r;
+    let _ = refly.check_bot s;
 
-    let (m, r) = core.div.udiv (m, (0₁, 0₁));
-    let (m, s) = core.div.urem (m, (0₁, 0₁));
-    let (m, t) = core.div.sdiv (m, (0₁, 0₁));
-    let (m, u) = core.div.srem (m, (0₁, 0₁));
+    let (m, _) = refly.struc.e (core.div.udiv m (9₁₀, 2₁₀), (m, 4₁₀));
+    let (m, _) = refly.struc.e (core.div.urem m (9₁₀, 2₁₀), (m, 1₁₀));
+    let (m, _) = refly.struc.e (core.div.udiv m (4₅, 2₅), (m, 2₅));
+    let (m, _) = refly.struc.e (core.div.urem m (4₅, 3₅), (m, 1₅));
+
+    let (m, r) = core.div.udiv m (0₁, 0₁);
+    let (m, s) = core.div.urem m (0₁, 0₁);
+    let (m, t) = core.div.sdiv m (0₁, 0₁);
+    let (m, u) = core.div.srem m (0₁, 0₁);
     let _ = refly.check_bot r;
     let _ = refly.check_bot s;
     let _ = refly.check_bot t;
     let _ = refly.check_bot u;
 
-    let (m, r) = core.div.sdiv (m, (9223372036854775808I64, 18446744073709551615I64));
-    let (m, s) = core.div.srem (m, (9223372036854775808I64, 18446744073709551615I64));
+    let (m, r) = core.div.sdiv m (9223372036854775808I64, 18446744073709551615I64);
+    let (m, s) = core.div.srem m (9223372036854775808I64, 18446744073709551615I64);
     let _ = refly.check_bot r;
     let _ = refly.check_bot s;
 

@@ -73,6 +73,40 @@ const Def* normalize_zip(const Def* type, const Def* c, const Def* arg) {
     return w.tuple(res);
 }
 
+const Def* normalize_Lift(const Def*, const Def* c, const Def* C) {
+    if (Axm::isa<core::M>(C)) return C;
+    if (C->isa_mut() || !(C->isa<Sigma>() || C->isa<Arr>()) || C->num_projs() != 2) return {};
+    auto& w     = C->world();
+    auto [m, r] = C->projs<2>();
+    if (!Axm::isa<core::M>(m)) return {};
+    return w.sigma({m, w.arr(c->as<App>()->arg(), r)});
+}
+
+const Def* normalize_pmzip(const Def* type, const Def* c, const Def* arg) {
+    auto& w                      = type->world();
+    auto [ni_n, _, f, pred, mem] = App::uncurry_args<5>(c);
+    auto n                       = ni_n->proj(2, 1);
+    if (Axm::isa<Lift>(type)) return {};
+
+    auto pack = pred->isa_imm<Pack>();
+    if (Lit::isa(n) == 1 && pred == w.lit_tt()) return w.app(w.app(f, mem), arg);
+    if (Lit::isa(n) == 0 || pred == w.lit_ff() || (pack && pack->body() == w.lit_ff()))
+        return Axm::isa<core::M>(type) ? mem : w.tuple({mem, w.bot(type->proj(2, 1))});
+
+    // A literal divisor leaves nothing to trap on, as for a scalar core.div.
+    if (auto div = Axm::isa<core::div, 2>(f)) {
+        auto [a, b] = arg->projs<2>();
+        auto pack   = b->isa_imm<Pack>();
+        auto is_lit = [](const Def* d) { return Lit::isa(d).has_value(); };
+        if ((pack && is_lit(pack->body())) || (b->isa<Tuple>() && std::ranges::all_of(b->ops(), is_lit))) {
+            auto s     = f->as<App>()->arg(2, 0);
+            auto divnz = w.app(w.annex(core::nontrapping(div.id())), s);
+            return w.tuple({mem, w.call<pzip>(divnz, pred, Defs{a, b})});
+        }
+    }
+    return {};
+}
+
 namespace {
 
 /// `vec.zip (core.bit2.and 0) (a, b)`, or `vec.zip (core.bit1.neg 0) a` if @p neg.

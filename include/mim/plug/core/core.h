@@ -122,7 +122,7 @@ inline std::optional<nat_t> isa_odd_idx_op(const Def* def) {
         return isa_odd_idx(def->type());
     if (Axm::isa<abs>(def)) return isa_odd_idx(def->type());
     if (auto op = Axm::isa<div>(def); op && (op.id() == div::sdiv || op.id() == div::srem))
-        return isa_odd_idx(op->arg(2, 1)->proj(2, 0)->type());
+        return isa_odd_idx(op->arg(2, 0)->type());
     if (auto op = Axm::isa<divnz>(def); op && (op.id() == divnz::sdiv || op.id() == divnz::srem))
         return isa_odd_idx(def->type());
     return {};

@@ -89,9 +89,9 @@ const Def* sum(World& w, Defs terms) {
     return acc ? acc : w.lit_i64(0);
 }
 
-/// Emits `core.div.<op> (mem, (x, c))` on the `Idx 0` carrier, advancing the threaded @p mem and yielding the value.
+/// Emits `core.div.<op> mem (x, c)` on the `Idx 0` carrier, advancing the threaded @p mem and yielding the value.
 const Def* emit_div(World& w, const Def*& mem, core::div op, const Def* x, const Def* c) {
-    auto [m, v] = w.call(op, Defs{mem, w.tuple({x, c})})->projs<2>();
+    auto [m, v] = w.call(op, mem, Defs{x, c})->projs<2>();
     mem         = m;
     return v;
 }
