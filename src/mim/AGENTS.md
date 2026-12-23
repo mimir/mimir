@@ -55,6 +55,7 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - Analysis rounds run under `World::lenient()`, so optimistic substitutions may build ill-typed dependent terms; the final `RWPhase` rewrite stays strict and is the soundness check.
   If a phase throws "not assignable" only under `-p opt`, suspect analysis-time partial substitution.
 - Every `RWPhase` coerces at checking positions (App argument, Tuple ops, Lam body); Variants stay opaque to coercion on purpose.
+  Its η-wrapper of a direct-style function has the filter `tt`, since no backend calls such a function.
 - Annexes are imported lazily from `Driver::library()`; an Axm or a non-Lam mutable annex is opaque to phases, and annex Lams become ordinary program Lams.
   A phase never alters an opaque annex; an opaque `Axm` whose type mentions what a phase rewrites gets `RWPhase::retype`.
 - Never test "is new" with `&def->world() == &X`.

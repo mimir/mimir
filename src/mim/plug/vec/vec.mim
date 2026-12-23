@@ -53,6 +53,10 @@ anx lam zip {ni n: Nat} {Is: «ni; *», R: *} (f: «i: ni; Is#i» → R) (vs: «
 /// The active lanes run one after another, starting with lane 0, and hand on the memory.
 /// @warning As `f` has an effect, an inactive lane must *not* run: its divisor may be 0 and its pointer invalid.
 ///
+/// So `vec.pmzip mem.load pred m ps` gathers from the pointers `ps`, and `vec.pmzip mem.store pred m (ps, xs)` scatters `xs` to them, where the last of several lanes with the same pointer wins.
+/// The pointers `p + is#i` are a `vec.zip` of `mem.lea`, whose implicits must be given, since the type it yields depends on the index: `vec.zip (mem.lea @(n, ‹n; T›, 0)) (‹4; p›, is)`.
+/// The backends compute each lane on its own and reject a `pred` that is no literal, unless `f` is a `core.div`.
+///
 /// `vec.Lift n C` is what `n` lanes of an `f` yield that yields `C`: `[core.M a, R]` becomes `[core.M a, «n; R»]`, and `core.M a` stays as is.
 ///
 axm Lift: Nat → * → *, normalize_Lift;

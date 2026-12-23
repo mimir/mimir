@@ -956,6 +956,10 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
             }
         }
         if (auto res = uniform_shift(zip)) return res;
+        // No rule covers a zip of addresses or of a function.
+        if (auto n = Lit::isa<u64>(app->type()->arity());
+            n && (Axm::isa<core::Ptr>(mach::lane(app->type())) || vec::fn(zip)->isa<Lam>()))
+            return rewrite(vec::unroll(zip, *n));
         // Lanes that no register holds as a vector, not even in part, are scalars; a comparison's are its operands'.
         auto ni = vec::num_vecs(zip);
         auto vt = mach::lane(app->type()) == old_world().type_bool() ? zip->arg()->proj(ni, 0)->type() : app->type();
