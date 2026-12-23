@@ -106,13 +106,13 @@ def create_extra_plugin(root: Path, plugin: str) -> None:
     shutil.copy(demo_src / 'demo.cpp', plugin_root / 'src' / f'{plugin}.cpp')
     shutil.copy(demo_src / 'normalizers.cpp', plugin_root / 'src' / 'normalizers.cpp')
     shutil.copy(demo_inc / 'demo.h', plugin_root / 'include/mim/plug' / plugin / f'{plugin}.h')
-    shutil.copy(demo_lit / 'const.mim', plugin_root / 'lit' / 'const.mim')
+    shutil.copy(demo_lit / 'minmax.mim', plugin_root / 'lit' / 'minmax.mim')
 
     # Replace demo -> plugin in all files
     for file_path in plugin_root.rglob('*'):
         if file_path.is_file():
             content = file_path.read_text()
-            content = content.replace('demo', plugin)
+            content = content.replace('demo', plugin).replace('    GROUP examples\n', '')
             file_path.write_text(content)
 
     # Fix CMakeLists.txt structure
@@ -167,12 +167,12 @@ def create_intree_plugin(root: Path, plugin: str) -> None:
         (demo_src / 'demo.cpp', root / 'src/mim/plug' / plugin / f'{plugin}.cpp'),
         (demo_src / 'normalizers.cpp', root / 'src/mim/plug' / plugin / 'normalizers.cpp'),
         (demo_inc / 'demo.h', root / 'include/mim/plug' / plugin / f'{plugin}.h'),
-        (demo_lit / 'const.mim', root / 'lit' / plugin / 'const.mim'),
+        (demo_lit / 'minmax.mim', root / 'lit' / plugin / 'minmax.mim'),
     ]
 
     for source, target in file_mappings:
         content = source.read_text()
-        content = content.replace('demo', plugin)
+        content = content.replace('demo', plugin).replace('    GROUP examples\n', '')
         target.write_text(content)
         subprocess.run(['git', 'add', str(target)], cwd=root, check=True, capture_output=True)
 

@@ -4,6 +4,8 @@
 ///
 /// [TOC]
 ///
+/// GPU programming: address spaces, device memory, streams, and kernel launches.
+///
 /// ## Dependencies
 ///
 plugin core;

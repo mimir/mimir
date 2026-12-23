@@ -1,4 +1,5 @@
 add_mim_plugin(core
+    GROUP basics
     SOURCES
         core.cpp
         normalizers.cpp

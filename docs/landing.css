@@ -1,0 +1,154 @@
+/* The landing page: hero, code next to its graph, and feature cards. */
+
+/* The hero names the project already, so the page title would only repeat it. */
+.header:has(~ .contents .hero) {
+    display: none;
+}
+
+.hero {
+    text-align: center;
+    margin: var(--spacing-large) 0 calc(2 * var(--spacing-large));
+}
+
+.hero-tagline {
+    font-size: 1.8rem;
+    font-weight: 700;
+    line-height: 1.2;
+    margin: 0 0 var(--spacing-medium);
+    background: linear-gradient(135deg, var(--big-button-from), var(--big-button-to));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}
+
+html.dark-mode .hero-tagline {
+    background: linear-gradient(135deg, #50a5d2, #0091c8);
+    -webkit-background-clip: text;
+    background-clip: text;
+}
+
+@media (prefers-color-scheme: dark) {
+    html:not(.light-mode) .hero-tagline {
+        background: linear-gradient(135deg, #50a5d2, #0091c8);
+        -webkit-background-clip: text;
+        background-clip: text;
+    }
+}
+
+.hero-label {
+    margin-bottom: var(--spacing-small);
+}
+
+.hero-sub {
+    max-width: 46rem;
+    margin: 0 auto var(--spacing-large);
+    font-size: 1.1rem;
+    color: var(--page-secondary-foreground-color);
+}
+
+.hero-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--spacing-medium);
+}
+
+.hero-buttons .big-button {
+    margin: 0;
+}
+
+.big-button.secondary a:link,
+.big-button.secondary a:visited {
+    background: transparent;
+    border: 2px solid var(--big-button-from);
+    box-shadow: none;
+    --link-color: var(--big-button-from);
+}
+
+.hero-split {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--spacing-large);
+    align-items: start;
+    margin-bottom: calc(2 * var(--spacing-large));
+}
+
+@media (max-width: 1100px) {
+    .hero-split {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.hero-split > div {
+    min-width: 0;
+}
+
+.hero-split div.fragment {
+    overflow-x: auto;
+}
+
+.hero-split .image {
+    text-align: center;
+}
+
+.hero-split .image img {
+    max-width: 100%;
+}
+
+.cards {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--spacing-medium);
+    margin-bottom: calc(2 * var(--spacing-large));
+}
+
+@media (max-width: 1100px) {
+    .cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 600px) {
+    .cards {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.card a:link,
+.card a:visited {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-small);
+    height: 100%;
+    box-sizing: border-box;
+    padding: var(--spacing-medium) var(--spacing-large);
+    border: 1px solid var(--separator-color);
+    border-radius: var(--border-radius-large);
+    --link-color: var(--page-foreground-color);
+    text-decoration: none;
+    transition: border-color .15s ease, transform .15s ease;
+}
+
+.card a:hover {
+    border-color: var(--big-button-from);
+    transform: translateY(-2px);
+}
+
+.card b {
+    font-size: 1.1rem;
+}
+
+.card span {
+    color: var(--page-secondary-foreground-color);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .card a:link,
+    .card a:visited {
+        transition: none;
+    }
+
+    .card a:hover {
+        transform: none;
+    }
+}

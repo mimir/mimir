@@ -579,8 +579,8 @@ See `fe::Profiler` in the `fe` submodule for implementation details.
 
 <div class="section_buttons">
 
-| Previous                               |                    Next |
-| :------------------------------------- | ----------------------: |
-| [Mim Language Reference](@ref langref) | [Plugins](@ref plugins) |
+| Previous                        |                                       Next |
+| :------------------------------ | -----------------------------------------: |
+| [Native Backends](@ref backend) | [Building the Playground](@ref playground) |
 
 </div>
