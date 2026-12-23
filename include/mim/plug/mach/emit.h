@@ -83,8 +83,8 @@ using Stores = fe::Vector<Store>;
 /// A backend derives from it and emits its instructions, moves, branches, prologue, and epilogue.
 class Emitter {
 public:
-    Emitter(const Target& target, std::ostream& os, AsmEmit& emit, Lam* fun)
-        : target_(target)
+    Emitter(std::ostream& os, AsmEmit& emit, Lam* fun)
+        : target_(emit.target())
         , os_(os)
         , emit_(emit)
         , fun_(fun)
@@ -244,6 +244,8 @@ protected:
     Lam* fun() const { return fun_; }
     std::string label(Lam* lam) const { return std::format("{}{}", Target::local_prefix(), lam->unique_name()); }
     std::string symbol(Lam* lam) { return emit_.symbol(lam); }
+    /// The label of the constant of @p words in the pool.
+    std::string pool_label(fe::View<u64> words) { return emit_.pool(words); }
     nat_t nat(const Def* def) const {
         if (auto l = Lit::isa(def)) return *l;
         def->blame("{} backend: expected a literal, got `{}`", backend(), def).bail();

@@ -4,10 +4,13 @@
 // RUN: clang %t.s -o %t
 // RUN: %t ; test $? -eq 42
 // RUN: %t a ; test $? -eq 43
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 42
+// RUN: %t.ll.exe a ; test $? -eq 43
 
 plugin core;
 plugin mem;
-plugin x86;
 
 use core.ops.u.w;
 

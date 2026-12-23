@@ -5,10 +5,14 @@
 // RUN: %t ; test $? -eq 2
 // RUN: %t a ; test $? -eq 103
 // RUN: %t a b c d ; test $? -eq 105
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 2
+// RUN: %t.ll.exe a ; test $? -eq 103
+// RUN: %t.ll.exe a b c d ; test $? -eq 105
 
 plugin core;
 plugin mem;
-plugin x86;
 
 use core.ops.u.w;
 

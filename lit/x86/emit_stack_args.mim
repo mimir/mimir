@@ -4,12 +4,14 @@
 // RUN: %FileCheck %s < %t.s
 // RUN: clang %t.s %S/emit_stack_args_aux.c -o %t
 // RUN: %t
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll %S/emit_stack_args_aux.c -o %t.ll.exe
+// RUN: %t.ll.exe
 
 plugin core;
 plugin mem;
 plugin math;
 plugin vec;
-plugin x86;
 
 use core.ops.u.w;
 

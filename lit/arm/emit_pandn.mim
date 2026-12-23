@@ -1,0 +1,28 @@
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 4 %}
+// RUN: %if native %{ %t.native 1 2 ; test $? -eq 5 %}
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 4
+// RUN: %t.ll.exe 1 2 ; test $? -eq 5
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+let F = math.F32;
+
+/// `bic` complements its second operand, `core.bit2.nciff` its first.
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x = math.conv.s2f math.f32 argc;
+    let v = (x, 2.0:F, 3.0:F, x);
+    let a = vec.zip (math.cmp.e math.mode.none) (v, (1.0:F, 2.0:F, 0.0:F, x));
+    let b = vec.zip (math.cmp.ge math.mode.none) (v, (1.0:F, 0.0:F, 1.0:F, 9.0:F));
+    return (m, core.conv.u 0 i32 (vec.bits i8 (vec.zip (core.bit2.nciff 0) (a, b))));
+
+// CHECK: [[SYM]]main:
+// CHECK-DAG: fcmeq [[A:v[0-9]+]].4s,
+// CHECK-DAG: fcmge [[B:v[0-9]+]].4s,
+// CHECK: bic v{{[0-9]+}}.16b, [[B]].16b, [[A]].16b

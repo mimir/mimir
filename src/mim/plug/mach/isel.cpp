@@ -38,6 +38,8 @@ Lam* chain(const Def* m) {
 /// Does @p def depend on @p target without going through a mutable?
 bool depends(const Def* def, const Def* target, DefSet& done) {
     if (def == target) return true;
+    // An immutable is younger than its operands.
+    if (def->gid() < target->gid()) return false;
     if (def->isa_mut() || !done.emplace(def).second) return false;
     for (auto op : def->ops())
         if (depends(op, target, done)) return true;

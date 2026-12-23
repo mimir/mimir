@@ -223,7 +223,7 @@ axm cmp: {s: Nat} → «2; Idx s» → mach.Flags;
 ///
 /// ### csel
 ///
-/// `csel.<c> (f, x, y)` yields `y` if `<c>` holds on `f`, else `x`, like `(x, y)#cond`.
+/// `csel.<c> (f, x, y)` yields `x` if `<c>` holds on `f`, else `y`, like `(y, x)#cond`.
 /// `csel.ne (cmp (cc.<c> f, 0), x, y)` normalizes to `csel.<c> (f, x, y)`.
 ///
 axm csel.(eq, ne, cs, cc, mi, pl, vs, vc, hi, ls, ge, lt, gt, le, al, nv): {s: Nat} → [mach.Flags, Idx s, Idx s] → Idx s, normalize_csel;
@@ -236,7 +236,7 @@ axm cneg.(eq, ne, cs, cc, mi, pl, vs, vc, hi, ls, ge, lt, gt, le, al, nv): {s: N
 ///
 /// ### fcsel
 ///
-/// `fcsel.<c> (f, x, y)` yields `y` if `<c>` holds on `f`, else `x`, and normalizes like `csel`.
+/// `fcsel.<c> (f, x, y)` yields `x` if `<c>` holds on `f`, else `y`, and normalizes like `csel`.
 ///
 axm fcsel.(eq, ne, cs, cc, mi, pl, vs, vc, hi, ls, ge, lt, gt, le, al, nv): {pe: «2; Nat»} → [mach.Flags, math.F pe, math.F pe] → math.F (mach.fpe pe), normalize_fcsel;
 ///
@@ -289,7 +289,7 @@ axm (fadd, fsub, fmul, fdiv): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F
 ///
 axm (fmin, fmax, ieee754min, ieee754max): {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
-/// `fmadd (c, a, b)` is `c + a * b` on one lane (`fmadd`), `fmla` on 128 bits, where it overwrites `c`.
+/// `fmadd (a, b, c)` is `a * b + c` on one lane, and `fmla (c, a, b)` on 128 bits, where it overwrites `c`.
 ///
 axm (fmadd, fmla): {n: Nat} → {pe: «2; Nat»} → «3; «n; math.F pe»» → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
@@ -306,11 +306,11 @@ axm vzip1: {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «vec (
 /// ### Predicates
 ///
 /// `vfcmp.(e, g, ge) (a, b)` compares the lanes of `a` and `b` into a `mach.Pred` of their width; the other predicates of `math.cmp` are built from these.
-/// `pand`, `por`, `pxor`, and `pandn` (`¬a ∧ b`) combine predicates bitwise, and `pnot` complements one.
+/// `pand`, `por`, `pxor`, and `pbic` (`a ∧ ¬b`) combine predicates bitwise, and `pnot` complements one.
 /// `vblend (p, x, y)` is `x` where `p` holds and `y` elsewhere (`bsl`, which overwrites `p`).
 ///
 axm vfcmp.(e, g, ge): {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», «n; math.F pe»] → mach.Pred (mach.lbits (mach.fpe pe)) (vec (n, pe));
-axm (pand, por, pxor, pandn): {w n: Nat} → «2; mach.Pred w n» → mach.Pred w n;
+axm (pand, por, pxor, pbic): {w n: Nat} → «2; mach.Pred w n» → mach.Pred w n;
 axm pnot: {w n: Nat} → mach.Pred w n → mach.Pred w n;
 axm vblend: {w n: Nat} → {pe: «2; Nat»} → [mach.Pred w n, «n; math.F pe», «n; math.F pe»] → «vec (n, pe); math.F (mach.fpe pe)»;
 ///
@@ -382,10 +382,10 @@ axm (vshl, vushr, vsshr): {n s: Nat} → [«n; Idx s», Idx s] → «ivec (n, s)
 ///
 /// ### Lanes
 ///
-/// `vumov (v, i)` is lane `i` of `v` in a general-purpose register (`umov`), `vins (v, x, i)` replaces lane `i` of `v` by `x` (`ins`, which overwrites `v`), and `vdupr n x` puts `x` into each of `n` lanes (`dup`).
+/// `vumov (v, i)` is lane `i` of `v` in a general-purpose register (`umov`), `vins (v, i, x)` replaces lane `i` of `v` by `x` (`ins`, which overwrites `v`), and `vdupr n x` puts `x` into each of `n` lanes (`dup`).
 ///
 axm vumov: {n s: Nat} → [«n; Idx s», I8] → Idx (ivok (n, s) s);
-axm vins: {n s: Nat} → [«n; Idx s», Idx s, I8] → «ivec (n, s); Idx s»;
+axm vins: {n s: Nat} → [«n; Idx s», I8, Idx s] → «ivec (n, s); Idx s»;
 axm vdupr: [n: Nat] → {s: Nat} → Idx s → «ivec (n, s); Idx s»;
 ///
 /// ### Comparisons

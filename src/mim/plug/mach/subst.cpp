@@ -2,22 +2,24 @@
 
 namespace mim::plug::mach {
 
+void Subst::set_version(const Def* def, const Def* new_def) {
+    if (auto n = target().num_values(def); n != 1) {
+        for (size_t i = 0; i != n; ++i)
+            set_version(def->proj(n, i), new_def->proj(n, i));
+    } else {
+        reset();
+        versions_[def] = new_def;
+    }
+}
+
 const Def* Subst::rewrite(const Def* def) {
-    if (target().is_mem(def)) return m_;
-    if (auto new_def = fe::lookup(*map_, def)) return new_def;
-    // The rebuilt Lam appends φs to its Var, so a use of the whole old Var - e.g. after η-reduction - takes its prefix.
-    if (auto var = def->isa<Var>())
-        if (auto lam = var->binder()->isa_mut<Lam>(); lam && live().block(lam)) {
-            auto new_lam = fresh(lam);
-            auto n = lam->num_vars(), new_n = new_lam->num_vars();
-            return world().tuple(DefVec(n, [&](size_t i) -> const Def* {
-                auto p = lam->var(n, i);
-                if (target().is_mem(p)) return m_;
-                if (auto new_p = fe::lookup(*map_, p); new_p && p != var) return new_p;
-                return new_lam->var(new_n, i);
-            }));
-        }
-    if (auto app = def->isa<App>(); app && target().prev_mem(app)) unavailable(def);
+    if (target().is_mem(def)) return mem_;
+    if (auto new_def = version(def)) return new_def;
+    if (live().local(def)) {
+        if (target().num_values(def) != 1) return rewrite_projs(def);
+        // Only a lane has no version of its own.
+        if (auto ex = def->isa<Extract>(); !ex || target().num_values(ex->tuple()) != 1) unavailable(def);
+    }
     return BlockRewriter::rewrite(def);
 }
 

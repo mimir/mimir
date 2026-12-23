@@ -527,9 +527,7 @@ void Emitter::run(bool global) {
     auto moves = Moves();
     if (emit_.known().contains(fun_)) {
         emit_.params()[fun_]  = param_locs(target_, live, regs_);
-        emit_.results()[fun_] = emit_.own_results().contains(fun_) ? result_locs(target_, live, regs_)
-                              : fun_->ret_pi()                     ? res_locs(target_, fun_->ret_dom())
-                                                                   : ParamLocs();
+        emit_.results()[fun_] = conv_results(target_, live, regs_, emit_.own_results().contains(fun_));
     }
     locs_ = arg_locs(target_, fun_->var(), n, num_params(fun_), params(fun_));
     for (size_t i = 0; i != locs_.size(); ++i) {

@@ -6,38 +6,41 @@
 
 namespace mim::plug::mach {
 
-/// Rewrites the values of the blocks that `mach.spilling` and `mach.constrain` rebuild instruction by instruction.
-/// - The keys are no Var%s: at() holds the current version of each value, instructions and projections alike.
-///   After reloads, splits, and SSA reconstruction, a value has several definitions.
-/// - Every `mem.M` becomes the block's current chain end.
-/// - It never builds an instruction itself, since the chain places them one by one; reaching an unmapped one bails.
-/// - The substitution changes after every instruction, so at() starts a new memo.
+/// Rebuilds the blocks of `mach.spilling` and `mach.constrain` instruction by instruction.
+/// - After reloads, splits, and SSA reconstruction, a value has several definitions; it is rewritten to its version().
+/// - A block has one chain, so every `mem.M` is rewritten to mem(), its current end.
+/// - A whole Var or instruction is rewritten to the tuple of its projections, each of which has a version of its own.
+/// - It never builds an instruction itself, since the chain places them one by one; reaching one without a version
+/// bails.
 class Subst : public BlockRewriter {
 public:
     using BlockRewriter::BlockRewriter;
 
-    /// Substitutes @p map and the memory @p m from now on.
-    Subst& at(const Def2Def& map, const Def* m) {
+    /// @name Current Versions
+    /// A change invalidates what has been rewritten so far.
+    ///@{
+    const Def* mem() const { return mem_; }
+    void set_mem(const Def* mem) {
         reset();
-        map_ = &map;
-        m_   = m;
-        return *this;
+        mem_ = mem;
     }
+    /// The current version of @p v, a value or a return continuation, or `nullptr`.
+    const Def* version(const Def* v) const { return fe::lookup(versions_, v); }
+    /// Makes @p new_def the version of @p def or, if @p def consists of several values, of each of them.
+    void set_version(const Def* def, const Def* new_def);
+    void drop_version(const Def* v) {
+        reset();
+        versions_.erase(v);
+    }
+    ///@}
 
     const Def* rewrite(const Def* def) final;
-
-    /// Rewrites @p app per argument, so an instruction passed as the whole argument gets the new memory.
-    /// This covers a jump and an instruction whose argument `(m, v)` η-collapsed into the instruction before it, as in
-    /// `load (add (a, b))`, where a spill after the `add` must come before the `load`.
-    const Def* rewrite_args(const App* app) {
-        auto n    = app->num_args();
-        auto args = DefVec(n, [&](size_t i) { return rewrite(app->arg(n, i)); });
-        return world().app(rewrite(app->callee()), args);
-    }
+    /// The instruction or jump @p app on the current versions.
+    const Def* rebuild(const App* app) { return world().app(rewrite(app->callee()), rewrite(app->arg())); }
 
 private:
-    const Def2Def* map_ = nullptr;
-    const Def* m_       = nullptr;
+    Def2Def versions_;
+    const Def* mem_ = nullptr;
 };
 
 } // namespace mim::plug::mach

@@ -18,14 +18,6 @@ inline u64 trait(core::trait t, const Def* type) {
     type->blame("native backend: type `{}` has no static size or alignment", type).bail();
 }
 
-/// Is @p type a struct or array of scalars?
-inline bool is_aggregate(const Def* type) {
-    auto n = Lit::isa(type->arity());
-    if (!n || *n < 2 || !(type->isa<Sigma>() || type->isa<Arr>())) return false;
-    return std::ranges::all_of(type->projs(),
-                               [](const Def* t) { return Idx::isa(t) || math::isa_f(t) || is_aggregate(t); });
-}
-
 /// The address @p off bytes after the `I64` address @p p.
 inline const Def* at(const Def* p, u64 off) {
     auto& w = p->world();
@@ -36,7 +28,7 @@ inline const Def* at(const Def* p, u64 off) {
 /// Each goes at its offset from @p off.
 inline void leaves(const Target* target, const Def* val, u64 off, fe::Vector<std::pair<u64, const Def*>>& res) {
     auto type = val->type();
-    if ((target && target->is_vec(type) && !val->isa<Tuple>() && !val->isa<Pack>()) || !is_aggregate(type)) {
+    if ((target && target->is_vec(type) && !val->isa<Tuple>() && !val->isa<Pack>()) || !core::is_aggregate(type)) {
         res.emplace_back(off, val);
     } else {
         auto n = Lit::as(type->arity());
@@ -117,7 +109,7 @@ inline const Def* load_leaves(const Target* target, const Def*& m, const Def* p,
     // A `Bool` is a byte, which isel loads as an `I8`.
     if (type == w.type_bool())
         return w.call(core::conv::u, core::Mode::none, w.lit_nat(2), load_leaves(target, m, p, w.type_i8(), vectors));
-    if ((vectors && target && target->is_vec(type)) || !is_aggregate(type)) {
+    if ((vectors && target && target->is_vec(type)) || !core::is_aggregate(type)) {
         auto res = w.call<load>(type, Defs{m, p});
         m        = res->proj(2, 0);
         return res->proj(2, 1);

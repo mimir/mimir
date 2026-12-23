@@ -3,6 +3,9 @@
 // RUN: %if native %{ %FileCheck %s --check-prefix=%native < %t.s %}
 // RUN: %if native %{ clang %t.s %S/emit_mem_arg_aux.c -fno-stack-protector -o %t.native %}
 // RUN: %if native %{ %t.native %}
+// RUN: %if native %{ %mim -p opt %s -p ll -X ll:o=%t.ll %}
+// RUN: %if native %{ clang -Wno-override-module %t.ll %S/emit_mem_arg_aux.c -o %t.ll.exe %}
+// RUN: %if native %{ %t.ll.exe %}
 
 plugin core;
 plugin mem;

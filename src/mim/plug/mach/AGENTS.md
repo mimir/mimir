@@ -12,7 +12,7 @@
 - `LibCall` (`mach.libcall`) is a `mim::DS2CPS` before `mem.add_mem`: it lifts an operation without an instruction into a call of a bodyless `Cn` named after its C function, typed by the operation's own arguments and result.
   A `math` operation becomes a memory-free `Cn [F…, Cn F]` of libm, to which `mem.add_mem` adds the `M` like to every Lam; `mem.strlen` already takes and yields its `M`, which `mem.add_mem` leaves alone.
   It needs a real memory, which only `mem.add_mem` threads; `mach.schedule` maps a token to its chain end only in the Lam that defines it, so a placeholder or the enclosing Lam's `M` leaves a stale one in later continuations.
-  `math.extrema` goes to libm's `fmin`/`fmax`/`fminf`/`fmaxf` only where the backend has no instruction for that operation and mode (`Target::has_extrema`), so the backend and its isel rules decide together.
+  `math.extrema` goes to libm's `fmin`/`fmax`/`fminf`/`fmaxf` only where the backend has no instructions for them (`Target::has_extrema`), so the backend and its isel rules decide together.
 - `LibCall` also lifts `mem.malloc`/`mem.free`, which carry their `M` like `mem.strlen`; since their types depend on `T`, it keeps one bodyless declaration per type, all named and called as the same symbol.
   `mach.legalize` then rejects a call of such a declaration whose argument stays a type-level `Nat` (`lit/btensor/init.mim`).
 - `ShortCircuit` (`mach.short_circuit`, right before isel) splits a branch on `core.bit2.or`/`and` into one branch per operand, so isel branches on each comparison's flags instead of `setcc`/`or`/`test`; every duplicated edge gets its own wrapper.
@@ -99,6 +99,8 @@
   A function's sibling SCC in that Nest also decides `known()`, since recursion through another closed function also disqualifies a function; a `UseMap` of the World finds the uses other than as a callee.
   `FunPhase` is an `RWPhase`: `visit` returns a new version of the function, built in the old World, and the rewrite replaces every reference to the function by it, so calls and recursion need no bookkeeping; `FunWalk` (`Live`, `AsmEmit`) only reads.
   A step (`spill_fun`, `constrain_fun`, `color_fun`, `close`) takes a version and returns the next one through a `BlockRewriter`, which gives every block a fresh Lam (`renew`) that replaces it everywhere and is set once; a callee's version is not visible to its callers, so `Conv`s stay keyed by the original function.
+  `Subst` is the `BlockRewriter` of spilling and constrain, which rebuild a block instruction by instruction: a reload, split, or φ gives a value a new version from there on, so its substitution depends on the program point, which the one memo of an `RWPhase` cannot express.
+  It rewrites a whole Var or instruction to the tuple of its projections, each at its own version, and every `mem.M` to the current chain end.
   Order values by definition (`Liveness::index`), never by gid, which each rebuild reshuffles: a join's parameters and the spiller's ties do.
   `Liveness` stops at any other closed block and orders the blocks by `Nest(fun, Nest::Place::Late)`, the function as it is now, so a phase that replaces or adds blocks inside a function needs no bookkeeping.
   A jump to another function or to a bodyless `Cn` passes its arguments like a call, drops the frame (`Emitter::leave`), and jumps to the symbol.
@@ -138,7 +140,8 @@
 - `Emitter::print_insn` prints an instruction by the catalog kinds of the one opcode of its form: its results fill the outputs and its operands the inputs in order, a literal an immediate kind, the memory operand of the form `rm` or `rmx` that `lit_mem` offers for a literal last operand (x86's pool), or else `lit_reg`, and a trailing `ccode` the axiom's subtag; `mach.Flags` and the non-literal operands and results in `fixed` registers are implicit.
   The form is `ri` for a literal last operand, else `rr`, else the conversion `rr<w>` of the result's width, else an instruction's only form; the opcode takes the width and format of the result, unless the result has none, the form is a conversion, or `facts.sized_by_op` says operand 0.
   `gen` writes each instruction's number of operands and results to `Facts`, lanes being one result; where the opcode takes one operand, a vector argument is that operand, as its lanes would also be a scalar instruction's operands.
-  It declines a sequence, a count that does not match, or a register in an immediate, and the backend prints those itself; the backends try their special cases first, as it would also print a reordered instruction such as x86's `kunpck` in the axiom's order.
+  It declines a sequence, a count that does not match, or a register in an immediate, and the backend prints those itself, before it tries `print_insn`.
+  So an axiom takes its operands in the order of its opcodes, `mach.Flags` aside, and only its isel rules reorder; nothing detects a swap of operands of one kind.
 - Inside a class derived from `Emitter`, `FunPhase`, or `FunWalk`, a bare `target()` is the base's accessor; pass the Target to the base constructor explicitly (`Target::of(driver)`, or `AsmEmit::target` for an `Emitter`).
 
 ## Plan: flags

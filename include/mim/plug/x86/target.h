@@ -31,10 +31,10 @@ public:
     std::optional<fe::Vector<Piece>> pieces(const Def* type) const final;
 
     mach::Constraint constraint(const App* insn) const final;
+    /// A REX prefix that only `r8`–`r15` need, and the ModRM byte of an operation on a 32-bit immediate but on `rax`.
+    u32 extra_size(const App* insn, Defs defs, size_t r) const final;
     /// A literal that fits a sign-extended 32-bit immediate.
     bool fits_imm(const Def* lit) const final { return x86::fits_imm(lit); }
-    /// A float or vector literal that the pool holds, unlike zeros and ones.
-    bool holds(const Def* lit) const final { return mach::is_lit(lit) && cls(lit) == Vec && !mach::is_idiom(lit); }
     const Def* load_lit(const Def* lit) const final {
         auto& w = lit->world();
         return w.app(w.app(w.annex<fmov>(), lit->type()), lit);

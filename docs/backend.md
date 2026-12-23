@@ -444,6 +444,7 @@ The last step builds one PBQP per function and register class, following Buchwal
 - Interfering values get ∞ on the diagonal, a two-address result and its tied operand ∞ off it.
 - Fixed operands and results are precolored, clobbers and values live across a call cost ∞ on the affected registers.
 - Copies are preferences: a jump argument and its parameter, an entry parameter and its ABI argument register (a known function has none), a call argument and its callee's parameter register, a returned value and the result register.
+- A register that makes an instruction longer (`Target::extra_size`) costs one per byte, but at most 7 per value, less than a callee-saved register or a copy: on x86 `r8`–`r15` where nothing else needs a REX prefix, and any register but `rax` for an operation on a 32-bit immediate.
 - The RN heuristic eliminates nodes in definition order of a dominator-first block order, a perfect elimination order of the chordal graph, so it never fails for unconstrained values.
 
 The result lives in the graph: every use of a value `v` in register `r` becomes `mach.in r v`.

@@ -2,10 +2,12 @@
 // RUN: %mim %s -p x86 -X x86:o=%t.s
 // RUN: clang %t.s %S/emit_sret_aux.c -o %t
 // RUN: %t
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll %S/emit_sret_aux.c -o %t.ll.exe
+// RUN: %t.ll.exe
 
 plugin core;
 plugin mem;
-plugin x86;
 
 /// SysV returns 24 bytes through a pointer that the caller passes first and the callee returns in `rax`.
 extern fun make_big (m: mem.M 0, x: I64): [mem.M 0, «3; I64»] =

@@ -9,6 +9,7 @@
 #include <mim/plugin.h>
 #include <mim/target.h>
 
+#include <mim/plug/core/aggregate.h>
 #include <mim/plug/core/core.h>
 #include <mim/plug/math/math.h>
 #include <mim/plug/mem/mem.h>
@@ -149,27 +150,6 @@ inline u64 width(const Def* type) {
 inline size_t num_slots(const Def* type) {
     if (auto spill = Axm::isa<Spill>(type)) type = spill->arg();
     return has_vec_width(type) ? size_t((vec_width(type) + 63) / 64) : 1;
-}
-
-/// A scalar of an aggregate at a byte offset.
-struct Leaf {
-    u64 offset;
-    const Def* type;
-};
-
-/// Appends the scalars of @p type, an `Idx s`, a `math.F pe`, or a Sigma or Arr of them, at @p offset to @p res.
-inline void leaves(const Def* type, u64 offset, fe::Vector<Leaf>& res) {
-    if (Idx::isa(type) || math::isa_f(type)) {
-        res.emplace_back(offset, type);
-    } else if (auto n = Lit::isa(type->arity()); n && (type->isa<Sigma>() || type->isa<Arr>())) {
-        auto fields = type->projs();
-        auto l      = core::layout(fields);
-        if (!l) type->blame("native backend: aggregate `{}` has no static layout", type).bail();
-        for (size_t i = 0; i != *n; ++i)
-            leaves(fields[i], offset + l->offsets[i], res);
-    } else {
-        type->blame("native backend: `{}` is no scalar of a C aggregate", type).bail();
-    }
 }
 
 /// The format `(p, e)` of the lanes of @p type if it is `math.F pe` or `«n; math.F pe»` for a literal `pe`, `(0, w)`
@@ -347,13 +327,6 @@ public:
             n += !reserved(cls, r);
         return n;
     }
-    /// The number of those that a call may clobber.
-    size_t num_caller_saved(Class cls) const {
-        size_t n = 0;
-        for (size_t r = 0, e = num_regs(cls); r != e; ++r)
-            n += !reserved(cls, r) && caller_saved(cls, r);
-        return n;
-    }
     ///@}
 
     /// @name C Aggregates
@@ -369,7 +342,7 @@ public:
     virtual std::optional<fe::Vector<Piece>> pieces(const Def* type) const = 0;
     /// The 8-byte chunks of @p type with the scalars @p parts if it has at most 16 bytes: an `I64` in a `Gpr` or, for
     /// @p floats, an `F64` in a `Vec` if the chunk holds only floats and none if it holds no scalar.
-    static std::optional<fe::Vector<Piece>> eightbytes(const Def* type, fe::View<Leaf> parts, bool floats) {
+    static std::optional<fe::Vector<Piece>> eightbytes(const Def* type, fe::View<core::Leaf> parts, bool floats) {
         auto size = Lit::isa<u64>(core::op(core::trait::size, type));
         if (!size || *size > 16) return {};
         auto& w  = type->world();
@@ -406,12 +379,13 @@ public:
     /// The widest vector that a register of class `Vec` holds on arch(), in bits; 0 if it only holds a single float.
     virtual u64 vec_bits() const { return tables_.vec_bits[arch_index()]; }
     /// How many instructions after a use of a rematerialized instruction a further use shares its copy.
-    virtual size_t remat_reuse() const { return 3; }
+    static constexpr size_t remat_reuse() { return 3; }
     /// Is a register worth more than loading the literal @p lit at each use, as from a constant pool?
     /// `mach.schedule` then keeps one load_lit() for all its uses where a use is in a loop or there are several.
-    virtual bool holds(const Def* /*lit*/) const { return false; }
+    /// By default, a float or vector literal that the pool holds, unlike zeros and ones.
+    virtual bool holds(const Def* lit) const { return is_lit(lit) && cls(lit) == Vec && !is_idiom(lit); }
     /// The closed instruction that puts the literal @p lit into a register.
-    virtual const Def* load_lit(const Def* /*lit*/) const { return nullptr; }
+    virtual const Def* load_lit(const Def* lit) const = 0;
     /// Is @p f applied to @p lit the load_lit() of a literal that the Target holds()?
     bool loads_held(const Def* f, const Def* lit) const {
         return holds(lit) && load_lit(lit)->as<App>()->callee() == f;
@@ -436,19 +410,16 @@ public:
     virtual bool mask_preds() const { return false; }
     /// Does a register of class `Vec` hold vectors of integers, see is_ilanes()?
     bool has_ivecs() const { return tables_.caps.has_ivecs; }
-    /// Does the Target saturate the core.wrap @p id on vectors of @p bits-bit integers, signed if @p sign, in one
-    /// instruction? `mach.legalize` expands the others.
-    bool has_sat(core::sat id, bool /*sign*/, u64 bits) const {
+    /// Does the Target saturate the core.wrap @p id on vectors of @p bits-bit integers in one instruction?
+    /// `mach.legalize` expands the others.
+    bool has_sat(core::sat id, u64 bits) const {
         return bits >= 8 && bits <= 64 && std::has_single_bit(bits)
             && (tables_.caps.sat[encoding(id)] >> column(Format{}, bits) & 1);
     }
     /// Does its division trap on a zero divisor or the lowest value divided by `-1`, both of which core.div makes ⊥?
     bool traps_div() const { return tables_.caps.traps_div; }
-    /// Does the Target select the `math.extrema` @p id in @p mode natively, so `mach.libcall` leaves it?
-    /// A null @p mode is no literal, so only a Target that has the instruction in every mode can select it.
-    bool has_extrema(math::extrema /*id*/, std::optional<math::Mode> /*mode*/) const {
-        return tables_.caps.has_extrema;
-    }
+    /// Does the Target select every `math.extrema` in every mode natively, so `mach.libcall` leaves it?
+    bool has_extrema() const { return tables_.caps.has_extrema; }
     /// Does an address scale its index by @p c at no cost, see mach::Rescale?
     bool scales(u64 c) const { return c < 64 && (tables_.caps.scales >> c & 1); }
     /// Does the encoding that the Target picks for the two-address instruction with the axiom base @p base need no tie?
@@ -474,9 +445,9 @@ public:
         return type && is_vec(type) ? 1 : def->num_projs();
     }
     /// Is @p app an instruction of this backend, other than `mach.sched`, that belongs on a `mem.M 0` chain?
-    /// By default, an application of an axiom of the backend or of `mach` that is no `Pi`, type, `mach.in`, address,
+    /// That is an application of an axiom of the backend or of `mach` that is no `Pi`, type, `mach.in`, address,
     /// view, or is_cond().
-    virtual bool is_machine_insn(const App* app) const {
+    bool is_machine_insn(const App* app) const {
         auto axm = app->axm();
         return axm && (axm->plugin() == plugin_ || axm->plugin() == Plugin_Id) && !app->type()->isa<Pi>()
             && !app->type()->isa<Type>() && !Axm::isa<mach::in>(app) && !Axm::isa<Addr>(app->type()) && !is_view(app)
@@ -509,7 +480,7 @@ public:
         if (!axm) return res;
         auto id            = axm->base();
         res.clobbers_flags = !keeps_flags(id) && !(is_sched && is_flagged(insn));
-        if (!untied(id)) res.tied = tied(id);
+        if (auto t = tied(id); t && !untied(id)) res.tied = t;
         if (!is_sched) return res;
         fix(id, res);
         std::erase_if(res.fixed, [&](auto fixed) { return Lit::isa(res.ops[fixed.first]); });
@@ -551,6 +522,9 @@ public:
             if (keeps_flags(row.twin) && (is(row, mach::untie::live) || is_step(row))) return twin(insn, row);
         return nullptr;
     }
+    /// The bytes by which the encoding of @p insn, which defines @p defs, grows if one of its values is in the
+    /// general-purpose register @p r.
+    virtual u32 extra_size(const App* /*insn*/, Defs /*defs*/, size_t /*r*/) const { return 0; }
     /// Does the literal @p lit fit a hole of type `Want::Imm`?
     virtual bool fits_imm(const Def*) const { return true; }
     /// Does the literal @p lit fit a hole of type `Want::Mask`?
@@ -691,6 +665,8 @@ public:
         if (Axm::isa<sched>(app)) return app->callee()->as<App>()->arg();
         return is_mem_insn(app) ? app->arg(app->num_args(), 0) : nullptr;
     }
+    /// The memory after the instruction @p insn.
+    static const Def* next_mem(const Def* insn) { return is_mem(insn) ? insn : insn->proj(2, 0); }
     ///@}
 
     /// @name Flags

@@ -61,6 +61,31 @@ TEST_CASE("World: dependent extract") {
     CHECK(a->proj(2, 1)->type() == a->proj(2, 0_u64)); // type_of(a#1_2) == a#0_1
 }
 
+TEST_CASE("World: ext of a dependent Arr") {
+    Driver driver;
+    World& w = driver.world();
+
+    auto n   = w.axm(w.type_nat());
+    auto arr = w.mut_arr(w.type()); // arr = «i: n; Idx (s#i)»
+    arr->set_shape(n);
+    arr->set_body(w.type_idx(w.extract(w.axm(w.arr(n, w.type_nat())), arr->var())));
+    auto top = w.top(arr);
+    CHECK(top->type() == arr);
+    CHECK(top->is_closed());
+}
+
+TEST_CASE("World: ext of a dependent Sigma") {
+    Driver driver;
+    World& w = driver.world();
+
+    auto sig = w.mut_sigma(w.type(), 2); // sig = [n: Nat, Idx n]
+    sig->set(0, w.type_nat());
+    sig->set(1, w.type_idx(sig->var(2, 0)));
+    auto top = w.top(sig);
+    CHECK(top->type() == sig);
+    CHECK(top->proj(2, 1) == w.top(w.type_idx(w.top(w.type_nat()))));
+}
+
 /// `[n: Nat, s: «n; Nat», is: «j: n; Idx (s#j)»]`.
 /// The third op is a *mutable* `Arr` on two counts: its body uses the binder `j`, so it is not
 /// immutabilizable, and `n` is not a literal, so World::seq does not unfold it either.

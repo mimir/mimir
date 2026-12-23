@@ -378,12 +378,8 @@ const Def* Assign::rewrite(const Def* def) {
         if (auto n = target().num_values(def); n > 1) {
             auto projs = def->projs(n);
             if (std::ranges::any_of(projs,
-                                    [&](const Def* d) { return regs_.contains(d) || target().num_values(d) > 1; })) {
-                auto ops = DefVec();
-                for (auto d : projs)
-                    ops.emplace_back(rewrite(d));
-                return w.tuple(ops);
-            }
+                                    [&](const Def* d) { return regs_.contains(d) || target().num_values(d) > 1; }))
+                return rewrite_projs(def);
         }
         return raw(def);
     }

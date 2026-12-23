@@ -150,11 +150,13 @@ Done (on `feature/x86`):
   `mach.spilling` counts these copies as `extra` registers; if an instruction would then need more than `k`, the operands to copy leave their registers at it instead and are reloaded at their next use.
 - Coloring (`color_fun`, `src/mim/plug/mach/color.cpp`) runs after constrain, per function:
   - It first drops chain instructions none of whose results is used (to a fixpoint), so a result without a use is one whose register its instruction implies (`div`'s remainder); and it sets every block's filter to `ff`, since rebuilding a jump must not inline its target (pruning can make both targets of a branch α-equal, and the World then folds the branch).
-  - One PBQP per register class with 16 options: `rsp` is ∞ and callee-saved registers cost 1 in the general-purpose one, all XMM registers are caller-saved and reserved ones do not exist in the floating-point one.
+  - One PBQP per register class with 16 options: `rsp` is ∞ and callee-saved registers cost 8 in the general-purpose one, all XMM registers are caller-saved and reserved ones do not exist in the floating-point one.
     A dead parameter is no node.
     `-X x86:color-dot=<file>` writes each function's graph in Graphviz DOT format with the chosen options highlighted.
   - Interference edges (∞ on the diagonal) between a definition and every value live after it or defined along with it; tie edges (∞ off the diagonal) between a two-address result and its tied operand; fixed operands and results are precolored (general-purpose only); clobbers are ∞ on the operands (`rdx` at `div`); values live across a call are ∞ on the nine caller-saved general-purpose registers or on all 16 XMM registers, or only on the clobber set of a known callee.
-  - Copies are preferences: a jump argument and its parameter get an edge that costs 4 off the diagonal; entry parameters prefer their SysV argument registers (`rdi`…`r9`, `xmm0`…`xmm7`), call arguments theirs, a return continuation's parameters and the returned values prefer `rax`/`rdx` and `xmm0`/`xmm1` in order of their class (`mach::ret_locs`), and beyond those, outside the C ABI, `rdi`, `rsi`, `rcx`, `r8`–`r11` and `xmm2`–`xmm7`; the results of a known callee with `own_results` prefer its `result_locs`, and its own returns prefer nothing.
+  - `Target::extra_size` costs 1 per byte in the general-purpose one, capped at 7 per value (`Colorer::sizes`): a REX prefix that only `r8`–`r15` need, and the ModRM byte of `add`/`sub`/`and`/`or`/`xor`/`cmp`/`test` with a 32-bit immediate in any register but `rax`.
+    It does not know the longer VEX prefix, the REX prefix of `sil`/`dil`, and the longer addresses with `r12`/`r13`/`rbp` as base.
+  - Copies are preferences: a jump argument and its parameter get an edge that costs `Unit * copy_cost` off the diagonal; entry parameters prefer their SysV argument registers (`rdi`…`r9`, `xmm0`…`xmm7`), call arguments theirs, a return continuation's parameters and the returned values prefer `rax`/`rdx` and `xmm0`/`xmm1` in order of their class (`mach::ret_locs`), and beyond those, outside the C ABI, `rdi`, `rsi`, `rcx`, `r8`–`r11` and `xmm2`–`xmm7`; the results of a known callee with `own_results` prefer its `result_locs`, and its own returns prefer nothing.
   - Nodes are created in the block order of `Liveness` (a pre-order of the late Nest, which visits a dominator first) and within a block in definition order, the reverse of a PEO; `rn_priority` reverses it, so RN decides an earlier definition first, and among values defined together (a block's parameters, an instruction's results) the one with the most ∞ options first.
     With the order the other way round, a long-lived value was decided after the short-lived values defined during its life and found every register taken.
   - The rewrite wraps every use in `mach.in r v`, with `r` an XMM register for a `math.F pe` value; a whole tuple of values (a block's variable, or an instruction passed whole after η-reduction) is rebuilt from its wrapped projections.
@@ -255,7 +257,6 @@ Known gaps and bugs, as of 2026-12-22.
 
 Open bugs and risks (wrong code or a crash is possible, or only a later check catches it):
 
-- A use of a fixed-result tuple as a whole (`div`'s `insn#1` instead of its projections) bypasses `mach.constrain`'s post-split: `Subst` maps the projections to the new continuation's parameters, but `insn#1` itself to the new instruction's, so that use would see `rax`/`rdx` past the split; untested, `mach.regalloc`'s checker would report it.
 - A two-address instruction whose tied operand is a literal (`sub (5, x)`) has no tie (`Target::constraint` drops it), so nothing keeps the result out of the other operand's register; `emit` rejects the literal ("needs an `x86.mov`"), and isel must never produce it.
 - `emit` checks two-address results only with `assert`s, so a release build relies on `mach.regalloc`'s checker.
 - A dynamic index into a vector selects among its lanes with a tree of `fsel`s, each a branch; a store to a slot and an indexed load, as LLVM does, would be cheaper.
@@ -333,7 +334,7 @@ Emission:
   A block parameter takes the width of the first jump to it, not of all of them.
   `vblendvps` and a merge-masked `vaddps` read three registers, so `lit/x86/emit_pred.mim`, `emit_pred_conv.mim`, `emit_mask.mim`, and `emit_mask_mem.mim` fail at `k = 2`.
 - A vector of more than 16 bytes as a C parameter or result is a struct for `mach.abi`, as `«2; F64»` is, since `«n; F pe»` is both an array and a vector; a `__m256`/`__m512` in a `ymm`/`zmm` register would need a C type that `extern` declarations can name.
-- The `ll` backend passes an aggregate as an LLVM aggregate (`<2 x i32>`, `{i32, ptr}`), which is not the C ABI; clang coerces it in its frontend, which `ll` does not.
+- The `ll` backend passes an aggregate that contains a pointer as an LLVM aggregate (`{i32, ptr}`), which is not the C ABI; it coerces any other as clang does (see `../ll/AGENTS.md`).
 - `x86.emit` handles neither switches with more than two targets, indirect calls, nor `movsx` to a non-power-of-two `Idx` size; it does not prefix symbols for Mach-O.
 
 Instruction selection:
@@ -379,7 +380,7 @@ Pitfalls already hit (fixed, but each is a rule for any new backend phase):
 - `mach.view` of a `mach.view` collapses in its normalizer: `Emitter::use_reg` strips one view, so a lane read of a viewed vector named a value without a register.
 - `scripts/td2cpp.py` read a brace inside a variant of an asm string as a nested variant, which turned `{${mask}} {z}` and `{1to8}` into `${mask} z` and `1to8`; variants do not nest in TableGen.
 - A legacy SSE move (`movaps`, `xorps`) keeps the upper bits of its destination, so it copies only the low 128 bits of a `ymm`/`zmm` value; a parallel copy passes each move the width of its value.
-- A jump whose argument is a whole instruction (η-reduced `k i` for `k (i#0, i#1)`) has to be rewritten per projection (`Subst::rewrite_args`), or its memory skips what was placed before the jump; this put the reload of a branch condition off the chain at `k = 2`.
+- A jump whose argument is a whole instruction (η-reduced `k i` for `k (i#0, i#1)`) has to be rewritten per projection (`Subst::rewrite`), or its memory skips what was placed before the jump; this put the reload of a branch condition off the chain at `k = 2`.
 - Rebuilding a block must not let `World::app` inline a `tt`-filtered target or fold a branch whose targets became α-equal; a fresh block gets the filter `ff`.
 - A callee that is a known block is a jump only if it is a basic block: the function itself is block 0 of its `Liveness`, so a self-recursive call looked like a jump to the spiller and escaped the caller-saved limit.
 - An instruction off the chain is invisible to `Liveness`; `mach.regalloc`'s checker now rejects any it reaches.
@@ -737,7 +738,7 @@ The explosion is in forms (widths, register/memory/immediate operands, VEX/EVEX)
   The `.td` files come from an LLVM source tree, which only the script needs, not the build; the header names the versions of the `.td` files and of `llvm-mca`, which may differ.
   The costs come from `llvm-mca` alone, one source per µarch table; uops.info would only be a later cross-check, and it has per-flag read/write, which `EFLAGS` as a whole lacks.
 - **`x86_isel.gen` joins both**: it fails the build on a mismatch between `opcodes` and the catalog (`Gen::catalog`) and writes the named opcodes' rows and cost rows per µarch to `insn_table.h` (`insn::catalog`, `insn::costs`, `insn::opcodes`, and the catalog's register names `insn::reg_names`/`kinds`), which is all `libmim_x86` sees.
-  `emit` prints every instruction of an axiom from these templates (`mach::Emitter::print` fills `$name` by operand kind, so `GR32` prints `%eax` by `mach::reg_name`, and a `ccode` by `x86.cc`'s subtag, `cc_subs` in `autogen.h`), most of them through `mach::Emitter::print_insn` (see `../mach/AGENTS.md`); only sequences, operand orders that differ from the axiom's, and the glue (moves, spills, slot copies, prologue, branches, calls, the `jnp` fixup of `fcmp`) stay hand-written.
+  `emit` prints every instruction of an axiom from these templates (`mach::Emitter::print` fills `$name` by operand kind, so `GR32` prints `%eax` by `mach::reg_name`, and a `ccode` by `x86.cc`'s subtag, `cc_subs` in `autogen.h`), most of them through `mach::Emitter::print_insn` (see `../mach/AGENTS.md`); only sequences, wrapped instructions (`mask`, `maskz`), and the glue (moves, spills, slot copies, prologue, branches, calls, the `jnp` fixup of `fcmp`) stay hand-written.
   This was byte-identical in machine code over lit at the default k and k=4; the text changed to LLVM's spelling (`imull $3, %eax, %eax`, `cmovel`, `cvtsi2ss` without `l`).
   The cost formula stays latency plus one (see *Open points* under *Instruction Selection with PBQP*); the default µarch waits for a workload that `native_ab.sh` can tell apart.
 - **Semantics (hand-written, small)**: one Mim `lam` per iclass, written over `core`/`math`/`mem` and parametric in width.

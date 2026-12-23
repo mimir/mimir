@@ -40,10 +40,10 @@ std::optional<std::string_view> Target::host_arch() const {
 }
 
 std::optional<fe::Vector<mach::Target::Piece>> Target::pieces(const Def* type) const {
-    auto parts = fe::Vector<mach::Leaf>();
-    mach::leaves(type, 0, parts);
+    auto parts = fe::Vector<core::Leaf>();
+    core::leaves(type, 0, parts);
     // A homogeneous floating-point aggregate.
-    if (parts.size() <= 4 && std::ranges::all_of(parts, [&](mach::Leaf l) {
+    if (parts.size() <= 4 && std::ranges::all_of(parts, [&](core::Leaf l) {
             return math::isa_f(l.type) && l.type == parts.front().type;
         })) {
         auto res = fe::Vector<Piece>();

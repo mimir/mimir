@@ -1037,9 +1037,14 @@ template<bool Up>
 const Def* World::ext(const Def* type) {
     type = type->zonk();
 
-    if (auto arr = type->isa<Arr>()) return pack(arr->shape(), ext<Up>(arr->body()));
-    if (auto sigma = type->isa<Sigma>())
-        return tuple(sigma, DefVec(sigma->ops(), [this](const Def* op) { return ext<Up>(op); }));
+    if (auto arr = type->isa_imm<Arr>()) return pack(arr->shape(), ext<Up>(arr->body()));
+    if (auto sigma = type->isa<Sigma>()) {
+        auto n     = sigma->num_ops();
+        auto parts = DefVec();
+        for (size_t i = 0; i != n; ++i)
+            parts.emplace_back(ext<Up>(component(sigma, parts, n, i)));
+        return tuple(sigma, parts);
+    }
     return unify<TExt<Up>>(type);
 }
 
