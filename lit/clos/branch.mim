@@ -157,12 +157,12 @@ extern con run_g (m: mem.M 0, g: G, cell: mem.Ptr0 I32, x: I32, return: Cn [mem.
 extern con branch_to_own_return_unit (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
     let off       = argc * 10I32;
     let (m, cell) = mem.alloc (I32, 0) m;
-    let m         = mem.store (m, cell, 0I32);
+    let m         = mem.store m (cell, 0I32);
     con g (m: mem.M 0, cell: mem.Ptr0 I32, own_unit_x: I32, k: Cn [mem.M 0]) =
-        con write (m: mem.M 0) = k (mem.store (m, cell, own_unit_x + off));
+        con write (m: mem.M 0) = k (mem.store m (cell, own_unit_x + off));
         (k, write)#(own_unit_x > off) m;
     run_g (m, g, cell, 25I32, cn (m: mem.M 0) =
-        let (m, v) = mem.load (m, cell);
+        let (m, v) = mem.load m cell;
         return (m, v + argc));
 
 // A loop of a million iterations through a branch inside a closure; if its targets were closures, every iteration would be a nested call and overflow the stack.
@@ -195,12 +195,12 @@ extern con branch_affine_loop (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32])
 // OUT: branch_return_as_branch 43 3
 
 extern con maybe_store (m: mem.M 0, c: Bool, cell: mem.Ptr0 I32, x: I32, return: Cn [mem.M 0]) =
-    con write (m: mem.M 0) = return (mem.store (m, cell, x));
+    con write (m: mem.M 0) = return (mem.store m (cell, x));
     (return, write)#c m;
 
 extern con branch_return_as_branch (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
     let (m, cell) = mem.alloc (I32, 0) m;
-    let m         = mem.store (m, cell, 0I32);
+    let m         = mem.store m (cell, 0I32);
     maybe_store (m, argc == 1I32, cell, 42I32, cn (m: mem.M 0) =
-        let (m, v) = mem.load (m, cell);
+        let (m, v) = mem.load m cell;
         return (m, v + argc));

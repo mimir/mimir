@@ -18,8 +18,8 @@ extern con thread (p q: mem.Ptr0 I32, pp: mem.Ptr0 (mem.Ptr0 I32), return: Cn I3
 
 extern con free (m: mem.M 0, q: mem.Ptr0 I32, return: Cn [mem.M 0, I32]) =
     let (m, p) = mem.alloc (I32, 0) m;
-    let m      = mem.store (m, p, 23I32);
-    let (m, x) = mem.load (m, p);
+    let m      = mem.store m (p, 23I32);
+    let (m, x) = mem.load m p;
     let (m, y) = ld m q;
     return (m, core.wrap.add 0 (x, y));
 

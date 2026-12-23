@@ -15,7 +15,7 @@ let Visit = Cn [mem.M 0, I32, I32, Cn [mem.M 0]];
 extern con for_each (m: mem.M 0, n: Nat, arr: mem.Ptr0 «n; I32», f: Visit, return: Cn [mem.M 0]) =
     con loop (m: mem.M 0, i: I32) =
         con body (m: mem.M 0) =
-            let (m, x) = mem.load (m, mem.lea (arr, core.conv.u 0 n i));
+            let (m, x) = mem.load m (mem.lea (arr, core.conv.u 0 n i));
             f (m, i, x, cn (m: mem.M 0) = loop (m, i + 1I32));
         (return, body)#(i < core.bitcast I32 n) m;
     loop (m, 0I32);
@@ -28,5 +28,5 @@ extern con index_of (m: mem.M 0, n: Nat, arr: mem.Ptr0 «n; I32», key: I32, ret
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
     let (m, arr) = mem.alloc («5; I32», 0) m;
-    let m        = mem.store (m, arr, (3I32, 6I32, 9I32, 12I32, 15I32));
+    let m        = mem.store m (arr, (3I32, 6I32, 9I32, 12I32, 15I32));
     index_of (m, 5, arr, argc * 3I32, return);

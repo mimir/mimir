@@ -433,21 +433,21 @@ By default, MimIR assumes that an [axiom](@ref mim::Axm) becomes "active" when i
 For example, [matching](@ref mim::Axm::isa) `mem.load` only succeeds on the final [`App`](@ref mim::App) of the curried call
 
 ```mim
-mem.load (T, as) (mem, ptr)
+mem.load @(T, as) mem ptr
 ```
 
 whereas
 
 ```mim
-mem.load (T, as)
+mem.load @(T, as) mem
 ```
 
 does **not** match.
 
 In this example, the wrapped [`App`](@ref mim::App) refers to the final application, so:
 
-- [`mim::App::arg`](@ref mim::App::arg) is `(mem, ptr)`, and
-- [`mim::App::callee`](@ref mim::App::callee) is `mem.load (T, as)`.
+- [`mim::App::arg`](@ref mim::App::arg) is `ptr`, and
+- [`mim::App::callee`](@ref mim::App::callee) is `mem.load @(T, as) mem`.
 
 Use [`mim::App::decurry`](@ref mim::App::decurry) if you want direct access to the preceding application.
 See the examples below.

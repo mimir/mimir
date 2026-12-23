@@ -91,7 +91,7 @@ void EscapeAnalysis::leave() {
 
         // A pointer stored into memory may be loaded again anywhere.
         if (auto store = Axm::isa<mem::store>(op)) {
-            escape(store->arg(3, 2));
+            escape(store->arg(2, 1));
         } else if (!Axm::isa<mem::load>(op) && !freed_alloc(op)) {
             escape(op->callee());
             escape(op->arg());

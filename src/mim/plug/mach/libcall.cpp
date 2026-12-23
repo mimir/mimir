@@ -65,11 +65,12 @@ const Def* LibCall::call(Sym name, const App* app, Defs args) {
 
 const Def* LibCall::rewrite_imm_App(const App* app) {
     if (liftable()) {
-        auto& w = new_world();
-        if (Axm::isa<mem::strlen>(app)) return call(w.sym("strlen"), app, rewrite(app->args()));
+        auto& w   = new_world();
+        auto args = [&] { return rewrite(Defs{core::op_mem(app), app->arg()}); };
+        if (Axm::isa<mem::strlen>(app)) return call(w.sym("strlen"), app, args());
         if (auto malloc = Axm::isa<mem::malloc>(app); malloc || Axm::isa<mem::free>(app)) {
-            check_addr_space(app, app->decurry()->arg(2, 1));
-            return call(w.sym(malloc ? "malloc" : "free"), app, rewrite(app->args()));
+            check_addr_space(app, app->decurry()->decurry()->arg(2, 1));
+            return call(w.sym(malloc ? "malloc" : "free"), app, args());
         }
 
         auto width = math::isa_f(app->type());

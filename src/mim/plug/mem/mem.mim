@@ -39,12 +39,12 @@ anx lam Str (n: Nat): * = Ptr0 «n; Char»;
 /// ### load
 ///
 /// Loads the pointee of type `T` from a pointer of type `mem.Ptr (T, a)`.
-axm load: {T: *, a: Nat} as Ta → [M a, Ptr Ta] → [M a, T], normalize_load;
+axm load: {T: *, a: Nat} as Ta → M a → Ptr Ta → [M a, T], normalize_load;
 ///
 /// ### store
 ///
 /// Stores a value of type `T` to the location pointed to by a pointer of type `mem.Ptr (T, a)`.
-axm store: {T: *, a: Nat} as Ta → [M a, Ptr Ta, T] → M a, normalize_store;
+axm store: {T: *, a: Nat} as Ta → M a → [Ptr Ta, T] → M a, normalize_store;
 ///
 /// ### fresh
 ///
@@ -58,7 +58,7 @@ axm fresh: Fn [a: Nat] → M a;
 /// ### alloc
 ///
 /// Allocates memory of type `T` in address space `a`.
-axm alloc: [*, a: Nat] as Ta → [M a] → [M a, Ptr Ta];
+axm alloc: [*, a: Nat] as Ta → M a → [M a, Ptr Ta];
 ///
 /// ### slot
 ///
@@ -70,12 +70,12 @@ axm slot: [*, a: Nat] as Ta → Fn M a → [M a, Ptr Ta];
 ///
 /// Allocates memory of type `T` in address space `a`.
 /// The difference to `mem.alloc` is that the size is passed explicitly (in bytes) instead of being derived from `T`.
-axm malloc: [*, a: Nat] as Ta → [M a, Nat] → [M a, Ptr Ta];
+axm malloc: [*, a: Nat] as Ta → M a → Nat → [M a, Ptr Ta];
 ///
 /// ### free
 ///
 /// Frees memory of type `T` in address space `a`.
-axm free: {*, a: Nat} as Ta → [M a, Ptr Ta] → M a;
+axm free: {*, a: Nat} as Ta → M a → Ptr Ta → M a;
 ///
 /// ### mslot
 ///
@@ -108,7 +108,7 @@ axm assume: {T: *, a: Nat} as Ta → [Ptr Ta, n: Nat] → Ptr («n; T», a);
 /// The number of characters of the NUL-terminated C string `p`, excluding the NUL, as C's `strlen`.
 /// @warning This is *unchecked*: `p` must actually point to a NUL-terminated string.
 ///
-axm strlen: [M 0, Ptr0 Char] → [M 0, Nat];
+axm strlen: M 0 → Ptr0 Char → [M 0, Nat];
 ///
 /// ### cstr
 ///
@@ -116,7 +116,7 @@ axm strlen: [M 0, Ptr0 Char] → [M 0, Nat];
 /// @warning This is *unchecked*: `p` must actually point to a NUL-terminated string.
 ///
 anx fun cstr (m: M 0, p: Ptr0 Char): [M 0, n: Nat, Str n] =
-    let (m, n) = strlen (m, p);
+    let (m, n) = strlen m p;
     return (m, n, assume (p, n));
 ///
 /// ## Phases

@@ -59,7 +59,7 @@ extern con e3 ((m: mem.M 0, (a: I32, ())), return: Cn [mem.M 0, I32]) =
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
     let (m, p) = mem.alloc Tas m;
-    // let mem = mem.store Tas (mem, p, argc);
+    // let m = mem.store m (p, argc);
 
     // extern con cont_f1 (mem:mem.M 0, v:I32) = f1 ();
     return (m, argc);

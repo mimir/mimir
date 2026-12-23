@@ -12,20 +12,20 @@ con kernel (m1: gpu.GlobalM, m3: gpu.SharedM, m4: gpu.ConstM, m5: gpu.LocalM,
     ret (m3, shared_ptr) = mem.slot («4; I32», 3) $ m3;
     let store_loc = mem.lea (shared_ptr, item_id);
     let val = core.bitcast I32 item_id;
-    let m3 = mem.store (m3, store_loc, val);
+    let m3 = mem.store m3 (store_loc, val);
     let (m1, m3) = gpu.sync_work_items (m1, m3);
-    let (m3, load_val) = mem.load (m3, mem.lea (shared_ptr, 3₄ - item_id));
+    let (m3, load_val) = mem.load m3 (mem.lea (shared_ptr, 3₄ - item_id));
     (return, store)#(item_id == 1₄) (m1, m3, m4, m5)
     where
         lam store (m1: gpu.GlobalM, m3: gpu.SharedM, m4: gpu.ConstM, m5: gpu.LocalM) =
-            let m1 = mem.store (m1, data, load_val);
+            let m1 = mem.store m1 (data, load_val);
             return (m1, m3, m4, m5);
     end;
 
 extern fun main (m0: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»)
 : [mem.M 0, I32] =
     let (m0, ptr) = mem.alloc (I32, 0) m0;
-    let m0 = mem.store (m0, ptr, argc);
+    let m0 = mem.store m0 (ptr, argc);
 
     let (m0, m1, m4) = gpu.init m0;
 
@@ -35,11 +35,11 @@ extern fun main (m0: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem
     ret (m0, m1, m4) = gpu.launch (4, 4, gpu.default_stream) kernel d_ptr $ (m0, m1, m4);
 
     let (m0, m1) = gpu.copy_to_host.block (m0, m1, d_ptr, ptr);
-    let m1 = mem.free (m1, d_ptr);
+    let m1 = mem.free m1 d_ptr;
 
     let m0 = gpu.deinit (m0, m1, m4);
 
-    let (m0, val) = mem.load (m0, ptr);
-    let m0 = mem.free (m0, ptr);
+    let (m0, val) = mem.load m0 ptr;
+    let m0 = mem.free m0 ptr;
 
     return (m0, val);

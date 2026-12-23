@@ -10,11 +10,11 @@ extern lam _compile (): compile.Phase = compile.phases ff (mach.legalize, compil
 
 // The base and the row offset take one `add`, the column folds into the address as a scaled index.
 extern lam row (m: mem.M 0, a: mem.Ptr0 «256; «256; I32»», i j: I8): [mem.M 0, I32] =
-    mem.load (m, mem.lea (mem.lea (a, i), j));
+    mem.load m (mem.lea (mem.lea (a, i), j));
 
 // The field offset is the displacement of the scaled element index.
 extern lam field (m: mem.M 0, a: mem.Ptr0 «256; [I32, I32]», i: I8): [mem.M 0, I32] =
-    mem.load (m, mem.lea (mem.lea (a, i), 1_2));
+    mem.load m (mem.lea (mem.lea (a, i), 1_2));
 
 // CHECK-NOT: x86.imul @ i64 ({{.*}}, {{[48]}}I64)
 // CHECK-DAG: let [[ROW:_[0-9]+]] = x86.add @ i64 ({{_[0-9]+}}, {{a(_[0-9]+)?}});

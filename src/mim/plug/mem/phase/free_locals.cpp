@@ -139,7 +139,7 @@ const Def* FreeLocals::thread(const Def* arg, const Def* mem, Defs allocs) {
 const Def* FreeLocals::free(const Def* mem, Defs allocs) {
     // TODO: address spaces other than 0 are barely tested; some, like gpu shared memory, cannot be freed.
     for (auto alloc : allocs)
-        mem = new_world().call<mem::free>(Defs{mem, rewrite(alloc->proj(2, 1))});
+        mem = new_world().call<mem::free>(mem, rewrite(alloc->proj(2, 1)));
     return mem;
 }
 

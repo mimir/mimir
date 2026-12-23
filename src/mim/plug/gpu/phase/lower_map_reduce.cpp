@@ -260,7 +260,7 @@ std::pair<const Def*, const Def*>
 load_at(const Slot& slot, const Def* ptr, const Def* m_in, const Def* s_in, const Def* idxs, const Def* mem) {
     auto& w          = mem->world();
     auto [m, coords] = btensor::op_affine_map(slot.map, slot.r, m_in, s_in, slot.s, idxs, mem)->projs<2>();
-    return w.call<mem::load>(Defs{m, mem::op_lea_tuple(ptr, *Shape(coords).fold(slot.s))})->projs<2>();
+    return w.call<mem::load>(m, mem::op_lea_tuple(ptr, *Shape(coords).fold(slot.s)))->projs<2>();
 }
 
 /// Fills @p at with the epilogue: applies `post` to @p acc at the output cell of the parallel coordinates @p par,
@@ -288,7 +288,7 @@ void emit_epilogue(const Op& op,
     auto after_post            = w.mut_con(Defs{w.annex<gpu::GlobalM>(), mr.Tp})->set("afterPost");
     auto [post_mem, elem_post] = after_post->vars<2>();
     auto final_mem
-        = w.call<mem::store>(Defs{post_mem, mem::op_lea_tuple(k.out, *Shape(write_coords).fold(mr.So)), elem_post});
+        = w.call<mem::store>(post_mem, Defs{mem::op_lea_tuple(k.out, *Shape(write_coords).fold(mr.So)), elem_post});
     after_post->app(true, k.ret, Defs{final_mem, shared, k.const_tok, k.local});
     btensor::app_cps(at, op.post, {cur, acc, w.tuple(post_elems)}, after_post);
 }
@@ -356,7 +356,7 @@ Kernel build_kernel_pointwise(const Op& op, std::string name, auto compute) {
     auto iters         = DefVec(coords.size(), [&](size_t d) { return core::zext(w, coords[d]); });
 
     auto elem      = compute(k, iters, cur);
-    auto final_mem = w.call<mem::store>(Defs{cur, mem::op_lea_tuple(k.out, btensor::folded_idx(mr.So, iters)), elem});
+    auto final_mem = w.call<mem::store>(cur, Defs{mem::op_lea_tuple(k.out, btensor::folded_idx(mr.So, iters)), elem});
     body->app(true, k.ret, Defs{final_mem, k.shared, k.const_tok, k.local});
     return k;
 }
@@ -369,7 +369,7 @@ Kernel build_kernel_concat(const Op& op, u64 ax, fe::View<u64> exts) {
             auto in_iters  = iters;
             in_iters[ax]   = ax_idx;
             auto ptr       = mem::op_lea_tuple(k.ins[i], btensor::folded_idx(op.ins[i].s, in_iters));
-            auto [m, elem] = w.call<mem::load>(Defs{mem, ptr})->projs<2>();
+            auto [m, elem] = w.call<mem::load>(mem, ptr)->projs<2>();
             mem            = m;
             return elem;
         };
@@ -385,7 +385,7 @@ Kernel build_kernel_pad(const Op& op, const Def* lo, const Def* fill) {
         auto s_in            = op.ins[0].s;
         auto [coords, valid] = btensor::pad_coords(iters, lo, s_in, false);
         auto ptr             = mem::op_lea_tuple(k.ins[0], *Shape(w, coords).fold(s_in));
-        auto [m, elem]       = w.call<mem::load>(Defs{mem, ptr})->projs<2>();
+        auto [m, elem]       = w.call<mem::load>(mem, ptr)->projs<2>();
         mem                  = m;
         return w.select(valid, elem, fill);
     });
@@ -496,8 +496,8 @@ Kernel build_kernel_gemm(const Op& op, const Split& split, fe::View<u64> k_ext) 
     auto [g5, k1]   = unflatten_index(w, add_i64(k_base, ty), k_ext, g4);
     auto [g6, val1] = load_at(op.ins[1], k.ins[1], op.n(), mr.Sr, iters(split.pos1, n_coords, k1), g5);
 
-    auto s1       = w.call<mem::store>(Defs{s0, mem::op_lea_tuple(shared0, w.tuple({ty_idx, tx_pad})), val0});
-    auto s2       = w.call<mem::store>(Defs{s1, mem::op_lea_tuple(shared1, w.tuple({tx_idx, ty_pad})), val1});
+    auto s1       = w.call<mem::store>(s0, Defs{mem::op_lea_tuple(shared0, w.tuple({ty_idx, tx_pad})), val0});
+    auto s2       = w.call<mem::store>(s1, Defs{mem::op_lea_tuple(shared1, w.tuple({tx_idx, ty_pad})), val1});
     auto [g7, s3] = w.app(w.annex<gpu::sync_work_items>(), Defs{g6, s2})->projs<2>();
 
     auto after_inner = w.mut_con(Defs{global_ty, mr.To})->set("gemmAfterInner");
@@ -508,8 +508,8 @@ Kernel build_kernel_gemm(const Op& op, const Split& split, fe::View<u64> k_ext) 
     auto [gi, acci]                   = inner_acc->projs<2>();
     auto kk_idx                       = w.call(core::conv::u, core::Mode::nuw, w.lit_nat(tile + 1), kk);
 
-    auto [r0, v0] = w.call<mem::load>(Defs{s3, mem::op_lea_tuple(shared0, w.tuple({ty_idx, kk_idx}))})->projs<2>();
-    auto [r1, v1] = w.call<mem::load>(Defs{r0, mem::op_lea_tuple(shared1, w.tuple({tx_idx, kk_idx}))})->projs<2>();
+    auto [r0, v0] = w.call<mem::load>(s3, mem::op_lea_tuple(shared0, w.tuple({ty_idx, kk_idx})))->projs<2>();
+    auto [r1, v1] = w.call<mem::load>(r0, mem::op_lea_tuple(shared1, w.tuple({tx_idx, kk_idx})))->projs<2>();
     btensor::app_cps(inner, op.comb, {gi, acci, w.tuple({v0, v1})}, inner_yield);
 
     // The block must finish reading the tile before the next round overwrites it.
@@ -582,7 +582,7 @@ Kernel build_kernel_conv(const Op& op,
     auto load_flat         = add_i64(mul_i64(round, ow), item);
     auto [lm, load_coords] = unflatten_index(w, load_flat, filter_ext, entry);
     auto load_val          = load_at(weight, k.ins[weight_idx], op.n(), mr.Sr, iters(load_coords), lm).second;
-    load->app(true, load_yield, w.call<mem::store>(Defs{load_shared, lea_i64(k.shared_ptr, load_flat), load_val}));
+    load->app(true, load_yield, w.call<mem::store>(load_shared, Defs{lea_i64(k.shared_ptr, load_flat), load_val}));
 
     auto [bar_mem, bar_shared] = w.app(w.annex<gpu::sync_work_items>(), Defs{entry, after_load->var()})->projs<2>();
 
@@ -603,7 +603,7 @@ Kernel build_kernel_conv(const Op& op,
     const Def* weight_flat = w.lit_i64(0);
     for (u64 j = 0; j != op.rr; ++j)
         weight_flat = add_i64(weight_flat, mul_i64(raw[j], filter_strides[j]));
-    auto weight_val = w.call<mem::load>(Defs{bar_shared, lea_i64(k.shared_ptr, weight_flat)})->proj(2, 1);
+    auto weight_val = w.call<mem::load>(bar_shared, lea_i64(k.shared_ptr, weight_flat))->proj(2, 1);
 
     DefVec elems(2);
     elems[data_idx]   = data_val;

@@ -18,18 +18,18 @@ extern con print_i32 [mem.M 0, I32, Cn [mem.M 0]];
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char», return: Cn [mem.M 0, I32]) =
     con chain_end (m: mem.M 0) = return (m, 99I32);
     con run (m: mem.M 0) =
-        let (m, slot) = mem.malloc (Cn [mem.M 0], 0) (m, 100);
+        let (m, slot) = mem.malloc (Cn [mem.M 0], 0) m 100;
         con loop (m: mem.M 0, i: I32) =
             con exit (m: mem.M 0) =
-                let (m, first) = mem.load (m, slot);
+                let (m, first) = mem.load m slot;
                 first m;
             con body (m: mem.M 0) =
-                let (m, last) = mem.load (m, slot);
+                let (m, last) = mem.load m slot;
                 con pb (m: mem.M 0) = print_i32 (m, i, last);
                 con next (m: mem.M 0) = loop (m, i + 1I32);
-                print_i32 (mem.store (m, slot, pb), i, next);
+                print_i32 (mem.store m (slot, pb), i, next);
             (exit, body)#(i < 5I32) m;
-        loop (mem.store (m, slot, chain_end), 0I32);
+        loop (mem.store m (slot, chain_end), 0I32);
     print_i32 (m, 42I32, run);
 
 // CHECK: 4201234

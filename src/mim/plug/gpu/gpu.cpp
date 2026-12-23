@@ -22,11 +22,11 @@ static void reg_phases(Flags2Phases& phases) {
         auto const_as  = Lit::as(world().annex<gpu::addr_space_const>());
         auto local_as  = Lit::as(world().annex<gpu::addr_space_local>());
         if (auto malloc = Axm::isa<mem::malloc>(def)) {
-            auto addr_space = Lit::as(malloc->decurry()->arg(2, 1));
+            auto addr_space = Lit::as(malloc->decurry()->decurry()->arg(2, 1));
             if (addr_space == shared_as || addr_space == const_as || addr_space == local_as)
                 malloc->blame("`mem.malloc` cannot be used in address space {}", addr_space).bail();
         } else if (auto free = Axm::isa<mem::free>(def)) {
-            auto addr_space = Lit::as(free->decurry()->arg(2, 1));
+            auto addr_space = Lit::as(free->decurry()->decurry()->arg(2, 1));
             if (addr_space == shared_as || addr_space == const_as || addr_space == local_as)
                 free->blame("`mem.free` cannot be used in address space {}", addr_space).bail();
         } else if (auto mslot = Axm::isa<mem::mslot>(def)) {
@@ -34,7 +34,7 @@ static void reg_phases(Flags2Phases& phases) {
             if (addr_space == global_as || addr_space == const_as)
                 mslot->blame("`mem.mslot` cannot be used in address space {}", addr_space).bail();
         } else if (auto store = Axm::isa<mem::store>(def)) {
-            auto addr_space = Lit::as(store->decurry()->arg(2, 1));
+            auto addr_space = Lit::as(store->decurry()->decurry()->arg(2, 1));
             if (addr_space == const_as)
                 store->blame("`mem.store` cannot be used in address space {}", addr_space).bail();
         }
@@ -44,18 +44,16 @@ static void reg_phases(Flags2Phases& phases) {
     MIM_REPL(phases, gpu::host_malloc2gpualloc_repl, {
         auto global_as = Lit::as(world().annex<gpu::addr_space_global>());
         if (auto malloc = Axm::isa<mem::malloc>(def)) {
-            auto [type, addr_space] = malloc->decurry()->args<2>();
+            auto [type, addr_space] = malloc->decurry()->decurry()->args<2>();
             if (Lit::as(addr_space) == global_as) {
-                auto [mem, _] = malloc->args<2>();
-                World& w      = type->world();
-                return w.app(w.app(w.annex<gpu::alloc>(gpu::alloc::block), type), mem);
+                World& w = type->world();
+                return w.app(w.app(w.annex<gpu::alloc>(gpu::alloc::block), type), mem::op_mem(malloc));
             }
         } else if (auto free = Axm::isa<mem::free>(def)) {
-            auto [type, addr_space] = free->decurry()->args<2>();
+            auto [type, addr_space] = free->decurry()->decurry()->args<2>();
             if (Lit::as(addr_space) == global_as) {
-                auto [mem, ptr] = free->args<2>();
-                World& w        = type->world();
-                return w.app(w.app(w.annex<gpu::free>(gpu::free::block), type), {mem, ptr});
+                World& w = type->world();
+                return w.app(w.app(w.annex<gpu::free>(gpu::free::block), type), {mem::op_mem(free), free->arg()});
             }
         }
         return {};

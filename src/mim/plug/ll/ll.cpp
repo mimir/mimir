@@ -1191,16 +1191,14 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         return bb.assign(name, "bitcast {} {} to {}", convert(p->type()), emit(p), convert(def->type()));
     } else if (auto strlen = Axm::isa<mem::strlen>(def)) {
         declare("i64 @strlen(i8*)");
-        auto [m, p] = strlen->args<2>();
-        emit_unsafe(m);
-        return bb.assign(name, "call i64 @strlen(i8* {})", emit(p));
+        emit_unsafe(mem::op_mem(strlen));
+        return bb.assign(name, "call i64 @strlen(i8* {})", emit(strlen->arg()));
     } else if (auto malloc = Axm::isa<mem::malloc>(def)) {
-        auto address_space = malloc->decurry()->arg(2, 1);
+        auto address_space = malloc->decurry()->decurry()->arg(2, 1);
         declare("i8* @malloc(i64)");
 
-        auto [m, n] = malloc->args<2>();
-        emit_unsafe(m);
-        auto size           = emit(n);
+        emit_unsafe(mem::op_mem(malloc));
+        auto size           = emit(malloc->arg());
         auto ptr_t          = convert(Axm::expect<mem::Ptr>(def->proj(2, 1)->type(), "a `mem.Ptr`"));
         auto i8ptr          = bb.assign(std::format("{}i8", name), "call i8* @malloc(i64 {})", size);
         std::string i8ptr_t = "i8*";
@@ -1210,10 +1208,10 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         }
         return bb.assign(name, "bitcast {} {} to {}", i8ptr_t, i8ptr, ptr_t);
     } else if (auto free = Axm::isa<mem::free>(def)) {
-        auto address_space = free->decurry()->arg(2, 1);
+        auto address_space = free->decurry()->decurry()->arg(2, 1);
         declare("void @free(i8*)");
-        auto [m, p] = free->args<2>();
-        emit_unsafe(m);
+        auto p = free->arg();
+        emit_unsafe(mem::op_mem(free));
         auto ptr   = emit(p);
         auto ptr_t = convert(Axm::expect<mem::Ptr>(p->type(), "a `mem.Ptr`"));
 
@@ -1225,16 +1223,16 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         bb.tail("call void @free(i8* {})", i8ptr);
         return std::string();
     } else if (auto load = Axm::isa<mem::load>(def)) {
-        auto [m, ptr] = load->args<2>();
-        emit_unsafe(m);
+        auto ptr = load->arg();
+        emit_unsafe(mem::op_mem(load));
         auto v_ptr     = emit(ptr);
         auto t_ptr     = convert(ptr->type());
         auto pointee   = Axm::expect<mem::Ptr>(ptr->type(), "a `mem.Ptr`")->arg(2, 0);
         auto t_pointee = convert(pointee, false);
         return repack(bb, name, pointee, bb.assign(name, "load {}, {} {}", t_pointee, t_ptr, v_ptr), true);
     } else if (auto store = Axm::isa<mem::store>(def)) {
-        auto [m, ptr, val] = store->args<3>();
-        emit_unsafe(m);
+        auto [ptr, val] = store->args<2>();
+        emit_unsafe(mem::op_mem(store));
         auto v_ptr = emit(ptr);
         auto v_val = repack(bb, name, val->type(), emit(val), false);
         auto t_ptr = convert(ptr->type());

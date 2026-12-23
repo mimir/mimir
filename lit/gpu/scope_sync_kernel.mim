@@ -17,22 +17,22 @@ con kernel (m1: gpu.GlobalM, m3: gpu.SharedM, m4: gpu.ConstM, m5: gpu.LocalM,
         lam scope (m1: gpu.GlobalM, m3: gpu.SharedM) =
             let store_loc = mem.lea (shared_ptr, item_id);
             let val = core.bitcast I32 item_id;
-            let m3 = mem.store (m3, store_loc, val);
+            let m3 = mem.store m3 (store_loc, val);
             (m1, m3);
     end;
     let (m1, m3) = gpu.synced_scope (m1, m3, scope)
     where
         lam scope (m1: gpu.GlobalM, m3: gpu.SharedM) =
-            let (m3, load_val) = mem.load (m3, mem.lea (shared_ptr, 3₄ - item_id));
-            let m1 = mem.store (m1, local_data, load_val);
+            let (m3, load_val) = mem.load m3 (mem.lea (shared_ptr, 3₄ - item_id));
+            let m1 = mem.store m1 (local_data, load_val);
             (m1, m3);
     end;
-    let (m1, val) = mem.load (m1, local_data);
-    let m1 = mem.free (m1, local_data);
+    let (m1, val) = mem.load m1 local_data;
+    let m1 = mem.free m1 local_data;
     (return, store)#(item_id == 1₄) (m1, m3, m4, m5)
     where
         lam store (m1: gpu.GlobalM, m3: gpu.SharedM, m4: gpu.ConstM, m5: gpu.LocalM) =
-            let m1 = mem.store (m1, data, val);
+            let m1 = mem.store m1 (data, val);
             return (m1, m3, m4, m5);
     end;
 
@@ -40,7 +40,7 @@ con kernel (m1: gpu.GlobalM, m3: gpu.SharedM, m4: gpu.ConstM, m5: gpu.LocalM,
 extern fun main (m0: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»)
 : [mem.M 0, I32] =
     let (m0, ptr) = mem.alloc (I32, 0) m0;
-    let m0 = mem.store (m0, ptr, argc);
+    let m0 = mem.store m0 (ptr, argc);
 
     let (m0, m1, m4) = gpu.init m0;
 
@@ -50,11 +50,11 @@ extern fun main (m0: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem
     ret (m0, m1, m4) = gpu.launch (4, 4, gpu.default_stream) kernel d_ptr $ (m0, m1, m4);
 
     let (m0, m1) = gpu.copy_to_host.block (m0, m1, d_ptr, ptr);
-    let m1 = mem.free (m1, d_ptr);
+    let m1 = mem.free m1 d_ptr;
 
     let m0 = gpu.deinit (m0, m1, m4);
 
-    let (m0, val) = mem.load (m0, ptr);
-    let m0 = mem.free (m0, ptr);
+    let (m0, val) = mem.load m0 ptr;
+    let m0 = mem.free m0 ptr;
 
     return (m0, val);

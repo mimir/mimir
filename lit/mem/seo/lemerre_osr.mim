@@ -13,26 +13,26 @@ extern fun test (m: mem.M 0, hi: Nat): [mem.M 0, Nat] =
     ret (m, ptime) = mem.slot (Nat, 0) $ m;
     ret (m, pi)    = mem.slot (Nat, 0) $ m;
     ret (m, psum)  = mem.slot (Nat, 0) $ m;
-    let m = mem.store (m, pinc, 1);
-    let m = mem.store (m, ptime, 0);
-    let m = mem.store (m, pi, 0);
-    let m = mem.store (m, psum, 0);
+    let m = mem.store m (pinc, 1);
+    let m = mem.store m (ptime, 0);
+    let m = mem.store m (pi, 0);
+    let m = mem.store m (psum, 0);
     head m where
         con head (m: mem.M 0) =
-            let (m, inc)  = mem.load (m, pinc);
-            let (m, time) = mem.load (m, ptime);
-            let (m, i)    = mem.load (m, pi);
-            let (m, sum)  = mem.load (m, psum);
-            let m = mem.store (m, psum, sum + i * 8);
+            let (m, inc)  = mem.load m pinc;
+            let (m, time) = mem.load m ptime;
+            let (m, i)    = mem.load m pi;
+            let (m, sum)  = mem.load m psum;
+            let m = mem.store m (psum, sum + i * 8);
             (exit, body)#(i < hi) m where
                 con body (m: mem.M 0) =
-                    let m = mem.store (m, pi, i + 1);
-                    let m = mem.store (m, ptime, time + inc);
+                    let m = mem.store m (pi, i + 1);
+                    let m = mem.store m (ptime, time + inc);
                     head m;
                 con exit (m: mem.M 0) =
-                    let (m, sum)  = mem.load (m, psum);
-                    let (m, i)    = mem.load (m, pi);
-                    let (m, time) = mem.load (m, ptime);
+                    let (m, sum)  = mem.load m psum;
+                    let (m, i)    = mem.load m pi;
+                    let (m, time) = mem.load m ptime;
                     return (m, sum + i + time / (3600 * inc));
             end;
     end;

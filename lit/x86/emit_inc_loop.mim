@@ -12,9 +12,9 @@ extern con sum (m: mem.M 0, n: Nat, p q r: mem.Ptr0 «n; math.F32», return: Cn 
             (exit, body)#(core.ncmp.l (i, n)) m where
                 con body (m: mem.M 0) =
                     let j      = core.bitcast (Idx n) i;
-                    let (m, x) = mem.load (m, mem.lea (p, j));
-                    let (m, y) = mem.load (m, mem.lea (q, j));
-                    let m      = mem.store (m, mem.lea (r, j), math.arith.add 0 (x, y));
+                    let (m, x) = mem.load m (mem.lea (p, j));
+                    let (m, y) = mem.load m (mem.lea (q, j));
+                    let m      = mem.store m (mem.lea (r, j), math.arith.add 0 (x, y));
                     head (m, core.nat.add (i, 1));
                 con exit (m: mem.M 0) =
                     return m;

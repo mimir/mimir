@@ -180,7 +180,7 @@ Undecided, to be settled with the main developer: which dependent types an envir
 - `lowering` allocates an environment with the creator's type (`rewrite_packing`: `mem::op_alloc(env->type(), …)`), e.g. `[Nat, Ptr «n; I32», Idx n]` with a runtime `n`.
   `absclos_to_sjlj` allocates the payload slot of a `return: Cn [mem.M 0, Idx n]` as `Idx n`.
 - `core.trait.size` (`normalize_trait` in `src/mim/plug/core/normalizers.cpp`) sizes `Nat` as 8 but an `Idx` only with a literal size (`Idx::isa_lit`), so the size of `Idx n`, and of every Sigma containing it, stays unevaluated.
-  This is not specific to clos: `mem.malloc (Idx n, 0) (m, core.trait.size (Idx n))` fails the same way without closures.
+  This is not specific to clos: `mem.malloc (Idx n, 0) m (core.trait.size (Idx n))` fails the same way without closures.
 - Everything else already treats a dynamic `Idx` as 64 bits: `Idx::size2bitwidth` of a non-literal size is 64, `ll` emits `i64`, `core.legalize_dyn_idx` (x86 pipeline only) turns it into `I64`, and `ll` emits the procedure's environment telescope as a struct.
   Only the byte count is missing.
 - Latent hazard: the creation stores with the creator's type while the procedure loads its own environment telescope, and both have the same layout only while `n` stays dynamic.

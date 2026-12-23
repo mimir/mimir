@@ -8,10 +8,10 @@ plugin mem;
 
 extern fun test(m: mem.M 0, a: Nat): [mem.M 0, Nat] =
     ret (m, p) = mem.slot (Nat, 0) $ m;
-    let m      = mem.store (m, p, a);
-    let (m, q) = mem.malloc (Nat, 0) (m, 8);
-    let m      = mem.free (m, q);
-    let (m, x) = mem.load (m, p);
+    let m      = mem.store m (p, a);
+    let (m, q) = mem.malloc (Nat, 0) m 8;
+    let m      = mem.free m q;
+    let (m, x) = mem.load m p;
     return (m, x);
 
 // CHECK-NOT: mem.slot

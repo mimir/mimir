@@ -375,8 +375,8 @@ This binds `a`, `b`, and `c` to the tuple elements and `abc` to the whole tuple.
 
 ```mim
 let (m, ptr) = mem.alloc (I32, 0) m;
-let m        = mem.store (m, ptr, 23I32);
-let (m, val) = mem.load (m, ptr);
+let m        = mem.store m (ptr, 23I32);
+let (m, val) = mem.load m ptr;
 ```
 
 ### Expressions {#expr}

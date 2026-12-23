@@ -43,22 +43,22 @@ extern fun take_addr[m: mem.M 0, mem.Ptr0 Map]: [mem.M 0];
 extern fun f(m: mem.M 0, x: I64): [mem.M 0, I64] =
     // stack-alloc dictionary and init with: 0 -> 23, 1 -> x
     ret (m, ptr) = mem.slot  (Map, 0) $ m;
-    let  m       = mem.store (m, ptr, ord.init.map Key ((0I32, 23I64), (1I32, x))); // 0 → 23, 1 → x
+    let  m       = mem.store m (ptr, ord.init.map Key ((0I32, 23I64), (1I32, x))); // 0 → 23, 1 → x
     head (m, x, x) where
         con head(m: mem.M 0, i j: I64) =
             ret (m, cond) = dont_know $ m;
             (exit, body)#cond m where
                 con body(m: mem.M 0) =
-                    let (m, map) = mem.load (m, ptr);
+                    let (m, map) = mem.load m ptr;
                     let map      = ord.insert.map (map, (1I32, i)); // 1 -> i
-                    let m        = mem.store (m, ptr, map);
+                    let m        = mem.store m (ptr, map);
                     let cond     = ord.contains.map (map, 1I32);
                     (ff1, tt1)#cond m
                     where
                         con tt1 (m: mem.M 0) =
-                            let (m, map) = mem.load (m, ptr);
+                            let (m, map) = mem.load m ptr;
                             let map      = ord.insert.map (map, (1I32, x)); // 1 -> x
-                            let m        = mem.store (m, ptr, map);
+                            let m        = mem.store m (ptr, map);
                             n1 m;
 
                         con ff1 (m: mem.M 0) = n1 m;
@@ -77,7 +77,7 @@ extern fun f(m: mem.M 0, x: I64): [mem.M 0, I64] =
                     end;
 
                 con exit(m: mem.M 0) =
-                    let (m, map) = mem.load (m, ptr);
+                    let (m, map) = mem.load m ptr;
                     match ord.get (map, 1I32) with
                         | Some val => return (m, val)
                         | None     => return (m, 0I64);

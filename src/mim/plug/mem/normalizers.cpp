@@ -11,9 +11,9 @@ const Def* normalize_lea(const Def*, const Def*, const Def* arg) {
     return {};
 }
 
-const Def* normalize_load(const Def* type, const Def*, const Def* arg) {
-    auto& world     = type->world();
-    auto [mem, ptr] = arg->projs<2>();
+const Def* normalize_load(const Def* type, const Def* c, const Def* ptr) {
+    auto& world = type->world();
+    auto mem    = c->as<App>()->arg();
 
     // `[M a, T]` is no Sigma if `T` is `M a`.
     if (ptr->isa<Bot>()) return world.tuple({mem, world.bot(type->proj(2, 1))});
@@ -26,8 +26,9 @@ const Def* normalize_load(const Def* type, const Def*, const Def* arg) {
     return {};
 }
 
-const Def* normalize_store(const Def*, const Def*, const Def* arg) {
-    auto [mem, ptr, val] = arg->projs<3>();
+const Def* normalize_store(const Def*, const Def* c, const Def* arg) {
+    auto mem        = c->as<App>()->arg();
+    auto [ptr, val] = arg->projs<2>();
 
     if (ptr->isa<Bot>() || val->isa<Bot>()) return mem;
     if (auto pack = val->isa<Pack>(); pack && pack->body()->isa<Bot>()) return mem;

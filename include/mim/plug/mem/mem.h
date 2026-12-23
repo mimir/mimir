@@ -77,7 +77,7 @@ inline std::tuple<const Def*, Lam*, const Def*, const Def*> split_slot(const App
 inline const Def* op_malloc(const Def* type, const Def* as, const Def* mem) {
     World& w  = type->world();
     auto size = w.call(core::trait::size, type);
-    return w.app(w.app(w.annex<malloc>(), {type, as}), {mem, size});
+    return w.app(w.app(w.app(w.annex<malloc>(), {type, as}), mem), size);
 }
 ///@}
 

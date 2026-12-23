@@ -866,18 +866,17 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
     }
 
     if (auto load = Axm::isa<mem::load>(app)) {
-        auto [T, a] = load->decurry()->args<2>();
-        auto [m, p] = load->args<2>();
+        auto [T, a] = load->decurry()->decurry()->args<2>();
         check_addr_space(app, a);
-        auto mem = rewrite(m);
-        auto val = load_leaves(target_, mem, rewrite(p), rewrite(T), !lanes_only(load));
+        auto mem = rewrite(core::op_mem(load));
+        auto val = load_leaves(target_, mem, rewrite(load->arg()), rewrite(T), !lanes_only(load));
         return w.tuple({mem, val});
     }
 
     if (auto store = Axm::isa<mem::store>(app)) {
-        auto [m, p, x] = store->args<3>();
-        check_addr_space(app, store->decurry()->arg(2, 1));
-        return store_leaves(target_, rewrite(m), rewrite(p), coerce(rewrite(x->type()), rewrite(x)));
+        auto [p, x] = store->args<2>();
+        check_addr_space(app, store->decurry()->decurry()->arg(2, 1));
+        return store_leaves(target_, rewrite(core::op_mem(store)), rewrite(p), coerce(rewrite(x->type()), rewrite(x)));
     }
 
     if (auto sel = Axm::isa<vec::select>(app))

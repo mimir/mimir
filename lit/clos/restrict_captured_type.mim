@@ -14,6 +14,6 @@ extern con apply (m: mem.M 0, f: F, x: I32, return: Cn [mem.M 0, I32]) = f (m, x
 
 extern con store_thunk (T: *, m: mem.M 0, x: T, out: mem.Ptr0 (Cn [mem.M 0, Cn [mem.M 0, T]]), return: Cn [mem.M 0]) =
     con get (m: mem.M 0, k: Cn [mem.M 0, T]) = k (m, x);
-    return (mem.store (m, out, get));
+    return (mem.store m (out, get));
 
 // CHECK: error: {{.*}}captures a type

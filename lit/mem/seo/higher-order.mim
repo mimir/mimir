@@ -20,22 +20,22 @@ fun g (m: mem.M 0, h: H): [mem.M 0, Nat] =
 extern fun f (m: mem.M 0, x: Nat): [mem.M 0, Nat] =
     ret (m, ph) = mem.slot (H,   0) $ m;
     ret (m, pr) = mem.slot (Nat, 0) $ m;
-    let  m      = mem.store (m, ph, h);
-    let  m      = mem.store (m, pr, x);
+    let  m      = mem.store m (ph, h);
+    let  m      = mem.store m (pr, x);
     head m where
         con head (m: mem.M 0) =
             ret (m, cond) = dont_know $ m;
             (exit, body)#cond m where
                 con body (m: mem.M 0) =
-                    let (m, vh) = mem.load (m, ph);
-                    let (m, vr) = mem.load (m, pr);
+                    let (m, vh) = mem.load m ph;
+                    let (m, vr) = mem.load m pr;
                     ret (m, res1) = g $ (m, vh);
                     ret (m, res2) = g $ (m, vh);
-                    let m = mem.store (m, pr, vr + res1 + res2);
+                    let m = mem.store m (pr, vr + res1 + res2);
                     head m;
 
                 con exit(m: mem.M 0) =
-                    let (m, vr) = mem.load (m, pr);
+                    let (m, vr) = mem.load m pr;
                     return (m, vr);
             end
     end;

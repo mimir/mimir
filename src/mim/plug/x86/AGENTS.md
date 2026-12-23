@@ -479,7 +479,7 @@ AVX-512 means 512-bit vectors and `k` masks together: `-X x86:vec=256` on an AVX
 
 There is no vector type: `«n; T»` is the vector, and whether it lives in one register or in `n` is decided by use, not by the Target.
 `normalize_zip` unrolls a `vec.zip` with a literal `n` below `Flags::scalarize_threshold` (32) only if every lane folds to a closed term (`vec.zip `- (a, a)`, not `vec.zip `+ ((x, 1), (2, 3))`), so isel sees `vec.zip op (a, b)` itself.
-`Scalarize` splits a parameter optimistically and keeps it whole if an Axm consumes it whole as a component of its argument (`vec.zip f (a, b)`, `mem.store (m, p, v)`), if it is indexed non-constantly, or if it is passed to a kept parameter; passing it around a loop keeps nothing, so a loop-carried vector read lane by lane still splits (`lit/tuple/scalarize_vec.mim`).
+`Scalarize` splits a parameter optimistically and keeps it whole if an Axm consumes it whole as a component of its argument (`vec.zip f (a, b)`, `mem.store m (p, v)`), if it is indexed non-constantly, or if it is passed to a kept parameter; passing it around a loop keeps nothing, so a loop-carried vector read lane by lane still splits (`lit/tuple/scalarize_vec.mim`).
 A kept `«n; T»` wider than the Target's registers is split by `mach.legalize` into Target-wide chunks; one of a non-literal `n` would need a loop.
 A Lam that only ever is called or jumped to decides for itself, so the decision is per function there and per Pi elsewhere.
 A C function, an external or bodyless `Cn` with a memory token, only loses the one peel that puts the token flat, so its vector parameter stays whole for `mach.abi`, which passes it like a struct.

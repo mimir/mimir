@@ -281,8 +281,8 @@ extern con println_i32 [mem.M 0, I32, Cn [mem.M 0]];
 /// Don't name such a value `mem`: it would shadow the module, and `mem.load` would not resolve.
 extern fun roundtrip (m: mem.M 0, v: I32): [mem.M 0, I32] =
     let (m, ptr) = mem.alloc (I32, 0) m;
-    let m        = mem.store (m, ptr, v);
-    let (m, val) = mem.load (m, ptr);
+    let m        = mem.store m (ptr, v);
+    let (m, val) = mem.load m ptr;
     return (m, val);
 /// Tick *optimize* in the playground to see this one as LLVM IR.
 extern fun fact (n: I32): I32 =

@@ -31,11 +31,11 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     let w      = ‹4; x + 1.0:math.F32›;
     let d      = (y, y * 3.0:math.F64);
     let e      = ‹2; y + 1.0:math.F64›;
-    let m      = mem.store (m, mem.lea (p, 1_2), vec.zip div (vec.zip sub (vec.zip add (v, w), ‹4; 0.5:math.F32›), ‹4; 0.5:math.F32›));
-    let m      = mem.store (m, r, vec.zip mul (d, e));
+    let m      = mem.store m (mem.lea (p, 1_2), vec.zip div (vec.zip sub (vec.zip add (v, w), ‹4; 0.5:math.F32›), ‹4; 0.5:math.F32›));
+    let m      = mem.store m (r, vec.zip mul (d, e));
     ret (m, z) = g $ (m, x);
-    let (m, a) = mem.load (m, mem.lea (p, 1_2));
-    let (m, b) = mem.load (m, r);
+    let (m, a) = mem.load m (mem.lea (p, 1_2));
+    let (m, b) = mem.load m r;
     let sf     = math.conv.f2s i32 (a#0_4 + a#1_4 + a#2_4 + a#3_4 + z - z);
     let sd     = math.conv.f2s i32 (b#1_2 - b#0_2);
     return (m, core.wrap.add 0 (sf, sd));

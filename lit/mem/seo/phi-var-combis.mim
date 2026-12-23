@@ -26,27 +26,27 @@ extern fun f (m: mem.M 0): [mem.M 0, Nat] =
     ret (m, pb1) = mem.slot  (Nat, 0) $ m;
     ret (m, pb2) = mem.slot  (Nat, 0) $ m;
     ret (m, pc ) = mem.slot  (Nat, 0) $ m;
-    let  m       = mem.store (m, pa , 10); // pa  = 10
-    let  m       = mem.store (m, pb1, 20); // pb1 = 20
-    let  m       = mem.store (m, pb2, 20); // pb2 = 20
-    let  m       = mem.store (m, pc , 30); // pc  = 30
+    let  m       = mem.store m (pa, 10); // pa  = 10
+    let  m       = mem.store m (pb1, 20); // pb1 = 20
+    let  m       = mem.store m (pb2, 20); // pb2 = 20
+    let  m       = mem.store m (pc, 30); // pc  = 30
     head (m, 100, 200, 200, 30) where // a = 100, b1 = 200, b2 = 200, c = 30
         con head (m: mem.M 0, a b2 b1 c: Nat) =
             ret (m, cond) = dont_know $ m;
             (exit, body)#cond m where
                 con body (m: mem.M 0) =
-                    let (m, va ) = mem.load (m, pa );
-                    let (m, vb1) = mem.load (m, pb1);
-                    let (m, vb2) = mem.load (m, pb2);
+                    let (m, va ) = mem.load m pa;
+                    let (m, vb1) = mem.load m pb1;
+                    let (m, vb2) = mem.load m pb2;
                     (ff1, tt1)#(vb1 == vb2) m
                     where
                         con tt1 (m: mem.M 0) =
                             let va  = va + 1;
                             let vb1 = vb1 + 2;
                             let vb2 = vb2 + 2;
-                            let m = mem.store (m, pa , va );
-                            let m = mem.store (m, pb1, vb2);
-                            let m = mem.store (m, pb2, vb1);
+                            let m = mem.store m (pa, va);
+                            let m = mem.store m (pb1, vb2);
+                            let m = mem.store m (pb2, vb1);
                             ret m = take_addr $ (m, pa);
                             n1 (m, a, b1, b2, c);
 
@@ -70,13 +70,13 @@ extern fun f (m: mem.M 0): [mem.M 0, Nat] =
                                     n2 (m, a, b1, b2, c);
 
                                 con n2 (m: mem.M 0, a b2 b1 c: Nat) =
-                                    let (m, vc) = mem.load (m, pc);
+                                    let (m, vc) = mem.load m pc;
                                     (ff3, tt3)#(vc == c) m
                                     where
                                         con tt3 (m: mem.M 0) =
                                             let vc = vc + 3;
                                             let  c = c + 3;
-                                            let m = mem.store (m, pc, c);
+                                            let m = mem.store m (pc, c);
                                             n3 (m, a, b2, b1, c);
 
                                         con ff3 (m: mem.M 0) =
@@ -91,10 +91,10 @@ extern fun f (m: mem.M 0): [mem.M 0, Nat] =
                     end;
 
                 con exit(m: mem.M 0) =
-                    let (m, va ) = mem.load (m, pa );
-                    let (m, vb1) = mem.load (m, pb1);
-                    let (m, vb2) = mem.load (m, pb2);
-                    let (m, vc ) = mem.load (m, pc );
+                    let (m, va ) = mem.load m pa;
+                    let (m, vb1) = mem.load m pb1;
+                    let (m, vb2) = mem.load m pb2;
+                    let (m, vc ) = mem.load m pc;
                     return (m, va + vb1 + vb2 + vc + a + b1 + b2 + c);
             end
     end;
