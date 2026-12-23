@@ -9,7 +9,7 @@
 /// Loading this plugin (`mim foo.mim -p ll`) appends an emission phase to the compilation pipeline that writes the LLVM IR of the fully lowered program to `<world>.ll` (or `a.ll` if the world is unnamed).
 /// The output path can be overridden via [`-X ll:o=<file>`](@ref xarg_ll).
 /// Some intrinsics are lowered to calls into a small C [runtime](@ref plugin_runtime) (`rt/mim_rt.c`) whose LLVM IR is embedded into or linked with the output, controlled via `-X ll:rt=embed`/`extern`.
-/// The operating system whose conventions the output follows is set via `-X ll:os=windows`/`posix`/`native` (default: the one `mim` runs on).
+/// The C ABI that the output follows is set via `-X ll:abi=sysv`/`aapcs64`/`win64`/`winarm64`/`none`/`native` (default: the one of the machine `mim` runs on).
 ///
 /// ## Dependencies
 ///
@@ -28,7 +28,7 @@ axm emit: compile.Phase;
 /// ### abi
 ///
 /// Lowers the structs and arrays that a C function takes or returns by value as the C ABI does (see mim::plug::ll::phase::Abi).
-/// The ABI is set via `-X ll:abi=sysv`/`aapcs64`/`win64`/`none`/`native` (default: the one of the machine `mim` runs on).
+/// `-X ll:abi=` selects the ABI; `none` disables this phase.
 /// It runs right before `emit`.
 ///
 axm abi: compile.Phase;

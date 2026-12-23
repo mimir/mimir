@@ -174,23 +174,32 @@ public:
 
     void rt_mode(Rt rt) { rt_ = rt; }
 
-    /// The operating system whose conventions the output follows.
-    enum class Os {
-        posix,   ///< Linux, macOS, and the other POSIX systems.
-        windows, ///< Windows with the Microsoft C runtime.
+    /// The C ABI that the output follows, which includes the C runtime's `_setjmp`.
+    enum class Abi {
+        none,     ///< Passes aggregates as LLVM does, which is no C ABI; `_setjmp` is the one of native_abi().
+        sysv,     ///< x86-64 but Windows.
+        aapcs64,  ///< AArch64 but Windows.
+        win64,    ///< x86-64 Windows.
+        winarm64, ///< AArch64 Windows.
     };
 
-    /// The system `mim` runs on: Windows if built for it, POSIX otherwise.
-    static constexpr Os native_os() {
-#ifdef _WIN32
-        return Os::windows;
+    /// The ABI of the machine `mim` was built for.
+    static constexpr Abi native_abi() {
+#if defined(__aarch64__) || defined(_M_ARM64)
+        return native_windows() ? Abi::winarm64 : Abi::aapcs64;
+#elif defined(__x86_64__) || defined(_M_X64)
+        return native_windows() ? Abi::win64 : Abi::sysv;
 #else
-        return Os::posix;
+        return Abi::none;
 #endif
     }
 
-    void os(Os os) { os_ = os; }
-    Os os() const { return os_; }
+    void abi(Abi abi) { abi_ = abi; }
+
+    /// Does the output use the Microsoft C runtime?
+    bool is_windows() const {
+        return abi_ == Abi::none ? native_windows() : abi_ == Abi::win64 || abi_ == Abi::winarm64;
+    }
 
     /// Locates the runtime module `rt/<filename>` (produced by `add_mim_runtime`) in the driver's
     /// search paths, reads it, and stores it for `Rt::embed` splicing.
@@ -348,12 +357,20 @@ protected:
 
     bool simd_    = true;
     Rt rt_        = Rt::embed;
-    Os os_        = native_os();
+    Abi abi_      = native_abi();
     bool rt_used_ = false;
     std::string rt_file_;
     std::string rt_module_;
 
 private:
+    static constexpr bool native_windows() {
+#ifdef _WIN32
+        return true;
+#else
+        return false;
+#endif
+    }
+
     // Real implementations; defined in ll.cpp and exported via the `mim_ll_*` shims above.
     std::string convert_impl(const Def*, bool simd);
     void finalize_impl();
@@ -408,13 +425,16 @@ inline Emitter::Rt arg_rt(fe::View<std::string> args) {
     return arg_value(args, "rt") == "extern" ? Emitter::Rt::ext : Emitter::Rt::embed;
 }
 
-/// Parses `-X <backend>:os=windows|posix|native`; `native`, the system `mim` runs on, is the default.
-inline Emitter::Os arg_os(std::string_view backend, fe::View<std::string> args) {
-    auto os = arg_value(args, "os");
-    if (!os || os == "native") return Emitter::native_os();
-    if (os == "windows") return Emitter::Os::windows;
-    if (os == "posix") return Emitter::Os::posix;
-    fe::throwf("{}: unknown os `{}`; `-X {}:os=` takes windows, posix, native", backend, *os, backend);
+/// Parses `-X ll:abi=sysv|aapcs64|win64|winarm64|none|native`; Emitter::native_abi is the default.
+inline Emitter::Abi arg_abi(fe::View<std::string> args) {
+    auto abi = arg_value(args, "abi");
+    if (!abi || abi == "native") return Emitter::native_abi();
+    if (abi == "sysv") return Emitter::Abi::sysv;
+    if (abi == "aapcs64") return Emitter::Abi::aapcs64;
+    if (abi == "win64") return Emitter::Abi::win64;
+    if (abi == "winarm64") return Emitter::Abi::winarm64;
+    if (abi == "none") return Emitter::Abi::none;
+    fe::throwf("ll: unknown abi `{}`; `-X ll:abi=` takes sysv, aapcs64, win64, winarm64, none, native", *abi);
 }
 
 /*

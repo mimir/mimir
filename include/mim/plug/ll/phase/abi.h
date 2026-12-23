@@ -4,6 +4,8 @@
 
 #include <mim/phase.h>
 
+#include "mim/plug/ll/ll.h"
+
 namespace mim::plug::ll::phase {
 
 /// Lowers the structs and arrays that a C function takes or returns by value to the types to which clang coerces them.
@@ -14,14 +16,6 @@ namespace mim::plug::ll::phase {
 /// takes the pointers one by one. The result stays if there are several.
 class Abi : public RWPhase {
 public:
-    /// How C passes aggregates.
-    enum class Kind {
-        none,    ///< As LLVM does, which is no C ABI.
-        sysv,    ///< x86-64 but Windows.
-        aapcs64, ///< AArch64.
-        win64,   ///< x86-64 Windows.
-    };
-
     Abi(World&, flags_t annex);
 
 private:
@@ -58,7 +52,7 @@ private:
     /// The return continuation @p ret as one of type @p type.
     const Def* adapt(const Def* type, const Def* ret);
 
-    Kind kind_;
+    Emitter::Abi abi_;
     LamMap<std::unique_ptr<Sig>> sigs_; ///< Behind a pointer, as sig() hands it out across rehashes.
     LamMap<Lam*> funs_;
     DefMap<const Def*> rets_; ///< The old return continuation of a C function to the new one.

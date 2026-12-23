@@ -1,6 +1,7 @@
 // `ll.abi` lowers a C function in its calls from Mim, too, and wraps one that is used as a value.
 // RUN: %mim -p opt %s -p ll -X ll:abi=sysv -X ll:o=- | %FileCheck %s --check-prefixes=ALL,SYSV
 // RUN: %mim -p opt %s -p ll -X ll:abi=aapcs64 -X ll:o=- | %FileCheck %s --check-prefixes=ALL,AAPCS
+// RUN: %mim -p opt %s -p ll -X ll:abi=winarm64 -X ll:o=- | %FileCheck %s --check-prefixes=ALL,AAPCS
 // RUN: %mim -p opt %s -p ll -X ll:abi=win64 -X ll:o=- | %FileCheck %s --check-prefixes=ALL,WIN
 // RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
 // RUN: clang -Wno-override-module %t.ll -o %t.exe

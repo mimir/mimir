@@ -11,27 +11,6 @@ namespace mim::plug::ll::phase {
 
 namespace {
 
-/// The machine `mim` was built for.
-constexpr Abi::Kind native(Emitter::Os os) {
-#if defined(__aarch64__) || defined(_M_ARM64)
-    return (void)os, Abi::Kind::aapcs64;
-#elif defined(__x86_64__) || defined(_M_X64)
-    return os == Emitter::Os::windows ? Abi::Kind::win64 : Abi::Kind::sysv;
-#else
-    return (void)os, Abi::Kind::none;
-#endif
-}
-
-Abi::Kind parse(fe::View<std::string> args) {
-    auto abi = arg_value(args, "abi");
-    if (!abi || abi == "native") return native(arg_os("ll", args));
-    if (abi == "sysv") return Abi::Kind::sysv;
-    if (abi == "aapcs64") return Abi::Kind::aapcs64;
-    if (abi == "win64") return Abi::Kind::win64;
-    if (abi == "none") return Abi::Kind::none;
-    fe::throwf("ll: unknown abi `{}`; `-X ll:abi=` takes sysv, aapcs64, win64, none, native", *abi);
-}
-
 bool is_mem(const Def* type) { return Axm::isa<mem::M>(type); }
 
 /// The number of parameters in the component @p type of a domain.
@@ -43,10 +22,10 @@ const Def* bitcast(const Def* type, const Def* val) { return type->world().call<
 
 Abi::Abi(World& world, flags_t annex)
     : RWPhase(world, annex)
-    , kind_(parse(args())) {}
+    , abi_(arg_abi(args())) {}
 
 void Abi::start() {
-    if (kind_ != Kind::none) RWPhase::start();
+    if (abi_ != Emitter::Abi::none) RWPhase::start();
 }
 
 /// Follows how clang coerces a struct on each ABI.
@@ -63,12 +42,13 @@ DefVec Abi::pass(const Def* type, Regs& regs, bool ret) {
     auto parts = fe::Vector<core::Leaf>();
     if (size <= 64) core::leaves(type, 0, parts); // no aggregate beyond four 16-byte floats goes by its scalars
 
-    switch (kind_) {
-        case Kind::none: std::unreachable();
-        case Kind::win64:
+    switch (abi_) {
+        case Emitter::Abi::none: std::unreachable();
+        case Emitter::Abi::win64:
             if (size <= 8 && std::has_single_bit(size)) return {w.type_int(8 * size)};
             break;
-        case Kind::aapcs64: {
+        case Emitter::Abi::aapcs64:
+        case Emitter::Abi::winarm64: {
             if (parts.empty()) break;
             auto t = parts.front().type;
             if (parts.size() <= 4 && math::isa_f(t)
@@ -77,7 +57,7 @@ DefVec Abi::pass(const Def* type, Regs& regs, bool ret) {
             if (words <= 2) return {array(words, w.type_i64())};
             break;
         }
-        case Kind::sysv: {
+        case Emitter::Abi::sysv: {
             if (words > 2) break;
             auto need = Regs{0, 0};
             auto res  = DefVec(size_t(words), [&](size_t i) -> const Def* {
@@ -93,7 +73,7 @@ DefVec Abi::pass(const Def* type, Regs& regs, bool ret) {
             return res;
         }
     }
-    if (kind_ == Kind::sysv && !ret) return {w.call<ByVal>(type)};
+    if (abi_ == Emitter::Abi::sysv && !ret) return {w.call<ByVal>(type)};
     return {w.call<ByRef>(type)};
 }
 
