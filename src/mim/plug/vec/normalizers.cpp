@@ -47,10 +47,10 @@ const Def* normalize_fold(const Def*, const Def* c, const Def* arg) {
 
 const Def* normalize_zip(const Def* type, const Def* c, const Def* arg) {
     auto& w                 = type->world();
-    auto [ni_n, _, f, mask] = App::uncurry_args<4>(c);
+    auto [ni_n, _, f, pred] = App::uncurry_args<4>(c);
     auto [ni, n]            = ni_n->projs<2>([](const Def* def) { return Lit::isa(def); });
 
-    if (auto pack = mask->isa_imm<Pack>(); pack && pack->body() == w.lit_ff()) return w.bot(type);
+    if (auto pack = pred->isa_imm<Pack>(); pack && pack->body() == w.lit_ff()) return w.bot(type);
     if (!ni || !n) return {};
     if (ni >= w.flags().scalarize_threshold || n >= w.flags().scalarize_threshold) return {};
 
@@ -58,7 +58,7 @@ const Def* normalize_zip(const Def* type, const Def* c, const Def* arg) {
     auto tup = fe::Vector<const Def*, 32>(size_t(*ni));
 
     for (size_t j = 0; j != n; ++j) {
-        auto active = mask->proj(*n, j);
+        auto active = pred->proj(*n, j);
         if (active == w.lit_ff()) {
             res[j] = w.bot(type->proj(*n, j));
             continue;
@@ -81,31 +81,31 @@ const Def* lanes(const Def* n, const Def* a, bool neg, const Def* b = nullptr) {
     auto tt  = w.pack(n, w.lit_tt());
     auto bit = neg ? w.call(core::bit1::neg, 0_n) : w.call(core::bit2::and_, 0_n);
     // `¬¬a` is `a`.
-    if (auto z = Axm::isa<mzip>(a); neg && z && fn(z) == w.app(bit, w.lit_nat(2))) return z->arg();
-    return w.call<mzip>(w.app(bit, w.lit_nat(2)), tt, neg ? a : w.tuple({a, b}));
+    if (auto z = Axm::isa<pzip>(a); neg && z && fn(z) == w.app(bit, w.lit_nat(2))) return z->arg();
+    return w.call<pzip>(w.app(bit, w.lit_nat(2)), tt, neg ? a : w.tuple({a, b}));
 }
 
-/// Is @p c the mask @p m or one of the conjuncts that lanes() made it of?
+/// Is @p c the predicate @p m or one of the conjuncts that lanes() made it of?
 bool implies(const Def* m, const Def* c) {
     if (m == c) return true;
     auto& w = m->world();
-    if (auto z = Axm::isa<mzip>(m); z && fn(z) == w.app(w.call(core::bit2::and_, 0_n), w.lit_nat(2))) {
+    if (auto z = Axm::isa<pzip>(m); z && fn(z) == w.app(w.call(core::bit2::and_, 0_n), w.lit_nat(2))) {
         auto [a, b] = z->arg()->projs<2>();
         return implies(a, c) || implies(b, c);
     }
     return false;
 }
 
-/// @p vec with the mask of its `vec.mzip` narrowed to the lanes where @p c holds.
+/// @p vec with the predicate of its `vec.pzip` narrowed to the lanes where @p c holds.
 const Def* narrow(const Def* n, const Def* vec, const Def* c) {
-    auto z = Axm::isa<mzip>(vec);
+    auto z = Axm::isa<pzip>(vec);
     if (!z) return vec;
     auto& w   = vec->world();
-    auto mask = z->decurry()->arg();
-    if (implies(mask, c)) return vec;
-    auto pack = mask->isa_imm<Pack>();
-    auto meet = pack && pack->body() == w.lit_tt() ? c : lanes(n, mask, false, c);
-    return w.call<mzip>(fn(z), meet, z->arg());
+    auto pred = z->decurry()->arg();
+    if (implies(pred, c)) return vec;
+    auto pack = pred->isa_imm<Pack>();
+    auto meet = pack && pack->body() == w.lit_tt() ? c : lanes(n, pred, false, c);
+    return w.call<pzip>(fn(z), meet, z->arg());
 }
 
 } // namespace
@@ -119,8 +119,8 @@ const Def* normalize_select(const Def* type, const Def* c, const Def* arg) {
         if (pack->body() == w.lit_ff()) return x;
     }
     auto nn = c->as<App>()->decurry()->arg();
-    // Only the lanes that the select takes from a `vec.mzip` need to be active.
-    auto nx = Axm::isa<mzip>(x) ? narrow(nn, x, lanes(nn, m, true)) : x;
+    // Only the lanes that the select takes from a `vec.pzip` need to be active.
+    auto nx = Axm::isa<pzip>(x) ? narrow(nn, x, lanes(nn, m, true)) : x;
     if (auto ny = narrow(nn, y, m); nx != x || ny != y) return w.call<select>(Defs{m, nx, ny});
     auto n = Lit::isa(nn);
     if (!n || *n >= w.flags().scalarize_threshold) return nullptr;

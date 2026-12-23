@@ -635,7 +635,7 @@ anx let predicates = (
 ///
 /// #### Integer Vectors
 ///
-/// A `vec.mzip` of a `core` operation over the `n` lanes of `Idx s` that fill 128 bits maps onto a NEON instruction.
+/// A `vec.pzip` of a `core` operation over the `n` lanes of `Idx s` that fill 128 bits maps onto a NEON instruction.
 /// `core.bit2.niff (a, b)` is `bic (a, b)`, a right shift by a vector is `ushl` or `sshl` by its negation, and `mach.vshl` and its siblings shift by an immediate or by a broadcast count.
 ///
 let IInsn2  = mach.IInsn2 arm.ivec;
@@ -647,7 +647,7 @@ let visat   = mach.visat (arm.ivec, isimd);
 let vilogic = mach.vilogic (arm.ivec, isimd);
 let viext   = mach.viext (arm.ivec, isimd);
 rule vishrv (n: Nat) (op: mach.IExt, insn: IInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (op @s) mask (a, b) when isimd (n, s) => insn (a, mach.view «n; Idx s» (arm.vneg b));
+    vec.pzip (op @s) mask (a, b) when isimd (n, s) => insn (a, mach.view «n; Idx s» (arm.vneg b));
 rule vish  (n: Nat) (op: MShift, insn: IShInsn) {s: Nat} (a: «n; Idx s», c: Idx s): op (a, c) when core.bit2.and 0 (isimd (n, s), imm c) => insn (a, c);
 rule vishl (n: Nat) {s: Nat} (a: «n; Idx s», c: Idx s): mach.vshl (a, c) when isimd (n, s) => arm.vushl (a, mach.view «n; Idx s» (arm.vdupr n c));
 rule vishr (n: Nat) (op: MShift, insn: IInsn2) {s: Nat} (a: «n; Idx s», c: Idx s):

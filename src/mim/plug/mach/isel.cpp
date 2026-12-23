@@ -259,7 +259,7 @@ bool ISel::analyze() {
                 lanes.emplace(lane);
     };
     for (auto def : defs)
-        if (auto zip = Axm::isa<vec::mzip>(def); zip && vec::num_vecs(zip) == 1) {
+        if (auto zip = Axm::isa<vec::pzip>(def); zip && vec::num_vecs(zip) == 1) {
             continue;
         } else if (auto app = def->isa<App>(); app && app->axm()) {
             ++operands_[app->arg()];

@@ -737,7 +737,7 @@ rule fabs (pe: «2; Nat», mask: math.F pe) (k: Nat, x: math.F pe): math.abs k x
     let P = mach.Pred (mach.lbits pe) 1;
     mach.view (math.F pe) (x86.pand (mach.view P x, mach.view P mask));
 rule vfabs (n: Nat) (pe: «2; Nat», mask: math.F pe) (k: Nat, m: «n; Bool», x: «n; math.F pe»):
-    vec.mzip @(1, n) (math.abs k @pe) m x when simd (n, pe) =>
+    vec.pzip @(1, n) (math.abs k @pe) m x when simd (n, pe) =>
     let P = mach.Pred (mach.lbits pe) n;
     mach.view «n; math.F pe» (x86.pand (mach.view P x, mach.view P ‹n; mask›));
 let abs32 = 0x7fffffff:math.F32;
@@ -780,7 +780,7 @@ rule fextrema_sse (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, a b: mat
     let m = mach.view T (mn @1 @pe (b, a));
     mach.view T (x86.por (x86.pand (un, mach.view P b), x86.pandn (un, mach.view P m)));
 rule vfieee754_512 (n: Nat) (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (mach.fills 512 (n, pe), mach.has_vec 512) =>
+    vec.pzip (op k @pe) mask (a, b) when core.bit2.and 0 (mach.fills 512 (n, pe), mach.has_vec 512) =>
     let T = «n; math.F pe»;
     let K = mach.Pred 1 n;
     let s = mach.view T (x86.fadd @n @pe (a, b));
@@ -796,7 +796,7 @@ rule vfieee754_512 (n: Nat) (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2
     let rn   = mach.view T (x86.blendm (un_a, rn, b));
     (rn, rp)#prop;
 rule vfieee754_avx (n: Nat) (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (not512 (n, pe), core.bit2.and 0 (simd (n, pe), mach.has_vec 256)) =>
+    vec.pzip (op k @pe) mask (a, b) when core.bit2.and 0 (not512 (n, pe), core.bit2.and 0 (simd (n, pe), mach.has_vec 256)) =>
     let T = «n; math.F pe»;
     let P = mach.Pred (mach.lbits pe) n;
     let s = mach.view T (x86.fadd @n @pe (a, b));
@@ -812,7 +812,7 @@ rule vfieee754_avx (n: Nat) (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2
     let rn   = mach.view T (x86.blendv (rn, b, un_a));
     (rn, rp)#prop;
 rule vfieee754_sse (n: Nat) (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (not512 (n, pe), simd (n, pe)) =>
+    vec.pzip (op k @pe) mask (a, b) when core.bit2.and 0 (not512 (n, pe), simd (n, pe)) =>
     let T = «n; math.F pe»;
     let P = mach.Pred (mach.lbits pe) n;
     let s = mach.view T (x86.fadd @n @pe (a, b));
@@ -828,21 +828,21 @@ rule vfieee754_sse (n: Nat) (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2
     let rn   = mach.view T (x86.por (x86.pand (un_a, mach.view P b), x86.pandn (un_a, mach.view P rn)));
     (rn, rp)#prop;
 rule vfextrema_512 (n: Nat) (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (mach.fills 512 (n, pe), mach.has_vec 512) =>
+    vec.pzip (op k @pe) mask (a, b) when core.bit2.and 0 (mach.fills 512 (n, pe), mach.has_vec 512) =>
     let T = «n; math.F pe»;
     let K = mach.Pred 1 n;
     let un = mach.view K (x86.kcmp (a, a, 3I8));
     let m = mach.view T (mn @n @pe (b, a));
     mach.view T (x86.blendm (un, m, b));
 rule vfextrema_avx (n: Nat) (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (not512 (n, pe), core.bit2.and 0 (simd (n, pe), mach.has_vec 256)) =>
+    vec.pzip (op k @pe) mask (a, b) when core.bit2.and 0 (not512 (n, pe), core.bit2.and 0 (simd (n, pe), mach.has_vec 256)) =>
     let T = «n; math.F pe»;
     let P = mach.Pred (mach.lbits pe) n;
     let un = mach.view P (x86.fcmpp (a, a, 3I8));
     let m = mach.view T (mn @n @pe (b, a));
     mach.view T (x86.blendv (m, b, un));
 rule vfextrema_sse (n: Nat) (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (not512 (n, pe), simd (n, pe)) =>
+    vec.pzip (op k @pe) mask (a, b) when core.bit2.and 0 (not512 (n, pe), simd (n, pe)) =>
     let T = «n; math.F pe»;
     let P = mach.Pred (mach.lbits pe) n;
     let un = mach.view P (x86.fcmpp (a, a, 3I8));
@@ -998,9 +998,9 @@ rule kpbits   (n: Nat) (p: K n): mach.pbits p => x86.kmovr p;
 rule kpunbits (n: Nat) (x: Idx (mach.pbsize n)): mach.punbits 1 n x => x86.kmovk n x;
 rule kselect (n: Nat) {pe: «2; Nat»} (x y: «n; math.F pe», p: K n): mach.pselect (p, x, y) when simd (n, pe) => x86.blendm (p, x, y);
 rule kmask (n: Nat) (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», p: K n, c a b: «n; math.F pe»):
-    mach.pselect (p, c, vec.mzip (op k @pe) mask (a, b)) when simd (n, pe) => x86.mask insn (p, mach.view «x86.vec (n, pe); math.F (mach.fpe pe)» c, (a, b));
+    mach.pselect (p, c, vec.pzip (op k @pe) mask (a, b)) when simd (n, pe) => x86.mask insn (p, mach.view «x86.vec (n, pe); math.F (mach.fpe pe)» c, (a, b));
 rule kmaskz (n: Nat) (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», p: K n, a b: «n; math.F pe»):
-    mach.pselect (p, ‹n; 0:(math.F pe)›, vec.mzip (op k @pe) mask (a, b)) when simd (n, pe) => x86.maskz insn (p, (a, b));
+    mach.pselect (p, ‹n; 0:(math.F pe)›, vec.pzip (op k @pe) mask (a, b)) when simd (n, pe) => x86.maskz insn (p, (a, b));
 rule kload (n: Nat) {pe: «2; Nat»} (m: mem.M 0, a: I64, p: K n, c: «n; math.F pe»):
     let (mm, v) = mach.load «n; math.F pe» (m, a); (mm, mach.pselect (p, c, v)) when simd (n, pe) => x86.kfload (m, addr a, p, c);
 rule kloadz (n: Nat) {pe: «2; Nat»} (m: mem.M 0, a: I64, p: K n):
@@ -1093,7 +1093,7 @@ anx let flanes = (
 ///
 /// #### Integer Vectors
 ///
-/// A `vec.mzip` of a `core` operation over `n` lanes of `Idx s` maps onto an integer vector instruction where `ok (n, s)` holds: `isimd` for any lanes that fill a register, `no8` without bytes, and `mul` and `ext` for the instructions whose 64-bit form needs AVX-512.
+/// A `vec.pzip` of a `core` operation over `n` lanes of `Idx s` maps onto an integer vector instruction where `ok (n, s)` holds: `isimd` for any lanes that fill a register, `no8` without bytes, and `mul` and `ext` for the instructions whose 64-bit form needs AVX-512.
 /// `mach.legalize` expands the `core.sat` operations that `padds`, `paddus`, `psubs`, and `psubus` do not cover.
 /// `core.bit2.niff (a, b)` is `a ∧ ¬b`, so `pandn` takes its operands swapped; `mach.vshl` and its siblings shift by an immediate or by the count in an XMM register.
 ///
@@ -1113,7 +1113,7 @@ lam viext   (ok: IOk) = mach.viext (x86.ivec, ok);
 let visat   = mach.visat (x86.ivec, sat);
 let vilogic = mach.vilogic (x86.ivec, isimd);
 rule viandn (n: Nat) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (core.bit2.niff m @s) mask (a, b) when isimd (n, s) => x86.vandn (b, a);
+    vec.pzip (core.bit2.niff m @s) mask (a, b) when isimd (n, s) => x86.vandn (b, a);
 let MShift  = {n s: Nat} → [«n; Idx s», Idx s] → «n; Idx s»;
 rule vish  (ok: IOk) (n: Nat) (op: MShift, insn: IShInsn) {s: Nat} (a: «n; Idx s», c: Idx s): op (a, c) when core.bit2.and 0 (ok (n, s), imm c) => insn (a, c);
 rule vishx (ok: IOk) (n: Nat) (op: MShift, insn: IInsn2) {s: Nat} (a: «n; Idx s», c: Idx s): op (a, c) when ok (n, s) => insn (a, mach.view «n; Idx s» (x86.vmovd n (zx c)));

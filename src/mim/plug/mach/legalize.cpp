@@ -353,7 +353,7 @@ const Def* Legalize::bits(const Def* v, const Def* s) {
 const Def* Legalize::predicate(const App* zip) {
     auto& w = new_world();
     auto n  = Lit::isa<u64>(zip->type()->arity());
-    auto z  = Axm::as<vec::mzip>(zip);
+    auto z  = Axm::as<vec::pzip>(zip);
     if (!target_ || !n || *n < 2 || Lit::isa(vec::shape(z)->proj(2, 0)) != 2) return nullptr;
     auto f      = vec::fn(z);
     auto [a, b] = zip->arg()->projs<2>();
@@ -730,7 +730,7 @@ const Def* Legalize::desat(const Def* blame, core::sat id, bool sign, const Def*
 
     auto lit = [&](u64 v) -> const Def* { return n ? w.pack(*n, w.lit(lt, v)) : w.lit(lt, v); };
     auto zip = [&](const Def* f, const Def* a, const Def* b) -> const Def* {
-        return n ? w.call<vec::mzip>(f, w.pack(*n, w.lit_tt()), w.tuple({a, b})) : w.app(f, w.tuple({a, b}));
+        return n ? w.call<vec::pzip>(f, w.pack(*n, w.lit_tt()), w.tuple({a, b})) : w.app(f, w.tuple({a, b}));
     };
     auto moded = [&](auto op) { return w.app(w.app(w.annex(op), w.lit_nat_0()), s); };
     auto op    = [&](auto id, const Def* a, const Def* b) -> const Def* {
@@ -796,9 +796,9 @@ const Def* Legalize::desat(const Def* blame, core::sat id, bool sign, const Def*
 
 const Def* Legalize::uniform_shift(const App* zip) {
     auto& w = new_world();
-    auto f  = vec::fn(Axm::as<vec::mzip>(zip));
+    auto f  = vec::fn(Axm::as<vec::pzip>(zip));
     auto n  = Lit::isa<u64>(zip->type()->arity());
-    if (!n || !target_->has_ivecs() || !is_ilanes(zip->type()) || vec::num_vecs(Axm::as<vec::mzip>(zip)) != 2)
+    if (!n || !target_->has_ivecs() || !is_ilanes(zip->type()) || vec::num_vecs(Axm::as<vec::pzip>(zip)) != 2)
         return nullptr;
     auto pack = zip->arg()->proj(2, 1)->isa<Pack>();
     if (!pack) return nullptr;
@@ -942,7 +942,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
     }
 
     // No rule reads a mask yet, so zips that differ only in their masks become one.
-    if (auto zip = Axm::isa<vec::mzip>(app); zip && target_) {
+    if (auto zip = Axm::isa<vec::pzip>(app); zip && target_) {
         if (auto p = predicate(zip)) return p;
         if (auto sat = Axm::isa<core::sat, 1>(vec::fn(zip))) {
             auto sign = Lit::expect<bool>(sat->as<App>()->decurry()->arg(), "a `core.sat` signedness");
@@ -967,10 +967,10 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
             return w.tuple(DefVec(cs->size(), [&](size_t c) {
                 auto args = w.tuple(DefVec(ni, [&](size_t i) { return vecs->proj(ni, i)->proj(cs->size(), c); }));
                 auto k    = (*cs)[c];
-                return k != 1 ? w.call<vec::mzip>(f, w.pack(k, w.lit_tt()), args) : w.app(f, args);
+                return k != 1 ? w.call<vec::pzip>(f, w.pack(k, w.lit_tt()), args) : w.app(f, args);
             }));
         }
-        return w.call<vec::mzip>(f, w.pack(rewrite(app->type()->arity()), w.lit_tt()), vecs);
+        return w.call<vec::pzip>(f, w.pack(rewrite(app->type()->arity()), w.lit_tt()), vecs);
     }
 
     // A view of an array changes only the pointee.

@@ -56,7 +56,7 @@ static bool lost_mem(const Def* def, u32 old, DefSet& seen) {
     return std::ranges::any_of(def->deps(), [&](const Def* d) { return lost_mem(d, old, seen); });
 }
 
-/// Computes each `vec.mzip` and `vec.select` lane by lane that LLVM has no vector instruction for.
+/// Computes each `vec.pzip` and `vec.select` lane by lane that LLVM has no vector instruction for.
 /// Closes each function that captures nothing but memory, which LLVM does not pass anyway.
 class Legalize : public core::phase::GuardDiv {
 public:
@@ -87,7 +87,7 @@ private:
     const Def* rewrite_imm_App(const App* app) final {
         auto& w   = old_world();
         auto simd = [](const Def* def) { return is_simd(def->type()).has_value(); };
-        if (auto zip = Axm::isa<vecp::mzip>(app)) {
+        if (auto zip = Axm::isa<vecp::pzip>(app)) {
             auto f    = vecp::fn(zip);
             auto vecs = zip->arg()->projs(vecp::num_vecs(zip));
             auto n    = Lit::isa(vecp::shape(zip)->proj(2, 1));
@@ -1302,7 +1302,7 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, cons
         return emit(v->arg());
     } else if (auto nv = Axm::isa<ll::novec>(def)) {
         return emit(nv->arg());
-    } else if (auto zip = Axm::isa<vecp::mzip>(def)) {
+    } else if (auto zip = Axm::isa<vecp::pzip>(def)) {
         // The lanes outside the mask are undefined, so they compute anyway.
         auto f = vecp::fn(zip);
         if (!is_elementwise(f)) f->blame(MIM_LL_BE "unhandled `vec.zip` operation").bail();
