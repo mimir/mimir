@@ -799,7 +799,7 @@ const Def* SEO::rewrite_imm_App(const App* old_app) {
         auto [T, a]      = slot->decurry()->args<2>();
         auto new_mem     = rewrite(mem);
         auto new_ret_lam = rewrite(ret_lam)->as_mut<Lam>();
-        return map(old_app, mem::op_slot(rewrite(T), rewrite(a), new_mem, new_ret_lam));
+        return map(old_app, new_world().call<mem::slot>(Defs{rewrite(T), rewrite(a)}, Defs{new_mem, new_ret_lam}));
     } else if (auto store = Axm::isa<mem::store>(old_app)) {
         if (isa_promoted(store->arg(2, 0))) return rewrite(op_mem(store));
     } else if (auto load = Axm::isa<mem::load>(old_app)) {

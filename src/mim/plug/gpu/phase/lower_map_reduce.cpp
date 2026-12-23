@@ -154,8 +154,8 @@ const Def* mul_i64(const Def* a, u64 b) {
 /// `mem.lea` with an `I64` index, converted to the pointee's index type.
 const Def* lea_i64(const Def* ptr, const Def* i) {
     auto& w = ptr->world();
-    return mem::op_lea(ptr,
-                       w.call(core::conv::u, core::Mode::nuw, Axm::as<mem::Ptr>(ptr->type())->arg(2, 0)->arity(), i));
+    auto n  = Axm::as<mem::Ptr>(ptr->type())->arg(2, 0)->arity();
+    return w.call<mem::lea>(Defs{ptr, w.call(core::conv::u, core::Mode::nuw, n, i)});
 }
 
 /// `{x / c, x mod c}` on the `I64` @p x.

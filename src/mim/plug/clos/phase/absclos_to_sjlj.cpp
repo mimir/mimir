@@ -33,7 +33,7 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
     const Def* tmp_m   = nullptr;
     const Def* ret_ptr = nullptr;
     if (!skip_ret_pointer) {
-        auto tmp = mem::op_alloc(ret_dom, m0);
+        auto tmp = w.call<mem::alloc>(Defs{ret_dom, w.lit_nat_0()}, m0);
         tmp_m    = tmp->proj(2, 0);
         ret_ptr  = tmp->proj(2, 1);
         tmp_m->set(m0->dbg_key());

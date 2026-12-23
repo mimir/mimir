@@ -23,7 +23,7 @@ const Def* LowerPtr::rewrite_imm_App(const App* app) {
         auto [r, s, T]   = alloc_ax->callee()->as<App>()->args<3>();
         s                = rewrite(s);
         T                = rewrite(T);
-        auto [mem2, ptr] = mem::op_alloc(w.arr(s, T), mem)->projs<2>();
+        auto [mem2, ptr] = w.call<mem::alloc>(Defs{w.arr(s, T), w.lit_nat_0()}, mem)->projs<2>();
         return w.tuple({mem2, ptr});
     } else if (auto read_ax = Axm::isa<buffer::read>(app)) {
         auto [mem, buf, idx] = read_ax->args<3>();
@@ -60,7 +60,7 @@ const Def* LowerPtr::rewrite_imm_App(const App* app) {
         val              = rewrite(val);
         s                = rewrite(s);
         T                = rewrite(T);
-        auto [mem2, ptr] = mem::op_alloc(w.arr(s, T), mem)->projs<2>();
+        auto [mem2, ptr] = w.call<mem::alloc>(Defs{w.arr(s, T), w.lit_nat_0()}, mem)->projs<2>();
         auto mem3        = w.call<mem::store>(mem2, Defs{ptr, val});
         return w.tuple({mem3, ptr});
     } else if (auto const_ax = Axm::isa<buffer::lit>(app)) {
@@ -70,7 +70,7 @@ const Def* LowerPtr::rewrite_imm_App(const App* app) {
         val              = rewrite(val);
         s                = rewrite(s);
         T                = rewrite(T);
-        auto [mem2, ptr] = mem::op_alloc(w.arr(s, T), mem)->projs<2>();
+        auto [mem2, ptr] = w.call<mem::alloc>(Defs{w.arr(s, T), w.lit_nat_0()}, mem)->projs<2>();
         auto mem3        = w.call<mem::store>(mem2, Defs{ptr, w.pack(s, val)});
         return w.tuple({mem3, ptr});
     } else if (auto buf_alloc_copy = Axm::isa<gpu::buf_alloc_copy>(app)) {

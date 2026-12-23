@@ -332,7 +332,7 @@ TEST_CASE("clos.internals_atom_memop_res") {
     auto res_t     = w.sigma({mem_t, w.type_i32()});
     auto outer     = w.mut_lam(mem_t, res_t);
     auto m         = outer->var();
-    auto [m1, ptr] = mem::op_alloc(w.type_i32(), m)->projs<2>();
+    auto [m1, ptr] = w.call<mem::alloc>(Defs{w.type_i32(), w.lit_nat_0()}, m)->projs<2>();
     auto body      = w.mut_lam(mem_t, res_t);
     body->set(false, w.call<mem::load>(body->var(), ptr));
     outer->set(false, w.app(body, m1));
@@ -360,7 +360,7 @@ TEST_CASE("clos.internals_atom_bound") {
     auto res_t     = w.sigma({mem_t, w.type_i32()});
     auto outer     = w.mut_lam({mem_t, w.type_i32()}, res_t);
     auto [m, x]    = outer->vars<2>();
-    auto [m1, ptr] = mem::op_alloc(w.type_i32(), m)->projs<2>();
+    auto [m1, ptr] = w.call<mem::alloc>(Defs{w.type_i32(), w.lit_nat_0()}, m)->projs<2>();
     auto body      = w.mut_lam(mem_t, res_t);
     auto [m3, v]   = w.call<mem::load>(body->var(), ptr)->projs<2>();
     auto res       = w.tuple({m3, w.call(core::wrap::add, core::Mode::none, Defs{v, x})});
@@ -406,7 +406,7 @@ TEST_CASE("clos.internals_atom_type") {
     auto outer     = w.mut_lam({mem_t, w.type_nat()}, mem_t);
     auto [m, n]    = outer->vars<2>();
     auto arr_t     = w.arr(n, w.type_i32());
-    auto [m1, ptr] = mem::op_alloc(arr_t, m)->projs<2>();
+    auto [m1, ptr] = w.call<mem::alloc>(Defs{arr_t, w.lit_nat_0()}, m)->projs<2>();
     auto body      = w.mut_lam(mem_t, w.sigma({mem_t, w.call<mem::Ptr0>(arr_t)}));
     body->set(false, w.tuple({body->var(), ptr}));
 
@@ -431,7 +431,7 @@ static void check_nested_atom(bool inner_first) {
     auto res_t     = w.sigma({mem_t, w.type_i32()});
     auto outer     = w.mut_lam({mem_t, w.type_i32()}, res_t);
     auto [m, x]    = outer->vars<2>();
-    auto [m1, ptr] = mem::op_alloc(w.type_i32(), m)->projs<2>();
+    auto [m1, ptr] = w.call<mem::alloc>(Defs{w.type_i32(), w.lit_nat_0()}, m)->projs<2>();
     auto body      = w.mut_lam(mem_t, res_t);
     auto [m3, v]   = w.call<mem::load>(body->var(), ptr)->projs<2>();
     auto inner     = w.mut_lam(w.type_i32(), w.type_i32());
@@ -548,7 +548,7 @@ TEST_CASE("clos.internals_atom_chain") {
 
     auto mem_t    = w.call<mem::M>(0);
     auto outer    = w.mut_lam(mem_t, mem_t);
-    auto [m1, pp] = mem::op_alloc(w.call<mem::Ptr0>(w.type_i32()), outer->var())->projs<2>();
+    auto [m1, pp] = w.call<mem::alloc>(Defs{w.call<mem::Ptr0>(w.type_i32()), w.lit_nat_0()}, outer->var())->projs<2>();
     auto body     = w.mut_lam(mem_t, mem_t);
     auto [m3, p]  = w.call<mem::load>(body->var(), pp)->projs<2>();
     auto res      = w.call<mem::store>(m3, Defs{p, w.lit_i32(1)});
@@ -579,7 +579,7 @@ static void check_atom_cycle(bool inner_first) {
 
     auto mem_t     = w.call<mem::M>(0);
     auto outer     = w.mut_lam(mem_t, mem_t);
-    auto [m1, ptr] = mem::op_alloc(w.type_i32(), outer->var())->projs<2>();
+    auto [m1, ptr] = w.call<mem::alloc>(Defs{w.type_i32(), w.lit_nat_0()}, outer->var())->projs<2>();
     auto body      = w.mut_lam(mem_t, w.type_i32());
     auto inner     = w.mut_lam(mem_t, w.type_i32());
     auto [m3, v]   = w.call<mem::load>(body->var(), ptr)->projs<2>();

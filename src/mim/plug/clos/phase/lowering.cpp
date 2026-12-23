@@ -92,7 +92,7 @@ const Def* Lowering::rewrite_packing(const Def* old_proc, const Def* old_env) {
     auto env  = rewrite(old_env);
     if (env->num_projs() == 0) return w.tuple({proc, w.bot(void_ptr())});
 
-    auto [m, ptr] = mem::op_alloc(env->type(), curr_mem_)->projs<2>();
+    auto [m, ptr] = w.call<mem::alloc>(Defs{env->type(), w.lit_nat_0()}, curr_mem_)->projs<2>();
     curr_mem_     = w.call<mem::store>(m, Defs{ptr, env});
     return w.tuple({proc, w.call<core::bitcast>(void_ptr(), ptr)});
 }
