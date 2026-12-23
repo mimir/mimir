@@ -87,6 +87,12 @@ Coding agents start at [`AGENTS.md`](AGENTS.md).
 
 ## 📖 Publications
 
+- **Principles for Multi-Level Compiler Design** <br>
+  Joachim Totzeck, Al-Harith Farhad, Chong Zhang, Friedrich Tschirpke, Roland Leißa, Michel Steuwer, Sebastian Hack <br>
+  [![CGO 2027](https://img.shields.io/badge/CGO-2027-blue?style=flat-square)](https://conf.researchr.org/home/cgo-2027)
+  [![zenodo](https://img.shields.io/badge/-10.5281/zenodo.24303581-blue?style=flat-square&logo=zenodo&logoColor=white&labelColor=555&logoSize=auto)](https://doi.org/10.5281/zenodo.24303581)
+  <br><br>
+
 - **SSA without Dominance for Higher-Order Programs** <br>
   Roland Leißa, Johannes Griebler <br>
   [![PLDI 2026](https://img.shields.io/badge/PLDI-2026-blue?style=flat-square)](https://pldi26.sigplan.org)

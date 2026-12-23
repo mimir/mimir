@@ -38,7 +38,7 @@
 <div class="card"><a href="mimir.html#mimir_scopeless"><b>🪾 SSA without dominance</b><span>Free-variable nesting replaces the CFG and the dominator tree, even for higher-order code (PLDI'26).</span></a></div>
 <div class="card"><a href="plugins.html"><b>🧩 Plugins</b><span>New types, operations, normalizers, and phases come from one <code>.mim</code> file and a C++ library.</span></a></div>
 <div class="card"><a href="backend.html"><b>🔩 Backends in the IR</b><span>The x86 and ARM backends are plugins: every stage down to assembly is a phase on the same graph.</span></a></div>
-<div class="card"><a href="regex.html"><b>⚡ Fast</b><span>The regex plugin is the fastest engine in our POPL'25 evaluation.</span></a></div>
+<div class="card"><a href="#index_pubs"><b>⚡ Fast</b><span>Through LLVM, 0.73× the CPU run time of an upstream MLIR pipeline on 33 KernelBench models, at less than half its compile time (CGO'27).</span></a></div>
 </div>
 \endhtmlonly
 
@@ -167,7 +167,13 @@ The previous organization has been renamed to [`mimir-depricated`](https://githu
 
 MimIR is licensed under the [MIT License](https://github.com/mimir/mimir/blob/master/LICENSE.TXT).
 
-## 📖 Publications
+## 📖 Publications {#index_pubs}
+
+- **Principles for Multi-Level Compiler Design** <br>
+  Joachim Totzeck, Al-Harith Farhad, Chong Zhang, Friedrich Tschirpke, Roland Leißa, Michel Steuwer, Sebastian Hack <br>
+  [![CGO 2027](https://img.shields.io/badge/CGO-2027-blue?style=flat-square)](https://conf.researchr.org/home/cgo-2027)
+  [![zenodo](https://img.shields.io/badge/-10.5281/zenodo.24303581-blue?style=flat-square&logo=zenodo&logoColor=white&labelColor=555&logoSize=auto)](https://doi.org/10.5281/zenodo.24303581)
+  <br><br>
 
 - **SSA without Dominance for Higher-Order Programs** <br>
   Roland Leißa, Johannes Griebler <br>
