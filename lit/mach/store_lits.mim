@@ -25,24 +25,24 @@
 // ARM-NEXT:   str q[[T]], [x{{[0-9]+}}, #16]
 // ARM-NEXT:   str q[[T]], [x{{[0-9]+}}, #32]
 // ARM-NEXT:   str q[[T]], [x{{[0-9]+}}, #48]
-plugin core;
-plugin mem;
-plugin math;
+plugin core
+plugin mem
+plugin math
 
-let add = core.wrap.add 0;
-let F   = math.F64;
-let S   = [I8, I32, F, I16, I64];
+let add = core.wrap.add 0
+let F   = math.F64
+let S   = [I8, I32, F, I16, I64]
 
 extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
-    let i      = core.bit2.and 0 (argc, 3I32);
-    let x      = core.conv.u 0 i64 argc;
-    ret (m, t) = mem.mslot («4; «4; I32»», 0) $ (m, 64);
-    let m      = mem.store (m, t, ‹4; (1I32, 2I32, 3I32, 4I32)›);
-    ret (m, s) = mem.mslot (S, 0) $ (m, 32);
-    let m      = mem.store (m, s, (5I8, 6I32, 1.5:F, 7I16, x));
-    let (m, a) = mem.load (m, mem.lea (mem.lea (t, core.conv.u 0 4 i), core.conv.u 0 4 argc));
-    let (m, b) = mem.load (m, s);
-    let (b0, b1, b2, b3, b4) = b;
-    let h = add (add (a, core.conv.u 0 i32 b0), add (b1, math.conv.f2s i32 (math.arith.mul math.mode.none (b2, 2.0:F))));
-    let h = add (add (h, core.conv.u 0 i32 b3), core.conv.u 0 i32 (core.wrap.mul 0 (b4, 100I64)));
-    return (m, core.bit2.and 0 (h, 255I32));
+    let i      = core.bit2.and 0 (argc, 3I32)
+    let x      = core.conv.u 0 i64 argc
+    ret (m, t) = mem.mslot («4; «4; I32»», 0) $ (m, 64)
+    let m      = mem.store (m, t, ‹4; (1I32, 2I32, 3I32, 4I32)›)
+    ret (m, s) = mem.mslot (S, 0) $ (m, 32)
+    let m      = mem.store (m, s, (5I8, 6I32, 1.5:F, 7I16, x))
+    let (m, a) = mem.load (m, mem.lea (mem.lea (t, core.conv.u 0 4 i), core.conv.u 0 4 argc))
+    let (m, b) = mem.load (m, s)
+    let (b0, b1, b2, b3, b4) = b
+    let h = add (add (a, core.conv.u 0 i32 b0), add (b1, math.conv.f2s i32 (math.arith.mul math.mode.none (b2, 2.0:F))))
+    let h = add (add (h, core.conv.u 0 i32 b3), core.conv.u 0 i32 (core.wrap.mul 0 (b4, 100I64)))
+    return (m, core.bit2.and 0 (h, 255I32))

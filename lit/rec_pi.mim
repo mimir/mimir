@@ -1,16 +1,16 @@
 // RUN: %mim -p opt %s -o -
 
-axm Phase: *;
+axm Phase: *
 
-axm phase1: Bool         → Phase;
-axm phase2: []            → Phase;
-axm phase3: [Nat, Bool] → Phase;
+axm phase1: Bool         → Phase
+axm phase2: []            → Phase
+axm phase3: [Nat, Bool] → Phase
 
-rec PiPeline = Phase → PiPeline; // got the pun? XD
+rec PiPeline = Phase → PiPeline  // got the pun? XD
 
-axm pipe: PiPeline;
+axm pipe: PiPeline
 
 let pipeline = pipe
     (phase1 tt)
     (phase2 ())
-    (phase3 (23, tt));
+    (phase3 (23, tt))

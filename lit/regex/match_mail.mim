@@ -30,12 +30,12 @@
 // RUN: %if native %{ %t.native "a@a.de#a"; test $? -eq 2 %}
 // RUN: %if native %{ %t.native "a@a.de/a"; test $? -eq 2 %}
 
-plugin mem;
-plugin core;
-plugin regex;
-plugin cps;
+plugin mem
+plugin core
+plugin regex
+plugin cps
 
-use core.ops.u.w;
+use core.ops.u.w
 
 // [a-zA-Z0-9]
 // (?:[a-zA-Z0-9]*[._\-]+[a-zA-Z0-9])*
@@ -57,14 +57,14 @@ let letterOrDigit = regex.disj (regex.lit '0', regex.lit '1', regex.lit '2', reg
       regex.lit 'n', regex.lit 'o', regex.lit 'p', regex.lit 'q', regex.lit 'r', regex.lit 's', regex.lit 't', regex.lit 'u', regex.lit 'v', regex.lit 'w', regex.lit 'x', regex.lit 'y', regex.lit 'z',
       regex.lit 'A', regex.lit 'B', regex.lit 'C', regex.lit 'D', regex.lit 'E', regex.lit 'F', regex.lit 'G', regex.lit 'H', regex.lit 'I', regex.lit 'J', regex.lit 'K', regex.lit 'L', regex.lit 'M',
       regex.lit 'N', regex.lit 'O', regex.lit 'P', regex.lit 'Q', regex.lit 'R', regex.lit 'S', regex.lit 'T', regex.lit 'U', regex.lit 'V', regex.lit 'W', regex.lit 'X', regex.lit 'Y', regex.lit 'Z'
-);
+)
 let letter = regex.disj (
     regex.lit 'a', regex.lit 'b', regex.lit 'c', regex.lit 'd', regex.lit 'e', regex.lit 'f', regex.lit 'g', regex.lit 'h', regex.lit 'i', regex.lit 'j', regex.lit 'k', regex.lit 'l', regex.lit 'm',
     regex.lit 'n', regex.lit 'o', regex.lit 'p', regex.lit 'q', regex.lit 'r', regex.lit 's', regex.lit 't', regex.lit 'u', regex.lit 'v', regex.lit 'w', regex.lit 'x', regex.lit 'y', regex.lit 'z',
     regex.lit 'A', regex.lit 'B', regex.lit 'C', regex.lit 'D', regex.lit 'E', regex.lit 'F', regex.lit 'G', regex.lit 'H', regex.lit 'I', regex.lit 'J', regex.lit 'K', regex.lit 'L', regex.lit 'M',
     regex.lit 'N', regex.lit 'O', regex.lit 'P', regex.lit 'Q', regex.lit 'R', regex.lit 'S', regex.lit 'T', regex.lit 'U', regex.lit 'V', regex.lit 'W', regex.lit 'X', regex.lit 'Y', regex.lit 'Z'
-);
-let generalChars = regex.disj (regex.cls.w, regex.lit '-');
+)
+let generalChars = regex.disj (regex.cls.w, regex.lit '-')
 let re = regex.conj (letterOrDigit,
             regex.quant.star (regex.conj (regex.quant.star letterOrDigit, regex.quant.plus (regex.disj (regex.lit '.', regex.lit '_', regex.lit '-')), letterOrDigit)),
             regex.quant.star letterOrDigit,
@@ -77,17 +77,16 @@ let re = regex.conj (letterOrDigit,
                             regex.quant.star (regex.conj (regex.quant.star letterOrDigit, regex.quant.plus (regex.disj (regex.lit '_', regex.lit '-')), letterOrDigit)),
                             regex.quant.plus letterOrDigit, regex.lit '.')),
             letter,
-            regex.quant.plus letter);
+            regex.quant.plus letter)
 
 extern con main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char», exit: Cn [mem.M 0, I32]) =
     (exit, match_argument) # (argc > 1I32) (m, 0I32)
     where
         con match_argument(m: mem.M 0, _: I32) =
-            let (m, to_match)     = mem.load (m, mem.lea (argv, core.idx 0 (core.idx2nat argc) 1));
-            ret (m, n, to_match)  = mem.cstr $ (m, to_match);
-            let (m, matched, pos) = re (m, to_match, regex.pos n 0);
-            let rest              = core.wrap.sub i32 (core.bitcast I32 n, core.conv.u 0 i32 pos);
-            exit (m, (core.idx 0 i32 255, rest)#matched);
-    end;
+            let (m, to_match)     = mem.load (m, mem.lea (argv, core.idx 0 (core.idx2nat argc) 1))
+            ret (m, n, to_match)  = mem.cstr $ (m, to_match)
+            let (m, matched, pos) = re (m, to_match, regex.pos n 0)
+            let rest              = core.wrap.sub i32 (core.bitcast I32 n, core.conv.u 0 i32 pos)
+            exit (m, (core.idx 0 i32 255, rest)#matched)
 
 // CHECK-NOT: regex.

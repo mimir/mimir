@@ -9,33 +9,31 @@
 // unknown edge) into `body`/`exit`. This exercises the unknown-edge phi propagation that upgrades a value
 // seen in an earlier fixed-point iteration (42) to a phi living in another block.
 
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.n;
+use core.ops.n
 
-extern fun dont_know[m: mem.M 0]: [mem.M 0, Bool];
+extern fun dont_know[m: mem.M 0]: [mem.M 0, Bool]
 
 extern fun test(m: mem.M 0): [mem.M 0, Nat] =
-    ret (m, p) = mem.slot (Nat, 0) $ m;
-    let m      = mem.store (m, p, 42);
+    ret (m, p) = mem.slot (Nat, 0) $ m
+    let m      = mem.store (m, p, 42)
 
     head (m, p) where
         con head(m: mem.M 0, p: mem.Ptr0 Nat) =
-            ret (m, cond) = dont_know $ m;
+            ret (m, cond) = dont_know $ m
 
             (exit, body)#cond m where
 
                 con body(m: mem.M 0) =
-                    let (m, x) = mem.load (m, p);
-                    let m      = mem.store (m, p, x + 1);
-                    head (m, p);
+                    let (m, x) = mem.load (m, p)
+                    let m      = mem.store (m, p, x + 1)
+                    head (m, p)
 
                 con exit(m: mem.M 0) =
-                    let (m, x) = mem.load (m, p);
-                    return (m, x);
-            end
-    end;
+                    let (m, x) = mem.load (m, p)
+                    return (m, x)
 
 // The slot is promoted (no alloca) and the loop-carried return value is threaded through the header phi,
 // never frozen to the entry constant 42.

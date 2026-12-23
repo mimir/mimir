@@ -1,18 +1,17 @@
 // RUN: rm -f %{s:stem}.ll
 // RUN: %mim -p opt -p cps %s -p ll -o - | %FileCheck %s
 
-plugin core;
-plugin autodiff;
-plugin mem;
+plugin core
+plugin autodiff
+plugin mem
 
-use core.ops.s.w;
+use core.ops.s.w
 
 fun f(a: I32): I32 =
     (twice, thrice)#(a <= 5I32) ()
     where
-        con twice ()  = return (2I32 * a);
-        con thrice () = return (3I32 * a);
-    end;
+        con twice ()  = return (2I32 * a)
+        con thrice () = return (3I32 * a)
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
     (autodiff.ad f) (7I32, ret_cont)
@@ -21,8 +20,6 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.
             pb(1I32, pb_ret_cont)
             where
                 con pb_ret_cont (pr: I32) =
-                    return (m, 100I32 * r + pr);
-            end;
-    end;
+                    return (m, 100I32 * r + pr)
 
 // CHECK-DAG: return_{{[0-9]+}} ({{.*}}, 1402I32)

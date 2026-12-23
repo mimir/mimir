@@ -8,7 +8,7 @@
 ///
 /// ## Dependencies
 ///
-plugin core;
+plugin core
 ///
 /// ## Types
 ///
@@ -19,7 +19,7 @@ plugin core;
 ///
 anx nom Opt {T: *} =
     | None
-    | Some: T;
+    | Some: T
 ///
 /// ## Operations
 ///
@@ -27,7 +27,7 @@ anx nom Opt {T: *} =
 ///
 /// Wraps `v` into an option iff `b` holds.
 ///
-anx lam some_if {T: *} (b: Bool, v: T): Opt@T = (Opt#None, Opt#Some v)#b;
+anx lam some_if {T: *} (b: Bool, v: T): Opt@T = (Opt#None, Opt#Some v)#b
 ///
 /// ### is_some
 ///
@@ -36,13 +36,13 @@ anx lam some_if {T: *} (b: Bool, v: T): Opt@T = (Opt#None, Opt#Some v)#b;
 anx lam is_some {T: *} (o: Opt@T): Bool =
     match o with
         | None   => ff
-        | Some _ => tt;
+        | Some _ => tt
 ///
 /// ### unwrap_unsafe
 ///
 /// Extracts the value without checking - undefined behavior for `None`.
 ///
-axm unwrap_unsafe: {T: *} → Opt@T → T, normalize_unwrap_unsafe;
+axm unwrap_unsafe: {T: *} → Opt@T → T, normalize_unwrap_unsafe
 ///
 /// ### unwrap_or
 ///
@@ -51,4 +51,4 @@ axm unwrap_unsafe: {T: *} → Opt@T → T, normalize_unwrap_unsafe;
 anx lam unwrap_or {T: *} (o: Opt@T) (default: T): T =
     match o with
         | None   => default
-        | Some x => x;
+        | Some x => x

@@ -2,21 +2,21 @@
 
 // A first-class direct-style function reaches clos because nothing converts the direct-style extern to CPS (assumption 1); clos has to reject it with a diagnostic.
 
-plugin core;
-plugin mem;
-plugin clos;
-plugin cps;
+plugin core
+plugin mem
+plugin clos
+plugin cps
 
-use core.ops.u.w;
+use core.ops.u.w
 
-let F = Cn [mem.M 0, I32, Cn [mem.M 0, I32]];
+let F = Cn [mem.M 0, I32, Cn [mem.M 0, I32]]
 
-extern con apply (m: mem.M 0, f: F, x: I32, return: Cn [mem.M 0, I32]) = f (m, x, return);
+extern con apply (m: mem.M 0, f: F, x: I32, return: Cn [mem.M 0, I32]) = f (m, x, return)
 
-extern lam twice_ds (f: I32 → I32, x: I32): I32 = f (f x);
+extern lam twice_ds (f: I32 → I32, x: I32): I32 = f (f x)
 
 extern con run (m: mem.M 0, y: I32, return: Cn [mem.M 0, I32]) =
-    lam add_y (x: I32): I32 = x + y;
-    return (m, twice_ds (add_y, 1I32));
+    lam add_y (x: I32): I32 = x + y
+    return (m, twice_ds (add_y, 1I32))
 
 // CHECK: error:

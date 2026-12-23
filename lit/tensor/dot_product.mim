@@ -10,29 +10,29 @@
 // vec.diff/vec.fold.l, whose normalizers decline over a non-literal rank (see
 // tensor.product_2d_impl), so none of that machinery may survive into the access maps.
 
-plugin core;
-plugin tensor;
-plugin compile;
+plugin core
+plugin tensor
+plugin compile
 
-use tensor;
+use tensor
 
-let Ring = (Nat, 0, core.nat.add, core.nat.mul);
+let Ring = (Nat, 0, core.nat.add, core.nat.mul)
 
-let m   = tensor.from_array ((1, 2), (3, 4));
-let m3d = tensor.from_array (((1, 2), (3, 4)), ((5, 6), (7, 8)));
+let m   = tensor.from_array ((1, 2), (3, 4))
+let m3d = tensor.from_array (((1, 2), (3, 4)), ((5, 6), (7, 8)))
 
 extern fun main () = return (
     dot_product Ring (1₂, 0₂, (), ()) (m, m),
     product_2d Ring (m, m),
     bmm Ring (m3d, m3d),
-    dot_product Ring (2₃, 1₃, 0₃, 0₃) (m3d, m3d));
+    dot_product Ring (2₃, 1₃, 0₃, 0₃) (m3d, m3d))
 
 extern lam _compile (): compile.Phase =
     compile.phases ff (
         compile.cleanup,
         lower_tensor,
         compile.cleanup,
-    );
+    )
 
 // The selected schedules: (vdim, unroll) = (1, 1) at rank 2 and (2, 1) at rank 3.
 // CHECK-DAG: {{mk[_a-zA-Z0-9]* ‹2; 1›}}

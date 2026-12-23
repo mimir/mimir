@@ -9,16 +9,16 @@
 
 // A bufferized function frees every buffer it allocates and does not hand out before it returns.
 // `lin` allocates the packed right operand, a row of accumulators and its result; only the result leaves.
-plugin tensor;
-plugin core;
-plugin math;
+plugin tensor
+plugin core
+plugin math
 
-let F32 = math.F32;
-let R: tensor.Ring = (F32, 0:F32, math.arith.add 0, math.arith.mul 0);
-let `+ = tensor.binary (math.arith.add 0);
+let F32 = math.F32
+let R: tensor.Ring = (F32, 0:F32, math.arith.add 0, math.arith.mul 0)
+let `+ = tensor.binary (math.arith.add 0)
 
-lam relu (x: F32): F32 = math.extrema.fmax 0 (0:F32, x);
+lam relu (x: F32): F32 = math.extrema.fmax 0 (0:F32, x)
 
 extern fun lin (x: tensor.Tensor 2 (64, 256) F32, w: tensor.Tensor 2 (128, 256) F32, b: tensor.Tensor 1 128 F32): tensor.Tensor 2 (64, 128) F32 =
-    let y = tensor.product_2d R (x, tensor.transpose_2d w) + tensor.broadcast ((1, 128), (64, 128), tensor.reshape 128 (1, 128) b);
-    return (tensor.unary relu y);
+    let y = tensor.product_2d R (x, tensor.transpose_2d w) + tensor.broadcast ((1, 128), (64, 128), tensor.reshape 128 (1, 128) b)
+    return (tensor.unary relu y)

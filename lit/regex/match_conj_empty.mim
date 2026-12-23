@@ -12,23 +12,22 @@
 // RUN: %if native %{ %t.native "ab"; test $? -eq 1 %}
 // RUN: %if native %{ %t.native "1a"; test $? -eq 0 %}
 
-plugin mem;
-plugin core;
-plugin regex;
-plugin cps;
+plugin mem
+plugin core
+plugin regex
+plugin cps
 
-use core.ops.u;
+use core.ops.u
 
-let re = regex.conj (regex.lit 'a', regex.empty);
+let re = regex.conj (regex.lit 'a', regex.empty)
 
 extern con main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char», exit: Cn [mem.M 0, I32]) =
     (exit, match_argument) # (argc > 1I32) (m, 0I32)
     where
         con match_argument(m: mem.M 0, _: I32) =
-            let (m, to_match)     = mem.load (m, mem.lea (argv, core.idx 0 (core.idx2nat argc) 1));
-            ret (m, n, to_match)  = mem.cstr $ (m, to_match);
-            let (m, matched, pos) = re (m, to_match, regex.pos n 0);
-            exit (m, core.conv.u 0 i32 matched);
-    end
+            let (m, to_match)     = mem.load (m, mem.lea (argv, core.idx 0 (core.idx2nat argc) 1))
+            ret (m, n, to_match)  = mem.cstr $ (m, to_match)
+            let (m, matched, pos) = re (m, to_match, regex.pos n 0)
+            exit (m, core.conv.u 0 i32 matched)
 
 // CHECK-NOT: regex.

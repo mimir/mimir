@@ -10,10 +10,10 @@
 // RUN: %if native %{ %t.native 1 2 3; test $? -eq 4 %}
 // RUN: %if native %{ %t.native 1 2 3 4 5; test $? -eq 6 %}
 
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
 extern con main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char», return: Cn [mem.M 0, I32]) =
-    ret (m, ptr) = mem.slot (I32, 0) $ m;
-    let m        = mem.store (m, ptr, argc);
-    return (mem.load (m, ptr));
+    ret (m, ptr) = mem.slot (I32, 0) $ m
+    let m        = mem.store (m, ptr, argc)
+    return (mem.load (m, ptr))

@@ -7,22 +7,22 @@
 // RUN: %if native %{ clang %t.s %S/emit_tail_stack_args_aux.c -o %t.native %}
 // RUN: %if native %{ %t.native %}
 
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.u.w;
+use core.ops.u.w
 
 /// A C function that returns, which goes straight back to the caller of the function that jumps to it.
-extern con sink [m: mem.M 0, a b c d e f g h i j: I64];
+extern con sink [m: mem.M 0, a b c d e f g h i j: I64]
 
 /// Swaps the arguments in registers with those on the stack, so the incoming ones are read before they are replaced.
-extern con swap10 (m: mem.M 0, a b c d e f g h i j: I64) = sink (m, j, i, h, g, f, e, d, c, b + j, a * i);
+extern con swap10 (m: mem.M 0, a b c d e f g h i j: I64) = sink (m, j, i, h, g, f, e, d, c, b + j, a * i)
 
 /// A literal on the stack.
-extern con lit10 (m: mem.M 0, a b c d e f g h i j: I64) = sink (m, a, b, c, d, e, f, g, h, 4886718345I64, j - i);
+extern con lit10 (m: mem.M 0, a b c d e f g h i j: I64) = sink (m, a, b, c, d, e, f, g, h, 4886718345I64, j - i)
 
 /// Receives fewer arguments on the stack than `sink` takes, so it calls `sink` and returns.
-extern con grow (m: mem.M 0, a b c d e f: I64) = sink (m, f, e, d, c, b, a, a + b, a, b, 7I64);
+extern con grow (m: mem.M 0, a b c d e f: I64) = sink (m, f, e, d, c, b, a, a + b, a, b, 7I64)
 
 // Functions come out callees first.
 // x86-LABEL: grow:

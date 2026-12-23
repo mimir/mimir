@@ -718,12 +718,11 @@ A value from a _sibling_ scope passes it, and the join alone never notices when 
 
 ```mim
 (init, early)#c () where
-    con early () = exit ⊥:Nat;
+    con early () = exit ⊥:Nat
     con init () =
-        ret y = get $ ();
-        exit y;
-    con exit (v: Nat) = ...;
-end;
+        ret y = get $ ()
+        exit y
+    con exit (v: Nat) = ...
 ```
 
 `y` is bound by `init`'s continuation, which does not nest `exit`, so `exit` happily joins `v ↦ y`.
@@ -763,20 +762,19 @@ The availability guard is not the only place where a classical dominance computa
 Here is the canonical example of Fluet & Weeks, transcribed into Mim with their original in the comment.
 
 ```mim
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.n;
+use core.ops.n
 
 // fun g y = y - 1
 // fun f b = (if b then g 13 else g 15) + 1
 extern fun f (b: Bool): Nat =
     (l2, l1)#b () where
-        con l1 () = g (13, k);
-        con l2 () = g (15, k);
-        fun g (y: Nat): Nat = return (y - 1);
-        con k (x: Nat) = return (x + 1);
-    end;
+        con l1 () = g (13, k)
+        con l2 () = g (15, k)
+        fun g (y: Nat): Nat = return (y - 1)
+        con k (x: Nat) = return (x + 1)
 ```
 
 Both calls to `g` return to the same continuation `k`, so `g` can become a continuation inside `f`.

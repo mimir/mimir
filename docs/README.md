@@ -114,7 +114,7 @@ For example, the [`demo`](@ref demo) plugin declares one axiom and wires it to a
 
 ```mim
 /// the 42 constant, folded by the `normalize_const` C++ normalizer
-axm demo.const_idx: [n: Nat] → Idx n, normalize_const;
+axm demo.const_idx: [n: Nat] → Idx n, normalize_const
 ```
 
 The matching shared library implements `normalize_const` and any lowering or [phases](@ref phases); C++ does the heavy lifting of optimization, lowering, and code generation.

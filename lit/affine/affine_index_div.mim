@@ -11,20 +11,20 @@
 // Exercises the division-based affine semiops: `floordiv` and `rem` lower to `core.div` (udiv/urem), threading the
 // `affine.map`'s mem through the div chain. Here the mem comes from `main`, so it also runs.
 
-plugin core;
-plugin affine;
-plugin mem;
+plugin core
+plugin affine
+plugin mem
 
-use core.ops.u.w;
+use core.ops.u.w
 
 lam f (i j: affine.Index): «2; affine.Index» =
-    (affine.semiop.floordiv (i, 3), affine.semiop.rem (j, 3));
+    (affine.semiop.floordiv (i, 3), affine.semiop.rem (j, 3))
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
-    let a = argc;
-    let (m, (r1, r2)) = affine.map f (a, a) m;
+    let a = argc
+    let (m, (r1, r2)) = affine.map f (a, a) m
     // s = argc / 3 + argc % 3
-    return (m, r1 + r2);
+    return (m, r1 + r2)
 
 // CHECK-DAG: core.divnz.udiv
 // CHECK-DAG: core.divnz.urem

@@ -8,26 +8,26 @@
 // GONE-NOT: %btensor.
 // GONE-NOT: buffer.
 // GONE-NOT: affine.
-plugin core;
-plugin tensor;
-plugin affine;
-plugin mem;
-plugin cps;
-plugin buffer;
-plugin btensor;
-plugin opt;
-plugin compile;
+plugin core
+plugin tensor
+plugin affine
+plugin mem
+plugin cps
+plugin buffer
+plugin btensor
+plugin opt
+plugin compile
 
 // out[i][j] = input[i][0]
 // CHECK-DAG: extern con bc (
 extern fun bc (input: tensor.Tensor 2 (3, 1) I32): tensor.Tensor 2 (3, 4) I32 =
-    return (tensor.broadcast ((3, 1), (3, 4), input));
+    return (tensor.broadcast ((3, 1), (3, 4), input))
 
 // Singleton source axes remain logical tensor axes and fold in the buffer representation.
 // out[i][j] = x
 // CHECK-DAG: extern con bc_scalar
 extern fun bc_scalar (x: tensor.Tensor 2 (1, 1) I32): tensor.Tensor 2 (3, 4) I32 =
-    return (tensor.broadcast ((1, 1), (3, 4), x));
+    return (tensor.broadcast ((1, 1), (3, 4), x))
 
 // CHECK-DAG: mem.alloc
 // CHECK-DAG: mem.load
@@ -42,4 +42,4 @@ extern lam _compile (): compile.Phase =
         affine.lower_index,
         affine.lower_for,
         compile.cleanup,
-    );
+    )

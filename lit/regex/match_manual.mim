@@ -5,12 +5,12 @@
 // RUN: %t "abbaa"; test $? -eq 1
 // RUN: %t "a"; test $? -eq 0
 
-plugin mem;
-plugin core;
-plugin regex;
-plugin cps;
+plugin mem
+plugin core
+plugin regex
+plugin cps
 
-use core.ops.u.nw;
+use core.ops.u.nw
 
 
 // matches (a|b)+a
@@ -19,10 +19,10 @@ extern con main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.P
     (exit, match_argument) # (argc > 1I32) (m, 0I32)
     where
         con match_argument(m: mem.M 0, _: I32) =
-            let (m, to_match)    = mem.load (m, mem.lea (argv, core.idx 0 (core.idx2nat argc) 1));
-            ret (m, n, to_match) = mem.cstr $ (m, to_match);
-            let end_             = regex.pos n n;
-            let one              = regex.pos n 1;
+            let (m, to_match)    = mem.load (m, mem.lea (argv, core.idx 0 (core.idx2nat argc) 1))
+            ret (m, n, to_match) = mem.cstr $ (m, to_match)
+            let end_             = regex.pos n n
+            let one              = regex.pos n 1
             start (m, regex.pos n 0)
             where
                 mutual
@@ -30,33 +30,25 @@ extern con main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.P
                         (not_end, error)#(i == end_) (m, i)
                         where
                             con not_end(m: mem.M 0, i: regex.Pos n) =
-                                let (m, c) = mem.load (m, mem.lea (to_match, core.conv.u 0 n i));
-                                (error, state1)#(core.bit2.or 2 (c == 'a', c == 'b')) (m, i + one);
-                        end
+                                let (m, c) = mem.load (m, mem.lea (to_match, core.conv.u 0 n i))
+                                (error, state1)#(core.bit2.or 2 (c == 'a', c == 'b')) (m, i + one)
                     con state1(m: mem.M 0, i: regex.Pos n) =
                         (not_end, error)#(i == end_) (m, i)
                         where
                             con not_end(m: mem.M 0, i: regex.Pos n) =
-                                let (m, c) = mem.load (m, mem.lea (to_match, core.conv.u 0 n i));
+                                let (m, c) = mem.load (m, mem.lea (to_match, core.conv.u 0 n i))
                                 (not_a, state2)#(c == 'a') (m, i + one)
                                 where
-                                    con not_a(m: mem.M 0, i: regex.Pos n) = (error, state1)#(c == 'b') (m, i);
-                                end
-                        end
+                                    con not_a(m: mem.M 0, i: regex.Pos n) = (error, state1)#(c == 'b') (m, i)
                     con state2(m: mem.M 0, i: regex.Pos n) =
                         (not_end, accept)#(i == end_) (m, i)
                         where
                             con not_end(m: mem.M 0, i: regex.Pos n) =
-                                let (m, c) = mem.load (m, mem.lea (to_match, core.conv.u 0 n i));
+                                let (m, c) = mem.load (m, mem.lea (to_match, core.conv.u 0 n i))
                                 (not_a, state2)#(c == 'a') (m, i + one)
                                 where
-                                    con not_a(m: mem.M 0, i: regex.Pos n) = (error, state1)#(c == 'b') (m, i);
-                                end
-                        end
-                    con accept(m: mem.M 0, _: regex.Pos n) = exit (m, 1I32);
-                    con error (m: mem.M 0, _: regex.Pos n) = exit (m, 0I32);
-                end
-            end
-    end
+                                    con not_a(m: mem.M 0, i: regex.Pos n) = (error, state1)#(c == 'b') (m, i)
+                    con accept(m: mem.M 0, _: regex.Pos n) = exit (m, 1I32)
+                    con error (m: mem.M 0, _: regex.Pos n) = exit (m, 0I32)
 
 // CHECK-NOT: regex.

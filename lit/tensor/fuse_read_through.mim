@@ -9,23 +9,23 @@
 // with the bias map composed behind the inverse reshape — and the fused op is re-wrapped in the
 // unpacking copy. Exactly two map_reduces remain: the contraction (reading a, b and bias directly,
 // bias as a `post` input) and the pure unpack copy at the graph boundary.
-plugin core;
-plugin tensor;
-plugin compile;
+plugin core
+plugin tensor
+plugin compile
 
-use core.ops.n;
-use tensor;
+use core.ops.n
+use tensor
 
-lam add1 (x: Nat): Nat = x + 1;
+lam add1 (x: Nat): Nat = x + 1
 
-let Ring = (Nat, 0, core.nat.add, core.nat.mul);
+let Ring = (Nat, 0, core.nat.add, core.nat.mul)
 
-let `+ = binary core.nat.add;
-let `* = product_2d Ring;
+let `+ = binary core.nat.add
+let `* = product_2d Ring
 
 extern con f (a: tensor.Tensor 2 (2, 3) Nat, b: tensor.Tensor 2 (4, 3) Nat, bias: tensor.Tensor 1 4 Nat, return: Cn [tensor.Tensor 2 (2, 4) Nat]) =
-    let b2 = repeat (1, 4) (2, 4) (reshape 4 (1, 4) bias);
-    return (unary add1 (a * transpose_2d b + b2));
+    let b2 = repeat (1, 4) (2, 4) (reshape 4 (1, 4) bias)
+    return (unary add1 (a * transpose_2d b + b2))
 
 extern lam _compile (): compile.Phase =
     compile.phases ff (
@@ -33,7 +33,7 @@ extern lam _compile (): compile.Phase =
         lower_tensor,
         fuse_tensor,
         compile.cleanup,
-    );
+    )
 
 // CHECK: tensor.map_reduce
 // CHECK: tensor.map_reduce

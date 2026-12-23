@@ -21,16 +21,16 @@
 /// int f(uint64_t x) { return poly<std::map>(x); }
 /// ```
 
-plugin mem;
-plugin ord as o;
-plugin option;
-plugin core;
+plugin mem
+plugin ord as o
+plugin option
+plugin core
 
-use core.ops.u.w;
+use core.ops.u.w
 
-extern fun dont_know[m: mem.M 0]: [mem.M 0, Bool];
+extern fun dont_know[m: mem.M 0]: [mem.M 0, Bool]
 
-let Key = (I32, `<);
+let Key = (I32, `<)
 
 let Ord = [
     Map:      o.Key → * → *,
@@ -38,45 +38,42 @@ let Ord = [
     get:      {K: o.Key} → {V: *} → [Map K V, K#T     ] → option.Opt@V,
     insert:   {K: o.Key} → {V: *} → [Map K V, [K#T, V]] → Map K V,
     contains: {K: o.Key} → {V: *} → [Map K V, K#T     ] → Bool,
-];
+]
 
 fun poly (ord: Ord) (m: mem.M 0, x: I64): [mem.M 0, I64] =
     // stack-alloc dictionary and init with: 0 → 23, 1 → x
-    ret (m, ptr) = mem.slot (ord#Map Key I64, 0) $ m;
-    let  m       = mem.store (m, ptr, ord#init Key ((0I32, 23I64), (1I32, x)));
+    ret (m, ptr) = mem.slot (ord#Map Key I64, 0) $ m
+    let  m       = mem.store (m, ptr, ord#init Key ((0I32, 23I64), (1I32, x)))
     head m where
         con head(m: mem.M 0) =
-            ret (m, cond) = dont_know $ m;
+            ret (m, cond) = dont_know $ m
             (exit, body)#cond m where
                 con body(m: mem.M 0) =
-                    let (m, map) = mem.load (m, ptr);
-                    let map        = ord#insert (map, (1I32, 42I64)); // 1 → 42
-                    let m          = mem.store (m, ptr, map);
-                    let cond       = ord#contains (map, 1I32);
+                    let (m, map) = mem.load (m, ptr)
+                    let map        = ord#insert (map, (1I32, 42I64))  // 1 → 42
+                    let m          = mem.store (m, ptr, map)
+                    let cond       = ord#contains (map, 1I32)
                     (false, true)#cond m
                     where
                         con true (m: mem.M 0) =
-                            let (m, map) = mem.load (m, ptr);
-                            let map      = ord#insert (map, (1I32, x)); // 1 → x
-                            let m        = mem.store (m, ptr, map);
-                            next m;
+                            let (m, map) = mem.load (m, ptr)
+                            let map      = ord#insert (map, (1I32, x))  // 1 → x
+                            let m        = mem.store (m, ptr, map)
+                            next m
 
-                        con false(m: mem.M 0) = next m;
-                        con next (m: mem.M 0) = head m;
-                    end;
+                        con false(m: mem.M 0) = next m
+                        con next (m: mem.M 0) = head m
 
                 con exit(m: mem.M 0) =
-                    let (m, map) = mem.load (m, ptr);
+                    let (m, map) = mem.load (m, ptr)
                     match ord#get (map, 1I32) with
                         | Some val => return (m, val)
-                        | None     => return (m, 0I64);
-            end
-    end;
+                        | None     => return (m, 0I64)
 
-let map = (o.Map, o.init.map, o.get, o.insert.map, o.contains.map);
+let map = (o.Map, o.init.map, o.get, o.insert.map, o.contains.map)
 
 // I can't have a polymorphic function as extern at the moment, so I instantiate here:
-extern fun f(m: mem.M 0, x: I64): [mem.M 0, I64] = poly map ((m, x), return);
+extern fun f(m: mem.M 0, x: I64): [mem.M 0, I64] = poly map ((m, x), return)
 
 // CHECK: define i64 @f(i64 [[X:%[[:alnum:]_]+]])
 // CHECK: ret i64 [[X]]

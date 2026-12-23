@@ -3,39 +3,37 @@
 // `exit` is reached from inside loop `head` with head's phi and from `early` with ⊥.
 // The phi must not reach `exit`, which `early` - outside of `head` - calls as well.
 
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.n;
+use core.ops.n
 
-extern fun dont_know[m: mem.M 0]: [mem.M 0, Bool];
+extern fun dont_know[m: mem.M 0]: [mem.M 0, Bool]
 
 extern fun test(m: mem.M 0, c: Bool): [mem.M 0, Nat] =
-    ret (m, p) = mem.slot (Nat, 0) $ m;
+    ret (m, p) = mem.slot (Nat, 0) $ m
     (init, early)#c m where
         con early(m: mem.M 0) =
-            let (m, x) = mem.load (m, p);
-            exit (m, x);
+            let (m, x) = mem.load (m, p)
+            exit (m, x)
 
         con init(m: mem.M 0) =
-            let m = mem.store (m, p, 0);
-            head m;
+            let m = mem.store (m, p, 0)
+            head m
 
         con head(m: mem.M 0) =
-            let (m, x) = mem.load (m, p);
-            ret (m, cond) = dont_know $ m;
+            let (m, x) = mem.load (m, p)
+            ret (m, cond) = dont_know $ m
             (done, body)#cond m where
                 con body(m: mem.M 0) =
-                    let m = mem.store (m, p, x + 1);
-                    head m;
+                    let m = mem.store (m, p, x + 1)
+                    head m
 
-                con done(m: mem.M 0) = exit (m, x);
-            end;
+                con done(m: mem.M 0) = exit (m, x)
 
         con exit(m: mem.M 0, v: Nat) =
-            ret (m, b) = dont_know $ m;
-            return (m, (v, v + 1)#b);
-    end;
+            ret (m, b) = dont_know $ m
+            return (m, (v, v + 1)#b)
 
 // CHECK-NOT: mem.slot
 // CHECK-DAG: con exit (m{{.*}}: core.M 0, v: Nat)

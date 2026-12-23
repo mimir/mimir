@@ -6,40 +6,40 @@
 // RUN: clang %t.s -o %t
 // RUN: %t A ; test $? -eq 140
 // RUN: %t a ; test $? -eq 9
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.u.w;
+use core.ops.u.w
 
 /// A load is zero-extended already, so neither the widening of `mul8` nor `core.conv.u` of its value needs a `movzbl` of their own, although it has several users.
 extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
-    let (m, s) = mem.load (m, mem.lea (argv, core.idx 0 (core.idx2nat argc) 1));
-    let (m, c) = mem.load (m, s);
-    let x = c * 3I8;
-    let z = c + 1I8;
-    let q = core.divnz.udiv (x, c);
-    let l = core.icmp.ul (c, 80I8);
-    let s = (x, z)#l;
-    let b = (core.icmp.ul (c, 70I8), core.icmp.ul (c, 90I8))#l;
-    return (m, core.conv.u 0 i32 x + core.conv.u 0 i32 c + core.conv.u 0 i32 z + core.conv.u 0 i32 q + core.conv.u 0 i32 s + core.conv.u 0 i32 b);
+    let (m, s) = mem.load (m, mem.lea (argv, core.idx 0 (core.idx2nat argc) 1))
+    let (m, c) = mem.load (m, s)
+    let x = c * 3I8
+    let z = c + 1I8
+    let q = core.divnz.udiv (x, c)
+    let l = core.icmp.ul (c, 80I8)
+    let s = (x, z)#l
+    let b = (core.icmp.ul (c, 70I8), core.icmp.ul (c, 90I8))#l
+    return (m, core.conv.u 0 i32 x + core.conv.u 0 i32 c + core.conv.u 0 i32 z + core.conv.u 0 i32 q + core.conv.u 0 i32 s + core.conv.u 0 i32 b)
 
 /// A `cmov` of zero-extended operands and an unsigned division of them leave a zero-extended result.
 extern fun select_byte(m: mem.M 0, a: I32, x y: I8): [mem.M 0, I64] =
-    return (m, core.conv.u 0 i64 ((x, y)#(core.icmp.ul (a, 80I32))) + 7I64);
+    return (m, core.conv.u 0 i64 ((x, y)#(core.icmp.ul (a, 80I32))) + 7I64)
 
 extern fun select_bool(m: mem.M 0, a: I32, x y: Bool): [mem.M 0, I32] =
-    return (m, core.conv.u 0 i32 ((x, y)#(core.icmp.ul (a, 80I32))) + 7I32);
+    return (m, core.conv.u 0 i32 ((x, y)#(core.icmp.ul (a, 80I32))) + 7I32)
 
 extern fun div_byte(m: mem.M 0, x y: I8): [mem.M 0, I32] =
-    return (m, core.conv.u 0 i32 (core.divnz.udiv (x, y)) + 7I32);
+    return (m, core.conv.u 0 i32 (core.divnz.udiv (x, y)) + 7I32)
 
 /// The `and $1` of a truncation to `Bool` already clears the rest of the register.
 extern fun low_bit(m: mem.M 0, x: I64): [mem.M 0, I32] =
-    return (m, core.conv.u 0 i32 (core.conv.u 0 i1 x) + 7I32);
+    return (m, core.conv.u 0 i32 (core.conv.u 0 i1 x) + 7I32)
 
 /// A truncation to a register size reads the low bits of the source register, so the `movzbl` needs no copy of `x` first.
 extern fun low_byte(m: mem.M 0, x: I64): [mem.M 0, I64] =
-    return (m, core.conv.u 0 i64 (core.conv.u 0 i8 x) + x);
+    return (m, core.conv.u 0 i64 (core.conv.u 0 i8 x) + x)
 
 // CHECK: {{^}}[[SYM]]div_byte:
 // CHECK: divl

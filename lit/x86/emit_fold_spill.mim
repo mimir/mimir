@@ -4,29 +4,27 @@
 // RUN: clang %t.s -o %t
 // RUN: %t ; test $? -eq 9
 
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.u.w;
+use core.ops.u.w
 
-extern con inc (m: mem.M 0, n: I32, out: Cn [mem.M 0, I32]) = out (m, n + 1I32);
+extern con inc (m: mem.M 0, n: I32, out: Cn [mem.M 0, I32]) = out (m, n + 1I32)
 
 /// `x` is live across the call and comes from a literal and a register, so no memory φ, and each jump stores it.
 extern fun f (m: mem.M 0, n: I32): [mem.M 0, I32] =
     (a, b)#(1I32 < n) m
     where
-        con a (m: mem.M 0) = join (m, 1I32);
-        con b (m: mem.M 0) = join (m, n);
+        con a (m: mem.M 0) = join (m, 1I32)
+        con b (m: mem.M 0) = join (m, n)
         con join (m: mem.M 0, x: I32) =
             inc (m, 1I32, add)
             where
-                con add (m: mem.M 0, r: I32) = return (m, r + x);
-            end
-    end;
+                con add (m: mem.M 0, r: I32) = return (m, r + x)
 
 extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
-    ret (m, r) = f $ (m, 7I32);
-    return (m, r);
+    ret (m, r) = f $ (m, 7I32)
+    return (m, r)
 
 // CHECK: {{^}}[[SYM]]f:
 // CHECK: movq $1, {{-?[0-9]*}}(%rsp)

@@ -13,8 +13,8 @@
 ///
 /// ## Dependencies
 ///
-plugin opt;
-import compile;
+plugin opt
+import compile
 ///
 /// ## Phases
 ///
@@ -23,13 +23,13 @@ import compile;
 /// Emits the LLVM IR of the current world to `<world>.ll` (or to the path given via `-X ll:o=<file>`).
 /// This phase is spliced into the default pipeline (see `opt`) whenever the `ll` plugin is loaded.
 ///
-axm emit: compile.Phase;
+axm emit: compile.Phase
 ///
 /// ### drop_hints
 ///
 /// Drops the annotations `vec` and `novec`, which only `emit` reads, so that another backend sees the plain values.
 ///
-axm drop_hints: compile.Phase;
+axm drop_hints: compile.Phase
 ///
 /// ## Annotations
 ///
@@ -39,11 +39,11 @@ axm drop_hints: compile.Phase;
 /// At the surface, wrapping an `affine.For`'s **body** nominates that loop as a schedule's vector loop while keeping the `For` application's shape intact for every matcher (see `vec_for` in the `btensor` plugin).
 /// `affine.lower_for` moves the wrapper from the body onto the loop's **exit condition** — unique per loop, since the condition reads the header's own variable — but only when this plugin's module is loaded (otherwise the annotation is dropped).
 /// The emitter then attaches `llvm.loop.vectorize.enable` metadata to the branches into the annotated loop's header, which on the latch lifts LLVM's tiny-trip-count (< 16) bailout.
-axm vec: {T: *} → T → T;
+axm vec: {T: *} → T → T
 ///
 /// ### novec
 ///
 /// The counterpart of `vec`: forbids vectorizing the annotated loop.
 /// A schedule puts it on the loops enclosing its vector loop; left alone, LLVM may vectorize one of those instead, and since they are strided that costs a gather per load.
 /// `affine.lower_for` moves it like `vec`, and the emitter attaches `llvm.loop.vectorize.enable false`.
-axm novec: {T: *} → T → T;
+axm novec: {T: *} → T → T

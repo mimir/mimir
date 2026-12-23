@@ -12,32 +12,29 @@
 // No redundant phi whose two incoming values are identical:
 // CHECK-NOT: = phi i64 [ [[V:i_[0-9]+]], {{[^],]+}} ], [ [[V]], {{[^],]+}} ]
 
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.n;
+use core.ops.n
 
-extern fun dont_know[]: Bool;
+extern fun dont_know[]: Bool
 
 extern fun f(x: Nat): Nat =
     head 23 where
         con head (i: Nat) =
-            ret cond = dont_know $ ();
+            ret cond = dont_know $ ()
             (exit, body)#cond () where
                 con body() =
                     (false, true)#(x == 23) ()
                     where
                         con true () =
-                            next (i, x);
+                            next (i, x)
 
                         con false() =
-                            next (i, 4);
+                            next (i, 4)
                         con next (i j: Nat) as cxt =
-                            let i = i + j;
-                            head i;
-                    end;
+                            let i = i + j
+                            head i
 
                 con exit() =
-                    return i;
-            end
-    end;
+                    return i

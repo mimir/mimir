@@ -3,48 +3,48 @@
 // The shape of the output for inputs that are only compiled, not run: extern signatures, functions that are no closures and stay as they are,
 // and closures written in direct style.
 
-plugin core;
-plugin mem;
-plugin clos;
+plugin core
+plugin mem
+plugin clos
 
-use core.ops.u.w;
+use core.ops.u.w
 
-let F = Cn [mem.M 0, I32, Cn [mem.M 0, I32]];
+let F = Cn [mem.M 0, I32, Cn [mem.M 0, I32]]
 
 // An extern without function parameters keeps its exact signature.
 // CHECK-DAG: extern con plain (m{{[_0-9]*}}: core.M 0, a{{[_0-9]*}}: I32, b{{[_0-9]*}}: I64, return{{[_0-9]*}}: Cn [core.M 0, I32])
 
-extern con plain (m: mem.M 0, a: I32, b: I64, return: Cn [mem.M 0, I32]) = return (m, a + core.conv.u 0 i32 b);
+extern con plain (m: mem.M 0, a: I32, b: I64, return: Cn [mem.M 0, I32]) = return (m, a + core.conv.u 0 i32 b)
 
 // An extern that stores a closure through a pointer keeps its own return continuation a `Cn`, while the pointee becomes a closure.
 // CHECK-DAG: extern con store_cb (m{{[_0-9]*}}: core.M 0, x{{[_0-9]*}}: I32, out{{[_0-9]*}}: core.Ptr ([Cn [core.Ptr (I8, 0), core.M 0, I32, Cn [core.M 0, I32]], core.Ptr (I8, 0)], 0), return{{[_0-9]*}}: Cn core.M 0)
 // CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, cb_y{{[_0-9]*}}: I32,
 
 extern con store_cb (m: mem.M 0, x: I32, out: mem.Ptr0 F, return: Cn [mem.M 0]) =
-    con cb (m: mem.M 0, cb_y: I32, k: Cn [mem.M 0, I32]) = k (m, cb_y + x);
-    return (mem.store (m, out, cb));
+    con cb (m: mem.M 0, cb_y: I32, k: Cn [mem.M 0, I32]) = k (m, cb_y + x)
+    return (mem.store (m, out, cb))
 
 // A polymorphic function that is only called, never used first class, is no closure; clos must accept it and leave it alone.
 // CHECK-DAG: extern con poly_first (T{{[_0-9]*}}: *, {{[^:]*}}: core.M 0,
 // CHECK-DAG: extern con poly_run (m{{[_0-9]*}}: core.M 0, x{{[_0-9]*}}: I32, return{{[_0-9]*}}: Cn [core.M 0, I32])
 
 extern con poly_first (T: *, m: mem.M 0, v: «2; T», return: Cn [mem.M 0, T]) =
-    let (a, _) = v;
-    return (m, a);
+    let (a, _) = v
+    return (m, a)
 
-extern con poly_run (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) = poly_first (I32, m, (x, x), return);
+extern con poly_run (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) = poly_first (I32, m, (x, x), return)
 
 // A branch target without any free variable, which only calls the C function `exit`, stays a basic block.
 // It is not nested in its function, which the ll backend rejects even without clos, so this case is not run.
 // CHECK-DAG: con fail{{[_0-9]*}} ({{[^:]*}}: core.M 0) =
 
-extern con exit [mem.M 0, I32];
+extern con exit [mem.M 0, I32]
 
 extern con closed_target (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
-    let x = argc * 4I32;
-    con ok   (m: mem.M 0) = return (m, x);
-    con fail (m: mem.M 0) = exit (m, 7I32);
-    (ok, fail)#(argc > 2I32) m;
+    let x = argc * 4I32
+    con ok   (m: mem.M 0) = return (m, x)
+    con fail (m: mem.M 0) = exit (m, 7I32)
+    (ok, fail)#(argc > 2I32) m
 
 // Closures written in direct style (`fn`) escape transitively, inside an outer closure that itself escapes, and packed into tuples.
 // CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, composed_y{{[_0-9]*}}: I32,
@@ -53,11 +53,11 @@ extern con closed_target (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
 // CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, tagged_x{{[_0-9]*}}: I32,
 
 extern fun make_composed (base shift: I32): Fn I32 -> I32 =
-    let f = fn (x: I32) = return (x + base);
-    return (fn (composed_y: I32) = ret z = f $ (composed_y + shift); return z);
+    let f = fn (x: I32) = return (x + base)
+    return (fn (composed_y: I32) = ret z = f $ (composed_y + shift); return z)
 
 extern fun make_pair (base1 base2: I32): [Fn I32 -> I32, Fn I32 -> I32] =
-    return (fn (pair_x1: I32) = return (pair_x1 + base1), fn (pair_x2: I32) = return (pair_x2 + base2));
+    return (fn (pair_x1: I32) = return (pair_x1 + base1), fn (pair_x2: I32) = return (pair_x2 + base2))
 
 extern fun make_tagged (tag base: I32): [I32, Fn I32 -> I32] =
-    return (tag, fn (tagged_x: I32) = return (tagged_x + base));
+    return (tag, fn (tagged_x: I32) = return (tagged_x + base))

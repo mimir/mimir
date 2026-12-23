@@ -1,10 +1,10 @@
 // RUN: rm -f %{s:stem}.ll
 // RUN: %mim -p opt %s -p ll -o -
 
-plugin core;
+plugin core
 
 pub mod foo
-    axm Mat: [n: Nat, S: «n; Nat», T: *] → *;
+    axm Mat: [n: Nat, S: «n; Nat», T: *] → *
 
     axm map_reduce:
         // out shape depends on in shape but is complex
@@ -22,8 +22,7 @@ pub mod foo
             mul: «i: m; TI#i» → T,      // inner combination
             // out_index not needed => always ij (0 ... n) for n dimensions
             input: «x: m; [«NI#x; Nat», Mat (NI#x, SI#x, TI#x)]»
-        ] → Mat (n, S, T);
-end
+        ] → Mat (n, S, T)
 
 // [(Nat, Nat)#x, («2; Nat», «3; Nat»),
 
@@ -36,4 +35,4 @@ let test = foo.map_reduce
             (0, 1),
             (1, 0, 1)
         )
-    );
+    )

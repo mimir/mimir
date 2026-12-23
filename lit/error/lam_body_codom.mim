@@ -2,14 +2,14 @@
 
 // LamDecl::emit_body runs outside of Expr::emit, so it has to install its own Loc:
 // otherwise the enclosing Module's Loc leaks through and the whole file gets underlined.
-let pad = 42;
+let pad = 42
 
 extern lam f (x: I32): Nat =
-    x;
+    x
 
-let pad2 = 43;
+let pad2 = 43
 
 // CHECK:      {{.*}}lam_body_codom.mim:8:5: error: function body is not assignable to its declared codomain
-// CHECK-NEXT: 8 |     x;
+// CHECK-NEXT: 8 |     x
 // CHECK-NEXT:   |     ^
 // CHECK-NEXT:   = note: expected `Nat`, got `I32`

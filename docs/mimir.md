@@ -84,7 +84,7 @@ These are ordinary Mim values, written as plain Mim.
 
 ```mim
 // inside core.mim
-anx lam select {T: *} (cond: Bool, t f: T): T = (f, t)#cond;
+anx lam select {T: *} (cond: Bool, t f: T): T = (f, t)#cond
 ```
 
 Being a direct-style function, it carries the default `tt` [`filter`](@ref mim::Lam::filter), which tells MimIR to **β-reduce its applications eagerly during graph construction**.
@@ -205,12 +205,12 @@ Two classic chores simply vanish:
   For this reason, a naive β-reduction would superfluously duplicate `g` as well.
 
   ```mim
-  plugin core;
-  use core.ops.n;
+  plugin core
+  use core.ops.n
 
   lam f (x: Nat): Nat =
-      lam g (y: Nat): Nat = y + 1;
-      g (x + 2);
+      lam g (y: Nat): Nat = y + 1
+      g (x + 2)
   ```
 
   Scoped IRs therefore typically _block-float_ functions independent from the substitution outward before β-reduction to avoid this problem.
@@ -223,21 +223,21 @@ Two classic chores simply vanish:
   In the following example, we want to specialize `f` for `z`.
 
   ```mim
-  plugin core;
-  use core.ops.n;
+  plugin core
+  use core.ops.n
 
-  lam f (x y: Nat): Nat = x + y;
-  lam g (z: Nat): Nat = f (z, 1) + f (z, 2);
+  lam f (x y: Nat): Nat = x + y
+  lam g (z: Nat): Nat = f (z, 1) + f (z, 2)
   ```
 
   However, we need to _block-sink_ the specialization `fz` inside `g` such that `fz`'s free variable `z` is now properly scoped:
 
   ```mim
-  plugin core;
-  use core.ops.n;
+  plugin core
+  use core.ops.n
 
   lam g (z: Nat) =
-    lam fz (y: Nat): Nat = z + y;
+    lam fz (y: Nat): Nat = z + y
     (fz 1) + (fz 2)
   ```
 
@@ -275,7 +275,7 @@ Each step hands a _partially applied_ function — `add x`, `mul x` — to `iter
 The final line is a **compile-time assertion**:
 
 ```mim
-let _ = refly.struc.e (pow 3 5, 243);
+let _ = refly.struc.e (pow 3 5, 243)
 ```
 
 Because `iter` carries the `@(core.pe.is_closed n)` [partial-evaluation](https://en.wikipedia.org/wiki/Partial_evaluation) filter — and every function in the tower is direct-style with the default `tt` filter — MimIR evaluates `pow 3 5` **completely during graph construction**: the whole tower unrolls to the literal `243`, and `refly.struc.e` statically checks it.

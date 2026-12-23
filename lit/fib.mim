@@ -2,10 +2,10 @@
 // RUN: %mim -p opt %s -p ll -o - | %FileCheck %s
 // RUN: clang %{s:stem}.ll -o %t -Wno-override-module
 // RUN: %t ; test $? -eq 144
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.n;
+use core.ops.n
 
 con seq {A: *} (n: Nat) (body: [Cn A] → Cn A) (exit: Cn A) (acc: A)@tt =
     head(0, acc)
@@ -15,24 +15,19 @@ con seq {A: *} (n: Nat) (body: [Cn A] → Cn A) (exit: Cn A) (acc: A)@tt =
             where
                 con t() = body continue acc
                 where
-                    con continue(acc: A) = head ((i + 1), acc);
-                end
-                con f() = exit acc;
-            end;
-    end;
+                    con continue(acc: A) = head ((i + 1), acc)
+                con f() = exit acc
 
 extern fun fib(n: Nat): Nat =
     seq n body exit (0, 1)
     where
-        con body (yield: Cn [Nat, Nat]) (a b: Nat) = yield (b, a + b);
-        con exit (a _: Nat) = return a;
-    end
+        con body (yield: Cn [Nat, Nat]) (a b: Nat) = yield (b, a + b)
+        con exit (a _: Nat) = return a
 
 extern fun main(argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): I32 =
     seq 12 body exit (0, 1)
     where
-        con body (yield: Cn [Nat, Nat]) (a b: Nat) = yield (b, a + b);
-        con exit (a _: Nat) = return (core.bitcast I32 a);
-    end;
+        con body (yield: Cn [Nat, Nat]) (a b: Nat) = yield (b, a + b)
+        con exit (a _: Nat) = return (core.bitcast I32 a)
 
 // CHECK-DAG: 144I32

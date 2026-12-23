@@ -1,17 +1,17 @@
 // RUN: rm -f %{s:stem}.ll
 // RUN: %mim -p opt %s -p ll -o - | %FileCheck %s
 
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.u.w;
+use core.ops.u.w
 
-fun f(a: I32)@tt: I32 = return (a * a);
+fun f(a: I32)@tt: I32 = return (a * a)
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
     con ret_cont(r: I32) =
-        con ret_cont2(r2: I32) = return (m, r2);
-        f (r, ret_cont2);
-    f (42I32, ret_cont);
+        con ret_cont2(r2: I32) = return (m, r2)
+        f (r, ret_cont2)
+    f (42I32, ret_cont)
 
 // CHECK-DAG: return_{{[0-9]+}} ({{.*}}, 3111696I32)

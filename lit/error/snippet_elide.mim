@@ -1,9 +1,9 @@
 // RUN: (! %mim -p opt %s 2>&1) | %FileCheck %s
 
 // A Loc spanning more rows than a snippet prints elides its middle.
-plugin core;
+plugin core
 
-let id = λ (T: *) (x: T): T = x;
+let id = λ (T: *) (x: T): T = x
 let n = id
         (
             3,
@@ -14,7 +14,7 @@ let n = id
             8,
             9,
             10
-        );
+        )
 
 // CHECK:       {{.*}}snippet_elide.mim:7:9-17:9: error: argument is not assignable to callee's domain
 // CHECK-NEXT:  7 | let n = id
@@ -32,5 +32,5 @@ let n = id
 // CHECK-NEXT:    | ^^^^^^^^^^^^^^
 // CHECK-NEXT: 16 |             10
 // CHECK-NEXT:    | ^^^^^^^^^^^^^^
-// CHECK-NEXT: 17 |         );
+// CHECK-NEXT: 17 |         )
 // CHECK-NEXT:    | ^^^^^^^^^

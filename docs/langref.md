@@ -177,41 +177,69 @@ Supported comments:
   Each line starting with `///` contributes its remainder, minus one leading space, directly to the Markdown output.
   All other source lines are emitted verbatim inside a [fenced code block](https://www.doxygen.nl/manual/markdown.html#md_fenced).
 
+### Layout {#layout}
+
+Mim is layout-sensitive in the way [Lean](https://lean-lang.org) is: indentation, not a terminator, decides where a declaration ends.
+
+- A token is _offside_ if it is the first token on its line and its column is at or left of the column where the enclosing declaration starts.
+  An offside token ends that declaration - and every expression, pattern, and type still open within it.
+- The declarations of a block - a file, a `mod`, a `mutual`, a `where`, or a [declaration expression](@ref lit) - all start at the column of the first one; a line that starts further left ends the block.
+- `;` still separates several declarations on one line, as in `let x = 1; let y = 2; x`.
+- Within `( )`, `[ ]`, `{ }`, `« »`, and `‹ ›` layout is off, so a parenthesized expression may continue on a line further left.
+- A `where` may line up with the declaration expression whose final expression it closes.
+- Columns count code points, and a tab counts as one; don't indent with tabs.
+
+```mim
+lam f (x: Nat): Nat =
+    let (a, b) = (x,
+  x)                     // layout is off within ( )
+    let c = a            // a second member of the block
+    g c                  // the final expression ...
+        b                // ... continues here
+    where
+        lam g (u: Nat) (v: Nat): Nat = v
+let y = f 0              // offside: ends `f`
+```
+
+@note `end` is still a keyword, but a block no longer needs one: an `end` only draws a warning.
+
 ## Grammar {#grammar}
 
-Mim is defined by a [context-free grammar](https://en.wikipedia.org/wiki/Context-free_grammar).
+Mim is defined by a [context-free grammar](https://en.wikipedia.org/wiki/Context-free_grammar) plus the [layout](@ref layout) rule.
 Its terminals are the lexical elements defined above.
 The start symbol is `f` for _file_.
 
 The main nonterminals used below are:
 
-| Symbol | Meaning     |
-| ------ | ----------- |
-| `f`    | file        |
-| `d`    | declaration |
-| `p`    | pattern     |
-| `t`    | telescope   |
-| `e`    | expression  |
+| Symbol | Meaning                                          |
+| ------ | ------------------------------------------------ |
+| `f`    | file                                             |
+| `d`    | declaration                                      |
+| `ds`   | block of declarations, see [Layout](@ref layout) |
+| `p`    | pattern                                          |
+| `t`    | telescope                                        |
+| `e`    | expression                                       |
 
 ### Files and Imports {#module}
 
 ```ebnf
-f ::= d*
+f  ::= ds
+ds ::= (d ";"?)*
 ```
 
-A file is a sequence of declarations.
+A file is a block of declarations.
 Each file forms a [module](@ref path) of its own that an import binds under a name.
 
-- `import foo;` resolves the module name `foo` through the search path.
-- `import "some/dir/foo.mim";` resolves the path relative to the importing file first, then through the search path.
+- `import foo` resolves the module name `foo` through the search path.
+- `import "some/dir/foo.mim"` resolves the path relative to the importing file first, then through the search path.
 - If the resolved file name has no extension, `.mim` is appended.
-- `plugin foo;` first loads the plugin `foo` and then imports the module with the same name.
+- `plugin foo` first loads the plugin `foo` and then imports the module with the same name.
   Only `plugin` loads a shared object; `import` never does.
-- `plugin "some/dir/foo";` looks for `libmim_foo` in `some/dir` below each plugin search path and takes `foo.mim` from wherever that library was found.
+- `plugin "some/dir/foo"` looks for `libmim_foo` in `some/dir` below each plugin search path and takes `foo.mim` from wherever that library was found.
 - The bound name defaults to the file name without its extension and must be an identifier; `as` overrides it.
-- `import foo as *;` splices `foo`'s public members into the current scope like a following `use foo;` would - except that `foo` itself is never bound; the same goes for `plugin foo as *;`.
+- `import foo as *` splices `foo`'s public members into the current scope like a following `use foo` would - except that `foo` itself is never bound; the same goes for `plugin foo as *`.
   Since no name is needed, this form also accepts a file name that isn't an identifier.
-- An import is `priv` unless declared `pub`: `import foo;` binds `foo` privately, while `pub import foo;` re-exports it, and `pub import foo as *;` re-exports every spliced member.
+- An import is `priv` unless declared `pub`: `import foo` binds `foo` privately, while `pub import foo` re-exports it, and `pub import foo as *` re-exports every spliced member.
 - A file is parsed, bound, and emitted exactly once, no matter how many modules import it.
   Importing a file that is still being parsed is an error.
 - An import is an ordinary declaration, so it may sit wherever declarations may - inside a `mod`, a `where` block, or a function body - and binds its name in exactly that scope.
@@ -239,17 +267,17 @@ Visibility is a Mim-only, purely lexical fact - it has no effect on backend link
 Either one nudges the default visibility to `pub` (instead of the usual `priv` default) unless `priv`/`pub` is given explicitly, so e.g. `priv anx` and `priv extern` are legal and meaningful.
 
 ```ebnf
-d      ::= vis? import (I | S) ("as" (I | "*"))? ";"
-        |  vis? "use"  path    ("as" (I | "*"))? ";"
-        |  vis? "mod" I d* "end"
+d      ::= vis? import (I | S) ("as" (I | "*"))?
+        |  vis? "use"  path    ("as" (I | "*"))?
+        |  vis? "mod" I ds
         |  vis? "anx"? "let" p "=" e
         |  vis? "extern" "let" I "=" e
         |  vis? "anx" I "=" path
         |  vis? ("extern" | "anx")? lam I dom+ (":" e)? "=" e
-        |  vis?  "extern"          lam I fwd+ (":" e)? ";"
+        |  vis?  "extern"          lam I fwd+ (":" e)?
         |  vis? "anx"? "rec" I ndom* "=" e
         |  vis? "anx"? "nom" I ndom* "=" e
-        |  vis? ("extern" | "anx")? "mutual" d* "end"
+        |  vis? ("extern" | "anx")? "mutual" ds
         |  vis? "axm" axm
         |  vis? ("rule" | "norm") I ndom* ":" e ("when" e)? "=>" e
 
@@ -265,7 +293,7 @@ tag    ::= I ("=" I)*
 tail   ::= ("," I)? ("," L ("," L)?)?
 ```
 
-@note A declaration may be followed by a `;`, as all examples on this page do; stray semicolons between declarations are skipped.
+@note A declaration ends where the next line starts at or left of it, see [Layout](@ref layout); a `;` only separates declarations on one line, and stray ones are skipped.
 
 - `import` and `plugin` bind a file as a module, or splice its public members into the current scope; see [Files and Imports](@ref module).
 - `use path as I` introduces `I` as another name for the module `path` denotes; `use path as *` splices that module's public members into the current scope instead, and a plain `use path` is sugar for the latter.
@@ -285,7 +313,7 @@ tail   ::= ("," I)? ("," L ("," L)?)?
   Within `e`, `I` names the type constructor, so a recursive instance refers to itself as `I ndom+`.
   An instance carries no constructor or field names, so select its cases and components by index.
 - `nom` declares a [nominal newtype](@ref nominal); like `rec`, it is in scope inside its own body, but its body may be any type.
-- `mutual` ... `end` groups declarations that may refer to each other, as in Lean.
+- `mutual` groups the block of declarations that follows it, which may refer to each other, as in Lean.
   Its members must be `rec`, `nom`, `lam`, `con`, or `fun` declarations.
   Modifiers on `mutual` apply to every member; a member's own `priv`/`pub` overrides the group's.
 - `axm` declares an axiom.
@@ -306,9 +334,9 @@ tail   ::= ("," I)? ("," L ("," L)?)?
 - `extern` is meaningful on a `lam`/`con`/`fun` declaration, where it makes it
   - **with a body** a root of the `World` that stays reachable through `Cleanup`.
     Backends emit it under its source name with external linkage, so other translation units can call it, whereas a non-`extern` function gets a mangled name and internal linkage.
-  - **without a body** (just `;`) a declaration for another translation unit.
+  - **without a body** (no `=`) a declaration for another translation unit.
     Contrary to its `extern` annotation, such a stub is not [external](@ref mim::Def::is_external) in the IR sense and, if unused, is removed like any other unreachable `Def`.
-- `extern let I = e;` makes the closed function that `e` evaluates to external under the name `I`, e.g. an instance `f I32` of a polymorphic `f`; `e` must not be external already.
+- `extern let I = e` makes the closed function that `e` evaluates to external under the name `I`, e.g. an instance `f I32` of a polymorphic `f`; `e` must not be external already.
 
 ##### Visibility
 
@@ -366,7 +394,7 @@ Hence `[n: Nat, «n; T»]` describes a function whose number of arguments is a r
 An alias pattern wraps another pattern and additionally binds the whole value:
 
 ```mim
-let (a, b, c) as abc = (1, 2, 3);
+let (a, b, c) as abc = (1, 2, 3)
 ```
 
 This binds `a`, `b`, and `c` to the tuple elements and `abc` to the whole tuple.
@@ -374,9 +402,9 @@ This binds `a`, `b`, and `c` to the tuple elements and `abc` to the whole tuple.
 `let` and `ret` allow rebinding of an existing name, which is especially useful for state-threading style code:
 
 ```mim
-let (m, ptr) = mem.alloc (I32, 0) m;
-let m        = mem.store (m, ptr, 23I32);
-let (m, val) = mem.load (m, ptr);
+let (m, ptr) = mem.alloc (I32, 0) m
+let m        = mem.store (m, ptr, 23I32)
+let (m, val) = mem.load (m, ptr)
 ```
 
 ### Expressions {#expr}
@@ -418,7 +446,7 @@ e   ::= sign? L (":" e)?
      |  "⊤" (":" e)?
      |  path
      |  "?"
-     |  d+ e
+     |  ds e
 ```
 
 - A numeric, character, string, `⊥`, or `⊤` literal may carry an explicit type ascription.
@@ -427,8 +455,8 @@ e   ::= sign? L (":" e)?
 - Without an explicit type, numeric literals default to `Nat`.
 - Without an explicit type, `⊥` and `⊤` default to `*`.
 - `?` is a `Hole` whose type is a `Hole` as well, so it stands for a term or a type alike, e.g. `x: ?` or `f @? x`; inference fills it in.
-- `d+ e` is a declaration expression: one or more declarations followed by a final expression `e`, which is the result.
-  It is not delimited by any brackets; it simply starts with a declaration keyword such as `let`.
+- `ds e` is a declaration expression: a block of one or more declarations followed by a final expression `e`, which is the result.
+  It is not delimited by any brackets; it starts with a declaration keyword such as `let`, and `e` starts at the column of the block or after a `;`.
 
 #### Functions and Continuations
 
@@ -443,7 +471,7 @@ e   ::= e "→" e
      |  "fn" p+ (":" e)? "=" e
      |  e e
      |  e "@" e
-     |  "ret" p "=" e "$" e ";" e
+     |  "ret" p "=" e "$" e ";"? e
 ```
 
 - `e → e` is the ordinary arrow type.
@@ -469,6 +497,7 @@ e   ::= e "↝" e
 - `{...}` declares implicit domains: an application inserts a `Hole` for each, and `e @ e` passes one explicitly.
 - `e @ e` passes an explicit implicit argument.
 - `ret p = callee $ arg; body` binds the result of a continuation-style call and continues with `body`.
+  Instead of the `;`, `body` may start on a new line at or left of the column of `ret`.
 
 #### Products {#prod}
 
@@ -514,7 +543,7 @@ arity ::= e
 A sigma is a **dependent tuple type** as soon as one of its components mentions a name to its left:
 
 ```mim
-let sigma = [n: Nat, «n; Nat»];
+let sigma = [n: Nat, «n; Nat»]
 ```
 
 The components refer to that name through a var of the sigma itself, so such a sigma is a _mutable_: it is built empty and filled in afterwards.
@@ -523,7 +552,7 @@ Where no component uses that var, the sigma is the structural one after all - `[
 A `rec` declaration additionally puts the declared name in scope inside the body, which is the only way for a type to mention itself:
 
 ```mim
-rec Node = [val: I32, next: mem.Ptr0 Node];
+rec Node = [val: I32, next: mem.Ptr0 Node]
 ```
 
 `rec` also keeps the sigma mutable unconditionally.
@@ -536,9 +565,9 @@ Everywhere else a one-element aggregate degrades to its sole element - `[T]` and
 Here it is a real Extract, and that is the one exception to `t#i#j` ≡ `t#(i, j)`: a fused index folds its size-1 axes away, while the `#`-chain keeps them.
 
 ```mim
-rec One = [x: Nat];
-lam f (t: «2; One»): Nat = t#1₂#0₁;    // a real Extract: reads `x` out of the 1-tuple
-lam g (t: «2; One»): One = t#(1₂, 0₁); // the `0₁` axis folds away, so this is just `t#1₂`
+rec One = [x: Nat]
+lam f (t: «2; One»): Nat = t#1₂#0₁     // a real Extract: reads `x` out of the 1-tuple
+lam g (t: «2; One»): One = t#(1₂, 0₁)  // the `0₁` axis folds away, so this is just `t#1₂`
 ```
 
 `←` is unaffected: writing the component rebuilds the whole 1-tuple either way, so `t#(1₂, 0₁) ← v` and `t#1₂#0₁ ← v` do agree.
@@ -571,15 +600,15 @@ arm ::= p "=>" e
   A dump spells the cases that way, since constructor names live only in the source; a constructor actually declared as `_n` takes precedence.
 
 ```mim
-rec List = | Nil | Cons: [Nat, List];
+rec List = | Nil | Cons: [Nat, List]
 
 lam len (l: List): Nat =
     match l with
         | Nil         => 0
-        | Cons (_, t) => core.nat.add (1, len t);
+        | Cons (_, t) => core.nat.add (1, len t)
 
-let xs = List#Cons (1, List#Nil);
-let ys = List#1 (2, xs); // the same constructor, by index
+let xs = List#Cons (1, List#Nil)
+let ys = List#1 (2, xs)  // the same constructor, by index
 ```
 
 #### Singletons {#single}
@@ -616,23 +645,22 @@ A `nom` declaration is the one place where Mim is not structurally typed: two `n
 - The named constructors of a `nom` over a [variant](@ref variant) - `I#C` and a `match` arm `| C x` - and the [field names](@ref field) of a `nom` over a sigma - `x#f` and `x#f ← v` - unwrap and, for an update, rewrap the `nom` by themselves; access by index still needs `#`.
 - `inj`, `#`, and the named constructors and fields are as visible as the `nom` itself: a `pub` or `anx` `nom` is transparent, while a `priv` one confines them to the `mod` that declares it - or its file, outside of any `mod`.
   A `nom` declared within a body takes the visibility of the enclosing top-level declaration.
-- The _type_ crosses a module boundary like any other value, so `pub let I = I;` exports a `priv` `nom` as an _abstract_ type: an importer may name it but has to go through whatever the declaring module exports to build or inspect a value of it.
+- The _type_ crosses a module boundary like any other value, so `pub let I = I` exports a `priv` `nom` as an _abstract_ type: an importer may name it but has to go through whatever the declaring module exports to build or inspect a value of it.
 
 ```mim
-nom Meter = I32;
-nom Foot  = I32;
+nom Meter = I32
+nom Foot  = I32
 
-lam to_foot (m: Meter): Foot = #m inj Foot; // Meter and Foot do not unify
+lam to_foot (m: Meter): Foot = #m inj Foot  // Meter and Foot do not unify
 
 mod units
-    nom Kelvin = Nat;
-    pub let Kelvin = Kelvin;                   // abstract outside of `units`
-    pub lam kelvin (n: Nat): Kelvin = n inj Kelvin;
-end
+    nom Kelvin = Nat
+    pub let Kelvin = Kelvin                    // abstract outside of `units`
+    pub lam kelvin (n: Nat): Kelvin = n inj Kelvin
 
-nom List = | Nil | Cons: [I32, List];
+nom List = | Nil | Cons: [I32, List]
 
-nom Tree (T: *) = | Leaf | Node: [Tree T, T, Tree T]; // `Tree Nat` and `Tree Bool` are distinct `nom`s
+nom Tree (T: *) = | Leaf | Node: [Tree T, T, Tree T]  // `Tree Nat` and `Tree Bool` are distinct `nom`s
 ```
 
 @note A `--output-mim` dump flattens a program into one file, so a wrapping that an inliner carried across a module boundary lands in a dump that no longer re-parses.
@@ -659,10 +687,10 @@ e   ::= e "==" e
 - Mim doesn't give the operators a meaning of their own; whatever `` `op `` is bound to is what they mean:
 
   ```mim
-  plugin core;
+  plugin core
 
-  let `+ = core.nat.add;
-  let x = 2 + 3;
+  let `+ = core.nat.add
+  let x = 2 + 3
   ```
 
 - `*` doubles as the multiplication operator, so `f *` is a multiplication and not an application of `f` to `Type (0:Level)`; write `f (*)` for the latter.
@@ -670,10 +698,10 @@ e   ::= e "==" e
 #### Local Declaration Blocks
 
 ```ebnf
-e   ::= e "where" d* "end"
+e   ::= e "where" ds
 ```
 
-`where` attaches a local declaration block to an already parsed expression.
+`where` attaches a local block of declarations to an already parsed expression; the block ends by [layout](@ref layout).
 `where` blocks bind more weakly than the other infix expression forms.
 
 ### Precedence {#prec}
@@ -699,7 +727,7 @@ A `+`/`-` sign is part of the [literal](@ref lit) rather than an operator and so
 |  12 | `Arrow`   | right | `e → e`, `e ↝ e`                     | Also bounds the codomain after a `→`.                                                                                             |
 |  13 | `Inj`     | right | `e inj e`                            |                                                                                                                                   |
 |  14 | `Ins`     | right | `e("#"e)+ ← e`                       | Also bounds a declaration's `: codom` slot, which ends at `=` and so takes everything short of a `where`.                         |
-|  15 | `Where`   | left  | `e where d* end`                     | The loosest surface operator.                                                                                                     |
+|  15 | `Where`   | left  | `e where ds`                         | The loosest surface operator.                                                                                                     |
 |  16 | `Bot`     |   -   | _pseudo_                             | A complete expression; the default bound, and the only one a trailing `where` fits into.                                          |
 |  17 | `Err`     |   -   | _pseudo_                             | Below everything; the parser's "no operator seen yet" sentinel.                                                                   |
 
@@ -718,9 +746,9 @@ Mim uses different surface syntax for declarations, expressions, and types:
 The following declarations are equivalent:
 
 ```mim
-lam f1 (T: *) ((x y: T), return: T → ⊥)@ff: ⊥ = return x;
-con f2 (T: *) ((x y: T), return: Cn T)        = return x;
-fun f3 (T: *)  (x y: T): T                    = return x;
+lam f1 (T: *) ((x y: T), return: T → ⊥)@ff: ⊥ = return x
+con f2 (T: *) ((x y: T), return: Cn T)        = return x
+fun f3 (T: *)  (x y: T): T                    = return x
 ```
 
 A partial-evaluation filter defaults to `tt`, except on the last domain of a `con`, `cn`, `fun`, or `fn`, where it defaults to `ff`.
@@ -734,10 +762,10 @@ The following expressions are equivalent.
 Because they are bound by `let`, they behave like the declarations above - except that `f` is _not_ in scope inside the body, so they cannot recurse:
 
 ```mim
-let f1 =  λ (T: *) ((x y: T), return: T → ⊥)@ff: ⊥ = return x;
-let _  = lm (T: *) ((x y: T), return: T → ⊥)@ff: ⊥ = return x;
-let f2 = cn (T: *) ((x y: T), return: Cn T)        = return x;
-let f3 = fn (T: *)  (x y: T): T                    = return x;
+let f1 =  λ (T: *) ((x y: T), return: T → ⊥)@ff: ⊥ = return x
+let _  = lm (T: *) ((x y: T), return: T → ⊥)@ff: ⊥ = return x
+let f2 = cn (T: *) ((x y: T), return: Cn T)        = return x
+let f3 = fn (T: *)  (x y: T): T                    = return x
 ```
 
 ### Applications
@@ -745,14 +773,14 @@ let f3 = fn (T: *)  (x y: T): T                    = return x;
 The following applications of `f` are equivalent, where `g` is a continuation that consumes the result:
 
 ```mim
-fun f (T: *)  (x y: T): T = return x;
+fun f (T: *)  (x y: T): T = return x
 
 fun test1 (): Nat =
-    f Nat ((23, 42), cn res: Nat = return res);
+    f Nat ((23, 42), cn res: Nat = return res)
 
 fun test2 (): Nat =
-    ret res = f Nat $ (23, 42);
-    return res;
+    ret res = f Nat $ (23, 42)
+    return res
 ```
 
 ### Function Types
@@ -760,9 +788,9 @@ fun test2 (): Nat =
 The following types are equivalent and describe the type of `f` above:
 
 ```mim
-let _ = [T: *] →    [[T, T], T → ⊥] → ⊥;
-let _ = [T: *] → Cn [[T, T], Cn T];
-let _ = [T: *] → Fn  [T, T] → T;
+let _ = [T: *] →    [[T, T], T → ⊥] → ⊥
+let _ = [T: *] → Cn [[T, T], Cn T]
+let _ = [T: *] → Fn  [T, T] → T
 ```
 
 ## Scoping
@@ -791,17 +819,17 @@ A [mutable sigma](@ref mutsigma) is a node of its own, so its names are never am
 In the example below, `i` refers to the field name of `S`, not the `let`-bound variable:
 
 ```mim
-let i = 1₂;
-rec S = [i j: Nat];
-lam f (x: S): Nat = x#i;
+let i = 1₂
+rec S = [i j: Nat]
+lam f (x: S): Nat = x#i
 ```
 
 Use parentheses to force the variable interpretation:
 
 ```mim
-let i = 1₂;
-rec S = [i j: Nat];
-lam f (x: S): Nat = x#(i);
+let i = 1₂
+rec S = [i j: Nat]
+lam f (x: S): Nat = x#(i)
 ```
 
 The constructor names of a [variant](@ref variant) behave the same way after `#`, as in `T#Red`.

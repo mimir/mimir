@@ -1,11 +1,11 @@
 // RUN: (! %mim %s 2>&1) | %FileCheck %s
 
 // A malformed literal yields exactly one error regardless of its length.
-let a = 'ab';
-let b = 'abcd';
-let c = 'a\'b';
-let d = '';
-let e = ''';
+let a = 'ab'
+let b = 'abcd'
+let c = 'a\'b'
+let d = ''
+let e = '''
 let f = 'a;
 
 // CHECK:      {{.*}}char_lit.mim:4:9-4:12: error: character literal must contain exactly one character

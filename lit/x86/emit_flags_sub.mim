@@ -10,42 +10,42 @@
 // RUN: %t ; test $? -eq 21
 // RUN: %t a ; test $? -eq 25
 
-plugin core;
-plugin mem;
-plugin x86;
+plugin core
+plugin mem
+plugin x86
 
-use core.ops.u.w;
+use core.ops.u.w
 
 /// `a < b` reads the flags of `a - b`, so `a` dies at the `sub` and needs no copy.
 extern fun shared (m: mem.M 0, a b: I32): [mem.M 0, I32] =
-    return (m, (a - b, 7I32)#(core.icmp.sl (a, b)));
+    return (m, (a - b, 7I32)#(core.icmp.sl (a, b)))
 
 /// `a` stays live, so `mach.constrain` copies it rather than turning the `sub` into an `rsub`, whose flags differ.
 extern fun kept (m: mem.M 0, a b: I32): [mem.M 0, I32] =
-    return (m, (a - b, a)#(core.icmp.sl (a, b)));
+    return (m, (a - b, a)#(core.icmp.sl (a, b)))
 
 /// The `xor` clobbers the flags of the `sub` before the `cmov` reads them, so a `cmp` recomputes them.
 extern fun clobbered (m: mem.M 0, a b: I32): [mem.M 0, I32] =
-    let x = core.bit2.xor 0 (a - b, 5I32);
-    return (m, (x, 3I32)#(core.icmp.ul (a, b)));
+    let x = core.bit2.xor 0 (a - b, 5I32)
+    return (m, (x, 3I32)#(core.icmp.ul (a, b)))
 
 /// The `sub` goes into the branch target that uses it, so the branch gets a `cmp`.
 extern fun apart (m: mem.M 0, a b: I32): [mem.M 0, I32] =
-    con then (m: mem.M 0) = return (m, a - b);
-    con else (m: mem.M 0) = return (m, 9I32);
-    (else, then)#(core.icmp.sl (a, b)) m;
+    con then (m: mem.M 0) = return (m, a - b)
+    con else (m: mem.M 0) = return (m, 9I32)
+    (else, then)#(core.icmp.sl (a, b)) m
 
 /// `x86.emit` subtracts 8 bits in a 32-bit register, whose flags are not those of 8 bits.
 extern fun narrow (m: mem.M 0, a b: I8): [mem.M 0, I8] =
-    return (m, (a - b, 11I8)#(core.icmp.ul (a, b)));
+    return (m, (a - b, 11I8)#(core.icmp.ul (a, b)))
 
 extern fun main (m: mem.M 0, argc: I32): [mem.M 0, I32] =
-    ret (m, r1) = shared $ (m, argc, 2I32);
-    ret (m, r5) = kept $ (m, argc, 2I32);
-    ret (m, r2) = clobbered $ (m, argc, 2I32);
-    ret (m, r3) = apart $ (m, argc, 2I32);
-    ret (m, r4) = narrow $ (m, core.conv.u 0 i8 argc, 3I8);
-    return (m, r1 + r2 + r3 + core.conv.u 0 i32 r4 + r5);
+    ret (m, r1) = shared $ (m, argc, 2I32)
+    ret (m, r5) = kept $ (m, argc, 2I32)
+    ret (m, r2) = clobbered $ (m, argc, 2I32)
+    ret (m, r3) = apart $ (m, argc, 2I32)
+    ret (m, r4) = narrow $ (m, core.conv.u 0 i8 argc, 3I8)
+    return (m, r1 + r2 + r3 + core.conv.u 0 i32 r4 + r5)
 
 // SHARED: [[SYM]]shared:
 // SHARED: subl %esi, %[[X:[a-z0-9]+]]

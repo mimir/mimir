@@ -6,29 +6,29 @@
 // RUN: %FileCheck %s %asmdefs --check-prefix=S8 < %t.s
 
 // `mach.legalize` divides by a literal through a multiplication with its magic number: `mul`/`imul` for the upper half of 64 bits, `imul` into 64 bits below.
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
 // U7:       [[SYM]]udiv7:
 // U7-NOT:   {{[[:space:]]i?div}}
 // U7:       mulq %r
 // U7:       ret
-extern fun udiv7 (m: mem.M 0, a: I64): [mem.M 0, I64] = return (m, core.divnz.udiv (a, 7I64));
+extern fun udiv7 (m: mem.M 0, a: I64): [mem.M 0, I64] = return (m, core.divnz.udiv (a, 7I64))
 
 // S7:       [[SYM]]sdiv7:
 // S7-NOT:   {{[[:space:]]i?div}}
 // S7:       imulq %r{{[a-z0-9]+$}}
 // S7:       ret
-extern fun sdiv7 (m: mem.M 0, a: I64): [mem.M 0, I64] = return (m, core.divnz.sdiv (a, 7I64));
+extern fun sdiv7 (m: mem.M 0, a: I64): [mem.M 0, I64] = return (m, core.divnz.sdiv (a, 7I64))
 
 // R10:       [[SYM]]urem10:
 // R10-NOT:   {{[[:space:]]i?div}}
 // R10:       shrq $35
 // R10:       ret
-extern fun urem10 (m: mem.M 0, a: I32): [mem.M 0, I32] = return (m, core.divnz.urem (a, 10I32));
+extern fun urem10 (m: mem.M 0, a: I32): [mem.M 0, I32] = return (m, core.divnz.urem (a, 10I32))
 
 // S8:       [[SYM]]sdiv_8:
 // S8-NOT:   {{[[:space:]]i?div}}
 // S8:       sarl $3
 // S8:       ret
-extern fun sdiv_8 (m: mem.M 0, a: I32): [mem.M 0, I32] = return (m, core.divnz.sdiv (a, 4294967288I32));
+extern fun sdiv_8 (m: mem.M 0, a: I32): [mem.M 0, I32] = return (m, core.divnz.sdiv (a, 4294967288I32))

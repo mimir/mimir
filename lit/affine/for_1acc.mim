@@ -8,18 +8,17 @@
 // RUN: %if native %{ %t.native ; test $? -eq 0 %}
 // RUN: %if native %{ %t.native 1 2 3 ; test $? -eq 6 %}
 
-plugin core;
-plugin affine;
-plugin mem;
+plugin core
+plugin affine
+plugin mem
 
-use core.ops.u.w;
+use core.ops.u.w
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
     affine.For for_body for_exit (0I32, argc, 1I32, 0I32)
     where
         con for_body (i acc: I32, continue: Cn I32) =
-            continue (i + acc);
-        con for_exit (acc: I32) = return (m, acc);
-    end;
+            continue (i + acc)
+        con for_exit (acc: I32) = return (m, acc)
 
 // CHECK-NOT: affine.for

@@ -1,10 +1,10 @@
 // RUN: %mim -p opt %s -o - | %FileCheck %s --implicit-check-not=eta_
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.n;
+use core.ops.n
 
-extern fun foo [Nat]: Nat;
+extern fun foo [Nat]: Nat
 
 // The canonical example of Fluet & Weeks, "Contification Using Dominators", §1:
 //     fun g y = y - 1
@@ -14,14 +14,13 @@ extern fun foo [Nat]: Nat;
 // Where `g` sits falls out of its free vars, so nothing has to compute a placement for it.
 extern fun f (b: Bool, n: Nat): Nat =
     (l2, l1)#b () where
-        con l1 () = g (13, k);
-        con l2 () = g (15, k);
+        con l1 () = g (13, k)
+        con l2 () = g (15, k)
         fun g (y: Nat): Nat =
-            ret res = foo $ y;
-            return (y - n - res);
-        con k (x: Nat) = return (x + 1);
-    end;
+            ret res = foo $ y
+            return (y - n - res)
+        con k (x: Nat) = return (x + 1)
 
 // CHECK: con g (y: Nat) =
-// CHECK-DAG: g 15;
-// CHECK-DAG: g 13;
+// CHECK-DAG: g 15
+// CHECK-DAG: g 13

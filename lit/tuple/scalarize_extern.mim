@@ -1,16 +1,16 @@
 // RUN: %mim -p opt %s -o - | %FileCheck %s
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
 extern fun store_pair(m: mem.M 0, p: [I32, I8], q: mem.Ptr0 [I32, I8]): [mem.M 0, I32] =
-    let m = mem.store (m, q, p);
-    return (m, p#0_2);
+    let m = mem.store (m, q, p)
+    return (m, p#0_2)
 
 extern fun ends(v w: «3; I32»): I32 =
-    return (core.wrap.add 0 (v#0_3, w#2_3));
+    return (core.wrap.add 0 (v#0_3, w#2_3))
 
 extern fun pick(v w: «3; I32», i: Idx 3): I32 =
-    return (core.wrap.add 0 (v#i, w#i));
+    return (core.wrap.add 0 (v#i, w#i))
 
 // An interface with a memory token is a C function: it only loses the peel that puts the token flat, and its aggregate parameter stays whole.
 // CHECK-DAG: extern con store_pair ({{[a-z0-9_]+}}: core.M 0, ({{[a-z0-9_]+}}: I32, {{[a-z0-9_]+}}: I8) as p, {{[a-z0-9_]+}}: core.Ptr ([I32, I8], 0), {{[a-z0-9_]+}}: Cn [core.M 0, I32])

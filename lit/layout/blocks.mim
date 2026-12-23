@@ -1,0 +1,42 @@
+// RUN: %mim %s
+
+plugin core
+plugin refly
+
+// A line at or left of a declaration's column ends it.
+lam inc (x: Nat): Nat = core.nat.add
+    (x, 1)
+let two = inc 1
+let _ = refly.struc.e (two, 2)
+
+// `;` separates declarations on one line; the final expression lines up with the block.
+lam sum (x: Nat): Nat =
+    let a = x; let b = inc a
+    core.nat.add (a, b)
+let _ = refly.struc.e (sum 3, 7)
+
+// Layout is off within brackets.
+let pair = (1,
+2)
+let _ = refly.struc.e (pair, (1, 2))
+
+// `where` lines up with the declaration expression whose final expression it closes.
+lam twice (x: Nat): Nat =
+    let y = x
+    dbl y
+    where
+        lam dbl (z: Nat): Nat = core.nat.add (z, z)
+let _ = refly.struc.e (twice 4, 8)
+
+// A `mod` ends where its members' indentation does; an empty one ends right away.
+mod m
+    pub let one = 1
+    pub let six = 6
+mod empty
+let _ = refly.struc.e (m.one, 1)
+
+// The body of a `ret` may start on the next line instead of after a `;`.
+con k (n: Nat, return: Cn Nat) = return n
+fun via_ret (n: Nat): Nat =
+    ret r = k $ n
+    return r

@@ -5,15 +5,15 @@
 // `f` reads input[1][2] and returns a copy of `input` with [0][0] set to that value.
 // Under the always-allocate-and-copy policy the `set` allocates a fresh buffer, copies the
 // source in, then writes the single element — so `input` is never mutated.
-plugin core;
-plugin tensor;
-plugin mem;
-plugin buffer;
-plugin opt;
-plugin compile;
+plugin core
+plugin tensor
+plugin mem
+plugin buffer
+plugin opt
+plugin compile
 
 extern fun f (input: tensor.Tensor 2 (3, 4) I32): tensor.Tensor 2 (3, 4) I32 =
-    return (tensor.set (input, (0₃, 0₄), tensor.get (input, (1₃, 2₄))));
+    return (tensor.set (input, (0₃, 0₄), tensor.get (input, (1₃, 2₄))))
 
 extern lam _compile (): compile.Phase =
     compile.phases ff (
@@ -22,7 +22,7 @@ extern lam _compile (): compile.Phase =
         mem.add_mem,
         buffer.lower_ptr,
         compile.cleanup,
-    );
+    )
 
 // CHECK-DAG: mem.alloc
 // CHECK-DAG: mem.load

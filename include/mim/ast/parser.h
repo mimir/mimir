@@ -1,6 +1,7 @@
 #pragma once
 
 #include <fe/parser.h>
+#include <fe/restore.h>
 
 #include "mim/ast/ast.h"
 #include "mim/ast/lexer.h"
@@ -60,6 +61,13 @@ private:
     /// Empty Loc right after the last consumed token - where a node sits that is *missing* rather than wrong.
     Loc missing() const { return curr_.anew_end(); }
 
+    /// @name Layout
+    /// Lean's position rule: a Tok that starts its line at or left of the *fence* column ends what is being parsed.
+    ///@{
+    bool offside() const { return ahead().bol() && int(ahead().col()) <= fence_; }
+    [[nodiscard]] fe::Restore<int> fence(int col) { return {fence_, col}; }
+    ///@}
+
     /// @name parse misc
     ///@{
     Ptr<File> parse_file();
@@ -77,6 +85,7 @@ private:
     void parse_list(fe::Cite ctxt, Tok::Tag delim_l, std::invocable auto f, Tok::Tag sep = Tok::Tag::T_comma) {
         auto delim_r = Tok::delim_l2r(delim_l);
         auto _       = anchor(expect(delim_l, ctxt), delim_r);
+        auto _       = fence(-1);
         do {
             recover(ctxt);
             if (ahead().isa(delim_r)) break;
@@ -157,7 +166,7 @@ private:
 
     /// @name parse decls
     ///@{
-    Ptrs<ValDecl> parse_decls(fe::Cite ctxt, Mods group = {});
+    Ptrs<ValDecl> parse_decls(fe::Cite ctxt, Mods group = {}, bool file = false);
 
     /// Parses any combination of `priv`/`pub`/`extern`/`anx` modifier tokens, in any order.
     /// Only rejects a modifier being repeated (`priv priv`, `extern extern`, ...);
@@ -190,6 +199,7 @@ private:
 
     AST& ast_;
     Lexer* lexer_ = nullptr;
+    int fence_    = -1;
 
     friend Super;
 };

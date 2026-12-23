@@ -24,4 +24,4 @@
 
 // CHECK: load plugin `clos`
 // CHECK: load plugin `mim/demo`
-// CHECK: plugin {{.*}}/mim/demo.mim";
+// CHECK: plugin {{.*}}/mim/demo.mim"

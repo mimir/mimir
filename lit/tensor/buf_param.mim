@@ -5,10 +5,10 @@
 
 // `mem.scalarize` must not split a nominal tensor parameter: the tensor stays one handle.
 // CHECK: define {{.*}} @r0([2 x [3 x [4 x float]]] addrspace(0)* %{{[^,]*}})
-plugin tensor;
-plugin math;
+plugin tensor
+plugin math
 
-use tensor;
+use tensor
 
 extern fun r0 (x: tensor.Tensor 3 (2, 3, 4) math.F32): tensor.Tensor 2 (3, 4) math.F32 =
-    return (reduce (math.arith.add math.mode.fast, 0:math.F32) 0₃ x);
+    return (reduce (math.arith.add math.mode.fast, 0:math.F32) 0₃ x)

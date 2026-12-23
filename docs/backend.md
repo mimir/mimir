@@ -52,12 +52,12 @@ A native static build runs a dedicated `mim_aux` executable that links the build
 ### Example
 
 ```mim
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.u.w;
+use core.ops.u.w
 
-extern fun f(a b: I64): I64 = return ((a + b) * 3I64);
+extern fun f(a b: I64): I64 = return ((a + b) * 3I64)
 ```
 
 `-p x86` yields
@@ -88,9 +88,9 @@ Right before emission, the x86 World reads (with `-o -`, slightly edited):
 
 ```mim
 extern con f (m: mem.M 0, a b: I64, ret: Cn [mem.M 0, I64]) =
-    let (m, x) = mach.sched (x86.add  @ 0) m (mach.in x86.rax a, mach.in x86.rsi b);
-    let (m, y) = mach.sched (x86.imul @ 0) m (mach.in x86.rax x, 3I64);
-    ret (m, mach.in x86.rax y);
+    let (m, x) = mach.sched (x86.add  @ 0) m (mach.in x86.rax a, mach.in x86.rsi b)
+    let (m, y) = mach.sched (x86.imul @ 0) m (mach.in x86.rax x, 3I64)
+    ret (m, mach.in x86.rax y)
 ```
 
 Every instruction sits on the `mem.M` chain via `mach.sched`, and every use of a value states its register with `mach.in`.
@@ -134,7 +134,7 @@ Only `core.legalize_dyn_idx`, `mach.legalize`, and isel change types; the later 
 A machine instruction is an axiom typed over plain integers and floats, e.g.
 
 ```mim
-axm (add, sub): {s: Nat} → «2; Idx s» → Idx (gpr s); // in x86.mim
+axm (add, sub): {s: Nat} → «2; Idx s» → Idx (gpr s)  // in x86.mim
 ```
 
 - Registers and the schedule are no concern of an instruction's type.
@@ -207,14 +207,13 @@ What the backend needs to know about an instruction beyond its type sits in the 
 
 ```mim
 pub mod facts
-    anx let tied        = ((x86.fsel, 1), (x86.rsub, 1), (x86.kfload, 3));
-    anx let commutes    = ();
-    anx let keeps_flags = (mach.spill, mach.reload, mach.slot);
-    anx let operands    = ((x86.div, 0, x86.reg.rax), (x86.shl, 1, x86.reg.rcx), …);
-    anx let results     = ((x86.div, 0, x86.reg.rax), (x86.div, 1, x86.reg.rdx), …);
-    anx let clobbers    = ((x86.div, x86.reg.rdx), …);
-    anx let opcodes     = ((x86.add, "rr", ("ADD32rr", "ADD32rr", "ADD32rr", "ADD64rr")), …);
-end
+    anx let tied        = ((x86.fsel, 1), (x86.rsub, 1), (x86.kfload, 3))
+    anx let commutes    = ()
+    anx let keeps_flags = (mach.spill, mach.reload, mach.slot)
+    anx let operands    = ((x86.div, 0, x86.reg.rax), (x86.shl, 1, x86.reg.rcx), …)
+    anx let results     = ((x86.div, 0, x86.reg.rax), (x86.div, 1, x86.reg.rdx), …)
+    anx let clobbers    = ((x86.div, x86.reg.rdx), …)
+    anx let opcodes     = ((x86.add, "rr", ("ADD32rr", "ADD32rr", "ADD32rr", "ADD64rr")), …)
 ```
 
 | Table            | Entries             | Meaning                                                                                                          | Read by                                                          |
@@ -338,11 +337,11 @@ MimIR generalizes the holes of a pattern from "a value in a register" to typed t
 A rule rewrites a `core`/`mach`/`math` pattern into machine instructions:
 
 ```mim
-rule load  {s: Nat} (m: mem.M 0, p: I64): mach.load (Idx s) (m, p) => x86.load s (m, addr p);
-rule icmp  (p: …, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b) => c (x86.cmp (a, b));
+rule load  {s: Nat} (m: mem.M 0, p: I64): mach.load (Idx s) (m, p) => x86.load s (m, addr p)
+rule icmp  (p: …, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b) => c (x86.cmp (a, b))
 rule rm    … (k: Nat, a: Idx s, m: mem.M 0, p: I64):
-    let (mm, v) = mach.load (Idx s) (m, p); (mm, op k (a, v)) when x86.is_gpr s => x86.rm insn (m, a, addr p);
-rule lea   (i: Bool) (a: mach.Addr i): a => x86.lea a;
+    let (mm, v) = mach.load (Idx s) (m, p); (mm, op k (a, v)) when x86.is_gpr s => x86.rm insn (m, a, addr p)
+rule lea   (i: Bool) (a: mach.Addr i): a => x86.lea a
 ```
 
 - The meta variables are the holes.
@@ -383,7 +382,7 @@ There is no list of instructions per block.
 Instead, the schedule is the `mem.M` chain: after `mach.schedule`, every instruction of a block sits on that block's chain, memory instructions directly and pure ones via
 
 ```mim
-axm sched: {D C: *} → (D → C) → mem.M 0 → D → [mem.M 0, C]; // in mach.mim
+axm sched: {D C: *} → (D → C) → mem.M 0 → D → [mem.M 0, C]  // in mach.mim
 ```
 
 e.g. `let (m, x) = mach.sched x86.add m (a, b)`.
@@ -491,9 +490,9 @@ The condition flags (`EFLAGS` on x86, `NZCV` on AArch64) are a value like any ot
   A flag setter yields it, a flag reader takes it:
 
   ```mim
-  axm (cmp, test): {s: Nat} → «2; Idx s» → mach.Flags;                            // in x86.mim
-  axm cc.(o, …, g): mach.Flags → Bool;                                              // setcc, or jcc as a branch condition
-  axm cmovcc.(o, …, g): {s: Nat} → [mach.Flags, Idx s, Idx s] → Idx (gpr16 s);
+  axm (cmp, test): {s: Nat} → «2; Idx s» → mach.Flags                             // in x86.mim
+  axm cc.(o, …, g): mach.Flags → Bool                                               // setcc, or jcc as a branch condition
+  axm cmovcc.(o, …, g): {s: Nat} → [mach.Flags, Idx s, Idx s] → Idx (gpr16 s)
   ```
 
   AArch64 has `arm.cmp`/`arm.fcmp` as setters and `arm.cc`, `arm.csel`, and `arm.fcsel` as readers.

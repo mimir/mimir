@@ -1,13 +1,13 @@
 // RUN: %mim -p opt %s
-plugin core;
-plugin refly;
+plugin core
+plugin refly
 
-lam f (r: Nat, s: «r; Nat», a: «s; Nat», i: «j: r; Idx s#j»): Nat = a#i;
+lam f (r: Nat, s: «r; Nat», a: «s; Nat», i: «j: r; Idx s#j»): Nat = a#i
 
 let a234 = ((( 1,  2,  3,  4), ( 5,  6,  7,  8), ( 9, 10, 11, 12)),
-            ((13, 14, 15, 16), (17, 18, 19, 20), (21, 22, 23, 24)));
+            ((13, 14, 15, 16), (17, 18, 19, 20), (21, 22, 23, 24)))
 
-let a343 = ‹3, 4, 3; 23›;
+let a343 = ‹3, 4, 3; 23›
 
-let _ = refly.struc.e (f (3, (2, 3, 4), a234, (0₂, 1₃, 2₄)),  7);
-let _ = refly.struc.e (f (3, (3, 4, 3), a343, (0₃, 1₄, 2₃)), 23);
+let _ = refly.struc.e (f (3, (2, 3, 4), a234, (0₂, 1₃, 2₄)),  7)
+let _ = refly.struc.e (f (3, (3, 4, 3), a343, (0₃, 1₄, 2₃)), 23)

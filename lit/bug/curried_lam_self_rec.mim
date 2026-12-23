@@ -1,19 +1,19 @@
 // RUN: %mim %s --no-opt -o - | %FileCheck %s
 // A self-recursive curried Lam unfolds only once fully applied, as its innermost filter decides (#620).
-plugin core;
-plugin tuple;
+plugin core
+plugin tuple
 
 lam upto {i: Nat} (n: Nat) (arr: «i; I32»)@(core.pe.is_closed (n, i, arr)): «n; I32» =
-    core.select (core.ncmp.e (i, n), core.bitcast «n; I32» arr, upto n (tuple.cat (arr, core.bitcast I32 i)));
+    core.select (core.ncmp.e (i, n), core.bitcast «n; I32» arr, upto n (tuple.cat (arr, core.bitcast I32 i)))
 
 lam below {i: Nat} (n: Nat) (arr: «i; I32»)@(core.ncmp.l (i, n)): «n; I32» =
-    core.select (core.ncmp.e (i, n), core.bitcast «n; I32» arr, below n (tuple.cat (arr, core.bitcast I32 i)));
+    core.select (core.ncmp.e (i, n), core.bitcast «n; I32» arr, below n (tuple.cat (arr, core.bitcast I32 i)))
 
 // CHECK-DAG: extern lam folded (): «3; I32» =
-// CHECK-DAG: (0I32, 1I32, 2I32);
-extern lam folded (): «3; I32» = upto 3 ();
+// CHECK-DAG: (0I32, 1I32, 2I32)
+extern lam folded (): «3; I32» = upto 3 ()
 
 // The filter refuses `i = n`, so a residual call remains.
 // CHECK-DAG: extern lam residual (): «3; I32» =
-// CHECK-DAG: below @ 3 3 (0I32, 1I32, 2I32);
-extern lam residual (): «3; I32» = below 3 ();
+// CHECK-DAG: below @ 3 3 (0I32, 1I32, 2I32)
+extern lam residual (): «3; I32» = below 3 ()

@@ -3,12 +3,12 @@
 
 // Non-terminating partial evaluation runs out of fuel instead of overflowing the stack.
 
-plugin core;
+plugin core
 
-use core.ops.n;
+use core.ops.n
 
-lam f(n: Nat): Nat = f (n + 1);
-lam g(m: Nat, x: «f m; Nat»): [] = ();
+lam f(n: Nat): Nat = f (n + 1)
+lam g(m: Nat, x: «f m; Nat»): [] = ()
 
 // CHECK: error: partial evaluation of `f` ran out of fuel
 // CHECK: nested more than 1024 partial evaluations; raise the limit with `--pe-fuel`

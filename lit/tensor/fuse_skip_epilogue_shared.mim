@@ -3,23 +3,23 @@
 // The matrix product feeds TWO trailing pure maps. Composing either map into the product's `post`
 // epilogue would leave the product materialized for the other consumer AND run it fused — the
 // whole reduction loop nest twice. The single-consumer guard must keep all three ops separate.
-plugin core;
-plugin tensor;
-plugin compile;
+plugin core
+plugin tensor
+plugin compile
 
-use core.ops.n;
-use tensor;
+use core.ops.n
+use tensor
 
-lam add1 (x: Nat): Nat = x + 1;
-lam dbl (x: Nat): Nat = x * 2;
+lam add1 (x: Nat): Nat = x + 1
+lam dbl (x: Nat): Nat = x * 2
 
-let Ring = (Nat, 0, core.nat.add, core.nat.mul);
+let Ring = (Nat, 0, core.nat.add, core.nat.mul)
 
-let `* = product_2d Ring;
+let `* = product_2d Ring
 
 extern con f (a: tensor.Tensor 2 (2, 3) Nat, b: tensor.Tensor 2 (3, 4) Nat, return: Cn [tensor.Tensor 2 (2, 4) Nat, tensor.Tensor 2 (2, 4) Nat]) =
-    let prod = a * b;
-    return (unary add1 prod, unary dbl prod);
+    let prod = a * b
+    return (unary add1 prod, unary dbl prod)
 
 extern lam _compile (): compile.Phase =
     compile.phases ff (
@@ -27,7 +27,7 @@ extern lam _compile (): compile.Phase =
         lower_tensor,
         fuse_tensor,
         compile.cleanup,
-    );
+    )
 
 // CHECK-COUNT-3: tensor.map_reduce
 // CHECK-NOT: tensor.map_reduce

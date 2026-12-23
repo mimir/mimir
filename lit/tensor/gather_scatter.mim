@@ -7,19 +7,19 @@
 // CHECK-DAG: (#_{{[0-9]+}})#tt#
 // CHECK-DAG: ←
 
-plugin tensor;
-plugin compile;
+plugin tensor
+plugin compile
 
 extern fun gather2d (input: tensor.Tensor 2 (2, 3) I32, index: tensor.Tensor 2 (2, 2) (Idx 3)): tensor.Tensor 2 (2, 2) I32 =
-    return (tensor.gather ((2, 3), (2, 2)) 1₂ (input, index));
+    return (tensor.gather ((2, 3), (2, 2)) 1₂ (input, index))
 
 extern fun scatter2d
     (input: tensor.Tensor 2 (2, 3) I32, index: tensor.Tensor 2 (2, 2) (Idx 3), updates: tensor.Tensor 2 (2, 2) I32): tensor.Tensor 2 (2, 3) I32 =
-    return (tensor.scatter ((2, 3), (2, 2), (2, 2)) 1₂ (input, index, updates));
+    return (tensor.scatter ((2, 3), (2, 2), (2, 2)) 1₂ (input, index, updates))
 
 extern lam _compile (): compile.Phase =
     compile.phases ff (
         tensor.lower_tensor,
         tensor.lower_map_reduce,
         compile.cleanup,
-    );
+    )

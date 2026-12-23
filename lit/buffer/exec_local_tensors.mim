@@ -7,21 +7,21 @@
 // s = m#(1, 1) ← 2; reads s[1][1] + s[1][0] + b[1][0] + b[0][0] = 2 + 30 + 5 + 5 = 42, where
 // b broadcasts the row (5, 7) to (2, 2).
 // exec_local_tensors_run.mim compiles this to an executable and asserts the exit code.
-plugin core;
-plugin tensor;
-plugin affine;
-plugin mem;
-plugin cps;
-plugin btensor;
-plugin buffer;
+plugin core
+plugin tensor
+plugin affine
+plugin mem
+plugin cps
+plugin btensor
+plugin buffer
 
-use core.ops.u.w;
+use core.ops.u.w
 
 extern con main (mm: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
-    let m  = tensor.from_array ((10I32, 20I32), (30I32, 40I32));
-    let s  = tensor.set (m, (1₂, 1₂), 2I32);
-    let b  = tensor.broadcast ((1, 2), (2, 2), tensor.from_array @(2, (1, 2), I32) (5I32, 7I32));
-    return (mm, tensor.get (s, (1₂, 1₂)) + tensor.get (s, (1₂, 0₂)) + tensor.get (b, (1₂, 0₂)) + tensor.get (b, (0₂, 0₂)));
+    let m  = tensor.from_array ((10I32, 20I32), (30I32, 40I32))
+    let s  = tensor.set (m, (1₂, 1₂), 2I32)
+    let b  = tensor.broadcast ((1, 2), (2, 2), tensor.from_array @(2, (1, 2), I32) (5I32, 7I32))
+    return (mm, tensor.get (s, (1₂, 1₂)) + tensor.get (s, (1₂, 0₂)) + tensor.get (b, (1₂, 0₂)) + tensor.get (b, (0₂, 0₂)))
 
 // CHECK: 42I32
 // GONE-NOT: tensor.

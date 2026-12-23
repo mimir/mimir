@@ -4,17 +4,15 @@
 // RUN: %t ; test $? -eq 32
 // RUN: %t a ; test $? -eq 16
 
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
 // `i` steps by `-1I32` under `nsw`, so `core.conv.s 0 i64 i * 4I64` must step by `-4I64`, not by `(2^32 - 1) * 4`, which differs only in the high half.
 extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
-    let hi = core.wrap.sub 0 (2I32, argc);
+    let hi = core.wrap.sub 0 (2I32, argc)
     head (hi, 40I64) where
         con head (i: I32, s: I64) =
             (exit, body)#(core.icmp.sg (i, core.wrap.sub 0 (hi, 4I32))) () where
                 con body () =
-                    head (core.wrap.add core.mode.nsw (i, 4294967295I32), core.wrap.add 0 (s, core.wrap.mul 0 (core.conv.s 0 i64 i, 4I64)));
-                con exit () = return (m, core.conv.u 0 i32 (core.wrap.add 0 (s, core.shr.l (s, 32I64))));
-            end;
-    end;
+                    head (core.wrap.add core.mode.nsw (i, 4294967295I32), core.wrap.add 0 (s, core.wrap.mul 0 (core.conv.s 0 i64 i, 4I64)))
+                con exit () = return (m, core.conv.u 0 i32 (core.wrap.add 0 (s, core.shr.l (s, 32I64))))

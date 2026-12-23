@@ -1,28 +1,28 @@
 // RUN: %mim %s -X x86_isel:o=- | %FileCheck %s
 
-plugin compile;
-plugin x86_isel;
+plugin compile
+plugin x86_isel
 
-extern lam _compile (): compile.Phase = x86_isel.gen;
+extern lam _compile (): compile.Phase = x86_isel.gen
 
 // CHECK:      inline bool match_0(const Def* def,
 // isel already checked the root's axiom, so a matcher starts with its operands.
 // CHECK-NOT:      // core.wrap.add
 // The operands of a commuting node may be swapped.
-// CHECK:          m[1] = {{d[0-9]+}}->proj(2, swap >> 0 & 1);
+// CHECK:          m[1] = {{d[0-9]+}}->proj(2, swap >> 0 & 1)
 // The type argument of `mach.load` is no inner node.
 // CHECK:          return false; // mach.load
 // CHECK-NOT:      r[
-// CHECK:          return true;
+// CHECK:          return true
 // An inner node is captured once and compared where it occurs again.
-// CHECK:          r[2] = [[VAL:d[0-9]+]];
-// CHECK-NEXT:     if ([[VAL]]->tuple() != {{d[0-9]+}}) return false;
+// CHECK:          r[2] = [[VAL:d[0-9]+]]
+// CHECK-NEXT:     if ([[VAL]]->tuple() != {{d[0-9]+}}) return false
 // `mul8` widens to `i32`, since `imul` has no 8-bit form.
 // CHECK:          auto b6 = w.annex(fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull)); // x86.imul
 // CHECK-NEXT:     auto b7 = w.annex(fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull)); // mach.zext
 // The holes determine the implicit arguments of `x86.rm`.
 // CHECK:          auto b0 = w.annex(fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull)); // x86.rm
-// CHECK:          w.implicit_app(b0, {{b[0-9]+}});
+// CHECK:          w.implicit_app(b0, {{b[0-9]+}})
 // CHECK:      inline constexpr Want wants[] = {
 // A shift count is a register or any literal.
 // CHECK:          Want::Reg, Want::RegSh, // shift(core.shr.l): I8 ↝ I8

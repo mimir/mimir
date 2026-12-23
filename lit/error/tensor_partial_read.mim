@@ -1,8 +1,8 @@
 // RUN: (! %mim --no-opt %s 2>&1) | %FileCheck %s
 
-plugin tensor;
+plugin tensor
 
 extern fun read_row (t: tensor.Tensor 2 (4, 8) I32): I32 =
-    return (tensor.get (t, 1₄));
+    return (tensor.get (t, 1₄))
 
 // CHECK: error: argument is not assignable to callee's domain

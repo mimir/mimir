@@ -66,6 +66,7 @@ Lexer::Lexer(Driver& driver, std::string_view buf, const fe::Src* src, std::ostr
     , driver_(driver)
     , md_(md) {
     md_pos_ = pos();
+    scan_   = uint32_t(pos());
 
     if (start_md())
         emit_md(true);
@@ -74,6 +75,23 @@ Lexer::Lexer(Driver& driver, std::string_view buf, const fe::Src* src, std::ostr
 }
 
 Tok Lexer::lex() {
+    auto tok   = lex_();
+    auto begin = tok.loc().begin.off;
+    for (; scan_ < begin; ++scan_) {
+        auto c = buf_[scan_];
+        if (c == '\n') {
+            col_ = 0;
+            bol_ = true;
+        } else if ((c & 0xC0) != 0x80) {
+            ++col_;
+        }
+    }
+    tok.set_layout(col_, bol_);
+    bol_ = false;
+    return tok;
+}
+
+Tok Lexer::lex_() {
     while (true) {
         start();
 

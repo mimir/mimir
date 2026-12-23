@@ -8,7 +8,7 @@
 ///
 /// ## Dependencies
 ///
-import compile;
+import compile
 ///
 /// ## Types
 ///
@@ -16,7 +16,7 @@ import compile;
 ///
 /// The reified internal representation of a Mim expression of type `T`.
 ///
-axm Code: * → *;
+axm Code: * → *
 ///
 /// ## Reify / Reflect
 ///
@@ -24,13 +24,13 @@ axm Code: * → *;
 ///
 /// Yields the internal MimIR representation of a Mim expression as `refly.Code`.
 ///
-axm reify: {T: *} → T → [Code T], normalize_reify;
+axm reify: {T: *} → T → [Code T], normalize_reify
 ///
 /// ### reflect
 ///
 /// Converts a `refly.Code` back to a Mim expression.
 ///
-axm reflect: {T: *} → [Code T] → T, normalize_reflect;
+axm reflect: {T: *} → [Code T] → T, normalize_reflect
 ///
 /// ## Inspect
 ///
@@ -38,13 +38,13 @@ axm reflect: {T: *} → [Code T] → T, normalize_reflect;
 ///
 /// Returns the type of an expression.
 ///
-axm type: {T: *} → T → *, normalize_type;
+axm type: {T: *} → T → *, normalize_type
 ///
 /// ### gid
 ///
 /// Returns the internal mim::Def::gid of the argument.
 ///
-axm gid: {T: *} → T → Nat, normalize_gid;
+axm gid: {T: *} → T → Nat, normalize_gid
 ///
 /// ### dbg
 ///
@@ -56,13 +56,13 @@ axm gid: {T: *} → T → Nat, normalize_gid;
 ///
 /// The first argument of `dbg` is a log level; these lets name them.
 ///
-anx let error   = 0;
-anx let warn    = 1;
-anx let info    = 2;
-anx let verbose = 3;
-anx let debug   = 4;
+anx let error   = 0
+anx let warn    = 1
+anx let info    = 2
+anx let verbose = 3
+anx let debug   = 4
 
-axm dbg.(tmp, perm): {T: *} → [Nat, T] → T, normalize_dbg;
+axm dbg.(tmp, perm): {T: *} → [Nat, T] → T, normalize_dbg
 ///
 /// ## Testing
 ///
@@ -70,25 +70,25 @@ axm dbg.(tmp, perm): {T: *} → [Nat, T] → T, normalize_dbg;
 ///
 /// Asserts structural identity (`e`) or non-identity (`ne`) of both arguments.
 ///
-axm struc.(ne, e): {T: *} → [T, T] → T, normalize_struc;
+axm struc.(ne, e): {T: *} → [T, T] → T, normalize_struc
 ///
 /// ### alpha
 ///
 /// Asserts α-equivalence (`e`) or α-inequivalence (`ne`) of both arguments.
 ///
-axm alpha.(ne, e): {T: *} → [T, T] → T, normalize_alpha;
+axm alpha.(ne, e): {T: *} → [T, T] → T, normalize_alpha
 ///
 /// ### check_bot
 ///
 /// Checks whether the argument is `⊥`.
 ///
-axm check_bot: {T: *} → T → T, normalize_check_bot;
+axm check_bot: {T: *} → T → T, normalize_check_bot
 ///
 /// ### check
 ///
 /// Checks the given condition and emits the error message if it is `ff`.
 ///
-axm check: {T: *} → {n: Nat} → [Bool, T, «n; I8»] → T, normalize_check;
+axm check: {T: *} → {n: Nat} → [Bool, T, «n; I8»] → T, normalize_check
 ///
 /// ## Phases
 ///
@@ -96,4 +96,4 @@ axm check: {T: *} → {n: Nat} → [Bool, T, «n; I8»] → T, normalize_check;
 ///
 /// Removes the permanent `refly.dbg` markers for code generation.
 ///
-axm remove_dbg_repl: compile.Phase;
+axm remove_dbg_repl: compile.Phase

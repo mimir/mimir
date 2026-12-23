@@ -1,10 +1,10 @@
 // RUN: rm -rf %t && mkdir -p %t && cd %t && %mim -p opt %s -o - | %FileCheck %s
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.n;
+use core.ops.n
 
-extern fun dont_know[]: Bool;
+extern fun dont_know[]: Bool
 
 // Two chained loops: the outer accumulator `acc_a` starts as ⊥ and is
 // re-fed with the *inner* loop's accumulator `acc_b` on the back edge.
@@ -14,21 +14,17 @@ extern fun dont_know[]: Bool;
 extern fun f(x: Nat): Nat =
     head_a (0, ⊥:Nat) where
         con head_a(i acc_a: Nat) =
-            ret ca = dont_know $ ();
+            ret ca = dont_know $ ()
             (exit_a, body_a)#ca () where
                 con body_a() =
                     head_b (0, x) where
                         con head_b(j acc_b: Nat) =
-                            ret cb = dont_know $ ();
+                            ret cb = dont_know $ ()
                             (body_b, exit_b)#cb () where
-                                con body_b() = head_b (j + 1, 7);
-                                con exit_b() = head_a (i + 1, acc_b);
-                            end;
-                    end;
+                                con body_b() = head_b (j + 1, 7)
+                                con exit_b() = head_a (i + 1, acc_b)
 
-                con exit_a() = return acc_a;
-            end
-    end;
+                con exit_a() = return acc_a
 
 // CHECK: extern fun f
-// CHECK: head_a ⊥:Nat;
+// CHECK: head_a ⊥:Nat

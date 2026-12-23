@@ -961,7 +961,7 @@ public:
         std::string_view curr_mod;
         for (const auto& [mod, name, def] : annexes) {
             if (mod != curr_mod) {
-                if (!curr_mod.empty()) std::println(os_, "{}end", --ctx_.tab);
+                if (!curr_mod.empty()) --ctx_.tab;
                 if (!mod.empty()) std::println(os_, "{}mod {}", ctx_.tab, mod), ++ctx_.tab;
                 curr_mod = mod;
                 ctx_.mod = mod.empty() ? std::string() : std::string(mod) + ".";
@@ -980,9 +980,9 @@ public:
             auto [curry, trip] = Axm::infer_curry_and_trip(axm->type());
             if (axm->curry() != curry || axm->trip() != trip) std::print(os_, ", {}", axm->curry());
             if (axm->trip() != trip) std::print(os_, ", {}", axm->trip());
-            std::println(os_, ";");
+            os_ << '\n';
         }
-        if (!curr_mod.empty()) std::println(os_, "{}end", --ctx_.tab);
+        if (!curr_mod.empty()) --ctx_.tab;
         ctx_.mod.clear();
     }
 
@@ -1046,7 +1046,7 @@ private:
         if (tail) {
             emit_top(std::array{tail});
             sep(Prev::Let);
-            emit_tail(tail, "");
+            emit_tail(tail);
         }
     }
 
@@ -1312,8 +1312,8 @@ private:
     // Only a bare variant may refer back to the `nom`.
     void emit_nom(std::string_view kw, std::string_view name, const Nom* nom) {
         if (auto variant = nom->op()->isa<Variant>())
-            return std::println(os_, "{}{} {} = {};", ctx_.tab, kw, name, ctors(&ctx_, variant));
-        std::println(os_, "{}{} {} = {};", ctx_.tab, kw, name, Op(&ctx_, nom->op()));
+            return std::println(os_, "{}{} {} = {}", ctx_.tab, kw, name, ctors(&ctx_, variant));
+        std::println(os_, "{}{} {} = {}", ctx_.tab, kw, name, Op(&ctx_, nom->op()));
     }
 
     /// Groups the Nom%s among @p defs that lie on a cycle, in the order of @p defs.
@@ -1373,7 +1373,7 @@ private:
                 emit_member(def);
             }
         }
-        std::println(os_, "{}end", --ctx_.tab);
+        --ctx_.tab;
     }
 
     /// A declaration spans several lines, so a blank line sets it apart from its neighbors within the same block.
@@ -1385,7 +1385,7 @@ private:
     void emit_let(const Def* def) {
         if (auto nom = def->isa<Nom>()) return emit_nom("nom", name(&ctx_, nom), nom);
         auto type = typed_let_ ? std::format(": {}", Op(&ctx_, def->type())) : std::string();
-        std::println(os_, "{}let {}{} = {};", ctx_.tab, name(&ctx_, def), type, Full(&ctx_, def));
+        std::println(os_, "{}let {}{} = {}", ctx_.tab, name(&ctx_, def), type, Full(&ctx_, def));
     }
 
     void emit_decl(Def* mut) {
@@ -1395,8 +1395,8 @@ private:
         auto kw = is_recursive(mut) ? "rec " : "let ";
         // A `rec` only takes a bare variant.
         if (auto variant = mut->isa<Variant>())
-            return std::println(os_, "{}{}{} = {};", ctx_.tab, kw, id(&ctx_, mut), ctors(&ctx_, variant));
-        std::println(os_, "{}{}{} = {};", ctx_.tab, kw, id(&ctx_, mut), Full(&ctx_, mut));
+            return std::println(os_, "{}{}{} = {}", ctx_.tab, kw, id(&ctx_, mut), ctors(&ctx_, variant));
+        std::println(os_, "{}{}{} = {}", ctx_.tab, kw, id(&ctx_, mut), Full(&ctx_, mut));
     }
 
     /// Nothing declares a mutable that was never set, so leave a trace instead of an unreadable dump.
@@ -1440,7 +1440,8 @@ private:
                 doms(chain, false, false);
             }
             rule_body(os_, &ctx_, rule);
-            return std::println(os_, ";");
+            os_ << '\n';
+            return;
         }
 
         std::print(os_, "{}{}{} {}", ctx_.tab, external(lam), fun ? "fun" : con ? "con" : "lam", id(&ctx_, lam));
@@ -1456,7 +1457,7 @@ private:
         auto _ = fe::Restore(prev_, Prev::None);
         emit(lam);
         sep(Prev::Let);
-        emit_tail(last->body(), ";");
+        emit_tail(last->body());
         rets_.pop_back();
         --ctx_.tab;
     }
@@ -1475,20 +1476,18 @@ private:
         std::print(os_, "{}extern {} {}", ctx_.tab, fun ? "fun" : con ? "con" : "lam", id(&ctx_, lam));
         auto num = num_binders(dom);
         if (fun) {
-            std::println(os_, "[{}]: {};", Op(&ctx_, dom->proj(num, 0)), Op(&ctx_, last->ret_dom()));
+            std::println(os_, "[{}]: {}", Op(&ctx_, dom->proj(num, 0)), Op(&ctx_, last->ret_dom()));
         } else if (auto [_, var] = dom->isa_binder<Sigma>(); var) {
             // Flattened, its components would refer to binders nothing prints.
-            std::println(os_, "{}{};", Op(&ctx_, dom),
+            std::println(os_, "{}{}", Op(&ctx_, dom),
                          con ? std::string() : std::format(": {}", Op(&ctx_, last->type()->codom())));
         } else {
-            std::println(os_, "[{}]{};", Op::map(&ctx_, dom->projs(num)),
+            std::println(os_, "[{}]{}", Op::map(&ctx_, dom->projs(num)),
                          con ? std::string() : std::format(": {}", Op(&ctx_, last->type()->codom())));
         }
     }
 
-    void emit_tail(const Def* def, std::string_view end) {
-        std::println(os_, "{}{}{}", ctx_.tab, tail(&ctx_, def), end);
-    }
+    void emit_tail(const Def* def) { std::println(os_, "{}{}", ctx_.tab, tail(&ctx_, def)); }
 
     /// Would a `fun` here hide the `return` of an enclosing one @p lam might still refer to?
     /// The `return` is a projection of its Lam's Var, so capturing that Var at all is as precise as this gets.

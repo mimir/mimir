@@ -6,28 +6,28 @@
 ///
 /// ## Dependencies
 ///
-import compile;
-plugin core;
+import compile
+plugin core
 ///
 /// ## Types
 ///
 /// ### M {#memM}
 ///
 /// The effect token core.M.
-anx M = core.M;
+anx M = core.M
 ///
 /// ### Ptr
 ///
 /// The pointer type core.Ptr.
-anx Ptr = core.Ptr;
+anx Ptr = core.Ptr
 
-anx lam Ptr0 (T: *): * = Ptr (T, 0);
+anx lam Ptr0 (T: *): * = Ptr (T, 0)
 ///
 /// ### Char & Str
 ///
 /// A character and a pointer to a string of `n` of them.
-anx let Char = I8;
-anx lam Str (n: Nat): * = Ptr0 «n; Char»;
+anx let Char = I8
+anx lam Str (n: Nat): * = Ptr0 «n; Char»
 ///
 /// ## Operations w/ Side Effects
 ///
@@ -37,12 +37,12 @@ anx lam Str (n: Nat): * = Ptr0 «n; Char»;
 /// ### load
 ///
 /// Loads the pointee of type `T` from a pointer of type `mem.Ptr (T, a)`.
-axm load: {T: *, a: Nat} as Ta → [M a, Ptr Ta] → [M a, T], normalize_load;
+axm load: {T: *, a: Nat} as Ta → [M a, Ptr Ta] → [M a, T], normalize_load
 ///
 /// ### store
 ///
 /// Stores a value of type `T` to the location pointed to by a pointer of type `mem.Ptr (T, a)`.
-axm store: {T: *, a: Nat} as Ta → [M a, Ptr Ta, T] → M a, normalize_store;
+axm store: {T: *, a: Nat} as Ta → [M a, Ptr Ta, T] → M a, normalize_store
 ///
 /// ### fresh
 ///
@@ -51,36 +51,36 @@ axm store: {T: *, a: Nat} as Ta → [M a, Ptr Ta, T] → M a, normalize_store;
 /// Each call site's return continuation is a distinct mutable, so the received memories are distinct by construction -
 /// hash-consing cannot collapse two otherwise identical memory operations into one.
 /// `mem.add_mem` resolves each call by jumping to the continuation with the memory that is current at that point.
-axm fresh: Fn [a: Nat] → M a;
+axm fresh: Fn [a: Nat] → M a
 ///
 /// ### alloc
 ///
 /// Allocates memory of type `T` in address space `a`.
-axm alloc: [*, a: Nat] as Ta → [M a] → [M a, Ptr Ta];
+axm alloc: [*, a: Nat] as Ta → [M a] → [M a, Ptr Ta]
 ///
 /// ### slot
 ///
 /// Reserves a stack slot for type `T` in address space `a`.
 /// The slot is passed to the continuation and its lifetime is scoped to that continuation.
-axm slot: [*, a: Nat] as Ta → Fn M a → [M a, Ptr Ta];
+axm slot: [*, a: Nat] as Ta → Fn M a → [M a, Ptr Ta]
 ///
 /// ### malloc
 ///
 /// Allocates memory of type `T` in address space `a`.
 /// The difference to `mem.alloc` is that the size is passed explicitly (in bytes) instead of being derived from `T`.
-axm malloc: [*, a: Nat] as Ta → [M a, Nat] → [M a, Ptr Ta];
+axm malloc: [*, a: Nat] as Ta → [M a, Nat] → [M a, Ptr Ta]
 ///
 /// ### free
 ///
 /// Frees memory of type `T` in address space `a`.
-axm free: {*, a: Nat} as Ta → [M a, Ptr Ta] → M a;
+axm free: {*, a: Nat} as Ta → [M a, Ptr Ta] → M a
 ///
 /// ### mslot
 ///
 /// Reserves a stack slot for type `T` in address space `a`.
 /// The reserved slot will be `size` bytes large.
 /// The slot is passed to the continuation and its lifetime is scoped to that continuation.
-axm mslot: [*, a: Nat] as Ta → Fn [M a, size: Nat] → [M a, Ptr Ta];
+axm mslot: [*, a: Nat] as Ta → Fn [M a, size: Nat] → [M a, Ptr Ta]
 ///
 /// ## Operations w/o Side Effects
 ///
@@ -88,25 +88,25 @@ axm mslot: [*, a: Nat] as Ta → Fn [M a, size: Nat] → [M a, Ptr Ta];
 ///
 /// Load effective address.
 /// Performs address computation by offsetting the passed pointer with index `i`.
-axm lea: {n: Nat, Ts: «n; *», a: Nat} → [Ptr («j: n; Ts#j», a), i: Idx n] → Ptr (Ts#i, a), normalize_lea;
+axm lea: {n: Nat, Ts: «n; *», a: Nat} → [Ptr («j: n; Ts#j», a), i: Idx n] → Ptr (Ts#i, a), normalize_lea
 ///
 /// ### decay
 ///
 /// Pointer to the first element of an array, akin to C's array-to-pointer decay.
-anx lam decay {n: Nat, T: *, a: Nat} (p: Ptr («n; T», a)): Ptr (T, a) = lea (p, 0:(Idx n));
+anx lam decay {n: Nat, T: *, a: Nat} (p: Ptr («n; T», a)): Ptr (T, a) = lea (p, 0:(Idx n))
 ///
 /// ### assume
 ///
 /// Views `p` as a pointer to an array of `n` elements.
 /// @warning This is *unchecked*: the caller vouches for the length, e.g. for memory a C function hands over.
-axm assume: {T: *, a: Nat} as Ta → [Ptr Ta, n: Nat] → Ptr («n; T», a);
+axm assume: {T: *, a: Nat} as Ta → [Ptr Ta, n: Nat] → Ptr («n; T», a)
 ///
 /// ### strlen
 ///
 /// The number of characters of the NUL-terminated C string `p`, excluding the NUL, as C's `strlen`.
 /// @warning This is *unchecked*: `p` must actually point to a NUL-terminated string.
 ///
-axm strlen: [M 0, Ptr0 Char] → [M 0, Nat];
+axm strlen: [M 0, Ptr0 Char] → [M 0, Nat]
 ///
 /// ### cstr
 ///
@@ -114,8 +114,8 @@ axm strlen: [M 0, Ptr0 Char] → [M 0, Nat];
 /// @warning This is *unchecked*: `p` must actually point to a NUL-terminated string.
 ///
 anx fun cstr (m: M 0, p: Ptr0 Char): [M 0, n: Nat, Str n] =
-    let (m, n) = strlen (m, p);
-    return (m, n, assume (p, n));
+    let (m, n) = strlen (m, p)
+    return (m, n, assume (p, n))
 ///
 /// ## Phases
 ///
@@ -123,47 +123,47 @@ anx fun cstr (m: M 0, p: Ptr0 Char): [M 0, n: Nat, Str n] =
 ///
 /// Threads `mem.M` through functions that lack it.
 ///
-axm add_mem: compile.Phase;
+axm add_mem: compile.Phase
 ///
 /// ### free_locals
 ///
 /// Frees the memory a function allocates but does not let escape (see mim::plug::mem::EscapeAnalysis).
 ///
-axm free_locals: compile.Phase;
+axm free_locals: compile.Phase
 ///
 /// ### heap2stack
 ///
 /// Turns a small `mem.alloc` that does not escape its function into a `mem.slot` (see mim::plug::mem::phase::Heap2Stack).
 /// `-X mem:heap2stack=<n>` sets the maximum number of elements to stack-allocate; `0` disables it.
 ///
-axm heap2stack: compile.Phase;
+axm heap2stack: compile.Phase
 ///
 /// ### hoist_slots
 ///
 /// Hoists every `mem.mslot` to the entry of its function, so that a slot in a loop is taken once (see mim::plug::mem::phase::HoistSlots).
 ///
-axm hoist_slots: compile.Phase;
+axm hoist_slots: compile.Phase
 ///
 /// ### seo
 ///
 /// Symbolic Expression Optimization — SSA construction, expression propagation, GVN, and operator strength reduction in one fixed point (see mim::plug::mem::phase::SEO).
 ///
-axm seo: compile.Phase;
+axm seo: compile.Phase
 ///
 /// ### scalarize
 ///
 /// Flattens function signatures (see mim::plug::mem::phase::Scalarize); an external or bodyless `Cn` with a memory token is a C function and keeps its aggregates.
 ///
-axm scalarize: compile.Phase;
+axm scalarize: compile.Phase
 ///
 /// ### sink_args
 ///
 /// Lets every dispatch pass nothing but memory: each target becomes a wrapper that takes the memory and jumps to it with the other arguments (see mim::plug::mem::phase::SinkArgs).
 ///
-axm sink_args: compile.Phase;
+axm sink_args: compile.Phase
 ///
 /// ### alloc2malloc_repl
 ///
 /// Rewrites `mem.alloc` / `mem.slot` into `mem.malloc` / `mem.mslot`.
 ///
-axm alloc2malloc_repl: compile.Phase;
+axm alloc2malloc_repl: compile.Phase

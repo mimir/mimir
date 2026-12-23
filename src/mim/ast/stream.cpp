@@ -58,7 +58,38 @@ struct std::formatter<mim::ast::R<T>> : fe::ostream_formatter {};
 
 namespace mim::ast {
 
-static void stream_decls(fe::Tab& tab, std::ostream& os, fe::View<Ptr<ValDecl>> decls);
+/// @p nl ends the last of @p decls with a newline as well.
+static void stream_decls(fe::Tab& tab, std::ostream& os, fe::View<Ptr<ValDecl>> decls, bool nl = true);
+
+/// Does @p expr span several statements and hence deserve an indented block of its own?
+static bool is_block(const Expr* expr) {
+    if (auto decl = expr->isa<DeclExpr>()) return !decl->is_where();
+    return expr->isa<RetExpr>();
+}
+
+/// Streams @p expr after @p sep - or, if it is a block, on lines of its own, since layout aligns them with its first.
+struct B {
+    fe::Tab& tab;
+    const Expr* expr;
+    std::string_view sep = " ";
+
+    friend std::ostream& operator<<(std::ostream& os, const B& b) {
+        if (!is_block(b.expr)) return os << b.sep << S(b.tab, b.expr);
+        ++b.tab;
+        os << '\n' << b.tab << S(b.tab, b.expr);
+        --b.tab;
+        return os;
+    }
+};
+
+} // namespace mim::ast
+
+#ifndef DOXYGEN
+template<>
+struct std::formatter<mim::ast::B> : fe::ostream_formatter {};
+#endif
+
+namespace mim::ast {
 
 void Node::dump() const {
     auto tab = fe::Tab::spaces();
@@ -154,9 +185,8 @@ void DeclExpr::stream(fe::Tab& tab, std::ostream& os) const {
     if (is_where()) {
         std::println(os, "{} where", S(tab, expr()));
         ++tab;
-        stream_decls(tab, os, decls());
+        stream_decls(tab, os, decls(), false);
         --tab;
-        std::print(os, "{}end", tab);
     } else {
         for (auto decl : decls())
             std::print(os, "{}\n{}", S(tab, decl.get()), tab);
@@ -193,7 +223,7 @@ void MatchExpr::Arm::stream(fe::Tab& tab, std::ostream& os) const {
     if (index()) std::print(os, "{} ", *index());
     if (ctor_) std::print(os, "{} ", ctor_);
     if (ptrn()) std::print(os, "{} ", S(tab, ptrn()));
-    std::print(os, "=> {}", S(tab, body()));
+    std::print(os, "=>{}", B(tab, body()));
 }
 
 void VariantExpr::Ctor::stream(fe::Tab& tab, std::ostream& os) const {
@@ -233,12 +263,19 @@ void LamExpr::stream(fe::Tab& tab, std::ostream& os) const { lam()->stream_(tab,
 void AppExpr::stream(fe::Tab& tab, std::ostream& os) const { std::print(os, "{} {}", S(tab, callee()), S(tab, arg())); }
 
 void RetExpr::stream(fe::Tab& tab, std::ostream& os) const {
-    std::println(os, "ret {} = {} $ {};", S(tab, ptrn()), S(tab, callee()), S(tab, arg()));
+    std::println(os, "ret {} = {} $ {}", S(tab, ptrn()), S(tab, callee()), S(tab, arg()));
     std::print(os, "{}{}", tab, S(tab, body()));
 }
 
 void SigmaExpr::stream(fe::Tab& tab, std::ostream& os) const { ptrn()->stream(tab, os); }
-void TupleExpr::stream(fe::Tab& tab, std::ostream& os) const { std::print(os, "({})", R(tab, elems())); }
+void TupleExpr::stream(fe::Tab& tab, std::ostream& os) const {
+    os << '(';
+    for (auto sep = ""; auto elem : elems()) {
+        std::print(os, "{}{}", sep, B(tab, elem.get(), *sep ? " " : ""));
+        sep = ",";
+    }
+    os << ')';
+}
 
 void SeqExpr::stream(fe::Tab& tab, std::ostream& os) const {
     os << (is_pack() ? "‹" : "«");
@@ -279,14 +316,14 @@ struct std::formatter<mim::ast::Mods> : fe::ostream_formatter {};
 
 namespace mim::ast {
 
-static void stream_decls(fe::Tab& tab, std::ostream& os, fe::View<Ptr<ValDecl>> decls) {
+static void stream_decls(fe::Tab& tab, std::ostream& os, fe::View<Ptr<ValDecl>> decls, bool nl) {
     auto grouped = [](const ValDecl* prev, const ValDecl* curr) {
         return (prev->isa<UseDecl>() && curr->isa<UseDecl>()) || (prev->isa<LetDecl>() && curr->isa<LetDecl>());
     };
 
     for (size_t i = 0; i != decls.size(); ++i) {
         if (i != 0 && !grouped(decls[i - 1].get(), decls[i].get())) os << '\n';
-        std::println(os, "{}{}", tab, S(tab, decls[i].get()));
+        std::print(os, "{}{}{}", tab, S(tab, decls[i].get()), nl || i + 1 != decls.size() ? "\n" : "");
     }
 }
 
@@ -305,20 +342,18 @@ void AxmDecl::stream(fe::Tab& tab, std::ostream& os) const {
     if (normalizer()) std::print(os, ", {}", normalizer());
     if (curry()) std::print(os, ", {}", curry().lit_u());
     if (trip()) std::print(os, ", {}", trip().lit_u());
-    os << ';';
 }
 
 void AliasDecl::stream(fe::Tab& tab, std::ostream& os) const {
     if (vis() == Vis::Priv) std::print(os, "priv ");
-    std::print(os, "anx {} = {};", dbg(), S(tab, path()));
+    std::print(os, "anx {} = {}", dbg(), S(tab, path()));
 }
 
 void ModDecl::stream(fe::Tab& tab, std::ostream& os) const {
     std::println(os, "{}mod {}", mods(), dbg());
     ++tab;
-    stream_decls(tab, os, decls());
+    stream_decls(tab, os, decls(), false);
     --tab;
-    std::print(os, "{}end", tab);
 }
 
 void UseDecl::stream(fe::Tab& tab, std::ostream& os) const {
@@ -328,7 +363,6 @@ void UseDecl::stream(fe::Tab& tab, std::ostream& os) const {
         std::print(os, "{}{} {}", mods(), tag(), S(tab, path()));
     if (alias()) std::print(os, " as {}", alias());
     if (is_splice() && is_import()) std::print(os, " as {}", Tag::T_star);
-    os << ';';
 }
 
 /// `rule I (dom)* (meta): r` is sugar for `anx lam I (dom)* = rl (meta): r`, so `anx` goes without saying.
@@ -339,14 +373,13 @@ stream_rule(fe::Tab& tab, std::ostream& os, const Mods& mods, Dbg dbg, const aut
     for (auto dom : doms)
         std::print(os, " {}", S(tab, dom.get()));
     rule->stream_body(tab, os);
-    os << ';';
 }
 
 void LetDecl::stream(fe::Tab& tab, std::ostream& os) const {
     if (auto rule = value()->isa<RuleExpr>(); rule && is_anx())
         if (auto id = ptrn()->isa<IdPtrn>(); id && !id->type())
             return stream_rule(tab, os, mods(), id->dbg(), fe::View<Ptr<LamDecl::Dom>>(), rule);
-    std::print(os, "{}let {} = {};", mods(), S(tab, ptrn()), S(tab, value()));
+    std::print(os, "{}let {} ={}", mods(), S(tab, ptrn()), B(tab, value()));
 }
 
 void RecDecl::stream(fe::Tab& tab, std::ostream& os) const {
@@ -354,21 +387,19 @@ void RecDecl::stream(fe::Tab& tab, std::ostream& os) const {
         if (auto rule = lam->body()->isa<RuleExpr>()) return stream_rule(tab, os, mods(), dbg(), lam->doms(), rule);
     std::print(os, "{}", mods());
     stream_(tab, os);
-    os << ';';
 }
 
-void RecDecl::stream_(fe::Tab& tab, std::ostream& os) const { std::print(os, "rec {} = {}", dbg(), S(tab, body())); }
-void NomDecl::stream_(fe::Tab& tab, std::ostream& os) const { std::print(os, "nom {} = {}", dbg(), S(tab, body())); }
+void RecDecl::stream_(fe::Tab& tab, std::ostream& os) const { std::print(os, "rec {} ={}", dbg(), B(tab, body())); }
+void NomDecl::stream_(fe::Tab& tab, std::ostream& os) const { std::print(os, "nom {} ={}", dbg(), B(tab, body())); }
 
 void MutualDecl::stream(fe::Tab& tab, std::ostream& os) const {
-    os << "mutual\n";
+    os << "mutual";
     ++tab;
-    for (std::string_view sep{}; auto decl : decls()) {
-        std::println(os, "{}{}{}", sep, tab, S(tab, decl.get()));
-        sep = "\n";
+    for (std::string_view sep = "\n"; auto decl : decls()) {
+        std::print(os, "{}{}{}", sep, tab, S(tab, decl.get()));
+        sep = "\n\n";
     }
     --tab;
-    std::print(os, "{}end", tab);
 }
 
 void LamDecl::Dom::stream(fe::Tab& tab, std::ostream& os) const {
@@ -378,18 +409,12 @@ void LamDecl::Dom::stream(fe::Tab& tab, std::ostream& os) const {
     if (ret_type() && !ret_type()->isa<HoleExpr>()) std::print(os, ": {}", S(tab, ret_type()));
 }
 
-/// Does @p expr span several statements and hence deserve an indented block of its own?
-static bool is_block(const Expr* expr) {
-    if (auto decl = expr->isa<DeclExpr>()) return !decl->is_where();
-    return expr->isa<RetExpr>();
-}
-
 void LamDecl::stream_(fe::Tab& tab, std::ostream& os) const {
     if (auto rec = rec_sugar()) {
         std::print(os, "{} {}", rec->isa<NomDecl>() ? "nom" : "rec", dbg());
         for (auto dom : doms())
             std::print(os, " {}", S(tab, dom.get()));
-        std::print(os, " = {}", S(tab, rec->body()));
+        std::print(os, " ={}", B(tab, rec->body()));
         return;
     }
     std::print(os, "{}", tag());
@@ -397,15 +422,7 @@ void LamDecl::stream_(fe::Tab& tab, std::ostream& os) const {
     for (auto dom : doms())
         std::print(os, " {}", S(tab, dom.get()));
     if (codom()) std::print(os, ": {}", S(tab, codom()));
-    if (body()) {
-        if (is_block(body())) {
-            ++tab;
-            std::print(os, " =\n{}{}", tab, S(tab, body()));
-            --tab;
-        } else {
-            std::print(os, " = {}", S(tab, body()));
-        }
-    }
+    if (body()) std::print(os, " ={}", B(tab, body()));
 }
 
 } // namespace mim::ast

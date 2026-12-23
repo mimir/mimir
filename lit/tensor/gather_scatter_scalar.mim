@@ -8,19 +8,19 @@
 // CHECK-NOT: btensor.gather
 // CHECK-NOT: btensor.scatter
 
-plugin tensor;
-plugin btensor;
-plugin compile;
+plugin tensor
+plugin btensor
+plugin compile
 
 extern fun gather_scalar (input: tensor.Tensor 1 1 I32, index: tensor.Tensor 1 1 (Idx 1)): tensor.Tensor 1 1 I32 =
-    return (tensor.gather ((1), (1)) 0₁ (input, index));
+    return (tensor.gather ((1), (1)) 0₁ (input, index))
 
 extern fun scatter_scalar (input: tensor.Tensor 1 1 I32, index: tensor.Tensor 1 1 (Idx 1), updates: tensor.Tensor 1 1 I32): tensor.Tensor 1 1 I32 =
-    return (tensor.scatter ((1), (1), (1)) 0₁ (input, index, updates));
+    return (tensor.scatter ((1), (1), (1)) 0₁ (input, index, updates))
 
 extern lam _compile (): compile.Phase =
     compile.phases ff (
         tensor.lower_to_mem,
         btensor.lower_map_reduce,
         compile.cleanup,
-    );
+    )

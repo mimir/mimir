@@ -10,12 +10,12 @@
 ///
 /// ## Dependencies
 ///
-plugin core;
-plugin mem;
-plugin math;
-plugin refly;
-import compile;
-import vec;
+plugin core
+plugin mem
+plugin math
+plugin refly
+import compile
+import vec
 ///
 /// ## Types
 ///
@@ -23,7 +23,7 @@ import vec;
 ///
 /// The condition flags that a comparison sets and a condition code tests.
 ///
-axm Flags: *;
+axm Flags: *
 ///
 /// ### Pred
 ///
@@ -31,21 +31,21 @@ axm Flags: *;
 /// With `w = 1`, it lives in a mask register, a bit per lane, as an AVX-512 comparison yields it.
 /// `mach.legalize` gives each `«n; Bool»` that a vector comparison yields the width of the compared lanes, or 1 if the Target has mask registers, and propagates it.
 ///
-axm Pred: [w: Nat] → [n: Nat] → *;
+axm Pred: [w: Nat] → [n: Nat] → *
 ///
 /// ### Spill
 ///
 /// A spill slot holding a value of type `T`.
 /// It is no register value; the emitter gives it a place in the stack frame.
 ///
-axm Spill: * → *;
+axm Spill: * → *
 ///
 /// ### Stk
 ///
 /// `size` bytes at a multiple of `align` that a C function takes on the stack, such as an aggregate that SysV passes in memory.
 /// It is no register value: a call passes `⊥` in its place after `put`s of its words, and the function reads it at `argp`.
 ///
-axm Stk: [size: Nat, align: Nat] → *;
+axm Stk: [size: Nat, align: Nat] → *
 ///
 /// ## Registers
 ///
@@ -55,7 +55,7 @@ axm Stk: [size: Nat, align: Nat] → *;
 /// Register allocation wraps every use of a value, so all uses of `v` share one `in r v`.
 /// It is no instruction: it is neither scheduled nor on the chain.
 ///
-axm in: {n: Nat} → [r: Idx n] → {T: *} → T → T;
+axm in: {n: Nat} → [r: Idx n] → {T: *} → T → T
 ///
 /// ### zext
 ///
@@ -63,52 +63,52 @@ axm in: {n: Nat} → [r: Idx n] → {T: *} → T → T;
 /// Like `in`, it is no instruction: uses of it are uses of `v` in the register of `v`.
 /// It folds a literal, which a backend keeps as an operand.
 ///
-axm zext: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_zext;
+axm zext: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_zext
 ///
 /// ### view
 ///
 /// `view T v` is the register of `v` read as a `T` of the same class: lane 0 of a vector as a scalar, a scalar as a vector whose other lanes are undefined, or an integer as a narrower one.
 /// Like `zext`, it is no instruction.
 ///
-axm view: {S: *} → [T: *] → S → T, normalize_view;
+axm view: {S: *} → [T: *] → S → T, normalize_view
 ///
 /// ### pbits
 ///
 /// `pbits p` has bit `i` set where lane `i` of `p` holds, like `vec.bits` (`movmskps`, `kmovw`), in an `I32` or, beyond 32 lanes, an `I64` (`pbsize n`).
 ///
-anx lam pbsize (n: Nat): Nat = (i32, i64)#(core.ncmp.g (n, 32));
-axm pbits: {w n: Nat} → Pred w n → Idx (pbsize n);
+anx lam pbsize (n: Nat): Nat = (i32, i64)#(core.ncmp.g (n, 32))
+axm pbits: {w n: Nat} → Pred w n → Idx (pbsize n)
 ///
 /// ### punbits / pwiden / pnarrow
 ///
 /// `punbits w n x` is the predicate whose lane `i` holds where bit `i` of `x` is set.
 /// `pwiden w m k p` is the lanes `k·m` to `k·m + m - 1` of `p` with `w` bits each, and `pnarrow w c ps` the lanes of the `c` predicates `ps` in order with `w` bits each.
 ///
-axm punbits: [w: Nat] → [n: Nat] → Idx (pbsize n) → Pred w n;
-axm pwiden: [w: Nat] → [m: Nat] → [k: Nat] → {v n: Nat} → Pred v n → Pred w m;
-axm pnarrow: [w: Nat] → [c: Nat] → {v n: Nat} → «c; Pred v n» → Pred w (core.nat.mul (c, n));
+axm punbits: [w: Nat] → [n: Nat] → Idx (pbsize n) → Pred w n
+axm pwiden: [w: Nat] → [m: Nat] → [k: Nat] → {v n: Nat} → Pred v n → Pred w m
+axm pnarrow: [w: Nat] → [c: Nat] → {v n: Nat} → «c; Pred v n» → Pred w (core.nat.mul (c, n))
 ///
 /// ### pzip / pmap / pselect
 ///
 /// The predicate forms of `vec.mzip` and `vec.select`, which `mach.legalize` introduces: `pzip w f mask vs` is `vec.mzip f mask vs` as a `Pred w n`, `pmap f (a, b)` applies `f` lane-wise to two predicates, and `pselect (p, x, y)` is `vec.select` by `p`.
 ///
-axm pzip: [w: Nat] → {ni n: Nat} → {Is: «ni; *»} → [f: «i: ni; Is#i» → Bool] → [mask: «n; Bool»] → [«i: ni; «n; Is#i»»] → Pred w n;
-axm pmap: {w n: Nat} → [f: «2; Bool» → Bool] → «2; Pred w n» → Pred w n;
-axm pselect: {w n: Nat} → {T: *} → [Pred w n, «n; T», «n; T»] → «n; T»;
+axm pzip: [w: Nat] → {ni n: Nat} → {Is: «ni; *»} → [f: «i: ni; Is#i» → Bool] → [mask: «n; Bool»] → [«i: ni; «n; Is#i»»] → Pred w n
+axm pmap: {w n: Nat} → [f: «2; Bool» → Bool] → «2; Pred w n» → Pred w n
+axm pselect: {w n: Nat} → {T: *} → [Pred w n, «n; T», «n; T»] → «n; T»
 ///
 /// ### vshl / vshr / vsar
 ///
 /// `vshl (v, c)` shifts each lane of `v` left by the same `c`, `vshr` logically right, and `vsar` arithmetically right.
 /// `mach.legalize` introduces them for a `vec.mzip` of a shift of integers by `‹n; c›`.
 ///
-axm (vshl, vshr, vsar): {n s: Nat} → [«n; Idx s», Idx s] → «n; Idx s»;
+axm (vshl, vshr, vsar): {n s: Nat} → [«n; Idx s», Idx s] → «n; Idx s»
 ///
 /// ### mulh
 ///
 /// `mulh.u (a, b)` is the upper half of the unsigned product of `a` and `b` at twice their width, `mulh.s` of the signed one.
 /// `mach.legalize` introduces them for a 64-bit division by a literal.
 ///
-axm mulh.(u, s): {s: Nat} → «2; Idx s» → Idx s;
+axm mulh.(u, s): {s: Nat} → «2; Idx s» → Idx s
 ///
 /// ## Instructions
 ///
@@ -118,7 +118,7 @@ axm mulh.(u, s): {s: Nat} → «2; Idx s» → Idx s;
 /// The chain token makes each placement a distinct Def, so copies, spills, and reloads at different points never merge.
 /// A placement right after the same one is that one, so a quotient and a remainder that a trapping division keeps in order share it.
 ///
-axm sched: {D C: *} → (D → C) → mem.M 0 → D → [mem.M 0, C], normalize_sched;
+axm sched: {D C: *} → (D → C) → mem.M 0 → D → [mem.M 0, C], normalize_sched
 ///
 /// ### flagged
 ///
@@ -126,71 +126,71 @@ axm sched: {D C: *} → (D → C) → mem.M 0 → D → [mem.M 0, C], normalize_
 /// `schedule` wraps every instruction that clobbers the flags into it, so a clobber is a `Flags` def that nothing reads.
 /// An isel rule reads the flags of one before `schedule` (`x86_isel.icmp_sub`), which places it as the `f x` of the program in the reader's continuation, or else as `Target::flags_setter`.
 ///
-axm flagged: {D C: *} → (D → C) → D → [C, Flags];
+axm flagged: {D C: *} → (D → C) → D → [C, Flags]
 ///
 /// ### slot
 ///
 /// Reserves `n` bytes in the stack frame and yields their address.
 ///
-axm slot: [n: Nat] → mem.M 0 → [mem.M 0, I64];
+axm slot: [n: Nat] → mem.M 0 → [mem.M 0, I64]
 ///
 /// ### load
 ///
 /// Loads a `T` from the address `p`.
 ///
-axm load: [T: *] → [mem.M 0, p: I64] → [mem.M 0, T];
+axm load: [T: *] → [mem.M 0, p: I64] → [mem.M 0, T]
 ///
 /// ### store
 ///
 /// Stores `x` to the address `p`.
 ///
-axm store: {T: *} → [mem.M 0, p: I64, x: T] → mem.M 0;
+axm store: {T: *} → [mem.M 0, p: I64, x: T] → mem.M 0
 ///
 /// ### spill
 ///
 /// `spill x` stores `x` into a spill slot; it is placed on the chain via `sched` like any other pure instruction.
 ///
-axm spill: {T: *} → T → Spill T;
+axm spill: {T: *} → T → Spill T
 ///
 /// ### reload
 ///
 /// `reload x` loads `x` from its spill slot.
 ///
-axm reload: {T: *} → Spill T → T;
+axm reload: {T: *} → Spill T → T
 ///
 /// ### arg
 ///
 /// `arg i` loads the `i`-th parameter of the function from the stack, where it arrives in place of a register.
 /// `mach.spilling` puts it in place of the parameters that do not fit into `k` registers at the entry; it rematerializes like a closed instruction.
 ///
-axm arg: {T: *} → Nat → T;
+axm arg: {T: *} → Nat → T
 ///
 /// ### put
 ///
 /// `put s (m, x)` stores `x` as the argument in the `s`-th stack slot of the next call, which passes `⊥` in its place.
 /// `mach.spilling` puts it right after the definition of `x` in the block that ends in the call, so `x` needs no register from there on.
 ///
-axm put: {T: *} → Nat → [mem.M 0, T] → mem.M 0;
+axm put: {T: *} → Nat → [mem.M 0, T] → mem.M 0
 ///
 /// ### argp
 ///
 /// `argp i` yields the address of the `i`-th parameter of the function, a `Stk` that arrives on the stack.
 ///
-axm argp: [i: Nat] → mem.M 0 → [mem.M 0, I64];
+axm argp: [i: Nat] → mem.M 0 → [mem.M 0, I64]
 ///
 /// ### put_res
 ///
 /// `put_res s (m, x)` stores `x` as the result in the `s`-th stack slot of the return, which passes `⊥` in its place.
 /// The results beyond the result registers take the stack slots below the arguments, so a function writes them into the incoming area of its caller.
 ///
-axm put_res: {T: *} → Nat → [mem.M 0, T] → mem.M 0;
+axm put_res: {T: *} → Nat → [mem.M 0, T] → mem.M 0
 ///
 /// ### get_res
 ///
 /// `get_res s m` loads the result in the `s`-th stack slot of the call that the block returns from.
 /// `mach.spilling` puts it in place of such a parameter at the entry of the return continuation; it reads memory, as the next call overwrites the slot.
 ///
-axm get_res: {T: *} → Nat → mem.M 0 → [mem.M 0, T];
+axm get_res: {T: *} → Nat → mem.M 0 → [mem.M 0, T]
 ///
 /// ## Floating-Point Formats
 ///
@@ -201,90 +201,90 @@ axm get_res: {T: *} → Nat → mem.M 0 → [mem.M 0, T];
 /// `math.f32` or `math.f64`.
 ///
 lam is_fpe (pe: «2; Nat»): Bool =
-    let (p, e) = pe;
-    let (p32, e32) = math.f32;
-    let (p64, e64) = math.f64;
-    let eq32 = core.bit2.and 0 (core.ncmp.e (p, p32), core.ncmp.e (e, e32));
-    let eq64 = core.bit2.and 0 (core.ncmp.e (p, p64), core.ncmp.e (e, e64));
-    core.bit2.or 0 (eq32, eq64);
-anx lam fpe (pe: «2; Nat»): «2; Nat» = refly.check (is_fpe pe, pe, "native backend: float type must be f32 or f64");
+    let (p, e) = pe
+    let (p32, e32) = math.f32
+    let (p64, e64) = math.f64
+    let eq32 = core.bit2.and 0 (core.ncmp.e (p, p32), core.ncmp.e (e, e32))
+    let eq64 = core.bit2.and 0 (core.ncmp.e (p, p64), core.ncmp.e (e, e64))
+    core.bit2.or 0 (eq32, eq64)
+anx lam fpe (pe: «2; Nat»): «2; Nat» = refly.check (is_fpe pe, pe, "native backend: float type must be f32 or f64")
 ///
 /// ### fok
 ///
 /// `x`, if `pe` is `math.f32` or `math.f64`: the check of `fpe` for a codomain that does not name the format, e.g. `Idx (fok pe 2)` for `Bool`.
 ///
-anx lam fok {T: *} (pe: «2; Nat») (x: T): T = refly.check (is_fpe pe, x, "native backend: float type must be f32 or f64");
+anx lam fok {T: *} (pe: «2; Nat») (x: T): T = refly.check (is_fpe pe, x, "native backend: float type must be f32 or f64")
 ///
 /// ### Float Rule Types
 ///
 /// The types of `math`'s float operations and of a backend's float instructions, as the parameters of isel rule families.
 ///
-pub let FOp1   = Nat → {pe: «2; Nat»} → math.F pe → math.F pe;
-pub let FOp2   = Nat → {pe: «2; Nat»} → «2; math.F pe» → math.F pe;
-pub let FPred  = Nat → {pe: «2; Nat»} → «2; math.F pe» → Bool;
+pub let FOp1   = Nat → {pe: «2; Nat»} → math.F pe → math.F pe
+pub let FOp2   = Nat → {pe: «2; Nat»} → «2; math.F pe» → math.F pe
+pub let FPred  = Nat → {pe: «2; Nat»} → «2; math.F pe» → Bool
 ///
 /// `VInsn1 v`, `VInsn2 v`, and `VInsn3 v` are a unary, a binary, and a ternary instruction generic in the lane count `n`, whose codomain checks `n` with the backend's `v`, such as `x86.vec`.
 ///
-pub lam VInsn1 (v: [Nat, «2; Nat»] → Nat): * = {n: Nat} → {pe: «2; Nat»} → «n; math.F pe» → «v (n, pe); math.F (fpe pe)»;
-pub lam VInsn2 (v: [Nat, «2; Nat»] → Nat): * = {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «v (n, pe); math.F (fpe pe)»;
-pub lam VInsn3 (v: [Nat, «2; Nat»] → Nat): * = {n: Nat} → {pe: «2; Nat»} → «3; «n; math.F pe»» → «v (n, pe); math.F (fpe pe)»;
+pub lam VInsn1 (v: [Nat, «2; Nat»] → Nat): * = {n: Nat} → {pe: «2; Nat»} → «n; math.F pe» → «v (n, pe); math.F (fpe pe)»
+pub lam VInsn2 (v: [Nat, «2; Nat»] → Nat): * = {n: Nat} → {pe: «2; Nat»} → «2; «n; math.F pe»» → «v (n, pe); math.F (fpe pe)»
+pub lam VInsn3 (v: [Nat, «2; Nat»] → Nat): * = {n: Nat} → {pe: «2; Nat»} → «3; «n; math.F pe»» → «v (n, pe); math.F (fpe pe)»
 ///
 /// ### Lanes
 ///
 /// `lbits pe` is the width of a lane of format `pe`; `fills b (n, pe)` holds if `n` such lanes have 32 or 64 bits each and `b` bits together.
 ///
-anx lam lbits (pe: «2; Nat»): Nat = let (p, e) = pe; core.nat.add (core.nat.add (p, e), 1);
+anx lam lbits (pe: «2; Nat»): Nat = let (p, e) = pe; core.nat.add (core.nat.add (p, e), 1)
 anx lam fills (b: Nat) (n: Nat, pe: «2; Nat»): Bool =
-    let w = lbits pe;
-    core.bit2.and 0 (core.ncmp.e (core.nat.mul (n, w), b), core.bit2.or 0 (core.ncmp.e (w, 32), core.ncmp.e (w, 64)));
+    let w = lbits pe
+    core.bit2.and 0 (core.ncmp.e (core.nat.mul (n, w), b), core.bit2.or 0 (core.ncmp.e (w, 32), core.ncmp.e (w, 64)))
 ///
 /// `farith v` maps a scalar `math` operation `op` onto a backend's instruction `insn` at one lane, `vfarith (v, ok) n` a `vec.mzip` of it over `n` lanes where `ok (n, pe)` holds; `funary` and `vfunary` are the same for a unary one.
 /// A lane outside the mask is undefined, so the unmasked instruction serves any mask.
 /// `farith_nnan` and `vfarith_nnan` are the same for an extrema operation that the instruction matches exactly only under `math.mode.nnan` (the guard `nnan k`).
 ///
-rule farith (v: [Nat, «2; Nat»] → Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => insn (a, b);
+rule farith (v: [Nat, «2; Nat»] → Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, a b: math.F pe): op k (a, b) => insn (a, b)
 rule vfarith (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    vec.mzip (op k @pe) mask (a, b) when ok (n, pe) => insn (a, b);
-axm nnan: Nat → Bool, normalize_nnan;
+    vec.mzip (op k @pe) mask (a, b) when ok (n, pe) => insn (a, b)
+axm nnan: Nat → Bool, normalize_nnan
 rule farith_nnan (v: [Nat, «2; Nat»] → Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, a b: math.F pe):
-    op k (a, b) when nnan k => insn (a, b);
+    op k (a, b) when nnan k => insn (a, b)
 rule vfarith_nnan (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (op: FOp2, insn: VInsn2 v) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (ok (n, pe), nnan k) => insn (a, b);
-rule funary (v: [Nat, «2; Nat»] → Nat) (op: FOp1, insn: VInsn1 v) {pe: «2; Nat»} (k: Nat, x: math.F pe): op k x => insn x;
+    vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (ok (n, pe), nnan k) => insn (a, b)
+rule funary (v: [Nat, «2; Nat»] → Nat) (op: FOp1, insn: VInsn1 v) {pe: «2; Nat»} (k: Nat, x: math.F pe): op k x => insn x
 rule vfunary (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (op: FOp1, insn: VInsn1 v) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», x: «n; math.F pe»):
-    vec.mzip @(1, n) (op k @pe) mask x when ok (n, pe) => insn x;
+    vec.mzip @(1, n) (op k @pe) mask x when ok (n, pe) => insn x
 ///
 /// `ffma v insn` fuses `a * b + c` into `insn (c, a, b)` if both operations' modes allow `math.mode.contract` (the guard `contracts k`), `vffma (v, ok) n insn` over `n` lanes; the vector rule takes either order of the addition, since `vec.mzip` does not commute.
 ///
-axm contracts: Nat → Bool, normalize_contracts;
-lam contract2 (k l: Nat): Bool = core.bit2.and 0 (contracts k, contracts l);
+axm contracts: Nat → Bool, normalize_contracts
+lam contract2 (k l: Nat): Bool = core.bit2.and 0 (contracts k, contracts l)
 rule ffma (v: [Nat, «2; Nat»] → Nat) (insn: VInsn3 v) {pe: «2; Nat»} (k l: Nat, a b c: math.F pe):
-    math.arith.add k (math.arith.mul l (a, b), c) when contract2 (k, l) => insn (c, a, b);
+    math.arith.add k (math.arith.mul l (a, b), c) when contract2 (k, l) => insn (c, a, b)
 rule vffma (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (insn: VInsn3 v) {pe: «2; Nat»} (k l: Nat, m1 m2: «n; Bool», a b c: «n; math.F pe»):
-    vec.mzip (math.arith.add k @pe) m1 (vec.mzip (math.arith.mul l @pe) m2 (a, b), c) when core.bit2.and 0 (ok (n, pe), contract2 (k, l)) => insn (c, a, b);
+    vec.mzip (math.arith.add k @pe) m1 (vec.mzip (math.arith.mul l @pe) m2 (a, b), c) when core.bit2.and 0 (ok (n, pe), contract2 (k, l)) => insn (c, a, b)
 rule vffma_r (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: Nat) (insn: VInsn3 v) {pe: «2; Nat»} (k l: Nat, m1 m2: «n; Bool», a b c: «n; math.F pe»):
-    vec.mzip (math.arith.add k @pe) m1 (c, vec.mzip (math.arith.mul l @pe) m2 (a, b)) when core.bit2.and 0 (ok (n, pe), contract2 (k, l)) => insn (c, a, b);
+    vec.mzip (math.arith.add k @pe) m1 (c, vec.mzip (math.arith.mul l @pe) m2 (a, b)) when core.bit2.and 0 (ok (n, pe), contract2 (k, l)) => insn (c, a, b)
 ///
 /// ### Integer Rules
 ///
 /// `IInsn2 iv` is a binary instruction on `n` lanes of `Idx s`, whose codomain checks them with the backend's `iv`, such as `x86.ivec`.
 ///
-pub let IOp2 = Nat → {s: Nat} → «2; Idx s» → Idx s;
-pub let ISat = Bool → {s: Nat} → «2; Idx s» → Idx s;
-pub let IExt = {s: Nat} → «2; Idx s» → Idx s;
-pub let IOk  = [Nat, Nat] → Bool;
-pub lam IInsn2 (iv: [Nat, Nat] → Nat): * = {n s: Nat} → «2; «n; Idx s»» → «iv (n, s); Idx s»;
+pub let IOp2 = Nat → {s: Nat} → «2; Idx s» → Idx s
+pub let ISat = Bool → {s: Nat} → «2; Idx s» → Idx s
+pub let IExt = {s: Nat} → «2; Idx s» → Idx s
+pub let IOk  = [Nat, Nat] → Bool
+pub lam IInsn2 (iv: [Nat, Nat] → Nat): * = {n s: Nat} → «2; «n; Idx s»» → «iv (n, s); Idx s»
 ///
 /// `viarith (iv, ok) n` maps a `vec.mzip` of the `core.wrap` operation `op` of any mode over `n` lanes onto `insn` where `ok (n, s)` holds, `visat` one of `core.sat` with the signedness `sign`, `vilogic` a bitwise one of any mode, and `viext` one without a mode.
 ///
 rule viarith (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IOp2, insn: IInsn2 iv) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (op m @s) mask (a, b) when ok (n, s) => insn (a, b);
+    vec.mzip (op m @s) mask (a, b) when ok (n, s) => insn (a, b)
 rule visat (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: ISat, sign: Bool, insn: IInsn2 iv) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (op sign @s) mask (a, b) when ok (n, s) => insn (a, b);
+    vec.mzip (op sign @s) mask (a, b) when ok (n, s) => insn (a, b)
 rule vilogic (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IOp2, insn: IInsn2 iv) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (op m @s) mask (a, b) when ok (n, s) => insn (a, b);
+    vec.mzip (op m @s) mask (a, b) when ok (n, s) => insn (a, b)
 rule viext (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IExt, insn: IInsn2 iv) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    vec.mzip (op @s) mask (a, b) when ok (n, s) => insn (a, b);
+    vec.mzip (op @s) mask (a, b) when ok (n, s) => insn (a, b)
 ///
 /// ## Addresses
 ///
@@ -294,39 +294,39 @@ rule viext (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IExt, insn: IInsn2 iv
 /// It is no value and occupies no register of its own; only memory instructions and those that compute an address take one.
 /// A backend prints the forms that its instructions encode, which its rules guarantee.
 ///
-axm Addr: Bool → *;
+axm Addr: Bool → *
 ///
 /// ### Base
 ///
 /// An address `disp + base` without an index.
 ///
-anx let Base = Addr ff;
+anx let Base = Addr ff
 ///
 /// ### Index
 ///
 /// An address `disp + base + (index << scale)`.
 ///
-anx let Index = Addr tt;
+anx let Index = Addr tt
 ///
 /// ### addr
 ///
 /// `addr (disp, base)` addresses `disp + base`; a literal `0I64` as `base` means there is none.
 ///
-axm addr: [disp: I64, base: I64] → Base;
+axm addr: [disp: I64, base: I64] → Base
 ///
 /// ### index
 ///
 /// `index a (i, scale)` addresses `a + (i << scale)`.
 /// An address has at most one index.
 ///
-axm index: Base → [index: I64, scale: I2] → Index;
+axm index: Base → [index: I64, scale: I2] → Index
 ///
 /// These lets name the scales.
 ///
-anx let scale_1 = 0I2;
-anx let scale_2 = 1I2;
-anx let scale_4 = 2I2;
-anx let scale_8 = 3I2;
+anx let scale_1 = 0I2
+anx let scale_2 = 1I2
+anx let scale_4 = 2I2
+anx let scale_8 = 3I2
 ///
 /// ## Instruction Selection
 ///
@@ -334,14 +334,14 @@ anx let scale_8 = 3I2;
 ///
 /// The guard `lit x` of an isel rule holds if `x` is a literal.
 ///
-axm lit: {T: *} → T → Bool, normalize_lit;
+axm lit: {T: *} → T → Bool, normalize_lit
 ///
 /// ### has_vec
 ///
 /// `has_vec b` reflects whether the vector registers of the Target hold `b` bits (`mach::Target::vec_bits`).
 /// It folds once the backend's plugin is loaded; `<backend>_isel.gen` only imports its `.mim`, so the guard of an isel rule keeps it for isel to decide.
 ///
-axm has_vec: Nat → Bool, normalize_has_vec;
+axm has_vec: Nat → Bool, normalize_has_vec
 ///
 ///
 /// ## Stub Facts table
@@ -349,40 +349,39 @@ axm has_vec: Nat → Bool, normalize_has_vec;
 /// A backend's isel plugin declares the same tables in this order, see `x86_isel.mim`.
 ///
 pub mod facts
-    anx let tied             = ();
-    anx let commutes         = ();
-    anx let noncommutes      = ();
-    anx let keeps_flags      = ();
-    anx let operands         = ();
-    anx let results          = ();
-    anx let clobbers         = ();
-    anx let opcodes          = ();
-    anx let vopcodes         = ();
-    anx let copies           = ();
-    anx let sized_by_op      = ();
-    anx let unary            = ();
-    anx let num_regs         = ();
-    anx let reserved         = ();
-    anx let callee_saved     = ();
-    anx let saved_bits       = ();
-    anx let arg_regs         = ();
-    anx let ret_regs         = ();
-    anx let c_ret_regs       = ();
-    anx let scratch          = ();
-    anx let vec_bits         = ();
-    anx let scales           = ();
-    anx let sat              = ();
-    anx let traps_div        = ();
-    anx let has_extrema      = ();
-    anx let has_preds        = ();
-    anx let has_ivecs        = ();
-    anx let big_by_reference = ();
-    anx let sret_first_arg   = ();
-    anx let untie            = ();
-    anx let shares_flags     = ();
-    anx let imm_ops          = ();
-    anx let imm_kinds        = ();
-end
+    anx let tied             = ()
+    anx let commutes         = ()
+    anx let noncommutes      = ()
+    anx let keeps_flags      = ()
+    anx let operands         = ()
+    anx let results          = ()
+    anx let clobbers         = ()
+    anx let opcodes          = ()
+    anx let vopcodes         = ()
+    anx let copies           = ()
+    anx let sized_by_op      = ()
+    anx let unary            = ()
+    anx let num_regs         = ()
+    anx let reserved         = ()
+    anx let callee_saved     = ()
+    anx let saved_bits       = ()
+    anx let arg_regs         = ()
+    anx let ret_regs         = ()
+    anx let c_ret_regs       = ()
+    anx let scratch          = ()
+    anx let vec_bits         = ()
+    anx let scales           = ()
+    anx let sat              = ()
+    anx let traps_div        = ()
+    anx let has_extrema      = ()
+    anx let has_preds        = ()
+    anx let has_ivecs        = ()
+    anx let big_by_reference = ()
+    anx let sret_first_arg   = ()
+    anx let untie            = ()
+    anx let shares_flags     = ()
+    anx let imm_ops          = ()
+    anx let imm_kinds        = ()
 ///
 /// ### untie
 ///
@@ -393,21 +392,19 @@ end
 /// `inc`/`dec`: if the operand stays live, as `twin` of it and `1`/`-1`.
 ///
 pub mod untie
-    anx let live = 0;
-    anx let swap = 1;
-    anx let lit  = 2;
-    anx let inc  = 3;
-    anx let dec  = 4;
-end
+    anx let live = 0
+    anx let swap = 1
+    anx let lit  = 2
+    anx let inc  = 3
+    anx let dec  = 4
 ///
 /// ### share
 ///
 /// The operands of the flag setter of a row of a backend's `facts.shares_flags`: those of the producer, or its result twice.
 ///
 pub mod share
-    anx let ops = 0;
-    anx let res = 1;
-end
+    anx let ops = 0
+    anx let res = 1
 ///
 /// ## Phases
 ///
@@ -418,7 +415,7 @@ end
 /// `mem.strlen`, `mem.malloc`, and `mem.free` become calls of `strlen`, `malloc`, and `free`.
 /// It runs before `mem.add_mem`, which threads the memory through the calls of the memory-free ones.
 ///
-axm libcall: compile.Phase;
+axm libcall: compile.Phase
 ///
 /// ### legalize
 ///
@@ -426,14 +423,14 @@ axm libcall: compile.Phase;
 /// `mem.lea` becomes a `core.wrap.add` of its byte offset by the layout of `core.trait`, `mem.load` and `mem.store` become `load` and `store`, `mem.mslot` of a literal size becomes `slot`, and the `Nat` operations become their `I64` counterparts.
 /// Only address space 0 is supported.
 ///
-axm legalize: compile.Phase;
+axm legalize: compile.Phase
 ///
 /// ### abi
 ///
 /// Lowers the structs and arrays that a C function, an external or bodyless `Cn`, takes or returns by value to the registers of the backend's C ABI (see mim::plug::mach::Abi).
 /// It runs right after `legalize`.
 ///
-axm abi: compile.Phase;
+axm abi: compile.Phase
 ///
 /// ### short_circuit
 ///
@@ -441,21 +438,21 @@ axm abi: compile.Phase;
 /// Every duplicated edge gets its own wrapper, and every filter becomes `ff`, so no later rewrite inlines a block into such a wrapper.
 /// It runs right before isel.
 ///
-axm short_circuit: compile.Phase;
+axm short_circuit: compile.Phase
 ///
 /// ### rescale
 ///
 /// Replaces a loop parameter `j` that always equals `i * c + d`, for another parameter `i`, a scale `c` of the Target, and a literal `d`, by that sum (see mim::plug::mach::Rescale).
 /// It undoes `mem.seo`'s strength reduction where `c` scales an index for free and every use of `j` is an address or a sum, so the loop carries one register less.
 ///
-axm rescale: compile.Phase;
+axm rescale: compile.Phase
 ///
 /// ### schedule
 ///
 /// Makes each continuation's `mem.M 0` chain total over the instructions of the backend, in a topological order (see mim::plug::mach::Schedule).
 /// Memory instructions are rethreaded onto the chain; all others are wrapped in `sched`.
 ///
-axm schedule: compile.Phase;
+axm schedule: compile.Phase
 ///
 /// ### close
 ///
@@ -463,7 +460,7 @@ axm schedule: compile.Phase;
 /// A branch target or a return continuation has a single predecessor and stays nested in it.
 /// The parameters of a join are sorted by register class, the `mem.M 0` first.
 ///
-axm close: compile.Phase;
+axm close: compile.Phase
 ///
 /// ### spilling
 ///
@@ -471,7 +468,7 @@ axm close: compile.Phase;
 /// It assumes the ABI at every call; `regalloc` spills with the conventions of known callees instead.
 /// `k` is the number of allocatable registers of the class by default, and `-X <backend>:k=<n>` overrides it for the general-purpose one.
 ///
-axm spilling: compile.Phase;
+axm spilling: compile.Phase
 ///
 /// ### constrain
 ///
@@ -480,7 +477,7 @@ axm spilling: compile.Phase;
 /// The fixed operands are wrapped in `in`.
 /// Likewise, a fixed result that stays live is passed on to a fresh continuation right after its instruction.
 ///
-axm constrain: compile.Phase;
+axm constrain: compile.Phase
 ///
 /// ### regalloc
 ///
@@ -491,18 +488,18 @@ axm constrain: compile.Phase;
 /// A function that is only called or jumped to gets a convention of its own, so its callers spill and color against its actual clobbers.
 /// `-X <backend>:color-dot=<file>` writes the PBQP graph of each function in Graphviz DOT format, with the chosen options highlighted.
 ///
-axm regalloc: compile.Phase;
+axm regalloc: compile.Phase
 ///
 /// ### peephole
 ///
 /// Rewrites short instruction sequences after `regalloc`, where the backend's Target allows it.
 /// A flag setter whose flags equal, for each of its readers, those of the instruction that clobbered the flags right before it goes, and its readers read the flags of that `flagged` instruction: `subq` + `cmpq` of the same operands, or `andq` + `testq` of its result.
 ///
-axm peephole: compile.Phase;
+axm peephole: compile.Phase
 ///
 /// ### live
 ///
 /// Prints the liveness of every scheduled function to stdout, or to `-X <backend>:live=<file>`: per block its parameters, the live-in and live-out values, and the maximum number of live values per register class.
 /// It is not part of the default pipeline.
 ///
-axm live: compile.Phase;
+axm live: compile.Phase
