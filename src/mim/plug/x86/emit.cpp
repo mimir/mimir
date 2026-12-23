@@ -1,10 +1,8 @@
 #include "mim/plug/x86/emit.h"
 
 #include <bit>
-#include <map>
 #include <print>
 #include <ranges>
-#include <variant>
 
 #include <mim/plugin.h>
 
@@ -54,9 +52,7 @@ using mach::Operand;
 /// Writes one function in AT&T syntax.
 class Emitter : public mach::Emitter {
 public:
-    Emitter(std::ostream& os, Emit& emit, Lam* fun)
-        : mach::Emitter(emit.target(), os, emit, fun)
-        , emit_(emit) {}
+    using mach::Emitter::Emitter;
 
 private:
     const Target& target() const { return static_cast<const Target&>(mach::Emitter::target()); }
@@ -109,7 +105,7 @@ private:
     }
     std::string addr(const Def*) const;
     /// The constant of @p words in the `.rodata` pool as a memory operand.
-    std::string pool(fe::View<u64> words) { return std::format("{}(%rip)", emit_.pool(words)); }
+    std::string pool(fe::View<u64> words) { return std::format("{}(%rip)", pool_label(words)); }
     /// The vector literal @p c in the pool.
     std::string pool(const Def* c) { return pool(mach::lit_words(c)); }
     /// A packed legacy-SSE memory operand reads 16 bytes, also for a scalar, which takes the words of its `fmov`.
@@ -214,7 +210,6 @@ private:
         return vx(vex(), w > 64 ? (aligned ? "movaps" : "movups") : w == 64 ? "movsd" : "movss");
     }
 
-    Emit& emit_;
     size_t sel_ = 0;
 };
 
@@ -229,8 +224,7 @@ void Emitter::print(const mach::Opcode& op, fe::View<Operand> list) {
 std::string Emitter::imm(const Def* lit, u64 w) const {
     auto l = *Lit::isa<u64>(lit);
     auto s = std::bit_cast<int64_t>(l << (64 - w)) >> (64 - w);
-    if (s < INT32_MIN || s > INT32_MAX)
-        lit->blame("{} backend: literal `{}` does not fit an immediate", backend(), lit).bail();
+    if (!fits_i32(s)) lit->blame("{} backend: literal `{}` does not fit an immediate", backend(), lit).bail();
     return std::format("${}", s);
 }
 
@@ -295,7 +289,7 @@ void Emitter::mov_imm(Reg dst, const Def* lit) {
         return print(opcode(Annex::Base<fmov>, "rm", w), {dst.num, pool({l, w == 64 ? 0 : l})});
     }
     // `xorl` clobbers the flags, so only use it while none are pending.
-    if (l == 0 && flags_clobbered()) return print(opcode(Annex::Base<xor_>, "rr", 32), {dst.num, dst.num, dst.num});
+    if (l == 0 && !flags_live()) return print(opcode(Annex::Base<xor_>, "rr", 32), {dst.num, dst.num, dst.num});
     // A 32-bit `mov` zero-extends, which is shorter than a 64-bit one.
     if (w < 64 || l <= UINT32_MAX) return print(opcode(Annex::Base<mov>, "ri", 32), {dst.num, std::format("${}", l)});
     auto s = std::bit_cast<int64_t>(l);
@@ -346,10 +340,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         if (rs != rd) move(Reg{rd, Target::Gpr}, Reg{rs, Target::Gpr}, 0);
     };
 
-    if (id == Annex::Base<kunpck>) {
-        auto [a, b] = x->projs<2>();
-        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(b), use_reg(a)});
-    } else if (id == Annex::Base<mask>) {
+    if (id == Annex::Base<mask>) {
         auto [p, c, ab] = x->projs<3>();
         auto [a, b]     = ab->projs<2>();
         auto dst        = def_reg(res);
@@ -360,9 +351,6 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto [a, b]  = ab->projs<2>();
         print(opcode(std::get<0>(Axm::get(f->as<App>()->arg()))->base(), "rrkz", res->type()),
               {def_reg(res), use_reg(p), use_reg(a), use_reg(b)});
-    } else if (id == Annex::Base<blendm> || id == Annex::Base<iblendm>) {
-        auto [a, b, p] = x->projs<3>();
-        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(p), use_reg(a), use_reg(b)});
     } else if (id == Annex::Base<iblendv> || id == Annex::Base<blendv>) {
         auto [a, b, p] = x->projs<3>();
         if (!vex())
@@ -449,14 +437,11 @@ void Emitter::step(const App* app) {
 
     if (auto op = Axm::isa<rm>(app)) {
         auto [_, a, p] = app->args<3>();
-        auto w         = width(a->type());
         auto dst       = def_reg(app->proj(2, 1));
         auto insn      = op->decurry()->arg()->as<App>()->axm();
-        if (insn->base() == Annex::Base<fcmp>) return ucomi(insn->sub(), w, "rm", addr(p), use_reg(a), dst);
-        auto id = insn->base();
-        if (mach::is_vinsn(insn::opcodes, id))
-            return print(opcode(id, "rm", a->type()), {dst, tied(id, a, dst), addr(p)});
-        return print(opcode(id, "rm", w), {dst, tied(id, a, dst), addr(p)});
+        auto id        = insn->base();
+        if (id == Annex::Base<fcmp>) return ucomi(insn->sub(), width(a->type()), "rm", addr(p), use_reg(a), dst);
+        return print(opcode(id, "rm", a->type()), {dst, tied(id, a, dst), addr(p)});
     }
 
     if (Axm::isa<rrm>(app)) {
@@ -485,33 +470,11 @@ void Emitter::step(const App* app) {
         return print(opcode(id, "mr", w), {addr(p), use_reg(b)});
     }
 
-    if (Axm::isa<load>(app)) {
+    if (Axm::isa<load>(app) || Axm::isa<fload>(app) || Axm::isa<vload>(app)) {
         auto [_, p] = app->args<2>();
         auto res    = app->proj(2, 1);
         // A load into a partial register would merge with its stale upper bits.
-        return print(opcode(Annex::Base<load>, "rm", width(res->type())), {def_reg(res), addr(p)});
-    }
-
-    if (Axm::isa<fload>(app)) {
-        auto [_, p] = app->args<2>();
-        auto res    = app->proj(2, 1);
-        return print(opcode(Annex::Base<fload>, "rm", res->type()), {def_reg(res), addr(p)});
-    }
-
-    if (Axm::isa<vload>(app)) {
-        auto [_, p] = app->args<2>();
-        auto res    = app->proj(2, 1);
-        return print(opcode(Annex::Base<vload>, "rm", res->type()), {def_reg(res), addr(p)});
-    }
-
-    if (Axm::isa<vstore>(app)) {
-        auto [_, p, v] = app->args<3>();
-        return print(opcode(Annex::Base<vstore>, "mr", v->type()), {addr(p), use_reg(v)});
-    }
-
-    if (Axm::isa<fstore>(app)) {
-        auto [_, p, v] = app->args<3>();
-        return print(opcode(Annex::Base<fstore>, "mr", v->type()), {addr(p), use_reg(v)});
+        return print(opcode(app->axm()->base(), "rm", res->type()), {def_reg(res), addr(p)});
     }
 
     if (Axm::isa<kfload>(app)) {
@@ -534,9 +497,10 @@ void Emitter::step(const App* app) {
     }
 
     auto [_, p, v] = app->args<3>();
+    auto id        = app->axm()->base();
     auto w         = width(v->type());
-    if (Lit::isa(v)) return print(opcode(Annex::Base<store>, "mi", w), {addr(p), imm(v, w)});
-    print(opcode(Annex::Base<store>, "mr", w), {addr(p), use_reg(v)});
+    if (id == Annex::Base<store> && Lit::isa(v)) return print(opcode(id, "mi", w), {addr(p), imm(v, w)});
+    print(opcode(id, "mr", v->type()), {addr(p), use_reg(v)});
 }
 
 void Emitter::put(Src src, const Def* type, s64 off, bool aligned, std::string_view base) {

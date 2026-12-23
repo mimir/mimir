@@ -83,8 +83,8 @@ using Stores = fe::Vector<Store>;
 /// A backend derives from it and emits its instructions, moves, branches, prologue, and epilogue.
 class Emitter {
 public:
-    Emitter(const Target& target, std::ostream& os, AsmEmit& emit, Lam* fun)
-        : target_(target)
+    Emitter(std::ostream& os, AsmEmit& emit, Lam* fun)
+        : target_(emit.target())
         , os_(os)
         , emit_(emit)
         , fun_(fun)
@@ -244,6 +244,8 @@ protected:
     Lam* fun() const { return fun_; }
     std::string label(Lam* lam) const { return std::format("{}{}", Target::local_prefix(), lam->unique_name()); }
     std::string symbol(Lam* lam) { return emit_.symbol(lam); }
+    /// The label of the constant of @p words in the pool.
+    std::string pool_label(fe::View<u64> words) { return emit_.pool(words); }
     nat_t nat(const Def* def) const {
         if (auto l = Lit::isa(def)) return *l;
         def->blame("{} backend: expected a literal, got `{}`", backend(), def).bail();
@@ -266,8 +268,8 @@ protected:
         return Src{.reg = {use_reg(def), cls}, .bits = cls == Target::Vec ? vec_width(def->type()) : 0};
     }
 
-    /// Do the flags hold no result that a later instruction may read?
-    bool flags_clobbered() const { return flags_ == nullptr; }
+    /// Do the flags hold a value that the current instruction or a later one reads?
+    bool flags_live() const { return flags_live_; }
 
     /// @name Frame
     /// The frame holds 8-byte slots upwards from an address aligned to slot_align(): spill slots, num_slots() of them
@@ -322,19 +324,6 @@ private:
     friend bool mim_mach_print_insn(Emitter&, const Def*, const Def*, const Def*);
     using SlotMoves = fe::Vector<std::pair<size_t, size_t>>;
 
-    /// @name Flags
-    ///@{
-    /// Records that the flags hold the result @p fl.
-    void set_flags(const Def* fl) { flags_ = fl; }
-    void clobber_flags() { flags_ = nullptr; }
-    /// Keeps the flags into @p block only if they live into it, as into a `mach.constrain` segment.
-    void enter(const Liveness::Block& block);
-    /// Rejects a use of the flags @p fl if something clobbered them since.
-    void use_flags(const Def* fl) const {
-        if (fl != flags_) fl->blame("{} backend: flags `{}` are clobbered before their use", backend(), fl).bail();
-    }
-    ///@}
-
     void run(bool global);
     bool print_by_kinds(const Def* res, const Def* f, const Def* x);
     /// Lays out spill slots and areas by first fit, so that values that do not interfere share slots.
@@ -342,7 +331,7 @@ private:
     /// Orders the parallel copies @p moves between slots, breaking a cycle through temp_.
     SlotMoves sequence(SlotMoves moves);
     void insn(const App*);
-    void block(Lam* lam, fe::View<const App*> insns);
+    void block(const Liveness::Block&);
 
     /// Sequentializes the register moves @p moves, after which the live-ins and parameters of @p target, if any,
     /// must be intact.
@@ -403,8 +392,8 @@ private:
     u64 widest_vec_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     Layout layout_;
-    Lam* next_        = nullptr;
-    const Def* flags_ = nullptr; ///< The result of the instruction that set the flags.
+    Lam* next_       = nullptr;
+    bool flags_live_ = false;
 };
 
 } // namespace mim::plug::mach

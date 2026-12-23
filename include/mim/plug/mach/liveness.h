@@ -158,6 +158,11 @@ public:
     const Def* rewrite(const Def*) override;
 
 protected:
+    /// The tuple of the rewritten Target::num_values() of @p def.
+    const Def* rewrite_projs(const Def* def) {
+        return world().tuple(DefVec(target().num_values(def),
+                                    [&](size_t i) { return rewrite(def->proj(target().num_values(def), i)); }));
+    }
     [[noreturn]] void unavailable(const Def* insn) const {
         insn->blame("{} backend: instruction `{}` is not available here", target().name(), insn).bail();
     }
@@ -225,6 +230,14 @@ struct Conv {
     std::array<fe::Bitset, Target::Num_Classes> clobbers;
 };
 
+/// The results of the known() function of @p live, whose Conv::results they become.
+inline ParamLocs
+conv_results(const Target& target, const Liveness& live, const DefMap<size_t>& regs, bool own_results) {
+    if (own_results) return result_locs(target, live, regs);
+    auto fun = live.blocks().front().lam;
+    return fun->ret_pi() ? res_locs(target, fun->ret_dom()) : ParamLocs();
+}
+
 /// The function that @p block calls at its end, if any.
 inline Lam* called(const Liveness::Block& block) {
     return Lam::isa_mut_returning(block.lam->body()->as<App>()->callee());
@@ -250,9 +263,9 @@ inline bool clobbered(const Target& target, const Conv* conv, Target::Class cls,
 }
 
 /// The block that a call at the end of @p block returns to, if any.
-inline const Liveness::Block* call_cont(const Liveness& live, Lam* fun, const Liveness::Block& block) {
+inline const Liveness::Block* call_cont(const Liveness& live, const Liveness::Block& block) {
+    if (!called(block)) return nullptr;
     auto term = block.lam->body()->as<App>();
-    if (term->callee() == fun->ret_var() || !called(block)) return nullptr;
     if (auto k = Lam::isa_mut_basicblock(term->arg(term->num_args(), term->num_args() - 1))) return live.block(k);
     return nullptr;
 }

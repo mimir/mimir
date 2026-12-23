@@ -4,6 +4,8 @@
 ///
 /// [TOC]
 ///
+/// Counted `for` loops with loop-carried accumulators, and affine index arithmetic.
+///
 /// ## Dependencies
 ///
 import mem;

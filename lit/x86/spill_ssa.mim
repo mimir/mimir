@@ -20,6 +20,6 @@ extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.c
 // CHECK-DAG: join (m{{[_0-9]*}}, b, a);
 // CHECK-DAG: [[S:_[0-9]+]] = mach.sched @ (I32, mach.Spill I32) (mach.spill @ I32) m a;
 // CHECK-DAG: [[R:_[0-9]+]] = mach.sched @ (mach.Spill I32, I32) (mach.reload @ I32) {{_[0-9]+}}#ff [[S]]#tt;
-// CHECK-DAG: join ([[R]]#ff, {{_[0-9]+}}#tt, [[R]]#tt);
+// CHECK-DAG: join ([[R]]#ff, {{_[0-9]+}}#tt#ff, [[R]]#tt);
 // LIVE:      fun f
 // LIVE-NOT:  max {{([4-9]|[1-9][0-9]+)}} flags

@@ -27,7 +27,7 @@ public:
 
     /// The assembler symbol of @p lam.
     static std::string symbol(Lam* lam) {
-        if (lam->is_external() || !lam->is_set()) return std::format("{}{}", Target::global_prefix(), lam->sym());
+        if (Target::is_c(lam)) return std::format("{}{}", Target::global_prefix(), lam->sym());
         return lam->unique_name();
     }
 

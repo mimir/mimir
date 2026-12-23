@@ -1,4 +1,5 @@
 add_mim_plugin(mem
+    GROUP basics
     SOURCES
         escape_analysis.cpp
         mem.cpp

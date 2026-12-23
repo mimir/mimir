@@ -16,7 +16,6 @@
 plugin core;
 plugin mem;
 plugin math;
-plugin x86;
 
 use math.ops.none;
 

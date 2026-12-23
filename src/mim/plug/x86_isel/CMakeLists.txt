@@ -1,4 +1,5 @@
 add_mim_plugin(x86_isel
+    GROUP backends
     BOOTSTRAP
     SOURCES
         x86_isel.cpp

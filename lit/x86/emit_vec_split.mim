@@ -5,11 +5,15 @@
 // RUN: %t ; test $? -eq 54
 // RUN: %t 1 ; test $? -eq 226
 // RUN: %t 1 1 ; test $? -eq 20
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 54
+// RUN: %t.ll.exe 1 ; test $? -eq 226
+// RUN: %t.ll.exe 1 1 ; test $? -eq 20
 plugin core;
 plugin mem;
 plugin math;
 plugin vec;
-plugin x86;
 
 use math.ops.none;
 

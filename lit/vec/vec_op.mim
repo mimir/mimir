@@ -33,7 +33,7 @@ extern fun war (a b: «2; Nat»): «2; Bool» =
     return c;
 
 // CHECK-DAG: define <4 x i64> @foo(
-// CHECK-DAG: add nuw nsw <4 x i64>
+// CHECK-DAG: add nsw nuw <4 x i64>
 // CHECK-DAG: define <2 x float> @bar(
 // CHECK-DAG: fmul fast <2 x float>
 // CHECK-DAG: define <2 x i1> @war(

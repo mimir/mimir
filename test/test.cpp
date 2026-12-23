@@ -33,6 +33,23 @@ TEST_CASE("World: one-tuples fold away") {
     CHECK(w.tuple({v}) == v);
 }
 
+TEST_CASE("World: tuple with Type elements") {
+    Driver driver;
+    World& w = driver.world();
+
+    auto pair = w.tuple({w.type<0>(), w.lit_nat(1)});
+    CHECK(pair->type() == w.sigma({w.type<1>(), w.type_nat()}));
+    CHECK(w.extract(pair, 2, 0) == w.type<0>());
+    CHECK(w.extract(pair, 2, 1) == w.lit_nat(1));
+
+    auto same = w.tuple({w.type<0>(), w.type<0>()});
+    CHECK(same == w.pack(2, w.type<0>()));
+    CHECK(same->type() == w.arr(2, w.type<1>()));
+
+    auto kinds = w.tuple({w.type<0>(), w.type<1>()});
+    CHECK(kinds->type() == w.sigma({w.type<1>(), w.type<2>()}));
+}
+
 TEST_CASE("World: dependent extract") {
     Driver driver;
     World& w = driver.world();
@@ -42,6 +59,31 @@ TEST_CASE("World: dependent extract") {
     sig->set(1, sig->var(2, 0));
     auto a = w.axm(sig);
     CHECK(a->proj(2, 1)->type() == a->proj(2, 0_u64)); // type_of(a#1_2) == a#0_1
+}
+
+TEST_CASE("World: ext of a dependent Arr") {
+    Driver driver;
+    World& w = driver.world();
+
+    auto n   = w.axm(w.type_nat());
+    auto arr = w.mut_arr(w.type()); // arr = «i: n; Idx (s#i)»
+    arr->set_shape(n);
+    arr->set_body(w.type_idx(w.extract(w.axm(w.arr(n, w.type_nat())), arr->var())));
+    auto top = w.top(arr);
+    CHECK(top->type() == arr);
+    CHECK(top->is_closed());
+}
+
+TEST_CASE("World: ext of a dependent Sigma") {
+    Driver driver;
+    World& w = driver.world();
+
+    auto sig = w.mut_sigma(w.type(), 2); // sig = [n: Nat, Idx n]
+    sig->set(0, w.type_nat());
+    sig->set(1, w.type_idx(sig->var(2, 0)));
+    auto top = w.top(sig);
+    CHECK(top->type() == sig);
+    CHECK(top->proj(2, 1) == w.top(w.type_idx(w.top(w.type_nat()))));
 }
 
 /// `[n: Nat, s: «n; Nat», is: «j: n; Idx (s#j)»]`.

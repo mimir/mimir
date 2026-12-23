@@ -1,6 +1,7 @@
 #pragma once
 
 #include <mim/lam.h>
+#include <mim/world.h>
 
 #include "mim/plug/vec/autogen.h"
 
@@ -12,5 +13,13 @@ inline const Def* shape(Axm::IsA<mzip, App> zip) { return zip->decurry()->decurr
 inline u64 num_vecs(Axm::IsA<mzip, App> zip) { return Lit::as<u64>(shape(zip)->proj(2, 0)); }
 /// The function that the `vec.mzip` @p zip applies per lane.
 inline const Def* fn(Axm::IsA<mzip, App> zip) { return zip->decurry()->decurry()->arg(); }
+/// The @p n lanes of the `vec.mzip` @p zip, each computed on its own.
+inline const Def* unroll(Axm::IsA<mzip, App> zip, u64 n) {
+    auto& w   = zip->world();
+    auto vecs = zip->arg()->projs(num_vecs(zip));
+    return w.tuple(DefVec(size_t(n), [&](size_t i) {
+        return w.app(fn(zip), DefVec(vecs.size(), [&](size_t j) { return vecs[j]->proj(n, i); }));
+    }));
+}
 
 } // namespace mim::plug::vec

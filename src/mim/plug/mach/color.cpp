@@ -15,10 +15,12 @@ namespace {
 
 using Rep = pbqp::Cost::Rep;
 
+// The most that a value pays for the bytes of Target::extra_size, one each.
+constexpr Rep Max_Size = 7;
 // A callee-saved register costs a save and a restore once per function, so a value only pays a tie-breaker.
-constexpr pbqp::Cost Callee_Saved = 1;
+constexpr pbqp::Cost Callee_Saved = Max_Size + 1;
 // Copies cost Target::copy_cost times this, so that Callee_Saved stays below the cheapest one.
-constexpr Rep Unit = 2;
+constexpr Rep Unit = 2 * (Max_Size + 1);
 // Each loop level multiplies how often a copy runs; the cap keeps sums of costs below Cost::inf.
 constexpr Rep Loop_Weight    = 8;
 constexpr uint32_t Max_Depth = 4;
@@ -60,7 +62,7 @@ Lam* prune(const Target& target, Lam* fun, const Liveness& live) {
     auto dead = DefSet();
     for (bool todo = true; todo;) {
         todo = false;
-        for (const auto& block : live.blocks()) {
+        for (const auto& block : live.blocks() | std::views::reverse) {
             for (auto insn : block.insns | std::views::reverse) {
                 if (dead.contains(insn) || !target.is_removable(insn)) continue;
                 auto ds = live.defs(insn);
@@ -110,6 +112,7 @@ public:
                 live_, block, [&](const Def* v) { return ids_.contains(v); },
                 [&](const Def* a, const Def* b) { link(a, b, interfere_); });
         constraints();
+        sizes();
         copies();
         solve();
     }
@@ -119,6 +122,7 @@ public:
 private:
     void nodes();
     void constraints();
+    void sizes();
     void copies();
     void solve();
 
@@ -229,6 +233,29 @@ void Colorer::constraints() {
     }
 }
 
+void Colorer::sizes() {
+    if (cls_ != Liveness::Gpr) return;
+    auto sizes = fe::Vector<Rep>(values_.size() * n_, 0);
+    for (const auto& block : live_.blocks()) {
+        for (auto insn : block.insns) {
+            auto defs = live_.defs(insn);
+            auto tied = target_.constraint(insn).tied.has_value();
+            for (size_t r = 0; r != n_; ++r) {
+                auto size = Rep(target_.extra_size(insn, defs, r));
+                if (size == 0) continue;
+                auto add = [&](const Def* v) {
+                    if (auto id = fe::lookup(ids_, target_.strip(v))) sizes[*id * n_ + r] += size;
+                };
+                std::ranges::for_each(live_.uses(insn), add);
+                if (!tied) std::ranges::for_each(defs, add);
+            }
+        }
+    }
+    for (size_t i = 0; i != values_.size(); ++i)
+        for (size_t r = 0; r != n_; ++r)
+            costs_[i][r] += std::min(sizes[i * n_ + r], Max_Size);
+}
+
 void Colorer::copies() {
     auto args = [&](const Def* arg, size_t n, size_t num, const Conv* conv, Rep freq) {
         auto locs = arg_locs(target_, arg, n, num, conv ? &conv->params : nullptr);
@@ -254,7 +281,7 @@ void Colorer::copies() {
         } else if (auto f = Lam::isa_mut_returning(callee)) {
             auto conv = fe::lookup(convs_, f);
             args(term->arg(), term->num_args(), term->num_args() - 1, conv, freq);
-            if (auto k = call_cont(live_, fun_, block)) {
+            if (auto k = call_cont(live_, block)) {
                 for (auto v : k->live_in)
                     if (auto cs = costs(v))
                         for (size_t r = 0; r != n_; ++r)
@@ -308,6 +335,7 @@ public:
         , cls_(cls) {}
 
     void run();
+    void flags();
 
 private:
     bool is_value(const Def* v) const { return mach::is_value(v, cls_, target_); }
@@ -389,11 +417,39 @@ void Checker::run() {
                 if (regs_[a] == regs_[b])
                     fail(block.lam, std::format("`{}` and `{}` interfere but share a register", a, b));
             });
-        if (auto k = call_cont(live_, fun_, block))
+        if (auto k = call_cont(live_, block))
             for (auto v : k->live_in)
                 if (auto r = reg(v);
                     r && clobbered(target_, callee_conv(convs_, block), cls_, *r, target_.value_bits(v)))
                     fail(block.lam, std::format("`{}` lives across a call in a clobbered register", v));
+    }
+}
+
+void Checker::flags() {
+    for (const auto& block : live_.blocks()) {
+        interferences(
+            live_, block, [&](const Def* v) { return is_value(v); },
+            [&](const Def* a, const Def* b) {
+                fail(block.lam, std::format("`{}` and `{}` interfere but share the flags", a, b));
+            });
+        auto alive = DefSet();
+        auto gen   = [&](const auto& values) {
+            for (auto v : values)
+                if (is_value(v)) alive.emplace(v);
+        };
+        gen(block.live_out);
+        gen(block.term_uses);
+        for (size_t i = block.insns.size(); i-- != 0;) {
+            for (auto d : block.defs[i])
+                alive.erase(d);
+            if (!alive.empty() && target_.constraint(block.insns[i]).clobbers_flags)
+                fail(block.insns[i],
+                     std::format("`{}` lives across a clobber of the flags", live_.sorted(alive).front()));
+            gen(block.uses[i]);
+        }
+        if (auto k = call_cont(live_, block); k && clobbered(target_, callee_conv(convs_, block), cls_, 0))
+            for (auto v : k->live_in)
+                if (is_value(v)) fail(block.lam, std::format("`{}` lives across a call that clobbers the flags", v));
     }
 }
 
@@ -403,9 +459,7 @@ Conv convention(const Target& target,
                 const LamMap<Conv>& convs,
                 const DefMap<size_t>& regs,
                 bool own_results) {
-    auto results = own_results   ? result_locs(target, live, regs)
-                 : fun->ret_pi() ? res_locs(target, fun->ret_dom())
-                                 : ParamLocs();
+    auto results = conv_results(target, live, regs, own_results);
     auto res     = Conv{.params = param_locs(target, live, regs), .results = std::move(results), .clobbers = {}};
     auto& cl     = res.clobbers;
     auto classes = {Liveness::Gpr, Liveness::Vec};
@@ -463,6 +517,7 @@ Lam* color_fun(const Target& t,
     live = Liveness(t, fun);
     for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask})
         if (t.num_regs(cls) != 0) Checker(t, fun, live, convs, cls).run();
+    if (t.num_regs(Liveness::Flags) == 1) Checker(t, fun, live, convs, Liveness::Flags).flags();
     return fun;
 }
 

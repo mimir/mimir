@@ -234,6 +234,13 @@ std::optional<fe::Vector<u64>> Legalize::pchunks(const Def* type) {
     return res;
 }
 
+/// The bit @p j of the integer @p x as a `Bool`.
+static const Def* bit(const Def* x, u64 j) {
+    auto& w      = x->world();
+    auto shifted = j == 0 ? x : w.call(core::shr::l, Defs{x, w.lit(x->type(), j)});
+    return w.call(core::conv::u, core::Mode::none, w.lit_nat(2), shifted);
+}
+
 const Def* Legalize::chunk(const Def* v, u64 n, fe::View<u64> cs, size_t c, u64 first) {
     if (Lit::isa(v->type()->arity()) != n) return v->proj(cs.size(), c);
     if (cs[c] == 1) return v->proj(n, first);
@@ -242,10 +249,7 @@ const Def* Legalize::chunk(const Def* v, u64 n, fe::View<u64> cs, size_t c, u64 
 
 const Def* Legalize::bool_of(const Def* chunk, u64 j) {
     if (!isa_pred(chunk->type())) return chunk;
-    auto& w      = new_world();
-    auto b       = w.call<pbits>(chunk);
-    auto shifted = j == 0 ? b : w.call(core::shr::l, Defs{b, w.lit(b->type(), j)});
-    return w.call(core::conv::u, core::Mode::none, w.lit_nat(2), shifted);
+    return bit(new_world().call<pbits>(chunk), j);
 }
 
 DefVec Legalize::bools(const Def* p) {
@@ -454,9 +458,8 @@ const Def* Legalize::mulrem(const App* mr) {
     a            = rem(a);
     const Def* r = w.lit_i64(0);
     for (int k = 63; k >= 0; --k) {
-        r        = add(r, r);
-        auto bit = w.call(core::conv::u, core::Mode::none, w.lit_nat(2), w.call(core::shr::l, Defs{b, w.lit_i64(k)}));
-        r        = w.select(bit, add(r, a), r);
+        r = add(r, r);
+        r = w.select(bit(b, k), add(r, a), r);
     }
     return res(r);
 }
@@ -577,12 +580,11 @@ const Def* Legalize::select_tree(DefVec level, const Def* i) {
     auto& w = new_world();
     auto j  = core::zext(w, index(i));
     for (u64 b = 0; level.size() > 1; ++b) {
-        auto shifted = b == 0 ? j : w.call(core::shr::l, Defs{j, w.lit_i64(b)});
-        auto bit     = w.call(core::conv::u, core::Mode::none, w.lit_nat(2), shifted);
+        auto cond = bit(j, b);
         // An index beyond the array is undefined, so a missing partner is the leaf itself.
         level = DefVec((level.size() + 1) / 2, [&](size_t k) {
             auto x = level[2 * k];
-            return 2 * k + 1 < level.size() ? w.extract(w.tuple({x, level[2 * k + 1]}), bit) : x;
+            return 2 * k + 1 < level.size() ? w.extract(w.tuple({x, level[2 * k + 1]}), cond) : x;
         });
     }
     return level[0];
@@ -888,10 +890,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
     if (auto un = Axm::isa<vec::unbits>(app))
         if (auto n = Lit::isa<u64>(un->decurry()->decurry()->arg())) {
             auto x = rewrite(un->arg());
-            return w.tuple(DefVec(*n, [&](size_t j) {
-                auto shifted = j == 0 ? x : w.call(core::shr::l, Defs{x, w.lit(x->type(), j)});
-                return w.call(core::conv::u, core::Mode::none, w.lit_nat(2), shifted);
-            }));
+            return w.tuple(DefVec(*n, [&](size_t j) { return bit(x, j); }));
         }
 
     // An `or` or `and` of lanes of a predicate tests its bits, as `vec.scan` unrolls into.
@@ -947,7 +946,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         if (auto p = predicate(zip)) return p;
         if (auto sat = Axm::isa<core::sat, 1>(vec::fn(zip))) {
             auto sign = Lit::expect<bool>(sat->as<App>()->decurry()->arg(), "a `core.sat` signedness");
-            if (auto lb = isa_ilane(mach::lane(app->type())); lb && !target_->has_sat(sat.id(), sign, *lb)) {
+            if (auto lb = isa_ilane(mach::lane(app->type())); lb && !target_->has_sat(sat.id(), *lb)) {
                 auto [x, y] = zip->arg()->projs<2>();
                 return rewrite(desat(app, sat.id(), sign, x, y));
             }
@@ -957,13 +956,8 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         auto ni = vec::num_vecs(zip);
         auto vt = mach::lane(app->type()) == old_world().type_bool() ? zip->arg()->proj(ni, 0)->type() : app->type();
         if (auto n = Lit::isa<u64>(app->type()->arity());
-            n && !chunks(vt) && !target_->is_vec(vt) && (isa_ilane(mach::lane(vt)) || is_flanes(vt))) {
-            auto& o = old_world();
-            auto f  = zip->decurry()->decurry()->arg();
-            return rewrite(o.tuple(DefVec(*n, [&](size_t j) {
-                return o.app(f, o.tuple(DefVec(ni, [&](size_t i) { return zip->arg()->proj(ni, i)->proj(*n, j); })));
-            })));
-        }
+            n && !chunks(vt) && !target_->is_vec(vt) && (isa_ilane(mach::lane(vt)) || is_flanes(vt)))
+            return rewrite(vec::unroll(zip, *n));
         auto f    = rewrite(zip->decurry()->decurry()->arg());
         auto vecs = rewrite(zip->arg());
         if (auto cs = chunks(app->type())) {

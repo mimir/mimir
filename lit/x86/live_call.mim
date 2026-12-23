@@ -17,5 +17,5 @@ extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.c
 
 // `b` survives the call in the nested return continuation, and `div` yields two values.
 // CHECK:      fun f
-// CHECK-NEXT: f: params {a{{[_0-9]*}}, b{{[_0-9]*}}} in {} out {b{{[_0-9]*}}} max 2 fpr 0 flags 0
+// CHECK-NEXT: f: params {a{{[_0-9]*}}, b{{[_0-9]*}}} in {} out {b{{[_0-9]*}}} max 2 fpr 0 flags 1
 // CHECK-NEXT: k{{[_0-9]*}}: params {x{{[_0-9]*}}} in {b{{[_0-9]*}}} out {} max 2 fpr 0 flags 0

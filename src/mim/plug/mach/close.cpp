@@ -22,9 +22,8 @@ const Def* part(const Def* var, const Def* arg, const Def* e) {
 /// Rewrites each block into its closed version if it has one, else its fresh version.
 class Closer : public BlockRewriter {
 public:
-    Closer(const Liveness& live, Lam* fun, const LamMap<DefVec>& sigs, const LamMap<Lam*>& lams)
+    Closer(const Liveness& live, const LamMap<DefVec>& sigs, const LamMap<Lam*>& lams)
         : BlockRewriter(live)
-        , fun_(fun)
         , sigs_(sigs)
         , lams_(lams) {}
 
@@ -47,7 +46,6 @@ private:
         return fresh(lam);
     }
 
-    Lam* fun_;
     const LamMap<DefVec>& sigs_;
     const LamMap<Lam*>& lams_;
     DefSet owned_;
@@ -77,7 +75,7 @@ void Closer::tree(Lam* old_lam) {
     owned_.insert(b->insns.begin(), b->insns.end());
     auto nested = fe::Vector<Lam*>();
     closed(old_lam)->set(world().lit_ff(), jump(old_lam->body()->as<App>(), nested));
-    if (auto k = call_cont(live(), fun_, *b)) nested.emplace_back(k->lam);
+    if (auto k = call_cont(live(), *b)) nested.emplace_back(k->lam);
     for (auto bb : nested)
         if (lams_.contains(bb))
             forward(bb);
@@ -135,7 +133,7 @@ Lam* Close::visit(Lam* fun) {
 
     auto nested = LamSet();
     for (const auto& b : blocks) {
-        if (auto k = call_cont(live, fun, b); k && !nested.emplace(k->lam).second)
+        if (auto k = call_cont(live, b); k && !nested.emplace(k->lam).second)
             k->lam->blame("{} backend: return continuation `{}` of several calls", t.name(), k->lam).bail();
         if (auto dispatch = Dispatch(b.lam->body())) {
             // mem.sink_args and mem.add_mem leave nothing but the memory.
@@ -157,7 +155,7 @@ Lam* Close::visit(Lam* fun) {
     // A value lives across a call only up to the return continuation, which forwards it to a closed block.
     auto forwards = fe::Vector<Lam*>();
     for (const auto& b : blocks)
-        if (auto k = call_cont(live, fun, b); k && !k->live_in.empty()) {
+        if (auto k = call_cont(live, b); k && !k->live_in.empty()) {
             lifted[k->lam] = &k->live_in;
             forwards.emplace_back(k->lam);
         }
@@ -174,8 +172,7 @@ Lam* Close::visit(Lam* fun) {
         auto vs = fe::lookup(lifted, b.lam);
         if (!vs) continue;
         auto lam    = b.lam;
-        auto n      = lam->num_vars();
-        auto params = DefVec(n, [&](size_t i) { return lam->var(n, i); });
+        auto params = lam->vars();
         auto parts  = DefVec();
         for (auto x : params)
             Prod::flatten(parts, x, [&](const Def* d) { return t.num_values(d) > 1; });
@@ -199,7 +196,7 @@ Lam* Close::visit(Lam* fun) {
         lams[lam] = new_lam;
     }
 
-    auto closer = Closer(live, fun, sigs, lams);
+    auto closer = Closer(live, sigs, lams);
     for (const auto& b : blocks)
         if (!lams.contains(b.lam)) closer.renew(b.lam);
     for (auto k : forwards)

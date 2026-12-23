@@ -670,11 +670,13 @@ rule bsext64 (x: Bool): core.conv.s 0 i64 x => x86.sub (x86.mov 0I64, mach.zext 
 ///
 /// Each family takes the predicate and its condition code.
 /// `test a, a` sets the flags as `cmp a, 0` does, in one byte less; `icmps` puts it first to win the tie.
+/// `icmp_sub` reads the flags of a `sub` of the same operands and wins the tie with `icmp` for registers; `mach.schedule` shares them with the `sub` that the program computes in the block of the reader, if any, and places a `cmp` otherwise.
 ///
 let ICmp = {s: Nat} → «2; Idx s» → Bool;
 rule icmp  (p: ICmp, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b)              => c (x86.cmp (a, b));
 rule icmp0 (p: ICmp, c: mach.Flags → Bool) (s: Nat, a: Idx s):   p (a, core.idx 0 s 0) => c (x86.test (a, a));
-lam icmp2 (p: ICmp, c: mach.Flags → Bool) = (icmp0 (p, c), icmp (p, c));
+rule icmp_sub (p: ICmp, c: mach.Flags → Bool) {s: Nat} (a b: Idx s): p (a, b) => c ((mach.flagged (x86.sub @s) (a, b))#1_2);
+lam icmp2 (p: ICmp, c: mach.Flags → Bool) = (icmp0 (p, c), icmp_sub (p, c), icmp (p, c));
 ///
 /// ### Selects
 ///
@@ -785,13 +787,13 @@ rule vfieee754_512 (n: Nat) (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2
     let t = (s, mach.view T (x86.fmul @n @pe (s, mach.view T (x86.fmul @n @pe (a, b)))))#mul;
     let m = mach.view T (mn @n @pe (a, b));
     let tie = x86.kand (mach.view K (x86.kcmp (s, a, 0I8)), mach.view K (x86.kcmp (s, b, 0I8)));
-    let r = mach.view T (x86.blendm (m, t, tie));
+    let r = mach.view T (x86.blendm (tie, m, t));
     let un_a = mach.view K (x86.kcmp (a, a, 3I8));
     let un_b = mach.view K (x86.kcmp (b, b, 3I8));
     let un   = mach.view K (x86.kcmp (a, b, 3I8));
-    let rp   = mach.view T (x86.blendm (r, s, un));
-    let rn   = mach.view T (x86.blendm (r, a, un_b));
-    let rn   = mach.view T (x86.blendm (rn, b, un_a));
+    let rp   = mach.view T (x86.blendm (un, r, s));
+    let rn   = mach.view T (x86.blendm (un_b, r, a));
+    let rn   = mach.view T (x86.blendm (un_a, rn, b));
     (rn, rp)#prop;
 rule vfieee754_avx (n: Nat) (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
     vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (not512 (n, pe), core.bit2.and 0 (simd (n, pe), mach.has_vec 256)) =>
@@ -831,7 +833,7 @@ rule vfextrema_512 (n: Nat) (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat
     let K = mach.Pred 1 n;
     let un = mach.view K (x86.kcmp (a, a, 3I8));
     let m = mach.view T (mn @n @pe (b, a));
-    mach.view T (x86.blendm (m, b, un));
+    mach.view T (x86.blendm (un, m, b));
 rule vfextrema_avx (n: Nat) (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
     vec.mzip (op k @pe) mask (a, b) when core.bit2.and 0 (not512 (n, pe), core.bit2.and 0 (simd (n, pe), mach.has_vec 256)) =>
     let T = «n; math.F pe»;
@@ -994,7 +996,7 @@ rule kfswap (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, mask: «n
 rule kplogic (n: Nat) (op: BOp2, insn: KInsn2) (k: Nat, a b: K n): mach.pmap (op k @2) (a, b) => insn (a, b);
 rule kpbits   (n: Nat) (p: K n): mach.pbits p => x86.kmovr p;
 rule kpunbits (n: Nat) (x: Idx (mach.pbsize n)): mach.punbits 1 n x => x86.kmovk n x;
-rule kselect (n: Nat) {pe: «2; Nat»} (x y: «n; math.F pe», p: K n): mach.pselect (p, x, y) when simd (n, pe) => x86.blendm (x, y, p);
+rule kselect (n: Nat) {pe: «2; Nat»} (x y: «n; math.F pe», p: K n): mach.pselect (p, x, y) when simd (n, pe) => x86.blendm (p, x, y);
 rule kmask (n: Nat) (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», p: K n, c a b: «n; math.F pe»):
     mach.pselect (p, c, vec.mzip (op k @pe) mask (a, b)) when simd (n, pe) => x86.mask insn (p, mach.view «x86.vec (n, pe); math.F (mach.fpe pe)» c, (a, b));
 rule kmaskz (n: Nat) (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», p: K n, a b: «n; math.F pe»):
@@ -1007,7 +1009,7 @@ rule kstore (n: Nat) {pe: «2; Nat»} (m: mem.M 0, a: I64, p: K n, x: «n; math.
     let (mm, v) = mach.load «n; math.F pe» (m, a); mach.store (mm, a, mach.pselect (p, v, x)) when simd (n, pe) => x86.kfstore (m, addr a, p, x);
 rule kwidlo  (p: K 16):     mach.pwiden 1 8 0 p     => mach.view (K 8) p;
 rule kwidhi  (p: K 16):     mach.pwiden 1 8 1 p     => mach.view (K 8) (x86.kshr (p, 8I8));
-rule knarrow (a b: K 8):    mach.pnarrow 1 2 (a, b) => x86.kunpck (a, b);
+rule knarrow (a b: K 8):    mach.pnarrow 1 2 (a, b) => x86.kunpck (b, a);
 lam kfcmps (n: Nat) = (
     kfcmp n (math.cmp.e,   0I8), kfcmp n (math.cmp.l,   1I8), kfcmp n (math.cmp.le,  2I8), kfcmp n (math.cmp.u,  3I8),
     kfcmp n (math.cmp.une, 4I8), kfcmp n (math.cmp.uge, 5I8), kfcmp n (math.cmp.ug,  6I8), kfcmp n (math.cmp.o,  7I8),
@@ -1262,7 +1264,7 @@ anx let ipredicates = (
 ///
 let KIInsn = {n s: Nat} → [«n; Idx s», «n; Idx s», I8] → mach.Pred 1 (x86.ivec (n, s));
 rule kicmp (n: Nat) (op: ICmp, insn: KIInsn, c: I8) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip 1 (op @s) mask (a, b) when isimd (n, s) => insn (a, b, c);
-rule kiselect (n: Nat) {s: Nat} (x y: «n; Idx s», p: K n): mach.pselect (p, x, y) when isimd (n, s) => x86.iblendm (x, y, p);
+rule kiselect (n: Nat) {s: Nat} (x y: «n; Idx s», p: K n): mach.pselect (p, x, y) when isimd (n, s) => x86.iblendm (p, x, y);
 lam kicmps (n: Nat) = (
     kicmp n (core.icmp.e,  x86.kicmp,  0I8), kicmp n (core.icmp.ne,  x86.kicmp,  4I8),
     kicmp n (core.icmp.sl, x86.kicmp,  1I8), kicmp n (core.icmp.sle, x86.kicmp,  2I8),

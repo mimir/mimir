@@ -6,7 +6,7 @@ This tour walks through Mim's syntax, MimIR's plugin architecture, then three Mi
 These are compiled by the `mim` [CLI](@ref cli) and the graphs shown are generated automatically from the source via `mim --output-dot`.
 
 1. A classic [**SSA**](https://en.wikipedia.org/wiki/Static_single-assignment_form) computation — a counting loop — written in [**continuation-passing style (CPS)**](https://en.wikipedia.org/wiki/Continuation-passing_style).
-2. A switch to **direct style** that adds [**higher-order functions**](https://en.wikipedia.org/wiki/Higher-order_function) and [**parametric polymorphism**](https://en.wikipedia.org/wiki/Parametric_polymorphism).
+2. A switch to **direct style** that adds [**higher-order functions**](https://en.wikipedia.org/wiki/Higher-order_function) and [**parametric polymorphism**](https://en.wikipedia.org/wiki/Parametric_polymorphism) — a program that neither LLVM nor MLIR can represent directly.
 3. A demonstration of MimIR's defining trait: **types are ordinary values**, computed in the same graph as terms — the basis for [**dependent types**](https://en.wikipedia.org/wiki/Dependent_type).
 
 Under the hood, MimIR is not a list of instructions but a **graph**.
@@ -175,11 +175,12 @@ This is the graph MimIR builds for `count`:
 @image html count.svg "The MimIR graph of `count` (type edges elided)"
 @image html count-dark.svg "The MimIR graph of `count` (type edges elided)"
 
+\anchor mimir_reading_graphs
 @note **Reading the graphs.**
 Each box is a [`Def`](@ref mim::Def) — one node of the program graph — labelled with its kind.
 Boxes with a solid **title bar** are _mutable_ binders (functions and other recursive nodes); rounded boxes are _immutable_, [hash-consed](https://en.wikipedia.org/wiki/Hash_consing) expressions.
 The bottom row of a box holds one slot per operand: an edge leaves a `•` slot for its operand, whereas a literal or axiom is printed right into its slot.
-A dotted edge leads from a variable back to its binder.
+A dotted edge leads from a variable back to its binder, and a dashed edge, shown only where a caption says so, leads to a type.
 The dashed frames group the nodes by binder; they are not part of the graph, see @ref mimir_scopeless.
 
 @note `extern` marks `count` as a root of the program graph.
@@ -264,6 +265,10 @@ The `@(core.pe.is_closed n)` filter is a [**partial-evaluation**](https://en.wik
 
 \include "iter.mim"
 
+You **cannot** represent this program directly in [LLVM](https://en.wikipedia.org/wiki/LLVM) or [MLIR](<https://en.wikipedia.org/wiki/MLIR_(software)>): `iter` is polymorphic over `T` _and_ takes a first-class function as an argument, neither of which those IRs model natively.
+Getting there requires _at least partially lowering_ the program first — [closure conversion](<https://en.wikipedia.org/wiki/Closure_(computer_programming)>) for the higher-order arguments, [type erasure](https://en.wikipedia.org/wiki/Type_erasure) or monomorphization for the polymorphism, and so on.
+MimIR represents it as written — and, as the rest of this section shows, even evaluates it at compile time.
+
 The rest of the file puts `iter` to work, building a small tower of arithmetic purely by [**partial application**](https://en.wikipedia.org/wiki/Partial_application):
 
 - `succ` adds one;
@@ -292,10 +297,6 @@ The graph MimIR keeps is therefore just `iter` itself:
 The two branches `alt` and `cons` are **floating functions**: MimIR references them as ordinary nodes selected by `cond` instead of nesting them inside `iter`, and the recursive call simply points straight back at the `iter` node.
 They are drawn inside `iter`'s frames only because they use `iter`'s variables `n`, `x`, and `f`; the frames come from the [nesting tree](@ref mimir_scopeless), not from the IR.
 This is MimIR's sea-of-nodes representation in action — the same machinery that expressed the counting loop above, now carrying a higher-order, polymorphic, direct-style function.
-
-You **cannot** represent this program directly in [LLVM](https://en.wikipedia.org/wiki/LLVM) or [MLIR](<https://en.wikipedia.org/wiki/MLIR_(software)>): `iter` is polymorphic over `T` _and_ takes a first-class function as an argument, neither of which those IRs model natively.
-Getting there requires _at least partially lowering_ the program first — [closure conversion](<https://en.wikipedia.org/wiki/Closure_(computer_programming)>) for the higher-order arguments, [type erasure](https://en.wikipedia.org/wiki/Type_erasure) or monomorphization for the polymorphism, and so on.
-MimIR represents — and here even partially evaluates — it as written.
 
 @note Unlike `count`, `iter` is a `lam` in **direct style**: it returns a `T` directly instead of threading a return continuation.
 The same graph substrate represents both styles uniformly.

@@ -4,6 +4,8 @@
 ///
 /// [TOC]
 ///
+/// Conversion between direct style and continuation-passing style.
+///
 /// This plugin has two jobs:
 ///
 /// 1. Convert direct-style calls (and the functions they call) to CPS.

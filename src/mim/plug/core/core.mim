@@ -4,6 +4,8 @@
 ///
 /// [TOC]
 ///
+/// The basic types and operations every other plugin builds on: natural numbers, fixed-width integers, conversions, and the memory and pointer types.
+///
 /// ## Dependencies
 ///
 import compile;

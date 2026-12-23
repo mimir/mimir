@@ -2,7 +2,6 @@
 
 #include <print>
 #include <ranges>
-#include <variant>
 
 #include <mim/plugin.h>
 
@@ -37,9 +36,7 @@ char wide(Target::Class cls) { return cls == Target::Vec ? 'd' : 'x'; }
 /// Writes one function in AArch64 syntax.
 class Emitter : public mach::Emitter {
 public:
-    Emitter(std::ostream& os, Emit& emit, Lam* fun)
-        : mach::Emitter(emit.target(), os, emit, fun)
-        , emit_(emit) {}
+    using mach::Emitter::Emitter;
 
 private:
     /// The frame address @p off bytes above `sp`.
@@ -70,6 +67,8 @@ private:
 
     /// The register of the operand @p def; a literal goes into @p scratch.
     size_t operand(const Def* def, size_t scratch);
+    /// The register of the operand @p b after @p a, whose literal took `x17`.
+    size_t second(const Def* a, const Def* b) { return operand(b, Lit::isa(a) ? Scratch : Scratch2); }
     size_t lit_reg(const Def* lit, size_t i) final { return operand(lit, i == 0 ? Scratch2 : Scratch); }
     void insn(const Def* res, const Def* f, const Def* x);
     void fmov_imm(size_t dst, const Def* lit);
@@ -137,8 +136,6 @@ private:
     void prologue(std::ostream& os) final;
     void leave() final;
     std::string_view function_type() const final { return "%function"; }
-
-    Emit& emit_;
 };
 
 std::string Emitter::imm_text(std::string_view kind, u64 n) const {
@@ -197,7 +194,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto l      = Lit::isa<u64>(b);
         if (!l || *l >= w) {
             auto ra = operand(a, Scratch2);
-            return print(opcode(id, "rr", w), {def_reg(res), ra, operand(b, Lit::isa(a) ? Scratch : Scratch2)});
+            return print(opcode(id, "rr", w), {def_reg(res), ra, second(a, b)});
         }
         auto n   = *l;
         auto rw  = w <= 32 ? u64(32) : u64(64);
@@ -212,8 +209,7 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
     } else if (id == Annex::Base<mul> || id == Annex::Base<umull> || id == Annex::Base<smull>) {
         auto [a, b] = x->projs<2>();
         auto ra     = operand(a, Scratch2);
-        print(opcode(id, "rr", width(res->type())),
-              {def_reg(res), ra, operand(b, Lit::isa(a) ? Scratch : Scratch2), Zr});
+        print(opcode(id, "rr", width(res->type())), {def_reg(res), ra, second(a, b), Zr});
     } else if (id == Annex::Base<shl> || id == Annex::Base<shr> || id == Annex::Base<sar>) {
         shift();
     } else if (id == Annex::Base<sext>) {
@@ -238,37 +234,20 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         auto w      = width(a->type());
         auto ra     = operand(a, Scratch2);
         if (auto l = Lit::isa<u64>(b); l && *l < Imm12) return print(opcode(id, "ri", w), {Zr, ra, imm(*l)});
-        print(opcode(id, "rr", w), {Zr, ra, operand(b, Lit::isa(a) ? Scratch : Scratch2)});
+        print(opcode(id, "rr", w), {Zr, ra, second(a, b)});
     } else if (id == Annex::Base<cc>) {
         // `cset` is `csinc` of the zero register under the negated condition.
         print(opcode(id, "rr", 8), {def_reg(res), Zr, Zr, Imm{u64(axm->sub() ^ 1)}});
-    } else if (id == Annex::Base<csel>) {
-        auto [_, a, b] = x->projs<3>();
-        auto ra        = operand(a, Scratch2);
-        auto rb        = operand(b, Lit::isa(a) ? Scratch : Scratch2);
-        print(opcode(id, "rr", width(res->type())), {def_reg(res), rb, ra, Imm{axm->sub()}});
     } else if (id == Annex::Base<cneg>) {
         // `cneg` is `csneg` of the operand twice under the negated condition.
         auto rx = operand(x->proj(2, 1), Scratch2);
         print(opcode(id, "rr", width(res->type())), {def_reg(res), rx, rx, Imm{u64(axm->sub() ^ 1)}});
-    } else if (id == Annex::Base<vins>) {
-        auto [v, y, i] = x->projs<3>();
-        auto dst       = def_reg(res);
-        assert(use_reg(v) == dst);
-        print(opcode(id, "rix", res->type()), {dst, use_reg(v), imm(u64(nat(i))), operand(y, Scratch2)});
-    } else if (id == Annex::Base<pandn>) {
-        // `bic` clears the bits of its second operand.
-        auto [a, b] = x->projs<2>();
-        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(b), use_reg(a)});
     } else if (id == Annex::Base<vicmp>) {
         auto [a, b] = x->projs<2>();
         print(opcode(id, vicmp_form(axm->sub()), a->type()), {def_reg(res), use_reg(a), use_reg(b)});
     } else if (id == Annex::Base<vfcmp>) {
         auto [a, b] = x->projs<2>();
         print(opcode(id, vfcmp_form(axm->sub()), a->type()), {def_reg(res), use_reg(a), use_reg(b)});
-    } else if (id == Annex::Base<fmadd>) {
-        auto [c, a, b] = x->projs<3>();
-        print(opcode(id, "rr", res->type()), {def_reg(res), use_reg(a), use_reg(b), use_reg(c)});
     } else if (id == Annex::Base<arm::pbits>) {
         pbits(def_reg(res), use_reg(x), x->type());
     } else if (id == Annex::Base<arm::pfrombits>) {
@@ -277,9 +256,6 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         print(opcode(id, Lit::as(f->as<App>()->arg()) ? "rh" : "rl", res->type()), {def_reg(res), use_reg(x), imm(0)});
     } else if (id == Annex::Base<fmov>) {
         mov_imm(Reg{def_reg(res), Target::Vec}, x);
-    } else if (id == Annex::Base<fcsel>) {
-        auto [_, a, b] = x->projs<3>();
-        print(opcode(id, "rr", width(res->type())), {def_reg(res), use_reg(b), use_reg(a), Imm{axm->sub()}});
     } else if (!print_insn(res, f, x)) {
         f->blame("{} backend: cannot emit `{}`", backend(), axm).bail();
     }
@@ -369,7 +345,7 @@ void Emitter::vconst(size_t dst, const Def* lit) {
 }
 
 void Emitter::ldr_pool(size_t dst, fe::View<u64> words) {
-    auto l = emit_.pool(words);
+    auto l = pool_label(words);
     if (Target::is_elf()) {
         line("adrp x{}, {}", Scratch2, l);
         return line("ldr q{}, [x{}, :lo12:{}]", dst, Scratch2, l);

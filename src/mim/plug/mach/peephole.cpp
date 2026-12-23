@@ -18,9 +18,10 @@ void Peephole::fuse(const Liveness& live) {
         const auto& block   = blocks[b];
         const App* producer = nullptr;
         for (auto insn : block.insns) {
-            auto sched  = Axm::isa<mach::sched>(insn) != nullptr;
-            auto flags  = sched ? insn->proj(2, 1) : nullptr;
-            auto setter = flags && target_.cls(flags) == Target::Flags;
+            auto sched   = Axm::isa<mach::sched>(insn) != nullptr;
+            auto flagged = sched && Target::is_flagged(insn);
+            auto flags   = sched ? Target::sched_flags(insn) : nullptr;
+            auto setter  = !flagged && flags && target_.cls(flags) == Target::Flags;
 
             if (setter && producer) {
                 auto reader = [&](size_t rb, size_t ri) -> const Def* {
@@ -45,8 +46,10 @@ void Peephole::fuse(const Liveness& live) {
 
             if (setter)
                 producer = nullptr;
+            else if (flagged)
+                producer = Target::sched_res(insn)->num_projs() == 1 ? insn : nullptr;
             else if (target_.constraint(insn).clobbers_flags)
-                producer = sched && flags->num_projs() == 1 ? insn : nullptr;
+                producer = nullptr;
         }
     }
 
@@ -60,10 +63,7 @@ void Peephole::fuse(const Liveness& live) {
         });
     };
     for (auto [setter, producer] : pairs)
-        if (read(producer->proj(2, 1))) {
-            setter2producer_[setter] = producer;
-            producers_.emplace(producer);
-        }
+        if (read(Target::sched_res(producer))) setter2producer_[setter] = producer;
 }
 
 const Def* Peephole::origin(const Liveness& live, const Def* def) const {
@@ -91,25 +91,9 @@ DefVec Peephole::origins(const Liveness& live, const App* insn) const {
     return res;
 }
 
-const App* Peephole::flagged(const App* producer) {
-    if (auto res = fe::lookup(flagged_, producer)) return res;
-    auto& w                   = new_world();
-    auto f                    = rewrite(Target::sched_insn(producer));
-    auto m                    = rewrite(target_.prev_mem(producer));
-    auto x                    = rewrite(producer->arg());
-    return flagged_[producer] = w.call<mach::sched>(w.call<mach::flagged>(f), m, x)->as<App>();
-}
-
 const Def* Peephole::rewrite_imm_App(const App* app) {
-    auto& w = new_world();
-    if (producers_.contains(app)) {
-        auto res = flagged(app);
-        return w.tuple({res->proj(2, 0), Target::sched_res(res)});
-    }
-    if (auto producer = fe::lookup(setter2producer_, app)) {
-        auto m = rewrite(target_.prev_mem(app));
-        return w.tuple({m, Target::sched_flags(flagged(producer))});
-    }
+    if (auto producer = fe::lookup(setter2producer_, app))
+        return new_world().tuple({rewrite(target_.prev_mem(app)), rewrite(Target::sched_flags(producer))});
     return RWPhase::rewrite_imm_App(app);
 }
 

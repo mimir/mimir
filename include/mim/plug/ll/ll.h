@@ -19,6 +19,7 @@
 #include <mim/schedule.h>
 
 #include <mim/plug/clos/clos.h>
+#include <mim/plug/core/core.h>
 #include <mim/plug/math/math.h>
 #include <mim/plug/mem/mem.h>
 #include <mim/plug/vec/vec.h>
@@ -173,23 +174,32 @@ public:
 
     void rt_mode(Rt rt) { rt_ = rt; }
 
-    /// The operating system whose conventions the output follows.
-    enum class Os {
-        posix,   ///< Linux, macOS, and the other POSIX systems.
-        windows, ///< Windows with the Microsoft C runtime.
+    /// The C ABI that the output follows, which includes the C runtime's `_setjmp`.
+    enum class Abi {
+        none,     ///< Passes aggregates as LLVM does, which is no C ABI; `_setjmp` is the one of native_abi().
+        sysv,     ///< x86-64 but Windows.
+        aapcs64,  ///< AArch64 but Windows.
+        win64,    ///< x86-64 Windows.
+        winarm64, ///< AArch64 Windows.
     };
 
-    /// The system `mim` runs on: Windows if built for it, POSIX otherwise.
-    static constexpr Os native_os() {
-#ifdef _WIN32
-        return Os::windows;
+    /// The ABI of the machine `mim` was built for.
+    static constexpr Abi native_abi() {
+#if defined(__aarch64__) || defined(_M_ARM64)
+        return native_windows() ? Abi::winarm64 : Abi::aapcs64;
+#elif defined(__x86_64__) || defined(_M_X64)
+        return native_windows() ? Abi::win64 : Abi::sysv;
 #else
-        return Os::posix;
+        return Abi::none;
 #endif
     }
 
-    void os(Os os) { os_ = os; }
-    Os os() const { return os_; }
+    void abi(Abi abi) { abi_ = abi; }
+
+    /// Does the output use the Microsoft C runtime?
+    bool is_windows() const {
+        return abi_ == Abi::none ? native_windows() : abi_ == Abi::win64 || abi_ == Abi::winarm64;
+    }
 
     /// Locates the runtime module `rt/<filename>` (produced by `add_mim_runtime`) in the driver's
     /// search paths, reads it, and stores it for `Rt::embed` splicing.
@@ -239,6 +249,44 @@ protected:
 
     std::string id(const Def*, bool force_bb = false) const;
 
+    /// Is @p lam an LLVM function and not a basic block of one?
+    static bool is_fun(Lam* lam) { return Pi::isa_cn(lam->type()) && (lam->ret_pi() || lam->is_closed()); }
+    /// @p def as a basic block.
+    static Lam* isa_bb(const Def* def) {
+        auto lam = def->isa_mut<Lam>();
+        return lam && !is_fun(lam) ? lam : nullptr;
+    }
+    /// Drops the return continuation - if any - from the @p defs that belong to the domain of @p pi.
+    static fe::View<const Def*> params(const Pi* pi, const DefVec& defs) {
+        return defs.view().rsubspan(pi->ret_pi() ? 1 : 0);
+    }
+
+    /// The `T` of an `ll.ByRef T` that a continuation of type @p pi takes as its only value besides memory, or
+    /// `nullptr`.
+    static const Def* isa_sret(const Pi* pi) {
+        for (auto dom : pi->doms())
+            if (auto ref = Axm::isa<ByRef>(dom)) return ref->arg();
+        return nullptr;
+    }
+    /// The `T` of an `ll.ByVal T` or `ll.ByRef T`, whose values a function passes by pointer, or `nullptr`.
+    static const Def* isa_indirect(const Def* type) {
+        if (auto val = Axm::isa<ByVal>(type)) return val->arg();
+        if (auto ref = Axm::isa<ByRef>(type)) return ref->arg();
+        return nullptr;
+    }
+    /// The LLVM parameter that passes a value of @p type.
+    std::string convert_param(const Def* type) {
+        auto t = convert(type);
+        if (Axm::isa<ByVal>(type)) return std::format("{}* byval({}) align 8", t, t);
+        return Axm::isa<ByRef>(type) ? t + "*" : t;
+    }
+    /// The LLVM parameter for the hidden pointer to a result of @p type.
+    std::string convert_sret(const Def* type) {
+        auto t = convert(type, false);
+        auto a = Lit::expect<u64>(core::op(core::trait::align, type), "a statically-aligned aggregate");
+        return std::format("{}* sret({}) align {}", t, t, a);
+    }
+
     /// Converts @p type to its LLVM representation as a value (@p simd) or in memory (`!simd`).
     /// Only values use LLVM vectors; memory keeps the plain array layout C expects.
     virtual std::string convert(const Def* type, bool simd = true) {
@@ -253,25 +301,26 @@ protected:
     /// Whether @p type's value representation contains an LLVM vector and hence differs from its memory one.
     bool has_vec(const Def* type) const;
 
-    /// Registers @p arg as an incoming phi value for @p phi in @p callee, coming from predecessor @p pred.
-    void emit_phi(Lam* callee, const Def* phi, std::string arg, Lam* pred) {
+    /// Registers @p arg as an incoming phi value for @p phi in @p callee, coming from the block @p pred.
+    void emit_phi(Lam* callee, const Def* phi, std::string arg, std::string_view pred) {
         // Inserting here would invalidate the `BB&` our caller holds.
         auto i = lam2bb_.find(callee);
         if (i == lam2bb_.end())
             callee->blame(MIM_LL_BE "`{}` jumps to `{}`, which is not a basic block of `{}`", pred, callee, root())
                 .bail();
-        i->second.phis[phi].emplace_back(std::move(arg), id(pred, true));
+        i->second.phis[phi].emplace_back(std::move(arg), pred);
         locals_[phi] = id(phi);
     }
 
     /// Wires all non-`mem.M` arguments of @p app into @p callee's phis, coming from predecessor @p pred.
     void emit_phi_args(Lam* callee, const App* app, Lam* pred) {
-        size_t n = callee->num_tvars();
+        size_t n   = callee->num_tvars();
+        auto label = id(pred, true);
         for (size_t i = 0; i != n; ++i)
             if (auto arg = emit_unsafe(app->arg(n, i)); !arg.empty()) {
                 auto phi = callee->var(n, i);
                 if (Axm::isa<mem::M>(phi->type())) continue;
-                emit_phi(callee, phi, std::move(arg), pred);
+                emit_phi(callee, phi, std::move(arg), label);
             }
     }
 
@@ -308,17 +357,28 @@ protected:
 
     bool simd_    = true;
     Rt rt_        = Rt::embed;
-    Os os_        = native_os();
+    Abi abi_      = native_abi();
     bool rt_used_ = false;
     std::string rt_file_;
     std::string rt_module_;
 
 private:
+    static constexpr bool native_windows() {
+#ifdef _WIN32
+        return true;
+#else
+        return false;
+#endif
+    }
+
     // Real implementations; defined in ll.cpp and exported via the `mim_ll_*` shims above.
     std::string convert_impl(const Def*, bool simd);
     void finalize_impl();
     void emit_epilogue_impl(Lam*);
     std::string emit_bb_impl(BB&, const Def*);
+
+    /// Calls @p callee with the arguments of @p app at the end of the block @p label and goes on at its continuation.
+    void emit_call(BB&, std::string_view label, const Def* callee, const App* app);
 
     // Case groups of emit_bb_impl, split so one recursion level only pays the frame of the group it hits.
     MIM_NOINLINE std::string emit_lit(const Def*);
@@ -340,14 +400,9 @@ private:
     MIM_NOINLINE std::optional<std::string> emit_math(BB&, std::string_view name, const Def*);
     MIM_NOINLINE std::optional<std::string> emit_vec(BB&, std::string_view name, const Def*);
 
-    /// The core.sat @p id, signed if @p sign, of @p a and @p b of the (vector) type @p t.
-    std::string emit_sat(BB&,
-                         std::string_view name,
-                         core::sat id,
-                         bool sign,
-                         std::string_view t,
-                         std::string_view a,
-                         std::string_view b);
+    /// The operation @p f of the @p n operands @p arg, scalars or LLVM vectors, with a result of type @p dst.
+    MIM_NOINLINE std::string
+    emit_elementwise(BB&, std::string_view name, const Def* f, const Def* arg, size_t n, const Def* dst);
     /// An `extractelement`/`insertelement` lane index; LLVM wants a plain `i32`, not the `Idx` carrier.
     std::string emit_simd_index(BB&, std::string_view name, const Def* index);
     /// Converts the value @p v of @p type into its value (@p simd) or memory (`!simd`) representation.
@@ -370,13 +425,16 @@ inline Emitter::Rt arg_rt(fe::View<std::string> args) {
     return arg_value(args, "rt") == "extern" ? Emitter::Rt::ext : Emitter::Rt::embed;
 }
 
-/// Parses `-X <backend>:os=windows|posix|native`; `native`, the system `mim` runs on, is the default.
-inline Emitter::Os arg_os(std::string_view backend, fe::View<std::string> args) {
-    auto os = arg_value(args, "os");
-    if (!os || os == "native") return Emitter::native_os();
-    if (os == "windows") return Emitter::Os::windows;
-    if (os == "posix") return Emitter::Os::posix;
-    fe::throwf("{}: unknown os `{}`; `-X {}:os=` takes windows, posix, native", backend, *os, backend);
+/// Parses `-X ll:abi=sysv|aapcs64|win64|winarm64|none|native`; Emitter::native_abi is the default.
+inline Emitter::Abi arg_abi(fe::View<std::string> args) {
+    auto abi = arg_value(args, "abi");
+    if (!abi || abi == "native") return Emitter::native_abi();
+    if (abi == "sysv") return Emitter::Abi::sysv;
+    if (abi == "aapcs64") return Emitter::Abi::aapcs64;
+    if (abi == "win64") return Emitter::Abi::win64;
+    if (abi == "winarm64") return Emitter::Abi::winarm64;
+    if (abi == "none") return Emitter::Abi::none;
+    fe::throwf("ll: unknown abi `{}`; `-X ll:abi=` takes sysv, aapcs64, win64, winarm64, none, native", *abi);
 }
 
 /*
@@ -429,9 +487,9 @@ inline const Def* Emitter::find_common_simd_src(const App* app) const {
 
 inline std::string Emitter::id(const Def* def, bool force_bb /*= false*/) const {
     if (auto lam = def->isa_mut<Lam>(); lam && !force_bb) {
-        if (lam->type()->ret_pi()) {
-            if (lam->is_external() || !lam->is_set())
-                return std::string("@") + lam->sym().str(); // TODO or use is_internal or sth like that?
+        if (is_fun(lam)) {
+            if (lam->is_external() || !lam->is_set()) // TODO or use is_internal or sth like that?
+                return std::string("@") + lam->sym().str();
             return std::string("@") + lam->unique_name();
         }
     }
@@ -440,6 +498,7 @@ inline std::string Emitter::id(const Def* def, bool force_bb /*= false*/) const 
 }
 
 inline std::string Emitter::convert_ret_pi(const Pi* pi) {
+    if (!pi || isa_sret(pi)) return "void";
     auto dom = mem::strip_mem_ty(pi->dom());
     if (dom == world().sigma()) return "void";
     return convert(dom);
@@ -504,8 +563,7 @@ inline void Emitter::visit(const Nest& nest) {
         lam2bb_.try_emplace(lam, BB());
     auto old_size = lam2bb_.size();
 
-    if (!root()->ret_var())
-        root()->blame(MIM_LL_BE "top-level function is not a continuation with a return continuation").bail();
+    if (!Lam::isa_cn(root())) root()->blame(MIM_LL_BE "top-level function is not a continuation").bail();
 
     prepare();
 
@@ -550,34 +608,35 @@ inline bool Emitter::load_rt_module(std::string_view filename) {
 
 inline void Emitter::emit_imported(Lam* lam) {
     // TODO merge with declare method
-    std::print(func_decls_, "declare {} {}(", convert_ret_pi(lam->type()->ret_pi()), id(lam));
-
+    auto ret  = lam->ret_pi();
     auto doms = lam->doms();
-    for (auto sep = ""; auto dom : doms.view().rsubspan(1)) {
-        if (Axm::isa<mem::M>(dom)) continue;
-        std::print(func_decls_, "{}{}", sep, convert(dom));
-        sep = ", ";
-    }
-
-    std::println(func_decls_, ")");
+    auto ps   = fe::Vector<std::string>();
+    if (auto sret = ret ? isa_sret(ret) : nullptr) ps.emplace_back(convert_sret(sret));
+    for (auto dom : params(lam->type(), doms))
+        if (!Axm::isa<mem::M>(dom)) ps.emplace_back(convert_param(dom));
+    std::println(func_decls_, "declare {} {}({})", convert_ret_pi(ret), id(lam), fe::Join(ps));
 }
 
 inline std::string Emitter::prepare() {
     auto internal = root()->is_external() ? "" : "internal ";
-    auto ret_t    = convert_ret_pi(root()->type()->ret_pi());
-    std::print(func_impls_, "define {}{} {}(", internal, ret_t, id(root()));
-
-    auto vars = root()->vars();
-    for (auto sep = ""; auto var : vars.view().rsubspan(1)) {
+    auto ret      = root()->ret_pi();
+    auto vars     = root()->vars();
+    auto ps       = fe::Vector<std::string>();
+    if (auto sret = ret ? isa_sret(ret) : nullptr) ps.emplace_back(convert_sret(sret) + " %sret");
+    for (auto var : params(root()->type(), vars)) {
         if (Axm::isa<mem::M>(var->type())) continue;
         if (auto sigma = var->type()->isa<Sigma>(); sigma && sigma->num_ops() == 0) continue;
         auto name    = id(var);
         locals_[var] = name;
-        std::print(func_impls_, "{}{} {}", sep, convert(var->type()), name);
-        sep = ", ";
+        if (isa_indirect(var->type())) {
+            auto t = convert(var->type());
+            lam2bb_[root()].assign(name, "load {}, {}* {}.ptr", t, t, name);
+            name += ".ptr";
+        }
+        ps.emplace_back(convert_param(var->type()) + " " + name);
     }
 
-    std::println(func_impls_, ") {{");
+    std::println(func_impls_, "define {}{} {}({}) {{", internal, convert_ret_pi(ret), id(root()), fe::Join(ps));
     return root()->unique_name();
 }
 

@@ -329,10 +329,6 @@ void Emitter::copy(Lam* target, const Def* arg) {
     parallel(std::move(moves), target);
 }
 
-void Emitter::enter(const Liveness::Block& block) {
-    if (flags_ && !block.live_in.contains(flags_)) flags_ = nullptr;
-}
-
 void Emitter::jump(Lam* target) {
     target = forward(target);
     if (target != next_) jmp(label(target));
@@ -361,7 +357,6 @@ void Emitter::call(Lam* callee, const Def* arg) {
     pass(arg, n - 1, conv, out_res_, k);
     if (!conv) to_abi(widest_vec(arg->type()));
     call_insn(symbol(callee));
-    clobber_flags();
 
     if (!k) {
         for (size_t i = 0; i != out_res_; ++i)
@@ -409,31 +404,39 @@ void Emitter::insn(const App* app) {
         return store_slot(source(x), x->type(), {FrameLoc::In, Lit::as<size_t>(app->decurry()->arg())});
     }
 
-    auto c = target_.constraint(app);
-    for (auto op : c.ops)
-        if (target_.cls(op) == Target::Flags) use_flags(op);
-    if (c.clobbers_flags) clobber_flags();
     step(app);
-    if (Axm::isa<sched>(app)) {
-        auto res = Target::sched_flags(app);
-        if (target_.cls(res) == Target::Flags) set_flags(res);
-    }
 }
 
-void Emitter::block(Lam* lam, fe::View<const App*> insns) {
+void Emitter::block(const Liveness::Block& b) {
+    auto lam    = b.lam;
     auto term   = lam->body()->as<App>();
     auto arg    = term->arg();
     auto callee = term->callee();
     auto f      = Lam::isa_mut_returning(callee);
     out_res_    = f ? res_slots(target_, f) : 0;
-    for (auto app : insns)
-        insn(app);
 
-    // Flags that the target does not take are dead, so a copy may clobber them.
-    if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_->block(bb))
-        enter(*live_->block(bb));
-    else if (!target_.isa_cond(callee))
-        clobber_flags();
+    auto is_flags = [&](const Def* v) { return target_.cls(v) == Target::Flags; };
+    auto n        = b.insns.size();
+    auto live     = std::vector<bool>(n + 1);
+    auto alive    = DefSet();
+    for (auto v : b.live_out)
+        if (is_flags(v)) alive.emplace(v);
+    for (auto v : b.term_uses)
+        if (is_flags(v)) alive.emplace(v);
+    live[n] = !alive.empty();
+    for (size_t i = n; i-- != 0;) {
+        live[i] = !alive.empty();
+        for (auto d : b.defs[i])
+            alive.erase(d);
+        for (auto u : b.uses[i])
+            if (is_flags(u)) alive.emplace(u), live[i] = true;
+    }
+    for (size_t i = 0; i != n; ++i) {
+        flags_live_ = live[i];
+        insn(b.insns[i]);
+    }
+    flags_live_ = live[n];
+
     if (callee == ret_) {
         auto moves = Moves();
         // A `mach.put_res` has stored each result on the stack already.
@@ -458,7 +461,6 @@ void Emitter::block(Lam* lam, fe::View<const App*> insns) {
         auto flip  = forward(t) == next_ ? forward(e) != next_ : forward(e) != next_ && depth(e) > depth(t);
         auto taken = label(forward(flip ? e : t));
         if (auto cond = target_.isa_cond(callee)) {
-            use_flags(cond->arg());
             auto cc = cond->axm()->sub();
             branch_cc(flip ? target_.negate_cc(cc) : cc, taken);
         } else if (Lit::isa(c)) {
@@ -469,12 +471,10 @@ void Emitter::block(Lam* lam, fe::View<const App*> insns) {
         jump(flip ? t : e);
     } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_->block(bb)) {
         copy(bb, arg);
-        if (auto to = forward(bb); to != next_ && layout_.dup.contains(to)) {
-            enter(*live_->block(to));
-            block(to, live_->block(to)->insns);
-        } else {
+        if (auto to = forward(bb); to != next_ && layout_.dup.contains(to))
+            block(*live_->block(to));
+        else
             jump(bb);
-        }
     } else if (bb) {
         // Another function or a bodyless one; this function's frame is dead from here on.
         auto conv = params(bb);
@@ -527,9 +527,7 @@ void Emitter::run(bool global) {
     auto moves = Moves();
     if (emit_.known().contains(fun_)) {
         emit_.params()[fun_]  = param_locs(target_, live, regs_);
-        emit_.results()[fun_] = emit_.own_results().contains(fun_) ? result_locs(target_, live, regs_)
-                              : fun_->ret_pi()                     ? res_locs(target_, fun_->ret_dom())
-                                                                   : ParamLocs();
+        emit_.results()[fun_] = conv_results(target_, live, regs_, emit_.own_results().contains(fun_));
     }
     locs_ = arg_locs(target_, fun_->var(), n, num_params(fun_), params(fun_));
     for (size_t i = 0; i != locs_.size(); ++i) {
@@ -587,6 +585,7 @@ void Emitter::run(bool global) {
 
     layout_ = layout(live, skip);
 
+    flags_live_ = false;
     parallel(std::move(moves));
     // The argument registers are free once their parameters are in place.
     for (auto [dst, type, i] : stack_args_)
@@ -601,8 +600,7 @@ void Emitter::run(bool global) {
             if (b->node->loop_depth() > order[i - 1]->node->loop_depth()) line(".p2align 4");
             label_here(label(b->lam));
         }
-        enter(*b);
-        block(b->lam, b->insns);
+        block(*b);
     }
 
     auto sym = symbol(fun_);

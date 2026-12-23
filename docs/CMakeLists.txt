@@ -61,6 +61,45 @@ foreach(graph IN LISTS MIM_DOC_EXAMPLES)
     endforeach()
 endforeach()
 
+# Backend output shown in the docs; generated, so it cannot drift from the compiler.
+set(DOC_EXCERPTS "")
+function(add_doc_excerpt name example mode)
+    set(out "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+    if(MIM_NATIVE_BACKENDS)
+        add_custom_command(
+            OUTPUT ${out}
+            COMMAND mim -p opt lit/docs/${example}.mim ${ARGN}
+            COMMAND ${CMAKE_COMMAND} -DFILE=${out} -DMODE=${mode} -P ${CMAKE_CURRENT_SOURCE_DIR}/excerpt.cmake
+            DEPENDS mim mim_all_plugins "${LIT_DOCS}/${example}.mim" excerpt.cmake
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+            COMMENT "Generating ${name} for the docs"
+        )
+    else()
+        file(WRITE ${out} "# This build has no native backends.\n")
+    endif()
+    set(DOC_EXCERPTS ${DOC_EXCERPTS} ${out} PARENT_SCOPE)
+endfunction()
+
+# The doc examples as shown, without lit's RUN lines; EXAMPLE_PATH has these instead of lit/docs.
+foreach(example IN ITEMS ${MIM_DOC_EXAMPLES} backend)
+    set(out "${CMAKE_CURRENT_BINARY_DIR}/${example}.mim")
+    add_custom_command(
+        OUTPUT ${out}
+        COMMAND ${CMAKE_COMMAND} -E copy "${LIT_DOCS}/${example}.mim" ${out}
+        COMMAND ${CMAKE_COMMAND} -DFILE=${out} -DMODE=run -P ${CMAKE_CURRENT_SOURCE_DIR}/excerpt.cmake
+        DEPENDS "${LIT_DOCS}/${example}.mim" excerpt.cmake
+        COMMENT "Staging the ${example} example for the docs"
+    )
+    list(APPEND DOC_EXCERPTS ${out})
+endforeach()
+
+set(EXCERPT_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+add_doc_excerpt(sq-x86.s      sq      asm    -p x86 -X x86:o=${EXCERPT_DIR}/sq-x86.s)
+add_doc_excerpt(sq-arm.s      sq      asm    -p arm -X arm:o=${EXCERPT_DIR}/sq-arm.s)
+add_doc_excerpt(backend-x86.s backend asm    -p x86 -X x86:o=${EXCERPT_DIR}/backend-x86.s)
+add_doc_excerpt(backend-arm.s backend asm    -p arm -X arm:o=${EXCERPT_DIR}/backend-arm.s)
+add_doc_excerpt(backend-x86.mim backend extern -p x86 -X x86:o=${EXCERPT_DIR}/backend-x86.tmp.s -o ${EXCERPT_DIR}/backend-x86.mim)
+
 add_custom_command(
     OUTPUT ${XDOT_HELP}
     COMMAND gdb --silent -x docs/generate_xdot_help.gdb > ${XDOT_HELP}
@@ -70,6 +109,52 @@ add_custom_command(
 )
 
 configure_file("${PROJECT_SOURCE_DIR}/assets/logo.svg" "${MIM_LOGO}" COPYONLY)
+
+set(PLUGIN_OVERVIEW "${CMAKE_CURRENT_BINARY_DIR}/plugin-overview.md")
+set(PLUGIN_GROUP_TITLES
+    basics=Basics
+    domains=Domains
+    "lowering=Pipeline and Lowering"
+    backends=Backends
+    examples=Examples
+    extra=Other
+)
+set(PLUGIN_OVERVIEW_ARGS "")
+set(PLUGIN_MIMS "")
+set(SORTED_PLUGINS ${MIM_PLUGIN_LIST})
+list(SORT SORTED_PLUGINS)
+set(MIM_PLUGIN_LAYOUT "<tab type=\"user\" url=\"@ref plugin_overview\" title=\"Overview\"/>")
+foreach(entry IN LISTS PLUGIN_GROUP_TITLES)
+    string(REPLACE "=" ";" entry "${entry}")
+    list(GET entry 0 group)
+    list(GET entry 1 title)
+    set(tabs "")
+    foreach(PLUGIN IN LISTS SORTED_PLUGINS)
+        if(NOT MIM_PLUGIN_GROUP_${PLUGIN} STREQUAL group)
+            continue()
+        endif()
+        set(bootstrap 0)
+        set(mark "")
+        if(PLUGIN IN_LIST MIM_BOOTSTRAP_PLUGIN_LIST)
+            set(bootstrap 1)
+            set(mark " 🔨")
+        endif()
+        string(APPEND tabs "<tab type=\"user\" url=\"@ref ${PLUGIN}\" title=\"${PLUGIN}${mark}\"/>")
+        list(APPEND PLUGIN_OVERVIEW_ARGS "${PLUGIN}:${group}:${bootstrap}:${MIM_PLUGIN_MIM_${PLUGIN}}")
+        list(APPEND PLUGIN_MIMS "${MIM_PLUGIN_MIM_${PLUGIN}}")
+    endforeach()
+    if(tabs)
+        string(APPEND MIM_PLUGIN_LAYOUT "<tab type=\"usergroup\" title=\"${title}\">${tabs}</tab>")
+    endif()
+endforeach()
+
+add_custom_command(
+    OUTPUT ${PLUGIN_OVERVIEW}
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/plugin_overview.py ${PLUGIN_OVERVIEW} ${PLUGIN_GROUP_TITLES} -- ${PLUGIN_OVERVIEW_ARGS}
+    DEPENDS plugin_overview.py ${PLUGIN_MIMS}
+    COMMENT "Generating the plugin overview"
+    VERBATIM
+)
 
 # FE's theme and the doxygen-awesome-css it pulls in; both manuals wear the same colors.
 set(DOXY_STYLESHEETS
@@ -83,6 +168,7 @@ set(DOXY_STYLESHEETS
     "${CMAKE_CURRENT_SOURCE_DIR}/dotgraph.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/fences.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/button.css"
+    "${CMAKE_CURRENT_SOURCE_DIR}/landing.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/code.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/ebnf.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/mim.css"
@@ -95,6 +181,7 @@ set(DOXY_ASSETS
     "${CMAKE_CURRENT_SOURCE_DIR}/code.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/ebnf.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/llvm.js"
+    "${CMAKE_CURRENT_SOURCE_DIR}/asm.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/share-link.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/mim.js"
     "${PROJECT_SOURCE_DIR}/assets/logo-1280x640.png"
@@ -115,10 +202,11 @@ set(DOXY_EXTRA_FILES
     rewriting.md
     phases.md
     backend.md
-    README.md
+    glossary.md
+    index.md
 )
 list(TRANSFORM DOXY_EXTRA_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
-list(APPEND DOXY_EXTRA_FILES "${TUTORIAL_MD}")
+list(APPEND DOXY_EXTRA_FILES "${TUTORIAL_MD}" "${PLUGIN_OVERVIEW}")
 
 # Doxyfile.in wants space-separated lists.
 string(REPLACE ";" " " DOXY_EXTRA_FILES_CONFIG "${DOXY_EXTRA_FILES}")
@@ -137,6 +225,7 @@ add_custom_command(
         ${CLI_HELP}
         ${XDOT_HELP}
         ${DOC_GRAPH_SVGS}
+        ${DOC_EXCERPTS}
         ${DOXY_EXTRA_FILES}
         ${DOXY_STYLESHEETS}
         ${DOXY_ASSETS}

@@ -13,6 +13,8 @@
 - `lit.cfg.py` names the operating-system feature after Python's `sys.platform`: `system-linux`, `system-darwin`, `system-win32` (not `system-windows`).
 - lit's internal shell knows neither `$?` nor `VAR=value`, so don't add more RUN lines that need the external one.
 - The `ll` backend cannot emit runtime-size packs: leave `-p ll` off such tests.
+- A test that also runs `-p opt -p ll` must not load `x86` or `arm` itself, as `opt` then emits for that target and `-X ll:o=%t.ll` stays unwritten.
+  Outputs in `build/lit/out` outlive a run and hide such a bug locally; remove the directory to test as CI does.
 - Backend-independent runs are guarded by `%if native %{ … %}` with `-p %native -X %native:o=%t.s`; `native` / `%native` select `x86` or `arm` from the host (`lit/lit.cfg.py`).
   `--param qemu=arm` (opt-in) makes them `arm` on any host: it rewrites `clang %t.s … -o %t.native` into a static cross link against `lit/qemu_rt.c` and `%t.native` into a run under `qemu-aarch64`, so keep those spellings; a leg that needs libm is `%if native-libm`.
   Keep `-p %native -X %native:o=` adjacent, since `--param x86_k=<n>`/`arm_k=<n>` (`scripts/mach_ksweep.sh`) hooks into that spelling on the matching host; `lit/x86/` uses the same pattern with the literal `x86` and `// REQUIRES: x86_64-linux`.

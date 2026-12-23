@@ -235,13 +235,6 @@ private:
         marks_[u64(nodes_[id].val)] = want;
         return id;
     }
-    /// The register operand @p op, which may also be an immediate of type `rules::literal_of(want)`.
-    u32 widened(const Def* op, Want want) {
-        auto id = node(op);
-        if (nodes_[id].kind != Kind::Hole) op->blame("{}: `{}` must be a meta variable", gen_.isel(), op).bail();
-        marks_[u64(nodes_[id].val)] = want;
-        return id;
-    }
 
     size_t num_metas() const { return metas_.size(); }
     /// The meta variable @p def is, under its markers and a view, which reads its register.
@@ -311,13 +304,13 @@ Ty Table::type(const Rule* rule) const {
     auto rhs = rule->rhs();
     if (auto t = rhs->isa<Tuple>(); t && t->num_ops() == 2 && core::isa_mem(t->op(0))) rhs = t->op(1);
     if (isa_marker(gen_.annexes().zx, rhs)) return Ty::Zx;
-    auto type = rule->rhs()->type();
-    if (type->num_projs() == 2 && Axm::isa<core::M>(type->proj(2, 0))) type = type->proj(2, 1);
-    return nonterminal(rule, type);
+    return nonterminal(rule, Gen::value(rule->rhs()->type()));
 }
 
 u32 Table::cost(const Def* def, size_t arch, const DefSet& imms, DefSet& done) const {
     if (def->isa_mut() || !done.emplace(def).second) return 0;
+    if (auto fl = Target::isa_flagged(def))
+        return cost(def->world().app(fl->callee()->as<App>()->arg(), fl->arg()), arch, imms, done);
     u32 n = 0;
     if (auto [axm, curry, _] = Axm::get(def); axm && curry == 0 && axm->plugin() == gen_.backend_id()) {
         auto insn = def->as<App>();
@@ -650,10 +643,10 @@ u32 Table::node_(const Def* def) {
 
     const auto& a = gen_.annexes();
     if (auto addr = isa_marker(a.addr, def)) return marked(addr->arg(), Want::Addr);
-    if (auto ri = isa_marker(a.reg_imm, def)) return widened(ri->arg(), Want::RegImm);
-    if (auto rs = isa_marker(a.reg_sh, def)) return widened(rs->arg(), Want::RegSh);
+    if (auto ri = isa_marker(a.reg_imm, def)) return marked(ri->arg(), Want::RegImm);
+    if (auto rs = isa_marker(a.reg_sh, def)) return marked(rs->arg(), Want::RegSh);
     if (auto l2 = isa_marker(a.log2, def)) return marked(l2->arg(), Want::Log2);
-    if (auto rm = isa_marker(a.reg_mask, def)) return widened(rm->arg(), Want::RegMask);
+    if (auto rm = isa_marker(a.reg_mask, def)) return marked(rm->arg(), Want::RegMask);
     if (auto scaled = isa_marker(a.scaled, def)) return marked(scaled->arg(), Want::Scaled);
     if (auto zx = isa_marker(a.zx, def))
         return meta_ids_.contains(zx->arg()) ? marked(zx->arg(), Want::Zx) : node(zx->arg());
@@ -892,19 +885,16 @@ void Code::match(u32 n, const std::string& e, bool spine) {
         }
         case Kind::Extract: {
             auto tuple = x.ops[0];
+            auto ex    = fresh('d');
+            line("auto {} = {}->isa<Extract>();", ex, e);
+            line("if (!{}) return false;", ex);
             if (!inner(tuple)) {
-                auto ex = fresh('d');
-                line("auto {} = {}->isa<Extract>();", ex, e);
-                line("if (!{}) return false;", ex);
                 auto [t, i] = std::pair(fresh('d'), fresh('d'));
                 line("auto [{}, {}] = mim::plug::mach::unfuse({});", t, i, ex);
                 match(x.ops[0], t);
                 match(x.ops[1], i);
                 return;
             }
-            auto ex = fresh('d');
-            line("auto {} = {}->isa<Extract>();", ex, e);
-            line("if (!{}) return false;", ex);
             ref(tuple, ex, u64(x.val) & Mem ? Ref::Mem : Ref::Value);
             match_inner(tuple, ex + "->tuple()");
             match(x.ops[1], ex + "->index()");
@@ -1478,12 +1468,6 @@ FactTables read_facts(Gen& gen) {
     return res;
 }
 
-/// The space-separated words of @p list.
-auto words(std::string_view list) {
-    return list | std::views::split(' ') | std::views::filter([](auto w) { return !w.empty(); })
-         | std::views::transform([](auto w) { return std::string_view(w); });
-}
-
 /// The `+`-separated opcodes of @p names.
 auto parts(std::string_view names) {
     return names | std::views::split('+') | std::views::transform([](auto w) { return std::string_view(w); });
@@ -1521,6 +1505,9 @@ void derive(const Gen& gen, FactTables& t) {
         // `read_facts` sorts the rows by base, so one instruction's rows are contiguous.
         auto rows = std::span(i, std::find_if(i, t.opcodes.end(), [&](const OpcodeRow& r) { return r.axm != axm; }));
         i += rows.size();
+        auto f = std::ranges::find(t.facts, axm->base(), &Facts::base);
+        if (f == t.facts.end())
+            f = t.facts.insert(std::ranges::upper_bound(t.facts, axm->base(), {}, &Facts::base), {axm->base()});
 
         auto dom      = axm->innermost_pi()->dom();
         auto n        = dom->num_projs();
@@ -1543,9 +1530,6 @@ void derive(const Gen& gen, FactTables& t) {
                 if (tied < 0 && op->tied >= 0 && ties(row.form)) tied = mim_operand(dom, op->tied);
             }
 
-        auto f = std::ranges::find(t.facts, axm->base(), &Facts::base);
-        if (f == t.facts.end())
-            f = t.facts.insert(std::ranges::upper_bound(t.facts, axm->base(), {}, &Facts::base), {axm->base()});
         auto noncommutes = std::ranges::find(t.noncommutes, axm->base()) != t.noncommutes.end();
         f->keeps_flags |= keeps;
         if (f->tied < 0) f->tied = tied;
@@ -1942,7 +1926,6 @@ void mim_mach_gen(Gen& gen) {
         write_facts(*out.os(), gen, facts);
     }
     gen.facts_   = std::move(facts.facts);
-    gen.fixed_   = std::move(facts.fixed);
     gen.opcodes_ = std::move(facts.opcodes);
     gen.copies_  = std::move(facts.copies);
     gen.imm_ops_ = std::move(facts.imm_ops);

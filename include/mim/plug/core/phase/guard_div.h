@@ -13,8 +13,8 @@ public:
     GuardDiv(World& world)
         : RWPhase(world, "guard_div") {}
 
-private:
-    const Def* rewrite_imm_App(const App* app) final {
+protected:
+    const Def* rewrite_imm_App(const App* app) override {
         if (auto div = Axm::isa<divnz>(app); div && Idx::isa(app->type())) {
             auto [a, b] = div->args<2>([this](const Def* def) { return rewrite(def); });
             return guard_div(new_world(), div.id(), a, b);

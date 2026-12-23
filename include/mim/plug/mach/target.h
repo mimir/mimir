@@ -9,6 +9,7 @@
 #include <mim/plugin.h>
 #include <mim/target.h>
 
+#include <mim/plug/core/aggregate.h>
 #include <mim/plug/core/core.h>
 #include <mim/plug/math/math.h>
 #include <mim/plug/mem/mem.h>
@@ -149,27 +150,6 @@ inline u64 width(const Def* type) {
 inline size_t num_slots(const Def* type) {
     if (auto spill = Axm::isa<Spill>(type)) type = spill->arg();
     return has_vec_width(type) ? size_t((vec_width(type) + 63) / 64) : 1;
-}
-
-/// A scalar of an aggregate at a byte offset.
-struct Leaf {
-    u64 offset;
-    const Def* type;
-};
-
-/// Appends the scalars of @p type, an `Idx s`, a `math.F pe`, or a Sigma or Arr of them, at @p offset to @p res.
-inline void leaves(const Def* type, u64 offset, fe::Vector<Leaf>& res) {
-    if (Idx::isa(type) || math::isa_f(type)) {
-        res.emplace_back(offset, type);
-    } else if (auto n = Lit::isa(type->arity()); n && (type->isa<Sigma>() || type->isa<Arr>())) {
-        auto fields = type->projs();
-        auto l      = core::layout(fields);
-        if (!l) type->blame("native backend: aggregate `{}` has no static layout", type).bail();
-        for (size_t i = 0; i != *n; ++i)
-            leaves(fields[i], offset + l->offsets[i], res);
-    } else {
-        type->blame("native backend: `{}` is no scalar of a C aggregate", type).bail();
-    }
 }
 
 /// The format `(p, e)` of the lanes of @p type if it is `math.F pe` or `«n; math.F pe»` for a literal `pe`, `(0, w)`
@@ -347,13 +327,6 @@ public:
             n += !reserved(cls, r);
         return n;
     }
-    /// The number of those that a call may clobber.
-    size_t num_caller_saved(Class cls) const {
-        size_t n = 0;
-        for (size_t r = 0, e = num_regs(cls); r != e; ++r)
-            n += !reserved(cls, r) && caller_saved(cls, r);
-        return n;
-    }
     ///@}
 
     /// @name C Aggregates
@@ -369,7 +342,7 @@ public:
     virtual std::optional<fe::Vector<Piece>> pieces(const Def* type) const = 0;
     /// The 8-byte chunks of @p type with the scalars @p parts if it has at most 16 bytes: an `I64` in a `Gpr` or, for
     /// @p floats, an `F64` in a `Vec` if the chunk holds only floats and none if it holds no scalar.
-    static std::optional<fe::Vector<Piece>> eightbytes(const Def* type, fe::View<Leaf> parts, bool floats) {
+    static std::optional<fe::Vector<Piece>> eightbytes(const Def* type, fe::View<core::Leaf> parts, bool floats) {
         auto size = Lit::isa<u64>(core::op(core::trait::size, type));
         if (!size || *size > 16) return {};
         auto& w  = type->world();
@@ -406,12 +379,13 @@ public:
     /// The widest vector that a register of class `Vec` holds on arch(), in bits; 0 if it only holds a single float.
     virtual u64 vec_bits() const { return tables_.vec_bits[arch_index()]; }
     /// How many instructions after a use of a rematerialized instruction a further use shares its copy.
-    virtual size_t remat_reuse() const { return 3; }
+    static constexpr size_t remat_reuse() { return 3; }
     /// Is a register worth more than loading the literal @p lit at each use, as from a constant pool?
     /// `mach.schedule` then keeps one load_lit() for all its uses where a use is in a loop or there are several.
-    virtual bool holds(const Def* /*lit*/) const { return false; }
+    /// By default, a float or vector literal that the pool holds, unlike zeros and ones.
+    virtual bool holds(const Def* lit) const { return is_lit(lit) && cls(lit) == Vec && !is_idiom(lit); }
     /// The closed instruction that puts the literal @p lit into a register.
-    virtual const Def* load_lit(const Def* /*lit*/) const { return nullptr; }
+    virtual const Def* load_lit(const Def* lit) const = 0;
     /// Is @p f applied to @p lit the load_lit() of a literal that the Target holds()?
     bool loads_held(const Def* f, const Def* lit) const {
         return holds(lit) && load_lit(lit)->as<App>()->callee() == f;
@@ -436,19 +410,16 @@ public:
     virtual bool mask_preds() const { return false; }
     /// Does a register of class `Vec` hold vectors of integers, see is_ilanes()?
     bool has_ivecs() const { return tables_.caps.has_ivecs; }
-    /// Does the Target saturate the core.wrap @p id on vectors of @p bits-bit integers, signed if @p sign, in one
-    /// instruction? `mach.legalize` expands the others.
-    bool has_sat(core::sat id, bool /*sign*/, u64 bits) const {
+    /// Does the Target saturate the core.wrap @p id on vectors of @p bits-bit integers in one instruction?
+    /// `mach.legalize` expands the others.
+    bool has_sat(core::sat id, u64 bits) const {
         return bits >= 8 && bits <= 64 && std::has_single_bit(bits)
             && (tables_.caps.sat[encoding(id)] >> column(Format{}, bits) & 1);
     }
     /// Does its division trap on a zero divisor or the lowest value divided by `-1`, both of which core.div makes ⊥?
     bool traps_div() const { return tables_.caps.traps_div; }
-    /// Does the Target select the `math.extrema` @p id in @p mode natively, so `mach.libcall` leaves it?
-    /// A null @p mode is no literal, so only a Target that has the instruction in every mode can select it.
-    bool has_extrema(math::extrema /*id*/, std::optional<math::Mode> /*mode*/) const {
-        return tables_.caps.has_extrema;
-    }
+    /// Does the Target select every `math.extrema` in every mode natively, so `mach.libcall` leaves it?
+    bool has_extrema() const { return tables_.caps.has_extrema; }
     /// Does an address scale its index by @p c at no cost, see mach::Rescale?
     bool scales(u64 c) const { return c < 64 && (tables_.caps.scales >> c & 1); }
     /// Does the encoding that the Target picks for the two-address instruction with the axiom base @p base need no tie?
@@ -474,9 +445,9 @@ public:
         return type && is_vec(type) ? 1 : def->num_projs();
     }
     /// Is @p app an instruction of this backend, other than `mach.sched`, that belongs on a `mem.M 0` chain?
-    /// By default, an application of an axiom of the backend or of `mach` that is no `Pi`, type, `mach.in`, address,
+    /// That is an application of an axiom of the backend or of `mach` that is no `Pi`, type, `mach.in`, address,
     /// view, or is_cond().
-    virtual bool is_machine_insn(const App* app) const {
+    bool is_machine_insn(const App* app) const {
         auto axm = app->axm();
         return axm && (axm->plugin() == plugin_ || axm->plugin() == Plugin_Id) && !app->type()->isa<Pi>()
             && !app->type()->isa<Type>() && !Axm::isa<mach::in>(app) && !Axm::isa<Addr>(app->type()) && !is_view(app)
@@ -508,8 +479,8 @@ public:
         auto axm      = std::get<0>(Axm::get(is_sched ? sched_insn(insn) : insn));
         if (!axm) return res;
         auto id            = axm->base();
-        res.clobbers_flags = !keeps_flags(id);
-        if (!untied(id)) res.tied = tied(id);
+        res.clobbers_flags = !keeps_flags(id) && !(is_sched && is_flagged(insn));
+        if (auto t = tied(id); t && !untied(id)) res.tied = t;
         if (!is_sched) return res;
         fix(id, res);
         std::erase_if(res.fixed, [&](auto fixed) { return Lit::isa(res.ops[fixed.first]); });
@@ -520,7 +491,7 @@ public:
     /// or that ties the parameter @p phi which its result replaces at the block's jump; none if there is no better one.
     /// A commutative instruction swaps its operands if the second one dies; otherwise, the table `untie` says.
     const App* untie(const App* insn, const DefSet& after, const Def* phi) const {
-        if (!Axm::isa<sched>(insn)) return nullptr;
+        if (!Axm::isa<sched>(insn) || (is_flagged(insn) && after.contains(sched_flags(insn)))) return nullptr;
         auto id   = std::get<0>(Axm::get(sched_insn(insn)))->base();
         auto rows = untie_rows(id);
         if (!rows.empty() && is_step(rows.front()))
@@ -534,7 +505,7 @@ public:
         auto onto_b = !is_lit(b) && b != a && !after.contains(b) && (live || (b == phi && a != phi));
         if (onto_b && commutes(id)) {
             auto& w = insn->world();
-            return w.call<sched>(sched_insn(insn), insn->callee()->as<App>()->arg(), Defs{y, x})->as<App>();
+            return w.call<sched>(sched_arg(insn), insn->callee()->as<App>()->arg(), Defs{y, x})->as<App>();
         }
         for (const auto& row : rows)
             if ((is(row, mach::untie::swap) && onto_b) || (is(row, mach::untie::lit) && live && Lit::isa(b))
@@ -551,6 +522,9 @@ public:
             if (keeps_flags(row.twin) && (is(row, mach::untie::live) || is_step(row))) return twin(insn, row);
         return nullptr;
     }
+    /// The bytes by which the encoding of @p insn, which defines @p defs, grows if one of its values is in the
+    /// general-purpose register @p r.
+    virtual u32 extra_size(const App* /*insn*/, Defs /*defs*/, size_t /*r*/) const { return 0; }
     /// Does the literal @p lit fit a hole of type `Want::Imm`?
     virtual bool fits_imm(const Def*) const { return true; }
     /// Does the literal @p lit fit a hole of type `Want::Mask`?
@@ -578,7 +552,7 @@ public:
     }
     /// The @p j-th projection of the non-memory result of @p insn.
     static const Def* result(const App* insn, size_t j) {
-        auto res = insn->proj(2, 1);
+        auto res = Axm::isa<sched>(insn) ? sched_res(insn) : insn->proj(2, 1);
         // No instruction yields several floats or integers other than a division's pair, so lanes are one vector.
         return is_flanes(res->type()) || is_ilanes(res->type()) ? res : res->proj(res->num_projs(), j);
     }
@@ -653,6 +627,28 @@ public:
         auto res = app->proj(2, 1);
         return is_flagged(app) ? res->proj(2, 1) : res;
     }
+    /// The `f` of `sched f m x`, possibly a `flagged f`.
+    static const Def* sched_arg(const App* app) { return app->callee()->as<App>()->callee()->as<App>()->arg(); }
+    /// Is @p app a `sched (flagged f) m x`?
+    static bool is_flagged(const App* app) { return Axm::isa<flagged, 1>(sched_arg(app)); }
+    /// The `flagged f x` that a rule writes to read the flags of `f x`, if @p def is one.
+    static const App* isa_flagged(const Def* def) {
+        auto app = def->isa<App>();
+        return app && Axm::isa<flagged, 1>(app->callee()) ? app : nullptr;
+    }
+    /// @p value, a result of @p old_insn or a projection thereof, as the one of @p new_insn.
+    /// A `sched` may differ in whether it is `flagged`; none for the `Flags` that @p new_insn no longer defines.
+    static const Def* reroot(const Def* value, const Def* old_insn, const Def* new_insn) {
+        if (value == old_insn) return new_insn;
+        if (auto old = old_insn->isa<App>(); old && Axm::isa<sched>(old)) {
+            auto nu = new_insn->as<App>();
+            if (value == sched_res(old)) return sched_res(nu);
+            if (is_flagged(old) && value == sched_flags(old)) return is_flagged(nu) ? sched_flags(nu) : nullptr;
+        }
+        auto ex  = value->as<Extract>();
+        auto tup = reroot(ex->tuple(), old_insn, new_insn);
+        return value->world().extract(tup, ex->index());
+    }
     static bool is_mem(const Def* def) {
         auto type = def->type(); // Level has no type
         return type && Axm::isa<core::M>(type);
@@ -669,6 +665,8 @@ public:
         if (Axm::isa<sched>(app)) return app->callee()->as<App>()->arg();
         return is_mem_insn(app) ? app->arg(app->num_args(), 0) : nullptr;
     }
+    /// The memory after the instruction @p insn.
+    static const Def* next_mem(const Def* insn) { return is_mem(insn) ? insn : insn->proj(2, 0); }
     ///@}
 
     /// @name Flags
@@ -727,6 +725,25 @@ public:
         }
         return false;
     }
+    /// The setter whose flags on the operands of the instruction @p f are those that @p f leaves for any reader, as
+    /// `cmp` for `sub`, applied to the implicit arguments of @p f; none if no row of `shares_flags` says so.
+    /// With @p whole, only at a width at which @p f writes its whole register, so that `x86.emit` leaves these flags.
+    const Def* flags_setter(const Def* f, bool whole) const {
+        auto app = f->isa<App>();
+        auto axm = std::get<0>(Axm::get(f));
+        auto pi  = f->type()->isa<Pi>();
+        if (!app || !axm || !pi) return nullptr;
+        auto size = Idx::isa_lit(pi->codom());
+        auto bits = size ? Idx::size2bitwidth(*size) : 0;
+        if (bits < 8 || bits > 64 || !std::has_single_bit(bits)) return nullptr;
+        for (const auto& row : tables_.shares)
+            if (row.producer == axm->base() && row.how == encoding(mach::share::ops) && row.first == row.last
+                && (!whole || row.bits >> column(Format{}, bits) & 1)) {
+                auto& w = f->world();
+                return w.app(w.annex(row.setter), app->arg());
+            }
+        return nullptr;
+    }
     /// The subtag of the backend's condition that holds iff the one with subtag @p cc does not.
     virtual size_t negate_cc(size_t cc) const = 0;
     ///@}
@@ -752,23 +769,19 @@ private:
     }
     static bool is(const Untie& row, mach::untie how) { return row.how == encoding(how); }
     static bool is_step(const Untie& row) { return is(row, mach::untie::inc) || is(row, mach::untie::dec); }
-    /// The twin of the `sched`uled @p insn by @p row of the table `untie`.
-    static const App* twin(const App* insn, const Untie& row) {
+    /// The twin of the `sched`uled @p insn by @p row of the table `untie`, `flagged` if both clobber the flags.
+    const App* twin(const App* insn, const Untie& row) const {
         auto& w    = insn->world();
         auto f     = sched_insn(insn);
         auto m     = insn->callee()->as<App>()->arg();
         auto annex = w.app(w.annex(row.twin), f->as<App>()->arg());
+        if (is_flagged(insn) && !keeps_flags(row.twin)) annex = w.call<flagged>(annex);
         if (!is_step(row)) return w.call<sched>(annex, m, insn->arg())->as<App>();
         auto x    = insn->arg();
         auto size = *Idx::isa_lit(x->type());
         auto step = is(row, mach::untie::inc) ? w.lit_idx(size, 1) : w.lit_idx(size, size - 1);
         return w.call<sched>(annex, m, Defs{x, step})->as<App>();
     }
-
-    /// The `f` of `sched f m x`, possibly a `flagged f`.
-    static const Def* sched_arg(const App* app) { return app->callee()->as<App>()->callee()->as<App>()->arg(); }
-    /// Is @p app a `sched (flagged f) m x`?
-    static bool is_flagged(const App* app) { return Axm::isa<flagged, 1>(sched_arg(app)); }
 
     Driver& driver_;
     plugin_t plugin_;
