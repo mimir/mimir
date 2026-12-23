@@ -44,31 +44,6 @@
 
 [TOC]
 
-## ✨ What Just Happened?
-
-`sq` squares `x` for **any** type `T`, as long as you hand it a multiplication on `T`, and `f` instantiates it for `Nat`.
-The type `T` sits in `{}` and is therefore an **implicit** argument: `f` just writes `sq nat.mul`, and MimIR infers `T = Nat` from the type of `nat.mul`.
-The remaining parameter is named `` `* `` — the [infix operator](@ref infix) `*` escaped into an ordinary identifier — so the body's `x * x` is nothing but an application of that very parameter.
-Its type `[T, T] → T` mentions `T`, which makes `sq` a [**dependent function**](https://en.wikipedia.org/wiki/Dependent_type#%CE%A0_type).
-In MimIR, types are ordinary [**first-class values**](https://en.wikipedia.org/wiki/First-class_citizen): `T` and `` `* `` are just arguments, so polymorphism, [type operators](https://en.wikipedia.org/wiki/Type_constructor), and dependent types all fall out of the same mechanism.
-(`plugin core as *` splices `core`'s annexes into the top-level scope, which is why `nat.mul` needs no `core.` prefix.)
-
-And under the hood, MimIR is not a list of instructions but a **graph** — and that graph _is_ the program.
-The graph is also **complete**: it holds everything needed to make sense of the program, with no auxiliary side structure.
-Contrast a traditional instruction list, which is meaningless on its own and only becomes intelligible once you pair it with a separately maintained [control-flow graph](https://en.wikipedia.org/wiki/Control-flow_graph).
-
-Watch what happens to `sq`.
-When `f` applies `sq nat.mul`, that application is [β-reduced](https://en.wikipedia.org/wiki/Lambda_calculus) **on the fly, during graph construction** — not in any later pass.
-This is permitted because `sq` carries the default `tt` [`filter`](@ref mim::Lam::filter) that every direct-style function gets, which greenlights inlining.
-What remains is the bare `x * x`, with **no trace** of `sq` or its abstraction over `T` and `` `* ``.
-The original `sq` lambda is now simply unreachable from the world's [roots](@ref mim::World::externals) (`sq` is not `extern`), so traversing the graph never reaches it; a [`Cleanup`](@ref mim::Cleanup) phase later drops it for good.
-
-The graph above shows the result; see [Reading the graphs](@ref mimir_reading_graphs) for the notation.
-
-For the full picture, with more examples and the graphs MimIR builds for them, read the [Tour of MimIR](@ref mimir).
-With MimIR's Python bindings, you can write full-blown DSL compilers embedded in Python; see the [embedded Python DSL](@ref python) for a complete end-to-end example.
-Or, naturally, you can continue exploring the rest of the [documentation](#index_docs).
-
 ## 💡 Why MimIR?
 
 | Feature                                                                             | LLVM                         | MLIR                                   | MimIR                                                                                                                                                                                |
@@ -85,6 +60,25 @@ Or, naturally, you can continue exploring the rest of the [documentation](#index
 | DSL embedding / <br> semantics retention                                            | ⬇️ Low                       | ➡️ Medium <br> (dialects, lowering)    | ⬆️ High ([CC](https://en.wikipedia.org/wiki/Calculus_of_constructions), [partial evaluation](https://en.wikipedia.org/wiki/Partial_evaluation), typed axioms, normalizers, lowering) |
 
 @note The table compares native IR-level support and representation, not what can be emulated via custom IR extensions, closure conversion, lowering, or external analyses.
+
+## ✨ What Happened to `sq`?
+
+In the example at the top of this page, `sq` squares an `x` of **any** type `T`, given a multiplication on `T`.
+Yet neither the graph nor the assembly mentions `sq`:
+
+1. **Infer.** `f` just writes `sq nat.mul`: `T` sits in `{}` and is thus implicit, so MimIR infers `T = Nat` from the type of `nat.mul`.
+2. **Inline.** MimIR [β-reduces](https://en.wikipedia.org/wiki/Lambda_calculus) this application **while building the graph**, not in a later pass; the default [`filter`](@ref mim::Lam::filter) of a direct-style function demands it.
+3. **Forget.** Only `x * x` on `Nat` remains.
+   Nothing refers to `sq` anymore, so it is no longer part of the program.
+
+Two ideas make this work:
+
+- **Types are values.** `T` is an ordinary argument, and so is `` `* `` — the [infix operator](@ref infix) `*`, escaped into a parameter name.
+  Polymorphism, type operators, and [dependent types](@ref mimir_dep) all come from this one mechanism.
+- **The graph is the program.** There is no instruction list and no separate control-flow graph to keep in sync.
+
+👉 The [Tour of MimIR](@ref mimir) continues from here with more examples and explains [how to read the graphs](@ref mimir_reading_graphs).
+Prefer Python? See the [embedded Python DSL](@ref python).
 
 ## 🚀 Quick Start
 
