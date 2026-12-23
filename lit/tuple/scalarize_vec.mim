@@ -1,41 +1,41 @@
 // RUN: %mim -p opt %s -o - | %FileCheck %s
-plugin core;
-plugin mem;
-plugin math;
-plugin vec;
+plugin core
+plugin mem
+plugin math
+plugin vec
 
-let add = math.arith.add math.mode.none;
+let add = math.arith.add math.mode.none
 
 extern con zip_loop (n: I32, x: «4; math.F32», return: Cn math.F32) =
     con head (i: I32, v: «4; math.F32») =
-        con body () = head (core.wrap.add 0 (i, 1I32), vec.zip add (v, x));
-        con exit () = return v#2_4;
-        (exit, body)#(core.icmp.sl (i, n)) ();
-    head (0I32, x);
+        con body () = head (core.wrap.add 0 (i, 1I32), vec.zip add (v, x))
+        con exit () = return v#2_4
+        (exit, body)#(core.icmp.sl (i, n)) ()
+    head (0I32, x)
 
 extern con lane_loop (n: I32, x: «2; math.F64», return: Cn math.F64) =
     con head (i: I32, v: «2; math.F64») =
-        con body () = head (core.wrap.add 0 (i, 1I32), (v#1_2, add (v#0_2, x#0_2)));
-        con exit () = return v#1_2;
-        (exit, body)#(core.icmp.sl (i, n)) ();
-    head (0I32, x);
+        con body () = head (core.wrap.add 0 (i, 1I32), (v#1_2, add (v#0_2, x#0_2)))
+        con exit () = return v#1_2
+        (exit, body)#(core.icmp.sl (i, n)) ()
+    head (0I32, x)
 
 extern con zip2_loop (n: I32, x: «2; math.F64», return: Cn «2; math.F64») =
     con head (i: I32, v: «2; math.F64») =
-        con body () = head (core.wrap.add 0 (i, 1I32), vec.zip add (v, x));
-        con exit () = return v;
-        (exit, body)#(core.icmp.sl (i, n)) ();
-    head (0I32, x);
+        con body () = head (core.wrap.add 0 (i, 1I32), vec.zip add (v, x))
+        con exit () = return v
+        (exit, body)#(core.icmp.sl (i, n)) ()
+    head (0I32, x)
 
 extern con dyn_loop (n: I32, x: «4; I32», return: Cn I32) =
     con head (i: I32, v: «4; I32») =
-        con body () = head (core.wrap.add 0 (i, 1I32), (v#1_4, v#2_4, v#3_4, v#0_4));
-        con exit () = return v#(core.conv.u 0 4 n);
-        (exit, body)#(core.icmp.sl (i, n)) ();
-    head (0I32, x);
+        con body () = head (core.wrap.add 0 (i, 1I32), (v#1_4, v#2_4, v#3_4, v#0_4))
+        con exit () = return v#(core.conv.u 0 4 n)
+        (exit, body)#(core.icmp.sl (i, n)) ()
+    head (0I32, x)
 
-extern con c_abi (m: mem.M 0, (a b: I32), x: «2; math.F64», return: Cn [mem.M 0, I32]) = return (m, a);
-extern fun c_peel (m: mem.M 0, p: [I32, I8], x: «2; math.F64»): [mem.M 0, «2; math.F64»] = return (m, x);
+extern con c_abi (m: mem.M 0, (a b: I32), x: «2; math.F64», return: Cn [mem.M 0, I32]) = return (m, a)
+extern fun c_peel (m: mem.M 0, p: [I32, I8], x: «2; math.F64»): [mem.M 0, «2; math.F64»] = return (m, x)
 
 // A loop-carried vector that `vec.zip` consumes whole stays one value, as does the parameter that enters it.
 // The dumper names the lanes of a whole parameter whose lanes are read: `(…) as v`.

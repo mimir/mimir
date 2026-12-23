@@ -1,21 +1,21 @@
 // RUN: %mim %s
 
-plugin core;
-plugin refly;
+plugin core
+plugin refly
 
-let `+ = core.nat.add;
-let `- = core.nat.sub;
-let `* = core.nat.mul;
-let `/ = core.nat.div;
-let `% = core.nat.rem;
-let `== = core.ncmp.e;
-let `!= = core.ncmp.ne;
-let `< = core.ncmp.l;
-let `<= = core.ncmp.le;
-let `> = core.ncmp.g;
-let `>= = core.ncmp.ge;
+let `+ = core.nat.add
+let `- = core.nat.sub
+let `* = core.nat.mul
+let `/ = core.nat.div
+let `% = core.nat.rem
+let `== = core.ncmp.e
+let `!= = core.ncmp.ne
+let `< = core.ncmp.l
+let `<= = core.ncmp.le
+let `> = core.ncmp.g
+let `>= = core.ncmp.ge
 
-lam id (n: Nat): Nat = n;
+lam id (n: Nat): Nat = n
 
 let _ = refly.struc.e
     (( 2 + 3 * 4                 // 14: `*` binds tighter than `+`
@@ -25,7 +25,7 @@ let _ = refly.struc.e
      , id 3 * id 4               // 12: application binds tightest
      , 1 + 17 % 5                //  3: `%` binds like `*`
      ),
-     (14, 20, 5, 2, 12, 3));
+     (14, 20, 5, 2, 12, 3))
 
 let _ = refly.struc.e
     (( 1 + 1 == 2                // tt: `+` binds tighter than `==`
@@ -37,7 +37,7 @@ let _ = refly.struc.e
      , 5 > 2 + 2                 // tt
      , 4 >= 5                    // ff
      ),
-     (tt, ff, tt, tt, tt, tt, tt, ff));
+     (tt, ff, tt, tt, tt, tt, tt, ff))
 
 let _ = refly.struc.e
     (( 1I32 << 3I32              //  8
@@ -46,19 +46,17 @@ let _ = refly.struc.e
      , `>> (32I32, 4I32)         //  2: the escape hatch
      )
      where
-         let `+  = core.wrap.add 0;
-         let `<< = core.wrap.shl 0;
-         let `>> = core.shr.l;
-     end,
-     (8I32, 4I32, 4I32, 2I32));
+         let `+  = core.wrap.add 0
+         let `<< = core.wrap.shl 0
+         let `>> = core.shr.l
+     , (8I32, 4I32, 4I32, 2I32))
 
 let _ = refly.struc.e
     (( 1I32 << 2I32 < 5I32       // tt: `<<` binds tighter than `<`
      , 1I32 < 2I32 == tt         // tt: `<` binds tighter than `==`
      )
      where
-         let `<  = core.icmp.ul;
-         let `== = core.icmp.e;
-         let `<< = core.wrap.shl 0;
-     end,
-     ‹2; tt›);
+         let `<  = core.icmp.ul
+         let `== = core.icmp.e
+         let `<< = core.wrap.shl 0
+     , ‹2; tt›)

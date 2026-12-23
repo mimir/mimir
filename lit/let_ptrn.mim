@@ -1,8 +1,7 @@
 // RUN: %mim -p opt %s -o -
 pub mod foo
-    axm F: * → *;
-    axm f: [T: *] → Nat → F T;
-end
+    axm F: * → *
+    axm f: [T: *] → Nat → F T
 
 extern fun f(
         T: *,
@@ -10,4 +9,4 @@ extern fun f(
         V: F
     )(
         W: F
-    ): F = return (foo.f T 23);
+    ): F = return (foo.f T 23)

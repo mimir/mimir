@@ -1,46 +1,46 @@
 // RUN: %mim -p opt %s
-plugin tuple;
-plugin refly;
+plugin tuple
+plugin refly
 
-lam f1 (a: [Nat, Bool], b: [Bool, Nat, Nat]): [ Nat, Bool ,  Bool, Nat, Nat ] = tuple.cat     (a, b);
-lam f2 (a: [Nat, Bool], b: [Bool, Nat, Nat]): [ Nat, Bool , [Bool, Nat, Nat]] = tuple.append  (a, b);
-lam f3 (a: [Nat, Bool], b: [Bool, Nat, Nat]): [[Nat, Bool],  Bool, Nat, Nat ] = tuple.prepend (a, b);
+lam f1 (a: [Nat, Bool], b: [Bool, Nat, Nat]): [ Nat, Bool ,  Bool, Nat, Nat ] = tuple.cat     (a, b)
+lam f2 (a: [Nat, Bool], b: [Bool, Nat, Nat]): [ Nat, Bool , [Bool, Nat, Nat]] = tuple.append  (a, b)
+lam f3 (a: [Nat, Bool], b: [Bool, Nat, Nat]): [[Nat, Bool],  Bool, Nat, Nat ] = tuple.prepend (a, b)
 
-lam g1 (a: «2; Nat», b: [Bool, Nat, Nat]): [Nat, Nat,  Bool, Nat, Nat ] = tuple.cat     (a, b);
-lam g2 (a: «2; Nat», b: [Bool, Nat, Nat]): [Nat, Nat, [Bool, Nat, Nat]] = tuple.append  (a, b);
-lam g3 (a: «2; Nat», b: [Bool, Nat, Nat]): [«2; Nat» , Bool, Nat, Nat ] = tuple.prepend (a, b);
+lam g1 (a: «2; Nat», b: [Bool, Nat, Nat]): [Nat, Nat,  Bool, Nat, Nat ] = tuple.cat     (a, b)
+lam g2 (a: «2; Nat», b: [Bool, Nat, Nat]): [Nat, Nat, [Bool, Nat, Nat]] = tuple.append  (a, b)
+lam g3 (a: «2; Nat», b: [Bool, Nat, Nat]): [«2; Nat» , Bool, Nat, Nat ] = tuple.prepend (a, b)
 
-lam h1 (a: [Nat, Bool], b: «3; Nat»): [ Nat, Bool , Nat, Nat, Nat] = tuple.cat     (a, b);
-lam h2 (a: [Nat, Bool], b: «3; Nat»): [ Nat, Bool , «3; Nat»     ] = tuple.append  (a, b);
-lam h3 (a: [Nat, Bool], b: «3; Nat»): [[Nat, Bool], Nat, Nat, Nat] = tuple.prepend (a, b);
+lam h1 (a: [Nat, Bool], b: «3; Nat»): [ Nat, Bool , Nat, Nat, Nat] = tuple.cat     (a, b)
+lam h2 (a: [Nat, Bool], b: «3; Nat»): [ Nat, Bool , «3; Nat»     ] = tuple.append  (a, b)
+lam h3 (a: [Nat, Bool], b: «3; Nat»): [[Nat, Bool], Nat, Nat, Nat] = tuple.prepend (a, b)
 
-lam t1 (n: Nat) (a: «n; Nat», b: []): «n; Nat» = tuple.cat (a, b);
-lam t2 (n: Nat) (a: [], b: «n; Nat»): «n; Nat» = tuple.cat (a, b);
+lam t1 (n: Nat) (a: «n; Nat», b: []): «n; Nat» = tuple.cat (a, b)
+lam t2 (n: Nat) (a: [], b: «n; Nat»): «n; Nat» = tuple.cat (a, b)
 
-let x = (1, tt);
-let y = (ff, 23, 42);
-let z = tuple.cat (x, y);
-let tup = (1, tt, ff, 23, 42);
+let x = (1, tt)
+let y = (ff, 23, 42)
+let z = tuple.cat (x, y)
+let tup = (1, tt, ff, 23, 42)
 
-let _ = refly.struc.e (tup, z);
-let _ = refly.struc.e (tt, tuple.contains (tup, 23));
-let _ = refly.struc.e (ff, tuple.contains (tup, 24));
+let _ = refly.struc.e (tup, z)
+let _ = refly.struc.e (tt, tuple.contains (tup, 23))
+let _ = refly.struc.e (ff, tuple.contains (tup, 24))
 
 lam foo (x: Nat): [] =
-    let tup = (tt, x);
-    let _ = refly.struc.ne (tt, tuple.contains (tup, 23));
-    let _ = refly.struc.ne (ff, tuple.contains (tup, 24));
-    ();
+    let tup = (tt, x)
+    let _ = refly.struc.ne (tt, tuple.contains (tup, 23))
+    let _ = refly.struc.ne (ff, tuple.contains (tup, 24))
+    ()
 
-let _ = tuple.cat ((1, 2, ff), ());
-let _ = tuple.cat ((), (1, 2, ff));
+let _ = tuple.cat ((1, 2, ff), ())
+let _ = tuple.cat ((), (1, 2, ff))
 
-let _ = refly.struc.e (tuple.head tup, 1);
-let _ = refly.struc.e (tuple.tail tup, (tt, ff, 23, 42));
-let _ = refly.struc.e (tuple.head ‹3; 7›, 7);
-let _ = refly.struc.e (tuple.tail ‹3; 7›, ‹2; 7›);
+let _ = refly.struc.e (tuple.head tup, 1)
+let _ = refly.struc.e (tuple.tail tup, (tt, ff, 23, 42))
+let _ = refly.struc.e (tuple.head ‹3; 7›, 7)
+let _ = refly.struc.e (tuple.tail ‹3; 7›, ‹2; 7›)
 
-lam head     (a: [Nat, Bool, Nat]): [Nat]       = tuple.head a;
-lam tail     (a: [Nat, Bool, Nat]): [Bool, Nat] = tuple.tail a;
-lam head_arr (a: «3; Nat»): [Nat]               = tuple.head a;
-lam tail_arr (a: «3; Nat»): «2; Nat»            = tuple.tail a;
+lam head     (a: [Nat, Bool, Nat]): [Nat]       = tuple.head a
+lam tail     (a: [Nat, Bool, Nat]): [Bool, Nat] = tuple.tail a
+lam head_arr (a: «3; Nat»): [Nat]               = tuple.head a
+lam tail_arr (a: «3; Nat»): «2; Nat»            = tuple.tail a

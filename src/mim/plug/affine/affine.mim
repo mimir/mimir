@@ -8,10 +8,10 @@
 ///
 /// ## Dependencies
 ///
-import mem;
-import core;
-import compile;
-plugin refly;
+import mem
+import core
+import compile
+plugin refly
 ///
 /// ## Operations
 ///
@@ -32,7 +32,7 @@ plugin refly;
 axm For: {m n: Nat, Ts: «n; *»}
        → [Cn [iter: Idx m, acc: «i: n; Ts#i», yield: Cn «i: n; Ts#i»]] // body
        → [Cn «i: n; Ts#i»]                                             // exit
-       → Cn [begin _end step: Idx m, init: «i: n; Ts#i»];
+       → Cn [begin _end step: Idx m, init: «i: n; Ts#i»]
 ///
 /// ## Affine Index Operations
 ///
@@ -40,20 +40,20 @@ axm For: {m n: Nat, Ts: «n; *»}
 ///
 /// The affine index type is an opaque type that can only be manipulated through the following operations.
 ///
-axm Index: *;
+axm Index: *
 ///
 /// ### lit
 ///
 /// Constructs an affine index from a constant natural number.
 ///
-axm lit: Nat → Index;
+axm lit: Nat → Index
 ///
 /// ### semiop(mul,ceildiv,floordiv,rem)
 ///
 /// Performs semi-linear operations on affine indices.
 /// The second argument is a natural number that must be constant with regard to the indices.
 ///
-axm semiop.(mul,ceildiv,floordiv,rem): [Index, Nat] → Index;
+axm semiop.(mul,ceildiv,floordiv,rem): [Index, Nat] → Index
 ///
 /// ### op(add,sub)
 ///
@@ -69,11 +69,10 @@ axm semiop.(mul,ceildiv,floordiv,rem): [Index, Nat] → Index;
 /// The second argument must be a *closed* constant - a stronger requirement than affine.semiop imposes - which is enforced via refly.check.
 ///
 pub mod op
-    axm (add, sub): [Index, Index] → Index;
-    axm neg: Index → Index;
+    axm (add, sub): [Index, Index] → Index
+    axm neg: Index → Index
     anx lam mul (d: Index, c: Nat): Index =
-        semiop.mul (d, refly.check (core.pe.is_closed c, c, "The second argument of affine.op.mul must be a constant."));
-end
+        semiop.mul (d, refly.check (core.pe.is_closed c, c, "The second argument of affine.op.mul must be a constant."))
 ///
 /// ### map
 ///
@@ -87,27 +86,27 @@ axm map: {m n: Nat}
        → «i: n; Idx (sin#i)»
        → {a: Nat}
        → mem.M a
-       → [mem.M a, «i: m; Idx (sout#i)»];
+       → [mem.M a, «i: m; Idx (sout#i)»]
 ///
 /// ### id
 ///
 /// The identity map on affine indices.
 ///
-anx lam id {r: Nat} (o: «r; Index»): «r; Index» = o;
+anx lam id {r: Nat} (o: «r; Index»): «r; Index» = o
 ///
 /// ### linearize
 ///
 /// Row-major flattening of a multi-index: `linearize(idxs, s) = Σ_k idxs#k · (∏_{j>k} s#j)`.
 /// `s` is the (row-major) shape; only its rank `n` need be a literal.
 ///
-axm linearize: {n: Nat} → [idxs: «n; Index», s: «n; Nat»] → Index;
+axm linearize: {n: Nat} → [idxs: «n; Index», s: «n; Nat»] → Index
 ///
 /// ### delinearize
 ///
 /// Row-major unflattening: `delinearize(lin, s)#d = (lin floordiv (∏_{j>d} s#j)) mod s#d`.
 /// The inverse of affine.linearize; only the rank `m` of `s` need be a literal.
 ///
-axm delinearize: {m: Nat} → [lin: Index, s: «m; Nat»] → «m; Index»;
+axm delinearize: {m: Nat} → [lin: Index, s: «m; Nat»] → «m; Index»
 ///
 /// ## Phases
 ///
@@ -115,10 +114,10 @@ axm delinearize: {m: Nat} → [lin: Index, s: «m; Nat»] → «m; Index»;
 ///
 /// Lowers the affine.For operation to recursive function calls.
 ///
-axm lower_for: compile.Phase;
+axm lower_for: compile.Phase
 ///
 /// ### lower_index
 ///
 /// Lowers the affine index algebra (affine.Index, affine.lit, affine.op, affine.semiop, affine.map) to core arithmetic.
 ///
-axm lower_index: compile.Phase;
+axm lower_index: compile.Phase

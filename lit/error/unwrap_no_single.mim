@@ -1,7 +1,7 @@
 // RUN: (! %mim %s 2>&1) | %FileCheck %s
 
-extern lam f (): Nat = #23;
+extern lam f (): Nat = #23
 
 // CHECK: {{.*}}unwrap_no_single.mim:3:24-3:26: error: operand of prefix `#` is of type `Nat` but must be of nominal or singleton type
-// CHECK-NEXT: 3 | extern lam f (): Nat = #23;
+// CHECK-NEXT: 3 | extern lam f (): Nat = #23
 // CHECK-NEXT:   |                        ^^^

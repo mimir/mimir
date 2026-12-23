@@ -1,8 +1,8 @@
 // RUN: (! %mim --no-opt %s 2>&1) | %FileCheck %s
 
-plugin tensor;
+plugin tensor
 
 extern fun write_row (t: tensor.Tensor 2 (4, 8) I32, row: tensor.Tensor 1 8 I32): tensor.Tensor 2 (4, 8) I32 =
-    return (tensor.set (t, 1₄, row));
+    return (tensor.set (t, 1₄, row))
 
 // CHECK: error: argument is not assignable to callee's domain

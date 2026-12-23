@@ -1,29 +1,28 @@
 // RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs
 
-plugin core;
-plugin mem;
-plugin math;
+plugin core
+plugin mem
+plugin math
 
-use math.ops.none;
+use math.ops.none
 
 /// `x - y`, with both operands in `d0` and `d1`.
 extern con minus (m: mem.M 0, x y: math.F64, return: Cn [mem.M 0, math.F64]) =
-    return (m, x - y);
+    return (m, x - y)
 
 /// Swaps the two float arguments, so the call needs `d31` to break the cycle.
 extern con swap (m: mem.M 0, a b: math.F64, return: Cn [mem.M 0, math.F64]) =
-    minus (m, b, a, return);
+    minus (m, b, a, return)
 
 /// A float and an integer argument travel in `d0` and `w0` independently.
 extern con mixed (m: mem.M 0, a: I32, x: math.F64, return: Cn [mem.M 0, math.F64]) =
-    minus (m, math.conv.s2f math.f64 a, x, return);
+    minus (m, math.conv.s2f math.f64 a, x, return)
 
 /// `x` lives across the call in a callee-saved register, which the prologue saves and the epilogue restores.
 extern con across (m: mem.M 0, x: math.F64, return: Cn [mem.M 0, math.F64]) =
     minus (m, x, 2.0:math.F64, after)
     where
-        con after (m: mem.M 0, y: math.F64) = return (m, x * y);
-    end;
+        con after (m: mem.M 0, y: math.F64) = return (m, x * y)
 
 // CHECK: .globl [[SYM]]minus
 // CHECK: fsub d0, d0, d1

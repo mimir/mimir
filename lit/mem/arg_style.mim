@@ -1,12 +1,12 @@
 // RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
 // RUN: %FileCheck %s < %t.ll
 
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.u.w;
+use core.ops.u.w
 
-let Tas = (I32, 0);
+let Tas = (I32, 0)
 
 // An extern with a memory token is a C function: only the peel that puts the token flat goes, so a nested group stays one aggregate parameter.
 // We want the functions to be extern.
@@ -15,54 +15,54 @@ let Tas = (I32, 0);
 // As such functions prevent code gen, we want to ignore the extern flag.
 
 extern con f1 (m: mem.M 0, a: I32, return: Cn [mem.M 0, I32]) =
-    return (m, a);
+    return (m, a)
 
 extern con f2 ((m: mem.M 0, a: I32), return: Cn [mem.M 0, I32]) =
-    return (m, a);
+    return (m, a)
 
 extern con g1 (m: mem.M 0, a b: I32, return: Cn [mem.M 0, I32]) =
-    let c = a + b;
-    return (m, c);
+    let c = a + b
+    return (m, c)
 
 extern con g2 ((m: mem.M 0, a b: I32), return: Cn [mem.M 0, I32]) =
-    let c = a + b;
-    return (m, c);
+    let c = a + b
+    return (m, c)
 
 extern con g3 ((m: mem.M 0, (a b: I32)), return: Cn [mem.M 0, I32]) =
-    let c = a + b;
-    return (m, c);
+    let c = a + b
+    return (m, c)
 
 extern con g4 (m: mem.M 0, (a b: I32), return: Cn [mem.M 0, I32]) =
-    let c = a + b;
-    return (m, c);
+    let c = a + b
+    return (m, c)
 
 extern con h1 (m: mem.M 0, a: I32, x: mem.Ptr (I32, 0), return: Cn [mem.M 0, I32]) =
-    return (m, a);
+    return (m, a)
 
 extern con h2 (m: mem.M 0, (a: I32, x: mem.Ptr (I32, 0)), return: Cn [mem.M 0, I32]) =
-    return (m, a);
+    return (m, a)
 
 extern con h3 ((m: mem.M 0, a: I32, x: mem.Ptr (I32, 0)), return: Cn [mem.M 0, I32]) =
-    return (m, a);
+    return (m, a)
 
 extern con h4 ((m: mem.M 0, (a: I32, x: mem.Ptr (I32, 0))), return: Cn [mem.M 0, I32]) =
-    return (m, a);
+    return (m, a)
 
 extern con e1 (m: mem.M 0, a: I32, (), return: Cn [mem.M 0, I32]) =
-    return (m, a);
+    return (m, a)
 
 extern con e2 (m: mem.M 0, (a: I32, ()), return: Cn [mem.M 0, I32]) =
-    return (m, a);
+    return (m, a)
 
 extern con e3 ((m: mem.M 0, (a: I32, ())), return: Cn [mem.M 0, I32]) =
-    return (m, a);
+    return (m, a)
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
-    let (m, p) = mem.alloc Tas m;
+    let (m, p) = mem.alloc Tas m
     // let mem = mem.store Tas (mem, p, argc);
 
     // extern con cont_f1 (mem:mem.M 0, v:I32) = f1 ();
-    return (m, argc);
+    return (m, argc)
 
 // CHECK-DAG: define i32 @e1(i32 %{{[^,]+}})
 // CHECK-DAG: define i32 @e2(i32 %{{[^,]+}})

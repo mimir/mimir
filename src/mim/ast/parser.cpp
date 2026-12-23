@@ -19,7 +19,7 @@ using Tag = Tok::Tag;
 
 Ptr<File> Parser::parse_file() {
     auto track = tracker();
-    auto decls = parse_decls("file");
+    auto decls = parse_decls("file", {}, true);
     bool where = ahead().isa(Tag::K_where);
     expect(Tag::EoF, "file");
     auto file = ptr<File>(track, ast().scope(), ast().copy(decls));
@@ -103,6 +103,7 @@ const File* Parser::import(const fe::Src& src, std::ostream* md, Loc loc) {
     auto lexer = Lexer(driver(), src, md);
     lexer_     = &lexer;
     init();
+    auto _                          = fence(-1);
     auto parsed                     = parse_file();
     std::tie(curr_, ahead_, lexer_) = state;
 
@@ -158,7 +159,7 @@ Ptr<UseDecl> Parser::parse_import_or_plugin(Tracker track, Mods mods) {
         else
             alias = parse_id("alias of an import");
     }
-    expect(Tag::T_semicolon, "end of {}", entity);
+    accept(Tag::T_semicolon);
 
     auto mod = name;
     if (file_path) {
@@ -211,6 +212,8 @@ Ptr<Expr> Parser::parse_expr(fe::Cite ctxt, Prec curr_prec) {
 Ptr<Expr> Parser::parse_infix_expr(Tracker track, Ptr<Expr> lhs, Prec curr_prec, fe::Cite ctxt) {
     auto prev = Prec::Err; // precedence this loop built last; a non-associative one must not repeat
     while (true) {
+        // A `where` may line up with the declaration expression whose final expression it closes.
+        if (offside() && !ahead().isa(Tag::K_where)) return lhs;
         // A closing delimiter nobody is waiting for must not end the expression.
         recover(ctxt ? ctxt : fe::Cite("expression"));
 
@@ -244,13 +247,10 @@ Ptr<Expr> Parser::parse_infix_expr(Tracker track, Ptr<Expr> lhs, Prec curr_prec,
         // `where` trails a whole declaration block instead of an expression, and closes the expression for good.
         if (ahead().isa(Tag::K_where)) {
             if (should_reduce(curr_prec, Prec::Where)) return lhs;
-            auto _     = anchor(lex(), Tag::K_end);
+            lex();
+            auto _     = fence(-1);
             auto decls = parse_decls("where declaration block");
             lhs        = ptr<DeclExpr>(track, lhs, true, decls);
-
-            bool where = ahead().tag() == Tag::K_where;
-            expect(Tag::K_end, "end of a where declaration block");
-            if (where) error().n(curr_, "did you accidentally end your declaration expression with a `;`?");
         }
 
         return lhs;
@@ -359,6 +359,7 @@ Ptr<Expr> Parser::parse_seq_or_single_expr() {
     auto delim_r = Tok::delim_l2r(delim_l);
     auto arities = fe::Vector<std::pair<Ptr<IdDecl>, Ptr<Expr>>>();
     auto _       = anchor(eat(delim_l), delim_r);
+    auto layout  = fence(-1);
     auto ctxt    = fe::Cite(is_pack ? "shape of a pack or a singleton term introduction"
                                     : "shape of an array or a singleton type formation");
 
@@ -395,7 +396,9 @@ Ptr<Expr> Parser::parse_seq_or_single_expr() {
 
 Ptr<Expr> Parser::parse_decl_expr() {
     auto track = tracker();
+    auto col   = int(ahead().col());
     auto decls = parse_decls({});
+    auto _     = fence(col);
     auto expr  = parse_expr("final expression of a declaration expression");
     return ptr<DeclExpr>(track, expr, false, decls);
 }
@@ -507,13 +510,20 @@ Ptr<Expr> Parser::parse_lam_expr() { return ptr<LamExpr>(parse_lam_decl(tracker(
 
 Ptr<Expr> Parser::parse_ret_expr() {
     auto track = tracker();
+    auto col   = int(ahead().col());
     eat(Tag::K_ret);
-    auto ptrn = parse_ptrn({}, "binding pattern of a ret expression");
-    expect(Tag::T_assign, "ret expression");
-    auto callee = parse_expr("continuation expression of a ret expression");
-    expect(Tag::T_dollar, "separator of a ret expression");
-    auto arg = parse_expr("argument of ret expression");
-    expect(Tag::T_semicolon, "ret expression");
+    Ptr<Ptrn> ptrn;
+    Ptr<Expr> callee, arg;
+    {
+        auto _ = fence(col);
+        ptrn   = parse_ptrn({}, "binding pattern of a ret expression");
+        expect(Tag::T_assign, "ret expression");
+        callee = parse_expr("continuation expression of a ret expression");
+        expect(Tag::T_dollar, "separator of a ret expression");
+        arg = parse_expr("argument of ret expression");
+    }
+    if (!accept(Tag::T_semicolon) && !(ahead().bol() && int(ahead().col()) <= col))
+        syntax_err("`;` or a new line", "ret expression");
     auto body = parse_expr("body of a ret expression");
     return ptr<RetExpr>(track, ptrn, callee, arg, body);
 }
@@ -659,14 +669,22 @@ void Parser::check_no_extern(const Mods& mods, fe::Cite entity) {
     if (mods.is_extern) error().e(curr_, "`extern` is only meaningful on a function declaration, not a {}", entity);
 }
 
-Ptrs<ValDecl> Parser::parse_decls(fe::Cite ctxt, Mods group) {
+Ptrs<ValDecl> Parser::parse_decls(fe::Cite ctxt, Mods group, bool file) {
     Ptrs<ValDecl> decls;
+    // All members of a block share the column of its first one.
+    auto col = int(ahead().col());
+    auto _   = fence(col);
     while (true) {
+        if (ahead().bol() && int(ahead().col()) < col) return decls;
         auto track = tracker();
         auto own   = parse_modifiers();
         auto mods  = own.inherit(group);
         switch (ahead().tag()) {
             case Tag::T_semicolon: lex(); break; // eat up stray semicolons
+            case Tag::K_end:
+                error().w(lex().loc(), "`end` is obsolete").n("a block ends where its members' indentation does");
+                accept(Tag::T_semicolon);
+                break;
             case Tag::K_axm: decls.emplace_back(parse_axm_decl(track, mods)); break;
             case Tag::K_let: decls.emplace_back(parse_let_decl(track, mods)); break;
             case Tag::K_mod: decls.emplace_back(parse_mod_decl(track, mods)); break;
@@ -687,7 +705,9 @@ Ptrs<ValDecl> Parser::parse_decls(fe::Cite ctxt, Mods group) {
                 [[fallthrough]];
             default:
                 if (own.any()) error().e(curr_, "expected a declaration after a modifier");
-                if (!ctxt || ahead().isa(Tag::EoF) || ahead().isa(Tag::K_where) || is_anchored(ahead().tag()))
+                // On the line of the last member, a token that member couldn't take belongs to an enclosing context.
+                if (!ctxt || ahead().isa(Tag::EoF) || ahead().isa(Tag::K_where) || is_anchored(ahead().tag())
+                    || (!file && !own.any() && !ahead().bol()))
                     return decls;
                 Super::recover(
                     [](Tag t) {
@@ -774,11 +794,10 @@ Ptr<ValDecl> Parser::parse_mod_decl(Tracker track, Mods mods) {
     // a mod is pure AST grouping, not a single value, so neither `extern` nor `anx` apply to it
     check_no_extern(mods, "module");
     if (mods.is_anx) error().e(curr_, "`anx` doesn't apply to a module - it groups declarations, not a single value");
-    auto vis   = mods.vis.value_or(Vis::Priv);
-    auto _     = anchor(eat(Tag::K_mod), Tag::K_end);
+    auto vis = mods.vis.value_or(Vis::Priv);
+    eat(Tag::K_mod);
     auto dbg   = parse_id("name of a module");
-    auto decls = parse_decls("module");
-    expect(Tag::K_end, "end of a module");
+    auto decls = offside() ? Ptrs<ValDecl>() : parse_decls("module");
     return ptr<ModDecl>(track, vis, dbg, ast().scope(), ast().copy(decls));
 }
 
@@ -788,9 +807,9 @@ Ptr<ValDecl> Parser::parse_use_decl(Tracker track, Mods mods) {
     eat(Tag::K_use);
     auto path = parse_path("module of a use declaration");
     Dbg alias;
-    // `use path;` is sugar for `use path as *;`
+    // `use path` is sugar for `use path as *`
     if (accept(Tag::K_as) && !accept(Tag::T_star)) alias = parse_id("alias of a use declaration");
-    expect(Tag::T_semicolon, "end of a use declaration");
+    accept(Tag::T_semicolon);
     return ptr<UseDecl>(track, Mods{mods.vis.value_or(Vis::Priv)}, path, alias);
 }
 
@@ -822,14 +841,13 @@ Ptr<RecDecl> Parser::parse_rec_decl(Tracker track, Mods mods) {
 }
 
 Ptr<ValDecl> Parser::parse_mutual_decl(Tracker track, Mods mods) {
-    auto _ = anchor(eat(Tag::K_mutual), Tag::K_end);
+    eat(Tag::K_mutual);
     Ptrs<RecDecl> decls;
-    for (auto decl : parse_decls("mutual block", mods))
+    for (auto decl : offside() ? Ptrs<ValDecl>() : parse_decls("mutual block", mods))
         if (auto rec = decl->isa<RecDecl>())
             decls.emplace_back(rec);
         else
             error().e(decl->loc(), "only `rec`, `nom`, `lam`, `con`, and `fun` declarations may be mutually recursive");
-    expect(Tag::K_end, "end of a mutual block");
     return ptr<MutualDecl>(track, decls);
 }
 
@@ -915,7 +933,7 @@ Ptr<LamDecl> Parser::parse_lam_decl(Tracker track, Mods mods) {
         ptr<LamDecl::Dom>(last->loc(), Ptr<Ptrn>(last->ptrn()), Ptr<Expr>(last->filter()), ret_type, ret));
 
     Ptr<Expr> body;
-    if (decl && mods.is_extern && ahead().isa(Tag::T_semicolon)) {
+    if (decl && mods.is_extern && !ahead().isa(Tag::T_assign)) {
         // forward declaration - the implementation lives in a native translation unit
     } else {
         expect(Tag::T_assign, "body of a {}", entity);

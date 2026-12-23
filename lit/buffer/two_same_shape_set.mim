@@ -14,24 +14,24 @@
 // ga = a[j] = t[j] = 30, gb = b[i] = t[i] = 12  =>  kernel returns 42.
 // Aliased, `b`'s copy of `t` overwrites `a`'s write, so ga reads b's 40 instead -> 52.
 // two_same_shape_set_run.mim compiles this to an executable and asserts the exit code.
-plugin core;
-plugin tensor;
-plugin mem;
-plugin btensor;
-plugin buffer;
+plugin core
+plugin tensor
+plugin mem
+plugin btensor
+plugin buffer
 
-use core.ops.u.w;
+use core.ops.u.w
 
 extern fun kernel (t: tensor.Tensor 2 (3, 4) I32, i j: [Idx 3, Idx 4]): I32 =
-    let t  = t;
-    let a  = tensor.set (t, i, 2I32);
-    let b  = tensor.set (t, j, 40I32);
-    return (tensor.get (a, j) + tensor.get (b, i));
+    let t  = t
+    let a  = tensor.set (t, i, 2I32)
+    let b  = tensor.set (t, j, 40I32)
+    return (tensor.get (a, j) + tensor.get (b, i))
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
-    let t = tensor.from_array ((12I32, 2I32, 3I32, 4I32), (5I32, 6I32, 30I32, 8I32), (9I32, 10I32, 11I32, 12I32));
-    con done (v: I32) = return (m, v);
-    kernel ((t, (0₃, 0₄), (1₃, 2₄)), done);
+    let t = tensor.from_array ((12I32, 2I32, 3I32, 4I32), (5I32, 6I32, 30I32, 8I32), (9I32, 10I32, 11I32, 12I32))
+    con done (v: I32) = return (m, v)
+    kernel ((t, (0₃, 0₄), (1₃, 2₄)), done)
 
 // CHECK-DAG: mem.load
 // CHECK-DAG: mem.store

@@ -32,3 +32,4 @@ Mim surface gotchas:
 - Don't convert `[]` to `()` mechanically: `ccon` lists, annotations, and groups with unnamed components stay `[]`.
 - Testing mutually recursive `lam`s needs `@ff`, or a call with a non-literal argument unfolds forever.
 - `f -3` is a subtraction and `f *` a multiplication: write `f (-3)` and `f (*)`.
+- Blocks end by indentation (see langref *Layout*): `;` only separates declarations on one line, and there is no `end`.

@@ -12,4 +12,4 @@
 ///
 /// The smaller (`min`) or larger (`max`) of two natural numbers.
 ///
-axm minmax.(min, max): [Nat, Nat] → Nat, normalize_minmax;
+axm minmax.(min, max): [Nat, Nat] → Nat, normalize_minmax

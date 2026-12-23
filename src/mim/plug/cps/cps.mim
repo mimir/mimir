@@ -13,7 +13,7 @@
 ///
 /// ## Dependencies
 ///
-import compile;
+import compile
 ///
 /// ## Operations
 ///
@@ -23,8 +23,8 @@ import compile;
 /// The function is not converted; only the call site is changed.
 /// `cps.cps2ds_dep` is the dependently-typed general form; `cps.cps2ds` is the non-dependent shorthand.
 ///
-axm cps2ds_dep: {T: *} → [U: T → *] → [Fn [t: T] → U t] → [[t: T] → U t], 3;
-anx lam cps2ds {T U: *} (f: Fn T → U): T → U = cps2ds_dep (λ (_: T): * = U) f;
+axm cps2ds_dep: {T: *} → [U: T → *] → [Fn [t: T] → U t] → [[t: T] → U t], 3
+anx lam cps2ds {T U: *} (f: Fn T → U): T → U = cps2ds_dep (λ (_: T): * = U) f
 ///
 /// ## Phases
 ///
@@ -32,4 +32,4 @@ anx lam cps2ds {T U: *} (f: Fn T → U): T → U = cps2ds_dep (λ (_: T): * = U)
 ///
 /// Converts direct-style functions and calls to CPS.
 ///
-axm conv: compile.Phase;
+axm conv: compile.Phase

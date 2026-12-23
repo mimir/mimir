@@ -10,35 +10,33 @@
 // RUN: %if native %{ %t.native 1; test $? -eq 7 %}
 // RUN: %if native %{ %t.native 1 2; test $? -eq 9 %}
 
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.u.w;
+use core.ops.u.w
 
-let Tas = (I32, 0);
+let Tas = (I32, 0)
 
 con f(m: mem.M 0, p: mem.Ptr0 I32, return: Cn [mem.M 0, I32]) =
-    let (m, v) = mem.load (m, p);
+    let (m, v) = mem.load (m, p)
     g1 (m, cont1)
     where
         con g1 (m: mem.M 0, return: Cn [mem.M 0, I32]) =
-            let b = v + 1I32;
-            return (m, b);
+            let b = v + 1I32
+            return (m, b)
         con cont1 (m: mem.M 0, a: I32) =
             g2 (m, cont2)
             where
                 con g2(m: mem.M 0, return: Cn [mem.M 0, I32]) =
-                    let c = v + 2I32;
-                    return (m, c);
+                    let c = v + 2I32
+                    return (m, c)
                 con cont2 (m: mem.M 0, b: I32) =
-                    let c = a + b;
-                    return (m, c);
-            end;
-    end;
+                    let c = a + b
+                    return (m, c)
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char», return: Cn [mem.M 0, I32]) =
-    let (m, p) = mem.alloc Tas m;
-    let m      = mem.store (m, p, argc);
-    f (m, p, return);
+    let (m, p) = mem.alloc Tas m
+    let m      = mem.store (m, p, argc)
+    f (m, p, return)
 
 // TODO: check for 1+x, 2+x, a+b

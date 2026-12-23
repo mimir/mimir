@@ -1,11 +1,10 @@
 // RUN: %mim %s --output-h - --bootstrap | %FileCheck %s
 
 mod foo
-    import "lib.mim";
-    anx axm bar: Nat;
-end
+    import "lib.mim"
+    anx axm bar: Nat
 
-anx axm baz: Nat;
+anx axm baz: Nat
 
 // CHECK: enum class foo : u32 {
 // CHECK-NEXT: bar =

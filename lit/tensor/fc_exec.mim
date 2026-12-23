@@ -14,27 +14,27 @@
 // of output cells (mr_nest's reduction-vectorized branch).
 // * `fc_t`:   6×40 · (8×40)ᵀ — both jam dims split (2 rows × 4 neurons).
 // * `fc_odd`: 5×33 · (7×33)ᵀ — indivisible extents take the neutral splits (size-1 jam dims).
-plugin tensor;
-plugin core;
-plugin math;
+plugin tensor
+plugin core
+plugin math
 
-use tensor;
+use tensor
 
-let F32  = math.F32;
-let fast = math.mode.fast;
-let Ring = (F32, 0:F32, math.arith.add fast, math.arith.mul fast);
+let F32  = math.F32
+let fast = math.mode.fast
+let Ring = (F32, 0:F32, math.arith.add fast, math.arith.mul fast)
 
-let `+ = binary (math.arith.add fast);
-let `* = product_2d Ring;
+let `+ = binary (math.arith.add fast)
+let `* = product_2d Ring
 
-lam relu (x: F32): F32 = math.extrema.fmax fast (0:F32, x);
+lam relu (x: F32): F32 = math.extrema.fmax fast (0:F32, x)
 
 lam linear (n c_in c_out: Nat) (x: tensor.Tensor 2 (n, c_in) F32, w: tensor.Tensor 2 (c_out, c_in) F32, b: tensor.Tensor 1 c_out F32): tensor.Tensor 2 (n, c_out) F32 =
-    let b = broadcast ((1, c_out), (n, c_out), reshape c_out (1, c_out) b);
-    unary relu (x * transpose_2d w + b);
+    let b = broadcast ((1, c_out), (n, c_out), reshape c_out (1, c_out) b)
+    unary relu (x * transpose_2d w + b)
 
 extern fun fc_t (x: tensor.Tensor 2 (6, 40) F32, w: tensor.Tensor 2 (8, 40) F32, b: tensor.Tensor 1 8 F32): tensor.Tensor 2 (6, 8) F32 =
-    return (linear (6, 40, 8) (x, w, b));
+    return (linear (6, 40, 8) (x, w, b))
 
 extern fun fc_odd (x: tensor.Tensor 2 (5, 33) F32, w: tensor.Tensor 2 (7, 33) F32, b: tensor.Tensor 1 7 F32): tensor.Tensor 2 (5, 7) F32 =
-    return (linear (5, 33, 7) (x, w, b));
+    return (linear (5, 33, 7) (x, w, b))

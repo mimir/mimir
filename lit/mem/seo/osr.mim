@@ -1,10 +1,10 @@
 // RUN: %mim %s -o - | %FileCheck %s
-plugin core;
-plugin compile;
-plugin mem;
+plugin core
+plugin compile
+plugin mem
 
-extern fun use_ [I32]: [];
-extern fun take [Cn I32]: [];
+extern fun use_ [I32]: []
+extern fun take [Cn I32]: []
 
 // `i * 4I32` and `k * i` become params of `head` that advance by `4I32` and `k`.
 // `n` is no induction variable, as its backedge passes `n * 2I32`.
@@ -13,13 +13,11 @@ extern fun direct (lo hi k: I32): I32 =
         con head (i n: I32) =
             (exit, body)#(core.icmp.sl (i, hi)) () where
                 con body () =
-                    ret _ = use_ $ (core.wrap.mul 0 (i, 4I32));
-                    ret _ = use_ $ (core.wrap.mul 0 (k, i));
-                    ret _ = use_ $ (core.wrap.mul 0 (n, 3I32));
-                    head (core.wrap.add 0 (i, 1I32), core.wrap.mul 0 (n, 2I32));
-                con exit () = return n;
-            end;
-    end;
+                    ret _ = use_ $ (core.wrap.mul 0 (i, 4I32))
+                    ret _ = use_ $ (core.wrap.mul 0 (k, i))
+                    ret _ = use_ $ (core.wrap.mul 0 (n, 3I32))
+                    head (core.wrap.add 0 (i, 1I32), core.wrap.mul 0 (n, 2I32))
+                con exit () = return n
 
 // The step `i - 2I32` reaches `head` through `next` and `back`, so `i * 4I32` steps by `-8`.
 extern fun chain (lo hi: I32): I32 =
@@ -27,13 +25,11 @@ extern fun chain (lo hi: I32): I32 =
         con head (i n: I32) =
             (exit, body)#(core.icmp.sl (i, hi)) () where
                 con body () =
-                    ret _ = use_ $ (core.wrap.mul 0 (i, 4I32));
-                    next (core.wrap.sub 0 (i, 2I32));
-                con next (x: I32) = back (x, 1I32);
-                con back (x m: I32) = head (x, core.wrap.add 0 (n, m));
-                con exit () = return n;
-            end;
-    end;
+                    ret _ = use_ $ (core.wrap.mul 0 (i, 4I32))
+                    next (core.wrap.sub 0 (i, 2I32))
+                con next (x: I32) = back (x, 1I32)
+                con back (x m: I32) = head (x, core.wrap.add 0 (n, m))
+                con exit () = return n
 
 // `next` and `back` don't use a var of `head`, so `x` and `m` are no step yet; propagating `i + 1I32` makes them one.
 extern fun sibling (lo hi: I32): I32 =
@@ -41,13 +37,11 @@ extern fun sibling (lo hi: I32): I32 =
         con head (i n: I32) =
             (exit, body)#(core.icmp.sl (i, hi)) () where
                 con body () =
-                    ret _ = use_ $ (core.wrap.mul 0 (i, 4I32));
-                    next (core.wrap.add 0 (i, 1I32), core.wrap.mul 0 (n, 2I32));
-                con next (x m: I32) = back (x, m);
-                con back (x m: I32) = head (x, m);
-                con exit () = return n;
-            end;
-    end;
+                    ret _ = use_ $ (core.wrap.mul 0 (i, 4I32))
+                    next (core.wrap.add 0 (i, 1I32), core.wrap.mul 0 (n, 2I32))
+                con next (x m: I32) = back (x, m)
+                con back (x m: I32) = head (x, m)
+                con exit () = return n
 
 // `loop` escapes into `take`, so its signature stays.
 extern fun escape (lo hi: I32): I32 =
@@ -55,14 +49,12 @@ extern fun escape (lo hi: I32): I32 =
         con loop (i: I32) =
             (exit, body)#(core.icmp.sl (i, hi)) () where
                 con body () =
-                    ret _ = use_ $ (core.wrap.mul 0 (i, 4I32));
-                    ret _ = take $ loop;
-                    loop (core.wrap.add 0 (i, 1I32));
-                con exit () = return i;
-            end;
-    end;
+                    ret _ = use_ $ (core.wrap.mul 0 (i, 4I32))
+                    ret _ = take $ loop
+                    loop (core.wrap.add 0 (i, 1I32))
+                con exit () = return i
 
-extern fun use_n [Nat]: [];
+extern fun use_n [Nat]: []
 
 // `i * k` steps by `k` via the saturating `core.nat.sub`.
 extern fun nat_down (hi k: Nat): Nat =
@@ -70,11 +62,9 @@ extern fun nat_down (hi k: Nat): Nat =
         con head (i: Nat) =
             (exit, body)#(core.ncmp.g (i, 0)) () where
                 con body () =
-                    ret _ = use_n $ (core.nat.mul (i, k));
-                    head (core.nat.sub (i, 1));
-                con exit () = return i;
-            end;
-    end;
+                    ret _ = use_n $ (core.nat.mul (i, k))
+                    head (core.nat.sub (i, 1))
+                con exit () = return i
 
 // `(i + 2I32 * j + k) * 4I32` advances by `(1 - 2 * 3) * 4 = -20`; `k * 4I32` is an invariant offset.
 extern fun affine (lo hi k: I32): I32 =
@@ -82,11 +72,9 @@ extern fun affine (lo hi k: I32): I32 =
         con head (i j: I32) =
             (exit, body)#(core.icmp.sl (i, j)) () where
                 con body () =
-                    ret _ = use_ $ (core.wrap.mul 0 (core.wrap.add 0 (core.wrap.add 0 (i, core.wrap.mul 0 (2I32, j)), k), 4I32));
-                    head (core.wrap.add 0 (i, 1I32), core.wrap.sub 0 (j, 3I32));
-                con exit () = return i;
-            end;
-    end;
+                    ret _ = use_ $ (core.wrap.mul 0 (core.wrap.add 0 (core.wrap.add 0 (i, core.wrap.mul 0 (2I32, j)), k), 4I32))
+                    head (core.wrap.add 0 (i, 1I32), core.wrap.sub 0 (j, 3I32))
+                con exit () = return i
 
 // Overflow of a checked product is poison, so wrapping adds refine it.
 extern fun checked (lo hi: I32): I32 =
@@ -94,11 +82,9 @@ extern fun checked (lo hi: I32): I32 =
         con head (i: I32) =
             (exit, body)#(core.icmp.sl (i, hi)) () where
                 con body () =
-                    ret _ = use_ $ (core.wrap.mul 2 (i, 4I32));
-                    head (core.wrap.add 2 (i, 1I32));
-                con exit () = return i;
-            end;
-    end;
+                    ret _ = use_ $ (core.wrap.mul 2 (i, 4I32))
+                    head (core.wrap.add 2 (i, 1I32))
+                con exit () = return i
 
 // `i` doubles and thus is no induction variable.
 extern fun doubling (lo hi: I32): I32 =
@@ -106,13 +92,11 @@ extern fun doubling (lo hi: I32): I32 =
         con head (i: I32) =
             (exit, body)#(core.icmp.sl (i, hi)) () where
                 con body () =
-                    ret _ = use_ $ (core.wrap.mul 0 (i, 3I32));
-                    head (core.wrap.mul 0 (i, 2I32));
-                con exit () = return i;
-            end;
-    end;
+                    ret _ = use_ $ (core.wrap.mul 0 (i, 3I32))
+                    head (core.wrap.mul 0 (i, 2I32))
+                con exit () = return i
 
-extern fun use_4 [Idx 4]: [];
+extern fun use_4 [Idx 4]: []
 
 // `Idx 4` wraps: `i * 2₄` advances by `3 * 2 mod 4 = 2`.
 extern fun modular (lo hi: Idx 4): Idx 4 =
@@ -120,11 +104,9 @@ extern fun modular (lo hi: Idx 4): Idx 4 =
         con head (i: Idx 4) =
             (exit, body)#(core.icmp.ul (i, hi)) () where
                 con body () =
-                    ret _ = use_4 $ (core.wrap.mul 0 (i, 2₄));
-                    head (core.wrap.add 0 (i, 3₄));
-                con exit () = return i;
-            end;
-    end;
+                    ret _ = use_4 $ (core.wrap.mul 0 (i, 2₄))
+                    head (core.wrap.add 0 (i, 3₄))
+                con exit () = return i
 
 // The saturating `core.nat.sub` doesn't commute with `(i + k) * 3`, so the backedge recomputes the product.
 extern fun nat_mixed (hi k: Nat): Nat =
@@ -132,14 +114,12 @@ extern fun nat_mixed (hi k: Nat): Nat =
         con head (i: Nat) =
             (exit, body)#(core.ncmp.g (i, 0)) () where
                 con body () =
-                    ret _ = use_n $ (core.nat.mul (core.nat.add (i, k), 3));
-                    head (core.nat.sub (i, 1));
-                con exit () = return i;
-            end;
-    end;
+                    ret _ = use_n $ (core.nat.mul (core.nat.add (i, k), 3))
+                    head (core.nat.sub (i, 1))
+                con exit () = return i
 
-extern fun use_i64 [I64]: [];
-extern fun use_i8 [I8]: [];
+extern fun use_i64 [I64]: []
+extern fun use_i8 [I8]: []
 
 // `i + 1I32` wraps modulo `2^32`, which a widening `core.conv.u` doesn't preserve, so the product stays.
 extern fun conv (lo hi: I32): I32 =
@@ -147,11 +127,9 @@ extern fun conv (lo hi: I32): I32 =
         con head (i: I32) =
             (exit, body)#(core.icmp.sl (i, hi)) () where
                 con body () =
-                    ret _ = use_i64 $ (core.wrap.mul 0 (core.conv.u 0 i64 i, 4I64));
-                    head (core.wrap.add 0 (i, 1I32));
-                con exit () = return (core.conv.u 0 i32 (core.conv.u 0 i64 i));
-            end;
-    end;
+                    ret _ = use_i64 $ (core.wrap.mul 0 (core.conv.u 0 i64 i, 4I64))
+                    head (core.wrap.add 0 (i, 1I32))
+                con exit () = return (core.conv.u 0 i32 (core.conv.u 0 i64 i))
 
 // Under `nuw`, `i + 1I32` doesn't wrap, so the widening is exact and `conv(i) * 4I64` is an induction variable.
 extern fun conv_step_nuw (lo hi: I32): I32 =
@@ -159,11 +137,9 @@ extern fun conv_step_nuw (lo hi: I32): I32 =
         con head (i: I32) =
             (exit, body)#(core.icmp.sl (i, hi)) () where
                 con body () =
-                    ret _ = use_i64 $ (core.wrap.mul 0 (core.conv.u 0 i64 i, 4I64));
-                    head (core.wrap.add core.mode.nuw (i, 1I32));
-                con exit () = return i;
-            end;
-    end;
+                    ret _ = use_i64 $ (core.wrap.mul 0 (core.conv.u 0 i64 i, 4I64))
+                    head (core.wrap.add core.mode.nuw (i, 1I32))
+                con exit () = return i
 
 // Under `nsw`, `i - 1I32` doesn't wrap, so a widening `core.conv.s` is exact and steps by `conv.s(-1I32) * 4I64`.
 extern fun conv_s_nsw (lo hi: I32): I32 =
@@ -171,11 +147,9 @@ extern fun conv_s_nsw (lo hi: I32): I32 =
         con head (i: I32) =
             (exit, body)#(core.icmp.sg (i, lo)) () where
                 con body () =
-                    ret _ = use_i64 $ (core.wrap.mul 0 (core.conv.s 0 i64 i, 4I64));
-                    head (core.wrap.add core.mode.nsw (i, 4294967295I32));
-                con exit () = return i;
-            end;
-    end;
+                    ret _ = use_i64 $ (core.wrap.mul 0 (core.conv.s 0 i64 i, 4I64))
+                    head (core.wrap.add core.mode.nsw (i, 4294967295I32))
+                con exit () = return i
 
 // `nuw` doesn't keep `i` from wrapping in its signed representative, so the product stays.
 extern fun conv_s_nuw (lo hi: I32): I32 =
@@ -183,11 +157,9 @@ extern fun conv_s_nuw (lo hi: I32): I32 =
         con head (i: I32) =
             (exit, body)#(core.icmp.sl (i, hi)) () where
                 con body () =
-                    ret _ = use_i64 $ (core.wrap.mul 0 (core.conv.s 0 i64 i, 4I64));
-                    head (core.wrap.add core.mode.nuw (i, 1I32));
-                con exit () = return i;
-            end;
-    end;
+                    ret _ = use_i64 $ (core.wrap.mul 0 (core.conv.s 0 i64 i, 4I64))
+                    head (core.wrap.add core.mode.nuw (i, 1I32))
+                con exit () = return i
 
 // A narrowing `core.conv.u` reduces modulo a divisor of the source size, so `conv(i) * 4I8` is an induction variable.
 extern fun conv_nuw (lo hi: I32): I32 =
@@ -195,11 +167,9 @@ extern fun conv_nuw (lo hi: I32): I32 =
         con head (i: I32) =
             (exit, body)#(core.icmp.sl (i, hi)) () where
                 con body () =
-                    ret _ = use_i8 $ (core.wrap.mul 0 (core.conv.u core.mode.nuw i8 i, 4I8));
-                    head (core.wrap.add 0 (i, 1I32));
-                con exit () = return (core.conv.u 0 i32 (core.conv.u core.mode.nuw i8 i));
-            end;
-    end;
+                    ret _ = use_i8 $ (core.wrap.mul 0 (core.conv.u core.mode.nuw i8 i, 4I8))
+                    head (core.wrap.add 0 (i, 1I32))
+                con exit () = return (core.conv.u 0 i32 (core.conv.u core.mode.nuw i8 i))
 
 // So does one without a mode.
 extern fun conv_wrap (lo hi: I32): I32 =
@@ -207,63 +177,61 @@ extern fun conv_wrap (lo hi: I32): I32 =
         con head (i: I32) =
             (exit, body)#(core.icmp.sl (i, hi)) () where
                 con body () =
-                    ret _ = use_i8 $ (core.wrap.mul 0 (core.conv.u 0 i8 i, 4I8));
-                    head (core.wrap.add 0 (i, 1I32));
-                con exit () = return (core.conv.u 0 i32 (core.conv.u 0 i8 i));
-            end;
-    end;
+                    ret _ = use_i8 $ (core.wrap.mul 0 (core.conv.u 0 i8 i, 4I8))
+                    head (core.wrap.add 0 (i, 1I32))
+                con exit () = return (core.conv.u 0 i32 (core.conv.u 0 i8 i))
 
-extern lam _compile(): compile.Phase = mem.seo;
+extern lam _compile(): compile.Phase = mem.seo
 
 // CHECK-LABEL: extern fun affine
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32, {{[[:alnum:]_]+}}: I32, [[JA:_[0-9]+]]: I32, {{[[:alnum:]_]+}}: I32)
-// CHECK:       core.wrap.add 0 @ i32 ([[JA]], 4294967276I32);
-// CHECK:       [[XA:_[0-9]+]] = core.wrap.mul 0 @ i32 ({{_[0-9]+}}, 4I32);
-// CHECK:       head{{[[:alnum:]_]*}} (lo{{[[:alnum:]_]*}}, hi{{[[:alnum:]_]*}}, [[XA]], {{_[0-9]+}});
+// CHECK:       core.wrap.add 0 @ i32 ([[JA]], 4294967276I32)
+// CHECK:       [[XA:_[0-9]+]] = core.wrap.mul 0 @ i32 ({{_[0-9]+}}, 4I32)
+// CHECK:       head{{[[:alnum:]_]*}} (lo{{[[:alnum:]_]*}}, hi{{[[:alnum:]_]*}}, [[XA]], {{_[0-9]+}})
 
 // CHECK-LABEL: extern fun chain
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32, {{[[:alnum:]_]+}}: I32, [[J:_[0-9]+]]: I32)
-// CHECK:       [[NEXT:_[0-9]+]] = core.wrap.add 0 @ i32 ([[J]], 4294967288I32);
-// CHECK:       head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}, {{[[:alnum:]_]+}}, [[NEXT]]);
-// CHECK:       [[INIT:_[0-9]+]] = core.wrap.mul 0 @ i32 (lo{{[[:alnum:]_]*}}, 4I32);
-// CHECK:       head{{[[:alnum:]_]*}} (lo{{[[:alnum:]_]*}}, 1I32, [[INIT]]);
+// CHECK:       [[NEXT:_[0-9]+]] = core.wrap.add 0 @ i32 ([[J]], 4294967288I32)
+// CHECK:       head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}, {{[[:alnum:]_]+}}, [[NEXT]])
+// CHECK:       [[INIT:_[0-9]+]] = core.wrap.mul 0 @ i32 (lo{{[[:alnum:]_]*}}, 4I32)
+// CHECK:       head{{[[:alnum:]_]*}} (lo{{[[:alnum:]_]*}}, 1I32, [[INIT]])
 
 // CHECK-LABEL: extern fun checked
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32, [[JC:_[0-9]+]]: I32)
-// CHECK:       core.wrap.add 0 @ i32 ([[JC]], 4I32);
+// CHECK:       core.wrap.add 0 @ i32 ([[JC]], 4I32)
 // CHECK-NOT:   core.wrap.mul 2
 
 // CHECK-LABEL: extern fun conv ((
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32) =
-// CHECK:       core.wrap.mul 0 @ i64 ({{_[0-9]+}}, 4I64);
+// CHECK:       core.wrap.mul 0 @ i64 ({{_[0-9]+}}, 4I64)
 
 // CHECK-LABEL: extern fun conv_nuw
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32, [[CN:_[0-9]+]]: I8)
-// CHECK:       core.wrap.add 0 @ i8 ([[CN]], 4I8);
+// CHECK:       core.wrap.add 0 @ i8 ([[CN]], 4I8)
 
 // CHECK-LABEL: extern fun conv_s_nsw
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32, [[SN:_[0-9]+]]: I64)
-// CHECK:       core.wrap.add 0 @ i64 ([[SN]], 18446744073709551612I64);
+// CHECK:       core.wrap.add 0 @ i64 ([[SN]], 18446744073709551612I64)
 
 // CHECK-LABEL: extern fun conv_s_nuw
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32) =
-// CHECK:       core.wrap.mul 0 @ i64 ({{_[0-9]+}}, 4I64);
+// CHECK:       core.wrap.mul 0 @ i64 ({{_[0-9]+}}, 4I64)
 
 // CHECK-LABEL: extern fun conv_step_nuw
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32, [[CS:_[0-9]+]]: I64)
-// CHECK:       core.wrap.add 0 @ i64 ([[CS]], 4I64);
+// CHECK:       core.wrap.add 0 @ i64 ([[CS]], 4I64)
 
 // CHECK-LABEL: extern fun conv_wrap
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32, [[CW:_[0-9]+]]: I8)
-// CHECK:       core.wrap.add 0 @ i8 ([[CW]], 4I8);
+// CHECK:       core.wrap.add 0 @ i8 ([[CW]], 4I8)
 
 // CHECK-LABEL: extern fun direct
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32, {{[[:alnum:]_]+}}: I32, [[J4:_[0-9]+]]: I32, [[JK:_[0-9]+]]: I32)
 // CHECK-NOT:   core.wrap.mul 0 @ i32 (i{{[[:alnum:]_]*}}, 4I32)
 // CHECK-DAG:   core.wrap.mul 0 @ i32 (n{{[[:alnum:]_]*}}, 2I32)
-// CHECK-DAG:   [[N4:_[0-9]+]] = core.wrap.add 0 @ i32 ([[J4]], 4I32);
-// CHECK-DAG:   [[NK:_[0-9]+]] = core.wrap.add 0 @ i32 (k{{[[:alnum:]_]*}}, [[JK]]);
-// CHECK:       head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}, {{[[:alnum:]_]+}}, [[N4]], [[NK]]);
+// CHECK-DAG:   [[N4:_[0-9]+]] = core.wrap.add 0 @ i32 ([[J4]], 4I32)
+// CHECK-DAG:   [[NK:_[0-9]+]] = core.wrap.add 0 @ i32 (k{{[[:alnum:]_]*}}, [[JK]])
+// CHECK:       head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}, {{[[:alnum:]_]+}}, [[N4]], [[NK]])
 
 // CHECK-LABEL: extern fun doubling
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32) =
@@ -275,22 +243,22 @@ extern lam _compile(): compile.Phase = mem.seo;
 
 // CHECK-LABEL: extern fun modular
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I2, [[JM:_[0-9]+]]: I2)
-// CHECK:       core.wrap.add 0 @ 4 ([[JM]], 2I2);
+// CHECK:       core.wrap.add 0 @ 4 ([[JM]], 2I2)
 
 // CHECK-LABEL: extern fun nat_down
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: Nat, [[JN:_[0-9]+]]: Nat)
-// CHECK:       [[NN:_[0-9]+]] = core.nat.sub ([[JN]], k{{[[:alnum:]_]*}});
-// CHECK:       head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}, [[NN]]);
+// CHECK:       [[NN:_[0-9]+]] = core.nat.sub ([[JN]], k{{[[:alnum:]_]*}})
+// CHECK:       head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}, [[NN]])
 // CHECK:       [[IN:_[0-9]+]] = core.nat.mul
-// CHECK:       head{{[[:alnum:]_]*}} (hi{{[[:alnum:]_]*}}, [[IN]]);
+// CHECK:       head{{[[:alnum:]_]*}} (hi{{[[:alnum:]_]*}}, [[IN]])
 
 // CHECK-LABEL: extern fun nat_mixed
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: Nat, {{[[:alnum:]_]+}}: Nat)
-// CHECK:       [[DEC:_[0-9]+]] = core.nat.sub (i{{[[:alnum:]_]*}}, 1);
-// CHECK:       [[SUM:_[0-9]+]] = core.nat.add ([[DEC]], k{{[[:alnum:]_]*}});
-// CHECK:       core.nat.mul ([[SUM]], 3);
+// CHECK:       [[DEC:_[0-9]+]] = core.nat.sub (i{{[[:alnum:]_]*}}, 1)
+// CHECK:       [[SUM:_[0-9]+]] = core.nat.add ([[DEC]], k{{[[:alnum:]_]*}})
+// CHECK:       core.nat.mul ([[SUM]], 3)
 
 // CHECK-LABEL: extern fun sibling
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32, {{[[:alnum:]_]+}}: I32, [[JS:_[0-9]+]]: I32)
-// CHECK:       [[NS:_[0-9]+]] = core.wrap.add 0 @ i32 ([[JS]], 4I32);
-// CHECK:       head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}, {{[[:alnum:]_]+}}, [[NS]]);
+// CHECK:       [[NS:_[0-9]+]] = core.wrap.add 0 @ i32 ([[JS]], 4I32)
+// CHECK:       head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}, {{[[:alnum:]_]+}}, [[NS]])

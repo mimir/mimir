@@ -5,7 +5,7 @@
 
 // The slot holds the larger `«9; I8»` but must also be aligned for the `I64` loaded from it.
 
-plugin core;
+plugin core
 
-extern fun low (x: «9; I8»): I64 = return (core.bitcast I64 x);
+extern fun low (x: «9; I8»): I64 = return (core.bitcast I64 x)
 // CHECK: alloca [9 x i8], align 8

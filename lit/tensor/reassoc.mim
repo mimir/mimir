@@ -16,15 +16,15 @@
 // Every cost below counts vector-lane slots: a product's trailing extent is the vector loop, so a
 // literal one is charged rounded up to a multiple of 8 (the default `-X tensor:vec-width`).
 
-plugin core;
-plugin tensor;
-plugin compile;
+plugin core
+plugin tensor
+plugin compile
 
-use tensor;
+use tensor
 
-let Ring = (Nat, 0, core.nat.add, core.nat.mul);
+let Ring = (Nat, 0, core.nat.add, core.nat.mul)
 
-let `* = product_2d Ring;
+let `* = product_2d Ring
 
 // 4x10 · 10x2 · 2x10 written right-deep costs 10·2·16 + 4·10·16 = 960; the dynamic program picks the
 // left-deep bracketing at 4·10·8 + 4·2·16 = 448.
@@ -33,7 +33,7 @@ let `* = product_2d Ring;
 // CHECK-DAG: tensor.product_2d {{.*}} (4, 2, 10)
 // GONE-NOT: tensor.product_2d {{.*}} (10, 2, 10)
 extern fun chain3 (a: tensor.Tensor 2 (4, 10) Nat, b: tensor.Tensor 2 (10, 2) Nat, c: tensor.Tensor 2 (2, 10) Nat): tensor.Tensor 2 (4, 10) Nat =
-    return (a * (b * c));
+    return (a * (b * c))
 
 // 30x35 · 35x15 · 15x5 · 5x10 written left-deep costs 22800; the optimum is ((A·(B·C))·D) at 15000,
 // a bracketing that is neither left- nor right-deep.
@@ -42,7 +42,7 @@ extern fun chain3 (a: tensor.Tensor 2 (4, 10) Nat, b: tensor.Tensor 2 (10, 2) Na
 // CHECK-DAG: tensor.product_2d {{.*}} (30, 35, 5)
 // CHECK-DAG: tensor.product_2d {{.*}} (30, 5, 10)
 extern fun chain4 (a: tensor.Tensor 2 (30, 35) Nat, b: tensor.Tensor 2 (35, 15) Nat, c: tensor.Tensor 2 (15, 5) Nat, d: tensor.Tensor 2 (5, 10) Nat): tensor.Tensor 2 (30, 10) Nat =
-    return (a * b * c * d);
+    return (a * b * c * d)
 
 // A shared intermediate is a chain boundary: reassociating across `ab` would leave it materialized
 // for its second consumer as well, so both chains keep contracting 35 first.
@@ -51,8 +51,8 @@ extern fun chain4 (a: tensor.Tensor 2 (30, 35) Nat, b: tensor.Tensor 2 (35, 15) 
 // CHECK-DAG: tensor.product_2d {{.*}} (30, 15, 10)
 extern fun shared (a: tensor.Tensor 2 (30, 35) Nat, b: tensor.Tensor 2 (35, 15) Nat, c: tensor.Tensor 2 (15, 5) Nat, d: tensor.Tensor 2 (15, 10) Nat)
                  : [tensor.Tensor 2 (30, 5) Nat, tensor.Tensor 2 (30, 10) Nat] =
-    let ab = a * b;
-    return (ab * c, ab * d);
+    let ab = a * b
+    return (ab * c, ab * d)
 
 // A symbolic extent is fine as long as one bracketing wins for *every* value of it. Here the rank-8
 // bottleneck does: x·(U·V) costs 768·8·768 + 589824·m, (x·U)·V costs 12288·m, and 12288 ≤ 589824
@@ -61,7 +61,7 @@ extern fun shared (a: tensor.Tensor 2 (30, 35) Nat, b: tensor.Tensor 2 (35, 15) 
 // CHECK-DAG: tensor.product_2d (Nat, 0, core.nat.add, core.nat.mul) @ ({{.*}}, 768, 8)
 // CHECK-DAG: tensor.product_2d (Nat, 0, core.nat.add, core.nat.mul) @ ({{.*}}, 8, 768)
 extern fun low_rank {m: Nat} (x: tensor.Tensor 2 (m, 768) Nat, u: tensor.Tensor 2 (768, 8) Nat, v: tensor.Tensor 2 (8, 768) Nat): tensor.Tensor 2 (m, 768) Nat =
-    return (x * (u * v));
+    return (x * (u * v))
 
 // The same shape without a bottleneck has no single winner: contracting 784 first costs
 // 28224000 + 96000·m, 300 first 276256·m, 120 first 4339200 + 12544·m, and so on - small m prefers a
@@ -72,7 +72,7 @@ extern fun low_rank {m: Nat} (x: tensor.Tensor 2 (m, 768) Nat, u: tensor.Tensor 
 // CHECK-DAG: core.nat.add ({{.*}}, 4339200)
 // CHECK-DAG: core.nat.add ({{.*}}, 576000)
 // CHECK-DAG: core.ncmp.gLe ({{.*}}, ({{.*}})#{{.*}})
-// CHECK-DAG: ({{.*}})#{{.*}} ();
+// CHECK-DAG: ({{.*}})#{{.*}} ()
 // Capped at 2 the chain falls back to the static dynamic program, which cannot decide it either, so
 // it survives as written and no cost is computed at run time.
 // NODISP-DAG: tensor.product_2d (Nat, 0, core.nat.add, core.nat.mul) @ ({{.*}}, 784, 300)
@@ -81,7 +81,7 @@ extern fun low_rank {m: Nat} (x: tensor.Tensor 2 (m, 768) Nat, u: tensor.Tensor 
 // NOCMP-NOT: core.ncmp
 extern fun batch_dispatch {m: Nat} (x: tensor.Tensor 2 (m, 784) Nat, w1: tensor.Tensor 2 (784, 300) Nat, w2: tensor.Tensor 2 (300, 120) Nat,
                                     w3: tensor.Tensor 2 (120, 10) Nat): tensor.Tensor 2 (m, 10) Nat =
-    return (x * w1 * w2 * w3);
+    return (x * w1 * w2 * w3)
 
 // Multiplications alone would keep this chain as written: 100·4·2 + 100·2·8 = 2400 beats
 // 4·2·8 + 100·4·8 = 3264. But `a·b` is 100 wide and 2 narrow, and 2 columns leave 6 of the 8 vector
@@ -98,7 +98,7 @@ extern fun batch_dispatch {m: Nat} (x: tensor.Tensor 2 (m, 784) Nat, w1: tensor.
 // W1-DAG: tensor.product_2d {{.*}} (100, 4, 2)
 // W1-DAG: tensor.product_2d {{.*}} (100, 2, 8)
 extern fun narrow (a: tensor.Tensor 2 (100, 4) Nat, b: tensor.Tensor 2 (4, 2) Nat, c: tensor.Tensor 2 (2, 8) Nat): tensor.Tensor 2 (100, 8) Nat =
-    return (a * b * c);
+    return (a * b * c)
 
 // A transposed operand is read with its contraction unit-stride, so `dot_schedule_kvec` vectorizes
 // that contraction instead of the trailing extent: as written the chain costs 10·5·8 + 10·9·8 = 1120,
@@ -109,7 +109,7 @@ extern fun narrow (a: tensor.Tensor 2 (100, 4) Nat, b: tensor.Tensor 2 (4, 2) Na
 // CHECK-DAG: tensor.product_2d {{.*}} (10, 8, 9)
 // GONE-NOT: tensor.product_2d {{.*}} (5, 8, 9)
 extern fun kvec (a: tensor.Tensor 2 (10, 5) Nat, b: tensor.Tensor 2 (5, 8) Nat, c: tensor.Tensor 2 (9, 8) Nat): tensor.Tensor 2 (10, 9) Nat =
-    return (a * b * transpose (tt, ff) c);
+    return (a * b * transpose (tt, ff) c)
 
 // `(A · B)ᵀ = Bᵀ · Aᵀ`, so a transposed product is part of the chain: attention scores `Q · Kᵀ` with
 // `Q = x · wq` and `K = x · wk` are the chain `x · wq · wkᵀ · xᵀ`.
@@ -121,16 +121,16 @@ extern fun kvec (a: tensor.Tensor 2 (10, 5) Nat, b: tensor.Tensor 2 (5, 8) Nat, 
 // CHECK-DAG: tensor.product_2d {{.*}} (64, 8, 64)
 // GONE-NOT: tensor.product_2d {{.*}} (64, 8, 8)
 extern fun qk64 (x: tensor.Tensor 2 (64, 8) Nat, wq wk: tensor.Tensor 2 (8, 8) Nat): tensor.Tensor 2 (64, 64) Nat =
-    return ((x * wq) * transpose_2d (x * wk));
+    return ((x * wq) * transpose_2d (x * wk))
 
 // With 4 rows both cost 640, so the chain stays as written.
 // CHECK-DAG: extern fun qk4
 // CHECK-DAG: tensor.product_2d {{.*}} (4, 8, 4)
 // GONE-NOT: tensor.product_2d {{.*}} (8, 8, 4)
 extern fun qk4 (x: tensor.Tensor 2 (4, 8) Nat, wq wk: tensor.Tensor 2 (8, 8) Nat): tensor.Tensor 2 (4, 4) Nat =
-    return ((x * wq) * transpose_2d (x * wk));
+    return ((x * wq) * transpose_2d (x * wk))
 
 // `tensor.lower_to_mem` rejects a tensor-typed function *value*, which is what the dispatcher's
 // thunks are - and it cannot carry a symbolically shaped tensor across a function boundary either.
 // So this test stops after the reassociation it is about.
-extern lam _compile (): compile.Phase = reassoc;
+extern lam _compile (): compile.Phase = reassoc

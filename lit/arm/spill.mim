@@ -1,9 +1,9 @@
 // RUN: %mim -p opt %s -p arm -X arm:k=2 -X arm:o=- | %FileCheck %s %asmdefs
 
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.u.w;
+use core.ops.u.w
 
 /// Seven values live around the loop, so at `k = 2` most of them become memory φs.
 extern con sum (m: mem.M 0, n: I32, return: Cn [mem.M 0, I32]) =
@@ -12,10 +12,8 @@ extern con sum (m: mem.M 0, n: I32, return: Cn [mem.M 0, I32]) =
         con loop (m: mem.M 0, i a b c d e f: I32) =
             (exit, body)#(i < n) m
             where
-                con body (m: mem.M 0) = loop (m, i + 1I32, b + i, c * 3I32, d + a, e - b, f + c, a + f);
-                con exit (m: mem.M 0) = return (m, core.bit2.xor 0 (a + b + c + d, e + f));
-            end
-    end;
+                con body (m: mem.M 0) = loop (m, i + 1I32, b + i, c * 3I32, d + a, e - b, f + c, a + f)
+                con exit (m: mem.M 0) = return (m, core.bit2.xor 0 (a + b + c + d, e + f))
 
 // CHECK: .globl [[SYM]]sum
 // CHECK: sub sp, sp, #{{[0-9]+}}

@@ -4,8 +4,8 @@
 // only an index that stops *short* of the element is rejected; cf. error/tensor_partial_read.mim.
 // CHECK-NOT: tensor.
 
-plugin tensor;
+plugin tensor
 
 extern fun f (t: tensor.Tensor 2 (64, 32) I32): tensor.Tensor 2 (64, 32) I32 =
-    let x = tensor.get (t, (1₆₄, 2₃₂));
-    return (tensor.set (t, (0₆₄, 0₃₂), x));
+    let x = tensor.get (t, (1₆₄, 2₃₂))
+    return (tensor.set (t, (0₆₄, 0₃₂), x))

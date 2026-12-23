@@ -7,10 +7,10 @@
 // RUN: %if native %{ clang %t.s -o %t.native %}
 // RUN: %if native %{ %t.native ; test $? -eq 0 %}
 // RUN: %if native %{ %t.native 1 2 3 ; test $? -eq 6 %}
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.u.w;
+use core.ops.u.w
 
 extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
     loop (m, 0I32, 0I32)
@@ -19,9 +19,7 @@ extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.P
             (exit, body)#(i < argc) m
             where
                 con body m: mem.M 0 =
-                    let inc = 1I32 + i;
-                    let acc = i + acc;
-                    loop (m, inc, acc);
-                con exit(m: mem.M 0) = return (m, acc);
-            end
-    end
+                    let inc = 1I32 + i
+                    let acc = i + acc
+                    loop (m, inc, acc)
+                con exit(m: mem.M 0) = return (m, acc)

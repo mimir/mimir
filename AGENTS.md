@@ -57,7 +57,7 @@ cmake --build build -j$(nproc)
 ## Nested instructions
 
 Subtrees carry their own `AGENTS.md` (each with a `CLAUDE.md` bridge); read the one nearest to the file you edit, and the design notes before planning a change there:
-`src/mim/` (core IR, Analysis/RWPhase, dumper, frontend), `src/mim/plug/` (axiom design), `src/mim/plug/mach/` (target-independent native backend), `src/mim/plug/{x86,arm}/` (backend design and status), `src/pbqp/`, `lit/`.
+`src/mim/` (core IR, Analysis/RWPhase, dumper, frontend), `src/mim/ast/` (layout and syntax extensions: design and status), `src/mim/plug/` (axiom design), `src/mim/plug/mach/` (target-independent native backend), `src/mim/plug/{x86,arm}/` (backend design and status), `src/pbqp/`, `lit/`.
 
 ## Verification
 
@@ -81,6 +81,7 @@ Humans find the scripts below in `docs/coding.md` (*Testing*); keep both in sync
 - A native `u128` is 16-byte aligned, but `fe::Vector` caps its elements at `__STDCPP_DEFAULT_NEW_ALIGNMENT__`, which is 8 on wasm32 (the playground job): store a `fe::UInt128` in such an element or use `std::vector`.
   `-DCMAKE_CXX_FLAGS=-faligned-new=8` reproduces it with GCC.
 - MSVC gives up on a large `constexpr` table of `_u128` literals; generated code spells a constant as `fe::make_u128(hi, lo)`.
+- MSVC lacks C++26's redeclarable placeholder `_` (P2169): give each RAII guard in a scope its own name after the first `auto _`.
 - `docs` is a dependency of `mim_all` and Doxygen warns as error: wrap every `std::formatter` specialization (headers *and* `.cpp`) in `#ifndef DOXYGEN`.
 - MSVC Debug checks `std::optional`, `operator[]`, `front()`, … (`_ITERATOR_DEBUG_LEVEL=2`); our Debug builds match it with `_GLIBCXX_ASSERTIONS`, and `fe::sys::headless()` in every `main` makes a failure print instead of hanging until lit's timeout.
 - `build-asan` times out about 19 tensor/buffer lit tests for pre-existing `-O0` reasons.

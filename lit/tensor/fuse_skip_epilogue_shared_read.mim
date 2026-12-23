@@ -5,23 +5,23 @@
 // old-world count sees one consumer, so the guard must track multiplicity through the bypassed
 // shared read — otherwise each map sinks into the product and the reduction runs twice. Expected:
 // the copy dies, both maps read the product directly, all three ops stay separate.
-plugin core;
-plugin tensor;
-plugin compile;
+plugin core
+plugin tensor
+plugin compile
 
-use core.ops.n;
-use tensor;
+use core.ops.n
+use tensor
 
-lam add1 (x: Nat): Nat = x + 1;
-lam dbl (x: Nat): Nat = x * 2;
+lam add1 (x: Nat): Nat = x + 1
+lam dbl (x: Nat): Nat = x * 2
 
-let Ring = (Nat, 0, core.nat.add, core.nat.mul);
+let Ring = (Nat, 0, core.nat.add, core.nat.mul)
 
-let `* = product_2d Ring;
+let `* = product_2d Ring
 
 extern con f (a: tensor.Tensor 2 (2, 3) Nat, b: tensor.Tensor 2 (3, 4) Nat, return: Cn [tensor.Tensor 1 8 Nat, tensor.Tensor 1 8 Nat]) =
-    let flat = reshape (2, 4) 8 (a * b);
-    return (unary add1 flat, unary dbl flat);
+    let flat = reshape (2, 4) 8 (a * b)
+    return (unary add1 flat, unary dbl flat)
 
 extern lam _compile (): compile.Phase =
     compile.phases ff (
@@ -29,7 +29,7 @@ extern lam _compile (): compile.Phase =
         lower_tensor,
         fuse_tensor,
         compile.cleanup,
-    );
+    )
 
 // CHECK-COUNT-3: tensor.map_reduce
 // CHECK-NOT: tensor.map_reduce

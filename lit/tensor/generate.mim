@@ -6,25 +6,25 @@
 // CHECK-LABEL: extern fun generate_singleton
 
 
-plugin core;
-plugin tensor;
-plugin compile;
+plugin core
+plugin tensor
+plugin compile
 
-use core.ops.u;
+use core.ops.u
 
-lam row_value (i _: I64): I32 = core.select (i == 0I64, 10I32, 20I32);
+lam row_value (i _: I64): I32 = core.select (i == 0I64, 10I32, 20I32)
 
-lam singleton_value (_ _: I64): I32 = 7I32;
+lam singleton_value (_ _: I64): I32 = 7I32
 
 extern fun generate2d (): tensor.Tensor 2 (2, 3) I32 =
-    return (tensor.generate (2, 3) row_value);
+    return (tensor.generate (2, 3) row_value)
 
 // Both singleton axes remain in the nominal result type.
 extern fun generate_singleton (): tensor.Tensor 2 (1, 1) I32 =
-    return (tensor.generate (1, 1) singleton_value);
+    return (tensor.generate (1, 1) singleton_value)
 
 extern lam _compile (): compile.Phase =
     compile.phases ff (
         tensor.lower_map_reduce,
         compile.cleanup,
-    );
+    )

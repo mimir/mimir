@@ -8,7 +8,7 @@
 ///
 /// ## Dependencies
 ///
-import compile;
+import compile
 ///
 /// ## Types
 ///
@@ -16,20 +16,20 @@ import compile;
 ///
 /// This type tracks all kinds of side effects in the given address space.
 /// The mem plugin re-exports it as `mem.M`.
-axm M: Nat → *;
+axm M: Nat → *
 ///
 /// ### Ptr {#corePtr}
 ///
 /// Pointer type with *pointee* type `T` and *address space* `a`.
 /// At the moment, the *address space* is not really used and serves as a placeholder for future work.
 /// The mem plugin re-exports it as `mem.Ptr`.
-axm Ptr: [*, Nat] → *;
+axm Ptr: [*, Nat] → *
 ///
 /// ### Union
 ///
 /// An untagged union that is large and aligned enough to hold a value of each of the types `Ts`.
 /// Values go in and out via core.bitcast; the backend decides its layout.
-axm Union: {n: Nat} → «n; *» → *;
+axm Union: {n: Nat} → «n; *» → *
 ///
 /// ## Nat Operations
 ///
@@ -42,7 +42,7 @@ axm Union: {n: Nat} → «n; *» → *;
 /// - `core.nat.rem (a, b)` yields `a` if `b` is `0`.
 ///   This holds both statically (literal folding) and dynamically (runtime lowering).
 ///
-axm nat.(add, sub, mul, div, rem): «2; Nat» → Nat, normalize_nat;
+axm nat.(add, sub, mul, div, rem): «2; Nat» → Nat, normalize_nat
 ///
 /// ### ncmp
 ///
@@ -65,7 +65,7 @@ axm nat.(add, sub, mul, div, rem): «2; Nat» → Nat, normalize_nat;
 ///
 axm ncmp.(gle = f, glE =  e, gLe =  l, gLE = le,
           Gle = g, GlE = ge, GLe = ne, GLE =  t):
-    «2; Nat» → Bool, normalize_ncmp;
+    «2; Nat» → Bool, normalize_ncmp
 ///
 /// ## Integer Operations
 ///
@@ -93,20 +93,19 @@ axm ncmp.(gle = f, glE =  e, gLe =  l, gLE = le,
 /// Reducing a value of an `Idx s` whose `s` is no register size costs a remainder, which `nuw` (or `nsuw`) avoids.
 ///
 pub mod mode
-    anx let us = 0b00; // wrap around - both signed and unsigned
-    anx let uS = 0b01; // no   signed wrap around
-    anx let Us = 0b10; // no unsigned wrap around
-    anx let US = 0b11; // neither signed nor unsigned wrap around
-    anx nsw  = uS;
-    anx nuw  = Us;
-    anx nsuw = US;
-end
+    anx let us = 0b00  // wrap around - both signed and unsigned
+    anx let uS = 0b01  // no   signed wrap around
+    anx let Us = 0b10  // no unsigned wrap around
+    anx let US = 0b11  // neither signed nor unsigned wrap around
+    anx nsw  = uS
+    anx nuw  = Us
+    anx nsuw = US
 ///
 /// ### idx
 ///
 /// Creates a literal of type `Idx s` from `l` while obeying mode `m`.
 ///
-axm idx: [m: Nat] → [s: Nat] → [l: Nat] → Idx s, normalize_idx;
+axm idx: [m: Nat] → [s: Nat] → [l: Nat] → Idx s, normalize_idx
 ///
 /// ### bit1
 ///
@@ -121,7 +120,7 @@ axm idx: [m: Nat] → [s: Nat] → [l: Nat] → Idx s, normalize_idx;
 ///
 /// @todo Add type constraint that `bit1` is only allowed for powers of two.
 ///
-axm bit1.(f, neg, id, t): [m: Nat] → {s: Nat} → Idx s → Idx s, normalize_bit1;
+axm bit1.(f, neg, id, t): [m: Nat] → {s: Nat} → Idx s → Idx s, normalize_bit1
 ///
 /// ### bit2
 ///
@@ -150,7 +149,7 @@ axm bit1.(f, neg, id, t): [m: Nat] → {s: Nat} → Idx s → Idx s, normalize_b
 ///
 axm bit2.( f,   nor, nciff, nfst, niff, nsnd, xor, nand,
            and, nxor,  snd,  iff,  fst, ciff,  or,    t):
-    [m: Nat] → {s: Nat} → «2; Idx s» → Idx s, normalize_bit2;
+    [m: Nat] → {s: Nat} → «2; Idx s» → Idx s, normalize_bit2
 ///
 /// ### shr
 ///
@@ -165,7 +164,7 @@ axm bit2.( f,   nor, nciff, nfst, niff, nsnd, xor, nand,
 /// - `shr.l` divides the unsigned representative by `2^b`.
 /// - `shr.a` divides the signed representative by `2^b`, rounding toward `-∞`.
 ///
-axm shr.(a, l): {s: Nat} → «2; Idx s» → Idx s, normalize_shr;
+axm shr.(a, l): {s: Nat} → «2; Idx s» → Idx s, normalize_shr
 ///
 /// ### wrap
 ///
@@ -176,22 +175,21 @@ axm shr.(a, l): {s: Nat} → «2; Idx s» → Idx s, normalize_shr;
 /// It multiplies the unsigned representative by `2^b` and then wraps modulo `s`.
 /// `nuw` and `nsw` check the unwrapped unsigned and signed results, respectively.
 ///
-axm wrap.(add, sub, mul, shl): [m: Nat] → {s: Nat} → «2; Idx s» → Idx s, normalize_wrap;
+axm wrap.(add, sub, mul, shl): [m: Nat] → {s: Nat} → «2; Idx s» → Idx s, normalize_wrap
 
-anx lam minus (m: Nat) {s: Nat} (a: Idx s): Idx s = wrap.sub m (idx 0 s 0, a);
+anx lam minus (m: Nat) {s: Nat} (a: Idx s): Idx s = wrap.sub m (idx 0 s 0, a)
 ///
 /// ### sat
 ///
 /// Saturating integer operations: like `core.wrap`, but an overflowing result clamps to the bounds of the signed range if `signed`, else of the unsigned range, like `paddsb` and `paddusb`.
 ///
-axm sat.(add, sub, mul, shl): [signed: Bool] → {s: Nat} → «2; Idx s» → Idx s, normalize_sat;
+axm sat.(add, sub, mul, shl): [signed: Bool] → {s: Nat} → «2; Idx s» → Idx s, normalize_sat
 ///
 /// `sign.s` and `sign.u` spell `signed`, as in `core.sat.add core.sign.s (a, b)`.
 ///
 pub mod sign
-    anx let s = tt;
-    anx let u = ff;
-end
+    anx let s = tt
+    anx let u = ff
 ///
 /// ### div
 ///
@@ -200,7 +198,7 @@ end
 /// @warning Division by zero and, for `sdiv`/`srem`, the lowest value divided by `-1` are *undefined behavior* and may trap, which is why this axiom expects an `M`.
 /// It maps directly to a hardware division; core.divnz is the variant that may be speculated.
 ///
-axm div.(sdiv, udiv, srem, urem): {s a: Nat} → [M a, «2; Idx s»] → [M a, Idx s], normalize_div;
+axm div.(sdiv, udiv, srem, urem): {s a: Nat} → [M a, «2; Idx s»] → [M a, Idx s], normalize_div
 ///
 /// ### divnz
 ///
@@ -208,13 +206,13 @@ axm div.(sdiv, udiv, srem, urem): {s a: Nat} → [M a, «2; Idx s»] → [M a, I
 /// A backend whose division traps guards a divisor that is no literal, which costs a few instructions.
 /// A core.div by a literal that cannot trap normalizes to it.
 ///
-axm divnz.(sdiv, udiv, srem, urem): {s: Nat} → «2; Idx s» → Idx s, normalize_divnz;
+axm divnz.(sdiv, udiv, srem, urem): {s: Nat} → «2; Idx s» → Idx s, normalize_divnz
 ///
 /// ### mulrem
 ///
 /// The product of `a` and `b` modulo the literal, non-zero `d`, computed without overflowing `Idx s`.
 ///
-axm mulrem: {s: Nat} → [d: Nat] → «2; Idx s» → Idx s, normalize_mulrem;
+axm mulrem: {s: Nat} → [d: Nat] → «2; Idx s» → Idx s, normalize_mulrem
 ///
 /// ### icmp
 ///
@@ -288,7 +286,7 @@ axm icmp.(xygle = f,  xyglE = e,   xygLe,      xygLE,
           XyGle = sg, XyGlE = sge, XyGLe,      XyGLE,
           XYgle,      XYglE,       XYgLe,      XYgLE,
           XYGle,      XYGlE,       XYGLe = ne, XYGLE = t):
-    {s: Nat} → «2; Idx s» → Bool, normalize_icmp;
+    {s: Nat} → «2; Idx s» → Bool, normalize_icmp
 ///
 /// ### extrema
 ///
@@ -297,14 +295,14 @@ axm icmp.(xygle = f,  xyglE = e,   xygLe,      xygLE,
 /// - un`s`igned or `S`igned
 /// - `m`inimum or `M`aximum
 ///
-axm extrema.(sm = umin, sM = umax, Sm = smin, SM = smax): {s: Nat} → «2; Idx s» → Idx s, normalize_extrema;
+axm extrema.(sm = umin, sM = umax, Sm = smin, SM = smax): {s: Nat} → «2; Idx s» → Idx s, normalize_extrema
 ///
 /// ### abs
 ///
 /// Absolute value of an integer.
 /// The absolute value of the lowest value is the lowest value itself, or ⊥ under `nsw`.
 ///
-axm abs: [m: Nat] → {s: Nat} → Idx s → Idx s, normalize_abs;
+axm abs: [m: Nat] → {s: Nat} → Idx s → Idx s, normalize_abs
 ///
 /// ## Conversions
 ///
@@ -318,14 +316,14 @@ axm abs: [m: Nat] → {s: Nat} → Idx s → Idx s, normalize_abs;
 /// The mode `m` makes the conversion ⊥ if the representative does not fit into `Idx ds`: `nuw` checks the unsigned one, `nsw` the signed one.
 /// A narrowing conversion into a size that is no register size thus only retypes under `nuw` (`conv.u`) or `nsw` (`conv.s`).
 ///
-axm conv.(s, u): [m: Nat] → {ss: Nat} → [ds: Nat] → Idx ss → Idx ds, normalize_conv;
+axm conv.(s, u): [m: Nat] → {ss: Nat} → [ds: Nat] → Idx ss → Idx ds, normalize_conv
 ///
 /// ### idx2nat
 ///
 /// Yields the unsigned representative of an index as a `Nat`.
 /// In contrast to `bitcast`, this never truncates.
 ///
-axm idx2nat: {s: Nat} → Idx s → Nat, normalize_idx2nat;
+axm idx2nat: {s: Nat} → Idx s → Nat, normalize_idx2nat
 ///
 /// ### bitcast
 ///
@@ -333,7 +331,7 @@ axm idx2nat: {s: Nat} → Idx s → Nat, normalize_idx2nat;
 /// Can be used for pointer / integer conversions as well as integer / nat conversions.
 /// Between two `Idx` types, it is `conv.u` under `nuw`, so a value that does not fit is ⊥.
 ///
-axm bitcast: {S: *} → [D: *] → S → D, normalize_bitcast;
+axm bitcast: {S: *} → [D: *] → S → D, normalize_bitcast
 ///
 /// ## Other Operations
 ///
@@ -341,7 +339,7 @@ axm bitcast: {S: *} → [D: *] → S → D, normalize_bitcast;
 ///
 /// Yields the size or align of a type.
 ///
-axm trait.(size, align): * → Nat, normalize_trait;
+axm trait.(size, align): * → Nat, normalize_trait
 ///
 /// ### pe
 ///
@@ -350,23 +348,22 @@ axm trait.(size, align): * → Nat, normalize_trait;
 /// In a filter, the arguments of the call are substituted first, so a filter of `map (f: A → B)` may ask `is_rec f` about the function a call passes.
 ///
 pub mod pe
-    axm hlt:       {T: *} → T → T, normalize_pe;
-    axm run:       {T: *} → T → T, normalize_pe;
-    axm is_closed: {T: *} → T → Bool, normalize_pe;
-    axm is_rec:    {T: *} → T → Bool, normalize_pe;
-end
+    axm hlt:       {T: *} → T → T, normalize_pe
+    axm run:       {T: *} → T → T, normalize_pe
+    axm is_closed: {T: *} → T → Bool, normalize_pe
+    axm is_rec:    {T: *} → T → Bool, normalize_pe
 ///
 /// ### select
 ///
 /// More readable shorthand to create a select/if:
 ///
-anx lam select {T: *} (cond: Bool, t f: T): T = (f, t)#cond;
+anx lam select {T: *} (cond: Bool, t f: T): T = (f, t)#cond
 ///
 /// ### Select
 ///
 /// core.select one level up, to select between types.
 ///
-anx lam Select {T: □} (cond: Bool, t f: T): T = (f, t)#cond;
+anx lam Select {T: □} (cond: Bool, t f: T): T = (f, t)#cond
 ///
 /// ## Phases
 ///
@@ -375,28 +372,28 @@ anx lam Select {T: □} (cond: Bool, t f: T): T = (f, t)#cond;
 /// Lowers each type `(T_0, ..., T_{n-1})#i` of a dynamic Extract to the core.Union of its components (mim::plug::core::LowerDynExtract).
 /// The union needs no tag, since the index `i` that selects the case is at hand wherever such a value is.
 ///
-axm lower_dyn_extract: compile.Phase;
+axm lower_dyn_extract: compile.Phase
 ///
 /// ### lower_variant
 ///
 /// Lowers each Variant `| T_0 | ... | T_{n-1}` to a representation without sum types (mim::plug::core::LowerVariant).
 /// Where the cases leave room, the tag shares the bits of the payload; otherwise it is paired with a core.Union payload.
 ///
-axm lower_variant: compile.Phase;
+axm lower_variant: compile.Phase
 ///
 /// ### legalize_idx
 ///
 /// Widens each `Idx s` with a literal size `s` that is no `Bool`, `I8`, `I16`, `I32`, or `I64` to the next of these (mim::plug::core::LegalizeIdx).
 /// Operations that depend on the modulus `s` reduce their results explicitly, so a backend may compute modulo its bit width.
 ///
-axm legalize_idx: compile.Phase;
+axm legalize_idx: compile.Phase
 ///
 /// ### legalize_dyn_idx
 ///
 /// Like core.legalize_idx, but also turns each `Idx n` with a dynamic `n` into `I64`, which ignores the modulus `n` like the `ll` backend does.
 /// It must run after the last specialization, since an `Idx n` whose `n` would become a literal stays `I64`.
 ///
-axm legalize_dyn_idx: compile.Phase;
+axm legalize_dyn_idx: compile.Phase
 ///
 /// ## Operators
 ///
@@ -415,83 +412,72 @@ axm legalize_dyn_idx: compile.Phase;
 ///
 pub mod ops
     pub mod n
-        pub let `+  =  nat.add;
-        pub let `-  =  nat.sub;
-        pub let `*  =  nat.mul;
-        pub let `/  =  nat.div;
-        pub let `%  =  nat.rem;
-        pub let `== = ncmp.e;
-        pub let `!= = ncmp.ne;
-        pub let `<  = ncmp.l;
-        pub let `<= = ncmp.le;
-        pub let `>  = ncmp.g;
-        pub let `>= = ncmp.ge;
-    end
+        pub let `+  =  nat.add
+        pub let `-  =  nat.sub
+        pub let `*  =  nat.mul
+        pub let `/  =  nat.div
+        pub let `%  =  nat.rem
+        pub let `== = ncmp.e
+        pub let `!= = ncmp.ne
+        pub let `<  = ncmp.l
+        pub let `<= = ncmp.le
+        pub let `>  = ncmp.g
+        pub let `>= = ncmp.ge
 
     mod eq
-        pub let `== = icmp.e;
-        pub let `!= = icmp.ne;
-    end
+        pub let `== = icmp.e
+        pub let `!= = icmp.ne
 
     mod signed
-        pub use eq;
-        pub let `>> = shr.a;
-        pub let `/  = divnz.sdiv;
-        pub let `%  = divnz.srem;
-        pub let `<  = icmp.sl;
-        pub let `<= = icmp.sle;
-        pub let `>  = icmp.sg;
-        pub let `>= = icmp.sge;
-    end
+        pub use eq
+        pub let `>> = shr.a
+        pub let `/  = divnz.sdiv
+        pub let `%  = divnz.srem
+        pub let `<  = icmp.sl
+        pub let `<= = icmp.sle
+        pub let `>  = icmp.sg
+        pub let `>= = icmp.sge
 
     mod unsigned
-        pub use eq;
-        pub let `>> = shr.l;
-        pub let `/  = divnz.udiv;
-        pub let `%  = divnz.urem;
-        pub let `<  = icmp.ul;
-        pub let `<= = icmp.ule;
-        pub let `>  = icmp.ug;
-        pub let `>= = icmp.uge;
-    end
+        pub use eq
+        pub let `>> = shr.l
+        pub let `/  = divnz.udiv
+        pub let `%  = divnz.urem
+        pub let `<  = icmp.ul
+        pub let `<= = icmp.ule
+        pub let `>  = icmp.ug
+        pub let `>= = icmp.uge
 
     pub mod s
-        pub use signed;
+        pub use signed
 
         pub mod w
-            pub use signed;
-            pub let `+  = wrap.add mode.us;
-            pub let `-  = wrap.sub mode.us;
-            pub let `*  = wrap.mul mode.us;
-            pub let `<< = wrap.shl mode.us;
-        end
+            pub use signed
+            pub let `+  = wrap.add mode.us
+            pub let `-  = wrap.sub mode.us
+            pub let `*  = wrap.mul mode.us
+            pub let `<< = wrap.shl mode.us
 
         pub mod nw
-            pub use signed;
-            pub let `+  = wrap.add mode.nsw;
-            pub let `-  = wrap.sub mode.nsw;
-            pub let `*  = wrap.mul mode.nsw;
-            pub let `<< = wrap.shl mode.nsw;
-        end
-    end
+            pub use signed
+            pub let `+  = wrap.add mode.nsw
+            pub let `-  = wrap.sub mode.nsw
+            pub let `*  = wrap.mul mode.nsw
+            pub let `<< = wrap.shl mode.nsw
 
     pub mod u
-        pub use unsigned;
+        pub use unsigned
 
         pub mod w
-            pub use unsigned;
-            pub let `+  = wrap.add mode.us;
-            pub let `-  = wrap.sub mode.us;
-            pub let `*  = wrap.mul mode.us;
-            pub let `<< = wrap.shl mode.us;
-        end
+            pub use unsigned
+            pub let `+  = wrap.add mode.us
+            pub let `-  = wrap.sub mode.us
+            pub let `*  = wrap.mul mode.us
+            pub let `<< = wrap.shl mode.us
 
         pub mod nw
-            pub use unsigned;
-            pub let `+  = wrap.add mode.nuw;
-            pub let `-  = wrap.sub mode.nuw;
-            pub let `*  = wrap.mul mode.nuw;
-            pub let `<< = wrap.shl mode.nuw;
-        end
-    end
-end
+            pub use unsigned
+            pub let `+  = wrap.add mode.nuw
+            pub let `-  = wrap.sub mode.nuw
+            pub let `*  = wrap.mul mode.nuw
+            pub let `<< = wrap.shl mode.nuw

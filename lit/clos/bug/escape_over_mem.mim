@@ -4,25 +4,25 @@
 // A closure round-trips through memory: stored by one extern, loaded and called by another, with no static link between them.
 // TODO(clos): `mem.add_mem` (in the pipeline block of clos) rejects a function stored through a pointer with "tuple element is not assignable to its type".
 
-plugin core;
-plugin mem;
-plugin clos;
+plugin core
+plugin mem
+plugin clos
 
-use core.ops.s.w;
+use core.ops.s.w
 
 extern fun store_fn (m: mem.M 0, base: I32, slot: mem.Ptr0 (Fn I32 -> I32)): mem.M 0 =
-    return (mem.store (m, slot, fn (x: I32) = return (x + base)));
+    return (mem.store (m, slot, fn (x: I32) = return (x + base)))
 
 extern fun call_fn (m: mem.M 0, slot: mem.Ptr0 (Fn I32 -> I32), arg: I32): [mem.M 0, I32] =
-    let (m, f) = mem.load (m, slot);
-    ret r = f $ arg;
-    return (m, r);
+    let (m, f) = mem.load (m, slot)
+    ret r = f $ arg
+    return (m, r)
 
 extern fun store_and_call (m: mem.M 0, base arg: I32): [mem.M 0, I32] =
-    let (m, slot) = mem.alloc (Fn I32 -> I32, 0) m;
-    ret m = store_fn $ (m, base, slot);
-    ret (m,y) = call_fn $ (m, slot, arg);
-    return (m, y);
+    let (m, slot) = mem.alloc (Fn I32 -> I32, 0) m
+    ret m = store_fn $ (m, base, slot)
+    ret (m,y) = call_fn $ (m, slot, arg)
+    return (m, y)
 
 // every abstract closure must be eliminated by clos.absclos_elim
 // CHECK-NOT: clos.anno

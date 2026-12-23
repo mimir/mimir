@@ -108,7 +108,7 @@ plugin demo;
 plugin refly;
 
 extern lam f (_: Nat, _: Nat) as _1: Nat =
-    demo.minmax.max _1;
+    demo.minmax.max _1
 ```
 
 The assertions are gone, since they only returned their argument.

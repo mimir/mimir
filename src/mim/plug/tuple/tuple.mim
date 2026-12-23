@@ -8,7 +8,7 @@
 ///
 /// ## Dependencies
 ///
-plugin core;
+plugin core
 ///
 /// ## Operations
 ///
@@ -21,7 +21,7 @@ anx lam typecat {n m: Nat} (Ts: «n; *») (Us: «m; *»): * =
         core.Select (
             core.ncmp.l (nat_i, n),
             Ts#(core.bitcast (Idx n) i),
-            Us#(core.bitcast (Idx m) (core.nat.sub (nat_i, n))))»;
+            Us#(core.bitcast (Idx m) (core.nat.sub (nat_i, n))))»
 ///
 /// ### cat
 ///
@@ -31,7 +31,7 @@ axm cat: {n m: Nat}
           → {Ts: «n; *», Us: «m; *»}
           → [«i: n; Ts#i», «i: m; Us#i»]
           → typecat Ts Us
-          , normalize_cat;
+          , normalize_cat
 
 ///
 /// ### append / prepend
@@ -42,13 +42,13 @@ anx lam append   {n: Nat}
                  {Ts: «n; *», U: *}
                  (a: «i: n; Ts#i», b: U)
                : typecat Ts U
-               = cat (a, b);
+               = cat (a, b)
 
 anx lam prepend  {m: Nat}
                  {T: *, Us: «m; *»}
                  (a: T, b: «i: m; Us#i»)
                : typecat T Us
-               = cat (a, b);
+               = cat (a, b)
 
 ///
 /// ### head / tail
@@ -59,20 +59,20 @@ anx lam head {n: Nat}
     {Ts: «n; *»}
     (values: «i: n; Ts#i»)
   : Ts#(core.idx core.mode.US n 0)
-  = values#(core.idx core.mode.US n 0);
+  = values#(core.idx core.mode.US n 0)
 
 anx lam tail {n: Nat}
     {Ts: «n; *»}
     (values: «i: n; Ts#i»)
   : «i: core.nat.sub (n, 1); Ts#(core.bitcast (Idx n) (core.nat.add (core.idx2nat i, 1)))»
-  = ‹i: core.nat.sub (n, 1); values#(core.bitcast (Idx n) (core.nat.add (core.idx2nat i, 1)))›;
+  = ‹i: core.nat.sub (n, 1); values#(core.bitcast (Idx n) (core.nat.add (core.idx2nat i, 1)))›
 
 ///
 /// ### contains
 ///
 /// Does the tuple contain the given element?
 ///
-axm contains: {n: Nat} → {Ts: «n; *», U: *} → [«i: n; Ts#i», U] → Bool, normalize_contains;
+axm contains: {n: Nat} → {Ts: «n; *», U: *} → [«i: n; Ts#i», U] → Bool, normalize_contains
 ///
 /// ### zip
 ///
@@ -91,4 +91,4 @@ axm contains: {n: Nat} → {Ts: «n; *», U: *} → [«i: n; Ts#i», U] → Bool
 axm zip: [r: Nat, s: «r; Nat»]
        → [n_i: Nat, Is: «n_i; *», n_o: Nat, Os: «n_o; *», f: «i: n_i; Is#i» → «o: n_o; Os#o»]
        → «i: n_i; «s; Is#i»»
-       → «o: n_o; «s; Os#o»», normalize_zip;
+       → «o: n_o; «s; Os#o»», normalize_zip

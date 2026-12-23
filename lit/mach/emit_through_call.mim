@@ -4,51 +4,51 @@
 // RUN: %if native-libm %{ clang %t.s -o %t.native -lm %}
 // RUN: %if native-libm %{ %t.native ; test $? -eq 112 %}
 // RUN: %if native-libm %{ %t.native 1 ; test $? -eq 117 %}
-plugin core;
-plugin mem;
-plugin math;
+plugin core
+plugin mem
+plugin math
 
 /// More values live through the loop than callee-saved registers, and the loop uses none of them: they stay in their
 /// slots until after the loop instead of being reloaded after the call on every iteration.
 extern fun through (m: mem.M 0, p: mem.Ptr0 «11; I32», n: I32): [mem.M 0, I32] =
-    let (m, v) = mem.load (m, p);
-    let (a, b, c, d, e, f, g, h, j, k, l) = v;
-    let q = mem.lea (p, 0_11);
+    let (m, v) = mem.load (m, p)
+    let (a, b, c, d, e, f, g, h, j, k, l) = v
+    let q = mem.lea (p, 0_11)
     fun head (m: mem.M 0, i: I32, s: math.F32): [mem.M 0, math.F32] =
         con body () =
-            let s = math.arith.add 0 (s, math.exp.exp 0 (math.conv.s2f math.f32 i));
-            head ((mem.store (m, q, math.conv.f2s i32 s), core.wrap.add 0 (i, 1I32), s), return);
-        con exit () = return (m, s);
-        (exit, body)#(core.icmp.sl (i, n)) ();
-    ret (m, s) = head $ (m, 0I32, 0.0:math.F32);
+            let s = math.arith.add 0 (s, math.exp.exp 0 (math.conv.s2f math.f32 i))
+            head ((mem.store (m, q, math.conv.f2s i32 s), core.wrap.add 0 (i, 1I32), s), return)
+        con exit () = return (m, s)
+        (exit, body)#(core.icmp.sl (i, n)) ()
+    ret (m, s) = head $ (m, 0I32, 0.0:math.F32)
     let x = core.wrap.add 0 (core.wrap.add 0 (core.wrap.add 0 (a, b), core.wrap.add 0 (c, d)),
-                             core.wrap.add 0 (core.wrap.add 0 (e, f), core.wrap.add 0 (g, h)));
+                             core.wrap.add 0 (core.wrap.add 0 (e, f), core.wrap.add 0 (g, h)))
     return (m, core.wrap.add 0 (core.wrap.add 0 (x, core.wrap.add 0 (j, core.wrap.add 0 (k, l))),
-                                math.conv.f2s i32 s));
+                                math.conv.f2s i32 s))
 
 /// The call is in an inner loop, so the outer loop keeps them in registers, which the call evicts: they are reloaded
 /// once per outer iteration, but their slots already hold them, so the outer loop's head stores nothing.
 extern fun nested (m: mem.M 0, p: mem.Ptr0 «11; I32», n: I32): [mem.M 0, I32] =
-    let (m, v) = mem.load (m, p);
-    let (a, b, c, d, e, f, g, h, j, k, l) = v;
-    let q = mem.lea (p, 0_11);
+    let (m, v) = mem.load (m, p)
+    let (a, b, c, d, e, f, g, h, j, k, l) = v
+    let q = mem.lea (p, 0_11)
     fun outer (m: mem.M 0, o: I32, s: math.F32): [mem.M 0, math.F32] =
         fun inner (m: mem.M 0, i: I32, s: math.F32): [mem.M 0, math.F32] =
             con body () =
-                let s = math.arith.add 0 (s, math.exp.exp 0 (math.conv.s2f math.f32 i));
-                inner ((mem.store (m, q, math.conv.f2s i32 s), core.wrap.add 0 (i, 1I32), s), return);
-            con exit () = return (m, s);
-            (exit, body)#(core.icmp.sl (i, n)) ();
+                let s = math.arith.add 0 (s, math.exp.exp 0 (math.conv.s2f math.f32 i))
+                inner ((mem.store (m, q, math.conv.f2s i32 s), core.wrap.add 0 (i, 1I32), s), return)
+            con exit () = return (m, s)
+            (exit, body)#(core.icmp.sl (i, n)) ()
         con next () =
-            ret (m, s) = inner $ (m, 0I32, s);
-            outer ((m, core.wrap.add 0 (o, 1I32), s), return);
-        con exit () = return (m, s);
-        (exit, next)#(core.icmp.sl (o, n)) ();
-    ret (m, s) = outer $ (m, 0I32, 0.0:math.F32);
+            ret (m, s) = inner $ (m, 0I32, s)
+            outer ((m, core.wrap.add 0 (o, 1I32), s), return)
+        con exit () = return (m, s)
+        (exit, next)#(core.icmp.sl (o, n)) ()
+    ret (m, s) = outer $ (m, 0I32, 0.0:math.F32)
     let x = core.wrap.add 0 (core.wrap.add 0 (core.wrap.add 0 (a, b), core.wrap.add 0 (c, d)),
-                             core.wrap.add 0 (core.wrap.add 0 (e, f), core.wrap.add 0 (g, h)));
+                             core.wrap.add 0 (core.wrap.add 0 (e, f), core.wrap.add 0 (g, h)))
     return (m, core.wrap.add 0 (core.wrap.add 0 (x, core.wrap.add 0 (j, core.wrap.add 0 (k, l))),
-                                math.conv.f2s i32 s));
+                                math.conv.f2s i32 s))
 
 // X86: [[SYM]]nested:
 // X86: call [[SYM]]expf
@@ -71,9 +71,9 @@ extern fun nested (m: mem.M 0, p: mem.Ptr0 «11; I32», n: I32): [mem.M 0, I32] 
 // ARM: b.lt
 
 extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
-    ret (m, p) = mem.mslot («11; I32», 0) $ (m, 44);
-    let m = mem.store (m, p, (argc, 2I32, 3I32, 4I32, 5I32, 6I32, 7I32, 8I32, 9I32, 10I32, argc));
-    let n = core.wrap.sub 0 (argc, 1I32);
-    ret (m, r) = through $ (m, p, n);
-    ret (m, s) = nested $ (m, p, n);
-    return (m, core.wrap.add 0 (r, s));
+    ret (m, p) = mem.mslot («11; I32», 0) $ (m, 44)
+    let m = mem.store (m, p, (argc, 2I32, 3I32, 4I32, 5I32, 6I32, 7I32, 8I32, 9I32, 10I32, argc))
+    let n = core.wrap.sub 0 (argc, 1I32)
+    ret (m, r) = through $ (m, p, n)
+    ret (m, s) = nested $ (m, p, n)
+    return (m, core.wrap.add 0 (r, s))

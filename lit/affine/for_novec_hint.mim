@@ -11,24 +11,22 @@
 // wrapper onto the loop's exit condition like `ll.vec`, and the emitter attaches a
 // `llvm.loop.vectorize.enable false` hint. A schedule puts it on the loops around its vector loop.
 
-plugin core;
-plugin affine;
-plugin ll;
-plugin mem;
+plugin core
+plugin affine
+plugin ll
+plugin mem
 
-use core.ops.u.w;
+use core.ops.u.w
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
     affine.For (ll.vec vec_body) vec_exit (0I32, 8I32, 1I32, 0I32)
     where
-        con vec_body (i acc: I32, continue: Cn I32) = continue (acc + argc);
+        con vec_body (i acc: I32, continue: Cn I32) = continue (acc + argc)
         con vec_exit (acc: I32) =
             affine.For (ll.novec plain_body) plain_exit (0I32, 64I32, 1I32, acc)
             where
-                con plain_body (i acc: I32, continue: Cn I32) = continue (acc + 1I32);
-                con plain_exit (acc: I32) = return (m, acc);
-            end;
-    end;
+                con plain_body (i acc: I32, continue: Cn I32) = continue (acc + 1I32)
+                con plain_exit (acc: I32) = return (m, acc)
 
 // CHECK-DAG: [[ON:![0-9]+]] = !{!"llvm.loop.vectorize.enable", i1 true}
 // CHECK-DAG: [[OFF:![0-9]+]] = !{!"llvm.loop.vectorize.enable", i1 false}

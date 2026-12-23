@@ -5,24 +5,24 @@
 
 // Executable single-head self-attention `softmax(Q · Kᵀ) · V`, driven by attn_aux.cpp against a scalar reference.
 // For 64 rows tensor.reassoc rewrites `(X · Wq) · (X · Wk)ᵀ` to `X · ((Wq · Wkᵀ) · Xᵀ)`.
-plugin tensor;
-plugin core;
-plugin math;
+plugin tensor
+plugin core
+plugin math
 
-use tensor;
+use tensor
 
-let F32  = math.F32;
-let fast = math.mode.fast;
-let Ring = (F32, 0:F32, math.arith.add fast, math.arith.mul fast);
+let F32  = math.F32
+let fast = math.mode.fast
+let Ring = (F32, 0:F32, math.arith.add fast, math.arith.mul fast)
 
-let `* = product_2d Ring;
+let `* = product_2d Ring
 
 lam attention (n d: Nat) (x: tensor.Tensor 2 (n, d) F32, wq wk wv: tensor.Tensor 2 (d, d) F32): tensor.Tensor 2 (n, d) F32 =
-    let (q, k, v) = (x * wq, x * wk, x * wv);
-    softmax fast 1₂ (q * transpose_2d k) * v;
+    let (q, k, v) = (x * wq, x * wk, x * wv)
+    softmax fast 1₂ (q * transpose_2d k) * v
 
 extern fun attn (x: tensor.Tensor 2 (4, 8) F32, wq wk wv: tensor.Tensor 2 (8, 8) F32): tensor.Tensor 2 (4, 8) F32 =
-    return (attention (4, 8) (x, wq, wk, wv));
+    return (attention (4, 8) (x, wq, wk, wv))
 
 extern fun attn64 (x: tensor.Tensor 2 (64, 8) F32, wq wk wv: tensor.Tensor 2 (8, 8) F32): tensor.Tensor 2 (64, 8) F32 =
-    return (attention (64, 8) (x, wq, wk, wv));
+    return (attention (64, 8) (x, wq, wk, wv))

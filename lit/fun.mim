@@ -1,39 +1,39 @@
 // RUN: %mim -p opt %s -o - | %FileCheck %s
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-use core.ops.u.w;
+use core.ops.u.w
 
-lam Ptr(T: *): * = mem.Ptr (T, 0);
+lam Ptr(T: *): * = mem.Ptr (T, 0)
 
-let _ = 23;
+let _ = 23
 
 fun foo(m: mem.M 0, x: I32)@(x == 23I32): [mem.M 0, I32] =
-    return (m, x + 1I32);
+    return (m, x + 1I32)
 
 extern fun main(m: mem.M 0, argc: I32, argv: Ptr «core.idx2nat argc; Ptr mem.Char»): [mem.M 0, I32] =
-    ret (m, x) = foo $ (m, 23I32);
-    ret (m, y) = foo $ (m, 23I32);
-    return (m, x + y);
+    ret (m, x) = foo $ (m, 23I32)
+    ret (m, y) = foo $ (m, 23I32)
+    return (m, x + y)
 
-lam f1(T: *) ((x y: T), return: T → ⊥): ⊥ = return x;
-con f2(T: *) ((x y: T), return: Cn T)     = return x;
-fun f3(T: *)  (x y: T)                    = return x;
+lam f1(T: *) ((x y: T), return: T → ⊥): ⊥ = return x
+con f2(T: *) ((x y: T), return: Cn T)     = return x
+fun f3(T: *)  (x y: T)                    = return x
 
-let g1 = λ (T: *) ((x y: T), return: T → ⊥): ⊥ = return x;
-let g2 = cn (T: *) ((x y: T), return: Cn T)     = return x;
-let g3 = fn (T: *)  (x y: T)                    = return x;
+let g1 = λ (T: *) ((x y: T), return: T → ⊥): ⊥ = return x
+let g2 = cn (T: *) ((x y: T), return: Cn T)     = return x
+let g3 = fn (T: *)  (x y: T)                    = return x
 
-let F1 = [T: *] →    [[T, T], [T → ⊥]] → ⊥;
-let F2 = [T: *] → Cn [[T, T], [Cn T]];
-let F3 = [T: *] → Fn  [T, T] → T;
+let F1 = [T: *] →    [[T, T], [T → ⊥]] → ⊥
+let F2 = [T: *] → Cn [[T, T], [Cn T]]
+let F3 = [T: *] → Fn  [T, T] → T
 
 fun bar(cond: Bool): Nat =
     con t() =
-        ret res = f1 Nat $ (23, 42);
-        return res;
+        ret res = f1 Nat $ (23, 42)
+        return res
     con f() =
-        f1 Nat ((23, 42), cn res: Nat = return res);
-    (f, t)#cond ();
+        f1 Nat ((23, 42), cn res: Nat = return res)
+    (f, t)#cond ()
 
 // CHECK-DAG: return_{{[0-9]+}} ({{.*}}, 48I32)

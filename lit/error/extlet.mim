@@ -1,5 +1,5 @@
 // RUN: (! %mim -p opt %s 2>&1) | %FileCheck %s
 
-extern let x = 42;
+extern let x = 42
 
 // CHECK: {{.*}}extlet.mim:3:16-3:17: error: `extern let` names a function, not `42`

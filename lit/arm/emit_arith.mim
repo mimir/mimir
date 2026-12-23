@@ -1,21 +1,21 @@
 // RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs
 
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
 extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
-    let a = core.wrap.mul 0 (argc, 7I32);
-    let b = core.wrap.sub 0 (a, 3I32);
-    let c = core.wrap.shl 0 (b, 2I32);
-    let d = core.shr.a (c, 1I32);
-    let e = core.bit2.and 0 (b, a);
-    return (m, core.bit2.or 0 (d, core.bit2.xor 0 (a, e)));
+    let a = core.wrap.mul 0 (argc, 7I32)
+    let b = core.wrap.sub 0 (a, 3I32)
+    let c = core.wrap.shl 0 (b, 2I32)
+    let d = core.shr.a (c, 1I32)
+    let e = core.bit2.and 0 (b, a)
+    return (m, core.bit2.or 0 (d, core.bit2.xor 0 (a, e)))
 
 extern con rem (m: mem.M 0, x y: I32, return: Cn [mem.M 0, I32]) =
-    return (m, core.divnz.urem (x, y));
+    return (m, core.divnz.urem (x, y))
 
 extern con widen (m: mem.M 0, x: I8, return: Cn [mem.M 0, I32]) =
-    return (m, core.bitcast I32 x);
+    return (m, core.bitcast I32 x)
 
 // A leaf keeps `x30` and builds no frame record.
 // CHECK: .globl [[SYM]]main

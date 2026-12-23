@@ -34,6 +34,7 @@ public:
 private:
     Lexer(Driver&, std::string_view, const fe::Src*, std::ostream*);
 
+    Tok lex_();
     Tok tok(Tok::Tag tag) { return {loc_, tag}; }
     Sym sym() { return driver().sym(view()); }
     bool lex_id();
@@ -90,6 +91,9 @@ private:
     size_t md_pos_ = 0;
     size_t md_nls_ = 2; ///< Newlines the Markdown output ends with; starts at 2, so it never begins with an empty line.
     bool fenced_   = false; ///< Is a code fence currently open?
+    uint32_t scan_ = 0;     ///< Layout bookkeeping: every byte before this offset is accounted for in col_/bol_.
+    uint32_t col_  = 0;
+    bool bol_      = true;
 
     friend class fe::Lexer<3, Lexer>;
 };

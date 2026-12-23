@@ -334,6 +334,16 @@ public:
 
     bool isa(Tag tag) const { return tag == tag_; }
     Tag tag() const { return tag_; }
+    /// @name Layout
+    /// Column of the first code point (counted from 0) and whether the Tok starts its line; see Parser::offside.
+    ///@{
+    uint32_t col() const { return col_; }
+    bool bol() const { return bol_; }
+    void set_layout(uint32_t col, bool bol) {
+        col_ = col;
+        bol_ = bol;
+    }
+    ///@}
     bool has_sym() const { return isa(Tag::M_id) || isa(Tag::L_str); }
     /// @note A failed Parser::expect yields a Nil Tok; its Dbg is anonymous instead of asserting in Tok::sym.
     Dbg dbg() const { return {loc(), has_sym() ? sym_ : Sym()}; }
@@ -353,7 +363,9 @@ public:
 
 private:
     Loc loc_;
-    Tag tag_ = Tag::Nil;
+    Tag tag_           = Tag::Nil;
+    uint32_t col_ : 31 = 0;
+    uint32_t bol_ : 1  = 0;
     union {
         Sym sym_ = {};
         fe::UInt128 u_; // a native u128 would align a Tok to 16, which fe::Parser's anchor stack cannot hold on wasm32

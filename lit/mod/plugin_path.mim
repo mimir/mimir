@@ -2,13 +2,13 @@
 // RUN: %mim -P %libdir %s -o - | %FileCheck %s
 // RUN: %mim -P %libdir %s --output-ast - | %FileCheck --check-prefix=AST %s
 
-plugin core;
-plugin "mim/demo";
+plugin core
+plugin "mim/demo"
 
-extern lam f(): Nat = demo.minmax.max (23, 42);
+extern lam f(): Nat = demo.minmax.max (23, 42)
 
 // CHECK: extern lam f (): Nat =
-// CHECK-NEXT: 42;
+// CHECK-NEXT: 42
 
-// AST: plugin core;
-// AST-NEXT: plugin "mim/demo";
+// AST: plugin core
+// AST-NEXT: plugin "mim/demo"

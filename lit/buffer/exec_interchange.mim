@@ -7,24 +7,24 @@
 // a = ((1,2,3),(4,5,6)), b[k][j] = k+j:
 // out[1][2] = 4·(0+2) + 5·(1+2) + 6·(2+2) = 8 + 15 + 24 = 47.
 // exec_interchange_run.mim compiles this to an executable and asserts the exit code.
-plugin core;
-plugin tensor;
-plugin affine;
-plugin mem;
-plugin cps;
-plugin btensor;
-plugin buffer;
+plugin core
+plugin tensor
+plugin affine
+plugin mem
+plugin cps
+plugin btensor
+plugin buffer
 
-use core.ops.u.w;
+use core.ops.u.w
 
 extern fun matmul (a: tensor.Tensor 2 (2, 3) I32, b: tensor.Tensor 2 (3, 4) I32): tensor.Tensor 2 (2, 4) I32 =
-    return (tensor.product_2d (I32, 0I32, `+, `*) (a, b));
+    return (tensor.product_2d (I32, 0I32, `+, `*) (a, b))
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
-    let a = tensor.from_array ((1I32, 2I32, 3I32), (4I32, 5I32, 6I32));
-    let b = tensor.from_array ((0I32, 1I32, 2I32, 3I32), (1I32, 2I32, 3I32, 4I32), (2I32, 3I32, 4I32, 5I32));
-    con done (o: tensor.Tensor 2 (2, 4) I32) = return (m, tensor.get (o, (1₂, 2₄)));
-    matmul ((a, b), done);
+    let a = tensor.from_array ((1I32, 2I32, 3I32), (4I32, 5I32, 6I32))
+    let b = tensor.from_array ((0I32, 1I32, 2I32, 3I32), (1I32, 2I32, 3I32, 4I32), (2I32, 3I32, 4I32, 5I32))
+    con done (o: tensor.Tensor 2 (2, 4) I32) = return (m, tensor.get (o, (1₂, 2₄)))
+    matmul ((a, b), done)
 
 // GONE-NOT: tensor.
 // GONE-NOT: buffer.

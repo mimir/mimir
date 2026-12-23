@@ -1,12 +1,12 @@
 // RUN: rm -f %{s:stem}.ll
 // RUN: %mim -p opt %s -p ll -o - | %FileCheck %s
 
-plugin core;
-plugin refly;
-plugin mem;
+plugin core
+plugin refly
+plugin mem
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
-    let c = refly.dbg.perm (refly.info, 42I32);
-    return (m, c);
+    let c = refly.dbg.perm (refly.info, 42I32)
+    return (m, c)
 
 // CHECK-DAG: return_1 (m, 42I32)

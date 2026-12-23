@@ -9,19 +9,19 @@
 ///
 /// ## Dependencies
 ///
-plugin tuple;
-plugin refly;
-plugin core;
-import compile;
-plugin option;
-plugin vec;
-plugin cps;
-plugin affine;
-plugin buffer;
-plugin btensor;
-plugin math;
+plugin tuple
+plugin refly
+plugin core
+import compile
+plugin option
+plugin vec
+plugin cps
+plugin affine
+plugin buffer
+plugin btensor
+plugin math
 
-use core.ops.n;
+use core.ops.n
 ///
 /// ## Types
 ///
@@ -33,7 +33,7 @@ use core.ops.n;
 /// An alias for `btensor.Ring`.
 /// The buffer-world `btensor` plugin sits *below* `tensor` — `lower_to_mem` bufferizes onto `btensor.*` ops -
 /// so the definition lives there and both layers share one notion of a ring.
-anx Ring = btensor.Ring;
+anx Ring = btensor.Ring
 ///
 /// ### Tensor
 ///
@@ -43,9 +43,9 @@ anx Ring = btensor.Ring;
 /// For example, `Tensor 2 (1, 4) I32` differs from `Tensor 1 4 I32`, and `Tensor 0 () I32` differs from `I32`.
 /// `⊥:T` records the element type without being evaluated; the singleton witness is erased before code generation.
 /// The private representation prevents array access from bypassing tensor operations.
-priv nom Tensor (r: Nat) (s: «r; Nat») (T: *) = [indices: «(r, s, ⊥:T)», data: «s; T»];
+priv nom Tensor (r: Nat) (s: «r; Nat») (T: *) = [indices: «(r, s, ⊥:T)», data: «s; T»]
 /// The annex lets lowering identify the exported type constructor.
-pub anx let Tensor = Tensor;
+pub anx let Tensor = Tensor
 ///
 /// ### from_array
 ///
@@ -53,7 +53,7 @@ pub anx let Tensor = Tensor;
 /// Uniform literals use `buffer.lit`; other literals use `buffer.init`.
 /// Use `from_array @(r, s, T) a` when array folding hides the intended singleton axes or rank.
 /// External data enters through Tensor-typed parameters.
-axm from_array: {r: Nat, s: «r; Nat», T: *} → [a: «s; T»] → Tensor r s T;
+axm from_array: {r: Nat, s: «r; Nat», T: *} → [a: «s; T»] → Tensor r s T
 ///
 /// ### Element access and rank-0 conversion
 ///
@@ -62,11 +62,11 @@ axm from_array: {r: Nat, s: «r; Nat», T: *} → [a: «s; T»] → Tensor r s T
 /// `scalar` constructs a rank-0 tensor; `item` extracts its element.
 /// These boundary operations remain axioms when they cannot fold, so early inlining cannot expose the private array representation.
 axm get: {r: Nat, s: «r; Nat», T: *}
-       → [t: Tensor r s T, i: «j: r; Idx (s#j)»] → T, normalize_get;
+       → [t: Tensor r s T, i: «j: r; Idx (s#j)»] → T, normalize_get
 axm set: {r: Nat, s: «r; Nat», T: *}
-       → [t: Tensor r s T, i: «j: r; Idx (s#j)», v: T] → Tensor r s T, normalize_set;
-axm scalar: {T: *} → T → Tensor 0 () T, normalize_scalar;
-axm item: {T: *} → Tensor 0 () T → T, normalize_item;
+       → [t: Tensor r s T, i: «j: r; Idx (s#j)», v: T] → Tensor r s T, normalize_set
+axm scalar: {T: *} → T → Tensor 0 () T, normalize_scalar
+axm item: {T: *} → Tensor 0 () T → T, normalize_item
 ///
 /// ## Constructors
 ///
@@ -87,7 +87,7 @@ axm item: {T: *} → Tensor 0 () T → T, normalize_item;
 axm generate: {T: *, r: Nat}
             → [s_out: «r; Nat»]
             → [body: [«r; I64»] → T]
-            → Tensor r s_out T;
+            → Tensor r s_out T
 ///
 /// ### splat
 ///
@@ -103,11 +103,11 @@ axm generate: {T: *, r: Nat}
 /// ```
 axm splat: {T: *, r: Nat}
          → [s_out: «r; Nat», value: T]
-         → Tensor r s_out T;
+         → Tensor r s_out T
 ///
 /// ## Accessors
 ///
-pub lam shape {r: Nat, s: «r; Nat», T: *} (t: Tensor r s T): «r; Nat» = s;
+pub lam shape {r: Nat, s: «r; Nat», T: *} (t: Tensor r s T): «r; Nat» = s
 ///
 /// ## Map-Reduce
 ///
@@ -118,7 +118,7 @@ pub lam shape {r: Nat, s: «r; Nat», T: *} (t: Tensor r s T): «r; Nat» = s;
 /// ### id
 ///
 /// The CPS identity (with an empty epilogue-input pack) — the neutral `post` epilogue.
-anx fun id {T: *} (x: T, _: [])@tt: T = return x;
+anx fun id {T: *} (x: T, _: [])@tt: T = return x
 ///
 /// ### map_reduce_post
 ///
@@ -164,16 +164,16 @@ axm map_reduce_post: {nis nps: Nat}
                    → [     maps: «i: nis; «Rn; affine.Index» → «Ris#i; affine.Index»»,
                       post_maps: «j: nps; «Ro; affine.Index» → «Rps#j; affine.Index»»]
                    → [is: «i: nis; Tensor (Ris#i) (Sis#i) (Tis#i)», post_is: «j: nps; Tensor (Rps#j) (Sps#j) (Tps#j)»]
-                   → Tensor Ro So Tp;
+                   → Tensor Ro So Tp
 ///
 /// ### Sched, SchedT, mk_sched
 ///
 /// The schedule record (`vdim`, `unroll`), the type of a schedule **chooser** over the target's loop-nest
 /// builder, and the canonical chooser.
 /// Aliases for the `btensor` definitions, which `btensor` owns for the same reason it owns `btensor.Ring`.
-anx Sched    = btensor.Sched;
-anx SchedT   = btensor.SchedT;
-anx mk_sched = btensor.mk_sched;
+anx Sched    = btensor.Sched
+anx SchedT   = btensor.SchedT
+anx mk_sched = btensor.mk_sched
 ///
 /// ### map_reduce
 ///
@@ -190,14 +190,14 @@ anx lam map_reduce {nis: Nat} {To: *, Ro Rn: Nat}
                    (is: «i: nis; Tensor (Ris#i) (Sis#i) (Tis#i)»): Tensor Ro So To =
     map_reduce_post
         (So, Sr, mk_sched (Rn, 0))
-        (f, init, id @To) map_out (maps, ()) (is, ());
+        (f, init, id @To) map_out (maps, ()) (is, ())
 ///
 /// ### proj_map
 ///
 /// `subs ↦ λ o. ‹j; o#(subs#j)›`: the access map that reads input axis `j` at loop variable `subs#j`,
 /// e.g. `((0, 2), (2, 1))` for the two inputs of a matrix product.
 /// An alias for `btensor.proj_map`, which `btensor` owns for the same reason it owns `btensor.Ring`.
-anx proj_map = btensor.proj_map;
+anx proj_map = btensor.proj_map
 ///
 /// ## Shape Operations
 ///
@@ -213,7 +213,7 @@ anx proj_map = btensor.proj_map;
 /// becomes a `‹n; …›` pack instead of a copy loop.
 axm broadcast: {T: *, r: Nat}
              → [s_in s_out: «r; Nat», input: Tensor r s_in T]
-             → Tensor r s_out T, normalize_broadcast;
+             → Tensor r s_out T, normalize_broadcast
 ///
 /// ### broadcast_in_dim
 ///
@@ -224,21 +224,21 @@ axm broadcast: {T: *, r: Nat}
 ///
 axm broadcast_in_dim: {T: *, r_in r_out: Nat}
                     → [s_in: «r_in; Nat», s_out: «r_out; Nat», input: Tensor r_in s_in T, index: «r_in; Idx r_out»]
-                    → Tensor r_out s_out T, normalize_broadcast_in_dim;
+                    → Tensor r_out s_out T, normalize_broadcast_in_dim
 ///
 /// ### concat_acc
 ///
 /// Accumulator for the axis-sum: adds `row#ax` to the running total.
-lam concat_acc {r: Nat} (ax: Idx r) (acc: Nat, row: «r; Nat»): Nat = acc + row#ax;
+lam concat_acc {r: Nat} (ax: Idx r) (acc: Nat, row: «r; Nat»): Nat = acc + row#ax
 ///
 /// ### concat_shape
 ///
 /// `(ax, Sis) ↦ s_out`: sums the inputs' extents along `ax`, keeps the shared extents on every other
 /// axis.
 lam concat_shape {nis r: Nat} (ax: Idx r, Sis: «nis; «r; Nat»»): «r; Nat» =
-    let sum_ax = vec.fold.l (concat_acc ax) (0, Sis);
-    let row_0  = Sis#(core.idx 0 nis 0);
-    ‹d: r; core.select (core.icmp.e (d, ax), sum_ax, row_0#d)›;
+    let sum_ax = vec.fold.l (concat_acc ax) (0, Sis)
+    let row_0  = Sis#(core.idx 0 nis 0)
+    ‹d: r; core.select (core.icmp.e (d, ax), sum_ax, row_0#d)›
 ///
 /// ### concat
 ///
@@ -254,7 +254,7 @@ axm concat: {T: *, nis r: Nat}
           → [ax: Idx r]
           → {Sis: «i: nis; «r; Nat»»}
           → [is: «i: nis; Tensor r (Sis#i) T»]
-          → Tensor r (concat_shape (ax, Sis)) T, normalize_concat;
+          → Tensor r (concat_shape (ax, Sis)) T, normalize_concat
 ///
 /// ### flip
 ///
@@ -263,12 +263,12 @@ axm concat: {T: *, nis r: Nat}
 axm flip: {T: *, r: Nat}
         → [s_in: «r; Nat»]
         → [input: Tensor r s_in T]
-        → Tensor r s_in T, normalize_flip;
+        → Tensor r s_in T, normalize_flip
 ///
 /// ### pad_shape
 ///
 lam pad_shape {r: Nat} (lo s_in hi: «r; Nat»): «r; Nat» =
-    ‹d: r; lo#d + s_in#d + hi#d›;
+    ‹d: r; lo#d + s_in#d + hi#d›
 ///
 /// ### pad
 ///
@@ -285,7 +285,7 @@ axm pad: {T: *, r: Nat}
        → [s_in: «r; Nat»]
        → [mode: Nat, lo hi: «r; Nat»]
        → [input: Tensor r s_in T, value: T]
-       → Tensor r (pad_shape (lo, s_in, hi)) T, normalize_pad;
+       → Tensor r (pad_shape (lo, s_in, hi)) T, normalize_pad
 ///
 /// ### repeat
 ///
@@ -295,7 +295,7 @@ axm repeat: {T: *, r: Nat}
           → [s_in: «r; Nat»]
           → [s_out: «r; Nat»]
           → [input: Tensor r s_in T]
-          → Tensor r s_out T, normalize_repeat;
+          → Tensor r s_out T, normalize_repeat
 ///
 /// ### reshape
 ///
@@ -308,7 +308,7 @@ axm reshape: {T: *, r_in r_out: Nat}
            → [s_in: «r_in; Nat»]
            → [s_out: «r_out; Nat»]
            → [input: Tensor r_in s_in T]
-           → Tensor r_out s_out T, normalize_reshape;
+           → Tensor r_out s_out T, normalize_reshape
 ///
 /// ### slice
 ///
@@ -319,14 +319,14 @@ axm slice: {T: *, r: Nat}
          → [s_in: «r; Nat»]
          → [start step s_out: «r; Nat»]
          → [input: Tensor r s_in T]
-         → Tensor r s_out T, normalize_slice;
+         → Tensor r s_out T, normalize_slice
 ///
 /// ### transpose_shape
 ///
 /// `(s, permutation) ↦ ‹i; s#(permutation⁻¹#i)›`: the permuted shape.
 lam transpose_shape {r: Nat} (s: «r; Nat», permutation: «r; Idx r»): «r; Nat» =
-    let shape_permutation = ‹i: r; option.unwrap_unsafe (vec.first core.icmp.e (permutation, i))›;
-    ‹i: r; s#(shape_permutation#i)›;
+    let shape_permutation = ‹i: r; option.unwrap_unsafe (vec.first core.icmp.e (permutation, i))›
+    ‹i: r; s#(shape_permutation#i)›
 ///
 /// ### transpose
 ///
@@ -340,13 +340,13 @@ axm transpose: {T: *, r: Nat}
              → [permutation: «r; Idx r»]
              → {s: «r; Nat»}
              → [input: Tensor r s T]
-             → Tensor r (transpose_shape (s, permutation)) T, normalize_transpose;
+             → Tensor r (transpose_shape (s, permutation)) T, normalize_transpose
 ///
 /// ### transpose_2d
 ///
 /// Permutes the dimensions of a 2-dimensional tensor.
 ///
-anx lam transpose_2d {T: *} {s: «2; Nat»} (input: Tensor 2 s T): Tensor 2 (s#tt, s#ff) T = transpose (tt, ff) input;
+anx lam transpose_2d {T: *} {s: «2; Nat»} (input: Tensor 2 s T): Tensor 2 (s#tt, s#ff) T = transpose (tt, ff) input
 ///
 /// ## Element-wise Operations
 ///
@@ -360,7 +360,7 @@ axm binary: {Ti1 Ti2 To: *}
           → [app: [Ti1, Ti2] → To]
           → {r: Nat, s: «r; Nat»}
           → [is: [Tensor r s Ti1, Tensor r s Ti2]]
-          → Tensor r s To;
+          → Tensor r s To
 ///
 /// ### map
 ///
@@ -370,7 +370,7 @@ axm map: {T: *, ni: Nat, Is: «ni; *»}
        → [app: «i: ni; Is#i» → T]
        → {r: Nat, s: «r; Nat»}
        → [is: «i: ni; Tensor r s (Is#i)»]
-       → Tensor r s T;
+       → Tensor r s T
 ///
 /// ### select
 ///
@@ -379,7 +379,7 @@ axm map: {T: *, ni: Nat, Is: «ni; *»}
 axm select: {T: *}
           → {r: Nat, s: «r; Nat»}
           → [is: [Tensor r s Bool, Tensor r s T, Tensor r s T]]
-          → Tensor r s T;
+          → Tensor r s T
 ///
 /// ### unary
 ///
@@ -389,7 +389,7 @@ axm unary: {Ti To: *}
          → [app: Ti → To]
          → {r: Nat, s: «r; Nat»}
          → [i: Tensor r s Ti]
-         → Tensor r s To;
+         → Tensor r s To
 ///
 /// ## Reductions
 ///
@@ -402,7 +402,7 @@ axm unary: {Ti To: *}
 axm bmm: [R: Ring]
        → {B M K N: Nat}
        → [t1: Tensor 3 (B, M, K) (R#T), t2: Tensor 3 (B, K, N) (R#T)]
-       → Tensor 3 (B, M, N) (R#T);
+       → Tensor 3 (B, M, N) (R#T)
 ///
 /// ### conv_shape
 ///
@@ -410,8 +410,8 @@ axm bmm: [R: Ring]
 /// \f$O_d = (s_d + 2 \cdot \mathit{padding}_d - (\mathit{dilation}_d \cdot (k_d - 1) + 1)) / \mathit{stride}_d + 1\f$:
 /// the NCHW output shape.
 pub lam conv_shape (n cout: Nat, s k stride dilation padding: «2; Nat»): «4; Nat» =
-    let (hwx, hwy) = ‹d: 2; (s#(d) + 2 * padding#(d) - (dilation#(d) * (k#(d) - 1) + 1)) / stride#(d) + 1›;
-    (n, cout, hwx, hwy);
+    let (hwx, hwy) = ‹d: 2; (s#(d) + 2 * padding#(d) - (dilation#(d) * (k#(d) - 1) + 1)) / stride#(d) + 1›
+    (n, cout, hwx, hwy)
 ///
 /// ### conv
 ///
@@ -433,7 +433,7 @@ axm conv: [R: Ring]
         → {n cin cout h w kh kw: Nat}
         → [stride dilation padding: «2; Nat»]
         → [input: Tensor 4 (n, cin, h, w) (R#T), weight: Tensor 4 (cout, cin, kh, kw) (R#T)]
-        → Tensor 4 (conv_shape (n, cout, (h, w), (kh, kw), stride, dilation, padding)) (R#T);
+        → Tensor 4 (conv_shape (n, cout, (h, w), (kh, kw), stride, dilation, padding)) (R#T)
 ///
 /// ### conv_grouped
 ///
@@ -446,7 +446,7 @@ axm conv_grouped: [R: Ring]
                 → {n cin cout h w ci kh kw: Nat}
                 → [groups: Nat, stride dilation padding: «2; Nat»]
                 → [input: Tensor 4 (n, cin, h, w) (R#T), weight: Tensor 4 (cout, ci, kh, kw) (R#T)]
-                → Tensor 4 (conv_shape (n, cout, (h, w), (kh, kw), stride, dilation, padding)) (R#T);
+                → Tensor 4 (conv_shape (n, cout, (h, w), (kh, kw), stride, dilation, padding)) (R#T)
 ///
 /// ### dot_general_shape
 ///
@@ -455,13 +455,13 @@ axm conv_grouped: [R: Ring]
 lam dot_general_shape {r1 r2: Nat} {nc nb: Nat}
     (c1: «nc; Idx r1», c2: «nc; Idx r2», b1: «nb; Idx r1», b2: «nb; Idx r2»)
     (s1: «r1; Nat», s2: «r2; Nat») =
-    let bs      = ‹i: nb; refly.check (s1#(b1#i) == s2#(b2#i), s1#(b1#i), "batching dims don't match")›;
-    let bc_1    = vec.cat (b1, c1);
-    let s1_res  = vec.diff (s1, bc_1);
-    let bc_2    = vec.cat (b2, c2);
-    let s2_res  = vec.diff (s2, bc_2);
-    let s12_res = vec.cat (s1_res, s2_res);
-    vec.cat (bs, s12_res);
+    let bs      = ‹i: nb; refly.check (s1#(b1#i) == s2#(b2#i), s1#(b1#i), "batching dims don't match")›
+    let bc_1    = vec.cat (b1, c1)
+    let s1_res  = vec.diff (s1, bc_1)
+    let bc_2    = vec.cat (b2, c2)
+    let s2_res  = vec.diff (s2, bc_2)
+    let s12_res = vec.cat (s1_res, s2_res)
+    vec.cat (bs, s12_res)
 ///
 /// ### dot_product
 ///
@@ -481,7 +481,7 @@ axm dot_product: [R: Ring]
                → [c1: «nc; Idx r1», c2: «nc; Idx r2», b1: «nb; Idx r1», b2: «nb; Idx r2»]
                → {s1: «r1; Nat», s2: «r2; Nat»}
                → [a: Tensor r1 s1 (R#T), b: Tensor r2 s2 (R#T)]
-               → Tensor (vec.len (dot_general_shape (c1, c2, b1, b2) (s1, s2))) (dot_general_shape (c1, c2, b1, b2) (s1, s2)) (R#T);
+               → Tensor (vec.len (dot_general_shape (c1, c2, b1, b2) (s1, s2))) (dot_general_shape (c1, c2, b1, b2) (s1, s2)) (R#T)
 ///
 /// ### pool
 ///
@@ -499,7 +499,7 @@ axm pool: {T: *}
         → {n c h w: Nat}
         → [kernel stride dilation padding s_out: «2; Nat»]
         → [input: Tensor 4 (n, c, h, w) T]
-        → Tensor 4 (n, c, s_out#0₂, s_out#1₂) T;
+        → Tensor 4 (n, c, s_out#0₂, s_out#1₂) T
 ///
 /// ### product_2d
 ///
@@ -508,7 +508,7 @@ axm pool: {T: *}
 axm product_2d: [R: Ring]
               → {m k l: Nat}
               → [t1: Tensor 2 (m, k) (R#T), t2: Tensor 2 (k, l) (R#T)]
-              → Tensor 2 (m, l) (R#T);
+              → Tensor 2 (m, l) (R#T)
 ///
 /// ## Indexing
 ///
@@ -536,7 +536,7 @@ axm gather: {T: *, r: Nat}
           → [s_src: «r; Nat», s_idx: «r; Nat»]
           → [dim: Idx r]
           → [input: Tensor r s_src T, index: Tensor r s_idx (Idx (s_src#dim))]
-          → Tensor r s_idx T;
+          → Tensor r s_idx T
 ///
 /// ### scatter
 ///
@@ -558,7 +558,7 @@ axm scatter: {T: *, r: Nat}
            → [s_src: «r; Nat», s_idx: «r; Nat», s_updates: «r; Nat»]
            → [dim: Idx r]
            → [input: Tensor r s_src T, index: Tensor r s_idx (Idx (s_src#dim)), updates: Tensor r s_updates T]
-           → Tensor r s_src T;
+           → Tensor r s_src T
 ///
 /// ## Reflection
 ///
@@ -579,7 +579,7 @@ axm scatter: {T: *, r: Nat}
 /// built on the answer stays in the IR next to the op (see `dot_product_impl`).
 /// `tensor::Lower` applies it where the op's operands are concrete.
 ///
-axm fastest_axis: {T: *} → [r: Nat, t: T] → Nat, normalize_fastest_axis;
+axm fastest_axis: {T: *} → [r: Nat, t: T] → Nat, normalize_fastest_axis
 ///
 /// ### if_static
 ///
@@ -590,7 +590,7 @@ axm fastest_axis: {T: *} → [r: Nat, t: T] → Nat, normalize_fastest_axis;
 /// - `k` symbolic: stays stuck, keeping the choice open until instantiation.
 /// - still stuck at lowering time: the lowerings residualize to `d`, since an undecided `k` is then a
 ///   runtime value.
-axm if_static: {T: *} → [k: Nat, s d: T] → T, normalize_if_static;
+axm if_static: {T: *} → [k: Nat, s d: T] → T, normalize_if_static
 ///
 /// ### vec_width
 ///
@@ -604,7 +604,7 @@ axm if_static: {T: *} → [k: Nat, s d: T] → T, normalize_if_static;
 /// Like `fastest_axis` this only reflects what the frontend cannot inspect itself; the schedule **decision** built on
 /// the answer stays in the IR next to the op (see `dot_schedule_kvec`).
 /// `reassoc` charges its costs in units of the same width, so schedules and cost model agree on the target.
-axm vec_width: [d: Nat] → Nat, normalize_vec_width;
+axm vec_width: [d: Nat] → Nat, normalize_vec_width
 ///
 /// ## Tiling
 ///
@@ -640,13 +640,13 @@ let Tileable = [
           → [iota:  «Ro_n + Rr_n; affine.Index» → «Ro + Rr; affine.Index»,
              omega: [«Ro; affine.Index», «Ro_n + Rr_n; affine.Index»] → «Ro_n; affine.Index»]
           → Out (Ro_n, So_n),
-];
+]
 ///
 /// #### comp_map
 ///
 /// Composition helper for access maps: (m ∘ g).
 ///
-lam comp_map {A B C: *} (m: B → C, g: A → B) (o: A): C = m (g o);
+lam comp_map {A B C: *} (m: B → C, g: A → B) (o: A): C = m (g o)
 ///
 /// #### interchange
 ///
@@ -655,36 +655,36 @@ lam comp_map {A B C: *} (m: B → C, g: A → B) (o: A): C = m (g o);
 /// dims parallel (`perm#j < Ro` iff `j < Ro`), enforced at compile time; the schedule's `vdim` moves to
 /// its new position.
 anx lam interchange (t: Tileable, perm: «t#Ro + t#Rr; Nat»): Tileable =
-    let r = t#Ro + t#Rr;
+    let r = t#Ro + t#Rr
     let perm_ok = ‹j: r; let jj = core.idx2nat j;
                          refly.check (core.icmp.e @2 (jj < t#Ro, perm#j < t#Ro),
                                        perm#j,
-                                       "interchange: permutation must not mix parallel and reduction dims")›;
-    let sr_n   = ‹i: r; t#Sr#(core.idx 0 r (perm_ok#i))›;
+                                       "interchange: permutation must not mix parallel and reduction dims")›
+    let sr_n   = ‹i: r; t#Sr#(core.idx 0 r (perm_ok#i))›
     let vdim_n = match vec.first `== (perm_ok, t#sched#vdim) with
                      | Some j => core.idx2nat j
-                     | None   => t#sched#vdim;
+                     | None   => t#sched#vdim
     // The parallel dims permute among themselves (checked above), so the new dim j writes the
     // output axis its old dim perm#j wrote.
-    let oax_n = ‹j: t#Ro; t#oax#(core.idx 0 (t#Ro) (perm_ok#(core.idx 0 r (core.idx2nat j))))›;
+    let oax_n = ‹j: t#Ro; t#oax#(core.idx 0 (t#Ro) (perm_ok#(core.idx 0 r (core.idx2nat j))))›
     // iota: old dim i is found at the new position j with perm#j = i.
     lam iota_p (o: «r; affine.Index»): «r; affine.Index» =
-        ‹i: r; o#(option.unwrap_unsafe (vec.first `== (perm_ok, core.idx2nat i)))›;
+        ‹i: r; o#(option.unwrap_unsafe (vec.first `== (perm_ok, core.idx2nat i)))›
     lam retile_n (ro_m rr_m: Nat)
                  (so_m: «ro_m; Nat», sr_m: «ro_m + rr_m; Nat», sched_m: Sched)
                  (iota:  «ro_m + rr_m; affine.Index» → «r; affine.Index»,
                   omega: [«t#Ro; affine.Index», «ro_m + rr_m; affine.Index»] → «ro_m; affine.Index»)
                : t#Out (ro_m, so_m) =
-        t#retile (ro_m, rr_m) (so_m, sr_m, sched_m) (comp_map (iota_p, iota), omega);
-    (t#Out, t#Ro, t#Rr, t#So, oax_n, sr_n, (t#sched)#vdim ← vdim_n, retile_n);
+        t#retile (ro_m, rr_m) (so_m, sr_m, sched_m) (comp_map (iota_p, iota), omega)
+    (t#Out, t#Ro, t#Rr, t#So, oax_n, sr_n, (t#sched)#vdim ← vdim_n, retile_n)
 ///
 /// #### materialize
 ///
 /// Materialize a `Tileable` over its current domain and schedule (identity reindexing).
 anx lam materialize (t: Tileable): t#Out (t#Ro, t#So) =
-    lam id_i (o: «t#Ro + t#Rr; affine.Index»): «t#Ro + t#Rr; affine.Index» = o;
-    lam id_o (oo: «t#Ro; affine.Index», o: «t#Ro + t#Rr; affine.Index»): «t#Ro; affine.Index» = oo;
-    t#retile (t#Ro, t#Rr) (t#So, t#Sr, t#sched) (id_i, id_o);
+    lam id_i (o: «t#Ro + t#Rr; affine.Index»): «t#Ro + t#Rr; affine.Index» = o
+    lam id_o (oo: «t#Ro; affine.Index», o: «t#Ro + t#Rr; affine.Index»): «t#Ro; affine.Index» = oo
+    t#retile (t#Ro, t#Rr) (t#So, t#Sr, t#sched) (id_i, id_o)
 ///
 /// #### mr_tileable
 ///
@@ -710,34 +710,34 @@ anx lam mr_tileable
                 (maps: «i: nis; («Ro + Rr; affine.Index» → «Ris#i; affine.Index»)»)
                 (is: «i: nis; Tensor (Ris#i) (Sis#i) (Tis#i)»)
               : Tileable =
-    lam out_t (ro: Nat, so: «ro; Nat»): * = Tensor ro so Tp;
+    lam out_t (ro: Nat, so: «ro; Nat»): * = Tensor ro so Tp
     lam retile (Ro_n Rr_n: Nat)
                (So_n: «Ro_n; Nat», Sr_n: «Ro_n + Rr_n; Nat», sched_n: Sched)
                (iota:  «Ro_n + Rr_n; affine.Index» → «Ro + Rr; affine.Index»,
                 omega: [«Ro; affine.Index», «Ro_n + Rr_n; affine.Index»] → «Ro_n; affine.Index»)
              : Tensor Ro_n So_n Tp =
         lam map_out_n (o: «Ro_n + Rr_n; affine.Index»): «Ro_n; affine.Index» =
-            omega (map_out (iota o), o);
+            omega (map_out (iota o), o)
         map_reduce_post @(nis, 0) @(To, Tp, Ro_n, Ro_n + Rr_n, SchedT)
             (So_n, Sr_n, mk_sched sched_n)
             @(Tis, Ris, Sis, (), (), ()) (f, init, post)
             map_out_n
             (‹i: nis; comp_map (maps#i, iota)›, ())
-            (is, ());
-    (out_t, Ro, Rr, So, oax, Sr, (Ro + Rr, 0), retile);
+            (is, ())
+    (out_t, Ro, Rr, So, oax, Sr, (Ro + Rr, 0), retile)
 ///
 /// #### unroll_trailing
 ///
 /// Fully unroll the trailing `d` reduction dims into the loop body — e.g. a
 /// convolution's kh·kw window (`d = 2`). Their trip counts must be literals at lowering time.
-lam unroll_trailing (t: Tileable, d: Nat): Tileable = t#sched#unroll ← d;
+lam unroll_trailing (t: Tileable, d: Nat): Tileable = t#sched#unroll ← d
 ///
 /// #### vectorize
 ///
 /// Run dim `d` as the innermost, unit-stride vector loop (per-cell fold order is
 /// unchanged). A parallel `d` runs inside the reduction loops over a row of accumulators; the
 /// innermost reduction dim as `d` selects `btensor.mr_nest`'s reduction-vectorized nest instead.
-lam vectorize (t: Tileable, d: Nat): Tileable = t#sched#vdim ← d;
+lam vectorize (t: Tileable, d: Nat): Tileable = t#sched#vdim ← d
 ///
 /// ### Strip-Mining
 ///
@@ -752,12 +752,12 @@ lam vectorize (t: Tileable, d: Nat): Tileable = t#sched#vdim ← d;
 ///
 /// Checks that `ts` exactly divides the extent `sd` (discharges symbolically for factored extents).
 lam check_div (sd ts: Nat): Nat =
-    refly.check (sd / ts * ts == sd, sd, "strip_mine: tile size must divide the extent");
+    refly.check (sd / ts * ts == sd, sd, "strip_mine: tile size must divide the extent")
 ///
 /// #### shift_ax
 ///
 /// Axis renumbering after inserting a new axis at position `a`.
-lam shift_ax (a x: Nat): Nat = core.select (x < a, x, x + 1);
+lam shift_ax (a x: Nat): Nat = core.select (x < a, x, x + 1)
 ///
 /// #### split_bounds
 ///
@@ -769,7 +769,7 @@ lam split_bounds (m n: Nat, v: «n; Nat», d ts nt: Nat): «m; Nat» =
            core.select (ii < d, v#(core.idx 0 n ii),
            core.select (ii == d, nt,
            core.select (ii == d + 1, ts,
-           v#(core.idx 0 n (ii - 1)))))›;
+           v#(core.idx 0 n (ii - 1)))))›
 ///
 /// #### split_iota
 ///
@@ -780,7 +780,7 @@ lam split_iota (m n d ts: Nat) (o: «m; affine.Index»): «n; affine.Index» =
            core.select (jj == d,
                          affine.op.add (affine.semiop.mul (o#(core.idx 0 m d), ts),
                                          o#(core.idx 0 m (d + 1))),
-           o#(core.idx 0 m (jj + 1))))›;
+           o#(core.idx 0 m (jj + 1))))›
 ///
 /// #### split_omega
 ///
@@ -790,7 +790,7 @@ lam split_omega (m n a ts: Nat) (oc: «n; affine.Index»): «m; affine.Index» =
            core.select (jj < a, oc#(core.idx 0 n jj),
            core.select (jj == a, affine.semiop.floordiv (oc#(core.idx 0 n a), ts),
            core.select (jj == a + 1, affine.semiop.rem (oc#(core.idx 0 n a), ts),
-           oc#(core.idx 0 n (jj - 1)))))›;
+           oc#(core.idx 0 n (jj - 1)))))›
 ///
 /// #### strip_mine_par
 ///
@@ -799,14 +799,14 @@ lam split_omega (m n a ts: Nat) (oc: «n; affine.Index»): «m; affine.Index» =
 /// (`«…, N/ts, ts, …»` along that axis); a row-major `reshape` restores the original shape — and in a
 /// fused graph `fuse_tensor`'s read-through absorbs it into the consumers' access maps.
 anx lam strip_mine_par (t: Tileable, d ts: Nat): Tileable =
-    let r    = t#Ro + t#Rr;
-    let ro_n = t#Ro + 1;
-    let r_n  = t#Ro + 1 + t#Rr;
-    let a    = t#oax#(core.idx 0 (t#Ro) d);
+    let r    = t#Ro + t#Rr
+    let ro_n = t#Ro + 1
+    let r_n  = t#Ro + 1 + t#Rr
+    let a    = t#oax#(core.idx 0 (t#Ro) d)
     let sd   = refly.check (t#So#(core.idx 0 (t#Ro) a) == t#Sr#(core.idx 0 r d),
                              t#Sr#(core.idx 0 r d),
-                             "strip_mine_par: output extent (at oax#d) must match domain extent");
-    let nt   = check_div (sd, ts) / ts;
+                             "strip_mine_par: output extent (at oax#d) must match domain extent")
+    let nt   = check_div (sd, ts) / ts
     // The split dim writes the split axis pair; all other dims write their old axis, renumbered
     // around the insertion at `a`. The unit-stride half is the inner one: a vdim at `d` moves to
     // `d + 1`.
@@ -814,23 +814,23 @@ anx lam strip_mine_par (t: Tileable, d ts: Nat): Tileable =
                           core.select (jj < d, shift_ax (a, t#oax#(core.idx 0 (t#Ro) jj)),
                           core.select (jj == d, a,
                           core.select (jj == d + 1, a + 1,
-                          shift_ax (a, t#oax#(core.idx 0 (t#Ro) (jj - 1))))))›;
+                          shift_ax (a, t#oax#(core.idx 0 (t#Ro) (jj - 1))))))›
     // FIXME: a reduction vdim is reset to none here instead of moving to `vdim + 1`.
-    let vd     = t#sched#vdim;
-    let vdim_n = core.select (vd < t#Ro, core.select (vd < d, vd, vd + 1), r_n);
+    let vd     = t#sched#vdim
+    let vdim_n = core.select (vd < t#Ro, core.select (vd < d, vd, vd + 1), r_n)
     lam retile_n (ro_m rr_m: Nat)
                  (so_m: «ro_m; Nat», sr_m: «ro_m + rr_m; Nat», sched_m: Sched)
                  (iota:  «ro_m + rr_m; affine.Index» → «r_n; affine.Index»,
                   omega: [«ro_n; affine.Index», «ro_m + rr_m; affine.Index»] → «ro_m; affine.Index»)
                : t#Out (ro_m, so_m) =
         lam iota_c  (o: «ro_m + rr_m; affine.Index»): «r; affine.Index» =
-            split_iota (r_n, r, d, ts) (iota o);
+            split_iota (r_n, r, d, ts) (iota o)
         lam omega_c (oo: «t#Ro; affine.Index», ov: «ro_m + rr_m; affine.Index»): «ro_m; affine.Index» =
-            omega (split_omega (ro_n, t#Ro, a, ts) oo, ov);
-        t#retile (ro_m, rr_m) (so_m, sr_m, sched_m) (iota_c, omega_c);
+            omega (split_omega (ro_n, t#Ro, a, ts) oo, ov)
+        t#retile (ro_m, rr_m) (so_m, sr_m, sched_m) (iota_c, omega_c)
     (t#Out, ro_n, t#Rr,
      split_bounds (ro_n, t#Ro, t#So, a, ts, nt), oax_n,
-     split_bounds (r_n, r, t#Sr, d, ts, nt), (t#sched)#vdim ← vdim_n, retile_n);
+     split_bounds (r_n, r, t#Sr, d, ts, nt), (t#sched)#vdim ← vdim_n, retile_n)
 ///
 /// #### strip_mine_red
 ///
@@ -838,22 +838,22 @@ anx lam strip_mine_par (t: Tileable, d ts: Nat): Tileable =
 /// reduction dims (N/ts, ts). If the split lands inside the trailing unroll window, both halves
 /// unroll — the tap count is unchanged.
 anx lam strip_mine_red (t: Tileable, d ts: Nat): Tileable =
-    let r   = t#Ro + t#Rr;
-    let r_n = t#Ro + (t#Rr + 1);
-    let nt  = check_div (t#Sr#(core.idx 0 r d), ts) / ts;
-    let vd       = t#sched#vdim;
-    let un       = t#sched#unroll;
-    let vdim_n   = core.select (vd < t#Ro, vd, r_n);
-    let unroll_n = core.select (d < r - un, un, un + 1);
+    let r   = t#Ro + t#Rr
+    let r_n = t#Ro + (t#Rr + 1)
+    let nt  = check_div (t#Sr#(core.idx 0 r d), ts) / ts
+    let vd       = t#sched#vdim
+    let un       = t#sched#unroll
+    let vdim_n   = core.select (vd < t#Ro, vd, r_n)
+    let unroll_n = core.select (d < r - un, un, un + 1)
     lam retile_n (ro_m rr_m: Nat)
                  (so_m: «ro_m; Nat», sr_m: «ro_m + rr_m; Nat», sched_m: Sched)
                  (iota:  «ro_m + rr_m; affine.Index» → «r_n; affine.Index»,
                   omega: [«t#Ro; affine.Index», «ro_m + rr_m; affine.Index»] → «ro_m; affine.Index»)
                : t#Out (ro_m, so_m) =
         t#retile (ro_m, rr_m) (so_m, sr_m, sched_m)
-                 (comp_map (split_iota (r_n, r, d, ts), iota), omega);
+                 (comp_map (split_iota (r_n, r, d, ts), iota), omega)
     (t#Out, t#Ro, t#Rr + 1, t#So, t#oax,
-     split_bounds (r_n, r, t#Sr, d, ts, nt), ((t#sched)#vdim ← vdim_n)#unroll ← unroll_n, retile_n);
+     split_bounds (r_n, r, t#Sr, d, ts, nt), ((t#sched)#vdim ← vdim_n)#unroll ← unroll_n, retile_n)
 
 /// ### Schedules
 ///
@@ -866,11 +866,11 @@ anx lam strip_mine_red (t: Tileable, d ts: Nat): Tileable =
 /// #### Schedule
 ///
 /// A transformer of `Tileable`s.
-let Schedule = Tileable → Tileable;
+let Schedule = Tileable → Tileable
 ///
 /// #### sched_id
 ///
-lam sched_id (t: Tileable): Tileable = t;
+lam sched_id (t: Tileable): Tileable = t
 ///
 /// #### unroll_budget
 ///
@@ -879,18 +879,18 @@ lam sched_id (t: Tileable): Tileable = t;
 /// reduction dims with state (count, taps, alive); a dim whose extent is still open at lowering
 /// time stops the scan (`if_static` residualizes its step to "over budget").
 lam unroll_budget (t: Tileable, budget: Nat): Nat =
-    let r = t#Ro + t#Rr;
+    let r = t#Ro + t#Rr
     lam step (d: Nat, (cnt taps alive: Nat)): «3; Nat» =
-        let taps_n  = taps * t#Sr#(core.idx 0 r d);
-        let alive_n = alive * if_static (taps_n, (0, 1)#(taps_n <= budget), 0);
-        (cnt + alive_n, core.select (alive_n == 1, taps_n, taps), alive_n);
-    (vec.fold.r @(«3; Nat», Nat) @(t#Rr) step (‹i: t#Rr; t#Ro + core.idx2nat i›, (0, 1, 1)))#0_3;
+        let taps_n  = taps * t#Sr#(core.idx 0 r d)
+        let alive_n = alive * if_static (taps_n, (0, 1)#(taps_n <= budget), 0)
+        (cnt + alive_n, core.select (alive_n == 1, taps_n, taps), alive_n)
+    (vec.fold.r @(«3; Nat», Nat) @(t#Rr) step (‹i: t#Rr; t#Ro + core.idx2nat i›, (0, 1, 1)))#0_3
 ///
 /// #### vectorize_if
 ///
 /// Vectorize the parallel dim `d` only when `cond` holds; otherwise the sentinel "no vector dim".
 lam vectorize_if (t: Tileable, cond: Bool, d: Nat): Tileable =
-    vectorize (t, (t#Ro + t#Rr, d)#cond);
+    vectorize (t, (t#Ro + t#Rr, d)#cond)
 ///
 /// #### conv_schedule
 ///
@@ -912,63 +912,63 @@ lam vectorize_if (t: Tileable, cond: Bool, d: Nat): Tileable =
 ///
 /// Open extents/strides residualize to no unrolling and no vector dim (`if_static`).
 lam conv_schedule (stride dilation: «2; Nat») (t: Tileable): Tileable =
-    let u     = unroll_budget (t, 32);
-    let s_ow  = (0, 1)#(stride#1_2 == 1) + 1;
+    let u     = unroll_budget (t, 32)
+    let s_ow  = (0, 1)#(stride#1_2 == 1) + 1
     // FIXME: with the whole reduction unrolled the doc says `ow` has nothing to beat, but `s_red = s_ow` keeps it scalar.
-    let s_red = core.select (u == 0, (0, 1)#(dilation#1_2 == 1) + 1, core.select (u < t#Rr, 0, s_ow));
-    let r     = t#Ro + t#Rr;
-    let ow    = t#Sr#(core.idx 0 r 3);
-    let vec   = if_static (stride#1_2 * dilation#1_2 * ow, s_red < s_ow, ff);
-    lam fits (k b: Nat): Bool = core.bit2.and 2 (k / b * b == k, b < k);
+    let s_red = core.select (u == 0, (0, 1)#(dilation#1_2 == 1) + 1, core.select (u < t#Rr, 0, s_ow))
+    let r     = t#Ro + t#Rr
+    let ow    = t#Sr#(core.idx 0 r 3)
+    let vec   = if_static (stride#1_2 * dilation#1_2 * ow, s_red < s_ow, ff)
+    lam fits (k b: Nat): Bool = core.bit2.and 2 (k / b * b == k, b < k)
     // Rows too short for the vectorizer (ow < 16) are processed in BLOCKS: strip-mine oh by the
     // largest block size ≤ 4 that divides it and sink both halves (vdim = ro − 2 selects mr_nest's
     // blocked branch, which jams the block dim into the vector body — one reduction pass folds the
     // whole row block, sharing the hoisted window weights). Otherwise the split is the neutral
     // ts = 1 (its size-1 axis folds away), so one code path serves every case and no divisibility
     // check fires on an untaken choice.
-    let oh    = t#Sr#(core.idx 0 r 2);
-    lam divides (d: Nat): Bool = oh / d * d == oh;
-    let bs    = ((1, 2)#(divides 2), 4)#(divides 4);
-    let short = if_static (oh * ow, core.bit2.and 2 (vec, ow < 16), ff);
+    let oh    = t#Sr#(core.idx 0 r 2)
+    lam divides (d: Nat): Bool = oh / d * d == oh
+    let bs    = ((1, 2)#(divides 2), 4)#(divides 4)
+    let short = if_static (oh * ow, core.bit2.and 2 (vec, ow < 16), ff)
     // There is one jam slot, so a `co` block is worth taking only where the row block cannot fire:
     // a POINTWISE window (which has no taps to amortize the accumulator round trip at all), or a
     // short row whose oh does not split. Measured over the level3 3x3 layers, taking it against a
     // working row block instead is a 5-12% loss, and taking it for a long row is a wash.
-    let co    = t#Sr#(core.idx 0 r 1);
-    let ci    = t#Sr#(core.idx 0 r 4);
-    let win   = t#Sr#(core.idx 0 r 5) * t#Sr#(core.idx 0 r 6);
-    let pw    = if_static (win, core.bit2.and 2 (vec, win == 1), ff);
+    let co    = t#Sr#(core.idx 0 r 1)
+    let ci    = t#Sr#(core.idx 0 r 4)
+    let win   = t#Sr#(core.idx 0 r 5) * t#Sr#(core.idx 0 r 6)
+    let pw    = if_static (win, core.bit2.and 2 (vec, win == 1), ff)
     // A pointwise window keeps a working 2-row block at unit stride (1.3-1.6x faster over the level3
     // pointwise layers); 4-row blocks and strided rows still lose to the `co` block.
     let pw_rows = core.bit2.and 2 (core.bit2.and 2 (short, bs == 2),
-                                    core.bit2.and 2 (stride#0_2 == 1, stride#1_2 == 1));
-    let cob   = core.bit2.or 2 (core.bit2.and 2 (pw, (tt, ff)#pw_rows), core.bit2.and 2 (short, bs == 1));
+                                    core.bit2.and 2 (stride#0_2 == 1, stride#1_2 == 1))
+    let cob   = core.bit2.or 2 (core.bit2.and 2 (pw, (tt, ff)#pw_rows), core.bit2.and 2 (short, bs == 1))
     // One accumulator register per jammed cell, so a block wider than the target's lanes spills;
     // every jammed cell also replays the window, so the block shares the 32-tap register budget.
-    let vw    = vec_width 8;
-    lam cb_ok (b: Nat): Bool = core.bit2.and 2 (core.bit2.and 2 (fits (co, b), b <= vw), b * win <= 32);
-    let cb    = if_static (co, (1, (((1, 2)#(cb_ok 2), 4)#(cb_ok 4), 8)#(cb_ok 8))#cob, 1);
-    let cblk  = cb != 1;
-    lam ct_ok (b: Nat): Bool = core.bit2.and 2 (fits (ci, b), cb * b * win <= 32);
-    let cts   = if_static (ci, (1, (((1, 2)#(ct_ok 2), 4)#(ct_ok 4), 8)#(ct_ok 8))#cob, 1);
-    let block = core.bit2.and 2 ((tt, ff)#cblk, core.bit2.and 2 (short, bs != 1));
-    let t_ci  = strip_mine_red (t, 4, cts);
-    let t_co  = strip_mine_par (t_ci, 1, cb);
-    let t_oh  = strip_mine_par (t_co, 3, (1, bs)#block);
+    let vw    = vec_width 8
+    lam cb_ok (b: Nat): Bool = core.bit2.and 2 (core.bit2.and 2 (fits (co, b), b <= vw), b * win <= 32)
+    let cb    = if_static (co, (1, (((1, 2)#(cb_ok 2), 4)#(cb_ok 4), 8)#(cb_ok 8))#cob, 1)
+    let cblk  = cb != 1
+    lam ct_ok (b: Nat): Bool = core.bit2.and 2 (fits (ci, b), cb * b * win <= 32)
+    let cts   = if_static (ci, (1, (((1, 2)#(ct_ok 2), 4)#(ct_ok 4), 8)#(ct_ok 8))#cob, 1)
+    let block = core.bit2.and 2 ((tt, ff)#cblk, core.bit2.and 2 (short, bs != 1))
+    let t_ci  = strip_mine_red (t, 4, cts)
+    let t_co  = strip_mine_par (t_ci, 1, cb)
+    let t_oh  = strip_mine_par (t_co, 3, (1, bs)#block)
     // Spelled from t_oh's positional fields so the pack's length is definitionally the
     // «t#Ro + t#Rr» the dependent `interchange` domain expects.
-    let r_n   = t_oh#1_8 + t_oh#2_8;
+    let r_n   = t_oh#1_8 + t_oh#2_8
     // Dims are (n, co/cb, cb, oh/bs, bs, ow | …); rotate `cb` down next to `ow` so the jam dim and
     // the vector dim are the trailing parallel pair. Identity when the block is not taken.
     let perm  = ‹j: r_n; let jj = core.idx2nat j;
                          core.select (core.bit2.and 2 (cblk, jj == 2), 3,
                          core.select (core.bit2.and 2 (cblk, jj == 3), 4,
-                         core.select (core.bit2.and 2 (cblk, jj == 4), 2, jj)))›;
-    let vd    = core.select (core.bit2.or 2 (cblk, block), 4, (r_n, 5)#vec);
+                         core.select (core.bit2.and 2 (cblk, jj == 4), 2, jj)))›
+    let vd    = core.select (core.bit2.or 2 (cblk, block), 4, (r_n, 5)#vec)
     // The window grows only when the `ci` split is REAL; keying it off the pointwise flag would
     // over-unroll a big window past the tap budget (a 7x7 stem goes 7 -> 49 taps, and 2x slower).
-    let un    = core.select (core.bit2.or 2 (cts != 1, 3 <= u), u + 1, u);
-    unroll_trailing (vectorize (interchange (t_oh, perm), vd), un);
+    let un    = core.select (core.bit2.or 2 (cts != 1, 3 <= u), u + 1, u)
+    unroll_trailing (vectorize (interchange (t_oh, perm), vd), un)
 ///
 /// #### dot_schedule
 ///
@@ -985,12 +985,12 @@ lam conv_schedule (stride dilation: «2; Nat») (t: Tileable): Tileable =
 /// - An undecided divisibility takes the neutral tile (`ts = 1`), so one selector serves static,
 ///   symbolic and runtime shapes.
 lam dot_schedule (r_out: Nat) (t: Tileable): Tileable =
-    let r   = t#Ro + t#Rr;
-    let d   = r - 1;
-    let K   = t#Sr#(core.idx 0 r d);
-    let ts0 = (1, 4)#(K / 4 * 4 == K);
-    let ts  = if_static (ts0, ts0, 1);
-    unroll_trailing (strip_mine_red (vectorize (t, r_out - 1), d, ts), 1);
+    let r   = t#Ro + t#Rr
+    let d   = r - 1
+    let K   = t#Sr#(core.idx 0 r d)
+    let ts0 = (1, 4)#(K / 4 * 4 == K)
+    let ts  = if_static (ts0, ts0, 1)
+    unroll_trailing (strip_mine_red (vectorize (t, r_out - 1), d, ts), 1)
 ///
 /// #### dot_schedule_kvec
 ///
@@ -1013,31 +1013,31 @@ lam dot_schedule (r_out: Nat) (t: Tileable): Tileable =
 lam dot_schedule_kvec (r_out: Nat) (t: Tileable): Tileable =
     // A block counts only when it divides AND leaves a non-trivial outer dim (`b < k`): an exact
     // split's leading size-1 axis would type-collapse the packed output («1; T» ≡ T).
-    lam blk_by (k b: Nat): Bool = core.bit2.and 2 (k / b * b == k, b < k);
+    lam blk_by (k b: Nat): Bool = core.bit2.and 2 (k / b * b == k, b < k)
     // One accumulator register per jammed cell, so a block wider than the target's lanes spills.
-    let vw  = vec_width 8;
-    lam blk_ok (k b: Nat): Bool = core.bit2.and 2 (blk_by (k, b), b <= vw);
-    let d   = r_out - 1;
-    let n   = t#So#(core.idx 0 (t#Ro) d);
-    let bs  = if_static (n, ((((1, 2)#(blk_ok (n, 2)), 4)#(blk_ok (n, 4)), 8)#(blk_ok (n, 8)), 16)#(blk_ok (n, 16)), 1);
-    let t2  = strip_mine_par (t, d, bs);
-    let d2  = r_out - 2;
-    let m   = t#So#(core.idx 0 (t#Ro) d2);
-    let ms  = (1, if_static (m, (1, 2)#(blk_by (m, 2)), 1))#(2 <= r_out);
-    let t3  = strip_mine_par (t2, d2, ms);
+    let vw  = vec_width 8
+    lam blk_ok (k b: Nat): Bool = core.bit2.and 2 (blk_by (k, b), b <= vw)
+    let d   = r_out - 1
+    let n   = t#So#(core.idx 0 (t#Ro) d)
+    let bs  = if_static (n, ((((1, 2)#(blk_ok (n, 2)), 4)#(blk_ok (n, 4)), 8)#(blk_ok (n, 8)), 16)#(blk_ok (n, 16)), 1)
+    let t2  = strip_mine_par (t, d, bs)
+    let d2  = r_out - 2
+    let m   = t#So#(core.idx 0 (t#Ro) d2)
+    let ms  = (1, if_static (m, (1, 2)#(blk_by (m, 2)), 1))#(2 <= r_out)
+    let t3  = strip_mine_par (t2, d2, ms)
     // Dims now (…, m/ms, ms, n/bs, bs | red): swap ms ↔ n/bs so both jam dims are the trailing
     // parallel pair. Identity for a rank-1 output, where the neutral split already sits next to
     // `bs` ((n/bs, 1, bs | red)). `r3` is spelled from t3's own (positional) fields so the pack's
     // length is definitionally the «t#Ro + t#Rr» the dependent `interchange` domain expects —
     // `core.nat.add` does not reassociate an equivalent spelling.
-    let r3   = t3#1_8 + t3#2_8;
-    let swap = 2 <= r_out;
-    let pa   = r_out - 1;
-    let pb   = r_out;
+    let r3   = t3#1_8 + t3#2_8
+    let swap = 2 <= r_out
+    let pa   = r_out - 1
+    let pb   = r_out
     let perm = ‹j: r3; let jj = core.idx2nat j;
                        core.select (core.bit2.and 2 (swap, jj == pa), pb,
-                       core.select (core.bit2.and 2 (swap, jj == pb), pa, jj))›;
-    unroll_trailing (vectorize (interchange (t3, perm), r3 - 1), 2);
+                       core.select (core.bit2.and 2 (swap, jj == pb), pa, jj))›
+    unroll_trailing (vectorize (interchange (t3, perm), r3 - 1), 2)
 ///
 /// #### pool_schedule
 ///
@@ -1045,12 +1045,12 @@ lam dot_schedule_kvec (r_out: Nat) (t: Tileable): Tileable =
 /// input in every loop dim (no broadcast operand), so `ow` scores [stride_w = 1] against an
 /// un-unrolled kw's [dilation_w = 1] — the row accumulator never wins and the nest stays classic.
 lam pool_schedule (stride dilation: «2; Nat») (t: Tileable): Tileable =
-    let u     = unroll_budget (t, 32);
-    let s_ow  = (0, 1)#(stride#1_2 == 1);
-    let s_red = core.select (u == 0, (0, 1)#(dilation#1_2 == 1), core.select (u < t#Rr, 0, s_ow));
-    let ow    = t#Sr#(core.idx 0 (t#Ro + t#Rr) 3);
-    let vec   = if_static (stride#1_2 * dilation#1_2 * ow, s_red < s_ow, ff);
-    unroll_trailing (vectorize_if (t, vec, 3), u);
+    let u     = unroll_budget (t, 32)
+    let s_ow  = (0, 1)#(stride#1_2 == 1)
+    let s_red = core.select (u == 0, (0, 1)#(dilation#1_2 == 1), core.select (u < t#Rr, 0, s_ow))
+    let ow    = t#Sr#(core.idx 0 (t#Ro + t#Rr) 3)
+    let vec   = if_static (stride#1_2 * dilation#1_2 * ow, s_red < s_ow, ff)
+    unroll_trailing (vectorize_if (t, vec, 3), u)
 ///
 /// ## Implementations
 ///
@@ -1069,7 +1069,7 @@ lam pool_schedule (stride dilation: «2; Nat») (t: Tileable): Tileable =
 ///
 /// Ignores the (⊥) accumulator and returns the read element — the fold step of every pure
 /// re-indexing operation below.
-fun tensor_copy {T: *} (acc: T, y: T)@tt: T = return y;
+fun tensor_copy {T: *} (acc: T, y: T)@tt: T = return y
 ///
 /// ### bid_map
 ///
@@ -1077,26 +1077,26 @@ fun tensor_copy {T: *} (acc: T, y: T)@tt: T = return y;
 /// it is a broadcast axis (`s_in#i = 1`), which reads index 0.
 lam bid_map {r_in r_out: Nat} (s_in: «r_in; Nat», index: «r_in; Idx r_out»)
             (o: «r_out; affine.Index»): «r_in; affine.Index» =
-    ‹i: r_in; affine.semiop.mul (o#(index#i), core.select (s_in#i == 1, 0, 1))›;
+    ‹i: r_in; affine.semiop.mul (o#(index#i), core.select (s_in#i == 1, 0, 1))›
 ///
 /// ### broadcast_in_dim_impl
 ///
 priv anx lam broadcast_in_dim_impl {T: *, r_in r_out: Nat}
     (s_in: «r_in; Nat», s_out: «r_out; Nat», input: Tensor r_in s_in T, index: «r_in; Idx r_out»): Tensor r_out s_out T =
     map_reduce (s_out, s_out) (tensor_copy, ⊥:T)
-        affine.id (bid_map (s_in, index),) input;
+        affine.id (bid_map (s_in, index),) input
 ///
 /// ### flip_map
 ///
 /// `o ↦ ((s_in#d − 1) − o#d)_d`: the reverse read map.
 lam flip_map {r: Nat} (s_in: «r; Nat») (o: «r; affine.Index»): «r; affine.Index» =
-    ‹d: r; affine.op.sub (affine.lit (s_in#d - 1), o#d)›;
+    ‹d: r; affine.op.sub (affine.lit (s_in#d - 1), o#d)›
 ///
 /// ### flip_impl
 ///
 priv anx lam flip_impl {T: *, r: Nat} (s_in: «r; Nat») (input: Tensor r s_in T): Tensor r s_in T =
     map_reduce (s_in, s_in) (tensor_copy, ⊥:T)
-        affine.id (flip_map s_in,) input;
+        affine.id (flip_map s_in,) input
 ///
 /// ### gather_pointwise_elem_impl
 ///
@@ -1107,12 +1107,12 @@ priv anx lam gather_pointwise_elem_impl {T: *, r: Nat}
                                    (dim: Idx r)
                                    (out_indices: «r; I64»)
                                    (input: «s_src; T», index: «s_idx; Idx (s_src#dim)»): T =
-    let index_coords = ‹d: r; core.conv.u core.mode.nuw (s_idx#d) (out_indices#d)›;
-    let source_axis_index = core.bitcast I64 (index#index_coords);
+    let index_coords = ‹d: r; core.conv.u core.mode.nuw (s_idx#d) (out_indices#d)›
+    let source_axis_index = core.bitcast I64 (index#index_coords)
     let source_coords = ‹d: r;
         let coordinate = core.select (core.icmp.e @r (d, dim), source_axis_index, out_indices#d);
-        core.conv.u core.mode.nuw (s_src#d) coordinate›;
-    input#source_coords;
+        core.conv.u core.mode.nuw (s_src#d) coordinate›
+    input#source_coords
 ///
 /// ### map_impl
 ///
@@ -1122,66 +1122,66 @@ priv anx lam map_impl {T: *, ni: Nat, Is: «ni; *»}
                      {r: Nat, s: «r; Nat»}
                      (is: «i: ni; Tensor r s (Is#i)»)
                      : Tensor r s T =
-    fun app_mr (x: T, y: «i: ni; Is#i»)@tt = return (app y);
+    fun app_mr (x: T, y: «i: ni; Is#i»)@tt = return (app y)
     // The `{Tis, Ris, Sis}` group stays explicit: with a *symbolic* `ni`, solving `Sis#i ≡ s` for all `i`
     // (i.e. `Sis := ‹ni; s›`) is Miller pattern unification. Adding that rule to `Checker::alpha_impl_` was tried
     // and reverted — even with an occurs check it fires inside `tuple`'s machinery and commits a wrong solution.
     map_reduce (s, s) @(Is, ‹ni; r›, ‹ni; s›) (app_mr, ⊥:T)
         // `‹ni; …›` builds the pack bottom-up, so there is no expected type to drive implicit insertion for the
         // element; `affine.id` needs its rank here.
-        affine.id ‹ni; affine.id @r› is;
+        affine.id ‹ni; affine.id @r› is
 ///
 /// ### pool_fun
 ///
 /// Wraps a binary fold `g` as a `map_reduce` reduction `Fn [T, «1; T»] → T`.
-pub fun pool_fun {T: *} (g: [T, T] → T) (acc y: T)@tt: T = return (g (acc, y));
+pub fun pool_fun {T: *} (g: [T, T] → T) (acc y: T)@tt: T = return (g (acc, y))
 ///
 /// ### reduce_shape
 ///
 /// `s` without axis `ax`.
 pub lam reduce_shape {r: Nat} (ax: Idx r, s: «r; Nat»): «r - 1; Nat» =
-    ‹i: r - 1; s#(core.idx 0 r (shift_ax (core.idx2nat ax, core.idx2nat i)))›;
+    ‹i: r - 1; s#(core.idx 0 r (shift_ax (core.idx2nat ax, core.idx2nat i)))›
 ///
 /// ### reduce
 ///
 /// Folds `input` along axis `ax` with `g`, seeded with `init`; the result drops that axis.
 /// The output axes run as the leading loops, `ax` as the trailing reduction loop.
 pub lam reduce {T: *} (g: [T, T] → T, init: T) {r: Nat} (ax: Idx r) {s: «r; Nat»} (input: Tensor r s T): Tensor (r - 1) (reduce_shape (ax, s)) T =
-    let a = core.idx2nat ax;
+    let a = core.idx2nat ax
     map_reduce (reduce_shape (ax, s), ‹i: r; let ii = core.idx2nat i; s#(core.idx 0 r (core.select (ii < r - 1, shift_ax (a, ii), a)))›)
         (pool_fun g, init)
         (proj_map ‹i: r - 1; core.idx2nat i›)
         (proj_map ‹j: r; let jj = core.idx2nat j; core.select (jj < a, jj, core.select (jj == a, r - 1, jj - 1))›)
-        input;
+        input
 ///
 /// ### binary_ax
 ///
 /// `binary app (x, y)` where `y` lacks axis `ax` of `x` and is broadcast along it.
 pub lam binary_ax {Ti1 Ti2 To: *} (app: [Ti1, Ti2] → To) {r: Nat} (ax: Idx r) {s: «r; Nat»}
                   (x: Tensor r s Ti1, y: Tensor (r - 1) (reduce_shape (ax, s)) Ti2): Tensor r s To =
-    fun app_mr (_: To, (u: Ti1, v: Ti2))@tt: To = return (app (u, v));
-    let a = core.idx2nat ax;
+    fun app_mr (_: To, (u: Ti1, v: Ti2))@tt: To = return (app (u, v))
+    let a = core.idx2nat ax
     map_reduce (s, s) @((Ti1, Ti2), (r, r - 1), (s, reduce_shape (ax, s))) (app_mr, ⊥:To)
-        affine.id (affine.id @r, proj_map ‹i: r - 1; shift_ax (a, core.idx2nat i)›) (x, y);
+        affine.id (affine.id @r, proj_map ‹i: r - 1; shift_ax (a, core.idx2nat i)›) (x, y)
 ///
 /// ### softmax
 ///
 /// Numerically stable softmax along axis `ax`: `exp (x - max) / Σ exp (x - max)`.
 pub lam softmax (m: Nat) {pe: «2; Nat»} {r: Nat} (ax: Idx r) {s: «r; Nat»} (input: Tensor r s (math.F pe)): Tensor r s (math.F pe) =
-    let F  = math.F pe;
-    let mx = reduce (math.extrema.fmax m, math.neg_inf pe) ax input;
-    let e  = binary_ax (λ (x y: F): F = math.exp.exp m (math.arith.sub m (x, y))) ax (input, mx);
-    binary_ax (math.arith.div m) ax (e, reduce (math.arith.add m, 0:F) ax e);
+    let F  = math.F pe
+    let mx = reduce (math.extrema.fmax m, math.neg_inf pe) ax input
+    let e  = binary_ax (λ (x y: F): F = math.exp.exp m (math.arith.sub m (x, y))) ax (input, mx)
+    binary_ax (math.arith.div m) ax (e, reduce (math.arith.add m, 0:F) ax e)
 ///
 /// ### pool2d_in_map
 ///
 /// Windowed input read over the loop vector `(n, c, oh, ow, kh, kw)`:
 /// `(n, c, stride#0·oh + dilation#0·kh, stride#1·ow + dilation#1·kw)`.
 lam pool2d_in_map (stride dilation: «2; Nat») (o: «6; affine.Index»): «4; affine.Index» =
-    let (n, c, oh, ow, kh, kw) = o;
+    let (n, c, oh, ow, kh, kw) = o
     (n, c,
      affine.op.add (affine.semiop.mul (oh, stride#0_2), affine.semiop.mul (kh, dilation#0_2)),
-     affine.op.add (affine.semiop.mul (ow, stride#1_2), affine.semiop.mul (kw, dilation#1_2)));
+     affine.op.add (affine.semiop.mul (ow, stride#1_2), affine.semiop.mul (kw, dilation#1_2)))
 ///
 /// ### pool_impl
 ///
@@ -1189,10 +1189,10 @@ priv anx lam pool_impl {T: *} (g: [T, T] → T, init: T) {n c h w: Nat}
                       (kernel stride dilation padding s_out: «2; Nat»)
                       (input: Tensor 4 (n, c, h, w) T)
                     : Tensor 4 (n, c, s_out#0_2, s_out#1_2) T =
-    let s_in     = (n, c, h, w);
-    let pad_lohi = (0, 0, padding#0_2, padding#1_2);
-    let padded   = pad s_in (0, pad_lohi, pad_lohi) (input, init);
-    let s_padded = shape padded;
+    let s_in     = (n, c, h, w)
+    let pad_lohi = (0, 0, padding#0_2, padding#1_2)
+    let padded   = pad s_in (0, pad_lohi, pad_lohi) (input, init)
+    let s_padded = shape padded
 
     // Schedule (frontend, selected from the parameters — see `pool_schedule`).
     materialize (pool_schedule (stride, dilation) (
@@ -1202,38 +1202,38 @@ priv anx lam pool_impl {T: *} (g: [T, T] → T, init: T) {n c h w: Nat}
             (pool_fun g, init, id @T)
             (proj_map @(6, 4) (0, 1, 2, 3))
             (pool2d_in_map (stride, dilation),)
-            padded));
+            padded))
 ///
 /// ### repeat_map
 ///
 /// `o ↦ (o#d mod s_in#d)_d`: the wrap-around (tiling) read map.
 lam repeat_map {r: Nat} (s_in: «r; Nat») (o: «r; affine.Index»): «r; affine.Index» =
-    ‹d: r; affine.semiop.rem (o#d, s_in#d)›;
+    ‹d: r; affine.semiop.rem (o#d, s_in#d)›
 ///
 /// ### repeat_impl
 ///
 priv anx lam repeat_impl {T: *, r: Nat} (s_in: «r; Nat») (s_out: «r; Nat») (input: Tensor r s_in T): Tensor r s_out T =
     map_reduce (s_out, s_out) (tensor_copy, ⊥:T)
-        affine.id (repeat_map s_in,) input;
+        affine.id (repeat_map s_in,) input
 ///
 /// ### reshape_map
 ///
 /// `o ↦ delinearize(linearize(o, s_out), s_in)`: the row-major output→input index map.
 anx lam reshape_map {r_in r_out: Nat} (s_in: «r_in; Nat», s_out: «r_out; Nat»)
                 (o: «r_out; affine.Index»): «r_in; affine.Index» =
-    affine.delinearize (affine.linearize (o, s_out), s_in);
+    affine.delinearize (affine.linearize (o, s_out), s_in)
 ///
 /// ### reshape_impl
 ///
 priv anx lam reshape_impl {T: *, r_in r_out: Nat}
                          (s_in: «r_in; Nat») (s_out: «r_out; Nat») (input: Tensor r_in s_in T): Tensor r_out s_out T =
     map_reduce (s_out, s_out) (tensor_copy, ⊥:T)
-        affine.id (reshape_map (s_in, s_out),) input;
+        affine.id (reshape_map (s_in, s_out),) input
 ///
 /// ### conv_fun
 ///
 /// Fused multiply-add over the ring `R`; `x` is the padded-input element, `w` the weight.
-fun conv_fun (R: Ring) (acc: R#T, (x w: R#T))@tt: R#T = return (R#add (acc, R#mul (x, w)));
+fun conv_fun (R: Ring) (acc: R#T, (x w: R#T))@tt: R#T = return (R#add (acc, R#mul (x, w)))
 ///
 /// ### conv2d_in_map
 ///
@@ -1242,10 +1242,10 @@ fun conv_fun (R: Ring) (acc: R#T, (x w: R#T))@tt: R#T = return (R#add (acc, R#mu
 /// only this padded-input read needs arithmetic:
 /// `(n, ci, stride#0·oh + dilation#0·kh, stride#1·ow + dilation#1·kw)`.
 lam conv2d_in_map (stride dilation: «2; Nat») (o: «7; affine.Index»): «4; affine.Index» =
-    let (n, _, oh, ow, ci, kh, kw) = o;
+    let (n, _, oh, ow, ci, kh, kw) = o
     (n, ci,
      affine.op.add (affine.semiop.mul (oh, stride#0_2), affine.semiop.mul (kh, dilation#0_2)),
-     affine.op.add (affine.semiop.mul (ow, stride#1_2), affine.semiop.mul (kw, dilation#1_2)));
+     affine.op.add (affine.semiop.mul (ow, stride#1_2), affine.semiop.mul (kw, dilation#1_2)))
 ///
 /// ### conv_impl
 ///
@@ -1254,12 +1254,12 @@ priv anx lam conv_impl (R: Ring) {n cin cout h w kh kw: Nat}
                       (input: Tensor 4 (n, cin, h, w) (R#T), weight: Tensor 4 (cout, cin, kh, kw) (R#T))
                     : Tensor 4 (conv_shape (n, cout, (h, w), (kh, kw), stride, dilation, padding)) (R#T) =
     // Zero-pad only the spatial axes (lo = hi = (0, 0, pad_h, pad_w)); the pad value is the ring zero.
-    let s_in     = (n, cin, h, w);
-    let pad_lohi = (0, 0, padding#0_2, padding#1_2);
-    let padded   = pad s_in (0, pad_lohi, pad_lohi) (input, R#_0);
-    let s_padded = shape padded;
-    let s_out    = conv_shape (n, cout, (h, w), (kh, kw), stride, dilation, padding);
-    let (_, _, oh, ow) = s_out;
+    let s_in     = (n, cin, h, w)
+    let pad_lohi = (0, 0, padding#0_2, padding#1_2)
+    let padded   = pad s_in (0, pad_lohi, pad_lohi) (input, R#_0)
+    let s_padded = shape padded
+    let s_out    = conv_shape (n, cout, (h, w), (kh, kw), stride, dilation, padding)
+    let (_, _, oh, ow) = s_out
 
     // The SCHEDULE, selected in the frontend from the parameters (see `conv_schedule`): unroll the
     // kh·kw window into the loop body (constant tap offsets) when it fits the budget, and run `ow`
@@ -1275,24 +1275,24 @@ priv anx lam conv_impl (R: Ring) {n cin cout h w kh kw: Nat}
             (conv_fun R, R#_0, id @(R#T))
             (proj_map @(7, 4) (0, 1, 2, 3))
             (conv2d_in_map (stride, dilation), proj_map @(7, 4) (1, 4, 5, 6))
-            (padded, weight));
+            (padded, weight))
     // `sched#3_8` is the scheduled Tileable's (possibly packed) output shape `So`.
-    reshape (sched#3_8) s_out (materialize sched);
+    reshape (sched#3_8) s_out (materialize sched)
 ///
 /// ### conv_grouped_in_map
 ///
 /// The loop vector is `o = (b, co, oh, ow, ci, kh, kw)` with `b = n·groups + g`: group `g` reads input channel `g·ci + ci`.
 lam conv_grouped_in_map (groups ci: Nat, stride dilation: «2; Nat») (o: «7; affine.Index»): «4; affine.Index» =
-    let (_, _, ih, iw) = conv2d_in_map (stride, dilation) o;
+    let (_, _, ih, iw) = conv2d_in_map (stride, dilation) o
     (affine.semiop.floordiv (o#0_7, groups),
      affine.op.add (affine.semiop.mul (affine.semiop.rem (o#0_7, groups), ci), o#4_7),
-     ih, iw);
+     ih, iw)
 ///
 /// ### conv_grouped_w_map
 ///
 /// The weight read of `conv_grouped_in_map`'s loop vector: group `g` owns the weight rows `g·co + co`.
 lam conv_grouped_w_map (groups co: Nat) (o: «7; affine.Index»): «4; affine.Index» =
-    (affine.op.add (affine.semiop.mul (affine.semiop.rem (o#0_7, groups), co), o#1_7), o#4_7, o#5_7, o#6_7);
+    (affine.op.add (affine.semiop.mul (affine.semiop.rem (o#0_7, groups), co), o#1_7), o#4_7, o#5_7, o#6_7)
 ///
 /// ### conv_grouped_impl
 ///
@@ -1304,16 +1304,16 @@ priv anx lam conv_grouped_impl (R: Ring) {n cin cout h w ci kh kw: Nat}
                               (groups: Nat, stride dilation padding: «2; Nat»)
                               (input: Tensor 4 (n, cin, h, w) (R#T), weight: Tensor 4 (cout, ci, kh, kw) (R#T))
                             : Tensor 4 (conv_shape (n, cout, (h, w), (kh, kw), stride, dilation, padding)) (R#T) =
-    let ci_g     = refly.check (ci * groups == cin, ci, "conv_grouped: weight must hold cin / groups input channels");
-    let co       = check_div (cout, groups) / groups;
-    let s_in     = (n, cin, h, w);
-    let pad_lohi = (0, 0, padding#0_2, padding#1_2);
-    let padded   = pad s_in (0, pad_lohi, pad_lohi) (input, R#_0);
-    let s_padded = shape padded;
-    let s_out    = conv_shape (n, cout, (h, w), (kh, kw), stride, dilation, padding);
-    let oh       = s_out#2_4;
-    let ow       = s_out#3_4;
-    let b        = n * groups;
+    let ci_g     = refly.check (ci * groups == cin, ci, "conv_grouped: weight must hold cin / groups input channels")
+    let co       = check_div (cout, groups) / groups
+    let s_in     = (n, cin, h, w)
+    let pad_lohi = (0, 0, padding#0_2, padding#1_2)
+    let padded   = pad s_in (0, pad_lohi, pad_lohi) (input, R#_0)
+    let s_padded = shape padded
+    let s_out    = conv_shape (n, cout, (h, w), (kh, kw), stride, dilation, padding)
+    let oh       = s_out#2_4
+    let ow       = s_out#3_4
+    let b        = n * groups
     let sched = conv_schedule (stride, dilation) (
         mr_tileable @2 @(4, 3)
             ((b, co, oh, ow), (0, 1, 2, 3), (b, co, oh, ow, ci, kh, kw))
@@ -1321,13 +1321,13 @@ priv anx lam conv_grouped_impl (R: Ring) {n cin cout h w ci kh kw: Nat}
             (conv_fun R, R#_0, id @(R#T))
             (proj_map @(7, 4) (0, 1, 2, 3))
             (conv_grouped_in_map (groups, ci_g, stride, dilation), conv_grouped_w_map (groups, co))
-            (padded, weight));
-    reshape (sched#3_8) s_out (materialize sched);
+            (padded, weight))
+    reshape (sched#3_8) s_out (materialize sched)
 ///
 /// ### dot_general_fun
 ///
 /// The fold step: a fused multiply-add in the ring `R`.
-pub fun dot_general_fun (R: Ring) (x: R#T, (y z: R#T))@tt: R#T = return (R#add (x, (R#mul (y, z))));
+pub fun dot_general_fun (R: Ring) (x: R#T, (y z: R#T))@tt: R#T = return (R#add (x, (R#mul (y, z))))
 ///
 /// ### dot_general_pick
 ///
@@ -1340,7 +1340,7 @@ pub lam dot_general_pick {n: Nat} {na nb nc: Nat} (a: «na; Idx n», b: «nb; Id
             | Some ci => off_2 + core.idx2nat ci
             | None    => match vec.first core.icmp.e (a, i) with
                 | Some ai => off_1 + core.idx2nat ai
-                | None    => 0;
+                | None    => 0
 ///
 /// ### dot_product_impl
 ///
@@ -1367,31 +1367,31 @@ priv anx lam dot_product_impl
     (R: Ring) (r1 r2: Nat) {nc nb: Nat}
     (c1: «nc; Idx r1», c2: «nc; Idx r2», b1: «nb; Idx r1», b2: «nb; Idx r2»)
     {s1: «r1; Nat», s2: «r2; Nat»} (a: Tensor r1 s1 (R#T), b: Tensor r2 s2 (R#T))
-    : let s_out = dot_general_shape (c1, c2, b1, b2) (s1, s2);
+    : let s_out = dot_general_shape (c1, c2, b1, b2) (s1, s2)
       Tensor (vec.len s_out) s_out (R#T)
-    = let s_out    = dot_general_shape (c1, c2, b1, b2) (s1, s2);
-      let bc_1     = vec.cat (b1, c1);
-      let s1_res   = vec.diff (s1, bc_1);
-      let n_s1_res = vec.len s1_res;
-      let bc_2     = vec.cat (b2, c2);
-      let f        = dot_general_fun R;
-      let r_out    = vec.len s_out;
-      let a1       = vec.diff (‹i: r1; i›, bc_1);
-      let a2       = vec.diff (‹i: r2; i›, bc_2);
-      let subs_1   = ‹i: r1; dot_general_pick (a1, b1, c1) (nb, r_out) i›;
-      let subs_2   = ‹i: r2; dot_general_pick (a2, b2, c2) (nb + n_s1_res, r_out) i›;
+    = let s_out    = dot_general_shape (c1, c2, b1, b2) (s1, s2)
+      let bc_1     = vec.cat (b1, c1)
+      let s1_res   = vec.diff (s1, bc_1)
+      let n_s1_res = vec.len s1_res
+      let bc_2     = vec.cat (b2, c2)
+      let f        = dot_general_fun R
+      let r_out    = vec.len s_out
+      let a1       = vec.diff (‹i: r1; i›, bc_1)
+      let a2       = vec.diff (‹i: r2; i›, bc_2)
+      let subs_1   = ‹i: r1; dot_general_pick (a1, b1, c1) (nb, r_out) i›
+      let subs_2   = ‹i: r2; dot_general_pick (a2, b2, c2) (nb + n_s1_res, r_out) i›
       // The subscript rows use consecutive loop ids: 0 … r_out−1 are the output loops
       // and r_out … r_out+nc−1 the contractions, whose bounds are the contracting extents of `a`.
-      let s_red    = ‹i: nc; refly.check (s1#(c1#i) == s2#(c2#i), s1#(c1#i), "contracting dims don't match")›;
-      let s_full   = vec.cat (s_out, s_red);
-      let n_loops  = r_out + nc;
+      let s_red    = ‹i: nc; refly.check (s1#(c1#i) == s2#(c2#i), s1#(c1#i), "contracting dims don't match")›
+      let s_full   = vec.cat (s_out, s_red)
+      let n_loops  = r_out + nc
       let t        = mr_tileable @2 @(r_out, nc)
                          (s_out, ‹i: r_out; core.idx2nat i›, s_full)
                          @((R#T, R#T), (r1, r2), (s1, s2))
                          (f, R#_0, id @(R#T))
                          (proj_map @(n_loops, r_out) ‹i: r_out; core.idx2nat i›)
                          (proj_map @(n_loops, r1) subs_1, proj_map @(n_loops, r2) subs_2)
-                         (a, b);
+                         (a, b)
       // Schedule (frontend, selected from the parameters — see `dot_schedule`/`dot_schedule_kvec`):
       // vectorize the contraction iff it is the right operand's effective fastest axis (x·Wᵀ);
       // otherwise the last output dim is unit-stride in that operand (A·B) and runs as the vector
@@ -1399,26 +1399,26 @@ priv anx lam dot_product_impl
       // Tileable: behind a stuck extract the record's `Out` field would not reduce, so the
       // reshape's input could not be checked. `sched#3_8` is the scheduled Tileable's (possibly
       // packed) output shape `So`.
-      let kvec = option.is_some (vec.first `== (‹i: nc; core.idx2nat (c2#i)›, fastest_2));
+      let kvec = option.is_some (vec.first `== (‹i: nc; core.idx2nat (c2#i)›, fastest_2))
       lam go_n    (u: []): Tensor (vec.len s_out) s_out (R#T) =
-          let sched = dot_schedule r_out t;
-          reshape (sched#3_8) s_out (materialize sched);
+          let sched = dot_schedule r_out t
+          reshape (sched#3_8) s_out (materialize sched)
       lam go_kvec (u: []): Tensor (vec.len s_out) s_out (R#T) =
-          let sched = dot_schedule_kvec r_out t;
-          reshape (sched#3_8) s_out (materialize sched);
-      (go_n, go_kvec)#kvec ();
+          let sched = dot_schedule_kvec r_out t
+          reshape (sched#3_8) s_out (materialize sched)
+      (go_n, go_kvec)#kvec ()
 ///
 /// ### bmm_impl
 ///
 /// `dot_product_impl` with literal ranks `(3, 3)`, batching axis 0 and contraction `k`.
 priv anx lam bmm_impl (fastest_2: Nat) (R: Ring) {B M K N: Nat} (t1: Tensor 3 (B, M, K) (R#T), t2: Tensor 3 (B, K, N) (R#T)): Tensor 3 (B, M, N) (R#T)
-        = dot_product_impl fastest_2 R (3, 3) (2_3, 1_3, 0_3, 0_3) (t1, t2);
+        = dot_product_impl fastest_2 R (3, 3) (2_3, 1_3, 0_3, 0_3) (t1, t2)
 ///
 /// ### product_2d_impl
 ///
 /// `dot_product_impl` with literal ranks `(2, 2)` and the contraction `k`; see there for why the ranks are an explicit group.
 priv anx lam product_2d_impl (fastest_2: Nat) (R: Ring) {m k l: Nat} (t1: Tensor 2 (m, k) (R#T), t2: Tensor 2 (k, l) (R#T)): Tensor 2 (m, l) (R#T)
-        = dot_product_impl fastest_2 R (2, 2) (1_2, 0_2, (), ()) (t1, t2);
+        = dot_product_impl fastest_2 R (2, 2) (1_2, 0_2, (), ()) (t1, t2)
 ///
 /// ### scatter_step_impl
 ///
@@ -1429,59 +1429,59 @@ priv anx lam scatter_step_impl {T: *, r: Nat}
                           (dim: Idx r)
                           (visit_indices: «r; I64»)
                           (acc: «s_src; T», index: «s_idx; Idx (s_src#dim)», updates: «s_updates; T»): «s_src; T» =
-    let index_coords = ‹d: r; core.conv.u core.mode.nuw (s_idx#d) (visit_indices#d)›;
-    let update_coords = ‹d: r; core.conv.u core.mode.nuw (s_updates#d) (visit_indices#d)›;
-    let destination_axis_index = core.bitcast I64 (index#index_coords);
-    let update = updates#update_coords;
+    let index_coords = ‹d: r; core.conv.u core.mode.nuw (s_idx#d) (visit_indices#d)›
+    let update_coords = ‹d: r; core.conv.u core.mode.nuw (s_updates#d) (visit_indices#d)›
+    let destination_axis_index = core.bitcast I64 (index#index_coords)
+    let update = updates#update_coords
     let destination_coords = ‹d: r;
         let coordinate = core.select (core.icmp.e @r (d, dim), destination_axis_index, visit_indices#d);
-        core.conv.u core.mode.nuw (s_src#d) coordinate›;
-    acc#destination_coords ← update;
+        core.conv.u core.mode.nuw (s_src#d) coordinate›
+    acc#destination_coords ← update
 ///
 /// ### slice_map
 ///
 /// `o ↦ (start#d + step#d · o#d)_d`: the strided read map.
 lam slice_map {r: Nat} (start step: «r; Nat») (o: «r; affine.Index»): «r; affine.Index» =
-    ‹d: r; affine.op.add (affine.semiop.mul (o#d, step#d), affine.lit (start#d))›;
+    ‹d: r; affine.op.add (affine.semiop.mul (o#d, step#d), affine.lit (start#d))›
 ///
 /// ### slice_impl
 ///
 priv anx lam slice_impl {T: *, r: Nat} (s_in: «r; Nat»)
                        (start step s_out: «r; Nat») (input: Tensor r s_in T): Tensor r s_out T =
     map_reduce (s_out, s_out) (tensor_copy, ⊥:T)
-        affine.id (slice_map (start, step),) input;
+        affine.id (slice_map (start, step),) input
 ///
 /// ### transpose_map
 ///
 /// `o ↦ (o#(perm#0), …, o#(perm#(r−1)))`: input axis `j` reads output-loop var `o#(perm#j)`.
-lam transpose_map {r: Nat} (perm: «r; Idx r») (o: «r; affine.Index»): «r; affine.Index» = ‹j: r; o#(perm#j)›;
+lam transpose_map {r: Nat} (perm: «r; Idx r») (o: «r; affine.Index»): «r; affine.Index» = ‹j: r; o#(perm#j)›
 ///
 /// ### transpose_impl
 ///
 priv anx lam transpose_impl {T: *, r: Nat}
                            (permutation: «r; Idx r») {s: «r; Nat»} (input: Tensor r s T)
                          : Tensor r (transpose_shape (s, permutation)) T
-                         = let out_s = transpose_shape (s, permutation);
+                         = let out_s = transpose_shape (s, permutation)
                            map_reduce (out_s, out_s) (tensor_copy, ⊥:T)
-                               affine.id (transpose_map permutation,) input;
+                               affine.id (transpose_map permutation,) input
 ///
 /// ### binary_impl
 ///
 /// `map_impl` over two tensors.
 priv anx lam binary_impl {Ti1 Ti2 To: *} (app: [Ti1, Ti2] → To) {r: Nat, s: «r; Nat»} (is: [Tensor r s Ti1, Tensor r s Ti2]): Tensor r s To =
-    map_impl app is;
+    map_impl app is
 ///
 /// ### select_impl
 ///
 /// `map_impl` of `core.select` over three tensors.
 priv anx lam select_impl {T: *} {r: Nat, s: «r; Nat»} (is: [Tensor r s Bool, Tensor r s T, Tensor r s T]): Tensor r s T =
-    map_impl core.select is;
+    map_impl core.select is
 ///
 /// ### unary_impl
 ///
 /// `map_impl` over one tensor.
 priv anx lam unary_impl {Ti To: *} (app: Ti → To) {r: Nat, s: «r; Nat»} (i: Tensor r s Ti): Tensor r s To =
-    map_impl app i;
+    map_impl app i
 ///
 /// ## Phases
 ///
@@ -1511,20 +1511,20 @@ priv anx lam unary_impl {Ti To: *} (app: Ti → To) {r: Nat, s: «r; Nat»} (i: 
 /// - Reassociation is only exact for an associative ring; on floating-point rings it changes the
 ///   rounding, just like `-ffast-math`.
 ///
-axm reassoc: compile.Phase;
+axm reassoc: compile.Phase
 ///
 /// ### lower_tensor
 ///
 /// Lowers the derived operations to the core ones by re-applying the matching `_impl` annexes.
 ///
-axm lower_tensor: compile.Phase;
+axm lower_tensor: compile.Phase
 ///
 /// ### lower_map_reduce
 ///
 /// Lowers the core operations, `generate` included, to their underlying primitives: loops, `extract`,
 /// `insert`, packs, ...
 ///
-axm lower_map_reduce: compile.Phase;
+axm lower_map_reduce: compile.Phase
 ///
 /// ### fuse_tensor
 ///
@@ -1537,7 +1537,7 @@ axm lower_map_reduce: compile.Phase;
 ///   into the producer's `post` epilogue (the GEMM-epilogue pattern), provided the map is its only
 ///   consumer.
 ///
-axm fuse_tensor: compile.Phase;
+axm fuse_tensor: compile.Phase
 ///
 /// ### lower_to_mem
 ///
@@ -1550,4 +1550,4 @@ axm fuse_tensor: compile.Phase;
 /// `mem.add_mem` (scheduled next in the pipeline) threads the memory; run `buffer.lower_ptr`
 /// afterwards to reach `mem.Ptr`.
 ///
-axm lower_to_mem: compile.Phase;
+axm lower_to_mem: compile.Phase

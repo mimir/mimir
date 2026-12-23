@@ -4,11 +4,11 @@
 // RUN: %FileCheck %s --check-prefix=DIV < %{s:stem}.ll
 // RUN: %FileCheck %s --check-prefix=MOD < %{s:stem}.ll
 
-plugin core;
-plugin mem;
-import compile;
+plugin core
+plugin mem
+import compile
 
-use core.ops.n;
+use core.ops.n
 
 // For a runtime (non-literal) divisor the axiom survives normalization and must
 // be lowered by the `ll` backend. A bare `udiv`/`urem` would make division by
@@ -23,7 +23,7 @@ use core.ops.n;
 // MOD: urem i64
 // MOD: select i1
 extern fun test_mod(m: mem.M 0, x y: Nat): [mem.M 0, Nat] =
-    return (m, x % y);
+    return (m, x % y)
 
 // DIV-LABEL: define{{.*}}@test_div
 // DIV: icmp eq i64
@@ -31,4 +31,4 @@ extern fun test_mod(m: mem.M 0, x y: Nat): [mem.M 0, Nat] =
 // DIV: udiv i64
 // DIV: select i1
 extern fun test_div(m: mem.M 0, x y: Nat): [mem.M 0, Nat] =
-    return (m, x / y);
+    return (m, x / y)

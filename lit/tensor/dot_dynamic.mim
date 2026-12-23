@@ -6,17 +6,17 @@
 // static shapes (register-blocked k) and dynamic shapes, with no staging annotation at the call
 // site.
 
-plugin core;
-plugin tensor;
-plugin compile;
+plugin core
+plugin tensor
+plugin compile
 
-use tensor;
+use tensor
 
-let Ring = (Nat, 0, core.nat.add, core.nat.mul);
+let Ring = (Nat, 0, core.nat.add, core.nat.mul)
 
 // CHECK-DAG: extern fun mm_dyn
 extern fun mm_dyn {m k l: Nat} (a: tensor.Tensor 2 (m, k) Nat, b: tensor.Tensor 2 (k, l) Nat): tensor.Tensor 2 (m, l) Nat =
-    return (product_2d Ring (a, b));
+    return (product_2d Ring (a, b))
 
 extern lam _compile (): compile.Phase =
     compile.phases ff (
@@ -24,7 +24,7 @@ extern lam _compile (): compile.Phase =
         lower_tensor,
         lower_map_reduce,
         compile.cleanup,
-    );
+    )
 
 // The tile-size guard must not survive to the output: the lowering resolves it (to ts = 1 here).
 // CHECK-NOT: if_static

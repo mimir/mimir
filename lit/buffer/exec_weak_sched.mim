@@ -10,40 +10,40 @@
 // that read fail deterministically. An `unroll` exceeding the reduction rank must clamp to it:
 // letting the unroll window reach into the parallel dims folds neighboring cells' elements into
 // each cell (20 = 4·5 instead of 5).
-plugin core;
-plugin tensor;
-plugin affine;
-plugin mem;
-plugin buffer;
-plugin btensor;
-plugin cps;
+plugin core
+plugin tensor
+plugin affine
+plugin mem
+plugin buffer
+plugin btensor
+plugin cps
 
-use core.ops.u.w;
+use core.ops.u.w
 
-fun add (x y: I32)@tt = return (x + y);
-lam mo (i j k a: affine.Index): «3; affine.Index» = (i, j, k);
-lam mi (i j k a: affine.Index): «4; affine.Index» = (i, j, k, a);
+fun add (x y: I32)@tt = return (x + y)
+lam mo (i j k a: affine.Index): «3; affine.Index» = (i, j, k)
+lam mi (i j k a: affine.Index): «4; affine.Index» = (i, j, k, a)
 
 // out[i,j,k] = sum_a input[i,j,k,a], scheduled with `sched`.
 lam sum_last (sched: tensor.SchedT)
              (input: tensor.Tensor 4 (2, 3, 4, 5) I32): tensor.Tensor 3 (2, 3, 4) I32 =
     tensor.map_reduce_post
         ((2, 3, 4), (2, 3, 4, 5), sched)
-        (add, 0I32, tensor.id) mo (mi, ()) (input, ());
+        (add, 0I32, tensor.id) mo (mi, ()) (input, ())
 
 // vdim 0 of 3 parallel dims: not vectorizable, must run the full classic nest.
 extern fun sum_weak_vdim (input: tensor.Tensor 4 (2, 3, 4, 5) I32): tensor.Tensor 3 (2, 3, 4) I32 =
-    return (sum_last (tensor.mk_sched (0, 0)) input);
+    return (sum_last (tensor.mk_sched (0, 0)) input)
 
 // Sentinel vdim with unroll 2 > reduction rank 1: the window must clamp to the reduction dims.
 extern fun sum_over_unroll (input: tensor.Tensor 4 (2, 3, 4, 5) I32): tensor.Tensor 3 (2, 3, 4) I32 =
-    return (sum_last (tensor.mk_sched (4, 2)) input);
+    return (sum_last (tensor.mk_sched (4, 2)) input)
 
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.Ptr (mem.Char, 0)», 0), return: Cn [mem.M 0, I32]) =
-    let t = tensor.from_array ‹2; ‹3; ‹4; ‹5; 1I32››››;
+    let t = tensor.from_array ‹2; ‹3; ‹4; ‹5; 1I32››››
     con done1 (o: tensor.Tensor 3 (2, 3, 4) I32) =
-        let v1 = tensor.get (o, (1₂, 2₃, 3₄));
+        let v1 = tensor.get (o, (1₂, 2₃, 3₄))
         con done2 (o: tensor.Tensor 3 (2, 3, 4) I32) =
-            return (m, v1 + tensor.get (o, (1₂, 2₃, 3₄)));
-        sum_over_unroll (t, done2);
-    sum_weak_vdim (t, done1);
+            return (m, v1 + tensor.get (o, (1₂, 2₃, 3₄)))
+        sum_over_unroll (t, done2)
+    sum_weak_vdim (t, done1)

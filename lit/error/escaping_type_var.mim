@@ -1,12 +1,11 @@
 // RUN: (! %mim -p opt %s 2>&1) | %FileCheck %s
-plugin core;
+plugin core
 
 // `shared`'s unannotated parameter `z` gets an inferred type that depends on an index variable bound in a sibling `con`.
 // The other call passes an `Idx` over a different variable, which must not unify with it.
 extern fun foo (b: Bool) = (left, right)#b (3, 0₃) where
-  con left  (n: Nat, x: Idx n) = shared x;
-  con right (m: Nat, y: Idx m) = shared y;
-  con shared (z)               = return 0;
-end;
+  con left  (n: Nat, x: Idx n) = shared x
+  con right (m: Nat, y: Idx m) = shared y
+  con shared (z)               = return 0
 // CHECK: error: argument is not assignable to callee's domain
 // CHECK: note: expected `Idx {{[mn]}}`, got `Idx {{[mn]}}`

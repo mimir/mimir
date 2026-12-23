@@ -4,31 +4,31 @@
 // RUN: %FileCheck %s --check-prefix=EXIT < %t.mim
 // RUN: %FileCheck %s --check-prefix=LIVE < %t.live
 
-plugin compile;
-plugin mem;
-plugin mach;
-plugin x86;
+plugin compile
+plugin mem
+plugin mach
+plugin x86
 
 /// `a`, `b`, and `c` are only used after the loop, `n` and `x` inside.
 extern con f (m: mem.M 0, a b c n x: I32, return: Cn [mem.M 0, I32]) =
     con head (m: mem.M 0, i acc: I32) =
-        con body (m: mem.M 0) = head (m, x86.add (i, 1I32), x86.add (acc, x));
-        con exit (m: mem.M 0) = return (m, x86.add (x86.add (x86.add (acc, a), b), c));
-        (exit, body)#(x86.cc.l (x86.cmp (i, n))) m;
-    head (m, 0I32, 0I32);
+        con body (m: mem.M 0) = head (m, x86.add (i, 1I32), x86.add (acc, x))
+        con exit (m: mem.M 0) = return (m, x86.add (x86.add (x86.add (acc, a), b), c))
+        (exit, body)#(x86.cc.l (x86.cmp (i, n))) m
+    head (m, 0I32, 0I32)
 
-extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.close, mach.spilling, mach.live);
+extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.close, mach.spilling, mach.live)
 
 // `b` and `c` are used last, so they are spilled at the entry, passed around the loop in memory, and reloaded only after it.
-// ENTRY:      [[B:_[0-9]+]] = mach.sched {{.*}} (mach.spill @ I32) m b;
-// ENTRY-NEXT: [[C:_[0-9]+]] = mach.sched {{.*}} (mach.spill @ I32) {{.*}} c;
-// ENTRY-NEXT: head ([[C]]#ff, 0I32, 0I32, {{.*}}[[B]]#tt, [[C]]#tt{{.*}});
+// ENTRY:      [[B:_[0-9]+]] = mach.sched {{.*}} (mach.spill @ I32) m b
+// ENTRY-NEXT: [[C:_[0-9]+]] = mach.sched {{.*}} (mach.spill @ I32) {{.*}} c
+// ENTRY-NEXT: head ([[C]]#ff, 0I32, 0I32, {{.*}}[[B]]#tt, [[C]]#tt{{.*}})
 // BODY:       con body
 // BODY-NEXT:  (x86.add @ i32)
 // BODY-NEXT:  (x86.add @ i32)
 // BODY-NEXT:  head
 // EXIT:       con exit
-// EXIT-NEXT:  (x86.add @ i32)) {{.*}} (acc, a{{[_0-9]*}});
+// EXIT-NEXT:  (x86.add @ i32)) {{.*}} (acc, a{{[_0-9]*}})
 // EXIT-NEXT:  (mach.reload @ I32)
 // EXIT-NEXT:  (x86.add @ i32)
 // EXIT-NEXT:  (mach.reload @ I32)

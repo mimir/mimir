@@ -1,36 +1,36 @@
 // RUN: rm -rf %t && mkdir -p %t && cd %t && %mim -p opt %s -p ll && %FileCheck %s < %{s:stem}.ll
 
-plugin core;
-plugin vec;
-plugin math;
+plugin core
+plugin vec
+plugin math
 
-use core.ops.n;
+use core.ops.n
 
 fun smpl_op {n: Nat} (a b: «n; Nat»): «n; Nat» =
-    let c = vec.zip `+ (a, b);
-    return (vec.zip `- (c, ‹n; 1›));
+    let c = vec.zip `+ (a, b)
+    return (vec.zip `- (c, ‹n; 1›))
 
 fun arth_op {n: Nat} (a b: «n; math.F32»): «n; math.F32» =
-    use math.ops.fast;
-    let c = vec.zip `+ (a, b);
-    return (vec.zip `* (c, b));
+    use math.ops.fast
+    let c = vec.zip `+ (a, b)
+    return (vec.zip `* (c, b))
 
 fun cmp {n: Nat} (a b: «n; Nat»): «n; Bool» =
-    return (vec.zip `< (a, b));
+    return (vec.zip `< (a, b))
 
 extern fun foo (a b: «4; Nat»): «4; Nat» =
-    ret c = smpl_op @4 $ (a, b);
-    ret d = smpl_op @4 $ (a, b);
-    return d;
+    ret c = smpl_op @4 $ (a, b)
+    ret d = smpl_op @4 $ (a, b)
+    return d
 
 extern fun bar (a b: «2; math.F32»): «2; math.F32» =
-    ret c = arth_op @2 $ (a, b);
-    ret d = arth_op @2 $ (a, c);
-    return d;
+    ret c = arth_op @2 $ (a, b)
+    ret d = arth_op @2 $ (a, c)
+    return d
 
 extern fun war (a b: «2; Nat»): «2; Bool» =
-    ret c = cmp @2 $ (a, b);
-    return c;
+    ret c = cmp @2 $ (a, b)
+    return c
 
 // CHECK-DAG: define <4 x i64> @foo(
 // CHECK-DAG: add nuw nsw <4 x i64>

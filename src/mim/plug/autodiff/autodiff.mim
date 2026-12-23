@@ -9,16 +9,16 @@
 ///
 /// ## Dependencies
 ///
-plugin mem;
-import compile;
-plugin core; // for derivatives
+plugin mem
+import compile
+plugin core  // for derivatives
 ///
 /// ## Types
 ///
 /// ### Tangent
 ///
 /// The tangent type of a type `T` (currently the identity).
-axm Tangent: * → *, normalize_Tangent;
+axm Tangent: * → *, normalize_Tangent
 ///
 /// ## Operations
 ///
@@ -26,7 +26,7 @@ axm Tangent: * → *, normalize_Tangent;
 ///
 /// Computes the augmented type of a function type: `(T → U) => (T → U × (U → T))`.
 ///
-axm AD: * → *, normalize_AD;
+axm AD: * → *, normalize_AD
 ///
 /// ### ad
 ///
@@ -34,26 +34,26 @@ axm AD: * → *, normalize_AD;
 /// The augmented term `f'` returns the result together with the pullback:
 /// `autodiff.ad f = f' = λ args. (f args, f*)`
 ///
-axm ad: {T: *} → T → AD T, normalize_ad;
+axm ad: {T: *} → T → AD T, normalize_ad
 ///
 /// ### zero
 ///
 /// Represents universal zero such that `(zero T) +_T t = t`.
 ///
-axm zero: [T: *] → T, normalize_zero;
+axm zero: [T: *] → T, normalize_zero
 ///
 /// ### add
 ///
 /// A universal addition that consumes zeros and defaults to normal addition for scalar types.
 /// It lifts addition over structured types and special-cases types that do not allow addition.
 ///
-axm add: {T: *} → [T, T] → T, normalize_add;
+axm add: {T: *} → [T, T] → T, normalize_add
 ///
 /// ### sum
 ///
 /// Performs autodiff.add over a list of terms.
 ///
-axm sum: [n: Nat, T: *] → «n; T» → T, normalize_sum;
+axm sum: [n: Nat, T: *] → «n; T» → T, normalize_sum
 ///
 /// ## Phases
 ///
@@ -61,13 +61,13 @@ axm sum: [n: Nat, T: *] → «n; T» → T, normalize_sum;
 ///
 /// Replaces `autodiff.zero T` with the zero element of `T`, where one exists.
 ///
-axm zero_repl: compile.Phase;
+axm zero_repl: compile.Phase
 ///
 /// ### eval
 ///
 /// The heart of AD: replaces an `autodiff.ad` call with the differentiated function (mim::plug::autodiff::phase::Eval).
 ///
-axm eval: compile.Phase;
+axm eval: compile.Phase
 ///
 /// ## Registered translations
 ///
@@ -123,9 +123,8 @@ axm eval: compile.Phase;
 ///
 mod diff
     anx fun core_icmp_xYgLE {s: Nat} (ab: «2; Idx s»)@tt: [Bool, Cn [Bool, Cn «2; Idx s»]] =
-        return (core.icmp.sle ab, fn (_: Bool)@tt: «2; Idx s» = return ‹2; core.idx 0 s 0›);
+        return (core.icmp.sle ab, fn (_: Bool)@tt: «2; Idx s» = return ‹2; core.idx 0 s 0›)
     anx fun core_wrap_add (m: Nat) {s: Nat} (ab: «2; Idx s»)@tt: [Idx s, Cn [Idx s, Cn «2; Idx s»]] =
-        return (core.wrap.add m ab, fn (i: Idx s)@tt: «2; Idx s» = return ‹2; i›);
+        return (core.wrap.add m ab, fn (i: Idx s)@tt: «2; Idx s» = return ‹2; i›)
     anx fun core_wrap_mul (m: Nat) {s: Nat} (a b: Idx s) as ab@tt: [Idx s, Cn [Idx s, Cn «2; Idx s»]] =
-        return (core.wrap.mul m ab, fn (i: Idx s)@tt: «2; Idx s» = return (core.wrap.mul m (i, b), core.wrap.mul m (i, a)));
-end
+        return (core.wrap.mul m ab, fn (i: Idx s)@tt: «2; Idx s» = return (core.wrap.mul m (i, b), core.wrap.mul m (i, a)))

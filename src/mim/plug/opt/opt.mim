@@ -12,9 +12,9 @@
 /// Every other plugin is referenced *by name* through `compile.named` (which resolves to the plugin's annex iff it is loaded) and `compile.cond` (which gates a whole sub-pipeline on a plugin being loaded).
 /// This way the default pipeline does not have to import any of the optional plugins.
 ///
-plugin compile;
-plugin core;
-plugin mem;
+plugin compile
+plugin core
+plugin mem
 ///
 /// ## The default pipeline
 ///
@@ -32,7 +32,7 @@ extern lam _default_compile (): compile.Phase =
             mem.seo,
             compile.adce,
             compile.static_arg_opt,
-        );
+        )
 
     compile.phases ff (
         optimize,
@@ -125,7 +125,7 @@ extern lam _default_compile (): compile.Phase =
                 compile.adce,
                 compile.dispatch_normalize,
                 compile.named "mach.short_circuit",
-            );
+            )
 
         let native_epilogue =
             compile.phases ff (
@@ -133,7 +133,7 @@ extern lam _default_compile (): compile.Phase =
                 compile.named "mach.close",
                 compile.named "mach.regalloc",
                 compile.named "mach.peephole",
-            );
+            )
 
         // x86
         compile.cond "x86" (
@@ -154,4 +154,4 @@ extern lam _default_compile (): compile.Phase =
                 compile.named "arm.emit",
             )
         ),
-    );
+    )

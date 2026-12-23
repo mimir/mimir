@@ -3,26 +3,24 @@
 
 // A slot taken in a loop body is allocated once, in the entry block.
 
-plugin core;
-plugin mem;
+plugin core
+plugin mem
 
-extern fun dont_know[m: mem.M 0]: [mem.M 0, Bool];
-extern fun take_addr[m: mem.M 0, mem.Ptr0 Nat]: [mem.M 0];
+extern fun dont_know[m: mem.M 0]: [mem.M 0, Bool]
+extern fun take_addr[m: mem.M 0, mem.Ptr0 Nat]: [mem.M 0]
 
 extern fun f(m: mem.M 0): mem.M 0 =
     head m where
         con head(m: mem.M 0) =
-            ret (m, cond) = dont_know $ m;
+            ret (m, cond) = dont_know $ m
 
             (exit, body)#cond m where
                 con body(m: mem.M 0) =
-                    ret (m, p) = mem.slot (Nat, 0) $ m;
-                    ret m      = take_addr $ (m, p);
-                    head m;
+                    ret (m, p) = mem.slot (Nat, 0) $ m
+                    ret m      = take_addr $ (m, p)
+                    head m
 
-                con exit(m: mem.M 0) = return m;
-            end
-    end;
+                con exit(m: mem.M 0) = return m
 
 // MIM-LABEL: extern fun f
 // MIM-NOT: mem.mslot
@@ -30,7 +28,7 @@ extern fun f(m: mem.M 0): mem.M 0 =
 // MIM-NOT: mem.mslot
 // MIM: con head (
 // MIM-NOT: mem.mslot
-// MIM: mem.mslot (Nat, 0) ((m, 8), slot);
+// MIM: mem.mslot (Nat, 0) ((m, 8), slot)
 
 // CHECK-LABEL: define void @f() {
 // CHECK-NEXT: {{^[[:alnum:]_.]+}}:

@@ -1,24 +1,24 @@
 // RUN: %mim -p opt %s --output-late-nest %t.dot
 // RUN: %FileCheck %s < %t.dot
 
-import core;
+import core
 
-use core.ops.n;
+use core.ops.n
 
-lam add (a: Nat) (b: Nat) = a + b;
-lam le (a: Nat) (b: Nat) = a <= b;
+lam add (a: Nat) (b: Nat) = a + b
+lam le (a: Nat) (b: Nat) = a <= b
 
 extern fun f (n: Nat): Nat =
     con hi (i: Nat) =
         con hj (j: Nat) =
-            let j2 = add j 1;
-            con bj () = hj j2;
-            con xj () = hi (add i j);
-            (xj, bj)#(le j n) ();
-        con bi () = hj i;
-        con xi () = return i;
-        (xi, bi)#(le i n) ();
-    hi 0;
+            let j2 = add j 1
+            con bj () = hj j2
+            con xj () = hi (add i j)
+            (xj, bj)#(le j n) ()
+        con bi () = hj i
+        con xi () = return i
+        (xi, bi)#(le i n) ()
+    hi 0
 
 // Late placement: each block sinks into the block that dominates it.
 // CHECK-DAG: "f_{{[0-9]+}}" -> "hi_{{[0-9]+}}" [splines=false]

@@ -97,9 +97,9 @@
 ///
 /// ## Dependencies
 ///
-plugin core;
-import compile;
-import mem;
+plugin core
+import compile
+import mem
 ///
 /// ## Phase I: Hoisting {#clos_hoist_up}
 ///
@@ -136,11 +136,11 @@ import mem;
 ///   Removed by `clos.absclos_elim`.
 /// - `captured_ret`: a return continuation captured in an environment.
 ///   Removed by `clos.absclos_to_sjlj`.
-priv axm anno.(absclos, captured_ret): {T: *} → T → T, normalize_anno;
+priv axm anno.(absclos, captured_ret): {T: *} → T → T, normalize_anno
 ///
 /// ### hoist_up
 ///
-axm hoist_up: compile.Phase;
+axm hoist_up: compile.Phase
 ///
 /// ## Phase II: Captured Return Continuations {#clos_absclos_to_sjlj}
 ///
@@ -168,29 +168,29 @@ axm hoist_up: compile.Phase;
 ///
 /// An opaque C `jmp_buf`.
 /// Its size is only known to the backend.
-anx nom JmpBuf = [];
+anx nom JmpBuf = []
 ///
 /// ### JmpBufPtr
 ///
 /// A pointer to a JmpBuf.
-anx let JmpBufPtr = mem.Ptr0 JmpBuf;
+anx let JmpBufPtr = mem.Ptr0 JmpBuf
 ///
 /// ### alloc_jmpbuf
 ///
 /// Allocates a fresh JmpBuf and yields a pointer to it.
-axm alloc_jmpbuf: mem.M 0 → [mem.M 0, JmpBufPtr];
+axm alloc_jmpbuf: mem.M 0 → [mem.M 0, JmpBufPtr]
 ///
 /// ### RetCont
 ///
 /// The first-class representation of a captured return continuation that expects a payload of type `T`: the `jmp_buf` of its binder's frame and the slot for the payload.
 /// A return continuation that only takes a `mem.M` is represented by the JmpBufPtr alone.
-anx lam RetCont (T: *): * = [JmpBufPtr, mem.Ptr0 T];
+anx lam RetCont (T: *): * = [JmpBufPtr, mem.Ptr0 T]
 ///
 /// ### setjmp
 ///
 /// Saves the current execution context in the `jmp_buf` (like C `setjmp`).
 /// Yields `0` on the initial call and the tag passed to `clos.longjmp` when jumped to.
-axm setjmp: [mem.M 0, JmpBufPtr] → [mem.M 0, I32];
+axm setjmp: [mem.M 0, JmpBufPtr] → [mem.M 0, I32]
 ///
 /// ### expose
 ///
@@ -202,16 +202,16 @@ axm setjmp: [mem.M 0, JmpBufPtr] → [mem.M 0, I32];
 /// Replace it by a volatile load of the payload once `mem` has volatile memory operations.
 /// Remove it once every supported LLVM version is fixed.
 /// See "Workaround: `clos.expose`" in `src/mim/plug/clos/AGENTS.md`.
-axm expose: {T: *} → [mem.M 0, mem.Ptr0 T] → mem.M 0;
+axm expose: {T: *} → [mem.M 0, mem.Ptr0 T] → mem.M 0
 ///
 /// ### longjmp
 ///
 /// Restores the context saved in the `jmp_buf` and resumes right after the corresponding `clos.setjmp`, which then yields the given tag (like C `longjmp`).
-axm longjmp: Cn [mem.M 0, JmpBufPtr, I32];
+axm longjmp: Cn [mem.M 0, JmpBufPtr, I32]
 ///
 /// ### absclos_to_sjlj
 ///
-axm absclos_to_sjlj: compile.Phase;
+axm absclos_to_sjlj: compile.Phase
 ///
 /// ## Phase III: Closure Representation {#clos_absclos_elim}
 ///
@@ -236,17 +236,17 @@ axm absclos_to_sjlj: compile.Phase;
 /// ### Env
 ///
 /// The opaque type every environment is cast to, so that closures of the same function type have the same type regardless of what they captured.
-priv anx nom Env = [];
+priv anx nom Env = []
 ///
 /// ### unsafe_cast
 ///
 /// Reinterprets a value of type `S` as a value of type `D`.
 /// @warning This is *unchecked*: `clos.absclos_elim` only uses it to hide the environment type behind `clos.Env` and to cast a procedure to the code type of its closure.
-priv axm unsafe_cast: {S: *} → [D: *] → S → D;
+priv axm unsafe_cast: {S: *} → [D: *] → S → D
 ///
 /// ### absclos_elim
 ///
-axm absclos_elim: compile.Phase;
+axm absclos_elim: compile.Phase
 ///
 /// ## Phase IV: Lowering {#clos_lowering}
 ///
@@ -268,7 +268,7 @@ axm absclos_elim: compile.Phase;
 ///
 /// ### lowering
 ///
-axm lowering: compile.Phase;
+axm lowering: compile.Phase
 ///
 /// ## Design Notes {#clos_design}
 ///

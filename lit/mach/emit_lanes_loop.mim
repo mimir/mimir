@@ -4,11 +4,11 @@
 // RUN: %if native %{ clang %t.s -o %t.native %}
 // RUN: %if native %{ %t.native ; test $? -eq 2 %}
 // RUN: %if native %{ %t.native 1 ; test $? -eq 12 %}
-plugin core;
-plugin mem;
-plugin math;
+plugin core
+plugin mem
+plugin math
 
-use math.ops.none;
+use math.ops.none
 
 /// `mem.scalarize` keeps a vector read at a dynamic index whole, but `mach.legalize` turns that index into a tree of
 /// selects among literal lanes, so the run of `mem.scalarize` after it gives each lane a register of its own: nothing
@@ -17,12 +17,12 @@ extern fun lanes (m: mem.M 0, x: math.F32, n: I32): [mem.M 0, math.F32] =
     fun head (i: I32, v: «8; math.F32»): math.F32 =
         con body () =
             let w = (v#0_8 + x, v#1_8 + 2.0:math.F32 * x, v#2_8 + 3.0:math.F32 * x, v#3_8 + 4.0:math.F32 * x,
-                     v#4_8 + 5.0:math.F32 * x, v#5_8 + 6.0:math.F32 * x, v#6_8 + 7.0:math.F32 * x, v#7_8 + 8.0:math.F32 * x);
-            head ((core.wrap.add 0 (i, 1I32), w), return);
-        con exit () = return v#(core.conv.u 0 8 n);
-        (exit, body)#(core.icmp.sl (i, n)) ();
-    ret s = head $ (0I32, ‹8; 0.0:math.F32›);
-    return (m, s);
+                     v#4_8 + 5.0:math.F32 * x, v#5_8 + 6.0:math.F32 * x, v#6_8 + 7.0:math.F32 * x, v#7_8 + 8.0:math.F32 * x)
+            head ((core.wrap.add 0 (i, 1I32), w), return)
+        con exit () = return v#(core.conv.u 0 8 n)
+        (exit, body)#(core.icmp.sl (i, n)) ()
+    ret s = head $ (0I32, ‹8; 0.0:math.F32›)
+    return (m, s)
 
 // X86: [[SYM]]lanes:
 // X86-NOT: {{vinsertf128|vunpcklps|vmovlhps|vpshufd|vextractf128}}
@@ -32,5 +32,5 @@ extern fun lanes (m: mem.M 0, x: math.F32, n: I32): [mem.M 0, math.F32] =
 // ARM: ret
 
 extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
-    ret (m, s) = lanes $ (m, math.conv.s2f math.f32 argc, argc);
-    return (m, math.conv.f2s i32 s);
+    ret (m, s) = lanes $ (m, math.conv.s2f math.f32 argc, argc)
+    return (m, math.conv.f2s i32 s)

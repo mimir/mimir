@@ -1,0 +1,9 @@
+// RUN: %mim %s 2>&1 | %FileCheck %s
+
+mod m
+    let x = 1
+end
+
+// CHECK:      {{.*}}end_obsolete.mim:5:1-5:3: warning: `end` is obsolete
+// CHECK-NEXT: 5 | end
+// CHECK:      = note: a block ends where its members' indentation does

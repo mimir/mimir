@@ -2,31 +2,31 @@
 // UNSUPPORTED: roundtrip
 // `-o` prints the unsolved level of `Nest`'s codomain as `Type ?`, which does not parse.
 // A regular type constructor unfolds; a non-regular one keeps its application.
-plugin core;
-plugin refly;
+plugin core
+plugin refly
 
-rec List (T: *) = | Nil | Cons: [T, List T];
-rec Nest (T: *) = | NNil | NCons: [T, Nest «2; T»];
+rec List (T: *) = | Nil | Cons: [T, List T]
+rec Nest (T: *) = | NNil | NCons: [T, Nest «2; T»]
 
-// CHECK-DAG: rec List = | _0 | _1: [Nat, List];
+// CHECK-DAG: rec List = | _0 | _1: [Nat, List]
 // CHECK-DAG: extern lam f (_: List): Nat =
-extern lam f (_: List Nat): Nat = 0;
+extern lam f (_: List Nat): Nat = 0
 
 // CHECK-DAG: lam Nest (T: *)@(ff):
 // CHECK-DAG: extern lam g (_: Nest Nat): Nat =
-extern lam g (_: Nest Nat): Nat = 0;
+extern lam g (_: Nest Nat): Nat = 0
 
-lam loop (n: Nat)@ff: Nat = loop n;
-lam succ (n: Nat): Nat = core.nat.add (n, 1);
-let _ = refly.struc.e (core.pe.is_rec loop, tt);
-let _ = refly.struc.e (core.pe.is_rec succ, ff);
+lam loop (n: Nat)@ff: Nat = loop n
+lam succ (n: Nat): Nat = core.nat.add (n, 1)
+let _ = refly.struc.e (core.pe.is_rec loop, tt)
+let _ = refly.struc.e (core.pe.is_rec succ, ff)
 
-lam twice (h: Nat → Nat, x: Nat)@((tt, ff)#(core.pe.is_rec h)): Nat = h (h x);
+lam twice (h: Nat → Nat, x: Nat)@((tt, ff)#(core.pe.is_rec h)): Nat = h (h x)
 
 // CHECK-DAG: extern lam unfolded ([[X:x.*]]: Nat): Nat =
 // CHECK-DAG: core.nat.add ([[X]], 2)
-extern lam unfolded (x: Nat): Nat = twice (succ, x);
+extern lam unfolded (x: Nat): Nat = twice (succ, x)
 
 // CHECK-DAG: extern lam residual ([[Y:x.*]]: Nat): Nat =
 // CHECK-DAG: twice (loop, [[Y]])
-extern lam residual (x: Nat): Nat = twice (loop, x);
+extern lam residual (x: Nat): Nat = twice (loop, x)
