@@ -51,49 +51,22 @@ A native static build runs a dedicated `mim_aux` executable that links the build
 
 ### Example
 
-```mim
-plugin core;
-plugin mem;
+\include "backend.mim"
 
-use core.ops.u.w;
+`-p x86` yields (directives elided)
 
-extern fun f(a b: I64): I64 = return ((a + b) * 3I64);
-```
-
-`-p x86` yields
-
-```
-f:
-	movq %rdi, %rax
-	addq %rsi, %rax
-	imulq $3, %rax, %rax
-	ret
-```
+\include "backend-x86.s"
 
 and `-p arm`
 
-```
-f:
-	stp x29, x30, [sp, #-16]!
-	mov x29, sp
-	add x0, x0, x1
-	ldr x17, =3
-	mul x0, x17, x0
-	mov sp, x29
-	ldp x29, x30, [sp], #16
-	ret
-```
+\include "backend-arm.s"
 
-Right before emission, the x86 World reads (with `-o -`, slightly edited):
+Right before emission, the x86 World reads (the function from `-o -`):
 
-```mim
-extern con f (m: mem.M 0, a b: I64, ret: Cn [mem.M 0, I64]) =
-    let (m, x) = mach.sched (x86.add  @ 0) m (mach.in x86.rax a, mach.in x86.rsi b);
-    let (m, y) = mach.sched (x86.imul @ 0) m (mach.in x86.rax x, 3I64);
-    ret (m, mach.in x86.rax y);
-```
+\include "backend-x86.mim"
 
-Every instruction sits on the `mem.M` chain via `mach.sched`, and every use of a value states its register with `mach.in`.
+Every instruction sits on the `mem.M` chain via `mach.sched`, and `mach.flagged` marks those that clobber the flags.
+Every use of a value states its register with `mach.in`, as an index into the backend's registers: `0I4` is `rax` and `6I4` is `rsi`.
 The entry parameter `a` arrives in `rdi` but lives in `rax`, so the emitter copies it there; the return is the copy `rax → rax`, which vanishes.
 
 ## Code Organization {#backend_code}

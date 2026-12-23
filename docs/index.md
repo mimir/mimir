@@ -1,38 +1,48 @@
 # MimIR
 
-<div class="big-button"><a href="https://mimir.github.io/playground/">▶ Try MimIR in your Browser</a></div>
+\htmlonly[block]
+<div class="hero">
+<div class="hero-tagline">One graph, from dependent types down to assembly.</div>
+<div class="hero-sub">MimIR is a pure, higher-order intermediate representation rooted in the Calculus of Constructions, built as a sea of nodes and extended by plugins: for DSL compilers, tensor compilers, automatic differentiation, regex engines, and anything else that needs fast code from high-level abstractions.</div>
+<div class="hero-buttons">
+<span class="big-button"><a href="https://mimir.github.io/playground/">▶ Try it in your Browser</a></span>
+<span class="big-button secondary"><a href="mimir.html">🧭 Take the Tour</a></span>
+</div>
+</div>
+<div class="hero-split">
+<div>
+<div class="hero-label"><b>You write</b> a polymorphic <code>sq</code> and use it at <code>Nat</code>:</div>
+\endhtmlonly
+\include "sq.mim"
+\htmlonly[block]
+<div class="hero-label"><b>The native x86 backend</b> emits, without LLVM (directives elided):</div>
+\endhtmlonly
+\include "sq-x86.s"
+\htmlonly[block]
+</div>
+<div>
+<div class="hero-label"><b>MimIR builds</b> this graph, and <code>sq</code> has already evaporated:</div>
+\endhtmlonly
+@image html sq.svg
+@image html sq-dark.svg
+\htmlonly[block]
+</div>
+</div>
+<div class="cards">
+<div class="card"><a href="mimir.html#mimir_dep"><b>🧮 Types are values</b><span>Polymorphism, type operators, and dependent types all come from one mechanism: the Calculus of Constructions.</span></a></div>
+<div class="card"><a href="dev.html#mut"><b>🌊 Sea of nodes</b><span>Hash-consing, normalization, type checking, and partial evaluation happen while the graph is built.</span></a></div>
+<div class="card"><a href="mimir.html#mimir_scopeless"><b>🪾 SSA without dominance</b><span>Free-variable nesting replaces the CFG and the dominator tree, even for higher-order code.</span></a></div>
+<div class="card"><a href="plugins.html"><b>🧩 Plugins</b><span>New types, operations, normalizers, and phases come from one <code>.mim</code> file and a C++ library.</span></a></div>
+<div class="card"><a href="backend.html"><b>🔩 Backends in the IR</b><span>The x86 and ARM backends are plugins: every stage down to assembly is a phase on the same graph.</span></a></div>
+<div class="card"><a href="regex.html"><b>⚡ Fast</b><span>The regex plugin is the fastest engine in our POPL'25 evaluation.</span></a></div>
+</div>
+\endhtmlonly
 
 [TOC]
 
-**MimIR** is a pure, graph-based, [higher-order](https://en.wikipedia.org/wiki/Higher-order_function) intermediate representation rooted in the [**Calculus of Constructions**](https://en.wikipedia.org/wiki/Calculus_of_constructions).
-MimIR provides:
+## ✨ What Just Happened?
 
-- [**Higher-order functions**](https://en.wikipedia.org/wiki/Higher-order_function), [**parametric polymorphism**](https://en.wikipedia.org/wiki/Parametric_polymorphism), and [**dependent types**](https://en.wikipedia.org/wiki/Dependent_type) out of the box
-- **Extensible plugins** for domain-specific axioms, types, normalizers, and code generation
-- [**SSA**](https://en.wikipedia.org/wiki/Static_single-assignment_form) **without dominance**: a scopeless IR for higher-order programs based on free-variable nesting
-- A [**sea-of-nodes**](https://github.com/SeaOfNodes) style IR with on-the-fly normalization, type checking, and [partial evaluation](https://en.wikipedia.org/wiki/Partial_evaluation)
-- **High-performance output** through [LLVM](@ref ll) or native [x86](@ref x86) and [ARM](@ref arm) backends that **never leave MimIR**: each backend is a plugin, and every stage down to assembly is a phase on the same graph
-
-MimIR is well suited for [DSL](https://en.wikipedia.org/wiki/Domain-specific_language) compilers, tensor compilers, [automatic differentiation](https://en.wikipedia.org/wiki/Automatic_differentiation), [regex](https://en.wikipedia.org/wiki/Regular_expression) engines, and other systems that need high-performance code from high-level abstractions.
-
-MimIR brings two worlds together: typed functional IRs supply the abstractions — polymorphism, dependent types — while sea-of-nodes graphs supply the performance.
-It has both at once, by extending sea-of-nodes to the Calculus of Constructions.
-And it pays off in practice: the [regex](@ref regex) plugin is the fastest engine in our evaluation (see the [POPL'25 paper](https://doi.org/10.1145/3704840)).
-
-@note 🆕 **New here?**
-- 🧭 Read the [**Tour of MimIR**](@ref mimir) — it walks through Mim's syntax and MimIR's plugin architecture.
-- 🎓 Take the [**Tutorial**](@ref tutorial) — every Mim construct in one annotated file, runnable in the [playground](https://mimir.github.io/playground/).
-- 📚 Then, pick what you need from the [documentation](#index_docs).
-
-## ✨ A Taste of Mim
-
-The following function `sq` squares `x` for **any** type `T`, as long as you hand it a multiplication on `T`.
-Then, `f` instantiates `sq` for `Nat`:
-
-\include "sq.mim"
-
-@note ▶ Every Mim snippet in these docs comes with a run button that opens it in the [playground](https://mimir.github.io/playground/): hit it to play around with the code right away.
-
+`sq` squares `x` for **any** type `T`, as long as you hand it a multiplication on `T`, and `f` instantiates it for `Nat`.
 The type `T` sits in `{}` and is therefore an **implicit** argument: `f` just writes `sq nat.mul`, and MimIR infers `T = Nat` from the type of `nat.mul`.
 The remaining parameter is named `` `* `` — the [infix operator](@ref infix) `*` escaped into an ordinary identifier — so the body's `x * x` is nothing but an application of that very parameter.
 Its type `[T, T] → T` mentions `T`, which makes `sq` a [**dependent function**](https://en.wikipedia.org/wiki/Dependent_type#%CE%A0_type).
@@ -47,12 +57,9 @@ Watch what happens to `sq`.
 When `f` applies `sq nat.mul`, that application is [β-reduced](https://en.wikipedia.org/wiki/Lambda_calculus) **on the fly, during graph construction** — not in any later pass.
 This is permitted because `sq` carries the default `tt` [`filter`](@ref mim::Lam::filter) that every direct-style function gets, which greenlights inlining.
 What remains is the bare `x * x`, with **no trace** of `sq` or its abstraction over `T` and `` `* ``.
-The original `sq` lambda is now simply unreachable from the world's [roots](@ref mim::World::externals) (`sq` is not `extern`), so traversing the graph never reaches it; a [`Cleanup`](@ref mim::Cleanup) phase later drops it for good:
+The original `sq` lambda is now simply unreachable from the world's [roots](@ref mim::World::externals) (`sq` is not `extern`), so traversing the graph never reaches it; a [`Cleanup`](@ref mim::Cleanup) phase later drops it for good.
 
-See [Reading the graphs](@ref mimir_reading_graphs) for the notation.
-
-@image html sq.svg "The MimIR graph of `f` — the abstraction has evaporated (type edges elided)"
-@image html sq-dark.svg "The MimIR graph of `f` — the abstraction has evaporated (type edges elided)"
+The graph above shows the result; see [Reading the graphs](@ref mimir_reading_graphs) for the notation.
 
 For the full picture, with more examples and the graphs MimIR builds for them, read the [Tour of MimIR](@ref mimir).
 With MimIR's Python bindings, you can write full-blown DSL compilers embedded in Python; see the [embedded Python DSL](@ref python) for a complete end-to-end example.

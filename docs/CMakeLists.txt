@@ -61,6 +61,44 @@ foreach(graph IN LISTS MIM_DOC_EXAMPLES)
     endforeach()
 endforeach()
 
+# Backend output shown in the docs; generated, so it cannot drift from the compiler.
+set(DOC_EXCERPTS "")
+function(add_doc_excerpt name example mode)
+    set(out "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+    if(MIM_NATIVE_BACKENDS)
+        add_custom_command(
+            OUTPUT ${out}
+            COMMAND mim -p opt lit/docs/${example}.mim ${ARGN}
+            COMMAND ${CMAKE_COMMAND} -DFILE=${out} -DMODE=${mode} -P ${CMAKE_CURRENT_SOURCE_DIR}/excerpt.cmake
+            DEPENDS mim mim_all_plugins "${LIT_DOCS}/${example}.mim" excerpt.cmake
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+            COMMENT "Generating ${name} for the docs"
+        )
+    else()
+        file(WRITE ${out} "# This build has no native backends.\n")
+    endif()
+    set(DOC_EXCERPTS ${DOC_EXCERPTS} ${out} PARENT_SCOPE)
+endfunction()
+
+# The doc examples as shown, without lit's RUN lines; EXAMPLE_PATH has these instead of lit/docs.
+foreach(example IN ITEMS ${MIM_DOC_EXAMPLES} backend)
+    set(out "${CMAKE_CURRENT_BINARY_DIR}/${example}.mim")
+    add_custom_command(
+        OUTPUT ${out}
+        COMMAND ${CMAKE_COMMAND} -E copy "${LIT_DOCS}/${example}.mim" ${out}
+        COMMAND ${CMAKE_COMMAND} -DFILE=${out} -DMODE=run -P ${CMAKE_CURRENT_SOURCE_DIR}/excerpt.cmake
+        DEPENDS "${LIT_DOCS}/${example}.mim" excerpt.cmake
+        COMMENT "Staging the ${example} example for the docs"
+    )
+    list(APPEND DOC_EXCERPTS ${out})
+endforeach()
+
+set(EXCERPT_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+add_doc_excerpt(sq-x86.s      sq      asm    -p x86 -X x86:o=${EXCERPT_DIR}/sq-x86.s)
+add_doc_excerpt(backend-x86.s backend asm    -p x86 -X x86:o=${EXCERPT_DIR}/backend-x86.s)
+add_doc_excerpt(backend-arm.s backend asm    -p arm -X arm:o=${EXCERPT_DIR}/backend-arm.s)
+add_doc_excerpt(backend-x86.mim backend extern -p x86 -X x86:o=${EXCERPT_DIR}/backend-x86.tmp.s -o ${EXCERPT_DIR}/backend-x86.mim)
+
 add_custom_command(
     OUTPUT ${XDOT_HELP}
     COMMAND gdb --silent -x docs/generate_xdot_help.gdb > ${XDOT_HELP}
@@ -129,6 +167,7 @@ set(DOXY_STYLESHEETS
     "${CMAKE_CURRENT_SOURCE_DIR}/dotgraph.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/fences.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/button.css"
+    "${CMAKE_CURRENT_SOURCE_DIR}/landing.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/code.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/ebnf.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/mim.css"
@@ -184,6 +223,7 @@ add_custom_command(
         ${CLI_HELP}
         ${XDOT_HELP}
         ${DOC_GRAPH_SVGS}
+        ${DOC_EXCERPTS}
         ${DOXY_EXTRA_FILES}
         ${DOXY_STYLESHEETS}
         ${DOXY_ASSETS}
