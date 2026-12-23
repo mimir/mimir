@@ -565,13 +565,17 @@ bool Table::pooled(const Def* def, const Def* meta, bool& any, DefSet& done) con
     if (auto ex = def->isa<Extract>(); ex && ex->tuple() == var_ && Lit::isa(ex->index())) return true;
     if (auto type = def->type(); type && !pooled(type, meta, any, done)) return false;
     if (auto [axm, curry, _] = Axm::get(def); axm && curry == 0 && axm->plugin() == gen_.backend_id())
-        if (auto app = def->as<App>(); auto ops = app->arg()->isa<Tuple>())
-            if (ops->num_ops() >= 2 && ops->ops().back() == meta && gen_.pools(app)) {
+        // The tuple of all metas in order is η-collapsed to the Var.
+        if (auto app = def->as<App>(); app->arg()->isa<Tuple>() || app->arg() == var_) {
+            auto n   = app->arg() == var_ ? num_metas() : app->arg()->num_ops();
+            auto ops = app->arg()->projs(n);
+            if (n >= 2 && ops.back() == meta && gen_.pools(app)) {
                 any = true;
-                for (size_t i = 0, e = ops->num_ops() - 1; i != e; ++i)
-                    if (!pooled(ops->op(i), meta, any, done)) return false;
+                for (auto op : ops.view().first(n - 1))
+                    if (!pooled(op, meta, any, done)) return false;
                 return pooled(app->callee(), meta, any, done);
             }
+        }
     for (auto op : def->ops())
         if (!pooled(op, meta, any, done)) return false;
     return true;

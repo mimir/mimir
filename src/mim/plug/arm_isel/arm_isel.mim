@@ -611,18 +611,18 @@ anx let flanes = (
 let VCmp   = {n: Nat} → {pe: «2; Nat»} → [«n; math.F pe», «n; math.F pe»] → mach.Pred (mach.lbits (mach.fpe pe)) (arm.vec (n, pe));
 let BOp2   = Nat → {s: Nat} → «2; Idx s» → Idx s;
 let PInsn2 = {w n: Nat} → «2; mach.Pred w n» → mach.Pred w n;
-rule vfcmp   (n: Nat) (op: mach.FPred, c: VCmp) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    mach.pzip (mach.lbits pe) (op k @pe) mask (a, b) when v128 (n, pe) => c (a, b);
-rule vfswap  (n: Nat) (op: mach.FPred, c: VCmp) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    mach.pzip (mach.lbits pe) (op k @pe) mask (a, b) when v128 (n, pe) => c (b, a);
-rule vfnot   (n: Nat) (op: mach.FPred, c: VCmp) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    mach.pzip (mach.lbits pe) (op k @pe) mask (a, b) when v128 (n, pe) => arm.pnot (c (a, b));
-rule vfnswap (n: Nat) (op: mach.FPred, c: VCmp) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    mach.pzip (mach.lbits pe) (op k @pe) mask (a, b) when v128 (n, pe) => arm.pnot (c (b, a));
-rule vfor    (n: Nat) (op: mach.FPred, c d: VCmp) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    mach.pzip (mach.lbits pe) (op k @pe) mask (a, b) when v128 (n, pe) => arm.por (c (a, b), d (b, a));
-rule vfnor   (n: Nat) (op: mach.FPred, c d: VCmp) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    mach.pzip (mach.lbits pe) (op k @pe) mask (a, b) when v128 (n, pe) => arm.pnot (arm.por (c (a, b), d (b, a)));
+rule vfcmp   (n: Nat) (op: mach.FPred, c: VCmp) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»):
+    mach.pcmp (mach.lbits pe) (op k @pe) (a, b) when v128 (n, pe) => c (a, b);
+rule vfswap  (n: Nat) (op: mach.FPred, c: VCmp) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»):
+    mach.pcmp (mach.lbits pe) (op k @pe) (a, b) when v128 (n, pe) => c (b, a);
+rule vfnot   (n: Nat) (op: mach.FPred, c: VCmp) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»):
+    mach.pcmp (mach.lbits pe) (op k @pe) (a, b) when v128 (n, pe) => arm.pnot (c (a, b));
+rule vfnswap (n: Nat) (op: mach.FPred, c: VCmp) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»):
+    mach.pcmp (mach.lbits pe) (op k @pe) (a, b) when v128 (n, pe) => arm.pnot (c (b, a));
+rule vfor    (n: Nat) (op: mach.FPred, c d: VCmp) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»):
+    mach.pcmp (mach.lbits pe) (op k @pe) (a, b) when v128 (n, pe) => arm.por (c (a, b), d (b, a));
+rule vfnor   (n: Nat) (op: mach.FPred, c d: VCmp) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»):
+    mach.pcmp (mach.lbits pe) (op k @pe) (a, b) when v128 (n, pe) => arm.pnot (arm.por (c (a, b), d (b, a)));
 rule vplogic (w n: Nat) (op: BOp2, insn: PInsn2) (k: Nat, a b: mach.Pred w n): mach.pmap (op k @2) (a, b) => insn (a, b);
 rule vpbic   (w n: Nat) (k: Nat, a b: mach.Pred w n): mach.pmap (core.bit2.nciff k @2) (a, b) => arm.pbic (b, a);
 rule vpbits   (w n: Nat) (p: mach.Pred w n): mach.pbits p       => arm.pbits p;
@@ -707,9 +707,9 @@ anx let ilanes = (
 /// `vicmp` compares integer lanes with `c`, `viswap` with swapped operands, and `vinot` complements `cmeq` for `ne`; `viselect` blends integers by a predicate with `bsl`.
 ///
 let VICmp = {n s: Nat} → «2; «n; Idx s»» → mach.Pred (arm.lbits s) (arm.ivec (n, s));
-rule vicmp  (n: Nat) (op: ICmp, c: VICmp) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (arm.lbits s) (op @s) mask (a, b) when isimd (n, s) => c (a, b);
-rule viswap (n: Nat) (op: ICmp, c: VICmp) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (arm.lbits s) (op @s) mask (a, b) when isimd (n, s) => c (b, a);
-rule vinot  (n: Nat) (op: ICmp, c: VICmp) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (arm.lbits s) (op @s) mask (a, b) when isimd (n, s) => arm.pnot (c (a, b));
+rule vicmp  (n: Nat) (op: ICmp, c: VICmp) {s: Nat} (a b: «n; Idx s»): mach.pcmp (arm.lbits s) (op @s) (a, b) when isimd (n, s) => c (a, b);
+rule viswap (n: Nat) (op: ICmp, c: VICmp) {s: Nat} (a b: «n; Idx s»): mach.pcmp (arm.lbits s) (op @s) (a, b) when isimd (n, s) => c (b, a);
+rule vinot  (n: Nat) (op: ICmp, c: VICmp) {s: Nat} (a b: «n; Idx s»): mach.pcmp (arm.lbits s) (op @s) (a, b) when isimd (n, s) => arm.pnot (c (a, b));
 rule viselect (n: Nat) {s: Nat} (x y: «n; Idx s», p: mach.Pred (arm.lbits s) n): mach.pselect (p, x, y) when isimd (n, s) => arm.vbsl (p, y, x);
 lam vicmps (n: Nat) = (
     vicmp n (core.icmp.e,   arm.vicmp.eq), vinot  n (core.icmp.ne,  arm.vicmp.eq),

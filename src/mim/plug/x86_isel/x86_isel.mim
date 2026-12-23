@@ -121,7 +121,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// | `vops`           | `(op, bits, b)`  | the rules cover a `vec.pzip` of `op` over integer or float lanes of `bits` where the widest `Vec` register has at least `b` bits, whatever the width of the vector; `mach.legalize` unrolls any other |
 /// | `traps_div`      | `Bool`           | a division traps on a zero divisor or the lowest value divided by `-1` |
 /// | `has_extrema`    | `Bool`           | it selects `math.extrema` in every mode                               |
-/// | `has_preds`      | `Bool`           | it compares vectors of floats into a `mach.Pred` and selects `mach.pzip`, `mach.pmap`, and `mach.pbits` |
+/// | `has_preds`      | `Bool`           | it compares vectors of floats into a `mach.Pred` and selects `mach.pcmp`, `mach.pmap`, and `mach.pbits` |
 /// | `has_ivecs`      | `Bool`           | a `Vec` register holds vectors of integers                            |
 /// | `big_by_reference` | `Bool`         | the C ABI passes an aggregate that it puts in memory by reference to a copy, not on the stack |
 /// | `sret_reg`       | `reg`            | the caller passes the address of such an aggregate as a result in this `Gpr`; if `()`, as the first argument, which the callee returns |
@@ -922,16 +922,16 @@ anx let fcomparisons = (
 /// #### Predicates
 ///
 /// `vfcmp` compares `n` lanes under the `cmpps` immediate `c` into a `mach.Pred`, `vfswap` the converse with swapped operands, so only `ne` and `ue` need VEX; a lane outside the mask is undefined.
-/// `vplogic` combines predicates of `n` lanes of `w` bits, `vpbits` reads their bits, and `vselect` blends by one; `mach.legalize` gives each predicate its width and introduces `mach.pzip`, `pmap`, `pbits`, and `pselect`.
+/// `vplogic` combines predicates of `n` lanes of `w` bits, `vpbits` reads their bits, and `vselect` blends by one; `mach.legalize` gives each predicate its width and introduces `mach.pcmp`, `pmap`, `pbits`, and `pselect`.
 /// Without VEX, `vselect_sse` blends bitwise, since SSE4.1's `blendvps` reads its predicate from `xmm0`, which no operand can be fixed to.
 ///
 lam vfits (n: Nat, pe: «2; Nat»): Bool = core.bit2.or 0 (mach.fills 128 (n, pe), mach.fills 256 (n, pe));
 let BOp2   = Nat → {s: Nat} → «2; Idx s» → Idx s;
 let PInsn2 = {w n: Nat} → «2; mach.Pred w n» → mach.Pred w n;
-rule vfcmp  (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    mach.pzip (mach.lbits pe) (op k @pe) mask (a, b) when vfits (n, pe) => x86.fcmpp (a, b, c);
-rule vfswap (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    mach.pzip (mach.lbits pe) (op k @pe) mask (a, b) when vfits (n, pe) => x86.fcmpp (b, a, c);
+rule vfcmp  (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»):
+    mach.pcmp (mach.lbits pe) (op k @pe) (a, b) when vfits (n, pe) => x86.fcmpp (a, b, c);
+rule vfswap (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»):
+    mach.pcmp (mach.lbits pe) (op k @pe) (a, b) when vfits (n, pe) => x86.fcmpp (b, a, c);
 rule vplogic (w n: Nat) (op: BOp2, insn: PInsn2) (k: Nat, a b: mach.Pred w n): mach.pmap (op k @2) (a, b) => insn (a, b);
 rule vpbits  (w n: Nat) (p: mach.Pred w n): mach.pbits p => x86.movmsk p;
 rule vselect (n: Nat) {pe: «2; Nat»} (x y: «n; math.F pe», p: mach.Pred (mach.lbits pe) n):
@@ -1007,10 +1007,10 @@ anx let predicates = (
 ///
 let K      = mach.Pred 1;
 let KInsn2 = {n: Nat} → «2; mach.Pred 1 n» → mach.Pred 1 n;
-rule kfcmp  (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    mach.pzip 1 (op k @pe) mask (a, b) when simd (n, pe) => x86.kcmp (a, b, c);
-rule kfswap (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», a b: «n; math.F pe»):
-    mach.pzip 1 (op k @pe) mask (a, b) when simd (n, pe) => x86.kcmp (b, a, c);
+rule kfcmp  (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»):
+    mach.pcmp 1 (op k @pe) (a, b) when simd (n, pe) => x86.kcmp (a, b, c);
+rule kfswap (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»):
+    mach.pcmp 1 (op k @pe) (a, b) when simd (n, pe) => x86.kcmp (b, a, c);
 rule kplogic (n: Nat) (op: BOp2, insn: KInsn2) (k: Nat, a b: K n): mach.pmap (op k @2) (a, b) => insn (a, b);
 rule kpbits   (n: Nat) (p: K n): mach.pbits p => x86.kmovr p;
 rule kpunbits (n: Nat) (x: Idx (mach.pbsize n)): mach.punbits 1 n x => x86.kmovk n x;
@@ -1240,22 +1240,22 @@ lam pnot {w n: Nat} (p: mach.Pred w n): mach.Pred w n = x86.pxor (p, mach.view (
 lam signs (n s: Nat): «n; Idx s» = ‹n; core.idx 0 s (core.nat.div (s, 2))›;
 lam ivfits (n s: Nat): Bool = core.bit2.and 0 (isimd (n, s), core.ncmp.le (core.nat.mul (n, x86.lbits s), 256));
 let IPInsn2 = {n s: Nat} → «2; «n; Idx s»» → mach.Pred (x86.lbits s) (x86.ivec (n, s));
-rule vicmp   (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => insn (a, b);
-rule viswap  (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => insn (b, a);
-rule vinot   (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => pnot (insn (a, b));
-rule vinswap (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) => pnot (insn (b, a));
-rule viflip  (n: Nat) (op: ICmp, swap: Bool) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) =>
+rule vicmp   (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (a b: «n; Idx s»): mach.pcmp (x86.lbits s) (op @s) (a, b) when ivfits (n, s) => insn (a, b);
+rule viswap  (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (a b: «n; Idx s»): mach.pcmp (x86.lbits s) (op @s) (a, b) when ivfits (n, s) => insn (b, a);
+rule vinot   (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (a b: «n; Idx s»):
+    mach.pcmp (x86.lbits s) (op @s) (a, b) when ivfits (n, s) => pnot (insn (a, b));
+rule vinswap (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (a b: «n; Idx s»):
+    mach.pcmp (x86.lbits s) (op @s) (a, b) when ivfits (n, s) => pnot (insn (b, a));
+rule viflip  (n: Nat) (op: ICmp, swap: Bool) {s: Nat} (a b: «n; Idx s»):
+    mach.pcmp (x86.lbits s) (op @s) (a, b) when ivfits (n, s) =>
     let (x, y) = ((a, b), (b, a))#swap;
     x86.pcmpgt (x86.vxor (x, signs (n, s)), x86.vxor (y, signs (n, s)));
-rule vinflip (n: Nat) (op: ICmp, swap: Bool) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    mach.pzip (x86.lbits s) (op @s) mask (a, b) when ivfits (n, s) =>
+rule vinflip (n: Nat) (op: ICmp, swap: Bool) {s: Nat} (a b: «n; Idx s»):
+    mach.pcmp (x86.lbits s) (op @s) (a, b) when ivfits (n, s) =>
     let (x, y) = ((a, b), (b, a))#swap;
     pnot (x86.pcmpgt (x86.vxor (x, signs (n, s)), x86.vxor (y, signs (n, s))));
-rule viminmax (n: Nat) (op: ICmp, insn: IInsn2) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    mach.pzip (x86.lbits s) (op @s) mask (a, b) when core.bit2.and 0 (ext (n, s), ivfits (n, s)) => x86.pcmpeq (mach.view «n; Idx s» (insn (a, b)), b);
+rule viminmax (n: Nat) (op: ICmp, insn: IInsn2) {s: Nat} (a b: «n; Idx s»):
+    mach.pcmp (x86.lbits s) (op @s) (a, b) when core.bit2.and 0 (ext (n, s), ivfits (n, s)) => x86.pcmpeq (mach.view «n; Idx s» (insn (a, b)), b);
 rule viselect (n: Nat) {s: Nat} (x y: «n; Idx s», p: mach.Pred (x86.lbits s) n):
     mach.pselect (p, x, y) when core.bit2.and 0 (ivfits (n, s), mach.has_vec 256) => x86.iblendv (x, y, p);
 rule viselect_sse (n: Nat) {s: Nat} (x y: «n; Idx s», p: mach.Pred (x86.lbits s) n):
@@ -1281,7 +1281,7 @@ anx let ipredicates = (
 /// With AVX-512, `kicmp` compares integer lanes into a mask under the `vpcmp` predicate `c`, signed or unsigned per `insn`, and `kiselect` blends by one.
 ///
 let KIInsn = {n s: Nat} → [«n; Idx s», «n; Idx s», I8] → mach.Pred 1 (x86.ivec (n, s));
-rule kicmp (n: Nat) (op: ICmp, insn: KIInsn, c: I8) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»): mach.pzip 1 (op @s) mask (a, b) when isimd (n, s) => insn (a, b, c);
+rule kicmp (n: Nat) (op: ICmp, insn: KIInsn, c: I8) {s: Nat} (a b: «n; Idx s»): mach.pcmp 1 (op @s) (a, b) when isimd (n, s) => insn (a, b, c);
 rule kiselect (n: Nat) {s: Nat} (x y: «n; Idx s», p: K n): mach.pselect (p, x, y) when isimd (n, s) => x86.iblendm (p, x, y);
 lam kicmps (n: Nat) = (
     kicmp n (core.icmp.e,  x86.kicmp,  0I8), kicmp n (core.icmp.ne,  x86.kicmp,  4I8),

@@ -369,15 +369,14 @@ const Def* Legalize::predicate(const App* zip) {
         auto type = pred_type(a->type());
         if (!type) return nullptr;
         auto bits = w.lit_nat(target_->mask_preds() ? 1 : lane_bits(a->type()));
-        auto m    = w.pack(*n, w.lit_tt());
         auto fn   = rewrite(f);
         auto x = rewrite(a), y = rewrite(b);
         auto cs = *pchunks(type);
-        if (cs.size() == 1) return w.call<pzip>(bits, fn, m, w.tuple({x, y}));
+        if (cs.size() == 1) return w.call<pcmp>(bits, fn, w.tuple({x, y}));
         auto parts = DefVec();
         for (size_t c = 0, first = 0; c != cs.size(); first += cs[c++]) {
             auto args = w.tuple({chunk(x, *n, cs, c, first), chunk(y, *n, cs, c, first)});
-            parts.emplace_back(cs[c] == 1 ? w.app(fn, args) : w.call<pzip>(bits, fn, w.pack(cs[c], w.lit_tt()), args));
+            parts.emplace_back(cs[c] == 1 ? w.app(fn, args) : w.call<pcmp>(bits, fn, args));
         }
         return w.tuple(parts);
     }

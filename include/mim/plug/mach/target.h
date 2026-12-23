@@ -408,7 +408,7 @@ public:
         auto col  = column(fmt, fmt == Format{} ? reg_width_bits(w) : w);
         return std::ranges::any_of(rows, [&](const Opcodes& r) { return r.format == fmt && (r.pools >> col & 1); });
     }
-    /// Does the Target compare vectors of floats into a `mach.Pred` and select `mach.pzip`, `mach.pmap`, and
+    /// Does the Target compare vectors of floats into a `mach.Pred` and select `mach.pcmp`, `mach.pmap`, and
     /// `mach.pbits`?
     bool has_preds() const { return tables_.caps.has_preds; }
     /// Do its predicates live in mask registers, as `mach.Pred 1 n`?

@@ -95,11 +95,11 @@ axm punbits: [w: Nat] → [n: Nat] → Idx (pbsize n) → Pred w n;
 axm pwiden: [w: Nat] → [m: Nat] → [k: Nat] → {v n: Nat} → Pred v n → Pred w m;
 axm pnarrow: [w: Nat] → [c: Nat] → {v n: Nat} → «c; Pred v n» → Pred w (core.nat.mul (c, n));
 ///
-/// ### pzip / pmap / pselect
+/// ### pcmp / pmap / pselect
 ///
-/// The predicate forms of `vec.pzip` and `vec.select`, which `mach.legalize` introduces: `mach.pzip w f mask vs` is `vec.pzip f mask vs` as a `Pred w n`, `pmap f (a, b)` applies `f` lane-wise to two predicates, and `pselect (p, x, y)` is `vec.select` by `p`.
+/// `mach.legalize` introduces them where a `vec.zip` or `vec.select` yields or reads a `Pred`: `pcmp w f (a, b)` compares two vectors lane-wise by `f`, a `math.cmp` or `core.icmp`, `pmap f (a, b)` applies `f` lane-wise to two predicates, and `pselect (p, x, y)` is `vec.select` by `p`.
 ///
-axm pzip: [w: Nat] → {ni n: Nat} → {Is: «ni; *»} → [f: «i: ni; Is#i» → Bool] → [mask: «n; Bool»] → [«i: ni; «n; Is#i»»] → Pred w n;
+axm pcmp: [w: Nat] → {n: Nat} → {T: *} → [f: «2; T» → Bool] → «2; «n; T»» → Pred w n;
 axm pmap: {w n: Nat} → [f: «2; Bool» → Bool] → «2; Pred w n» → Pred w n;
 axm pselect: {w n: Nat} → {T: *} → [Pred w n, «n; T», «n; T»] → «n; T»;
 ///
