@@ -84,9 +84,4 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - An `axm F` and a `mod F` in one scope are a redeclaration error, so an axiom cannot have child annexes under its own name.
 - An `anx let` may shadow a plain declaration (`priv nom Tensor …; pub anx let Tensor = Tensor;`) but not another annex, whose flags would collide in `World::Annexes::attach`.
 - Verify parser refactors by diffing `mim --output-ast -` over all lit/extra `.mim`; no lit test covers the AST stream.
-- Layout is Lean's position rule, not layout tokens: `Lexer::lex` stamps each `Tok` with its code-point `col` and `bol` (first on its line), and `Parser::offside` compares those against `fence_`.
-  `parse_decls` fences a block at its first member's column; delimiters and `where` blocks reset the fence to `-1`.
-- Only continuation points ask `offside()`, never the first token of an expression: a `let` at the fence column would otherwise make `parse_decl_expr` recurse forever.
-- A `where` is exempt from `offside()`, so it may line up with the declaration expression whose final expression it closes, as `;`-terminated code used to read.
-- Both printers start a block (a non-`where` `DeclExpr`, a `RetExpr`) on a line of its own (`B` in `ast/stream.cpp`), since its later lines must align with its first.
-- `end` stays a keyword that `parse_decls` eats with an "obsolete" warning.
+- Layout (the offside rule) and the planned syntax extensions are documented in `ast/AGENTS.md`.

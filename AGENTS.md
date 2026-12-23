@@ -57,7 +57,7 @@ cmake --build build -j$(nproc)
 ## Nested instructions
 
 Subtrees carry their own `AGENTS.md` (each with a `CLAUDE.md` bridge); read the one nearest to the file you edit, and the design notes before planning a change there:
-`src/mim/` (core IR, Analysis/RWPhase, dumper, frontend), `src/mim/plug/` (axiom design), `src/mim/plug/mach/` (target-independent native backend), `src/mim/plug/{x86,arm}/` (backend design and status), `src/pbqp/`, `lit/`.
+`src/mim/` (core IR, Analysis/RWPhase, dumper, frontend), `src/mim/ast/` (layout and syntax extensions: design and status), `src/mim/plug/` (axiom design), `src/mim/plug/mach/` (target-independent native backend), `src/mim/plug/{x86,arm}/` (backend design and status), `src/pbqp/`, `lit/`.
 
 ## Verification
 
