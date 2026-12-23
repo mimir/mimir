@@ -107,6 +107,8 @@ The axiom's full mangled id is a 128-bit `flags_t` — 96 bits plugin, 16 bits t
 [`mim::Annex::flags(id)`](@ref mim::Annex::flags) ORs in the plugin from `Annex::Base<Id>`, [`mim::Annex::id`](@ref mim::Annex::id) goes back, and `w.annex(id)` looks that `flags_t` up in the `World`'s flags-to-axiom registry.
 The tag-less form used above, `w.annex<mem::alloc>()`, instead reads the id from the `Annex::Base<Id>` specialization that `autogen.h` also emits, so no plugin-specific value has to appear at the call site at all.
 `w.call<Id>(...)` resolves the axiom the same way and then applies the remaining arguments one at a time; currying is driven by the axiom's own curry/trip counters, not by `Id`.
+Where the types of the explicit arguments determine the implicit ones, `autogen.h` also specializes `mim::Implicits<Id>`, which reads them off these types, so the call needs no [`Hole`](@ref mim::Hole)s.
+Otherwise, or if an argument has another shape than the axiom's type suggests, it infers them by unification as `w.call(callee, ...)` does for any other callee.
 
 This only works because the same mangling runs on both sides: when `<plugin>.mim` is parsed for real (not bootstrapped), each `axm` declaration is attached to the `World` under that identical `Annex::flags(plugin, tag, sub)`, using the same first-occurrence tag numbering that `--output-h` used to pick the enumerator values.
 So the constant baked into `Id` at compile time and the id the runtime axiom is attached under are guaranteed to agree.

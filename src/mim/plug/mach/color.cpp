@@ -220,10 +220,10 @@ void Colorer::constraints() {
     for (const auto& block : live_.blocks()) {
         for (auto insn : block.insns) {
             auto c = target_.constraint(insn);
-            // Fixed operands, results, and clobbers of an instruction are general-purpose registers.
+            for (auto [j, r] : c.fixed)
+                if (target_.cls(c.ops[j]) == cls_) fix(c.ops[j], r);
+            // Fixed results and clobbers of an instruction are general-purpose registers.
             if (cls_ == Liveness::Gpr) {
-                for (auto [j, r] : c.fixed)
-                    fix(c.ops[j], r);
                 for (auto [j, r] : c.results)
                     fix(Target::result(insn, j), r);
                 for (auto r : c.clobbers)
@@ -403,15 +403,15 @@ void Checker::run() {
     for (const auto& block : live_.blocks()) {
         for (auto insn : block.insns) {
             auto c = target_.constraint(insn);
+            for (auto [j, r] : c.fixed)
+                if (target_.cls(c.ops[j]) == cls_ && (!target_.is_in(c.ops[j]) || Target::in_reg(c.ops[j]) != r))
+                    fail(insn, std::format("operand `{}` is not in its fixed register", c.ops[j]));
             if (cls_ == Liveness::Gpr) {
                 for (auto [j, r] : c.results) {
                     auto d = Target::result(insn, j);
                     if (regs_.emplace(d, r).first->second != r)
                         fail(insn, std::format("`{}` is not in its fixed register", d));
                 }
-                for (auto [j, r] : c.fixed)
-                    if (!target_.is_in(c.ops[j]) || Target::in_reg(c.ops[j]) != r)
-                        fail(insn, std::format("operand `{}` is not in its fixed register", c.ops[j]));
                 for (auto r : c.clobbers)
                     for (auto u : live_.uses(insn))
                         if (reg(u) == r) fail(insn, std::format("operand `{}` is in a clobbered register", u));

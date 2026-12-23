@@ -225,6 +225,15 @@ const Def* Legalize::pred_type(const Def* vec) {
     return nullptr;
 }
 
+const Def* Legalize::mask(const Def* vec, const Def* pred) {
+    auto& w   = new_world();
+    auto type = pred_type(vec);
+    auto n    = pred->type()->arity();
+    if (auto p = isa_pred(type); p->first != 1 && pred == w.pack(n, w.lit_tt()))
+        return w.call<view>(type, w.pack(n, w.lit(vec->as<Arr>()->elem(), u64(-1) >> (64 - p->first))));
+    return coerce(type, pred);
+}
+
 std::optional<fe::Vector<u64>> Legalize::pchunks(const Def* type) {
     if (auto p = isa_pred(type)) return fe::Vector<u64>{p->second};
     auto n = type->isa<Sigma>() || type->isa<Arr>() ? Lit::isa<u64>(type->arity()) : std::nullopt;
@@ -805,6 +814,11 @@ bool Legalize::has_vop(const App* app) const {
     auto type = app->type();
     if (!target_->is_vec(type) && !chunks(type)) return false;
     auto f = vec::fn(Axm::as<vec::pzip>(app))->isa<App>();
+    if (f && Axm::isa<core::conv, 1>(f)) { // only widens a whole vector
+        auto src = app->arg()->type();
+        if (!target_->is_vec(type) || !is_ilanes(src) || !target_->is_vec(src) || lane_bits(src) >= lane_bits(type))
+            return false;
+    }
     return f && f->axm() && target_->has_vop(f->axm()->flags(), lane_bits(type));
 }
 
@@ -959,6 +973,19 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
     if (auto zip = Axm::isa<vec::pmzip>(app); zip && target_) {
         if (auto res = vec::unroll(zip)) return rewrite(res);
         app->blame("native backend: cannot tell which lanes of `{}` run", app).bail();
+    }
+
+    if (auto g = Axm::isa<mach::gather>(app); g && target_) {
+        auto [mem, base, index, pred] = g->args<4>([this](const Def* d) { return rewrite(d); });
+        auto shift                    = g->decurry()->decurry()->decurry();
+        return w.call<mach::gather>(rewrite(shift->decurry()->arg()), rewrite(shift->arg()),
+                                    Defs{mem, base, index, mask(rewrite(app->type()->proj(2, 1)), pred)});
+    }
+
+    if (auto sc = Axm::isa<mach::scatter>(app); sc && target_) {
+        auto [mem, base, index, pred, x] = sc->args<5>([this](const Def* d) { return rewrite(d); });
+        return w.call<mach::scatter>(rewrite(sc->decurry()->decurry()->decurry()->arg()),
+                                     Defs{mem, base, index, mask(x->type(), pred), x});
     }
 
     // No rule reads a mask yet, so zips that differ only in their masks become one.

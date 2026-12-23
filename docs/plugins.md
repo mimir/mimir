@@ -140,6 +140,7 @@ For `demo`, that's:
 \include "include/mim/plug/demo/autogen.h"
 
 For each annex tag it emits an `enum class <tag>` of its subtags and aliases (here `minmax` with `min` and `max`) and, for a tag with subtags, the array `<tag>_subs` of their names by index, a forward declaration of the tag's normalizer matching [`mim::NormalizeFn`](@ref mim::NormalizeFn)'s `(type, callee, arg) -> const Def*` signature, and — once per plugin — a `register_normalizers` declaration plus the `MIM_<plugin>_NORMALIZER_IMPL` macro that defines it, wiring every axiom's normalizer into the `Normalizers` map under its mangled `Annex::base<Tag>()` id.
+For an axiom with implicit arguments that the types of its explicit ones determine, it also specializes `mim::Implicits`, which spares `World::call` the unification.
 The `Annex::Base`/`Annex::Num` template specializations outside the plugin's namespace are implementation plumbing and are hidden from Doxygen via `#ifndef DOXYGEN`.
 
 This generated header is never checked in and never included directly.

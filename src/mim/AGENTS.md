@@ -29,6 +29,14 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   This keeps the door open for hash-consing mutables; a phase rewrites with `RWPhase`, and a per-function step builds a new version (see `plug/mach/AGENTS.md`).
   The frontend, `Hole`s (zonking), and the core library still mutate in place; don't add more.
 
+## `World::call`
+
+- `ast/implicits.cpp` writes a `mim::Implicits<Id>` per axiom family into `autogen.h`, whose `solve` composes the accessors of `infer.h`; it only sees the AST, as bootstrap builds no World.
+  An implicit without a path, or one behind an axiom with a normalizer or a `let`, leaves the whole axiom to the Holes, as does an accessor that yields `nullptr` at run time.
+  A path through an arity is the last choice, since `«1; T»` is `T` and a fused `Arr` has several axes.
+- It saved 3.5 % (`hlo`) and 7.0 % (`vgg16`) of the instructions; most of it is `core.conv` and `mem.lea`.
+- Only `w.call<Id>`/`w.call(id, …)` take this way; `w.call(def, …)`, the frontend, and Python infer by unification.
+
 ## Rules (`rule.h`, `rule.cpp`)
 
 - An outer level of a curried chain with filter `tt` waits until the chain is fully applied (`World::defers`) if a lower level's filter depends on the arguments and `World::is_recursive` finds a cycle; the innermost filter, with all arguments substituted, then decides before any level is copied, as otherwise the copies' recursive calls unfold in turn (#620, `lit/bug/curried_lam_self_rec.mim`).

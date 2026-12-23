@@ -117,6 +117,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// | `c_ret_regs`     | per class `n`    | a function of the C ABI returns in the first `n` of `ret_regs`        |
 /// | `scratch`        | per class `regs` | the register that `emit` breaks a cycle of copies through, if any     |
 /// | `vec_bits`       | `(b, ((arch, b'), …))` | the widest vector in a `Vec` register has `b` bits, `b'` on the µarch `arch` |
+/// | `gathers`        | `(n, ((arch, n'), …))` | whether `mach.libcall` makes a `mach.gather` or `mach.scatter`: `0` never, `1` only where it is unknown which lanes run, `2` also for a gather of all lanes |
 /// | `scales`         | `c`              | an address scales its index by `c` at no cost                         |
 /// | `vops`           | `(op, bits, b)`  | the rules cover a `vec.pzip` of `op` over integer or float lanes of `bits` where the widest `Vec` register has at least `b` bits, whatever the width of the vector; `mach.legalize` unrolls any other |
 /// | `traps_div`      | `Bool`           | a division traps on a zero divisor or the lowest value divided by `-1` |
@@ -138,13 +139,14 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 let zsp = (x86.cc.e, x86.cc.ne, x86.cc.s, x86.cc.ns, x86.cc.p, x86.cc.np, x86.cmovcc.e, x86.cmovcc.ne, x86.cmovcc.s, x86.cmovcc.ns, x86.cmovcc.p, x86.cmovcc.np);
 ///
 pub mod facts
-    anx let tied        = ((x86.fsel, 1), (x86.rsub, 1), (x86.mask, 1), (x86.kfload, 3));
+    anx let tied        = ((x86.fsel, 1), (x86.rsub, 1), (x86.mask, 1), (x86.kfload, 3), (x86.vgather, 4), (x86.kgather, 4));
     anx let commutes    = ();
     anx let noncommutes = (x86.fmin, x86.fmax);
     anx let keeps_flags = (mach.spill, mach.reload, mach.arg, mach.put, mach.slot, mach.put_res, mach.get_res, mach.argp);
     anx let operands = (
         (x86.div, 0, x86.reg.rax), (x86.idiv, 0, x86.reg.rax), (x86.wmul, 0, x86.reg.rax), (x86.iwmul, 0, x86.reg.rax),
-        (x86.shl, 1, x86.reg.rcx), (x86.shr, 1, x86.reg.rcx), (x86.sar, 1, x86.reg.rcx));
+        (x86.shl, 1, x86.reg.rcx), (x86.shr, 1, x86.reg.rcx), (x86.sar, 1, x86.reg.rcx),
+        (x86.vgather, 3, x86.xmm.xmm1), (x86.kgather, 3, x86.kreg.k1), (x86.kscatter, 3, x86.kreg.k1));
     anx let results = (
         (x86.div,  0, x86.reg.rax), (x86.div,  1, x86.reg.rdx),
         (x86.idiv, 0, x86.reg.rax), (x86.idiv, 1, x86.reg.rdx),
@@ -560,7 +562,25 @@ pub mod facts
         (x86.movmsk, "rr32", (0, 8), ("", "PMOVMSKBrr", "VPMOVMSKBYrr", "")),
         (x86.packss, "rr", (0, 8), ("", "PACKSSWBrr", "VPACKSSWBYrr", "")),
         (x86.pshufb, "rr", (0, 8), ("", "PSHUFBrr", "VPSHUFBYrr", "VPSHUFBZrr")),
-        (x86.pshufb, "rm", (0, 8), ("", "PSHUFBrm", "VPSHUFBYrm", "VPSHUFBZrm")));
+        (x86.pshufb, "rm", (0, 8), ("", "PSHUFBrm", "VPSHUFBYrm", "VPSHUFBZrm")),
+        (x86.vmovzx, "rr256", (0, 8),  ("", "VPMOVZXBWYrr", "", "")),
+        (x86.vmovzx, "rr512", (0, 8),  ("", "VPMOVZXBDZrr", "VPMOVZXBWZrr", "")),
+        (x86.vmovzx, "rr256", (0, 16), ("", "VPMOVZXWDYrr", "", "")),
+        (x86.vmovzx, "rr512", (0, 16), ("", "VPMOVZXWQZrr", "VPMOVZXWDZrr", "")),
+        (x86.vmovzx, "rr256", (0, 32), ("", "VPMOVZXDQYrr", "", "")),
+        (x86.vmovzx, "rr512", (0, 32), ("", "", "VPMOVZXDQZrr", "")),
+        (x86.vgather, "rm32", (0, 32), ("", "VPGATHERDDrm", "VPGATHERDDYrm", "")),
+        (x86.vgather, "rm64", (0, 32), ("", "VPGATHERQDYrm", "", "")),
+        (x86.vgather, "rm32", (0, 64), ("", "", "VPGATHERDQYrm", "")),
+        (x86.vgather, "rm64", (0, 64), ("", "", "VPGATHERQQYrm", "")),
+        (x86.kgather, "rm32", (0, 32), ("", "VPGATHERDDZ128rm", "VPGATHERDDZ256rm", "VPGATHERDDZrm")),
+        (x86.kgather, "rm64", (0, 32), ("", "VPGATHERQDZ256rm", "VPGATHERQDZrm", "")),
+        (x86.kgather, "rm32", (0, 64), ("", "", "VPGATHERDQZ256rm", "VPGATHERDQZrm")),
+        (x86.kgather, "rm64", (0, 64), ("", "", "VPGATHERQQZ256rm", "VPGATHERQQZrm")),
+        (x86.kscatter, "mr32", (0, 32), ("", "VPSCATTERDDZ128mr", "VPSCATTERDDZ256mr", "VPSCATTERDDZmr")),
+        (x86.kscatter, "mr64", (0, 32), ("", "VPSCATTERQDZ256mr", "VPSCATTERQDZmr", "")),
+        (x86.kscatter, "mr32", (0, 64), ("", "", "VPSCATTERDQZ256mr", "VPSCATTERDQZmr")),
+        (x86.kscatter, "mr64", (0, 64), ("", "", "VPSCATTERQQZ256mr", "VPSCATTERQQZmr")));
     anx let copies = (
         ("MOV64rr",  "",         "",           ""),
         ("MOVAPSrr", "MOVAPSrr", "VMOVAPSYrr", "VMOVAPSZrr"),
@@ -582,6 +602,7 @@ pub mod facts
     anx let c_ret_regs = (2, 2, 0, 0);
     anx let scratch = ((), (), (), ());
     anx let vec_bits = (256, (("sapphirerapids", 512), ("znver4", 512), ("znver5", 512)));
+    anx let gathers = (0, (("alderlake", 2), ("sapphirerapids", 2), ("znver4", 1), ("znver5", 1)));
     anx let scales = (2, 4, 8);
     anx let vops = (
         (core.wrap.add, (8, 16, 32, 64), 128), (core.wrap.sub, (8, 16, 32, 64), 128),
@@ -601,7 +622,8 @@ pub mod facts
         (math.extrema.fmin, (32, 64), 128), (math.extrema.fmax, (32, 64), 128),
         (math.extrema.ieee754min, (32, 64), 128), (math.extrema.ieee754max, (32, 64), 128),
         (math.extrema.ieee754minnumber, (32, 64), 128), (math.extrema.ieee754maxnumber, (32, 64), 128),
-        (math.abs, (32, 64), 128), (math.rt.sq, (32, 64), 128));
+        (math.abs, (32, 64), 128), (math.rt.sq, (32, 64), 128),
+        (core.conv.u, (16, 32, 64), 256));
     anx let traps_div = tt;
     anx let has_extrema = tt;
     anx let has_preds = tt;
@@ -1229,6 +1251,24 @@ anx let ilanes = (
     ilanex (16, i32, 8_16, 2I8, 0I8), ilanex (16, i32, 9_16, 2I8, 1I8), ilanex (16, i32, 10_16, 2I8, 2I8), ilanex (16, i32, 11_16, 2I8, 3I8), ilanex (16, i32, 12_16, 3I8, 0I8), ilanex (16, i32, 13_16, 3I8, 1I8),
     ilanex (16, i32, 14_16, 3I8, 2I8), ilanex (16, i32, 15_16, 3I8, 3I8), ilane0 (8, i64, 0_8), ilane (8, i64, 1_8, 1I8), ilanex (8, i64, 2_8, 1I8, 0I8), ilanex (8, i64, 3_8, 1I8, 1I8),
     ilanex (8, i64, 4_8, 2I8, 0I8), ilanex (8, i64, 5_8, 2I8, 1I8), ilanex (8, i64, 6_8, 3I8, 0I8), ilanex (8, i64, 7_8, 3I8, 1I8));
+///
+/// `vizext` zero-extends lanes.
+/// `vgather` gathers with AVX2 and `kgather` and `kscatter` with AVX-512; a gather keeps the lanes of a zero vector, so it depends on no earlier value.
+///
+lam widens_vec (n s d: Nat): Bool = core.bit2.and 0 (core.ncmp.l (x86.lbits s, x86.lbits d), core.bit2.and 0 (isimd (n, s), isimd (n, d)));
+lam vsib (n d s: Nat): Bool = core.bit2.and 0 (core.bit2.and 0 (core.ncmp.ge (x86.lbits d, 32), core.ncmp.ge (x86.lbits s, 32)), core.bit2.and 0 (isimd (n, d), isimd (n, s)));
+lam vsib256 (n d s: Nat): Bool = core.bit2.and 0 (vsib (n, d, s), core.bit2.and 0 (core.ncmp.le (core.nat.mul (n, x86.lbits d), 256), core.ncmp.le (core.nat.mul (n, x86.lbits s), 256)));
+lam vzero (n s: Nat): «n; Idx s» = mach.view «n; Idx s» (x86.fmov ‹core.nat.div (core.nat.mul (n, x86.lbits s), 32); 0.0:math.F32›);
+rule vizext (n: Nat) {s: Nat} {d: Nat} (m: Nat, mask: «n; Bool», x: «n; Idx s»): vec.pzip (core.conv.u m @s d) mask x when widens_vec (n, s, d) => x86.vmovzx d x;
+rule vgather (n: Nat) {s: Nat} {d: Nat} (k: Nat, m: mem.M 0, b: I64, i: «n; Idx d», p: mach.Pred (x86.lbits s) n):
+    mach.gather s k (m, b, i, p) when core.bit2.and 0 (vsib256 (n, d, s), mach.lit k) => x86.vgather s k (m, reg_imm b, i, p, vzero (n, s));
+rule kgather (n: Nat) {s: Nat} {d: Nat} (k: Nat, m: mem.M 0, b: I64, i: «n; Idx d», p: mach.Pred 1 n):
+    mach.gather s k (m, b, i, p) when core.bit2.and 0 (vsib (n, d, s), mach.lit k) => x86.kgather s k (m, reg_imm b, i, p, vzero (n, s));
+rule kscatter (n: Nat) {s: Nat} {d: Nat} (k: Nat, m: mem.M 0, b: I64, i: «n; Idx d», p: mach.Pred 1 n, x: «n; Idx s»):
+    mach.scatter k (m, b, i, p, x) when core.bit2.and 0 (vsib (n, d, s), mach.lit k) => x86.kscatter k (m, reg_imm b, i, p, x);
+anx let gathers = (
+    vizext 4, vizext 8, vizext 16, vizext 32,
+    vgather 4, vgather 8, kgather 4, kgather 8, kgather 16, kscatter 4, kscatter 8, kscatter 16);
 ///
 /// #### Integer Predicates
 ///

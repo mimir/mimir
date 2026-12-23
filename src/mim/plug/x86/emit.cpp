@@ -280,6 +280,7 @@ void Emitter::vconst(size_t dst, const Def* lit) {
 }
 
 void Emitter::mov_imm(Reg dst, const Def* lit) {
+    if (dst.cls == Target::Vec) lit = Axm::peel<mach::view>(lit);
     if (dst.cls == Target::Vec && mach::num_lanes(lit->type()) > 1) return vconst(dst.num, lit);
     auto w = width(lit->type());
     auto l = *Lit::isa<u64>(lit);
@@ -494,6 +495,25 @@ void Emitter::step(const App* app) {
     if (Axm::isa<kfstore>(app)) {
         auto [_, p, k, v] = app->args<4>();
         return print(opcode(Annex::Base<kfstore>, "mrk", v->type()), {addr(p), use_reg(k), use_reg(v)});
+    }
+
+    if (Axm::isa<vgather>(app) || Axm::isa<kgather>(app) || Axm::isa<kscatter>(app)) {
+        auto [_, b, i, p, c] = app->args<5>();
+        auto id              = app->axm()->base();
+        auto k               = app->decurry()->decurry()->arg();
+        auto bits            = u64(mach::num_lanes(i->type()) * mach::lane_bits(i->type()));
+        auto base            = Lit::isa(b) ? ""s : std::string(name(use_reg(b), 64));
+        auto disp            = Lit::isa(b) ? std::to_string(std::bit_cast<s64>(*Lit::isa<u64>(b))) : ""s;
+        auto mem             = std::format("{}({},{},{})", disp, base, vreg(use_reg(i), bits), u64(1) << nat(k));
+        auto mask            = use_reg(p);
+        if (id == Annex::Base<kscatter>)
+            return print(opcode(id, std::format("mr{}", mach::lane_bits(i->type())), c->type()),
+                         {mask, mem, mask, use_reg(c)});
+        auto res       = app->proj(2, 1);
+        auto dst       = def_reg(res);
+        const auto& op = opcode(id, std::format("rm{}", mach::lane_bits(i->type())), res->type());
+        if (id == Annex::Base<kgather>) return print(op, {dst, mask, tied(id, c, dst), mask, mem});
+        return print(op, {dst, mask, tied(id, c, dst), mem, mask});
     }
 
     auto [_, p, v] = app->args<3>();

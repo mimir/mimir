@@ -9,6 +9,7 @@
 
 #include <mim/plug/core/core.h>
 #include <mim/plug/core/phase/guard_div.h>
+#include <mim/plug/vec/phase/branch_lanes.h>
 
 #include "mim/plug/ll/phase/abi.h"
 
@@ -45,6 +46,26 @@ static bool is_elementwise(const Def* f) {
         || Axm::isa<math::exp, 1>(f) || Axm::isa<math::cmp, 1>(f) || Axm::isa<math::is_finite, 1>(f)
         || Axm::isa<math::conv, 1>(f) || Axm::isa<math::abs, 1>(f) || Axm::isa<math::round, 1>(f);
 }
+
+/// Is @p z a gather or scatter of values for which LLVM has a masked intrinsic?
+static bool is_gather_scatter(const vecp::PMZip& z) {
+    if (!Axm::isa<mem::load, 2>(z.f) && !Axm::isa<mem::store, 2>(z.f)) return false;
+    auto [pointee, _] = Axm::as<mem::Ptr>(z.vecs[0]->type()->as<Arr>()->elem())->args<2>();
+    return z.n && is_simd(z.f->world().arr(u64(*z.n), pointee));
+}
+
+/// Pipeline phase for `ll.branch_lanes`.
+class BranchLanes : public vecp::BranchLanes {
+public:
+    using vecp::BranchLanes::BranchLanes;
+
+private:
+    const Def* rewrite_imm_App(const App* app) final {
+        if (auto zip = Axm::isa<vecp::pmzip>(app); zip && liftable())
+            if (auto z = vecp::PMZip(zip); z.n && !is_gather_scatter(z) && !vecp::unroll(zip)) return branch(zip);
+        return vecp::BranchLanes::rewrite_imm_App(app);
+    }
+};
 
 /// Does a memory operation below @p def take a ⊥ memory but nothing else that is bound?
 /// Skips the mutables up to gid @p old.
@@ -104,6 +125,7 @@ private:
                 return rewrite(w.call<vecp::pmzip>(z.f, all, z.mem, Defs{z.vecs[0], b}));
             }
             if (auto res = vecp::unroll(zip)) return rewrite(res);
+            if (is_gather_scatter(z)) return GuardDiv::rewrite_imm_App(app);
             app->blame(MIM_LL_BE "cannot tell which lanes of `{}` run", app).bail();
         } else if (auto sel = Axm::isa<vecp::select>(app)) {
             auto [c, x, y] = sel->args<3>();
@@ -1303,6 +1325,35 @@ std::optional<std::string> Emitter::emit_math(BB& bb, std::string_view name, con
     return bb.assign(name, "tail call {} @{}({} {})", t, f, t, a);
 }
 
+std::string Emitter::emit_gather_scatter(BB& bb, std::string_view name, const vecp::PMZip& z) {
+    emit_unsafe(z.mem);
+    auto& w     = z.f->world();
+    auto n      = u64(*z.n);
+    auto ptr    = z.vecs[0]->type()->as<Arr>()->elem();
+    auto [T, a] = Axm::as<mem::Ptr>(ptr)->args<2>();
+    auto t_ptr  = convert(ptr);
+    auto t_ps   = std::format("<{} x {}>", n, t_ptr);
+    auto v_ps   = emit(z.vecs[0]);
+    auto ps     = relane(bb.body(), std::format("{}.ps", name), n, t_ptr, convert(z.vecs[0]->type()), v_ps, t_ps);
+    auto t_pred = std::format("<{} x i1>", n);
+    auto pred   = emit(z.pred);
+    if (!vectorize(z.pred->type()))
+        pred = relane(bb.body(), std::format("{}.pred", name), n, "i1", convert(z.pred->type()), pred, t_pred);
+    auto t      = convert(w.arr(n, T));
+    auto align  = Lit::expect(w.call(core::trait::align, T), "a statically-aligned element");
+    auto elem   = math::isa_f(T) ? std::format("f{}", *math::isa_f(T)) : convert(T);
+    auto suffix = std::format("v{}{}.v{}p{}", n, elem, n, Lit::expect(a, "an address space"));
+    if (z.vecs.size() == 1) {
+        declare("{} @llvm.masked.gather.{}({}, i32, {}, {})", t, suffix, t_ps, t_pred, t);
+        return bb.assign(name, "call {} @llvm.masked.gather.{}({} {}, i32 {}, {} {}, {} undef)", t, suffix, t_ps, ps,
+                         align, t_pred, pred, t);
+    }
+    declare("void @llvm.masked.scatter.{}({}, {}, i32, {})", suffix, t, t_ps, t_pred);
+    std::print(bb.body().emplace_back(), "call void @llvm.masked.scatter.{}({} {}, {} {}, i32 {}, {} {})", suffix, t,
+               emit(z.vecs[1]), t_ps, ps, align, t_pred, pred);
+    return {};
+}
+
 std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, const Def* def) {
     // `ll.vec` annotates a loop's exit condition; as a value it is the identity — the
     // metadata it requests is attached at the branches into the loop's header.
@@ -1318,6 +1369,7 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, cons
     } else if (auto zip = Axm::isa<vecp::pmzip>(def)) {
         auto z   = vecp::PMZip(zip);
         auto div = Axm::isa<core::div, 2>(z.f);
+        if (is_gather_scatter(z)) return emit_gather_scatter(bb, name, z);
         if (!div) z.f->blame(MIM_LL_BE "unhandled `vec.pmzip` operation").bail();
         emit_unsafe(z.mem);
         auto a = emit(z.vecs[0]);
@@ -1394,6 +1446,7 @@ using namespace mim;
 static void reg_phases(Flags2Phases& phases) {
     Phase::hook<plug::ll::abi, plug::ll::phase::Abi>(phases);
     Phase::hook<plug::ll::emit, plug::ll::Emit>(phases);
+    Phase::hook<plug::ll::branch_lanes, plug::ll::BranchLanes>(phases);
     Phase::hook<plug::ll::drop_hints, plug::ll::DropHints>(phases);
 }
 

@@ -408,8 +408,9 @@ void Spiller::walk(size_t b) {
             pools_[insn] = v;
         }
         auto c = target_.constraint(insn);
-        // Fixed operands, results, and clobbers of an instruction are general-purpose registers.
-        if (cls_ != Liveness::Gpr) c.fixed.clear(), c.clobbers.clear();
+        std::erase_if(c.fixed, [&](auto fixed) { return target_.cls(c.ops[fixed.first]) != cls_; });
+        // Clobbers of an instruction are general-purpose registers.
+        if (cls_ != Liveness::Gpr) c.clobbers.clear();
         auto clobbers   = c.clobbers.size() + (cls_ == Liveness::Flags && c.clobbers_flags);
         auto flagged    = Axm::isa<mach::sched>(insn) && Target::is_flagged(insn);
         auto live       = [&](const Def* v) { return next_use(b, v, i + 1) != Inf; };

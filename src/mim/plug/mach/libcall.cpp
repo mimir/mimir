@@ -81,6 +81,120 @@ const Def* LibCall::call(Sym name, const App* app, Defs args) {
     return lift(decl, args, type);
 }
 
+namespace {
+
+/// The addresses `base + (index#i << shift)` of the lanes of a gather or scatter.
+struct Addrs {
+    const Def* base;
+    u64 shift;
+    const Def* index;
+};
+
+/// The Addrs of the pointers @p ps for vectors of @p m lanes that @p target has registers for, if any.
+std::optional<Addrs> addrs(const Target& target, const Def* ps, size_t n, u64 m) {
+    auto& w  = ps->world();
+    auto fit = [&](u64 bits) { return target.is_vec(w.arr(m, w.type_idx(Idx::bitwidth2size(bits)))); };
+    if (auto zip = Axm::isa<vec::pzip>(ps)) ps = vec::unroll(zip, n);
+
+    // `mem.lea (base, i)` in each lane
+    auto [base, shift, bound, src] = std::tuple<const Def*, u64, std::optional<nat_t>, const Def*>();
+    auto is                        = DefVec();
+    for (size_t j = 0; j != n; ++j) {
+        auto lea = Axm::isa<mem::lea>(ps->proj(n, j));
+        if (!lea || !mem::pointee(lea->arg(2, 0))->isa<Arr>()) break;
+        auto [p, i] = lea->args<2>();
+        auto size   = Lit::isa<u64>(w.call(core::trait::size, mem::pointee(lea)));
+        if ((base && base != p) || !size || *size > 8 || !std::has_single_bit(*size)) break;
+        base  = p;
+        shift = u64(std::countr_zero(*size));
+        bound = Idx::isa_lit(i->type());
+        if (auto conv = Axm::isa(core::conv::u, i); conv && (!bound || core::conv_fits(conv, core::Mode::nuw, *bound)))
+            i = conv->arg();
+        if (src && src != i->type()) break;
+        src = i->type();
+        is.emplace_back(i);
+    }
+    if (is.size() == n && !std::ranges::all_of(is, [](const Def* i) { return Lit::isa(i).has_value(); })) {
+        auto size = Idx::isa_lit(src);
+        auto bits = size ? Idx::size2bitwidth(*size) : 64;
+        // The addressing mode sign-extends the index.
+        auto d = bits < 32 || (bits == 32 && bound && *bound <= nat_t(1) << 31) ? 32 : 64;
+        if (fit(d)) {
+            auto to    = w.type_idx(Idx::bitwidth2size(d));
+            auto index = w.tuple(is);
+            if (src != to) {
+                auto D = to->as<App>()->arg();
+                if (isa_ilane(src) && target.is_vec(w.arr(m, src))) {
+                    auto conv = w.app(w.app(w.app(w.annex(core::conv::u), w.lit_nat_0()), src->as<App>()->arg()), D);
+                    auto zip  = w.app(w.app(w.annex<vec::pzip>(), {w.lit_nat(1), w.lit_nat(m)}), {src, to});
+                    zip       = w.app(w.app(zip, conv), w.pack(m, w.lit_tt()));
+                    auto wide = DefVec();
+                    for (size_t c = 0; c != n; c += m) {
+                        auto x = w.app(zip, w.tuple(Defs(is).subspan(c, m)));
+                        for (size_t j = 0; j != m; ++j)
+                            wide.emplace_back(x->proj(m, j));
+                    }
+                    index = w.tuple(wide);
+                } else {
+                    index = w.tuple(
+                        DefVec(n, [&](size_t j) { return w.call(core::conv::u, core::Mode::none, D, is[j]); }));
+                }
+            }
+            return Addrs{w.call<core::bitcast>(w.type_i64(), base), shift, index};
+        }
+    }
+    if (!fit(64)) return {};
+    return Addrs{w.lit_i64(0), 0, w.call<core::bitcast>(w.arr(n, w.type_i64()), ps)};
+}
+
+} // namespace
+
+const Def* LibCall::gather(Axm::IsA<vec::pmzip, App> zip) {
+    auto target = static_cast<const Target*>(driver().isa_target());
+    auto z      = vec::PMZip(zip);
+    auto load   = Axm::isa<mem::load, 2>(z.f);
+    if (!target || (!load && !Axm::isa<mem::store, 2>(z.f))) return nullptr;
+
+    auto& w  = old_world();
+    auto n   = size_t(*z.n);
+    auto all = z.pred == w.pack(n, w.lit_tt());
+    if (!all && vec::unroll(zip)) return nullptr;
+    if (target->gathers() < (all ? Target::Gathers::All : Target::Gathers::Unknown)) return nullptr;
+    if (!load && (all || !target->mask_preds())) return nullptr;
+
+    auto T    = mem::pointee(z.vecs[0]->proj(n, 0));
+    auto bits = isa_ilane(T);
+    if (auto f = math::isa_f(T)) bits = *f;
+    if (bits != 32 && bits != 64) return nullptr;
+    auto I = w.type_idx(Idx::bitwidth2size(*bits));
+    auto m = std::min(u64(n), target->vec_bits() / *bits);
+    if (n % m != 0 || !target->is_vec(w.arr(m, I))) return nullptr;
+    auto as = addrs(*target, z.vecs[0], n, m);
+    if (!as) return nullptr;
+
+    auto s     = I->as<App>()->arg();
+    auto shift = w.lit_nat(as->shift);
+    auto mem   = z.mem;
+    auto res   = DefVec();
+    for (size_t c = 0; c != n; c += m) {
+        auto part  = [&](const Def* v) { return w.tuple(DefVec(m, [&](size_t j) { return v->proj(n, c + j); })); };
+        auto index = part(as->index);
+        auto pred  = part(z.pred);
+        if (load) {
+            auto [next, v] = w.call<mach::gather>(s, shift, Defs{mem, as->base, index, pred})->projs<2>();
+            mem            = next;
+            if (T != I) v = w.call<view>(w.arr(m, T), v);
+            for (size_t j = 0; j != m; ++j)
+                res.emplace_back(v->proj(m, j));
+        } else {
+            auto x = part(z.vecs[1]);
+            if (T != I) x = w.call<view>(w.arr(m, I), x);
+            mem = w.call<mach::scatter>(shift, Defs{mem, as->base, index, pred, x});
+        }
+    }
+    return load ? w.tuple({mem, w.tuple(res)}) : mem;
+}
+
 const Def* LibCall::rewrite_imm_App(const App* app) {
     if (liftable()) {
         auto& w   = new_world();
@@ -92,8 +206,11 @@ const Def* LibCall::rewrite_imm_App(const App* app) {
         }
 
         // The lanes of a zipped C function are calls, also if a Lam hides it.
-        if (auto zip = Axm::isa<vec::pmzip>(app))
+        if (auto zip = Axm::isa<vec::pmzip>(app); zip && vec::PMZip(zip).n) {
+            if (auto res = gather(zip)) return rewrite(res);
             if (auto lanes = vec::unroll(zip)) return rewrite(lanes);
+            return branch(zip);
+        }
         if (auto zip = Axm::isa<vec::pzip>(app))
             if (auto lanes = Lit::isa<u64>(app->type()->arity())) {
                 auto f = vec::fn(zip);
@@ -106,7 +223,7 @@ const Def* LibCall::rewrite_imm_App(const App* app) {
             return call(w.sym(name), app, args);
         }
     }
-    return DS2CPS::rewrite_imm_App(app);
+    return BranchLanes::rewrite_imm_App(app);
 }
 
 } // namespace mim::plug::mach

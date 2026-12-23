@@ -399,6 +399,7 @@ private:
     MIM_NOINLINE std::optional<std::string> emit_mem(BB&, std::string_view name, const Def*);
     MIM_NOINLINE std::optional<std::string> emit_math(BB&, std::string_view name, const Def*);
     MIM_NOINLINE std::optional<std::string> emit_vec(BB&, std::string_view name, const Def*);
+    MIM_NOINLINE std::string emit_gather_scatter(BB&, std::string_view name, const mim::plug::vec::PMZip&);
 
     /// The operation @p f of the @p n operands @p arg, scalars or LLVM vectors, with a result of type @p dst.
     MIM_NOINLINE std::string

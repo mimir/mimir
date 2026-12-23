@@ -98,6 +98,7 @@ extern lam _default_compile (): compile.Phase =
         core.legalize_idx,
 
         // prepare codegen
+        compile.named "ll.branch_lanes",
         optimize,
         compile.dispatch_normalize,
         compile.cond "ll" compile.ret_wrap,

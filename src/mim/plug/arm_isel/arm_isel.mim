@@ -361,6 +361,7 @@ pub mod facts
     anx let c_ret_regs = (2, 4, 0, 0);
     anx let scratch = (arm.reg.x16, arm.fpr.d31, (), ());
     anx let vec_bits = (128, ());
+    anx let gathers = (0, ());
     anx let scales = (2, 4, 8, 16);
     anx let vops = (
         (core.wrap.add, (8, 16, 32), 128), (core.wrap.sub, (8, 16, 32), 128), (core.wrap.mul, (8, 16, 32), 128),

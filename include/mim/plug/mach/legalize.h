@@ -80,6 +80,8 @@ private:
     /// predicates: a `mach.Pred` of their width (1 for Target::mask_preds), or a Sigma of one per chunk if chunks()
     /// splits @p vec, with a single lane as `Bool`.
     const Def* pred_type(const Def* vec);
+    /// The rewritten predicate @p pred as the pred_type() of the vector type @p vec that a register holds.
+    const Def* mask(const Def* vec, const Def* pred);
     /// The lane counts of the chunks of a predicate of @p type that pred_type() made.
     static std::optional<fe::Vector<u64>> pchunks(const Def* type);
     /// The chunk @p c, at lane @p first, of the rewritten vector @p v of @p n lanes that splits into @p cs unless it is

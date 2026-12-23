@@ -153,6 +153,15 @@ axm load: [T: *] → [mem.M 0, p: I64] → [mem.M 0, T];
 ///
 axm store: {T: *} → [mem.M 0, p: I64, x: T] → mem.M 0;
 ///
+/// ### gather, scatter
+///
+/// `gather s k (m, b, i, p)` loads an `Idx s` from `b + (i#j << k)` in each lane `j` where the predicate `p` holds, with `i` sign-extended; the other lanes are undefined.
+/// `scatter k (m, b, i, p, x)` stores `x` likewise, one lane after another.
+/// `mach.libcall` makes them of a `vec.pmzip` of `mem.load` or `mem.store` if the table `gathers` says that it pays off, and `mach.legalize` turns `p` from Booleans into a `mach.Pred`.
+///
+axm gather:  [s: Nat] → [k: Nat] → {n d: Nat} → {P: *} → [mem.M 0, b: I64, i: «n; Idx d», p: P] → [mem.M 0, «n; Idx s»];
+axm scatter: [k: Nat] → {n d s: Nat} → {P: *} → [mem.M 0, b: I64, i: «n; Idx d», p: P, x: «n; Idx s»] → mem.M 0;
+///
 /// ### spill
 ///
 /// `spill x` stores `x` into a spill slot; it is placed on the chain via `sched` like any other pure instruction.
@@ -377,6 +386,7 @@ pub mod facts
     anx let c_ret_regs       = ();
     anx let scratch          = ();
     anx let vec_bits         = ();
+    anx let gathers          = ();
     anx let scales           = ();
     anx let vops             = ();
     anx let traps_div        = ();

@@ -69,6 +69,7 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
     std::println(h, "{}#include <array>", tab);
     std::println(h, "{}#include <string_view>\n", tab);
     std::println(h, "{}#include <mim/axm.h>", tab);
+    std::println(h, "{}#include <mim/infer.h>", tab);
     std::println(h, "{}#include <mim/plugin.h>\n", tab);
 
     const auto& foreign = plugin2foreign_aliases(plugin);
@@ -194,6 +195,11 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
         std::println(h, "{}template<> struct Axm::IsANode<plug::{}::{}> {{ using type = Axm; }};", tab, sym.plugin,
                      escape(sym.tag, Cpp_Keywords));
     }
+    std::println(h, "");
+
+    for (const auto& [tag, ax] : infos)
+        if (ax.axm && ax.sym.plugin == plugin)
+            stream_implicits(h, ax.axm, std::format("plug::{}::{}", plugin, escape(ax.sym.tag, Cpp_Keywords)));
 
     std::println(h, "{}\n#endif", tab);
     std::println(h, "{}}} // namespace mim\n", tab);

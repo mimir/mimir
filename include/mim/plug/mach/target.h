@@ -383,6 +383,13 @@ public:
     }
     /// The widest vector that a register of class `Vec` holds on arch(), in bits; 0 if it only holds a single float.
     virtual u64 vec_bits() const { return tables_.vec_bits[arch_index()]; }
+    /// Which `vec.pmzip`s of `mem.load` and `mem.store` pay off as one instruction?
+    enum class Gathers : u16 {
+        None,
+        Unknown, ///< Those of which it is unknown which lanes run.
+        All,     ///< Also a gather in all lanes.
+    };
+    Gathers gathers() const { return vec_bits() > 128 ? Gathers(tables_.gathers[arch_index()]) : Gathers::None; }
     /// How many instructions after a use of a rematerialized instruction a further use shares its copy.
     static constexpr size_t remat_reuse() { return 3; }
     /// Is a register worth more than loading the literal @p lit at each use, as from a constant pool?
@@ -487,9 +494,9 @@ public:
         auto id            = axm->base();
         res.clobbers_flags = !keeps_flags(id) && !(is_sched && is_flagged(insn));
         if (auto t = tied(id); t && !untied(id)) res.tied = t;
-        if (!is_sched) return res;
         fix(id, res);
         std::erase_if(res.fixed, [&](auto fixed) { return Lit::isa(res.ops[fixed.first]); });
+        if (!is_sched) return res;
         if (res.tied && Lit::isa(res.ops[*res.tied])) res.tied.reset();
         return res;
     }

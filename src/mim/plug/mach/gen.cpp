@@ -1203,6 +1203,18 @@ std::pair<size_t, size_t> arity(const Axm* axm) {
 
 using OpcodeRow = Gen::OpcodeRow;
 
+/// A table `(n, ((arch, n'), …))`.
+struct PerArch {
+    const Def* entry = nullptr;
+    u16 dflt         = 0;
+    std::vector<std::pair<std::string, u16>> archs;
+
+    u16 operator[](std::string_view arch) const {
+        auto i = std::ranges::find(archs, arch, [](const auto& p) { return std::string_view(p.first); });
+        return i == archs.end() ? dflt : i->second;
+    }
+};
+
 /// The machine facts of a backend and the names of the instructions they are about.
 struct FactTables {
     std::vector<Facts> facts;
@@ -1213,9 +1225,8 @@ struct FactTables {
     const Def* copies_entry = nullptr;
     RegFile reg_file;
     Caps caps;
-    u16 vec_bits = 0;
-    std::vector<std::pair<std::string, u16>> vec_archs;
-    const Def* vec_entry = nullptr;
+    PerArch vec_bits;
+    PerArch gathers;
     std::vector<VOp> vops;
     std::vector<Untie> untie; ///< Sorted by base.
     std::vector<Share> shares;
@@ -1373,13 +1384,21 @@ FactTables read_facts(Gen& gen) {
     if (auto t = table(Annex::flags2sub(mach::facts::sret_reg)); t->num_projs() != 0)
         rf.sret_reg = s8(reg(Target::Gpr, t, t));
 
-    auto vec = res.vec_entry = table(Annex::flags2sub(mach::facts::vec_bits));
-    if (vec->num_projs() != 2) vec->blame("{}: `{}` is no `(bits, ((arch, bits), …))`", gen.isel(), vec).bail();
-    res.vec_bits = u16(nat(vec->proj(2, 0), vec));
-    for (auto arch : vec->proj(2, 1)->projs()) {
-        if (arch->num_projs() != 2) vec->blame("{}: `{}` is no `(arch, bits)` in `{}`", gen.isel(), arch, vec).bail();
-        res.vec_archs.emplace_back(tuple2str(arch->proj(2, 0)), u16(nat(arch->proj(2, 1), vec)));
-    }
+    auto per_arch = [&](auto f) {
+        auto t = table(Annex::flags2sub(f));
+        if (t->num_projs() != 2) t->blame("{}: `{}` is no `(n, ((arch, n), …))`", gen.isel(), t).bail();
+        auto res = PerArch{.entry = t, .dflt = u16(nat(t->proj(2, 0), t)), .archs = {}};
+        for (auto arch : t->proj(2, 1)->projs()) {
+            if (arch->num_projs() != 2) t->blame("{}: `{}` is no `(arch, n)` in `{}`", gen.isel(), arch, t).bail();
+            res.archs.emplace_back(tuple2str(arch->proj(2, 0)), u16(nat(arch->proj(2, 1), t)));
+        }
+        return res;
+    };
+    res.vec_bits = per_arch(mach::facts::vec_bits);
+    res.gathers  = per_arch(mach::facts::gathers);
+    for (auto n : res.gathers.archs | std::views::values)
+        if (n > u16(Target::Gathers::All))
+            res.gathers.entry->blame("{}: {} is above 2 in `{}`", gen.isel(), n, res.gathers.entry).bail();
     for (auto t = table(Annex::flags2sub(mach::facts::scales)); auto c : t->projs()) {
         auto k = nat(c, t);
         if (k >= 64) t->blame("{}: no scale {} below 64 in `{}`", gen.isel(), k, t).bail();
@@ -1826,12 +1845,10 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
         std::println(os, "    .big_by_reference = {},", t.caps.big_by_reference);
         std::println(os, "}};");
         std::println(os);
-        auto vec_bits = catalog.archs | std::views::transform([&](auto arch) {
-                            auto i = std::ranges::find(t.vec_archs, arch,
-                                                       [](const auto& p) { return std::string_view(p.first); });
-                            return i == t.vec_archs.end() ? t.vec_bits : i->second;
-                        });
-        std::println(os, "inline constexpr std::array<u16, {}> vec_bits{{{{{}}}}};", a, fe::Join(vec_bits, ", "));
+        for (auto [name, table] : {std::pair("vec_bits", &t.vec_bits), std::pair("gathers", &t.gathers)}) {
+            auto ns = catalog.archs | std::views::transform([&](auto arch) { return (*table)[arch]; });
+            std::println(os, "inline constexpr std::array<u16, {}> {}{{{{{}}}}};", a, name, fe::Join(ns, ", "));
+        }
         std::println(os);
         open("VOp", "vops", t.vops.size());
         for (const auto& v : t.vops)
@@ -1856,8 +1873,9 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
             std::println(os, "    {},", u128_lit(f));
         close(t.share_readers.size());
         std::println(os);
-        std::println(os, "inline constexpr mach::Tables tables{{archs, catalog, costs, copies, facts, fixed, opcodes, "
-                         "aliases, reg_names, kinds, reg_file, caps, vec_bits, vops, untie, shares, share_readers}};");
+        std::println(
+            os, "inline constexpr mach::Tables tables{{archs, catalog, costs, copies, facts, fixed, opcodes, "
+                "aliases, reg_names, kinds, reg_file, caps, vec_bits, gathers, vops, untie, shares, share_readers}};");
     }
     std::println(os, "// clang-format on");
     std::println(os);
@@ -1929,9 +1947,10 @@ void mim_mach_gen(Gen& gen) {
         for (const auto& name : names)
             if (!name.empty() && !lookup(gen.catalog().opcodes, name))
                 facts.copies_entry->blame("{}: `{}` is no opcode of the catalog", gen.isel(), name).bail();
-    for (const auto& [arch, _] : facts.vec_archs)
-        if (!std::ranges::contains(gen.catalog().archs, std::string_view(arch)))
-            facts.vec_entry->blame("{}: `{}` is no µarch of the catalog", gen.isel(), arch).bail();
+    for (auto table : {&facts.vec_bits, &facts.gathers})
+        for (const auto& [arch, _] : table->archs)
+            if (!std::ranges::contains(gen.catalog().archs, std::string_view(arch)))
+                table->entry->blame("{}: `{}` is no µarch of the catalog", gen.isel(), arch).bail();
     if (auto name = arg_value(gen.args(), "facts")) {
         auto out = Out(std::string(*name));
         write_facts(*out.os(), gen, facts);

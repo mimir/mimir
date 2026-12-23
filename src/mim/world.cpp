@@ -393,6 +393,19 @@ const Def* World::implicit_app(const Def* callee, const Def* arg) {
 }
 
 template<bool Normalize>
+const Def* World::call_solved(const Def* callee, fe::View<bool> groups, Defs explicits, Defs implicits) {
+    auto e = explicits.begin();
+    auto i = implicits.begin();
+    for (auto implicit : groups) {
+        if (e == explicits.end()) return callee;
+        callee = app<Normalize>(callee, implicit ? *i++ : *e++);
+    }
+    for (; e != explicits.end(); ++e)
+        callee = implicit_app<Normalize>(callee, *e);
+    return callee;
+}
+
+template<bool Normalize>
 const Def* World::app(const Def* callee, const Def* arg) {
     callee = callee->zonk();
     arg    = arg->zonk();
@@ -1290,6 +1303,8 @@ template const Def* World::app<true>(const Def*, const Def*);
 template const Def* World::app<false>(const Def*, const Def*);
 template const Def* World::implicit_app<true>(const Def*, const Def*);
 template const Def* World::implicit_app<false>(const Def*, const Def*);
+template const Def* World::call_solved<true>(const Def*, fe::View<bool>, Defs, Defs);
+template const Def* World::call_solved<false>(const Def*, fe::View<bool>, Defs, Defs);
 #endif
 
 // Interning here - once per push - instead of in unify() keeps ~170k redundant Driver::dbg lookups per compile

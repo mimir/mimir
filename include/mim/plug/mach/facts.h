@@ -172,6 +172,7 @@ struct Tables {
     RegFile reg_file;
     Caps caps;
     fe::View<u16> vec_bits; ///< Per µarch of archs.
+    fe::View<u16> gathers;  ///< Per µarch of archs.
     fe::View<VOp> vops;
     fe::View<Untie> untie; ///< Sorted by base.
     fe::View<Share> shares;

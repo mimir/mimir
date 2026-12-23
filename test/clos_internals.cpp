@@ -634,3 +634,40 @@ TEST_CASE("clos.internals_atom_cached_expansion") {
     CHECK(fvs.size() == 1);
     CHECK(fvs.contains(q));
 }
+
+// what `Implicits` read off the types is what the Holes would infer
+TEST_CASE("World: implicits of annexes") {
+    Driver driver;
+    auto& w = driver.world();
+    ast::load_plugins(w, {"core"s, "mem"s});
+
+    auto i32 = w.type_i32();
+    auto i8  = w.type_i8();
+    auto ptr = [&](const Def* type) { return w.call<mem::Ptr>(Defs{type, w.lit_nat_0()}); };
+    auto tup = w.sigma({i32, i8});
+    auto lam = w.mut_con(
+        {w.call<mem::M>(0), i32, i32, ptr(i32), ptr(w.arr(4, i8)), ptr(tup), w.type_idx(4), ptr(w.arr(1, i8))});
+    auto [m, x, y, p, q, r, i, s] = lam->vars<8>();
+
+    // World::call of a mere Def takes the Holes.
+    auto same = [&]<class Id>(Id id, auto... args) {
+        auto def = w.call(id, args...);
+        CHECK(def == w.call(w.annex(id), args...));
+        CHECK(!def->has_hole());
+    };
+
+    same(core::wrap::add, core::Mode::none, Defs{x, y});
+    same(core::conv::u, core::Mode::none, 64_n, x);
+    same(core::icmp::e, Defs{x, y});
+    same(core::div::udiv, m, Defs{x, y});
+    CHECK(w.call<mem::load>(m, p) == w.call(w.annex<mem::load>(), m, p));
+    CHECK(w.call<mem::store>(m, Defs{p, x}) == w.call(w.annex<mem::store>(), m, Defs{p, x}));
+    CHECK(w.call<mem::lea>(Defs{q, i}) == w.call(w.annex<mem::lea>(), Defs{q, i}));
+    CHECK(w.call<mem::lea>(Defs{r, w.lit_ff()}) == w.call(w.annex<mem::lea>(), Defs{r, w.lit_ff()}));
+    CHECK(w.call<mem::load>(m, s) == w.call(w.annex<mem::load>(), m, s));
+
+    SUBCASE("too few arguments leave the inference to the Holes") {
+        auto partial = w.call(core::wrap::add, core::Mode::none);
+        CHECK(w.call(partial, Defs{x, y}) == w.call(core::wrap::add, core::Mode::none, Defs{x, y}));
+    }
+}

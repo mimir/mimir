@@ -513,6 +513,22 @@ axm packss: {n: Nat} → «2; mach.Pred 16 n» → mach.Pred 8 (core.nat.add (n,
 axm (kicmp, kicmpu): {n s: Nat} → [«n; Idx s», «n; Idx s», I8] → mach.Pred 1 (ivec (n, s));
 axm iblendm: {n s: Nat} → [mach.Pred 1 n, «n; Idx s», «n; Idx s»] → «ivec (n, s); Idx s»;
 ///
+/// ### Conversions
+///
+/// `vmovzx d v` zero-extends the lanes of `v` to `Idx d` (`vpmovzxbd`, …).
+///
+axm vmovzx: [d: Nat] → {n s: Nat} → «n; Idx s» → «ivec (n, d); Idx d»;
+///
+/// ### Gathers and Scatters
+///
+/// `vgather s k (m, b, i, p, c)` loads lane `j` from `b + (i#j << k)` where `p` holds and keeps that of `c` elsewhere, tied to `c` (`vpgatherdd (b, i, 1 << k)`, …, by the widths of the index and of the value); a literal `b` is the displacement of an address without a base.
+/// `kgather` takes a `k` mask and `kscatter k (m, b, i, p, x)` stores the lanes of `x` where `p` holds, starting with lane 0 (`vpscatterdd`), both with AVX-512.
+/// Each clears its mask, which hence has a fixed register, so that `mach.constrain` copies it, and AVX2 faults if two of `c`, `i`, and `p` share a register.
+///
+axm vgather:  [s: Nat] → [k: Nat] → {n d: Nat} → [mem.M 0, b: I64, i: «n; Idx d», p: mach.Pred (lbits s) n, c: «n; Idx s»] → [mem.M 0, «ivec (n, s); Idx s»];
+axm kgather:  [s: Nat] → [k: Nat] → {n d: Nat} → [mem.M 0, b: I64, i: «n; Idx d», p: mach.Pred 1 n, c: «n; Idx s»] → [mem.M 0, «ivec (n, s); Idx s»];
+axm kscatter: [k: Nat] → {n d s: Nat} → [mem.M 0, b: I64, i: «n; Idx d», p: mach.Pred 1 n, x: «n; Idx s»] → mem.M (ivok (n, s) 0);
+///
 /// ## Phases
 ///
 /// ### isel

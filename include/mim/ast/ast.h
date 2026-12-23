@@ -15,6 +15,7 @@
 
 namespace mim::ast {
 
+class AxmDecl;
 class Decl;
 class Expr;
 class LamDecl;
@@ -99,6 +100,7 @@ struct AnnexInfo {
     fe::Vector<Sym> names;
     bool fields = false; ///< Are AnnexInfo::names the fields of a sigma rather than the constructors of a variant?
     Dbg normalizer;
+    const AxmDecl* axm = nullptr; ///< The declaration, if a single one declares all AnnexInfo::subs.
     std::optional<bool> pi;
     bool fresh = true;
 };
@@ -833,7 +835,6 @@ public:
         , dom_(dom)
         , codom_(codom) {}
 
-private:
     Tok::Tag tag() const { return tag_; }
     const Dom* dom() const { return dom_.get(); }
     const Expr* codom() const { return codom_.get(); }
@@ -1149,6 +1150,9 @@ private:
     Dbg normalizer_;
     Tok curry_, trip_;
 };
+
+/// Streams the specialization of mim::Implicits for @p axm, whose annex enum is @p id, if its types determine them.
+void stream_implicits(std::ostream&, const AxmDecl* axm, std::string_view id);
 
 /// `rec dbg = body;`
 class RecDecl : public ValDecl {
