@@ -1,0 +1,30 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_sret_fields_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native %}
+
+plugin core;
+plugin mem;
+plugin math;
+
+use core.ops.u.w;
+
+let F = math.F64;
+
+/// Several results that do not fit into the registers are the fields of one struct.
+extern fun mixed (m: mem.M 0, x: I64, b: I8, f: F): [mem.M 0, I8, I64, F, [I64, I32], I16] =
+    return (m, b, x, f, (x + 1I64, 7I32), 9I16);
+
+extern fun c_mixed [mem.M 0, I64]: [mem.M 0, I8, I64, F, [I64, I32], I16];
+
+extern fun call_mixed (m: mem.M 0, x: I64): [mem.M 0, I64] =
+    ret (m, b, y, f, (z, i), s) = c_mixed $ (m, x);
+    return (m, core.conv.u 0 i64 b + 10I64 * y + 100I64 * z + 1000I64 * core.conv.u 0 i64 i
+                 + 10000I64 * core.conv.u 0 i64 s + 100000I64 * math.conv.f2s i64 f);
+
+/// An array as the only component of a domain is one result per element, also without a memory token.
+extern fun four (x: I64): «4; I64» = return (x, x + 1I64, x + 2I64, x * x);
+
+extern fun nested (x: I64): «2; [I64, I64, I64]» = return ((x, x + 1I64, x + 2I64), (x + 3I64, x + 4I64, x + 5I64));
+
+/// Forwards its return continuation.
+extern fun tail (x: I64): «4; I64» = four (x + 1I64, return);

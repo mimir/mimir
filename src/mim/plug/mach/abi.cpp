@@ -91,18 +91,29 @@ std::vector<Abi::Pass> Abi::plan(Defs types, bool ret, const Def* at) {
             }
         }
     }
-    if (ret && has(res, Pass::Sret) && std::ranges::count_if(res, [](const Pass& p) { return !is_mem(p.type); }) != 1)
-        at->blame("{} backend: a large aggregate result must be the only value returned", target_.name()).bail();
-    if (ret) {
-        auto regs = std::array<size_t, Target::Num_Classes>{};
-        for (auto t : lower(res))
-            if (!is_mem(t))
-                if (auto cls = target_.type_cls(t); regs[cls]++ == target_.num_c_ret_regs(cls))
-                    at->blame("{} backend: more than {} returned values of class {}", target_.name(), regs[cls] - 1,
-                              size_t(cls))
-                        .bail();
+    if (!ret || fits(res)) return res;
+
+    auto fields = DefVec();
+    std::ranges::copy_if(types, std::back_inserter(fields), [](const Def* t) { return !is_mem(t); });
+    auto l = core::layout(fields);
+    if (!l) at->blame("{} backend: the returned values have no static layout", target_.name()).bail();
+    for (size_t i = 0; auto& p : res) {
+        if (is_mem(p.type)) continue;
+        p.kind   = i == 0 ? Pass::Sret : Pass::Field;
+        p.offset = l->offsets[i++];
+        p.pieces.clear();
     }
     return res;
+}
+
+bool Abi::fits(fe::View<Pass> ret) {
+    if (has(ret, Pass::Sret)) return false;
+    auto regs = std::array<size_t, Target::Num_Classes>{};
+    return std::ranges::all_of(lower(ret), [&](const Def* t) {
+        if (is_mem(t)) return true;
+        auto cls = target_.type_cls(t);
+        return ++regs[cls] <= target_.num_c_ret_regs(cls);
+    });
 }
 
 const std::vector<Abi::Pass>* Abi::plan(Lam* lam) {
@@ -135,6 +146,7 @@ DefVec Abi::lower(fe::View<Pass> passes) {
             case Pass::Sret:
                 if (!target_.sret_reg()) res.emplace_back(w.type_i64());
                 break;
+            case Pass::Field: break;
             case Pass::Stack: res.emplace_back(stk(p.type)); break;
             case Pass::Ret: res.emplace_back(w.cn(lower(p.ret))); break;
         }
@@ -217,6 +229,8 @@ DefVec Abi::ret_args(const Pass& ret, Defs vals, const Def* sret) {
         } else if (r.kind == Pass::Sret) {
             m = store_leaves(&target_, m, sret, vals[j]);
             if (!target_.sret_reg()) res.emplace_back(sret);
+        } else if (r.kind == Pass::Field) {
+            m = store_leaves(&target_, m, at(sret, r.offset), vals[j]);
         } else {
             res.emplace_back(vals[j]);
         }
@@ -248,6 +262,7 @@ Lam* Abi::unwrap(fe::View<Pass> passes, const Def* old_k, const Def* k, const De
                 vals.emplace_back(load_leaves(&target_, m, sret, p.type, false));
                 if (!target_.sret_reg()) ++v;
                 break;
+            case Pass::Field: vals.emplace_back(load_leaves(&target_, m, at(sret, p.offset), p.type, false)); break;
             default: std::unreachable();
         }
     }
@@ -351,11 +366,13 @@ const Def* Abi::rewrite_imm_App(const App* app) {
         if (is_mem(a->type())) m = a;
 
     auto sret = static_cast<const Def*>(nullptr);
-    if (has_sret(*passes))
+    if (has_sret(*passes)) {
+        auto size = u64(0);
         for (const auto& p : *passes)
-            if (p.kind == Pass::Ret)
-                for (const auto& r : p.ret)
-                    if (r.kind == Pass::Sret) sret = slot(m, trait(core::trait::size, r.type));
+            for (const auto& r : p.ret)
+                if (!is_mem(r.type)) size = std::max(size, r.offset + trait(core::trait::size, r.type));
+        sret = slot(m, size);
+    }
 
     auto args  = DefVec();
     auto mem   = size_t(0);

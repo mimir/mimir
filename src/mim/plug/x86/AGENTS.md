@@ -252,7 +252,6 @@ Known gaps and bugs, as of 2026-12-22.
 - Code size: `.text` is about `llc -O2`'s (`hlo` 9435 against 9204 bytes, `hlo_exec` 1346 against 1456, `attn` 5231 against 6211), of which the alignment of loop tops pads 5–15 % and `mach.rescale` saves induction variables that differ by a constant; the remaining spill code, 1.6× (`hlo`) to 1.8× (`hlo_exec`) as many stack accesses as `llc`, holds values of outer loops across libm calls beyond the six callee-saved registers, where cycles are even.
 - `mail_short` takes 1.14× the cycles of `llc` (Zen 5), with 44 against 33 taken branches and 6.9 against 1.9 op-cache misses per call: `llc` tests `-` and `_` branch-free with `setcc`/`test`, where `mach.short_circuit` branches on each, and the layout is frequency-blind (see `../mach/AGENTS.md`).
   Before loop tops were aligned, it moved between 1.07× and 1.3× with the function's offset alone; it still moves by ±5 %.
-- A C function without a memory token that takes or returns an aggregate (`lit/lam_var.mim`, `lit/plugin_arg.mim`) fails late with "more than 2 returned values" or "not in a register": `mach.abi` needs a `slot` to split it.
 - A closure stored to memory (`mach.load`/`mach.store` of `[Cn …, I64]`, most of `lit/clos/`) is an isel error: no rule loads or stores a `Cn`.
 
 Open bugs and risks (wrong code or a crash is possible, or only a later check catches it):
@@ -263,8 +262,8 @@ Open bugs and risks (wrong code or a crash is possible, or only a later check ca
 - A vector of a non-literal lane count reaches isel unsplit; `mach.legalize` would have to lower it to a loop.
 - An instruction in a direct-style function without a `mem.M` is an error (`is not on the mem.M chain`); one without instructions emits nothing, as for `lit/sigma.mim`.
 - A vector reaches the stack only between Mim functions, since C sees an array (`mach.abi`): from a known function out of registers or a recursive one beyond the eighth `Vec` argument; its slots are aligned to its size like SysV's, but it moves with `vmovups`, so no frame realigns for it (`lit/mach/emit_vec_stack_args.mim`).
-- PBQP coloring has no fallback: an infeasible solution is an error naming the conflicting values.
-  Chordality plus the PEO priority rules this out for unconstrained values, but precolored values and the ∞ entries for clobbers and calls void that guarantee in theory.
+- PBQP coloring may fail on a feasible graph: chordality plus the PEO priority rules this out for unconstrained values, but precolored values and the ∞ entries for clobbers and calls void that guarantee.
+  `Colorer::solve` then tries again, up to `Max_Rounds` times, and decides the conflicting values first (`lit/x86/color_div.mim`); after that, it is an error that names them.
 - Nothing checks the flags after `mach.peephole` or in the sequences that `emit` prints for one instruction; such a sequence must clobber the flags only if its instruction does.
 - `prune` in `mach.regalloc` drops a dead `load`, which removes a possible fault; volatile accesses are not modeled.
 - `prune` sets every block's filter to `ff` for good, so backend dumps show η-wrappers without their `tt` filter.
@@ -755,7 +754,7 @@ The explosion is in forms (widths, register/memory/immediate operands, VEX/EVEX)
 - Integer-only lit tests that run under `-p ll` should also run under `-p %native` with the same expected output.
   The allowlist is a set of `%if native %{ … %}` RUN lines in those tests (feature set in `lit/lit.cfg.py`): every test that `-p opt … -p %native` compiles and runs correctly, 86 in `lit/` besides `lit/x86/`.
   On an AArch64 host the same lines run the `arm` backend, which is verified less far; see `../arm/AGENTS.md`.
-  The others need aggregate memory operations, a `mem.malloc` of a size that is no value, closures in memory, aggregates in a C function without a memory token, or hit the spilling and coloring gaps above.
+  The others need aggregate memory operations, a `mem.malloc` of a size that is no value, closures in memory, or hit the spilling and coloring gaps above.
 - `scripts/backend_ab.sh` compares the cycles per call of the `lit/tensor` kernels with `-p ll` and a bare `llc -O2`, LLVM's codegen without its middle end.
 - `mim-pbqp-test` checks `solve` against `solve_exhaustive` on small instances; there is no `mim-x86-test` yet, and the register-allocation invariants are checked by `mach.regalloc` on every compiled function instead.
 - The optimizer-dump oracle for any change to the pre-isel pipeline.

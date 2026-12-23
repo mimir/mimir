@@ -1,21 +1,21 @@
 typedef struct {
-    long a, b, c;
+    long long a, b, c;
 } Big;
 
 typedef struct {
     double x[5];
 } Floats;
 
-Big make_big(long);
-long call_big(long);
-Big twice_big(long);
-Big tail_big(long);
+Big make_big(long long);
+long long call_big(long long);
+Big twice_big(long long);
+Big tail_big(long long);
 Big div_big(Big, Big);
 Floats floats(double);
 
-Big c_big(long x) { return (Big){x, x + 1, x + 2}; }
+Big c_big(long long x) { return (Big){x, x + 1, x + 2}; }
 
-static int is(Big b, long x, long y, long z) { return b.a == x && b.b == y && b.c == z; }
+static int is(Big b, long long x, long long y, long long z) { return b.a == x && b.b == y && b.c == z; }
 
 int main(void) {
     Floats f = floats(1.5);

@@ -1,11 +1,19 @@
 typedef struct {
-    long a, b, c;
+    long long a, b, c;
 } Big;
 
-Big args_big(long, long, long, long, long, long, long, long, long);
-long call_args(long);
+Big args_big(long long, long long, long long, long long, long long, long long, long long, long long, long long);
+long long call_args(long long);
 
-Big c_args(long a, long b, long c, long d, long e, long f, long g, long h, long i) {
+Big c_args(long long a,
+           long long b,
+           long long c,
+           long long d,
+           long long e,
+           long long f,
+           long long g,
+           long long h,
+           long long i) {
     return (Big){a + 2 * b + 3 * c, d + 2 * e + 3 * f, g + 2 * h + 3 * i};
 }
 

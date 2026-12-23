@@ -16,6 +16,7 @@ namespace mim::plug::mach {
 /// continuation; a call of a C function does the converse.
 /// A large aggregate goes by reference to a copy or on the stack as a `mach.Stk`, or, as a result, through a pointer
 /// that the caller passes first, as the Target's ABI does.
+/// Several results that do not fit into the registers are the fields of one large struct.
 /// Any other function or continuation takes a parameter that needs several registers, such as a vector that
 /// mach::Legalize split, as one parameter per register, which liveness, spilling, and coloring see as values.
 class Abi : public RWPhase {
@@ -26,10 +27,11 @@ public:
 
     /// How a parameter of a C function, or a value it returns, is passed.
     struct Pass {
-        enum Kind { Same, Split, Ref, Stack, Ret, Sret } kind = Same;
-        const Def* type                                       = nullptr; ///< The new type of the old parameter.
-        fe::Vector<Target::Piece> pieces;                                ///< Split: the registers.
-        std::vector<Pass> ret; ///< Ret: how the continuation takes its values.
+        enum Kind { Same, Split, Ref, Stack, Ret, Sret, Field } kind = Same;
+        const Def* type                                              = nullptr; ///< The new type of the old parameter.
+        u64 offset = 0;                   ///< Field: where the struct whose first field is the Sret holds the value.
+        fe::Vector<Target::Piece> pieces; ///< Split: the registers.
+        std::vector<Pass> ret;            ///< Ret: how the continuation takes its values.
     };
 
 private:
@@ -49,6 +51,8 @@ private:
     const std::vector<Pass>* plan(Lam* lam);
     /// How the C ABI passes the values @p types; @p ret if they are results.
     std::vector<Pass> plan(Defs types, bool ret, const Def* at);
+    /// Do the registers of the C ABI hold the results that @p ret describes?
+    bool fits(fe::View<Pass> ret);
     /// The parameter types of what @p passes describe.
     DefVec lower(fe::View<Pass> passes);
 

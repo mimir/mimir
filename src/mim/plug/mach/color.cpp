@@ -24,6 +24,8 @@ constexpr Rep Unit = 2 * (Max_Size + 1);
 // Each loop level multiplies how often a copy runs; the cap keeps sums of costs below Cost::inf.
 constexpr Rep Loop_Weight    = 8;
 constexpr uint32_t Max_Depth = 4;
+// How often Colorer::solve tries before it gives up.
+constexpr size_t Max_Rounds = 16;
 
 Rep frequency(uint32_t loop_depth) {
     Rep res = 1;
@@ -298,14 +300,24 @@ void Colorer::solve() {
         graph_.set_node_costs(i, costs_[i]);
 
     // RN decides an earlier definition first, as the PEO demands, and the most constrained of a point first.
+    // Fixed registers void the PEO's guarantee, so another round decides the values in conflict before all others.
     auto order = fe::Vector<size_t>(values_.size(), [](size_t i) { return i; });
     auto fixed = fe::Vector<std::ptrdiff_t>(values_.size(),
                                             [&](size_t i) { return std::ranges::count(costs_[i], pbqp::Cost::inf()); });
-    std::ranges::sort(order, {}, [&](size_t i) { return std::tuple(points_[i], -fixed[i], i); });
+    auto failed   = fe::Vector<std::ptrdiff_t>(values_.size(), 0);
     auto priority = fe::Vector<size_t>(values_.size());
-    for (size_t r = 0; r != order.size(); ++r)
-        priority[order[r]] = order.size() - 1 - r;
-    auto sol = pbqp::solve(graph_, priority);
+    auto attempt  = [&] {
+        std::ranges::sort(order, {}, [&](size_t i) { return std::tuple(-failed[i], points_[i], -fixed[i], i); });
+        for (size_t r = 0; r != order.size(); ++r)
+            priority[order[r]] = order.size() - 1 - r;
+        return pbqp::solve(graph_, priority);
+    };
+    auto sol = attempt();
+    for (size_t round = 1; round != Max_Rounds && !sol.feasible(); ++round) {
+        for (size_t i = 0; i != values_.size(); ++i)
+            failed[i] += sol.conflicts[i] ? 1 : 0;
+        sol = attempt();
+    }
     if (dot_) {
         std::println(*dot_, "// fun {}", fun_);
         for (size_t i = 0; i != values_.size(); ++i)
