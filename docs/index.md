@@ -1,53 +1,52 @@
 # MimIR
 
-[![Stars](https://img.shields.io/github/stars/mimir/mimir)](https://github.com/mimir/mimir/stargazers)
-[![Forks](https://img.shields.io/github/forks/mimir/mimir)](https://github.com/mimir/mimir/fork)
-[![Discord](https://img.shields.io/discord/960975142459179068?style=social&logo=discord&logoColor=black)](https://discord.gg/FPp7hdj3fQ)
-
-[![Release](https://img.shields.io/github/v/release/mimir/mimir?style=flat-square&logo=starship&color=blue&label=Release)](https://github.com/mimir/mimir/releases)
-[![Docs](https://img.shields.io/badge/Docs-master/v0.6/v0.5/v0.4/v0.3/v0.2/v0.1-blue?style=flat-square&logo=gitbook&logoColor=white)](https://mimir.github.io)
-[![License](https://img.shields.io/github/license/mimir/mimir?style=flat-square&color=blue&logo=opensourceinitiative&logoColor=white&label=License)](https://github.com/mimir/mimir/blob/master/LICENSE.TXT)
-[![C++23](https://img.shields.io/badge/C%2B%2B-23-blue?style=flat-square&logo=cplusplus)](https://en.wikipedia.org/wiki/C%2B%2B#Standardization)
-[![Python](https://img.shields.io/badge/Python-3.10-blue?style=flat-square&logo=python&logoColor=white)](https://www.python.org)
-
-[![Doxygen](https://img.shields.io/github/actions/workflow/status/mimir/mimir/doxygen.yml?style=flat-square&logo=doxygen&logoSize=auto&label=&labelColor=555&branch=master)](https://github.com/mimir/mimir/actions/workflows/doxygen.yml?query=branch%3Amaster)
-[![Linux](https://img.shields.io/github/actions/workflow/status/mimir/mimir/linux.yml?style=flat-square&logo=linux&label=Linux&logoColor=white&branch=master)](https://github.com/mimir/mimir/actions/workflows/linux.yml?query=branch%3Amaster)
-[![macOS](https://img.shields.io/github/actions/workflow/status/mimir/mimir/macos.yml?style=flat-square&logo=apple&label=macOS&branch=master)](https://github.com/mimir/mimir/actions/workflows/macos.yml?query=branch%3Amaster)
-[![Windows](https://img.shields.io/github/actions/workflow/status/mimir/mimir/windows.yml?style=flat-square&label=⊞%20Windows&branch=master)](https://github.com/mimir/mimir/actions/workflows/windows.yml?query=branch%3Amaster)
-
-<div class="big-button"><a href="https://mimir.github.io/playground/">▶ Try MimIR in your Browser</a></div>
+\htmlonly[block]
+<div class="hero">
+<div class="hero-tagline">One graph, from dependent types down to assembly.</div>
+<div class="hero-sub">MimIR is a pure, higher-order intermediate representation rooted in the Calculus of Constructions, built as a sea of nodes and extended by plugins: for DSL compilers, tensor compilers, automatic differentiation, regex engines, and anything else that needs fast code from high-level abstractions.</div>
+<div class="hero-buttons">
+<span class="big-button"><a href="https://mimir.github.io/playground/">▶ Try it in your Browser</a></span>
+<span class="big-button secondary"><a href="mimir.html">🧭 Take the Tour</a></span>
+</div>
+</div>
+<div class="hero-split">
+<div>
+<div class="hero-label"><b>You write</b> a polymorphic <code>sq</code> and use it at <code>Nat</code>:</div>
+\endhtmlonly
+\include "sq.mim"
+\htmlonly[block]
+<div class="hero-label"><b>Native x86-64</b>, no LLVM involved:</div>
+\endhtmlonly
+\include "sq-x86.s"
+\htmlonly[block]
+<div class="hero-label"><b>Native AArch64</b>, likewise:</div>
+\endhtmlonly
+\include "sq-arm.s"
+\htmlonly[block]
+</div>
+<div>
+<div class="hero-label"><b>MimIR builds</b> this graph, and <code>sq</code> has already evaporated:</div>
+\endhtmlonly
+@image html sq.svg
+@image html sq-dark.svg
+\htmlonly[block]
+</div>
+</div>
+<div class="cards">
+<div class="card"><a href="mimir.html#mimir_dep"><b>🧮 Types are values</b><span>Polymorphism, type operators, and dependent types all come from one mechanism: the Calculus of Constructions.</span></a></div>
+<div class="card"><a href="dev.html#mut"><b>🌊 Sea of nodes</b><span>Hash-consing, normalization, type checking, and partial evaluation happen while the graph is built.</span></a></div>
+<div class="card"><a href="mimir.html#mimir_scopeless"><b>🪾 SSA without dominance</b><span>Free-variable nesting replaces the CFG and the dominator tree, even for higher-order code (PLDI'26).</span></a></div>
+<div class="card"><a href="plugins.html"><b>🧩 Plugins</b><span>New types, operations, normalizers, and phases come from one <code>.mim</code> file and a C++ library.</span></a></div>
+<div class="card"><a href="backend.html"><b>🔩 Backends in the IR</b><span>The x86 and ARM backends are plugins: every stage down to assembly is a phase on the same graph.</span></a></div>
+<div class="card"><a href="#index_pubs"><b>⚡ Fast</b><span>Through LLVM, 0.73× the CPU run time of an upstream MLIR pipeline on 33 KernelBench models, at less than half its compile time (CGO'27).</span></a></div>
+</div>
+\endhtmlonly
 
 [TOC]
 
-**MimIR** is a pure, graph-based, [higher-order](https://en.wikipedia.org/wiki/Higher-order_function) intermediate representation rooted in the [**Calculus of Constructions**](https://en.wikipedia.org/wiki/Calculus_of_constructions).
-MimIR provides:
+## ✨ What Just Happened?
 
-- [**Higher-order functions**](https://en.wikipedia.org/wiki/Higher-order_function), [**parametric polymorphism**](https://en.wikipedia.org/wiki/Parametric_polymorphism), and [**dependent types**](https://en.wikipedia.org/wiki/Dependent_type) out of the box
-- **Extensible plugins** for domain-specific axioms, types, normalizers, and code generation
-- [**SSA**](https://en.wikipedia.org/wiki/Static_single-assignment_form) **without dominance**: a scopeless IR for higher-order programs based on free-variable nesting
-- A [**sea-of-nodes**](https://github.com/SeaOfNodes) style IR with on-the-fly normalization, type checking, and [partial evaluation](https://en.wikipedia.org/wiki/Partial_evaluation)
-- **High-performance output** through [LLVM](@ref ll) and MimIR's own native [x86](@ref x86) and [ARM](@ref arm) backends
-
-MimIR is well suited for [DSL](https://en.wikipedia.org/wiki/Domain-specific_language) compilers, tensor compilers, [automatic differentiation](https://en.wikipedia.org/wiki/Automatic_differentiation), [regex](https://en.wikipedia.org/wiki/Regular_expression) engines, and other systems that need high-performance code from high-level abstractions.
-
-MimIR brings two worlds together: typed functional IRs supply the abstractions — polymorphism, dependent types — while sea-of-nodes graphs supply the performance.
-It has both at once, by extending sea-of-nodes to the Calculus of Constructions.
-And it pays off in practice: the [regex](@ref regex) plugin is the fastest engine in our evaluation (see the [POPL'25 paper](https://doi.org/10.1145/3704840)).
-
-@note 🆕 **New here?**
-- 🧭 Read the [**Tour of MimIR**](@ref mimir) — it walks through Mim's syntax and MimIR's plugin architecture.
-- 🎓 Take the [**Tutorial**](@ref tutorial) — every Mim construct in one annotated file, runnable in the [playground](https://mimir.github.io/playground/).
-- 📚 Then, read the rest of the [documentation](https://mimir.github.io/usergroup0.html).
-
-## ✨ A Taste of Mim
-
-The following function `sq` squares `x` for **any** type `T`, as long as you hand it a multiplication on `T`.
-Then, `f` instantiates `sq` for `Nat`:
-
-\include "sq.mim"
-
-@note ▶ Every Mim snippet in these docs comes with a run button that opens it in the [playground](https://mimir.github.io/playground/): hit it to play around with the code right away.
-
+`sq` squares `x` for **any** type `T`, as long as you hand it a multiplication on `T`, and `f` instantiates it for `Nat`.
 The type `T` sits in `{}` and is therefore an **implicit** argument: `f` just writes `sq nat.mul`, and MimIR infers `T = Nat` from the type of `nat.mul`.
 The remaining parameter is named `` `* `` — the [infix operator](@ref infix) `*` escaped into an ordinary identifier — so the body's `x * x` is nothing but an application of that very parameter.
 Its type `[T, T] → T` mentions `T`, which makes `sq` a [**dependent function**](https://en.wikipedia.org/wiki/Dependent_type#%CE%A0_type).
@@ -62,14 +61,13 @@ Watch what happens to `sq`.
 When `f` applies `sq nat.mul`, that application is [β-reduced](https://en.wikipedia.org/wiki/Lambda_calculus) **on the fly, during graph construction** — not in any later pass.
 This is permitted because `sq` carries the default `tt` [`filter`](@ref mim::Lam::filter) that every direct-style function gets, which greenlights inlining.
 What remains is the bare `x * x`, with **no trace** of `sq` or its abstraction over `T` and `` `* ``.
-The original `sq` lambda is now simply unreachable from the world's [roots](@ref mim::World::externals) (`sq` is not `extern`), so traversing the graph never reaches it; a [`Cleanup`](@ref mim::Cleanup) phase later drops it for good:
+The original `sq` lambda is now simply unreachable from the world's [roots](@ref mim::World::externals) (`sq` is not `extern`), so traversing the graph never reaches it; a [`Cleanup`](@ref mim::Cleanup) phase later drops it for good.
 
-@image html sq.svg "The MimIR graph of `f` — the abstraction has evaporated (type edges elided)"
-@image html sq-dark.svg "The MimIR graph of `f` — the abstraction has evaporated (type edges elided)"
+The graph above shows the result; see [Reading the graphs](@ref mimir_reading_graphs) for the notation.
 
 For the full picture, with more examples and the graphs MimIR builds for them, read the [Tour of MimIR](@ref mimir).
 With MimIR's Python bindings, you can write full-blown DSL compilers embedded in Python; see the [embedded Python DSL](@ref python) for a complete end-to-end example.
-Or, naturally, you can continue exploring the rest of the [documentation](https://mimir.github.io/usergroup0.html).
+Or, naturally, you can continue exploring the rest of the [documentation](#index_docs).
 
 ## 💡 Why MimIR?
 
@@ -83,6 +81,7 @@ Or, naturally, you can continue exploring the rest of the [documentation](https:
 | Semantic extensibility                                                              | ❌                           | 🔧 (dialect-specific C++ semantics)    | ✅ (typed axioms)                                                                                                                                                                    |
 | Program representation                                                              | CFG + <br> instruction lists | CFG / regions + <br> instruction lists | Arbitrary expressions <br> (direct style + [CPS](https://en.wikipedia.org/wiki/Continuation-passing_style))                                                                          |
 | Structural foundation                                                               | CFG + <br> dominance         | CFG / regions + <br> dominance         | Free variables + nesting                                                                                                                                                             |
+| Code generation                                                                     | Separate machine IR          | Translated to LLVM IR                  | Same graph down to assembly <br> (backends are plugins)                                                                                                                              |
 | DSL embedding / <br> semantics retention                                            | ⬇️ Low                       | ➡️ Medium <br> (dialects, lowering)    | ⬆️ High ([CC](https://en.wikipedia.org/wiki/Calculus_of_constructions), [partial evaluation](https://en.wikipedia.org/wiki/Partial_evaluation), typed axioms, normalizers, lowering) |
 
 @note The table compares native IR-level support and representation, not what can be emulated via custom IR extensions, closure conversion, lowering, or external analyses.
@@ -105,59 +104,34 @@ cmake --build --preset release --target install
 
 See the [presets](@ref presets) and the full [build options](@ref building) in the [Contributing & Debugging](@ref coding) guide.
 
-## 🔥 Key Innovations
+## 📚 Documentation {#index_docs}
 
-### 🧩 Plugins
+### Learn
 
-Declare new types, operations, and normalizers in a single `.mim` file.
-For example, the [`demo`](@ref demo) plugin declares one axiom and wires it to a C++ normalizer:
+- 🧭 [A Tour of MimIR](@ref mimir) — Mim's syntax, MimIR's graphs, and the plugin architecture.
+- 🎓 [Tutorial](@ref tutorial) — every Mim construct in one annotated, lit-tested file.
+- ▶ [Playground](https://mimir.github.io/playground/) — edit and run Mim in the browser, with graph, LLVM, and assembly views.
 
-```mim
-/// the 42 constant, folded by the `normalize_const` C++ normalizer
-axm demo.const_idx: [n: Nat] → Idx n, normalize_const
-```
+### Reference
 
-The matching shared library implements `normalize_const` and any lowering or [phases](@ref phases); C++ does the heavy lifting of optimization, lowering, and code generation.
+- 📖 [Mim Language Reference](@ref langref) — the full surface syntax.
+- 💻 [Mim Command-Line Reference](@ref cli) — the `mim` driver and its options.
+- 🗂️ [Plugin Overview](@ref plugin_overview) — every plugin, grouped, with a one-line summary.
+- 📇 [Glossary](@ref glossary) — MimIR's vocabulary, from annex to zonk.
+- 🐍 [Python Bindings](@ref python) — build MimIR programs from Python, including an embedded DSL end to end.
 
-Explore the [Plugin Registry](https://mimir.github.io/plugins) to discover and share community-developed plugins.
+### Extending MimIR
 
-### 🌊 Sea of Nodes
+- 🧩 [Writing Plugins](@ref plugins) — a plugin with a normalizer and a test, step by step, then everything else about plugins.
+- 🛠️ [Developer Guide](@ref dev) — the C++ API: immutables vs. mutables, matching IR, and traversals.
+- 🔁 [Rewriting](@ref rewriting) — rebuilding a graph into a new `World` while preserving sharing.
+- ⚙️ [Phases](@ref phases) — `Phase`, `Analysis`, `RWPhase`, and `PhaseMan`, with SCCP as a worked example.
+- 🔩 [Native Backends](@ref backend) — how the x86 and ARM backends work.
 
-MimIR uses a [sea-of-nodes-style](https://github.com/SeaOfNodes) program graph and extends it to the Calculus of Constructions with higher-order functions, polymorphism, and dependent types.
-MimIR hits the [**sweet spot**](@ref mut) between a fully mutable IR, which is easy to construct, and a fully immutable IR:
+### Contributing
 
-- **Non-binder expressions are immutable**:
-
-  [Hash-consing](https://en.wikipedia.org/wiki/Hash_consing), normalization, type checking, and partial evaluation happen **automatically** during graph construction.
-
-- **Binders are mutable where needed**:
-
-  They support variables and recursion by “tying the knot” through in-place mutation.
-
-- **Terms and types share one graph**:
-
-  Terms, types, and type-level computations all live in the same program graph as ordinary expressions.
-
-### 🪾 SSA without Dominance
-
-Forget CFG dominance.
-MimIR uses free-variable nesting:
-
-- **Free variables** replace dominance; the **nesting tree** replaces the dominator tree
-- Free-variable queries “just work”:
-
-  ```cpp
-  if (expr->free_vars().contains(x))           // x free in expr
-  if (expr->free_vars().has_intersection(xyz)) // x, y, or z free in expr
-  ```
-
-  This is always correct.
-  MimIR maintains free-variable information **lazily**, **locally**, and **transparently**: results are computed on demand, memoized, and invalidated only where needed.
-  For realistic programs a query costs **O(n log n)** in the size of the subgraph, and **O(1)** once memoized (see the [PLDI'26 paper](https://doi.org/10.48550/arXiv.2604.09961)).
-
-- Data dependencies remain precise, even for higher-order code
-- Loop peeling and unrolling reduce to simple β-reduction
-- Mutual recursion and higher-order functions are handled naturally
+- 🤝 [Contributing & Debugging](@ref coding) — building, testing, oracles, logging, and profiling.
+- 🌐 [Building the Playground](@ref playground) — the WebAssembly build of `mim`.
 
 ## 🐉 Naming: MimIR vs. Mim
 
@@ -193,7 +167,13 @@ The previous organization has been renamed to [`mimir-depricated`](https://githu
 
 MimIR is licensed under the [MIT License](https://github.com/mimir/mimir/blob/master/LICENSE.TXT).
 
-## 📖 Publications
+## 📖 Publications {#index_pubs}
+
+- **Principles for Multi-Level Compiler Design** <br>
+  Joachim Totzeck, Al-Harith Farhad, Chong Zhang, Friedrich Tschirpke, Roland Leißa, Michel Steuwer, Sebastian Hack <br>
+  [![CGO 2027](https://img.shields.io/badge/CGO-2027-blue?style=flat-square)](https://conf.researchr.org/home/cgo-2027)
+  [![zenodo](https://img.shields.io/badge/-10.5281/zenodo.24303581-blue?style=flat-square&logo=zenodo&logoColor=white&labelColor=555&logoSize=auto)](https://doi.org/10.5281/zenodo.24303581)
+  <br><br>
 
 - **SSA without Dominance for Higher-Order Programs** <br>
   Roland Leißa, Johannes Griebler <br>

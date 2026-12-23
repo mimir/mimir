@@ -1,4 +1,5 @@
 add_mim_plugin(btensor
+    GROUP domains
     SOURCES
         btensor.cpp
         normalizers.cpp

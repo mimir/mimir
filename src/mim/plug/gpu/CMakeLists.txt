@@ -1,4 +1,5 @@
 add_mim_plugin(gpu
+    GROUP domains
     SOURCES
         gpu.cpp
         phase/lower_map_reduce.cpp

@@ -910,8 +910,8 @@ While the `World` is frozen, a rule that would have to build a new node bails ou
 
 <div class="section_buttons">
 
-| Previous                           |                                     Next |
-| :--------------------------------- | ---------------------------------------: |
-| [Command-Line Reference](@ref cli) | [Contributing \& Debugging](@ref coding) |
+| Previous                  |                                   Next |
+| :------------------------ | -------------------------------------: |
+| [Tutorial](@ref tutorial) | [Mim Command-Line Reference](@ref cli) |
 
 </div>

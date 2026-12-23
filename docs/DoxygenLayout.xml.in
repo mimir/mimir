@@ -6,24 +6,31 @@
     <tab type="mainpage" visible="yes" title=""/>
     <tab type="pages" visible="no" title="" intro=""/>
     <tab type="usergroup" title="📚 Documentation">
-        <tab type="user" url="@ref mimir" title="A Tour of MimIR"/>
-        <tab type="user" url="@ref tutorial" title="Tutorial"/>
-        <tab type="user" url="@ref cli" title="Mim Command-Line Reference"/>
-        <tab type="user" url="@ref langref" title="Mim Language Reference"/>
-        <tab type="user" url="@ref coding" title="Contributing &amp; Debugging"/>
-        <tab type="user" url="@ref plugins" title="Plugins"/>
-        <tab type="user" url="@ref dev" title="Developer Guide"/>
-        <tab type="user" url="@ref rewriting" title="Rewriting"/>
-        <tab type="user" url="@ref phases" title="Phases"/>
-        <tab type="user" url="@ref backend" title="Native Backends"/>
-        <tab type="user" url="@ref python" title="Python Bindings"/>
-        <tab type="user" url="@ref playground" title="Playground"/>
+        <tab type="usergroup" title="Learn">
+            <tab type="user" url="@ref mimir" title="A Tour of MimIR"/>
+            <tab type="user" url="@ref tutorial" title="Tutorial"/>
+            <tab type="user" url="https://mimir.github.io/playground/" title="Playground ▶"/>
+        </tab>
+        <tab type="usergroup" title="Reference">
+            <tab type="user" url="@ref langref" title="Mim Language Reference"/>
+            <tab type="user" url="@ref cli" title="Mim Command-Line Reference"/>
+            <tab type="user" url="@ref python" title="Python Bindings"/>
+            <tab type="user" url="@ref glossary" title="Glossary"/>
+        </tab>
+        <tab type="usergroup" title="Extending MimIR">
+            <tab type="user" url="@ref plugins" title="Writing Plugins"/>
+            <tab type="user" url="@ref dev" title="Developer Guide"/>
+            <tab type="user" url="@ref rewriting" title="Rewriting"/>
+            <tab type="user" url="@ref phases" title="Phases"/>
+            <tab type="user" url="@ref backend" title="Native Backends"/>
+        </tab>
+        <tab type="usergroup" title="Contributing">
+            <tab type="user" url="@ref coding" title="Contributing &amp; Debugging"/>
+            <tab type="user" url="@ref playground" title="Building the Playground"/>
+        </tab>
     </tab>
     <tab type="usergroup" title="🧩 Plugins">
         @MIM_PLUGIN_LAYOUT@
-    </tab>
-    <tab type="usergroup" title="🔨 Bootstrap Plugins">
-        @MIM_BOOTSTRAP_LAYOUT@
     </tab>
     <tab type="modules" visible="yes" title="" intro=""/>
     <!-- <tab type="namespaces" visible="yes" title="<i class='fa-solid fa-brackets-curly'></i> Namespaces"> -->

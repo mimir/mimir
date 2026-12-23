@@ -1,4 +1,5 @@
 add_mim_plugin(nvptx
+    GROUP backends
     SOURCES
         nvptx.cpp
         phase/nvptx.cpp

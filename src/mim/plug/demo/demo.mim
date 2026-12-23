@@ -2,15 +2,14 @@
 ///
 /// @see mim::plug::demo
 ///
-/// A minimal demo plugin.
+/// Minimum and maximum of natural numbers.
 ///
 /// [TOC]
 ///
 /// ## Operations
 ///
-/// ### const_idx
+/// ### minmax
 ///
-/// The constant `42`, evaluated by a normalizer.
-/// Requires `n > 42`.
+/// The smaller (`min`) or larger (`max`) of two natural numbers.
 ///
-axm const_idx: [n: Nat] → Idx n, normalize_const
+axm minmax.(min, max): [Nat, Nat] → Nat, normalize_minmax

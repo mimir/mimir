@@ -5,9 +5,7 @@
 ///
 /// [TOC]
 ///
-/// SSA-world tensor operations: a generic `map_reduce` loop-nest abstraction plus derived operations
-/// (reshape, slice, convolution, pooling, dot product, ...), lowered via `affine` loops and bufferized
-/// onto the `buffer` layer.
+/// SSA-world tensor operations: a generic `map_reduce` loop-nest abstraction plus derived operations (reshape, slice, convolution, pooling, dot product, ...), lowered via `affine` loops and bufferized onto the `buffer` layer.
 ///
 /// ## Dependencies
 ///

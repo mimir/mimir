@@ -1,4 +1,5 @@
 add_mim_plugin(mach
+    GROUP backends
     SOURCES
         close.cpp
         color.cpp

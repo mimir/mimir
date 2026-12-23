@@ -2,33 +2,40 @@
 
 [TOC]
 
-Check out the [demo](@ref demo) plugin for a minimal example.
+A plugin consists of two halves with the same name: a `<plugin>.mim` file that declares the public annexes and a shared library that registers the runtime behavior.
+The [demo](@ref demo) plugin is the worked example below and also the template from which [`new_plugin.py`](@ref plugin_new) creates every new plugin.
 It uses our custom [`add_mim_plugin`](@ref add_mim_plugin_cmake) CMake command.
-A plugin generally consists of two halves with the same name: a `<plugin>.mim` file that declares the public annexes and a shared library that registers the runtime behavior.
 
 Plugin names may only contain letters, digits, and underscores, and are limited to 16 characters.
 
-## Example: demo Plugin
+## Walkthrough: the demo Plugin {#plugin_walkthrough}
 
-The [demo](@ref demo) plugin at `src/mim/plug/demo/` is the minimal, complete example every in-tree plugin follows.
-It consists of five checked-in files:
+The [demo](@ref demo) plugin adds `min` and `max` on natural numbers.
+It consists of six checked-in files:
 
-- `CMakeLists.txt` — a single `add_mim_plugin` call
-- `demo.mim` — the public annex surface
-- `demo.h` — the public header, over in `include/mim/plug/demo/`
-- `demo.cpp` — the plugin's entry point
-- `normalizers.cpp` — the normalizer implementations
+- `src/mim/plug/demo/CMakeLists.txt` — a single `add_mim_plugin` call
+- `src/mim/plug/demo/demo.mim` — the public annex surface
+- `include/mim/plug/demo/demo.h` — the public header
+- `src/mim/plug/demo/demo.cpp` — the plugin's entry point
+- `src/mim/plug/demo/normalizers.cpp` — the normalizer
+- `lit/demo/minmax.mim` — the test
+
+To follow along with a plugin of your own, create one with `./scripts/new_plugin.py <name> --extra`: it starts as a renamed copy of these files in `extra/<name>/`; see [Create a Plugin](@ref plugin_new).
+
+### Declaring Axioms
 
 **`CMakeLists.txt`**:
 
 \include "src/mim/plug/demo/CMakeLists.txt"
 
+`GROUP` files the plugin in the sidebar and the [Plugin Overview](@ref plugin_overview); see [below](@ref plugin_groups).
+
 **`demo.mim`**:
 
 \include "src/mim/plug/demo/demo.mim"
 
-Doc comments (`///`) are ordinary Doxygen-flavored Markdown (headings, `[TOC]`, `@see`, ...); everything else is plain Mim syntax declaring the annex itself.
-Here `demo.const_idx` is a single axiom with no subtags, and `normalize_const` names the C++ function that evaluates it.
+`axm minmax.(min, max)` declares two axioms at once, `demo.minmax.min` and `demo.minmax.max`, sharing one type and one normalizer, `normalize_minmax`.
+Doc comments (`///`) are ordinary Doxygen-flavored Markdown (headings, `[TOC]`, `@see`, ...); everything else is plain Mim syntax declaring the annexes themselves.
 Building the plugin auto-generates a C++ header and a Python module from this very file, and turns its doc comments into the plugin's Doxygen page — see [Generated Interfaces](@ref plugin_codegen) below, since this applies to every plugin, not just `demo`.
 
 \anchor demo_h
@@ -38,6 +45,8 @@ Building the plugin auto-generates a C++ header and a Python module from this ve
 
 It is a header, not a translation unit of its own: `demo.cpp` and `normalizers.cpp` `#include` it, and it in turn `#include`s the generated header it wraps.
 See [Generated Header](@ref plugin_h) below for why it is just this two-line indirection.
+
+### The Entry Point
 
 **`demo.cpp`**:
 
@@ -49,13 +58,63 @@ It returns a [`mim::Plugin`](@ref mim::Plugin) record: the plugin's name, the `M
 It is a POD, so every field must be spelled out - `{}` for the ones a Plugin does not use.
 The [CLI reference](@ref cli) generates a table per plugin from those two lists - [arguments](@ref clipluginargs) and [environment variables](@ref clipluginenv) - and links it with the plugin's page.
 
+### The Normalizer
+
 **`normalizers.cpp`**:
 
 \include "src/mim/plug/demo/normalizers.cpp"
 
-Normalizers usually obtain the owning [`World`](@ref mim::World) from one of their arguments — here `type->world()` — and build the replacement directly in that world, without ever materializing the [`App`](@ref mim::App) node it replaces; that is why `normalize_const` just returns the literal `42`.
+MimIR calls `normalize_minmax` whenever it builds an application of either axiom, so these rules apply everywhere, without a separate pass:
+
+- `a == b` compares pointers, which suffices because MimIR [hash-conses](@ref mut) immutable nodes: equal expressions are the same node.
+- [`Def::commute`](@ref mim::Def::commute) puts the arguments of a commutative operation in a canonical order, with a literal on the right, so `min (x, y)` and `min (y, x)` become one node.
+- Two literals fold to a literal, and `0` is neutral for `max` and absorbing for `min`.
+- [`World::raw_app`](@ref mim::World::raw_app) builds the application with the reordered arguments.
+
+Normalizers usually obtain the owning [`World`](@ref mim::World) from one of their arguments — here `type->world()` — and build the replacement directly in that world, without ever materializing the [`App`](@ref mim::App) node it replaces.
 If a normalizer cannot do anything meaningful, it should return `{}`/`nullptr`: [`World::app`](@ref mim::World::app) treats a null return as "give up" and falls back to constructing the real `App` node from the original arguments instead.
-The macro `MIM_demo_NORMALIZER_IMPL` stems from the generated header (see [below](@ref plugin_codegen)) that expands into a full definition of `register_normalizers`, wiring `normalize_const` up under the axiom's mangled id.
+The macro `MIM_demo_NORMALIZER_IMPL` stems from the generated header (see [below](@ref plugin_codegen)) and expands into a full definition of `register_normalizers`, wiring `normalize_minmax` up under the mangled id of each subtag.
+
+### Testing
+
+**`lit/demo/minmax.mim`**:
+
+\include "lit/demo/minmax.mim"
+
+`refly.struc.e (a, b)` is a static assertion: it fails while the graph is built unless `a` and `b` end up as the same node.
+The assertions on literals check constant folding, and the ones inside `f` check the symbolic rules on the variables `x` and `y`.
+So the file compiling at all is the test; the `RUN:` line adds it to the lit suite and checks the output shown below.
+
+```sh
+cd lit && ../scripts/probe.sh demo/minmax.mim
+```
+
+Comment out `if (a == b) return a;` and rebuild to watch it fail:
+
+```text
+lit/demo/minmax.mim:11:13-11:53: error: '_981' and 'x' not structural-equivalent
+```
+
+### The Result
+
+```sh
+build/bin/mim lit/demo/minmax.mim -o -
+```
+
+```mim
+plugin core;
+import compile;
+plugin demo;
+plugin refly;
+
+extern lam f (_: Nat, _: Nat) as _1: Nat =
+    demo.minmax.max _1
+```
+
+The assertions are gone, since they only returned their argument.
+And `max (y, x)` turned into `max _1`: commuting the arguments to `(x, y)` rebuilt exactly the tuple of `f`'s parameters, so MimIR passes `f`'s variable along as a whole.
+`--output-dot demo.dot` draws the same program as a graph; see [Reading the graphs](@ref mimir_reading_graphs).
+A natural next step is a [phase](@ref phases) that lowers `demo.minmax` to `core.select`, so that backends need not know about it.
 
 ## Generated Interfaces {#plugin_codegen}
 
@@ -80,7 +139,7 @@ For `demo`, that's:
 
 \include "include/mim/plug/demo/autogen.h"
 
-For each annex tag it emits an `enum class <tag> : flags_t` (populated with subtags/aliases when the axiom has any — empty here, since `const_idx` has none) and, for a tag with subtags, the array `<tag>_subs` of their names by index, a forward declaration of the tag's normalizer matching [`mim::NormalizeFn`](@ref mim::NormalizeFn)'s `(type, callee, arg) -> const Def*` signature, and — once per plugin — a `register_normalizers` declaration plus the `MIM_<plugin>_NORMALIZER_IMPL` macro that defines it, wiring every axiom's normalizer into the `Normalizers` map under its mangled `Annex::base<Tag>()` id.
+For each annex tag it emits an `enum class <tag>` of its subtags and aliases (here `minmax` with `min` and `max`) and, for a tag with subtags, the array `<tag>_subs` of their names by index, a forward declaration of the tag's normalizer matching [`mim::NormalizeFn`](@ref mim::NormalizeFn)'s `(type, callee, arg) -> const Def*` signature, and — once per plugin — a `register_normalizers` declaration plus the `MIM_<plugin>_NORMALIZER_IMPL` macro that defines it, wiring every axiom's normalizer into the `Normalizers` map under its mangled `Annex::base<Tag>()` id.
 The `Annex::Base`/`Annex::Num` template specializations outside the plugin's namespace are implementation plumbing and are hidden from Doxygen via `#ifndef DOXYGEN`.
 
 This generated header is never checked in and never included directly.
@@ -107,7 +166,9 @@ The result for `demo.mim` is written to `docs/plug/demo.md` in the build tree:
 \include "plug/demo.md"
 
 `docs/Doxyfile.in`'s `INPUT` includes that build-tree `docs/plug` directory, so Doxygen picks up every plugin's generated `.md` file directly as a documentation page, anchored at whatever `{#...}` id the plugin's leading doc comment declares (`{#demo}` here — the same anchor used by `@ref demo` elsewhere in the docs).
-`add_mim_plugin` also adds a sidebar tab (of type `user`, pointing at `@ref <plugin>`) to the Doxygen layout for every registered plugin, so this page is linked from the sidebar automatically.
+\anchor plugin_groups
+`add_mim_plugin`'s `GROUP` files the plugin under *Basics*, *Domains*, *Pipeline and Lowering*, *Backends*, *Examples*, or (by default) *Other* in the sidebar and in the [Plugin Overview](@ref plugin_overview).
+The overview summarizes each plugin with the first line of prose below the title of its `.mim` documentation, so keep that line a one-sentence summary.
 Writing good `///` doc comments in a plugin's `.mim` file is therefore both the axiom documentation and the plugin's Doxygen page — there is no separate place to describe a plugin's annexes.
 
 ## Plugin Registry
@@ -116,7 +177,11 @@ The [MimIR Plugin Registry](https://mimir.github.io/plugins) is the central hub 
 The registry lists available plugins and provides guidance on how to discover and use them.
 If you've created a plugin you'd like to share with the community, please consider submitting it to the registry.
 
-## Create a New In-Tree Plugin
+## Create a Plugin {#plugin_new}
+
+Every new plugin starts as a renamed copy of [demo](@ref demo): replace its `minmax` axioms, normalizer, and test with your own, and add a `GROUP`.
+
+### In-Tree
 
 Create a new in-tree plugin `foobar` based on the [demo](@ref demo) plugin:
 
@@ -134,7 +199,40 @@ The generated files are:
 - `src/mim/plug/<plugin>/<plugin>.cpp`
 - `src/mim/plug/<plugin>/normalizers.cpp`
 - `include/mim/plug/<plugin>/<plugin>.h`
-- `lit/<plugin>/const.mim`
+- `lit/<plugin>/minmax.mim`
+
+### Third-Party
+
+To create a self-contained third-party plugin repository in `extra/`, use:
+
+```sh
+./scripts/new_plugin.py foobar --extra
+```
+
+This creates `extra/<plugin>/` with:
+
+- `<plugin>.mim`
+- `CMakeLists.txt`
+- `src/<plugin>.cpp`
+- `src/normalizers.cpp`
+- `include/mim/plug/<plugin>/<plugin>.h`
+- `lit/minmax.mim`
+- `.github/workflows/{linux,macos,windows}.yml` — GitHub Actions CI/CD workflows
+
+In `--extra` mode, the script also:
+
+- Initializes a new Git repository for the plugin
+- Generates GitHub Actions workflows that automatically build and test the plugin against the main MimIR repository
+- Patches workflow configurations to clone the main repository as the parent and the plugin as a submodule in `extra/<plugin>`
+
+#### Third-Party Plugin Discovery {#extra_plugins}
+
+@see [`extra/README.md`](https://github.com/mimir/mimir/blob/master/extra/README.md)
+
+If you clone a plugin repository into `extra/`, MimIR picks it up automatically during configuration when the repository contains a `CMakeLists.txt` as a direct child of `extra/`.
+
+- If it also contains `lit/*.mim` tests, they are picked up automatically by the main `lit` target as well.
+- If it also contains `test/*.cpp` unit tests, they are built as `mim-<plugin>-test` and picked up automatically by `ctest` and the `test-all` target as well.
 
 ## Build-Only Plugins {#bootstrap_plugins}
 
@@ -150,41 +248,8 @@ add_mim_plugin(x86_isel
 )
 ```
 
-Such a plugin is built and documented like any other, but it is not installed and not linked into a `MIM_STATIC_PLUGINS` binary; its documentation appears under *Bootstrap Plugins* rather than *Plugins*.
+Such a plugin is built and documented like any other, but it is not installed and not linked into a `MIM_STATIC_PLUGINS` binary; the documentation marks it with 🔨.
 The instruction-selection rules of the native backends are build-only plugins: they generate the tables that `x86` and `arm` compile in, and the compiler itself never loads them.
-
-## Create a Third-Party Plugin
-
-To create a self-contained third-party plugin repository in `extra/`, use:
-
-```sh
-./scripts/new_plugin.py foobar --extra
-```
-
-This creates `extra/<plugin>/` with:
-
-- `<plugin>.mim`
-- `CMakeLists.txt`
-- `src/<plugin>.cpp`
-- `src/normalizers.cpp`
-- `include/mim/plug/<plugin>/<plugin>.h`
-- `lit/const.mim`
-- `.github/workflows/{linux,macos,windows}.yml` — GitHub Actions CI/CD workflows
-
-In `--extra` mode, the script also:
-
-- Initializes a new Git repository for the plugin
-- Generates GitHub Actions workflows that automatically build and test the plugin against the main MimIR repository
-- Patches workflow configurations to clone the main repository as the parent and the plugin as a submodule in `extra/<plugin>`
-
-### Third-Party Plugin Discovery {#extra_plugins}
-
-@see [`extra/README.md`](https://github.com/mimir/mimir/blob/master/extra/README.md)
-
-If you clone a plugin repository into `extra/`, MimIR picks it up automatically during configuration when the repository contains a `CMakeLists.txt` as a direct child of `extra/`.
-
-- If it also contains `lit/*.mim` tests, they are picked up automatically by the main `lit` target as well.
-- If it also contains `test/*.cpp` unit tests, they are built as `mim-<plugin>-test` and picked up automatically by `ctest` and the `test-all` target as well.
 
 ## Extract an Existing In-Tree Plugin
 
@@ -268,8 +333,8 @@ The authoritative reference for `add_mim_runtime` lives in [`cmake/Mim.cmake`](@
 
 <div class="section_buttons">
 
-| Previous                                 |                        Next |
-| :--------------------------------------- | --------------------------: |
-| [Contributing \& Debugging](@ref coding) | [Developer Guide](@ref dev) |
+| Previous                  |                        Next |
+| :------------------------ | --------------------------: |
+| [Glossary](@ref glossary) | [Developer Guide](@ref dev) |
 
 </div>

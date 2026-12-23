@@ -68,6 +68,7 @@ endfunction()
 ## add_mim_plugin(<plugin-name>
 ##     [SOURCES <source>...]
 ##     [PRIVATE <private-item>...]
+##     [GROUP <group>]
 ##     [BOOTSTRAP])
 ## \endcode
 ##
@@ -86,8 +87,11 @@ endfunction()
 ## `SOURCES` lists the source files that are compiled into the loadable plugin.
 ## `PRIVATE` lists additional private link dependencies.
 ##
+## `GROUP` files the plugin under one of `basics`, `domains`, `lowering`, `backends`, `examples`, or `extra` (the default) in the documentation's plugin menu and overview.
+## The overview summarizes each plugin with the first line of prose below the title of its `.mim` documentation.
+##
 ## `BOOTSTRAP` marks a plugin that only the build loads, such as the instruction-selection rules of a native backend.
-## It is built and documented, but not installed and not linked into a `MIM_STATIC_PLUGINS` binary; its documentation appears under *Bootstrap Plugins* rather than *Plugins*.
+## It is built and documented, but not installed and not linked into a `MIM_STATIC_PLUGINS` binary; the documentation marks it as build-only.
 ##
 ## Unless `BOOTSTRAP`, the plugin module, its `.mim` file, and the generated `autogen.h` are installed.
 ## The export name `mim-targets` must be exported accordingly; see CMake's
@@ -101,9 +105,9 @@ function(add_mim_plugin)
     set(PLUGIN ${ARGV0})
 
     string(LENGTH "${PLUGIN}" PLUGIN_LENGTH)
-    if(NOT PLUGIN MATCHES "^[A-Za-z0-9_]+$" OR PLUGIN_LENGTH GREATER 8)
+    if(NOT PLUGIN MATCHES "^[A-Za-z0-9_]+$" OR PLUGIN_LENGTH GREATER 16)
         message(FATAL_ERROR
-            "Mim plugin name '${PLUGIN}' must be 1 to 8 letters, digits, or underscores"
+            "Mim plugin name '${PLUGIN}' must be 1 to 16 letters, digits, or underscores"
         )
     endif()
 
@@ -111,9 +115,17 @@ function(add_mim_plugin)
         PARSE_ARGV 1        # skip first arg
         PARSED              # prefix of output variables
         "BOOTSTRAP"         # options
-        ""                  # one-value keywords (none)
+        "GROUP"             # one-value keywords
         "SOURCES;PRIVATE"   # multi-value keywords
     )
+
+    if(NOT PARSED_GROUP)
+        set(PARSED_GROUP extra)
+    endif()
+    set(MIM_PLUGIN_GROUPS basics domains lowering backends examples extra)
+    if(NOT PARSED_GROUP IN_LIST MIM_PLUGIN_GROUPS)
+        message(FATAL_ERROR "Mim plugin '${PLUGIN}' has unknown GROUP '${PARSED_GROUP}'; use one of: ${MIM_PLUGIN_GROUPS}")
+    endif()
 
     set(PLUGIN_MIM      ${CMAKE_CURRENT_LIST_DIR}/${PLUGIN}.mim)
     set(OUT_PLUGIN_MIM  ${MIM_PLUGIN_DIR}/${PLUGIN}.mim)
@@ -180,17 +192,15 @@ function(add_mim_plugin)
     list(APPEND MIM_PLUGIN_LIST "${PLUGIN}")
     if(PARSED_BOOTSTRAP)
         list(APPEND MIM_BOOTSTRAP_PLUGIN_LIST "${PLUGIN}")
-        string(APPEND MIM_BOOTSTRAP_LAYOUT "<tab type=\"user\" url=\"@ref ${PLUGIN}\" title=\"${PLUGIN}\"/>")
     else()
         list(APPEND MIM_PUBLIC_PLUGIN_LIST "${PLUGIN}")
-        string(APPEND MIM_PLUGIN_LAYOUT "<tab type=\"user\" url=\"@ref ${PLUGIN}\" title=\"${PLUGIN}\"/>")
     endif()
 
     set(MIM_PLUGIN_LIST           "${MIM_PLUGIN_LIST}"           CACHE INTERNAL "MIM_PLUGIN_LIST")
     set(MIM_PUBLIC_PLUGIN_LIST    "${MIM_PUBLIC_PLUGIN_LIST}"    CACHE INTERNAL "MIM_PUBLIC_PLUGIN_LIST")
     set(MIM_BOOTSTRAP_PLUGIN_LIST "${MIM_BOOTSTRAP_PLUGIN_LIST}" CACHE INTERNAL "MIM_BOOTSTRAP_PLUGIN_LIST")
-    set(MIM_PLUGIN_LAYOUT         "${MIM_PLUGIN_LAYOUT}"         CACHE INTERNAL "MIM_PLUGIN_LAYOUT")
-    set(MIM_BOOTSTRAP_LAYOUT      "${MIM_BOOTSTRAP_LAYOUT}"      CACHE INTERNAL "MIM_BOOTSTRAP_LAYOUT")
+    set(MIM_PLUGIN_GROUP_${PLUGIN} "${PARSED_GROUP}"             CACHE INTERNAL "MIM_PLUGIN_GROUP_${PLUGIN}")
+    set(MIM_PLUGIN_MIM_${PLUGIN}   "${PLUGIN_MIM}"               CACHE INTERNAL "MIM_PLUGIN_MIM_${PLUGIN}")
 
     if(MIM_STATIC_PLUGINS)
         add_library(mim_${PLUGIN} STATIC)

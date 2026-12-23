@@ -4,6 +4,8 @@
 ///
 /// [TOC]
 ///
+/// Memory: pointers, loads, stores, and allocations, sequenced by the effect token `mem.M`.
+///
 /// ## Dependencies
 ///
 import compile
