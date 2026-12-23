@@ -18,7 +18,6 @@
             <tab type="user" url="@ref glossary" title="Glossary"/>
         </tab>
         <tab type="usergroup" title="Extending MimIR">
-            <tab type="user" url="@ref plugin_tutorial" title="Your First Plugin"/>
             <tab type="user" url="@ref plugins" title="Writing Plugins"/>
             <tab type="user" url="@ref dev" title="Developer Guide"/>
             <tab type="user" url="@ref rewriting" title="Rewriting"/>

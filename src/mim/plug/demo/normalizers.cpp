@@ -1,12 +1,25 @@
+#include <algorithm>
+
 #include <mim/world.h>
 
 #include "mim/plug/demo/demo.h"
 
 namespace mim::plug::demo {
 
-const Def* normalize_const(const Def* type, const Def*, const Def* arg) {
+template<minmax id>
+const Def* normalize_minmax(const Def* type, const Def* callee, const Def* arg) {
     auto& world = type->world();
-    return world.lit(world.type_idx(arg), 42);
+    auto [a, b] = arg->projs<2>();
+
+    if (a == b) return a;
+    if (Def::commute(a, b)) std::swap(a, b);
+
+    if (auto lb = Lit::isa(b)) {
+        if (auto la = Lit::isa(a)) return world.lit_nat(id == minmax::min ? std::min(*la, *lb) : std::max(*la, *lb));
+        if (*lb == 0) return id == minmax::min ? b : a;
+    }
+
+    return world.raw_app(type, callee, {a, b});
 }
 
 MIM_demo_NORMALIZER_IMPL

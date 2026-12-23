@@ -5,10 +5,10 @@
 plugin core;
 plugin "mim/demo";
 
-extern lam f(): I32 = demo.const_idx i32;
+extern lam f(): Nat = demo.minmax.max (23, 42);
 
-// CHECK: extern lam f (): I32 =
-// CHECK-NEXT: 42I32;
+// CHECK: extern lam f (): Nat =
+// CHECK-NEXT: 42;
 
 // AST: plugin core;
 // AST-NEXT: plugin "mim/demo";

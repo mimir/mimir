@@ -158,7 +158,6 @@ set(DOXY_EXTRA_FILES
     langref.md
     python.md
     plugins.md
-    plugin-tutorial.md
     rewriting.md
     phases.md
     backend.md

@@ -99,8 +99,8 @@ Since a plugin only announces them once it is loaded, `mim -p <plugin> --help` l
 
 <div class="section_buttons">
 
-| Previous                  |                                   Next |
-| :------------------------ | -------------------------------------: |
-| [Tutorial](@ref tutorial) | [Mim Language Reference](@ref langref) |
+| Previous                               |                           Next |
+| :------------------------------------- | -----------------------------: |
+| [Mim Language Reference](@ref langref) | [Python Bindings](@ref python) |
 
 </div>

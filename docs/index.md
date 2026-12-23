@@ -97,14 +97,14 @@ See the [presets](@ref presets) and the full [build options](@ref building) in t
 ### 🧩 Plugins
 
 Declare new types, operations, and normalizers in a single `.mim` file.
-For example, the [`demo`](@ref demo) plugin declares one axiom and wires it to a C++ normalizer:
+For example, the [`demo`](@ref demo) plugin declares `min` and `max` on natural numbers and wires both to one C++ normalizer:
 
 ```mim
-/// the 42 constant, folded by the `normalize_const` C++ normalizer
-axm demo.const_idx: [n: Nat] → Idx n, normalize_const;
+/// The smaller (`min`) or larger (`max`) of two natural numbers.
+axm demo.minmax.(min, max): [Nat, Nat] → Nat, normalize_minmax;
 ```
 
-The matching shared library implements `normalize_const` and any lowering or [phases](@ref phases); C++ does the heavy lifting of optimization, lowering, and code generation.
+The matching shared library implements `normalize_minmax` and any lowering or [phases](@ref phases); C++ does the heavy lifting of optimization, lowering, and code generation.
 
 Explore the [Plugin Registry](https://mimir.github.io/plugins) to discover and share community-developed plugins.
 
@@ -171,8 +171,7 @@ Instruction-selection rules are written in Mim and solved with [PBQP](@ref backe
 
 ### Extending MimIR
 
-- 🌱 [Your First Plugin](@ref plugin_tutorial) — a `min`/`max` plugin with a normalizer and a test, step by step.
-- 🧩 [Writing Plugins](@ref plugins) — create, build, and publish a plugin, in-tree or out-of-tree.
+- 🧩 [Writing Plugins](@ref plugins) — a plugin with a normalizer and a test, step by step, then everything else about plugins.
 - 🛠️ [Developer Guide](@ref dev) — the C++ API: immutables vs. mutables, matching IR, and traversals.
 - 🔁 [Rewriting](@ref rewriting) — rebuilding a graph into a new `World` while preserving sharing.
 - ⚙️ [Phases](@ref phases) — `Phase`, `Analysis`, `RWPhase`, and `PhaseMan`, with SCCP as a worked example.

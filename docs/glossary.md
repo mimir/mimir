@@ -158,3 +158,11 @@ See mim::World.
 
 Rebuilding a Def with every solved [Hole](#gloss_hole) replaced by its solution.
 See mim::Def::zonk.
+
+<div class="section_buttons">
+
+| Previous                       |                            Next |
+| :----------------------------- | ------------------------------: |
+| [Python Bindings](@ref python) | [Writing Plugins](@ref plugins) |
+
+</div>

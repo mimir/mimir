@@ -191,8 +191,8 @@ It builds MimIR through overloaded operators, runs optimization, emits LLVM IR, 
 
 <div class="section_buttons">
 
-| Previous                        |                          Next |
-| :------------------------------ | ----------------------------: |
-| [Native Backends](@ref backend) | [Playground](@ref playground) |
+| Previous                               |                      Next |
+| :------------------------------------- | ------------------------: |
+| [Mim Command-Line Reference](@ref cli) | [Glossary](@ref glossary) |
 
 </div>

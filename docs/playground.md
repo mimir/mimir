@@ -147,8 +147,8 @@ Both workflows push to the same repository from their own concurrency group and 
 
 <div class="section_buttons">
 
-| Previous                       |
-| :----------------------------- |
-| [Python Bindings](@ref python) |
+| Previous                                 |
+| :--------------------------------------- |
+| [Contributing \& Debugging](@ref coding) |
 
 </div>

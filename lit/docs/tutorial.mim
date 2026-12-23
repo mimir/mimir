@@ -335,8 +335,8 @@ extern let pick_i32 = pick_fun I32; // exports an instance of a polymorphic func
 ///
 /// <div class="section_buttons">
 ///
-/// | Previous                      |                               Next |
-/// | :---------------------------- | ---------------------------------: |
-/// | [A Tour of MimIR](@ref mimir) | [Command-Line Reference](@ref cli) |
+/// | Previous                      |                                   Next |
+/// | :---------------------------- | -------------------------------------: |
+/// | [A Tour of MimIR](@ref mimir) | [Mim Language Reference](@ref langref) |
 ///
 /// </div>

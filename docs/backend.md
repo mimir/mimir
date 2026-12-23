@@ -579,8 +579,8 @@ Vectors, aggregates, `math.is_finite`, more than six (x86) or eight (AArch64) ca
 
 <div class="section_buttons">
 
-| Previous              |                           Next |
-| :-------------------- | -----------------------------: |
-| [Phases](@ref phases) | [Python Bindings](@ref python) |
+| Previous              |                                     Next |
+| :-------------------- | ---------------------------------------: |
+| [Phases](@ref phases) | [Contributing \& Debugging](@ref coding) |
 
 </div>
