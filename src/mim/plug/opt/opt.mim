@@ -109,7 +109,14 @@ extern lam _default_compile (): compile.Phase =
         compile.named "gpu.check_addr_spaces_repl",
 
         // llvm
-        compile.named "ll.emit",
+        compile.cond "ll" (
+            compile.fork (
+                compile.phases ff (
+                    compile.named "ll.abi",
+                    compile.named "ll.emit",
+                )
+            )
+        ),
         compile.named "nvptx.emit",
 
         let native_prologue =

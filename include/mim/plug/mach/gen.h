@@ -224,8 +224,7 @@ private:
     std::string_view isel_;
     plugin_t isel_id_;
     Annexes annexes_;
-    std::vector<Facts> facts_; ///< Sorted by base.
-    std::vector<Fixed> fixed_;
+    std::vector<Facts> facts_;      ///< Sorted by base.
     fe::Vector<OpcodeRow> opcodes_; ///< Sorted by base.
     std::vector<ImmOp> imm_ops_;
     std::array<std::array<std::string, 4>, 3> copies_;

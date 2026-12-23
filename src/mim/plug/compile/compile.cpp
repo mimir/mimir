@@ -53,6 +53,28 @@ private:
     std::unique_ptr<Phase> resolved_;
 };
 
+/// Phase hook for `compile.fork`.
+class Fork : public Phase {
+public:
+    using Phase::Phase;
+
+    void apply(const App* app) final { phase_ = Phase::create(driver().phases(), app->arg()); }
+    void apply(Phase& other) final {
+        if (auto& phase = static_cast<Fork&>(other).phase_) phase_ = phase->recreate();
+    }
+
+    void start() final {
+        if (!phase_) return;
+        auto copy = Cleanup(world(), "fork");
+        copy.run(); // world() is the copy now, and `copy` keeps the original
+        phase_->run();
+        swap(world(), copy.new_world());
+    }
+
+private:
+    std::unique_ptr<Phase> phase_;
+};
+
 static void reg_phases(Flags2Phases& phases) {
     // clang-format off
     fe::assert_emplace(phases, Annex::base<compile::null>(), [](World&) { return std::unique_ptr<Phase>{}; });
@@ -61,6 +83,7 @@ static void reg_phases(Flags2Phases& phases) {
     Phase::hook<compile::cleanup,            Cleanup          >(phases);
     Phase::hook<compile::dispatch_normalize, DispatchNormalize>(phases);
     Phase::hook<compile::eta_conv,           EtaConv          >(phases);
+    Phase::hook<compile::fork,               Fork             >(phases);
     Phase::hook<compile::lam_spec,           LamSpec          >(phases);
     Phase::hook<compile::named,              Named            >(phases);
     Phase::hook<compile::nom_erasure,        NomErasure       >(phases);

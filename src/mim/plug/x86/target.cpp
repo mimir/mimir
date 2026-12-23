@@ -78,7 +78,8 @@ mach::Constraint Target::constraint(const App* insn) const {
     if (Axm::isa<mach::sched>(insn) || !is_mem_form(insn)) return res;
     auto f             = op(insn);
     res.clobbers_flags = !keeps_flags(f);
-    res.tied           = mem_tied(insn, untied(f) ? std::nullopt : tied(f));
+    auto t             = tied(f);
+    res.tied           = mem_tied(insn, t && !untied(f) ? t : std::nullopt);
     return res;
 }
 

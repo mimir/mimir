@@ -19,6 +19,7 @@
 #include <mim/schedule.h>
 
 #include <mim/plug/clos/clos.h>
+#include <mim/plug/core/core.h>
 #include <mim/plug/math/math.h>
 #include <mim/plug/mem/mem.h>
 #include <mim/plug/vec/vec.h>
@@ -239,6 +240,42 @@ protected:
 
     std::string id(const Def*, bool force_bb = false) const;
 
+    /// Is @p lam an LLVM function and not a basic block of root()?
+    /// Without a return continuation, that is a closed continuation outside of root() or root() itself.
+    bool is_fun(Lam* lam) const {
+        if (!Pi::isa_cn(lam->type())) return false;
+        return lam->ret_pi() || lam == root() || (lam->is_closed() && !lam2bb_.contains(lam));
+    }
+    /// @p def as a basic block of root().
+    Lam* isa_bb(const Def* def) const {
+        auto lam = def->isa_mut<Lam>();
+        return lam && !is_fun(lam) ? lam : nullptr;
+    }
+    /// Drops the return continuation - if any - from the @p defs that belong to the domain of @p pi.
+    static fe::View<const Def*> params(const Pi* pi, const DefVec& defs) {
+        return defs.view().rsubspan(pi->ret_pi() ? 1 : 0);
+    }
+
+    /// The `T` of an `ll.ByRef T` that a continuation of type @p pi takes as its only value besides memory, or
+    /// `nullptr`.
+    static const Def* isa_sret(const Pi* pi) {
+        for (auto dom : pi->doms())
+            if (auto ref = Axm::isa<ByRef>(dom)) return ref->arg();
+        return nullptr;
+    }
+    /// The LLVM parameter that passes a value of @p type.
+    std::string convert_param(const Def* type) {
+        auto t = convert(type);
+        if (Axm::isa<ByVal>(type)) return std::format("{}* byval({}) align 8", t, t);
+        return Axm::isa<ByRef>(type) ? t + "*" : t;
+    }
+    /// The LLVM parameter for the hidden pointer to a result of @p type.
+    std::string convert_sret(const Def* type) {
+        auto t = convert(type, false);
+        auto a = Lit::expect<u64>(core::op(core::trait::align, type), "a statically-aligned aggregate");
+        return std::format("{}* sret({}) align {}", t, t, a);
+    }
+
     /// Converts @p type to its LLVM representation as a value (@p simd) or in memory (`!simd`).
     /// Only values use LLVM vectors; memory keeps the plain array layout C expects.
     virtual std::string convert(const Def* type, bool simd = true) {
@@ -253,14 +290,14 @@ protected:
     /// Whether @p type's value representation contains an LLVM vector and hence differs from its memory one.
     bool has_vec(const Def* type) const;
 
-    /// Registers @p arg as an incoming phi value for @p phi in @p callee, coming from predecessor @p pred.
-    void emit_phi(Lam* callee, const Def* phi, std::string arg, Lam* pred) {
+    /// Registers @p arg as an incoming phi value for @p phi in @p callee, coming from the block @p pred.
+    void emit_phi(Lam* callee, const Def* phi, std::string arg, std::string_view pred) {
         // Inserting here would invalidate the `BB&` our caller holds.
         auto i = lam2bb_.find(callee);
         if (i == lam2bb_.end())
             callee->blame(MIM_LL_BE "`{}` jumps to `{}`, which is not a basic block of `{}`", pred, callee, root())
                 .bail();
-        i->second.phis[phi].emplace_back(std::move(arg), id(pred, true));
+        i->second.phis[phi].emplace_back(std::move(arg), pred);
         locals_[phi] = id(phi);
     }
 
@@ -271,7 +308,7 @@ protected:
             if (auto arg = emit_unsafe(app->arg(n, i)); !arg.empty()) {
                 auto phi = callee->var(n, i);
                 if (Axm::isa<mem::M>(phi->type())) continue;
-                emit_phi(callee, phi, std::move(arg), pred);
+                emit_phi(callee, phi, std::move(arg), id(pred, true));
             }
     }
 
@@ -320,6 +357,9 @@ private:
     void emit_epilogue_impl(Lam*);
     std::string emit_bb_impl(BB&, const Def*);
 
+    /// Calls @p callee with the arguments of @p app at the end of the block @p label and goes on at its continuation.
+    void emit_call(BB&, std::string_view label, const Def* callee, const App* app);
+
     // Case groups of emit_bb_impl, split so one recursion level only pays the frame of the group it hits.
     MIM_NOINLINE std::string emit_lit(const Def*);
     MIM_NOINLINE std::string emit_tuple(BB&, std::string_view name, const Def* tuple);
@@ -340,14 +380,9 @@ private:
     MIM_NOINLINE std::optional<std::string> emit_math(BB&, std::string_view name, const Def*);
     MIM_NOINLINE std::optional<std::string> emit_vec(BB&, std::string_view name, const Def*);
 
-    /// The core.sat @p id, signed if @p sign, of @p a and @p b of the (vector) type @p t.
-    std::string emit_sat(BB&,
-                         std::string_view name,
-                         core::sat id,
-                         bool sign,
-                         std::string_view t,
-                         std::string_view a,
-                         std::string_view b);
+    /// The operation @p f of the @p n operands @p arg, scalars or LLVM vectors, with a result of type @p dst.
+    MIM_NOINLINE std::string
+    emit_elementwise(BB&, std::string_view name, const Def* f, const Def* arg, size_t n, const Def* dst);
     /// An `extractelement`/`insertelement` lane index; LLVM wants a plain `i32`, not the `Idx` carrier.
     std::string emit_simd_index(BB&, std::string_view name, const Def* index);
     /// Converts the value @p v of @p type into its value (@p simd) or memory (`!simd`) representation.
@@ -429,9 +464,9 @@ inline const Def* Emitter::find_common_simd_src(const App* app) const {
 
 inline std::string Emitter::id(const Def* def, bool force_bb /*= false*/) const {
     if (auto lam = def->isa_mut<Lam>(); lam && !force_bb) {
-        if (lam->type()->ret_pi()) {
-            if (lam->is_external() || !lam->is_set())
-                return std::string("@") + lam->sym().str(); // TODO or use is_internal or sth like that?
+        if (is_fun(lam)) {
+            if (lam->is_external() || !lam->is_set()) // TODO or use is_internal or sth like that?
+                return std::string("@") + lam->sym().str();
             return std::string("@") + lam->unique_name();
         }
     }
@@ -440,6 +475,7 @@ inline std::string Emitter::id(const Def* def, bool force_bb /*= false*/) const 
 }
 
 inline std::string Emitter::convert_ret_pi(const Pi* pi) {
+    if (!pi) return "void";
     auto dom = mem::strip_mem_ty(pi->dom());
     if (dom == world().sigma()) return "void";
     return convert(dom);
@@ -504,8 +540,7 @@ inline void Emitter::visit(const Nest& nest) {
         lam2bb_.try_emplace(lam, BB());
     auto old_size = lam2bb_.size();
 
-    if (!root()->ret_var())
-        root()->blame(MIM_LL_BE "top-level function is not a continuation with a return continuation").bail();
+    if (!Lam::isa_cn(root())) root()->blame(MIM_LL_BE "top-level function is not a continuation").bail();
 
     prepare();
 
@@ -550,12 +585,15 @@ inline bool Emitter::load_rt_module(std::string_view filename) {
 
 inline void Emitter::emit_imported(Lam* lam) {
     // TODO merge with declare method
-    std::print(func_decls_, "declare {} {}(", convert_ret_pi(lam->type()->ret_pi()), id(lam));
+    auto ret  = lam->ret_pi();
+    auto sret = ret ? isa_sret(ret) : nullptr;
+    std::print(func_decls_, "declare {} {}({}", sret ? "void" : convert_ret_pi(ret), id(lam),
+               sret ? convert_sret(sret) : "");
 
     auto doms = lam->doms();
-    for (auto sep = ""; auto dom : doms.view().rsubspan(1)) {
+    for (auto sep = sret ? ", " : ""; auto dom : params(lam->type(), doms)) {
         if (Axm::isa<mem::M>(dom)) continue;
-        std::print(func_decls_, "{}{}", sep, convert(dom));
+        std::print(func_decls_, "{}{}", sep, convert_param(dom));
         sep = ", ";
     }
 
@@ -564,16 +602,23 @@ inline void Emitter::emit_imported(Lam* lam) {
 
 inline std::string Emitter::prepare() {
     auto internal = root()->is_external() ? "" : "internal ";
-    auto ret_t    = convert_ret_pi(root()->type()->ret_pi());
-    std::print(func_impls_, "define {}{} {}(", internal, ret_t, id(root()));
+    auto ret      = root()->ret_pi();
+    auto sret     = ret ? isa_sret(ret) : nullptr;
+    std::print(func_impls_, "define {}{} {}({}", internal, sret ? "void" : convert_ret_pi(ret), id(root()),
+               sret ? convert_sret(sret) + " %sret" : "");
 
     auto vars = root()->vars();
-    for (auto sep = ""; auto var : vars.view().rsubspan(1)) {
+    for (auto sep = sret ? ", " : ""; auto var : params(root()->type(), vars)) {
         if (Axm::isa<mem::M>(var->type())) continue;
         if (auto sigma = var->type()->isa<Sigma>(); sigma && sigma->num_ops() == 0) continue;
         auto name    = id(var);
         locals_[var] = name;
-        std::print(func_impls_, "{}{} {}", sep, convert(var->type()), name);
+        if (Axm::isa<ByVal>(var->type()) || Axm::isa<ByRef>(var->type())) {
+            auto t = convert(var->type());
+            lam2bb_[root()].assign(name, "load {}, {}* {}.ptr", t, t, name);
+            name += ".ptr";
+        }
+        std::print(func_impls_, "{}{} {}", sep, convert_param(var->type()), name);
         sep = ", ";
     }
 

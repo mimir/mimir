@@ -40,7 +40,7 @@ bool Abi::is_c(const Def* def) {
     if (auto ex = def->isa<Extract>()) def = ex->tuple();
     if (auto var = def->isa<Var>()) def = var->binder();
     auto lam = def->isa_mut<Lam>();
-    return lam && (lam->is_external() || !lam->is_set());
+    return lam && Target::is_c(lam);
 }
 
 bool Abi::splits(const Def* type) const {
@@ -110,7 +110,7 @@ std::vector<Abi::Pass> Abi::plan(Defs types, bool ret, const Def* at) {
 }
 
 const std::vector<Abi::Pass>* Abi::plan(Lam* lam) {
-    if (!lam->is_external() && lam->is_set()) return nullptr;
+    if (!Target::is_c(lam)) return nullptr;
     if (auto i = plans_.find(lam); i != plans_.end()) return i->second.get();
     auto res = std::unique_ptr<std::vector<Pass>>();
     if (auto pi = Pi::isa_cn(rewrite(lam->type()))) {
@@ -304,9 +304,7 @@ const Def* Abi::rewrite_mut_Lam(Lam* old) {
                 auto ret                           = fun->var(n, v++);
                 rets_[old->var(passes->size(), i)] = {ret, &p, sret};
                 auto rw                            = w.mut_con(Pi::isa_cn(p.type)->dom());
-                auto k                             = rw->num_vars();
-                auto xs                            = DefVec(k, [&](size_t j) { return rw->var(k, j); });
-                vals.emplace_back(rw->set(false, w.app(ret, w.tuple(ret_args(p, xs, sret)))));
+                vals.emplace_back(rw->set(false, w.app(ret, w.tuple(ret_args(p, rw->vars(), sret)))));
                 break;
             }
             default: std::unreachable();
@@ -321,7 +319,7 @@ const Def* Abi::rewrite_imm_App(const App* app) {
     if (auto r = fe::lookup(rets_, app->callee())) {
         auto& w  = new_world();
         auto n   = r->pass->ret.size();
-        auto old = DefVec(n, [&](size_t i) { return rewrite(app->arg()->proj(n, i)); });
+        auto old = rewrite(app->args(n));
         return w.app(r->ret, w.tuple(ret_args(*r->pass, old, r->sret)));
     }
 
@@ -332,7 +330,7 @@ const Def* Abi::rewrite_imm_App(const App* app) {
         auto cn = Pi::isa_cn(app->callee_type());
         if (!cn || is_c(app->callee())) return RWPhase::rewrite_imm_App(app);
         auto n    = cn->num_doms();
-        auto args = DefVec(n, [&](size_t i) { return rewrite(app->arg()->proj(n, i)); });
+        auto args = rewrite(app->args(n));
         auto flat = flatten_vals(args);
         if (std::ranges::equal(flat, args)) return RWPhase::rewrite_imm_App(app);
         return w.app(rewrite(app->callee()), w.tuple(flat));
@@ -340,7 +338,7 @@ const Def* Abi::rewrite_imm_App(const App* app) {
 
     auto callee = rewrite(lam);
     auto n      = passes->size();
-    auto old    = DefVec(n, [&](size_t i) { return rewrite(app->arg()->proj(n, i)); });
+    auto old    = rewrite(app->args(n));
     auto m      = static_cast<const Def*>(nullptr);
     for (auto a : old)
         if (is_mem(a->type())) m = a;

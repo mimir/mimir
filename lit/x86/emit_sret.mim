@@ -2,6 +2,9 @@
 // RUN: %mim %s -p x86 -X x86:o=%t.s
 // RUN: clang %t.s %S/emit_sret_aux.c -o %t
 // RUN: %t
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll %S/emit_sret_aux.c -o %t.ll.exe
+// RUN: %t.ll.exe
 
 plugin core;
 plugin mem;

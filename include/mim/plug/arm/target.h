@@ -28,7 +28,7 @@ public:
     /// A float or vector literal that takes a load or a move through `x17`, unlike zeros, ones, and `fmov`'s
     /// immediates.
     bool holds(const Def* lit) const final {
-        if (!mach::is_lit(lit) || cls(lit) != Vec || mach::is_idiom(lit)) return false;
+        if (!mach::Target::holds(lit)) return false;
         auto bits = Lit::isa<u64>(lit);
         return !bits || !is_fimm8(*bits, mach::width(lit->type()));
     }

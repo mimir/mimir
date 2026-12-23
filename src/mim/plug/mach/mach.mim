@@ -360,6 +360,7 @@ pub mod facts
     anx let vopcodes         = ();
     anx let copies           = ();
     anx let sized_by_op      = ();
+    anx let order            = ();
     anx let unary            = ();
     anx let num_regs         = ();
     anx let reserved         = ();

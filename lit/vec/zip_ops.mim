@@ -1,0 +1,63 @@
+// Every operation zipped over vectors yields what it yields per lane, with or without a vector instruction for it.
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: %FileCheck %s < %t.ll
+// RUN: clang -Wno-override-module %t.ll %if !system-win32 %{ -lm %} -o %t.exe
+// RUN: %t.exe ; test $? -eq 0
+// RUN: %t.exe a b c d e f ; test $? -eq 0
+
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+let F = math.F64;
+
+lam all {n: Nat} (eq: «n; Bool»): Bool = vec.fold.l (lm (p q: Bool): Bool = core.bit2.and 0 (p, q)) (tt, eq);
+
+/// Does the zipped `f` agree with `f` in each of the four lanes?
+lam int2 (f: [I8, I8] → I8) (a b: «4; I8»): Bool =
+    all (‹i: 4; core.icmp.e ((vec.zip f (a, b))#i, f (a#i, b#i))›);
+lam int1 (f: I8 → I8) (a: «4; I8»): Bool = all (‹i: 4; core.icmp.e ((vec.zip f a)#i, f (a#i))›);
+lam flt1 (f: F → F) (a: «4; F»): Bool = all (‹i: 4; math.cmp.e 0 ((vec.zip f a)#i, f (a#i))›);
+/// Three lanes make no LLVM vector.
+lam flt3 (f: [F, F] → F) (a b: «3; F»): Bool = all (‹i: 3; math.cmp.e 0 ((vec.zip f (a, b))#i, f (a#i, b#i))›);
+
+lam count {n: Nat} (oks: «n; Bool»): I32 =
+    vec.fold.l (lm (s: I32, ok: Bool): I32 = core.wrap.add 0 (s, core.select (ok, 0I32, 1I32))) (0I32, oks);
+
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let x = core.conv.u 0 i8 argc;
+    let a = (x, core.wrap.mul 0 (x, 77I8), core.wrap.sub 0 (3I8, x), 128I8);
+    let b = (core.wrap.add 0 (x, 5I8), 255I8, core.wrap.sub 0 (x, 1I8), x);
+    let y = math.conv.u2f math.f64 argc;
+    let u = (y, 0.5:F, math.arith.div 0 (1.0:F, y), 2.25:F);
+    let i = count (
+        int2 (core.bit2.nand 0) (a, b),
+        int2 (core.bit2.nor 0) (a, b),
+        int2 (core.bit2.nxor 0) (a, b),
+        int2 (core.bit2.iff 0) (a, b),
+        int2 (core.bit2.niff 0) (a, b),
+        int2 (core.bit2.ciff 0) (a, b),
+        int2 (core.bit2.nciff 0) (a, b),
+        int2 core.divnz.udiv (a, b),
+        int2 core.divnz.urem (a, b),
+        int2 (lm (p q: I8): I8 = core.wrap.add 0 (core.wrap.mul 0 (p, p), q)) (a, b),
+        int1 (core.bit1.neg 0) a,
+        int1 (core.abs 0) a,
+    );
+    let f = count (
+        flt1 (math.tri.sin 0) u,
+        flt1 (math.tri.tan 0) u,
+        flt1 (math.exp.exp 0) u,
+        flt1 (math.exp.log 0) u,
+        flt1 (math.rt.cb 0) u,
+        flt1 (math.er.f 0) u,
+        flt1 (math.round.f 0) u,
+        flt3 (math.arith.mul 0) ((y, 2.0:F, 3.0:F), (4.0:F, y, y)),
+        flt3 (math.pow 0) ((y, 2.0:F, 3.0:F), (4.0:F, y, y)),
+    );
+    return (m, core.wrap.add 0 (i, f));
+
+// CHECK-DAG: call <4 x i8> @llvm.abs.v4i8(<4 x i8> {{.*}}, i1 0)
+// CHECK-DAG: call <4 x double> @llvm.exp.v4f64(
+// CHECK-DAG: call double @erf(

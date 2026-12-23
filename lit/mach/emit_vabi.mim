@@ -2,6 +2,10 @@
 // RUN: %if native %{ clang %t.s -o %t.native %}
 // RUN: %if native %{ %t.native ; test $? -eq 159 %}
 // RUN: %if native %{ %t.native 1 ; test $? -eq 246 %}
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 159
+// RUN: %t.ll.exe 1 ; test $? -eq 246
 plugin core;
 plugin mem;
 plugin math;

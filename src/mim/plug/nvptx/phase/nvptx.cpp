@@ -555,7 +555,7 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
         auto kernel   = emit(kernel_def);
         auto arg      = emit(arg_def);
         auto arg_type = convert(arg_def->type());
-        auto ret_lam  = emit(ret_lam_def);
+        auto ret_lam  = id(ret_lam_def);
 
         auto func_ptr = bb.assign(name + "_kernptr", "getelementptr inbounds [{} x ptr], [{} x ptr]* {}, i64 0, i64 {}",
                                   kernel_ids_.size(), kernel_ids_.size(), kernel_array_name_, kid);

@@ -289,12 +289,8 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
                 return target_.is_mem(a) ? m : rewrite(a);
             });
             auto new_app = w.app(rewrite(app->callee()), args);
-            if (target_.is_mem(new_app)) {
-                m = new_app;
-            } else {
-                m = new_app->proj(2, 0);
-                map(old_def, new_app);
-            }
+            m            = Target::next_mem(new_app);
+            if (m != new_app) map(old_def, new_app);
         } else if (auto fl = isa_flagged(app)) {
             auto setter = target_.flags_setter(rewrite(fl->callee()->as<App>()->arg()), false);
             if (!setter) app->blame("{} backend: no instruction sets the flags of `{}`", target_.name(), app).bail();

@@ -527,9 +527,7 @@ void Emitter::run(bool global) {
     auto moves = Moves();
     if (emit_.known().contains(fun_)) {
         emit_.params()[fun_]  = param_locs(target_, live, regs_);
-        emit_.results()[fun_] = emit_.own_results().contains(fun_) ? result_locs(target_, live, regs_)
-                              : fun_->ret_pi()                     ? res_locs(target_, fun_->ret_dom())
-                                                                   : ParamLocs();
+        emit_.results()[fun_] = conv_results(target_, live, regs_, emit_.own_results().contains(fun_));
     }
     locs_ = arg_locs(target_, fun_->var(), n, num_params(fun_), params(fun_));
     for (size_t i = 0; i != locs_.size(); ++i) {
@@ -668,22 +666,26 @@ bool Emitter::print_by_kinds(const Def* res, const Def* f, const Def* x) {
     if (kinds.size() - cc == 1 && ins.size() > 1 && has_vec_width(x->type())) ins = {x};
     if (operands(op->outs).size() != outs.size() || kinds.size() - cc != ins.size()) return false;
     for (size_t i = 0; i != ins.size(); ++i)
-        if (mach::lookup(tables.kinds, kinds[i].first).imm && !is_lit(ins[i])) return false;
-    assert(op->tied < 0 || outs.empty() || use_reg(ins[size_t(op->tied)]) == def_reg(outs.front())
-           || target_.untied(id));
+        if (mach::lookup(tables.kinds, kinds[fs->input(i)].first).imm && !is_lit(ins[i])) return false;
 
     auto list = fe::Vector<Operand>();
     for (auto out : outs)
         list.emplace_back(def_reg(out));
-    for (size_t i = 0, l = 0; i != ins.size(); ++i)
+    list.resize(outs.size() + ins.size());
+    for (size_t i = 0, l = 0; i != ins.size(); ++i) {
+        auto k    = fs->input(i);
+        auto kind = kinds[k].first;
+        auto& arg = list[outs.size() + k];
         if (!is_lit(ins[i]))
-            list.emplace_back(use_reg(ins[i]));
-        else if (mach::lookup(tables.kinds, kinds[i].first).imm)
-            list.emplace_back(imm(ins[i], kinds[i].first, key));
+            arg = use_reg(ins[i]);
+        else if (mach::lookup(tables.kinds, kind).imm)
+            arg = imm(ins[i], kind, key);
         else if (mem && i + 1 == ins.size())
-            list.emplace_back(*mem);
+            arg = *mem;
         else
-            list.emplace_back(lit_reg(ins[i], l++));
+            arg = lit_reg(ins[i], l++);
+        assert(op->tied != s64(k) || outs.empty() || use_reg(ins[i]) == def_reg(outs.front()) || target_.untied(id));
+    }
     if (cc) list.emplace_back(Imm{axm->sub()});
     print(twin(*op), list);
     return true;

@@ -25,11 +25,41 @@ import compile;
 ///
 axm emit: compile.Phase;
 ///
+/// ### abi
+///
+/// Lowers the structs and arrays that a C function takes or returns by value as the C ABI does (see mim::plug::ll::phase::Abi).
+/// The ABI is set via `-X ll:abi=sysv`/`aapcs64`/`win64`/`none`/`native` (default: the one of the machine `mim` runs on).
+/// It runs right before `emit`.
+///
+axm abi: compile.Phase;
+///
 /// ### drop_hints
 ///
 /// Drops the annotations `vec` and `novec`, which only `emit` reads, so that another backend sees the plain values.
 ///
 axm drop_hints: compile.Phase;
+///
+/// ## C Types
+///
+/// `abi` introduces these types of parameters and results, and `core.bitcast` converts to and from them.
+///
+/// ### Array
+///
+/// The LLVM array `[n x T]`, whereas a value of type `«n; T»` may be the vector `<n x T>`.
+///
+axm Array: [n: Nat, T: *] → *;
+///
+/// ### ByVal
+///
+/// A `T` that SysV passes on the stack: LLVM's `byval`.
+///
+axm ByVal: * → *;
+///
+/// ### ByRef
+///
+/// A `T` that is passed by a pointer to a copy or, as a result, returned through a pointer that the caller passes: LLVM's `sret`.
+///
+axm ByRef: * → *;
 ///
 /// ## Annotations
 ///

@@ -59,13 +59,12 @@ Lam* constrain_fun(const Liveness& live) {
 
     auto subst = Subst(live);
     auto& w    = subst.world();
-    auto map   = Def2Def();
     for (const auto& block : live.blocks()) {
         auto lam     = block.lam;
         auto new_lam = subst.renew(lam);
         auto n       = lam->num_vars();
         for (size_t i = 0; i != n; ++i)
-            map[lam->var(n, i)] = new_lam->var(n, i);
+            subst.set_version(lam->var(n, i), new_lam->var(n, i));
     }
     // A block comes after the block it is nested in, so a value is rebuilt before any block nested in its own.
     for (size_t b = 0; b != live.blocks().size(); ++b) {
@@ -73,19 +72,18 @@ Lam* constrain_fun(const Liveness& live) {
         auto lam          = block.lam;
         auto term         = lam->body()->as<App>();
         auto seg          = subst.fresh(lam);
-        auto m            = core::mem_var(seg);
+        subst.set_mem(core::mem_var(seg));
 
         for (size_t i = 0; i != block.insns.size(); ++i) {
             auto insn = block.insns[i];
             auto src  = all[b][i].untied ? all[b][i].untied : insn;
-            auto& at  = subst.at(map, m);
             auto ops  = t.operands(src);
             for (auto& op : ops)
-                op = at.rewrite(op);
+                op = subst.rewrite(op);
 
             if (const auto& cps = all[b][i].pre; !cps.empty()) {
-                auto dom  = DefVec{m->type()};
-                auto args = DefVec{m};
+                auto dom  = DefVec{subst.mem()->type()};
+                auto args = DefVec{subst.mem()};
                 for (auto [j, _] : cps) {
                     dom.emplace_back(ops[j]->type());
                     args.emplace_back(ops[j]);
@@ -95,22 +93,22 @@ Lam* constrain_fun(const Liveness& live) {
 
                 auto n = dom.size();
                 seg    = pre;
-                m      = pre->var(n, 0);
+                subst.set_mem(pre->var(n, 0));
                 for (size_t k = 0; auto [j, reg] : cps) {
                     auto x = pre->var(n, ++k)->set(ops[j]->sym());
                     ops[j] = reg ? t.in(Target::Gpr, *reg, x) : x;
                 }
             }
 
-            auto new_app = t.rebuild(src, m, ops);
-            map[insn]    = new_app;
-            m            = t.is_mem(new_app) ? new_app : new_app->proj(2, 0);
-            if (Axm::isa<sched>(insn)) map[Target::sched_res(insn)] = Target::sched_res(new_app);
+            auto new_app = t.rebuild(src, subst.mem(), ops);
+            subst.set_mem(Target::next_mem(new_app));
+            for (auto d : live.defs(insn))
+                if (auto new_d = Target::reroot(d, insn, new_app)) subst.set_version(d, new_d);
 
             // A fixed result leaves its register right away, so its own live range is short.
             if (const auto& post = all[b][i].post; !post.empty()) {
-                auto dom  = DefVec{m->type()};
-                auto args = DefVec{m};
+                auto dom  = DefVec{subst.mem()->type()};
+                auto args = DefVec{subst.mem()};
                 for (auto [j, reg] : post) {
                     auto v = Target::result(new_app, j);
                     dom.emplace_back(v->type());
@@ -121,12 +119,12 @@ Lam* constrain_fun(const Liveness& live) {
 
                 auto n = dom.size();
                 seg    = next;
-                m      = next->var(n, 0);
+                subst.set_mem(next->var(n, 0));
                 for (size_t k = 0; auto [j, _] : post)
-                    map[Target::result(insn, j)] = next->var(n, ++k);
+                    subst.set_version(Target::result(insn, j), next->var(n, ++k));
             }
         }
-        seg->set(w.lit_ff(), subst.at(map, m).rewrite_args(term));
+        seg->set(w.lit_ff(), subst.rebuild(term));
     }
     return subst.fun();
 }

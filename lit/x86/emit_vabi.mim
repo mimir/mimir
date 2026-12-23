@@ -4,6 +4,10 @@
 // RUN: clang %t.s -o %t
 // RUN: %t ; test $? -eq 193
 // RUN: %t 1 ; test $? -eq 0
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe ; test $? -eq 193
+// RUN: %t.ll.exe 1 ; test $? -eq 0
 plugin core;
 plugin mem;
 plugin math;

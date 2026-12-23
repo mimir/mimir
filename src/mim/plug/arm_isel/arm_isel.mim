@@ -79,6 +79,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// `vopcodes` names the opcodes of an instruction generic in the lane count per float format, or `(0, w)` for integer lanes of `w` bits, for one lane and for 128 bits; `vfcmp` has a form per predicate.
 /// `copies` names the copy of a register of class `Gpr`, `Vec`, and `Mask` (none) the same way.
 /// `sized_by_op` lists the instructions whose opcode takes the width and format of operand 0 rather than of the result.
+/// `order` lists the operands of an instruction in the order in which its opcodes take them, where it differs: `csel` selects its first operand if the condition holds, and `bic` clears the bits of its second one.
 /// `gen` puts the operands that may be an immediate under `reg_imm`, or `reg_mask` or `reg_sh` by the kind that `imm_kinds` gives, so the rules leave them bare and `imm_ops` lists none.
 /// `x16`/`x17`/`x18` are the scratch and platform registers, `x29`/`x30` the frame pointer and link register, and `d31` the scratch register of `emit`; AAPCS64 preserves only the low 64 bits of `v8`–`v15`.
 /// In every mode, `fminnm`/`fmaxnm` are libm's `fmin`/`fmax` and IEEE 754-2019 `minimumNumber`/`maximumNumber`, and `fmin`/`fmax` are IEEE 754-2019 `minimum`/`maximum`.
@@ -348,6 +349,7 @@ pub mod facts
         (arm.pfrombits, "rr32", (0, 16), ("", "DUPv8i16gpr+ADRP+LDRQui+CMTSTv8i16", "", "")));
     anx let copies = (("ORRXrs", "", "", ""), ("FMOVDr", "ORRv16i8", "", ""), ("", "", "", ""));
     anx let sized_by_op = (arm.vumov);
+    anx let order = ((arm.csel.eq, (2, 1)), (arm.fcsel.eq, (2, 1)), (arm.pandn, (1, 0)), (arm.fmadd, (1, 2, 0)), (arm.vins, (0, 2, 1)));
     anx let unary = ();
     anx let num_regs = (31, 32, 0, 1);
     anx let reserved = ((arm.reg.x16, arm.reg.x17, arm.reg.x18, arm.reg.x29, arm.reg.x30), arm.fpr.d31, (), ());

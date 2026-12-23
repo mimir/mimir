@@ -1,0 +1,55 @@
+// `ll.abi` lowers a C function in its calls from Mim, too, and wraps one that is used as a value.
+// RUN: %mim -p opt %s -p ll -X ll:abi=sysv -X ll:o=- | %FileCheck %s --check-prefixes=ALL,SYSV
+// RUN: %mim -p opt %s -p ll -X ll:abi=aapcs64 -X ll:o=- | %FileCheck %s --check-prefixes=ALL,AAPCS
+// RUN: %mim -p opt %s -p ll -X ll:abi=win64 -X ll:o=- | %FileCheck %s --check-prefixes=ALL,WIN
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.exe
+// RUN: %t.exe ; test $? -eq 65
+// RUN: %t.exe 1 2 ; test $? -eq 100
+
+plugin core;
+plugin mem;
+plugin math;
+
+use core.ops.u.w;
+
+let L3 = «3; I64»;
+let F2 = «2; math.F32»;
+
+/// The body has the ABI itself, also for its own recursive call.
+extern fun spin (m: mem.M 0, n: I32, p: L3): [mem.M 0, L3] =
+    let (a, b, c) = p;
+    con done (m: mem.M 0) = return (m, p);
+    con more (m: mem.M 0) = spin ((m, n - 1I32, (b, c, a + 1I64)), return);
+    (more, done)#(core.icmp.e (n, 0I32)) m;
+
+extern fun swap (m: mem.M 0, p: F2): [mem.M 0, F2] =
+    let (x, y) = p;
+    return (m, (y, x));
+
+let Fun = Fn [mem.M 0, F2] → [mem.M 0, F2];
+
+/// `swap` in memory is a value with Mim's convention.
+extern fun keep (m: mem.M 0, p: mem.Ptr0 Fun): mem.M 0 =
+    return (mem.store (m, p, swap));
+
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
+    let n = core.conv.u 0 i64 argc;
+    ret (m, p) = mem.slot (Fun, 0) $ m;
+    ret m = keep $ (m, p);
+    let (m, f) = mem.load (m, p);
+    let x = math.conv.u2f math.f32 argc;
+    ret (m, q) = f $ (m, (x, 2.0:math.F32));
+    ret (m, r) = spin $ (m, argc, (n, 10I64, 20I64));
+    let (u, v) = q;
+    let (a, b, c) = r;
+    let s = a + 2I64 * b + 3I64 * c;
+    return (m, core.conv.u 0 i32 (s + math.conv.f2u i64 (math.arith.add 0 (math.arith.mul 0 (u, 4.0:math.F32), v))));
+
+// SYSV-DAG: define double @swap(double %{{[^ ,]+}})
+// SYSV-DAG: define void @spin([3 x i64]* sret([3 x i64]) align 8 %sret, i32 %{{[^ ,]+}}, [3 x i64]* byval([3 x i64]) align 8 %{{[^ ,]+}})
+// SYSV-DAG: call void @spin([3 x i64]* sret([3 x i64]) align 8 %{{[^ ,]+}}, i32 %{{[^ ,]+}}, [3 x i64]* byval([3 x i64]) align 8 %{{[^ ,]+}})
+// AAPCS-DAG: define [2 x float] @swap([2 x float] %{{[^ ,]+}})
+// AAPCS-DAG: define void @spin([3 x i64]* sret([3 x i64]) align 8 %sret, i32 %{{[^ ,]+}}, [3 x i64]* %{{[^ ,]+}})
+// WIN-DAG: define i64 @swap(i64 %{{[^ ,]+}})
+// ALL-DAG: define internal <2 x float> @{{(eta_)?}}swap_{{[0-9]+}}(<2 x float> %{{[^ ,]+}})

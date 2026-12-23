@@ -90,6 +90,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// | `vopcodes`       | `(insn, f, pe, ops)` | the same for the lanes of format `pe` of an instruction generic in the lane count, or `(0, w)` for integer lanes of `w` bits |
 /// | `copies`         | `(gpr, vec, mask)` | `x86.emit` copies a register of class `Gpr`, `Vec`, or `Mask` as the LLVM opcode in `ops` |
 /// | `sized_by_op`    | `insn`           | its opcode takes the width and format of operand 0 rather than of its result |
+/// | `order`          | `(insn, (i, …))` | its opcodes take its operands `i, …` in this order rather than in its own |
 ///
 /// `ops` names the opcode for a register width of 8, 16, 32, and 64 bits, `""` for none, and `+` joins a sequence.
 /// In `vopcodes` and `copies`, `ops` names it for one lane and for 128, 256, and 512 bits; a copy of class `Gpr` or `Mask` takes the first.
@@ -102,7 +103,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// `ri64` is `mov` of an immediate that does not fit 32 bits.
 /// x86 has no 8-bit `imul` and `cmov`; the other 8- and 16-bit instructions that ignore the upper bits write 32, see `wide` in `x86.emit`.
 ///
-/// The tables below `sized_by_op` are about the backend as a whole.
+/// The tables below `order` are about the backend as a whole.
 /// Those with four entries have one per register class `Gpr`, `Vec`, `Mask`, and `Flags`, and a register is its hardware encoding.
 ///
 /// | Table            | Entries          | Meaning                                                               |
@@ -566,6 +567,7 @@ pub mod facts
         ("MOVAPSrr", "MOVAPSrr", "VMOVAPSYrr", "VMOVAPSZrr"),
         ("KMOVQkk",  "",         "",           ""));
     anx let sized_by_op = (x86.fcmp.o, x86.vlane0, x86.vextract, x86.iextract, x86.fextract, x86.kmovr, x86.kicmp, x86.kicmpu, x86.kcmp, x86.pcmpeq, x86.pcmpgt);
+    anx let order = ((x86.kunpck, (1, 0)), (x86.blendm, (2, 0, 1)), (x86.iblendm, (2, 0, 1)));
     anx let unary = x86.fsqrt;
     anx let num_regs = (16, 16, 8, 1);
     anx let reserved = (x86.reg.rsp, (), x86.kreg.k0, ());

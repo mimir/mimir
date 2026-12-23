@@ -1,4 +1,4 @@
-// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: %mim -p opt %s -p ll -X ll:abi=none -X ll:o=%t.ll
 // RUN: %FileCheck %s < %t.ll
 
 plugin core;

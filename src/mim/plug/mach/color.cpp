@@ -60,7 +60,7 @@ Lam* prune(const Target& target, Lam* fun, const Liveness& live) {
     auto dead = DefSet();
     for (bool todo = true; todo;) {
         todo = false;
-        for (const auto& block : live.blocks()) {
+        for (const auto& block : live.blocks() | std::views::reverse) {
             for (auto insn : block.insns | std::views::reverse) {
                 if (dead.contains(insn) || !target.is_removable(insn)) continue;
                 auto ds = live.defs(insn);
@@ -254,7 +254,7 @@ void Colorer::copies() {
         } else if (auto f = Lam::isa_mut_returning(callee)) {
             auto conv = fe::lookup(convs_, f);
             args(term->arg(), term->num_args(), term->num_args() - 1, conv, freq);
-            if (auto k = call_cont(live_, fun_, block)) {
+            if (auto k = call_cont(live_, block)) {
                 for (auto v : k->live_in)
                     if (auto cs = costs(v))
                         for (size_t r = 0; r != n_; ++r)
@@ -390,7 +390,7 @@ void Checker::run() {
                 if (regs_[a] == regs_[b])
                     fail(block.lam, std::format("`{}` and `{}` interfere but share a register", a, b));
             });
-        if (auto k = call_cont(live_, fun_, block))
+        if (auto k = call_cont(live_, block))
             for (auto v : k->live_in)
                 if (auto r = reg(v);
                     r && clobbered(target_, callee_conv(convs_, block), cls_, *r, target_.value_bits(v)))
@@ -420,7 +420,7 @@ void Checker::flags() {
                      std::format("`{}` lives across a clobber of the flags", live_.sorted(alive).front()));
             gen(block.uses[i]);
         }
-        if (auto k = call_cont(live_, fun_, block); k && clobbered(target_, callee_conv(convs_, block), cls_, 0))
+        if (auto k = call_cont(live_, block); k && clobbered(target_, callee_conv(convs_, block), cls_, 0))
             for (auto v : k->live_in)
                 if (is_value(v)) fail(block.lam, std::format("`{}` lives across a call that clobbers the flags", v));
     }
@@ -432,9 +432,7 @@ Conv convention(const Target& target,
                 const LamMap<Conv>& convs,
                 const DefMap<size_t>& regs,
                 bool own_results) {
-    auto results = own_results   ? result_locs(target, live, regs)
-                 : fun->ret_pi() ? res_locs(target, fun->ret_dom())
-                                 : ParamLocs();
+    auto results = conv_results(target, live, regs, own_results);
     auto res     = Conv{.params = param_locs(target, live, regs), .results = std::move(results), .clobbers = {}};
     auto& cl     = res.clobbers;
     auto classes = {Liveness::Gpr, Liveness::Vec};

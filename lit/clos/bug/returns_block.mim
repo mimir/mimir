@@ -8,7 +8,7 @@
 // In MimIR a `Cn` whose last parameter is `Cn [mem.M 0, Cn [mem.M 0]]` is not returning, so `make_exit` and its caller are converted as noreturn code.
 // TODO(clos): `make_exit` is not returning by `Pi::isa_returning`, so `absclos_elim` turns its `return` into a closure and `main`'s call into a jump.
 // The type of that closure, `Cn [mem.M 0, Cn [mem.M 0]]`, is itself returning, so the returned block stays a raw `Cn [mem.M 0]` although `make_exit` passes the closure `leave`.
-// `ll` fails with "`_N` jumps to `make_exit`, which is not a basic block of `main`".
+// `ll` calls such functions, so the program runs, but the dump does not show `leave` as a closure.
 
 plugin core;
 plugin mem;

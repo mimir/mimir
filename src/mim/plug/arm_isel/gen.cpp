@@ -37,20 +37,15 @@ std::optional<u32> Gen::cost(const App* insn, size_t arch, const DefSet&) const 
     auto on = [&](std::string_view form, const Def* type) {
         return opcode_cost(opcodes_or_bail(insn, base, form, width(type), format(base, type)), arch);
     };
-    auto of    = [&](std::string_view form, u64 w) { return opcode_cost(opcodes_or_bail(insn, base, form, w), arch); };
     auto res_t = value(insn->type());
-    auto res_w = width(res_t);
 
     if (base == Annex::Base<arm::trunc>) return 0;
-    if (base == Annex::Base<arm::sext>) return of(std::format("bf{}", res_w), width(insn->arg()->type()));
+    if (base == Annex::Base<arm::sext>) return on(std::format("bf{}", width(res_t)), insn->arg()->type());
     // An offset that `ldr`/`str` do not encode is one that `ldur`/`stur` do, which cost the same.
     auto x = [](const Def* addr) { return Axm::isa<mach::index>(addr) ? "x" : ""; };
-    if (base == Annex::Base<arm::load>) return of(std::format("rm{}", x(insn->arg(2, 1))), res_w);
-    if (base == Annex::Base<arm::store>)
-        return of(std::format("mr{}", x(insn->arg(3, 1))), width(insn->arg(3, 2)->type()));
-    if (base == Annex::Base<arm::fload> || base == Annex::Base<arm::vload>)
+    if (base == Annex::Base<arm::load> || base == Annex::Base<arm::fload> || base == Annex::Base<arm::vload>)
         return on(std::format("rm{}", x(insn->arg(2, 1))), res_t);
-    if (base == Annex::Base<arm::fstore> || base == Annex::Base<arm::vstore>)
+    if (base == Annex::Base<arm::store> || base == Annex::Base<arm::fstore> || base == Annex::Base<arm::vstore>)
         return on(std::format("mr{}", x(insn->arg(3, 1))), insn->arg(3, 2)->type());
     if (base == Annex::Base<arm::vfcmp>) return on(arm::vfcmp_form(insn->axm()->sub()), insn->arg(2, 0)->type());
     if (base == Annex::Base<arm::vicmp>) return on(arm::vicmp_form(insn->axm()->sub()), insn->arg(2, 0)->type());
