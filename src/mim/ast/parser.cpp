@@ -359,7 +359,7 @@ Ptr<Expr> Parser::parse_seq_or_single_expr() {
     auto delim_r = Tok::delim_l2r(delim_l);
     auto arities = fe::Vector<std::pair<Ptr<IdDecl>, Ptr<Expr>>>();
     auto _       = anchor(eat(delim_l), delim_r);
-    auto _       = fence(-1);
+    auto layout  = fence(-1);
     auto ctxt    = fe::Cite(is_pack ? "shape of a pack or a singleton term introduction"
                                     : "shape of an array or a singleton type formation");
 

@@ -85,7 +85,7 @@ private:
     void parse_list(fe::Cite ctxt, Tok::Tag delim_l, std::invocable auto f, Tok::Tag sep = Tok::Tag::T_comma) {
         auto delim_r = Tok::delim_l2r(delim_l);
         auto _       = anchor(expect(delim_l, ctxt), delim_r);
-        auto _       = fence(-1);
+        auto layout  = fence(-1);
         do {
             recover(ctxt);
             if (ahead().isa(delim_r)) break;
