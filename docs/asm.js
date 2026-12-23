@@ -31,5 +31,6 @@ class AsmCode extends Code {
     }
 }
 
+AsmCode.register("asm")
 AsmCode.register("x86")
 AsmCode.register("arm")

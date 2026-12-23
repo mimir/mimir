@@ -95,6 +95,7 @@ endforeach()
 
 set(EXCERPT_DIR "${CMAKE_CURRENT_BINARY_DIR}")
 add_doc_excerpt(sq-x86.s      sq      asm    -p x86 -X x86:o=${EXCERPT_DIR}/sq-x86.s)
+add_doc_excerpt(sq-arm.s      sq      asm    -p arm -X arm:o=${EXCERPT_DIR}/sq-arm.s)
 add_doc_excerpt(backend-x86.s backend asm    -p x86 -X x86:o=${EXCERPT_DIR}/backend-x86.s)
 add_doc_excerpt(backend-arm.s backend asm    -p arm -X arm:o=${EXCERPT_DIR}/backend-arm.s)
 add_doc_excerpt(backend-x86.mim backend extern -p x86 -X x86:o=${EXCERPT_DIR}/backend-x86.tmp.s -o ${EXCERPT_DIR}/backend-x86.mim)
@@ -180,6 +181,7 @@ set(DOXY_ASSETS
     "${CMAKE_CURRENT_SOURCE_DIR}/code.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/ebnf.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/llvm.js"
+    "${CMAKE_CURRENT_SOURCE_DIR}/asm.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/share-link.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/mim.js"
     "${PROJECT_SOURCE_DIR}/assets/logo-1280x640.png"

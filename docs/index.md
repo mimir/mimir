@@ -15,9 +15,13 @@
 \endhtmlonly
 \include "sq.mim"
 \htmlonly[block]
-<div class="hero-label"><b>The native x86 backend</b> emits, without LLVM (directives elided):</div>
+<div class="hero-label"><b>Native x86-64</b>, no LLVM involved:</div>
 \endhtmlonly
 \include "sq-x86.s"
+\htmlonly[block]
+<div class="hero-label"><b>Native AArch64</b>, likewise:</div>
+\endhtmlonly
+\include "sq-arm.s"
 \htmlonly[block]
 </div>
 <div>
@@ -31,7 +35,7 @@
 <div class="cards">
 <div class="card"><a href="mimir.html#mimir_dep"><b>🧮 Types are values</b><span>Polymorphism, type operators, and dependent types all come from one mechanism: the Calculus of Constructions.</span></a></div>
 <div class="card"><a href="dev.html#mut"><b>🌊 Sea of nodes</b><span>Hash-consing, normalization, type checking, and partial evaluation happen while the graph is built.</span></a></div>
-<div class="card"><a href="mimir.html#mimir_scopeless"><b>🪾 SSA without dominance</b><span>Free-variable nesting replaces the CFG and the dominator tree, even for higher-order code.</span></a></div>
+<div class="card"><a href="mimir.html#mimir_scopeless"><b>🪾 SSA without dominance</b><span>Free-variable nesting replaces the CFG and the dominator tree, even for higher-order code (PLDI'26).</span></a></div>
 <div class="card"><a href="plugins.html"><b>🧩 Plugins</b><span>New types, operations, normalizers, and phases come from one <code>.mim</code> file and a C++ library.</span></a></div>
 <div class="card"><a href="backend.html"><b>🔩 Backends in the IR</b><span>The x86 and ARM backends are plugins: every stage down to assembly is a phase on the same graph.</span></a></div>
 <div class="card"><a href="regex.html"><b>⚡ Fast</b><span>The regex plugin is the fastest engine in our POPL'25 evaluation.</span></a></div>
@@ -98,67 +102,6 @@ cmake --build --preset release --target install
 ```
 
 See the [presets](@ref presets) and the full [build options](@ref building) in the [Contributing & Debugging](@ref coding) guide.
-
-## 🔥 Key Innovations
-
-### 🧩 Plugins
-
-Declare new types, operations, and normalizers in a single `.mim` file.
-For example, the [`demo`](@ref demo) plugin declares `min` and `max` on natural numbers and wires both to one C++ normalizer:
-
-```mim
-/// The smaller (`min`) or larger (`max`) of two natural numbers.
-axm demo.minmax.(min, max): [Nat, Nat] → Nat, normalize_minmax;
-```
-
-The matching shared library implements `normalize_minmax` and any lowering or [phases](@ref phases); C++ does the heavy lifting of optimization, lowering, and code generation.
-
-Explore the [Plugin Registry](https://mimir.github.io/plugins) to discover and share community-developed plugins.
-
-### 🌊 Sea of Nodes
-
-MimIR uses a [sea-of-nodes-style](https://github.com/SeaOfNodes) program graph and extends it to the Calculus of Constructions with higher-order functions, polymorphism, and dependent types.
-MimIR hits the [**sweet spot**](@ref mut) between a fully mutable IR, which is easy to construct, and a fully immutable IR:
-
-- **Non-binder expressions are immutable**:
-
-  [Hash-consing](https://en.wikipedia.org/wiki/Hash_consing), normalization, type checking, and partial evaluation happen **automatically** during graph construction.
-
-- **Binders are mutable where needed**:
-
-  They support variables and recursion by “tying the knot” through in-place mutation.
-
-- **Terms and types share one graph**:
-
-  Terms, types, and type-level computations all live in the same program graph as ordinary expressions.
-
-### 🪾 SSA without Dominance
-
-Forget CFG dominance.
-MimIR uses free-variable nesting:
-
-- **Free variables** replace dominance; the **nesting tree** replaces the dominator tree
-- Free-variable queries “just work”:
-
-  ```cpp
-  if (expr->free_vars().contains(x))           // x free in expr
-  if (expr->free_vars().has_intersection(xyz)) // x, y, or z free in expr
-  ```
-
-  This is always correct.
-  MimIR maintains free-variable information **lazily**, **locally**, and **transparently**: results are computed on demand, memoized, and invalidated only where needed.
-  For realistic programs a query costs **O(n log n)** in the size of the subgraph, and **O(1)** once memoized (see the [PLDI'26 paper](https://doi.org/10.48550/arXiv.2604.09961)).
-
-- Data dependencies remain precise, even for higher-order code
-- Loop peeling and unrolling reduce to simple β-reduction
-- Mutual recursion and higher-order functions are handled naturally
-
-### 🔩 Native Backends in the IR
-
-MimIR has no separate machine IR.
-The [x86](@ref x86) and [ARM](@ref arm) backends are plugins like any other: machine instructions are axioms, and instruction selection, scheduling, register allocation, and SSA destruction are [phases](@ref phases) on the same `World`.
-So the type checker, the dumper, and lit tests work at every stage down to assembly.
-Instruction-selection rules are written in Mim and solved with [PBQP](@ref backend), and register allocation runs on SSA form until the emitter; see [Native Backends](@ref backend).
 
 ## 📚 Documentation {#index_docs}
 

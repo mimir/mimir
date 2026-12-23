@@ -212,6 +212,7 @@ MimIR exploits this by splitting the analysis at the mutable boundary:
 - [`mim::Def::free_vars`](@ref mim::Def::free_vars) gives the actual set of free [`Var`s](@ref mim::Var).
   It extends `local_vars()` by transitively resolving the `local_muts()`.
   Since mutables may be (mutually) recursive, this is a fixed-point iteration whose result is cached inside each mutable.
+  For realistic programs a query costs **O(n log n)** in the size of the subgraph, and **O(1)** once memoized; see the [PLDI'26 paper](https://doi.org/10.48550/arXiv.2604.09961).
 
 ```cpp
 Vars fvs  = def->free_vars(); // all Vars that still occur free in def
