@@ -80,7 +80,7 @@ std::vector<Abi::Pass> Abi::plan(Defs types, bool ret, const Def* at) {
         if (auto cn = Pi::isa_cn(t); cn && !ret) {
             p.ret = plan(cn->tdoms(), true, at);
             if (std::ranges::any_of(p.ret, [](const Pass& r) { return r.kind != Pass::Same; })) p.kind = Pass::Ret;
-        } else if (is_aggregate(t)) {
+        } else if (core::is_aggregate(t)) {
             if (auto pieces = target_.pieces(t)) {
                 p.kind   = Pass::Split;
                 p.pieces = std::move(*pieces);

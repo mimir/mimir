@@ -84,8 +84,8 @@ mach::Constraint Target::constraint(const App* insn) const {
 }
 
 std::optional<fe::Vector<mach::Target::Piece>> Target::pieces(const Def* type) const {
-    auto parts = fe::Vector<mach::Leaf>();
-    mach::leaves(type, 0, parts);
+    auto parts = fe::Vector<core::Leaf>();
+    core::leaves(type, 0, parts);
     return eightbytes(type, parts, true);
 }
 

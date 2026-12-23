@@ -61,6 +61,19 @@ TEST_CASE("World: dependent extract") {
     CHECK(a->proj(2, 1)->type() == a->proj(2, 0_u64)); // type_of(a#1_2) == a#0_1
 }
 
+TEST_CASE("World: ext of a dependent Arr") {
+    Driver driver;
+    World& w = driver.world();
+
+    auto n   = w.axm(w.type_nat());
+    auto arr = w.mut_arr(w.type()); // arr = «i: n; Idx (s#i)»
+    arr->set_shape(n);
+    arr->set_body(w.type_idx(w.extract(w.axm(w.arr(n, w.type_nat())), arr->var())));
+    auto top = w.top(arr);
+    CHECK(top->type() == arr);
+    CHECK(top->is_closed());
+}
+
 TEST_CASE("World: ext of a dependent Sigma") {
     Driver driver;
     World& w = driver.world();

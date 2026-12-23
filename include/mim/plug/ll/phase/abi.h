@@ -1,10 +1,8 @@
 #pragma once
 
-#include <optional>
+#include <memory>
 
 #include <mim/phase.h>
-
-#include "mim/plug/ll/ll.h"
 
 namespace mim::plug::ll::phase {
 
@@ -56,6 +54,9 @@ private:
     const Def* call(Lam* lam, Defs groups);
     /// Jumps to the return continuation @p ret of a new type with the values @p args of the old one.
     const Def* jump(const Def* ret, Defs args);
+
+    /// The return continuation @p ret as one of type @p type.
+    const Def* adapt(const Def* type, const Def* ret);
 
     Kind kind_;
     LamMap<std::unique_ptr<Sig>> sigs_; ///< Behind a pointer, as sig() hands it out across rehashes.

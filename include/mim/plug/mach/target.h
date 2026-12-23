@@ -9,6 +9,7 @@
 #include <mim/plugin.h>
 #include <mim/target.h>
 
+#include <mim/plug/core/aggregate.h>
 #include <mim/plug/core/core.h>
 #include <mim/plug/math/math.h>
 #include <mim/plug/mem/mem.h>
@@ -149,27 +150,6 @@ inline u64 width(const Def* type) {
 inline size_t num_slots(const Def* type) {
     if (auto spill = Axm::isa<Spill>(type)) type = spill->arg();
     return has_vec_width(type) ? size_t((vec_width(type) + 63) / 64) : 1;
-}
-
-/// A scalar of an aggregate at a byte offset.
-struct Leaf {
-    u64 offset;
-    const Def* type;
-};
-
-/// Appends the scalars of @p type, an `Idx s`, a `math.F pe`, or a Sigma or Arr of them, at @p offset to @p res.
-inline void leaves(const Def* type, u64 offset, fe::Vector<Leaf>& res) {
-    if (Idx::isa(type) || math::isa_f(type)) {
-        res.emplace_back(offset, type);
-    } else if (auto n = Lit::isa(type->arity()); n && (type->isa<Sigma>() || type->isa<Arr>())) {
-        auto fields = type->projs();
-        auto l      = core::layout(fields);
-        if (!l) type->blame("native backend: aggregate `{}` has no static layout", type).bail();
-        for (size_t i = 0; i != *n; ++i)
-            leaves(fields[i], offset + l->offsets[i], res);
-    } else {
-        type->blame("native backend: `{}` is no scalar of a C aggregate", type).bail();
-    }
 }
 
 /// The format `(p, e)` of the lanes of @p type if it is `math.F pe` or `«n; math.F pe»` for a literal `pe`, `(0, w)`
@@ -362,7 +342,7 @@ public:
     virtual std::optional<fe::Vector<Piece>> pieces(const Def* type) const = 0;
     /// The 8-byte chunks of @p type with the scalars @p parts if it has at most 16 bytes: an `I64` in a `Gpr` or, for
     /// @p floats, an `F64` in a `Vec` if the chunk holds only floats and none if it holds no scalar.
-    static std::optional<fe::Vector<Piece>> eightbytes(const Def* type, fe::View<Leaf> parts, bool floats) {
+    static std::optional<fe::Vector<Piece>> eightbytes(const Def* type, fe::View<core::Leaf> parts, bool floats) {
         auto size = Lit::isa<u64>(core::op(core::trait::size, type));
         if (!size || *size > 16) return {};
         auto& w  = type->world();

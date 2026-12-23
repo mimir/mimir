@@ -47,12 +47,13 @@ static bool is_elementwise(const Def* f) {
 }
 
 /// Does a memory operation below @p def take a ⊥ memory but nothing else that is bound?
-static bool lost_mem(const Def* def, DefSet& seen) {
-    if (!seen.emplace(def).second) return false;
+/// Skips the mutables up to gid @p old.
+static bool lost_mem(const Def* def, u32 old, DefSet& seen) {
+    if ((def->isa_mut() && def->gid() <= old) || !seen.emplace(def).second) return false;
     if (auto app = def->isa<App>(); app && app->axm() && app->is_closed())
         if (std::ranges::any_of(app->args(), [](const Def* arg) { return arg->isa<Bot>() && mem::isa_mem(arg); }))
             return true;
-    return std::ranges::any_of(def->deps(), [&](const Def* d) { return lost_mem(d, seen); });
+    return std::ranges::any_of(def->deps(), [&](const Def* d) { return lost_mem(d, old, seen); });
 }
 
 /// Computes each `vec.mzip` and `vec.select` lane by lane that LLVM has no vector instruction for.
@@ -71,9 +72,10 @@ private:
                 auto p = var->proj(var->num_projs(), i);
                 return mem::isa_mem(p) ? w.bot(p->type()) : p;
             })));
+        auto old  = w.curr_gid();
         auto res  = rw.rewrite(lam)->as_mut<Lam>();
         auto seen = DefSet();
-        return res->is_closed() && !lost_mem(res, seen) ? res : nullptr;
+        return res->is_closed() && !lost_mem(res, old, seen) ? res : nullptr;
     }
 
     const Def* rewrite_mut_Lam(Lam* lam) final {
@@ -90,15 +92,12 @@ private:
             auto vecs = zip->arg()->projs(vecp::num_vecs(zip));
             auto n    = Lit::isa(vecp::shape(zip)->proj(2, 1));
             if (n && !(is_elementwise(f) && simd(app) && std::ranges::all_of(vecs, simd)))
-                return rewrite(w.tuple(DefVec(size_t(*n), [&](size_t i) {
-                    return w.app(f, DefVec(vecs.size(), [&](size_t j) { return vecs[j]->proj(*n, i); }));
-                })));
+                return rewrite(vecp::unroll(zip, u64(*n)));
         } else if (auto sel = Axm::isa<vecp::select>(app)) {
             auto [c, x, y] = sel->args<3>();
             if (auto n = Lit::isa(c->type()->arity()); n && !(simd(app) && simd(c)))
-                return rewrite(w.tuple(DefVec(size_t(*n), [&](size_t i) {
-                    return w.extract(w.tuple({y->proj(*n, i), x->proj(*n, i)}), c->proj(*n, i));
-                })));
+                return rewrite(w.tuple(DefVec(
+                    size_t(*n), [&](size_t i) { return w.select(c->proj(*n, i), x->proj(*n, i), y->proj(*n, i)); })));
         }
         return GuardDiv::rewrite_imm_App(app);
     }
@@ -272,10 +271,8 @@ std::string Emitter::convert_impl(const Def* type, bool simd) {
     } else if (auto array = Axm::isa<Array>(type)) {
         auto [n, elem] = array->args<2>();
         std::print(s, "[{} x {}]", Lit::expect(n, "a static number of elements"), convert(elem, false));
-    } else if (auto val = Axm::isa<ByVal>(type)) {
-        return convert(val->arg(), false);
-    } else if (auto ref = Axm::isa<ByRef>(type)) {
-        return convert(ref->arg(), false);
+    } else if (auto held = isa_indirect(type)) {
+        return convert(held, false);
     } else if (auto u = Axm::isa<core::Union>(type)) {
         auto size  = Lit::expect(core::op(core::trait::size, u), "a statically-sized union");
         auto align = Lit::expect(core::op(core::trait::align, u), "a statically-aligned union");
@@ -480,8 +477,7 @@ void Emitter::emit_epilogue_impl(Lam* lam) {
         }
     } else if (app->callee()->isa<Bot>()) {
         return bb.tail("unreachable");
-    } else if (auto callee = Lam::isa_mut_basicblock(app->callee()); callee && !is_fun(callee)) { // ordinary jump
-
+    } else if (auto callee = isa_bb(app->callee())) { // ordinary jump
         if (auto common_src = find_common_simd_src(app)) {
             auto v_src      = emit(common_src);
             auto callee_var = callee->var();
@@ -536,6 +532,28 @@ void Emitter::emit_epilogue_impl(Lam* lam) {
     }
 }
 
+/// Moves the @p n lanes of type @p t of @p v from a @p t_src to a @p t_dst, each an LLVM vector or aggregate.
+static std::string relane(std::deque<std::ostringstream>& os,
+                          std::string_view name,
+                          u64 n,
+                          std::string_view t,
+                          std::string_view t_src,
+                          std::string_view v,
+                          std::string_view t_dst) {
+    bool src = t_src.starts_with('<'), dst = t_dst.starts_with('<');
+    auto res = "undef"s;
+    for (u64 i = 0; i != n; ++i) {
+        auto l = std::format("{}.l{}", name, i);
+        auto r = std::format("{}.v{}", name, i);
+        std::print(os.emplace_back(), "{} = {} {} {}, {}{}", l, src ? "extractelement" : "extractvalue", t_src, v,
+                   src ? "i32 " : "", i);
+        std::print(os.emplace_back(), "{} = {} {} {}, {} {}, {}{}", r, dst ? "insertelement" : "insertvalue", t_dst,
+                   res, t, l, dst ? "i32 " : "", i);
+        res = r;
+    }
+    return res;
+}
+
 void Emitter::emit_call(BB& bb, std::string_view label, const Def* callee, const App* app) {
     auto v_callee = emit(callee);
     auto app_args = app->args();
@@ -543,70 +561,56 @@ void Emitter::emit_call(BB& bb, std::string_view label, const Def* callee, const
     auto name     = "%" + app->unique_name() + "ret";
     if (Dispatch(app)) name = std::format("{}.ret", label);
 
-    auto sret = Pi::isa_returning(callee->type()) ? isa_sret(app_args.back()->type()->as<Pi>()) : nullptr;
+    auto ret    = Pi::isa_returning(callee->type()) ? app_args.back() : nullptr;
+    auto ret_pi = ret ? ret->type()->as<Pi>() : nullptr; // the callee's own type may depend on its arguments
+    bool tail   = ret && ret == root()->ret_var();
+    auto sret   = ret ? isa_sret(ret_pi) : nullptr;
+    auto ptr    = tail ? "%sret"s : name + ".ptr";
     if (sret) {
-        entry_alloca(name + ".ptr", convert(sret, false));
-        args.emplace_back(std::format("{} {}.ptr", convert_sret(sret), name));
+        if (!tail) entry_alloca(ptr, convert(sret, false));
+        args.emplace_back(convert_sret(sret) + " " + ptr);
     }
     for (size_t i = 0; auto arg : params(callee->type()->as<Pi>(), app_args)) {
         auto v_arg = emit_unsafe(arg);
         if (v_arg.empty()) continue;
         auto type = arg->type();
-        if (Axm::isa<ByVal>(type) || Axm::isa<ByRef>(type)) {
-            auto ptr = std::format("{}.arg{}", name, i++);
-            auto t   = convert(type);
-            entry_alloca(ptr, t, 8);
-            bb.tail("store {} {}, {}* {}", t, v_arg, t, ptr);
-            v_arg = ptr;
+        if (isa_indirect(type)) {
+            auto slot = std::format("{}.arg{}", name, i++);
+            auto t    = convert(type);
+            entry_alloca(slot, t, 8);
+            bb.tail("store {} {}, {}* {}", t, v_arg, t, slot);
+            v_arg = slot;
         }
         args.emplace_back(convert_param(type) + " " + v_arg);
     }
 
-    if (!Pi::isa_returning(callee->type())) {
-        bb.tail("call void {}({})", v_callee, fe::Join(args));
-        // A C function without a return continuation may still return, and then does so for a caller without one.
-        return root()->ret_var() ? bb.tail("unreachable") : bb.tail("ret void");
-    }
-
-    auto ret   = app_args.back();
-    auto t_ret = convert_ret_pi(ret->type()->as<Pi>()); // the callee's own type may depend on its arguments
-    if (ret->isa<Bot>()) {
-        // TODO: Perhaps it'd be better to simply η-wrap this prior to the BE...
-        if (t_ret != "void") app->blame(MIM_LL_BE "call with a ⊥ return continuation must return void").bail();
-        bb.tail("call void {}({})", v_callee, fe::Join(args));
-        return bb.tail("unreachable");
-    }
-
+    auto t_ret = convert_ret_pi(ret_pi);
+    // TODO: Perhaps it'd be better to simply η-wrap this prior to the BE...
+    if (ret && ret->isa<Bot>() && t_ret != "void")
+        app->blame(MIM_LL_BE "call with a ⊥ return continuation must return void").bail();
     if (t_ret == "void") {
         bb.tail("call void {}({})", v_callee, fe::Join(args));
-        name.clear();
-    } else if (sret) {
-        bb.tail("call void {}({})", v_callee, fe::Join(args));
-        bb.tail("{} = load {}, {}* {}.ptr", name, t_ret, t_ret, name);
+        if (!sret) name.clear();
     } else {
         bb.tail("{} = call {} {}({})", name, t_ret, v_callee, fe::Join(args));
     }
 
-    if (ret == root()->ret_var() && sret) {
-        bb.tail("store {} {}, {}* %sret", t_ret, name, t_ret);
-        return bb.tail("ret void");
+    // A C function without a return continuation may still return, and then does so for a caller without one.
+    if (!ret) return bb.tail("{}", root()->ret_var() ? "unreachable" : "ret void");
+    if (ret->isa<Bot>()) return bb.tail("unreachable");
+    if (tail) return t_ret == "void" ? bb.tail("ret void") : bb.tail("ret {} {}", t_ret, name);
+    if (sret) {
+        t_ret = convert(sret, false);
+        bb.tail("{} = load {}, {}* {}", name, t_ret, t_ret, ptr);
     }
-    if (ret == root()->ret_var()) return name.empty() ? bb.tail("ret void") : bb.tail("ret {} {}", t_ret, name);
 
     auto ret_lam = ret->expect_mut<Lam>("a return continuation");
     if (!is_fun(ret_lam)) {
         if (!name.empty()) {
             // Several results of one type return as a vector, but the parameters of a block are a struct.
             if (auto t_var = convert(ret_lam->var()->type()); t_var != t_ret) {
-                auto prev      = "undef"s;
                 auto [n, elem] = *vectorize(mem::strip_mem_ty(ret_lam->type()->dom()));
-                for (nat_t i = 0; i != n; ++i) {
-                    auto v = std::format("{}.{}", name, i);
-                    bb.tail("{} = extractelement {} {}, i32 {}", v, t_ret, name, i);
-                    bb.tail("{}.r = insertvalue {} {}, {} {}, {}", v, t_var, prev, convert(elem), v, i);
-                    prev = v + ".r";
-                }
-                name = prev;
+                name           = relane(bb.tail(), name, u64(n), convert(elem), t_ret, name, t_var);
             }
             emit_phi(ret_lam, ret_lam->var(), name, label);
         }
@@ -793,17 +797,13 @@ Emitter::emit_elementwise(BB& bb, std::string_view name, const Def* f, const Def
             // core.nat.div/rem define division/modulo by zero as `a / 0 = 0` and `a % 0 = a`.
             // replace a zero divisor by 1 to keep udiv/urem well-defined, then select the
             // defined result for the zero case (0 for div, a for rem).
-            case core::nat::div: {
-                auto bz = cond("bz", "eq", x[1], splat("0"));
-                auto b  = select(tmp("bsafe"), bz, splat("1"), x[1]);
-                auto q  = bb.assign(tmp("q"), "udiv {} {}, {}", t, x[0], b);
-                return select(name, bz, splat("0"), q);
-            }
+            case core::nat::div:
             case core::nat::rem: {
-                auto bz = cond("bz", "eq", x[1], splat("0"));
-                auto b  = select(tmp("bsafe"), bz, splat("1"), x[1]);
-                auto r  = bb.assign(tmp("r"), "urem {} {}, {}", t, x[0], b);
-                return select(name, bz, x[0], r);
+                bool div = nat.id() == core::nat::div;
+                auto bz  = cond("bz", "eq", x[1], splat("0"));
+                auto b   = select(tmp("bsafe"), bz, splat("1"), x[1]);
+                auto r   = bb.assign(tmp("r"), "{} {} {}, {}", div ? "udiv" : "urem", t, x[0], b);
+                return select(name, bz, div ? splat("0") : x[0], r);
             }
         }
     } else if (auto ncmp = Axm::isa<core::ncmp, 1>(f)) {
@@ -933,7 +933,7 @@ Emitter::emit_elementwise(BB& bb, std::string_view name, const Def* f, const Def
             case math::round::t: return call("trunc");
         }
     }
-    std::unreachable();
+    f->blame(MIM_LL_BE "unhandled elementwise operation").bail();
 }
 
 std::string Emitter::emit_simd_index(BB& bb, std::string_view name, const Def* index) {
@@ -1089,8 +1089,7 @@ std::optional<std::string> Emitter::emit_core(BB& bb, std::string_view name, con
             = [](const Def* type) { return type->isa<Sigma>() || type->isa<Arr>() || Axm::isa<core::Union>(type); };
         // What a type that only says how C passes it holds.
         auto strip = [this](const Def* type) {
-            if (auto val = Axm::isa<ByVal>(type)) return val->arg();
-            if (auto ref = Axm::isa<ByRef>(type)) return ref->arg();
+            if (auto held = isa_indirect(type)) return held;
             if (auto array = Axm::isa<Array>(type)) return world().arr(array->arg(2, 0), array->arg(2, 1));
             return type;
         };
@@ -1322,13 +1321,8 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, cons
         // An array of a number of lanes that is no power of two.
         if (n != 1 && !vectorize(v->type())) {
             auto t_vec = std::format("<{} x i1>", n);
-            auto res   = "undef"s;
-            for (u64 i = 0; i != n; ++i) {
-                auto l = bb.assign(std::format("{}.l{}", name, i), "extractvalue {} {}, {}", t_v, x, i);
-                res = bb.assign(std::format("{}.v{}", name, i), "insertelement {} {}, i1 {}, i32 {}", t_vec, res, l, i);
-            }
-            t_v = t_vec;
-            x   = res;
+            x          = relane(bb.body(), name, u64(n), "i1", t_v, x, t_vec);
+            t_v        = t_vec;
         }
         auto raw = bb.assign(std::format("{}.raw", name), "bitcast {} {} to {}", t_v, x, iN);
         if (iN == t) return raw;
@@ -1346,12 +1340,7 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, cons
         if (n == 1 || vectorize(def->type())) return bb.assign(name, "bitcast {} {} to {}", iN, v, t_v);
         auto t_vec = std::format("<{} x i1>", n);
         auto lanes = bb.assign(std::format("{}.lanes", name), "bitcast {} {} to {}", iN, v, t_vec);
-        auto res   = "undef"s;
-        for (u64 i = 0; i != n; ++i) {
-            auto l = bb.assign(std::format("{}.l{}", name, i), "extractelement {} {}, i32 {}", t_vec, lanes, i);
-            res    = bb.assign(std::format("{}.v{}", name, i), "insertvalue {} {}, i1 {}, {}", t_v, res, l, i);
-        }
-        return res;
+        return relane(bb.body(), name, u64(n), "i1", t_vec, lanes, t_v);
     }
     return std::nullopt;
 }
@@ -1407,6 +1396,7 @@ static const PluginSym known_syms[] = {
     MIM_PLUGIN_SYM(mim_ll_convert),
     MIM_PLUGIN_SYM(mim_ll_finalize),
     MIM_PLUGIN_SYM(mim_ll_emit_epilogue),
+    MIM_PLUGIN_SYM(mim_ll_emit_bb),
 };
 
 MIM_PLUGIN_ENTRY(ll) {

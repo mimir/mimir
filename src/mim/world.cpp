@@ -1037,7 +1037,7 @@ template<bool Up>
 const Def* World::ext(const Def* type) {
     type = type->zonk();
 
-    if (auto arr = type->isa<Arr>()) return pack(arr->shape(), ext<Up>(arr->body()));
+    if (auto arr = type->isa_imm<Arr>()) return pack(arr->shape(), ext<Up>(arr->body()));
     if (auto sigma = type->isa<Sigma>()) {
         auto n     = sigma->num_ops();
         auto parts = DefVec();

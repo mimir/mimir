@@ -59,13 +59,8 @@ Lam* constrain_fun(const Liveness& live) {
 
     auto subst = Subst(live);
     auto& w    = subst.world();
-    for (const auto& block : live.blocks()) {
-        auto lam     = block.lam;
-        auto new_lam = subst.renew(lam);
-        auto n       = lam->num_vars();
-        for (size_t i = 0; i != n; ++i)
-            subst.set_version(lam->var(n, i), new_lam->var(n, i));
-    }
+    for (const auto& block : live.blocks())
+        subst.set_version(block.lam->var(), subst.renew(block.lam)->var());
     // A block comes after the block it is nested in, so a value is rebuilt before any block nested in its own.
     for (size_t b = 0; b != live.blocks().size(); ++b) {
         const auto& block = live.blocks()[b];

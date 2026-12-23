@@ -9,6 +9,7 @@
 - `core.Union` prints as `[size/align x i(8·align)]` from `core.trait`; an aggregate `core.bitcast` goes through an entry-block stack slot.
 - `ll` rejects whatever `core::isa_odd_idx_op` still matches after `core.legalize_idx`.
 - `Emitter::emit_elementwise` emits an operation for scalars and, zipped, for LLVM vectors alike; `is_elementwise` lists what it covers, and both must agree.
+  `math.extrema` uses the `llvm.minnum`, `llvm.minimum`, and `llvm.minimumnum` families for the six subtags.
 - `Legalize` runs before the `Emitter`: it unrolls each `vec.mzip` and `vec.select` without a vector instruction (a libm call, a `lam`, `core.divnz`, a lane count that is no power of two), guards `core.divnz`, and closes a function that captures only `mem.M`s by a ⊥ memory.
   It refuses to close a function if a memory operation would then depend on nothing but that ⊥, as that operation belongs to the outer function.
   `mem.add_mem` would close them too, but breaks a `Cn` inside a Variant (`lit/tuple/scalarize_variant.mim`).
@@ -20,4 +21,3 @@
   An aggregate that contains a pointer stays an LLVM aggregate, since a curried group of tensors is one, whose C side takes the pointers one by one (`lit/tensor/mlp_dynamic.mim`); so does one among several results.
   A pipeline of its own must name `ll.abi`; `nvptx` does not run it.
 - `opt` runs one target: `x86`, `arm`, or else `ll`. A program that loads `ll` for `ll.vec`/`ll.novec` hence compiles with `-p x86`, too, but emits no LLVM IR then.
-  `math.extrema` uses the `llvm.minnum`, `llvm.minimum`, and `llvm.minimumnum` families for the six subtags.

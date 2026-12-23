@@ -2,13 +2,14 @@
 
 #include <bit>
 
+#include <mim/plug/core/aggregate.h>
 #include <mim/plug/core/core.h>
+
+#include "mim/plug/ll/ll.h"
 
 namespace mim::plug::ll::phase {
 
 namespace {
-
-using Leaves = fe::Vector<std::pair<u64, const Def*>>;
 
 /// The machine `mim` was built for.
 constexpr Abi::Kind native(Emitter::Os os) {
@@ -34,27 +35,7 @@ Abi::Kind parse(fe::View<std::string> args) {
 bool is_mem(const Def* type) { return Axm::isa<mem::M>(type); }
 
 /// The number of parameters in the component @p type of a domain.
-size_t group_size(const Def* type) {
-    auto sigma = type->isa<Sigma>();
-    return sigma && std::ranges::any_of(sigma->ops(), is_mem) ? sigma->num_ops() : 1;
-}
-
-bool is_aggregate(const Def* type) {
-    auto n = Lit::isa(type->arity());
-    if (!n || *n < 2 || !(type->isa<Sigma>() || type->isa<Arr>())) return false;
-    return std::ranges::all_of(
-        type->projs(), [](const Def* t) { return t->isa<Nat>() || Idx::isa(t) || math::isa_f(t) || is_aggregate(t); });
-}
-
-/// Appends each scalar of @p type and its offset from @p off to @p res.
-void leaves(const Def* type, u64 off, Leaves& res) {
-    if (!is_aggregate(type)) return (void)res.emplace_back(off, type);
-    auto projs = type->projs();
-    auto l     = core::layout(projs);
-    if (!l) type->blame(MIM_LL_BE "a C function takes or returns `{}`, which has no static size", type).bail();
-    for (size_t i = 0; i != projs.size(); ++i)
-        leaves(projs[i], off + l->offsets[i], res);
-}
+size_t group_size(const Def* type) { return core::has_mem_ty(type) && type->isa<Sigma>() ? type->num_ops() : 1; }
 
 const Def* bitcast(const Def* type, const Def* val) { return type->world().call<core::bitcast>(type, val); }
 
@@ -68,13 +49,9 @@ void Abi::start() {
     if (kind_ != Kind::none) RWPhase::start();
 }
 
-/*
- * Signature
- */
-
 /// Follows how clang coerces a struct on each ABI.
 DefVec Abi::pass(const Def* type, Regs& regs, bool ret) {
-    if (!is_aggregate(type)) {
+    if (!core::is_aggregate(type)) {
         if (auto& n = math::isa_f(type) ? regs.vec : regs.gpr; n != 0 && !is_mem(type)) --n;
         return {type};
     }
@@ -83,8 +60,8 @@ DefVec Abi::pass(const Def* type, Regs& regs, bool ret) {
     auto size  = Lit::expect<u64>(core::op(core::trait::size, type), "a statically-sized aggregate");
     auto words = fe::pad(size, 8) / 8;
     auto array = [&](u64 n, const Def* t) { return n == 1 ? t : w.call<Array>(Defs{w.lit_nat(n), t}); };
-    auto parts = Leaves();
-    leaves(type, 0, parts);
+    auto parts = fe::Vector<core::Leaf>();
+    if (size <= 64) core::leaves(type, 0, parts); // no aggregate beyond four 16-byte floats goes by its scalars
 
     switch (kind_) {
         case Kind::none: std::unreachable();
@@ -92,9 +69,10 @@ DefVec Abi::pass(const Def* type, Regs& regs, bool ret) {
             if (size <= 8 && std::has_single_bit(size)) return {w.type_int(8 * size)};
             break;
         case Kind::aapcs64: {
-            auto t = parts.front().second;
+            if (parts.empty()) break;
+            auto t = parts.front().type;
             if (parts.size() <= 4 && math::isa_f(t)
-                && std::ranges::all_of(parts, [t](const auto& p) { return p.second == t; }))
+                && std::ranges::all_of(parts, [t](const auto& p) { return p.type == t; }))
                 return {array(parts.size(), t)};
             if (words <= 2) return {array(words, w.type_i64())};
             break;
@@ -104,7 +82,7 @@ DefVec Abi::pass(const Def* type, Regs& regs, bool ret) {
             auto need = Regs{0, 0};
             auto res  = DefVec(size_t(words), [&](size_t i) -> const Def* {
                 bool vec = std::ranges::all_of(
-                    parts, [i](const auto& p) { return p.first / 8 != i || math::isa_f(p.second).has_value(); });
+                    parts, [i](const auto& p) { return p.offset / 8 != i || math::isa_f(p.type).has_value(); });
                 ++(vec ? need.vec : need.gpr);
                 return vec ? w.annex<math::F64>() : w.type_i64();
             });
@@ -120,7 +98,7 @@ DefVec Abi::pass(const Def* type, Regs& regs, bool ret) {
 }
 
 const Abi::Sig* Abi::sig(Lam* lam) {
-    if (kind_ == Kind::none || (lam->is_set() && !lam->is_external()) || !Pi::isa_cn(lam->type())) return nullptr;
+    if ((lam->is_set() && !lam->is_external()) || !Pi::isa_cn(lam->type())) return nullptr;
     if (auto i = sigs_.find(lam); i != sigs_.end()) return i->second.get();
 
     auto& w  = new_world();
@@ -129,21 +107,17 @@ const Abi::Sig* Abi::sig(Lam* lam) {
     auto res = std::make_unique<Sig>();
 
     // Only a pointer's pointee may depend on another parameter, which does not matter to C.
-    auto tops = DefVec();
+    auto top = w.top(dom);
     for (size_t i = 0; i != n; ++i) {
-        auto type  = w.component(dom, tops, n, i);
-        auto k     = res->groups.emplace_back(group_size(type));
-        auto parts = DefVec();
-        for (size_t j = 0; j != k; ++j) {
-            res->types.emplace_back(k == 1 ? type : w.component(type, parts, k, j));
-            parts.emplace_back(w.top(res->types.back()));
-        }
-        tops.emplace_back(k == 1 ? parts.front() : w.tuple(type, parts));
+        auto group = top->proj(n, i);
+        auto k     = res->groups.emplace_back(group_size(group->type()));
+        for (size_t j = 0; j != k; ++j)
+            res->types.emplace_back(group->proj(k, j)->type());
     }
     n = res->types.size();
 
+    bool any = false;
     if (std::ranges::any_of(res->types, is_mem)) {
-        bool any  = false;
         auto regs = Regs{6, 8};
         if (lam->type()->ret_pi()) {
             auto old  = res->types.back()->as<Pi>();
@@ -151,7 +125,7 @@ const Abi::Sig* Abi::sig(Lam* lam) {
             res->ret  = old;
             if (std::ranges::count_if(doms, [](const Def* t) { return !is_mem(t); }) == 1)
                 for (auto& t : doms)
-                    if (is_aggregate(t)) {
+                    if (core::is_aggregate(t)) {
                         auto ret_regs = Regs{2, 2};
                         t             = pass(t, ret_regs, true).front();
                         any           = true;
@@ -162,25 +136,26 @@ const Abi::Sig* Abi::sig(Lam* lam) {
 
         for (size_t i = 0; i != n; ++i) {
             auto t = res->types[i];
-            any |= is_aggregate(t);
+            any |= core::is_aggregate(t);
             res->params.emplace_back(res->ret && i == n - 1 ? DefVec{res->ret} : pass(t, regs, false));
         }
-        if (!any) res = nullptr;
-    } else {
-        res = nullptr;
     }
+    if (!any) res = nullptr;
     // Rewriting the type may ask for other signatures and rehash sigs_.
     return sigs_.emplace(lam, std::move(res)).first->second.get();
 }
-
-/*
- * Rewrite
- */
 
 const Def* Abi::jump(const Def* ret, Defs args) {
     auto& w    = new_world();
     auto types = ret->type()->as<Pi>()->doms();
     return w.app(ret, w.tuple(DefVec(args.size(), [&](size_t i) { return bitcast(types[i], args[i]); })));
+}
+
+const Def* Abi::adapt(const Def* type, const Def* ret) {
+    if (ret->type() == type) return ret;
+    if (ret->isa<Bot>()) return new_world().bot(type);
+    auto wrap = new_world().mut_con(type->as<Pi>()->dom());
+    return wrap->set(false, jump(ret, wrap->vars()));
 }
 
 Lam* Abi::c_fun(Lam* old) {
@@ -207,9 +182,7 @@ Lam* Abi::c_fun(Lam* old) {
         if (!s->ret || p != s->params.size() - 1) return bitcast(type, val);
         // A call of the return continuation converts its value in place; any other use goes through a wrapper.
         rets_[old->ret_var()] = val;
-        if (val->type() == type) return val;
-        auto wrap = w.mut_con(type->as<Pi>()->dom());
-        return wrap->set(false, jump(val, wrap->vars()));
+        return adapt(type, val);
     };
     for (size_t i = 0, p = 0, n = s->groups.size(); i != n; ++i) {
         auto type = w.component(dom, vals, n, i);
@@ -239,14 +212,7 @@ const Def* Abi::call(Lam* lam, Defs groups) {
     for (size_t i = 0, n = args.size(); i != n; ++i) {
         const auto& types = s->params[i];
         if (s->ret && i == n - 1) {
-            if (auto k = args[i]; k->isa<Bot>()) {
-                res.emplace_back(w.bot(s->ret));
-            } else if (k->type() == s->ret) {
-                res.emplace_back(k);
-            } else {
-                auto wrap = w.mut_con(s->ret->as<Pi>()->dom());
-                res.emplace_back(wrap->set(false, jump(k, wrap->vars())));
-            }
+            res.emplace_back(adapt(s->ret, args[i]));
         } else if (types.size() == 1) {
             res.emplace_back(bitcast(types.front(), args[i]));
         } else {
@@ -275,7 +241,7 @@ const Def* Abi::rewrite_mut_Lam(Lam* old) {
 const Def* Abi::rewrite_imm_App(const App* app) {
     if (auto lam = app->callee()->isa_mut<Lam>(); lam && sig(lam))
         return call(lam, rewrite(app->args(lam->num_doms())));
-    if (rets_.contains(app->callee())) return jump(rets_[app->callee()], rewrite(app->args()));
+    if (auto ret = fe::lookup(rets_, app->callee())) return jump(ret, rewrite(app->args()));
     return RWPhase::rewrite_imm_App(app);
 }
 

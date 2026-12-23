@@ -240,14 +240,10 @@ protected:
 
     std::string id(const Def*, bool force_bb = false) const;
 
-    /// Is @p lam an LLVM function and not a basic block of root()?
-    /// Without a return continuation, that is a closed continuation outside of root() or root() itself.
-    bool is_fun(Lam* lam) const {
-        if (!Pi::isa_cn(lam->type())) return false;
-        return lam->ret_pi() || lam == root() || (lam->is_closed() && !lam2bb_.contains(lam));
-    }
-    /// @p def as a basic block of root().
-    Lam* isa_bb(const Def* def) const {
+    /// Is @p lam an LLVM function and not a basic block of one?
+    static bool is_fun(Lam* lam) { return Pi::isa_cn(lam->type()) && (lam->ret_pi() || lam->is_closed()); }
+    /// @p def as a basic block.
+    static Lam* isa_bb(const Def* def) {
         auto lam = def->isa_mut<Lam>();
         return lam && !is_fun(lam) ? lam : nullptr;
     }
@@ -261,6 +257,12 @@ protected:
     static const Def* isa_sret(const Pi* pi) {
         for (auto dom : pi->doms())
             if (auto ref = Axm::isa<ByRef>(dom)) return ref->arg();
+        return nullptr;
+    }
+    /// The `T` of an `ll.ByVal T` or `ll.ByRef T`, whose values a function passes by pointer, or `nullptr`.
+    static const Def* isa_indirect(const Def* type) {
+        if (auto val = Axm::isa<ByVal>(type)) return val->arg();
+        if (auto ref = Axm::isa<ByRef>(type)) return ref->arg();
         return nullptr;
     }
     /// The LLVM parameter that passes a value of @p type.
@@ -303,12 +305,13 @@ protected:
 
     /// Wires all non-`mem.M` arguments of @p app into @p callee's phis, coming from predecessor @p pred.
     void emit_phi_args(Lam* callee, const App* app, Lam* pred) {
-        size_t n = callee->num_tvars();
+        size_t n   = callee->num_tvars();
+        auto label = id(pred, true);
         for (size_t i = 0; i != n; ++i)
             if (auto arg = emit_unsafe(app->arg(n, i)); !arg.empty()) {
                 auto phi = callee->var(n, i);
                 if (Axm::isa<mem::M>(phi->type())) continue;
-                emit_phi(callee, phi, std::move(arg), id(pred, true));
+                emit_phi(callee, phi, std::move(arg), label);
             }
     }
 
@@ -475,7 +478,7 @@ inline std::string Emitter::id(const Def* def, bool force_bb /*= false*/) const 
 }
 
 inline std::string Emitter::convert_ret_pi(const Pi* pi) {
-    if (!pi) return "void";
+    if (!pi || isa_sret(pi)) return "void";
     auto dom = mem::strip_mem_ty(pi->dom());
     if (dom == world().sigma()) return "void";
     return convert(dom);
@@ -586,43 +589,34 @@ inline bool Emitter::load_rt_module(std::string_view filename) {
 inline void Emitter::emit_imported(Lam* lam) {
     // TODO merge with declare method
     auto ret  = lam->ret_pi();
-    auto sret = ret ? isa_sret(ret) : nullptr;
-    std::print(func_decls_, "declare {} {}({}", sret ? "void" : convert_ret_pi(ret), id(lam),
-               sret ? convert_sret(sret) : "");
-
     auto doms = lam->doms();
-    for (auto sep = sret ? ", " : ""; auto dom : params(lam->type(), doms)) {
-        if (Axm::isa<mem::M>(dom)) continue;
-        std::print(func_decls_, "{}{}", sep, convert_param(dom));
-        sep = ", ";
-    }
-
-    std::println(func_decls_, ")");
+    auto ps   = fe::Vector<std::string>();
+    if (auto sret = ret ? isa_sret(ret) : nullptr) ps.emplace_back(convert_sret(sret));
+    for (auto dom : params(lam->type(), doms))
+        if (!Axm::isa<mem::M>(dom)) ps.emplace_back(convert_param(dom));
+    std::println(func_decls_, "declare {} {}({})", convert_ret_pi(ret), id(lam), fe::Join(ps));
 }
 
 inline std::string Emitter::prepare() {
     auto internal = root()->is_external() ? "" : "internal ";
     auto ret      = root()->ret_pi();
-    auto sret     = ret ? isa_sret(ret) : nullptr;
-    std::print(func_impls_, "define {}{} {}({}", internal, sret ? "void" : convert_ret_pi(ret), id(root()),
-               sret ? convert_sret(sret) + " %sret" : "");
-
-    auto vars = root()->vars();
-    for (auto sep = sret ? ", " : ""; auto var : params(root()->type(), vars)) {
+    auto vars     = root()->vars();
+    auto ps       = fe::Vector<std::string>();
+    if (auto sret = ret ? isa_sret(ret) : nullptr) ps.emplace_back(convert_sret(sret) + " %sret");
+    for (auto var : params(root()->type(), vars)) {
         if (Axm::isa<mem::M>(var->type())) continue;
         if (auto sigma = var->type()->isa<Sigma>(); sigma && sigma->num_ops() == 0) continue;
         auto name    = id(var);
         locals_[var] = name;
-        if (Axm::isa<ByVal>(var->type()) || Axm::isa<ByRef>(var->type())) {
+        if (isa_indirect(var->type())) {
             auto t = convert(var->type());
             lam2bb_[root()].assign(name, "load {}, {}* {}.ptr", t, t, name);
             name += ".ptr";
         }
-        std::print(func_impls_, "{}{} {}", sep, convert_param(var->type()), name);
-        sep = ", ";
+        ps.emplace_back(convert_param(var->type()) + " " + name);
     }
 
-    std::println(func_impls_, ") {{");
+    std::println(func_impls_, "define {}{} {}({}) {{", internal, convert_ret_pi(ret), id(root()), fe::Join(ps));
     return root()->unique_name();
 }
 

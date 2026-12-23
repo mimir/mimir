@@ -458,9 +458,8 @@ const Def* Legalize::mulrem(const App* mr) {
     a            = rem(a);
     const Def* r = w.lit_i64(0);
     for (int k = 63; k >= 0; --k) {
-        r        = add(r, r);
-        auto bit = w.call(core::conv::u, core::Mode::none, w.lit_nat(2), w.call(core::shr::l, Defs{b, w.lit_i64(k)}));
-        r        = w.select(bit, add(r, a), r);
+        r = add(r, r);
+        r = w.select(bit(b, k), add(r, a), r);
     }
     return res(r);
 }
@@ -957,13 +956,8 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         auto ni = vec::num_vecs(zip);
         auto vt = mach::lane(app->type()) == old_world().type_bool() ? zip->arg()->proj(ni, 0)->type() : app->type();
         if (auto n = Lit::isa<u64>(app->type()->arity());
-            n && !chunks(vt) && !target_->is_vec(vt) && (isa_ilane(mach::lane(vt)) || is_flanes(vt))) {
-            auto& o = old_world();
-            auto f  = zip->decurry()->decurry()->arg();
-            return rewrite(o.tuple(DefVec(*n, [&](size_t j) {
-                return o.app(f, o.tuple(DefVec(ni, [&](size_t i) { return zip->arg()->proj(ni, i)->proj(*n, j); })));
-            })));
-        }
+            n && !chunks(vt) && !target_->is_vec(vt) && (isa_ilane(mach::lane(vt)) || is_flanes(vt)))
+            return rewrite(vec::unroll(zip, *n));
         auto f    = rewrite(zip->decurry()->decurry()->arg());
         auto vecs = rewrite(zip->arg());
         if (auto cs = chunks(app->type())) {
