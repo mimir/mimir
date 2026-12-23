@@ -15,10 +15,12 @@ namespace {
 
 using Rep = pbqp::Cost::Rep;
 
+// The most that a value pays for the bytes of Target::extra_size, one each.
+constexpr Rep Max_Size = 7;
 // A callee-saved register costs a save and a restore once per function, so a value only pays a tie-breaker.
-constexpr pbqp::Cost Callee_Saved = 1;
+constexpr pbqp::Cost Callee_Saved = Max_Size + 1;
 // Copies cost Target::copy_cost times this, so that Callee_Saved stays below the cheapest one.
-constexpr Rep Unit = 2;
+constexpr Rep Unit = 2 * (Max_Size + 1);
 // Each loop level multiplies how often a copy runs; the cap keeps sums of costs below Cost::inf.
 constexpr Rep Loop_Weight    = 8;
 constexpr uint32_t Max_Depth = 4;
@@ -110,6 +112,7 @@ public:
                 live_, block, [&](const Def* v) { return ids_.contains(v); },
                 [&](const Def* a, const Def* b) { link(a, b, interfere_); });
         constraints();
+        sizes();
         copies();
         solve();
     }
@@ -119,6 +122,7 @@ public:
 private:
     void nodes();
     void constraints();
+    void sizes();
     void copies();
     void solve();
 
@@ -227,6 +231,29 @@ void Colorer::constraints() {
             if (c.tied && is_value(c.ops[*c.tied])) link(c.ops[*c.tied], Target::result(insn, 0), tie_);
         }
     }
+}
+
+void Colorer::sizes() {
+    if (cls_ != Liveness::Gpr) return;
+    auto sizes = fe::Vector<Rep>(values_.size() * n_, 0);
+    for (const auto& block : live_.blocks()) {
+        for (auto insn : block.insns) {
+            auto defs = live_.defs(insn);
+            auto tied = target_.constraint(insn).tied.has_value();
+            for (size_t r = 0; r != n_; ++r) {
+                auto size = Rep(target_.extra_size(insn, defs, r));
+                if (size == 0) continue;
+                auto add = [&](const Def* v) {
+                    if (auto id = fe::lookup(ids_, target_.strip(v))) sizes[*id * n_ + r] += size;
+                };
+                std::ranges::for_each(live_.uses(insn), add);
+                if (!tied) std::ranges::for_each(defs, add);
+            }
+        }
+    }
+    for (size_t i = 0; i != values_.size(); ++i)
+        for (size_t r = 0; r != n_; ++r)
+            costs_[i][r] += std::min(sizes[i * n_ + r], Max_Size);
 }
 
 void Colorer::copies() {

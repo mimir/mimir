@@ -24,6 +24,27 @@ u64 Target::find_vec_bits() const {
     return u64(*vec);
 }
 
+u32 Target::extra_size(const App* insn, Defs defs, size_t r) const {
+    // A 64-bit operand has a REX prefix anyway, but an address is always 64 bits wide and needs none.
+    auto is_wide = [](const Def* def) {
+        auto size = Idx::isa_lit(def->type());
+        return size && reg_width(*size) == 64;
+    };
+    auto ops = operands(insn);
+    u32 res  = r >= 8 && std::ranges::none_of(ops, is_wide) && std::ranges::none_of(defs, is_wide);
+    if (r == 0 || !Axm::isa<mach::sched>(insn)) return res;
+
+    auto f = std::get<0>(Axm::get(sched_insn(insn)))->base();
+    if (f != Annex::Base<add> && f != Annex::Base<sub> && f != Annex::Base<and_> && f != Annex::Base<or_>
+        && f != Annex::Base<xor_> && f != Annex::Base<cmp> && f != Annex::Base<test>)
+        return res;
+    auto lit = Lit::isa<u64>(ops.back());
+    if (!lit) return res;
+    auto imm  = is_wide(ops.back()) ? s64(*lit) : s64(s32(*lit));
+    auto fits = f != Annex::Base<test> && imm == s64(s8(imm));
+    return res + !fits;
+}
+
 bool Target::untied(flags_t base) const {
     if (!vex()) return false;
     // A merge-masked form ties its passthrough whatever the encoding, and `x86.mask` has only the facts' tie.

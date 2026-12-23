@@ -25,10 +25,6 @@ struct Facts {
     bool unary       = false; ///< Does it take its argument, which may be a vector, as one operand?
     u8 num_ops       = 0;     ///< Its operands, `mach.Flags` included.
     u8 num_res       = 0;     ///< Its results, `mach.Flags` included.
-    /// Per operand but the `mach.Flags`, the input of its opcodes that it fills, see the table `order`.
-    std::array<u8, 4> inputs = {0, 1, 2, 3};
-
-    constexpr size_t input(size_t i) const { return i < inputs.size() ? inputs[i] : i; }
 };
 
 /// An operand or result of an instruction in a given register, or a register that it clobbers.

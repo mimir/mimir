@@ -31,6 +31,8 @@ public:
     std::optional<fe::Vector<Piece>> pieces(const Def* type) const final;
 
     mach::Constraint constraint(const App* insn) const final;
+    /// A REX prefix that only `r8`–`r15` need, and the ModRM byte of an operation on a 32-bit immediate but on `rax`.
+    u32 extra_size(const App* insn, Defs defs, size_t r) const final;
     /// A literal that fits a sign-extended 32-bit immediate.
     bool fits_imm(const Def* lit) const final { return x86::fits_imm(lit); }
     const Def* load_lit(const Def* lit) const final {

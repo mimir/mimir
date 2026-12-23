@@ -522,6 +522,9 @@ public:
             if (keeps_flags(row.twin) && (is(row, mach::untie::live) || is_step(row))) return twin(insn, row);
         return nullptr;
     }
+    /// The bytes by which the encoding of @p insn, which defines @p defs, grows if one of its values is in the
+    /// general-purpose register @p r.
+    virtual u32 extra_size(const App* /*insn*/, Defs /*defs*/, size_t /*r*/) const { return 0; }
     /// Does the literal @p lit fit a hole of type `Want::Imm`?
     virtual bool fits_imm(const Def*) const { return true; }
     /// Does the literal @p lit fit a hole of type `Want::Mask`?

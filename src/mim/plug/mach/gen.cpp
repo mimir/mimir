@@ -1255,10 +1255,8 @@ FactTables read_facts(Gen& gen) {
     };
 
     // A table of one row is that row, which starts with an instruction.
-    auto pairs = [](const Def* t) {
-        return t->num_projs() == 2 && t->proj(2, 0)->isa<Axm>() ? DefVec{t} : DefVec(t->projs());
-    };
-    for (auto tied = table(Annex::flags2sub(mach::facts::tied)); auto entry : pairs(tied)) {
+    auto tied = table(Annex::flags2sub(mach::facts::tied));
+    for (auto entry : tied->num_projs() == 2 && tied->proj(2, 0)->isa<Axm>() ? DefVec{tied} : DefVec(tied->projs())) {
         if (entry->num_projs() != 2) tied->blame("{}: `{}` is no `(insn, i)`", gen.isel(), entry).bail();
         auto [op, i]  = entry->projs<2>();
         auto axm      = insn(op, entry);
@@ -1272,25 +1270,6 @@ FactTables read_facts(Gen& gen) {
         row(insn(op, keeps)).keeps_flags = true;
     for (auto sized = table(Annex::flags2sub(mach::facts::sized_by_op)); auto op : sized->projs())
         row(insn(op, sized)).sized_by_op = true;
-    for (auto order = table(Annex::flags2sub(mach::facts::order)); auto entry : pairs(order)) {
-        if (entry->num_projs() != 2) order->blame("{}: `{}` is no `(insn, (i, …))`", gen.isel(), entry).bail();
-        auto [op, is] = entry->projs<2>();
-        auto axm      = insn(op, entry);
-        auto dom      = axm->innermost_pi()->dom();
-        auto n        = arity(axm).first;
-        auto ops      = fe::Vector<size_t>();
-        for (size_t i = 0; i != n; ++i)
-            if (!Axm::isa<mach::Flags>(dom->proj(n, i))) ops.emplace_back(i);
-        auto& inputs = row(axm).inputs;
-        auto taken   = fe::Bitset();
-        for (size_t k = 0, e = is->num_projs(); k != e; ++k) {
-            auto o = std::ranges::find(ops, size_t(index(is->proj(e, k), n, entry)));
-            if (e != ops.size() || e > inputs.size() || o == ops.end() || taken.test(o - ops.begin()))
-                entry->blame("{}: `{}` does not order the operands of `{}`", gen.isel(), is, op).bail();
-            taken.set(o - ops.begin());
-            inputs[o - ops.begin()] = u8(k);
-        }
-    }
     for (auto f : {mach::facts::operands, mach::facts::results}) {
         auto kind = f == mach::facts::operands ? Fixed::Operand : Fixed::Result;
         for (auto entry : table(Annex::flags2sub(f))->projs()) {
@@ -1506,14 +1485,13 @@ bool has(std::string_view list, auto pred) { return std::ranges::any_of(words(li
 /// Can a single opcode in the form @p form tie its result to an operand?
 bool ties(std::string_view form) { return form.starts_with("rr") || form.starts_with("ri") || form.starts_with("rm"); }
 
-/// The operand of the domain @p dom of an instruction with the facts @p f that fills the @p llvm-th input of its
-/// opcodes, skipping the implicit `mach.Flags` operands; -1 for a memory instruction, whose operands LLVM orders
-/// otherwise, such as the address before the registers.
-s8 mim_operand(const Facts& f, const Def* dom, s8 llvm) {
+/// The Mim operand index of the @p llvm-th operand of @p dom, skipping the implicit `mach.Flags` operands; -1 for a
+/// memory instruction, whose operands LLVM orders otherwise, such as the address before the registers.
+s8 mim_operand(const Def* dom, s8 llvm) {
     auto n = dom->num_projs();
     if (n != 0 && Axm::isa<mem::M>(dom->proj(n, 0))) return -1;
     for (size_t m = 0, k = 0; m != n; ++m)
-        if (!Axm::isa<mach::Flags>(dom->proj(n, m)) && f.input(k++) == size_t(llvm)) return s8(m);
+        if (!Axm::isa<mach::Flags>(dom->proj(n, m)) && k++ == size_t(llvm)) return s8(m);
     return -1;
 }
 
@@ -1549,7 +1527,7 @@ void derive(const Gen& gen, FactTables& t) {
                     rr = true;
                     commutes &= op->is(OpcodeFlags::Commutes);
                 }
-                if (tied < 0 && op->tied >= 0 && ties(row.form)) tied = mim_operand(*f, dom, op->tied);
+                if (tied < 0 && op->tied >= 0 && ties(row.form)) tied = mim_operand(dom, op->tied);
             }
 
         auto noncommutes = std::ranges::find(t.noncommutes, axm->base()) != t.noncommutes.end();
@@ -1579,11 +1557,10 @@ void imm_ops(const Gen& gen, FactTables& t) {
         // The opcode's operands are the instruction's without its memory token and flags.
         auto dom = row.axm->innermost_pi()->dom();
         auto n   = dom->num_projs();
-        auto f   = mach::lookup(t.facts, row.axm->base());
         auto i   = std::optional<size_t>();
         for (size_t m = 0, l = 0; m != n && !i; ++m)
             if (auto d = dom->proj(n, m);
-                !Axm::isa<mem::M>(d) && !Axm::isa<mach::Flags>(d) && f->input(l++) == size_t(k - ins.begin()))
+                !Axm::isa<mem::M>(d) && !Axm::isa<mach::Flags>(d) && l++ == size_t(k - ins.begin()))
                 i = m;
         if (!i || std::ranges::contains(t.imm_ops, std::pair(row.axm->base(), *i), [](const Gen::ImmOp& o) {
                 return std::pair(o.base, o.index);
@@ -1654,8 +1631,7 @@ void check(const Gen& gen, const FactTables& t, const OpcodeRow& row) {
         if (op->tied >= 0) {
             auto tied = facts ? facts->tied : s8(-1);
             if (!ties(form)) tied = -1;
-            if (auto m = facts ? mim_operand(*facts, row.axm->innermost_pi()->dom(), op->tied) : s8(-1);
-                m >= 0 && m != tied)
+            if (auto m = mim_operand(row.axm->innermost_pi()->dom(), op->tied); m >= 0 && m != tied)
                 fail(op->name, std::format("ties its result to input {}, unlike the facts", op->tied));
         }
         if (form == "rr" && facts && facts->commutes && !op->is(OpcodeFlags::Commutes))
@@ -1722,9 +1698,8 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
     auto close = [&](size_t n) { std::println(os, "{}}};", n == 0 ? "" : "}"); };
     open("Facts", "facts", t.facts.size());
     for (const auto& f : t.facts)
-        std::println(os, "    {{{}, {}, {}, {}, {}, {}, {}, {}, {{{}}}}}, // {}", u128_lit(f.base), int(f.tied),
-                     f.commutes, f.keeps_flags, f.sized_by_op, f.unary, int(f.num_ops), int(f.num_res),
-                     fe::Join(f.inputs | std::views::transform([](auto i) { return int(i); }), ", "), t.name(f.base));
+        std::println(os, "    {{{}, {}, {}, {}, {}, {}, {}, {}}}, // {}", u128_lit(f.base), int(f.tied), f.commutes,
+                     f.keeps_flags, f.sized_by_op, f.unary, int(f.num_ops), int(f.num_res), t.name(f.base));
     close(t.facts.size());
     std::println(os);
     open("Fixed", "fixed", t.fixed.size());

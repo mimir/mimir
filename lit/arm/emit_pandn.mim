@@ -14,7 +14,7 @@ plugin vec;
 
 let F = math.F32;
 
-/// `bic` complements its second operand, `arm.pandn` its first.
+/// `bic` complements its second operand, `core.bit2.nciff` its first.
 extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
     let x = math.conv.s2f math.f32 argc;
     let v = (x, 2.0:F, 3.0:F, x);

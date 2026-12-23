@@ -666,26 +666,22 @@ bool Emitter::print_by_kinds(const Def* res, const Def* f, const Def* x) {
     if (kinds.size() - cc == 1 && ins.size() > 1 && has_vec_width(x->type())) ins = {x};
     if (operands(op->outs).size() != outs.size() || kinds.size() - cc != ins.size()) return false;
     for (size_t i = 0; i != ins.size(); ++i)
-        if (mach::lookup(tables.kinds, kinds[fs->input(i)].first).imm && !is_lit(ins[i])) return false;
+        if (mach::lookup(tables.kinds, kinds[i].first).imm && !is_lit(ins[i])) return false;
+    assert(op->tied < 0 || outs.empty() || use_reg(ins[size_t(op->tied)]) == def_reg(outs.front())
+           || target_.untied(id));
 
     auto list = fe::Vector<Operand>();
     for (auto out : outs)
         list.emplace_back(def_reg(out));
-    list.resize(outs.size() + ins.size());
-    for (size_t i = 0, l = 0; i != ins.size(); ++i) {
-        auto k    = fs->input(i);
-        auto kind = kinds[k].first;
-        auto& arg = list[outs.size() + k];
+    for (size_t i = 0, l = 0; i != ins.size(); ++i)
         if (!is_lit(ins[i]))
-            arg = use_reg(ins[i]);
-        else if (mach::lookup(tables.kinds, kind).imm)
-            arg = imm(ins[i], kind, key);
+            list.emplace_back(use_reg(ins[i]));
+        else if (mach::lookup(tables.kinds, kinds[i].first).imm)
+            list.emplace_back(imm(ins[i], kinds[i].first, key));
         else if (mem && i + 1 == ins.size())
-            arg = *mem;
+            list.emplace_back(*mem);
         else
-            arg = lit_reg(ins[i], l++);
-        assert(op->tied != s64(k) || outs.empty() || use_reg(ins[i]) == def_reg(outs.front()) || target_.untied(id));
-    }
+            list.emplace_back(lit_reg(ins[i], l++));
     if (cc) list.emplace_back(Imm{axm->sub()});
     print(twin(*op), list);
     return true;
