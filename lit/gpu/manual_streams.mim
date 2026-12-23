@@ -23,27 +23,27 @@ extern fun main (m0: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem
 
     ret (m0, s1_ptr) = mem.slot (gpu.Stream, 0) $ m0;
     ret (m0, s2_ptr) = mem.slot (gpu.Stream, 0) $ m0;
-    let (m0, m1) = gpu.stream_init (m0, m1, s1_ptr);
-    let (m0, m1) = gpu.stream_init (m0, m1, s2_ptr);
+    let (m0, m1) = gpu.stream_init (m0, m1) s1_ptr;
+    let (m0, m1) = gpu.stream_init (m0, m1) s2_ptr;
     let (m0, s1) = mem.load m0 s1_ptr;
     let (m0, s2) = mem.load m0 s2_ptr;
 
-    let (m0, m1, d_ptr1) = gpu.alloc_copy.asyn (m0, m1, ptr1, s1);
-    let (m0, m1, d_ptr2) = gpu.alloc_copy.asyn (m0, m1, ptr2, s2);
+    let (m0, m1, d_ptr1) = gpu.alloc_copy.asyn (m0, m1) (ptr1, s1);
+    let (m0, m1, d_ptr2) = gpu.alloc_copy.asyn (m0, m1) (ptr2, s2);
 
     ret (m0, m1, m4) = gpu.launch (4, 4, s1) kernel d_ptr1 $ (m0, m1, m4);
     ret (m0, m1, m4) = gpu.launch (4, 4, s2) kernel d_ptr2 $ (m0, m1, m4);
 
-    let (m0, m1) = gpu.copy_to_host.asyn (m0, m1, d_ptr1, ptr1, s1);
-    let (m0, m1) = gpu.copy_to_host.asyn (m0, m1, d_ptr2, ptr2, s2);
-    let m1 = gpu.free.asyn (m1, d_ptr1, s1);
-    let m1 = gpu.free.asyn (m1, d_ptr2, s2);
+    let (m0, m1) = gpu.copy_to_host.asyn (m0, m1) (d_ptr1, ptr1, s1);
+    let (m0, m1) = gpu.copy_to_host.asyn (m0, m1) (d_ptr2, ptr2, s2);
+    let m1 = gpu.free.asyn m1 (d_ptr1, s1);
+    let m1 = gpu.free.asyn m1 (d_ptr2, s2);
 
-    let (m0, m1) = gpu.stream_sync (m0, m1, s1);
-    let (m0, m1) = gpu.stream_sync (m0, m1, s2);
+    let (m0, m1) = gpu.stream_sync (m0, m1) s1;
+    let (m0, m1) = gpu.stream_sync (m0, m1) s2;
 
-    let (m0, m1) = gpu.stream_deinit (m0, m1, s1);
-    let (m0, m1) = gpu.stream_deinit (m0, m1, s2);
+    let (m0, m1) = gpu.stream_deinit (m0, m1) s1;
+    let (m0, m1) = gpu.stream_deinit (m0, m1) s2;
 
     let m0 = gpu.deinit (m0, m1, m4);
 

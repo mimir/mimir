@@ -46,18 +46,19 @@ const Def* LowerMapReduce::rewrite_imm_App(const App* app) {
 }
 
 const Def* LowerMapReduce::lower_buffer_lit(const App* app) {
-    // `buffer.lit (r, s, T) (mem, val)` fills every elem with `val`. Emit a fill loop (via the same
+    // `buffer.lit (r, s, T) mem val` fills every elem with `val`. Emit a fill loop (via the same
     // pointwise scaffold as pad/concat) so the store never materializes as one giant literal array. A
     // non-literal rank has no static loop nest, so leave it for `buffer.lower_ptr`'s monolithic fallback.
-    auto [r, s, T] = app->callee()->as<App>()->args<3>();
+    auto [r, s, T] = app->decurry()->decurry()->args<3>();
     auto s_out     = rewrite(s);
     auto rn        = Lit::isa<u64>(rewrite(r));
     if (!rn) return RWPhase::rewrite_imm_App(app);
 
-    auto [mem, val]      = rewrite(app->arg())->projs<2>();
+    auto mem             = rewrite(app->decurry()->arg());
+    auto val             = rewrite(app->arg());
     auto result_ty       = rewrite(app->type()); // [mem.M 0, buffer.Buf (r, s, T)]
     auto [obr, obs, obT] = Axm::isa<buffer::Buf>(result_ty->proj(2, 1))->args<3>();
-    auto [a_mem, buf]    = buffer::op_alloc(obr, obs, obT, mem)->projs<2>();
+    auto [a_mem, buf]    = new_world().call<buffer::alloc>(Defs{obr, obs, obT}, mem)->projs<2>();
     // `compute` ignores the loop counters and writes the (loop-invariant) scalar `ins` everywhere.
     return build_pointwise(
         result_ty, a_mem, buf, val, s_out, *rn, "constant_fill",

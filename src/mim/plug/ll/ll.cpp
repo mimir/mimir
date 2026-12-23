@@ -1249,10 +1249,9 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         bb.assign(size, "call i64 @mim_jmpbuf_size()");
         // Windows' `_setjmp` saves xmm registers with `movdqa`, which needs 16-byte alignment.
         return bb.assign(name, "alloca i8, i64 {}, align 16", size);
-    } else if (Axm::isa<clos::setjmp>(def)) {
-        auto [mem, jmpbuf] = def->as<App>()->arg()->projs<2>();
-        emit_unsafe(mem);
-        auto v_jb = emit(jmpbuf);
+    } else if (auto setjmp = Axm::isa<clos::setjmp>(def)) {
+        emit_unsafe(mem::op_mem(setjmp));
+        auto v_jb = emit(setjmp->arg());
         if (is_windows()) {
             // A null frame disables unwinding in Windows' `longjmp`; TODO should we enable unwinding?
             declare("i32 @_setjmp(i8*, i8*) returns_twice");
@@ -1262,8 +1261,8 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         return bb.assign(name, "call i32 @_setjmp(i8* {})", v_jb);
     } else if (auto expose = Axm::isa<clos::expose>(def)) {
         // TODO(clos): workaround for llvm/llvm-project#57110, see "Workaround: `clos.expose`" in clos/AGENTS.md.
-        auto [m, ptr] = expose->args<2>();
-        emit_unsafe(m);
+        auto ptr = expose->arg();
+        emit_unsafe(mem::op_mem(expose));
         auto v_ptr = emit(ptr);
         auto t_ptr = convert(ptr->type());
         std::print(bb.body().emplace_back(), "call void asm sideeffect \"\", \"r,~{{memory}}\"({} {})", t_ptr, v_ptr);

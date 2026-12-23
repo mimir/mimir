@@ -863,8 +863,9 @@ const Def* LowerMapReduce::emit(Call& call, Session& s) {
             } else if (auto& dptr = s.uploaded[ins[i].host_idx]) {
                 slot.dptr = dptr;
             } else {
-                auto copy = w.app(w.app(w.annex<gpu::buf_alloc_copy>(), {slot.r, slot.s, slot.t}),
-                                  {s.mem, s.global, s.hosts->proj(s.n_hosts, ins[i].host_idx)});
+                auto copy
+                    = w.app(w.app(w.app(w.annex<gpu::buf_alloc_copy>(), {slot.r, slot.s, slot.t}), {s.mem, s.global}),
+                            s.hosts->proj(s.n_hosts, ins[i].host_idx));
                 std::tie(s.mem, s.global, slot.dptr) = copy->projs<3>();
                 s.pending[slot.dptr]                 = s.host_readers[ins[i].host_idx];
                 dptr                                 = slot.dptr;
@@ -916,7 +917,7 @@ const Def* LowerMapReduce::emit(Call& call, Session& s) {
     std::tie(s.mem, s.global, s.const_tok) = after_launch->vars<3>();
     // Free each input after its last reader.
     for (size_t i = 0, e = args.size() - 1; i != e; ++i)
-        if (--s.pending[args[i]] == 0) s.global = w.call(gpu::free::block, Defs{s.global, args[i]});
+        if (--s.pending[args[i]] == 0) s.global = w.call(gpu::free::block, s.global, args[i]);
     return call.dptr = out_dptr;
 }
 
@@ -975,11 +976,11 @@ const Def* LowerMapReduce::lower_map_reduce_post(const App* app) {
               {}};
     auto out_dptr = emit(*call, s);
 
-    auto& mr = call->mr;
-    auto copy
-        = w.app(w.app(w.annex<gpu::buf_copy_to_host>(), {mr.Ro, mr.So, mr.Tp}), {s.mem, s.global, out_dptr, host_buf});
+    auto& mr  = call->mr;
+    auto copy = w.app(w.app(w.app(w.annex<gpu::buf_copy_to_host>(), {mr.Ro, mr.So, mr.Tp}), {s.mem, s.global}),
+                      {out_dptr, host_buf});
     auto [cb_mem, cb_global] = copy->projs<2>();
-    cb_global                = w.call(gpu::free::block, Defs{cb_global, out_dptr});
+    cb_global                = w.call(gpu::free::block, cb_global, out_dptr);
 
     auto final_mem = w.app(w.annex<gpu::auto_deinit>(), Defs{cb_mem, cb_global, s.const_tok});
     s.cur->app(true, cont, Defs{final_mem, host_buf});

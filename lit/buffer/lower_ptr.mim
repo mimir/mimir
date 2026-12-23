@@ -13,8 +13,8 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem.
     let RST       = (2, (2, 2), I32);
     let idx       = (1₂, 0₂);
     let (m, buf)  = buffer.alloc RST m;
-    let (m, buf)  = buffer.write RST (m, buf, idx, 7I32);
-    let (m, v)    = buffer.read RST (m, buf, idx);
+    let (m, buf)  = buffer.write RST m (buf, idx, 7I32);
+    let (m, v)    = buffer.read RST m (buf, idx);
     return (m, v);
 
 extern lam _compile (): compile.Phase =

@@ -27,15 +27,13 @@ const Def* normalize_Buf(const Def*, const Def* callee, const Def* arg) {
 }
 
 /// `read (constant v) idx` ↦ `v`.
-const Def* normalize_read(const Def* type, const Def*, const Def* arg) {
-    auto& world            = type->world();
-    auto [mem, buf, index] = arg->projs<3>();
+const Def* normalize_read(const Def* type, const Def* c, const Def* arg) {
+    auto& world = type->world();
+    auto mem    = c->as<App>()->arg();
+    auto buf    = arg->proj(2, 0);
     // FIXME unsound: ignores any buffer.write through this handle, including one in a callee.
     if (auto ex = buf->isa<Extract>())
-        if (auto l = Axm::isa<lit>(ex->tuple())) {
-            auto [cmem, v] = l->arg()->projs<2>();
-            return world.tuple({mem, v});
-        }
+        if (auto l = Axm::isa<lit>(ex->tuple())) return world.tuple({mem, l->arg()});
     return {};
 }
 

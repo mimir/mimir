@@ -53,7 +53,7 @@ static void reg_phases(Flags2Phases& phases) {
             auto [type, addr_space] = free->decurry()->decurry()->args<2>();
             if (Lit::as(addr_space) == global_as) {
                 World& w = type->world();
-                return w.app(w.app(w.annex<gpu::free>(gpu::free::block), type), {mem::op_mem(free), free->arg()});
+                return w.call(gpu::free::block, mem::op_mem(free), free->arg());
             }
         }
         return {};
