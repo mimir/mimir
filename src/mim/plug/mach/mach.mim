@@ -371,7 +371,7 @@ pub mod facts
     anx let scratch          = ();
     anx let vec_bits         = ();
     anx let scales           = ();
-    anx let sat              = ();
+    anx let vops             = ();
     anx let traps_div        = ();
     anx let has_extrema      = ();
     anx let has_preds        = ();

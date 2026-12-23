@@ -185,6 +185,14 @@ const Def* Legalize::index(const Def* i) {
     return rewrite(i);
 }
 
+const Def* Legalize::rewrite_imm_Bot(const Bot* bot) {
+    auto type = rewrite(bot->type());
+    // No register holds `⊥`, but it may be any value.
+    if (target_ && (isa_ilane(type) || type == new_world().type_bool() || math::isa_f(type)))
+        return new_world().lit(type, 0);
+    return new_world().bot(type);
+}
+
 const Def* Legalize::rewrite_imm_Lit(const Lit* lit) {
     if (lit->type()->isa<Nat>()) return new_world().lit_nat(lit->get());
     return RWPhase::rewrite_imm_Lit(lit);
@@ -794,6 +802,17 @@ const Def* Legalize::desat(const Def* blame, core::sat id, bool sign, const Def*
     std::unreachable();
 }
 
+bool Legalize::has_vop(const App* app) const {
+    auto zip  = Axm::as<vec::pzip>(app);
+    auto res  = isa_ilane(mach::lane(zip->type()));
+    auto ints = res || std::ranges::any_of(zip->arg()->projs(vec::num_vecs(zip)), [](const Def* v) {
+                    return isa_ilane(mach::lane(v->type())).has_value();
+                });
+    if (!ints) return true;
+    auto f = vec::fn(zip)->isa<App>();
+    return res && f && f->axm() && target_->has_vop(f->axm()->flags(), *res);
+}
+
 const Def* Legalize::uniform_shift(const App* zip) {
     auto& w = new_world();
     auto f  = vec::fn(Axm::as<vec::pzip>(zip));
@@ -821,6 +840,8 @@ const Def* Legalize::uniform_shift(const App* zip) {
     };
     auto cs = chunks(zip->type());
     if (!cs && !target_->is_vec(zip->type())) return nullptr;
+    auto op = shl ? Annex::base<vshl>() : shr.id() == core::shr::a ? Annex::base<vsar>() : Annex::base<vshr>();
+    if (!target_->has_vop(op, lane_bits(zip->type()))) return nullptr;
     if (!cs) return shift(x);
     return w.tuple(DefVec(cs->size(), [&](size_t k) { return shift(x->proj(cs->size(), k)); }));
 }
@@ -950,7 +971,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         if (auto p = predicate(zip)) return p;
         if (auto sat = Axm::isa<core::sat, 1>(vec::fn(zip))) {
             auto sign = Lit::expect<bool>(sat->as<App>()->decurry()->arg(), "a `core.sat` signedness");
-            if (auto lb = isa_ilane(mach::lane(app->type())); lb && !target_->has_sat(sat.id(), *lb)) {
+            if (auto lb = isa_ilane(mach::lane(app->type())); lb && !target_->has_vop(Annex::flags(sat.id()), *lb)) {
                 auto [x, y] = zip->arg()->projs<2>();
                 return rewrite(desat(app, sat.id(), sign, x, y));
             }
@@ -960,6 +981,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         if (auto n = Lit::isa<u64>(app->type()->arity());
             n && (Axm::isa<core::Ptr>(mach::lane(app->type())) || vec::fn(zip)->isa<Lam>()))
             return rewrite(vec::unroll(zip, *n));
+        if (auto n = Lit::isa<u64>(app->type()->arity()); n && !has_vop(zip)) return rewrite(vec::unroll(zip, *n));
         // Lanes that no register holds as a vector, not even in part, are scalars; a comparison's are its operands'.
         auto ni = vec::num_vecs(zip);
         auto vt = mach::lane(app->type()) == old_world().type_bool() ? zip->arg()->proj(ni, 0)->type() : app->type();

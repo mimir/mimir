@@ -362,7 +362,15 @@ pub mod facts
     anx let scratch = (arm.reg.x16, arm.fpr.d31, (), ());
     anx let vec_bits = (128, ());
     anx let scales = (2, 4, 8, 16);
-    anx let sat = ((core.sat.add, (8, 16, 32)), (core.sat.sub, (8, 16, 32)));
+    anx let vops = (
+        (core.wrap.add, (8, 16, 32), 128), (core.wrap.sub, (8, 16, 32), 128), (core.wrap.mul, (8, 16, 32), 128),
+        (core.wrap.shl, (8, 16, 32), 128), (core.shr.l, (8, 16, 32), 128), (core.shr.a, (8, 16, 32), 128),
+        (mach.vshl, (8, 16, 32), 128), (mach.vshr, (8, 16, 32), 128), (mach.vsar, (8, 16, 32), 128),
+        (core.sat.add, (8, 16, 32), 128), (core.sat.sub, (8, 16, 32), 128),
+        (core.bit2.and, (8, 16, 32), 128), (core.bit2.or, (8, 16, 32), 128),
+        (core.bit2.xor, (8, 16, 32), 128), (core.bit2.niff, (8, 16, 32), 128),
+        (core.extrema.smin, (8, 16, 32), 128), (core.extrema.umin, (8, 16, 32), 128),
+        (core.extrema.smax, (8, 16, 32), 128), (core.extrema.umax, (8, 16, 32), 128));
     anx let traps_div = ff;
     anx let has_extrema = tt;
     anx let has_preds = tt;

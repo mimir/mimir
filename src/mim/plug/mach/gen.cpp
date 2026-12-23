@@ -1212,6 +1212,7 @@ struct FactTables {
     u16 vec_bits = 0;
     std::vector<std::pair<std::string, u16>> vec_archs;
     const Def* vec_entry = nullptr;
+    std::vector<VOp> vops;
     std::vector<Untie> untie; ///< Sorted by base.
     std::vector<Share> shares;
     std::vector<flags_t> share_readers;
@@ -1378,16 +1379,17 @@ FactTables read_facts(Gen& gen) {
         if (k >= 64) t->blame("{}: no scale {} below 64 in `{}`", gen.isel(), k, t).bail();
         res.caps.scales |= u64(1) << k;
     }
-    for (auto t = table(Annex::flags2sub(mach::facts::sat)); auto entry : t->projs()) {
-        auto axm = entry->num_projs() == 2 ? entry->proj(2, 0)->isa<Axm>() : nullptr;
-        if (!axm || axm->base() != Annex::Base<core::sat>)
-            t->blame("{}: `{}` is no `(core.sat.op, bits)` in `{}`", gen.isel(), entry, t).bail();
-        for (auto b : entry->proj(2, 1)->projs()) {
+    for (auto t = table(Annex::flags2sub(mach::facts::vops)); auto entry : t->projs()) {
+        auto axm = entry->num_projs() == 3 ? entry->proj(3, 0)->isa<Axm>() : nullptr;
+        if (!axm) t->blame("{}: `{}` is no `(op, bits, b)` in `{}`", gen.isel(), entry, t).bail();
+        auto lanes = u8(0);
+        for (auto b : entry->proj(3, 1)->projs()) {
             auto bits = nat(b, t);
             if (bits < 8 || bits > 64 || !std::has_single_bit(bits))
                 t->blame("{}: no lanes of {} bits in `{}`", gen.isel(), bits, t).bail();
-            res.caps.sat[axm->sub()] |= u8(1) << column(Format{}, bits);
+            lanes |= u8(1) << column(Format{}, bits);
         }
+        res.vops.emplace_back(VOp{axm->flags(), lanes, u16(nat(entry->proj(3, 2), t))});
     }
     auto boolean = [&](auto f) {
         auto t = table(Annex::flags2sub(f));
@@ -1810,7 +1812,6 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
         std::println(os, "}};");
         std::println(os);
         std::println(os, "inline constexpr mach::Caps caps{{");
-        array("sat", t.caps.sat, hex);
         std::println(os, "    .scales = {},", hex(t.caps.scales));
         std::println(os, "    .traps_div = {},", t.caps.traps_div);
         std::println(os, "    .has_extrema = {},", t.caps.has_extrema);
@@ -1826,6 +1827,11 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
                             return i == t.vec_archs.end() ? t.vec_bits : i->second;
                         });
         std::println(os, "inline constexpr std::array<u16, {}> vec_bits{{{{{}}}}};", a, fe::Join(vec_bits, ", "));
+        std::println(os);
+        open("VOp", "vops", t.vops.size());
+        for (const auto& v : t.vops)
+            std::println(os, "    {{{}, {}, {}}},", u128_lit(v.op), hex(v.lanes), v.vec_bits);
+        close(t.vops.size());
         std::println(os);
         open("Untie", "untie", t.untie.size());
         for (const auto& u : t.untie)
@@ -1846,7 +1852,7 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
         close(t.share_readers.size());
         std::println(os);
         std::println(os, "inline constexpr mach::Tables tables{{archs, catalog, costs, copies, facts, fixed, opcodes, "
-                         "aliases, reg_names, kinds, reg_file, caps, vec_bits, untie, shares, share_readers}};");
+                         "aliases, reg_names, kinds, reg_file, caps, vec_bits, vops, untie, shares, share_readers}};");
     }
     std::println(os, "// clang-format on");
     std::println(os);

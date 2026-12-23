@@ -21,6 +21,14 @@ private:
     /// The old_world() @p index, rewritten but converted back to its original size.
     const Def* index(const Def* index);
 
+    /// Does the old_world() @p type mention an `Idx` to legalize?
+    bool mentions(const Def* type) const;
+    /// Is the old_world() @p def, or one of its components, a core operation on such an `Idx` that lacks arguments?
+    bool is_unapplied(const Def* def) const;
+    /// Rewrites the argument @p arg of an App and η-expands what is_unapplied(), as only an application can be
+    /// legalized.
+    const Def* rewrite_arg(const Def* arg);
+
     const Def* rewrite_imm_App(const App*) final;
     const Def* rewrite_imm_Extract(const Extract*) final;
     const Def* rewrite_imm_Insert(const Insert*) final;
@@ -34,6 +42,7 @@ private:
     const Def* dyn_idx(const Def* type) const;
 
     bool dyn_;
+    Def2Def etas_; ///< Memoizes rewrite_arg().
 };
 
 } // namespace mim::plug::core::phase

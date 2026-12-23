@@ -41,6 +41,8 @@ private:
     /// The core.sat @p id, signed if @p sign, of @p x and @p y, scalars or vectors of the old World, without
     /// saturation.
     const Def* desat(const Def* blame, core::sat id, bool sign, const Def* x, const Def* y);
+    /// Does the Target compute the `vec.pzip` @p zip by a vector instruction, if integer lanes are involved?
+    bool has_vop(const App* zip) const;
     /// The `vec.pzip` @p zip of a shift of integers by `‹n; c›` as `mach.vshl`, `mach.vshr`, or `mach.vsar` by `c`.
     const Def* uniform_shift(const App* zip);
     /// Does the old program only read lanes of the vector of integers that @p load yields, by literal indices?
@@ -104,6 +106,7 @@ private:
     const Def* select(const App* sel);
 
     const Def* rewrite_imm_Nat(const Nat*) final { return new_world().type_i64(); }
+    const Def* rewrite_imm_Bot(const Bot*) final;
     const Def* rewrite_imm_Lit(const Lit*) final;
     const Def* rewrite_imm_App(const App*) final;
     const Def* rewrite_imm_Extract(const Extract*) final;

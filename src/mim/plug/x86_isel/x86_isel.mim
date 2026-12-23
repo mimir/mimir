@@ -118,7 +118,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// | `scratch`        | per class `regs` | the register that `emit` breaks a cycle of copies through, if any     |
 /// | `vec_bits`       | `(b, ((arch, b'), …))` | the widest vector in a `Vec` register has `b` bits, `b'` on the µarch `arch` |
 /// | `scales`         | `c`              | an address scales its index by `c` at no cost                         |
-/// | `sat`            | `(core.sat.op, bits)` | one instruction saturates `op` on lanes of `bits`                |
+/// | `vops`           | `(op, bits, b)`  | the rules cover `op` on vectors of integer lanes of `bits` where a `Vec` register has at least `b` bits |
 /// | `traps_div`      | `Bool`           | a division traps on a zero divisor or the lowest value divided by `-1` |
 /// | `has_extrema`    | `Bool`           | it selects `math.extrema` in every mode                               |
 /// | `has_preds`      | `Bool`           | it compares vectors of floats into a `mach.Pred` and selects `mach.pzip`, `mach.pmap`, and `mach.pbits` |
@@ -583,7 +583,19 @@ pub mod facts
     anx let scratch = ((), (), (), ());
     anx let vec_bits = (256, (("sapphirerapids", 512), ("znver4", 512), ("znver5", 512)));
     anx let scales = (2, 4, 8);
-    anx let sat = ((core.sat.add, (8, 16)), (core.sat.sub, (8, 16)));
+    anx let vops = (
+        (core.wrap.add, (8, 16, 32, 64), 128), (core.wrap.sub, (8, 16, 32, 64), 128),
+        (core.wrap.mul, (16, 32), 128), (core.wrap.mul, 64, 512),
+        (core.wrap.shl, (32, 64), 256), (core.wrap.shl, 16, 512),
+        (core.shr.l, (32, 64), 256), (core.shr.l, 16, 512), (core.shr.a, 32, 256), (core.shr.a, (16, 64), 512),
+        (mach.vshl, (16, 32, 64), 128), (mach.vshr, (16, 32, 64), 128), (mach.vsar, (16, 32), 128), (mach.vsar, 64, 512),
+        (core.sat.add, (8, 16), 128), (core.sat.sub, (8, 16), 128),
+        (core.bit2.and, (8, 16, 32, 64), 128), (core.bit2.or, (8, 16, 32, 64), 128),
+        (core.bit2.xor, (8, 16, 32, 64), 128), (core.bit2.niff, (8, 16, 32, 64), 128),
+        (core.extrema.smin, (8, 16, 32), 128), (core.extrema.smin, 64, 512),
+        (core.extrema.umin, (8, 16, 32), 128), (core.extrema.umin, 64, 512),
+        (core.extrema.smax, (8, 16, 32), 128), (core.extrema.smax, 64, 512),
+        (core.extrema.umax, (8, 16, 32), 128), (core.extrema.umax, 64, 512));
     anx let traps_div = tt;
     anx let has_extrema = tt;
     anx let has_preds = tt;
@@ -1094,7 +1106,7 @@ anx let flanes = (
 /// #### Integer Vectors
 ///
 /// A `vec.pzip` of a `core` operation over `n` lanes of `Idx s` maps onto an integer vector instruction where `ok (n, s)` holds: `isimd` for any lanes that fill a register, `no8` without bytes, and `mul` and `ext` for the instructions whose 64-bit form needs AVX-512.
-/// `mach.legalize` expands the `core.sat` operations that `padds`, `paddus`, `psubs`, and `psubus` do not cover.
+/// `mach.legalize` expands or unrolls what these rules do not cover, so `facts.vops` must list exactly what they do.
 /// `core.bit2.niff (a, b)` is `a ∧ ¬b`, so `pandn` takes its operands swapped; `mach.vshl` and its siblings shift by an immediate or by the count in an XMM register.
 ///
 let IInsn2  = mach.IInsn2 x86.ivec;

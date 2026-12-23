@@ -107,6 +107,23 @@ bool sized(const App* app) {
     return base == Annex::base<bit1>() || base == Annex::base<bit2>() || base == Annex::base<abs>();
 }
 
+/// `λx. … def x …` with as many Lams as @p def takes arguments.
+const Def* eta_expand(const Def* def) {
+    auto pi = def->type()->isa_imm<Pi>();
+    if (!pi) return def;
+    auto lam = def->world().mut_lam(pi);
+    return lam->set(true, eta_expand(def->world().app(def, lam->var())));
+}
+
+/// Undoes eta_expand() if @p def still only applies one function to its Var%s.
+const Def* eta_reduce(const Def* def) {
+    auto lam = def->isa_mut<Lam>();
+    if (!lam) return def;
+    if (auto app = eta_reduce(lam->body())->isa<App>())
+        if (app->arg() == lam->var() && !app->callee()->has_free_var(lam->var()->as<Var>())) return app->callee();
+    return def;
+}
+
 /// The bits of @p x as `I64`, zero-extended if @p x is narrower.
 const Def* bits(World& w, const Def* x) {
     auto type = x->type();
@@ -126,6 +143,30 @@ LegalizeIdx::LegalizeIdx(World& world, flags_t annex)
 std::optional<nat_t> LegalizeIdx::odd(const Def* type) const { return dyn_ ? std::nullopt : isa_odd_idx(type); }
 std::optional<nat_t> LegalizeIdx::odd_op(const Def* def) const { return dyn_ ? std::nullopt : isa_odd_idx_op(def); }
 const Def* LegalizeIdx::dyn_idx(const Def* type) const { return dyn_ ? isa_dyn_idx(type) : nullptr; }
+
+bool LegalizeIdx::mentions(const Def* type) const {
+    if (auto sigma = type->isa_imm<Sigma>())
+        return std::ranges::any_of(sigma->ops(), [this](const Def* op) { return mentions(op); });
+    if (auto arr = type->isa_imm<Arr>()) return mentions(arr->body());
+    if (auto pi = type->isa_imm<Pi>()) return mentions(pi->dom()) || mentions(pi->codom());
+    return odd(type) || dyn_idx(type);
+}
+
+bool LegalizeIdx::is_unapplied(const Def* def) const {
+    if (auto tuple = def->isa<Tuple>())
+        return std::ranges::any_of(tuple->ops(), [this](const Def* op) { return is_unapplied(op); });
+    auto app = def->isa<App>();
+    return app && app->type()->isa_imm<Pi>() && app->axm() && app->axm()->plugin() == Plugin_Id
+        && mentions(app->type());
+}
+
+const Def* LegalizeIdx::rewrite_arg(const Def* arg) {
+    if (!is_unapplied(arg)) return rewrite(arg);
+    if (auto tuple = arg->isa<Tuple>())
+        return new_world().tuple(DefVec(tuple->ops(), [this](const Def* op) { return rewrite_arg(op); }));
+    if (auto res = fe::lookup(etas_, arg)) return res;
+    return etas_[arg] = eta_reduce(rewrite(eta_expand(arg)));
+}
 
 const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
     auto& w = new_world();
@@ -156,9 +197,16 @@ const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
                 || (dyn_ && has_dyn_size(c->arg()) && sized(app)))
                 return w.implicit_app(rewrite(c->callee()), rewrite(app->arg()));
         }
+        if (auto op = Axm::isa<div>(app); op && mentions(op->arg(2, 0)->type()))
+            return w.call(op.id(), rewrite(op->decurry()->arg()), rewrite(op->arg()));
         if (auto op = Axm::isa<conv>(app); op && (dyn_idx(app->type()) || dyn_idx(op->arg()->type())))
             return w.call(op.id(), rewrite(conv_mode(op)), size(app->type()), rewrite(op->arg()));
         // An op that keeps `Idx s` yields its value in range but still has to widen it like everything else.
+        if (is_unapplied(app->arg())) {
+            auto arg    = rewrite_arg(app->arg());
+            auto callee = rewrite(app->callee());
+            return w.app(callee, coerce(callee->type()->as<Pi>()->dom(), arg));
+        }
         auto res = RWPhase::rewrite_imm_App(app);
         if (auto type = rewrite(app->type()); type != res->type() && !type->isa<Pi>()) return coerce(type, res);
         return res;

@@ -410,11 +410,12 @@ public:
     virtual bool mask_preds() const { return false; }
     /// Does a register of class `Vec` hold vectors of integers, see is_ilanes()?
     bool has_ivecs() const { return tables_.caps.has_ivecs; }
-    /// Does the Target saturate the core.wrap @p id on vectors of @p bits-bit integers in one instruction?
-    /// `mach.legalize` expands the others.
-    bool has_sat(core::sat id, u64 bits) const {
-        return bits >= 8 && bits <= 64 && std::has_single_bit(bits)
-            && (tables_.caps.sat[encoding(id)] >> column(Format{}, bits) & 1);
+    /// Does isel cover the operation @p op on vectors of @p bits-bit integers?
+    /// `mach.legalize` expands or unrolls the others.
+    bool has_vop(flags_t op, u64 bits) const {
+        return std::ranges::any_of(tables_.vops, [&](const VOp& r) {
+            return r.op == op && r.vec_bits <= vec_bits() && (r.lanes >> column(Format{}, bits) & 1);
+        });
     }
     /// Does its division trap on a zero divisor or the lowest value divided by `-1`, both of which core.div makes ⊥?
     bool traps_div() const { return tables_.caps.traps_div; }
