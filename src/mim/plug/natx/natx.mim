@@ -1,0 +1,15 @@
+/// # The natx Plugin {#natx}
+///
+/// @see mim::plug::natx
+///
+/// Minimum and maximum of natural numbers; the plugin built in [Your First Plugin](@ref plugin_tutorial).
+///
+/// [TOC]
+///
+/// ## Operations
+///
+/// ### minmax
+///
+/// The smaller (`min`) or larger (`max`) of two natural numbers.
+///
+axm minmax.(min, max): [Nat, Nat] → Nat, normalize_minmax;

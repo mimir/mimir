@@ -1,20 +1,5 @@
 # MimIR
 
-[![Stars](https://img.shields.io/github/stars/mimir/mimir)](https://github.com/mimir/mimir/stargazers)
-[![Forks](https://img.shields.io/github/forks/mimir/mimir)](https://github.com/mimir/mimir/fork)
-[![Discord](https://img.shields.io/discord/960975142459179068?style=social&logo=discord&logoColor=black)](https://discord.gg/FPp7hdj3fQ)
-
-[![Release](https://img.shields.io/github/v/release/mimir/mimir?style=flat-square&logo=starship&color=blue&label=Release)](https://github.com/mimir/mimir/releases)
-[![Docs](https://img.shields.io/badge/Docs-master/v0.6/v0.5/v0.4/v0.3/v0.2/v0.1-blue?style=flat-square&logo=gitbook&logoColor=white)](https://mimir.github.io)
-[![License](https://img.shields.io/github/license/mimir/mimir?style=flat-square&color=blue&logo=opensourceinitiative&logoColor=white&label=License)](https://github.com/mimir/mimir/blob/master/LICENSE.TXT)
-[![C++23](https://img.shields.io/badge/C%2B%2B-23-blue?style=flat-square&logo=cplusplus)](https://en.wikipedia.org/wiki/C%2B%2B#Standardization)
-[![Python](https://img.shields.io/badge/Python-3.10-blue?style=flat-square&logo=python&logoColor=white)](https://www.python.org)
-
-[![Doxygen](https://img.shields.io/github/actions/workflow/status/mimir/mimir/doxygen.yml?style=flat-square&logo=doxygen&logoSize=auto&label=&labelColor=555&branch=master)](https://github.com/mimir/mimir/actions/workflows/doxygen.yml?query=branch%3Amaster)
-[![Linux](https://img.shields.io/github/actions/workflow/status/mimir/mimir/linux.yml?style=flat-square&logo=linux&label=Linux&logoColor=white&branch=master)](https://github.com/mimir/mimir/actions/workflows/linux.yml?query=branch%3Amaster)
-[![macOS](https://img.shields.io/github/actions/workflow/status/mimir/mimir/macos.yml?style=flat-square&logo=apple&label=macOS&branch=master)](https://github.com/mimir/mimir/actions/workflows/macos.yml?query=branch%3Amaster)
-[![Windows](https://img.shields.io/github/actions/workflow/status/mimir/mimir/windows.yml?style=flat-square&label=⊞%20Windows&branch=master)](https://github.com/mimir/mimir/actions/workflows/windows.yml?query=branch%3Amaster)
-
 <div class="big-button"><a href="https://mimir.github.io/playground/">▶ Try MimIR in your Browser</a></div>
 
 [TOC]
@@ -26,7 +11,7 @@ MimIR provides:
 - **Extensible plugins** for domain-specific axioms, types, normalizers, and code generation
 - [**SSA**](https://en.wikipedia.org/wiki/Static_single-assignment_form) **without dominance**: a scopeless IR for higher-order programs based on free-variable nesting
 - A [**sea-of-nodes**](https://github.com/SeaOfNodes) style IR with on-the-fly normalization, type checking, and [partial evaluation](https://en.wikipedia.org/wiki/Partial_evaluation)
-- **High-performance output** through [LLVM](@ref ll) and MimIR's own native [x86](@ref x86) and [ARM](@ref arm) backends
+- **High-performance output** through [LLVM](@ref ll) or native [x86](@ref x86) and [ARM](@ref arm) backends that **never leave MimIR**: each backend is a plugin, and every stage down to assembly is a phase on the same graph
 
 MimIR is well suited for [DSL](https://en.wikipedia.org/wiki/Domain-specific_language) compilers, tensor compilers, [automatic differentiation](https://en.wikipedia.org/wiki/Automatic_differentiation), [regex](https://en.wikipedia.org/wiki/Regular_expression) engines, and other systems that need high-performance code from high-level abstractions.
 
@@ -37,7 +22,7 @@ And it pays off in practice: the [regex](@ref regex) plugin is the fastest engin
 @note 🆕 **New here?**
 - 🧭 Read the [**Tour of MimIR**](@ref mimir) — it walks through Mim's syntax and MimIR's plugin architecture.
 - 🎓 Take the [**Tutorial**](@ref tutorial) — every Mim construct in one annotated file, runnable in the [playground](https://mimir.github.io/playground/).
-- 📚 Then, read the rest of the [documentation](https://mimir.github.io/usergroup0.html).
+- 📚 Then, pick what you need from the [documentation](#index_docs).
 
 ## ✨ A Taste of Mim
 
@@ -64,12 +49,14 @@ This is permitted because `sq` carries the default `tt` [`filter`](@ref mim::Lam
 What remains is the bare `x * x`, with **no trace** of `sq` or its abstraction over `T` and `` `* ``.
 The original `sq` lambda is now simply unreachable from the world's [roots](@ref mim::World::externals) (`sq` is not `extern`), so traversing the graph never reaches it; a [`Cleanup`](@ref mim::Cleanup) phase later drops it for good:
 
+See [Reading the graphs](@ref mimir_reading_graphs) for the notation.
+
 @image html sq.svg "The MimIR graph of `f` — the abstraction has evaporated (type edges elided)"
 @image html sq-dark.svg "The MimIR graph of `f` — the abstraction has evaporated (type edges elided)"
 
 For the full picture, with more examples and the graphs MimIR builds for them, read the [Tour of MimIR](@ref mimir).
 With MimIR's Python bindings, you can write full-blown DSL compilers embedded in Python; see the [embedded Python DSL](@ref python) for a complete end-to-end example.
-Or, naturally, you can continue exploring the rest of the [documentation](https://mimir.github.io/usergroup0.html).
+Or, naturally, you can continue exploring the rest of the [documentation](#index_docs).
 
 ## 💡 Why MimIR?
 
@@ -158,6 +145,43 @@ MimIR uses free-variable nesting:
 - Data dependencies remain precise, even for higher-order code
 - Loop peeling and unrolling reduce to simple β-reduction
 - Mutual recursion and higher-order functions are handled naturally
+
+### 🔩 Native Backends in the IR
+
+MimIR has no separate machine IR.
+The [x86](@ref x86) and [ARM](@ref arm) backends are plugins like any other: machine instructions are axioms, and instruction selection, scheduling, register allocation, and SSA destruction are [phases](@ref phases) on the same `World`.
+So the type checker, the dumper, and lit tests work at every stage down to assembly.
+Instruction-selection rules are written in Mim and solved with [PBQP](@ref backend), and register allocation runs on SSA form until the emitter; see [Native Backends](@ref backend).
+
+## 📚 Documentation {#index_docs}
+
+### Learn
+
+- 🧭 [A Tour of MimIR](@ref mimir) — Mim's syntax, MimIR's graphs, and the plugin architecture.
+- 🎓 [Tutorial](@ref tutorial) — every Mim construct in one annotated, lit-tested file.
+- ▶ [Playground](https://mimir.github.io/playground/) — edit and run Mim in the browser, with graph, LLVM, and assembly views.
+
+### Reference
+
+- 📖 [Mim Language Reference](@ref langref) — the full surface syntax.
+- 💻 [Mim Command-Line Reference](@ref cli) — the `mim` driver and its options.
+- 🗂️ [Plugin Overview](@ref plugin_overview) — every plugin, grouped, with a one-line summary.
+- 📇 [Glossary](@ref glossary) — MimIR's vocabulary, from annex to zonk.
+- 🐍 [Python Bindings](@ref python) — build MimIR programs from Python, including an embedded DSL end to end.
+
+### Extending MimIR
+
+- 🌱 [Your First Plugin](@ref plugin_tutorial) — a `min`/`max` plugin with a normalizer and a test, step by step.
+- 🧩 [Writing Plugins](@ref plugins) — create, build, and publish a plugin, in-tree or out-of-tree.
+- 🛠️ [Developer Guide](@ref dev) — the C++ API: immutables vs. mutables, matching IR, and traversals.
+- 🔁 [Rewriting](@ref rewriting) — rebuilding a graph into a new `World` while preserving sharing.
+- ⚙️ [Phases](@ref phases) — `Phase`, `Analysis`, `RWPhase`, and `PhaseMan`, with SCCP as a worked example.
+- 🔩 [Native Backends](@ref backend) — how the x86 and ARM backends work.
+
+### Contributing
+
+- 🤝 [Contributing & Debugging](@ref coding) — building, testing, oracles, logging, and profiling.
+- 🌐 [Building the Playground](@ref playground) — the WebAssembly build of `mim`.
 
 ## 🐉 Naming: MimIR vs. Mim
 

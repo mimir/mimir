@@ -4,20 +4,13 @@
 ///
 /// [TOC]
 ///
-/// Bufferized tensor operations: a generic `map_reduce` loop-nest abstraction plus the pointwise and
-/// indexing operations (broadcast, pad, concat, gather, scatter), lowered to `affine.For` loop nests over
-/// `buffer` element operations.
+/// Bufferized tensor operations: a generic `map_reduce` loop-nest abstraction plus the pointwise and indexing operations (broadcast, pad, concat, gather, scatter), lowered to `affine.For` loop nests over `buffer` element operations.
 ///
-/// This is the bufferized mirror of the `tensor` plugin: every op here is the `buffer.Buf` counterpart of a
-/// `tensor.*` op, takes the same groups in the same order, and threads `mem.M` on top.
-/// Every op is in destination-passing style: it takes the output buffer `dst` right after the memory,
-/// writes into it, and returns it.
-/// Allocation is thus explicit and belongs to the caller (`buffer.alloc`), and an in-place update is a mere
-/// choice of `dst`.
+/// This is the bufferized mirror of the `tensor` plugin: every op here is the `buffer.Buf` counterpart of a `tensor.*` op, takes the same groups in the same order, and threads `mem.M` on top.
+/// Every op is in destination-passing style: it takes the output buffer `dst` right after the memory, writes into it, and returns it.
+/// Allocation is thus explicit and belongs to the caller (`buffer.alloc`), and an in-place update is a mere choice of `dst`.
 /// `tensor.lower_to_mem` bufferizes the SSA-world `tensor.*` ops onto these.
-/// Only the differences from that counterpart are documented below, and shapes are stated as the
-/// *logical* ones — `buffer.Buf` normalizes literal size-1 axes away and the loop generation folds its
-/// read/write indices to match.
+/// Only the differences from that counterpart are documented below, and shapes are stated as the *logical* ones — `buffer.Buf` normalizes literal size-1 axes away and the loop generation folds its read/write indices to match.
 ///
 /// ## Dependencies
 ///

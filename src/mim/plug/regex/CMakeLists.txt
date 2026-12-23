@@ -1,4 +1,5 @@
 add_mim_plugin(regex
+    GROUP domains
     SOURCES
         normalizers.cpp
         dfa2matcher.cpp

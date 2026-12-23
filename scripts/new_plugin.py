@@ -112,7 +112,7 @@ def create_extra_plugin(root: Path, plugin: str) -> None:
     for file_path in plugin_root.rglob('*'):
         if file_path.is_file():
             content = file_path.read_text()
-            content = content.replace('demo', plugin)
+            content = content.replace('demo', plugin).replace('    GROUP examples\n', '')
             file_path.write_text(content)
 
     # Fix CMakeLists.txt structure
@@ -172,7 +172,7 @@ def create_intree_plugin(root: Path, plugin: str) -> None:
 
     for source, target in file_mappings:
         content = source.read_text()
-        content = content.replace('demo', plugin)
+        content = content.replace('demo', plugin).replace('    GROUP examples\n', '')
         target.write_text(content)
         subprocess.run(['git', 'add', str(target)], cwd=root, check=True, capture_output=True)
 

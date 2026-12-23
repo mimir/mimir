@@ -2,6 +2,7 @@
 
 [TOC]
 
+New to plugins? Start with [Your First Plugin](@ref plugin_tutorial).
 Check out the [demo](@ref demo) plugin for a minimal example.
 It uses our custom [`add_mim_plugin`](@ref add_mim_plugin_cmake) CMake command.
 A plugin generally consists of two halves with the same name: a `<plugin>.mim` file that declares the public annexes and a shared library that registers the runtime behavior.
@@ -107,7 +108,8 @@ The result for `demo.mim` is written to `docs/plug/demo.md` in the build tree:
 \include "plug/demo.md"
 
 `docs/Doxyfile.in`'s `INPUT` includes that build-tree `docs/plug` directory, so Doxygen picks up every plugin's generated `.md` file directly as a documentation page, anchored at whatever `{#...}` id the plugin's leading doc comment declares (`{#demo}` here — the same anchor used by `@ref demo` elsewhere in the docs).
-`add_mim_plugin` also adds a sidebar tab (of type `user`, pointing at `@ref <plugin>`) to the Doxygen layout for every registered plugin, so this page is linked from the sidebar automatically.
+`add_mim_plugin`'s `GROUP` files the plugin under *Basics*, *Domains*, *Pipeline and Lowering*, *Backends*, *Examples*, or (by default) *Other* in the sidebar and in the [Plugin Overview](@ref plugin_overview).
+The overview summarizes each plugin with the first line of prose below the title of its `.mim` documentation, so keep that line a one-sentence summary.
 Writing good `///` doc comments in a plugin's `.mim` file is therefore both the axiom documentation and the plugin's Doxygen page — there is no separate place to describe a plugin's annexes.
 
 ## Plugin Registry
@@ -150,7 +152,7 @@ add_mim_plugin(x86_isel
 )
 ```
 
-Such a plugin is built and documented like any other, but it is not installed and not linked into a `MIM_STATIC_PLUGINS` binary; its documentation appears under *Bootstrap Plugins* rather than *Plugins*.
+Such a plugin is built and documented like any other, but it is not installed and not linked into a `MIM_STATIC_PLUGINS` binary; the documentation marks it with 🔨.
 The instruction-selection rules of the native backends are build-only plugins: they generate the tables that `x86` and `arm` compile in, and the compiler itself never loads them.
 
 ## Create a Third-Party Plugin

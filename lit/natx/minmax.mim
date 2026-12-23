@@ -1,0 +1,17 @@
+// RUN: %mim %s -o - | FileCheck %s
+
+plugin core;
+plugin natx;
+plugin refly;
+
+let _ = refly.struc.e (natx.minmax.min (3, 5), 3);
+let _ = refly.struc.e (natx.minmax.max (3, 5), 5);
+
+extern lam f (x y: Nat): Nat =
+    let _ = refly.struc.e (natx.minmax.max (x, x), x);
+    let _ = refly.struc.e (natx.minmax.min (0, x), 0);
+    let _ = refly.struc.e (natx.minmax.min (x, y), natx.minmax.min (y, x));
+    natx.minmax.max (y, x);
+
+// CHECK: extern lam f ({{.*}}) as [[VAR:_[0-9]+]]: Nat =
+// CHECK-NEXT: natx.minmax.max [[VAR]];

@@ -71,6 +71,52 @@ add_custom_command(
 
 configure_file("${PROJECT_SOURCE_DIR}/assets/logo.svg" "${MIM_LOGO}" COPYONLY)
 
+set(PLUGIN_OVERVIEW "${CMAKE_CURRENT_BINARY_DIR}/plugin-overview.md")
+set(PLUGIN_GROUP_TITLES
+    basics=Basics
+    domains=Domains
+    "lowering=Pipeline and Lowering"
+    backends=Backends
+    examples=Examples
+    extra=Other
+)
+set(PLUGIN_OVERVIEW_ARGS "")
+set(PLUGIN_MIMS "")
+set(SORTED_PLUGINS ${MIM_PLUGIN_LIST})
+list(SORT SORTED_PLUGINS)
+set(MIM_PLUGIN_LAYOUT "<tab type=\"user\" url=\"@ref plugin_overview\" title=\"Overview\"/>")
+foreach(entry IN LISTS PLUGIN_GROUP_TITLES)
+    string(REPLACE "=" ";" entry "${entry}")
+    list(GET entry 0 group)
+    list(GET entry 1 title)
+    set(tabs "")
+    foreach(PLUGIN IN LISTS SORTED_PLUGINS)
+        if(NOT MIM_PLUGIN_GROUP_${PLUGIN} STREQUAL group)
+            continue()
+        endif()
+        set(bootstrap 0)
+        set(mark "")
+        if(PLUGIN IN_LIST MIM_BOOTSTRAP_PLUGIN_LIST)
+            set(bootstrap 1)
+            set(mark " 🔨")
+        endif()
+        string(APPEND tabs "<tab type=\"user\" url=\"@ref ${PLUGIN}\" title=\"${PLUGIN}${mark}\"/>")
+        list(APPEND PLUGIN_OVERVIEW_ARGS "${PLUGIN}:${group}:${bootstrap}:${MIM_PLUGIN_MIM_${PLUGIN}}")
+        list(APPEND PLUGIN_MIMS "${MIM_PLUGIN_MIM_${PLUGIN}}")
+    endforeach()
+    if(tabs)
+        string(APPEND MIM_PLUGIN_LAYOUT "<tab type=\"usergroup\" title=\"${title}\">${tabs}</tab>")
+    endif()
+endforeach()
+
+add_custom_command(
+    OUTPUT ${PLUGIN_OVERVIEW}
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/plugin_overview.py ${PLUGIN_OVERVIEW} ${PLUGIN_GROUP_TITLES} -- ${PLUGIN_OVERVIEW_ARGS}
+    DEPENDS plugin_overview.py ${PLUGIN_MIMS}
+    COMMENT "Generating the plugin overview"
+    VERBATIM
+)
+
 # FE's theme and the doxygen-awesome-css it pulls in; both manuals wear the same colors.
 set(DOXY_STYLESHEETS
     "${FE_DOXY_AWESOME}/doxygen-awesome.css"
@@ -112,13 +158,15 @@ set(DOXY_EXTRA_FILES
     langref.md
     python.md
     plugins.md
+    plugin-tutorial.md
     rewriting.md
     phases.md
     backend.md
-    README.md
+    glossary.md
+    index.md
 )
 list(TRANSFORM DOXY_EXTRA_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
-list(APPEND DOXY_EXTRA_FILES "${TUTORIAL_MD}")
+list(APPEND DOXY_EXTRA_FILES "${TUTORIAL_MD}" "${PLUGIN_OVERVIEW}")
 
 # Doxyfile.in wants space-separated lists.
 string(REPLACE ";" " " DOXY_EXTRA_FILES_CONFIG "${DOXY_EXTRA_FILES}")

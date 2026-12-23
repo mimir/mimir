@@ -1,4 +1,5 @@
 add_mim_plugin(clos
+    GROUP lowering
     SOURCES
         clos.cpp
         normalizers.cpp

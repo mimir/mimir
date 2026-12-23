@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CMAKE_FILE = ROOT / 'CMakeLists.txt'
 PYPROJECT_FILE = ROOT / 'py' / 'pyproject.toml'
-README_FILE = ROOT / 'docs' / 'README.md'
+README_FILE = ROOT / 'README.md'
 AUR_DIR = Path(os.environ.get('MIM_AUR_DIR', ROOT.parent / 'aur'))
 AUR_PKGBUILD = AUR_DIR / 'PKGBUILD'
 DOCS_SITE_VERSIONS_URL = 'https://mimir.github.io/versions.json'

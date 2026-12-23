@@ -10,13 +10,13 @@ def validate_plugin_name(name: str) -> bool:
 
     Plugin names must:
     - Contain only letters, digits, and underscores
-    - Not exceed 8 characters
+    - Not exceed 16 characters
     """
     if not re.match(r'^[A-Za-z0-9_]+$', name):
         print("Plugin names may only contain letters, digits, and underscores", file=sys.stderr)
         return False
-    if len(name) > 8:
-        print("Plugin names may not exceed 8 characters", file=sys.stderr)
+    if len(name) > 16:
+        print("Plugin names may not exceed 16 characters", file=sys.stderr)
         return False
     return True
 

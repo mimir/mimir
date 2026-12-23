@@ -12,6 +12,7 @@ set(MIM_PLUGINS
     ll
     math
     mem
+    natx
     nvptx
     opt
     option

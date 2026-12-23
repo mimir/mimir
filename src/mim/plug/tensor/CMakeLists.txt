@@ -1,4 +1,5 @@
 add_mim_plugin(tensor
+    GROUP domains
     SOURCES
         tensor.cpp
         normalizers.cpp

@@ -1,4 +1,5 @@
 add_mim_plugin(ll
+    GROUP backends
     SOURCES
         ll.cpp
 )
