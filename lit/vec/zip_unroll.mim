@@ -33,5 +33,18 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     let r32 = all (ops (a32, b32), zip1 (core.conv.u 0 i8) a32, zip1 (core.conv.s 0 i64) a32);
     let r64 = all (ops (a64, b64), zip1 (core.conv.u 0 i32) a64);
     let r10 = all (ops (a10, b10), zip2 (core.wrap.sub 0) (b10, a10), zip1 (core.conv.s 0 i32) a10);
+    // An unrolled lane is the very term that `same` compares it with, so literals check the code.
+    let r32 = all (r32,
+        same (vec.zip core.divnz.sdiv (a32, b32), (3I32, 4294967264I32, 429496729I32, 100I32)),
+        same (vec.zip core.divnz.udiv (a32, b32), (3I32, 1431655733I32, 429496729I32, 100I32)),
+        same (vec.zip (core.abs 0) a32, (7I32, 96I32, 2147483647I32, 100I32)));
+    let r64 = all (r64,
+        same (vec.zip (core.wrap.mul 0) (a64, b64), (14I64, 18446744073709551328I64, 10737418235I64, 100I64)),
+        same (vec.zip core.extrema.smin (a64, b64), (2I64, 18446744073709551520I64, 5I64, 1I64)),
+        same (vec.zip core.shr.a (a64, b64), (1I64, 18446744073709551604I64, 67108863I64, 50I64)));
+    let r10 = all (r10,
+        same (vec.zip (core.wrap.add 0) (a10, b10), (9:(Idx 10), 2:(Idx 10), 9:(Idx 10), 9:(Idx 10))),
+        same (vec.zip core.divnz.udiv (a10, b10), (3:(Idx 10), 3:(Idx 10), 0:(Idx 10), 8:(Idx 10))),
+        same (vec.zip core.extrema.umin (a10, b10), (2:(Idx 10), 3:(Idx 10), 3:(Idx 10), 1:(Idx 10))));
     lam bit (b: Bool, k: I32): I32 = (0I32, k)#b;
     return (m, core.wrap.add 0 (bit (r32, 1I32), core.wrap.add 0 (bit (r64, 2I32), bit (r10, 4I32))));

@@ -370,7 +370,13 @@ pub mod facts
         (core.bit2.and, (8, 16, 32), 128), (core.bit2.or, (8, 16, 32), 128),
         (core.bit2.xor, (8, 16, 32), 128), (core.bit2.niff, (8, 16, 32), 128),
         (core.extrema.smin, (8, 16, 32), 128), (core.extrema.umin, (8, 16, 32), 128),
-        (core.extrema.smax, (8, 16, 32), 128), (core.extrema.umax, (8, 16, 32), 128));
+        (core.extrema.smax, (8, 16, 32), 128), (core.extrema.umax, (8, 16, 32), 128),
+        (math.arith.add, (32, 64), 128), (math.arith.sub, (32, 64), 128),
+        (math.arith.mul, (32, 64), 128), (math.arith.div, (32, 64), 128),
+        (math.extrema.fmin, (32, 64), 128), (math.extrema.fmax, (32, 64), 128),
+        (math.extrema.ieee754min, (32, 64), 128), (math.extrema.ieee754max, (32, 64), 128),
+        (math.extrema.ieee754minnumber, (32, 64), 128), (math.extrema.ieee754maxnumber, (32, 64), 128),
+        (math.abs, (32, 64), 128), (math.rt.sq, (32, 64), 128));
     anx let traps_div = ff;
     anx let has_extrema = tt;
     anx let has_preds = tt;

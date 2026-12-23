@@ -803,14 +803,10 @@ const Def* Legalize::desat(const Def* blame, core::sat id, bool sign, const Def*
 }
 
 bool Legalize::has_vop(const App* app) const {
-    auto zip  = Axm::as<vec::pzip>(app);
-    auto res  = isa_ilane(mach::lane(zip->type()));
-    auto ints = res || std::ranges::any_of(zip->arg()->projs(vec::num_vecs(zip)), [](const Def* v) {
-                    return isa_ilane(mach::lane(v->type())).has_value();
-                });
-    if (!ints) return true;
-    auto f = vec::fn(zip)->isa<App>();
-    return res && f && f->axm() && target_->has_vop(f->axm()->flags(), *res);
+    auto type = app->type();
+    if (!target_->is_vec(type) && !chunks(type)) return false;
+    auto f = vec::fn(Axm::as<vec::pzip>(app))->isa<App>();
+    return f && f->axm() && target_->has_vop(f->axm()->flags(), lane_bits(type));
 }
 
 const Def* Legalize::uniform_shift(const App* zip) {
@@ -977,23 +973,11 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
             }
         }
         if (auto res = uniform_shift(zip)) return res;
-        // No rule covers a zip of addresses or of a function.
-        if (auto n = Lit::isa<u64>(app->type()->arity());
-            n && (Axm::isa<core::Ptr>(mach::lane(app->type())) || vec::fn(zip)->isa<Lam>()))
-            return rewrite(vec::unroll(zip, *n));
         if (auto n = Lit::isa<u64>(app->type()->arity()); n && !has_vop(zip)) return rewrite(vec::unroll(zip, *n));
-        // Lanes that no register holds as a vector, not even in part, are scalars; a comparison's are its operands'.
-        auto ni = vec::num_vecs(zip);
-        auto vt = mach::lane(app->type()) == old_world().type_bool() ? zip->arg()->proj(ni, 0)->type() : app->type();
-        if (auto n = Lit::isa<u64>(app->type()->arity());
-            n && !chunks(vt) && !target_->is_vec(vt) && (isa_ilane(mach::lane(vt)) || is_flanes(vt)))
-            return rewrite(vec::unroll(zip, *n));
+        auto ni   = vec::num_vecs(zip);
         auto f    = rewrite(zip->decurry()->decurry()->arg());
         auto vecs = rewrite(zip->arg());
         if (auto cs = chunks(app->type())) {
-            for (size_t i = 0; i != ni; ++i)
-                if (chunks(zip->arg()->type()->proj(ni, i)) != cs)
-                    app->blame("native backend: the vectors of `{}` split differently", app).bail();
             return w.tuple(DefVec(cs->size(), [&](size_t c) {
                 auto args = w.tuple(DefVec(ni, [&](size_t i) { return vecs->proj(ni, i)->proj(cs->size(), c); }));
                 auto k    = (*cs)[c];

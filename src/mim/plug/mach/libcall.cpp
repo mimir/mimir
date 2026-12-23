@@ -2,6 +2,7 @@
 
 #include <mim/plug/math/math.h>
 #include <mim/plug/mem/mem.h>
+#include <mim/plug/vec/vec.h>
 
 #include "mim/plug/mach/mach.h"
 #include "mim/plug/mach/target.h"
@@ -10,47 +11,64 @@ namespace mim::plug::mach {
 
 namespace {
 
-/// The libm name of @p app without the format suffix and its arity, or an empty name.
-std::pair<std::string, size_t> libm(const App* app) {
-    if (auto exp = Axm::isa<math::exp>(app)) {
-        if (exp.id() == math::exp::lBB || exp.id() == math::exp::LBB) return {};
-        auto name = std::string(exp.sub() & sub_t(math::exp::log) ? "log" : "exp");
-        if (exp.sub() & sub_t(math::exp::bin)) name += "2";
-        if (exp.sub() & sub_t(math::exp::dec)) name += "10";
+/// The @p Id of @p axm if it is one.
+template<class Id>
+std::optional<Id> isa_op(const Axm* axm) {
+    if (axm && axm->base() == Annex::base<Id>()) return Annex::id<Id>(axm->flags());
+    return {};
+}
+
+/// The libm name of @p axm without the format suffix and its arity, or an empty name.
+std::pair<std::string, size_t> libm(const Axm* axm) {
+    if (auto exp = isa_op<math::exp>(axm)) {
+        if (*exp == math::exp::lBB || *exp == math::exp::LBB) return {};
+        auto name = std::string(axm->sub() & sub_t(math::exp::log) ? "log" : "exp");
+        if (axm->sub() & sub_t(math::exp::bin)) name += "2";
+        if (axm->sub() & sub_t(math::exp::dec)) name += "10";
         return {name, 1};
     }
-    if (auto tri = Axm::isa<math::tri>(app)) {
-        auto name = std::string(tri.sub() & sub_t(math::tri::a) ? "a" : "");
-        switch (Annex::id<math::tri>(Annex::Base<math::tri> | (tri.sub() & 0x3))) {
+    if (auto tri = isa_op<math::tri>(axm)) {
+        auto name = std::string(axm->sub() & sub_t(math::tri::a) ? "a" : "");
+        switch (Annex::id<math::tri>(Annex::Base<math::tri> | (axm->sub() & 0x3))) {
             case math::tri::sin: name += "sin"; break;
             case math::tri::cos: name += "cos"; break;
             case math::tri::tan: name += "tan"; break;
             default: return {};
         }
-        if (tri.sub() & sub_t(math::tri::h)) name += "h";
+        if (axm->sub() & sub_t(math::tri::h)) name += "h";
         return {name, 1};
     }
-    if (Axm::isa<math::pow>(app)) return {"pow", 2};
-    if (auto rt = Axm::isa<math::rt>(app); rt && rt.id() == math::rt::cb) return {"cbrt", 1};
-    if (auto er = Axm::isa<math::er>(app)) return {er.id() == math::er::f ? "erf" : "erfc", 1};
-    if (auto gamma = Axm::isa<math::gamma>(app)) return {gamma.id() == math::gamma::t ? "tgamma" : "lgamma", 1};
-    if (auto round = Axm::isa<math::round>(app)) {
-        switch (round.id()) {
+    if (isa_op<math::pow>(axm)) return {"pow", 2};
+    if (auto rt = isa_op<math::rt>(axm); rt && *rt == math::rt::cb) return {"cbrt", 1};
+    if (auto er = isa_op<math::er>(axm)) return {*er == math::er::f ? "erf" : "erfc", 1};
+    if (auto gamma = isa_op<math::gamma>(axm)) return {*gamma == math::gamma::t ? "tgamma" : "lgamma", 1};
+    if (auto round = isa_op<math::round>(axm)) {
+        switch (*round) {
             case math::round::f: return {"floor", 1};
             case math::round::c: return {"ceil", 1};
             case math::round::r: return {"round", 1};
             case math::round::t: return {"trunc", 1};
         }
     }
-    if (auto arith = Axm::isa<math::arith>(app); arith && arith.id() == math::arith::rem) return {"fmod", 2};
-    if (auto extrema = Axm::isa<math::extrema>(app)) {
-        if (extrema.id() == math::extrema::fmin) return {"fmin", 2};
-        if (extrema.id() == math::extrema::fmax) return {"fmax", 2};
+    if (auto arith = isa_op<math::arith>(axm); arith && *arith == math::arith::rem) return {"fmod", 2};
+    if (auto extrema = isa_op<math::extrema>(axm)) {
+        if (*extrema == math::extrema::fmin) return {"fmin", 2};
+        if (*extrema == math::extrema::fmax) return {"fmax", 2};
     }
     return {};
 }
 
 } // namespace
+
+std::pair<std::string, size_t> LibCall::libm(const App* op, const Def* type) {
+    auto width = math::isa_f(type);
+    if (width != 32 && width != 64) return {};
+    if (isa_op<math::extrema>(op->axm()))
+        if (auto target = static_cast<const Target*>(driver().isa_target()); target && target->has_extrema()) return {};
+    auto res = mach::libm(op->axm());
+    if (!res.first.empty() && width == 32) res.first += "f";
+    return res;
+}
 
 const Def* LibCall::call(Sym name, const App* app, Defs args) {
     auto& w   = new_world();
@@ -73,15 +91,19 @@ const Def* LibCall::rewrite_imm_App(const App* app) {
             return call(w.sym(malloc ? "malloc" : "free"), app, args());
         }
 
-        auto width = math::isa_f(app->type());
-        if (Axm::isa<math::extrema>(app) && (width == 32 || width == 64))
-            if (auto target = static_cast<const Target*>(driver().isa_target()); target && target->has_extrema())
-                return DS2CPS::rewrite_imm_App(app);
+        // The lanes of a zipped C function are calls, also if a Lam hides it.
+        if (auto zip = Axm::isa<vec::pmzip>(app))
+            if (auto lanes = vec::unroll(zip)) return rewrite(lanes);
+        if (auto zip = Axm::isa<vec::pzip>(app))
+            if (auto lanes = Lit::isa<u64>(app->type()->arity())) {
+                auto f = vec::fn(zip);
+                if (f->isa<Lam>() || (f->isa<App>() && !libm(f->as<App>(), lane(app->type())).first.empty()))
+                    return rewrite(vec::unroll(zip, *lanes));
+            }
 
-        auto [name, n] = libm(app);
-        if (!name.empty() && (width == 32 || width == 64)) {
+        if (auto [name, n] = libm(app, app->type()); !name.empty()) {
             auto args = DefVec(n, [&](size_t i) { return rewrite(app->arg(n, i)); });
-            return call(w.sym(*width == 32 ? name + "f" : name), app, args);
+            return call(w.sym(name), app, args);
         }
     }
     return DS2CPS::rewrite_imm_App(app);

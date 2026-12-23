@@ -12,6 +12,9 @@ public:
 
 private:
     const Def* rewrite_imm_App(const App*) final;
+    /// The C function that computes the operation @p op with a result of @p type and its arity, or an empty name if @p
+    /// op has an instruction or no such function.
+    std::pair<std::string, size_t> libm(const App* op, const Def* type);
     /// Lifts @p app into a call of the C function @p name that takes @p args and the continuation of @p app's type.
     const Def* call(Sym name, const App* app, Defs args);
 

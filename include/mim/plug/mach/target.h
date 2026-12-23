@@ -415,7 +415,7 @@ public:
     virtual bool mask_preds() const { return false; }
     /// Does a register of class `Vec` hold vectors of integers, see is_ilanes()?
     bool has_ivecs() const { return tables_.caps.has_ivecs; }
-    /// Does isel cover the operation @p op on vectors of @p bits-bit integers?
+    /// Does isel cover the operation @p op on vectors of lanes of @p bits bits?
     /// `mach.legalize` expands or unrolls the others.
     bool has_vop(flags_t op, u64 bits) const {
         return std::ranges::any_of(tables_.vops, [&](const VOp& r) {

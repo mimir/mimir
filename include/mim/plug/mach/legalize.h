@@ -41,7 +41,7 @@ private:
     /// The core.sat @p id, signed if @p sign, of @p x and @p y, scalars or vectors of the old World, without
     /// saturation.
     const Def* desat(const Def* blame, core::sat id, bool sign, const Def* x, const Def* y);
-    /// Does the Target compute the `vec.pzip` @p zip by a vector instruction, if integer lanes are involved?
+    /// Does the Target compute the `vec.pzip` @p zip by a vector instruction, or by one per chunk?
     bool has_vop(const App* zip) const;
     /// The `vec.pzip` @p zip of a shift of integers by `‹n; c›` as `mach.vshl`, `mach.vshr`, or `mach.vsar` by `c`.
     const Def* uniform_shift(const App* zip);

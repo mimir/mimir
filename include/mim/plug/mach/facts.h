@@ -67,7 +67,7 @@ struct Caps {
     bool big_by_reference = false;
 };
 
-/// A row of the table `vops`: isel covers the operation @p op on vectors of integers, given wide enough registers.
+/// A row of the table `vops`: isel covers a `vec.pzip` of the operation @p op, given wide enough registers.
 struct VOp {
     flags_t op;
     u8 lanes;     ///< Bit `k` for lanes of `8 << k` bits.
