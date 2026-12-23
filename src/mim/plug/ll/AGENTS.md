@@ -19,5 +19,5 @@
   A C function used as a value goes through a wrapper of its Mim type.
   An aggregate that contains a pointer stays an LLVM aggregate, since a curried group of tensors is one, whose C side takes the pointers one by one (`lit/tensor/mlp_dynamic.mim`); so does one among several results.
   A pipeline of its own must name `ll.abi`; `nvptx` does not run it.
-- `opt` runs `ll.abi` and `ll.emit` in a `compile.fork`, since a native backend loaded besides `ll` must not see their changes.
+- `opt` runs one target: `x86`, `arm`, or else `ll`. A program that loads `ll` for `ll.vec`/`ll.novec` hence compiles with `-p x86`, too, but emits no LLVM IR then.
   `math.extrema` uses the `llvm.minnum`, `llvm.minimum`, and `llvm.minimumnum` families for the six subtags.

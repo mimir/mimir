@@ -8,7 +8,6 @@
 
 plugin core;
 plugin mem;
-plugin x86;
 
 /// SysV returns 24 bytes through a pointer that the caller passes first and the callee returns in `rax`.
 extern fun make_big (m: mem.M 0, x: I64): [mem.M 0, «3; I64»] =

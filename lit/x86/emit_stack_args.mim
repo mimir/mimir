@@ -12,7 +12,6 @@ plugin core;
 plugin mem;
 plugin math;
 plugin vec;
-plugin x86;
 
 use core.ops.u.w;
 

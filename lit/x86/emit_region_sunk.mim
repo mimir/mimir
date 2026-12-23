@@ -11,7 +11,6 @@
 
 plugin core;
 plugin mem;
-plugin x86;
 
 use core.ops.u.w;
 

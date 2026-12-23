@@ -39,13 +39,6 @@ axm cond: {n: Nat} → «n; I8» → Phase → Phase, normalize_cond;
 ///
 axm is_loaded: {n: Nat} → «n; I8» → Bool, normalize_is_loaded;
 ///
-/// ### fork
-///
-/// Runs `phase` on a copy of the program and discards the copy, so that later phases do not see what `phase` changed.
-/// A backend that emits its output from a target-specific form of the program runs within a `fork`.
-///
-axm fork: Phase → Phase;
-///
 /// ### named
 ///
 /// Resolves to the `compile.Phase` annex with the given fully-qualified name (e.g. `"clos.hoist_up"`).
