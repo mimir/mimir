@@ -1,4 +1,10 @@
 /* The landing page: hero, code next to its graph, and feature cards. */
+
+/* The hero names the project already, so the page title would only repeat it. */
+.header:has(~ .contents .hero) {
+    display: none;
+}
+
 .hero {
     text-align: center;
     margin: var(--spacing-large) 0 calc(2 * var(--spacing-large));
