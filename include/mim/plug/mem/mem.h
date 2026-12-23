@@ -18,8 +18,10 @@ using core::isa_mem;
 using core::mem_def;
 using core::mem_var;
 using core::mut_con;
+using core::op_mem;
 using core::pointee;
 using core::strip_mem_ty;
+using core::with_mem;
 ///@}
 
 /// @name mem.lea

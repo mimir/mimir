@@ -55,6 +55,8 @@ const Def* AddMem::rewrite(const Def* old_def) {
         // Hash-consed equal tuples splice different memories.
         if (auto tuple = old_def->isa<Tuple>(); tuple && std::ranges::any_of(tuple->ops(), is_mem))
             return rewrite_imm_Tuple(tuple);
+        // So do partial applications to a memory.
+        if (auto app = old_def->isa<App>(); app && app->type()->isa<Pi>() && op_mem(app)) return rewrite_imm_App(app);
         auto new_def = Rewriter::rewrite(old_def); // may advance curr_mem_
         auto splice  = [this](const Def* def) { return is_mem(def) && def->type() == curr_mem_->type(); };
         if (is_mem(old_def)) return splice(new_def) ? curr_mem_ : new_def;
@@ -184,10 +186,12 @@ const Def* AddMem::rewrite_imm_App(const App* app) {
 const Def* AddMem::thread(const App* app) {
     auto& w = new_world();
 
-    // The memory effects of callee and argument precede the call.
+    // The memory effects of callee and argument precede the call, so what splices its memory goes last.
+    auto curried    = !mem_def(app->arg()) && op_mem(app);
+    auto new_arg    = curried ? rewrite(app->arg()) : nullptr;
     auto new_callee = rewrite(app->callee());
-    auto new_arg    = rewrite(app->arg());
-    auto mem        = curr_mem_;
+    if (!curried) new_arg = rewrite(app->arg());
+    auto mem = curr_mem_;
 
     if (auto old_pi = app->callee()->type()->isa<Pi>())
         if (auto new_pi = new_callee->type()->isa<Pi>(); new_pi && new_pi->num_doms() == old_pi->num_doms() + 1)

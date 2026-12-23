@@ -110,11 +110,14 @@ const Def* FreeLocals::rewrite_imm_App(const App* app) {
     if (!allocs && !edges) return RWPhase::rewrite_imm_App(app);
 
     auto& w  = new_world();
-    auto mem = allocs ? mem_def(app->arg()) : nullptr;
+    auto mem = allocs ? op_mem(app) : nullptr;
     if (allocs && !mem) log().d("free_locals: `{}` threads no memory, leaking {} allocations", app, allocs->size());
     auto new_arg = mem ? thread(app->arg(), mem, *allocs) : rewrite(app->arg());
 
-    if (!edges) return w.app(rewrite(app->callee()), new_arg);
+    if (!edges) {
+        auto curried = mem && !mem_def(app->arg());
+        return w.app(curried ? thread(app->callee(), mem, *allocs) : rewrite(app->callee()), new_arg);
+    }
     auto args = DefVec(app->num_targs(), [&](size_t i) {
         auto arg = app->targ(i);
         return Pi::isa_cn(arg->type()) ? rewrite_target(arg, *edges) : new_arg->proj(app->num_targs(), i);
@@ -124,6 +127,11 @@ const Def* FreeLocals::rewrite_imm_App(const App* app) {
 
 const Def* FreeLocals::thread(const Def* arg, const Def* mem, Defs allocs) {
     if (arg == mem) return free(rewrite(mem), allocs);
+    if (auto app = arg->isa<App>(); app && app->type()->isa<Pi>() && op_mem(app) == mem) {
+        auto new_arg = thread(app->arg(), mem, allocs);
+        auto callee  = app->callee();
+        return new_world().app(mem_def(app->arg()) ? rewrite(callee) : thread(callee, mem, allocs), new_arg);
+    }
     if (mem_def(arg) != mem) return rewrite(arg);
     return new_world().tuple(arg->projs([&](const Def* proj) { return thread(proj, mem, allocs); }));
 }

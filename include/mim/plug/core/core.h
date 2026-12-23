@@ -221,6 +221,29 @@ inline const Def* mem_def(const Def* def, const Def* a) {
     });
 }
 
+/// The memory @p app acts on: the mem_def() of the last argument along its curried spine that has one.
+inline const Def* op_mem(const App* app) {
+    for (; app; app = app->callee()->isa<App>())
+        if (auto mem = mem_def(app->arg())) return mem;
+    return {};
+}
+
+/// @p def with the memory @p from in it replaced by @p to.
+inline const Def* replace_mem(const Def* def, const Def* from, const Def* to) {
+    if (def == from) return to;
+    auto n = def->num_projs();
+    if (n <= 1 || def->isa<Arr>() || def->type()->isa<Arr>()) return def;
+    return def->world().tuple(DefVec(n, [&](size_t i) { return replace_mem(def->proj(n, i), from, to); }));
+}
+
+/// @p app acting on the memory @p to where its op_mem() was @p from.
+inline const Def* with_mem(const App* app, const Def* from, const Def* to) {
+    auto& w = app->world();
+    if (mem_def(app->arg())) return w.app(app->callee(), replace_mem(app->arg(), from, to));
+    if (auto callee = app->callee()->isa<App>()) return w.app(with_mem(callee, from, to), app->arg());
+    return app;
+}
+
 /// Returns the memory argument of a function if it has one.
 inline const Def* mem_var(Lam* lam) { return mem_def(lam->var()); }
 /// Returns the memory argument of a function in address space @p a if it has one.

@@ -30,7 +30,7 @@ Lam* chain(const Def* m) {
         if (auto var = m->isa<Var>()) return var->binder()->isa<Lam>();
         auto app = m->isa<App>();
         if (!app) return nullptr;
-        m = core::mem_def(app->arg());
+        m = core::op_mem(app);
         if (!m) return nullptr;
     }
 }
