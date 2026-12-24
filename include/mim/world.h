@@ -818,8 +818,8 @@ private:
     /// Type-checks a *scalar* @p index against @p type and returns its post-check zonked `Idx` extent, or Poison.
     const Def* check_axis(const Def* type, const Def* index);
     enum class SigmaError { Frozen, Unknown, LevelMismatch };
-    /// Returns the instantiated component types if they share a universe level.
-    std::expected<DefVec, SigmaError> check_dyn_sigma(const Def* d, const Sigma* sigma);
+    /// Returns the component type selected by a dynamic index.
+    std::expected<const Def*, SigmaError> check_dyn_sigma(const Def* d, const Sigma* sigma, const Def* index);
     const Def* extract1(const Def* d, const Def* i); ///< World::extract for a *scalar* @p i.
     const Def* extract_fused(const Def* d, Shape i); ///< World::extract for an @p i that no longer folds.
     const Def* inhabitant_(const Def* type);         ///< World::inhabitant for an aggregate or Single @p type.

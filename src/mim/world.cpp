@@ -54,13 +54,13 @@ Shape fused_index(const Def* t, Shape is, Shape js) {
     return is + js;
 }
 
-/// Coerces @p val to @p elem_type or bails out with the "not assignable" diagnostic.
-const Def* assign_or_bail(const Def* elem_type, const Def* val) {
+/// Coerces @p val to @p elem_type or fails with the "not assignable" diagnostic.
+const Def* assign_or_fail(const Def* elem_type, const Def* val) {
     auto res = Check::coerce(elem_type, val);
     if (!res)
-        val->blame("value is not assignable to element type")
-            .n("expected `{}`, got `{}`", elem_type, type_of(val))
-            .bail();
+        return val->world().fail(
+            val->blame("value is not assignable to element type").n("expected `{}`, got `{}`", elem_type, type_of(val)),
+            elem_type);
     return res;
 }
 
@@ -972,8 +972,29 @@ const Def* World::check_axis(const Def* type, const Def* index) {
     return size->zonk();
 }
 
-std::expected<DefVec, World::SigmaError> World::check_dyn_sigma(const Def* d, const Sigma* sigma) {
-    auto n  = sigma->num_ops();
+std::expected<const Def*, World::SigmaError>
+World::check_dyn_sigma(const Def* d, const Sigma* sigma, const Def* index) {
+    auto n = sigma->num_ops();
+    if (n == 0) {
+        if (auto elem = bot(type<0>())) return elem;
+        return std::unexpected(SigmaError::Frozen);
+    }
+    // «(a_0, ..., a_{n-1})#index; body» is more precise than the join if all ops are Arrs of the same body.
+    if (sigma->isa_imm()) {
+        const Def* body = nullptr;
+        auto extents    = DefVec();
+        for (auto op : sigma->ops()) {
+            auto arr = op->zonk()->isa<Arr>();
+            if (!arr || !arr->is_set() || (body && arr->body()->zonk() != body)) break;
+            body = arr->body()->zonk();
+            extents.emplace_back(*arr->shape());
+        }
+        if (extents.size() == n) {
+            if (auto elem = arr(extract(tuple(extents), index), body)) return elem;
+            return std::unexpected(SigmaError::Frozen);
+        }
+    }
+
     auto ts = DefVec(n);
     if (auto var = sigma->has_var()) {
         for (size_t i = 0; i != n; ++i)
@@ -992,7 +1013,8 @@ std::expected<DefVec, World::SigmaError> World::check_dyn_sigma(const Def* d, co
     // Otherwise, the type of `(ts)#index` would again be a dynamic Extract - one level up, ad infinitum.
     if (!levels.empty() && !Check::is_uniform(levels)) return std::unexpected(SigmaError::LevelMismatch);
     if (levels.size() != n) return std::unexpected(SigmaError::Unknown);
-    return ts;
+    if (auto elem = extract(tuple(ts), index)) return elem;
+    return std::unexpected(SigmaError::Frozen);
 }
 
 const Def* World::extract1(const Def* d, const Def* index) {
@@ -1048,32 +1070,14 @@ const Def* World::extract1(const Def* d, const Def* index) {
         }
     } else {
         if (poisoned_index || (poisoned && !sigma->is_set())) return poison();
-        // «(a_0, ..., a_{n-1})#index; body» is more precise than the join if all ops are Arrs of the same body.
-        if (sigma->isa_imm()) {
-            const Def* body = nullptr;
-            auto extents    = DefVec();
-            for (auto op : sigma->ops()) {
-                auto op_arr = op->zonk()->isa<Arr>();
-                if (!op_arr || (body && op_arr->body()->zonk() != body)) {
-                    extents.clear();
-                    break;
-                }
-                body = op_arr->body()->zonk();
-                extents.emplace_back(*op_arr->shape());
-            }
-            if (!extents.empty()) elem_t = this->arr(extract(tuple(extents), index), body);
+        auto elem = check_dyn_sigma(d, sigma, index);
+        if (!elem) {
+            if (elem.error() == SigmaError::Frozen) return nullptr;
+            if (elem.error() == SigmaError::Unknown) return poison();
+            return fail(index->blame(
+                "cannot extract dynamically from `{}`: its components live on different type levels", sigma));
         }
-        if (!elem_t && sigma->num_ops() == 0) elem_t = bot(this->type<0>());
-        if (!elem_t) {
-            auto ts = check_dyn_sigma(d, sigma);
-            if (!ts) {
-                if (ts.error() == SigmaError::Frozen) return nullptr;
-                if (ts.error() == SigmaError::Unknown) return poison();
-                return fail(index->blame(
-                    "cannot extract dynamically from `{}`: its components live on different type levels", sigma));
-            }
-            elem_t = extract(tuple(*ts), index);
-        }
+        elem_t = *elem;
     }
 
     if (poisoned) return elem_t ? poison(elem_t) : nullptr;
@@ -1094,7 +1098,9 @@ const Def* World::insert(const Def* d, const Def* index_, const Def* val) {
     if (!type) return fail(d->blame("`Level` has no type and hence no elements to insert into"));
     type = type->zonk();
     if (type->isa<Poison>()) return poison();
-    auto index = check_index(index_->zonk());
+    auto raw_index      = index_->zonk();
+    auto poisoned_index = data_.poison_used && raw_index->has_poison();
+    auto index          = check_index(raw_index);
     if (!index) return nullptr;
     if (Poison::isa_untyped(*index)) return poison(type);
 
@@ -1102,7 +1108,10 @@ const Def* World::insert(const Def* d, const Def* index_, const Def* val) {
     if (index.is_fused()) {
         auto r = index.rank();
         // The index folded away entirely, so the write replaces all of `d`.
-        if (r && *r == 0) return assign_or_bail(type, val);
+        if (r && *r == 0) {
+            auto res = assign_or_fail(type, val);
+            return poisoned_index ? poison(type) : res;
+        }
 
         // A write deeper than `d`'s own shape reads down to the boundary and writes the levels back out;
         // cf. World::extract_fused. So does one whose outermost write rebuilds an aggregate.
@@ -1118,25 +1127,61 @@ const Def* World::insert(const Def* d, const Def* index_, const Def* val) {
             if (Poison::isa_untyped(sub)) return poison(type);
             auto updated = insert(sub, *index.drop(*cut), val);
             if (!updated) return nullptr;
-            return insert(d, head, updated);
+            auto res = insert(d, head, updated);
+            return poisoned_index && res && !res->isa<Poison>() ? poison(type) : res;
         }
 
         auto elem_t = nary_elem_type(d, index);
         if (!elem_t) return nullptr;
         if (elem_t->isa<Poison>()) return poison(type);
-        val = assign_or_bail(elem_t, val);
+        val = assign_or_fail(elem_t, val);
+        if (d->isa<Poison>() || poisoned_index) return poison(type);
     } else {
         auto size = check_axis(type, *index);
         if (size->isa<Poison>()) return poison(type);
-        if (is_folded_axis(type, size)) return assign_or_bail(type, val);
-
-        auto lidx = Lit::isa(*index);
-        // A Sigma needs a literal index to name the component; an Arr peels to an element type at any index.
-        if (auto arr = type->isa<Arr>()) {
-            if (auto elem = peel(arr, *index)) val = assign_or_bail(elem, val);
-        } else if (lidx) {
-            val = assign_or_bail(type->proj(Lit::as(size), *lidx), val);
+        if (is_folded_axis(type, size)) {
+            auto res = assign_or_fail(type, val); // the write replaces all of `d`
+            return poisoned_index ? poison(type) : res;
         }
+
+        auto poisoned = d->isa<Poison>() || poisoned_index;
+        auto lidx     = Lit::isa(*index);
+        if (auto arr = type->isa<Arr>()) {
+            if (poisoned && !arr->is_set()) return poison(type);
+            if (auto elem = peel(arr, *index)) val = assign_or_fail(elem, val);
+        } else if (auto sigma = type->isa<Sigma>()) {
+            if (lidx) {
+                if (*lidx >= sigma->num_ops()) {
+                    if (poisoned) return poison(type);
+                    if (sigma->num_ops() == 0) return tuple();
+                    return fail(index->blame("index does not fit within arity `{}`", sigma->num_ops()), type);
+                }
+                auto elem = sigma->op(size_t(*lidx));
+                if (!elem)
+                    return poisoned ? poison(type)
+                                    : fail(d->blame("cannot insert into an incomplete tuple type `{}`", sigma), type);
+                val = assign_or_fail(elem, val);
+            } else {
+                if (poisoned_index) return poison(type);
+                if (!sigma->is_set())
+                    return poisoned ? poison(type)
+                                    : fail(d->blame("cannot insert into an incomplete tuple type `{}`", sigma), type);
+                auto elem = check_dyn_sigma(d, sigma, *index);
+                if (!elem) {
+                    if (elem.error() == SigmaError::Frozen) return nullptr;
+                    if (elem.error() == SigmaError::Unknown) return poison(type);
+                    return fail(
+                        index->blame(
+                            "cannot insert dynamically into `{}`: its components live on different type levels", sigma),
+                        type);
+                }
+                val = assign_or_fail(*elem, val);
+            }
+        } else {
+            if (data_.poison_used && (type->has_poison() || size->has_poison())) return poison();
+            return fail(d->blame("cannot insert into a value of type `{}`", type));
+        }
+        if (poisoned) return poison(type);
 
         // The only `Idx 1` left is a mutable 1-tuple; d could be mut - that's why the tuple ctor is needed.
         if (Lit::isa(size) == 1) return tuple(d, {val});

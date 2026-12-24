@@ -710,6 +710,135 @@ TEST_CASE("Recover: aggregate extraction") {
     if (errs) CHECK_THROWS_AS(w.error().ack(), Error::Bail);
 }
 
+TEST_CASE("Recover: aggregate insertion") {
+    Driver driver;
+    World& w    = driver.world();
+    auto _      = w.recover();
+    size_t errs = 0;
+
+    auto nat     = w.type_nat();
+    auto b       = w.type_bool();
+    auto p       = w.poison();
+    auto one     = w.lit_nat(1);
+    auto two     = w.lit_nat(2);
+    auto tt      = w.lit_tt();
+    auto idx2    = w.type_idx(2);
+    auto i0_2    = w.lit_idx(2, 0);
+    auto i1_3    = w.lit_idx(3, 1);
+    auto i5_6    = w.lit_idx(6, 5);
+    auto psig    = w.poison(w.sigma({nat, b}));
+    auto tup     = w.tuple({one, tt});
+    auto arr_t   = w.arr(two, nat);
+    auto arr_val = w.pack(two, w.lit_nat_0());
+    auto arr_23  = w.arr({two, w.lit_nat(3)}, nat);
+
+    auto i_dyn     = w.mut_pi(w.type())->set_dom(idx2)->var();
+    auto mixed_sig = w.sigma({nat, w.type()});
+    auto t_mixed   = w.mut_pi(w.type())->set_dom(mixed_sig)->var();
+    CHECK(w.insert(t_mixed, i_dyn, one) == w.poison(mixed_sig));
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto dep_sig = w.mut_sigma(w.type<1>(), 2);
+    dep_sig->set(0, w.type());
+    dep_sig->set(1, dep_sig->var()->proj(2, 0));
+    auto t_dep = w.mut_pi(w.type())->set_dom(dep_sig)->var();
+    CHECK(w.insert(t_dep, i_dyn, one) == w.poison(dep_sig));
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto ok_sig = w.sigma({nat, b});
+    auto t_ok   = w.mut_pi(w.type())->set_dom(ok_sig)->var();
+    auto elem   = w.extract(w.tuple({nat, b}), i_dyn);
+    auto value  = w.mut_pi(w.type())->set_dom(elem)->var();
+    CHECK(w.insert(t_ok, i_dyn, value)->isa<Insert>());
+    CHECK(w.error().num_errors() == errs);
+    auto bad = w.insert(t_ok, i_dyn, one);
+    REQUIRE(bad->isa<Insert>());
+    CHECK(bad->as<Insert>()->value() == w.poison(elem));
+    CHECK(w.error().num_errors() == ++errs);
+
+    CHECK(w.insert(psig, i0_2, tt) == psig);
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto nest_sig = w.sigma({w.arr(w.lit_nat(3), nat), b});
+    auto t_nest   = w.mut_pi(w.type())->set_dom(nest_sig)->var();
+    CHECK(w.insert(t_nest, w.tuple({i5_6, i1_3}), one) == w.poison(nest_sig));
+    CHECK(w.error().num_errors() == ++errs);
+    CHECK(w.insert(t_mixed, w.tuple({i_dyn, i0_2}), one) == w.poison(mixed_sig));
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto i_fresh      = w.mut_pi(w.type())->set_dom(idx2)->var();
+    auto t_dep2       = w.mut_pi(w.type())->set_dom(dep_sig)->var();
+    auto nested_index = w.tuple({i0_2, i1_3});
+    REQUIRE(w.extract(t_nest, i0_2));
+    {
+        auto _f = w.freeze();
+        CHECK(w.insert(t_ok, i_fresh, value) == nullptr);
+        CHECK(w.insert(t_dep2, i_fresh, one) == nullptr);
+        CHECK(w.insert(t_nest, nested_index, one) == nullptr);
+    }
+    CHECK(w.error().num_errors() == errs);
+
+    auto unknown_sig = w.sigma({p, nat});
+    auto t_unknown   = w.mut_pi(w.type())->set_dom(unknown_sig)->var();
+    CHECK(w.insert(t_unknown, i_dyn, one) == w.poison(unknown_sig));
+    CHECK(w.error().num_errors() == errs);
+
+    auto part_sig = w.sigma({p, nat, w.type()});
+    auto t_part   = w.mut_pi(w.type())->set_dom(part_sig)->var();
+    auto i3       = w.mut_pi(w.type())->set_dom(w.type_idx(3))->var();
+    CHECK(w.insert(t_part, i3, one) == w.poison(part_sig));
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto unset_arr = w.mut_arr(w.type());
+    unset_arr->set_shape(two);
+    CHECK(w.insert(w.poison(unset_arr), i0_2, one) == w.poison(unset_arr));
+    auto unset_arr_23 = w.mut_arr(w.type());
+    unset_arr_23->set_shape(w.tuple({two, w.lit_nat(3)}));
+    CHECK(w.insert(w.poison(unset_arr_23), w.tuple({i0_2, i1_3}), one) == w.poison(unset_arr_23));
+    auto unset_arr_232 = w.mut_arr(w.type());
+    unset_arr_232->set_shape(w.tuple({two, w.lit_nat(3), two}));
+    CHECK(w.insert(w.poison(unset_arr_232), w.tuple({i0_2, i1_3}), one) == w.poison(unset_arr_232));
+    CHECK(w.error().num_errors() == errs);
+
+    auto unset_sig = w.mut_sigma(w.type(), 2);
+    auto p_unset   = w.poison(unset_sig);
+    CHECK(w.insert(p_unset, i0_2, one) == p_unset);
+    CHECK(w.insert(p_unset, i_dyn, one) == p_unset);
+    unset_sig->var();
+    CHECK(w.insert(p_unset, i_dyn, one) == p_unset);
+    CHECK(w.error().num_errors() == errs);
+    unset_sig->set(0, nat);
+    CHECK(w.insert(p_unset, i0_2, tt) == p_unset);
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto p_empty = w.poison(w.sigma());
+    CHECK(w.insert(p_empty, w.lit_idx(0, 0), one) == p_empty);
+    CHECK(w.error().num_errors() == errs);
+
+    CHECK(w.insert(w.poison(dep_sig), i_dyn, one) == w.poison(dep_sig));
+    CHECK(w.error().num_errors() == ++errs);
+    auto dep_ok = w.mut_sigma(w.type(), 2);
+    dep_ok->set(0, nat);
+    dep_ok->set(1, w.type_idx(dep_ok->var()->proj(2, 0)));
+    CHECK(w.insert(w.poison(dep_ok), i_dyn, p) == w.poison(dep_ok));
+    CHECK(w.error().num_errors() == errs);
+    CHECK(w.insert(w.poison(dep_ok), i_dyn, one) == w.poison(dep_ok));
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto p_idx1 = w.poison(w.type_idx(1));
+    auto i0_1   = w.lit_idx(1, 0);
+    CHECK(w.insert(arr_val, p_idx1, tt) == w.poison(arr_t));
+    CHECK(w.error().num_errors() == ++errs);
+    CHECK(w.insert(arr_val, w.tuple({p_idx1, i0_1}), tt) == w.poison(arr_t));
+    CHECK(w.error().num_errors() == ++errs);
+    CHECK(w.insert(tup, w.tuple({i0_2, p_idx1}), tt) == psig);
+    CHECK(w.error().num_errors() == ++errs);
+    CHECK(w.insert(w.poison(arr_23), w.tuple({i0_2, i1_3}), tt) == w.poison(arr_23));
+    CHECK(w.error().num_errors() == ++errs);
+
+    if (errs) CHECK_THROWS_AS(w.error().ack(), Error::Bail);
+}
+
 TEST_CASE("Recover: level solving and type formers") {
     Driver driver;
     World& w    = driver.world();
