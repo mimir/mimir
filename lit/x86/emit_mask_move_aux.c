@@ -31,9 +31,6 @@
     }
 
 #ifdef WIDE
-TEST(i8_32, signed char, 32)
-TEST(i8_64, signed char, 64)
-
 #    define REV(s, T, n)                                      \
         void rev_##s(const int*, const T*, T*);               \
         static int test_rev_##s(void) {                       \
@@ -48,9 +45,14 @@ TEST(i8_64, signed char, 64)
             return errs;                                      \
         }
 
+#    if WIDE == 64
+TEST(i8_64, signed char, 64)
+REV(i8_64, signed char, 64)
+#    else
+TEST(i8_32, signed char, 32)
 REV(i16_32, short, 32)
 REV(i8_32, signed char, 32)
-REV(i8_64, signed char, 64)
+#    endif
 #else
 TEST(f32_4, float, 4)
 TEST(f32_8, float, 8)
@@ -77,12 +79,13 @@ int main() {
     page += size;
 
     int errs = 0;
-#ifdef WIDE
-    errs += test_i8_32(page, size);
+#if defined(WIDE) && WIDE == 64
     errs += test_i8_64(page, size);
+    errs += test_rev_i8_64();
+#elif defined(WIDE)
+    errs += test_i8_32(page, size);
     errs += test_rev_i16_32();
     errs += test_rev_i8_32();
-    errs += test_rev_i8_64();
 #else
     errs += test_f32_4(page, size);
     errs += test_f32_8(page, size);

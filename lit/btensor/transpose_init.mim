@@ -19,7 +19,7 @@ lam ex_internal_mapRed_matrix_transpose((k l: Nat), T: *)@tt: Cn [[mem.M 0, buff
                 (transpose_comb, zero)
                 affine.id
                 (btensor.proj_map (1, 0))
-                (m, dst, M)
+                m (dst, M)
         );
     inner_matrix_transpose;
 

@@ -75,7 +75,7 @@ axm map_reduce: {nis: Nat}
               → [f: Fn [mem.M 0, To, «i: nis; Tis#i»] → [mem.M 0, To], init: To]
               → [map_out: «Rn; affine.Index» → «Ro; affine.Index»]
               → [maps: «i: nis; («Rn; affine.Index» → «Ris#i; affine.Index»)»]
-              → [mem.M 0, dst: buffer.Buf (Ro, So, To), is: «i: nis; buffer.Buf (Ris#i, Sis#i, Tis#i)»]
+              → mem.M 0 → [dst: buffer.Buf (Ro, So, To), is: «i: nis; buffer.Buf (Ris#i, Sis#i, Tis#i)»]
               → [mem.M 0, buffer.Buf (Ro, So, To)], normalize_map_reduce;
 ///
 /// ### map_reduce_post
@@ -102,7 +102,7 @@ axm map_reduce_post: {nis nps: Nat}
                    → [map_out: «Rn; affine.Index» → «Ro; affine.Index»]
                    → [maps: «i: nis; («Rn; affine.Index» → «Ris#i; affine.Index»)»,
                       post_maps: «j: nps; («Ro; affine.Index» → «Rps#j; affine.Index»)»]
-                   → [mem.M 0, dst: buffer.Buf (Ro, So, Tp),
+                   → mem.M 0 → [dst: buffer.Buf (Ro, So, Tp),
                       is: «i: nis; buffer.Buf (Ris#i, Sis#i, Tis#i)»,
                       post_is: «j: nps; buffer.Buf (Rps#j, Sps#j, Tps#j)»]
                    → [mem.M 0, buffer.Buf (Ro, So, Tp)];
@@ -153,7 +153,7 @@ anx lam proj_map {n r: Nat} (subs: «r; Nat») (o: «n; affine.Index»): «r; af
 ///
 axm broadcast: {T: *, ri: Nat, si: «ri; Nat», ro: Nat, so: «ro; Nat», r: Nat}
              → [s_in s_out: «r; Nat»]
-             → [mem.M 0, dst: buffer.Buf (ro, so, T), input: buffer.Buf (ri, si, T)]
+             → mem.M 0 → [dst: buffer.Buf (ro, so, T), input: buffer.Buf (ri, si, T)]
              → [mem.M 0, buffer.Buf (ro, so, T)];
 ///
 /// ### concat
@@ -168,7 +168,7 @@ axm concat: {T: *, nis r: Nat}
           → [ax: Idx r]
           → {Sis: «i: nis; «r; Nat»»}
           → [s_out: «r; Nat»]
-          → [mem.M 0, dst: buffer.Buf (r, s_out, T), is: «i: nis; buffer.Buf (r, Sis#i, T)»]
+          → mem.M 0 → [dst: buffer.Buf (r, s_out, T), is: «i: nis; buffer.Buf (r, Sis#i, T)»]
           → [mem.M 0, buffer.Buf (r, s_out, T)];
 ///
 /// ### pad
@@ -182,7 +182,7 @@ axm pad: {T: *, r: Nat}
        → [s_in: «r; Nat»]
        → [mode: Nat, lo hi: «r; Nat»]
        → [s_out: «r; Nat»]
-       → [mem.M 0, dst: buffer.Buf (r, s_out, T), input: buffer.Buf (r, s_in, T), value: T]
+       → mem.M 0 → [dst: buffer.Buf (r, s_out, T), input: buffer.Buf (r, s_in, T), value: T]
        → [mem.M 0, buffer.Buf (r, s_out, T)];
 ///
 /// ## Indexing
@@ -197,8 +197,8 @@ axm pad: {T: *, r: Nat}
 axm gather: {T: *, r: Nat}
           → [s_src s_idx: «r; Nat»]
           → [dim: Idx r]
-          → [mem.M 0,
-             dst: buffer.Buf (r, s_idx, T),
+          → mem.M 0
+          → [dst: buffer.Buf (r, s_idx, T),
              input: buffer.Buf (r, s_src, T),
              index: buffer.Buf (r, s_idx, Idx (s_src#dim))]
           → [mem.M 0, buffer.Buf (r, s_idx, T)];
@@ -211,8 +211,8 @@ axm gather: {T: *, r: Nat}
 axm scatter: {T: *, r: Nat}
            → [s_src s_idx s_updates: «r; Nat»]
            → [dim: Idx r]
-           → [mem.M 0,
-              dst: buffer.Buf (r, s_src, T),
+           → mem.M 0
+           → [dst: buffer.Buf (r, s_src, T),
               input: buffer.Buf (r, s_src, T),
               index: buffer.Buf (r, s_idx, Idx (s_src#dim)),
               updates: buffer.Buf (r, s_updates, T)]

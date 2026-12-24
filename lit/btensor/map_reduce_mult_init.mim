@@ -25,7 +25,7 @@ extern con f (mm: mem.M 0,
         (g, 0I32)
         (btensor.proj_map (0, 1))
         (btensor.proj_map (0, 2), btensor.proj_map (2, 1))
-        (mm, dst, (M, N));
+        mm (dst, (M, N));
     return mm;
 
 // CHECK-NOT: btensor.

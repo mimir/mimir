@@ -1381,8 +1381,9 @@ std::string Emitter::emit_gather_scatter(BB& bb, std::string_view name, const ve
                          align, t_pred, pred, t);
     }
     declare("void @llvm.masked.{}.{}({}, {}, i32, {})", put, suffix, t, t_ps, t_pred);
+    auto vals = emit(z.vecs[1]);
     std::print(bb.body().emplace_back(), "call void @llvm.masked.{}.{}({} {}, {} {}, i32 {}, {} {})", put, suffix, t,
-               emit(z.vecs[1]), t_ps, ps, align, t_pred, pred);
+               vals, t_ps, ps, align, t_pred, pred);
     return {};
 }
 

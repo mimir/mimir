@@ -25,7 +25,7 @@ extern con main (mm: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem
     let (mm, mP)  = btensor.map_reduce ((2, 3), (2, 3, 4)) (mul_add, 0I32)
         (btensor.proj_map (0, 1))
         (btensor.proj_map (0, 2), btensor.proj_map (2, 1))
-        (mm, dst, (m1, m2));
+        mm (dst, (m1, m2));
     print_int_matrix (mm, 2, 3, mP, return_cont);
 
 // CHECK: 60, 60, 60,

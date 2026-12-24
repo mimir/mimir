@@ -6,7 +6,7 @@ plugin mem;
 plugin vec;
 
 // CHECK-LABEL: eq:
-// CHECK: vpcmpeqd .Lpool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
+// CHECK: vpcmpeqd {{\.?}}Lpool{{[0-9]+}}(%rip), %xmm{{[0-9]+}}, %xmm{{[0-9]+}}
 extern con eq (m: mem.M 0, p: mem.Ptr0 «4; I32», return: Cn [mem.M 0, I32]) =
     let (m, v) = mem.load m p;
     return (m, vec.bits i32 (vec.zip core.icmp.e (v, (1I32, 2I32, 3I32, 4I32))));

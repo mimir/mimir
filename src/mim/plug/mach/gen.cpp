@@ -211,7 +211,7 @@ private:
         Ty type;
         u32 lhs, rhs;
         u32 mapped;  ///< The memory Extract the rhs replaces, or `u32(-1)`.
-        u32 tied;    ///< The meta variables that a two-address instruction of the rhs overwrites.
+        u64 tied;    ///< The meta variables that a two-address instruction of the rhs overwrites.
         flags_t tie; ///< The instruction that overwrites them, or 0 for several.
         fe::Vector<Meta> metas;
         fe::Vector<u32> checks; ///< The guard atoms of the backend, which isel evaluates.
@@ -250,7 +250,7 @@ private:
         if (auto i = fe::lookup(meta_ids_, def)) return *i;
         return {};
     }
-    std::pair<u32, flags_t> tied(const Def* rhs) const;
+    std::pair<u64, flags_t> tied(const Def* rhs) const;
     void imm_ops(const Def* rhs);
 
     const Gen& gen_;
@@ -496,8 +496,8 @@ void Table::imm_ops(const Def* rhs) {
         if (num[m] == 1) marks_.try_emplace(m, want);
 }
 
-std::pair<u32, flags_t> Table::tied(const Def* rhs) const {
-    u32 res   = 0;
+std::pair<u64, flags_t> Table::tied(const Def* rhs) const {
+    u64 res   = 0;
     auto tie  = std::optional<flags_t>();
     auto done = DefSet();
     auto todo = DefVec{rhs};
@@ -509,7 +509,7 @@ std::pair<u32, flags_t> Table::tied(const Def* rhs) const {
             if (auto i = gen_.tied(def->as<App>())) {
                 auto arg = def->as<App>()->arg();
                 if (auto m = meta(arg->proj(arg->num_projs(), *i))) {
-                    res |= 1u << *m;
+                    res |= u64(1) << *m;
                     auto base = gen_.tie(def->as<App>());
                     tie       = !tie || *tie == base ? base : flags_t(0);
                 }

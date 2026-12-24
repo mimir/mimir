@@ -14,7 +14,7 @@
   Still flat are:
   - the domain of a `Cn` or `Fn`, incl. `mem.slot`, `gpu.launch`, and `clos.longjmp`: a curried `Cn` is a direct-style function that yields a continuation, so jumps, φs, and return continuations would no longer be recognized;
   - the memory instructions of `mach`, `x86`, and `arm`, since isel's rules and `Target::is_mem_insn` read the token as the first argument;
-  - `btensor`'s operations and `regex.RE`, which work on whole buffers and strings, so nothing lifts them.
+  - `regex.RE`, which works on whole strings, so nothing lifts it.
 - Generic code must not look for a token in `app->arg()` alone: `core::op_mem` finds it along the curried spine, and `core::with_mem` replaces it there; `core::mem_def` only sees one argument or result.
 - In C++, build an operation by `w.call<mem::load>(m, p)`, which infers the implicits; don't add `op_*` wrappers that spell them out.
 - libmim core knows no plugin axioms: no `#include` of `plug/` from `src/mim/` or `include/mim/`.

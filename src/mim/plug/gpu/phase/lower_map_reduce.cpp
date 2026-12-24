@@ -683,7 +683,7 @@ const App* LowerMapReduce::chainable(const Def* def, const Chain& chain) {
             // Lowered on its own or read outside the chain: keeps its host result.
             if (lookup(app) || absorbed_.contains(app) || chain.excluded.contains(app)) return nullptr;
             // Nobody may observe the destination of an absorbed producer, so it has to be a fresh buffer.
-            auto dst = app->arg(app->num_args(), 1)->isa<Extract>();
+            auto dst = app->arg(app->num_args(), 0)->isa<Extract>();
             if (dst && Axm::isa<buffer::alloc>(dst->tuple())) return app;
         }
     return nullptr;
@@ -703,7 +703,7 @@ void LowerMapReduce::plan_inputs(Call& call, bool post, const Def* group, Chain&
 
 LowerMapReduce::Call* LowerMapReduce::plan_concat(const App* app, Chain& chain) {
     auto& w                      = new_world();
-    auto [TnisR, ax, Sis, s_out] = rewrite(app->callee())->as<App>()->uncurry_args<4>();
+    auto [TnisR, ax, Sis, s_out] = rewrite(app->decurry()->callee())->as<App>()->uncurry_args<4>();
     auto [T, nis, r]             = TnisR->projs<3>();
 
     auto nis_l = Lit::isa<u64>(nis);
@@ -738,12 +738,12 @@ LowerMapReduce::Call* LowerMapReduce::plan_concat(const App* app, Chain& chain) 
     call.kind = Call::Kind::Concat;
     call.ax   = *ax_l;
     call.exts = *exts;
-    plan_inputs(call, false, app->arg(3, 2), chain);
+    plan_inputs(call, false, app->arg(2, 1), chain);
     return &chain.calls.emplace_back(std::move(call));
 }
 
 LowerMapReduce::Call* LowerMapReduce::plan_pad(const App* app, Chain& chain) {
-    auto [Tr, s_in, params, s_out] = rewrite(app->callee())->as<App>()->uncurry_args<4>();
+    auto [Tr, s_in, params, s_out] = rewrite(app->decurry()->callee())->as<App>()->uncurry_args<4>();
     auto [T, r]                    = Tr->projs<2>();
     auto [mode, lo, hi]            = params->projs<3>();
 
@@ -766,7 +766,7 @@ LowerMapReduce::Call* LowerMapReduce::plan_pad(const App* app, Chain& chain) {
     }
 
     // Only constant mode, and the kernel cannot read a host scalar: the fill value has to be a literal.
-    auto fill = rewrite(app->arg(4, 3));
+    auto fill = rewrite(app->arg(3, 2));
     if (*mode_l != 0 || !fill->isa<Lit>()) return nullptr;
 
     btensor::MapRedPost mr{};
@@ -779,7 +779,7 @@ LowerMapReduce::Call* LowerMapReduce::plan_pad(const App* app, Chain& chain) {
     call.kind = Call::Kind::Pad;
     call.lo   = lo;
     call.fill = fill;
-    plan_inputs(call, false, app->arg(4, 2), chain);
+    plan_inputs(call, false, app->arg(3, 1), chain);
     return &chain.calls.emplace_back(std::move(call));
 }
 
@@ -792,7 +792,7 @@ LowerMapReduce::Call* LowerMapReduce::plan(const App* app, Chain& chain) {
 }
 
 LowerMapReduce::Call* LowerMapReduce::plan_map_reduce(const App* app, Chain& chain) {
-    auto mr    = btensor::MapRedPost::of(rewrite(app->callee())->as<App>());
+    auto mr    = btensor::MapRedPost::of(rewrite(app->decurry()->callee())->as<App>());
     auto ranks = mr.ranks();
     if (!ranks) {
         log().w("{} doesn't have lowering-time known rank counts (nis/nps/Ro/Rn)", app);
@@ -821,7 +821,7 @@ LowerMapReduce::Call* LowerMapReduce::plan_map_reduce(const App* app, Chain& cha
         return nullptr;
     }
 
-    auto [mem, dst, is, post_is] = app->args<4>();
+    auto [dst, is, post_is] = app->args<3>();
     Call call{app, mr, ro, rr, out_dims, comb, post, Vector<Call::In>(nis), Vector<Call::In>(nps)};
     plan_inputs(call, false, is, chain);
     plan_inputs(call, true, post_is, chain);
@@ -923,9 +923,8 @@ const Def* LowerMapReduce::emit(Call& call, Session& s) {
 
 const Def* LowerMapReduce::lower_map_reduce_post(const App* app) {
     auto& w      = new_world();
-    auto n_args  = app->num_args();
-    auto old_mem = app->arg(n_args, 0);
-    auto old_dst = app->arg(n_args, 1);
+    auto old_mem = app->decurry()->arg();
+    auto old_dst = app->arg(app->num_args(), 0);
 
     if (absorbed_.contains(app)) return w.tuple({rewrite(old_mem), rewrite(old_dst)});
 

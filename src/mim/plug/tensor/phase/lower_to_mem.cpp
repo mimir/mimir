@@ -382,7 +382,7 @@ const Def* LowerToMem::lower_broadcast(const App* app) {
     op             = w.app(op, {T, bri, bsi, bro, bso, r});
     op             = w.app(op, {s_in, s_out});
     auto [am, dst] = new_world().call<buffer::alloc>(Defs{bro, bso, boT}, fresh_mem())->projs<2>();
-    auto [m, out]  = w.app(op, {am, dst, input})->projs<2>();
+    auto [m, out]  = w.app(w.app(op, am), {dst, input})->projs<2>();
     return out;
 }
 
@@ -432,7 +432,7 @@ const Def* LowerToMem::lower_map_reduce(const App* app) {
     op             = w.app(op, mr.map_out);
     op             = w.app(op, mr.maps_all);
     auto [am, dst] = new_world().call<buffer::alloc>(Defs{mr.Ro, mr.So, mr.Tp}, fresh_mem())->projs<2>();
-    auto [m, out]  = w.app(op, {am, dst, is, post_is})->projs<2>();
+    auto [m, out]  = w.app(w.app(op, am), {dst, is, post_is})->projs<2>();
     return out;
 }
 
@@ -458,7 +458,7 @@ const Def* LowerToMem::lower_pad(const App* app) {
 
     // `{T, r}` is inferred: `s_in` pins `r`, and `input`'s `buffer.Buf (r, s_in, T)` pins `T`.
     auto [am, dst] = new_world().call<buffer::alloc>(Defs{r, s_out, T}, fresh_mem())->projs<2>();
-    auto [m, out]  = w.call<btensor::pad>(s_in, Defs{mode, lo, hi}, s_out, Defs{am, dst, input, value})->projs<2>();
+    auto [m, out]  = w.call<btensor::pad>(s_in, Defs{mode, lo, hi}, s_out, am, Defs{dst, input, value})->projs<2>();
     return out;
 }
 
@@ -498,7 +498,7 @@ const Def* LowerToMem::lower_concat(const App* app) {
     op             = w.app(op, Sis);
     op             = w.app(op, s_out);
     auto [am, dst] = new_world().call<buffer::alloc>(Defs{r, s_out, T}, fresh_mem())->projs<2>();
-    auto [m, out]  = w.app(op, {am, dst, arg})->projs<2>();
+    auto [m, out]  = w.app(w.app(op, am), {dst, arg})->projs<2>();
     return out;
 }
 
@@ -517,7 +517,7 @@ const Def* LowerToMem::lower_gather(const App* app) {
 
     auto op                 = w.app(w.annex<btensor::gather>(), {T, r});
     auto [am, dst]          = new_world().call<buffer::alloc>(Defs{r, s_idx, T}, fresh_mem())->projs<2>();
-    auto [out_mem, out_buf] = w.call(op, Defs{s_src, s_idx}, dim, Defs{am, dst, input, index})->projs<2>();
+    auto [out_mem, out_buf] = w.call(op, Defs{s_src, s_idx}, dim, am, Defs{dst, input, index})->projs<2>();
     return out_buf;
 }
 
@@ -538,7 +538,7 @@ const Def* LowerToMem::lower_scatter(const App* app) {
     auto op        = w.app(w.annex<btensor::scatter>(), {T, r});
     auto [am, dst] = new_world().call<buffer::alloc>(Defs{r, s_src, T}, fresh_mem())->projs<2>();
     auto [out_mem, out_buf]
-        = w.call(op, Defs{s_src, s_idx, s_updates}, dim, Defs{am, dst, input, index, updates})->projs<2>();
+        = w.call(op, Defs{s_src, s_idx, s_updates}, dim, am, Defs{dst, input, index, updates})->projs<2>();
     return out_buf;
 }
 
