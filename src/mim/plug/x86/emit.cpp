@@ -478,23 +478,23 @@ void Emitter::step(const App* app) {
         return print(opcode(app->axm()->base(), "rm", res->type()), {def_reg(res), addr(p)});
     }
 
-    if (Axm::isa<kfload>(app)) {
+    if (Axm::isa<kfload>(app) || Axm::isa<kvload>(app)) {
         auto [_, p, k, c] = app->args<4>();
         auto res          = app->proj(2, 1);
         auto dst          = def_reg(res);
-        return print(opcode(Annex::Base<kfload>, "rmk", res->type()),
-                     {dst, tied(Annex::Base<kfload>, c, dst), use_reg(k), addr(p)});
+        auto id           = app->axm()->base();
+        return print(opcode(id, "rmk", res->type()), {dst, tied(id, c, dst), use_reg(k), addr(p)});
     }
 
-    if (Axm::isa<kfloadz>(app) || Axm::isa<fmaskload>(app)) {
+    if (Axm::isa<kfloadz>(app) || Axm::isa<kvloadz>(app) || Axm::isa<fmaskload>(app)) {
         auto [_, p, k] = app->args<3>();
         auto res       = app->proj(2, 1);
         auto id        = app->axm()->base();
-        return print(opcode(id, id == Annex::Base<kfloadz> ? "rmkz" : "rmk", res->type()),
+        return print(opcode(id, id == Annex::Base<fmaskload> ? "rmk" : "rmkz", res->type()),
                      {def_reg(res), use_reg(k), addr(p)});
     }
 
-    if (Axm::isa<kfstore>(app) || Axm::isa<fmaskstore>(app)) {
+    if (Axm::isa<kfstore>(app) || Axm::isa<kvstore>(app) || Axm::isa<fmaskstore>(app)) {
         auto [_, p, k, v] = app->args<4>();
         return print(opcode(app->axm()->base(), "mrk", v->type()), {addr(p), use_reg(k), use_reg(v)});
     }

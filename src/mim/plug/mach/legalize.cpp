@@ -352,10 +352,15 @@ const Def* Legalize::repred(u64 bits, u64 m, u64 first, Defs srcs, u64 start) {
     if (bits == 1) {
         if (ps.size() == 1 && ps[0].first == 1 && m >= 8 && (first - start) % m == 0)
             return w.call<pwiden>(w.lit_nat(1), w.lit_nat(m), w.lit_nat((first - start) / m), srcs[0]);
-        if (start == first && ps.size() == 2 && ps[1] == ps[0] && ps[0].first == 1 && ps[0].second >= 8
-            && 2 * ps[0].second == m)
-            return w.call<pnarrow>(w.lit_nat(1), w.lit_nat(2), w.tuple(srcs));
-        return nullptr;
+        auto same = std::ranges::all_of(ps, [&](auto p) { return p == ps[0]; });
+        if (start != first || ps.size() < 2 || !std::has_single_bit(ps.size()) || !same || ps[0].first != 1
+            || ps[0].second < 8 || ps.size() * ps[0].second != m)
+            return nullptr;
+        auto parts = DefVec(srcs.begin(), srcs.end());
+        for (; parts.size() != 1; parts.resize(parts.size() / 2))
+            for (size_t i = 0; i != parts.size() / 2; ++i)
+                parts[i] = w.call<pnarrow>(w.lit_nat(1), w.lit_nat(2), w.tuple({parts[2 * i], parts[2 * i + 1]}));
+        return parts[0];
     }
     if (ps.size() == 1 && ps[0].first == 32 && bits == 64 && (first - start) % m == 0) {
         auto n = u64(ps[0].second);

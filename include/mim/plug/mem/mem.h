@@ -26,22 +26,6 @@ using core::with_mem;
 
 /// @name mem.lea
 ///@{
-/// Do the `mem.lea`s @p ptrs point to consecutive elements of one array?
-inline bool is_contiguous(Defs ptrs) {
-    auto base  = (const Def*)nullptr;
-    auto first = std::optional<u64>();
-    for (u64 i = 0; auto ptr : ptrs) {
-        auto lea = Axm::isa<mem::lea>(ptr);
-        if (!lea || !pointee(lea->arg(2, 0))->isa<Arr>()) return false;
-        auto [p, index] = lea->args<2>();
-        auto l          = Lit::isa<u64>(index);
-        if (!l || (base && (base != p || *l != *first + i))) return false;
-        if (!base) base = p, first = l;
-        ++i;
-    }
-    return base;
-}
-
 /// Successively offsets @p ptr by each component of the index @p tuple, peeling one array dimension per `mem.lea`.
 inline const Def* op_lea_tuple(const Def* ptr, const Def* tuple) {
     auto& w      = ptr->world();

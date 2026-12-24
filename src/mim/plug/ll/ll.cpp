@@ -9,6 +9,7 @@
 
 #include <mim/plug/core/core.h>
 #include <mim/plug/core/phase/guard_div.h>
+#include <mim/plug/vec/contiguous.h>
 #include <mim/plug/vec/phase/branch_lanes.h>
 
 #include "mim/plug/ll/phase/abi.h"
@@ -125,7 +126,15 @@ private:
                 return rewrite(w.call<vecp::pmzip>(z.f, all, z.mem, Defs{z.vecs[0], b}));
             }
             if (auto res = vecp::unroll(zip)) return rewrite(res);
-            if (is_gather_scatter(z)) return GuardDiv::rewrite_imm_App(app);
+            if (is_gather_scatter(z)) {
+                // The Emitter needs the first pointer on its own.
+                if (Axm::isa<vecp::pzip>(z.vecs[0]))
+                    if (auto ps = vecp::contiguous(z.vecs[0], u64(*z.n)); !ps.empty()) {
+                        z.vecs[0] = w.tuple(ps);
+                        return rewrite(w.call<vecp::pmzip>(z.f, z.pred, z.mem, w.tuple(z.vecs)));
+                    }
+                return GuardDiv::rewrite_imm_App(app);
+            }
             app->blame(MIM_LL_BE "cannot tell which lanes of `{}` run", app).bail();
         } else if (auto sel = Axm::isa<vecp::select>(app)) {
             auto [c, x, y] = sel->args<3>();
@@ -1331,14 +1340,22 @@ std::string Emitter::emit_gather_scatter(BB& bb, std::string_view name, const ve
     auto n      = u64(*z.n);
     auto ptr    = z.vecs[0]->type()->as<Arr>()->elem();
     auto [T, a] = Axm::as<mem::Ptr>(ptr)->args<2>();
-    auto lanes  = z.vecs[0];
-    if (auto zip = Axm::isa<vecp::pzip>(lanes)) lanes = vecp::unroll(zip, n);
-    auto dense = mem::is_contiguous(lanes->projs(n));
-    auto t_ptr = convert(ptr);
-    auto t_ps  = std::format("<{} x {}>", n, t_ptr);
-    auto v_ps  = emit(dense ? lanes->proj(n, 0) : z.vecs[0]);
-    auto ps = dense ? v_ps
-                    : relane(bb.body(), std::format("{}.ps", name), n, t_ptr, convert(z.vecs[0]->type()), v_ps, t_ps);
+    auto lanes  = vecp::contiguous(z.vecs[0], n);
+    auto dense  = !lanes.empty();
+    auto t_ptr  = convert(ptr);
+    auto t_ps   = std::format("<{} x {}>", n, t_ptr);
+    std::string ps;
+    if (dense) {
+        // Not `inbounds`, since an inactive first lane may lie outside of the array.
+        auto [base, index] = Axm::as<mem::lea>(lanes[0])->args<2>();
+        auto t_arr         = convert(mem::pointee(base), false);
+        auto v_base        = emit(base);
+        auto gep_i         = emit_gep_index(bb, std::format("{}.ps", name), index);
+        ps = bb.assign(std::format("{}.ps", name), "getelementptr {}, {} {}, i64 0, {}", t_arr, convert(base->type()),
+                       v_base, gep_i);
+    } else {
+        ps = relane(bb.body(), std::format("{}.ps", name), n, t_ptr, convert(z.vecs[0]->type()), emit(z.vecs[0]), t_ps);
+    }
     if (dense) t_ps = t_ptr;
     auto t_pred = std::format("<{} x i1>", n);
     auto pred   = emit(z.pred);

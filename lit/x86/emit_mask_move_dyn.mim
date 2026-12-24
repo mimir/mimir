@@ -1,0 +1,103 @@
+// REQUIRES: x86_64-linux
+// RUN: rm -f %t.ll
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: %FileCheck %s --check-prefix=LL < %t.ll
+// RUN: clang -Wno-override-module %t.ll %S/emit_mask_move_dyn_aux.c -o %t.ll.exe
+// RUN: %t.ll.exe
+// RUN: %mim -p opt %s -p x86 -X x86:vec=128 -X x86:o=%tsse.s
+// RUN: clang %tsse.s %S/emit_mask_move_dyn_aux.c -o %tsse
+// RUN: %tsse
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: %FileCheck %s --check-prefix=AVX2 < %t.s
+// RUN: %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:o=%t512.s
+// RUN: %FileCheck %s --check-prefix=AVX512 < %t512.s
+// RUN: %if avx2 %{ clang %t.s %S/emit_mask_move_dyn_aux.c -o %t %}
+// RUN: %if avx2 %{ %t %}
+// RUN: %if avx512 %{ clang %t512.s %S/emit_mask_move_dyn_aux.c -o %t512 %}
+// RUN: %if avx512 %{ %t512 %}
+plugin core;
+plugin math;
+plugin mem;
+plugin vec;
+
+// Masked loads and stores of the lanes `i + j` for a dynamic `i`.
+// The aux file puts an inaccessible page next to the active lanes.
+
+let huge = 18446744073709551616;
+lam on {n: Nat} (p: «n; I32»): «n; Bool» = vec.zip core.icmp.ne (p, ‹n; 0I32›);
+lam I32s (n: Nat): * = mem.Ptr0 «n; I32»;
+
+// Adds 1 to `n` elements, eight at a time, and masks the rest of the last iteration.
+// LL-LABEL: @inc_all(
+// LL: call <8 x i32> @llvm.masked.load.v8i32
+// LL: call void @llvm.masked.store.v8i32
+// AVX2-LABEL: {{^}}inc_all:
+// AVX2-DAG: vmaskmovps {{.*}}(%{{r[a-z0-9]+}}{{.*}}), %ymm
+// AVX2-DAG: vmaskmovps %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, {{.*}}(%{{r[a-z0-9]+}}
+// AVX512-LABEL: {{^}}inc_all:
+// AVX512: vmovdqu32 {{.*}}(%{{r[a-z0-9]+}}{{.*}}), %ymm{{[0-9]+}} {%k{{[1-7]}}}
+// AVX512: vmovdqu32 %ymm{{[0-9]+}}, {{.*}}(%{{r[a-z0-9]+}}{{.*}}) {%k{{[1-7]}}}
+extern con inc_all (m: mem.M 0, t: I32s huge, n: I32, return: Cn mem.M 0) =
+    con head (m: mem.M 0, i: I32) =
+        (exit, body)#(core.icmp.ul (i, n)) m
+    where
+        con exit (m: mem.M 0) = return m;
+        con body (m: mem.M 0) =
+            let is     = vec.zip (core.wrap.add core.mode.nuw) (‹8; i›, ‹j: 8; core.conv.u 0 i32 j›);
+            let act    = vec.zip core.icmp.ul (is, ‹8; n›);
+            let ps     = ‹j: 8; mem.lea (t, core.conv.u 0 i64 (core.wrap.add core.mode.nuw (i, core.conv.u 0 i32 j)))›;
+            let (m, v) = vec.pmzip mem.load act m ps;
+            let m      = vec.pmzip mem.store act m (ps, vec.zip (core.wrap.add 0) (v, ‹8; 1I32›));
+            head (m, core.wrap.add core.mode.nuw (i, 8I32));
+    end;
+    head (m, 0I32);
+
+// A narrow index that does not wrap.
+// LL-LABEL: @narrow(
+// LL: call void @llvm.masked.store.v8i32
+// AVX2-LABEL: {{^}}narrow:
+// AVX2: vmaskmovps %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, {{.*}}(%{{r[a-z0-9]+}}
+// AVX512-LABEL: {{^}}narrow:
+// AVX512: vmovdqu32 %ymm{{[0-9]+}}, {{.*}}(%{{r[a-z0-9]+}}{{.*}}) {%k{{[1-7]}}}
+extern con narrow (m: mem.M 0, p: I32s 8, t: I32s huge, i: I32, xs: I32s 8, return: Cn mem.M 0) =
+    let (m, p)  = mem.load m p;
+    let (m, xs) = mem.load m xs;
+    return (vec.pmzip mem.store (on p) m (‹j: 8; mem.lea (t, core.conv.u 0 i64 (core.wrap.add core.mode.nuw (i, core.conv.u 0 i32 j)))›, xs));
+
+// A narrow index that may wrap is not consecutive.
+// LL-LABEL: @narrow_wrap(
+// LL: call <8 x i32> @llvm.masked.gather
+// AVX2-LABEL: {{^}}narrow_wrap:
+// AVX2-NOT: vmaskmov
+// AVX2: ret
+extern con narrow_wrap (m: mem.M 0, p: I32s 8, t: I32s huge, i: I32, out: I32s 8, return: Cn mem.M 0) =
+    let (m, p) = mem.load m p;
+    let (m, v) = vec.pmzip mem.load (on p) m ‹j: 8; mem.lea (t, core.conv.u 0 i64 (core.wrap.add 0 (i, core.conv.u 0 i32 j)))›;
+    return (mem.store m (out, vec.select (on p, ‹8; 7I32›, v)));
+
+// A first lane before the array may be inactive, so its address is not `inbounds`.
+// LL-LABEL: @wrap(
+// LL: getelementptr [0 x i32], [0 x i32]
+// LL: call <8 x i32> @llvm.masked.load.v8i32
+// AVX2-LABEL: {{^}}wrap:
+// AVX2: vmaskmovps (%{{r[a-z0-9]+}},%{{r[a-z0-9]+}},4), %ymm
+// AVX512-LABEL: {{^}}wrap:
+// AVX512: vmovdqu32 {{.*}}(%{{r[a-z0-9]+}}{{.*}}), %ymm{{[0-9]+}} {%k{{[1-7]}}}
+extern con wrap (m: mem.M 0, p: I32s 8, t: I32s huge, i: I64, out: I32s 8, return: Cn mem.M 0) =
+    let (m, p) = mem.load m p;
+    let (m, v) = vec.pmzip mem.load (on p) m ‹j: 8; mem.lea (t, core.wrap.add 0 (i, core.conv.u 0 i64 j))›;
+    return (mem.store m (out, vec.select (on p, ‹8; 7I32›, v)));
+
+// The indices as a vector.
+// LL-LABEL: @zipped(
+// LL: call <8 x i32> @llvm.masked.load.v8i32
+// AVX2-LABEL: {{^}}zipped:
+// AVX2: vmaskmovps (%{{r[a-z0-9]+}},%{{r[a-z0-9]+}},4), %ymm
+// AVX512-LABEL: {{^}}zipped:
+// AVX512: vmovdqu32 {{.*}}(%{{r[a-z0-9]+}}{{.*}}), %ymm{{[0-9]+}} {%k{{[1-7]}}}
+extern con zipped (m: mem.M 0, p: I32s 8, t: I32s huge, i: I64, out: I32s 8, return: Cn mem.M 0) =
+    let (m, p) = mem.load m p;
+    let is     = vec.zip (core.wrap.add 0) (‹8; i›, ‹j: 8; core.conv.u 0 i64 j›);
+    let ps     = vec.zip (mem.lea @(huge, ‹huge; I32›, 0)) (‹8; t›, is);
+    let (m, v) = vec.pmzip mem.load (on p) m ps;
+    return (mem.store m (out, vec.select (on p, ‹8; 7I32›, v)));

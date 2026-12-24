@@ -467,6 +467,12 @@ anx lam ivec (n s: Nat): Nat = ivok (n, s) n;
 axm vload: [n: Nat] → [s: Nat] → {i: Bool} → [mem.M 0, mach.Addr i] → [mem.M 0, «ivec (n, s); Idx s»];
 axm vstore: {n s: Nat} → {i: Bool} → [mem.M 0, mach.Addr i, «n; Idx s»] → mem.M (ivok (n, s) 0);
 ///
+/// `kvload`, `kvloadz`, and `kvstore` do the same as `kfload`, `kfloadz`, and `kfstore` for integers (`vmovdqu8` with `{%k1}`, …).
+///
+axm kvload: {n s: Nat} → {i: Bool} → [mem.M 0, mach.Addr i, mach.Pred 1 n, «n; Idx s»] → [mem.M 0, «ivec (n, s); Idx s»];
+axm kvloadz: [n: Nat] → [s: Nat] → {i: Bool} → [mem.M 0, mach.Addr i, mach.Pred 1 n] → [mem.M 0, «ivec (n, s); Idx s»];
+axm kvstore: {n s: Nat} → {i: Bool} → [mem.M 0, mach.Addr i, mach.Pred 1 n, «n; Idx s»] → mem.M (ivok (n, s) 0);
+///
 /// ### Arithmetic
 ///
 /// Lane-wise `padd`, `psub`, and `pmull`, which has no 8-bit form and a 64-bit one only with AVX-512; `padds`/`paddus` and `psubs`/`psubus` saturate signed and unsigned lanes of 8 or 16 bits.

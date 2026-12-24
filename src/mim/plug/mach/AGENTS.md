@@ -84,7 +84,9 @@
   A `vec.pzip` of one vector takes that vector as its whole argument (`vec::num_vecs`), so isel counts it as no operand list and `Legalize` splits it like any other.
   `gen` takes AArch64's lane index (`VectorIndexS`/`D`) as an immediate, so a form `ri` admits `dup v.4s, v.s[i]`.
 - `mach.mload T (m, p, q)` and `mach.mstore (m, p, q, x)` access only the lanes of a vector where `q` holds, so the others may lie on an inaccessible page (`lit/x86/emit_mask_move.mim`); `facts.vops` lists the lanes for which a backend has them.
-  `mem::is_contiguous` only recognizes literal indices into one array; consecutive dynamic ones (`i`, `i + 1`, …) still gather, as nothing proves that `i + 7` does not wrap.
+  `vec::contiguous`, shared with `ll`, recognizes them by splitting each index into `x + c`: through `core.conv.u` that keeps the value and `core.wrap.add` at 64 bits or under `nuw`, also within a `vec.pzip`.
+  So a loop masks its last iteration if its index is an `I64` or its additions are `nuw` (`lit/x86/emit_mask_move_dyn.mim`); an index that may wrap or that `core.legalize_idx` masks (`and 1023`) gathers.
+  An inactive first lane may lie before the array, so `ll` computes its address without `inbounds`.
   `LibCall::move` makes a plain `mach.load`/`mach.store` if all lanes run, and covers a lane count that no register has by several moves (12 as 8 and 4).
 - `Legalize::chunk` hands a gather, scatter, or masked move that takes just the lanes of one chunk of a split predicate that chunk; going through the `Bool` lanes cost over 25 instructions per register.
 - `mach.gather s k (m, b, i, p)` reads lane `j` at `b + i#j * k` where `p` holds, and `mach.scatter` writes likewise; `Target::gathers()` (`facts.gathers` per µarch) says whether they pay off for every predicate (`All`), only for one that is no literal (`Unknown`), or never.

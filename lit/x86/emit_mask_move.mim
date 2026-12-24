@@ -53,7 +53,7 @@ extern con all_f32_8 (m: mem.M 0, p: mem.Ptr0 «8; I32», t: mem.Ptr0 «8; math.
 
 // A load of all lanes folds into the select.
 // AVX512-LABEL: {{^}}blend_i32_8:
-// AVX512: vmovups (%{{r[a-z0-9]+}}), %ymm{{[0-9]+}} {%k{{[1-7]}}}
+// AVX512: vmovdqu32 (%{{r[a-z0-9]+}}), %ymm{{[0-9]+}} {%k{{[1-7]}}}
 extern con blend_i32_8 (m: mem.M 0, p: mem.Ptr0 «8; I32», t: mem.Ptr0 «8; I32», out: mem.Ptr0 «8; I32», return: Cn mem.M 0) =
     let (m, p) = mem.load m p;
     let (m, v) = mem.load m t;
@@ -94,6 +94,21 @@ extern con load_f64_2 (m: mem.M 0, p: mem.Ptr0 «2; I32», t: mem.Ptr0 «2; math
 extern con load_f64_4 (m: mem.M 0, p: mem.Ptr0 «4; I32», t: mem.Ptr0 «4; math.F64», out: mem.Ptr0 «4; math.F64», return: Cn mem.M 0) =
     load 4 math.F64 (7.0:math.F64) (m, p, t, out, return);
 
+// AVX512-LABEL: {{^}}load_i16_16:
+// AVX512: vmovdqu16 (%{{r[a-z0-9]+}}), %ymm{{[0-9]+}} {%k{{[1-7]}}}
+extern con load_i16_16 (m: mem.M 0, p: mem.Ptr0 «16; I32», t: mem.Ptr0 «16; I16», out: mem.Ptr0 «16; I16», return: Cn mem.M 0) =
+    load 16 I16 7I16 (m, p, t, out, return);
+
+// AVX512-LABEL: {{^}}load_i16_32:
+// AVX512: vmovdqu16 (%{{r[a-z0-9]+}}), %zmm{{[0-9]+}} {%k{{[1-7]}}}
+extern con load_i16_32 (m: mem.M 0, p: mem.Ptr0 «32; I32», t: mem.Ptr0 «32; I16», out: mem.Ptr0 «32; I16», return: Cn mem.M 0) =
+    load 32 I16 7I16 (m, p, t, out, return);
+
+// AVX512-LABEL: {{^}}load_i16_8:
+// AVX512: vmovdqu16 (%{{r[a-z0-9]+}}), %xmm{{[0-9]+}} {%k{{[1-7]}}}
+extern con load_i16_8 (m: mem.M 0, p: mem.Ptr0 «8; I32», t: mem.Ptr0 «8; I16», out: mem.Ptr0 «8; I16», return: Cn mem.M 0) =
+    load 8 I16 7I16 (m, p, t, out, return);
+
 // Each move takes the predicate of its lanes as a whole.
 // AVX2-LABEL: {{^}}load_i32_12:
 // AVX2-NOT: movmsk
@@ -107,16 +122,25 @@ extern con load_i32_12 (m: mem.M 0, p: mem.Ptr0 «12; I32», t: mem.Ptr0 «12; I
 // AVX2-LABEL: {{^}}load_i32_8:
 // AVX2: vmaskmovps (%{{r[a-z0-9]+}}), %ymm
 // AVX512-LABEL: {{^}}load_i32_8:
-// AVX512: vmovups (%{{r[a-z0-9]+}}), %ymm{{[0-9]+}} {%k{{[1-7]}}}
+// AVX512: vmovdqu32 (%{{r[a-z0-9]+}}), %ymm{{[0-9]+}} {%k{{[1-7]}}}
 extern con load_i32_8 (m: mem.M 0, p: mem.Ptr0 «8; I32», t: mem.Ptr0 «8; I32», out: mem.Ptr0 «8; I32», return: Cn mem.M 0) =
     load 8 I32 (7I32) (m, p, t, out, return);
 
 // AVX2-LABEL: {{^}}load_i64_4:
 // AVX2: vmaskmovpd (%{{r[a-z0-9]+}}), %ymm
 // AVX512-LABEL: {{^}}load_i64_4:
-// AVX512: vmovupd (%{{r[a-z0-9]+}}), %ymm{{[0-9]+}} {%k{{[1-7]}}}
+// AVX512: vmovdqu64 (%{{r[a-z0-9]+}}), %ymm{{[0-9]+}} {%k{{[1-7]}}}
 extern con load_i64_4 (m: mem.M 0, p: mem.Ptr0 «4; I32», t: mem.Ptr0 «4; I64», out: mem.Ptr0 «4; I64», return: Cn mem.M 0) =
     load 4 I64 (7I64) (m, p, t, out, return);
+
+// Without AVX-512, lanes of 8 and 16 bits branch.
+// AVX2-LABEL: {{^}}load_i8_16:
+// AVX2-NOT: vmaskmov
+// AVX2: ret
+// AVX512-LABEL: {{^}}load_i8_16:
+// AVX512: vmovdqu8 (%{{r[a-z0-9]+}}), %xmm{{[0-9]+}} {%k{{[1-7]}}}
+extern con load_i8_16 (m: mem.M 0, p: mem.Ptr0 «16; I32», t: mem.Ptr0 «16; I8», out: mem.Ptr0 «16; I8», return: Cn mem.M 0) =
+    load 16 I8 7I8 (m, p, t, out, return);
 
 // AVX2-LABEL: {{^}}store_f32_16:
 // AVX2: vmaskmovps %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, (%{{r[a-z0-9]+}})
@@ -153,25 +177,45 @@ extern con store_f64_2 (m: mem.M 0, p: mem.Ptr0 «2; I32», t: mem.Ptr0 «2; mat
 extern con store_f64_4 (m: mem.M 0, p: mem.Ptr0 «4; I32», t: mem.Ptr0 «4; math.F64», xs: mem.Ptr0 «4; math.F64», return: Cn mem.M 0) =
     store 4 math.F64 (m, p, t, xs, return);
 
+// AVX512-LABEL: {{^}}store_i16_16:
+// AVX512: vmovdqu16 %ymm{{[0-9]+}}, (%{{r[a-z0-9]+}}) {%k{{[1-7]}}}
+extern con store_i16_16 (m: mem.M 0, p: mem.Ptr0 «16; I32», t: mem.Ptr0 «16; I16», xs: mem.Ptr0 «16; I16», return: Cn mem.M 0) =
+    store 16 I16 (m, p, t, xs, return);
+
+// AVX512-LABEL: {{^}}store_i16_32:
+// AVX512: vmovdqu16 %zmm{{[0-9]+}}, (%{{r[a-z0-9]+}}) {%k{{[1-7]}}}
+extern con store_i16_32 (m: mem.M 0, p: mem.Ptr0 «32; I32», t: mem.Ptr0 «32; I16», xs: mem.Ptr0 «32; I16», return: Cn mem.M 0) =
+    store 32 I16 (m, p, t, xs, return);
+
+// AVX512-LABEL: {{^}}store_i16_8:
+// AVX512: vmovdqu16 %xmm{{[0-9]+}}, (%{{r[a-z0-9]+}}) {%k{{[1-7]}}}
+extern con store_i16_8 (m: mem.M 0, p: mem.Ptr0 «8; I32», t: mem.Ptr0 «8; I16», xs: mem.Ptr0 «8; I16», return: Cn mem.M 0) =
+    store 8 I16 (m, p, t, xs, return);
+
 extern con store_i32_12 (m: mem.M 0, p: mem.Ptr0 «12; I32», t: mem.Ptr0 «12; I32», xs: mem.Ptr0 «12; I32», return: Cn mem.M 0) =
     store 12 I32 (m, p, t, xs, return);
 
 // AVX2-LABEL: {{^}}store_i32_8:
 // AVX2: vmaskmovps %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, (%{{r[a-z0-9]+}})
 // AVX512-LABEL: {{^}}store_i32_8:
-// AVX512: vmovups %ymm{{[0-9]+}}, (%{{r[a-z0-9]+}}) {%k{{[1-7]}}}
+// AVX512: vmovdqu32 %ymm{{[0-9]+}}, (%{{r[a-z0-9]+}}) {%k{{[1-7]}}}
 extern con store_i32_8 (m: mem.M 0, p: mem.Ptr0 «8; I32», t: mem.Ptr0 «8; I32», xs: mem.Ptr0 «8; I32», return: Cn mem.M 0) =
     store 8 I32 (m, p, t, xs, return);
 
 // AVX2-LABEL: {{^}}store_i64_4:
 // AVX2: vmaskmovpd %ymm{{[0-9]+}}, %ymm{{[0-9]+}}, (%{{r[a-z0-9]+}})
 // AVX512-LABEL: {{^}}store_i64_4:
-// AVX512: vmovupd %ymm{{[0-9]+}}, (%{{r[a-z0-9]+}}) {%k{{[1-7]}}}
+// AVX512: vmovdqu64 %ymm{{[0-9]+}}, (%{{r[a-z0-9]+}}) {%k{{[1-7]}}}
 extern con store_i64_4 (m: mem.M 0, p: mem.Ptr0 «4; I32», t: mem.Ptr0 «4; I64», xs: mem.Ptr0 «4; I64», return: Cn mem.M 0) =
     store 4 I64 (m, p, t, xs, return);
 
+// AVX512-LABEL: {{^}}store_i8_16:
+// AVX512: vmovdqu8 %xmm{{[0-9]+}}, (%{{r[a-z0-9]+}}) {%k{{[1-7]}}}
+extern con store_i8_16 (m: mem.M 0, p: mem.Ptr0 «16; I32», t: mem.Ptr0 «16; I8», xs: mem.Ptr0 «16; I8», return: Cn mem.M 0) =
+    store 16 I8 (m, p, t, xs, return);
+
 // AVX512-LABEL: {{^}}update_i32_8:
-// AVX512: vmovups %ymm{{[0-9]+}}, (%{{r[a-z0-9]+}}) {%k{{[1-7]}}}
+// AVX512: vmovdqu32 %ymm{{[0-9]+}}, (%{{r[a-z0-9]+}}) {%k{{[1-7]}}}
 extern con update_i32_8 (m: mem.M 0, p: mem.Ptr0 «8; I32», t: mem.Ptr0 «8; I32», xs: mem.Ptr0 «8; I32», return: Cn mem.M 0) =
     let (m, p)  = mem.load m p;
     let (m, xs) = mem.load m xs;

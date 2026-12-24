@@ -2,6 +2,7 @@
 
 #include <mim/plug/math/math.h>
 #include <mim/plug/mem/mem.h>
+#include <mim/plug/vec/contiguous.h>
 #include <mim/plug/vec/vec.h>
 
 #include "mim/plug/mach/mach.h"
@@ -157,11 +158,10 @@ const Def* LibCall::move(Axm::IsA<vec::pmzip, App> zip) {
 
     auto& w = old_world();
     auto n  = size_t(*z.n);
-    auto ps = z.vecs[0];
-    if (auto lanes = Axm::isa<vec::pzip>(ps)) ps = vec::unroll(lanes, n);
-    if (!mem::is_contiguous(ps->projs(n))) return nullptr;
+    auto ps = vec::contiguous(z.vecs[0], n);
+    if (ps.empty()) return nullptr;
 
-    auto T    = mem::pointee(ps->proj(n, 0));
+    auto T    = mem::pointee(ps[0]);
     auto bits = isa_ilane(T);
     if (auto f = math::isa_f(T)) bits = *f;
     auto all = z.pred == w.pack(n, w.lit_tt());
@@ -176,7 +176,7 @@ const Def* LibCall::move(Axm::IsA<vec::pmzip, App> zip) {
             m /= 2;
         if (m <= 1) return nullptr;
         auto part = [&](const Def* v) { return w.tuple(DefVec(m, [&](size_t j) { return v->proj(n, c + j); })); };
-        auto p    = w.call<core::bitcast>(w.type_i64(), ps->proj(n, c));
+        auto p    = w.call<core::bitcast>(w.type_i64(), ps[c]);
         if (load) {
             auto V         = w.arr(m, T);
             auto app       = all ? w.call<mach::load>(V, Defs{mem, p}) : w.call<mload>(V, Defs{mem, p, part(z.pred)});

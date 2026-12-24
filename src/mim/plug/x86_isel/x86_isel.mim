@@ -139,7 +139,7 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 let zsp = (x86.cc.e, x86.cc.ne, x86.cc.s, x86.cc.ns, x86.cc.p, x86.cc.np, x86.cmovcc.e, x86.cmovcc.ne, x86.cmovcc.s, x86.cmovcc.ns, x86.cmovcc.p, x86.cmovcc.np);
 ///
 pub mod facts
-    anx let tied        = ((x86.fsel, 1), (x86.rsub, 1), (x86.mask, 1), (x86.kfload, 3), (x86.vgather, 4), (x86.kgather, 4));
+    anx let tied        = ((x86.fsel, 1), (x86.rsub, 1), (x86.mask, 1), (x86.kfload, 3), (x86.kvload, 3), (x86.vgather, 4), (x86.kgather, 4));
     anx let commutes    = ();
     anx let noncommutes = (x86.fmin, x86.fmax);
     anx let keeps_flags = (mach.spill, mach.reload, mach.arg, mach.put, mach.slot, mach.put_res, mach.get_res, mach.argp);
@@ -348,6 +348,18 @@ pub mod facts
         (x86.fmaskload,  "rmk", math.f64, ("",     "VMASKMOVPDrm",     "VMASKMOVPDYrm",    "")),
         (x86.fmaskstore, "mrk", math.f32, ("",     "VMASKMOVPSmr",     "VMASKMOVPSYmr",    "")),
         (x86.fmaskstore, "mrk", math.f64, ("",     "VMASKMOVPDmr",     "VMASKMOVPDYmr",    "")),
+        (x86.kvload,  "rmk", (0, 8), ("", "VMOVDQU8Z128rmk", "VMOVDQU8Z256rmk", "VMOVDQU8Zrmk")),
+        (x86.kvloadz, "rmkz", (0, 8), ("", "VMOVDQU8Z128rmkz", "VMOVDQU8Z256rmkz", "VMOVDQU8Zrmkz")),
+        (x86.kvstore, "mrk", (0, 8), ("", "VMOVDQU8Z128mrk", "VMOVDQU8Z256mrk", "VMOVDQU8Zmrk")),
+        (x86.kvload,  "rmk", (0, 16), ("", "VMOVDQU16Z128rmk", "VMOVDQU16Z256rmk", "VMOVDQU16Zrmk")),
+        (x86.kvloadz, "rmkz", (0, 16), ("", "VMOVDQU16Z128rmkz", "VMOVDQU16Z256rmkz", "VMOVDQU16Zrmkz")),
+        (x86.kvstore, "mrk", (0, 16), ("", "VMOVDQU16Z128mrk", "VMOVDQU16Z256mrk", "VMOVDQU16Zmrk")),
+        (x86.kvload,  "rmk", (0, 32), ("", "VMOVDQU32Z128rmk", "VMOVDQU32Z256rmk", "VMOVDQU32Zrmk")),
+        (x86.kvloadz, "rmkz", (0, 32), ("", "VMOVDQU32Z128rmkz", "VMOVDQU32Z256rmkz", "VMOVDQU32Zrmkz")),
+        (x86.kvstore, "mrk", (0, 32), ("", "VMOVDQU32Z128mrk", "VMOVDQU32Z256mrk", "VMOVDQU32Zmrk")),
+        (x86.kvload,  "rmk", (0, 64), ("", "VMOVDQU64Z128rmk", "VMOVDQU64Z256rmk", "VMOVDQU64Zrmk")),
+        (x86.kvloadz, "rmkz", (0, 64), ("", "VMOVDQU64Z128rmkz", "VMOVDQU64Z256rmkz", "VMOVDQU64Zrmkz")),
+        (x86.kvstore, "mrk", (0, 64), ("", "VMOVDQU64Z128mrk", "VMOVDQU64Z256mrk", "VMOVDQU64Zmrk")),
         (x86.vadd, "rr", (0, 8), ("", "PADDBrr", "VPADDBYrr", "VPADDBZrr")),
         (x86.vadd, "rm", (0, 8), ("", "PADDBrm", "VPADDBYrm", "VPADDBZrm")),
         (x86.vadd, "rr", (0, 16), ("", "PADDWrr", "VPADDWYrr", "VPADDWZrr")),
@@ -628,7 +640,7 @@ pub mod facts
         (math.extrema.ieee754minnumber, (32, 64), 128), (math.extrema.ieee754maxnumber, (32, 64), 128),
         (math.abs, (32, 64), 128), (math.rt.sq, (32, 64), 128),
         (core.conv.u, (16, 32, 64), 256),
-        (mach.mload, (32, 64), 256), (mach.mstore, (32, 64), 256));
+        (mach.mload, (32, 64), 256), (mach.mload, (8, 16), 512), (mach.mstore, (32, 64), 256), (mach.mstore, (8, 16), 512));
     anx let traps_div = tt;
     anx let has_extrema = tt;
     anx let has_preds = tt;
@@ -1030,7 +1042,7 @@ anx let predicates = (
 ///
 /// With AVX-512, `mach.legalize` makes every predicate a `k` mask, `mach.Pred 1 n`: `kfcmp` and `kfswap` compare into one, `kplogic` combines two, `kpbits` reads one, and `kpunbits` writes one.
 /// `kselect` blends by a mask, `kmask` writes arithmetic under one and `kmaskz` zeroes the other lanes; `kload` and `kloadz` blend a sole load, and `kstore` stores into the loaded lanes, all as one instruction.
-/// `kwidlo`, `kwidhi`, and `knarrow` split a mask of 16 lanes into two of 8 and join them.
+/// `kwidlo`, `kwidhi`, and `knarrow` split a mask of up to 64 lanes into parts of at least 8 and join two halves.
 ///
 let K      = mach.Pred 1;
 let KInsn2 = {n: Nat} → «2; mach.Pred 1 n» → mach.Pred 1 n;
@@ -1052,9 +1064,9 @@ rule kloadz (n: Nat) {pe: «2; Nat»} (m: mem.M 0, a: I64, p: K n):
     let (mm, v) = mach.load «n; math.F pe» (m, a); (mm, mach.pselect (p, ‹n; 0:(math.F pe)›, v)) when simd (n, pe) => x86.kfloadz n pe (m, addr a, p);
 rule kstore (n: Nat) {pe: «2; Nat»} (m: mem.M 0, a: I64, p: K n, x: «n; math.F pe»):
     let (mm, v) = mach.load «n; math.F pe» (m, a); mach.store (mm, a, mach.pselect (p, v, x)) when simd (n, pe) => x86.kfstore (m, addr a, p, x);
-rule kwidlo  (p: K 16):     mach.pwiden 1 8 0 p     => mach.view (K 8) p;
-rule kwidhi  (p: K 16):     mach.pwiden 1 8 1 p     => mach.view (K 8) (x86.kshr (p, 8I8));
-rule knarrow (a b: K 8):    mach.pnarrow 1 2 (a, b) => x86.kunpck (b, a);
+rule kwidlo  (n m: Nat) (p: K n):               mach.pwiden 1 m 0 p     => mach.view (K m) p;
+rule kwidhi  (n m k: Nat, sh: I8) (p: K n):     mach.pwiden 1 m k p     => mach.view (K m) (x86.kshr (p, sh));
+rule knarrow (n: Nat) (a b: K n):               mach.pnarrow 1 2 (a, b) => x86.kunpck (b, a);
 lam kfcmps (n: Nat) = (
     kfcmp n (math.cmp.e,   0I8), kfcmp n (math.cmp.l,   1I8), kfcmp n (math.cmp.le,  2I8), kfcmp n (math.cmp.u,  3I8),
     kfcmp n (math.cmp.une, 4I8), kfcmp n (math.cmp.uge, 5I8), kfcmp n (math.cmp.ug,  6I8), kfcmp n (math.cmp.o,  7I8),
@@ -1068,7 +1080,13 @@ lam kplogics (n: Nat) = (
     kplogic n (core.bit2.and, x86.kand), kplogic n (core.bit2.or, x86.kor), kplogic n (core.bit2.xor, x86.kxor),
     kplogic n (core.bit2.nciff, x86.kandn), kpbits n, kpunbits n);
 lam kn (n: Nat) = (kfcmps n, kplogics n, kselect n, kmaskss n, kloadz n, kload n, kstore n);
-anx let masks = (kn 2, kn 4, kn 8, kn 16, kwidlo, kwidhi, knarrow);
+anx let masks = (kn 2, kn 4, kn 8, kn 16,
+    kwidlo (16, 8), kwidlo (32, 8), kwidlo (32, 16), kwidlo (64, 8), kwidlo (64, 16), kwidlo (64, 32),
+    kwidhi (16, 8, 1, 8I8), kwidhi (32, 16, 1, 16I8), kwidhi (32, 8, 1, 8I8), kwidhi (32, 8, 2, 16I8),
+    kwidhi (32, 8, 3, 24I8), kwidhi (64, 32, 1, 32I8), kwidhi (64, 16, 1, 16I8), kwidhi (64, 16, 2, 32I8),
+    kwidhi (64, 16, 3, 48I8), kwidhi (64, 8, 1, 8I8), kwidhi (64, 8, 2, 16I8), kwidhi (64, 8, 3, 24I8),
+    kwidhi (64, 8, 4, 32I8), kwidhi (64, 8, 5, 40I8), kwidhi (64, 8, 6, 48I8), kwidhi (64, 8, 7, 56I8),
+    knarrow 8, knarrow 16, knarrow 32);
 ///
 /// #### Selects, Loads, and Stores
 ///
@@ -1275,7 +1293,7 @@ anx let gathers = (
     vizext 4, vizext 8, vizext 16, vizext 32,
     vgather 4, vgather 8, kgather 4, kgather 8, kgather 16, kscatter 4, kscatter 8, kscatter 16);
 ///
-/// `kmload`, `kmloadc`, and `kmstore` access consecutive lanes under a `k` mask, `kmloadc` keeping those of `c` elsewhere, and `vmload` and `vmstore` do so with AVX; their `i` variants view integers as floats of their width, as `kiload`, `kiloadz`, and `kistore` do for `kload`, `kloadz`, and `kstore`.
+/// `kmload`, `kmloadc`, and `kmstore` access consecutive lanes under a `k` mask, `kmloadc` keeping those of `c` elsewhere, and `vmload` and `vmstore` do so with AVX; their `i` variants are for integers, which the AVX ones view as floats of their width; `kiload`, `kiloadz`, and `kistore` are `kload`, `kloadz`, and `kstore` for integers.
 ///
 rule kmload (n: Nat) {pe: «2; Nat»} (m: mem.M 0, a: I64, p: K n):
     mach.mload «n; math.F pe» (m, a, p) when simd (n, pe) => x86.kfloadz n pe (m, addr a, p);
@@ -1287,32 +1305,29 @@ rule vmload (n: Nat) {pe: «2; Nat»} (m: mem.M 0, a: I64, p: mach.Pred (mach.lb
     mach.mload «n; math.F pe» (m, a, p) when vfits (n, pe) => x86.fmaskload n pe (m, addr a, p);
 rule vmstore (n: Nat) {pe: «2; Nat»} (m: mem.M 0, a: I64, p: mach.Pred (mach.lbits pe) n, x: «n; math.F pe»):
     mach.mstore (m, a, p, x) when vfits (n, pe) => x86.fmaskstore n pe (m, addr a, p, x);
-rule kimload (n: Nat) (s: Nat, pe: «2; Nat») (m: mem.M 0, a: I64, p: K n):
-    mach.mload «n; Idx s» (m, a, p) when isimd (n, s) => let (m, v) = x86.kfloadz n pe (m, addr a, p); (m, mach.view «n; Idx s» v);
-rule kimloadc (n: Nat) (s: Nat, pe: «2; Nat») (m: mem.M 0, a: I64, p: K n, c: «n; Idx s»):
-    let (mm, v) = mach.mload «n; Idx s» (m, a, p); (mm, mach.pselect (p, c, v)) when isimd (n, s) =>
-    let (m, v) = x86.kfload (m, addr a, p, mach.view «n; math.F pe» c); (m, mach.view «n; Idx s» v);
-rule kimstore (n: Nat) (s: Nat, pe: «2; Nat») (m: mem.M 0, a: I64, p: K n, x: «n; Idx s»):
-    mach.mstore (m, a, p, x) when isimd (n, s) => x86.kfstore (m, addr a, p, mach.view «n; math.F pe» x);
+rule kimload (n: Nat) {s: Nat} (m: mem.M 0, a: I64, p: K n):
+    mach.mload «n; Idx s» (m, a, p) when isimd (n, s) => x86.kvloadz n s (m, addr a, p);
+rule kimloadc (n: Nat) {s: Nat} (m: mem.M 0, a: I64, p: K n, c: «n; Idx s»):
+    let (mm, v) = mach.mload «n; Idx s» (m, a, p); (mm, mach.pselect (p, c, v)) when isimd (n, s) => x86.kvload (m, addr a, p, c);
+rule kimstore (n: Nat) {s: Nat} (m: mem.M 0, a: I64, p: K n, x: «n; Idx s»):
+    mach.mstore (m, a, p, x) when isimd (n, s) => x86.kvstore (m, addr a, p, x);
 rule vimload (n: Nat) (s: Nat, pe: «2; Nat») (m: mem.M 0, a: I64, p: mach.Pred (mach.lbits pe) n):
     mach.mload «n; Idx s» (m, a, p) when core.bit2.and 0 (isimd (n, s), vfits (n, pe)) => let (m, v) = x86.fmaskload n pe (m, addr a, p); (m, mach.view «n; Idx s» v);
 rule vimstore (n: Nat) (s: Nat, pe: «2; Nat») (m: mem.M 0, a: I64, p: mach.Pred (mach.lbits pe) n, x: «n; Idx s»):
     mach.mstore (m, a, p, x) when core.bit2.and 0 (isimd (n, s), vfits (n, pe)) => x86.fmaskstore n pe (m, addr a, p, mach.view «n; math.F pe» x);
-rule kiload (n: Nat) (s: Nat, pe: «2; Nat») (m: mem.M 0, a: I64, p: K n, c: «n; Idx s»):
-    let (mm, v) = mach.load «n; Idx s» (m, a); (mm, mach.pselect (p, c, v)) when isimd (n, s) =>
-    let (m, v) = x86.kfload (m, addr a, p, mach.view «n; math.F pe» c); (m, mach.view «n; Idx s» v);
-rule kiloadz (n: Nat) (s: Nat, pe: «2; Nat») (m: mem.M 0, a: I64, p: K n):
-    let (mm, v) = mach.load «n; Idx s» (m, a); (mm, mach.pselect (p, ‹n; 0:(Idx s)›, v)) when isimd (n, s) =>
-    let (m, v) = x86.kfloadz n pe (m, addr a, p); (m, mach.view «n; Idx s» v);
-rule kistore (n: Nat) (s: Nat, pe: «2; Nat») (m: mem.M 0, a: I64, p: K n, x: «n; Idx s»):
-    let (mm, v) = mach.load «n; Idx s» (m, a); mach.store (mm, a, mach.pselect (p, v, x)) when isimd (n, s) => x86.kfstore (m, addr a, p, mach.view «n; math.F pe» x);
+rule kiload (n: Nat) {s: Nat} (m: mem.M 0, a: I64, p: K n, c: «n; Idx s»):
+    let (mm, v) = mach.load «n; Idx s» (m, a); (mm, mach.pselect (p, c, v)) when isimd (n, s) => x86.kvload (m, addr a, p, c);
+rule kiloadz (n: Nat) {s: Nat} (m: mem.M 0, a: I64, p: K n):
+    let (mm, v) = mach.load «n; Idx s» (m, a); (mm, mach.pselect (p, ‹n; 0:(Idx s)›, v)) when isimd (n, s) => x86.kvloadz n s (m, addr a, p);
+rule kistore (n: Nat) {s: Nat} (m: mem.M 0, a: I64, p: K n, x: «n; Idx s»):
+    let (mm, v) = mach.load «n; Idx s» (m, a); mach.store (mm, a, mach.pselect (p, v, x)) when isimd (n, s) => x86.kvstore (m, addr a, p, x);
 lam fmoves (n: Nat) = (kmload n, kmloadc n, kmstore n, vmload n, vmstore n);
-lam imoves (n: Nat) (s: Nat, pe: «2; Nat») = (
-    kimload n (s, pe), kimloadc n (s, pe), kimstore n (s, pe), vimload n (s, pe), vimstore n (s, pe),
-    kiloadz n (s, pe), kiload n (s, pe), kistore n (s, pe));
+lam imoves (n: Nat) = (kimload n, kimloadc n, kimstore n, kiloadz n, kiload n, kistore n);
+lam vimoves (n: Nat) (s: Nat, pe: «2; Nat») = (vimload n (s, pe), vimstore n (s, pe));
 anx let moves = (
     fmoves 2, fmoves 4, fmoves 8, fmoves 16,
-    imoves 4 (i32, math.f32), imoves 8 (i32, math.f32), imoves 16 (i32, math.f32), imoves 4 (i64, math.f64), imoves 8 (i64, math.f64));
+    imoves 4, imoves 8, imoves 16, imoves 32, imoves 64,
+    vimoves 4 (i32, math.f32), vimoves 8 (i32, math.f32), vimoves 4 (i64, math.f64));
 ///
 /// #### Integer Predicates
 ///
