@@ -107,6 +107,14 @@ private:
         return GuardDiv::rewrite_mut_Lam(lam);
     }
 
+    /// The Emitter cannot emit a body that depends on the index.
+    const Def* rewrite_mut_Pack(Pack* pack) final {
+        auto n = Lit::isa(pack->arity());
+        if (!n || !pack->is_set()) return GuardDiv::rewrite_mut_Pack(pack);
+        auto lanes = DefVec(size_t(*n), [&](size_t i) { return pack->proj(*n, i); });
+        return map(pack, rewrite(old_world().tuple(lanes)));
+    }
+
     const Def* rewrite_imm_App(const App* app) final {
         auto& w   = old_world();
         auto simd = [](const Def* def) { return is_simd(def->type()).has_value(); };

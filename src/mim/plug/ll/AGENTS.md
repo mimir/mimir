@@ -22,3 +22,4 @@
   An aggregate that contains a pointer stays an LLVM aggregate, since a curried group of tensors is one, whose C side takes the pointers one by one (`lit/tensor/mlp_dynamic.mim`); so does one among several results.
   A pipeline of its own must name `ll.abi`; `nvptx` does not run it.
 - `opt` runs one target: `x86`, `arm`, or else `ll`. A program that loads `ll` for `ll.vec`/`ll.novec` hence compiles with `-p x86`, too, but emits no LLVM IR then.
+- `Legalize` turns a pack whose body depends on the index into a tuple of its lanes: from `Flags::scalarize_threshold` lanes on it reaches `ll` as a mutable `Pack`, which the `Emitter` takes for a `Lam` (`lit/x86/emit_mask_move_wide.mim`).

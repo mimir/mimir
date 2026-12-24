@@ -33,6 +33,24 @@
 #ifdef WIDE
 TEST(i8_32, signed char, 32)
 TEST(i8_64, signed char, 64)
+
+#    define REV(s, T, n)                                      \
+        void rev_##s(const int*, const T*, T*);               \
+        static int test_rev_##s(void) {                       \
+            int errs = 0;                                     \
+            int p[n];                                         \
+            T t[n], out[n];                                   \
+            for (int i = 0; i != n; ++i)                      \
+                p[i] = i % 3 != 1, t[i] = (T)(i + 1);         \
+            rev_##s(p, t, out);                               \
+            for (int i = 0; i != n; ++i)                      \
+                errs += out[i] != (p[i] ? (T)(n - i) : (T)7); \
+            return errs;                                      \
+        }
+
+REV(i16_32, short, 32)
+REV(i8_32, signed char, 32)
+REV(i8_64, signed char, 64)
 #else
 TEST(f32_4, float, 4)
 TEST(f32_8, float, 8)
@@ -62,6 +80,9 @@ int main() {
 #ifdef WIDE
     errs += test_i8_32(page, size);
     errs += test_i8_64(page, size);
+    errs += test_rev_i16_32();
+    errs += test_rev_i8_32();
+    errs += test_rev_i8_64();
 #else
     errs += test_f32_4(page, size);
     errs += test_f32_8(page, size);

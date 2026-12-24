@@ -1192,7 +1192,7 @@ lam viariths (n: Nat) = (
     viarith shv n (core.wrap.shl, x86.vshlv), viext shv n (core.shr.l, x86.vshrv), viext sav n (core.shr.a, x86.vsarv));
 ///
 /// `viload` and `vistore` move a whole vector; `ilane0` reads lane 0, `ilane` lane `i` of the low 128 bits at the `pextr` immediate `j`, and `ilanex` lane `j` of the `k`-th 128 bits.
-/// `ibcast` broadcasts a scalar with AVX2, `ipack*` inserts it into each lane of 128 bits otherwise, and `ituple*` builds a vector of up to 16 lanes from its lanes, 128 bits at a time.
+/// `ibcast` broadcasts a scalar with AVX2, `ipack*` inserts it into each lane of 128 bits otherwise, and `ituple*` builds a vector from its lanes, 128 bits at a time.
 ///
 rule viload  (n: Nat) {s: Nat} (m: mem.M 0, p: I64):                    mach.load «n; Idx s» (m, p) when isimd (n, s) => x86.vload n s (m, addr p);
 rule vistore (n: Nat) {s: Nat} (m: mem.M 0, p: I64, x: «n; Idx s»):     mach.store (m, p, x)        when isimd (n, s) => x86.vstore (m, addr p, x);
@@ -1233,11 +1233,31 @@ rule ituple8_64 (x0 x1 x2 x3 x4 x5 x6 x7: I64): (x0, x1, x2, x3, x4, x5, x6, x7)
     let c2 = x86.vinsert (x86.vmovd 8 x4, x5, 1I8);
     let c3 = x86.vinsert (x86.vmovd 8 x6, x7, 1I8);
     x86.iinsert (x86.iinsert (x86.iinsert (c0, c1, 1I8), c2, 2I8), c3, 3I8);
+lam lanes16_8 (n: Nat) (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15: I8) =
+    x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd n x0, x1, 1I8), x2, 2I8), x3, 3I8), x4, 4I8), x5, 5I8), x6, 6I8), x7, 7I8), x8, 8I8), x9, 9I8), x10, 10I8), x11, 11I8), x12, 12I8), x13, 13I8), x14, 14I8), x15, 15I8);
+lam lanes8_16 (n: Nat) (x0 x1 x2 x3 x4 x5 x6 x7: I16) =
+    x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd n x0, x1, 1I8), x2, 2I8), x3, 3I8), x4, 4I8), x5, 5I8), x6, 6I8), x7, 7I8);
+rule ituple32_8 (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31: I8): (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31) =>
+    let c0 = lanes16_8 32 (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15);
+    let c1 = lanes16_8 32 (x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31);
+    x86.iinsert (c0, c1, 1I8);
+rule ituple64_8 (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47 x48 x49 x50 x51 x52 x53 x54 x55 x56 x57 x58 x59 x60 x61 x62 x63: I8): (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34, x35, x36, x37, x38, x39, x40, x41, x42, x43, x44, x45, x46, x47, x48, x49, x50, x51, x52, x53, x54, x55, x56, x57, x58, x59, x60, x61, x62, x63) =>
+    let c0 = lanes16_8 64 (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15);
+    let c1 = lanes16_8 64 (x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31);
+    let c2 = lanes16_8 64 (x32, x33, x34, x35, x36, x37, x38, x39, x40, x41, x42, x43, x44, x45, x46, x47);
+    let c3 = lanes16_8 64 (x48, x49, x50, x51, x52, x53, x54, x55, x56, x57, x58, x59, x60, x61, x62, x63);
+    x86.iinsert (x86.iinsert (x86.iinsert (c0, c1, 1I8), c2, 2I8), c3, 3I8);
+rule ituple32_16 (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31: I16): (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31) =>
+    let c0 = lanes8_16 32 (x0, x1, x2, x3, x4, x5, x6, x7);
+    let c1 = lanes8_16 32 (x8, x9, x10, x11, x12, x13, x14, x15);
+    let c2 = lanes8_16 32 (x16, x17, x18, x19, x20, x21, x22, x23);
+    let c3 = lanes8_16 32 (x24, x25, x26, x27, x28, x29, x30, x31);
+    x86.iinsert (x86.iinsert (x86.iinsert (c0, c1, 1I8), c2, 2I8), c3, 3I8);
 anx let ivectors = (
     viariths 4, viariths 8, viariths 16, viariths 32, viariths 64,
     viload 4, viload 8, viload 16, viload 32, viload 64, vistore 4, vistore 8, vistore 16, vistore 32, vistore 64,
     ibcast 4, ibcast 8, ibcast 16, ibcast 32, ibcast 64,
-    ituple16_8, ipack16_8, ituple8_16, ipack8_16, ituple4_32, ipack4_32, ituple16_16, ituple8_32, ituple4_64, ituple16_32, ituple8_64);
+    ituple16_8, ipack16_8, ituple8_16, ipack8_16, ituple4_32, ipack4_32, ituple16_16, ituple8_32, ituple4_64, ituple16_32, ituple8_64, ituple32_8, ituple64_8, ituple32_16);
 anx let ilanes = (
     ilane0 (16, i8, 0_16), ilane (16, i8, 1_16, 1I8), ilane (16, i8, 2_16, 2I8), ilane (16, i8, 3_16, 3I8), ilane (16, i8, 4_16, 4I8), ilane (16, i8, 5_16, 5I8),
     ilane (16, i8, 6_16, 6I8), ilane (16, i8, 7_16, 7I8), ilane (16, i8, 8_16, 8I8), ilane (16, i8, 9_16, 9I8), ilane (16, i8, 10_16, 10I8), ilane (16, i8, 11_16, 11I8),
