@@ -941,13 +941,13 @@ const Def* World::extract1(const Def* d, const Def* index) {
     if (is_folded_axis(type, index, size)) return d;
 
     if (auto pack = d->isa<Pack>()) {
-        if (pack->shape().is_fused()) return peel(pack, index); // one axis off a fused Pack yields a sub-Pack
+        if (pack->shape().is_fused()) return peel(pack, index);
         return pack->reduce_body(index);
     }
 
-    // extract(insert(x, index, val), index) -> val
     if (auto insert = d->isa<Insert>()) {
         if (index == insert->index()) return insert->value();
+        if (lidx && insert->index()->isa<Lit>()) return extract(insert->tuple(), index);
     }
 
     // `(t#is)#j` -> `t#(is, j)`: the maximal-rank Extract into one fused Arr is the normal form.
@@ -959,33 +959,20 @@ const Def* World::extract1(const Def* d, const Def* index) {
         if (auto hole = d->isa_mut<Hole>())
             if (auto n = Idx::isa_lit(index_ty)) d = hole->tuplefy(*n);
         if (auto tuple = d->isa<Tuple>()) return tuple->op(*lidx);
-
-        // extract(insert(x, j, val), i) -> extract(x, i) where i != j (guaranteed by rule above)
-        if (auto insert = d->isa<Insert>()) {
-            if (insert->index()->isa<Lit>()) return extract(insert->tuple(), index);
-        }
-
-        if (auto sigma = type->isa<Sigma>()) {
-            if (auto var = sigma->has_var()) {
-                if (d == var) return unify_elim<Extract>(sigma->op(*lidx), d, index); // `var -> var` is the identity
-                // Frozen, only an already cached reduct can be replayed - rewriting would create nodes.
-                if (is_frozen()) {
-                    auto t = cached_reduct(var, d, *lidx);
-                    return t ? unify_elim<Extract>(t, d, index) : nullptr;
-                }
-                return unify_elim<Extract>(reduce(var, d, *lidx), d, index);
-            }
-
-            return unify_elim<Extract>(sigma->op(*lidx), d, index);
-        }
     }
 
-    const Def* elem_t;
+    const Def* elem_t = nullptr;
     if (auto arr = type->isa<Arr>()) {
         elem_t = peel(arr, index);
+    } else if (auto sigma = type->as<Sigma>(); lidx) {
+        if (auto var = sigma->has_var(); var && var != d) { // `var -> var` is the identity
+            // Frozen, only an already cached reduct can be replayed - rewriting would create nodes.
+            elem_t = is_frozen() ? cached_reduct(var, d, *lidx) : reduce(var, d, *lidx);
+            if (!elem_t) return nullptr;
+        } else {
+            elem_t = sigma->op(*lidx);
+        }
     } else {
-        auto sigma = type->as<Sigma>();
-        elem_t     = nullptr;
         // «(a_0, ..., a_{n-1})#index; body» is more precise than the join if all ops are Arrs of the same body.
         if (sigma->isa_imm()) {
             const Def* body = nullptr;
@@ -1027,7 +1014,6 @@ const Def* World::extract1(const Def* d, const Def* index) {
         }
     }
 
-    assert(d);
     return unify_elim<Extract>(elem_t, d, index);
 }
 
@@ -1039,64 +1025,54 @@ const Def* World::insert(const Def* d, const Def* index_, const Def* val) {
     auto index = check_index(index_->zonk());
 
     // `d#(i, j, k) ← val` stays *fused* unless the outermost write rebuilds an aggregate on the spot.
-    if (!index.is_dim()) {
+    if (index.is_fused()) {
         auto r = index.rank();
         // The index folded away entirely, so the write replaces all of `d`.
         if (r && *r == 0) return assign_or_bail(type, val);
 
         // A write deeper than `d`'s own shape reads down to the boundary and writes the levels back out;
         // cf. World::extract_fused. So does one whose outermost write rebuilds an aggregate.
-        auto rt  = own_rank(type);
-        auto cut = r && rt && *r > *rt                                            ? rt
-                 : r && insert_rebuilds(d, index[0], flags().scalarize_threshold) ? std::optional<nat_t>(1)
-                                                                                  : std::nullopt;
+        std::optional<nat_t> cut;
+        if (auto rt = own_rank(type); r && rt && *r > *rt)
+            cut = rt;
+        else if (r && insert_rebuilds(d, index[0], flags().scalarize_threshold))
+            cut = 1;
         if (cut) {
             auto head = *index.take(*cut);
             return insert(d, head, insert(extract(d, head), *index.drop(*cut), val));
         }
 
-        auto new_val = assign_or_bail(nary_elem_type(d, index), val);
+        val = assign_or_bail(nary_elem_type(d, index), val);
+    } else {
+        auto size = Idx::isa(index->unfold_type());
+        auto lidx = Lit::isa(*index);
 
-        // `d#is ← (d#is)#js ← val` -> `d#(is, js) ← val`; cf. the scalar path below, which reaches this
-        // through World::extract's per-axis loop - the fused path has none, so it needs the rule itself.
-        if (auto inner = is_frozen() ? nullptr : new_val->isa<Insert>())
-            if (auto ex = inner->tuple()->isa<Extract>(); ex && ex->tuple() == d && ex->index() == *index)
-                if (auto is = fused_index(d, *index, inner->index())) return insert(d, *is, inner->value());
+        if (is_folded_axis(type, *index, size)) return assign_or_bail(type, val); // the write replaces all of `d`
+        // A Sigma needs a literal index to name the component; an Arr peels to an element type at any index.
+        if (auto arr = type->isa<Arr>()) {
+            if (auto elem = peel(arr, *index)) val = assign_or_bail(elem, val);
+        } else if (lidx) {
+            val = assign_or_bail(type->proj(Lit::as(size), *lidx), val);
+        }
 
-        // `d#is ← d#is` -> `d` and `(d#is ← y)#is ← val` -> `d#is ← val`; cf. the scalar path below
-        if (auto ex = new_val->isa<Extract>(); ex && ex->tuple() == d && ex->index() == *index) return d;
-        if (auto insert = d->isa<Insert>(); insert && insert->index() == *index) d = insert->tuple();
-        if (auto inhabitant = this->inhabitant(d->type())) return inhabitant;
-        return unify<Insert>(d, *index, new_val);
-    }
+        // The only `Idx 1` left is a mutable 1-tuple; d could be mut - that's why the tuple ctor is needed.
+        if (Lit::isa(size) == 1) return tuple(d, {val});
 
-    auto size = Idx::isa(index->unfold_type());
-    auto lidx = Lit::isa(*index);
-
-    if (is_folded_axis(type, *index, size)) return assign_or_bail(type, val); // the write replaces all of `d`
-    // A Sigma needs a literal index to name the component; an Arr peels to an element type at any index.
-    if (auto arr = type->isa<Arr>()) {
-        if (auto elem = peel(arr, *index)) val = assign_or_bail(elem, val);
-    } else if (lidx) {
-        val = assign_or_bail(type->proj(Lit::as(size), *lidx), val);
-    }
-    // The only `Idx 1` left is a mutable 1-tuple; d could be mut - that's why the tuple ctor is needed.
-    if (Lit::isa(size) == 1) return tuple(d, {val});
-
-    // insert((a, b, c, d), 2, x) -> (a, b, x, d)
-    if (auto t = d->isa<Tuple>(); t && lidx) {
-        auto new_ops           = DefVec(t->ops().begin(), t->ops().end());
-        new_ops[size_t(*lidx)] = val;
-        return tuple(type, new_ops);
-    }
-
-    // insert(‹4; x›, 2, y) -> (x, x, y, x)
-    if (auto pack = d->isa<Pack>())
-        if (auto a = pack->unrolls(*index, flags().scalarize_threshold)) {
-            auto new_ops           = DefVec(size_t(*a), pack->body());
+        // insert((a, b, c, d), 2, x) -> (a, b, x, d)
+        if (auto t = d->isa<Tuple>(); t && lidx) {
+            auto new_ops           = DefVec(t->ops().begin(), t->ops().end());
             new_ops[size_t(*lidx)] = val;
             return tuple(type, new_ops);
         }
+
+        // insert(‹4; x›, 2, y) -> (x, x, y, x)
+        if (auto pack = d->isa<Pack>())
+            if (auto a = pack->unrolls(*index, flags().scalarize_threshold)) {
+                auto new_ops           = DefVec(size_t(*a), pack->body());
+                new_ops[size_t(*lidx)] = val;
+                return tuple(type, new_ops);
+            }
+    }
 
     // `d#i ← (d#i)#js ← val` -> `d#(i, js) ← val`: the dual of the Extract fusion in World::extract1, and what
     // keeps the read-modify-write chain a *single* write. The aggregate-rebuilding rules above win over it.
@@ -1105,13 +1081,10 @@ const Def* World::insert(const Def* d, const Def* index_, const Def* val) {
             if (auto is = fused_index(d, *index, inner->index())) return insert(d, *is, inner->value());
 
     // insert(d, index, d#index) -> d
-    if (auto ex = val->isa<Extract>())
-        if (ex->tuple() == d && ex->index() == *index) return d;
+    if (auto ex = val->isa<Extract>(); ex && ex->tuple() == d && ex->index() == *index) return d;
 
     // insert(insert(x, index, y), index, val) -> insert(x, index, val)
-    if (auto insert = d->isa<Insert>()) {
-        if (insert->index() == *index) d = insert->tuple();
-    }
+    if (auto insert = d->isa<Insert>(); insert && insert->index() == *index) d = insert->tuple();
 
     if (auto inhabitant = this->inhabitant(d->type())) return inhabitant;
     return unify<Insert>(d, *index, val);
