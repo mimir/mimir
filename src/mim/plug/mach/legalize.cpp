@@ -225,10 +225,30 @@ const Def* Legalize::pred_type(const Def* vec) {
     return nullptr;
 }
 
-const Def* Legalize::mask(const Def* vec, const Def* pred) {
+const Def* Legalize::chunk(const Def* pred) {
+    auto n = Lit::as<u64>(pred->type()->arity());
+    if (auto tuple = pred->isa<Tuple>()) {
+        auto src   = (const Def*)nullptr;
+        auto first = u64(0);
+        for (u64 j = 0; j != n; ++j) {
+            auto lane = tuple->op(j)->isa<Extract>();
+            auto i    = lane ? Lit::isa<u64>(lane->index()) : std::nullopt;
+            if (!i || (src && (src != lane->tuple() || *i != first + j))) return rewrite(pred);
+            if (!src) src = lane->tuple(), first = *i;
+        }
+        auto p = rewrite(src);
+        if (auto cs = pchunks(p->type()))
+            for (size_t c = 0, off = 0; c != cs->size() && off <= first; off += (*cs)[c++])
+                if (off == first && (*cs)[c] == n) return p->proj(cs->size(), c);
+    }
+    return rewrite(pred);
+}
+
+const Def* Legalize::mask(const Def* vec, const Def* old_pred) {
     auto& w   = new_world();
     auto type = pred_type(vec);
-    auto n    = pred->type()->arity();
+    auto pred = chunk(old_pred);
+    auto n    = Lit::as<u64>(old_pred->type()->arity());
     if (auto p = isa_pred(type); p->first != 1 && pred == w.pack(n, w.lit_tt()))
         return w.call<view>(type, w.pack(n, w.lit(vec->as<Arr>()->elem(), u64(-1) >> (64 - p->first))));
     return coerce(type, pred);
@@ -976,16 +996,29 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
     }
 
     if (auto g = Axm::isa<mach::gather>(app); g && target_) {
-        auto [mem, base, index, pred] = g->args<4>([this](const Def* d) { return rewrite(d); });
+        auto [mem, base, index, pred] = g->args<4>();
         auto shift                    = g->decurry()->decurry()->decurry();
-        return w.call<mach::gather>(rewrite(shift->decurry()->arg()), rewrite(shift->arg()),
-                                    Defs{mem, base, index, mask(rewrite(app->type()->proj(2, 1)), pred)});
+        return w.call<mach::gather>(
+            rewrite(shift->decurry()->arg()), rewrite(shift->arg()),
+            Defs{rewrite(mem), rewrite(base), rewrite(index), mask(rewrite(app->type()->proj(2, 1)), pred)});
     }
 
     if (auto sc = Axm::isa<mach::scatter>(app); sc && target_) {
-        auto [mem, base, index, pred, x] = sc->args<5>([this](const Def* d) { return rewrite(d); });
-        return w.call<mach::scatter>(rewrite(sc->decurry()->decurry()->decurry()->arg()),
-                                     Defs{mem, base, index, mask(x->type(), pred), x});
+        auto [mem, base, index, pred, x] = sc->args<5>();
+        return w.call<mach::scatter>(
+            rewrite(sc->decurry()->decurry()->decurry()->arg()),
+            Defs{rewrite(mem), rewrite(base), rewrite(index), mask(rewrite(x->type()), pred), rewrite(x)});
+    }
+
+    if (auto load = Axm::isa<mach::mload>(app); load && target_) {
+        auto [mem, p, pred] = load->args<3>();
+        auto T              = rewrite(app->type()->proj(2, 1));
+        return w.call<mach::mload>(T, Defs{rewrite(mem), rewrite(p), mask(T, pred)});
+    }
+
+    if (auto store = Axm::isa<mach::mstore>(app); store && target_) {
+        auto [mem, p, pred, x] = store->args<4>();
+        return w.call<mach::mstore>(Defs{rewrite(mem), rewrite(p), mask(rewrite(x->type()), pred), rewrite(x)});
     }
 
     // No rule reads a mask yet, so zips that differ only in their masks become one.

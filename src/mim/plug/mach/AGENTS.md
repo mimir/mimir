@@ -68,7 +68,7 @@
   A row `(op, bits, b)` of the backend's `facts.vops` holds where the widest vector register has at least `b` bits, so `b` tells the µarchs apart, not the width of the zipped vector.
   So a new vector rule needs its row, or it never fires; and a row without a rule fails in isel.
   A comparison and logic on predicates are none of its business (`Legalize::predicate`).
-  `LibCall` already unrolls a zip of a function that it calls, as well as any `vec.pmzip` that is no gather or scatter, or a zipped `lam`, which may hide one, since `Legalize` runs after `mem.add_mem` and can add no call (`lit/vec/zip_libm.mim`).
+  `LibCall` already unrolls a zip of a function that it calls, as well as any `vec.pmzip` that is no gather, scatter, or masked move, or a zipped `lam`, which may hide one, since `Legalize` runs after `mem.add_mem` and can add no call (`lit/vec/zip_libm.mim`).
 - A test that compares a zip with its scalar operation proves nothing about an unrolled zip, whose lanes are the very same terms: compare with literals, too.
 - `Legalize` turns a scalar `⊥` into 0, since no later phase puts one in a register (`lit/mach/ret_bot.mim`).
 - Possible direction: `Legalize` duplicates what the isel rules cover in `Target::has_vop` and `Legalize::repred`, whose `pwiden`/`pnarrow` shapes are the union of x86's and arm's rules (arm never forms the others).
@@ -77,12 +77,16 @@
 - An instruction generic in the lane count names its opcodes per float format in the table `vopcodes` (one lane and 128, 256, 512 bits), and `mach::is_vinsn` holds for exactly the instructions with such a row; `mach::lane_format` gives a predicate the format of its width and integer lanes of `w` bits the format `(0, w)`.
   A guard is a conjunction of `imm`, `lit`, `has_vec`, `contracts`, `nnan`, and the backend's own atoms, without disjunctions (pick a `has_vec` width by a select on a literal instead); `contracts k` and `nnan k` fold once isel binds the mode to a literal.
   `gen` checks the register and memory widths only of a two-letter form, so an instruction that touches the low 128 bits of a wider vector, crosses register classes, or reads more memory than its width takes a third letter (`rrx`, `rix`, x86's `rmx` of a scalar `andps`).
-  An inactive lane of a `vec.pmzip` must not run, so `LibCall` takes the first that applies: a `mach.gather` or `mach.scatter` (`LibCall::gather`), `vec::unroll`, where a `core.div` divides by 1 in an inactive lane and any other function needs a literal predicate, or one branch per lane (`vec::BranchLanes`, shared with `ll.branch_lanes`).
+  An inactive lane of a `vec.pmzip` must not run, so `LibCall` takes the first that applies: a `mach.mload` or `mach.mstore` for consecutive pointers (`LibCall::move`), a `mach.gather` or `mach.scatter` (`LibCall::gather`), `vec::unroll`, where a `core.div` divides by 1 in an inactive lane and any other function needs a literal predicate, or one branch per lane (`vec::BranchLanes`, shared with `ll.branch_lanes`).
   The continuation after each lane has the filter `ff`, as inlining it doubles the code at each lane.
   `Legalize` can add no continuation, so a `vec.pmzip` with an unknown predicate that a later phase creates is an error.
   It also unrolls a `vec.pzip` of a `lam` or of `mem.lea`, so the lanes of a gather or scatter fold into addresses (`lit/vec/gather_scatter.mim`).
   A `vec.pzip` of one vector takes that vector as its whole argument (`vec::num_vecs`), so isel counts it as no operand list and `Legalize` splits it like any other.
   `gen` takes AArch64's lane index (`VectorIndexS`/`D`) as an immediate, so a form `ri` admits `dup v.4s, v.s[i]`.
+- `mach.mload T (m, p, q)` and `mach.mstore (m, p, q, x)` access only the lanes of a vector where `q` holds, so the others may lie on an inaccessible page (`lit/x86/emit_mask_move.mim`); `facts.vops` lists the lanes for which a backend has them.
+  `mem::is_contiguous` only recognizes literal indices into one array; consecutive dynamic ones (`i`, `i + 1`, …) still gather, as nothing proves that `i + 7` does not wrap.
+  `LibCall::move` makes a plain `mach.load`/`mach.store` if all lanes run, and covers a lane count that no register has by several moves (12 as 8 and 4).
+- `Legalize::chunk` hands a gather, scatter, or masked move that takes just the lanes of one chunk of a split predicate that chunk; going through the `Bool` lanes cost over 25 instructions per register.
 - `mach.gather s k (m, b, i, p)` reads lane `j` at `b + i#j * k` where `p` holds, and `mach.scatter` writes likewise; `Target::gathers()` (`facts.gathers` per µarch) says whether they pay off for every predicate (`All`), only for one that is no literal (`Unknown`), or never.
   `LibCall::gather` takes `b`, `i`, and `k` from a `vec.zip` of `mem.lea` over one pointer, zero-extends an index that is too narrow by a `core.conv.u` per chunk, and otherwise passes the pointers themselves as `i`.
   It declines where an index vector fits no register, as 16 lanes with 64-bit addresses, which then branch.

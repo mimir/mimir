@@ -162,6 +162,15 @@ axm store: {T: *} → [mem.M 0, p: I64, x: T] → mem.M 0;
 axm gather:  [s: Nat] → [k: Nat] → {n d: Nat} → {P: *} → [mem.M 0, b: I64, i: «n; Idx d», p: P] → [mem.M 0, «n; Idx s»];
 axm scatter: [k: Nat] → {n d s: Nat} → {P: *} → [mem.M 0, b: I64, i: «n; Idx d», p: P, x: «n; Idx s»] → mem.M 0;
 ///
+/// ### mload, mstore
+///
+/// `mload T (m, p, q)` loads the vector `T` from the address `p`, but only the lanes where the predicate `q` holds; the other lanes are undefined, and their memory is not accessed.
+/// `mstore (m, p, q, x)` stores `x` likewise.
+/// `mach.libcall` makes them of a `vec.pmzip` over consecutive pointers if `vops` lists them, and `mach.legalize` turns `q` from Booleans into a `mach.Pred`.
+///
+axm mload:  [T: *] → {P: *} → [mem.M 0, p: I64, q: P] → [mem.M 0, T];
+axm mstore: {T P: *} → [mem.M 0, p: I64, q: P, x: T] → mem.M 0;
+///
 /// ### spill
 ///
 /// `spill x` stores `x` into a spill slot; it is placed on the chain via `sched` like any other pure instruction.

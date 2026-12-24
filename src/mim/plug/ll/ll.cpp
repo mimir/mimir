@@ -131,7 +131,7 @@ private:
             auto [c, x, y] = sel->args<3>();
             if (auto n = Lit::isa(c->type()->arity()); n && !(simd(app) && simd(c)))
                 return rewrite(w.tuple(DefVec(
-                    size_t(*n), [&](size_t i) { return w.select(c->proj(*n, i), x->proj(*n, i), y->proj(*n, i)); })));
+                    size_t(*n), [&](size_t i) { return w.select(c->proj(*n, i), y->proj(*n, i), x->proj(*n, i)); })));
         }
         return GuardDiv::rewrite_imm_App(app);
     }
@@ -1331,25 +1331,32 @@ std::string Emitter::emit_gather_scatter(BB& bb, std::string_view name, const ve
     auto n      = u64(*z.n);
     auto ptr    = z.vecs[0]->type()->as<Arr>()->elem();
     auto [T, a] = Axm::as<mem::Ptr>(ptr)->args<2>();
-    auto t_ptr  = convert(ptr);
-    auto t_ps   = std::format("<{} x {}>", n, t_ptr);
-    auto v_ps   = emit(z.vecs[0]);
-    auto ps     = relane(bb.body(), std::format("{}.ps", name), n, t_ptr, convert(z.vecs[0]->type()), v_ps, t_ps);
+    auto lanes  = z.vecs[0];
+    if (auto zip = Axm::isa<vecp::pzip>(lanes)) lanes = vecp::unroll(zip, n);
+    auto dense = mem::is_contiguous(lanes->projs(n));
+    auto t_ptr = convert(ptr);
+    auto t_ps  = std::format("<{} x {}>", n, t_ptr);
+    auto v_ps  = emit(dense ? lanes->proj(n, 0) : z.vecs[0]);
+    auto ps = dense ? v_ps
+                    : relane(bb.body(), std::format("{}.ps", name), n, t_ptr, convert(z.vecs[0]->type()), v_ps, t_ps);
+    if (dense) t_ps = t_ptr;
     auto t_pred = std::format("<{} x i1>", n);
     auto pred   = emit(z.pred);
     if (!vectorize(z.pred->type()))
         pred = relane(bb.body(), std::format("{}.pred", name), n, "i1", convert(z.pred->type()), pred, t_pred);
-    auto t      = convert(w.arr(n, T));
-    auto align  = Lit::expect(w.call(core::trait::align, T), "a statically-aligned element");
-    auto elem   = math::isa_f(T) ? std::format("f{}", *math::isa_f(T)) : convert(T);
-    auto suffix = std::format("v{}{}.v{}p{}", n, elem, n, Lit::expect(a, "an address space"));
+    auto t          = convert(w.arr(n, T));
+    auto align      = Lit::expect(w.call(core::trait::align, T), "a statically-aligned element");
+    auto elem       = math::isa_f(T) ? std::format("f{}", *math::isa_f(T)) : convert(T);
+    auto space      = Lit::expect(a, "an address space");
+    auto suffix     = dense ? std::format("v{}{}.p{}", n, elem, space) : std::format("v{}{}.v{}p{}", n, elem, n, space);
+    auto [get, put] = dense ? std::pair("load", "store") : std::pair("gather", "scatter");
     if (z.vecs.size() == 1) {
-        declare("{} @llvm.masked.gather.{}({}, i32, {}, {})", t, suffix, t_ps, t_pred, t);
-        return bb.assign(name, "call {} @llvm.masked.gather.{}({} {}, i32 {}, {} {}, {} undef)", t, suffix, t_ps, ps,
+        declare("{} @llvm.masked.{}.{}({}, i32, {}, {})", t, get, suffix, t_ps, t_pred, t);
+        return bb.assign(name, "call {} @llvm.masked.{}.{}({} {}, i32 {}, {} {}, {} undef)", t, get, suffix, t_ps, ps,
                          align, t_pred, pred, t);
     }
-    declare("void @llvm.masked.scatter.{}({}, {}, i32, {})", suffix, t, t_ps, t_pred);
-    std::print(bb.body().emplace_back(), "call void @llvm.masked.scatter.{}({} {}, {} {}, i32 {}, {} {})", suffix, t,
+    declare("void @llvm.masked.{}.{}({}, {}, i32, {})", put, suffix, t, t_ps, t_pred);
+    std::print(bb.body().emplace_back(), "call void @llvm.masked.{}.{}({} {}, {} {}, i32 {}, {} {})", put, suffix, t,
                emit(z.vecs[1]), t_ps, ps, align, t_pred, pred);
     return {};
 }

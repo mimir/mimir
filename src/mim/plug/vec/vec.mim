@@ -55,7 +55,8 @@ anx lam zip {ni n: Nat} {Is: «ni; *», R: *} (f: «i: ni; Is#i» → R) (vs: «
 ///
 /// So `vec.pmzip mem.load pred m ps` gathers from the pointers `ps`, and `vec.pmzip mem.store pred m (ps, xs)` scatters `xs` to them, where the last of several lanes with the same pointer wins.
 /// The pointers `p + is#i` are a `vec.zip` of `mem.lea`, whose implicits must be given, since the type it yields depends on the index: `vec.zip (mem.lea @(n, ‹n; T›, 0)) (‹4; p›, is)`.
-/// A backend uses its gather and scatter instructions or computes each lane on its own, behind a branch if `pred` is no literal.
+/// If the pointers are consecutive, `mem.lea`s of one pointer with literal indices, it is a masked load or store.
+/// A backend uses its instructions for these or computes each lane on its own, behind a branch if `pred` is no literal.
 ///
 /// `vec.Lift n C` is what `n` lanes of an `f` yield that yields `C`: `[core.M a, R]` becomes `[core.M a, «n; R»]`, and `core.M a` stays as is.
 ///

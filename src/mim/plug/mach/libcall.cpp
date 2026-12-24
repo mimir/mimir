@@ -149,6 +149,49 @@ std::optional<Addrs> addrs(const Target& target, const Def* ps, size_t n, u64 m)
 
 } // namespace
 
+const Def* LibCall::move(Axm::IsA<vec::pmzip, App> zip) {
+    auto target = static_cast<const Target*>(driver().isa_target());
+    auto z      = vec::PMZip(zip);
+    auto load   = Axm::isa<mem::load, 2>(z.f);
+    if (!target || (!load && !Axm::isa<mem::store, 2>(z.f))) return nullptr;
+
+    auto& w = old_world();
+    auto n  = size_t(*z.n);
+    auto ps = z.vecs[0];
+    if (auto lanes = Axm::isa<vec::pzip>(ps)) ps = vec::unroll(lanes, n);
+    if (!mem::is_contiguous(ps->projs(n))) return nullptr;
+
+    auto T    = mem::pointee(ps->proj(n, 0));
+    auto bits = isa_ilane(T);
+    if (auto f = math::isa_f(T)) bits = *f;
+    auto all = z.pred == w.pack(n, w.lit_tt());
+    auto op  = load ? Annex::base<mload>() : Annex::base<mstore>();
+    if (!bits || (!all && (vec::unroll(zip) || !target->has_vop(op, *bits)))) return nullptr;
+
+    auto mem = z.mem;
+    auto res = DefVec();
+    for (size_t c = 0, m; c != n; c += m) {
+        m = target->vec_bits() / *bits;
+        while (m > 1 && (m > n - c || !target->is_vec(w.arr(m, T))))
+            m /= 2;
+        if (m <= 1) return nullptr;
+        auto part = [&](const Def* v) { return w.tuple(DefVec(m, [&](size_t j) { return v->proj(n, c + j); })); };
+        auto p    = w.call<core::bitcast>(w.type_i64(), ps->proj(n, c));
+        if (load) {
+            auto V         = w.arr(m, T);
+            auto app       = all ? w.call<mach::load>(V, Defs{mem, p}) : w.call<mload>(V, Defs{mem, p, part(z.pred)});
+            auto [next, v] = app->projs<2>();
+            mem            = next;
+            for (size_t j = 0; j != m; ++j)
+                res.emplace_back(v->proj(m, j));
+        } else {
+            auto x = part(z.vecs[1]);
+            mem    = all ? w.call<mach::store>(Defs{mem, p, x}) : w.call<mstore>(Defs{mem, p, part(z.pred), x});
+        }
+    }
+    return load ? w.tuple({mem, w.tuple(res)}) : mem;
+}
+
 const Def* LibCall::gather(Axm::IsA<vec::pmzip, App> zip) {
     auto target = static_cast<const Target*>(driver().isa_target());
     auto z      = vec::PMZip(zip);
@@ -207,6 +250,7 @@ const Def* LibCall::rewrite_imm_App(const App* app) {
 
         // The lanes of a zipped C function are calls, also if a Lam hides it.
         if (auto zip = Axm::isa<vec::pmzip>(app); zip && vec::PMZip(zip).n) {
+            if (auto res = move(zip)) return rewrite(res);
             if (auto res = gather(zip)) return rewrite(res);
             if (auto lanes = vec::unroll(zip)) return rewrite(lanes);
             return branch(zip);

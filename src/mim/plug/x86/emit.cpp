@@ -486,15 +486,17 @@ void Emitter::step(const App* app) {
                      {dst, tied(Annex::Base<kfload>, c, dst), use_reg(k), addr(p)});
     }
 
-    if (Axm::isa<kfloadz>(app)) {
+    if (Axm::isa<kfloadz>(app) || Axm::isa<fmaskload>(app)) {
         auto [_, p, k] = app->args<3>();
         auto res       = app->proj(2, 1);
-        return print(opcode(Annex::Base<kfloadz>, "rmkz", res->type()), {def_reg(res), use_reg(k), addr(p)});
+        auto id        = app->axm()->base();
+        return print(opcode(id, id == Annex::Base<kfloadz> ? "rmkz" : "rmk", res->type()),
+                     {def_reg(res), use_reg(k), addr(p)});
     }
 
-    if (Axm::isa<kfstore>(app)) {
+    if (Axm::isa<kfstore>(app) || Axm::isa<fmaskstore>(app)) {
         auto [_, p, k, v] = app->args<4>();
-        return print(opcode(Annex::Base<kfstore>, "mrk", v->type()), {addr(p), use_reg(k), use_reg(v)});
+        return print(opcode(app->axm()->base(), "mrk", v->type()), {addr(p), use_reg(k), use_reg(v)});
     }
 
     if (Axm::isa<vgather>(app) || Axm::isa<kgather>(app) || Axm::isa<kscatter>(app)) {
