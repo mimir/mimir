@@ -813,8 +813,8 @@ private:
     bool check_tuple(const Tuple*);
 
     Shape check_index(const Def* index); ///< Validates @p index and folds its size-1 axes away.
-    /// Type-checks a *scalar* @p index of `Idx size`; `true` if the axis has folded out of @p type.
-    bool is_folded_axis(const Def* type, const Def* index, const Def* size);
+    /// Type-checks a *scalar* @p index against @p type and returns its post-check zonked `Idx` extent, or Poison.
+    const Def* check_axis(const Def* type, const Def* index);
     const Def* extract1(const Def* d, const Def* i); ///< World::extract for a *scalar* @p i.
     const Def* extract_fused(const Def* d, Shape i); ///< World::extract for an @p i that no longer folds.
     const Def* inhabitant_(const Def* type);         ///< World::inhabitant for an aggregate or Single @p type.

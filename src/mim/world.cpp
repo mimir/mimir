@@ -29,8 +29,17 @@ bool insert_rebuilds(const Def* d, const Def* index, u64 threshold) {
 
 /// How many axes @p type indexes in one go; `1` for anything that isn't an Arr, `std::nullopt` for a dynamic rank.
 std::optional<nat_t> own_rank(const Def* type) {
+    if (!type) return 1;
     if (auto arr = type->isa<Arr>()) return arr->shape().rank();
     return 1;
+}
+
+/// Whether a scalar axis of extent @p size folds out of @p type - `«1; T»` ≡ `T`.
+bool is_folded_axis(const Def* type, const Def* size) {
+    if (Lit::isa(size) != 1) return false;
+    // A *mutable* Sigma may be a genuine 1-tuple and still needs a real Extract/Insert; TODO mutable Arr?
+    auto sigma = type->isa_mut<Sigma>();
+    return !sigma || sigma->num_ops() != 1;
 }
 
 /// `(t#is)#js` as *one* index into @p t; `nullptr` unless @p t's own shape has room for both ranks.
@@ -67,9 +76,13 @@ const Def* recover_codom(const auto* binder) {
 
 /// Checks the multi-dimensional @p index against @p d and yields the type it peels to.
 const Def* nary_elem_type(const Def* d, Shape index) {
+    auto& w   = d->world();
     auto type = d->unfold_type();
-    auto arr  = type->isa<Arr>();
-    if (!arr) index->blame("multi-dimensional index expects an array but got `{}`", type).bail();
+    if (!type) return w.fail(d->blame("`Level` has no type and hence no elements to extract"));
+    type = type->zonk();
+    if (type->isa<Poison>()) return w.poison();
+    auto arr = type->isa<Arr>();
+    if (!arr) return w.fail(index->blame("multi-dimensional index expects an array but got `{}`", type));
 
     auto shape = arr->shape();
     auto ri    = index.rank();
@@ -77,17 +90,22 @@ const Def* nary_elem_type(const Def* d, Shape index) {
     // A *partial* index peels only its own axes and yields a sub-array.
     auto fit = ri && rt ? *ri <= *rt : Check::alpha(index->arity(), shape->arity());
     if (!fit)
-        index->blame("index of rank `{}` does not fit shape `{}` of rank `{}`", index->arity(), *shape, shape->arity())
-            .bail();
+        return w.fail(index->blame("index of rank `{}` does not fit shape `{}` of rank `{}`", index->arity(), *shape,
+                                   shape->arity()));
 
     // Only the axes World::extract folds away reach World::extract1's check, so the ones staying fused
     // need it here. A fused shape never binds the Arr's own var, so its extents compare as they stand.
+    bool failed = false;
     if (ri && rt)
         for (nat_t i = 0; i != *ri; ++i)
-            if (auto size = Idx::isa(index[i]->unfold_type()); size && !Check::alpha(shape[i], size))
-                index[i]->blame("index does not fit within arity `{}`", shape[i]).bail();
+            if (auto size = Idx::isa(index[i]->unfold_type()); size && !Check::alpha(shape[i], size)) {
+                w.fail(index[i]->blame("index does not fit within arity `{}`", shape[i]));
+                failed = true;
+            }
+    if (failed) return w.poison();
 
-    return d->world().peel(arr, *index);
+    if (!arr->is_set() && (d->isa<Poison>() || (w.has_poison() && index->has_poison()))) return w.poison();
+    return w.peel(arr, *index);
 }
 
 /// A fresh mutable Seq of @p seq's kind holding @p elem at @p shape, whose body @p rest computes from its own var.
@@ -815,6 +833,8 @@ const Def* World::extract(const Def* d, const Def* index_) {
     d = d->zonk();
 
     auto index = check_index(index_->zonk());
+    if (!index) return nullptr;
+    if (Poison::isa_untyped(*index)) return poison();
     if (index.is_dim()) return extract1(d, *index);
 
     auto r = index.rank();
@@ -837,16 +857,19 @@ const Def* World::extract(const Def* d, const Def* index_) {
 /// `d#(i, 0₁, k)` ≡ `d#(i, k)`. A *scalar* index is left alone - its `Idx 1` carve-out for mutable 1-tuples still
 /// applies - and so is a dynamic rank, which has no axes to inspect.
 Shape World::check_index(const Def* index) {
-    auto type = index->unfold_type(); // nullptr for Level, which the diagnostic below reports
-    if (type && Idx::isa(type)) return index;
-    if (!type || !Shape::isa_indices(type)) {
-        auto& err = index->blame("index must be of `Idx` type but is of type `{}`", type_of(index));
-        if (auto l = Lit::isa(index); l && type == type_nat())
-            err.n("a bare literal is a `Nat`; an index literal carries its arity, e.g. `{}_{}` for an `Idx {}`", *l,
-                  *l + 1, *l + 1);
-        err.bail();
+    auto raw_type = index->unfold_type(); // nullptr for Level, which the diagnostic below reports
+    auto type     = raw_type ? raw_type->zonk() : nullptr;
+    if (type) {
+        if (type->isa<Poison>()) return poison();
+        if (Idx::isa(type)) return index;
+        if (Shape::isa_indices(type)) return Shape(index).fold();
+        if (data_.poison_used && type->has_poison()) return poison();
     }
-    return Shape(index).fold();
+    auto& err = index->blame("index must be of `Idx` type but is of type `{}`", type_of(index));
+    if (auto l = Lit::isa(index); l && type == type_nat())
+        err.n("a bare literal is a `Nat`; an index literal carries its arity, e.g. `{}_{}` for an `Idx {}`", *l, *l + 1,
+              *l + 1);
+    return fail(err);
 }
 
 const Def* World::drop(const Seq* s, nat_t k) {
@@ -913,33 +936,36 @@ const Def* World::extract_fused(const Def* d, Shape index) {
 
     // `d#is ← val` then `#is` -> `val`; cf. the same rule in World::extract1
     if (auto insert = d->isa<Insert>(); insert && insert->index() == *index) return insert->value();
-    return unify_elim<Extract>(nary_elem_type(d, index), d, *index);
+    auto elem_t = nary_elem_type(d, index);
+    if (!elem_t) return nullptr;
+    if (elem_t->isa<Poison>()) return poison();
+    return unify_elim<Extract>(elem_t, d, *index);
 }
 
 /// Type-checks a *scalar* @p index of `Idx size` against @p type.
-/// @returns `true` if the axis has folded out of @p type - `«1; T»` ≡ `T` - so that `d#index` *is* `d` and
-/// `d#index ← val` replaces all of it.
-bool World::is_folded_axis(const Def* type, const Def* index, const Def* size) {
-    if (Lit::isa(size) == 1) {
-        // A *mutable* Sigma may be a genuine 1-tuple and still needs a real Extract/Insert; TODO mutable Arr?
-        auto sigma = type->isa_mut<Sigma>();
-        if (!sigma || sigma->num_ops() != 1) return true;
-    }
+/// @returns the post-check zonked `Idx` extent, or Poison on poison, non-`Idx` index, or arity mismatch.
+const Def* World::check_axis(const Def* type, const Def* index) {
+    auto index_ty = index->unfold_type();
+    if (index_ty) index_ty = index_ty->zonk();
+    auto size = index_ty ? Idx::isa(index_ty) : nullptr;
+    if (!size || type->isa<Poison>() || size->isa<Poison>()) return poison();
+    if (is_folded_axis(type, size)) return size;
 
-    if (!Check::alpha(type->arity(), size)) index->blame("index does not fit within arity `{}`", type->arity()).bail();
-    return false;
+    if (!Check::alpha(type->arity(), size))
+        return fail(index->blame("index does not fit within arity `{}`", type->arity()));
+    return size->zonk();
 }
 
 const Def* World::extract1(const Def* d, const Def* index) {
-    auto index_ty = index->unfold_type();
-    auto size     = Idx::isa(index_ty);
-    auto lidx     = Lit::isa<size_t>(index);
-    auto type     = d->unfold_type();
-    if (!type) d->blame("`Level` has no type and hence no elements to extract").bail();
+    auto type = d->unfold_type();
+    if (!type) return fail(d->blame("`Level` has no type and hence no elements to extract"));
     type = type->zonk(); // a Var's type may still be a since-resolved Hole of its binder
 
-    if (is_folded_axis(type, index, size)) return d;
+    auto size = check_axis(type, index);
+    if (size->isa<Poison>()) return poison();
+    if (is_folded_axis(type, size)) return d;
 
+    auto lidx = Lit::isa<size_t>(index);
     if (auto pack = d->isa<Pack>()) {
         if (pack->shape().is_fused()) return peel(pack, index);
         return pack->reduce_body(index);
@@ -957,7 +983,7 @@ const Def* World::extract1(const Def* d, const Def* index) {
     if (lidx) {
         // A Hole only tuplefies into a known number of components; a dynamic rank leaves a symbolic Extract.
         if (auto hole = d->isa_mut<Hole>())
-            if (auto n = Idx::isa_lit(index_ty)) d = hole->tuplefy(*n);
+            if (auto n = Lit::isa(size)) d = hole->tuplefy(*n);
         if (auto tuple = d->isa<Tuple>()) return tuple->op(*lidx);
     }
 
@@ -1018,11 +1044,15 @@ const Def* World::extract1(const Def* d, const Def* index) {
 }
 
 const Def* World::insert(const Def* d, const Def* index_, const Def* val) {
-    d   = d->zonk();
-    val = val->zonk();
-
-    auto type  = d->unfold_type();
+    d         = d->zonk();
+    val       = val->zonk();
+    auto type = d->unfold_type();
+    if (!type) return fail(d->blame("`Level` has no type and hence no elements to insert into"));
+    type = type->zonk();
+    if (type->isa<Poison>()) return poison();
     auto index = check_index(index_->zonk());
+    if (!index) return nullptr;
+    if (Poison::isa_untyped(*index)) return poison(type);
 
     // `d#(i, j, k) ← val` stays *fused* unless the outermost write rebuilds an aggregate on the spot.
     if (index.is_fused()) {
@@ -1039,15 +1069,24 @@ const Def* World::insert(const Def* d, const Def* index_, const Def* val) {
             cut = 1;
         if (cut) {
             auto head = *index.take(*cut);
-            return insert(d, head, insert(extract(d, head), *index.drop(*cut), val));
+            auto sub  = extract(d, head);
+            if (!sub) return nullptr;
+            if (Poison::isa_untyped(sub)) return poison(type);
+            auto updated = insert(sub, *index.drop(*cut), val);
+            if (!updated) return nullptr;
+            return insert(d, head, updated);
         }
 
-        val = assign_or_bail(nary_elem_type(d, index), val);
+        auto elem_t = nary_elem_type(d, index);
+        if (!elem_t) return nullptr;
+        if (elem_t->isa<Poison>()) return poison(type);
+        val = assign_or_bail(elem_t, val);
     } else {
-        auto size = Idx::isa(index->unfold_type());
-        auto lidx = Lit::isa(*index);
+        auto size = check_axis(type, *index);
+        if (size->isa<Poison>()) return poison(type);
+        if (is_folded_axis(type, size)) return assign_or_bail(type, val);
 
-        if (is_folded_axis(type, *index, size)) return assign_or_bail(type, val); // the write replaces all of `d`
+        auto lidx = Lit::isa(*index);
         // A Sigma needs a literal index to name the component; an Arr peels to an element type at any index.
         if (auto arr = type->isa<Arr>()) {
             if (auto elem = peel(arr, *index)) val = assign_or_bail(elem, val);

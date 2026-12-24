@@ -17,7 +17,8 @@ bool Shape::is_dim() const {
     auto t = def_ ? def_->unfold_type() : nullptr;
     if (!t) return false;
     if (t->isa<Nat>() || Idx::isa(t)) return true;
-    return t->zonk_mut()->isa<Nat>(); // only a Hole needs the zonk
+    t = t->zonk_mut(); // only a Hole needs the zonk
+    return t->isa<Nat>() || Idx::isa(t);
 }
 
 std::optional<nat_t> Shape::rank() const { return def_ ? Lit::isa(def_->arity()) : std::nullopt; }

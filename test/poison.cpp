@@ -540,6 +540,76 @@ TEST_CASE("Recover: sequence and index-type construction") {
     if (errs) CHECK_THROWS_AS(w.error().ack(), Error::Bail);
 }
 
+TEST_CASE("Recover: index validation") {
+    Driver driver;
+    World& w    = driver.world();
+    auto _      = w.recover();
+    size_t errs = 0;
+
+    auto nat     = w.type_nat();
+    auto b       = w.type_bool();
+    auto p       = w.poison();
+    auto pnat    = w.poison(nat);
+    auto one     = w.lit_nat(1);
+    auto two     = w.lit_nat(2);
+    auto tt      = w.lit_tt();
+    auto idx2    = w.type_idx(2);
+    auto i5_6    = w.lit_idx(6, 5);
+    auto psig    = w.poison(w.sigma({nat, b}));
+    auto tup     = w.tuple({one, tt});
+    auto arr_t   = w.arr(two, nat);
+    auto arr_val = w.pack(two, w.lit_nat_0());
+
+    CHECK(w.extract(tup, p) == p);
+    auto unknown_i = w.poison(w.type_idx(pnat));
+    CHECK(w.extract(arr_val, unknown_i) == p);
+    CHECK(w.insert(arr_val, unknown_i, tt) == w.poison(arr_t));
+    CHECK(w.extract(psig, i5_6) == p);
+    CHECK(w.error().num_errors() == ++errs);
+    CHECK(w.insert(tup, pnat, two) == psig);
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto r             = w.mut_pi(w.type())->set_dom(nat)->var();
+    auto s             = w.mut_pi(w.type())->set_dom(w.arr(r, nat))->var();
+    auto dyn_idx       = w.poison(w.type_indices(s));
+    auto valid_dyn_idx = w.mut_pi(w.type())->set_dom(w.type_indices(s))->var();
+    CHECK(w.extract(w.type_level(), dyn_idx) == p);
+    CHECK(w.error().num_errors() == ++errs);
+    CHECK(w.extract(w.type_level(), valid_dyn_idx) == p);
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto i0      = w.mut_pi(w.type())->set_dom(idx2)->var();
+    auto arr_var = w.mut_pi(w.type())->set_dom(w.arr({two, two, two}, nat))->var();
+    w.extract(arr_var, w.tuple({i0, w.lit_idx(4, 0), w.lit_idx(5, 0)}));
+    errs += 2;
+    CHECK(w.error().num_errors() == errs);
+
+    auto ok_sig = w.sigma({nat, b});
+    auto t_ok   = w.mut_pi(w.type())->set_dom(ok_sig)->var();
+    auto h      = w.mut_hole(nat);
+    auto idx_h  = w.lit(w.type_idx(h), 0);
+    CHECK(w.insert(t_ok, idx_h, one)->isa<Insert>());
+    CHECK(h->zonk() == two);
+    CHECK(w.error().num_errors() == errs);
+
+    auto s1   = w.mut_sigma(w.type(), 1)->set(0, nat);
+    auto d1   = w.mut_pi(w.type())->set_dom(s1)->var();
+    auto h1   = w.mut_hole(nat);
+    auto i_h1 = w.mut_pi(w.type())->set_dom(w.type_idx(h1))->var();
+    CHECK(w.insert(d1, i_h1, one) == one);
+    CHECK(h1->zonk() == one);
+    CHECK(w.error().num_errors() == errs);
+
+    auto hi = w.mut_hole(w.type());
+    auto iv = w.mut_pi(w.type())->set_dom(hi)->var();
+    hi->set(idx2);
+    CHECK(w.extract(arr_val, iv) == w.lit_nat_0());
+    CHECK(w.insert(arr_val, iv, one)->isa<Insert>());
+    CHECK(w.error().num_errors() == errs);
+
+    if (errs) CHECK_THROWS_AS(w.error().ack(), Error::Bail);
+}
+
 TEST_CASE("Recover: level solving and type formers") {
     Driver driver;
     World& w    = driver.world();
