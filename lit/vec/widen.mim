@@ -48,6 +48,9 @@ extern fun u32_64 (m: mem.M 0, p: mem.Ptr0 «16; I32», r: mem.Ptr0 «16; I64»)
     let (m, a) = mem.load m p;
     return (mem.store m (r, vec.zip (core.conv.u 0 i64) a));
 
+// The operand arrives lane by lane.
+extern fun lanes (a: «8; I32»): «8; I64» = return (vec.zip (core.conv.u 0 i64) a);
+
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
     ret (m, p8)  = mem.slot («16; I8», 0) $ m;
     ret (m, p16) = mem.slot («16; I16», 0) $ m;
@@ -70,9 +73,11 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     let (m, b) = mem.load m r1;
     let (m, c) = mem.load m r2;
     let (m, d) = mem.load m r3;
+    ret e = lanes $ (1I32, 0x80000000I32, 3I32, 4I32, 5I32, 0xffffffffI32, 7I32, 0x90000000I32);
     let ok = vec.fold.l (core.bit2.and 0) (tt, (
         same (a, (1I32, 0xffffff80I32, 0xffffffffI32, 4I32, 5I32, 6I32, 7I32, 8I32, 0xfffffff0I32, 10I32, 11I32, 12I32, 13I32, 14I32, 15I32, 0xffffff90I32)),
         same (b, (1I32, 0x8000I32, 0xffffI32, 4I32, 5I32, 6I32, 7I32, 8I32, 0xf000I32, 10I32, 11I32, 12I32, 13I32, 14I32, 15I32, 0x9000I32)),
         same (c, (0xf000I64, 10I64, 11I64, 12I64, 13I64, 14I64, 15I64, 0x9000I64)),
-        same (d, (1I64, 0x80000000I64, 3I64, 4I64, 5I64, 0xffffffffI64, 7I64, 0x90000000I64, 9I64, 0xa0000000I64, 11I64, 12I64, 13I64, 0xfffffff0I64, 15I64, 0xb0000000I64))));
+        same (d, (1I64, 0x80000000I64, 3I64, 4I64, 5I64, 0xffffffffI64, 7I64, 0x90000000I64, 9I64, 0xa0000000I64, 11I64, 12I64, 13I64, 0xfffffff0I64, 15I64, 0xb0000000I64)),
+        same (e, (1I64, 0x80000000I64, 3I64, 4I64, 5I64, 0xffffffffI64, 7I64, 0x90000000I64))));
     return (m, (0I32, 7I32)#ok);
