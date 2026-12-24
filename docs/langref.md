@@ -466,7 +466,8 @@ e   ::= e "↝" e
   It matches `x` against the left-hand side, which determines the meta variables; if that succeeds and the guard holds, it becomes the right-hand side.
   Otherwise it stays put, so it may fire later.
 - Application is written by juxtaposition.
-- `{...}` declares implicit domains: an application inserts a `Hole` for each, and `e @ e` passes one explicitly.
+- `{...}` declares implicit domains: an application infers an argument for each, and `e @ e` passes one explicitly.
+  Where the callee is an `axm` or a `lam` whose declaration determines the implicit argument by the types of the explicit ones, it is read off these types; otherwise, or with `--no-fast-infer`, the application inserts a `Hole` that unification solves.
 - `e @ e` passes an explicit implicit argument.
 - `ret p = callee $ arg; body` binds the result of a continuation-style call and continues with `body`.
 

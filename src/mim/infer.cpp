@@ -17,17 +17,23 @@ const Def* idx(const Def* type) {
 
 const Def* arg(const Def* type, flags_t flags, size_t depth) {
     auto app = type ? type->isa<App>() : nullptr;
-    if (!app) return nullptr;
-    auto axm = app->uncurry_callee()->isa<Axm>();
-    if (!axm || axm->flags() != flags) return nullptr;
+    auto axm = app ? app->uncurry_callee()->isa<Axm>() : nullptr;
+    return axm && axm->flags() == flags ? arg(type, axm, depth) : nullptr;
+}
+
+const Def* arg(const Def* type, const Def* head, size_t depth) {
+    auto app = type ? type->isa<App>() : nullptr;
+    if (!app || app->uncurry_callee() != head) return nullptr;
     for (; app && depth != 0; --depth)
         app = app->callee()->isa<App>();
     return app ? app->arg() : nullptr;
 }
 
 const Def* arity(const Def* type) {
-    auto arr = type ? type->isa_imm<Arr>() : nullptr;
-    return arr && !arr->shape().is_fused() ? arr->arity() : nullptr;
+    if (!type) return nullptr;
+    if (type->isa_imm<Sigma>()) return type->arity();
+    if (auto arr = type->isa_imm<Arr>()) return arr->shape().is_fused() ? nullptr : arr->arity();
+    return nullptr;
 }
 
 const Def* elem(const Def* type) {

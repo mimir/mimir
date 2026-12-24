@@ -1151,9 +1151,6 @@ private:
     Tok curry_, trip_;
 };
 
-/// Streams the specialization of mim::Implicits for @p axm, whose annex enum is @p id, if its types determine them.
-void stream_implicits(std::ostream&, const AxmDecl* axm, std::string_view id);
-
 /// `rec dbg = body;`
 class RecDecl : public ValDecl {
 public:

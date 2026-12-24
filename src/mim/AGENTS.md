@@ -35,7 +35,13 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   An implicit without a path, or one behind an axiom with a normalizer or a `let`, leaves the whole axiom to the Holes, as does an accessor that yields `nullptr` at run time.
   A path through an arity is the last choice, since `«1; T»` is `T` and a fused `Arr` has several axes.
 - It saved 3.5 % (`hlo`) and 7.0 % (`vgg16`) of the instructions; most of it is `core.conv` and `mem.lea`.
-- Only `w.call<Id>`/`w.call(id, …)` take this way; `w.call(def, …)`, the frontend, and Python infer by unification.
+- The frontend finds the same paths in the AST and takes them at once (`ast::Implicits`, `emit_app` in `emit.cpp`), so it needs no library: for each implicit group on its own, and also for a `lam`.
+  `--no-fast-infer` turns this off, which must only change names, shared Lams, and the wording of errors, or reject a program that needs it (`lit/clos/bug/dep_returned_closure.mim`): compare both by `scripts/oracle.sh`.
+  Most of the gain (12 % of `plugin tensor;`, 5 % of `hlo`) comes from `lam`s: applied to a Hole, one is reduced first and rebuilt once the Hole is solved, whereas axioms alone gained nothing.
+  Paths through a `nom` constructor (`Tensor r s T`) or through the lanes of `«i: n; T (Rs#i)»` exist only here, as C++ cannot name them.
+  Only outside of an array does a type that is no array mean `n = 1` for `«n; T»`: `«4; I8»` against `«i: ni; «n; Is#i»»` is ambiguous (`vec.zip f v`).
+  An argument with a Hole is applied before the next one is emitted, so such a call falls back.
+- `w.call(def, …)` and Python infer by unification.
 
 ## Rules (`rule.h`, `rule.cpp`)
 

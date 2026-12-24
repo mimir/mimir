@@ -20,6 +20,7 @@ namespace mim::infer {
 const Def* type(const Def*);                               ///< The type of an argument, unless it has a Hole.
 const Def* idx(const Def*);                                ///< `s` of `Idx s`.
 const Def* arg(const Def*, flags_t axm, size_t depth = 0); ///< The argument of @p axm, @p depth groups before the last.
+const Def* arg(const Def*, const Def* head, size_t depth); ///< As above but for the callee @p head.
 const Def* arity(const Def*);                              ///< `n` of `«n; T»`, unless it has several axes.
 const Def* elem(const Def*);                               ///< `T` of `«n; T»`.
 const Def* elems(const Def*);                              ///< `Ts` of `«i: n; Ts#i»`.

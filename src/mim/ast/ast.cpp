@@ -4,6 +4,8 @@
 
 #include "mim/ast/parser.h"
 
+#include "implicits.h"
+
 using namespace std::literals;
 
 namespace mim::ast {
@@ -199,7 +201,8 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
 
     for (const auto& [tag, ax] : infos)
         if (ax.axm && ax.sym.plugin == plugin)
-            stream_implicits(h, ax.axm, std::format("plug::{}::{}", plugin, escape(ax.sym.tag, Cpp_Keywords)));
+            Implicits(ax.axm, /*bootstrap=*/true)
+                .stream(h, std::format("plug::{}::{}", plugin, escape(ax.sym.tag, Cpp_Keywords)));
 
     std::println(h, "{}\n#endif", tab);
     std::println(h, "{}}} // namespace mim\n", tab);

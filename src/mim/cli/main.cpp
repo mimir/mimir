@@ -212,6 +212,7 @@ int main(int argc, char** argv) {
             .opt(config_path               , "path"      , ""  , "--config"              , "Reads project configuration from `<path>`.")
             .opt(flags.force_load          , ""          , ""  , "--force-load"          , "Loads plugins even on version mismatch.")
             .opt(flags.bootstrap           , ""          , ""  , "--bootstrap"           , "Bootstrap mode: only read Mim AST, don't compile to MimIR.")
+            .opt(flags.no_fast_infer       , ""          , ""  , "--no-fast-infer"       , "Infers all implicit arguments of the input by unification; by default, the frontend reads them off the types of the explicit ones where possible.")
             .opt(inc_verbose               , ""          , "-V", "--verbose"             , "Raises the log level from error to warn, info, verbose, debug, trace; repeatable.").cardinality(0, 5)
             .grp("Output")
             .opt(flags.ascii               , ""          , "-a", "--ascii"               , "Uses ASCII alternatives in output instead of UTF-8.")

@@ -1,11 +1,9 @@
 // RUN: %mim -p opt %s -o - | %FileCheck %s
 // UNSUPPORTED: roundtrip
-// XFAIL: *
 
 // A closure is returned whose type depends on the creator's argument, once directly and once packed with it.
-// TODO(clos): not a clos bug; before any phase runs (also with `--no-opt`), the type checker rejects `mem.store m (out, p)` in `store_packed`:
-// `p: [k: Nat, Getter k]` gets the type `[Nat, Getter p#0]`, which is not assignable to the pointee `[k: Nat, Getter k]`.
-// Without `store_packed`, clos converts the rest.
+// `mem.store m (out, p)` in `store_packed` relies on the frontend reading the pointee off the type of `out`:
+// with `--no-fast-infer`, unification finds `[Nat, Getter p#0]` for `p`, which is not the pointee `[k: Nat, Getter k]`.
 
 plugin core;
 plugin mem;

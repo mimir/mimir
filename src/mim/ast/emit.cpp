@@ -6,6 +6,7 @@
 #include "mim/ast/ast.h"
 
 #include "family.h"
+#include "implicits.h"
 
 using namespace std::literals;
 
@@ -159,6 +160,29 @@ public:
     bool within(const ModDecl* mod) const { return std::ranges::find(mods_, mod) != mods_.end(); }
     ///@}
 
+    /// @name Implicits
+    ///@{
+    void add_implicits(const Def* head, const AxmDecl* axm) { head2implicits_.emplace(head, axm); }
+    void add_implicits(const Def* head, const LamDecl* lam) {
+        if (std::ranges::any_of(lam->doms(), [](const auto& dom) { return dom->is_implicit(); }))
+            head2implicits_.emplace(head, lam);
+    }
+
+    /// How to find the implicit arguments of @p head without any Hole, or `nullptr`.
+    const Implicits* isa_implicits(const Def* head) {
+        if (driver().flags().no_fast_infer) return nullptr;
+        auto i = head2implicits_.find(head);
+        if (i == head2implicits_.end()) return nullptr;
+        auto& res = decl2implicits_[i->second];
+        if (res) return res.get();
+        if (auto lam = i->second->isa<LamDecl>())
+            res = std::make_unique<Implicits>(lam);
+        else
+            res = std::make_unique<Implicits>(i->second->as<AxmDecl>(), /*bootstrap=*/false);
+        return res.get();
+    }
+    ///@}
+
 private:
     static constexpr size_t Ambiguous = size_t(-1);
 
@@ -193,6 +217,8 @@ private:
     fe::Vector<const ModDecl*> mods_;
     ankerl::unordered_dense::map<flags_t, NomInfo> key2nom_;
     DefSet adopted_;
+    DefMap<const Decl*> head2implicits_;
+    ankerl::unordered_dense::map<const Decl*, std::unique_ptr<Implicits>> decl2implicits_;
 };
 
 /*
@@ -593,6 +619,51 @@ static const Def* emit_ctor(Emitter& e, const Variant* variant, const Expr* inde
     return ctor->set(true, w.inj(type, *i, ctor->var()));
 }
 
+/// Applies @p callee to the @p n arguments that @p emit_arg yields in order together with the Loc of their App.
+/// Reads each implicit argument off the types of the explicit ones if possible, and leaves it to a Hole otherwise.
+static const Def* emit_app(Emitter& e, const Def* callee, size_t n, auto emit_arg) {
+    auto& w  = e.world();
+    auto loc = fe::Vector<Loc>();
+    // All explicit arguments so far; `core.wrap.add mode` has some already.
+    auto args = DefVec();
+    callee    = callee->zonk();
+    for (auto app = callee->isa<App>(); app; app = app->callee()->isa<App>())
+        args.emplace_back(app->arg());
+    std::ranges::reverse(args);
+
+    const auto num = args.size();
+    auto implicits = e.isa_implicits(App::uncurry_callee(callee));
+    auto is_open   = [&](size_t group) { return implicits && group < implicits->num_groups(); };
+    for (size_t group = 0; group != num && implicits; ++group)
+        if (!is_open(group) || implicits->is_implicit(group)) implicits = nullptr;
+
+    auto emit = [&] {
+        auto [l, arg] = emit_arg(loc.size());
+        loc.emplace_back(l);
+        args.emplace_back(arg);
+    };
+
+    for (size_t i = 0, group = num; i != n; ++group) {
+        if (i == loc.size()) emit();
+        const Def* implicit = nullptr;
+        if (is_open(group) && implicits->is_implicit(group)) {
+            if (auto num_args = implicits->num_args(group); num_args != 0 && num_args <= num + n) {
+                // An argument with a Hole must be applied before the next one is emitted, which may need its solution.
+                while (args.size() < num_args && infer::type(args.back()->zonk()))
+                    emit();
+                if (args.size() >= num_args) implicit = implicits->solve(group, args);
+            }
+            auto _ = w.push(loc[i]);
+            callee = w.app(callee, implicit ? implicit : w.mut_hole(callee->zonk()->isa_type<Pi>()->dom()));
+        } else {
+            auto _ = w.push(loc[i]);
+            callee = w.implicit_app(callee, args[num + i]);
+            ++i;
+        }
+    }
+    return callee;
+}
+
 const Def* InfixExpr::emit_(Emitter& e) const {
     auto& w = e.world();
 
@@ -659,7 +730,7 @@ const Def* InfixExpr::emit_(Emitter& e) const {
             r = w.implicit_holes(r);
             if (auto nom = r->isa<Nom>()) check_nom_scope(e, loc(), nom);
             return w.inj(r, l);
-        default: return w.implicit_app(c, {l, r}); // MIM_INFIX_SUGAR
+        default: return emit_app(e, c, 1, [&](size_t) { return std::pair(loc(), w.tuple({l, r})); }); // MIM_INFIX_SUGAR
     }
 }
 
@@ -777,9 +848,15 @@ const Def* LamExpr::emit_(Emitter& e) const {
 }
 
 const Def* AppExpr::emit_(Emitter& e) const {
-    auto c = callee()->emit(e);
-    auto a = arg()->emit(e);
-    return e.world().implicit_app(c, a);
+    auto apps = fe::Vector<const AppExpr*>();
+    auto base = static_cast<const Expr*>(this);
+    for (auto app = isa<AppExpr>(); app; app = base->isa<AppExpr>()) {
+        apps.emplace_back(app);
+        base = app->callee();
+    }
+    std::ranges::reverse(apps);
+    auto c = base->emit(e);
+    return emit_app(e, c, apps.size(), [&](size_t i) { return std::pair(apps[i]->loc(), apps[i]->arg()->emit(e)); });
 }
 
 const Def* RetExpr::emit_(Emitter& e) const {
@@ -915,6 +992,7 @@ void AxmDecl::emit(Emitter& e) const {
         auto sym    = annex->qualified(e.driver(), name->dbg().sym());
         auto axm    = e.world().axm(norm, n_curry, n_trip, type, plugin, tag, sub)->set(sym);
         name->def_  = axm;
+        e.add_implicits(axm, this);
         e.world().annexes().attach(plugin, tag, sub, sym, axm);
         for (auto alias : name->aliases())
             e.attach_alias(annex, sub, alias.sym());
@@ -1095,7 +1173,7 @@ void LamDecl::emit_decl(Emitter& e) const {
         }
 
         if (i == 0)
-            def_ = lam->set(dbg().sym());
+            e.add_implicits(def_ = lam->set(dbg().sym()), this);
         else
             dom(i - 1)->lam_->set_body(lam);
     }
