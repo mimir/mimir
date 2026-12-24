@@ -52,7 +52,7 @@ extern con sjlj_shared (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
 // CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, unused_x{{[_0-9]*}}: I32,
 // CHECK-DAG: clos.setjmp
 
-extern con ignore (m: mem.M 0, f: F, slot: mem.Ptr0 F, x: I32, return: Cn [mem.M 0, I32]) = return (mem.store (m, slot, f), x);
+extern con ignore (m: mem.M 0, f: F, slot: mem.Ptr0 F, x: I32, return: Cn [mem.M 0, I32]) = return (mem.store m (slot, f), x);
 
 extern con sjlj_unused (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
     con out (m: mem.M 0, unused_x: I32, k: Cn [mem.M 0, I32]) = return (m, unused_x + argc);
@@ -109,7 +109,7 @@ extern con sjlj_two_levels (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
 extern con find (m: mem.M 0, arr: mem.Ptr0 «8; I32», key: I32, found: F, return: Cn [mem.M 0, I32]) =
     con loop (m: mem.M 0, i: I32) =
         con check (m: mem.M 0) =
-            let (m, v) = mem.load (m, mem.lea (arr, core.conv.u 0 8 i));
+            let (m, v) = mem.load m (mem.lea (arr, core.conv.u 0 8 i));
             con hit  (m: mem.M 0) = found (m, i, return);
             con next (m: mem.M 0) = loop (m, i + 1I32);
             (next, hit)#(v == key) m;
@@ -120,7 +120,7 @@ extern con find (m: mem.M 0, arr: mem.Ptr0 «8; I32», key: I32, found: F, retur
 extern con sjlj_from_loop (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
     let (m, arr) = mem.alloc («8; I32», 0) m;
     con fill (m: mem.M 0, i: I32) =
-        con store (m: mem.M 0) = fill (mem.store (m, mem.lea (arr, core.conv.u 0 8 i), i * 3I32), i + 1I32);
+        con store (m: mem.M 0) = fill (mem.store m (mem.lea (arr, core.conv.u 0 8 i), i * 3I32), i + 1I32);
         con search (m: mem.M 0) =
             con found (m: mem.M 0, found_i: I32, k: Cn [mem.M 0, I32]) = return (m, found_i + 100I32);
             find (m, arr, argc * 9I32, found, cn (m: mem.M 0, r: I32) = return (m, r));
@@ -135,11 +135,11 @@ extern con sjlj_from_loop (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
 let K = Cn [mem.M 0, I32];
 
 extern con jump_via (m: mem.M 0, slot: mem.Ptr0 K, x: I32, return: Cn [mem.M 0, I32]) =
-    let (m, k) = mem.load (m, slot);
+    let (m, k) = mem.load m slot;
     k (m, x + 5I32);
 
 extern con sjlj_stored_return_run (m: mem.M 0, slot: mem.Ptr0 K, x: I32, return: Cn [mem.M 0, I32]) =
-    let m = mem.store (m, slot, return);
+    let m = mem.store m (slot, return);
     jump_via (m, slot, x, cn (m: mem.M 0, r: I32) = return (m, r + 100I32));
 
 extern con sjlj_stored_return (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
@@ -156,14 +156,14 @@ let S = Cn [mem.M 0, I32, Cn [mem.M 0]];
 extern con call_s (m: mem.M 0, f: S, x: I32, return: Cn [mem.M 0]) = f (m, x, return);
 
 extern con sjlj_payload_none_run (m: mem.M 0, cell: mem.Ptr0 I32, return: Cn [mem.M 0]) =
-    con out (m: mem.M 0, payload_none_x: I32, k: Cn [mem.M 0]) = return (mem.store (m, cell, payload_none_x));
-    call_s (m, out, 7I32, cn (m: mem.M 0) = return (mem.store (m, cell, 99I32)));
+    con out (m: mem.M 0, payload_none_x: I32, k: Cn [mem.M 0]) = return (mem.store m (cell, payload_none_x));
+    call_s (m, out, 7I32, cn (m: mem.M 0) = return (mem.store m (cell, 99I32)));
 
 extern con sjlj_payload_none (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
     let (m, cell) = mem.alloc (I32, 0) m;
-    let m         = mem.store (m, cell, 0I32);
+    let m         = mem.store m (cell, 0I32);
     sjlj_payload_none_run (m, cell, cn (m: mem.M 0) =
-        let (m, v) = mem.load (m, cell);
+        let (m, v) = mem.load m cell;
         return (m, v + argc));
 
 // The captured return continuation carries two values of different types.
@@ -210,16 +210,16 @@ extern con sjlj_payload_closure (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32
 // CHECK-DAG: clos.setjmp
 
 extern con sjlj_dependent_payload_run (m: mem.M 0, n: Nat, a: mem.Ptr0 «n; I32», b: mem.Ptr0 «n; I32», return: Cn [mem.M 0, mem.Ptr0 «n; I32»]) =
-    con out (m: mem.M 0, dependent_payload_x: I32, k: Cn [mem.M 0, I32]) = return (mem.store (m, core.bitcast (mem.Ptr0 I32) b, dependent_payload_x), a);
+    con out (m: mem.M 0, dependent_payload_x: I32, k: Cn [mem.M 0, I32]) = return (mem.store m (core.bitcast (mem.Ptr0 I32) b, dependent_payload_x), a);
     apply (m, out, 7I32, cn (m: mem.M 0, r: I32) = return (m, b));
 
 extern con sjlj_dependent_payload (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
     let (m, a) = mem.alloc («10; I32», 0) m;
     let (m, b) = mem.alloc («10; I32», 0) m;
-    let m      = mem.store (m, mem.lea (a, 0₁₀), argc);
-    let m      = mem.store (m, mem.lea (b, 0₁₀), 0I32);
+    let m      = mem.store m (mem.lea (a, 0₁₀), argc);
+    let m      = mem.store m (mem.lea (b, 0₁₀), 0I32);
     sjlj_dependent_payload_run (m, 10, a, b, cn (m: mem.M 0, r: mem.Ptr0 «10; I32») =
-        let (m, v) = mem.load (m, mem.lea (r, 0₁₀));
+        let (m, v) = mem.load m (mem.lea (r, 0₁₀));
         return (m, v + 40I32));
 
 // Inside a first-class closure, a branch targets the captured `return` of the function that created the closure, which escapes with `longjmp`.
@@ -245,17 +245,17 @@ extern con run_unit (m: mem.M 0, g: GUnit, x: I32, return: Cn [mem.M 0]) = g (m,
 
 extern con sjlj_branch_to_captured_return_unit_run (m: mem.M 0, cell: mem.Ptr0 I32, off: I32, return: Cn [mem.M 0]) =
     con g (m: mem.M 0, branch_unit_x: I32, k: Cn [mem.M 0]) =
-        con write (m: mem.M 0) = k (mem.store (m, cell, branch_unit_x + off));
+        con write (m: mem.M 0) = k (mem.store m (cell, branch_unit_x + off));
         (return, write)#(branch_unit_x > off) m;
     run_unit (m, g, 25I32, cn (m: mem.M 0) =
-        let (m, v) = mem.load (m, cell);
-        return (mem.store (m, cell, v + 100I32)));
+        let (m, v) = mem.load m cell;
+        return (mem.store m (cell, v + 100I32)));
 
 extern con sjlj_branch_to_captured_return_unit (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
     let (m, cell) = mem.alloc (I32, 0) m;
-    let m         = mem.store (m, cell, 0I32);
+    let m         = mem.store m (cell, 0I32);
     sjlj_branch_to_captured_return_unit_run (m, cell, argc * 10I32, cn (m: mem.M 0) =
-        let (m, v) = mem.load (m, cell);
+        let (m, v) = mem.load m cell;
         return (m, v + argc));
 
 // A loop stacks blocks `Cn [mem.M 0]` in one slot: each new block captures the block loaded from the slot and is stored back.
@@ -265,20 +265,20 @@ extern con sjlj_branch_to_captured_return_unit (m: mem.M 0, argc: I32, return: C
 
 extern con sjlj_block_chain (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
     let (m, acc)  = mem.alloc (I32, 0) m;
-    let m         = mem.store (m, acc, 0I32);
+    let m         = mem.store m (acc, 0I32);
     let (m, slot) = mem.alloc (Cn [mem.M 0], 0) m;
     con chain_end (m: mem.M 0) =
-        let (m, v) = mem.load (m, acc);
+        let (m, v) = mem.load m acc;
         return (m, v);
     con loop (m: mem.M 0, i: I32) =
         con body (m: mem.M 0) =
-            let (m, last) = mem.load (m, slot);
+            let (m, last) = mem.load m slot;
             con pb (m: mem.M 0) =
-                let (m, v) = mem.load (m, acc);
-                last (mem.store (m, acc, v * 10I32 + i));
-            loop (mem.store (m, slot, pb), i + 1I32);
+                let (m, v) = mem.load m acc;
+                last (mem.store m (acc, v * 10I32 + i));
+            loop (mem.store m (slot, pb), i + 1I32);
         con exit (m: mem.M 0) =
-            let (m, first) = mem.load (m, slot);
+            let (m, first) = mem.load m slot;
             first m;
         (exit, body)#(i < argc + 2I32) m;
-    loop (mem.store (m, slot, chain_end), 1I32);
+    loop (mem.store m (slot, chain_end), 1I32);

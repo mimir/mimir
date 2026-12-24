@@ -6,6 +6,7 @@
   It needs literal `trait` values and falls back to Tagged otherwise.
 - Recursive (mutable) Variants like `List` are not lowered yet; they need a boxed payload.
 - `core.legalize_idx` widens every literal `Idx s` that is no `Bool`/`I8`/`I16`/`I32`/`I64`; `core::isa_odd_idx_op` is the one definition of "depends on the odd modulus".
+  It legalizes an operation at its application, so it η-expands one that is unapplied anywhere but as a callee, such as the function of a `vec.zip`, and η-reduces the result where only the size changed, since a backend has vector instructions for `core.shr.l @i8` but not for a Lam (`lit/vec/zip_unroll.mim`).
 - `core.legalize_dyn_idx` (same class, other annex) turns a dynamic `Idx n` into `I64` and nothing else: rerunning the odd-size logic would take `legalize_idx`'s own conversions back to `Idx s` for real ones and add modulos.
   It cannot run where `legalize_idx` does, since the final `optimize` still specializes dependent functions (`f (n: Nat): Idx n` called with `i32`), so `opt.mim` runs it for the native backends `x86` and `arm` only, after `ll.emit`.
 - `core.trait` takes the pointer size from `Driver::isa_target`, else a 64-bit host (`ll`); a `Nat` is 8 bytes everywhere, since every backend lowers it to `I64`.
@@ -22,8 +23,8 @@
 - `normalize_bitcast` turns an `Idx`→`Idx` cast into `conv.u` under `nuw`, and `normalize_conv` a wrapping `conv.s` into a divisor of the source size into `conv.u`; a widening `conv` drops its mode, since every value fits.
 - `normalize_bit2` keeps only `and`, `or`, and `xor` with literal-free operands: `nand`/`nor`/`nxor`/`iff`/`niff` and `xor` with all ones become them around `bit1.neg`, which `normalize_bit1` cancels and pushes into a comparison as its negated predicate; `normalize_divnz` turns `urem` by a power of two into `and`.
 - ⊥ from an operation without an `M` is poison, never a trap: `nsw`/`nuw` overflow, a `conv` whose mode rules out the value, `abs` of the lowest value under `nsw`, and a `divnz` by zero or of the lowest value by `-1`.
-- `core.div` takes an `M`, since it may trap, and maps to a bare hardware division; `core.divnz` is pure, so it may be speculated, but costs a guard where the division traps.
-  `core::guard_div` guards a non-literal divisor (`umax (b, 1)`; signed `0` and `-1` → `1` with `0 - a` as the quotient): `mach.legalize` applies it where `Target::traps_div` (x86 selects the `umax` as `cmp $1`/`adc $0`), and `ll` and `nvptx` run `core::phase::GuardDiv` over each world right before emitting it, since LLVM's division is immediate UB there.
+- `core.div` takes an `M`, curried before its operands so that `vec.mzip` lifts it, since it may trap, and maps to a bare hardware division; `core.divnz` is pure, so it may be speculated, but costs a guard where the division traps.
+  `core::guard_div` guards a non-literal divisor (`umax (b, 1)`; signed `0` and `-1` → `1` with `0 - a` as the quotient): `mach.legalize` applies it where `Target::traps_div` (x86 selects the `umax` as `cmp $1`/`adc $0`), and `ll` and `nvptx` do so over each world right before emitting it (`core::phase::GuardDiv`, the base of `ll`'s `Legalize`), since LLVM's division is immediate UB there.
   `normalize_div` turns a `div` by a non-zero literal into a `divnz`, and `normalize_divnz` folds `-1`, so no literal divisor needs a guard.
 - `core.legalize_idx` emits a remainder only where the program asked for one: `wrap` without `nuw`, `idx` with mode `0`, and a narrowing `conv` without `nuw` (`conv.u`) or `nsw` (`conv.s`) into an odd size.
   A signed operation on an odd size (`shr.a`, `smin`/`smax`, `abs`, `sdiv`/`srem`, a clamped `sat`, a `conv.s` that fits) yields a result in the signed range, which only needs `v < 0 ? v + s : v` (`from_signed`).

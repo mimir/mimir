@@ -177,10 +177,10 @@ Undecided, to be settled with the main developer: which dependent types an envir
 - A dynamic `Idx` is not expected to reach clos, but nothing enforces that yet.
   So the cases `dep_env_telescope`, `dep_implicit` (`dep.mim`) and `sjlj_dependent_payload` (`sjlj.mim`) depend on `n` only through packs (`mem.Ptr0 «n; I32»`); with an `Idx n` they failed in `ll` with "unhandled def of type `Nat`".
   `bug/dep_dependent_pair.mim` captures an `Idx n` and fails that way.
-- `lowering` allocates an environment with the creator's type (`rewrite_packing`: `mem::op_alloc(env->type(), …)`), e.g. `[Nat, Ptr «n; I32», Idx n]` with a runtime `n`.
+- `lowering` allocates an environment with the creator's type (`rewrite_packing`: `w.call<mem::alloc>(Defs{env->type(), …}, …)`), e.g. `[Nat, Ptr «n; I32», Idx n]` with a runtime `n`.
   `absclos_to_sjlj` allocates the payload slot of a `return: Cn [mem.M 0, Idx n]` as `Idx n`.
 - `core.trait.size` (`normalize_trait` in `src/mim/plug/core/normalizers.cpp`) sizes `Nat` as 8 but an `Idx` only with a literal size (`Idx::isa_lit`), so the size of `Idx n`, and of every Sigma containing it, stays unevaluated.
-  This is not specific to clos: `mem.malloc (Idx n, 0) (m, core.trait.size (Idx n))` fails the same way without closures.
+  This is not specific to clos: `mem.malloc (Idx n, 0) m (core.trait.size (Idx n))` fails the same way without closures.
 - Everything else already treats a dynamic `Idx` as 64 bits: `Idx::size2bitwidth` of a non-literal size is 64, `ll` emits `i64`, `core.legalize_dyn_idx` (x86 pipeline only) turns it into `I64`, and `ll` emits the procedure's environment telescope as a struct.
   Only the byte count is missing.
 - Latent hazard: the creation stores with the creator's type while the procedure loads its own environment telescope, and both have the same layout only while `n` stays dynamic.

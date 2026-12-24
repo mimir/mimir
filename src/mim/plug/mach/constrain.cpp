@@ -91,7 +91,7 @@ Lam* constrain_fun(const Liveness& live) {
                 subst.set_mem(pre->var(n, 0));
                 for (size_t k = 0; auto [j, reg] : cps) {
                     auto x = pre->var(n, ++k)->set(ops[j]->sym());
-                    ops[j] = reg ? t.in(Target::Gpr, *reg, x) : x;
+                    ops[j] = reg ? t.in(t.cls(x), *reg, x) : x;
                 }
             }
 

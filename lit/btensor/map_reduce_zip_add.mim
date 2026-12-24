@@ -24,7 +24,7 @@ extern con f (m: mem.M 0,
         (g, 0I32)
         affine.id
         (btensor.proj_map (0, 1), btensor.proj_map (0, 1))
-        (m, dst, (M, M));
+        m (dst, (M, M));
     return (m, MT);
 
 // CHECK-NOT: btensor.

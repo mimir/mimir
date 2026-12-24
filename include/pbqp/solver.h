@@ -18,7 +18,6 @@ struct Statistics {
     size_t r2                = 0;
     size_t rn                = 0;
     size_t rm                = 0; // neighbours merged before an RN decision
-    size_t single_option     = 0; // degree >= 3 nodes with one option left, reduced exactly
     size_t forbidden_options = 0;
     size_t dropped_edges     = 0; // independent edges removed by normalization
 };
@@ -58,9 +57,7 @@ struct Solution {
 [[nodiscard]] Solution solve(const Graph& graph, fe::View<size_t> rn_priority = {});
 
 /// Brute-force optimum, useful to cross-check small instances.
-/// The search space is split across `num_threads` threads (0 = hardware concurrency).
 /// Returns nothing if there are more than `max_combinations` candidate assignments.
-[[nodiscard]] std::optional<Solution>
-solve_exhaustive(const Graph& graph, size_t max_combinations = 10'000'000, unsigned num_threads = 0);
+[[nodiscard]] std::optional<Solution> solve_exhaustive(const Graph& graph, size_t max_combinations = 10'000'000);
 
 } // namespace pbqp

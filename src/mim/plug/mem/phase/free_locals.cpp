@@ -107,19 +107,23 @@ bool FreeLocals::dead(const Nest::Node* home, const Def* target, const Def* allo
 const Def* FreeLocals::rewrite_imm_App(const App* app) {
     auto allocs = fe::lookup(frees_, app);
     auto edges  = fe::lookup(edges_, app);
-    if (!allocs && !edges) return RWPhase::rewrite_imm_App(app);
-
-    auto& w  = new_world();
-    auto mem = allocs ? mem_def(app->arg()) : nullptr;
+    auto mem    = allocs ? op_mem(app) : nullptr;
     if (allocs && !mem) log().d("free_locals: `{}` threads no memory, leaking {} allocations", app, allocs->size());
-    auto new_arg = mem ? thread(app->arg(), mem, *allocs) : rewrite(app->arg());
+    if (!edges) return mem ? thread(app, mem, *allocs) : RWPhase::rewrite_imm_App(app);
 
-    if (!edges) return w.app(rewrite(app->callee()), new_arg);
-    auto args = DefVec(app->num_targs(), [&](size_t i) {
+    auto new_arg = mem ? thread(app->arg(), mem, *allocs) : rewrite(app->arg());
+    auto args    = DefVec(app->num_targs(), [&](size_t i) {
         auto arg = app->targ(i);
         return Pi::isa_cn(arg->type()) ? rewrite_target(arg, *edges) : new_arg->proj(app->num_targs(), i);
     });
-    return w.app(rewrite_target(app->callee(), *edges), args);
+    return new_world().app(rewrite_target(app->callee(), *edges), args);
+}
+
+const Def* FreeLocals::thread(const App* app, const Def* mem, Defs allocs) {
+    auto new_arg = thread(app->arg(), mem, allocs);
+    auto callee  = app->callee()->isa<App>();
+    auto curried = callee && !mem_def(app->arg());
+    return new_world().app(curried ? thread(callee, mem, allocs) : rewrite(app->callee()), new_arg);
 }
 
 const Def* FreeLocals::thread(const Def* arg, const Def* mem, Defs allocs) {
@@ -131,7 +135,7 @@ const Def* FreeLocals::thread(const Def* arg, const Def* mem, Defs allocs) {
 const Def* FreeLocals::free(const Def* mem, Defs allocs) {
     // TODO: address spaces other than 0 are barely tested; some, like gpu shared memory, cannot be freed.
     for (auto alloc : allocs)
-        mem = new_world().call<mem::free>(Defs{mem, rewrite(alloc->proj(2, 1))});
+        mem = new_world().call<mem::free>(mem, rewrite(alloc->proj(2, 1)));
     return mem;
 }
 

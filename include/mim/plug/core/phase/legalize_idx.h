@@ -21,6 +21,13 @@ private:
     /// The old_world() @p index, rewritten but converted back to its original size.
     const Def* index(const Def* index);
 
+    /// Is the old_world() @p def a core operation on an `Idx` to legalize that lacks arguments?
+    bool is_unapplied(const Def* def) const;
+    /// Rewrites the @p callee of an App, whereas rewrite_imm_App() η-expands whatever else is_unapplied(), as only an
+    /// application can be legalized.
+    const Def* rewrite_callee(const Def* callee);
+    const Def* rewrite_op(const App* app);
+
     const Def* rewrite_imm_App(const App*) final;
     const Def* rewrite_imm_Extract(const Extract*) final;
     const Def* rewrite_imm_Insert(const Insert*) final;

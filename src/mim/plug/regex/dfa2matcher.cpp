@@ -138,7 +138,7 @@ extern "C" const Def* dfa2matcher(World& w, const DFA& dfa, const Def* n) {
 
         auto [mem2, j] = not_end->vars<2>();
         auto lea       = w.call<mem::lea>(Defs{string, w.call(core::conv::u, core::Mode::nuw, n, j)});
-        auto [mem3, c] = w.call<mem::load>(Defs{mem2, lea})->projs<2>();
+        auto [mem3, c] = w.call<mem::load>(mem2, lea)->projs<2>();
         auto new_i     = w.call(core::wrap::add, core::Mode::nsuw, Defs{j, one});
 
         auto transitions = create_check_match_transitions_from(c, state);

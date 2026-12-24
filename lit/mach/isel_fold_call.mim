@@ -18,8 +18,8 @@ let fast = math.mode.fast;
 // CHECK: call [[SYM]]expf
 // CHECK: vfmadd231ss %xmm
 extern fun g (m: mem.M 0, p q: mem.Ptr0 math.F32, x y: math.F32): [mem.M 0, math.F32] =
-    let (m, b) = mem.load (m, p);
-    let (m, c) = mem.load (m, q);
+    let (m, b) = mem.load m p;
+    let (m, c) = mem.load m q;
     let e      = math.exp.exp fast (math.arith.sub fast (x, c));
     return (m, math.arith.add fast (math.arith.mul fast (e, b), y));
 
@@ -27,7 +27,7 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     let x      = math.conv.s2f math.f32 argc;
     ret (m, p) = mem.mslot (math.F32, 0) $ (m, 4);
     ret (m, q) = mem.mslot (math.F32, 0) $ (m, 4);
-    let m      = mem.store (m, p, 4.0:math.F32);
-    let m      = mem.store (m, q, x);
+    let m      = mem.store m (p, 4.0:math.F32);
+    let m      = mem.store m (q, x);
     ret (m, r) = g $ (m, p, q, x, 5.0:math.F32);
     return (m, math.conv.f2s i32 r);

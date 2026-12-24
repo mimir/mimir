@@ -11,10 +11,10 @@ plugin clos;
 use core.ops.s.w;
 
 extern fun store_fn (m: mem.M 0, base: I32, slot: mem.Ptr0 (Fn I32 -> I32)): mem.M 0 =
-    return (mem.store (m, slot, fn (x: I32) = return (x + base)));
+    return (mem.store m (slot, fn (x: I32) = return (x + base)));
 
 extern fun call_fn (m: mem.M 0, slot: mem.Ptr0 (Fn I32 -> I32), arg: I32): [mem.M 0, I32] =
-    let (m, f) = mem.load (m, slot);
+    let (m, f) = mem.load m slot;
     ret r = f $ arg;
     return (m, r);
 

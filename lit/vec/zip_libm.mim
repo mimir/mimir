@@ -1,0 +1,48 @@
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll %if !system-win32 %{ -lm %} -o %t.exe
+// RUN: %t.exe ; test $? -eq 0
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ %FileCheck %s %asmdefs < %t.s %}
+// RUN: %if native-libm %{ clang %t.s -lm -o %t.native %}
+// RUN: %if native-libm %{ %t.native %}
+
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+let F = math.F64;
+let V = «4; F»;
+
+// Each lane is a call.
+// CHECK-COUNT-4: {{call|bl}} [[SYM]]erfc{{$}}
+extern con erfcs (m: mem.M 0, p: mem.Ptr0 V, return: Cn [mem.M 0]) =
+    let (m, v) = mem.load m p;
+    return (mem.store m (p, vec.zip (math.er.fc 0) v));
+
+lam all {n: Nat} (bs: «n; Bool»): Bool = vec.fold.l (core.bit2.and 0) (tt, bs);
+lam zip1 {T: *} (e: [T, T] → Bool, f: F → T) (a: V): Bool = all (‹i: 4; e ((vec.zip f a)#i, f (a#i))›);
+lam zip2 (f: [F, F] → F) (a b: V): Bool = all (‹i: 4; math.cmp.e 0 ((vec.zip f (a, b))#i, f (a#i, b#i))›);
+
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
+    let x = math.conv.s2f math.f64 argc;
+    let a = (x, math.arith.add 0 (x, 0.5:F), math.arith.mul 0 (x, 2.25:F), math.arith.div 0 (x, 3.0:F));
+    let b = (math.arith.mul 0 (x, 1.5:F), x, math.arith.add 0 (x, 0.75:F), math.arith.mul 0 (x, 0.25:F));
+    let e = math.cmp.e 0;
+    let ok = all (
+        zip1 (e, math.tri.sin 0) a, zip1 (e, math.exp.log 0) a, zip1 (e, math.rt.cb 0) a, zip1 (e, math.round.f 0) a,
+        zip1 (e, math.rt.sq 0) a,   zip1 (e, math.abs 0) a,     zip2 (math.pow 0) (a, b), zip2 (math.arith.rem 0) (a, b),
+        zip1 (math.cmp.e 0 @math.f32, math.conv.f2f math.f32) a, zip1 (core.icmp.e, math.is_finite 0) a,
+        zip1 (e, lm (x: F): F = math.arith.add 0 (math.tri.cos 0 x, x)) a);
+    // An unrolled lane is the very term that `zip1` compares it with, so literals check the code.
+    let near = lm (x y: F): Bool = math.cmp.l 0 (math.abs 0 (math.arith.sub 0 (x, y)), 1.0e-9:F);
+    lam is (v w: V): Bool = all (vec.zip near (v, w));
+    let c = vec.zip (math.arith.mul 0) (‹4; x›, (1.0:F, 8.0:F, 27.0:F, 2.5:F));
+    let (m, s) = vec.mzip (lm (m: mem.M 0) (x: F): [mem.M 0, F] = (m, math.rt.cb 0 x)) m c;
+    let ok = all (ok, is (vec.zip (math.rt.cb 0) (vec.zip (math.arith.mul 0) (c, (1.0:F, 1.0:F, 1.0:F, 0.4:F))), (1.0:F, 2.0:F, 3.0:F, 1.0:F)),
+        near (s#2₄, 3.0:F),
+        is (vec.zip (math.round.f 0) c, (1.0:F, 8.0:F, 27.0:F, 2.0:F)),
+        is (vec.zip (math.pow 0) (c, ‹4; math.arith.mul 0 (x, 2.0:F)›), (1.0:F, 64.0:F, 729.0:F, 6.25:F)),
+        is (vec.zip (math.arith.rem 0) (c, ‹4; math.arith.mul 0 (x, 5.0:F)›), (1.0:F, 3.0:F, 2.0:F, 2.5:F)),
+        is (vec.zip (math.conv.f2f math.f64) (vec.zip (math.conv.f2f math.f32) c), (1.0:F, 8.0:F, 27.0:F, 2.5:F)));
+    return (m, (1I32, 0I32)#ok);

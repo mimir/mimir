@@ -25,6 +25,13 @@ import compile;
 ///
 axm emit: compile.Phase;
 ///
+/// ### branch_lanes
+///
+/// Turns each `vec.pmzip` of which it is unknown which lanes run into one branch per lane, unless it is a `core.div`, a gather, or a scatter, which `emit` prints as a masked intrinsic.
+/// It runs before the last optimizations.
+///
+axm branch_lanes: compile.Phase;
+///
 /// ### abi
 ///
 /// Lowers the structs and arrays that a C function takes or returns by value as the C ABI does (see mim::plug::ll::phase::Abi).

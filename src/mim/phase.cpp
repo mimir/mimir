@@ -415,7 +415,8 @@ const Def* RWPhase::eta_coerce(const Def* type, const Def* val) {
     auto arg   = coerce(src->dom(), eta->var());
     auto codom = dst->reduce_codom(eta->var());
     log().d("coerce {}: {} → {}", val, src, dst);
-    return eta->set(false, coerce(codom, new_world().app(val, arg)));
+    // No backend calls a direct-style function, so its wrapper must reduce.
+    return eta->set(!Pi::isa_cn(dst), coerce(codom, new_world().app(val, arg)));
 }
 
 /*

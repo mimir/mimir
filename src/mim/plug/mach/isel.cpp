@@ -30,7 +30,7 @@ Lam* chain(const Def* m) {
         if (auto var = m->isa<Var>()) return var->binder()->isa<Lam>();
         auto app = m->isa<App>();
         if (!app) return nullptr;
-        m = core::mem_def(app->arg());
+        m = core::op_mem(app);
         if (!m) return nullptr;
     }
 }
@@ -196,6 +196,8 @@ ISel::append(const rules::Rewrite& r, const Def* root, u32 swap, std::optional<u
 const Def* ISel::build(const Alt& alt) {
     const auto& r = *alt.rule;
     auto holes    = DefVec(r.num_metas, [&](size_t i) {
+        // Normalizing the pattern may drop a parameter, such as the mode of a widening `core.conv.u`.
+        if (!alt.metas[i]) return (const Def*)nullptr;
         auto w = want_of(r, i);
         return rules::is_param(w) ? rewrite(alt.metas[i]) : hole(alt.metas[i], resolve(alt.metas[i], w));
     });
@@ -259,7 +261,8 @@ bool ISel::analyze() {
                 lanes.emplace(lane);
     };
     for (auto def : defs)
-        if (auto zip = Axm::isa<vec::mzip>(def); zip && vec::num_vecs(zip) == 1) {
+        if (auto zip = Axm::isa<vec::pzip>(def);
+            Axm::isa<view>(def) || Axm::isa<vwiden>(def) || (zip && vec::num_vecs(zip) == 1)) {
             continue;
         } else if (auto app = def->isa<App>(); app && app->axm()) {
             ++operands_[app->arg()];
@@ -393,11 +396,8 @@ bool ISel::analyze() {
     auto deads = false;
     for (auto def : nodes)
         if (alts_[def].back().dead) {
-            auto view    = graph.node_costs(ids[def]);
-            auto costs   = pbqp::Costs(view.begin(), view.end());
-            costs.back() = Inf;
-            graph.set_node_costs(ids[def], costs);
-            deads = true;
+            graph.node_costs(ids[def]).back() = Inf;
+            deads                             = true;
         }
     if (deads)
         if (auto live = pbqp::solve(graph); live.cost < sol.cost) sol = std::move(live);

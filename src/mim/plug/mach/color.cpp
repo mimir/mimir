@@ -24,6 +24,8 @@ constexpr Rep Unit = 2 * (Max_Size + 1);
 // Each loop level multiplies how often a copy runs; the cap keeps sums of costs below Cost::inf.
 constexpr Rep Loop_Weight    = 8;
 constexpr uint32_t Max_Depth = 4;
+// How often Colorer::solve tries before it gives up.
+constexpr size_t Max_Rounds = 16;
 
 Rep frequency(uint32_t loop_depth) {
     Rep res = 1;
@@ -79,6 +81,13 @@ Lam* prune(const Target& target, Lam* fun, const Liveness& live) {
     return Prune(live, dead).rewrite_blocks();
 }
 
+fe::Vector<size_t> allocatable(const Target& target, Liveness::Class cls) {
+    auto res = fe::Vector<size_t>();
+    for (size_t r = 0, e = target.num_regs(cls); r != e; ++r)
+        if (!target.reserved(cls, r)) res.emplace_back(r);
+    return res;
+}
+
 class Colorer {
 public:
     Colorer(const Target& target,
@@ -88,7 +97,7 @@ public:
             bool known,
             bool own_results,
             Liveness::Class cls,
-            std::ostream* dot = nullptr)
+            std::ostream* dot)
         : target_(target)
         , fun_(fun)
         , live_(live)
@@ -97,13 +106,12 @@ public:
         , own_results_(own_results)
         , cls_(cls)
         , dot_(dot)
-        , n_(target.num_regs(cls))
+        , allocatable_(allocatable(target, cls))
+        , n_(allocatable_.size())
         , interfere_(n_, n_, [](size_t i, size_t j) { return i == j ? pbqp::Cost::inf() : 0; })
         , tie_(n_, n_, [](size_t i, size_t j) { return i == j ? 0 : pbqp::Cost::inf(); })
-        , base_(n_, [&](size_t r) {
-            if (target.reserved(cls, r)) return pbqp::Cost::inf();
-            return target.caller_saved(cls, r) ? pbqp::Cost(0) : Callee_Saved;
-        }) {}
+        , base_(n_,
+                [&](size_t o) { return target.caller_saved(cls, allocatable_[o]) ? pbqp::Cost(0) : Callee_Saved; }) {}
 
     void run() {
         nodes();
@@ -128,17 +136,21 @@ private:
 
     bool is_value(const Def* v) const { return mach::is_value(v, cls_, target_); }
     void add(const Def* v);
-    pbqp::Costs* costs(const Def* v) {
-        auto id = fe::lookup(ids_, target_.strip(v));
-        return id ? &costs_[*id] : nullptr;
+    std::optional<fe::Span<pbqp::Cost>> costs(const Def* v) {
+        if (auto id = fe::lookup(ids_, target_.strip(v))) return graph_.node_costs(*id);
+        return {};
     }
-    void fix(const Def* v, size_t r) {
+    /// Charges @p v the cost @p c in each register that satisfies @p pred.
+    void charge(const Def* v, pbqp::Cost c, auto&& pred) {
         if (auto cs = costs(v))
             for (size_t o = 0; o != n_; ++o)
-                if (o != r) (*cs)[o] = pbqp::Cost::inf();
+                if (pred(allocatable_[o])) (*cs)[o] += c;
+    }
+    void fix(const Def* v, size_t r) {
+        charge(v, pbqp::Cost::inf(), [r](size_t reg) { return reg != r; });
     }
     void forbid(const Def* v, size_t r) {
-        if (auto cs = costs(v)) (*cs)[r] = pbqp::Cost::inf();
+        charge(v, pbqp::Cost::inf(), [r](size_t reg) { return reg == r; });
     }
     /// The cost of a copy of @p v that runs @p freq times.
     Rep copy(const Def* v, Rep freq) const {
@@ -146,11 +158,7 @@ private:
     }
     /// Charges @p v a copy that runs @p freq times unless it is in @p r.
     void prefer(const Def* v, size_t r, Rep freq) {
-        if (auto cs = costs(v)) {
-            auto c = copy(v, freq);
-            for (size_t o = 0; o != n_; ++o)
-                if (o != r) (*cs)[o] += c;
-        }
+        charge(v, copy(v, freq), [r](size_t reg) { return reg != r; });
     }
     void link(const Def* a, const Def* b, pbqp::MatrixView m) {
         a = target_.strip(a), b = target_.strip(b);
@@ -177,11 +185,11 @@ private:
     bool own_results_;
     Liveness::Class cls_;
     std::ostream* dot_;
+    const fe::Vector<size_t> allocatable_; ///< The register behind each option: all but the reserved ones.
     size_t n_;
     pbqp::Graph graph_;
     DefMap<pbqp::NodeId> ids_;
     DefVec values_;
-    fe::Vector<pbqp::Costs> costs_;
     fe::Vector<size_t> points_; ///< Where each value is defined; a block's parameters share one.
     size_t num_points_ = 0;
     const pbqp::Matrix interfere_, tie_;
@@ -193,7 +201,6 @@ private:
 void Colorer::add(const Def* v) {
     ids_[v] = graph_.add(base_);
     values_.emplace_back(v);
-    costs_.emplace_back(base_);
     points_.emplace_back(num_points_);
 }
 
@@ -218,10 +225,10 @@ void Colorer::constraints() {
     for (const auto& block : live_.blocks()) {
         for (auto insn : block.insns) {
             auto c = target_.constraint(insn);
-            // Fixed operands, results, and clobbers of an instruction are general-purpose registers.
+            for (auto [j, r] : c.fixed)
+                if (target_.cls(c.ops[j]) == cls_) fix(c.ops[j], r);
+            // Fixed results and clobbers of an instruction are general-purpose registers.
             if (cls_ == Liveness::Gpr) {
-                for (auto [j, r] : c.fixed)
-                    fix(c.ops[j], r);
                 for (auto [j, r] : c.results)
                     fix(Target::result(insn, j), r);
                 for (auto r : c.clobbers)
@@ -235,16 +242,17 @@ void Colorer::constraints() {
 
 void Colorer::sizes() {
     if (cls_ != Liveness::Gpr) return;
-    auto sizes = fe::Vector<Rep>(values_.size() * n_, 0);
+    auto matrix = pbqp::Matrix(values_.size(), n_);
+    auto sizes  = matrix.span();
     for (const auto& block : live_.blocks()) {
         for (auto insn : block.insns) {
             auto defs = live_.defs(insn);
             auto tied = target_.constraint(insn).tied.has_value();
-            for (size_t r = 0; r != n_; ++r) {
-                auto size = Rep(target_.extra_size(insn, defs, r));
+            for (size_t o = 0; o != n_; ++o) {
+                auto size = Rep(target_.extra_size(insn, defs, allocatable_[o]));
                 if (size == 0) continue;
                 auto add = [&](const Def* v) {
-                    if (auto id = fe::lookup(ids_, target_.strip(v))) sizes[*id * n_ + r] += size;
+                    if (auto id = fe::lookup(ids_, target_.strip(v))) sizes[*id, o] += size;
                 };
                 std::ranges::for_each(live_.uses(insn), add);
                 if (!tied) std::ranges::for_each(defs, add);
@@ -252,8 +260,8 @@ void Colorer::sizes() {
         }
     }
     for (size_t i = 0; i != values_.size(); ++i)
-        for (size_t r = 0; r != n_; ++r)
-            costs_[i][r] += std::min(sizes[i * n_ + r], Max_Size);
+        for (size_t o = 0; o != n_; ++o)
+            graph_.node_costs(i)[o] += std::min<pbqp::Cost>(sizes[i, o], Max_Size);
 }
 
 void Colorer::copies() {
@@ -283,9 +291,8 @@ void Colorer::copies() {
             args(term->arg(), term->num_args(), term->num_args() - 1, conv, freq);
             if (auto k = call_cont(live_, block)) {
                 for (auto v : k->live_in)
-                    if (auto cs = costs(v))
-                        for (size_t r = 0; r != n_; ++r)
-                            if (clobbered(target_, conv, cls_, r, target_.value_bits(v))) (*cs)[r] = pbqp::Cost::inf();
+                    charge(v, pbqp::Cost::inf(),
+                           [&](size_t r) { return clobbered(target_, conv, cls_, r, target_.value_bits(v)); });
                 for (auto [x, loc] : ret_locs(target_, k->lam->var(), conv ? &conv->results : nullptr))
                     if (is_value(x) && loc.reg) prefer(x, *loc.reg, freq);
             }
@@ -294,34 +301,42 @@ void Colorer::copies() {
 }
 
 void Colorer::solve() {
-    for (size_t i = 0; i != values_.size(); ++i)
-        graph_.set_node_costs(i, costs_[i]);
-
     // RN decides an earlier definition first, as the PEO demands, and the most constrained of a point first.
+    // Fixed registers void the PEO's guarantee, so another round decides the values in conflict before all others.
     auto order = fe::Vector<size_t>(values_.size(), [](size_t i) { return i; });
-    auto fixed = fe::Vector<std::ptrdiff_t>(values_.size(),
-                                            [&](size_t i) { return std::ranges::count(costs_[i], pbqp::Cost::inf()); });
-    std::ranges::sort(order, {}, [&](size_t i) { return std::tuple(points_[i], -fixed[i], i); });
+    auto fixed = fe::Vector<std::ptrdiff_t>(
+        values_.size(), [&](size_t i) { return std::ranges::count(graph_.node_costs(i), pbqp::Cost::inf()); });
+    auto failed   = fe::Vector<std::ptrdiff_t>(values_.size(), 0);
     auto priority = fe::Vector<size_t>(values_.size());
-    for (size_t r = 0; r != order.size(); ++r)
-        priority[order[r]] = order.size() - 1 - r;
-    auto sol = pbqp::solve(graph_, priority);
+    auto attempt  = [&] {
+        std::ranges::sort(order, {}, [&](size_t i) { return std::tuple(-failed[i], points_[i], -fixed[i], i); });
+        for (size_t r = 0; r != order.size(); ++r)
+            priority[order[r]] = order.size() - 1 - r;
+        return pbqp::solve(graph_, priority);
+    };
+    auto sol = attempt();
+    for (size_t round = 1; round != Max_Rounds && !sol.feasible(); ++round) {
+        for (auto i : sol.conflicts)
+            ++failed[i];
+        sol = attempt();
+    }
     if (dot_) {
         std::println(*dot_, "// fun {}", fun_);
+        std::println(*dot_, "// registers: {}", fe::Join(allocatable_, " "));
         for (size_t i = 0; i != values_.size(); ++i)
             std::println(*dot_, "// n{} = {}", i, values_[i]);
         pbqp::write_dot(*dot_, graph_, sol.choices);
     }
     if (!sol.feasible()) {
         auto conflicts = DefVec();
-        for (size_t i = 0; i != values_.size(); ++i)
-            if (sol.conflicts[i]) conflicts.emplace_back(values_[i]);
+        for (auto i : sol.conflicts)
+            conflicts.emplace_back(values_[i]);
         fun_->blame("{} backend: cannot assign registers in `{}`; conflicting values: {}", target_.name(), fun_,
                     fe::Join(conflicts, ", "))
             .bail();
     }
     for (size_t i = 0; i != values_.size(); ++i)
-        regs_[values_[i]] = sol.choices[i];
+        regs_[values_[i]] = allocatable_[sol.choices[i]];
 }
 
 /// Checks the invariants of an assignment over a Liveness of @p fun after Assign.
@@ -391,15 +406,15 @@ void Checker::run() {
     for (const auto& block : live_.blocks()) {
         for (auto insn : block.insns) {
             auto c = target_.constraint(insn);
+            for (auto [j, r] : c.fixed)
+                if (target_.cls(c.ops[j]) == cls_ && (!target_.is_in(c.ops[j]) || Target::in_reg(c.ops[j]) != r))
+                    fail(insn, std::format("operand `{}` is not in its fixed register", c.ops[j]));
             if (cls_ == Liveness::Gpr) {
                 for (auto [j, r] : c.results) {
                     auto d = Target::result(insn, j);
                     if (regs_.emplace(d, r).first->second != r)
                         fail(insn, std::format("`{}` is not in its fixed register", d));
                 }
-                for (auto [j, r] : c.fixed)
-                    if (!target_.is_in(c.ops[j]) || Target::in_reg(c.ops[j]) != r)
-                        fail(insn, std::format("operand `{}` is not in its fixed register", c.ops[j]));
                 for (auto r : c.clobbers)
                     for (auto u : live_.uses(insn))
                         if (reg(u) == r) fail(insn, std::format("operand `{}` is in a clobbered register", u));

@@ -2,6 +2,7 @@
 
 #include <concepts>
 
+#include <array>
 #include <functional>
 #include <map>
 #include <memory>
@@ -19,6 +20,7 @@
 
 #include "mim/axm.h"
 #include "mim/flags.h"
+#include "mim/infer.h"
 #include "mim/rewrite.h"
 
 #include "mim/util/dbg.h"
@@ -712,13 +714,13 @@ public:
     /// Annex overload with enum instance as first argument.
     template<Enum Id, bool Normalize = true, class... Args>
     const Def* call(Id id, Args&&... args) {
-        return call<Normalize>(annex(id), std::forward<Args>(args)...);
+        return call_annex<Id, Normalize>(annex(id), std::forward<Args>(args)...);
     }
 
     /// Annex overload with enum tempalte argument @p Id for annexes w/o subtag.
     template<class Id, bool Normalize = true, class... Args>
     requires std::is_enum_v<Id> const Def* call(Args&&... args) {
-        return call<Normalize>(annex<Id>(), std::forward<Args>(args)...);
+        return call_annex<Id, Normalize>(annex<Id>(), std::forward<Args>(args)...);
     }
 
     /// Annex overload with `flags_t` as first argument.
@@ -781,6 +783,31 @@ public:
     ///@}
 
 private:
+    /// @name call_annex
+    /// World::call of the annex @p callee of the family @p Id, whose Implicits spare the Hole%s where they apply.
+    ///@{
+    template<class Id, bool Normalize, class... Args>
+    const Def* call_annex(const Def* callee, Args&&... args) {
+        using I = Implicits<Id>;
+        if constexpr (sizeof...(Args) >= I::Num_Args) {
+            auto explicits = std::array<const Def*, sizeof...(Args)>{as_arg(args)...};
+            auto implicits = std::array<const Def*, I::Num_Implicits>();
+            if (callee->isa<Axm>() && I::solve(explicits.data(), implicits.data()))
+                return call_solved<Normalize>(callee, I::Groups, explicits, implicits);
+        }
+        return call<Normalize>(callee, std::forward<Args>(args)...);
+    }
+
+    /// Applies @p callee to @p explicits and, where @p groups say so, to @p implicits.
+    template<bool Normalize>
+    const Def* call_solved(const Def* callee, fe::View<bool> groups, Defs explicits, Defs implicits);
+
+    const Def* as_arg(const Def* arg) { return arg; }
+    const Def* as_arg(Defs args) { return tuple(args); }
+    const Def* as_arg(nat_t arg) { return lit_nat(arg); }
+    const Def* as_arg(Enum auto arg) { return lit_nat(std::to_underlying(arg)); }
+    ///@}
+
     const Def* annex_miss(flags_t);
     const Def* tuple(const Def* type, Defs ops, bool may_be_uniform);
     void check_tuple(const Tuple*);

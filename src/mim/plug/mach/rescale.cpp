@@ -80,7 +80,8 @@ bool Rescale::folds(const Def* def, const Def* d) {
         return tuple && std::ranges::all_of(uses_[tuple], [&](Use arg) {
                    auto app = arg->isa<App>();
                    if (!app || arg.index() != 1) return false;
-                   if (Axm::isa<load>(app) || Axm::isa<store>(app)) return use.index() == 1;
+                   if (Axm::isa<load>(app) || Axm::isa<store>(app) || Axm::isa<mload>(app) || Axm::isa<mstore>(app))
+                       return use.index() == 1;
                    if (Axm::isa(core::wrap::add, app)) return true;
                    // `(i * c) * k` reassociates to `i * (c * k)`.
                    if (Axm::isa(core::wrap::mul, app)) return Lit::isa(d) == 0 && Lit::isa(tuple->op(1 - use.index()));

@@ -75,11 +75,14 @@ inline bool is_lit(const Def* def) {
     return tuple && std::ranges::all_of(tuple->ops(), [](const Def* op) { return Lit::isa(op).has_value(); });
 }
 
-/// The bits of a lane of `math.F pe` or of `«n; T»` of floats or integers.
-inline u64 lane_bits(const Def* type) {
-    if (auto w = math::isa_f(lane(type))) return u64(*w);
-    return *isa_ilane(lane(type));
+/// The bits of @p type if it may be a lane of a vector of floats or integers.
+inline std::optional<u64> isa_lane_bits(const Def* type) {
+    if (auto w = math::isa_f(type)) return u64(*w);
+    return isa_ilane(type);
 }
+
+/// The bits of a lane of `math.F pe` or of `«n; T»` of floats or integers.
+inline u64 lane_bits(const Def* type) { return *isa_lane_bits(lane(type)); }
 
 /// The bits of the literal @p def of floats or integers (see is_lit()) in 64-bit words, lane 0 lowest.
 inline fe::Vector<u64> lit_words(const Def* def) {
@@ -143,6 +146,7 @@ inline bool sized_by_op(const Facts* fs, const Def* res) {
 inline u64 width(const Def* type) {
     if (has_vec_width(type)) return vec_width(type);
     if (auto spill = Axm::isa<Spill>(type)) return width(spill->arg());
+    if (Axm::isa<Sret>(type)) return 64;
     return reg_width_bits(Idx::expect_bitwidth(type, "an integer"));
 }
 
@@ -361,8 +365,12 @@ public:
     }
     /// Does the C ABI pass an aggregate that pieces() puts in memory by reference to a copy, not on the stack?
     bool big_by_reference() const { return tables_.caps.big_by_reference; }
-    /// Does the C ABI return such an aggregate through a pointer that the caller passes as the first argument?
-    bool sret_first_arg() const { return tables_.caps.sret_first_arg; }
+    /// The `Gpr` in which the caller passes the address of such an aggregate as a result, a `mach.Sret`.
+    /// If there is none, the address is the first argument, which the callee returns.
+    std::optional<size_t> sret_reg() const {
+        if (auto r = regs().sret_reg; r >= 0) return r;
+        return {};
+    }
     ///@}
 
     /// @name Instructions
@@ -378,6 +386,13 @@ public:
     }
     /// The widest vector that a register of class `Vec` holds on arch(), in bits; 0 if it only holds a single float.
     virtual u64 vec_bits() const { return tables_.vec_bits[arch_index()]; }
+    /// Which `vec.pmzip`s of `mem.load` and `mem.store` pay off as one instruction?
+    enum class Gathers : u16 {
+        None,
+        Unknown, ///< Those of which it is unknown which lanes run.
+        All,     ///< Also a gather in all lanes.
+    };
+    Gathers gathers() const { return vec_bits() > 128 ? Gathers(tables_.gathers[arch_index()]) : Gathers::None; }
     /// How many instructions after a use of a rematerialized instruction a further use shares its copy.
     static constexpr size_t remat_reuse() { return 3; }
     /// Is a register worth more than loading the literal @p lit at each use, as from a constant pool?
@@ -403,18 +418,19 @@ public:
         auto col  = column(fmt, fmt == Format{} ? reg_width_bits(w) : w);
         return std::ranges::any_of(rows, [&](const Opcodes& r) { return r.format == fmt && (r.pools >> col & 1); });
     }
-    /// Does the Target compare vectors of floats into a `mach.Pred` and select `mach.pzip`, `mach.pmap`, and
+    /// Does the Target compare vectors of floats into a `mach.Pred` and select `mach.pcmp`, `mach.pmap`, and
     /// `mach.pbits`?
     bool has_preds() const { return tables_.caps.has_preds; }
     /// Do its predicates live in mask registers, as `mach.Pred 1 n`?
     virtual bool mask_preds() const { return false; }
     /// Does a register of class `Vec` hold vectors of integers, see is_ilanes()?
     bool has_ivecs() const { return tables_.caps.has_ivecs; }
-    /// Does the Target saturate the core.wrap @p id on vectors of @p bits-bit integers in one instruction?
-    /// `mach.legalize` expands the others.
-    bool has_sat(core::sat id, u64 bits) const {
-        return bits >= 8 && bits <= 64 && std::has_single_bit(bits)
-            && (tables_.caps.sat[encoding(id)] >> column(Format{}, bits) & 1);
+    /// Does isel cover the operation @p op on vectors of lanes of @p bits bits?
+    /// `mach.legalize` expands or unrolls the others.
+    bool has_vop(flags_t op, u64 bits) const {
+        return std::ranges::any_of(tables_.vops, [&](const VOp& r) {
+            return r.op == op && r.vec_bits <= vec_bits() && (r.lanes >> column(Format{}, bits) & 1);
+        });
     }
     /// Does its division trap on a zero divisor or the lowest value divided by `-1`, both of which core.div makes ⊥?
     bool traps_div() const { return tables_.caps.traps_div; }
@@ -435,6 +451,25 @@ public:
         if (!w) return false;
         auto bits = u64(num_lanes(type) * *w);
         return bits == *w || fits(bits);
+    }
+    /// The lane counts of the registers that the vector @p type splits into, if it is wider than vec_bits().
+    std::optional<fe::Vector<u64>> chunks(const Def* type) const {
+        auto arr = type->isa_imm<Arr>();
+        if (!arr) return {};
+        auto n    = Lit::isa<u64>(arr->arity());
+        auto bits = math::isa_f(arr->elem());
+        if (has_ivecs() && is_ilanes(type)) bits = *isa_ilane(arr->elem());
+        if (!n || !bits || is_vec(type)) return {};
+        auto res   = fe::Vector<u64>();
+        auto& w    = type->world();
+        auto lanes = std::max<u64>(vec_bits() / *bits, 1);
+        for (u64 m = std::bit_floor(lanes), rest = *n; rest != 0;)
+            if (m == 1 || (m <= rest && is_vec(w.arr(m, arr->elem()))))
+                res.emplace_back(m), rest -= m;
+            else
+                m /= 2;
+        if (res.empty() || res.front() == 1) return {};
+        return res;
     }
     /// The width of the value @p def if it lives in a register of class `Vec`, else 0.
     u64 value_bits(const Def* def) const { return cls(def) == Vec ? vec_width(def->type()) : 0; }
@@ -481,9 +516,9 @@ public:
         auto id            = axm->base();
         res.clobbers_flags = !keeps_flags(id) && !(is_sched && is_flagged(insn));
         if (auto t = tied(id); t && !untied(id)) res.tied = t;
-        if (!is_sched) return res;
         fix(id, res);
         std::erase_if(res.fixed, [&](auto fixed) { return Lit::isa(res.ops[fixed.first]); });
+        if (!is_sched) return res;
         if (res.tied && Lit::isa(res.ops[*res.tied])) res.tied.reset();
         return res;
     }

@@ -54,18 +54,25 @@ struct RegFile {
     std::array<RegList, 5> ret_regs = {};
     std::array<u8, 5> c_ret_regs    = {};
     std::array<s8, 5> scratch       = {-1, -1, -1, -1, -1};
+    s8 sret_reg                     = -1; ///< A `Gpr`.
 };
 
 /// What a backend does in one instruction; see the tables of the same names in `x86_isel.mim`.
 struct Caps {
-    std::array<u8, 4> sat = {}; ///< Per subtag of `core.sat`, bit `k` for lanes of `8 << k` bits.
-    u64 scales            = 0;  ///< Bit `c` for the scale `c`.
+    u64 scales            = 0; ///< Bit `c` for the scale `c`.
     bool traps_div        = true;
     bool has_extrema      = false;
     bool has_preds        = false;
     bool has_ivecs        = false;
     bool big_by_reference = false;
-    bool sret_first_arg   = false;
+};
+
+/// The isel rules cover a `vec.pzip` of the operation @p op, or @p op itself for one of `mach`, given wide enough
+/// registers; `gen` derives it from them.
+struct VOp {
+    flags_t op;
+    u8 lanes;     ///< Bit `k` for lanes of `8 << k` bits.
+    u16 vec_bits; ///< The least Target::vec_bits.
 };
 
 /// A row of the table `untie`: @p base becomes @p twin as the subtag @p how of `mach.untie` says.
@@ -166,7 +173,9 @@ struct Tables {
     RegFile reg_file;
     Caps caps;
     fe::View<u16> vec_bits; ///< Per µarch of archs.
-    fe::View<Untie> untie;  ///< Sorted by base.
+    fe::View<u16> gathers;  ///< Per µarch of archs.
+    fe::View<VOp> vops;
+    fe::View<Untie> untie; ///< Sorted by base.
     fe::View<Share> shares;
     fe::View<flags_t> share_readers;
 };

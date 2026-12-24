@@ -1,0 +1,17 @@
+// RUN: %mim %s -o - | %FileCheck %s --implicit-check-not='@ 7' --implicit-check-not='Idx 7'
+
+plugin core;
+plugin compile;
+
+extern lam _compile (): compile.Phase = compile.phases ff (core.legalize_idx);
+
+let Op = [Idx 7, Idx 7] → Idx 7;
+
+// Only an application of an operation on `Idx 7` can be legalized, so each of these is η-expanded.
+extern lam callee (i: Bool, a b: Idx 7): Idx 7 = (core.wrap.add 0 @7, core.wrap.mul 0 @7)#i (a, b);
+extern lam pack (): «2; Op» = ‹2; core.wrap.mul 0 @7›;
+extern lam body (): Op = core.wrap.sub 0 @7;
+
+// CHECK-DAG: extern lam callee (i: Bool, a: I8, b: I8)
+// CHECK-DAG: extern lam pack (): «2; «2; I8» → I8»
+// CHECK-DAG: extern lam body () ({{.*}}: I8, {{.*}}: I8)

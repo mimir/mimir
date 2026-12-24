@@ -52,7 +52,7 @@ public:
     /// The allocation @p def releases if it is a `mem.free` of one; `nullptr` otherwise.
     static const App* freed_alloc(const Def* def) {
         if (auto free = Axm::isa<mem::free>(def))
-            if (auto ex = free->arg(2, 1)->isa<Extract>())
+            if (auto ex = free->arg()->isa<Extract>())
                 if (auto app = ex->tuple()->isa<App>(); app && allocates(app)) return app;
         return nullptr;
     }

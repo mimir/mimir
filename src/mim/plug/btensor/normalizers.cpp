@@ -14,12 +14,12 @@ namespace mim::plug::btensor {
 const Def* normalize_map_reduce(const Def*, const Def* c, const Def* arg) {
     auto& w = c->world();
 
-    auto [nis, meta, shapes, TisRisSis, comb_init, map_out, maps] = c->as<App>()->uncurry_args<7>();
-    auto [To, Ro, Rn]                                             = meta->projs<3>();
-    auto [So, Sr]                                                 = shapes->projs<2>();
-    auto [Tis, Ris, Sis]                                          = TisRisSis->projs<3>();
-    auto [comb, init]                                             = comb_init->projs<2>();
-    auto [mem, dst, is]                                           = arg->projs<3>();
+    auto [nis, meta, shapes, TisRisSis, comb_init, map_out, maps, mem] = c->as<App>()->uncurry_args<8>();
+    auto [To, Ro, Rn]                                                  = meta->projs<3>();
+    auto [So, Sr]                                                      = shapes->projs<2>();
+    auto [Tis, Ris, Sis]                                               = TisRisSis->projs<3>();
+    auto [comb, init]                                                  = comb_init->projs<2>();
+    auto [dst, is]                                                     = arg->projs<2>();
 
     auto sched = w.app(w.annex<btensor::mk_sched>(), {Rn, w.lit_nat_0()});
     auto post  = w.app(w.annex<btensor::id>(), To);
@@ -33,7 +33,8 @@ const Def* normalize_map_reduce(const Def*, const Def* c, const Def* arg) {
     op      = w.app(op, {comb, init, post});
     op      = w.app(op, map_out);
     op      = w.app(op, {maps, unit});
-    return w.app(op, {mem, dst, is, unit});
+    op      = w.app(op, mem);
+    return w.app(op, {dst, is, unit});
 }
 
 MIM_btensor_NORMALIZER_IMPL

@@ -5,6 +5,8 @@
 #include <mim/phase.h>
 #include <mim/use.h>
 
+#include <mim/plug/vec/vec.h>
+
 #include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
@@ -30,8 +32,10 @@ public:
         , target_(static_cast<const Target*>(world.driver().isa_target())) {}
 
 private:
-    /// The lane counts of the registers that the vector @p type splits into, if it is wider than the Target's.
-    std::optional<fe::Vector<u64>> chunks(const Def* type) const;
+    /// Target::chunks, if there is one.
+    std::optional<fe::Vector<u64>> chunks(const Def* type) const {
+        return target_ ? target_->chunks(type) : std::nullopt;
+    }
     /// The lane @p j of the rewritten vector @p vec of @p n lanes, which chunks() splits into @p cs unless it is a
     /// parameter list.
     static const Def* lane(const Def* vec, u64 n, fe::View<u64> cs, u64 j);
@@ -41,8 +45,14 @@ private:
     /// The core.sat @p id, signed if @p sign, of @p x and @p y, scalars or vectors of the old World, without
     /// saturation.
     const Def* desat(const Def* blame, core::sat id, bool sign, const Def* x, const Def* y);
-    /// The `vec.mzip` @p zip of a shift of integers by `‹n; c›` as `mach.vshl`, `mach.vshr`, or `mach.vsar` by `c`.
-    const Def* uniform_shift(const App* zip);
+    /// Does the Target compute the `vec.pzip` @p zip by a vector instruction, or by one per chunk?
+    bool has_vop(Axm::IsA<vec::pzip, App> zip) const;
+    /// The widening `core.conv` of @p zip register by register, or `nullptr` if the Target lacks a step.
+    const Def* widen(Axm::IsA<vec::pzip, App> zip);
+    /// Appends the registers of the lanes of the register @p v, extended to `Idx` @p d, to @p res, if the Target can.
+    bool widen(const Def* v, bool sign, const Def* d, DefVec& res);
+    /// The `vec.pzip` @p zip of a shift of integers by `‹n; c›` as `mach.vshl`, `mach.vshr`, or `mach.vsar` by `c`.
+    const Def* uniform_shift(Axm::IsA<vec::pzip, App> zip);
     /// Does the old program only read lanes of the vector of integers that @p load yields, by literal indices?
     /// Then it loads them one by one instead.
     bool lanes_only(const App* load);
@@ -78,6 +88,13 @@ private:
     /// predicates: a `mach.Pred` of their width (1 for Target::mask_preds), or a Sigma of one per chunk if chunks()
     /// splits @p vec, with a single lane as `Bool`.
     const Def* pred_type(const Def* vec);
+    /// The predicate @p pred of the old_world() as the pred_type() of the vector type @p vec.
+    const Def* mask(const Def* vec, const Def* pred);
+    /// Accesses the old_world() memory @p mem for a vector of the old_world() type @p vec under the predicate @p pred
+    /// register by register, and yields the last memory and, if @p load, the vector.
+    /// `emit(T, mem, p, first, part)` accesses the chunk of type `T` from lane `first` on where `p` holds, whose lanes
+    /// `part` takes from a vector of the old_world().
+    const Def* access(const Def* vec, const Def* mem, const Def* pred, bool load, auto emit);
     /// The lane counts of the chunks of a predicate of @p type that pred_type() made.
     static std::optional<fe::Vector<u64>> pchunks(const Def* type);
     /// The chunk @p c, at lane @p first, of the rewritten vector @p v of @p n lanes that splits into @p cs unless it is
@@ -99,11 +116,12 @@ private:
     /// The predicate or the `Bool`s @p v as an `Idx s`, lane `i` as bit `i`.
     const Def* bits(const Def* v, const Def* s);
     /// The predicate that @p zip yields, if it compares floats or integers or combines predicates.
-    const Def* predicate(const App* zip);
+    const Def* predicate(Axm::IsA<vec::pzip, App> zip);
     /// The rewritten `vec.select` @p sel: blends by a predicate, or selects each lane.
     const Def* select(const App* sel);
 
     const Def* rewrite_imm_Nat(const Nat*) final { return new_world().type_i64(); }
+    const Def* rewrite_imm_Bot(const Bot*) final;
     const Def* rewrite_imm_Lit(const Lit*) final;
     const Def* rewrite_imm_App(const App*) final;
     const Def* rewrite_imm_Extract(const Extract*) final;

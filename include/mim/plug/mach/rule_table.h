@@ -96,7 +96,7 @@ struct Rewrite {
     u32 swaps;      ///< The swaps of `match` that may yield another match.
     u32 copy_swaps; ///< Those of `swaps` whose operands differ only in a literal form (RegImm, FRegPool), which the
                     ///< normalizers put right.
-    u32 tied;       ///< The meta variables that a two-address instruction of the rhs overwrites.
+    u64 tied;       ///< The meta variables that a two-address instruction of the rhs overwrites.
     flags_t tie;    ///< The instruction that overwrites them, which Target::untied may untie, or 0 for several.
     u8 maps;        ///< `k + 1` if the rhs replaces cover `k` as a whole, or 0.
     CheckFn check;  ///< The guard atoms left for isel, or `nullptr`.

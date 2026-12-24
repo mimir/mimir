@@ -40,7 +40,8 @@ u64 wide(u64 w) { return std::max<u64>(w, 32); }
 
 } // namespace
 
-/// The cost of the memory forms and masks of another instruction, and of an extension that is a copy.
+/// The cost of the memory forms and masks of another instruction, of a gather or scatter by its index, and of an
+/// extension that is a copy.
 std::optional<u32> Gen::cost(const App* insn, size_t arch, const DefSet& imms) const {
     auto base = insn->axm()->base();
     auto of   = [&](flags_t id, std::string_view form, u64 w, mach::Format f = {}) {
@@ -70,6 +71,13 @@ std::optional<u32> Gen::cost(const App* insn, size_t arch, const DefSet& imms) c
     if (base == Annex::Base<x86::mask> || base == Annex::Base<x86::maskz>) {
         auto id = x86::op(insn);
         return of(id, base == Annex::Base<x86::mask> ? "rrk" : "rrkz", res_w, format(id, res_t));
+    }
+    if (base == Annex::Base<x86::fmov> && res_w > 64)
+        return of(Annex::Base<x86::fload>, "rm", res_w, format(Annex::Base<x86::fload>, res_t));
+    if (base == Annex::Base<x86::vgather> || base == Annex::Base<x86::kgather> || base == Annex::Base<x86::kscatter>) {
+        auto t    = insn->arg(5, 4)->type();
+        auto form = base == Annex::Base<x86::kscatter> ? "mr" : "rm";
+        return of(base, std::format("{}{}", form, mach::lane_bits(insn->arg(5, 2)->type())), width(t), format(base, t));
     }
     return {};
 }

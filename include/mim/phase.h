@@ -403,8 +403,13 @@ public:
     /// Then @p axm is rebuilt under the same flags with its rewritten type, not resolved to the new_world() annex.
     virtual bool retype([[maybe_unused]] const Axm* axm) { return false; }
     /// Does @p def reach a Def that satisfies @p pred?
-    static bool mentions(const Def* def, auto pred) {
-        for (auto queue = fe::BFSWorklist<DefSet>{def}; !queue.empty();) {
+    static bool mentions(const Def* def, auto pred) { return mentions(std::views::single(def), pred); }
+    /// Does one of the @p defs?
+    static bool mentions(std::ranges::range auto&& defs, auto pred) {
+        auto queue = fe::BFSWorklist<DefSet>();
+        for (auto def : defs)
+            queue.push(def);
+        while (!queue.empty()) {
             auto d = queue.pop();
             if (pred(d)) return true;
             for (auto dep : d->deps())

@@ -22,13 +22,13 @@ extern con main (mm: mem.M 0, argc: I32, argv: mem.Ptr («core.idx2nat argc; mem
     con return_cont (mm: mem.M 0) = return (mm, 0I32);
     let c         = 3.0:math.F64;
     let d         = 5.0:math.F64;
-    let (mm, m1)  = buffer.lit MT1 (mm, c);
-    let (mm, m2)  = buffer.lit MT2 (mm, d);
+    let (mm, m1)  = buffer.lit MT1 mm c;
+    let (mm, m2)  = buffer.lit MT2 mm d;
     let (mm, dst) = buffer.alloc (2, (2, 3), math.F64) mm;
     let (mm, mP)  = btensor.map_reduce ((2, 3), (2, 3, 4)) (mul_add, 0.0:math.F64)
         (btensor.proj_map (0, 1))
         (btensor.proj_map (0, 2), btensor.proj_map (2, 1))
-        (mm, dst, (m1, m2));
+        mm (dst, (m1, m2));
     print_double_matrix (mm, 2, 3, mP, return_cont);
 
 // CHECK: 60.00, 60.00, 60.00,

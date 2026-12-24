@@ -21,14 +21,14 @@ let Map = ord.Map Key I64;
 
 extern fun f(m: mem.M 0, x: I64): [mem.M 0, I64] =
     ret (m, ptr) = mem.slot  (Map, 0) $ m;
-    let  m       = mem.store (m, ptr, ord.init.map Key ((23I32, 42I64), (123I32, 456I64))); // 23 → 42, 123 → 456
-    let (m, map) = mem.load  (m, ptr);
+    let  m       = mem.store m (ptr, ord.init.map Key ((23I32, 42I64), (123I32, 456I64))); // 23 → 42, 123 → 456
+    let (m, map) = mem.load  m ptr;
     let map = ord.insert.map (map, (0I32, x));                     // 0 → x
-    let  m       = mem.store (m, ptr, map);
-    let (m, map) = mem.load  (m, ptr);
+    let  m       = mem.store m (ptr, map);
+    let (m, map) = mem.load  m ptr;
     let map = ord.insert.map (map, (1I32, 11I64));                 // 1 → 11
-    let  m       = mem.store (m, ptr, map);
-    let (m, map) = mem.load  (m, ptr);
+    let  m       = mem.store m (ptr, map);
+    let (m, map) = mem.load  m ptr;
     match ord.get (map, 0I32) with
         | Some val => return (m, val)                              // return x
         | None     => return (m, 0I64);

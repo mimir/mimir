@@ -52,7 +52,7 @@ extern fun rmx64 (m: mem.M 0, x y: math.F64): [mem.M 0, math.F64] = return (m, r
 extern fun nnan_min (m: mem.M 0, x y: math.F32): [mem.M 0, math.F32] = return (m, nmn (x, y));
 extern fun nnan_max (m: mem.M 0, x y: math.F32): [mem.M 0, math.F32] = return (m, nmx (x, y));
 
-/// The mask of `vec.mzip` leaves lanes 0 and 2 undefined, which the unmasked instruction computes anyway.
+/// The predicate of `vec.pzip` leaves lanes 0 and 2 undefined, which the unmasked instruction computes anyway.
 extern fun vec4 (m: mem.M 0, x: math.F32): [mem.M 0, I32] =
     let n  = math.nan math.f32;
     let z  = x - x;
@@ -60,7 +60,7 @@ extern fun vec4 (m: mem.M 0, x: math.F32): [mem.M 0, I32] =
     let v = (x, n, nz, 0.0:math.F32);
     let w = (2.0:math.F32, x, z, n);
     let a = vec.zip mn (v, w);
-    let b = vec.mzip mn (ff, tt, ff, tt) (w, v);
+    let b = vec.pzip mn (ff, tt, ff, tt) (w, v);
     let c = vec.zip mx (v, w);
     let d = vec.zip nmn (‹4; x›, ‹4; 2.0:math.F32›);
     let e = vec.zip nmx (‹4; x›, ‹4; 2.0:math.F32›);

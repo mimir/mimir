@@ -11,7 +11,8 @@ For each k, runs every lit test that compiles with `-X %native:o=` (or, on x86-6
 The backend is the host's: `x86` on x86-64, `arm` on AArch64.
 `--qemu` sweeps `arm` on any host under `qemu-aarch64` (`--param qemu=arm`, see lit/lit.cfg.py).
 A FILTER narrows the tests further (regex over test paths).
-Exits with 1 if any k fails; the per-k logs are <build>/lit-<backend>-k<k>.log.
+A test whose function takes more register arguments than `k` cannot compile and counts as skipped.
+Exits with 1 if any other test fails at some k; the per-k logs are <build>/lit-<backend>-k<k>.log.
 EOF
     exit "${1:-0}"
 }
@@ -54,7 +55,20 @@ filter="$(printf '%s\n' "${tests[@]}" | sed 's/[.]/[.]/g; s/^/(^|[ \/])/; s/$/$/
 status=0
 for k in $ks; do
     echo "== k = $k (${#tests[@]} tests)"
-    if "$root/scripts/lit.sh" -- ${qemu[@]+"${qemu[@]}"} --param "${backend}_k=$k" --filter "$filter"; then :; else status=1; fi
-    cp "$build/lit.log" "$build/lit-$backend-k$k.log"
+    log="$build/lit-$backend-k$k.log"
+    rc=0
+    out="$("$root/scripts/lit.sh" -- ${qemu[@]+"${qemu[@]}"} --param "${backend}_k=$k" --filter "$filter")" || rc=$?
+    cp "$build/lit.log" "$log"
+    skipped="$(awk '/^\*+ TEST .* FAILED \*+$/ { test = $6 } /takes more than [0-9]+ register arguments/ && test { print test; test = "" }' "$log" | tr -d "'")"
+    fails=0
+    while IFS= read -r line; do
+        test="$(awk '/^(FAIL|XPASS|UNRESOLVED|TIMEOUT): / { print $5 }' <<<"$line")"
+        if [[ -n "$test" ]]; then
+            if grep -qxF -- "$test" <<<"$skipped"; then line="SKIP: $test takes more than $k register arguments"; else fails=1; fi
+        fi
+        printf '%s\n' "$line"
+    done <<<"$out"
+    # A nonzero exit without any failed test is lit's own.
+    ((fails)) || { ((rc)) && [[ -z "$skipped" ]]; } && status=1
 done
 exit $status

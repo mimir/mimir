@@ -10,11 +10,11 @@ extern fun use_address[m: mem.M 0, ptr: mem.Ptr (Nat, 0)]: [mem.M 0];
 extern fun test(m: mem.M 0): [mem.M 0, Nat] =
     // int x = 42;
     ret (m, px) = mem.slot (Nat, 0) $ m;
-    let m       = mem.store (m, px, 42);
+    let m       = mem.store m (px, 42);
 
     // int y = 42;
     ret (m, py) = mem.slot (Nat, 0) $ m;
-    let m       = mem.store (m, py, 42);
+    let m       = mem.store m (py, 42);
 
     head (m, px, py) where
         con head(m: mem.M 0, px py: mem.Ptr0 Nat) =
@@ -23,8 +23,8 @@ extern fun test(m: mem.M 0): [mem.M 0, Nat] =
             (exit, body)#cond m where
 
                 con body(m: mem.M 0) =
-                    let (m, x) = mem.load (m, px);
-                    let (m, y) = mem.load (m, py);
+                    let (m, x) = mem.load m px;
+                    let (m, y) = mem.load m py;
 
                     let eq = x == y;
 
@@ -36,10 +36,10 @@ extern fun test(m: mem.M 0): [mem.M 0, Nat] =
                         // }
                         con true_branch(m: mem.M 0) =
                             let x1  = x + 1;
-                            let m = mem.store (m, px, x1);
+                            let m = mem.store m (px, x1);
 
                             let y1  = y + 1;
-                            let m = mem.store (m, py, y1);
+                            let m = mem.store m (py, y1);
 
                             head (m, px, py);
 
@@ -54,7 +54,7 @@ extern fun test(m: mem.M 0): [mem.M 0, Nat] =
                     end;
 
                 con exit(m: mem.M 0) =
-                    let (m, x) = mem.load (m, px);
+                    let (m, x) = mem.load m px;
                     return (m, x);
             end
     end;

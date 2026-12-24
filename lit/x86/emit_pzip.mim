@@ -27,8 +27,8 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     let c      = core.icmp.ug (argc, 1I32);
     ret (m, p) = mem.mslot («8; math.F32», 0) $ (m, 32);
     let v      = (x, 2.0:math.F32, x, 4.0:math.F32, x, 6.0:math.F32, x, 8.0:math.F32);
-    let m      = mem.store (m, p, vec.mzip add (tt, c, tt, c, tt, c, tt, c) (v, ‹8; x›));
-    let (m, a) = mem.load (m, p);
+    let m      = mem.store m (p, vec.pzip add (tt, c, tt, c, tt, c, tt, c) (v, ‹8; x›));
+    let (m, a) = mem.load m p;
     let s      = a#0_8 + a#2_8 + a#4_8 + a#6_8;
     let t      = (0.0:math.F32, a#1_8 + a#7_8)#c;
     return (m, math.conv.f2s i32 (s + t));

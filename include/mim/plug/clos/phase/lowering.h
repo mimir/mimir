@@ -83,7 +83,7 @@ private:
 
     // closures used by an app are created on the app's memory, which the app then receives after the creations
     const Def* rewrite_imm_App(const App* app) final {
-        auto old_m = mem::mem_def(app->arg());
+        auto old_m = mem::op_mem(app);
         if (!old_m) return rewrite_app(app);
 
         auto m0 = rewrite(old_m);
@@ -100,7 +100,7 @@ private:
         if (curr_mem_ == m0) return new_def;
         auto new_app = new_def->isa<App>();
         if (!new_app) app->blame("cannot pass the memory after creating its closures to `{}`", new_def).bail();
-        return new_world().app(new_app->callee(), replace_mem(new_app->arg(), m0, curr_mem_));
+        return mem::with_mem(new_app, curr_mem_);
     }
 
     const Def* rewrite_app(const App* app) {
@@ -117,14 +117,6 @@ private:
         }
         for (auto op : def->ops())
             collect_packings(op, done, packings);
-    }
-
-    // same traversal as mem::mem_def
-    const Def* replace_mem(const Def* def, const Def* from, const Def* to) {
-        if (def == from) return to;
-        auto n = def->num_projs();
-        if (n <= 1 || def->isa<Arr>() || def->type()->isa<Arr>()) return def;
-        return new_world().tuple(DefVec{n, [&](size_t i) { return replace_mem(def->proj(n, i), from, to); }});
     }
 
     std::pair<const Def*, const Def*> isa_clos_call(const App* app) {

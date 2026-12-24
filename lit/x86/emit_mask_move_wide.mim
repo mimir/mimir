@@ -1,0 +1,78 @@
+// REQUIRES: x86_64-linux
+// RUN: rm -f %t.ll
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -DWIDE=32 %S/emit_mask_move_aux.c -o %t.ll.exe
+// RUN: %t.ll.exe
+// RUN: %mim -p opt %s -p x86 -X x86:vec=128 -X x86:o=%tsse.s
+// RUN: clang %tsse.s -DWIDE=32 %S/emit_mask_move_aux.c -o %tsse
+// RUN: %tsse
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: %FileCheck %s --check-prefix=AVX2 < %t.s
+// RUN: grep -c "test[bwlq]" %t.s | %FileCheck %s --check-prefix=TESTS
+// RUN: %if avx2 %{ clang %t.s -DWIDE=32 %S/emit_mask_move_aux.c -o %t %}
+// RUN: %if avx2 %{ %t %}
+// RUN: %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:o=%t512.s
+// RUN: %FileCheck %s --check-prefix=AVX512 < %t512.s
+// RUN: %if avx512 %{ clang %t512.s -DWIDE=32 %S/emit_mask_move_aux.c -o %t512 %}
+// RUN: %if avx512 %{ %t512 %}
+
+// Three loads and a store test each of 32 lanes at most twice, as the block layout duplicates some, not once per lane before it.
+// TESTS: {{^1[2-9][0-9]$}}
+
+// Without AVX-512, each lane branches, and `vpinsrb` builds the vector from the results.
+
+plugin core;
+plugin math;
+plugin mem;
+plugin vec;
+
+lam on {n: Nat} (p: «n; I32»): «n; Bool» = vec.zip core.icmp.ne (p, ‹n; 0I32›);
+lam at (n: Nat) (T: *) (t: mem.Ptr0 «n; T»): «n; mem.Ptr0 T» = ‹i: n; mem.lea (t, i)›;
+
+lam load (n: Nat) (T: *) (dflt: T): Cn [mem.M 0, mem.Ptr0 «n; I32», mem.Ptr0 «n; T», mem.Ptr0 «n; T», Cn mem.M 0] =
+    cn (m: mem.M 0, p: mem.Ptr0 «n; I32», t: mem.Ptr0 «n; T», out: mem.Ptr0 «n; T», return: Cn mem.M 0) =
+        let (m, p) = mem.load m p;
+        let (m, v) = vec.pmzip mem.load (on p) m (at n T t);
+        return (mem.store m (out, vec.select (on p, ‹n; dflt›, v)));
+
+lam store (n: Nat) (T: *): Cn [mem.M 0, mem.Ptr0 «n; I32», mem.Ptr0 «n; T», mem.Ptr0 «n; T», Cn mem.M 0] =
+    cn (m: mem.M 0, p: mem.Ptr0 «n; I32», t: mem.Ptr0 «n; T», xs: mem.Ptr0 «n; T», return: Cn mem.M 0) =
+        let (m, p)  = mem.load m p;
+        let (m, xs) = mem.load m xs;
+        return (vec.pmzip mem.store (on p) m (at n T t, xs));
+
+// AVX2-LABEL: {{^}}load_i8_32:
+// AVX2-COUNT-30: vpinsrb
+// AVX2: vinserti128
+// AVX512-LABEL: {{^}}load_i8_32:
+// AVX512-NOT: kmov
+// AVX512: kunpck
+// AVX512-NOT: kmov
+// AVX512: vmovdqu8 (%{{r[a-z0-9]+}}), %ymm{{[0-9]+}} {%k{{[1-7]}}}
+extern con load_i8_32 (m: mem.M 0, p: mem.Ptr0 «32; I32», t: mem.Ptr0 «32; I8», out: mem.Ptr0 «32; I8», return: Cn mem.M 0) =
+    load 32 I8 7I8 (m, p, t, out, return);
+
+// Descending pointers branch.
+// AVX512-LABEL: {{^}}rev_i16_32:
+// AVX512: vpinsrw
+// AVX512: vinserti
+extern con rev_i16_32 (m: mem.M 0, p: mem.Ptr0 «32; I32», t: mem.Ptr0 «32; I16», out: mem.Ptr0 «32; I16», return: Cn mem.M 0) =
+    let (m, p) = mem.load m p;
+    let (m, v) = vec.pmzip mem.load (on p) m ‹i: 32; mem.lea (t, core.wrap.sub 0 (31_32, i))›;
+    return (mem.store m (out, vec.select (on p, ‹32; 7I16›, v)));
+
+// AVX512-LABEL: {{^}}rev_i8_32:
+// AVX512: vpinsrb
+// AVX512: vinserti
+extern con rev_i8_32 (m: mem.M 0, p: mem.Ptr0 «32; I32», t: mem.Ptr0 «32; I8», out: mem.Ptr0 «32; I8», return: Cn mem.M 0) =
+    let (m, p) = mem.load m p;
+    let (m, v) = vec.pmzip mem.load (on p) m ‹i: 32; mem.lea (t, core.wrap.sub 0 (31_32, i))›;
+    return (mem.store m (out, vec.select (on p, ‹32; 7I8›, v)));
+
+// AVX512-LABEL: {{^}}store_i8_32:
+// AVX512-NOT: kmov
+// AVX512: kunpck
+// AVX512-NOT: kmov
+// AVX512: vmovdqu8 %ymm{{[0-9]+}}, (%{{r[a-z0-9]+}}) {%k{{[1-7]}}}
+extern con store_i8_32 (m: mem.M 0, p: mem.Ptr0 «32; I32», t: mem.Ptr0 «32; I8», xs: mem.Ptr0 «32; I8», return: Cn mem.M 0) =
+    store 32 I8 (m, p, t, xs, return);

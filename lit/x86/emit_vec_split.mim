@@ -28,10 +28,10 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     ret (m, r) = mem.mslot («3; math.F64», 0) $ (m, 24);
     let v      = (x, x * 2.0:math.F32, x * 3.0:math.F32, x * 4.0:math.F32, x, x, x, x * 8.0:math.F32);
     let d      = (y, y * 3.0:math.F64, y * 5.0:math.F64);
-    let m      = mem.store (m, p, vec.zip add (v, ‹8; x›));
-    let m      = mem.store (m, r, vec.zip mul (d, d));
-    let (m, a) = mem.load (m, p);
-    let (m, b) = mem.load (m, r);
+    let m      = mem.store m (p, vec.zip add (v, ‹8; x›));
+    let m      = mem.store m (r, vec.zip mul (d, d));
+    let (m, a) = mem.load m p;
+    let (m, b) = mem.load m r;
     let i      = core.conv.u 0 8 (core.wrap.add 0 (argc, 6I32));
     let j      = core.conv.u 0 3 argc;
     let sf     = math.conv.f2s i32 (a#0_8 + a#7_8 + a#i);

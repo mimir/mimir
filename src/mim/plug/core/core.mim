@@ -200,7 +200,7 @@ end
 /// @warning Division by zero and, for `sdiv`/`srem`, the lowest value divided by `-1` are *undefined behavior* and may trap, which is why this axiom expects an `M`.
 /// It maps directly to a hardware division; core.divnz is the variant that may be speculated.
 ///
-axm div.(sdiv, udiv, srem, urem): {s a: Nat} → [M a, «2; Idx s»] → [M a, Idx s], normalize_div;
+axm div.(sdiv, udiv, srem, urem): {s a: Nat} → M a → «2; Idx s» → [M a, Idx s], normalize_div;
 ///
 /// ### divnz
 ///

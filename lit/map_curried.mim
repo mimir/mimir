@@ -21,9 +21,9 @@ fun map (f: Fn I32 → I32) (m: mem.M 0, p: mem.Ptr0 Arr): mem.M 0 =
             where
                 con body m: mem.M 0 =
                     let q = mem.lea (p, core.conv.u core.mode.nuw 4 i);
-                    let (m, x) = mem.load (m, q);
+                    let (m, x) = mem.load m q;
                     ret y = f $ x;
-                    let m = mem.store (m, q, y);
+                    let m = mem.store m (q, y);
                     loop (m, 1I32 + i);
                 con exit(m: mem.M 0) = return m;
             end
@@ -36,7 +36,7 @@ fun sum (m: mem.M 0, p: mem.Ptr0 Arr): [mem.M 0, I32] =
             (exit, body)#(i < 4I32) m
             where
                 con body m: mem.M 0 =
-                    let (m, x) = mem.load (m, mem.lea (p, core.conv.u core.mode.nuw 4 i));
+                    let (m, x) = mem.load m (mem.lea (p, core.conv.u core.mode.nuw 4 i));
                     loop (m, 1I32 + i, acc + x);
                 con exit(m: mem.M 0) = return (m, acc);
             end
@@ -44,7 +44,7 @@ fun sum (m: mem.M 0, p: mem.Ptr0 Arr): [mem.M 0, I32] =
 
 extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
     let (m, p) = mem.alloc (Arr, 0) m;
-    let m = mem.store (m, p, (0I32, 1I32, 2I32, 3I32));
+    let m = mem.store m (p, (0I32, 1I32, 2I32, 3I32));
     ret m = map (add 1I32) $ (m, p);
     ret m = map sq $ (m, p);
     ret (m, s) = sum $ (m, p);

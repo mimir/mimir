@@ -2,7 +2,9 @@
 
 namespace mim {
 
+// A Dispatch is no forwarder: each copy of a chain of tests copies the rest of the chain.
 static bool is_trivial(Lam* lam) {
+    if (Dispatch(lam->body())) return false;
     if (auto var = lam->has_var()) {
         if (auto app = lam->body()->isa<App>()) {
             if (lam->ret_var() == app->callee() || !app->callee()->has_free_var(var))

@@ -21,7 +21,7 @@ plugin mem;
 // U-NEXT: divq %r
 // U-NEXT: [[DONE]]:
 extern fun udiv64 (m: mem.M 0, a b: I64): [mem.M 0, I64] =
-    let (m, q) = core.div.udiv (m, (a, b));
+    let (m, q) = core.div.udiv m (a, b);
     return (m, q);
 
 // S:      [[SYM]]srem64:
@@ -32,7 +32,7 @@ extern fun udiv64 (m: mem.M 0, a b: I64): [mem.M 0, I64] =
 // S-NEXT: cqto
 // S-NEXT: idivq %r
 extern fun srem64 (m: mem.M 0, a b: I64): [mem.M 0, I64] =
-    let (m, r) = core.div.srem (m, (a, b));
+    let (m, r) = core.div.srem m (a, b);
     return (m, r);
 
 lam bit (b: Bool): I32 = (0I32, 1I32)#b;

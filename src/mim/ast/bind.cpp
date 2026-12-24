@@ -444,7 +444,9 @@ void AxmDecl::bind(Scopes& s) const {
         if (annex && annex->fresh) {
             annex->normalizer = normalizer();
             annex->pi         = pi;
+            annex->axm        = this;
         } else if (annex) {
+            if (annex->axm != this) annex->axm = nullptr;
             if (annex->pi != pi)
                 s.error().e(dbg.loc(),
                             "all declarations of annex `{}` must be function types if one of them is (they share one "

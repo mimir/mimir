@@ -14,5 +14,5 @@ extern con pair_literal (return: Cn [tensor.Tensor 1 2 I32]) = return (pair 7I32
 
 extern lam _compile (): compile.Phase = compile.phases ff (compile.beta_red, tensor.lower_to_mem, compile.cleanup);
 
-// CHECK-DAG: buffer.init (1, 4, I32) ({{.*}}, (2I32, 3I32, 5I32, 7I32))
-// CHECK-DAG: buffer.init (1, 2, I32) ({{.*}}, (7I32, 1I32))
+// CHECK-DAG: buffer.init (1, 4, I32) {{.*}} (2I32, 3I32, 5I32, 7I32)
+// CHECK-DAG: buffer.init (1, 2, I32) {{.*}} (7I32, 1I32)

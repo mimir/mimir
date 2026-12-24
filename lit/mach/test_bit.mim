@@ -1,0 +1,54 @@
+// RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s --check-prefix=X86
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s --check-prefix=ARM
+
+plugin core;
+plugin math;
+plugin mem;
+
+// The bit is beyond a 32-bit immediate.
+extern fun high (x: I64, y z: I32): I32 = return ((y, z)#(core.conv.u 0 2 (core.shr.l (x, 40I64))));
+// X86-LABEL: high:
+// X86:       shrq $40, %rdi
+// ARM-LABEL: high:
+// ARM:       lsr x0, x0, #40
+
+// A 32-bit instruction has already zero-extended its result.
+extern con index (m: mem.M 0, t: mem.Ptr0 «0x100000000; I32», x y: I32, return: Cn [mem.M 0, I32]) =
+    return (mem.load m (mem.lea (t, core.conv.u 0 0x100000000 (core.wrap.add 0 (x, y)))));
+// X86-LABEL: index:
+// X86:       addl
+// X86-NEXT:  movl (%rdi,%r{{[a-z]+}},4), %eax
+// ARM-LABEL: index:
+// ARM:       add w[[I:[0-9]+]],
+// ARM-NEXT:  ldr w0, [x0, x[[I]], lsl #2]
+
+extern fun masked (x: I8, y z: math.F64): math.F64 = return ((y, z)#(core.icmp.e (core.bit2.and 0 (x, 4I8), 0I8)));
+// X86-LABEL: masked:
+// X86:       testb $4, %dil
+// X86-NEXT:  jne
+// ARM-LABEL: masked:
+// ARM:       tst w0, #4
+// ARM-NEXT:  fcsel d0, d1, d0, eq
+
+// The `and` is needed anyway.
+extern fun shared (x y z: I32): I32 =
+    let a = core.bit2.and 0 (x, 4I32);
+    return (core.wrap.add 0 (a, (y, z)#(core.icmp.ne (a, 0I32))));
+// X86-LABEL: shared:
+// X86-NOT:   test
+// X86:       andl $4, %edi
+// X86-NEXT:  cmovnel
+// ARM-LABEL: shared:
+// ARM-NOT:   tst
+// ARM:       and w0, w0, #4
+
+// A select on a bit tests it in place.
+extern fun shifted (x y z: I32): I32 = return ((y, z)#(core.conv.u 0 2 (core.shr.l (x, 5I32))));
+// X86-LABEL: shifted:
+// X86-NOT:   sh{{[rl]}}
+// X86:       testl $32, %edi
+// X86-NEXT:  cmovnel
+// ARM-LABEL: shifted:
+// ARM-NOT:   lsr
+// ARM:       tst w0, #32
+// ARM-NEXT:  csel
