@@ -36,14 +36,8 @@ EdgeId Graph::add_edge_costs(NodeId m, NodeId n, MatrixView costs) {
     Matrix sum(edge_matrix(e));
     const MatrixSpan from_m = edges_[e].src == m ? sum.span() : sum.span().transposed();
     from_m += costs;
-    set_edge_costs(e, sum);
+    edges_[e].matrix = intern(sum);
     return e;
-}
-
-void Graph::set_edge_costs(EdgeId e, MatrixView costs) {
-    assert((costs.rows() == edge_matrix(e).rows() && costs.cols() == edge_matrix(e).cols())
-           && "set_edge_costs: cost matrix has the wrong shape");
-    edges_[e].matrix = intern(costs);
 }
 
 EdgeId Graph::edge(NodeId m, NodeId n) const {

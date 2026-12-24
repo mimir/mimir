@@ -110,6 +110,13 @@ axm pselect: {w n: Nat} → {T: *} → [Pred w n, «n; T», «n; T»] → «n; T
 ///
 axm (vshl, vshr, vsar): {n s: Nat} → [«n; Idx s», Idx s] → «n; Idx s»;
 ///
+/// ### vwiden
+///
+/// `vwiden.ul (m, d) v` zero-extends the lower half of `v`, `m` lanes, to `Idx d`, which has twice the bits, and `vwiden.uh` the upper half; `vwiden.sl` and `vwiden.sh` sign-extend.
+/// `mach.legalize` introduces them for a `vec.pzip` of a widening `core.conv` whose result needs more registers than its operand.
+///
+axm vwiden.(ul, uh, sl, sh): [m d: Nat] → {n s: Nat} → «n; Idx s» → «m; Idx d»;
+///
 /// ### mulh
 ///
 /// `mulh.u (a, b)` is the upper half of the unsigned product of `a` and `b` at twice their width, `mulh.s` of the signed one.
@@ -166,7 +173,7 @@ axm scatter: [k: Nat] → {n d s: Nat} → {P: *} → [mem.M 0, b: I64, i: «n; 
 ///
 /// `mload T (m, p, q)` loads the vector `T` from the address `p`, but only the lanes where the predicate `q` holds; the other lanes are undefined, and their memory is not accessed.
 /// `mstore (m, p, q, x)` stores `x` likewise.
-/// `mach.libcall` makes them of a `vec.pmzip` over consecutive pointers if `vops` lists them, and `mach.legalize` turns `q` from Booleans into a `mach.Pred`.
+/// `mach.libcall` makes them of a `vec.pmzip` over consecutive pointers if the isel rules cover them (`Target::has_vop`), and `mach.legalize` turns `q` from Booleans into a `mach.Pred`.
 ///
 axm mload:  [T: *] → {P: *} → [mem.M 0, p: I64, q: P] → [mem.M 0, T];
 axm mstore: {T P: *} → [mem.M 0, p: I64, q: P, x: T] → mem.M 0;
@@ -295,18 +302,13 @@ rule vffma_r (v: [Nat, «2; Nat»] → Nat, ok: [Nat, «2; Nat»] → Bool) (n: 
 /// `IInsn2 iv` is a binary instruction on `n` lanes of `Idx s`, whose codomain checks them with the backend's `iv`, such as `x86.ivec`.
 ///
 pub let IOp2 = Nat → {s: Nat} → «2; Idx s» → Idx s;
-pub let ISat = Bool → {s: Nat} → «2; Idx s» → Idx s;
 pub let IExt = {s: Nat} → «2; Idx s» → Idx s;
 pub let IOk  = [Nat, Nat] → Bool;
 pub lam IInsn2 (iv: [Nat, Nat] → Nat): * = {n s: Nat} → «2; «n; Idx s»» → «iv (n, s); Idx s»;
 ///
-/// `viarith (iv, ok) n` maps a `vec.pzip` of the `core.wrap` operation `op` of any mode over `n` lanes onto `insn` where `ok (n, s)` holds, `visat` one of `core.sat` with the signedness `sign`, `vilogic` a bitwise one of any mode, and `viext` one without a mode.
+/// `viarith (iv, ok) n` maps a `vec.pzip` of the operation `op` of any mode, such as one of `core.wrap` or `core.bit2`, over `n` lanes onto `insn` where `ok (n, s)` holds, and `viext` one without a mode, such as one of `core.extrema` or `core.sat` with its signedness.
 ///
 rule viarith (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IOp2, insn: IInsn2 iv) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
-    vec.pzip (op m @s) mask (a, b) when ok (n, s) => insn (a, b);
-rule visat (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: ISat, sign: Bool, insn: IInsn2 iv) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
-    vec.pzip (op sign @s) mask (a, b) when ok (n, s) => insn (a, b);
-rule vilogic (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IOp2, insn: IInsn2 iv) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
     vec.pzip (op m @s) mask (a, b) when ok (n, s) => insn (a, b);
 rule viext (iv: [Nat, Nat] → Nat, ok: IOk) (n: Nat) (op: IExt, insn: IInsn2 iv) {s: Nat} (mask: «n; Bool», a b: «n; Idx s»):
     vec.pzip (op @s) mask (a, b) when ok (n, s) => insn (a, b);
@@ -397,7 +399,6 @@ pub mod facts
     anx let vec_bits         = ();
     anx let gathers          = ();
     anx let scales           = ();
-    anx let vops             = ();
     anx let traps_div        = ();
     anx let has_extrema      = ();
     anx let has_preds        = ();
@@ -464,6 +465,7 @@ axm abi: compile.Phase;
 /// ### short_circuit
 ///
 /// Turns a branch on `core.bit2.or` or `core.bit2.and` into one branch per operand, so isel branches on the flags of each comparison (see mim::plug::mach::ShortCircuit).
+/// It also turns the condition `x >> k` of a branch or select, truncated to `Bool`, into `x & 2^k != 0`, which takes one test.
 /// Every duplicated edge gets its own wrapper, and every filter becomes `ff`, so no later rewrite inlines a block into such a wrapper.
 /// It runs right before isel.
 ///

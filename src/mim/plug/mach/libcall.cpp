@@ -125,17 +125,9 @@ std::optional<Addrs> addrs(const Target& target, const Def* ps, size_t n, u64 m)
             auto index = w.tuple(is);
             if (src != to) {
                 auto D = to->as<App>()->arg();
-                if (isa_ilane(src) && target.is_vec(w.arr(m, src))) {
+                if (isa_ilane(src)) {
                     auto conv = w.app(w.app(w.app(w.annex(core::conv::u), w.lit_nat_0()), src->as<App>()->arg()), D);
-                    auto zip  = w.app(w.app(w.annex<vec::pzip>(), {w.lit_nat(1), w.lit_nat(m)}), {src, to});
-                    zip       = w.app(w.app(zip, conv), w.pack(m, w.lit_tt()));
-                    auto wide = DefVec();
-                    for (size_t c = 0; c != n; c += m) {
-                        auto x = w.app(zip, w.tuple(Defs(is).subspan(c, m)));
-                        for (size_t j = 0; j != m; ++j)
-                            wide.emplace_back(x->proj(m, j));
-                    }
-                    index = w.tuple(wide);
+                    index     = w.call<vec::pzip>(conv, w.pack(n, w.lit_tt()), index);
                 } else {
                     index = w.tuple(
                         DefVec(n, [&](size_t j) { return w.call(core::conv::u, core::Mode::none, D, is[j]); }));
@@ -146,26 +138,6 @@ std::optional<Addrs> addrs(const Target& target, const Def* ps, size_t n, u64 m)
     }
     if (!fit(64)) return {};
     return Addrs{w.lit_i64(0), 0, w.call<core::bitcast>(w.arr(n, w.type_i64()), ps)};
-}
-
-/// Joins what @p access yields for each of the @p chunks of @p z: a memory and, if @p load, a vector.
-/// `access(first, m, mem, part)` covers `m` lanes from lane `first` on, which `part` takes from a vector of @p z.
-const Def* by_chunk(const vec::PMZip& z, bool load, fe::View<u64> chunks, auto access) {
-    auto& w    = z.type->world();
-    auto mem   = z.mem;
-    auto res   = DefVec();
-    auto first = size_t(0);
-    for (auto m : chunks) {
-        auto part
-            = [&](const Def* v) { return w.tuple(DefVec(m, [&](size_t j) { return v->proj(*z.n, first + j); })); };
-        auto app = access(first, m, mem, part);
-        mem      = load ? app->proj(2, 0) : app;
-        if (load)
-            for (size_t j = 0; j != m; ++j)
-                res.emplace_back(app->proj(2, 1)->proj(m, j));
-        first += m;
-    }
-    return load ? w.tuple({mem, w.tuple(res)}) : mem;
 }
 
 } // namespace
@@ -181,19 +153,15 @@ const Def* LibCall::move(const vec::PMZip& z, bool load) {
     auto all  = z.all();
     auto op   = load ? Annex::base<mload>() : Annex::base<mstore>();
     if (!bits || (!all && (z.is_known() || !target_->has_vop(op, *bits)))) return nullptr;
-    auto V      = w.arr(n, T);
-    auto chunks = target_->is_vec(V) ? fe::Vector<u64>{n} : target_->chunks(V).value_or(fe::Vector<u64>());
-    if (chunks.empty() || chunks.back() == 1) return nullptr;
+    auto V = w.arr(n, T);
+    if (auto cs = target_->chunks(V); cs ? cs->back() == 1 : !target_->is_vec(V)) return nullptr;
 
-    return by_chunk(z, load, chunks, [&](size_t first, u64 m, const Def* mem, auto part) {
-        auto p = w.call<core::bitcast>(w.type_i64(), ps[first]);
-        if (load) {
-            auto V = w.arr(m, T);
-            return all ? w.call<mach::load>(V, Defs{mem, p}) : w.call<mload>(V, Defs{mem, p, part(z.pred)});
-        }
-        auto x = part(z.vecs[1]);
-        return all ? w.call<mach::store>(Defs{mem, p, x}) : w.call<mstore>(Defs{mem, p, part(z.pred), x});
-    });
+    if (all) {
+        auto p = w.call<core::bitcast>(w.call<mem::Ptr>(Defs{V, w.lit_nat_0()}), ps[0]);
+        return load ? w.call<mem::load>(z.mem, p) : w.call<mem::store>(z.mem, Defs{p, z.vecs[1]});
+    }
+    auto p = w.call<core::bitcast>(w.type_i64(), ps[0]);
+    return load ? w.call<mload>(V, Defs{z.mem, p, z.pred}) : w.call<mstore>(Defs{z.mem, p, z.pred, z.vecs[1]});
 }
 
 const Def* LibCall::gather(const vec::PMZip& z, bool load) {
@@ -213,19 +181,13 @@ const Def* LibCall::gather(const vec::PMZip& z, bool load) {
     auto as = addrs(*target_, z.vecs[0], n, m);
     if (!as) return nullptr;
 
-    auto s     = I->as<App>()->arg();
     auto shift = w.lit_nat(as->shift);
-    return by_chunk(z, load, fe::Vector<u64>(n / m, m), [&](size_t, u64 m, const Def* mem, auto part) {
-        auto index = part(as->index);
-        auto pred  = part(z.pred);
-        if (load) {
-            auto res = w.call<mach::gather>(s, shift, Defs{mem, as->base, index, pred});
-            return T == I ? res : w.tuple({res->proj(2, 0), w.call<view>(w.arr(m, T), res->proj(2, 1))});
-        }
-        auto x = part(z.vecs[1]);
-        if (T != I) x = w.call<view>(w.arr(m, I), x);
-        return w.call<mach::scatter>(shift, Defs{mem, as->base, index, pred, x});
-    });
+    if (load) {
+        auto [mem, v]
+            = w.call<mach::gather>(I->as<App>()->arg(), shift, Defs{z.mem, as->base, as->index, z.pred})->projs<2>();
+        return w.tuple({mem, w.call<view>(w.arr(n, T), v)});
+    }
+    return w.call<mach::scatter>(shift, Defs{z.mem, as->base, as->index, z.pred, w.call<view>(w.arr(n, I), z.vecs[1])});
 }
 
 const Def* LibCall::rewrite_imm_App(const App* app) {

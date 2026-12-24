@@ -61,11 +61,13 @@ add_mim_test(mim-regex-test
         automaton
 )
 
+find_package(Threads REQUIRED)
 add_mim_test(mim-pbqp-test
     SOURCES
         pbqp.cpp
     PRIVATE
         pbqp
+        Threads::Threads
 )
 target_compile_definitions(mim-pbqp-test PRIVATE PBQP_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/pbqp")
 

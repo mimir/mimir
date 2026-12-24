@@ -121,10 +121,21 @@ class Emitter;
 /// Emitter caches the pointers via `GET_FUN_PTR` in its constructor.
 extern "C" {
 MIM_EXPORT void mim_ll_convert(Emitter&, const Def*, bool simd, std::string& res);
+MIM_EXPORT void mim_ll_legalize(World&, bool simd);
 MIM_EXPORT void mim_ll_finalize(Emitter&);
 MIM_EXPORT void mim_ll_emit_epilogue(Emitter&, Lam*);
 MIM_EXPORT void mim_ll_emit_bb(Emitter&, BB&, const Def*, std::string& res);
 }
+
+/// Loads `ll` so that its shims resolve, which merely registers `ll.emit` but does not run it.
+inline Driver& load(World& world) {
+    auto& driver = world.driver();
+    if (!driver.is_loaded("ll") && !driver.load("ll")) driver.error().ack();
+    return driver;
+}
+
+/// Prepares @p world for an Emitter that derives from the one below, without LLVM vectors unless @p simd.
+inline void legalize(World& world, bool simd = true) { load(world).GET_FUN_PTR("ll", mim_ll_legalize)(world, simd); }
 
 class Emitter : public NestPhase<Nest::Place::Late, Lam> {
 public:
@@ -133,10 +144,7 @@ public:
     Emitter(World& world, std::string name, std::ostream& ostream)
         : Super(world, std::move(name), false)
         , ostream_(ostream) {
-        auto& driver = world.driver();
-        // Ensure libmim_ll is loaded so the shims below resolve (e.g. when a derived backend like
-        // nvptx uses us). Loading merely registers ll.emit; it does not run it.
-        if (!driver.is_loaded("ll") && !driver.load("ll")) driver.error().ack();
+        auto& driver   = load(world);
         convert_       = driver.GET_FUN_PTR("ll", mim_ll_convert);
         finalize_      = driver.GET_FUN_PTR("ll", mim_ll_finalize);
         emit_epilogue_ = driver.GET_FUN_PTR("ll", mim_ll_emit_epilogue);

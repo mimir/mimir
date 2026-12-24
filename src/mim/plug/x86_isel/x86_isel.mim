@@ -119,7 +119,6 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// | `vec_bits`       | `(b, ((arch, b'), …))` | the widest vector in a `Vec` register has `b` bits, `b'` on the µarch `arch` |
 /// | `gathers`        | `(n, ((arch, n'), …))` | whether `mach.libcall` makes a `mach.gather` or `mach.scatter`: `0` never, `1` only where it is unknown which lanes run, `2` also for a gather of all lanes |
 /// | `scales`         | `c`              | an address scales its index by `c` at no cost                         |
-/// | `vops`           | `(op, bits, b)`  | the rules cover a `vec.pzip` of `op`, or `op` itself for `mach.mload` and `mach.mstore`, over integer or float lanes of `bits` where the widest `Vec` register has at least `b` bits, whatever the width of the vector; `mach.legalize` unrolls any other |
 /// | `traps_div`      | `Bool`           | a division traps on a zero divisor or the lowest value divided by `-1` |
 /// | `has_extrema`    | `Bool`           | it selects `math.extrema` in every mode                               |
 /// | `has_preds`      | `Bool`           | it compares vectors of floats into a `mach.Pred` and selects `mach.pcmp`, `mach.pmap`, and `mach.pbits` |
@@ -136,10 +135,10 @@ anx let commutes = (core.wrap.add, core.wrap.mul, math.arith.add, math.arith.mul
 /// A row of `shares_flags` holds at a width at which the `rr` opcode of `insn` writes its whole register, as an 8- or 16-bit one that `x86.emit` widens to 32 bits sees the undefined upper bits.
 /// `minss`/`maxss` return their second operand on a NaN or a tie, so the other extrema select around them: `fmin`/`fmax` select the non-NaN operand, `ieee754minnumber`/`ieee754maxnumber` also fix up a zero tie, and `ieee754min`/`ieee754max` propagate a NaN.
 ///
-let zsp = (x86.cc.e, x86.cc.ne, x86.cc.s, x86.cc.ns, x86.cc.p, x86.cc.np, x86.cmovcc.e, x86.cmovcc.ne, x86.cmovcc.s, x86.cmovcc.ns, x86.cmovcc.p, x86.cmovcc.np);
+let zsp = (x86.cc.e, x86.cc.ne, x86.cc.s, x86.cc.ns, x86.cc.p, x86.cc.np, x86.cmovcc.e, x86.cmovcc.ne, x86.cmovcc.s, x86.cmovcc.ns, x86.cmovcc.p, x86.cmovcc.np, x86.fsel.e, x86.fsel.ne, x86.fsel.s, x86.fsel.ns, x86.fsel.p, x86.fsel.np);
 ///
 pub mod facts
-    anx let tied        = ((x86.fsel, 1), (x86.rsub, 1), (x86.mask, 1), (x86.kfload, 3), (x86.kvload, 3), (x86.vgather, 4), (x86.kgather, 4));
+    anx let tied        = ((x86.fsel.o, 1), (x86.rsub, 1), (x86.mask, 1), (x86.kfload, 3), (x86.kvload, 3), (x86.vgather, 4), (x86.kgather, 4));
     anx let commutes    = ();
     anx let noncommutes = (x86.fmin, x86.fmax);
     anx let keeps_flags = (mach.spill, mach.reload, mach.arg, mach.put, mach.slot, mach.put_res, mach.get_res, mach.argp);
@@ -226,7 +225,7 @@ pub mod facts
         (x86.fmov,  "rm", ("", "", "MOVSSrm", "MOVSDrm")),
         (x86.fcmp.o, "rr", ("", "", "UCOMISSrr+SETCCr", "UCOMISDrr+SETCCr")),
         (x86.fcmp.o, "rm", ("", "", "UCOMISSrm+SETCCr", "UCOMISDrm+SETCCr")),
-        (x86.fsel,  "rr", ("", "", "TEST8rr+JCC_1+MOVAPSrr", "TEST8rr+JCC_1+MOVAPSrr")),
+        (x86.fsel.o, "rr", ("", "", "JCC_1+MOVAPSrr", "JCC_1+MOVAPSrr")),
         (x86.i2f, "rr32", ("", "", "CVTSI2SSrr", "CVTSI642SSrr")),
         (x86.i2f, "rr64", ("", "", "CVTSI2SDrr", "CVTSI642SDrr")),
         (x86.i2f, "rm32", ("", "", "CVTSI2SSrm", "CVTSI642SSrm")),
@@ -492,6 +491,7 @@ pub mod facts
         (x86.vmovd, "rrx", (0, 8), ("", "MOVDI2PDIrr", "MOVDI2PDIrr", "MOVDI2PDIrr")),
         (x86.vinsert, "rix", (0, 8), ("", "PINSRBrri", "PINSRBrri", "PINSRBrri")),
         (x86.iextract, "rix", (0, 8), ("", "", "VEXTRACTI128rri", "VEXTRACTI32X4Zrri")),
+        (x86.ihalf, "rix", (0, 8), ("", "", "VEXTRACTI128rri", "VEXTRACTI64X4Zrri")),
         (x86.iinsert, "ri", (0, 8), ("", "", "VINSERTI128rri", "VINSERTI32X4Zrri")),
         (x86.ibcast, "rr", (0, 8), ("", "VPBROADCASTBrr", "VPBROADCASTBYrr", "VPBROADCASTBZrr")),
         (x86.vload, "rm", (0, 16), ("", "MOVDQUrm", "VMOVDQUYrm", "VMOVDQU64Zrm")),
@@ -501,6 +501,7 @@ pub mod facts
         (x86.vmovd, "rrx", (0, 16), ("", "MOVDI2PDIrr", "MOVDI2PDIrr", "MOVDI2PDIrr")),
         (x86.vinsert, "rix", (0, 16), ("", "PINSRWrri", "PINSRWrri", "PINSRWrri")),
         (x86.iextract, "rix", (0, 16), ("", "", "VEXTRACTI128rri", "VEXTRACTI32X4Zrri")),
+        (x86.ihalf, "rix", (0, 16), ("", "", "VEXTRACTI128rri", "VEXTRACTI64X4Zrri")),
         (x86.iinsert, "ri", (0, 16), ("", "", "VINSERTI128rri", "VINSERTI32X4Zrri")),
         (x86.ibcast, "rr", (0, 16), ("", "VPBROADCASTWrr", "VPBROADCASTWYrr", "VPBROADCASTWZrr")),
         (x86.vload, "rm", (0, 32), ("", "MOVDQUrm", "VMOVDQUYrm", "VMOVDQU64Zrm")),
@@ -510,6 +511,7 @@ pub mod facts
         (x86.vmovd, "rrx", (0, 32), ("", "MOVDI2PDIrr", "MOVDI2PDIrr", "MOVDI2PDIrr")),
         (x86.vinsert, "rix", (0, 32), ("", "PINSRDrri", "PINSRDrri", "PINSRDrri")),
         (x86.iextract, "rix", (0, 32), ("", "", "VEXTRACTI128rri", "VEXTRACTI32X4Zrri")),
+        (x86.ihalf, "rix", (0, 32), ("", "", "VEXTRACTI128rri", "VEXTRACTI64X4Zrri")),
         (x86.iinsert, "ri", (0, 32), ("", "", "VINSERTI128rri", "VINSERTI32X4Zrri")),
         (x86.ibcast, "rr", (0, 32), ("", "VPBROADCASTDrr", "VPBROADCASTDYrr", "VPBROADCASTDZrr")),
         (x86.vload, "rm", (0, 64), ("", "MOVDQUrm", "VMOVDQUYrm", "VMOVDQU64Zrm")),
@@ -519,6 +521,7 @@ pub mod facts
         (x86.vmovd, "rrx", (0, 64), ("", "MOV64toPQIrr", "MOV64toPQIrr", "MOV64toPQIrr")),
         (x86.vinsert, "rix", (0, 64), ("", "PINSRQrri", "PINSRQrri", "PINSRQrri")),
         (x86.iextract, "rix", (0, 64), ("", "", "VEXTRACTI128rri", "VEXTRACTI32X4Zrri")),
+        (x86.ihalf, "rix", (0, 64), ("", "", "VEXTRACTI128rri", "VEXTRACTI64X4Zrri")),
         (x86.iinsert, "ri", (0, 64), ("", "", "VINSERTI128rri", "VINSERTI32X4Zrri")),
         (x86.ibcast, "rr", (0, 64), ("", "VPBROADCASTQrr", "VPBROADCASTQYrr", "VPBROADCASTQZrr")),
         (x86.pcmpeq, "rr", (0, 8), ("", "PCMPEQBrr", "VPCMPEQBYrr", "")),
@@ -579,12 +582,22 @@ pub mod facts
         (x86.packss, "rr", (0, 8), ("", "PACKSSWBrr", "VPACKSSWBYrr", "")),
         (x86.pshufb, "rr", (0, 8), ("", "PSHUFBrr", "VPSHUFBYrr", "VPSHUFBZrr")),
         (x86.pshufb, "rm", (0, 8), ("", "PSHUFBrm", "VPSHUFBYrm", "VPSHUFBZrm")),
+        (x86.vmovzx, "rr128", (0, 8),  ("", "PMOVZXBWrr", "", "")),
+        (x86.vmovzx, "rr128", (0, 16), ("", "PMOVZXWDrr", "", "")),
         (x86.vmovzx, "rr256", (0, 8),  ("", "VPMOVZXBWYrr", "", "")),
         (x86.vmovzx, "rr512", (0, 8),  ("", "VPMOVZXBDZrr", "VPMOVZXBWZrr", "")),
         (x86.vmovzx, "rr256", (0, 16), ("", "VPMOVZXWDYrr", "", "")),
         (x86.vmovzx, "rr512", (0, 16), ("", "VPMOVZXWQZrr", "VPMOVZXWDZrr", "")),
         (x86.vmovzx, "rr256", (0, 32), ("", "VPMOVZXDQYrr", "", "")),
         (x86.vmovzx, "rr512", (0, 32), ("", "", "VPMOVZXDQZrr", "")),
+        (x86.vmovsx, "rr128", (0, 8),  ("", "PMOVSXBWrr", "", "")),
+        (x86.vmovsx, "rr128", (0, 16), ("", "PMOVSXWDrr", "", "")),
+        (x86.vmovsx, "rr256", (0, 8),  ("", "VPMOVSXBWYrr", "", "")),
+        (x86.vmovsx, "rr512", (0, 8),  ("", "VPMOVSXBDZrr", "VPMOVSXBWZrr", "")),
+        (x86.vmovsx, "rr256", (0, 16), ("", "VPMOVSXWDYrr", "", "")),
+        (x86.vmovsx, "rr512", (0, 16), ("", "VPMOVSXWQZrr", "VPMOVSXWDZrr", "")),
+        (x86.vmovsx, "rr256", (0, 32), ("", "VPMOVSXDQYrr", "", "")),
+        (x86.vmovsx, "rr512", (0, 32), ("", "", "VPMOVSXDQZrr", "")),
         (x86.vgather, "rm32", (0, 32), ("", "VPGATHERDDrm", "VPGATHERDDYrm", "")),
         (x86.vgather, "rm64", (0, 32), ("", "VPGATHERQDYrm", "", "")),
         (x86.vgather, "rm32", (0, 64), ("", "", "VPGATHERDQYrm", "")),
@@ -601,7 +614,7 @@ pub mod facts
         ("MOV64rr",  "",         "",           ""),
         ("MOVAPSrr", "MOVAPSrr", "VMOVAPSYrr", "VMOVAPSZrr"),
         ("KMOVQkk",  "",         "",           ""));
-    anx let sized_by_op = (x86.fcmp.o, x86.vlane0, x86.vextract, x86.iextract, x86.fextract, x86.kmovr, x86.kicmp, x86.kicmpu, x86.kcmp, x86.pcmpeq, x86.pcmpgt);
+    anx let sized_by_op = (x86.fcmp.o, x86.vlane0, x86.vextract, x86.iextract, x86.ihalf, x86.fextract, x86.kmovr, x86.kicmp, x86.kicmpu, x86.kcmp, x86.pcmpeq, x86.pcmpgt);
     anx let unary = x86.fsqrt;
     anx let num_regs = (16, 16, 8, 1);
     anx let reserved = (x86.reg.rsp, (), x86.kreg.k0, ());
@@ -620,27 +633,6 @@ pub mod facts
     anx let vec_bits = (256, (("sapphirerapids", 512), ("znver4", 512), ("znver5", 512)));
     anx let gathers = (0, (("alderlake", 2), ("sapphirerapids", 2), ("znver4", 1), ("znver5", 1)));
     anx let scales = (2, 4, 8);
-    anx let vops = (
-        (core.wrap.add, (8, 16, 32, 64), 128), (core.wrap.sub, (8, 16, 32, 64), 128),
-        (core.wrap.mul, (16, 32), 128), (core.wrap.mul, 64, 512),
-        (core.wrap.shl, (32, 64), 256), (core.wrap.shl, 16, 512),
-        (core.shr.l, (32, 64), 256), (core.shr.l, 16, 512), (core.shr.a, 32, 256), (core.shr.a, (16, 64), 512),
-        (mach.vshl, (16, 32, 64), 128), (mach.vshr, (16, 32, 64), 128), (mach.vsar, (16, 32), 128), (mach.vsar, 64, 512),
-        (core.sat.add, (8, 16), 128), (core.sat.sub, (8, 16), 128),
-        (core.bit2.and, (8, 16, 32, 64), 128), (core.bit2.or, (8, 16, 32, 64), 128),
-        (core.bit2.xor, (8, 16, 32, 64), 128), (core.bit2.niff, (8, 16, 32, 64), 128),
-        (core.extrema.smin, (8, 16, 32), 128), (core.extrema.smin, 64, 512),
-        (core.extrema.umin, (8, 16, 32), 128), (core.extrema.umin, 64, 512),
-        (core.extrema.smax, (8, 16, 32), 128), (core.extrema.smax, 64, 512),
-        (core.extrema.umax, (8, 16, 32), 128), (core.extrema.umax, 64, 512),
-        (math.arith.add, (32, 64), 128), (math.arith.sub, (32, 64), 128),
-        (math.arith.mul, (32, 64), 128), (math.arith.div, (32, 64), 128),
-        (math.extrema.fmin, (32, 64), 128), (math.extrema.fmax, (32, 64), 128),
-        (math.extrema.ieee754min, (32, 64), 128), (math.extrema.ieee754max, (32, 64), 128),
-        (math.extrema.ieee754minnumber, (32, 64), 128), (math.extrema.ieee754maxnumber, (32, 64), 128),
-        (math.abs, (32, 64), 128), (math.rt.sq, (32, 64), 128),
-        (core.conv.u, (16, 32, 64), 256),
-        (mach.mload, (32, 64), 256), (mach.mload, (8, 16), 512), (mach.mstore, (32, 64), 256), (mach.mstore, (8, 16), 512));
     anx let traps_div = tt;
     anx let has_extrema = tt;
     anx let has_preds = tt;
@@ -680,6 +672,8 @@ end
 rule alu   (c: Nat → Nat) (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (c s)) {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, b);
 rule pow2  (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (x86.gpr s))           {s: Nat} (m: Nat, a b: Idx s): op m (a, b) => insn (a, log2 b);
 rule shift (op: {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (x86.gpr s))                {s: Nat} (        a b: Idx s): op (a, b)   => insn (a, b);
+rule alu_zx   (c: Nat → Nat) (op: Nat → {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (c s)) (m: Nat, a b: I32): op m (a, b) => zx (insn (a, b));
+rule shift_zx (op: {s: Nat} → «2; Idx s» → Idx s, insn: {s: Nat} → «2; Idx s» → Idx (x86.gpr s)) (a b: I32): op (a, b) => zx (insn (a, b));
 rule upow2 {s: Nat} (a b: Idx s): core.divnz.udiv (a, b) => x86.shr (a, log2 b);
 rule not     {s: Nat} (m: Nat, a: Idx s): core.bit1.neg m a                       => x86.xor (a, core.bit1.t 0 a);
 rule inc     {s: Nat} (m: Nat, a: Idx s): core.wrap.add m (a, core.idx 0 s 1)   => x86.inc a;
@@ -727,13 +721,15 @@ rule bsext64 (x: Bool): core.conv.s 0 i64 x => x86.sub (x86.mov 0I64, mach.zext 
 ///
 /// Each family takes the predicate and its condition code.
 /// `test a, a` sets the flags as `cmp a, 0` does, in one byte less; `icmps` puts it first to win the tie.
+/// `itest` drops an `and` that only the comparison reads.
 /// `icmp_sub` reads the flags of a `sub` of the same operands and wins the tie with `icmp` for registers; `mach.schedule` shares them with the `sub` that the program computes in the block of the reader, if any, and places a `cmp` otherwise.
 ///
 let ICmp = {s: Nat} → «2; Idx s» → Bool;
 rule icmp  (p: ICmp, c: mach.Flags → Bool) (s: Nat, a b: Idx s): p (a, b)              => c (x86.cmp (a, b));
 rule icmp0 (p: ICmp, c: mach.Flags → Bool) (s: Nat, a: Idx s):   p (a, core.idx 0 s 0) => c (x86.test (a, a));
+rule itest (p: ICmp, c: mach.Flags → Bool) (s m: Nat, a b: Idx s): p (core.bit2.and m (a, b), core.idx 0 s 0) => c (x86.test (a, b));
 rule icmp_sub (p: ICmp, c: mach.Flags → Bool) {s: Nat} (a b: Idx s): p (a, b) => c ((mach.flagged (x86.sub @s) (a, b))#1_2);
-lam icmp2 (p: ICmp, c: mach.Flags → Bool) = (icmp0 (p, c), icmp_sub (p, c), icmp (p, c));
+lam icmp2 (p: ICmp, c: mach.Flags → Bool) = (icmp0 (p, c), itest (p, c), icmp_sub (p, c), icmp (p, c));
 ///
 /// ### Selects
 ///
@@ -814,13 +810,13 @@ rule fieee754 (op: mach.FOp2, mn: VInsn2, mul prop: Bool) {pe: «2; Nat»} (k: N
     let eqa = mach.view Bool (x86.fcmp.e @pe (s, a));
     let eqb = mach.view Bool (x86.fcmp.e @pe (s, b));
     let tie = x86.and (eqa, eqb);
-    let r = mach.view T (x86.fsel @pe (tie, m, t));
+    let r = mach.view T (x86.fsel.ne @pe (x86.test (tie, tie), m, t));
     let un_a = mach.view Bool (x86.fcmp.u @pe (a, a));
     let un_b = mach.view Bool (x86.fcmp.u @pe (b, b));
     let un   = mach.view Bool (x86.fcmp.u @pe (a, b));
-    let rp   = mach.view T (x86.fsel @pe (un, r, s));
-    let rn   = mach.view T (x86.fsel @pe (un_b, r, a));
-    let rn   = mach.view T (x86.fsel @pe (un_a, rn, b));
+    let rp   = mach.view T (x86.fsel.ne @pe (x86.test (un, un), r, s));
+    let rn   = mach.view T (x86.fsel.ne @pe (x86.test (un_b, un_b), r, a));
+    let rn   = mach.view T (x86.fsel.ne @pe (x86.test (un_a, un_a), rn, b));
     (rn, rp)#prop;
 rule fextrema_avx (op: mach.FOp2, mn: VInsn2) {pe: «2; Nat»} (k: Nat, a b: math.F pe):
     op k (a, b) when mach.has_vec 256 =>
@@ -972,7 +968,7 @@ rule vfcmp  (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, a b: «n;
 rule vfswap (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»):
     mach.pcmp (mach.lbits pe) (op k @pe) (a, b) when vfits (n, pe) => x86.fcmpp (b, a, c);
 rule vplogic (w n: Nat) (op: BOp2, insn: PInsn2) (k: Nat, a b: mach.Pred w n): mach.pmap (op k @2) (a, b) => insn (a, b);
-rule vpbits  (w n: Nat) (p: mach.Pred w n): mach.pbits p => x86.movmsk p;
+rule vpbits  (w n: Nat) (p: mach.Pred w n): mach.pbits p => zx (x86.movmsk p);
 rule vselect (n: Nat) {pe: «2; Nat»} (x y: «n; math.F pe», p: mach.Pred (mach.lbits pe) n):
     mach.pselect (p, x, y) when core.bit2.and 0 (vfits (n, pe), mach.has_vec 256) => x86.blendv (x, y, p);
 rule vselect_sse (n: Nat) {pe: «2; Nat»} (x y: «n; math.F pe», p: mach.Pred (mach.lbits pe) n):
@@ -1051,7 +1047,7 @@ rule kfcmp  (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, a b: «n;
 rule kfswap (n: Nat) (op: mach.FPred, c: I8) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»):
     mach.pcmp 1 (op k @pe) (a, b) when simd (n, pe) => x86.kcmp (b, a, c);
 rule kplogic (n: Nat) (op: BOp2, insn: KInsn2) (k: Nat, a b: K n): mach.pmap (op k @2) (a, b) => insn (a, b);
-rule kpbits   (n: Nat) (p: K n): mach.pbits p => x86.kmovr p;
+rule kpbits   (n: Nat) (p: K n): mach.pbits p => zx (x86.kmovr p);
 rule kpunbits (n: Nat) (x: Idx (mach.pbsize n)): mach.punbits 1 n x => x86.kmovk n x;
 rule kselect (n: Nat) {pe: «2; Nat»} (x y: «n; math.F pe», p: K n): mach.pselect (p, x, y) when simd (n, pe) => x86.blendm (p, x, y);
 rule kmask (n: Nat) (op: mach.FOp2, insn: VInsn2) {pe: «2; Nat»} (k: Nat, mask: «n; Bool», p: K n, c a b: «n; math.F pe»):
@@ -1090,7 +1086,7 @@ anx let masks = (kn 2, kn 4, kn 8, kn 16,
 ///
 /// #### Selects, Loads, and Stores
 ///
-rule fselect {pe: «2; Nat»} (x y: math.F pe, c: Bool):                           (x, y)#c            => x86.fsel (c, x, y);
+rule fselect {pe: «2; Nat»} (x y: math.F pe, c: Bool):                           (x, y)#c            => x86.fsel.ne (x86.test (c, c), x, y);
 rule fload           {pe: «2; Nat»} (m: mem.M 0, p: I64):                   mach.load (math.F pe) (m, p)   => x86.fload 1 pe (m, addr p);
 rule fstore          {pe: «2; Nat»} (m: mem.M 0, p: I64, x: math.F pe):     mach.store (m, p, x)           => x86.fstore (m, addr p, x);
 rule vfload  (n: Nat) {pe: «2; Nat»} (m: mem.M 0, p: I64):                   mach.load «n; math.F pe» (m, p) when simd (n, pe) => x86.fload n pe (m, addr p);
@@ -1157,7 +1153,6 @@ anx let flanes = (
 /// #### Integer Vectors
 ///
 /// A `vec.pzip` of a `core` operation over `n` lanes of `Idx s` maps onto an integer vector instruction where `ok (n, s)` holds: `isimd` for any lanes that fill a register, `no8` without bytes, and `mul` and `ext` for the instructions whose 64-bit form needs AVX-512.
-/// `facts.vops` must list exactly what these rules cover.
 /// `core.bit2.niff (a, b)` is `a ∧ ¬b`, so `pandn` takes its operands swapped; `mach.vshl` and its siblings shift by an immediate or by the count in an XMM register.
 ///
 let IInsn2  = mach.IInsn2 x86.ivec;
@@ -1174,8 +1169,6 @@ lam shv   (n s: Nat): Bool = core.bit2.and 0 (no8 (n, s), mach.has_vec ((512, 25
 lam sav   (n s: Nat): Bool = core.bit2.and 0 (no8 (n, s), mach.has_vec ((512, 256)#(core.ncmp.e (s, i32))));
 lam viarith (ok: IOk) = mach.viarith (x86.ivec, ok);
 lam viext   (ok: IOk) = mach.viext (x86.ivec, ok);
-let visat   = mach.visat (x86.ivec, sat);
-let vilogic = mach.vilogic (x86.ivec, isimd);
 rule viandn (n: Nat) {s: Nat} (m: Nat, mask: «n; Bool», a b: «n; Idx s»):
     vec.pzip (core.bit2.niff m @s) mask (a, b) when isimd (n, s) => x86.vandn (b, a);
 let MShift  = {n s: Nat} → [«n; Idx s», Idx s] → «n; Idx s»;
@@ -1183,9 +1176,9 @@ rule vish  (ok: IOk) (n: Nat) (op: MShift, insn: IShInsn) {s: Nat} (a: «n; Idx 
 rule vishx (ok: IOk) (n: Nat) (op: MShift, insn: IInsn2) {s: Nat} (a: «n; Idx s», c: Idx s): op (a, c) when ok (n, s) => insn (a, mach.view «n; Idx s» (x86.vmovd n (zx c)));
 lam viariths (n: Nat) = (
     viarith isimd n (core.wrap.add, x86.vadd), viarith isimd n (core.wrap.sub, x86.vsub), viarith mul n (core.wrap.mul, x86.vmul),
-    visat n (core.sat.add, core.sign.s, x86.vadds), visat n (core.sat.add, core.sign.u, x86.vaddus),
-    visat n (core.sat.sub, core.sign.s, x86.vsubs), visat n (core.sat.sub, core.sign.u, x86.vsubus),
-    vilogic n (core.bit2.and, x86.vand), vilogic n (core.bit2.or, x86.vor), vilogic n (core.bit2.xor, x86.vxor), viandn n,
+    viext sat n (core.sat.add core.sign.s, x86.vadds), viext sat n (core.sat.add core.sign.u, x86.vaddus),
+    viext sat n (core.sat.sub core.sign.s, x86.vsubs), viext sat n (core.sat.sub core.sign.u, x86.vsubus),
+    viarith isimd n (core.bit2.and, x86.vand), viarith isimd n (core.bit2.or, x86.vor), viarith isimd n (core.bit2.xor, x86.vxor), viandn n,
     viext ext n (core.extrema.smin, x86.vmins), viext ext n (core.extrema.umin, x86.vminu),
     viext ext n (core.extrema.smax, x86.vmaxs), viext ext n (core.extrema.umax, x86.vmaxu),
     vish no8 n (mach.vshl, x86.vshl), vish no8 n (mach.vshr, x86.vshr), vish mul n (mach.vsar, x86.vsar),
@@ -1292,14 +1285,40 @@ anx let ilanes = (
     ilanex (16, i32, 14_16, 3I8, 2I8), ilanex (16, i32, 15_16, 3I8, 3I8), ilane0 (8, i64, 0_8), ilane (8, i64, 1_8, 1I8), ilanex (8, i64, 2_8, 1I8, 0I8), ilanex (8, i64, 3_8, 1I8, 1I8),
     ilanex (8, i64, 4_8, 2I8, 0I8), ilanex (8, i64, 5_8, 2I8, 1I8), ilanex (8, i64, 6_8, 3I8, 0I8), ilanex (8, i64, 7_8, 3I8, 1I8));
 ///
-/// `vizext` zero-extends lanes.
-/// `vgather` gathers with AVX2 and `kgather` and `kscatter` with AVX-512; a gather keeps the lanes of a zero vector, so it depends on no earlier value.
+/// `vext` extends all lanes of a register, and `vlo*` and `vhi*` those of one half.
 ///
 lam widens_vec (n s d: Nat): Bool = core.bit2.and 0 (core.ncmp.l (x86.lbits s, x86.lbits d), core.bit2.and 0 (isimd (n, s), isimd (n, d)));
 lam vsib (n d s: Nat): Bool = core.bit2.and 0 (core.bit2.and 0 (core.ncmp.ge (x86.lbits d, 32), core.ncmp.ge (x86.lbits s, 32)), core.bit2.and 0 (isimd (n, d), isimd (n, s)));
 lam vsib256 (n d s: Nat): Bool = core.bit2.and 0 (vsib (n, d, s), core.bit2.and 0 (ivfits (n, d), ivfits (n, s)));
 lam vzero (n s: Nat): «n; Idx s» = mach.view «n; Idx s» (x86.fmov ‹core.nat.div (core.nat.mul (n, x86.lbits s), 32); 0.0:math.F32›);
-rule vizext (n: Nat) {s: Nat} {d: Nat} (m: Nat, mask: «n; Bool», x: «n; Idx s»): vec.pzip (core.conv.u m @s d) mask x when widens_vec (n, s, d) => x86.vmovzx d x;
+let VMovx = [m d: Nat] → {n s: Nat} → «n; Idx s» → «x86.ivec (m, d); Idx d»;
+let Conv  = Nat → {s: Nat} → [d: Nat] → Idx s → Idx d;
+rule vext (n: Nat) (op: Conv, insn: VMovx) {s: Nat} {d: Nat} (m: Nat, mask: «n; Bool», x: «n; Idx s»): vec.pzip (op m @s d) mask x when widens_vec (n, s, d) => insn (n, d) x;
+///
+/// The low lanes of a register are its lower half, and the upper half moves there first.
+///
+let VWiden = [m d: Nat] → {n s: Nat} → «n; Idx s» → «m; Idx d»;
+lam halves (b m n s d: Nat): Bool = core.bit2.and 0 (core.ncmp.e (core.nat.mul (n, x86.lbits s), b), core.bit2.and 0 (core.ncmp.e (core.nat.mul (m, x86.lbits d), b), core.bit2.and 0 (isimd (n, s), isimd (m, d))));
+rule vlo128 (m n: Nat) (op: VWiden, insn: VMovx) {s: Nat} {d: Nat} (x: «n; Idx s»): op (m, d) x when halves (128, m, n, s, d) => insn (m, d) x;
+rule vhi128 (m n: Nat) (op: VWiden, insn: VMovx) {s: Nat} {d: Nat} (x: «n; Idx s»):
+    op (m, d) x when halves (128, m, n, s, d) => insn (m, d) (mach.view «n; Idx s» (x86.pshufd (mach.view «4; math.F32» x, 238I8)));
+rule vlo (b m n: Nat) (op: VWiden, insn: VMovx) {s: Nat} {d: Nat} (x: «n; Idx s»): op (m, d) x when halves (b, m, n, s, d) => insn (m, d) (mach.view «m; Idx s» x);
+rule vhi (b m n: Nat) (op: VWiden, insn: VMovx) {s: Nat} {d: Nat} (x: «n; Idx s»): op (m, d) x when halves (b, m, n, s, d) => insn (m, d) (mach.view «m; Idx s» (x86.ihalf (x, 1I8)));
+lam vlos (op: VWiden, insn: VMovx) = (
+    vlo128 (8, 16) (op, insn), vlo128 (4, 8) (op, insn),
+    vlo (256, 16, 32) (op, insn), vlo (256, 8, 16) (op, insn), vlo (256, 4, 8) (op, insn),
+    vlo (512, 32, 64) (op, insn), vlo (512, 16, 32) (op, insn), vlo (512, 8, 16) (op, insn));
+lam vhis (op: VWiden, insn: VMovx) = (
+    vhi128 (8, 16) (op, insn), vhi128 (4, 8) (op, insn),
+    vhi (256, 16, 32) (op, insn), vhi (256, 8, 16) (op, insn), vhi (256, 4, 8) (op, insn),
+    vhi (512, 32, 64) (op, insn), vhi (512, 16, 32) (op, insn), vhi (512, 8, 16) (op, insn));
+lam vexts (op: Conv, insn: VMovx) = (vext 4 (op, insn), vext 8 (op, insn), vext 16 (op, insn), vext 32 (op, insn));
+anx let extensions = (
+    vexts (core.conv.u, x86.vmovzx), vlos (mach.vwiden.ul, x86.vmovzx), vhis (mach.vwiden.uh, x86.vmovzx),
+    vexts (core.conv.s, x86.vmovsx), vlos (mach.vwiden.sl, x86.vmovsx), vhis (mach.vwiden.sh, x86.vmovsx));
+///
+/// `vgather` gathers with AVX2 and `kgather` and `kscatter` with AVX-512; a gather keeps the lanes of a zero vector, so it depends on no earlier value.
+///
 rule vgather (n: Nat) {s: Nat} {d: Nat} (k: Nat, m: mem.M 0, b: I64, i: «n; Idx d», p: mach.Pred (x86.lbits s) n):
     mach.gather s k (m, b, i, p) when core.bit2.and 0 (vsib256 (n, d, s), mach.lit k) => x86.vgather s k (m, reg_imm b, i, p, vzero (n, s));
 rule kgather (n: Nat) {s: Nat} {d: Nat} (k: Nat, m: mem.M 0, b: I64, i: «n; Idx d», p: mach.Pred 1 n):
@@ -1307,7 +1326,6 @@ rule kgather (n: Nat) {s: Nat} {d: Nat} (k: Nat, m: mem.M 0, b: I64, i: «n; Idx
 rule kscatter (n: Nat) {s: Nat} {d: Nat} (k: Nat, m: mem.M 0, b: I64, i: «n; Idx d», p: mach.Pred 1 n, x: «n; Idx s»):
     mach.scatter k (m, b, i, p, x) when core.bit2.and 0 (vsib (n, d, s), mach.lit k) => x86.kscatter k (m, reg_imm b, i, p, x);
 anx let gathers = (
-    vizext 4, vizext 8, vizext 16, vizext 32,
     vgather 4, vgather 8, kgather 4, kgather 8, kgather 16, kscatter 4, kscatter 8, kscatter 16);
 ///
 /// `kmload`, `kmloadc`, and `kmstore` access consecutive lanes under a `k` mask, `kmloadc` keeping those of `c` elsewhere, and `vmload` and `vmstore` do so with AVX; their `i` variants are for integers, which the AVX ones view as floats of their width; `kiload`, `kiloadz`, and `kistore` are `kload`, `kloadz`, and `kstore` for integers.
@@ -1318,10 +1336,11 @@ rule kmloadc (n: Nat) {pe: «2; Nat»} (m: mem.M 0, a: I64, p: K n, c: «n; math
     let (mm, v) = mach.mload «n; math.F pe» (m, a, p); (mm, mach.pselect (p, c, v)) when simd (n, pe) => x86.kfload (m, addr a, p, c);
 rule kmstore (n: Nat) {pe: «2; Nat»} (m: mem.M 0, a: I64, p: K n, x: «n; math.F pe»):
     mach.mstore (m, a, p, x) when simd (n, pe) => x86.kfstore (m, addr a, p, x);
+lam vmask (n: Nat, pe: «2; Nat»): Bool = core.bit2.and 0 (vfits (n, pe), mach.has_vec 256);
 rule vmload (n: Nat) {pe: «2; Nat»} (m: mem.M 0, a: I64, p: mach.Pred (mach.lbits pe) n):
-    mach.mload «n; math.F pe» (m, a, p) when vfits (n, pe) => x86.fmaskload n pe (m, addr a, p);
+    mach.mload «n; math.F pe» (m, a, p) when vmask (n, pe) => x86.fmaskload n pe (m, addr a, p);
 rule vmstore (n: Nat) {pe: «2; Nat»} (m: mem.M 0, a: I64, p: mach.Pred (mach.lbits pe) n, x: «n; math.F pe»):
-    mach.mstore (m, a, p, x) when vfits (n, pe) => x86.fmaskstore n pe (m, addr a, p, x);
+    mach.mstore (m, a, p, x) when vmask (n, pe) => x86.fmaskstore n pe (m, addr a, p, x);
 rule kimload (n: Nat) {s: Nat} (m: mem.M 0, a: I64, p: K n):
     mach.mload «n; Idx s» (m, a, p) when isimd (n, s) => x86.kvloadz n s (m, addr a, p);
 rule kimloadc (n: Nat) {s: Nat} (m: mem.M 0, a: I64, p: K n, c: «n; Idx s»):
@@ -1329,9 +1348,9 @@ rule kimloadc (n: Nat) {s: Nat} (m: mem.M 0, a: I64, p: K n, c: «n; Idx s»):
 rule kimstore (n: Nat) {s: Nat} (m: mem.M 0, a: I64, p: K n, x: «n; Idx s»):
     mach.mstore (m, a, p, x) when isimd (n, s) => x86.kvstore (m, addr a, p, x);
 rule vimload (n: Nat) (s: Nat, pe: «2; Nat») (m: mem.M 0, a: I64, p: mach.Pred (mach.lbits pe) n):
-    mach.mload «n; Idx s» (m, a, p) when core.bit2.and 0 (isimd (n, s), vfits (n, pe)) => let (m, v) = x86.fmaskload n pe (m, addr a, p); (m, mach.view «n; Idx s» v);
+    mach.mload «n; Idx s» (m, a, p) when core.bit2.and 0 (isimd (n, s), vmask (n, pe)) => let (m, v) = x86.fmaskload n pe (m, addr a, p); (m, mach.view «n; Idx s» v);
 rule vimstore (n: Nat) (s: Nat, pe: «2; Nat») (m: mem.M 0, a: I64, p: mach.Pred (mach.lbits pe) n, x: «n; Idx s»):
-    mach.mstore (m, a, p, x) when core.bit2.and 0 (isimd (n, s), vfits (n, pe)) => x86.fmaskstore n pe (m, addr a, p, mach.view «n; math.F pe» x);
+    mach.mstore (m, a, p, x) when core.bit2.and 0 (isimd (n, s), vmask (n, pe)) => x86.fmaskstore n pe (m, addr a, p, mach.view «n; math.F pe» x);
 rule kiload (n: Nat) {s: Nat} (m: mem.M 0, a: I64, p: K n, c: «n; Idx s»):
     let (mm, v) = mach.load «n; Idx s» (m, a); (mm, mach.pselect (p, c, v)) when isimd (n, s) => x86.kvload (m, addr a, p, c);
 rule kiloadz (n: Nat) {s: Nat} (m: mem.M 0, a: I64, p: K n):
@@ -1427,7 +1446,7 @@ rule u2f64 {pe: «2; Nat»} (x: I64): math.conv.u2f pe x =>
     let neg  = x86.test (x, x);
     let half = x86.or (x86.shr (x, 1I64), x86.and (x, 1I64));
     let f    = mach.view T (x86.i2f i64 pe (x86.cmovcc.s (neg, x, half)));
-    mach.view T (x86.fsel @pe (x86.cc.s neg, f, mach.view T (x86.fadd @1 @pe (f, f))));
+    mach.view T (x86.fsel.s @pe (neg, f, mach.view T (x86.fadd @1 @pe (f, f))));
 rule f2u64 (pe: «2; Nat», two63: math.F pe) (x: math.F pe): math.conv.f2u i64 x =>
     let c  = x86.fmov two63;
     let lo = mach.view I64 (x86.f2i pe i64 x);
@@ -1521,6 +1540,13 @@ anx let arithmetic = (
     shift (core.shr.l, x86.shr),
     shift (core.shr.a, x86.sar),
     upow2);
+///
+/// A 32-bit instruction clears the upper half of its register.
+///
+anx let arithmetic_zx = (
+    alu_zx x86.gpr   (core.wrap.add, x86.add),  alu_zx x86.gpr (core.wrap.sub, x86.sub), alu_zx x86.gpr16 (core.wrap.mul, x86.imul),
+    alu_zx x86.logic (core.bit2.and, x86.and),  alu_zx x86.logic (core.bit2.or, x86.or), alu_zx x86.logic (core.bit2.xor, x86.xor),
+    alu_zx x86.gpr   (core.wrap.shl, x86.shl),  shift_zx (core.shr.l, x86.shr),          shift_zx (core.shr.a, x86.sar));
 ///
 /// A closed rule is an annex of its own, so the address forms follow `arithmetic` to lose a tie against its `add`.
 ///

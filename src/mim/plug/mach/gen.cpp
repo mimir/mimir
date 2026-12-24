@@ -23,6 +23,7 @@
 #include <mim/plug/core/core.h>
 #include <mim/plug/math/math.h>
 #include <mim/plug/refly/refly.h>
+#include <mim/plug/vec/vec.h>
 
 #include "mim/plug/mach/mach.h"
 #include "mim/plug/mach/target.h"
@@ -110,6 +111,17 @@ struct RefInfo {
     Ref kind;
 };
 
+/// The least Target::vec_bits at which the guard @p g holds for any operands, if any.
+std::optional<u64> holds_from(const Def* g) {
+    if (g == g->world().lit_tt()) return 0;
+    if (auto conj = Axm::isa(core::bit2::and_, g)) {
+        auto [a, b] = conj->args<2>([](const Def* op) { return holds_from(op); });
+        return a && b ? std::optional(std::max(*a, *b)) : std::nullopt;
+    }
+    auto has = Axm::isa<has_vec>(g);
+    return has ? Lit::isa<u64>(has->arg()) : std::nullopt;
+}
+
 /// The shape of an lhs that a matcher records; covers are in walk order until `Code::match` puts them into preorder.
 struct Shape {
     fe::Vector<u32> covers;
@@ -151,6 +163,9 @@ public:
     /// Puts the rewrites with the same root next to each other, in their order.
     void sort() { std::ranges::stable_sort(rewrites_, {}, &Rewrite::root); }
     void dump(std::ostream& os) const;
+
+    /// The operations on vectors that the rules cover on a Target whose Target::vec_bits is at most @p max.
+    std::vector<VOp> vops(u64 max) const;
 
 private:
     /// What an operand of @p type is: an address form, `Scaled` for `[I64, I2]`, `FReg`, else `Reg`.
@@ -217,8 +232,20 @@ private:
         fe::Vector<u32> checks; ///< The guard atoms of the backend, which isel evaluates.
     };
 
+    /// A rule for an operation on a vector of any operands.
+    struct Cover {
+        flags_t op;
+        bool is_float;
+        u8 flags;  ///< Bit `b` if it takes the operation with the Bool argument `b`, such as the sign of a `core.sat`.
+        u64 bits;  ///< The bits of a lane.
+        u64 width; ///< The bits of the vector.
+        u64 vec_bits; ///< The least Target::vec_bits.
+    };
+
     void family(Lam*);
     void add(const Rule*, const Var* param = nullptr);
+    void cover(const Rule*);
+    bool covers(flags_t op, u64 bits, u64 vec_bits) const;
     fe::Vector<Meta> metas(const Rule*);
     bool pooled(const Def* def, const Def* meta, bool& any, DefSet& done) const;
     void guard(const Def*, fe::Span<Meta>);
@@ -266,6 +293,7 @@ private:
     std::vector<Node> nodes_; // fe::Vector caps alignment at 8, which a u128 exceeds on wasm32
     fe::Vector<std::string> comments_;
     std::vector<Rewrite> rewrites_;
+    std::vector<Cover> covers_;
     fe::Vector<Conv> convs_;
     ankerl::unordered_dense::set<flags_t> commutes_;
     friend class Code;
@@ -460,7 +488,81 @@ void Table::add(const Rule* rule, const Var* param) {
                                    .checks = {}});
     for (auto c : checks_)
         rewrites_.back().checks.emplace_back(node(c));
+    cover(rule);
     var_ = nullptr;
+}
+
+/// Records the current @p rule if it takes any operands of an operation that Target::has_vop is asked for.
+void Table::cover(const Rule* rule) {
+    auto app  = rule->lhs()->isa<App>();
+    auto from = holds_from(rule->guard());
+    if (!app || !from) return;
+
+    auto op    = std::get<0>(Axm::get(app));
+    auto args  = app->arg()->projs();
+    auto type  = Gen::value(app->type());
+    auto flags = u8(0b11);
+    if (auto zip = Axm::isa<vec::pzip>(app)) {
+        args = zip->arg()->projs(vec::num_vecs(zip));
+        op   = std::get<0>(Axm::get(vec::fn(zip)));
+        for (auto f = vec::fn(zip)->isa<App>(); f; f = f->callee()->isa<App>()) {
+            if (f->callee_type()->isa_mut()) continue; // the type tells the argument
+            if (auto b = Lit::isa<bool>(f->arg()))
+                flags = u8(1) << *b;
+            else if (!meta_ids_.contains(f->arg()))
+                return;
+        }
+    } else if (Axm::isa<mstore>(app)) {
+        type = args.back()->type();
+    } else if (Axm::isa<vwiden>(app)) {
+        args = DefVec{app->arg()};
+    } else if (!Axm::isa<mload>(app) && !Axm::isa<vshl>(app) && !Axm::isa<vshr>(app) && !Axm::isa<vsar>(app)) {
+        return;
+    }
+    if (!op || num_lanes(type) == 1 || !(is_flanes(type) || is_ilanes(type))) return;
+    for (auto arg : args) {
+        if (!meta_ids_.contains(arg)) return;
+        // Such a predicate only exists for Target::mask_preds.
+        if (is_mask_pred(arg->type())) from = 512;
+    }
+    covers_.emplace_back(Cover{op->flags(), is_flanes(type), flags, lane_bits(type), vec_width(type), *from});
+}
+
+/// Do the rules cover @p op on lanes of @p bits bits in each register of a Target with @p vec_bits?
+bool Table::covers(flags_t op, u64 bits, u64 vec_bits) const {
+    // A conversion only widens a whole vector.
+    auto least = Annex::flags2base(op) == Annex::base<core::conv>() ? 256 : 128;
+    for (bool is_float : {false, true}) {
+        auto of_kind = [&](const Cover& c) { return c.op == op && c.is_float == is_float; };
+        if (std::ranges::none_of(covers_, of_kind) || (is_float && bits < 32)) continue;
+        for (u64 width = least; width <= vec_bits; width *= 2) {
+            if (!is_float && width == 2 * bits) continue; // no is_ilanes()
+            auto flags = u8(0);
+            for (const auto& c : covers_ | std::views::filter(of_kind))
+                if (c.bits == bits && c.width == width && c.vec_bits <= vec_bits) flags |= c.flags;
+            if (flags != 0b11) return false;
+        }
+    }
+    return true;
+}
+
+std::vector<VOp> Table::vops(u64 max) const {
+    auto res = std::vector<VOp>();
+    for (const auto& c : covers_) {
+        if (std::ranges::contains(res, c.op, &VOp::op)) continue;
+        auto first = res.size();
+        for (u64 bits = 8; bits <= 64; bits *= 2) {
+            if (std::ranges::none_of(covers_, [&](const Cover& d) { return d.op == c.op && d.bits == bits; })) continue;
+            auto least = 2 * max;
+            while (least > 128 && covers(c.op, bits, least / 2))
+                least /= 2;
+            if (least > max) continue;
+            auto row = std::find_if(res.begin() + first, res.end(), [&](const VOp& v) { return v.vec_bits == least; });
+            if (row == res.end()) row = res.insert(row, VOp{c.op, 0, u16(least)});
+            row->lanes |= u8(1) << column(Format{}, bits);
+        }
+    }
+    return res;
 }
 
 /// Marks a meta variable that @p rhs uses only once, as an operand of `imm_ops`, as if under its marker.
@@ -1404,18 +1506,6 @@ FactTables read_facts(Gen& gen) {
         if (k >= 64) t->blame("{}: no scale {} below 64 in `{}`", gen.isel(), k, t).bail();
         res.caps.scales |= u64(1) << k;
     }
-    for (auto t = table(Annex::flags2sub(mach::facts::vops)); auto entry : t->projs()) {
-        auto axm = entry->num_projs() == 3 ? entry->proj(3, 0)->isa<Axm>() : nullptr;
-        if (!axm) t->blame("{}: `{}` is no `(op, bits, b)` in `{}`", gen.isel(), entry, t).bail();
-        auto lanes = u8(0);
-        for (auto b : entry->proj(3, 1)->projs()) {
-            auto bits = nat(b, t);
-            if (bits < 8 || bits > 64 || !std::has_single_bit(bits))
-                t->blame("{}: no lanes of {} bits in `{}`", gen.isel(), bits, t).bail();
-            lanes |= u8(1) << column(Format{}, bits);
-        }
-        res.vops.emplace_back(VOp{axm->flags(), lanes, u16(nat(entry->proj(3, 2), t))});
-    }
     auto boolean = [&](auto f) {
         auto t = table(Annex::flags2sub(f));
         auto b = Lit::isa<bool>(t);
@@ -1951,14 +2041,10 @@ void mim_mach_gen(Gen& gen) {
         for (const auto& [arch, _] : table->archs)
             if (!std::ranges::contains(gen.catalog().archs, std::string_view(arch)))
                 table->entry->blame("{}: `{}` is no µarch of the catalog", gen.isel(), arch).bail();
-    if (auto name = arg_value(gen.args(), "facts")) {
-        auto out = Out(std::string(*name));
-        write_facts(*out.os(), gen, facts);
-    }
-    gen.facts_   = std::move(facts.facts);
-    gen.opcodes_ = std::move(facts.opcodes);
-    gen.copies_  = std::move(facts.copies);
-    gen.imm_ops_ = std::move(facts.imm_ops);
+    gen.facts_   = facts.facts;
+    gen.opcodes_ = facts.opcodes;
+    gen.copies_  = facts.copies;
+    gen.imm_ops_ = facts.imm_ops;
 
     auto& w    = gen.world();
     auto table = Table(gen);
@@ -1967,6 +2053,13 @@ void mim_mach_gen(Gen& gen) {
     for (auto f : flags)
         table.collect(w.annex(f));
     table.sort();
+
+    if (auto name = arg_value(gen.args(), "facts")) {
+        auto max   = std::ranges::max(gen.archs() | std::views::transform([&](auto a) { return facts.vec_bits[a]; }));
+        facts.vops = table.vops(max);
+        auto out   = Out(std::string(*name));
+        write_facts(*out.os(), gen, facts);
+    }
 
     auto out = Out(std::string(arg_value(gen.args(), "o", "output").value_or("-")));
     table.dump(*out.os());

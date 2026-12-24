@@ -39,6 +39,8 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ### Condition codes
 
+- `mach.vwiden` is `uxtl`/`uxtl2` or `sxtl`/`sxtl2`, i.e. `arm.vushll`/`vsshll` by 0.
+- `arm.tst` sets `NZCV` from `a & b` (`itest`, `itest_imm`), and an instruction on `w` registers yields a `Zx` at 32 bits (`alu_zx`, `shift_zx`, `madd_zx`); a fused form needs such a rule as well, or it loses to its parts.
 - `arm.cmp` sets `NZCV` (a `mach.Flags`) from `a - b`; `arm.cc.<c>: mach.Flags → Bool` tests it and is `b<c>` as a branch condition and `cset` as a value.
 - `arm.csel.<c> (flags, x, y)` yields `x` if `<c>` holds, else `y`, i.e. `(y, x)#cond`, as `csel Rd, Rn, Rm` does.
 - `arm.cc` and `arm.csel` are families in hardware encoding order (`eq ne cs cc mi pl vs vc hi ls ge lt gt le al nv`), so a condition is a subtag rather than an operand.
@@ -75,7 +77,7 @@ Everything stays in MimIR, libFirm style: no separate machine IR.
 
 ### Shared with x86
 
-- The plugin `mach` holds `Flags`, `Spill`, `in`, `slot`, `spill`, `reload`, the float format checks `fpe`/`fok`, the float rule types, `lbits`/`fills`, and the families `farith`/`vfarith`/`funary`/`vfunary`/`ffma`/`vffma` and `viarith`/`visat`/`vilogic`/`viext`, the guards `lit` and `contracts`, the isel guard `lit`, and the phases `spilling`, `constrain`, `color`, and `live`, which take the target from the `Driver`; `arm.mim` only adds its registers, instructions, and condition codes.
+- The plugin `mach` holds `Flags`, `Spill`, `in`, `slot`, `spill`, `reload`, the float format checks `fpe`/`fok`, the float rule types, `lbits`/`fills`, and the families `farith`/`vfarith`/`funary`/`vfunary`/`ffma`/`vffma` and `viarith`/`viext`, the guards `lit` and `contracts`, the isel guard `lit`, and the phases `spilling`, `constrain`, `color`, and `live`, which take the target from the `Driver`; `arm.mim` only adds its registers, instructions, and condition codes.
 - `mach::Target` (`include/mim/plug/mach/target.h`) holds the register classes, the register file and ABI per class, and `constraint`, and implements what `mach` determines, so `arm::Target` (`include/mim/plug/arm/target.h`) is just the register file, ABI, and memory instructions; `Plugin::target` creates it, and the Driver owns it.
 - `mach.legalize` and `mach.schedule` are `mach` phases; `mach.schedule` takes the target from the `Driver` via `mach::hook`.
 - The plugin `mach` (`src/mim/plug/mach/`) holds the phases parametrized by a Target: `mach::ISel` (PBQP over a generated `rules::Table`), `mach::RegAlloc` (spilling, constrain, and PBQP coloring with its checker, per function), `mach::Spilling`, `mach::Constrain`, `mach::Live`, and `mach::Emitter` (blocks, jumps, calls, returns, parallel copies, `mach.slot`/`spill`/`reload` via hooks, frame bookkeeping), plus `mach::Liveness`, `AsmEmit`, and `mach::Gen`, the rule generator behind `arm_isel.gen`.
@@ -142,12 +144,12 @@ Known gaps and bugs, as of 2026-12-19:
   macOS CI runs the native legs on Apple silicon, so a test that hits the gap fails there only; the run legs follow FileCheck, so a failing check hides them.
 - A `csel` with both operands literal uses both scratch registers.
 - A conversion or bitcast only has rules between the register sizes `i1`, `i8`, `i16`, `i32`, `i64`.
-- Only a load, `arm.zero`, and `trunc1` yield a `Zx`; a `cset` writes `0`/`1` to a whole `w` register but still gets a `ubfx` before a widening.
+- A load, `arm.zero`, `trunc1`, and 32-bit arithmetic yield a `Zx`; a `cset` writes `0`/`1` to a whole `w` register but still gets a `ubfx` before a widening.
 - `lit/arm/` checks assembly with FileCheck; the shared allowlist's `%if native` runs need an AArch64 host or the opt-in `--param qemu=arm` (`scripts/mach_ksweep.sh --qemu`), which links them against the freestanding `lit/qemu_rt.c` and runs them under `qemu-aarch64`, without the legs that need libm.
   On 2026-12-01, all of lit passed that way, and every such program at `k = 4` and `k = 3`; at `k = 2`, three stop with "needs more than 2 registers", since a literal now occupies a register of its own; the same holds after address modes and logical immediates.
 - `arm.mov` is priced as one `movz`, whatever its literal needs; only a literal that no immediate takes needs more, so no cover competes with it.
 - `mach.schedule` rematerializes a `mov` before each use more than `Target::remat_reuse` instructions after the last one, so a literal beyond 16 bits that two distant instructions read takes two `movz`/`movk` pairs.
-- No `tst`, `bic`, `orn` with an immediate, or shifted register operands (`add x, y, z, lsl #2`).
+- No `tbz`/`tbnz`, `bic` or `orn` with an immediate, or shifted register operands (`add x, y, z, lsl #2`).
 
 ## Next Steps
 

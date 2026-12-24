@@ -279,7 +279,7 @@ const Def* LowerToMem::rewrite_imm_App(const App* app) {
     if (Axm::isa<tensor::set>(app)) return lower_set(app);
     if (Axm::isa<tensor::scalar>(app)) {
         auto T = rewrite(app->arg()->type());
-        return buffer::op_init(w.lit_nat_0(), w.tuple(), T, fresh_mem(), rewrite(app->arg()))->proj(2, 1);
+        return w.call<buffer::init>(Defs{w.lit_nat_0(), w.tuple(), T}, fresh_mem(), rewrite(app->arg()))->proj(2, 1);
     }
     if (Axm::isa<tensor::item>(app)) return buffer::op_read(bot_mem(), rewrite(app->arg()), w.tuple())->proj(2, 1);
     if (Axm::isa<tensor::splat>(app)) return lower_splat(app);
@@ -305,7 +305,7 @@ const Def* LowerToMem::rewrite_imm_App(const App* app) {
 
 const Def* LowerToMem::splat_buffer(const Def* type, const Def* value) {
     auto [r, s, T] = Axm::isa<buffer::Buf>(buf_of(type))->args<3>();
-    return buffer::op_lit(r, s, T, fresh_mem(), value)->proj(2, 1);
+    return new_world().call<buffer::lit>(Defs{r, s, T}, fresh_mem(), value)->proj(2, 1);
 }
 
 const Def* LowerToMem::lower_from_array(const App* app) {
@@ -313,7 +313,7 @@ const Def* LowerToMem::lower_from_array(const App* app) {
     if (auto value = splat_scalar(app->arg()); value && value->type() == T)
         return splat_buffer(app->type(), rewrite(value));
     auto [br, bs, bT] = Axm::isa<buffer::Buf>(buf_of(app->type()))->args<3>();
-    return buffer::op_init(br, bs, bT, fresh_mem(), rewrite(app->arg()))->proj(2, 1);
+    return new_world().call<buffer::init>(Defs{br, bs, bT}, fresh_mem(), rewrite(app->arg()))->proj(2, 1);
 }
 
 const Def* LowerToMem::lower_get(const App* app) {

@@ -60,19 +60,28 @@ class BranchLanes : public vecp::BranchLanes {
 public:
     using vecp::BranchLanes::BranchLanes;
 
+    /// For an Emitter without LLVM vectors unless @p simd.
+    BranchLanes(World& world, bool simd)
+        : vecp::BranchLanes(world, "branch_lanes")
+        , simd_(simd)
+        , forced_(true) {}
+
 private:
     void start() final {
         // A native backend, which wins over this one, does so itself.
-        if (driver().isa_target()) return;
+        if (!forced_ && driver().isa_target()) return;
         auto is_zip = [](const Def* def) { return bool(Axm::isa<vecp::pmzip>(def)); };
         if (mentions(old_world().externals().muts(), is_zip)) vecp::BranchLanes::start();
     }
 
     const Def* rewrite_imm_App(const App* app) final {
         if (auto zip = Axm::isa<vecp::pmzip>(app); zip && liftable())
-            if (auto z = vecp::PMZip(zip); z.n && !is_gather_scatter(z) && !z.is_known()) return branch(z);
+            if (auto z = vecp::PMZip(zip); z.n && !(simd_ && is_gather_scatter(z)) && !z.is_known()) return branch(z);
         return vecp::BranchLanes::rewrite_imm_App(app);
     }
+
+    bool simd_   = true;
+    bool forced_ = false;
 };
 
 /// Does a memory operation below @p def take a ⊥ memory but nothing else that is bound?
@@ -90,7 +99,10 @@ static bool lost_mem(const Def* def, u32 old, DefSet& seen) {
 /// Closes each function that captures nothing but memory, which LLVM does not pass anyway.
 class Legalize : public core::phase::GuardDiv {
 public:
-    using GuardDiv::GuardDiv;
+    /// For an Emitter without LLVM vectors unless @p simd.
+    Legalize(World& world, bool simd = true)
+        : GuardDiv(world)
+        , simd_(simd) {}
 
 private:
     /// The closed version of the old_world() function @p lam, or `nullptr` if it captures more than memory.
@@ -124,7 +136,7 @@ private:
 
     const Def* rewrite_imm_App(const App* app) final {
         auto& w   = old_world();
-        auto simd = [](const Def* def) { return is_simd(def->type()).has_value(); };
+        auto simd = [this](const Def* def) { return simd_ && is_simd(def->type()); };
         if (auto zip = Axm::isa<vecp::pzip>(app)) {
             auto f    = vecp::fn(zip);
             auto vecs = zip->arg()->projs(vecp::num_vecs(zip));
@@ -140,7 +152,7 @@ private:
                 return rewrite(w.call<vecp::pmzip>(z.f, w.pack(u64(*z.n), w.lit_tt()), z.mem, Defs{z.vecs[0], b}));
             }
             if (auto res = vecp::unroll(z)) return rewrite(res);
-            if (is_gather_scatter(z)) {
+            if (simd_ && is_gather_scatter(z)) {
                 // The Emitter needs the first pointer on its own.
                 if (Axm::isa<vecp::pzip>(z.vecs[0]))
                     if (auto ps = vecp::contiguous(z.vecs[0], u64(*z.n)); !ps.empty()) {
@@ -158,6 +170,8 @@ private:
         }
         return GuardDiv::rewrite_imm_App(app);
     }
+
+    bool simd_;
 };
 
 /// Pipeline phase for `ll.emit`.
@@ -664,10 +678,10 @@ void Emitter::emit_call(BB& bb, std::string_view label, const Def* callee, const
     auto ret_lam = ret->expect_mut<Lam>("a return continuation");
     if (!is_fun(ret_lam)) {
         if (!name.empty()) {
-            // Several results of one type return as a vector, but the parameters of a block are a struct.
+            // Several results of one type return as a vector or an array, but the parameters of a block are a struct.
             if (auto t_var = convert(ret_lam->var()->type()); t_var != t_ret) {
-                auto [n, elem] = *vectorize(mem::strip_mem_ty(ret_lam->type()->dom()));
-                name           = relane(bb.tail(), name, u64(n), convert(elem), t_ret, name, t_var);
+                auto arr = mem::strip_mem_ty(ret_lam->type()->dom())->as<Arr>();
+                name = relane(bb.tail(), name, Lit::as<u64>(arr->arity()), convert(arr->elem()), t_ret, name, t_var);
             }
             emit_phi(ret_lam, ret_lam->var(), name, label);
         }
@@ -1475,6 +1489,10 @@ extern "C" {
 MIM_EXPORT void mim_ll_convert(Emitter& e, const Def* type, bool simd, std::string& res) {
     res = e.convert_impl(type, simd);
 }
+MIM_EXPORT void mim_ll_legalize(World& world, bool simd) {
+    BranchLanes(world, simd).run();
+    Legalize(world, simd).run();
+}
 MIM_EXPORT void mim_ll_finalize(Emitter& e) { e.finalize_impl(); }
 MIM_EXPORT void mim_ll_emit_epilogue(Emitter& e, Lam* lam) { e.emit_epilogue_impl(lam); }
 MIM_EXPORT void mim_ll_emit_bb(Emitter& e, BB& bb, const Def* def, std::string& res) { res = e.emit_bb_impl(bb, def); }
@@ -1502,10 +1520,8 @@ static constexpr PluginArg known_args[] = {
 // MIM_PLUGIN_SYM stringifies its argument, so these names must stay unqualified.
 using namespace mim::plug::ll;
 static const PluginSym known_syms[] = {
-    MIM_PLUGIN_SYM(mim_ll_convert),
-    MIM_PLUGIN_SYM(mim_ll_finalize),
-    MIM_PLUGIN_SYM(mim_ll_emit_epilogue),
-    MIM_PLUGIN_SYM(mim_ll_emit_bb),
+    MIM_PLUGIN_SYM(mim_ll_convert),       MIM_PLUGIN_SYM(mim_ll_legalize), MIM_PLUGIN_SYM(mim_ll_finalize),
+    MIM_PLUGIN_SYM(mim_ll_emit_epilogue), MIM_PLUGIN_SYM(mim_ll_emit_bb),
 };
 
 MIM_PLUGIN_ENTRY(ll) {

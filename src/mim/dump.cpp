@@ -1024,15 +1024,21 @@ private:
     void dump_muts(fe::View<Def*> muts, const Def* tail = nullptr) {
         if (muts.empty() && !tail) return;
         auto todo = fe::Vector<Def*>();
-        for (auto mut : muts)
+        for (auto mut : muts) {
+            note_tail(mut, nullptr);
             post_order(mut, todo);
+        }
         for (auto [lam, match] : arm_of_)
             if (match && is_spellable(lam)) ctx_.arms.emplace(lam);
+        for (auto [def, outer] : tail_of_)
+            if (auto lam = def->as_mut<Lam>(); outer && lam->is_closed() && lam->is_set() && !lam->is_external()
+                                               && is_spellable(outer) && !ctx_.arms.contains(outer))
+                folded_.emplace(lam);
 
         // Nest::Node::topo_ breaks ties by gid, which a re-read dump need not reproduce.
         auto roots = fe::Vector<Def*>();
         for (auto mut : todo) {
-            if (!mut->is_closed() || ctx_.arms.contains(mut)) continue;
+            if (!mut->is_closed() || ctx_.arms.contains(mut) || folded_.contains(mut)) continue;
             if (is_imported(mut))
                 done_.emplace(mut);
             else
@@ -1062,8 +1068,10 @@ private:
 
         auto muts = fe::Vector<Def*>();
         auto seen = DefSet();
+        auto lam  = mut->isa_mut<Lam>();
         printed_deps(mut, [&](const Def* op) {
             note_use(op, nullptr);
+            note_tail(op, lam && op == lam->body() ? lam : nullptr);
             local_muts(op, seen, muts);
         });
         for (auto local_mut : muts)
@@ -1080,6 +1088,7 @@ private:
             // An arm twice in the same `match` cannot be spelled out at both places.
             auto arm = match && std::ranges::count(match->arms(), op) == 1;
             note_use(op, arm ? match : nullptr);
+            note_tail(op, nullptr);
             local_muts(op, seen, muts);
         });
     }
@@ -1088,6 +1097,23 @@ private:
     void note_use(const Def* op, const Match* match) {
         if (!op || !op->isa_mut<Lam>()) return;
         if (auto [i, ins] = arm_of_.emplace(op, match); !ins && !match) i->second = nullptr;
+    }
+
+    /// Records that @p op is the body of @p outer or, if `nullptr`, used otherwise.
+    void note_tail(const Def* op, Lam* outer) {
+        if (!op || !op->isa_mut<Lam>()) return;
+        if (auto [i, ins] = tail_of_.emplace(op, outer); !ins) i->second = nullptr;
+    }
+
+    /// The curry_chain() up to a closed Lam that is used elsewhere, too, and hence needs a declaration.
+    fe::Vector<Lam*> chain_of(Lam* lam) const {
+        auto chain = curry_chain(lam);
+        for (size_t i = 1; i != chain.size(); ++i)
+            if (chain[i]->is_closed() && !folded_.contains(chain[i])) {
+                chain.resize(i);
+                break;
+            }
+        return chain;
     }
 
     /// The Def%s the dump prints @p def with: a type nobody prints must not drag in a `let` that nothing refers to.
@@ -1177,19 +1203,19 @@ private:
 
         auto group = fe::Vector<Def*>();
         for (auto member : node->scc())
-            if (auto m = member->mut(); m == mut || !done_.contains(m)) group.emplace_back(m);
+            if (auto m = member->mut(); m == mut || !(done_.contains(m) || folded_.contains(m))) group.emplace_back(m);
         if (group.size() < 2 || !std::ranges::all_of(group, [this](Def* m) { return groupable(m); })) return {mut};
         return group;
     }
 
     bool groupable(Def* mut) const {
         if (!isa_decl(mut) || ctx_.arms.contains(mut) || !mut->is_set()) return false;
-        if (auto lam = mut->isa_mut<Lam>()) return curry_chain(lam).back()->is_set();
+        if (auto lam = mut->isa_mut<Lam>()) return chain_of(lam).back()->is_set();
         return true;
     }
 
     void schedule_body(Def* mut) {
-        auto chain = mut->isa_mut<Lam>() ? curry_chain(mut->as_mut<Lam>()) : fe::Vector<Lam*>();
+        auto chain = mut->isa_mut<Lam>() ? chain_of(mut->as_mut<Lam>()) : fe::Vector<Lam*>();
 
         if (chain.empty()) {
             for (auto op : mut->deps())
@@ -1405,7 +1431,7 @@ private:
     }
 
     void emit_lam(Lam* lam) {
-        auto chain = curry_chain(lam);
+        auto chain = chain_of(lam);
         auto last  = chain.back();
         auto fun   = isa_fun(&ctx_, last) && !shadows_ret(last);
         auto con   = Lam::isa_cn(last) && !fun;
@@ -1520,6 +1546,8 @@ private:
     /// A `match` a Lam is an arm of, or `nullptr` if it is used otherwise and hence needs a declaration.
     /// Re-reading spells out an arm per `match` anyway, so one shared by several is spelled out in each.
     DefMap<const Match*> arm_of_;
+    DefMap<Lam*> tail_of_; ///< The Lam a Lam is the body of, or `nullptr` if it is used otherwise.
+    DefSet folded_;        ///< The closed Lam%s that only print as part of their curry_chain().
 };
 
 } // namespace

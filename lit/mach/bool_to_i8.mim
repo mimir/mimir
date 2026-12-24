@@ -1,0 +1,13 @@
+// RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s --check-prefix=X86
+// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s --check-prefix=ARM
+
+plugin core;
+
+// The normalized conversion has no mode for a rule to match.
+extern fun less (x y: I32): I8 = return (core.wrap.add 0 (core.conv.u 0 i8 (core.icmp.sl (x, y)), 3I8));
+// X86-LABEL: less:
+// X86:       setl %al
+// X86-NEXT:  addl $3, %eax
+// ARM-LABEL: less:
+// ARM:       cset w0, lt
+// ARM:       add w0, w0, #3

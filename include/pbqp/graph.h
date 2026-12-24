@@ -113,14 +113,6 @@ public:
         return *this;
     }
 
-    constexpr void copy_from(BasicMatrix<const Cost> src) const requires(!std::is_const_v<T>) {
-        assert(rows_ == src.rows() && cols_ == src.cols());
-        assert((size() <= 1 || data_ != src.data() || row_major() == src.row_major()) && "copy_from: src aliases this");
-        for (size_t r = 0; r < rows_; ++r)
-            for (size_t c = 0; c < cols_; ++c)
-                (*this)[r, c] = src[r, c];
-    }
-
 private:
     constexpr BasicMatrix(T* data, size_t rows, size_t cols, bool row_major)
         : data_(data)
@@ -222,7 +214,6 @@ public:
     /// Sums saturate and Cost::inf absorbs.
     EdgeId add_edge_costs(NodeId m, NodeId n, MatrixView costs);
 
-    void set_edge_costs(EdgeId e, MatrixView costs); ///< Replace a cost matrix, src options as rows.
     /// The costs of `n` to modify, valid until the next add; a matrix may be shared, so there is no such view of it.
     [[nodiscard]] fe::Span<Cost> node_costs(NodeId n) {
         assert((n < num_nodes()) && "node: unknown node");
@@ -250,7 +241,6 @@ public:
 
     [[nodiscard]] size_t num_options(NodeId n) const { return node_costs(n).size(); }
 
-    [[nodiscard]] fe::View<EdgeId> incident_edges(NodeId n) const { return checked_node(n).edges; }
     [[nodiscard]] Ends edge(EdgeId e) const {
         const Edge& edge = checked_edge(e);
         return {.src = edge.src, .dst = edge.dst};

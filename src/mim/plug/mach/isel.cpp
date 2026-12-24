@@ -196,6 +196,8 @@ ISel::append(const rules::Rewrite& r, const Def* root, u32 swap, std::optional<u
 const Def* ISel::build(const Alt& alt) {
     const auto& r = *alt.rule;
     auto holes    = DefVec(r.num_metas, [&](size_t i) {
+        // Normalizing the pattern may drop a parameter, such as the mode of a widening `core.conv.u`.
+        if (!alt.metas[i]) return (const Def*)nullptr;
         auto w = want_of(r, i);
         return rules::is_param(w) ? rewrite(alt.metas[i]) : hole(alt.metas[i], resolve(alt.metas[i], w));
     });

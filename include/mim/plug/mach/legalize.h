@@ -47,6 +47,10 @@ private:
     const Def* desat(const Def* blame, core::sat id, bool sign, const Def* x, const Def* y);
     /// Does the Target compute the `vec.pzip` @p zip by a vector instruction, or by one per chunk?
     bool has_vop(Axm::IsA<vec::pzip, App> zip) const;
+    /// The widening `core.conv` of @p zip register by register, or `nullptr` if the Target lacks a step.
+    const Def* widen(Axm::IsA<vec::pzip, App> zip);
+    /// Appends the registers of the lanes of the register @p v, extended to `Idx` @p d, to @p res, if the Target can.
+    bool widen(const Def* v, bool sign, const Def* d, DefVec& res);
     /// The `vec.pzip` @p zip of a shift of integers by `‹n; c›` as `mach.vshl`, `mach.vshr`, or `mach.vsar` by `c`.
     const Def* uniform_shift(Axm::IsA<vec::pzip, App> zip);
     /// Does the old program only read lanes of the vector of integers that @p load yields, by literal indices?
@@ -84,11 +88,13 @@ private:
     /// predicates: a `mach.Pred` of their width (1 for Target::mask_preds), or a Sigma of one per chunk if chunks()
     /// splits @p vec, with a single lane as `Bool`.
     const Def* pred_type(const Def* vec);
-    /// Rewrites the predicate @p pred of the old_world(), to a whole chunk of another predicate if it has just its
-    /// lanes.
-    const Def* chunk(const Def* pred);
-    /// The predicate @p pred of the old_world() as the pred_type() of the vector type @p vec that a register holds.
+    /// The predicate @p pred of the old_world() as the pred_type() of the vector type @p vec.
     const Def* mask(const Def* vec, const Def* pred);
+    /// Accesses the old_world() memory @p mem for a vector of the old_world() type @p vec under the predicate @p pred
+    /// register by register, and yields the last memory and, if @p load, the vector.
+    /// `emit(T, mem, p, first, part)` accesses the chunk of type `T` from lane `first` on where `p` holds, whose lanes
+    /// `part` takes from a vector of the old_world().
+    const Def* access(const Def* vec, const Def* mem, const Def* pred, bool load, auto emit);
     /// The lane counts of the chunks of a predicate of @p type that pred_type() made.
     static std::optional<fe::Vector<u64>> pchunks(const Def* type);
     /// The chunk @p c, at lane @p first, of the rewritten vector @p v of @p n lanes that splits into @p cs unless it is

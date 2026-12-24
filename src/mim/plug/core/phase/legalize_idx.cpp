@@ -144,31 +144,21 @@ std::optional<nat_t> LegalizeIdx::odd(const Def* type) const { return dyn_ ? std
 std::optional<nat_t> LegalizeIdx::odd_op(const Def* def) const { return dyn_ ? std::nullopt : isa_odd_idx_op(def); }
 const Def* LegalizeIdx::dyn_idx(const Def* type) const { return dyn_ ? isa_dyn_idx(type) : nullptr; }
 
-bool LegalizeIdx::mentions(const Def* type) const {
-    if (auto sigma = type->isa_imm<Sigma>())
-        return std::ranges::any_of(sigma->ops(), [this](const Def* op) { return mentions(op); });
-    if (auto arr = type->isa_imm<Arr>()) return mentions(arr->body());
-    if (auto pi = type->isa_imm<Pi>()) return mentions(pi->dom()) || mentions(pi->codom());
-    return odd(type) || dyn_idx(type);
-}
-
 bool LegalizeIdx::is_unapplied(const Def* def) const {
-    if (auto tuple = def->isa<Tuple>())
-        return std::ranges::any_of(tuple->ops(), [this](const Def* op) { return is_unapplied(op); });
     auto app = def->isa<App>();
     return app && app->type()->isa_imm<Pi>() && app->axm() && app->axm()->plugin() == Plugin_Id
-        && mentions(app->type());
+        && mentions(app->type(), [this](const Def* d) { return odd(d) || dyn_idx(d); });
 }
 
-const Def* LegalizeIdx::rewrite_arg(const Def* arg) {
-    if (!is_unapplied(arg)) return rewrite(arg);
-    if (auto tuple = arg->isa<Tuple>())
-        return new_world().tuple(DefVec(tuple->ops(), [this](const Def* op) { return rewrite_arg(op); }));
-    if (auto res = fe::lookup(etas_, arg)) return res;
-    return etas_[arg] = eta_reduce(rewrite(eta_expand(arg)));
+const Def* LegalizeIdx::rewrite_callee(const Def* callee) {
+    return is_unapplied(callee) ? rewrite_op(callee->as<App>()) : rewrite(callee);
 }
 
 const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
+    return is_unapplied(app) ? eta_reduce(rewrite(eta_expand(app))) : rewrite_op(app);
+}
+
+const Def* LegalizeIdx::rewrite_op(const App* app) {
     auto& w = new_world();
     auto zx = [&](const Def* d) { return zext(w, rewrite(d)); };
     auto sx = [&](nat_t s, const Def* d) { return sext(w, s, rewrite(d)); };
@@ -202,12 +192,10 @@ const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
         if (auto op = Axm::isa<conv>(app); op && (dyn_idx(app->type()) || dyn_idx(op->arg()->type())))
             return w.call(op.id(), rewrite(conv_mode(op)), size(app->type()), rewrite(op->arg()));
         // An op that keeps `Idx s` yields its value in range but still has to widen it like everything else.
-        if (is_unapplied(app->arg())) {
-            auto arg    = rewrite_arg(app->arg());
-            auto callee = rewrite(app->callee());
-            return w.app(callee, coerce(callee->type()->as<Pi>()->dom(), arg));
-        }
-        auto res = RWPhase::rewrite_imm_App(app);
+        auto arg    = rewrite(app->arg());
+        auto callee = rewrite_callee(app->callee());
+        if (auto pi = callee->isa_type<Pi>()) arg = coerce(pi->dom(), arg);
+        auto res = w.app(callee, arg);
         if (auto type = rewrite(app->type()); type != res->type() && !type->isa<Pi>()) return coerce(type, res);
         return res;
     }

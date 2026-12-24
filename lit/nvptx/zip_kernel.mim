@@ -1,0 +1,62 @@
+// RUN: rm -f %t.ll %t_dev.ll
+// RUN: %mim -p opt %s -p nvptx -X nvptx:no-embed -X nvptx:o=%t.ll -X nvptx:o-dev=%t_dev.ll
+// RUN: %FileCheck %s --input-file=%t.ll --check-prefix=HOST
+// RUN: %FileCheck %s --input-file=%t_dev.ll --check-prefix=DEVICE --implicit-check-not='<4 x'
+
+plugin core;
+plugin gpu;
+plugin math;
+plugin mem;
+plugin vec;
+
+con kernel (m1: gpu.GlobalM, m3: gpu.SharedM, m4: gpu.ConstM, m5: gpu.LocalM,
+            group_id item_id: Idx 4, (), (xs ys: gpu.GlobalPtr «4; I32»),
+            return: Cn [gpu.GlobalM, gpu.SharedM, gpu.ConstM, gpu.LocalM]) =
+    let (m1, x) = mem.load m1 xs;
+    let (m1, y) = mem.load m1 ys;
+    let z = vec.zip core.divnz.udiv (vec.zip (core.wrap.add 0) (x, y), y);
+    let p = vec.zip core.icmp.ug (x, ‹4; 3I32›);
+    let ps = vec.zip (lm (i: Idx 4): gpu.GlobalPtr I32 = mem.lea (ys, i)) (3_4, 2_4, 1_4, 0_4);
+    let m1 = vec.pmzip mem.store p m1 (ps, z);
+    return (m1, m3, m4, m5);
+
+extern fun main (m0: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
+    let (m0, xs) = mem.alloc («4; I32», 0) m0;
+    let (m0, ys) = mem.alloc («4; I32», 0) m0;
+    let v = ‹4; argc›;
+    let m0 = mem.store m0 (xs, v);
+    let m0 = mem.store m0 (ys, vec.zip core.divnz.udiv (v, (1I32, argc, 2I32, argc)));
+    let (m0, m1, m4) = gpu.init m0;
+    let (m1, d_xs) = mem.alloc («4; I32», 1) m1;
+    let (m1, d_ys) = mem.alloc («4; I32», 1) m1;
+    let (m0, m1) = gpu.copy_to_device.block (m0, m1) (xs, d_xs);
+    let (m0, m1) = gpu.copy_to_device.block (m0, m1) (ys, d_ys);
+    ret (m0, m1, m4) = gpu.launch (4, 4, gpu.default_stream) kernel (d_xs, d_ys) $ (m0, m1, m4);
+    let (m0, m1) = gpu.copy_to_host.block (m0, m1) (d_ys, ys);
+    let m1 = mem.free m1 d_xs;
+    let m1 = mem.free m1 d_ys;
+    let m0 = gpu.deinit (m0, m1, m4);
+    let (m0, r) = mem.load m0 ys;
+    let m0 = mem.free m0 xs;
+    let m0 = mem.free m0 ys;
+    return (m0, r#2_4);
+
+// Neither the host nor the device has an instruction for these zips, and the device has no vectors at all.
+// HOST: define i32 @main(
+// HOST: udiv i32
+// HOST: ret i32
+
+// DEVICE: define ptx_kernel void @kernel{{.*}}(
+// DEVICE: br i1
+// DEVICE: udiv i32
+// DEVICE: store i32 {{.*}}, i32 addrspace(1)*
+// DEVICE: br i1
+// DEVICE: udiv i32
+// DEVICE: store i32 {{.*}}, i32 addrspace(1)*
+// DEVICE: br i1
+// DEVICE: udiv i32
+// DEVICE: store i32 {{.*}}, i32 addrspace(1)*
+// DEVICE: br i1
+// DEVICE: udiv i32
+// DEVICE: store i32 {{.*}}, i32 addrspace(1)*
+// DEVICE: ret void

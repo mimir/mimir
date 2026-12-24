@@ -229,6 +229,12 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         move(Reg{def_reg(res)}, Reg{use_reg(x)}, 0);
     } else if (id == Annex::Base<mov>) {
         mov_imm(Reg{def_reg(res)}, x);
+    } else if (id == Annex::Base<tst>) {
+        auto [a, b] = x->projs<2>();
+        auto w      = width(a->type());
+        auto ra     = operand(a, Scratch2);
+        if (auto l = Lit::isa<u64>(b); l && fits_mask(b)) return print(opcode(id, "ri", w), {Zr, ra, imm(*l)});
+        print(opcode(id, "rr", w), {Zr, ra, second(a, b)});
     } else if (id == Annex::Base<cmp>) {
         auto [a, b] = x->projs<2>();
         auto w      = width(a->type());

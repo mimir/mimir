@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 #include <algorithm>
 #include <queue>
@@ -26,7 +27,7 @@ Cost add_normalized(Cost lhs, Cost rhs) {
     return static_cast<Cost::Rep>(std::min(sum, static_cast<std::uint32_t>(Cost::inf().value())));
 }
 
-/// Only valid for normalized costs with `minimum <= value`; an inf minimum means the whole row was moved elsewhere.
+/// Requires `minimum <= value`; an inf minimum means the whole row was moved elsewhere.
 Cost sub_normalized(Cost value, Cost minimum) {
     if (minimum.is_inf()) return 0;
     if (value.is_inf()) return Cost::inf();
@@ -63,11 +64,9 @@ public:
             link(src, dst, {arena_.copy(matrix).data(), matrix.rows(), matrix.cols()});
         }
         for (const auto e : graph.edges())
-            normalize_edge(e);
-        for (const auto n : graph.nodes()) {
-            normalize_node(n);
+            normalize_edge(e, Cost::min());
+        for (const auto n : graph.nodes())
             touch(n);
-        }
     }
 
     [[nodiscard]] const Statistics& statistics() const { return statistics_; }
@@ -75,7 +74,7 @@ public:
     [[nodiscard]] Choices run() {
         for (NodeId n = next(); n != Graph::npos; n = next()) {
             bool merged = false;
-            if (degree(n) > 2 && num_options(n) > 1)
+            if (!is_low(n))
                 while (merge_neighbour(n))
                     merged = true;
             if (!merged) reduce(n);
@@ -165,8 +164,6 @@ private:
                     sum[r, c] = add_normalized(sum[r, c], costs[r, c]);
         }
         normalize_edge(e);
-        normalize_node(m);
-        normalize_node(n);
     }
 
     /// Makes `n` the `src` of its edges, so that its options are contiguous rows.
@@ -175,26 +172,31 @@ private:
             Edge& edge = edges_[e];
             if (edge.src == n) continue;
             const MatrixSpan flipped = allocate_matrix(edge.matrix.cols(), edge.matrix.rows(), 0);
-            flipped.copy_from(edge.matrix.transposed());
+            for (size_t r = 0; r < flipped.rows(); ++r)
+                for (size_t c = 0; c < flipped.cols(); ++c)
+                    flipped[r, c] = edge.matrix[c, r];
             edge = {.src = n, .dst = edge.src, .matrix = flipped};
         }
     }
 
     /// Deletes all options of `n` but `kept` from it and its edges.
     void keep_options(NodeId n, fe::View<OptionId> kept) {
-        const auto compact = [](MatrixSpan old, auto rows, auto cols) {
-            Cost* out = old.data();
-            for (const size_t r : rows)
-                for (const size_t c : cols)
-                    *out++ = old[r, c];
-            return MatrixSpan(old.data(), rows.size(), cols.size());
-        };
-        const auto all = [](size_t size) { return std::views::iota(size_t{0}, size); };
-
         for (const auto e : nodes_[n].edges) {
-            Edge& edge  = edges_[e];
-            edge.matrix = edge.src == n ? compact(edge.matrix, kept, all(edge.matrix.cols()))
-                                        : compact(edge.matrix, all(edge.matrix.rows()), kept);
+            Edge& edge           = edges_[e];
+            const MatrixSpan old = edge.matrix;
+            Cost* out            = old.data();
+            if (edge.src == n) {
+                for (const auto r : kept) {
+                    std::memmove(out, old.row(r), old.cols() * sizeof(Cost));
+                    out += old.cols();
+                }
+                edge.matrix = {old.data(), kept.size(), old.cols()};
+            } else {
+                for (size_t r = 0; r < old.rows(); ++r)
+                    for (const auto c : kept)
+                        *out++ = old[r, c];
+                edge.matrix = {old.data(), old.rows(), kept.size()};
+            }
         }
         Costs& costs = nodes_[n].costs;
         for (size_t i = 0; i < kept.size(); ++i)
@@ -215,12 +217,12 @@ private:
             cost = sub_normalized(cost, minimum);
     }
 
-    /// Moves the cheapest cost that `e` charges each option of `n` into `n`.
-    void move_minima(EdgeId e, NodeId n) {
+    /// Moves the cheapest cost that `e` charges each option of `n` into `n`; no cost of `e` is below `floor`.
+    void move_minima(EdgeId e, NodeId n, Cost floor = 0) {
         const MatrixSpan costs = matrix(e, n);
         for (size_t r = 0; r < costs.rows(); ++r) {
             Cost minimum = Cost::inf();
-            for (size_t c = 0; c < costs.cols(); ++c)
+            for (size_t c = 0; c < costs.cols() && minimum != floor; ++c)
                 minimum = min(minimum, costs[r, c]);
             if (minimum == 0) continue;
             nodes_[n].costs[r] += minimum;
@@ -238,8 +240,8 @@ private:
         ++statistics_.dropped_edges;
     }
 
-    void normalize_edge(EdgeId e) {
-        move_minima(e, edges_[e].src);
+    void normalize_edge(EdgeId e, Cost floor = 0) {
+        move_minima(e, edges_[e].src, floor);
         move_minima(e, edges_[e].dst);
         drop_if_zero(e);
     }
@@ -265,12 +267,9 @@ private:
             move_minima(e, other_end(e, n));
             drop_if_zero(e);
         }
-        normalize_node(n);
         touch(n);
-        for (const auto e : incident) {
-            normalize_node(other_end(e, n));
+        for (const auto e : incident)
             touch(other_end(e, n));
-        }
     }
     ///@}
 
@@ -279,19 +278,22 @@ private:
 
     /// Has to follow any change to the costs or edges of `n`.
     void touch(NodeId n) {
+        normalize_node(n);
         Node& node = nodes_[n];
         ++node.version;
         if (!std::exchange(node.dirty, true)) dirty_.push(n);
         if (is_low(n) && !std::exchange(node.low, true)) low_.push(n);
     }
 
-    /// A node with a single option is reduced exactly at any degree.
-    [[nodiscard]] bool is_low(NodeId n) const { return degree(n) <= 2 || num_options(n) == 1; }
+    /// A node with a single option has no edges, since normalization moves all of their costs to the neighbours.
+    [[nodiscard]] bool is_low(NodeId n) const {
+        assert(num_options(n) > 1 || degree(n) == 0);
+        return degree(n) <= 2;
+    }
 
     /// Cost spread per incident edge: what a wrong RN decision is likely to cost.
     [[nodiscard]] double rn_score(NodeId n) const {
-        const auto [low, high] = std::ranges::minmax(nodes_[n].costs);
-        return static_cast<double>(high.value() - low.value()) / static_cast<double>(std::max<size_t>(1, degree(n)));
+        return static_cast<double>(std::ranges::max(nodes_[n].costs).value()) / static_cast<double>(degree(n));
     }
 
     /// Exact reductions first; RN takes the highest priority, then degree, then rn_score.
@@ -336,7 +338,7 @@ private:
                 contract(n);
                 break;
             default:
-                ++(num_options(n) == 1 ? statistics_.single_option : statistics_.rn);
+                ++statistics_.rn;
                 fold_locally_best_option(n);
                 break;
         }
@@ -356,7 +358,6 @@ private:
         for (size_t x = 0; x < costs.rows(); ++x)
             fold_row(best.data(), costs.row(x), nodes_[n].costs[x], costs.cols());
         add_into(nodes_[m].costs.data(), best.data(), costs.cols());
-        normalize_node(m);
     }
 
     /// RII: M'(i, j) = min_x ( c_n(x) + M_l(x, i) + M_r(x, j) )
@@ -389,7 +390,6 @@ private:
         for (const auto e : nodes_[n].edges) {
             const auto& [_, m, costs] = edges_[e];
             add_into(nodes_[m].costs.data(), costs.row(best), costs.cols());
-            normalize_node(m);
         }
     }
 
@@ -430,6 +430,7 @@ private:
                 erase(nodes_[m].edges, f);
                 erase(nodes_[w].edges, f);
                 add_edge_costs(n, w, merged);
+                normalize_node(n); // reduce(m) only touches it once all edges have added up
                 touch(w);
             }
             ++statistics_.rm;

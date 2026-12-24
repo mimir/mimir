@@ -205,33 +205,40 @@ const Def* Legalize::pred_type(const Def* vec) {
     return nullptr;
 }
 
-const Def* Legalize::chunk(const Def* pred) {
-    auto n = Lit::as<u64>(pred->type()->arity());
-    if (auto tuple = pred->isa<Tuple>()) {
-        auto src   = (const Def*)nullptr;
-        auto first = u64(0);
-        for (u64 j = 0; j != n; ++j) {
-            auto lane = tuple->op(j)->isa<Extract>();
-            auto i    = lane ? Lit::isa<u64>(lane->index()) : std::nullopt;
-            if (!i || (src && (src != lane->tuple() || *i != first + j))) return rewrite(pred);
-            if (!src) src = lane->tuple(), first = *i;
-        }
-        auto p = rewrite(src);
-        if (auto cs = pchunks(p->type()))
-            for (size_t c = 0, off = 0; c != cs->size() && off <= first; off += (*cs)[c++])
-                if (off == first && (*cs)[c] == n) return p->proj(cs->size(), c);
-    }
-    return rewrite(pred);
-}
-
 const Def* Legalize::mask(const Def* vec, const Def* old_pred) {
     auto& w   = new_world();
     auto type = pred_type(vec);
-    auto pred = chunk(old_pred);
+    auto pred = rewrite(old_pred);
     auto n    = Lit::as<u64>(old_pred->type()->arity());
-    if (auto p = isa_pred(type); p->first != 1 && pred == w.pack(n, w.lit_tt()))
-        return w.call<view>(type, w.pack(n, w.lit(vec->as<Arr>()->elem(), u64(-1) >> (64 - p->first))));
-    return coerce(type, pred);
+    if (target_->mask_preds() || pred != w.pack(n, w.lit_tt())) return coerce(type, pred);
+    auto cs   = *pchunks(type);
+    auto ones = w.lit(rewrite(vec->as<Arr>()->elem()), u64(-1) >> (64 - lane_bits(vec)));
+    return w.tuple(DefVec(cs.size(), [&](size_t c) {
+        return w.call<view>(type->proj(cs.size(), c), w.pack(cs[c], ones)); //
+    }));
+}
+
+const Def* Legalize::access(const Def* vec, const Def* mem, const Def* pred, bool load, auto emit) {
+    auto& w   = new_world();
+    auto ps   = mask(vec, pred);
+    auto n    = Lit::as<u64>(vec->arity());
+    auto cs   = chunks(vec).value_or(fe::Vector<u64>{n});
+    auto elem = rewrite(vec->as<Arr>()->elem());
+    auto res  = DefVec();
+    mem       = rewrite(mem);
+    for (size_t c = 0, first = 0; c != cs.size(); first += cs[c++]) {
+        // The lanes of the old vector `v` that this register covers.
+        auto part = [&](const Def* v) -> const Def* {
+            auto split = chunks(v->type());
+            auto nv    = rewrite(v);
+            if (!split || *split == cs) return chunk(nv, n, cs, c, first);
+            return w.tuple(DefVec(cs[c], [&](size_t j) { return lane(nv, n, *split, first + j); }));
+        };
+        auto app = emit(w.arr(cs[c], elem), mem, ps->proj(cs.size(), c), first, part);
+        mem      = load ? app->proj(2, 0) : app;
+        if (load) res.emplace_back(app->proj(2, 1));
+    }
+    return load ? w.tuple({mem, w.tuple(res)}) : mem;
 }
 
 std::optional<fe::Vector<u64>> Legalize::pchunks(const Def* type) {
@@ -417,8 +424,22 @@ const Def* Legalize::select(const App* sel) {
     auto X = rewrite(x), Y = rewrite(y);
     if (auto type = pred_type(x->type())) {
         auto p     = coerce(type, rewrite(c));
-        auto blend = [&](const Def* p, const Def* x, const Def* y) { return w.call<pselect>(Defs{p, x, y}); };
-        auto cs    = *pchunks(type);
+        auto blend = [&](const Def* p, const Def* x, const Def* y) {
+            // Vectors of integers only compare by `e` and greater, so the complement would take one more instruction.
+            if (auto cmp = Axm::isa<pcmp>(p); cmp && !target_->mask_preds()) {
+                auto [bits, lanes, T, fn, xy] = cmp->uncurry_args<5>();
+                if (auto f = Axm::isa<core::icmp>(fn)) {
+                    auto id = f.id() == core::icmp::ne  ? core::icmp::e
+                            : f.id() == core::icmp::sle ? core::icmp::sg
+                            : f.id() == core::icmp::sge ? core::icmp::sl
+                                                        : f.id();
+                    if (id != f.id())
+                        return w.call<pselect>(Defs{w.call<pcmp>(bits, w.app(w.annex(id), f->arg()), xy), y, x});
+                }
+            }
+            return w.call<pselect>(Defs{p, x, y});
+        };
+        auto cs = *pchunks(type);
         if (cs.size() == 1) return blend(p, X, Y);
         auto parts = DefVec();
         for (size_t k = 0, first = 0; k != cs.size(); first += cs[k++]) {
@@ -427,6 +448,15 @@ const Def* Legalize::select(const App* sel) {
             parts.emplace_back(isa_pred(pc->type()) ? blend(pc, xc, yc) : w.extract(w.tuple({xc, yc}), pc));
         }
         return w.tuple(parts);
+    }
+    // `(c ∧ y) ∨ (¬c ∧ x)` works on whole predicates.
+    if (pchunks(X->type()) || pchunks(Y->type())) {
+        auto& o  = old_world();
+        auto zip = [&](core::bit2 id, const Def* a, const Def* b) {
+            auto f = o.app(o.app(o.annex(id), o.lit_nat_0()), o.lit_nat(2));
+            return o.call<vec::pzip>(f, o.pack(*n, o.lit_tt()), Defs{a, b});
+        };
+        return rewrite(zip(core::bit2::or_, zip(core::bit2::and_, c, y), zip(core::bit2::nciff, c, x)));
     }
     auto cb    = coerce(w.arr(*n, w.type_bool()), rewrite(c));
     auto cs    = chunks(x->type());
@@ -713,8 +743,11 @@ const Def* Legalize::rewrite_imm_Tuple(const Tuple* tuple) {
 }
 
 const Def* Legalize::rewrite_imm_Insert(const Insert* ins) {
+    auto& w   = new_world();
+    auto vec  = rewrite(ins->tuple());
     auto type = ins->tuple()->type();
     auto cs   = chunks(type);
+    if (pchunks(vec->type()) && type->as<Arr>()->elem() == old_world().type_bool()) vec = w.tuple(bools(vec));
     // Isel builds a vector from its lanes but has no insert.
     if (!cs && target_ && target_->is_vec(type) && num_lanes(type) > 1)
         cs = fe::Vector<u64>{Lit::as<u64>(type->arity())};
@@ -724,9 +757,7 @@ const Def* Legalize::rewrite_imm_Insert(const Insert* ins) {
     if (!cs
         && (!target_ || !arr || !n || *n >= old_world().flags().scalarize_threshold || Lit::isa(ins->index())
             || !(Idx::isa(arr->elem()) || math::isa_f(arr->elem()))))
-        return RWPhase::rewrite_imm_Insert(ins);
-    auto& w    = new_world();
-    auto vec   = rewrite(ins->tuple());
+        return w.insert(vec, rewrite(ins->index()), rewrite(ins->value()));
     auto x     = rewrite(ins->value());
     auto l     = Lit::isa<u64>(ins->index());
     auto i     = l ? nullptr : core::zext(w, index(ins->index()));
@@ -818,12 +849,52 @@ bool Legalize::has_vop(Axm::IsA<vec::pzip, App> zip) const {
     auto type = zip->type();
     if (!target_->is_vec(type) && !chunks(type)) return false;
     auto f = vec::fn(zip)->isa<App>();
-    if (f && Axm::isa<core::conv, 1>(f)) { // only widens a whole vector
-        auto src = zip->arg()->type();
-        if (!target_->is_vec(type) || !is_ilanes(src) || !target_->is_vec(src) || lane_bits(src) >= lane_bits(type))
+    return f && f->axm() && !Axm::isa<core::conv, 1>(f) && target_->has_vop(f->axm()->flags(), lane_bits(type));
+}
+
+const Def* Legalize::widen(Axm::IsA<vec::pzip, App> zip) {
+    auto conv = Axm::isa<core::conv, 1>(vec::fn(zip));
+    auto src = zip->arg()->type(), dst = zip->type();
+    if (!conv || !is_ilanes(src) || !is_ilanes(dst) || lane_bits(src) >= lane_bits(dst)) return nullptr;
+    auto from = chunks(src), to = chunks(dst);
+    if ((!from && !target_->is_vec(src)) || (!to && !target_->is_vec(dst))) return nullptr;
+
+    auto v   = rewrite(zip->arg());
+    auto d   = Idx::isa(rewrite(mach::lane(dst)));
+    auto res = DefVec();
+    for (size_t c = 0, num = from ? from->size() : 1; c != num; ++c)
+        if (auto x = v->proj(num, c); !is_ilanes(x->type()) || !widen(x, conv.id() == core::conv::s, d, res))
+            return nullptr;
+    auto same = [](const Def* x, u64 k) { return num_lanes(x->type()) == k; };
+    if (to && !std::ranges::equal(res, *to, same)) return nullptr;
+    return new_world().tuple(res);
+}
+
+bool Legalize::widen(const Def* v, bool sign, const Def* d, DefVec& res) {
+    auto& w   = new_world();
+    auto n    = u64(num_lanes(v->type()));
+    auto bits = lane_bits(v->type());
+    auto to   = Idx::size2bitwidth(Lit::as(d));
+    auto conv = sign ? core::conv::s : core::conv::u;
+    if (target_->is_vec(w.arr(n, w.type_idx(d)))) {
+        if (!target_->has_vop(Annex::flags(conv), to)) return false;
+        auto s = Idx::isa(mach::lane(v->type()));
+        auto f = w.app(w.app(w.app(w.annex(conv), w.lit_nat_0()), s), d);
+        res.emplace_back(w.call<vec::pzip>(f, w.pack(n, w.lit_tt()), v));
+        return true;
+    }
+
+    auto half = w.lit_nat(Idx::bitwidth2size(2 * bits));
+    auto lo = sign ? vwiden::sl : vwiden::ul, hi = sign ? vwiden::sh : vwiden::uh;
+    if (!target_->is_vec(w.arr(n / 2, w.type_idx(half))) || !target_->has_vop(Annex::flags(lo), 2 * bits)) return false;
+    for (auto id : {lo, hi}) {
+        auto x = w.call(id, Defs{w.lit_nat(n / 2), half}, v);
+        if (2 * bits == to)
+            res.emplace_back(x);
+        else if (!widen(x, sign, d, res))
             return false;
     }
-    return f && f->axm() && target_->has_vop(f->axm()->flags(), lane_bits(type));
+    return true;
 }
 
 const Def* Legalize::uniform_shift(Axm::IsA<vec::pzip, App> zip) {
@@ -980,29 +1051,49 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
 
     if (auto g = Axm::isa<mach::gather>(app); g && target_) {
         auto [mem, base, index, pred] = g->args<4>();
-        auto shift                    = g->decurry()->decurry()->decurry();
-        return w.call<mach::gather>(
-            rewrite(shift->decurry()->arg()), rewrite(shift->arg()),
-            Defs{rewrite(mem), rewrite(base), rewrite(index), mask(rewrite(app->type()->proj(2, 1)), pred)});
+        auto s_k                      = g->decurry()->decurry()->decurry();
+        auto s = rewrite(s_k->decurry()->arg()), k = rewrite(s_k->arg());
+        auto vec = app->type()->proj(2, 1);
+        auto b   = rewrite(base);
+        return access(vec, mem, pred, true, [&](auto, auto mem, auto p, u64, auto part) {
+            return w.call<mach::gather>(s, k, Defs{mem, b, part(index), p});
+        });
     }
 
     if (auto sc = Axm::isa<mach::scatter>(app); sc && target_) {
         auto [mem, base, index, pred, x] = sc->args<5>();
-        return w.call<mach::scatter>(
-            rewrite(sc->decurry()->decurry()->decurry()->arg()),
-            Defs{rewrite(mem), rewrite(base), rewrite(index), mask(rewrite(x->type()), pred), rewrite(x)});
+        auto k                           = rewrite(sc->decurry()->decurry()->decurry()->arg());
+        auto b                           = rewrite(base);
+        return access(x->type(), mem, pred, false, [&](auto, auto mem, auto p, u64, auto part) {
+            return w.call<mach::scatter>(k, Defs{mem, b, part(index), p, part(x)});
+        });
     }
 
     if (auto load = Axm::isa<mach::mload>(app); load && target_) {
         auto [mem, p, pred] = load->args<3>();
-        auto T              = rewrite(app->type()->proj(2, 1));
-        return w.call<mach::mload>(T, Defs{rewrite(mem), rewrite(p), mask(T, pred)});
+        auto vec            = app->type()->proj(2, 1);
+        auto np             = rewrite(p);
+        return access(vec, mem, pred, true, [&](auto T, auto mem, auto p, u64 first, auto) {
+            return w.call<mach::mload>(T, Defs{mem, at(np, first * lane_bits(vec) / 8), p});
+        });
     }
 
     if (auto store = Axm::isa<mach::mstore>(app); store && target_) {
         auto [mem, p, pred, x] = store->args<4>();
-        return w.call<mach::mstore>(Defs{rewrite(mem), rewrite(p), mask(rewrite(x->type()), pred), rewrite(x)});
+        auto vec               = x->type();
+        auto np                = rewrite(p);
+        return access(vec, mem, pred, false, [&](auto, auto mem, auto p, u64 first, auto part) {
+            return w.call<mach::mstore>(Defs{mem, at(np, first * lane_bits(vec) / 8), p, part(x)});
+        });
     }
+
+    if (auto v = Axm::isa<mach::view>(app))
+        if (auto cs = chunks(app->type())) {
+            auto T = rewrite(app->type()), x = rewrite(v->arg());
+            return w.tuple(DefVec(cs->size(), [&](size_t c) {
+                return w.call<view>(T->proj(cs->size(), c), x->proj(cs->size(), c)); //
+            }));
+        }
 
     // No rule reads a mask yet, so zips that differ only in their masks become one.
     if (auto zip = Axm::isa<vec::pzip>(app); zip && target_) {
@@ -1015,6 +1106,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
             }
         }
         if (auto res = uniform_shift(zip)) return res;
+        if (auto res = widen(zip)) return res;
         if (auto n = Lit::isa<u64>(app->type()->arity()); n && !has_vop(zip)) return rewrite(vec::unroll(zip, *n));
         auto ni   = vec::num_vecs(zip);
         auto f    = rewrite(vec::fn(zip));

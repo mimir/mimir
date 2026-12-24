@@ -21,10 +21,10 @@ private:
     /// op has an instruction or no such function.
     std::pair<std::string, size_t> libm(const App* op, const Def* type);
     /// The old_world() @p z of `mem.load`, if @p load, or `mem.store` over consecutive pointers as one `mach.mload` or
-    /// `mach.mstore` per register, unmasked if all lanes run, or `nullptr` if the Target has none.
+    /// `mach.mstore`, or as a plain one if all lanes run, or `nullptr` if the Target has none.
     const Def* move(const vec::PMZip& z, bool load);
-    /// The old_world() @p z of `mem.load`, if @p load, or `mem.store` as `mach.gather`s or `mach.scatter`s, one per
-    /// register, or `nullptr` if the Target has none that pays off.
+    /// The old_world() @p z of `mem.load`, if @p load, or `mem.store` as a `mach.gather` or `mach.scatter`, or
+    /// `nullptr` if the Target has none that pays off.
     const Def* gather(const vec::PMZip& z, bool load);
     /// Lifts @p app into a call of the C function @p name that takes @p args and the continuation of @p app's type.
     const Def* call(Sym name, const App* app, Defs args);

@@ -30,6 +30,8 @@ extern lam _compile (): compile.Phase = x86_isel.gen;
 // CHECK:          Want::Param, Want::Reg, Want::RegImm, // alu(core.wrap.add): I64 ↝ I64
 // `add3` follows `add`, so it only wins where `add` would need a copy.
 // CHECK:          Want::Param, Want::Reg, Want::RegImm, // alu(core.wrap.add): I64 ↝ I64
+// `alu_zx` marks a 32-bit result as a `Zx`.
+// CHECK-NEXT:     Want::Param, Want::Reg, Want::RegImm, // alu_zx(core.wrap.add): I32 ↝ I32
 // The base of an address is a register, its index a `Scaled`, and by the guard `imm` its displacement an immediate.
 // CHECK-NEXT:     Want::Param, Want::Param, Want::Reg, Want::Scaled, Want::Imm, // index_disp(core.wrap.add): I64 ↝ mach.Addr tt
 // CHECK-NEXT:     Want::Param, Want::Param, Want::Reg, Want::Reg, Want::Scaled, // base_index(core.wrap.add): I64 ↝ mach.Addr tt
@@ -54,6 +56,7 @@ extern lam _compile (): compile.Phase = x86_isel.gen;
 // `add3` is the same sum without a tie, so it shares the matcher and wins only where `add` needs a copy.
 // CHECK-NEXT:     {"alu(core.wrap.add)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Reg, {{.*}}, 3, 0x1, 0x1, 0x0, fe::make_u128({{[^)]+}}), 0, nullptr}, // I8 ↝ I8
 // CHECK:          {"alu(core.wrap.add)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Reg, &matchers{{\[}}[[P]]{{\]}}, {{.*}}, 3, 0x1, 0x1, 0x0, fe::make_u128({{[^)]+}}), 0, nullptr}, // I64 ↝ I64
+// CHECK-NEXT:     {"alu_zx(core.wrap.add)", {{.*}}Ty::Zx, {{.*}} // I32 ↝ I32
 // CHECK-NEXT:     {"index_disp(core.wrap.add)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Index, {{.*}}, 5, 0x3, 0x0, 0x0, fe::make_u128({{[^)]+}}), 0, nullptr}, // I64 ↝ mach.Addr tt
 // CHECK-NEXT:     {"base_index(core.wrap.add)", fe::make_u128({{0x[0-9a-f]+}}ull, {{0x[0-9a-f]+}}ull), Ty::Index, {{.*}}, 5, 0x3, 0x0, 0x0, fe::make_u128({{[^)]+}}), 0, nullptr}, // I64 ↝ mach.Addr tt
 // A displacement alone yields a `mach.Base`; it and the plain index share their matcher with the `add`.

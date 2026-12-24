@@ -400,14 +400,12 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
             return ucomi(axm->sub(), width(a->type()), "rm", *mem, use_reg(a), def_reg(res));
         ucomi(axm->sub(), width(a->type()), "rr", use_reg(b), use_reg(a), def_reg(res));
     } else if (id == Annex::Base<fsel>) {
-        auto [c, a, b]           = x->projs<3>();
-        auto w                   = width(res->type());
-        auto dst                 = def_reg(res);
-        auto [test_, jcc, movap] = opcodes<3>(id, "rr", w);
+        auto [f, a, b]    = x->projs<3>();
+        auto dst          = def_reg(res);
+        auto [jcc, movap] = opcodes<2>(id, "rr", width(res->type()));
         assert(use_reg(a) == dst);
         auto l = local("fsel");
-        print(*test_, {use_reg(c), use_reg(c)});
-        print(*jcc, {l, "e"s});
+        print(*jcc, {l, std::string(cc_subs[axm->sub() ^ 1])});
         print(*movap, {dst, use_reg(b)});
         label_here(l);
     } else if (id == Annex::Base<div> || id == Annex::Base<idiv>) {

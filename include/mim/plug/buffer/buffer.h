@@ -30,16 +30,4 @@ inline const Def* op_copy(const Def* mem, const Def* dst, const Def* src) {
     return mem->world().call<copy>(Axm::as<Buf>(dst->type())->arg(), mem, Defs{dst, src});
 }
 
-/// `buffer.init (r, s, T) mem val` ↦ `[mem.M 0, buffer.Buf (r, s, T)]` (initialised with the array value `val`).
-inline const Def* op_init(const Def* r, const Def* s, const Def* T, const Def* mem, const Def* val) {
-    auto& w = mem->world();
-    return w.call<init>(Defs{r, s, T}, mem, val);
-}
-
-/// `buffer.lit (r, s, T) mem val` ↦ `[mem.M 0, buffer.Buf (r, s, T)]` (every element initialised to `val`).
-inline const Def* op_lit(const Def* r, const Def* s, const Def* T, const Def* mem, const Def* val) {
-    auto& w = mem->world();
-    return w.call<lit>(Defs{r, s, T}, mem, val);
-}
-
 } // namespace mim::plug::buffer

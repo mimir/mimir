@@ -198,6 +198,10 @@ axm zero: {s: Nat} → Idx s → Idx s, normalize_zero;
 ///
 axm cmp: {s: Nat} → «2; Idx s» → mach.Flags;
 ///
+/// `tst a, b` sets the flags from `a & b`, but `V` and `C` to `0`.
+///
+axm tst: {s: Nat} → «2; Idx s» → mach.Flags;
+///
 /// ## Condition Codes
 ///
 /// The condition codes in hardware encoding order:
@@ -395,6 +399,12 @@ axm vdupr: [n: Nat] → {s: Nat} → Idx s → «ivec (n, s); Idx s»;
 ///
 axm vicmp.(eq, gt, ge, hi, hs): {n s: Nat} → «2; «n; Idx s»» → mach.Pred (lbits s) (ivec (n, s));
 axm vbsl: {w n s: Nat} → [mach.Pred w n, «n; Idx s», «n; Idx s»] → «ivec (n, s); Idx s»;
+///
+/// ### Conversions
+///
+/// `vushll (m, d) (v, c)` zero-extends the lower half of `v`, `m` lanes, to `Idx d` and shifts each lane left by `c`, and `vushll2` the upper half; `vsshll` and `vsshll2` sign-extend.
+///
+axm (vushll, vushll2, vsshll, vsshll2): [m d: Nat] → {n s: Nat} → [«n; Idx s», I8] → «ivec (m, d); Idx d»;
 ///
 /// ## Phases
 ///
