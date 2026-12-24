@@ -81,6 +81,13 @@ Lam* prune(const Target& target, Lam* fun, const Liveness& live) {
     return Prune(live, dead).rewrite_blocks();
 }
 
+fe::Vector<size_t> allocatable(const Target& target, Liveness::Class cls) {
+    auto res = fe::Vector<size_t>();
+    for (size_t r = 0, e = target.num_regs(cls); r != e; ++r)
+        if (!target.reserved(cls, r)) res.emplace_back(r);
+    return res;
+}
+
 class Colorer {
 public:
     Colorer(const Target& target,
@@ -99,9 +106,7 @@ public:
         , own_results_(own_results)
         , cls_(cls)
         , dot_(dot)
-        , allocatable_(std::views::iota(size_t(0), target.num_regs(cls))
-                       | std::views::filter([&](size_t r) { return !target.reserved(cls, r); })
-                       | std::ranges::to<fe::Vector<size_t>>())
+        , allocatable_(allocatable(target, cls))
         , n_(allocatable_.size())
         , interfere_(n_, n_, [](size_t i, size_t j) { return i == j ? pbqp::Cost::inf() : 0; })
         , tie_(n_, n_, [](size_t i, size_t j) { return i == j ? 0 : pbqp::Cost::inf(); })
