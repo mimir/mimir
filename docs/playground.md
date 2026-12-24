@@ -142,7 +142,7 @@ The page lays the DOT out and sends the SVG over, so the pop-out needs neither G
 ### Dark mode
 
 The toggle in the header is the [doxygen-awesome](https://github.com/jothepro/doxygen-awesome-css) one these docs use, staged from the submodule, so both offer the same control and — served from one origin — share the stored preference.
-The graph's colors are baked by the compiler rather than applied by CSS, so flipping the theme re-runs it with `--dot-dark` (`-X <backend>:dot-dark` for the backends), which drops the white backdrop and lightens the edges.
+The graph's colors are baked by the compiler rather than applied by CSS, so flipping the theme re-runs it with `--dot-dark`, which drops the white backdrop and lightens the edges.
 
 ## CI
 

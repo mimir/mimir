@@ -160,7 +160,7 @@ private:
     fe::Vector<u32> costs(const Def* def) const;
     /// Appends the instructions of the backend in @p def to @p res, operands first.
     void insns(const Def* def, DefSet& done, fe::Vector<std::string>& res) const;
-    /// The names of the instructions of the backend in @p def, operands first.
+    /// The names of the instructions of the backend that @p def mentions, each once and operands first.
     std::string insns(const Def* def) const;
     /// Is @p def the marker or guard @p flags of the isel plugin applied to an argument?
     const App* isa_marker(flags_t flags, const Def* def) const {

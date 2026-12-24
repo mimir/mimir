@@ -24,7 +24,7 @@ async function main([dir, src, arch]) {
     // A process loads exactly one native backend, so x86 and arm are separate runs.
     const args = arch
         ? ['/in.mim', '-P', '/mim', '-X', `${arch}:o=${native[0]}`,
-           '-X', `${arch}:isel-dot=${native[1]}`, '-X', `${arch}:color-dot=${native[2]}`, '-X', `${arch}:dot-dark`, '-p', 'opt', '-p', arch]
+           '-X', `${arch}:isel-dot=${native[1]}`, '-X', `${arch}:color-dot=${native[2]}`, '-p', 'opt', '-p', arch]
         : ['/in.mim', '-P', '/mim', '-p', 'opt', '-p', 'll',
            '-X', 'll:o=/out.ll', '--output-dot', '/out.dot', '--output-nest', '/out.nest', '-o', '/out.mim'];
 

@@ -91,7 +91,10 @@ std::string Style::cluster(std::string_view label, std::string_view color) const
     return std::format("style=\"rounded,dashed\";color=\"{}\";label=<{}>;", color, label);
 }
 
-std::string Style::small(std::string_view s) const { return std::format("<font point-size=\"8\">{}</font>", s); }
+std::string Style::small(std::string_view s, std::string_view color) const {
+    auto attr = color.empty() ? std::string() : std::format(" color=\"{}\"", color);
+    return std::format("<font point-size=\"8\"{}>{}</font>", attr, s);
+}
 
 } // namespace dot
 
@@ -252,9 +255,7 @@ private:
 
         auto mut   = def->isa_mut();
         auto title = std::format("<b>{}</b>", html(cap));
-        if (!sub.empty())
-            title += std::format(" <font point-size=\"8\"{}>{}</font>", mut ? "" : std::format(" color=\"{}\"", dim()),
-                                 html(sub));
+        if (!sub.empty()) title += " " + style_.small(html(sub), mut ? "" : dim());
         // A mutable binds a Var, so it gets a title bar like a scope.
         if (mut)
             std::print(os_, "label=<{}", style_.table(hue(def), title, n, def == root_ ? 3 : 1));
@@ -357,8 +358,6 @@ void Nest::dot(std::ostream& os, DotConfig cfg) const {
 }
 
 void Nest::Node::dot(fe::Tab& tab, std::ostream& os, DotConfig cfg) const {
-    constexpr size_t Max_Free = 6;
-
     auto style = dot::Style(cfg.dark);
     auto cells = fe::Vector<std::string>();
     auto add   = [&](std::string_view text, std::string_view attr = {}) {
@@ -376,16 +375,8 @@ void Nest::Node::dot(fe::Tab& tab, std::ostream& os, DotConfig cfg) const {
     if (mut()) {
         auto vars = mut()->free_vars();
         if (!vars.empty()) {
-            auto free = std::string();
-            for (size_t i = 0; auto var : vars) {
-                if (i != 0) free += ", ";
-                if (i++ == Max_Free) {
-                    free += "…";
-                    break;
-                }
-                free += html(var->binder()->unique_name());
-            }
-            add("uses " + free);
+            auto binders = vars | std::views::transform([](auto var) { return var->binder()->unique_name(); });
+            add("uses " + html(std::format("{}", fe::Join(binders)), 64));
         }
         tip = std::format("{}: {}\nlevel: {}\nloop depth: {}\nfree vars: {}", mut()->unique_name(), mut()->type(),
                           level(), loop_depth(), fe::Join(vars));

@@ -2,7 +2,7 @@
 
 A PBQP (Partitioned Boolean Quadratic Programming) solver for the native backends' instruction selection and register allocation; it is a static library like `src/automaton/` that depends only on `fe` and knows nothing about MimIR.
 It is kept warning-free under `-Wpedantic -Wconversion -Wshadow` (`-Wshadow=local` on GCC) on top of `-Wall -Wextra`.
-Its tests are `test/pbqp.cpp` run as `build/bin/mim-pbqp-test` (`-tc=NAME` for one case) with inputs in `test/data/pbqp/`.
+Its tests are `test/pbqp.cpp` run as `build/bin/mim-pbqp-test` (`-tc=NAME` for one case).
 
 - `include/pbqp/` holds the public headers and `src/pbqp/` the implementations.
 - `fe` is a public dependency: the public headers use `fe::Vector` for storage and `fe::View`/`fe::Span` for spans.
@@ -25,9 +25,7 @@ Its tests are `test/pbqp.cpp` run as `build/bin/mim-pbqp-test` (`-tc=NAME` for o
 - Worklists separate exact reductions from RN candidates: forbidden options are deleted, RI/RII are reduced exactly, and RM merges implied neighbours right before RN.
 - RN commits to the locally best option, taking the highest optional `rn_priority` first (PEO positions for SSA-based register allocation), then the highest degree, then the widest cost spread.
 - `solve` back-substitutes in reverse reduction order; infeasible solutions carry `conflicts`, the nodes whose choice hits a `Cost::inf` entry.
-- `solve_exhaustive` (`exhaustive.cpp`) is the reference for tiny instances; only the tests use it and `json.cpp`.
-- `read_json`/`write_json` speak our own JSON format: a node's position in `nodes` is its id, edge `costs` are row-major with `src` as the row (`rows`/`cols` are optional checks), `"inf"` is `Cost::inf`, and the optional `rn_priority` has one entry per node.
-  The reader is built on `fe::Lexer`/`fe::Parser`, keeps string escapes verbatim, recovers at anchored `}`/`]`, and throws everything it collected once parsing is done.
+- `solve_exhaustive` (`exhaustive.cpp`) is the reference for tiny instances; only the tests use it.
 - A change that should keep the results has to keep every choice and all `Statistics` over random graphs, not only the cost: register assignment depends on them, and the tests do not pin them.
 - `Colorer` only numbers the allocatable registers, so an option is no register number (`Colorer::allocatable_`).
 - Reduction kernels are plain 32-bit add/min loops over normalized costs that the compiler vectorizes, using the solver's own non-negative `add_normalized`/`sub_normalized` and by-value `min` since GCC does not vectorize `std::min` over `Cost`.

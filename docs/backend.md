@@ -540,7 +540,7 @@ Vectors, aggregates, `math.is_finite`, more than six (x86) or eight (AArch64) ca
 - Each stage dumps and round-trips, so `-o -` shows the IR after the backend: `mach.sched` chains, `mach.spill`/`reload`, and `mach.in` registers.
   To stop after a stage, write a local `_compile` with just the phases you need.
 - `-X <backend>:isel-dot=` and `-X <backend>:color-dot=` draw the PBQPs with Graphviz; `mach.live` prints liveness.
-  - `-X <backend>:dot-dark` adapts both to a dark backdrop; the [playground](@ref playground) shows them as subtabs of **x86** and **ARM**.
+  - `--dot-dark` adapts both to a dark backdrop; the [playground](@ref playground) shows them as subtabs of **x86** and **ARM**.
   - `isel-dot` lists the matches of each operation: cost, instructions, rule, the non-terminal it yields, and the operands with what the rule wants of them.
     The chosen match is highlighted, and a frame groups the operations that one match covers.
     An edge leads from an operand to its user, labeled with the instructions that convert it; it is dotted if only other matches take it.

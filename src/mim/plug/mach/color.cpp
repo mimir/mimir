@@ -110,7 +110,7 @@ public:
         , own_results_(own_results)
         , cls_(cls)
         , dot_(dot)
-        , style_(arg_flag(target.driver().args(target.name()), "dot-dark"))
+        , style_(target.driver().flags().dot_dark)
         , allocatable_(allocatable(target, cls))
         , n_(allocatable_.size())
         , interfere_(n_, n_, [](size_t i, size_t j) { return i == j ? pbqp::Cost::inf() : 0; })
@@ -145,7 +145,9 @@ private:
     std::string dot_edge(pbqp::EdgeId id, fe::View<pbqp::OptionId> choices) const;
 
     std::string_view reg_name(const Def* v, pbqp::OptionId o) const {
-        return target_.reg_name(cls_, target_.value_bits(v), allocatable_[o]);
+        auto name = target_.reg_name(cls_, target_.value_bits(v), allocatable_[o]);
+        if (name.starts_with('%')) name.remove_prefix(1);
+        return name;
     }
     bool is_value(const Def* v) const { return mach::is_value(v, cls_, target_); }
     void add(const Def* v);
@@ -374,13 +376,14 @@ std::string ranges(fe::View<std::string_view> names) {
 float hue(size_t o) { return std::fmod(float(o) * 0.618034f, 1.f); }
 
 void Colorer::dot(fe::View<pbqp::OptionId> choices) const {
-    constexpr std::string_view classes[] = {"general-purpose", "vector", "mask"};
-
     auto& os = *dot_;
     auto tab = fe::Tab::spaces();
-    style_.open(os, tab, "graph", std::format("{}: {}", fun_->unique_name(), classes[cls_]));
+    auto cls = Target::class_name(cls_);
+    style_.open(os, tab, "graph", std::format("{}: {}", fun_->unique_name(), cls));
+    // Otherwise, the layout of a dense graph takes minutes and crashes the playground's Graphviz.
+    if (graph_.num_edges() > 500) std::println(os, "{}nslimit=1;nslimit1=1;mclimit=0.1;splines=line;", tab);
     std::println(os, "{}labelloc=t;", tab);
-    std::println(os, "{}label=<<b>{}</b>: {} registers>;", tab, dot::html(fun_->unique_name()), classes[cls_]);
+    std::println(os, "{}label=<<b>{}</b>: {} registers>;", tab, dot::html(fun_->unique_name()), cls);
     std::println(os, "{}node [shape=plain];", tab);
 
     // Graphviz moves a node into each cluster whose edges mention it, so all edges come last.

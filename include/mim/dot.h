@@ -53,8 +53,8 @@ public:
     std::string table(float hue, std::string_view title, size_t cols, int border = 1) const;
     /// The attributes of a framed cluster labeled with the markup @p label.
     std::string cluster(std::string_view label, std::string_view color) const;
-    /// The markup @p s in small print.
-    std::string small(std::string_view s) const;
+    /// The markup @p s in small print, in @p color if given.
+    std::string small(std::string_view s, std::string_view color = {}) const;
     ///@}
 
 private:

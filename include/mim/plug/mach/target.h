@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 #include <mim/driver.h>
 #include <mim/plugin.h>
@@ -214,6 +215,16 @@ public:
     /// The register classes; `Stack` values live in a spill slot and are unbounded.
     enum Class : size_t { Gpr, Vec, Mask, Flags, Stack, Num_Classes };
     static_assert(std::tuple_size_v<decltype(RegFile::num_regs)> == Num_Classes);
+    static constexpr std::string_view class_name(Class cls) {
+        switch (cls) {
+            case Gpr: return "general-purpose";
+            case Vec: return "vector";
+            case Mask: return "mask";
+            case Flags: return "flags";
+            case Stack: return "stack";
+            default: std::unreachable();
+        }
+    }
     using Tables = mach::Tables;
 
     /// @p plugin is the backend's plugin id.
@@ -263,9 +274,7 @@ public:
     std::string_view reg_name(Class cls, u64 bits, size_t r) const {
         auto copy = lookup(tables_.catalog, tables_.copies[cls][copy_column(bits)]);
         assert(copy);
-        auto name = mach::reg_name(tables_.reg_names, tables_.kinds, mach::operands(copy->outs).front().first, r);
-        if (name.starts_with('%')) name.remove_prefix(1);
-        return name;
+        return mach::reg_name(tables_.reg_names, tables_.kinds, mach::operands(copy->outs).front().first, r);
     }
     Driver& driver() const { return driver_; }
     const Tables& tables() const { return tables_; }

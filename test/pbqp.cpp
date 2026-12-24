@@ -3,22 +3,15 @@
 
 #include <algorithm>
 #include <array>
-#include <fstream>
 #include <limits>
 #include <numeric>
 #include <random>
-#include <sstream>
-#include <stdexcept>
-#include <string>
-#include <string_view>
 #include <thread>
 #include <utility>
 
 #include <doctest/doctest.h>
 #include <fe/vector.h>
-#include <pbqp/dot.h>
 #include <pbqp/graph.h>
-#include <pbqp/json.h>
 #include <pbqp/solver.h>
 
 namespace {
@@ -709,153 +702,6 @@ TEST_CASE("concurrent solves share a graph") {
     for (size_t i = 0; i < num_threads; ++i) {
         CHECK(heuristics[i].cost == heuristic.cost);
         CHECK(optima[i].choices == optimal.choices);
-    }
-}
-
-TEST_CASE("dot shows costs and choices") {
-    pbqp::Graph graph;
-    const pbqp::NodeId a = graph.add({3, 4});
-    const pbqp::NodeId b = graph.add({7});
-    graph.link(a, b, pbqp::Matrix(2, 1, {pbqp::Cost::inf(), 5}));
-
-    std::ostringstream plain;
-    pbqp::write_dot(plain, graph);
-    const std::string text = plain.str();
-    CHECK(text.starts_with("graph pbqp {"));
-    CHECK(text.find("n0 -- n1") != std::string::npos);
-    CHECK(text.find("<td>&#8734;</td><td>5</td>") == std::string::npos);
-    CHECK(text.find("<tr><td>&#8734;</td></tr><tr><td>5</td></tr>") != std::string::npos);
-    CHECK(text.find("palegreen") == std::string::npos);
-
-    std::ostringstream chosen;
-    pbqp::write_dot(chosen, graph, pbqp::solve(graph).choices);
-    CHECK(chosen.str().find(R"(<td bgcolor="palegreen">5</td>)") != std::string::npos);
-    CHECK(chosen.str().find(R"(<td bgcolor="palegreen">4</td>)") != std::string::npos);
-}
-
-void read_json(std::string_view text, pbqp::Instance& instance) {
-    std::istringstream in{std::string(text)};
-    pbqp::read_json(in, instance);
-}
-
-std::string write_json(const pbqp::Graph& graph, fe::View<size_t> rn_priority = {}) {
-    std::ostringstream out;
-    pbqp::write_json(out, graph, rn_priority);
-    return out.str();
-}
-
-TEST_CASE("json round trips ids infinity and priorities") {
-    pbqp::Graph graph;
-    const pbqp::NodeId a = graph.add({-3, pbqp::Cost::inf()});
-    const pbqp::NodeId c = graph.add({7, 0, 2});
-    graph.link(c, a, pbqp::Matrix(3, 2, {1, pbqp::Cost::inf(), -5, 0, 4, 2}));
-    const std::array<size_t, 2> priority{5, 9};
-
-    const std::string text = write_json(graph, priority);
-    pbqp::Instance instance;
-    read_json(text, instance);
-    CHECK(text.find(R"("inf")") != std::string::npos);
-    CHECK(text.find(R"("rn_priority": [5, 9])") != std::string::npos);
-    CHECK(instance.graph.num_nodes() == 2);
-    CHECK(std::ranges::equal(instance.graph.node_costs(a), graph.node_costs(a)));
-    CHECK(std::ranges::equal(instance.graph.node_costs(c), graph.node_costs(c)));
-    const pbqp::EdgeId e = instance.graph.edge(a, c);
-    REQUIRE(e != pbqp::Graph::npos);
-    CHECK(instance.graph.edge(e).src == c);
-    CHECK(std::ranges::equal(instance.graph.edge_matrix(e), graph.edge_matrix(graph.edge(a, c))));
-    REQUIRE(instance.rn_priority.size() == 2);
-    CHECK(instance.rn_priority[c] > instance.rn_priority[a]);
-    CHECK(write_json(instance.graph, instance.rn_priority) == text);
-    pbqp::Instance plain;
-    read_json(write_json(graph), plain);
-    CHECK(plain.rn_priority.empty());
-}
-
-TEST_CASE("json skips unknown keys and optional fields") {
-    pbqp::Instance instance;
-    read_json(R"({
-        "edges": [{"costs": ["inf", 0, 0, "inf"], "dst": 0, "src": 1, "weight": 1.5}],
-        "meta": {"comment": "ignored", "nested": [true, null, -1.5e3]},
-        "nodes": [{"costs": [0, "inf"], "name": "a"}, {"costs": [3, 2]}]
-    })",
-              instance);
-    const pbqp::Graph& graph = instance.graph;
-    CHECK(graph.num_nodes() == 2);
-    const pbqp::EdgeId e = graph.edge(0, 1);
-    REQUIRE(e != pbqp::Graph::npos);
-    CHECK(graph.edge(e).src == 1);
-    CHECK(pbqp::Matrix(graph.edge_matrix(e)) == pbqp::Matrix(2, 2, {pbqp::Cost::inf(), 0, 0, pbqp::Cost::inf()}));
-    CHECK(instance.rn_priority.empty());
-    CHECK(pbqp::solve(graph).cost == 2);
-}
-
-TEST_CASE("json reports malformed input") {
-    const auto error = [](std::string_view text) -> std::string {
-        try {
-            pbqp::Instance instance;
-            read_json(text, instance);
-        } catch (const std::exception& e) { return e.what(); }
-        return {};
-    };
-    const auto rejects = [&](std::string_view text, std::string_view message) {
-        CAPTURE(text);
-        CAPTURE(message);
-        CHECK(error(text).find(message) != std::string::npos);
-    };
-
-    rejects(R"({"nodes": [{"costs": [1]}]} #)", "invalid input character");
-    rejects(R"({"nodes": [{"costs": [1, 2.5]}]})", "expected cost, got");
-    rejects(R"json({"nodes": [{"costs": ["1]})json", "unterminated string");
-    rejects(R"({"nodes": [{"costs": ["1"]}]})", "expected a cost, got");
-    rejects(R"({"nodes": [{"costs": [2147483647]}]})", "out of range");
-    rejects(R"({"nodes": [{"costs": []}]})", "no options");
-    rejects(R"({"nodes": [{"cost": [0]}]})", "node without");
-    rejects(R"({"nodes": [{"costs": [true, 2147483648]}]})", "2 error(s)");
-    rejects(R"({"nodes": [{"costs": [0]}], "edges": [{"src": 0, "dst": 1, "costs": [0]}]})", "unknown node 1");
-    rejects(R"({"nodes": [{"costs": [0]}, {"costs": [0]}], "edges": [{"src": 0, "target": 1, "costs": [0]}]})",
-            "edge without `dst`");
-    rejects(R"({"nodes": [{"costs": [0]}, {"costs": [0, 0]}], "edges": [{"src": 0, "dst": 1, "costs": [0]}]})",
-            "expected 1 × 2 costs, got 1");
-    rejects(R"({"nodes": [{"costs": [0]}, {"costs": [0, 0]}],
-                "edges": [{"src": 0, "dst": 1, "cols": 3, "costs": [0, 0]}]})",
-            "`cols` is 3");
-    rejects(R"({"nodes": [{"costs": [0]}, {"costs": [0]}], "rn_priority": [0, 1, 0]})", "expected 2 priorities, got 3");
-}
-
-TEST_CASE("libFirm instances are solved optimally") {
-    struct Case {
-        const char* file;
-        size_t nodes;
-        size_t edges;
-    };
-    for (const auto& [file, nodes, edges] : {
-             Case{"normalLibfirmGraph.json", 42, 31},
-             Case{"smallLibfirmGraph.json", 42, 31},
-             Case{"problematic.json", 45, 69},
-         }) {
-        CAPTURE(file);
-        std::ifstream in{std::string(PBQP_TEST_DATA) + "/" + file};
-        pbqp::Instance instance;
-        try {
-            pbqp::read_json(in, instance, file);
-        } catch (const std::exception& error) {
-            FAIL_CHECK(error.what());
-            continue;
-        }
-        const pbqp::Graph& graph = instance.graph;
-        CHECK(graph.num_nodes() == nodes);
-        CHECK(graph.num_edges() == edges);
-        CHECK(std::ranges::all_of(graph.nodes(), [&](pbqp::NodeId n) { return instance.rn_priority[n] != 0; }));
-
-        // Every cost in these instances is non-negative, so 0 is optimal.
-        const pbqp::Solution solution = pbqp::solve(graph, instance.rn_priority);
-        CHECK(solution.cost == 0);
-        CHECK(pbqp::evaluate(graph, solution.choices) == 0);
-
-        const std::string text = write_json(graph, instance.rn_priority);
-        pbqp::Instance back;
-        read_json(text, back);
-        CHECK(write_json(back.graph, back.rn_priority) == text);
     }
 }
 

@@ -236,7 +236,7 @@ main {
 }
 
 /* A pane with an options bar scrolls in its body, not as a whole. */
-#pane-graph, #pane-nest, #pane-mim, #pane-x86, #pane-arm { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+#pane-graph, #pane-nest, #pane-mim, .native { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
 #pane-mim pre, .sub pre { flex: 1; min-height: 0; overflow: auto; padding: .75rem; }
 
 .opts {

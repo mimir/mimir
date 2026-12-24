@@ -1,5 +1,5 @@
 // RUN: %mim -p opt %s -p x86 -X x86:isel-dot=%t.isel.dot -X x86:color-dot=%t.color.dot -X x86:o=%t.s
-// RUN: %mim -p opt %s -p x86 -X x86:color-dot=- -X x86:dot-dark -X x86:o=%t.s | %FileCheck %s --check-prefix=DARK
+// RUN: %mim -p opt %s -p x86 -X x86:color-dot=- --dot-dark -X x86:o=%t.s | %FileCheck %s --check-prefix=DARK
 // RUN: %FileCheck %s --check-prefix=ISEL < %t.isel.dot
 // RUN: %FileCheck %s --check-prefix=COLOR < %t.color.dot
 plugin core;

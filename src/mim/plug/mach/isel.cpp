@@ -249,6 +249,168 @@ bool ISel::holds(const Alt& alt) {
  * Selection
  */
 
+class ISel::Dot {
+public:
+    Dot(const ISel& isel, std::ostream& os, Defs nodes, const DefMap<pbqp::NodeId>& ids, const pbqp::Graph& graph)
+        : isel_(isel)
+        , os_(os)
+        , nodes_(nodes)
+        , ids_(ids)
+        , graph_(graph)
+        , style_(isel.target_.driver().flags().dot_dark) {
+        for (auto def : nodes)
+            for (const auto& alt : isel.alts_.at(def))
+                for (const auto& cover : alt.covers)
+                    if (auto p = std::pair(cover.inner, def);
+                        !cover.through && !std::ranges::contains(inners_[cover.def], p))
+                        inners_[cover.def].emplace_back(p);
+    }
+
+    void run() {
+        style_.open(os_, tab_, "digraph", "isel");
+        std::println(os_, "{}rankdir=LR;", tab_);
+        std::println(os_, "{}labelloc=t;", tab_);
+        std::println(os_, "{}label=<<b>{}.isel</b> for {}: cost, instructions, rule, result, operands>;", tab_,
+                     isel_.target_.name(), isel_.target_.arch());
+        std::println(os_, "{}node [shape=plain];", tab_);
+
+        auto covered = DefMap<DefVec>();
+        for (auto def : nodes_)
+            if (auto root = fe::lookup(isel_.roots_, def)) covered[root].emplace_back(def);
+        for (auto def : nodes_)
+            if (!isel_.roots_.contains(def)) match(def, covered[def]);
+        for (auto def : nodes_)
+            edges(def);
+        style_.close(os_, tab_);
+    }
+
+private:
+    static std::string insns(std::string_view s) { return s.empty() ? "–" : dot::html(s, 64); }
+    static std::string value(const Def* def) { return dot::html(std::format("{}", def), 24); }
+
+    std::string name(const Def* def) const {
+        auto id = fe::lookup(ids_, isel_.key(def));
+        return id ? std::format("n{}", *id) : value(def);
+    }
+
+    /// The instructions that convert a value of the non-terminal @p from for a hole of type @p want.
+    std::string conversion(Ty from, Want want) const {
+        if (rules::is_literal(want)) return {};
+        auto res = fe::Vector<std::string_view>();
+        for (auto c : isel_.conversions(from, want))
+            if (!c->insns.empty()) res.emplace_back(c->insns);
+        return std::format("{}", fe::Join(res));
+    }
+
+    /// The nodes whose matches cover @p def as its inner alternative @p id.
+    std::string coverers(const Def* def, size_t id) const {
+        auto roots = fe::Vector<std::string>();
+        for (auto [i, root] : inners_.at(def))
+            if (i == id) roots.emplace_back(name(root));
+        return std::format("covered by {}", fe::Join(roots));
+    }
+
+    std::string operands(const Alt& alt) const {
+        auto res = fe::Vector<std::string>();
+        auto add = [&](const auto& demands) {
+            for (const auto& d : demands) {
+                if (d.inner) continue;
+                auto conv = ids_.contains(isel_.key(d.def)) ? "" : conversion(isel_.leaf_ty(d.def), d.want);
+                res.emplace_back(std::format("{}:{}{}{}", name(d.def), rules::name(d.want), conv.empty() ? "" : " by ",
+                                             dot::html(conv)));
+            }
+        };
+        add(alt.demands);
+        for (const auto& cover : alt.covers) {
+            res.emplace_back(std::format("{} {}", cover.through ? "through" : "covers", name(cover.def)));
+            add(cover.demands);
+        }
+        return std::format("{}", fe::Join(res));
+    }
+
+    void match(const Def* root, Defs covered) {
+        if (covered.empty()) return node(root);
+        std::println(os_, "{}subgraph cluster_{} {{", tab_, ids_.at(root));
+        ++tab_;
+        auto label = std::format("<b>{}</b>", insns(isel_.choice(root)->rule->insns));
+        std::println(os_, "{}{}", tab_, style_.cluster(label, style_.line(dot::Green)));
+        node(root);
+        for (auto def : covered)
+            node(def);
+        --tab_;
+        std::println(os_, "{}}}", tab_);
+    }
+
+    void node(const Def* def) {
+        auto id          = ids_.at(def);
+        const auto& alts = isel_.alts_.at(def);
+        auto title       = std::format("n{}: {} = <b>{}</b>", id, value(def), dot::html(Target::op_name(def)));
+        std::print(os_, "{}n{} [label=<{}", tab_, id,
+                   style_.table(isel_.roots_.contains(def) ? dot::Green : dot::Blue, title, 5));
+        for (size_t i = 0; i != alts.size(); ++i)
+            row(def, i, graph_.node_costs(id)[i]);
+        std::println(os_, "</table>>];");
+    }
+
+    void row(const Def* def, size_t i, pbqp::Cost cost) {
+        const auto& alt = isel_.alts_.at(def)[i];
+        auto chosen     = i == isel_.choices_.at(def);
+        auto attr       = chosen ? std::format(" bgcolor=\"{}\"", style_.line(dot::Green)) : std::string();
+        auto open       = chosen ? std::format("<font color=\"{}\"><b>", style_.title_fg()) : std::string();
+        auto close      = chosen ? "</b></font>" : "";
+        auto cell       = [&](std::string_view text, size_t cols = 1) {
+            std::print(os_, "<td align=\"left\" colspan=\"{}\"{}>{}{}{}</td>", cols, attr, open, text, close);
+        };
+        std::print(os_, "<tr>");
+        cell(cost.is_inf() ? "∞" : std::format("{}", cost.value()));
+        if (alt.rule) {
+            cell(insns(alt.rule->insns));
+            cell(dot::html(alt.rule->name));
+            cell(rules::name(alt.rule->type));
+            cell(operands(alt));
+        } else {
+            cell(alt.dead ? "not needed" : coverers(def, i + 1), 4);
+        }
+        std::print(os_, "</tr>");
+    }
+
+    /// Operands point to their users: green within the match, dotted if only other matches of the user take them.
+    void edges(const Def* user) {
+        auto done = DefSet();
+        edges(user, *isel_.choice(user), true, done);
+        for (const auto& alt : isel_.alts_.at(user))
+            edges(user, alt, false, done);
+    }
+
+    void edges(const Def* user, const Alt& alt, bool chosen, DefSet& done) {
+        auto add = [&](const auto& demands) {
+            for (const auto& d : demands)
+                if (auto op = isel_.key(d.def); ids_.contains(op) && done.emplace(op).second)
+                    std::println(os_, "{}n{} -> n{} [{}];", tab_, ids_.at(op), ids_.at(user), edge(op, d, chosen));
+        };
+        add(alt.demands);
+        // The operands of an inner node are its own, unless the match looks through it.
+        for (const auto& cover : alt.covers)
+            if (cover.through) add(cover.demands);
+    }
+
+    std::string edge(const Def* op, const Demand& d, bool chosen) const {
+        if (!chosen) return std::format("style=dotted,color=\"{}\"", style_.dim());
+        if (d.inner) return std::format("penwidth=2,color=\"{}\"", style_.line(dot::Green));
+        auto rule = isel_.choice(op)->rule;
+        return std::format("label=\"{}\"", rule ? dot::quote(conversion(rule->type, d.want)) : "");
+    }
+
+    const ISel& isel_;
+    std::ostream& os_;
+    Defs nodes_;
+    const DefMap<pbqp::NodeId>& ids_;
+    const pbqp::Graph& graph_;
+    dot::Style style_;
+    fe::Tab tab_ = fe::Tab::spaces();
+    DefMap<fe::Vector<std::pair<size_t, const Def*>>> inners_; ///< inner alternative and root of the match
+};
+
 bool ISel::analyze() {
     arch_     = target_.arch_index();
     uses_     = UseMap(old_world());
@@ -414,151 +576,9 @@ bool ISel::analyze() {
     }
     if (auto d = arg_value(args(), "isel-dot")) {
         auto out = Out(std::string(*d));
-        dot(*out.os(), nodes, ids, graph);
+        Dot(*this, *out.os(), nodes, ids, graph).run();
     }
     return false;
-}
-
-void ISel::dot(std::ostream& os, Defs nodes, const DefMap<pbqp::NodeId>& ids, const pbqp::Graph& graph) const {
-    auto style = dot::Style(arg_flag(target_.driver().args(target_.name()), "dot-dark"));
-    auto tab   = fe::Tab::spaces();
-    auto cost  = [](pbqp::Cost c) { return c.is_inf() ? std::string("∞") : std::format("{}", c.value()); };
-    auto insns = [](const auto& rule) { return rule.insns.empty() ? "–" : dot::html(rule.insns, 64); };
-    auto value = [](const Def* def) { return dot::html(std::format("{}", def), 24); };
-    // The instructions that convert a value of the non-terminal `from` for a hole of type `want`.
-    auto chain = [&](Ty from, Want want) {
-        const auto& chains = table_.chains[arch_];
-        auto res           = fe::Vector<std::string_view>();
-        if (!rules::is_literal(want))
-            for (auto to = chains.target(from, want).first; from != to;) {
-                const auto& c = table_.conversions[chains.first[size_t(from)][size_t(to)]];
-                if (!c.insns.empty()) res.emplace_back(c.insns);
-                from = c.to;
-            }
-        return std::format("{}", fe::Join(res));
-    };
-    auto name = [&](const Def* def) {
-        auto id = fe::lookup(ids, key(def));
-        return id ? std::format("n{}", *id) : value(def);
-    };
-
-    // The roots of the matches that cover a node as its inner alternative with this id.
-    auto inners = DefMap<fe::Vector<std::pair<size_t, const Def*>>>();
-    for (auto def : nodes)
-        for (const auto& alt : alts_.at(def))
-            for (const auto& cover : alt.covers)
-                if (auto p = std::pair(cover.inner, def);
-                    !cover.through && !std::ranges::contains(inners[cover.def], p))
-                    inners[cover.def].emplace_back(p);
-
-    auto inner = [&](const Def* def, size_t id) {
-        auto roots = fe::Vector<std::string>();
-        for (auto [i, root] : inners[def])
-            if (i == id) roots.emplace_back(name(root));
-        return std::format("covered by {}", fe::Join(roots));
-    };
-    auto operands = [&](const Alt& alt) {
-        auto res = fe::Vector<std::string>();
-        auto add = [&](const auto& demands) {
-            for (const auto& d : demands) {
-                if (d.inner) continue;
-                auto conv = alts_.contains(key(d.def)) ? "" : chain(leaf_ty(d.def), d.want);
-                res.emplace_back(std::format("{}:{}{}{}", name(d.def), rules::name(d.want), conv.empty() ? "" : " by ",
-                                             dot::html(conv)));
-            }
-        };
-        add(alt.demands);
-        for (const auto& cover : alt.covers) {
-            res.emplace_back(std::format("{} {}", cover.through ? "through" : "covers", name(cover.def)));
-            add(cover.demands);
-        }
-        return std::format("{}", fe::Join(res));
-    };
-
-    auto print_node = [&](const Def* def) {
-        auto id          = ids.at(def);
-        const auto& alts = alts_.at(def);
-        auto title       = std::format("n{}: {} = <b>{}</b>", id, value(def), dot::html(Target::op_name(def)));
-        std::print(os, "{}n{} [label=<{}", tab, id,
-                   style.table(roots_.contains(def) ? dot::Green : dot::Blue, title, 5));
-        for (size_t i = 0; i != alts.size(); ++i) {
-            const auto& alt    = alts[i];
-            auto chosen        = i == choices_.at(def);
-            auto attr          = chosen ? std::format(" bgcolor=\"{}\"", style.line(dot::Green)) : std::string();
-            auto [open, close] = chosen
-                                   ? std::pair(std::format("<font color=\"{}\"><b>", style.title_fg()), "</b></font>")
-                                   : std::pair(std::string(), "");
-            auto cell          = [&](std::string_view text, size_t cols = 1) {
-                std::print(os, "<td align=\"left\" colspan=\"{}\"{}>{}{}{}</td>", cols, attr, open, text, close);
-            };
-            std::print(os, "<tr>");
-            cell(cost(graph.node_costs(id)[i]));
-            if (alt.rule) {
-                cell(insns(*alt.rule));
-                cell(dot::html(alt.rule->name));
-                cell(rules::name(alt.rule->type));
-                cell(operands(alt));
-            } else {
-                cell(alt.dead ? "not needed" : inner(def, i + 1), 4);
-            }
-            std::print(os, "</tr>");
-        }
-        std::println(os, "</table>>];");
-    };
-
-    style.open(os, tab, "digraph", "isel");
-    std::println(os, "{}rankdir=LR;", tab);
-    std::println(os, "{}labelloc=t;", tab);
-    std::println(os, "{}label=<<b>{}.isel</b> for {}: cost, instructions, rule, result, operands>;", tab,
-                 target_.name(), target_.arch());
-    std::println(os, "{}node [shape=plain];", tab);
-
-    auto covered = DefMap<DefVec>();
-    for (auto def : nodes)
-        if (auto root = fe::lookup(roots_, def)) covered[root].emplace_back(def);
-    for (auto def : nodes) {
-        if (roots_.contains(def)) continue;
-        auto defs = fe::lookup(covered, def);
-        if (defs) {
-            std::println(os, "{}subgraph cluster_{} {{", tab, ids.at(def));
-            ++tab;
-            auto label = std::format("<b>{}</b>", insns(*choice(def)->rule));
-            std::println(os, "{}{}", tab, style.cluster(label, style.line(dot::Green)));
-        }
-        print_node(def);
-        if (defs) {
-            for (auto d : *defs)
-                print_node(d);
-            --tab;
-            std::println(os, "{}}}", tab);
-        }
-    }
-
-    // Operands point to their users: green within the match, dotted if only other matches of the user take them.
-    for (auto user : nodes) {
-        auto done = DefSet();
-        auto draw = [&](const Alt& alt, bool chosen) {
-            auto edges = [&](const auto& demands) {
-                for (const auto& d : demands) {
-                    auto op = key(d.def);
-                    if (!ids.contains(op) || !done.emplace(op).second) continue;
-                    auto label = chosen && !d.inner && choice(op)->rule ? chain(choice(op)->rule->type, d.want) : "";
-                    auto attrs = !chosen ? std::format("style=dotted,color=\"{}\"", style.dim())
-                               : d.inner ? std::format("penwidth=2,color=\"{}\"", style.line(dot::Green))
-                                         : std::format("label=\"{}\"", dot::quote(label));
-                    std::println(os, "{}n{} -> n{} [{}];", tab, ids.at(op), ids.at(user), attrs);
-                }
-            };
-            edges(alt.demands);
-            // The operands of an inner node are its own, unless the match looks through it.
-            for (const auto& cover : alt.covers)
-                if (cover.through) edges(cover.demands);
-        };
-        draw(*choice(user), true);
-        for (const auto& alt : alts_.at(user))
-            draw(alt, false);
-    }
-    style.close(os, tab);
 }
 
 bool ISel::overwritten(const Def* def) const { return !is_lit(def) && !is_param_var(def) && uses(def) > 1; }
@@ -609,17 +629,22 @@ const Def* ISel::hole(const Def* def, Want want) {
     return convert(rewrite(def), leaf_ty(def), want);
 }
 
+fe::Vector<const rules::Conversion*> ISel::conversions(Ty from, Want want) const {
+    const auto& chains = table_.chains[arch_];
+    auto res           = fe::Vector<const rules::Conversion*>();
+    for (auto to = chains.target(from, want).first; from != to; from = res.back()->to)
+        res.emplace_back(&table_.conversions[chains.first[size_t(from)][size_t(to)]]);
+    return res;
+}
+
 const Def* ISel::convert(const Def* x, Ty from, Want want) {
     auto& w = new_world();
     if (want == Want::Log2) return w.lit(x->type(), std::countr_zero(Lit::as<u64>(x)));
     if (rules::is_literal(want)) return x;
     if (is_lit(x) && (from == Ty::Reg || from == Ty::FReg)) from = Ty::Lit;
-    auto to = table_.chains[arch_].target(from, want).first;
-    for (auto t = from; t != to;) {
-        auto c     = &table_.conversions[table_.chains[arch_].first[size_t(t)][size_t(to)]];
+    for (auto c : conversions(from, want)) {
         auto holes = x->projs(c->arity);
         x          = c->build(w, holes.data());
-        t          = c->to;
     }
     return x;
 }

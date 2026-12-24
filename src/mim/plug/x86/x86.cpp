@@ -24,7 +24,6 @@ static constexpr PluginArg known_args[] = {
     {"arch=<uarch>", "Lets isel minimize the costs of `<uarch>` and legalize split vectors at its width: `x86-64-v3` (default), `skylake`, `alderlake`, `sapphirerapids`, `znver4`, `znver5`, or `native` for the closest to the host."},
     {"isel-dot=<file>", "Writes the instruction-selection PBQP graph of `x86.isel` in Graphviz DOT format to `<file>`, with the instructions and operands of each match and the chosen cover highlighted; `<file>` may be `-` for stdout."},
     {"color-dot=<file>", "Writes the register-assignment PBQP graph of each function and register class in Graphviz DOT format to `<file>`, with the registers of each value by their cost and the chosen one as its color; `<file>` may be `-` for stdout."},
-    {"dot-dark", "Like `--dot-dark`, but for `isel-dot` and `color-dot`."},
 };
 // clang-format on
 

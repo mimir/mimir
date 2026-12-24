@@ -61,19 +61,27 @@ function settle(f) {
 }
 
 // Overlaps the Graphviz download with the first compile.
-const graphvizReady = Graphviz.load();
+let graphvizReady = Graphviz.load();
 let running = false;
 let queued = false;
 
 // A process loads exactly one native backend, so x86 and arm need a compile each.
-const NATIVE = ['x86', 'arm'];
+const ARCHS = {
+    x86: ['x86-64-v3', 'skylake', 'alderlake', 'sapphirerapids', 'znver4', 'znver5'],
+    arm: ['generic', 'cortex-a72', 'neoverse-n1', 'neoverse-n2', 'neoverse-v2', 'apple-m1'],
+};
+const NATIVE = Object.keys(ARCHS);
+for (const arch of NATIVE) {
+    $('panes').insertAdjacentHTML('beforeend', $('native').innerHTML.replaceAll('ARCH', arch));
+    $(`${arch}-arch`).append(...ARCHS[arch].map(name => new Option(name)));
+}
+
 const nativeSeen = new Set(); // a backend whose tab was opened; every run then refreshes it
 const nativeSource = {};      // the source a native pane was last compiled for
 
 function nativeArgs(arch) {
     const flags = [`o=/out.${arch}`, `isel-dot=/out.${arch}-isel`, `color-dot=/out.${arch}-color`, `arch=${$(`${arch}-arch`).value}`];
-    if (dark) flags.push('dot-dark');
-    return ['/in.mim', '-P', '/mim', ...flags.flatMap(flag => ['-X', `${arch}:${flag}`]), '-p', 'opt', '-p', arch];
+    return ['/in.mim', '-P', '/mim', ...(dark ? ['--dot-dark'] : []), ...flags.flatMap(flag => ['-X', `${arch}:${flag}`]), '-p', 'opt', '-p', arch];
 }
 
 async function refreshNative(arch, src, log) {
@@ -203,7 +211,7 @@ const MAX_DOT = 512 * 1024;
 
 // `color-dot` writes a graph per function and register class, but Graphviz only lays out the first one of a file.
 const splitGraphs = dot => (dot ?? '').split(/^(?=graph ")/m).filter(Boolean)
-    .map(dot => ({ dot, name: /^graph "([^"]*)"/.exec(dot)?.[1] ?? '' }));
+    .map(dot => ({ dot, name: /^graph "([^"]*)"/.exec(dot)[1] }));
 
 // A recompile renumbers the gid of `f_42: vector`.
 const stable = name => name.replace(/_\d+(?=: )/, '');
@@ -229,7 +237,6 @@ class Layout {
         picker?.addEventListener('change', () => {
             this.#view.message('laying out…'); // drops the view, so the other graph is framed anew
             this.#dot = this.#graphs[picker.selectedIndex].dot;
-            this.#laidOut = undefined;
             this.layout();
         });
     }
@@ -245,7 +252,7 @@ class Layout {
         this.#graphs = splitGraphs(latest);
         this.#picker.replaceChildren(...this.#graphs.map(({ name }) => new Option(name)));
         const i = Math.max(0, this.#graphs.findIndex(({ name }) => stable(name) === old));
-        this.#picker.selectedIndex = this.#graphs.length ? i : -1;
+        this.#picker.selectedIndex = i;
         return this.#graphs[i]?.dot;
     }
 
@@ -258,7 +265,11 @@ class Layout {
         const graphviz = await graphvizReady;
         if (dot !== this.#laidOut) return; // superseded while Graphviz was still loading
         let svg = null, msg = '';
-        try { svg = graphviz.layout(dot, 'svg', 'dot'); } catch (e) { msg = `(Graphviz failed: ${e?.message ?? e})`; }
+        try { svg = graphviz.layout(dot, 'svg', 'dot'); } catch (e) {
+            msg = `(Graphviz failed: ${e?.message ?? e})`;
+            Graphviz.unload(); // a crash corrupts the instance for all later layouts
+            graphvizReady = Graphviz.load();
+        }
         this.#render(svg, msg);
     }
 
@@ -299,12 +310,19 @@ window.addEventListener('message', e => {
 
 let userPane = 'graph'; // the tab that was picked by hand; showing the Log of a failing run does not count
 
-function select(pane) {
-    for (const tab of document.querySelectorAll('#tabs button')) {
+function activate(tabs, pane) {
+    for (const tab of tabs) {
         const on = tab.dataset.pane === pane;
         tab.setAttribute('aria-selected', String(on));
         $(`pane-${tab.dataset.pane}`).hidden = !on;
     }
+}
+
+const tabs = document.querySelectorAll('#tabs button');
+const subTabs = arch => document.querySelectorAll(`#pane-${arch} .subtabs button`);
+
+function select(pane) {
+    activate(tabs, pane);
     refresh(subPane[pane] ?? pane);
 }
 
@@ -317,11 +335,7 @@ const subPane = Object.fromEntries(NATIVE.map(arch => [arch, `${arch}-asm`])); /
 
 function selectSub(arch, sub) {
     subPane[arch] = sub;
-    for (const tab of document.querySelectorAll(`#pane-${arch} .subtabs button`)) {
-        const on = tab.dataset.sub === sub;
-        tab.setAttribute('aria-selected', String(on));
-        $(`pane-${tab.dataset.sub}`).hidden = !on;
-    }
+    activate(subTabs(arch), sub);
     $(`${arch}-color-pick`).hidden = sub !== `${arch}-color`;
     refresh(sub);
 }
@@ -525,10 +539,9 @@ $('dot-opts').onchange = run;
 $('mim-opts').onchange = run;
 for (const arch of NATIVE) {
     $(`${arch}-arch`).onchange = run;
-    for (const tab of document.querySelectorAll(`#pane-${arch} .subtabs button`))
-        tab.onclick = () => selectSub(arch, tab.dataset.sub);
+    for (const tab of subTabs(arch)) tab.onclick = () => selectSub(arch, tab.dataset.pane);
 }
-for (const tab of document.querySelectorAll('#tabs button'))
+for (const tab of tabs)
     tab.onclick = () => {
         const pane = tab.dataset.pane;
         select(userPane = pane);
