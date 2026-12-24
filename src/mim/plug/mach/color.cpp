@@ -130,9 +130,9 @@ private:
 
     bool is_value(const Def* v) const { return mach::is_value(v, cls_, target_); }
     void add(const Def* v);
-    pbqp::Costs* costs(const Def* v) {
-        auto id = fe::lookup(ids_, target_.strip(v));
-        return id ? &costs_[*id] : nullptr;
+    std::optional<fe::Span<pbqp::Cost>> costs(const Def* v) {
+        if (auto id = fe::lookup(ids_, target_.strip(v))) return graph_.node_costs(*id);
+        return {};
     }
     void fix(const Def* v, size_t r) {
         if (auto cs = costs(v))
@@ -183,7 +183,6 @@ private:
     pbqp::Graph graph_;
     DefMap<pbqp::NodeId> ids_;
     DefVec values_;
-    fe::Vector<pbqp::Costs> costs_;
     fe::Vector<size_t> points_; ///< Where each value is defined; a block's parameters share one.
     size_t num_points_ = 0;
     const pbqp::Matrix interfere_, tie_;
@@ -195,7 +194,6 @@ private:
 void Colorer::add(const Def* v) {
     ids_[v] = graph_.add(base_);
     values_.emplace_back(v);
-    costs_.emplace_back(base_);
     points_.emplace_back(num_points_);
 }
 
@@ -255,7 +253,7 @@ void Colorer::sizes() {
     }
     for (size_t i = 0; i != values_.size(); ++i)
         for (size_t r = 0; r != n_; ++r)
-            costs_[i][r] += std::min(sizes[i * n_ + r], Max_Size);
+            graph_.node_costs(i)[r] += std::min(sizes[i * n_ + r], Max_Size);
 }
 
 void Colorer::copies() {
@@ -296,14 +294,11 @@ void Colorer::copies() {
 }
 
 void Colorer::solve() {
-    for (size_t i = 0; i != values_.size(); ++i)
-        graph_.set_node_costs(i, costs_[i]);
-
     // RN decides an earlier definition first, as the PEO demands, and the most constrained of a point first.
     // Fixed registers void the PEO's guarantee, so another round decides the values in conflict before all others.
     auto order = fe::Vector<size_t>(values_.size(), [](size_t i) { return i; });
-    auto fixed = fe::Vector<std::ptrdiff_t>(values_.size(),
-                                            [&](size_t i) { return std::ranges::count(costs_[i], pbqp::Cost::inf()); });
+    auto fixed = fe::Vector<std::ptrdiff_t>(
+        values_.size(), [&](size_t i) { return std::ranges::count(graph_.node_costs(i), pbqp::Cost::inf()); });
     auto failed   = fe::Vector<std::ptrdiff_t>(values_.size(), 0);
     auto priority = fe::Vector<size_t>(values_.size());
     auto attempt  = [&] {

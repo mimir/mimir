@@ -54,6 +54,16 @@ public:
             node2block_[node(b)] = b;
         for (size_t p = 0; p != n_; ++p)
             if (auto k = call_cont(live_, block(p))) ret_cont_.set(index(k->lam));
+        passes_ = fe::Vector<fe::Vector<std::pair<const Def*, const Def*>>>(n_, [this](size_t b) {
+            auto res = fe::Vector<std::pair<const Def*, const Def*>>();
+            if (kind(b) == Term::Jump) {
+                auto lam = block(this->target(b)).lam;
+                auto n   = lam->num_vars();
+                for (size_t i = 0; i != n; ++i)
+                    res.emplace_back(lam->var(n, i), term(b)->arg(n, i));
+            }
+            return res;
+        });
     }
 
     /// Returns the new version of the function.
@@ -103,10 +113,8 @@ private:
     size_t target(size_t b) const { return index(Lam::isa_mut_basicblock(term(b)->callee())); }
     /// Calls @p f with each parameter of the block that @p b jumps to and the argument that @p b passes it.
     void for_each_param(size_t b, auto f) const {
-        auto lam = block(target(b)).lam;
-        auto n   = lam->num_vars();
-        for (size_t i = 0; i != n; ++i)
-            f(lam->var(n, i), term(b)->arg(n, i));
+        for (auto [x, a] : passes_[b])
+            f(x, a);
     }
     /// The arguments of the jump @p t to the rebuilt @p s.
     DefVec args(size_t b);
@@ -156,7 +164,8 @@ private:
     size_t n_;
 
     GIDMap<const Nest::Node*, size_t> node2block_;
-    fe::Vector<size_t> jumps_;           ///< The jumps to a block that walk() has passed.
+    fe::Vector<fe::Vector<std::pair<const Def*, const Def*>>> passes_; ///< See for_each_param().
+    fe::Vector<size_t> jumps_;                                         ///< The jumps to a block that walk() has passed.
     fe::Vector<DefMap<size_t>> in_regs_; ///< Of those, how many pass the argument for a parameter in a register.
     fe::Bitset ret_cont_;
     fe::Vector<DefMap<fe::Vector<size_t>>> uses_;

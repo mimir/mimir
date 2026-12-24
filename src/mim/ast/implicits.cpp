@@ -185,7 +185,7 @@ const Def* Implicits::Path::eval(fe::View<Step> steps, const Def* res, bool in_a
         auto type = res;
         switch (op) {
             case Step::Idx: res = infer::idx(res); break;
-            case Step::Arg: res = infer::arg(res, flags, a); break;
+            case Step::Arg: res = infer::arg(res, flags_t(flags), a); break;
             case Step::Arity: res = ast::arity(res, in_array); break;
             case Step::Elem: res = infer::elem(res); break;
             case Step::Elems: res = infer::elems(res); break;

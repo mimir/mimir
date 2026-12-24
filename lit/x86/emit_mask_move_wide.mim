@@ -8,12 +8,16 @@
 // RUN: %tsse
 // RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
 // RUN: %FileCheck %s --check-prefix=AVX2 < %t.s
+// RUN: grep -c testb %t.s | %FileCheck %s --check-prefix=TESTS
 // RUN: %if avx2 %{ clang %t.s -DWIDE=32 %S/emit_mask_move_aux.c -o %t %}
 // RUN: %if avx2 %{ %t %}
 // RUN: %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:o=%t512.s
 // RUN: %FileCheck %s --check-prefix=AVX512 < %t512.s
 // RUN: %if avx512 %{ clang %t512.s -DWIDE=32 %S/emit_mask_move_aux.c -o %t512 %}
 // RUN: %if avx512 %{ %t512 %}
+
+// Three loads and a store test each of 32 lanes about once, not once per lane before it.
+// TESTS: {{^1[2-3][0-9]$}}
 
 // Without AVX-512, each lane branches, and `vpinsrb` builds the vector from the results.
 

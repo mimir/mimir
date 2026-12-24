@@ -41,7 +41,7 @@ private:
             Lane,    ///< The type of the first lane.
             Lanes,   ///< Takes the remaining steps for each lane and yields the tuple of their results.
         } op;
-        flags_t flags = 0;
+        fe::UInt128 flags = 0; // a native u128 would align a Step to 16, which fe::Vector cannot hold on wasm32
         size_t a = 0, b = 0;
         const Decl* decl = nullptr;
     };

@@ -3,12 +3,15 @@
 // RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
 // RUN: clang -Wno-override-module %t.ll -DWIDE=64 %S/emit_mask_move_aux.c -o %t.ll.exe
 // RUN: %t.ll.exe
+// RUN: %mim -p opt %s -p x86 -X x86:vec=128 -X x86:o=%tsse.s
+// RUN: clang %tsse.s -DWIDE=64 %S/emit_mask_move_aux.c -o %tsse
+// RUN: %tsse
 // RUN: %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:o=%t512.s
 // RUN: %FileCheck %s --check-prefix=AVX512 < %t512.s
 // RUN: %if avx512 %{ clang %t512.s -DWIDE=64 %S/emit_mask_move_aux.c -o %t512 %}
 // RUN: %if avx512 %{ %t512 %}
 
-// Only with AVX-512, as 64 nested branches take too long to compile under Valgrind; for the other targets, see `emit_mask_move_wide.mim`.
+// Without AVX-512, each lane branches; for AVX2, see `emit_mask_move_wide.mim`.
 
 plugin core;
 plugin math;

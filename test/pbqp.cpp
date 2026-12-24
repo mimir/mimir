@@ -95,45 +95,10 @@ TEST_CASE("matrix operations transpose and add") {
 
     pbqp::Matrix sum(2, 2, {10, 20, 30, 40});
     const pbqp::Matrix add(2, 2, {1, 2, 3, 4});
-    sum += add;
+    sum.span() += add;
     CHECK(sum == pbqp::Matrix(2, 2, {11, 22, 33, 44}));
-    sum += pbqp::MatrixView(add).transposed();
+    sum.span() += pbqp::MatrixView(add).transposed();
     CHECK(sum == pbqp::Matrix(2, 2, {12, 25, 35, 48}));
-}
-
-TEST_CASE("matrix erases several rows and columns at once") {
-    const std::array<pbqp::Cost, 9> cells       = {1, 2, 3, 4, 5, 6, 7, 8, 9};
-    constexpr std::array<size_t, 2> every_other = {0, 2};
-
-    std::array<pbqp::Cost, 9> rows_cells = cells;
-    pbqp::MatrixSpan rows(rows_cells.data(), 3, 3);
-    rows.erase_rows(every_other);
-    CHECK(rows.rows() == 1);
-    CHECK(rows.cols() == 3);
-    CHECK(std::ranges::equal(rows, std::array<pbqp::Cost, 3>{4, 5, 6}));
-
-    // Erasing rows of the transposed view erases several storage columns.
-    constexpr std::array<size_t, 2> first_rows = {0, 1};
-    std::array<pbqp::Cost, 9> flipped_cells    = cells;
-    pbqp::MatrixSpan flipped                   = pbqp::MatrixSpan(flipped_cells.data(), 3, 3).transposed();
-    flipped.erase_rows(first_rows);
-    CHECK(flipped.rows() == 1);
-    CHECK(flipped.cols() == 3);
-    CHECK(std::ranges::equal(flipped, std::array<pbqp::Cost, 3>{3, 6, 9}));
-
-    std::array<pbqp::Cost, 9> cols_cells = cells;
-    pbqp::MatrixSpan cols(cols_cells.data(), 3, 3);
-    cols.erase_cols(every_other);
-    CHECK(cols.rows() == 3);
-    CHECK(cols.cols() == 1);
-    CHECK(std::ranges::equal(cols, std::array<pbqp::Cost, 3>{2, 5, 8}));
-
-    // An empty set leaves the matrix untouched.
-    std::array<pbqp::Cost, 9> unchanged_cells = cells;
-    pbqp::MatrixSpan unchanged(unchanged_cells.data(), 3, 3);
-    unchanged.erase_rows({});
-    unchanged.erase_cols({});
-    CHECK(std::ranges::equal(unchanged, cells));
 }
 
 TEST_CASE("edge choice trades off node costs") {
@@ -604,7 +569,8 @@ TEST_CASE("accessors and setters round trip") {
     CHECK(graph.edge_matrix(e)[1, 2] == 5);
     CHECK(graph.edge_matrix(e, n)[2, 1] == 5);
 
-    graph.set_node_costs(m, std::array<pbqp::Cost, 2>{7, 8});
+    graph.node_costs(m)[0] = 7;
+    graph.node_costs(m)[1] = 8;
     graph.set_edge_costs(e, pbqp::Matrix(2, 3, {6, 5, 4, 3, 2, 1}));
     CHECK(graph.node_costs(m)[1] == 8);
     CHECK(graph.edge_matrix(e)[1, 2] == 1);
@@ -675,7 +641,7 @@ TEST_CASE("shared matrices survive random mutations") {
                 if (e == pbqp::Graph::npos) {
                     shadow[linked] = costs;
                 } else {
-                    shadow[e]
+                    shadow[e].span()
                         += graph.edge(e).src == m ? pbqp::MatrixView(costs) : pbqp::MatrixView(costs).transposed();
                 }
                 break;

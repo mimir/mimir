@@ -393,11 +393,8 @@ bool ISel::analyze() {
     auto deads = false;
     for (auto def : nodes)
         if (alts_[def].back().dead) {
-            auto view    = graph.node_costs(ids[def]);
-            auto costs   = pbqp::Costs(view.begin(), view.end());
-            costs.back() = Inf;
-            graph.set_node_costs(ids[def], costs);
-            deads = true;
+            graph.node_costs(ids[def]).back() = Inf;
+            deads                             = true;
         }
     if (deads)
         if (auto live = pbqp::solve(graph); live.cost < sol.cost) sol = std::move(live);
