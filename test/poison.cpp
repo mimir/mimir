@@ -610,6 +610,106 @@ TEST_CASE("Recover: index validation") {
     if (errs) CHECK_THROWS_AS(w.error().ack(), Error::Bail);
 }
 
+TEST_CASE("Recover: aggregate extraction") {
+    Driver driver;
+    World& w    = driver.world();
+    auto _      = w.recover();
+    size_t errs = 0;
+
+    auto nat     = w.type_nat();
+    auto b       = w.type_bool();
+    auto p       = w.poison();
+    auto pnat    = w.poison(nat);
+    auto one     = w.lit_nat(1);
+    auto two     = w.lit_nat(2);
+    auto tt      = w.lit_tt();
+    auto idx2    = w.type_idx(2);
+    auto i0_2    = w.lit_idx(2, 0);
+    auto i1_3    = w.lit_idx(3, 1);
+    auto psig    = w.poison(w.sigma({nat, b}));
+    auto tup     = w.tuple({one, tt});
+    auto arr_t   = w.arr(two, nat);
+    auto arr_val = w.pack(two, w.lit_nat_0());
+    auto arr_23  = w.arr({two, w.lit_nat(3)}, nat);
+    auto pack_22 = w.pack({two, two}, w.lit_nat_0());
+
+    CHECK(w.extract(p, i0_2) == p);
+    CHECK(w.extract(psig, i0_2) == pnat);
+    CHECK(w.extract(w.poison(arr_t), i0_2) == pnat);
+    CHECK(w.extract(arr_val, w.poison(idx2)) == pnat);
+    CHECK(w.extract(w.poison(arr_23), w.tuple({i0_2, i1_3})) == pnat);
+    CHECK(w.extract(w.tuple({one, p}), i0_2) == one);
+    CHECK(w.extract(pack_22, w.tuple({i0_2, p})) == p);
+
+    auto i_dyn   = w.mut_pi(w.type())->set_dom(idx2)->var();
+    auto dep_sig = w.mut_sigma(w.type<1>(), 2);
+    dep_sig->set(0, w.type());
+    dep_sig->set(1, dep_sig->var()->proj(2, 0));
+    CHECK(w.extract(w.poison(dep_sig), w.lit_idx(2, 1)) == p);
+    CHECK(w.error().num_errors() == errs);
+
+    auto i_fresh = w.mut_pi(w.type())->set_dom(idx2)->var();
+    auto t_dep2  = w.mut_pi(w.type())->set_dom(dep_sig)->var();
+    {
+        auto _f = w.freeze();
+        CHECK(w.extract(psig, i_fresh) == nullptr);
+        CHECK(w.extract(t_dep2, i_fresh) == nullptr);
+    }
+    CHECK(w.error().num_errors() == errs);
+
+    auto unknown_sig = w.sigma({p, nat});
+    auto t_unknown   = w.mut_pi(w.type())->set_dom(unknown_sig)->var();
+    CHECK(w.extract(t_unknown, i_dyn) == p);
+    CHECK(w.error().num_errors() == errs);
+
+    auto part_sig = w.sigma({p, nat, w.type()});
+    auto t_part   = w.mut_pi(w.type())->set_dom(part_sig)->var();
+    auto i3       = w.mut_pi(w.type())->set_dom(w.type_idx(3))->var();
+    CHECK(w.extract(t_part, i3) == p);
+    CHECK(w.error().num_errors() == ++errs);
+
+    auto unset_arr = w.mut_arr(w.type());
+    unset_arr->set_shape(two);
+    CHECK(w.extract(w.poison(unset_arr), i0_2) == p);
+    auto r             = w.mut_pi(w.type())->set_dom(nat)->var();
+    auto s             = w.mut_pi(w.type())->set_dom(w.arr(r, nat))->var();
+    auto valid_dyn_idx = w.mut_pi(w.type())->set_dom(w.type_indices(s))->var();
+    auto unset_arr_dyn = w.mut_arr(w.type());
+    unset_arr_dyn->set_shape(s);
+    CHECK(w.extract(w.poison(unset_arr_dyn), valid_dyn_idx) == p);
+    CHECK(w.error().num_errors() == errs);
+
+    auto unset_sig = w.mut_sigma(w.type(), 2);
+    auto p_unset   = w.poison(unset_sig);
+    unset_sig->var();
+    CHECK(w.extract(p_unset, i0_2) == p);
+    CHECK(w.extract(p_unset, i_dyn) == p);
+    CHECK(w.error().num_errors() == errs);
+
+    auto p_empty = w.poison(w.sigma());
+    CHECK(w.extract(p_empty, w.lit_idx(0, 0)) == p);
+    CHECK(w.error().num_errors() == errs);
+
+    CHECK(w.extract(w.poison(dep_sig), i_dyn) == p);
+    CHECK(w.error().num_errors() == ++errs);
+    auto dep_ok = w.mut_sigma(w.type(), 2);
+    dep_ok->set(0, nat);
+    dep_ok->set(1, w.type_idx(dep_ok->var()->proj(2, 0)));
+    auto dep_res = w.extract(w.poison(dep_ok), i_dyn);
+    CHECK(dep_res->isa<Poison>());
+    CHECK(!Poison::isa_untyped(dep_res));
+    CHECK(w.error().num_errors() == errs);
+
+    auto p_idx1 = w.poison(w.type_idx(1));
+    auto i0_1   = w.lit_idx(1, 0);
+    CHECK(w.extract(arr_val, p_idx1) == w.poison(arr_t));
+    CHECK(w.extract(arr_val, w.tuple({p_idx1, i0_1})) == w.poison(arr_t));
+    CHECK(w.extract(tup, w.tuple({i0_2, p_idx1})) == pnat);
+    CHECK(w.error().num_errors() == errs);
+
+    if (errs) CHECK_THROWS_AS(w.error().ack(), Error::Bail);
+}
+
 TEST_CASE("Recover: level solving and type formers") {
     Driver driver;
     World& w    = driver.world();

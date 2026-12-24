@@ -738,10 +738,13 @@ const Def* World::tuple(Defs ops) {
     if (n == 1) return ops[0]->zonk();
 
     auto zops  = Def::zonk(ops);
-    auto sigma = infer_tuple_type(*this, zops)->zonk();
+    auto sigma = infer_tuple_type(*this, zops);
+    if (!sigma) return nullptr;
+    sigma = sigma->zonk();
     if (sigma->isa<Poison>()) return poison();
     // An immutable Sigma means the ops' types differ, so the ops can't be uniform either.
-    auto t     = tuple(sigma, zops, !sigma->isa_imm<Sigma>());
+    auto t = tuple(sigma, zops, !sigma->isa_imm<Sigma>());
+    if (!t) return nullptr;
     auto new_t = Check::coerce(sigma, t);
     if (!new_t) return fail(t->blame("tuple of type `{}` is not assignable to inferred type `{}`", type_of(t), sigma));
 
@@ -761,6 +764,7 @@ const Def* World::tuple(const Def* type, Defs ops) {
         return poison(infer_tuple_type(*this, zops));
     }
     auto t = tuple(type, zops, true);
+    if (!t) return nullptr;
     if (auto tup = t->isa<Tuple>(); tup && !check_tuple(tup)) return poison(type);
     return t;
 }
@@ -831,26 +835,37 @@ const Def* World::tuple(Sym sym) {
 const Def* World::extract(const Def* d, const Def* index_) {
     if (!d || !index_) return nullptr; // can happen if frozen
     d = d->zonk();
+    if (auto t = d->type(); t && t->zonk()->isa<Poison>()) return poison();
 
-    auto index = check_index(index_->zonk());
+    auto raw_index = index_->zonk();
+    auto index     = check_index(raw_index);
     if (!index) return nullptr;
     if (Poison::isa_untyped(*index)) return poison();
-    if (index.is_dim()) return extract1(d, *index);
 
-    auto r = index.rank();
-    if (!r) return extract_fused(d, index); // a dynamic rank has no axes to fold one by one
-    if (*r == 0) return d;                  // the index folded away entirely, i.e. `d` is its own only element
-
-    // Fold from the left as far as `d` allows; whatever is left stays *fused*, mirroring `«a, b; T»`.
-    for (nat_t i = 0; i != *r; ++i) {
-        auto c    = index[i];
-        auto next = extract1(d, c);
-        if (auto ex = next->isa<Extract>(); ex && ex->tuple() == d && ex->index() == c)
-            return extract_fused(d, index.drop(i));
-        d = next;
+    if (index.is_dim()) {
+        d = extract1(d, *index);
+    } else if (auto r = index.rank(); !r) {
+        d = extract_fused(d, index); // a dynamic rank has no axes to fold one by one
+    } else {
+        // Fold from the left as far as `d` allows; whatever is left stays *fused*, mirroring `«a, b; T»`.
+        for (nat_t i = 0; i != *r; ++i) {
+            auto c    = index[i];
+            auto next = extract1(d, c);
+            if (!next) return nullptr;
+            if (auto ex = next->isa<Extract>(); ex && ex->tuple() == d && ex->index() == c) {
+                auto tail = index.drop(i);
+                d         = tail ? extract_fused(d, tail) : nullptr;
+                break;
+            }
+            d = next;
+        }
     }
 
-    return d;
+    if (!d || !data_.poison_used || d->isa<Poison>()) return d;
+    if (!raw_index->has_poison()) return d;
+    auto t = d->unfold_type();
+    if (!t && is_frozen() && d->isa<Type>()) return nullptr;
+    return poison(t);
 }
 
 /// Validates @p index and folds its literal size-1 axes away, mirroring the ones World::seq folds out of a shape:
@@ -939,6 +954,7 @@ const Def* World::extract_fused(const Def* d, Shape index) {
     auto elem_t = nary_elem_type(d, index);
     if (!elem_t) return nullptr;
     if (elem_t->isa<Poison>()) return poison();
+    if (d->isa<Poison>() || (data_.poison_used && index->has_poison())) return poison(elem_t);
     return unify_elim<Extract>(elem_t, d, *index);
 }
 
@@ -956,6 +972,29 @@ const Def* World::check_axis(const Def* type, const Def* index) {
     return size->zonk();
 }
 
+std::expected<DefVec, World::SigmaError> World::check_dyn_sigma(const Def* d, const Sigma* sigma) {
+    auto n  = sigma->num_ops();
+    auto ts = DefVec(n);
+    if (auto var = sigma->has_var()) {
+        for (size_t i = 0; i != n; ++i)
+            if (!(ts[i] = is_frozen() ? cached_reduct(var, d, i) : reduce(var, d, i)))
+                return std::unexpected(SigmaError::Frozen);
+    } else {
+        ts.assign(sigma->ops().begin(), sigma->ops().end());
+    }
+    auto levels = DefVec();
+    for (auto t : ts) {
+        auto u = t->unfold_type();
+        if (u) u = u->zonk();
+        if (!u && is_frozen() && t->isa<Type>()) return std::unexpected(SigmaError::Frozen);
+        if (u && !u->isa<Poison>()) levels.emplace_back(u);
+    }
+    // Otherwise, the type of `(ts)#index` would again be a dynamic Extract - one level up, ad infinitum.
+    if (!levels.empty() && !Check::is_uniform(levels)) return std::unexpected(SigmaError::LevelMismatch);
+    if (levels.size() != n) return std::unexpected(SigmaError::Unknown);
+    return ts;
+}
+
 const Def* World::extract1(const Def* d, const Def* index) {
     auto type = d->unfold_type();
     if (!type) return fail(d->blame("`Level` has no type and hence no elements to extract"));
@@ -963,34 +1002,43 @@ const Def* World::extract1(const Def* d, const Def* index) {
 
     auto size = check_axis(type, index);
     if (size->isa<Poison>()) return poison();
-    if (is_folded_axis(type, size)) return d;
+    auto poisoned_index = data_.poison_used && index->has_poison();
+    if (is_folded_axis(type, size)) return poisoned_index ? poison(type) : d;
 
-    auto lidx = Lit::isa<size_t>(index);
-    if (auto pack = d->isa<Pack>()) {
-        if (pack->shape().is_fused()) return peel(pack, index);
-        return pack->reduce_body(index);
-    }
+    auto lidx     = Lit::isa<size_t>(index);
+    auto poisoned = d->isa<Poison>() || poisoned_index;
+    if (!poisoned) {
+        if (auto pack = d->isa<Pack>()) {
+            if (pack->shape().is_fused()) return peel(pack, index);
+            return pack->reduce_body(index);
+        }
 
-    if (auto insert = d->isa<Insert>()) {
-        if (index == insert->index()) return insert->value();
-        if (lidx && insert->index()->isa<Lit>()) return extract(insert->tuple(), index);
-    }
+        if (auto insert = d->isa<Insert>()) {
+            if (index == insert->index()) return insert->value();
+            if (lidx && insert->index()->isa<Lit>()) return extract(insert->tuple(), index);
+        }
 
-    // `(t#is)#j` -> `t#(is, j)`: the maximal-rank Extract into one fused Arr is the normal form.
-    if (auto ex = is_frozen() ? nullptr : d->isa<Extract>())
-        if (auto is = fused_index(ex->tuple(), ex->index(), index)) return extract_fused(ex->tuple(), is);
+        // `(t#is)#j` -> `t#(is, j)`: the maximal-rank Extract into one fused Arr is the normal form.
+        if (auto ex = is_frozen() ? nullptr : d->isa<Extract>())
+            if (auto is = fused_index(ex->tuple(), ex->index(), index)) return extract_fused(ex->tuple(), is);
 
-    if (lidx) {
-        // A Hole only tuplefies into a known number of components; a dynamic rank leaves a symbolic Extract.
-        if (auto hole = d->isa_mut<Hole>())
-            if (auto n = Lit::isa(size)) d = hole->tuplefy(*n);
-        if (auto tuple = d->isa<Tuple>()) return tuple->op(*lidx);
+        if (lidx) {
+            // A Hole only tuplefies into a known number of components; a dynamic rank leaves a symbolic Extract.
+            if (auto hole = d->isa_mut<Hole>())
+                if (auto n = Lit::isa(size)) d = hole->tuplefy(*n);
+            if (auto tuple = d->isa<Tuple>()) return tuple->op(*lidx);
+        }
     }
 
     const Def* elem_t = nullptr;
     if (auto arr = type->isa<Arr>()) {
+        if (poisoned && !arr->is_set()) return poison();
         elem_t = peel(arr, index);
-    } else if (auto sigma = type->as<Sigma>(); lidx) {
+    } else if (auto sigma = type->isa<Sigma>(); !sigma) {
+        if (data_.poison_used && (type->has_poison() || size->has_poison())) return poison();
+        return fail(d->blame("cannot extract from a value of type `{}`", type));
+    } else if (lidx) {
+        if (poisoned && (*lidx >= sigma->num_ops() || !sigma->op(*lidx))) return poison();
         if (auto var = sigma->has_var(); var && var != d) { // `var -> var` is the identity
             // Frozen, only an already cached reduct can be replayed - rewriting would create nodes.
             elem_t = is_frozen() ? cached_reduct(var, d, *lidx) : reduce(var, d, *lidx);
@@ -999,6 +1047,7 @@ const Def* World::extract1(const Def* d, const Def* index) {
             elem_t = sigma->op(*lidx);
         }
     } else {
+        if (poisoned_index || (poisoned && !sigma->is_set())) return poison();
         // «(a_0, ..., a_{n-1})#index; body» is more precise than the join if all ops are Arrs of the same body.
         if (sigma->isa_imm()) {
             const Def* body = nullptr;
@@ -1016,22 +1065,18 @@ const Def* World::extract1(const Def* d, const Def* index) {
         }
         if (!elem_t && sigma->num_ops() == 0) elem_t = bot(this->type<0>());
         if (!elem_t) {
-            auto n  = sigma->num_ops();
-            auto ts = DefVec(n);
-            if (auto var = sigma->has_var()) {
-                for (size_t i = 0; i != n; ++i)
-                    if (!(ts[i] = is_frozen() ? cached_reduct(var, d, i) : reduce(var, d, i))) return nullptr;
-            } else {
-                ts.assign(sigma->ops().begin(), sigma->ops().end());
+            auto ts = check_dyn_sigma(d, sigma);
+            if (!ts) {
+                if (ts.error() == SigmaError::Frozen) return nullptr;
+                if (ts.error() == SigmaError::Unknown) return poison();
+                return fail(index->blame(
+                    "cannot extract dynamically from `{}`: its components live on different type levels", sigma));
             }
-            // Otherwise, the type of `(ts)#index` would again be a dynamic Extract - one level up, ad infinitum.
-            if (!Check::is_uniform(DefVec(n, [&](size_t i) { return ts[i]->unfold_type(); })))
-                index->blame("cannot extract dynamically from `{}`: its components live on different type levels", type)
-                    .bail();
-            elem_t = extract(tuple(ts), index);
+            elem_t = extract(tuple(*ts), index);
         }
     }
 
+    if (poisoned) return elem_t ? poison(elem_t) : nullptr;
     if (index->isa<Top>()) {
         if (auto hole = Hole::isa_unset(d)) {
             auto elem_hole = mut_hole(elem_t);
@@ -1039,7 +1084,6 @@ const Def* World::extract1(const Def* d, const Def* index) {
             return elem_hole;
         }
     }
-
     return unify_elim<Extract>(elem_t, d, index);
 }
 
