@@ -12,7 +12,7 @@ A build of the current `master` is live at <https://mimir.github.io/playground/>
 | `graph.html`         | The pop-out window: the graph, and nothing else.                                                  |
 | `playground.css`     | Styling, including the light/dark palette and the log's terminal colors.                          |
 | `playground.js`      | Editor, tabs, run loop, Graphviz layout.                                                          |
-| `graphview.js`       | Pan, zoom and highlight over a laid-out graph; the **Graph** tab and the pop-out share one.       |
+| `graphview.js`       | Pan, zoom and highlight over a laid-out graph; every graph tab and the pop-outs share it.         |
 | `popout.js`          | The pop-out's glue: it renders the SVG the page sends over.                                       |
 | `mim-worker.js`      | Runs `mim` in a Worker, so a program that never terminates can be killed.                         |
 | `code.js`            | `docs/code.js`, staged; the lexer machinery the page and the docs share.                          |
@@ -82,6 +82,15 @@ If a freshly built compiler seems to behave like the old one, reload while bypas
 The editor compiles on every keystroke, half a second after you stop typing; **Compile** turns into **Stop** while a compile is in flight and kills a program that does not terminate.
 _optimize_ runs the [opt](@ref opt) pipeline and the [ll](@ref ll) backend; without it the program is only parsed and emitted again.
 The **x86** and **ARM** tabs run the native backends and need _optimize_, too; a compile loads one native backend, so each tab is a separate run, made when the tab is first opened and refreshed with every run after that.
+Each has three subtabs, and a tab comes back on the one you left:
+
+| Subtab           | Output                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------- |
+| **Assembly**     | `-X <backend>:o=`                                                                                       |
+| **Instructions** | `-X <backend>:isel-dot=`, the matches of instruction selection.                                         |
+| **Registers**    | `-X <backend>:color-dot=`, the register assignment; the _graph_ box picks the function and register class. |
+
+See @ref backend_testing for how to read the two graphs; they navigate like the **Graph** tab and pop out, too.
 Each tab's _µarch_ box is `-X x86:arch=` or `-X arm:arch=`; `native` is left out, since the browser has no host to detect.
 The **Mim** tab's _typed lets_ box is `--mim-typed-let`; see @ref cli for what it does.
 _ASCII_ is `-a`, which is a global flag rather than a Mim-only one: it swaps the UTF-8 spellings out of every output, the graph's labels included.
@@ -133,7 +142,7 @@ The page lays the DOT out and sends the SVG over, so the pop-out needs neither G
 ### Dark mode
 
 The toggle in the header is the [doxygen-awesome](https://github.com/jothepro/doxygen-awesome-css) one these docs use, staged from the submodule, so both offer the same control and — served from one origin — share the stored preference.
-The graph's colors are baked by the compiler rather than applied by CSS, so flipping the theme re-runs it with `--dot-dark`, which drops the white backdrop and lightens the edges.
+The graph's colors are baked by the compiler rather than applied by CSS, so flipping the theme re-runs it with `--dot-dark` (`-X <backend>:dot-dark` for the backends), which drops the white backdrop and lightens the edges.
 
 ## CI
 

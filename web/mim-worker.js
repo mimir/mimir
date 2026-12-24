@@ -52,7 +52,7 @@ self.onmessage = async ({ data }) => {
         M.FS.writeFile('/in.mim', data.src);
         const code = M.callMain(data.args);
         const out = {};
-        for (const kind of ['mim', 'ast', 'll', 'dot', 'nest', 'x86', 'arm']) out[kind] = read(M, `/out.${kind}`);
+        for (const kind of ['mim', 'ast', 'll', 'dot', 'nest', 'x86', 'x86-isel', 'x86-color', 'arm', 'arm-isel', 'arm-color']) out[kind] = read(M, `/out.${kind}`);
         self.postMessage({ code, log, out });
     } catch (e) {
         self.postMessage({ code: -1, log, error: diagnose(e) });

@@ -71,30 +71,36 @@ const nativeSeen = new Set(); // a backend whose tab was opened; every run then 
 const nativeSource = {};      // the source a native pane was last compiled for
 
 function nativeArgs(arch) {
-    return ['/in.mim', '-P', '/mim', '-X', `${arch}:o=/out.${arch}`, '-X', `${arch}:arch=${$(`${arch}-arch`).value}`, '-p', 'opt', '-p', arch];
+    const flags = [`o=/out.${arch}`, `isel-dot=/out.${arch}-isel`, `color-dot=/out.${arch}-color`, `arch=${$(`${arch}-arch`).value}`];
+    if (dark) flags.push('dot-dark');
+    return ['/in.mim', '-P', '/mim', ...flags.flatMap(flag => ['-X', `${arch}:${flag}`]), '-p', 'opt', '-p', arch];
 }
 
 async function refreshNative(arch, src, log) {
     status.className = '';
     status.textContent = `${arch}…`;
+    const asm = `${arch}-asm`;
+    let out = null;
     if (!$('optimize').checked) {
-        showCode(arch, null, `(enable "optimize" to run the ${arch} backend)`);
+        showCode(asm, null, `(enable "optimize" to run the ${arch} backend)`);
     } else {
-        showCode(arch, null, `compiling ${arch}…`);
+        showCode(asm, null, `compiling ${arch}…`);
         try {
             const res = await compile(src, nativeArgs(arch));
+            out = res.out; // a backend that fails still writes the graphs up to there
             if (res.code === 0) {
-                showCode(arch, AsmCode, res.out?.[arch] || `(the ${arch} backend produced no output)`);
+                showCode(asm, AsmCode, out?.[arch] || `(the ${arch} backend produced no output)`);
             } else {
                 log.push(...res.log);
                 if (res.error) log.push(res.error);
-                showCode(arch, null, `(the ${arch} backend failed - see Log)`);
+                showCode(asm, null, `(the ${arch} backend failed - see Log)`);
             }
         } catch (e) {
             log.push(`the ${arch} backend: ${String(e?.message ?? e)}`);
-            showCode(arch, null, `(the ${arch} backend failed - see Log)`);
+            showCode(asm, null, `(the ${arch} backend failed - see Log)`);
         }
     }
+    await Promise.all(['isel', 'color'].map(graph => layouts[`${arch}-${graph}`].show(out?.[`${arch}-${graph}`])));
     // Even a failure counts as handled, or clicking the tab would retry the same compile forever.
     nativeSource[arch] = src;
 }
@@ -156,9 +162,12 @@ const MAX_CODE = 256 * 1024;
 const pending = {}; // pane -> the {lexer, text} it should show; lexed only while up: a big dump blocks the editor
 const shown = {};   // pane -> the `text` the pane already shows
 
+// A subpane is also down while its tab is.
+const isUp = pane => $(`pane-${pane}`).getClientRects().length !== 0;
+
 function showCode(pane, lexer, text) {
     pending[pane] = { lexer, text: text ?? '' };
-    if (!$(`pane-${pane}`).hidden) renderCode(pane);
+    if (isUp(pane)) renderCode(pane);
 }
 
 function renderCode(pane) {
@@ -192,11 +201,19 @@ function showLog(text) {
 // Layout runs on the page, so a graph big enough to freeze it is refused.
 const MAX_DOT = 512 * 1024;
 
+// `color-dot` writes a graph per function and register class, but Graphviz only lays out the first one of a file.
+const splitGraphs = dot => (dot ?? '').split(/^(?=graph ")/m).filter(Boolean)
+    .map(dot => ({ dot, name: /^graph "([^"]*)"/.exec(dot)?.[1] ?? '' }));
+
+// A recompile renumbers the gid of `f_42: vector`.
+const stable = name => name.replace(/_\d+(?=: )/, '');
+
 // Laid out only while its pane is up or its pop-out is watching: layout blocks the editor.
 class Layout {
     #name;
     #title;
-    #pane;
+    #picker;           // chooses among several graphs, if given
+    #graphs = [];
     #view;
     #popout = null;
     #dot = null;
@@ -204,16 +221,32 @@ class Layout {
     #svg = null;       // what came out of the layout, or null with `msg` saying why there is none
     #msg = '';
 
-    constructor(name, title) {
+    constructor(name, title, picker = null) {
         this.#name = name;
         this.#title = title;
-        this.#pane = $(`pane-${name}`);
         this.#view = new GraphView($(name), () => this.#popOut());
+        this.#picker = picker;
+        picker?.addEventListener('change', () => {
+            this.#view.message('laying out…'); // drops the view, so the other graph is framed anew
+            this.#dot = this.#graphs[picker.selectedIndex].dot;
+            this.#laidOut = undefined;
+            this.layout();
+        });
     }
 
     async show(latest) {
-        this.#dot = latest;
-        if (!this.#pane.hidden || this.#watched()) await this.layout();
+        this.#dot = this.#picker ? this.#pick(latest) : latest;
+        if (isUp(this.#name) || this.#watched()) await this.layout();
+    }
+
+    // Keeps the function and register class that were picked, if they are still around.
+    #pick(latest) {
+        const old = stable(this.#picker.value);
+        this.#graphs = splitGraphs(latest);
+        this.#picker.replaceChildren(...this.#graphs.map(({ name }) => new Option(name)));
+        const i = Math.max(0, this.#graphs.findIndex(({ name }) => stable(name) === old));
+        this.#picker.selectedIndex = this.#graphs.length ? i : -1;
+        return this.#graphs[i]?.dot;
     }
 
     async layout() {
@@ -224,7 +257,9 @@ class Layout {
         if (dot.length > MAX_DOT) return this.#render(null, `(${Math.round(dot.length / 1024)} KB of DOT - too large to lay out here)`);
         const graphviz = await graphvizReady;
         if (dot !== this.#laidOut) return; // superseded while Graphviz was still loading
-        this.#render(graphviz.layout(dot, 'svg', 'dot'));
+        let svg = null, msg = '';
+        try { svg = graphviz.layout(dot, 'svg', 'dot'); } catch (e) { msg = `(Graphviz failed: ${e?.message ?? e})`; }
+        this.#render(svg, msg);
     }
 
     owns(win) { return win === this.#popout; }
@@ -253,6 +288,10 @@ const layouts = {
     graph: new Layout('graph', 'MimIR Graph'),
     nest:  new Layout('nest',  'MimIR Nest'),
 };
+for (const arch of NATIVE) {
+    layouts[`${arch}-isel`]  = new Layout(`${arch}-isel`,  `MimIR ${arch} Instructions`);
+    layouts[`${arch}-color`] = new Layout(`${arch}-color`, `MimIR ${arch} Registers`, $(`${arch}-color-pick`).querySelector('select'));
+}
 
 window.addEventListener('message', e => {
     if (e.data?.ready) Object.values(layouts).find(l => l.owns(e.source))?.layout();
@@ -266,8 +305,25 @@ function select(pane) {
         tab.setAttribute('aria-selected', String(on));
         $(`pane-${tab.dataset.pane}`).hidden = !on;
     }
+    refresh(subPane[pane] ?? pane);
+}
+
+function refresh(pane) {
     if (layouts[pane]) layouts[pane].layout();
     else if (pending[pane]) renderCode(pane);
+}
+
+const subPane = Object.fromEntries(NATIVE.map(arch => [arch, `${arch}-asm`])); // the subtab that each tab is on
+
+function selectSub(arch, sub) {
+    subPane[arch] = sub;
+    for (const tab of document.querySelectorAll(`#pane-${arch} .subtabs button`)) {
+        const on = tab.dataset.sub === sub;
+        tab.setAttribute('aria-selected', String(on));
+        $(`pane-${tab.dataset.sub}`).hidden = !on;
+    }
+    $(`${arch}-color-pick`).hidden = sub !== `${arch}-color`;
+    refresh(sub);
 }
 
 let editor = null; // CodeMirror, if it loads; the <textarea> is the fallback
@@ -467,7 +523,11 @@ $('vi').onchange = toggleVi;
 $('optimize').onchange = run;
 $('dot-opts').onchange = run;
 $('mim-opts').onchange = run;
-for (const arch of NATIVE) $(`${arch}-arch`).onchange = run;
+for (const arch of NATIVE) {
+    $(`${arch}-arch`).onchange = run;
+    for (const tab of document.querySelectorAll(`#pane-${arch} .subtabs button`))
+        tab.onclick = () => selectSub(arch, tab.dataset.sub);
+}
 for (const tab of document.querySelectorAll('#tabs button'))
     tab.onclick = () => {
         const pane = tab.dataset.pane;

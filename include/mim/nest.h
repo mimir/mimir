@@ -145,7 +145,7 @@ public:
         }
 
         void link(Node* other) { this->sibl_deps_.nodes_.emplace(other), other->sibl_rev_deps_.nodes_.emplace(this); }
-        void dot(fe::Tab, std::ostream&) const;
+        void dot(fe::Tab&, std::ostream&, DotConfig) const;
 
         using Stack = std::stack<Node*>;
         uint32_t tarjan(uint32_t, Stack&);
@@ -217,7 +217,9 @@ public:
     static const Node* lca(const Node* n, const Node* m); ///< Least common ancestor of @p n and @p m.
 
     /// @name dot
-    /// GraphViz output.
+    /// Graphviz output: solid lines lead to the children in Node::topo order, dashed arrows are Node::sibl_deps.
+    /// The arrows within an SCC are red.
+    /// A Node says its loop depth, whether it is recursive, and the binders whose variables it uses.
     ///@{
     void dot(std::ostream& os, DotConfig cfg = {}) const;
     void dot(const char* file = nullptr, DotConfig cfg = {}) const;

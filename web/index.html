@@ -77,6 +77,11 @@
             <div class="pane" id="pane-ll"   hidden><pre></pre></div>
             <div class="pane" id="pane-x86"  hidden>
                 <div class="opts">
+                    <div class="subtabs" role="tablist">
+                        <button role="tab" data-sub="x86-asm"   aria-selected="true"  title="The assembly.">Assembly</button>
+                        <button role="tab" data-sub="x86-isel"  aria-selected="false" title="Instruction selection: the matches of each operation, with the chosen cover highlighted.">Instructions</button>
+                        <button role="tab" data-sub="x86-color" aria-selected="false" title="Register assignment: each value has the color of its register; lines are interferences, ties, and copies.">Registers</button>
+                    </div>
                     <label title="Lets isel minimize the costs of this µarch and legalize split vectors at its width.">µarch <select id="x86-arch">
                         <option>x86-64-v3</option>
                         <option>skylake</option>
@@ -85,11 +90,19 @@
                         <option>znver4</option>
                         <option>znver5</option>
                     </select></label>
+                    <label id="x86-color-pick" title="Registers are assigned per function and register class." hidden>graph <select></select></label>
                 </div>
-                <pre></pre>
+                <div class="sub" id="pane-x86-asm"><pre></pre></div>
+                <div class="sub" id="pane-x86-isel" hidden><div class="graph" id="x86-isel" tabindex="0"></div></div>
+                <div class="sub" id="pane-x86-color" hidden><div class="graph" id="x86-color" tabindex="0"></div></div>
             </div>
             <div class="pane" id="pane-arm"  hidden>
                 <div class="opts">
+                    <div class="subtabs" role="tablist">
+                        <button role="tab" data-sub="arm-asm"   aria-selected="true"  title="The assembly.">Assembly</button>
+                        <button role="tab" data-sub="arm-isel"  aria-selected="false" title="Instruction selection: the matches of each operation, with the chosen cover highlighted.">Instructions</button>
+                        <button role="tab" data-sub="arm-color" aria-selected="false" title="Register assignment: each value has the color of its register; lines are interferences, ties, and copies.">Registers</button>
+                    </div>
                     <label title="Lets isel minimize the costs of this µarch.">µarch <select id="arm-arch">
                         <option>generic</option>
                         <option>cortex-a72</option>
@@ -98,8 +111,11 @@
                         <option>neoverse-v2</option>
                         <option>apple-m1</option>
                     </select></label>
+                    <label id="arm-color-pick" title="Registers are assigned per function and register class." hidden>graph <select></select></label>
                 </div>
-                <pre></pre>
+                <div class="sub" id="pane-arm-asm"><pre></pre></div>
+                <div class="sub" id="pane-arm-isel" hidden><div class="graph" id="arm-isel" tabindex="0"></div></div>
+                <div class="sub" id="pane-arm-color" hidden><div class="graph" id="arm-color" tabindex="0"></div></div>
             </div>
         </div>
     </div>

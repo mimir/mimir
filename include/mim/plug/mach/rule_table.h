@@ -48,6 +48,26 @@ enum class Ty : u8 {
 #undef X
 };
 
+constexpr std::string_view name(Ty ty) {
+    switch (ty) {
+#define X(t) \
+    case Ty::t: return #t;
+        MIM_MACH_RULE_TYS(X)
+#undef X
+    }
+    std::unreachable();
+}
+
+constexpr std::string_view name(Want want) {
+    switch (want) {
+#define X(w) \
+    case Want::w: return #w;
+        MIM_MACH_RULE_WANTS(X)
+#undef X
+    }
+    std::unreachable();
+}
+
 /// Matches the root @p def with the commuting nodes in @p swap swapped and binds @p metas and @p refs.
 using MatchFn = bool (*)(const Def* def, u32 swap, const Def** metas, const Def** refs);
 /// Builds the rhs from @p holes, one per meta variable, already in the new world.
@@ -87,8 +107,9 @@ struct Matcher {
 /// A closed rule `lhs ↦ rhs`, whose metas want `num_metas` consecutive entries of `wants`.
 struct Rewrite {
     std::string_view name;
-    flags_t root; ///< The axiom at the head of its lhs, or 0 for an Extract.
-    Ty type;      ///< The non-terminal its rhs yields.
+    std::string_view insns; ///< The instructions its rhs builds, operands first; only for `-X <backend>:isel-dot=`.
+    flags_t root;           ///< The axiom at the head of its lhs, or 0 for an Extract.
+    Ty type;                ///< The non-terminal its rhs yields.
     const Matcher* match;
     BuildFn build;
     u32 wants;
@@ -117,6 +138,7 @@ struct Root {
 /// Its builder takes the `arity` projections of the value.
 struct Conversion {
     std::string_view name;
+    std::string_view insns; ///< As in Rewrite.
     Ty from, to;
     u8 arity;
     BuildFn build;

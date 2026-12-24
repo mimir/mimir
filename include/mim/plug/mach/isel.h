@@ -140,6 +140,8 @@ private:
     bool holds(const Alt& alt);
     /// The node Def @p def stands for: a memory operation stands for its value.
     const Def* key(const Def* def) const;
+    /// Writes the @p nodes with their alternatives to @p os; those of a chosen match form a cluster.
+    void dot(std::ostream& os, Defs nodes, const DefMap<pbqp::NodeId>& ids, const pbqp::Graph& graph) const;
     /// The chosen alternative of the node @p def.
     const Alt* choice(const Def* def) const;
     /// The replacement of the node @p def as its rule built it.
