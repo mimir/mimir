@@ -18,7 +18,8 @@ static void reg_phases(Flags2Phases& phases) {
     MIM_REPL(phases, mem::alloc2malloc_repl, {
         if (auto alloc = Axm::isa<mem::alloc>(def)) {
             auto [pointee, addr_space] = alloc->decurry()->args<2>();
-            return mem::op_malloc(pointee, addr_space, alloc->arg());
+            auto& w                    = pointee->world();
+            return w.call<mem::malloc>(Defs{pointee, addr_space}, alloc->arg(), w.call(core::trait::size, pointee));
         } else if (auto slot = Axm::isa<mem::slot>(def)) {
             auto [Ta, mr]              = slot->uncurry_args<2>();
             auto [pointee, addr_space] = Ta->projs<2>();

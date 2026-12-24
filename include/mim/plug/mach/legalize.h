@@ -5,6 +5,8 @@
 #include <mim/phase.h>
 #include <mim/use.h>
 
+#include <mim/plug/vec/vec.h>
+
 #include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
@@ -30,8 +32,10 @@ public:
         , target_(static_cast<const Target*>(world.driver().isa_target())) {}
 
 private:
-    /// The lane counts of the registers that the vector @p type splits into, if it is wider than the Target's.
-    std::optional<fe::Vector<u64>> chunks(const Def* type) const;
+    /// Target::chunks, if there is one.
+    std::optional<fe::Vector<u64>> chunks(const Def* type) const {
+        return target_ ? target_->chunks(type) : std::nullopt;
+    }
     /// The lane @p j of the rewritten vector @p vec of @p n lanes, which chunks() splits into @p cs unless it is a
     /// parameter list.
     static const Def* lane(const Def* vec, u64 n, fe::View<u64> cs, u64 j);
@@ -42,9 +46,9 @@ private:
     /// saturation.
     const Def* desat(const Def* blame, core::sat id, bool sign, const Def* x, const Def* y);
     /// Does the Target compute the `vec.pzip` @p zip by a vector instruction, or by one per chunk?
-    bool has_vop(const App* zip) const;
+    bool has_vop(Axm::IsA<vec::pzip, App> zip) const;
     /// The `vec.pzip` @p zip of a shift of integers by `‹n; c›` as `mach.vshl`, `mach.vshr`, or `mach.vsar` by `c`.
-    const Def* uniform_shift(const App* zip);
+    const Def* uniform_shift(Axm::IsA<vec::pzip, App> zip);
     /// Does the old program only read lanes of the vector of integers that @p load yields, by literal indices?
     /// Then it loads them one by one instead.
     bool lanes_only(const App* load);
@@ -106,7 +110,7 @@ private:
     /// The predicate or the `Bool`s @p v as an `Idx s`, lane `i` as bit `i`.
     const Def* bits(const Def* v, const Def* s);
     /// The predicate that @p zip yields, if it compares floats or integers or combines predicates.
-    const Def* predicate(const App* zip);
+    const Def* predicate(Axm::IsA<vec::pzip, App> zip);
     /// The rewritten `vec.select` @p sel: blends by a predicate, or selects each lane.
     const Def* select(const App* sel);
 

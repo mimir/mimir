@@ -197,7 +197,7 @@ const Def* LegalizeIdx::rewrite_imm_App(const App* app) {
                 || (dyn_ && has_dyn_size(c->arg()) && sized(app)))
                 return w.implicit_app(rewrite(c->callee()), rewrite(app->arg()));
         }
-        if (auto op = Axm::isa<div>(app); op && mentions(op->arg(2, 0)->type()))
+        if (auto op = Axm::isa<div>(app); op && dyn_idx(op->arg(2, 0)->type()))
             return w.call(op.id(), rewrite(op->decurry()->arg()), rewrite(op->arg()));
         if (auto op = Axm::isa<conv>(app); op && (dyn_idx(app->type()) || dyn_idx(op->arg()->type())))
             return w.call(op.id(), rewrite(conv_mode(op)), size(app->type()), rewrite(op->arg()));

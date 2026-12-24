@@ -503,17 +503,17 @@ void Emitter::step(const App* app) {
         auto [_, b, i, p, c] = app->args<5>();
         auto id              = app->axm()->base();
         auto k               = app->decurry()->decurry()->arg();
-        auto bits            = u64(mach::num_lanes(i->type()) * mach::lane_bits(i->type()));
         auto base            = Lit::isa(b) ? ""s : std::string(name(use_reg(b), 64));
         auto disp            = Lit::isa(b) ? std::to_string(std::bit_cast<s64>(*Lit::isa<u64>(b))) : ""s;
-        auto mem             = std::format("{}({},{},{})", disp, base, vreg(use_reg(i), bits), u64(1) << nat(k));
-        auto mask            = use_reg(p);
+        auto mem
+            = std::format("{}({},{},{})", disp, base, vreg(use_reg(i), mach::vec_width(i->type())), u64(1) << nat(k));
+        auto mask = use_reg(p);
+        auto bits = mach::lane_bits(i->type());
         if (id == Annex::Base<kscatter>)
-            return print(opcode(id, std::format("mr{}", mach::lane_bits(i->type())), c->type()),
-                         {mask, mem, mask, use_reg(c)});
+            return print(opcode(id, std::format("mr{}", bits), c->type()), {mask, mem, mask, use_reg(c)});
         auto res       = app->proj(2, 1);
         auto dst       = def_reg(res);
-        const auto& op = opcode(id, std::format("rm{}", mach::lane_bits(i->type())), res->type());
+        const auto& op = opcode(id, std::format("rm{}", bits), res->type());
         if (id == Annex::Base<kgather>) return print(op, {dst, mask, tied(id, c, dst), mask, mem});
         return print(op, {dst, mask, tied(id, c, dst), mem, mask});
     }

@@ -303,6 +303,17 @@ Ptr<Expr> Ptrn::to_expr(AST& ast, Ptr<Ptrn> ptrn) {
     return {};
 }
 
+std::pair<const Expr*, fe::Vector<const AppExpr*>> AppExpr::uncurry() const {
+    auto apps   = fe::Vector<const AppExpr*>();
+    auto callee = static_cast<const Expr*>(this);
+    for (auto app = this; app; app = callee->isa<AppExpr>()) {
+        apps.emplace_back(app);
+        callee = app->callee();
+    }
+    std::ranges::reverse(apps);
+    return {callee, std::move(apps)};
+}
+
 void File::compile(AST& ast) const {
     bind(ast);
     ast.error().ack();

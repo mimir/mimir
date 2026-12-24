@@ -117,26 +117,6 @@ bool join_lanes(core::bit2 id, const Def* def, const Def*& tuple, u64& mask) {
 
 } // namespace
 
-std::optional<fe::Vector<u64>> Legalize::chunks(const Def* type) const {
-    auto arr = type->isa_imm<Arr>();
-    if (!arr) return {};
-    auto n    = Lit::isa<u64>(arr->arity());
-    auto bits = math::isa_f(arr->elem());
-    if (target_ && target_->has_ivecs() && is_ilanes(type)) bits = *isa_ilane(arr->elem());
-    if (!n || !bits || !target_ || target_->is_vec(type)) return {};
-    auto v     = target_->vec_bits();
-    auto res   = fe::Vector<u64>();
-    auto& w    = type->world();
-    auto lanes = std::max<u64>(v / *bits, 1);
-    for (u64 m = u64(1) << (std::bit_width(lanes) - 1), rest = *n; rest != 0;)
-        if (m == 1 || (m <= rest && target_->is_vec(w.arr(u64(m), arr->elem()))))
-            res.emplace_back(m), rest -= m;
-        else
-            m /= 2;
-    if (std::ranges::all_of(res, [](u64 m) { return m == 1; })) return {};
-    return res;
-}
-
 const Def* Legalize::lane(const Def* vec, u64 n, fe::View<u64> cs, u64 j) {
     if (Lit::isa(vec->type()->arity()) == n) return vec->proj(n, j);
     size_t c = 0;
@@ -392,12 +372,11 @@ const Def* Legalize::bits(const Def* v, const Def* s) {
     return to(acc);
 }
 
-const Def* Legalize::predicate(const App* zip) {
+const Def* Legalize::predicate(Axm::IsA<vec::pzip, App> zip) {
     auto& w = new_world();
     auto n  = Lit::isa<u64>(zip->type()->arity());
-    auto z  = Axm::as<vec::pzip>(zip);
-    if (!target_ || !n || *n < 2 || Lit::isa(vec::shape(z)->proj(2, 0)) != 2) return nullptr;
-    auto f      = vec::fn(z);
+    if (!target_ || !n || *n < 2 || vec::num_vecs(zip) != 2) return nullptr;
+    auto f      = vec::fn(zip);
     auto [a, b] = zip->arg()->projs<2>();
     if (Axm::isa<math::cmp, 1>(f) || Axm::isa<core::icmp, 1>(f)) {
         auto type = pred_type(a->type());
@@ -835,24 +814,23 @@ const Def* Legalize::desat(const Def* blame, core::sat id, bool sign, const Def*
     std::unreachable();
 }
 
-bool Legalize::has_vop(const App* app) const {
-    auto type = app->type();
+bool Legalize::has_vop(Axm::IsA<vec::pzip, App> zip) const {
+    auto type = zip->type();
     if (!target_->is_vec(type) && !chunks(type)) return false;
-    auto f = vec::fn(Axm::as<vec::pzip>(app))->isa<App>();
+    auto f = vec::fn(zip)->isa<App>();
     if (f && Axm::isa<core::conv, 1>(f)) { // only widens a whole vector
-        auto src = app->arg()->type();
+        auto src = zip->arg()->type();
         if (!target_->is_vec(type) || !is_ilanes(src) || !target_->is_vec(src) || lane_bits(src) >= lane_bits(type))
             return false;
     }
     return f && f->axm() && target_->has_vop(f->axm()->flags(), lane_bits(type));
 }
 
-const Def* Legalize::uniform_shift(const App* zip) {
+const Def* Legalize::uniform_shift(Axm::IsA<vec::pzip, App> zip) {
     auto& w = new_world();
-    auto f  = vec::fn(Axm::as<vec::pzip>(zip));
+    auto f  = vec::fn(zip);
     auto n  = Lit::isa<u64>(zip->type()->arity());
-    if (!n || !target_->has_ivecs() || !is_ilanes(zip->type()) || vec::num_vecs(Axm::as<vec::pzip>(zip)) != 2)
-        return nullptr;
+    if (!n || !target_->has_ivecs() || !is_ilanes(zip->type()) || vec::num_vecs(zip) != 2) return nullptr;
     auto pack = zip->arg()->proj(2, 1)->isa<Pack>();
     if (!pack) return nullptr;
     auto shl = Axm::isa<core::wrap, 1>(f);
@@ -921,8 +899,8 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
     }
 
     if (auto load = Axm::isa<mem::load>(app)) {
-        auto [T, a] = load->decurry()->decurry()->args<2>();
-        check_addr_space(app, a);
+        auto T = load->decurry()->decurry()->arg(2, 0);
+        check_addr_space(app, core::op_addr_space(load));
         auto mem = rewrite(core::op_mem(load));
         auto val = load_leaves(target_, mem, rewrite(load->arg()), rewrite(T), !lanes_only(load));
         return w.tuple({mem, val});
@@ -930,7 +908,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
 
     if (auto store = Axm::isa<mem::store>(app)) {
         auto [p, x] = store->args<2>();
-        check_addr_space(app, store->decurry()->decurry()->arg(2, 1));
+        check_addr_space(app, core::op_addr_space(store));
         return store_leaves(target_, rewrite(core::op_mem(store)), rewrite(p), coerce(rewrite(x->type()), rewrite(x)));
     }
 
@@ -996,7 +974,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
     }
 
     if (auto zip = Axm::isa<vec::pmzip>(app); zip && target_) {
-        if (auto res = vec::unroll(zip)) return rewrite(res);
+        if (auto res = vec::unroll(vec::PMZip(zip))) return rewrite(res);
         app->blame("native backend: cannot tell which lanes of `{}` run", app).bail();
     }
 
@@ -1039,7 +1017,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
         if (auto res = uniform_shift(zip)) return res;
         if (auto n = Lit::isa<u64>(app->type()->arity()); n && !has_vop(zip)) return rewrite(vec::unroll(zip, *n));
         auto ni   = vec::num_vecs(zip);
-        auto f    = rewrite(zip->decurry()->decurry()->arg());
+        auto f    = rewrite(vec::fn(zip));
         auto vecs = rewrite(zip->arg());
         if (auto cs = chunks(app->type())) {
             return w.tuple(DefVec(cs->size(), [&](size_t c) {

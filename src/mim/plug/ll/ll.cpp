@@ -61,9 +61,16 @@ public:
     using vecp::BranchLanes::BranchLanes;
 
 private:
+    void start() final {
+        // A native backend, which wins over this one, does so itself.
+        if (driver().isa_target()) return;
+        auto is_zip = [](const Def* def) { return bool(Axm::isa<vecp::pmzip>(def)); };
+        if (mentions(old_world().externals().muts(), is_zip)) vecp::BranchLanes::start();
+    }
+
     const Def* rewrite_imm_App(const App* app) final {
         if (auto zip = Axm::isa<vecp::pmzip>(app); zip && liftable())
-            if (auto z = vecp::PMZip(zip); z.n && !is_gather_scatter(z) && !vecp::unroll(zip)) return branch(zip);
+            if (auto z = vecp::PMZip(zip); z.n && !is_gather_scatter(z) && !z.is_known()) return branch(z);
         return vecp::BranchLanes::rewrite_imm_App(app);
     }
 };
@@ -127,13 +134,12 @@ private:
         } else if (auto zip = Axm::isa<vecp::pmzip>(app)) {
             auto z = vecp::PMZip(zip);
             if (Axm::isa<core::div, 2>(z.f) && std::ranges::all_of(z.vecs, simd)) {
-                auto all = w.pack(u64(*z.n), w.lit_tt());
-                if (z.pred == all) return GuardDiv::rewrite_imm_App(app);
+                if (z.all()) return GuardDiv::rewrite_imm_App(app);
                 auto one = w.pack(u64(*z.n), w.lit(z.vecs[1]->type()->as<Arr>()->body(), 1));
                 auto b   = w.call<vecp::select>(Defs{z.pred, one, z.vecs[1]});
-                return rewrite(w.call<vecp::pmzip>(z.f, all, z.mem, Defs{z.vecs[0], b}));
+                return rewrite(w.call<vecp::pmzip>(z.f, w.pack(u64(*z.n), w.lit_tt()), z.mem, Defs{z.vecs[0], b}));
             }
-            if (auto res = vecp::unroll(zip)) return rewrite(res);
+            if (auto res = vecp::unroll(z)) return rewrite(res);
             if (is_gather_scatter(z)) {
                 // The Emitter needs the first pointer on its own.
                 if (Axm::isa<vecp::pzip>(z.vecs[0]))
@@ -821,11 +827,10 @@ Emitter::emit_elementwise(BB& bb, std::string_view name, const Def* f, const Def
     // Calls the intrinsic `fn` for the type of the operands, with the further operand `v_extra` of type `t_extra`.
     auto call = [&](std::string_view fn, std::string_view flags = "", std::string_view t_extra = "",
                     std::string_view v_extra = "") {
-        auto suffix = math::isa_f(l_src) ? std::string(detail::llvm_suffix(l_src)) : "." + convert(l_src);
-        auto fun    = vec ? std::format("llvm.{}.v{}{}", fn, vec->first, suffix.substr(1))
-                          : std::format("llvm.{}{}", fn, suffix);
-        auto types  = fe::Vector<std::string>(n, t_src);
-        auto args   = fe::Vector<std::string>(n, [&](size_t i) { return std::format("{} {}", t_src, x[i]); });
+        auto suffix = elem_suffix(l_src);
+        auto fun   = vec ? std::format("llvm.{}.v{}{}", fn, vec->first, suffix) : std::format("llvm.{}.{}", fn, suffix);
+        auto types = fe::Vector<std::string>(n, t_src);
+        auto args  = fe::Vector<std::string>(n, [&](size_t i) { return std::format("{} {}", t_src, x[i]); });
         if (!t_extra.empty()) {
             types.emplace_back(t_extra);
             args.emplace_back(std::format("{} {}", t_extra, v_extra));
@@ -1094,6 +1099,18 @@ std::optional<std::string> Emitter::emit_builtin(BB& bb, std::string_view name, 
     return std::nullopt;
 }
 
+/// The suffix of an intrinsic for @p type.
+std::string Emitter::elem_suffix(const Def* type) {
+    return math::isa_f(type) ? std::string(detail::llvm_suffix(type)).substr(1) : convert(type);
+}
+
+std::string Emitter::emit_div(BB& bb, std::string_view name, core::div id, const Def* x, const Def* y) {
+    auto t = convert(x->type());
+    auto a = emit(x);
+    auto b = emit(y);
+    return bb.assign(name, "{} {} {}, {}", div_insn(id), t, a, b);
+}
+
 std::optional<std::string> Emitter::emit_core(BB& bb, std::string_view name, const Def* def) {
     if (auto s = core::isa_odd_idx_op(def))
         def->blame(MIM_LL_BE "`Idx {}` arithmetic is computed modulo its bit width; run `core.legalize_idx` first", *s)
@@ -1103,17 +1120,11 @@ std::optional<std::string> Emitter::emit_core(BB& bb, std::string_view name, con
 
     if (auto div = Axm::isa<core::div>(def)) {
         auto [x, y] = div->args<2>();
-        auto t      = convert(x->type());
-        emit_unsafe(div->decurry()->arg());
-        auto a = emit(x);
-        auto b = emit(y);
-        return bb.assign(name, "{} {} {}, {}", div_insn(div.id()), t, a, b);
+        emit_unsafe(mem::op_mem(div));
+        return emit_div(bb, name, div.id(), x, y);
     } else if (auto div = Axm::isa<core::divnz>(def)) {
         auto [x, y] = div->args<2>();
-        auto t      = convert(x->type());
-        auto a      = emit(x);
-        auto b      = emit(y);
-        return bb.assign(name, "{} {} {}, {}", div_insn(core::trapping(div.id())), t, a, b);
+        return emit_div(bb, name, core::trapping(div.id()), x, y);
     } else if (auto mulrem = Axm::isa<core::mulrem>(def)) {
         auto d      = Lit::expect(mulrem->decurry()->arg(), "a literal `core.mulrem` modulus");
         auto [a, b] = mulrem->args<2>([this](auto def) { return emit(def); });
@@ -1233,7 +1244,7 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         emit_unsafe(mem::op_mem(strlen));
         return bb.assign(name, "call i64 @strlen(i8* {})", emit(strlen->arg()));
     } else if (auto malloc = Axm::isa<mem::malloc>(def)) {
-        auto address_space = malloc->decurry()->decurry()->arg(2, 1);
+        auto address_space = mem::op_addr_space(malloc);
         declare("i8* @malloc(i64)");
 
         emit_unsafe(mem::op_mem(malloc));
@@ -1247,7 +1258,7 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         }
         return bb.assign(name, "bitcast {} {} to {}", i8ptr_t, i8ptr, ptr_t);
     } else if (auto free = Axm::isa<mem::free>(def)) {
-        auto address_space = free->decurry()->decurry()->arg(2, 1);
+        auto address_space = mem::op_addr_space(free);
         declare("void @free(i8*)");
         auto p = free->arg();
         emit_unsafe(mem::op_mem(free));
@@ -1351,7 +1362,7 @@ std::string Emitter::emit_gather_scatter(BB& bb, std::string_view name, const ve
     auto lanes  = vecp::contiguous(z.vecs[0], n);
     auto dense  = !lanes.empty();
     auto t_ptr  = convert(ptr);
-    auto t_ps   = std::format("<{} x {}>", n, t_ptr);
+    auto t_ps   = dense ? t_ptr : std::format("<{} x {}>", n, t_ptr);
     std::string ps;
     if (dense) {
         // Not `inbounds`, since an inactive first lane may lie outside of the array.
@@ -1364,14 +1375,13 @@ std::string Emitter::emit_gather_scatter(BB& bb, std::string_view name, const ve
     } else {
         ps = relane(bb.body(), std::format("{}.ps", name), n, t_ptr, convert(z.vecs[0]->type()), emit(z.vecs[0]), t_ps);
     }
-    if (dense) t_ps = t_ptr;
     auto t_pred = std::format("<{} x i1>", n);
     auto pred   = emit(z.pred);
     if (!vectorize(z.pred->type()))
         pred = relane(bb.body(), std::format("{}.pred", name), n, "i1", convert(z.pred->type()), pred, t_pred);
     auto t          = convert(w.arr(n, T));
     auto align      = Lit::expect(w.call(core::trait::align, T), "a statically-aligned element");
-    auto elem       = math::isa_f(T) ? std::format("f{}", *math::isa_f(T)) : convert(T);
+    auto elem       = elem_suffix(T);
     auto space      = Lit::expect(a, "an address space");
     auto suffix     = dense ? std::format("v{}{}.p{}", n, elem, space) : std::format("v{}{}.v{}p{}", n, elem, n, space);
     auto [get, put] = dense ? std::pair("load", "store") : std::pair("gather", "scatter");
@@ -1405,9 +1415,7 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, cons
         if (is_gather_scatter(z)) return emit_gather_scatter(bb, name, z);
         if (!div) z.f->blame(MIM_LL_BE "unhandled `vec.pmzip` operation").bail();
         emit_unsafe(z.mem);
-        auto a = emit(z.vecs[0]);
-        auto b = emit(z.vecs[1]);
-        return bb.assign(name, "{} {} {}, {}", div_insn(div.id()), convert(z.vecs[0]->type()), a, b);
+        return emit_div(bb, name, div.id(), z.vecs[0], z.vecs[1]);
     } else if (auto sel = Axm::isa<vecp::select>(def)) {
         auto [c, x, y] = sel->args<3>();
         auto t         = convert(def->type());

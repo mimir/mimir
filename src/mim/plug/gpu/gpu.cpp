@@ -22,11 +22,11 @@ static void reg_phases(Flags2Phases& phases) {
         auto const_as  = Lit::as(world().annex<gpu::addr_space_const>());
         auto local_as  = Lit::as(world().annex<gpu::addr_space_local>());
         if (auto malloc = Axm::isa<mem::malloc>(def)) {
-            auto addr_space = Lit::as(malloc->decurry()->decurry()->arg(2, 1));
+            auto addr_space = Lit::as(mem::op_addr_space(malloc));
             if (addr_space == shared_as || addr_space == const_as || addr_space == local_as)
                 malloc->blame("`mem.malloc` cannot be used in address space {}", addr_space).bail();
         } else if (auto free = Axm::isa<mem::free>(def)) {
-            auto addr_space = Lit::as(free->decurry()->decurry()->arg(2, 1));
+            auto addr_space = Lit::as(mem::op_addr_space(free));
             if (addr_space == shared_as || addr_space == const_as || addr_space == local_as)
                 free->blame("`mem.free` cannot be used in address space {}", addr_space).bail();
         } else if (auto mslot = Axm::isa<mem::mslot>(def)) {
@@ -34,7 +34,7 @@ static void reg_phases(Flags2Phases& phases) {
             if (addr_space == global_as || addr_space == const_as)
                 mslot->blame("`mem.mslot` cannot be used in address space {}", addr_space).bail();
         } else if (auto store = Axm::isa<mem::store>(def)) {
-            auto addr_space = Lit::as(store->decurry()->decurry()->arg(2, 1));
+            auto addr_space = Lit::as(mem::op_addr_space(store));
             if (addr_space == const_as)
                 store->blame("`mem.store` cannot be used in address space {}", addr_space).bail();
         }

@@ -228,19 +228,18 @@ inline const Def* op_mem(const App* app) {
     return {};
 }
 
-/// @p def with the memory @p from in it replaced by @p to.
-inline const Def* replace_mem(const Def* def, const Def* from, const Def* to) {
-    if (def == from) return to;
-    auto n = def->num_projs();
-    if (n <= 1 || def->isa<Arr>() || def->type()->isa<Arr>()) return def;
-    return def->world().tuple(DefVec(n, [&](size_t i) { return replace_mem(def->proj(n, i), from, to); }));
-}
+/// The address space of the memory @p app acts on.
+inline const Def* op_addr_space(const App* app) { return isa_mem(op_mem(app))->arg(); }
 
-/// @p app acting on the memory @p to where its op_mem() was @p from.
-inline const Def* with_mem(const App* app, const Def* from, const Def* to) {
-    auto& w = app->world();
-    if (mem_def(app->arg())) return w.app(app->callee(), replace_mem(app->arg(), from, to));
-    if (auto callee = app->callee()->isa<App>()) return w.app(with_mem(callee, from, to), app->arg());
+/// @p app acting on the memory @p to where its op_mem() was.
+inline const Def* with_mem(const App* app, const Def* to) {
+    auto& w  = app->world();
+    auto arg = app->arg();
+    if (auto from = mem_def(arg)) {
+        if (from == arg) return w.app(app->callee(), to);
+        return w.app(app->callee(), arg->projs([&](const Def* proj) { return proj == from ? to : proj; }));
+    }
+    if (auto callee = app->callee()->isa<App>()) return w.app(with_mem(callee, to), arg);
     return app;
 }
 

@@ -75,11 +75,14 @@ inline bool is_lit(const Def* def) {
     return tuple && std::ranges::all_of(tuple->ops(), [](const Def* op) { return Lit::isa(op).has_value(); });
 }
 
-/// The bits of a lane of `math.F pe` or of `«n; T»` of floats or integers.
-inline u64 lane_bits(const Def* type) {
-    if (auto w = math::isa_f(lane(type))) return u64(*w);
-    return *isa_ilane(lane(type));
+/// The bits of @p type if it may be a lane of a vector of floats or integers.
+inline std::optional<u64> isa_lane_bits(const Def* type) {
+    if (auto w = math::isa_f(type)) return u64(*w);
+    return isa_ilane(type);
 }
+
+/// The bits of a lane of `math.F pe` or of `«n; T»` of floats or integers.
+inline u64 lane_bits(const Def* type) { return *isa_lane_bits(lane(type)); }
 
 /// The bits of the literal @p def of floats or integers (see is_lit()) in 64-bit words, lane 0 lowest.
 inline fe::Vector<u64> lit_words(const Def* def) {
@@ -448,6 +451,25 @@ public:
         if (!w) return false;
         auto bits = u64(num_lanes(type) * *w);
         return bits == *w || fits(bits);
+    }
+    /// The lane counts of the registers that the vector @p type splits into, if it is wider than vec_bits().
+    std::optional<fe::Vector<u64>> chunks(const Def* type) const {
+        auto arr = type->isa_imm<Arr>();
+        if (!arr) return {};
+        auto n    = Lit::isa<u64>(arr->arity());
+        auto bits = math::isa_f(arr->elem());
+        if (has_ivecs() && is_ilanes(type)) bits = *isa_ilane(arr->elem());
+        if (!n || !bits || is_vec(type)) return {};
+        auto res   = fe::Vector<u64>();
+        auto& w    = type->world();
+        auto lanes = std::max<u64>(vec_bits() / *bits, 1);
+        for (u64 m = std::bit_floor(lanes), rest = *n; rest != 0;)
+            if (m == 1 || (m <= rest && is_vec(w.arr(m, arr->elem()))))
+                res.emplace_back(m), rest -= m;
+            else
+                m /= 2;
+        if (res.empty() || res.front() == 1) return {};
+        return res;
     }
     /// The width of the value @p def if it lives in a register of class `Vec`, else 0.
     u64 value_bits(const Def* def) const { return cls(def) == Vec ? vec_width(def->type()) : 0; }

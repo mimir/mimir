@@ -32,6 +32,8 @@ private:
     bool live(const Nest::Node* home, const Nest::Node* node, const Def* alloc);
     bool dead(const Nest::Node* home, const Def* target, const Def* alloc);
 
+    /// Rebuilds @p app, whose op_mem() is @p mem, with `mem.free`s of the (old-world) @p allocs in front.
+    const Def* thread(const App* app, const Def* mem, Defs allocs);
     /// Rebuilds @p arg with `mem.free`s of the (old-world) @p allocs threaded through its memory @p mem.
     const Def* thread(const Def* arg, const Def* mem, Defs allocs);
     /// Rebuilds a control position of a tail, freeing on the way to the targets in @p edges.

@@ -10,10 +10,7 @@ const Def* type(const Def* def) {
     return type && !type->has_hole() ? type : nullptr;
 }
 
-const Def* idx(const Def* type) {
-    auto app = type ? type->isa<App>() : nullptr;
-    return app && app->callee()->isa<Idx>() ? app->arg() : nullptr;
-}
+const Def* idx(const Def* type) { return type ? Idx::isa(type) : nullptr; }
 
 const Def* arg(const Def* type, flags_t flags, size_t depth) {
     auto app = type ? type->isa<App>() : nullptr;

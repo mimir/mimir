@@ -58,6 +58,8 @@ private:
     ///    from the *same* current memory, and the resulting parallel mem chains collapse in `cps.conv`.
     /// The continuation has filter `tt`, so it vanishes as soon as AddMem substitutes the real memory.
     const Def* fresh_mem();
+    /// The memory and the buffer of a `buffer.alloc (r, s, T)` on a fresh_mem().
+    std::array<const Def*, 2> alloc(const Def* r, const Def* s, const Def* T);
 
     flags_t tensor_key_ = 0;
     LamSet shape_poly_;

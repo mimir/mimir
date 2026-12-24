@@ -87,7 +87,7 @@ private:
     void found(const Decl*, const Path&);
     void visit(const Ptrn*, const Path&);
     void visit(const Expr*, const Path&);
-    void visit_app(const Expr*, const Path&);
+    void visit_app(const AppExpr*, const Path&);
     void visit_arg(const Expr*, const Path&);
 
     fe::Vector<Group> groups_;

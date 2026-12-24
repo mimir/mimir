@@ -7,7 +7,7 @@ namespace mim {
 /// How World::call finds the implicit arguments of the axiom family @p Id; a plugin's `autogen.h` specializes it.
 template<class Id>
 struct Implicits {
-    static constexpr size_t Num_Implicits = 0;
+    static constexpr size_t Num_Args = size_t(-1);
 };
 
 } // namespace mim

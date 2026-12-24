@@ -4,13 +4,12 @@ using namespace std::literals;
 
 namespace mim::ast {
 
-/// The declaration that @p expr names, behind aliases.
+/// The declaration that @p expr names, maybe by an alias.
 static const Decl* isa_decl(const Expr* expr) {
-    auto id  = expr->isa<PathExpr>();
-    auto res = id ? id->decl() : nullptr;
-    while (auto alias = res ? res->isa<AliasDecl>() : nullptr)
-        res = alias->path()->decl();
-    return res;
+    auto id    = expr->isa<PathExpr>();
+    auto res   = id ? id->decl() : nullptr;
+    auto alias = res ? res->isa<AliasDecl>() : nullptr;
+    return alias ? alias->path()->decl() : res;
 }
 
 Implicits::Implicits(const AxmDecl* axm, bool bootstrap)
@@ -129,29 +128,29 @@ void Implicits::visit(const Expr* expr, const Path& path) {
             visit(seq->body(), path + Step{Step::Lanes});
             index_ = nullptr;
         }
-    } else if (expr->isa<AppExpr>()) {
-        visit_app(expr, path);
+    } else if (auto app = expr->isa<AppExpr>()) {
+        visit_app(app, path);
     }
 }
 
-void Implicits::visit_app(const Expr* expr, const Path& path) {
-    auto args = fe::Vector<const Expr*>();
-    for (auto app = expr->isa<AppExpr>(); app; app = expr->isa<AppExpr>()) {
-        args.emplace_back(app->arg());
-        expr = app->callee();
-    }
-    if (auto prim = expr->isa<PrimaryExpr>(); prim && prim->tag() == Tok::Tag::K_Idx) {
-        visit_arg(args.front(), path + Step{Step::Idx});
-    } else if (auto axm = isa_decl(expr) ? isa_decl(expr)->isa<AxmDecl::Name>() : nullptr) {
+void Implicits::visit_app(const AppExpr* app, const Path& path) {
+    auto [callee, apps] = app->uncurry();
+    auto visit_args     = [&](Step step) {
+        for (step.a = 0; auto app : apps | std::views::reverse) {
+            visit_arg(app->arg(), path + step);
+            ++step.a;
+        }
+    };
+    if (auto prim = callee->isa<PrimaryExpr>(); prim && prim->tag() == Tok::Tag::K_Idx)
+        return visit_arg(app->arg(), path + Step{Step::Idx});
+    auto decl = isa_decl(callee);
+    if (!decl) return;
+    if (auto axm = decl->isa<AxmDecl::Name>()) {
         // A normalizer may turn the application into anything.
         auto [annex, sub] = axm->annex_sub();
-        if (!annex || annex->normalizer) return;
-        for (size_t i = 0; i != args.size(); ++i)
-            visit_arg(args[i], path + Step{Step::Arg, annex->base() | sub, i});
-    } else if (auto lam = isa_decl(expr) ? isa_decl(expr)->isa<LamDecl>() : nullptr;
-               lam && lam->rec_sugar() && !bootstrap_) {
-        for (size_t i = 0; i != args.size(); ++i)
-            visit_arg(args[i], path + Step{Step::DeclArg, 0, i, 0, lam});
+        if (annex && !annex->normalizer) visit_args(Step{Step::Arg, annex->base() | sub});
+    } else if (auto lam = decl->isa<LamDecl>(); lam && lam->rec_sugar() && !bootstrap_) {
+        visit_args(Step{Step::DeclArg, 0, 0, 0, lam});
     }
 }
 

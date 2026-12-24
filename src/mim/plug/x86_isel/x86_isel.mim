@@ -1164,6 +1164,7 @@ let IInsn2  = mach.IInsn2 x86.ivec;
 let IShInsn = {n s: Nat} → [«n; Idx s», Idx s] → «x86.ivec (n, s); Idx s»;
 let IOk     = mach.IOk;
 lam isimd (n s: Nat): Bool = x86.is_ivec (n, s);
+lam ivfits (n s: Nat): Bool = core.bit2.and 0 (isimd (n, s), core.ncmp.le (core.nat.mul (n, x86.lbits s), 256));
 lam no8   (n s: Nat): Bool = core.bit2.and 0 (isimd (n, s), core.ncmp.ne (s, i8));
 lam sat   (n s: Nat): Bool = core.bit2.and 0 (isimd (n, s), core.bit2.or 0 (core.ncmp.e (s, i8), core.ncmp.e (s, i16)));
 lam q512  (n s: Nat): Bool = core.bit2.or 0 (core.ncmp.ne (s, i64), mach.has_vec 512);
@@ -1200,19 +1201,19 @@ rule ilane0 (n s: Nat, i: Idx n)               (v: «n; Idx s»): v#i => x86.vla
 rule ilane  (n s: Nat, i: Idx n, j: I8)        (v: «n; Idx s»): v#i => x86.vextract (v, j);
 rule ilanex (n s: Nat, i: Idx n, k j: I8)      (v: «n; Idx s»): v#i => x86.vextract (x86.iextract (v, k), j);
 rule ibcast (n: Nat) {s: Nat} (x: Idx s): ‹n; x› when core.bit2.and 0 (isimd (n, s), mach.has_vec 256) => x86.ibcast (x86.vmovd n x);
-rule ituple16_8 (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15: I8): (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15) =>
-    x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd 16 x0, x1, 1I8), x2, 2I8), x3, 3I8), x4, 4I8), x5, 5I8), x6, 6I8), x7, 7I8), x8, 8I8), x9, 9I8), x10, 10I8), x11, 11I8), x12, 12I8), x13, 13I8), x14, 14I8), x15, 15I8);
-rule ipack16_8 (x: I8): ‹16; x› => x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd 16 x, x, 1I8), x, 2I8), x, 3I8), x, 4I8), x, 5I8), x, 6I8), x, 7I8), x, 8I8), x, 9I8), x, 10I8), x, 11I8), x, 12I8), x, 13I8), x, 14I8), x, 15I8);
-rule ituple8_16 (x0 x1 x2 x3 x4 x5 x6 x7: I16): (x0, x1, x2, x3, x4, x5, x6, x7) =>
-    x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd 8 x0, x1, 1I8), x2, 2I8), x3, 3I8), x4, 4I8), x5, 5I8), x6, 6I8), x7, 7I8);
-rule ipack8_16 (x: I16): ‹8; x› => x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd 8 x, x, 1I8), x, 2I8), x, 3I8), x, 4I8), x, 5I8), x, 6I8), x, 7I8);
+lam lanes16_8 (n: Nat) (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15: I8) =
+    x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd n x0, x1, 1I8), x2, 2I8), x3, 3I8), x4, 4I8), x5, 5I8), x6, 6I8), x7, 7I8), x8, 8I8), x9, 9I8), x10, 10I8), x11, 11I8), x12, 12I8), x13, 13I8), x14, 14I8), x15, 15I8);
+lam lanes8_16 (n: Nat) (x0 x1 x2 x3 x4 x5 x6 x7: I16) =
+    x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd n x0, x1, 1I8), x2, 2I8), x3, 3I8), x4, 4I8), x5, 5I8), x6, 6I8), x7, 7I8);
+rule ituple16_8 (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15: I8): (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15) => lanes16_8 16 (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15);
+rule ipack16_8 (x: I8): ‹16; x› => lanes16_8 16 ‹16; x›;
+rule ituple8_16 (x0 x1 x2 x3 x4 x5 x6 x7: I16): (x0, x1, x2, x3, x4, x5, x6, x7) => lanes8_16 8 (x0, x1, x2, x3, x4, x5, x6, x7);
+rule ipack8_16 (x: I16): ‹8; x› => lanes8_16 8 ‹8; x›;
 rule ituple4_32 (x0 x1 x2 x3: I32): (x0, x1, x2, x3) =>
     x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd 4 x0, x1, 1I8), x2, 2I8), x3, 3I8);
 rule ipack4_32 (x: I32): ‹4; x› => x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd 4 x, x, 1I8), x, 2I8), x, 3I8);
 rule ituple16_16 (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15: I16): (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15) =>
-    let c0 = x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd 16 x0, x1, 1I8), x2, 2I8), x3, 3I8), x4, 4I8), x5, 5I8), x6, 6I8), x7, 7I8);
-    let c1 = x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd 16 x8, x9, 1I8), x10, 2I8), x11, 3I8), x12, 4I8), x13, 5I8), x14, 6I8), x15, 7I8);
-    x86.iinsert (c0, c1, 1I8);
+    x86.iinsert (lanes8_16 16 (x0, x1, x2, x3, x4, x5, x6, x7), lanes8_16 16 (x8, x9, x10, x11, x12, x13, x14, x15), 1I8);
 rule ituple8_32 (x0 x1 x2 x3 x4 x5 x6 x7: I32): (x0, x1, x2, x3, x4, x5, x6, x7) =>
     let c0 = x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd 8 x0, x1, 1I8), x2, 2I8), x3, 3I8);
     let c1 = x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd 8 x4, x5, 1I8), x6, 2I8), x7, 3I8);
@@ -1233,10 +1234,6 @@ rule ituple8_64 (x0 x1 x2 x3 x4 x5 x6 x7: I64): (x0, x1, x2, x3, x4, x5, x6, x7)
     let c2 = x86.vinsert (x86.vmovd 8 x4, x5, 1I8);
     let c3 = x86.vinsert (x86.vmovd 8 x6, x7, 1I8);
     x86.iinsert (x86.iinsert (x86.iinsert (c0, c1, 1I8), c2, 2I8), c3, 3I8);
-lam lanes16_8 (n: Nat) (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15: I8) =
-    x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd n x0, x1, 1I8), x2, 2I8), x3, 3I8), x4, 4I8), x5, 5I8), x6, 6I8), x7, 7I8), x8, 8I8), x9, 9I8), x10, 10I8), x11, 11I8), x12, 12I8), x13, 13I8), x14, 14I8), x15, 15I8);
-lam lanes8_16 (n: Nat) (x0 x1 x2 x3 x4 x5 x6 x7: I16) =
-    x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vinsert (x86.vmovd n x0, x1, 1I8), x2, 2I8), x3, 3I8), x4, 4I8), x5, 5I8), x6, 6I8), x7, 7I8);
 rule ituple32_8 (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31: I8): (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31) =>
     let c0 = lanes16_8 32 (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15);
     let c1 = lanes16_8 32 (x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31);
@@ -1300,7 +1297,7 @@ anx let ilanes = (
 ///
 lam widens_vec (n s d: Nat): Bool = core.bit2.and 0 (core.ncmp.l (x86.lbits s, x86.lbits d), core.bit2.and 0 (isimd (n, s), isimd (n, d)));
 lam vsib (n d s: Nat): Bool = core.bit2.and 0 (core.bit2.and 0 (core.ncmp.ge (x86.lbits d, 32), core.ncmp.ge (x86.lbits s, 32)), core.bit2.and 0 (isimd (n, d), isimd (n, s)));
-lam vsib256 (n d s: Nat): Bool = core.bit2.and 0 (vsib (n, d, s), core.bit2.and 0 (core.ncmp.le (core.nat.mul (n, x86.lbits d), 256), core.ncmp.le (core.nat.mul (n, x86.lbits s), 256)));
+lam vsib256 (n d s: Nat): Bool = core.bit2.and 0 (vsib (n, d, s), core.bit2.and 0 (ivfits (n, d), ivfits (n, s)));
 lam vzero (n s: Nat): «n; Idx s» = mach.view «n; Idx s» (x86.fmov ‹core.nat.div (core.nat.mul (n, x86.lbits s), 32); 0.0:math.F32›);
 rule vizext (n: Nat) {s: Nat} {d: Nat} (m: Nat, mask: «n; Bool», x: «n; Idx s»): vec.pzip (core.conv.u m @s d) mask x when widens_vec (n, s, d) => x86.vmovzx d x;
 rule vgather (n: Nat) {s: Nat} {d: Nat} (k: Nat, m: mem.M 0, b: I64, i: «n; Idx d», p: mach.Pred (x86.lbits s) n):
@@ -1357,7 +1354,6 @@ anx let moves = (
 ///
 lam pnot {w n: Nat} (p: mach.Pred w n): mach.Pred w n = x86.pxor (p, mach.view (mach.Pred w n) ‹core.nat.div (core.nat.mul (w, n), 32); 4294967295I32›);
 lam signs (n s: Nat): «n; Idx s» = ‹n; core.idx 0 s (core.nat.div (s, 2))›;
-lam ivfits (n s: Nat): Bool = core.bit2.and 0 (isimd (n, s), core.ncmp.le (core.nat.mul (n, x86.lbits s), 256));
 let IPInsn2 = {n s: Nat} → «2; «n; Idx s»» → mach.Pred (x86.lbits s) (x86.ivec (n, s));
 rule vicmp   (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (a b: «n; Idx s»): mach.pcmp (x86.lbits s) (op @s) (a, b) when ivfits (n, s) => insn (a, b);
 rule viswap  (n: Nat) (op: ICmp, insn: IPInsn2) {s: Nat} (a b: «n; Idx s»): mach.pcmp (x86.lbits s) (op @s) (a, b) when ivfits (n, s) => insn (b, a);

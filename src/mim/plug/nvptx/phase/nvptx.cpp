@@ -52,6 +52,11 @@ private:
     static constexpr std::string_view kernel_name_prefix = "@.kname.";
     static constexpr std::string_view session_name_      = "@.mimir_gpu_session";
 
+    /// Emits both memories that @p app acts on.
+    void emit_mems(const App* app) {
+        for (auto mem : app->decurry()->args<2>())
+            emit_unsafe(mem);
+    }
     void emit_cu_error_handling(ll::BB&, std::string_view);
     /// Creates a context of its own, or retains the device's primary one if @p primary.
     void emit_gpu_setup(ll::BB&, const std::string& name, bool primary = false);
@@ -364,8 +369,7 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
     } else if (auto stream_init = Axm::isa<gpu::stream_init>(def)) {
         declare("i32 @{}(ptr, i32)", Cu_Stream_Create);
 
-        emit_unsafe(stream_init->decurry()->arg(2, 0));
-        emit_unsafe(stream_init->decurry()->arg(2, 1));
+        emit_mems(stream_init);
         auto stream_ptr = emit(stream_init->arg());
 
         auto res = bb.assign(name, "call i32 @{}(ptr {}, i32 0)", Cu_Stream_Create, stream_ptr);
@@ -374,8 +378,7 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
     } else if (auto stream_deinit = Axm::isa<gpu::stream_deinit>(def)) {
         declare("i32 @{}(ptr)", Cu_Stream_Destroy);
 
-        emit_unsafe(stream_deinit->decurry()->arg(2, 0));
-        emit_unsafe(stream_deinit->decurry()->arg(2, 1));
+        emit_mems(stream_deinit);
         auto stream = emit(stream_deinit->arg());
 
         auto res = bb.assign(name, "call i32 @{}(ptr {})", Cu_Stream_Destroy, stream);
@@ -384,8 +387,7 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
     } else if (auto stream_sync = Axm::isa<gpu::stream_sync>(def)) {
         declare("i32 @{}(ptr)", Cu_Stream_Sync);
 
-        emit_unsafe(stream_sync->decurry()->arg(2, 0));
-        emit_unsafe(stream_sync->decurry()->arg(2, 1));
+        emit_mems(stream_sync);
         auto stream = emit(stream_sync->arg());
 
         auto res = bb.assign(name, "call i32 @{}(ptr {})", Cu_Stream_Sync, stream);
@@ -469,8 +471,7 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
         World& w       = type->world();
         auto type_size = w.call(core::trait::size, type);
 
-        emit_unsafe(copy_to_device->decurry()->arg(2, 0));
-        emit_unsafe(copy_to_device->decurry()->arg(2, 1));
+        emit_mems(copy_to_device);
         auto host_ptr = emit(copy_to_device->arg(n, 0));
         auto dev_ptr  = emit(copy_to_device->arg(n, 1));
         auto size     = emit(type_size);
@@ -504,8 +505,7 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
         World& w       = type->world();
         auto type_size = w.call(core::trait::size, type);
 
-        emit_unsafe(copy_to_host->decurry()->arg(2, 0));
-        emit_unsafe(copy_to_host->decurry()->arg(2, 1));
+        emit_mems(copy_to_host);
         auto dev_ptr  = emit(copy_to_host->arg(n, 0));
         auto host_ptr = emit(copy_to_host->arg(n, 1));
         auto size     = emit(type_size);

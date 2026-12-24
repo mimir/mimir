@@ -100,7 +100,7 @@ private:
         if (curr_mem_ == m0) return new_def;
         auto new_app = new_def->isa<App>();
         if (!new_app) app->blame("cannot pass the memory after creating its closures to `{}`", new_def).bail();
-        return mem::with_mem(new_app, m0, curr_mem_);
+        return mem::with_mem(new_app, curr_mem_);
     }
 
     const Def* rewrite_app(const App* app) {

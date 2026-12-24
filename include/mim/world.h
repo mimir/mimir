@@ -789,13 +789,11 @@ private:
     template<class Id, bool Normalize, class... Args>
     const Def* call_annex(const Def* callee, Args&&... args) {
         using I = Implicits<Id>;
-        if constexpr (I::Num_Implicits != 0) {
-            if constexpr (sizeof...(Args) >= I::Num_Args) {
-                auto explicits = std::array<const Def*, sizeof...(Args)>{as_arg(args)...};
-                auto implicits = std::array<const Def*, I::Num_Implicits>();
-                if (callee->isa<Axm>() && I::solve(explicits.data(), implicits.data()))
-                    return call_solved<Normalize>(callee, I::Groups, explicits, implicits);
-            }
+        if constexpr (sizeof...(Args) >= I::Num_Args) {
+            auto explicits = std::array<const Def*, sizeof...(Args)>{as_arg(args)...};
+            auto implicits = std::array<const Def*, I::Num_Implicits>();
+            if (callee->isa<Axm>() && I::solve(explicits.data(), implicits.data()))
+                return call_solved<Normalize>(callee, I::Groups, explicits, implicits);
         }
         return call<Normalize>(callee, std::forward<Args>(args)...);
     }

@@ -13,12 +13,11 @@ public:
     using DS2CPS::DS2CPS;
 
 protected:
-    /// The result of the old_world() @p zip with a known number of lanes.
-    const Def* branch(Axm::IsA<pmzip, App> zip) {
+    /// The result of the old_world() @p z with a known number of lanes.
+    const Def* branch(const PMZip& z) {
         auto& w   = new_world();
-        auto z    = PMZip(zip);
         auto n    = size_t(*z.n);
-        auto type = Axm::isa<core::M>(zip->type()) ? nullptr : zip->type()->proj(2, 1);
+        auto type = z.res_type();
         auto mem  = rewrite(z.mem);
         auto res  = DefVec();
         for (size_t i = 0; i != n; ++i) {

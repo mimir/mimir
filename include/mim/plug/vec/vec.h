@@ -1,5 +1,8 @@
 #pragma once
 
+#include <algorithm>
+#include <ranges>
+
 #include <mim/lam.h>
 #include <mim/world.h>
 
@@ -26,7 +29,8 @@ inline const Def* unroll(Axm::IsA<pzip, App> zip, u64 n) {
 
 /// The arguments of a `vec.pmzip`.
 struct PMZip {
-    explicit PMZip(Axm::IsA<pmzip, App> zip) {
+    explicit PMZip(Axm::IsA<pmzip, App> zip)
+        : type(zip->type()) {
         auto [ni_n, _, f, pred, mem, arg] = zip->uncurry_args<6>();
         this->f                           = f;
         this->pred                        = pred;
@@ -39,7 +43,20 @@ struct PMZip {
     DefVec lane(size_t i) const {
         return DefVec(vecs.size(), [&](size_t j) { return vecs[j]->proj(*n, i); });
     }
+    /// The type of the vector it yields besides the memory, if any.
+    const Def* res_type() const { return Axm::isa<core::M>(type) ? nullptr : type->proj(2, 1); }
 
+    /// Do all lanes run?
+    bool all() const { return pred == type->world().pack(u64(*n), type->world().lit_tt()); }
+    /// Is it known of each lane whether it may run? A division may in any, by 1 where it is inactive.
+    bool is_known() const {
+        if (!n) return false;
+        if (Axm::isa<core::div, 2>(f)) return true;
+        return std::ranges::all_of(std::views::iota(size_t(0), size_t(*n)),
+                                   [this](size_t i) { return Lit::isa(pred->proj(*n, i)).has_value(); });
+    }
+
+    const Def* type;
     const Def* f;
     const Def* pred;
     const Def* mem;
@@ -47,39 +64,27 @@ struct PMZip {
     DefVec vecs;
 };
 
-/// The lanes of the `vec.pmzip` @p zip one after another, or `nullptr` if it is unknown whether one of them runs.
-/// A division runs in each such lane, but by 1 where it is inactive.
-inline const Def* unroll(Axm::IsA<pmzip, App> zip) {
-    auto& w  = zip->world();
-    auto z   = PMZip(zip);
-    auto div = Axm::isa<core::div, 2>(z.f);
-    if (!z.n) return nullptr;
-
-    auto n     = size_t(*z.n);
-    auto mem   = z.mem;
-    auto res   = DefVec();
-    auto value = !Axm::isa<core::M>(zip->type());
+/// The lanes of @p z one after another, or `nullptr` unless PMZip::is_known.
+inline const Def* unroll(const PMZip& z) {
+    if (!z.is_known()) return nullptr;
+    auto& w  = z.type->world();
+    auto n   = size_t(*z.n);
+    auto t   = z.res_type();
+    auto mem = z.mem;
+    auto res = DefVec();
     for (size_t i = 0; i != n; ++i) {
         auto active = z.pred->proj(n, i);
-        auto args   = z.lane(i);
         if (active == w.lit_ff()) {
-            if (value) res.emplace_back(w.bot(zip->type()->proj(2, 1)->proj(n, i)));
+            if (t) res.emplace_back(w.bot(t->proj(n, i)));
             continue;
         }
-        if (active != w.lit_tt()) {
-            if (!div) return nullptr;
-            args[1] = w.select(active, args[1], w.lit(args[1]->type(), 1));
-        }
+        auto args = z.lane(i);
+        if (active != w.lit_tt()) args[1] = w.select(active, args[1], w.lit(args[1]->type(), 1));
         auto app = w.app(w.app(z.f, mem), args);
-        if (value) {
-            auto [m, r] = app->projs<2>();
-            mem         = m;
-            res.emplace_back(r);
-        } else {
-            mem = app;
-        }
+        mem      = t ? app->proj(2, 0) : app;
+        if (t) res.emplace_back(app->proj(2, 1));
     }
-    return value ? w.tuple({mem, w.tuple(res)}) : mem;
+    return t ? w.tuple({mem, w.tuple(res)}) : mem;
 }
 
 } // namespace mim::plug::vec

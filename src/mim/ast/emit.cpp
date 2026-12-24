@@ -848,14 +848,8 @@ const Def* LamExpr::emit_(Emitter& e) const {
 }
 
 const Def* AppExpr::emit_(Emitter& e) const {
-    auto apps = fe::Vector<const AppExpr*>();
-    auto base = static_cast<const Expr*>(this);
-    for (auto app = isa<AppExpr>(); app; app = base->isa<AppExpr>()) {
-        apps.emplace_back(app);
-        base = app->callee();
-    }
-    std::ranges::reverse(apps);
-    auto c = base->emit(e);
+    auto [base, apps] = uncurry();
+    auto c            = base->emit(e);
     return emit_app(e, c, apps.size(), [&](size_t i) { return std::pair(apps[i]->loc(), apps[i]->arg()->emit(e)); });
 }
 

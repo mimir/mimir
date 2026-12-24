@@ -18,6 +18,7 @@ using core::isa_mem;
 using core::mem_def;
 using core::mem_var;
 using core::mut_con;
+using core::op_addr_space;
 using core::op_mem;
 using core::pointee;
 using core::strip_mem_ty;
@@ -49,15 +50,6 @@ inline std::tuple<const Def*, Lam*, const Def*, const Def*> split_slot(const App
     return {mem, nullptr, nullptr, nullptr};
 }
 
-///@}
-
-/// @name mem.malloc
-///@{
-inline const Def* op_malloc(const Def* type, const Def* as, const Def* mem) {
-    World& w  = type->world();
-    auto size = w.call(core::trait::size, type);
-    return w.app(w.app(w.app(w.annex<malloc>(), {type, as}), mem), size);
-}
 ///@}
 
 /// @name mem.mslot

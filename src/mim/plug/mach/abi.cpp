@@ -17,7 +17,7 @@ bool has(fe::View<Abi::Pass> passes, Abi::Pass::Kind kind) {
     return std::ranges::any_of(passes, [kind](const Abi::Pass& p) { return p.kind == kind; });
 }
 
-/// Does a large result of the continuation among @p passes go through a pointer that the caller passes first?
+/// Does a large result of the continuation among @p passes go through a hidden pointer?
 bool has_sret(fe::View<Abi::Pass> passes) {
     return std::ranges::any_of(
         passes, [](const Abi::Pass& p) { return p.kind == Abi::Pass::Ret && has(p.ret, Abi::Pass::Sret); });
@@ -298,7 +298,7 @@ const Def* Abi::rewrite_mut_Lam(Lam* old) {
 
     auto n    = types.size();
     auto sret = has_sret(*passes) ? fun->var(n, sret_pos(types)) : nullptr;
-    if (sret && target_.sret_reg()) sret = w.call<view>(w.type_i64(), sret);
+    if (sret) sret = w.call<view>(w.type_i64(), sret);
     auto m = core::mem_var(fun);
 
     auto vals = DefVec();
@@ -406,7 +406,7 @@ const Def* Abi::rewrite_imm_App(const App* app) {
     if (sret) {
         auto types = DefVec(args.size(), [&](size_t i) { return args[i]->type(); });
         auto pos   = sret_pos(types);
-        args.insert(args.begin() + pos, target_.sret_reg() ? w.call<view>(sret_type(), sret) : sret);
+        args.insert(args.begin() + pos, w.call<view>(sret_type(), sret));
         for (auto& [j, _] : slots)
             if (j >= pos) ++j;
         if (mem >= pos) ++mem;

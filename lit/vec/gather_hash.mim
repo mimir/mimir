@@ -1,0 +1,38 @@
+// RUN: %mim -p opt %s -p ll -X ll:o=- | %FileCheck %s
+
+plugin core;
+plugin mem;
+plugin vec;
+
+// Each round uses `h` twice, so a search for consecutive pointers that visits a shared vector per use takes 2^24 steps.
+// CHECK-LABEL: define void @hash
+// CHECK: call <32 x i32> @llvm.masked.gather.v32i32.v32p0
+extern con hash (m: mem.M 0, p: mem.Ptr0 «32; Bool», t: mem.Ptr0 «18446744073709551616; I32», is: mem.Ptr0 «32; I64», out: mem.Ptr0 «32; I32», return: Cn mem.M 0) =
+    let (m, p) = mem.load m p;
+    let (m, h) = mem.load m is;
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 7I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 8I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 9I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 10I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 11I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 12I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 13I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 14I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 15I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 16I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 17I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 18I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 19I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 20I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 21I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 22I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 23I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 24I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 25I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 26I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 27I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 28I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 29I64›));
+    let h = vec.zip (core.bit2.xor 0) (h, vec.zip core.shr.l (h, ‹32; 30I64›));
+    let (m, v) = vec.pmzip mem.load p m (vec.zip (mem.lea @(18446744073709551616, ‹18446744073709551616; I32›, 0)) (‹32; t›, h));
+    return (mem.store m (out, v));

@@ -6,16 +6,27 @@
 
 namespace mim::plug::vec {
 
-/// Lane @p i of the vector @p v of @p n lanes, computed on its own even within nested `vec.pzip`s.
-inline const Def* lane(const Def* v, u64 n, u64 i) {
-    auto zip = Axm::isa<pzip>(v);
-    if (!zip) return v->proj(n, i);
-    auto vecs = zip->arg()->projs(num_vecs(zip));
-    return zip->world().app(fn(zip), DefVec(vecs.size(), [&](size_t j) { return lane(vecs[j], n, i); }));
-}
+/// Computes single lanes of vectors, each one on its own even within nested `vec.pzip`s.
+class Lanes {
+public:
+    /// Lane @p i of the vector @p v of @p n lanes.
+    const Def* operator()(const Def* v, u64 n, u64 i) {
+        auto zip = Axm::isa<pzip>(v);
+        if (!zip) return v->proj(n, i);
+        if (auto lanes = fe::lookup(done_, v); lanes && (*lanes)[i]) return (*lanes)[i];
+        auto vecs   = zip->arg()->projs(num_vecs(zip));
+        auto args   = DefVec(vecs.size(), [&](size_t j) { return (*this)(vecs[j], n, i); });
+        auto& lanes = done_[v];
+        lanes.resize(size_t(n));
+        return lanes[i] = zip->world().app(fn(zip), args);
+    }
+
+private:
+    DefMap<DefVec> done_; ///< Without it, shared operands would take exponential time.
+};
 
 /// Splits @p index into `(x, c)`, where @p index is `x + c` modulo 2^64, or just `c` if `x` is `nullptr`.
-inline std::pair<const Def*, u64> split_offset(const Def* index) {
+inline std::pair<const Def*, u64> split_offset(Lanes& lane, const Def* index) {
     for (u64 offset = 0; true;) {
         if (auto l = Lit::isa<u64>(index)) return {nullptr, offset + *l};
         auto size = Idx::isa_lit(index->type());
@@ -43,14 +54,15 @@ inline std::pair<const Def*, u64> split_offset(const Def* index) {
 
 /// The @p n lanes of the pointers @p ps if they are `mem.lea`s to consecutive elements of one array, else empty.
 inline DefVec contiguous(const Def* ps, u64 n) {
-    auto res   = DefVec(size_t(n), [&](size_t i) { return lane(ps, n, i); });
+    auto lane  = Lanes();
+    auto res   = DefVec();
     auto base  = (const Def*)nullptr;
     auto first = std::pair<const Def*, u64>();
     for (u64 i = 0; i != n; ++i) {
-        auto lea = Axm::isa<mem::lea>(res[i]);
+        auto lea = Axm::isa<mem::lea>(res.emplace_back(lane(ps, n, i)));
         if (!lea || !mem::pointee(lea->arg(2, 0))->isa<Arr>()) return {};
         auto [p, index] = lea->args<2>();
-        auto [x, c]     = split_offset(index);
+        auto [x, c]     = split_offset(lane, index);
         if (i == 0) base = p, first = {x, c};
         if (base != p || first.first != x || c != first.second + i) return {};
     }

@@ -880,6 +880,8 @@ public:
 
     const Expr* callee() const { return callee_.get(); }
     const Expr* arg() const { return arg_.get(); }
+    /// `(f, (f x, f x y, …))` of `f x y …`.
+    std::pair<const Expr*, fe::Vector<const AppExpr*>> uncurry() const;
 
     void bind(Scopes&) const override;
     void stream(fe::Tab&, std::ostream&) const override;

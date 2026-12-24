@@ -14,14 +14,12 @@ namespace mim::plug::btensor {
 const Def* normalize_map_reduce(const Def*, const Def* c, const Def* arg) {
     auto& w = c->world();
 
-    auto mem                                                      = c->as<App>()->arg();
-    auto callee                                                   = c->as<App>()->decurry();
-    auto [nis, meta, shapes, TisRisSis, comb_init, map_out, maps] = callee->uncurry_args<7>();
-    auto [To, Ro, Rn]                                             = meta->projs<3>();
-    auto [So, Sr]                                                 = shapes->projs<2>();
-    auto [Tis, Ris, Sis]                                          = TisRisSis->projs<3>();
-    auto [comb, init]                                             = comb_init->projs<2>();
-    auto [dst, is]                                                = arg->projs<2>();
+    auto [nis, meta, shapes, TisRisSis, comb_init, map_out, maps, mem] = c->as<App>()->uncurry_args<8>();
+    auto [To, Ro, Rn]                                                  = meta->projs<3>();
+    auto [So, Sr]                                                      = shapes->projs<2>();
+    auto [Tis, Ris, Sis]                                               = TisRisSis->projs<3>();
+    auto [comb, init]                                                  = comb_init->projs<2>();
+    auto [dst, is]                                                     = arg->projs<2>();
 
     auto sched = w.app(w.annex<btensor::mk_sched>(), {Rn, w.lit_nat_0()});
     auto post  = w.app(w.annex<btensor::id>(), To);
