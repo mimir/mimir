@@ -1,10 +1,8 @@
 add_library(pbqp STATIC)
 target_sources(pbqp
     PRIVATE
-        dot.cpp
         exhaustive.cpp
         graph.cpp
-        json.cpp
         solver.cpp
 )
 target_include_directories(pbqp

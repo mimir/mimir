@@ -75,35 +75,27 @@
                 <div class="graph" id="nest" tabindex="0"></div>
             </div>
             <div class="pane" id="pane-ll"   hidden><pre></pre></div>
-            <div class="pane" id="pane-x86"  hidden>
-                <div class="opts">
-                    <label title="Lets isel minimize the costs of this µarch and legalize split vectors at its width.">µarch <select id="x86-arch">
-                        <option>x86-64-v3</option>
-                        <option>skylake</option>
-                        <option>alderlake</option>
-                        <option>sapphirerapids</option>
-                        <option>znver4</option>
-                        <option>znver5</option>
-                    </select></label>
-                </div>
-                <pre></pre>
-            </div>
-            <div class="pane" id="pane-arm"  hidden>
-                <div class="opts">
-                    <label title="Lets isel minimize the costs of this µarch.">µarch <select id="arm-arch">
-                        <option>generic</option>
-                        <option>cortex-a72</option>
-                        <option>neoverse-n1</option>
-                        <option>neoverse-n2</option>
-                        <option>neoverse-v2</option>
-                        <option>apple-m1</option>
-                    </select></label>
-                </div>
-                <pre></pre>
-            </div>
         </div>
     </div>
 </main>
+
+<!-- playground.js instantiates this once per native backend ARCH. -->
+<template id="native">
+    <div class="pane native" id="pane-ARCH" hidden>
+        <div class="opts">
+            <div class="subtabs" role="tablist">
+                <button role="tab" data-pane="ARCH-asm"   aria-selected="true"  title="The assembly.">Assembly</button>
+                <button role="tab" data-pane="ARCH-isel"  aria-selected="false" title="Instruction selection: the matches of each operation, with the chosen cover highlighted.">Instructions</button>
+                <button role="tab" data-pane="ARCH-color" aria-selected="false" title="Register assignment: each value has the color of its register; lines are interferences, ties, and copies.">Registers</button>
+            </div>
+            <label title="Lets isel minimize the costs of this µarch; on x86, vectors are also split at its width.">µarch <select id="ARCH-arch"></select></label>
+            <label id="ARCH-color-pick" title="Registers are assigned per function and register class." hidden>graph <select></select></label>
+        </div>
+        <div class="sub" id="pane-ARCH-asm"><pre></pre></div>
+        <div class="sub" id="pane-ARCH-isel" hidden><div class="graph" id="ARCH-isel" tabindex="0"></div></div>
+        <div class="sub" id="pane-ARCH-color" hidden><div class="graph" id="ARCH-color" tabindex="0"></div></div>
+    </div>
+</template>
 
 <!-- Defines the lexers the docs colour their snippets with; Code.init() is not used here. -->
 <script src="code.js"></script>

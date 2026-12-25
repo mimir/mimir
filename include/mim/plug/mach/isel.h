@@ -140,12 +140,15 @@ private:
     bool holds(const Alt& alt);
     /// The node Def @p def stands for: a memory operation stands for its value.
     const Def* key(const Def* def) const;
+    class Dot; ///< Writes the nodes with their alternatives for `isel-dot`; those of a chosen match form a cluster.
     /// The chosen alternative of the node @p def.
     const Alt* choice(const Def* def) const;
     /// The replacement of the node @p def as its rule built it.
     const Def* select(const Def* def);
     /// The replacement of @p def in registers, if @p def is a node.
     const Def* selected(const Def* def);
+    /// The cheapest chain of conversion rules that turns a value of non-terminal @p from into @p want.
+    fe::Vector<const rules::Conversion*> conversions(Ty from, Want want) const;
     /// @p x of non-terminal @p from as @p want, by the cheapest chain of conversion rules.
     const Def* convert(const Def* x, Ty from, Want want);
 

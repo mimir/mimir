@@ -69,7 +69,6 @@ add_mim_test(mim-pbqp-test
         pbqp
         Threads::Threads
 )
-target_compile_definitions(mim-pbqp-test PRIVATE PBQP_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/pbqp")
 
 add_mim_test(mim-clos-internals-test
     SOURCES

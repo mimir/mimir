@@ -41,8 +41,8 @@ Since both backends register the same target-independent machinery, loading `x86
 | `-X x86:arch=<µarch>`                | The µarch whose `llvm-mca` costs isel minimizes: `x86-64-v3` (default), `skylake`, `alderlake`, `sapphirerapids`, `znver4`, `znver5`, or `native`, which picks the closest of these to the host by `cpuid`.   |
 | `-X arm:arch=<µarch>`                | Likewise on AArch64: `generic` (default), `cortex-a72`, `neoverse-n1`, `neoverse-n2`, `neoverse-v2`, `apple-m1`, or `native`, which picks Apple's cores or the closest by the part number in `/proc/cpuinfo`. |
 | `-X <backend>:live=<file>`           | Where `mach.live` prints its liveness tables.                                                                                                                                                                 |
-| `-X <backend>:color-dot=<file>`      | The register-assignment PBQP of each function as Graphviz DOT, with the chosen options highlighted.                                                                                                           |
-| `-X <backend>:isel-dot=<file>`       | The instruction-selection PBQP as Graphviz DOT.                                                                                                                                                               |
+| `-X <backend>:color-dot=<file>`      | The register-assignment PBQP of each function as Graphviz DOT; see @ref backend_testing.                                                                                                                      |
+| `-X <backend>:isel-dot=<file>`       | The instruction-selection PBQP as Graphviz DOT; see @ref backend_testing.                                                                                                                                     |
 
 The full lists are generated from the plugins: [`-X x86:<arg>`](@ref xarg_x86) and [`-X arm:<arg>`](@ref xarg_arm).
 
@@ -539,7 +539,15 @@ Vectors, aggregates, `math.is_finite`, more than six (x86) or eight (AArch64) ca
 - [`scripts/mach_ksweep.sh`](@ref mach_ksweep) reruns that allowlist at small register counts `k`, which exercises spilling, memory φs, and parallel-copy cycles.
 - Each stage dumps and round-trips, so `-o -` shows the IR after the backend: `mach.sched` chains, `mach.spill`/`reload`, and `mach.in` registers.
   To stop after a stage, write a local `_compile` with just the phases you need.
-- `-X x86:isel-dot=` and `-X <backend>:color-dot=` show the PBQPs and the chosen options; `mach.live` prints liveness.
+- `-X <backend>:isel-dot=` and `-X <backend>:color-dot=` draw the PBQPs with Graphviz; `mach.live` prints liveness.
+  - `--dot-dark` adapts both to a dark backdrop; the [playground](@ref playground) shows them as subtabs of **x86** and **ARM**.
+  - `isel-dot` lists the matches of each operation: cost, instructions, rule, the non-terminal it yields, and the operands with what the rule wants of them.
+    The chosen match is highlighted, and a frame groups the operations that one match covers.
+    An edge leads from an operand to its user, labeled with the instructions that convert it; it is dotted if only other matches take it.
+  - `color-dot` draws one graph per function and register class, so use `dot -O` to render them all.
+    A value has the color of its register and lists all registers by their cost.
+    A thin line is an interference and a thick one a tie; a copy is green if both ends share a register, red if it remains, and solid if they interfere, so nothing could save it.
+    If the assignment fails, the edges it violates are labeled as conflicts.
 - `mim-pbqp-test` checks the solver against exhaustive search on small instances.
 
 ## References {#backend_refs}

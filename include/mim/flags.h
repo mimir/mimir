@@ -23,6 +23,7 @@ struct Flags {
 
     bool ascii               = false;
     bool mim_typed_let       = false;
+    bool dot_dark            = false; // also honored by the DOT dumps of phases, which see no DotConfig
     bool bootstrap           = false;
     bool force_load          = false;
     bool no_fast_infer       = false;         // leave all implicit arguments in the frontend to unification

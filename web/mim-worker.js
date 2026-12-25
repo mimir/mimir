@@ -30,10 +30,6 @@ function boot() {
     return { log, module };
 }
 
-function read(M, path) {
-    try { return M.FS.readFile(path, { encoding: 'utf8' }); } catch { return null; }
-}
-
 function diagnose(e) {
     const msg = String(e?.message ?? e).replace(/\x1b\[[0-9;]*m/g, '');
     if (/call stack|too much recursion/i.test(msg)) return 'the compiler recursed deeper than the browser stack allows';
@@ -52,7 +48,8 @@ self.onmessage = async ({ data }) => {
         M.FS.writeFile('/in.mim', data.src);
         const code = M.callMain(data.args);
         const out = {};
-        for (const kind of ['mim', 'ast', 'll', 'dot', 'nest', 'x86', 'arm']) out[kind] = read(M, `/out.${kind}`);
+        for (const file of M.FS.readdir('/').filter(file => file.startsWith('out.')))
+            out[file.slice('out.'.length)] = M.FS.readFile(`/${file}`, { encoding: 'utf8' });
         self.postMessage({ code, log, out });
     } catch (e) {
         self.postMessage({ code: -1, log, error: diagnose(e) });

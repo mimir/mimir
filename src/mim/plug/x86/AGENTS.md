@@ -158,7 +158,7 @@ Done (on `feature/x86`):
   - It first drops chain instructions none of whose results is used (to a fixpoint), so a result without a use is one whose register its instruction implies (`div`'s remainder); and it sets every block's filter to `ff`, since rebuilding a jump must not inline its target (pruning can make both targets of a branch α-equal, and the World then folds the branch).
   - One PBQP per register class with 16 options: `rsp` is ∞ and callee-saved registers cost 8 in the general-purpose one, all XMM registers are caller-saved and reserved ones do not exist in the floating-point one.
     A dead parameter is no node.
-    `-X x86:color-dot=<file>` writes each function's graph in Graphviz DOT format with the chosen options highlighted.
+    `-X x86:color-dot=<file>` writes each function's graph in Graphviz DOT format (`Colorer::dot`): a value lists its registers by cost, and as every edge matrix has one cost for equal and one for different registers, an edge shows interference, a tie, or a copy instead of the matrix.
   - Interference edges (∞ on the diagonal) between a definition and every value live after it or defined along with it; tie edges (∞ off the diagonal) between a two-address result and its tied operand; fixed operands and results are precolored (general-purpose only); clobbers are ∞ on the operands (`rdx` at `div`); values live across a call are ∞ on the nine caller-saved general-purpose registers or on all 16 XMM registers, or only on the clobber set of a known callee.
   - `Target::extra_size` costs 1 per byte in the general-purpose one, capped at 7 per value (`Colorer::sizes`): a REX prefix that only `r8`–`r15` need, and the ModRM byte of `add`/`sub`/`and`/`or`/`xor`/`cmp`/`test` with a 32-bit immediate in any register but `rax`.
     It does not know the longer VEX prefix, the REX prefix of `sil`/`dil`, and the longer addresses with `r12`/`r13`/`rbp` as base.
@@ -223,7 +223,7 @@ Done (on `feature/x86`):
   The conversion `abs` makes a literal an `x86.absolute`, whose normalizer makes it the displacement if it fits (else it moves it into a register), and the `x86.lea` normalizer reduces `addr (0, b)` to `b` and `addr (d, 0)` to `d`.
   The rewrite is generic too: a root alternative's rule builds the replacement, `hole` converts an operand's replacement from its rule's non-terminal to the hole's type, and an inner node defers to the root of its match.
   The fallback cover takes each node's first atomic alternative instead of trusting the table order, and `x86_isel.gen` verifies the rule set itself (see *Solvability*).
-  `-X x86:isel-dot=<file>` writes the graph in Graphviz DOT format with the chosen options highlighted.
+  `-X x86:isel-dot=<file>` writes the graph in Graphviz DOT format (`ISel::dot`): a node lists its matches with their `rules::Rewrite::insns`, and the nodes of a chosen match form a cluster.
 - `Want::Sh` is a shift count: any literal, since x86 masks it, where `Want::Imm` must fit a sign-extended `i32`.
   `Want::Log2` is a literal power of two, which `hole` replaces by its logarithm; the marker `log2` makes a product a shift (`lit/x86/isel_pow2.mim`).
   `Want::Mask` (marker `reg_mask`, `Target::fits_mask`) is a logical immediate, which only `arm` has.

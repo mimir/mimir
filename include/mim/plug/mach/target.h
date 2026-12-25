@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 #include <mim/driver.h>
 #include <mim/plugin.h>
@@ -214,6 +215,16 @@ public:
     /// The register classes; `Stack` values live in a spill slot and are unbounded.
     enum Class : size_t { Gpr, Vec, Mask, Flags, Stack, Num_Classes };
     static_assert(std::tuple_size_v<decltype(RegFile::num_regs)> == Num_Classes);
+    static constexpr std::string_view class_name(Class cls) {
+        switch (cls) {
+            case Gpr: return "general-purpose";
+            case Vec: return "vector";
+            case Mask: return "mask";
+            case Flags: return "flags";
+            case Stack: return "stack";
+            default: std::unreachable();
+        }
+    }
     using Tables = mach::Tables;
 
     /// @p plugin is the backend's plugin id.
@@ -258,6 +269,12 @@ public:
         assert(cls == Gpr || cls == Vec || cls == Mask);
         return opcode_cost(tables_.catalog, tables_.costs, tables_.archs.size(), tables_.copies[cls][copy_column(bits)],
                            arch_index());
+    }
+    /// The name of the register @p r of class @p cls that holds a value of @p bits bits (value_bits()).
+    std::string_view reg_name(Class cls, u64 bits, size_t r) const {
+        auto copy = lookup(tables_.catalog, tables_.copies[cls][copy_column(bits)]);
+        assert(copy);
+        return mach::reg_name(tables_.reg_names, tables_.kinds, mach::operands(copy->outs).front().first, r);
     }
     Driver& driver() const { return driver_; }
     const Tables& tables() const { return tables_; }
@@ -578,6 +595,15 @@ public:
         auto axm = std::get<0>(Axm::get(f));
         auto fs  = axm ? facts(axm->base()) : nullptr;
         return fs && fs->unary;
+    }
+    /// How dumps call what computes @p def: its axiom, that of the instruction it is a result of, or its kind of node.
+    static std::string op_name(const Def* def) {
+        for (auto ex = def->isa<Extract>(); ex && Lit::isa(ex->index()); ex = def->isa<Extract>())
+            def = ex->tuple();
+        if (def->isa<Var>()) return "param";
+        if (Axm::isa<sched>(def)) def = sched_insn(def->as<App>());
+        auto axm = std::get<0>(Axm::get(def));
+        return axm ? axm->sym().str() : std::string(def->node_name());
     }
     /// The operands of @p insn: the argument of a `sched`'s instruction, otherwise the arguments including the memory.
     DefVec operands(const App* insn) const {

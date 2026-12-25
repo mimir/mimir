@@ -1,0 +1,14 @@
+// RUN: %mim -p opt %s -p arm -X arm:isel-dot=%t.isel.dot -X arm:color-dot=%t.color.dot -X arm:o=%t.s
+// RUN: %FileCheck %s --check-prefix=ISEL < %t.isel.dot
+// RUN: %FileCheck %s --check-prefix=COLOR < %t.color.dot
+plugin core;
+plugin math;
+
+extern fun f(x y z: math.F64): math.F64 = return (math.arith.add 0 (math.arith.mul 0 (x, y), z));
+
+// ISEL:      <b>arm.isel</b>
+// ISEL:      <b>math.arith.mul</b>{{.*}}<b>fmul</b>
+// ISEL:      <b>math.arith.add</b>{{.*}}<b>fadd</b>
+
+// COLOR:     graph "f_{{[0-9]+}}: vector" {
+// COLOR:     <b>d0</b> x_{{[0-9]+}} = param

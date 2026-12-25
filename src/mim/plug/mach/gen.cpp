@@ -48,26 +48,6 @@ enum : u64 {
 /// Flag of an Extract node: it is the memory of a memory operation.
 constexpr u64 Mem = 1;
 
-constexpr std::string_view name(Ty ty) {
-    switch (ty) {
-#define X(t) \
-    case Ty::t: return #t;
-        MIM_MACH_RULE_TYS(X)
-#undef X
-    }
-    std::unreachable();
-}
-
-constexpr std::string_view name(Want want) {
-    switch (want) {
-#define X(w) \
-    case Want::w: return #w;
-        MIM_MACH_RULE_WANTS(X)
-#undef X
-    }
-    std::unreachable();
-}
-
 /// A `u128` constant as a cheap `fe::make_u128`, whose digits MSVC cannot evaluate in a large `constexpr` table.
 std::string u128_lit(u128 val) { return std::format("fe::make_u128(0x{:x}ull, 0x{:x}ull)", u64(val >> 64), u64(val)); }
 
@@ -178,6 +158,10 @@ private:
     u32 cost(const Def* def, size_t arch, const DefSet& imms, DefSet& done) const;
     /// The costs of @p def per µarch.
     fe::Vector<u32> costs(const Def* def) const;
+    /// Appends the instructions of the backend in @p def to @p res, operands first.
+    void insns(const Def* def, DefSet& done, fe::Vector<std::string>& res) const;
+    /// The names of the instructions of the backend that @p def mentions, each once and operands first.
+    std::string insns(const Def* def) const;
     /// Is @p def the marker or guard @p flags of the isel plugin applied to an argument?
     const App* isa_marker(flags_t flags, const Def* def) const {
         if (flags == 0) return nullptr;
@@ -212,6 +196,7 @@ private:
     struct Conv {
         std::string name;
         std::string rho;
+        std::string insns;
         fe::Vector<u32> costs;
         Ty from, to;
         u32 rhs;
@@ -221,6 +206,7 @@ private:
     struct Rewrite {
         std::string name;
         std::string rho;
+        std::string insns;
         fe::Vector<u32> costs;
         flags_t root;
         Ty type;
@@ -362,6 +348,31 @@ fe::Vector<u32> Table::costs(const Def* def) const {
     return res;
 }
 
+void Table::insns(const Def* def, DefSet& done, fe::Vector<std::string>& res) const {
+    // Types and the numbers that compute them are no instructions.
+    if (def->isa_mut() || !def->type() || def->isa<Type>() || def->type()->isa<Type>() || def->type()->isa<Nat>()
+        || !done.emplace(def).second)
+        return;
+    if (auto axm = def->isa<Axm>(); axm && axm->plugin() == gen_.backend_id()) {
+        auto name = axm->sym().str();
+        res.emplace_back(name.substr(name.find('.') + 1));
+    }
+    if (auto app = def->isa<App>()) {
+        insns(app->arg(), done, res);
+        insns(app->callee(), done, res);
+    } else {
+        for (auto op : def->ops())
+            insns(op, done, res);
+    }
+}
+
+std::string Table::insns(const Def* def) const {
+    auto done = DefSet();
+    auto res  = fe::Vector<std::string>();
+    insns(def, done, res);
+    return std::format("{}", fe::Join(res, ", "));
+}
+
 /// Adds the Rule in the body of the implicit family @p lam, possibly under further implicit families.
 /// If a `refly.check` in that Rule or its guard mentions the family parameter, it is instantiated at each value of its
 /// universe that the checks admit, and the guard decides once all are instantiated. Otherwise, the parameter is a meta
@@ -450,6 +461,7 @@ void Table::add(const Rule* rule, const Var* param) {
             rule->blame("{}: the guard of conversion `{}` is no `lit` of its meta variable", gen_.isel(), rule).bail();
         convs_.emplace_back(Conv{.name  = rule->sym().str(),
                                  .rho   = std::format("{} ↝ {}", rule->dom(), rule->codom()),
+                                 .insns = insns(rule->rhs()),
                                  .costs = costs(rule->rhs()),
                                  .from  = literal ? Ty::Lit
                                         : zx      ? Ty::Zx
@@ -476,6 +488,7 @@ void Table::add(const Rule* rule, const Var* param) {
     auto [tied, tie] = this->tied(rule->rhs());
     rewrites_.emplace_back(Rewrite{.name   = std::move(name),
                                    .rho    = std::format("{} ↝ {}", rule->dom(), rule->codom()),
+                                   .insns  = insns(rule->rhs()),
                                    .costs  = costs(rule->rhs()),
                                    .root   = root ? root->flags() : flags_t(u8(*other)),
                                    .type   = type(rule),
@@ -1228,10 +1241,11 @@ void Table::dump(std::ostream& os) const {
             maps = k + 1;
         }
         auto check = r.checks.empty() ? std::string("nullptr") : std::format("&check_{}", i);
-        std::println(
-            os, "    {{\"{}\", {}, Ty::{}, &matchers[{}], &build_{}, {}, {}, {:#x}, {:#x}, {:#x}, {}, {}, {}}}, // {}",
-            r.name, u128_lit(r.root), name(r.type), ids[i], r.rhs, first, r.metas.size(), swaps, swaps & ~reg_swaps,
-            r.tied, u128_lit(r.tie), maps, check, r.rho);
+        std::println(os,
+                     "    {{\"{}\", \"{}\", {}, Ty::{}, &matchers[{}], &build_{}, {}, {}, {:#x}, {:#x}, {:#x}, {}, {}, "
+                     "{}}}, // {}",
+                     r.name, r.insns, u128_lit(r.root), name(r.type), ids[i], r.rhs, first, r.metas.size(), swaps,
+                     swaps & ~reg_swaps, r.tied, u128_lit(r.tie), maps, check, r.rho);
         first += r.metas.size();
     }
     std::println(os, "}};");
@@ -1250,8 +1264,8 @@ void Table::dump(std::ostream& os) const {
     if (convs_.empty()) fe::throwf("{}: there is no conversion", gen_.isel());
     std::println(os, "inline constexpr Conversion conversions[] = {{");
     for (const auto& c : convs_)
-        std::println(os, "    {{\"{}\", Ty::{}, Ty::{}, {}, &build_{}}}, // {}", c.name, name(c.from), name(c.to),
-                     c.arity, c.rhs, c.rho);
+        std::println(os, "    {{\"{}\", \"{}\", Ty::{}, Ty::{}, {}, &build_{}}}, // {}", c.name, c.insns, name(c.from),
+                     name(c.to), c.arity, c.rhs, c.rho);
     std::println(os, "}};");
     std::println(os);
 

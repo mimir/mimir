@@ -1,0 +1,20 @@
+// RUN: %mim -p opt %s --output-late-nest - | %FileCheck %s
+// RUN: %mim -p opt %s --output-late-nest - --dot-dark --dot-no-tooltip | %FileCheck %s --check-prefix=DARK
+plugin core;
+
+use core.ops.u.w;
+
+extern fun f(n: I64): I64 =
+    con loop (i: I64) =
+        con next () = loop (i - 1I64);
+        con exit () = return i;
+        (exit, next)#(core.icmp.ne (i, 0I64)) ();
+    loop n;
+
+// CHECK:     digraph {
+// CHECK:     _0 [shape=plain,label=<{{.*}}<b>root</b>
+// CHECK:     _[[LOOP:[0-9]+]] [shape=plain,label=<{{.*}}loop_[[LOOP]]{{.*}}loop 1{{.*}}rec{{.*}}uses f_{{[0-9]+}}{{.*}}tooltip="loop_[[LOOP]]
+// CHECK:     _[[LOOP]] -> _[[LOOP]] [style=dashed
+
+// DARK:      bgcolor="transparent";
+// DARK-NOT:  tooltip

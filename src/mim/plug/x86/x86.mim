@@ -547,7 +547,7 @@ axm kscatter: [k: Nat] → {n d s: Nat} → [mem.M 0, b: I64, i: «n; Idx d», p
 /// ### isel
 ///
 /// Instruction selection.
-/// `-X x86:isel-dot=<file>` writes the PBQP graph in Graphviz DOT format, with the chosen options highlighted.
+/// `-X x86:isel-dot=<file>` writes the PBQP graph in Graphviz DOT format, with the instructions and operands of each match and the chosen cover highlighted.
 ///
 axm isel: compile.Phase;
 ///

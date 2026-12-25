@@ -140,6 +140,7 @@ int compile(Driver& driver, Opts& opts) {
                 opt_error = std::current_exception(); // still emit the world the failing phase saw
             }
 
+        opts.dot.dark = driver.flags().dot_dark;
         if (auto s = outs[Dot].os()) world.dot(*s, opts.dot);
         if (auto s = outs[Mim].os()) world.dump(*s);
         if (auto s = outs[NestDot].os()) mim::Nest(world, mim::Nest::Place::Early).dot(*s, opts.dot);
@@ -225,7 +226,7 @@ int main(int argc, char** argv) {
             .opt(opts.outs[LateNestDot].name(), "file"   , ""  , "--output-late-nest"    , "Like `--output-nest`, but places each mutable as deep as possible.")
             .opt(opts.outs[PY].name()      , "file"      , ""  , "--output-py"           , "Emits a Python enum to be used to interface with a plugin in Python.")
             .grp("DOT Output")
-            .opt(opts.dot.dark             , ""          , ""  , "--dot-dark"            , "Drops the white background of the DOT output and lightens its edges, so that it embeds into a dark backdrop.")
+            .opt(flags.dot_dark            , ""          , ""  , "--dot-dark"            , "Drops the white background of the DOT output and lightens its edges, so that it embeds into a dark backdrop.")
             .opt(opts.dot.follow_types     , ""          , ""  , "--dot-follow-types"    , "Follows type dependencies in DOT output.")
             .opt(opts.dot.lean_labels      , ""          , ""  , "--dot-lean-labels"     , "Labels a DOT node `<node_name> <unique_name>` instead of the HTML table; this drops the per-op cells, so an edge no longer docks under the op it stands for and literals/axioms become nodes of their own.")
             .opt(opts.dot.no_nest          , ""          , ""  , "--dot-no-nest"         , "Doesn't group DOT nodes into nested clusters, one per mutable, by where the Nest places them; computing the Nest may fail on a broken World.")

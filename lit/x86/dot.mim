@@ -1,0 +1,30 @@
+// RUN: %mim -p opt %s -p x86 -X x86:isel-dot=%t.isel.dot -X x86:color-dot=%t.color.dot -X x86:o=%t.s
+// RUN: %mim -p opt %s -p x86 -X x86:color-dot=- --dot-dark -X x86:o=%t.s | %FileCheck %s --check-prefix=DARK
+// RUN: %FileCheck %s --check-prefix=ISEL < %t.isel.dot
+// RUN: %FileCheck %s --check-prefix=COLOR < %t.color.dot
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+/// The add takes the load as its memory operand and overwrites `x`, which leaves in `rax`.
+extern fun f(m: mem.M 0, p: mem.Ptr0 I64, x: I64): [mem.M 0, I64] =
+    let (m, v) = mem.load m p;
+    return (m, x + v);
+
+// ISEL:      digraph "isel" {
+// ISEL:      subgraph cluster_[[ADD:[0-9]+]] {
+// ISEL-NEXT: label=<<b>add, rm</b>>;
+// ISEL-NEXT: n[[ADD]] [label={{.*}}<b>core.wrap.add</b>{{.*}}<b>rm(core.wrap.add)</b>{{.*}}covers n[[LOAD:[0-9]+]]
+// ISEL-NEXT: n[[LOAD]] [label={{.*}}<b>mach.load</b>{{.*}}<b>covered by n[[ADD]]</b>
+// ISEL-NEXT: }
+// ISEL:      n[[LOAD]] -> n[[ADD]] [penwidth=2
+
+// COLOR:     graph "f_{{[0-9]+}}: general-purpose" {
+// COLOR:     n[[P:[0-9]+]] [label={{.*}}<b>rdi</b> p_{{[0-9]+}} = param{{.*}}r8–r11
+// COLOR:     n[[X:[0-9]+]] [label={{.*}} x_{{[0-9]+}} = param
+// COLOR:     n[[R:[0-9]+]] [label={{.*}}<b>rax</b> {{.*}} = x86.rm
+// COLOR:     n[[P]] -- n[[X]] [weight=0,color=
+// COLOR-NOT: graph
+
+// DARK: bgcolor="transparent";

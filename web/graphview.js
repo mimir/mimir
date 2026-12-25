@@ -3,7 +3,7 @@
 // The viewBox already fits the graph to the pane, so identity is "fit" and pan/zoom rides on top of it.
 const ZOOM_MIN = 0.2, ZOOM_MAX = 50, ZOOM_STEP = 1.25;
 
-// A node's <title> is its dot id; an edge's is `<tail>:<port>-><head>`.
+// A node's <title> is its dot id; an edge's is `<tail>:<port>-><head>`, or `<tail>--<head>` if undirected.
 const nid = g => g.querySelector('title')?.textContent ?? '';
 
 const POPOUT = `
@@ -164,7 +164,7 @@ export class GraphView {
 
         for (const g of svg.querySelectorAll('g.node')) node(nid(g)).g = g;
         for (const g of svg.querySelectorAll('g.edge')) {
-            const [from, to] = nid(g).split('->').map(s => s.replace(/:.*$/, ''));
+            const [from, to] = nid(g).split(/->|--/).map(s => s.replace(/:.*$/, ''));
             node(from).edges.push({ g, other: to });
             node(to).edges.push({ g, other: from });
         }

@@ -233,7 +233,7 @@ public:
 
 /// Options for Def::dot, World::dot, and Nest::dot.
 /// @note Def::dot and World::dot honor DotConfig::max.
-/// Nest::dot only honors DotConfig::dark.
+/// Nest::dot only honors DotConfig::dark and DotConfig::no_tooltip.
 struct DotConfig {
     int max           = std::numeric_limits<int>::max(); ///< Maximum recursion depth.
     bool follow_types = false;                           ///< Follow Def::type() dependencies.
