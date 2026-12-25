@@ -123,6 +123,11 @@ int compile(Driver& driver, Opts& opts) {
         }
 
         if (!outs[H].name().empty() || !outs[PY].name().empty()) {
+            if (!Annex::mangle(name))
+                ast.error()
+                    .e(Loc(), "invalid plugin name `{}`", name)
+                    .n("use at most {} letters, digits, and underscores", Annex::Max_Plugin_Size)
+                    .bail();
             auto plugin = world.sym(name);
             if (auto h = outs[H].os()) ast.bootstrap(plugin, *h);
             if (auto py = outs[PY].os()) ast.bootstrap_py(plugin, *py);

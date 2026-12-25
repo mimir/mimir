@@ -578,8 +578,7 @@ inline void Emitter::visit(const Nest& nest) {
 
     prepare();
 
-    Scheduler new_scheduler(nest);
-    swap(scheduler_, new_scheduler);
+    scheduler_ = Scheduler(nest);
 
     for (auto lam : schedule()) {
         curr_lam_ = lam;

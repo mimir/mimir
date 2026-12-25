@@ -1,22 +1,10 @@
 #include "mim/plug/gpu/phase/split_apply.h"
 
-#include <mim/driver.h>
-
 namespace mim::plug::gpu::phase {
 
 // run extendable pipelines as a phase inspired by optimize.cpp
 static void run_stage(World& world, flags_t annex) {
-    const Def* stages = world.annex(annex);
-    auto body         = stages->as<Lam>()->body();
-    auto callee       = App::uncurry_callee(body);
-
-    auto create_phase = world.driver().phase(callee->flags());
-    if (!create_phase) fe::throwf("no phase registered for stage `{}`; is its plugin loaded?", callee);
-
-    auto stage = (*create_phase)(world);
-    auto phase = stage.get()->as<Phase>();
-    if (auto app = body->isa<App>()) phase->apply(app);
-    phase->run();
+    if (auto phase = Phase::create(world.annex(annex)->as<Lam>()->body())) phase->run();
 }
 
 void SplitApply::start() {

@@ -27,15 +27,13 @@ private:
 
     class Analysis : public mim::Analysis {
     public:
-        using Super = mim::Analysis;
-
         Analysis(World& world)
             : mim::Analysis(world, "ADCE::Analysis") {}
 
         bool is_dead(const Def* var) const;
 
     private:
-        const Def* rewrite_imm_App(const App*) final;
+        const Def* rewrite_imm_App(const App* app) final { return rewrite_known(app); }
         DefVec join_args(const App*, Lam*, DefVec&) final;
 
         void finalize() final { find_unknowns(); }
@@ -44,9 +42,6 @@ private:
     };
 
 public:
-    ADCE(World& world)
-        : RWPhase(world, "ADCE", &analysis_)
-        , analysis_(world) {}
     ADCE(World& world, flags_t annex)
         : RWPhase(world, annex, &analysis_)
         , analysis_(world) {}

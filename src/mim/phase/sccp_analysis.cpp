@@ -31,11 +31,6 @@ const Def* SCCP::Analysis::propagate(Lam* lam, const Def* var, const Def* def) {
     return pin(var), var; // two different values join to ⊤; lattice(var, var) therein invalidates, as it overwrites cur
 }
 
-const Def* SCCP::Analysis::rewrite_imm_App(const App* app) {
-    if (auto res = rewrite_known(app)) return res;
-    return mim::Analysis::rewrite_imm_App(app);
-}
-
 DefVec SCCP::Analysis::join_args(const App*, Lam* lam, DefVec& abstr_targs) {
     return DefVec(abstr_targs.size(), [&](size_t i) { return propagate(lam, lam->tvar(i), abstr_targs[i]); });
 }

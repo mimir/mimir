@@ -66,7 +66,6 @@ private:
     Dbg parse_id(fe::Cite ctxt = {});
     Ptr<Path> parse_path(fe::Cite ctxt = {});
     Ptr<UseDecl> parse_import_or_plugin(Tracker, Mods);
-    Ptr<Expr> parse_type_ascr(fe::Cite ctxt);
 
     /// Directory of the file currently being parsed; empty if its Loc%s have no fe::Src.
     fs::path curr_dir() const { return curr_.src ? curr_.src->path().parent_path() : fs::path(); }
@@ -74,7 +73,7 @@ private:
     Ptr<Path> path(Dbg dbg) { return ptr<Path>(dbg.loc(), Dbgs{dbg}); }
     Ptr<Expr> path_expr(Dbg dbg) { return ptr<PathExpr>(path(dbg)); }
 
-    void parse_list(fe::Cite ctxt, Tok::Tag delim_l, std::invocable auto f, Tok::Tag sep = Tok::Tag::T_comma) {
+    void parse_list(fe::Cite ctxt, Tok::Tag delim_l, std::invocable auto f) {
         auto delim_r = Tok::delim_l2r(delim_l);
         auto _       = anchor(expect(delim_l, ctxt), delim_r);
         do {
@@ -82,7 +81,7 @@ private:
             if (ahead().isa(delim_r)) break;
             f();
             recover(ctxt);
-        } while (accept(sep));
+        } while (accept(Tok::Tag::T_comma));
         expect(delim_r, "closing delimiter of a {}", ctxt);
     }
 
@@ -170,7 +169,6 @@ private:
     Ptr<ValDecl> parse_axm_decl(Tracker, Mods);
     /// `(tag_0 [= alias]*, ...)` of an `axm` family.
     Ptrs<AxmDecl::Name> parse_axm_names();
-    std::tuple<Ptr<Expr>, Dbg, Tok, Tok> parse_axm_tail();
     Ptr<ValDecl> parse_alias_decl(Tracker, Mods);
     Ptr<ValDecl> parse_let_decl(Tracker, Mods);
     Ptr<ValDecl> parse_mod_decl(Tracker, Mods);

@@ -1,0 +1,9 @@
+// RUN: rm -f %t.h
+// RUN: (! %mim %s --bootstrap --output-h %t.h 2>&1) | %FileCheck %s
+// RUN: (! test -e %t.h)
+// RUN: (! %mim %s --bootstrap --output-py - 2>&1) | %FileCheck %s
+
+let x = 0;
+
+// CHECK-NOT: ID = 0x0
+// CHECK: error: invalid plugin name `bootstrap-bad-name`

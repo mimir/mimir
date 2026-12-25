@@ -16,10 +16,4 @@ const char* Tok::tag2str(Tok::Tag tag) {
     std::unreachable();
 }
 
-std::string Tok::str() const {
-    std::ostringstream oss;
-    oss << *this;
-    return oss.str();
-}
-
 } // namespace mim::ast

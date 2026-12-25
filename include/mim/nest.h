@@ -41,78 +41,11 @@ public:
         uint32_t gid() const { return mut_ ? mut_->gid() : 0; }
         ///@}
 
-        /// @name Children
+        /// @name Relatives
         ///@{
-        struct Children {
-            ///@name Get children as muts and/or nodes.
-            ///@{
-            // clang-format off
-            auto muts()     const { return mut2node_ | std::views::keys; }
-            auto nodes()    const { return mut2node_ | std::views::transform([](auto p) { return const_cast<const Node*>(p.second); }); }
-            // clang-format on
-            size_t num() const { return mut2node_.size(); } ///< Number of children.
-            ///@}
-
-            /// @name Lookup
-            ///@{
-            const Node* operator[](Def* mut) const { return fe::lookup(mut2node_, mut); }
-            bool contains(Def* mut) const { return mut2node_.contains(mut); } ///< is @p mut a child?
-            ///@}
-
-            /// @name Iterators
-            ///@{
-            auto begin() const { return mut2node_.cbegin(); }
-            auto end() const { return mut2node_.cend(); }
-            ///@}
-
-        private:
-            auto mut_nodes() { return mut2node_ | std::views::values; }
-
-            std::map<Def*, Node*, GIDLt<Def*>> mut2node_;
-
-            friend class Nest;
-        };
-
-        const Children& children() const { return children_; }
-        ///@}
-
-        struct SiblDeps {
-            /// @name Get sibling dependencies
-            ///@{
-            auto nodes() const {
-                return nodes_ | std::views::transform([](Node* n) { return const_cast<const Node*>(n); });
-            }
-            ///@}
-
-            /// @name Getters
-            ///@{
-            size_t num() const { return nodes_.size(); }
-            bool contains(const Node* n) const { return nodes_.contains(const_cast<Node*>(n)); }
-            ///@}
-
-            /// @name Iterators
-            ///@{
-            auto begin() const { return nodes_.cbegin(); }
-            auto end() const { return nodes_.cend(); }
-            ///@}
-
-        private:
-            std::set<Node*, GIDLt<Node*>> nodes_;
-
-            friend class Nest;
-        };
-
-        /// @name Sibling Dependencies
-        /// These are the dependencies across children():
-        /// A child `n` depends() on `m`, if a subtree of `n` uses `m`.
-        ///@{
-        template<bool Forward = true>
-        const SiblDeps& sibl_deps() const {
-            if constexpr (Forward)
-                return sibl_deps_;
-            else
-                return sibl_rev_deps_;
-        }
+        auto children() const { return children_ | std::views::transform(constify); }
+        /// The siblings that this Node or one below it uses.
+        auto sibl_deps() const { return sibl_deps_ | std::views::transform(constify); }
         ///@}
 
         /// Strongly Connected Component.
@@ -141,10 +74,10 @@ public:
             , mut_(mut)
             , inest_(inest)
             , level_(inest ? inest->level() + 1 : 0) {
-            if (inest) inest->children_.mut2node_.emplace(mut, this);
+            if (inest) inest->children_.emplace(this);
         }
 
-        void link(Node* other) { this->sibl_deps_.nodes_.emplace(other), other->sibl_rev_deps_.nodes_.emplace(this); }
+        static const Node* constify(Node* node) { return node; }
         void dot(fe::Tab&, std::ostream&, DotConfig) const;
 
         using Stack = std::stack<Node*>;
@@ -156,9 +89,8 @@ public:
         uint32_t level_;
         uint32_t loop_depth_ : 31 = 0;
         bool recursive_      : 1  = false;
-        SiblDeps sibl_deps_;
-        SiblDeps sibl_rev_deps_;
-        Children children_;
+        std::set<Node*, GIDLt<Node*>> children_;
+        std::set<Node*, GIDLt<Node*>> sibl_deps_;
         fe::Vector<std::unique_ptr<SCC>> rev_topo_;
         const SCC* scc_   = nullptr;
         const Node* loop_ = nullptr; ///< Header of the innermost loop; one of an irreducible loop's sibling headers.
@@ -195,23 +127,13 @@ public:
 
     /// @name Nodes
     ///@{
-    // clang-format off
-    auto muts()  const { return mut2node_ | std::views::keys; }
-    auto nodes() const { return mut2node_ | std::views::transform([](const auto& p) { return (const Node*)p.second.get(); }); }
-    // clang-format on
-
+    auto muts() const { return mut2node_ | std::views::keys; }
     const Node* operator[](Def* mut) const { return node(mut); }
     /// The innermost Node binding a free Var of @p def, or the root() if there is none.
     /// For a mutable in this Nest, that is its Node::inest.
     const Node* inest(const Def* def) const { return innermost(def); }
     /// The Node%s top-down: a Node before its children, siblings in Node::topo order.
     fe::Vector<const Node*> pre_order() const;
-    ///@}
-
-    /// @name Iterators
-    ///@{
-    auto begin() const { return mut2node_.cbegin(); }
-    auto end() const { return mut2node_.cend(); }
     ///@}
 
     static const Node* lca(const Node* n, const Node* m); ///< Least common ancestor of @p n and @p m.
@@ -223,7 +145,6 @@ public:
     ///@{
     void dot(std::ostream& os, DotConfig cfg = {}) const;
     void dot(const char* file = nullptr, DotConfig cfg = {}) const;
-    void dot(std::string s, DotConfig cfg = {}) const { dot(s.c_str(), cfg); }
     ///@}
 
 private:

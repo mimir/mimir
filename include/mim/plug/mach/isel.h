@@ -62,7 +62,7 @@ extern "C" MIM_EXPORT Phase* mim_mach_isel(World&, flags_t annex, const rules::T
 /// Registers ISel with the rules @p table as the Phase of the backend's annex @p A.
 template<class A>
 void hook_isel(Flags2Phases& phases, const rules::Table& table) {
-    fe::assert_emplace(phases, Annex::base<A>(), [&table](World& world) {
+    fe::assert_emplace(phases, Annex::base<A>(), [&table](World& world, const App*) {
         return std::unique_ptr<Phase>(
             world.driver().GET_FUN_PTR("mach", mim_mach_isel)(world, Annex::base<A>(), table));
     });

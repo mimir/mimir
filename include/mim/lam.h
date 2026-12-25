@@ -7,11 +7,9 @@
 
 namespace mim {
 
-class Extract;
-
 /// A [dependent function type](https://en.wikipedia.org/wiki/Dependent_type#%CE%A0_type).
 /// @see Lam
-class Pi : public Def, public Setters<Pi> {
+class Pi : public Def {
 protected:
     /// Constructor for an *immutable* Pi.
     Pi(const Def* type, const Def* dom, const Def* codom, bool implicit)
@@ -67,12 +65,11 @@ public:
     /// @name Setters
     /// @see @ref set_ops "Setting Ops"
     ///@{
-    using Setters<Pi>::set;
+    using Setters::set;
     Pi* set(const Def* dom, const Def* codom) { return Def::set({dom, codom})->as<Pi>(); }
     Pi* set_dom(const Def* dom) { return Def::set(0, dom)->as<Pi>(); }
     Pi* set_dom(Defs doms);
     Pi* set_codom(const Def* codom) { return Def::set(1, codom)->as<Pi>(); }
-    Pi* unset() { return Def::unset()->as<Pi>(); }
     ///@}
 
     /// @name Type Checking
@@ -94,7 +91,7 @@ private:
 
 /// A function.
 /// @see Pi
-class Lam : public Def, public Setters<Lam> {
+class Lam : public Def {
 private:
     Lam(const Pi* pi, const Def* filter, const Def* body)
         : Def(Node, pi, {filter, body}, 0) {}
@@ -169,7 +166,7 @@ public:
     /// @note The filter belongs to the *Lam%bda* and **not** the body.
     /// @see @ref set_ops "Setting Ops"
     ///@{
-    using Setters<Lam>::set;
+    using Setters::set;
     Lam* set(Filter filter, const Def* body);
     Lam* set_filter(Filter);                                                ///< Set filter first.
     Lam* set_body(const Def* body) { return Def::set(1, body)->as<Lam>(); } ///< Set body second.
@@ -255,7 +252,7 @@ using Lam2Lam  = LamMap<Lam*>;
 using LamBiMap = GIDBiMap<Lam*, Lam*>;
 ///@}
 
-class App : public Def, public Setters<App> {
+class App : public Def {
 private:
     App(const Axm* axm, u8 curry, u8 trip, const Def* type, const Def* callee, const Def* arg)
         : Def(Node, type, {callee, arg}, 0) {
@@ -264,17 +261,7 @@ private:
         trip_  = trip;
     }
 
-    template<size_t N>
-    static auto uncurry_args_(const Def* def) {
-        auto args = std::array<const Def*, N>();
-        for (size_t i = N; i-- != 0;)
-            if (auto app = def->isa<App>()) args[i] = app->arg(), def = app->callee();
-        return args;
-    }
-
 public:
-    using Setters<App>::set;
-
     /// @name callee
     ///@{
     const Def* callee() const { return op(0); }
@@ -313,9 +300,16 @@ public:
     /// ```
     /// If you "overshoot" the number of curried App%s, the superflous args on the left will be `nullptr`.
     ///@{
+    template<size_t N>
+    static auto uncurry_args(const Def* def) {
+        auto args = std::array<const Def*, N>();
+        for (size_t i = N; i-- != 0;)
+            if (auto app = def->isa<App>()) args[i] = app->arg(), def = app->callee();
+        return args;
+    }
+
     // clang-format off
-    template<size_t N> static auto uncurry_args(const Def* def) { return uncurry_args_<N>(def ); }
-    template<size_t N>        auto uncurry_args() const         { return uncurry_args_<N>(this); }
+    template<size_t N> auto uncurry_args() const { return uncurry_args<N>(this); }
 
     /// The innermost App::callee - the one that isn't an App itself.
     static const Def* uncurry_callee(const Def* def) { while (auto app = def->isa<App>()) def = app->callee(); return def; }

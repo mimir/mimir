@@ -33,8 +33,7 @@ UseMap::UseMap(const Nest& nest) {
 
 UseMap::UseMap(const World& world) {
     auto queue = fe::BFSWorklist<DefSet>();
-    for (auto mut : world.externals().muts())
-        queue.push(mut);
+    queue.push(world.externals().muts());
 
     while (!queue.empty()) {
         auto def = queue.pop();

@@ -12,8 +12,8 @@ const Def* LamSpec::rewrite_imm_App(const App* old_app) {
 
     // Skip recursion to avoid infinite inlining if not "aggressive_lam_spec".
     // This is a hack - but we want to get rid off this stage anyway.
-    Nest nest(old_lam, Nest::Place::Early);
-    if (!old_world().flags().aggressive_lam_spec && nest.is_recursive()) return RWPhase::rewrite_imm_App(old_app);
+    if (!old_world().flags().aggressive_lam_spec && Nest(old_lam, Nest::Place::Early).is_recursive())
+        return RWPhase::rewrite_imm_App(old_app);
 
     // Specialize the ordinary new-world copy of old_lam; everything below happens in the new world.
     auto lam = rewrite(old_lam)->as_mut<Lam>();

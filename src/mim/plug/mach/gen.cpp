@@ -2028,7 +2028,7 @@ u32 Gen::cost_by_form(const App* insn, size_t arch, const DefSet& imms) const {
 void mim_mach_gen(Gen& gen) {
     auto& lib  = *gen.driver().library();
     auto flags = std::vector<flags_t>();
-    for (const auto& [f, _] : lib.annexes())
+    for (const auto& [f, _] : lib.annexes().flags2entry())
         if (Annex::flags2plugin(f) == gen.isel_id()) flags.emplace_back(f);
     std::ranges::sort(flags);
 

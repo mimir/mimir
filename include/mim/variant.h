@@ -19,14 +19,12 @@ public:
 
 /// Ext%remum. Either Top (@p Up) or Bot%tom.
 template<bool Up>
-class TExt : public Ext, public Setters<TExt<Up>> {
+class TExt : public Ext {
 private:
     TExt(const Def* type)
         : Ext(Node, type) {}
 
 public:
-    using Setters<TExt<Up>>::set;
-
     static constexpr auto Node      = Up ? mim::Node::Top : mim::Node::Bot;
     static constexpr size_t Num_Ops = 0;
 
@@ -41,14 +39,12 @@ using Top = TExt<true>;
 /// @}
 
 /// Constructs a Variant **value**.
-class Inj : public Def, public Setters<Inj> {
+class Inj : public Def {
 private:
     Inj(const Def* type, const Def* value, flags_t index)
         : Def(Node, type, {value}, index) {}
 
 public:
-    using Setters<Inj>::set;
-
     /// @name ops
     ///@{
     const Def* value() const { return op(0); }
@@ -66,7 +62,7 @@ private:
 
 /// A sum type whose cases are positional.
 /// It is *mutable* only if it refers to itself.
-class Variant : public Def, public Setters<Variant> {
+class Variant : public Def {
 private:
     Variant(const Def* type, Defs ops)
         : Def(Node, type, ops, 0) {} ///< Constructor for an *immutable* Variant.
@@ -74,15 +70,6 @@ private:
         : Def(Node, type, size, 0) {} ///< Constructor for a *mutable* Variant.
 
 public:
-    /// @name Setters
-    /// @see @ref set_ops "Setting Ops"
-    ///@{
-    using Setters<Variant>::set;
-    Variant* set(size_t i, const Def* def) { return Def::set(i, def)->as<Variant>(); }
-    Variant* set(Defs ops) { return Def::set(ops)->as<Variant>(); }
-    Variant* unset() { return Def::unset()->as<Variant>(); }
-    ///@}
-
     /// @name Type Checking
     ///@{
     static const Def* infer(World&, Defs);
@@ -103,13 +90,12 @@ private:
 
 /// Scrutinize the Variant value Match::scrutinee() and dispatch to Match::arms.
 /// The arms are positional: `arm(i)` handles case `i`.
-class Match : public Def, public Setters<Match> {
+class Match : public Def {
 private:
     Match(const Def* type, Defs ops)
         : Def(Node, type, ops, 0) {}
 
 public:
-    using Setters<Match>::set;
     static constexpr auto Node      = mim::Node::Match;
     static constexpr size_t Num_Ops = std::dynamic_extent;
 

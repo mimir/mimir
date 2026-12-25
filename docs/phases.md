@@ -195,6 +195,7 @@ So if your abstract domain fits naturally into MimIR, you can often encode it di
 
 An [`Analysis`](@ref mim::Analysis) visits everything reachable from the external mutables.
 Axioms and mutable annexes other than `Lam`s are opaque; see [Annexes](@ref phases_annexes).
+The `rewrite_imm_*()` hooks do not see a [ground](@ref mim::Def::is_ground) `Def`, as it would only rewrite to itself.
 
 Typical usage:
 

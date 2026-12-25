@@ -15,14 +15,8 @@ bool ADCE::Analysis::is_dead(const Def* var) const {
     return l && Proxy::isa<Proxy_Dead>(l);
 }
 
-const Def* ADCE::Analysis::rewrite_imm_App(const App* app) {
-    if (auto res = rewrite_known(app)) return res;
-    return Super::rewrite_imm_App(app);
-}
-
 DefVec ADCE::Analysis::join_args(const App*, Lam* lam, DefVec&) {
-    return DefVec(lam->num_tvars(), [&](size_t i) -> const Def* {
-        auto var = lam->tvar(i);
+    return lam->tvars([&](const Def* var) -> const Def* {
         if (auto l = lattice(var)) return l;
         auto dead = proxy(var->type(), {var}, Proxy_Dead)->set(var->dbg_key());
         return lattice(var, dead), dead;

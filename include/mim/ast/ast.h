@@ -1,7 +1,6 @@
 #pragma once
 
 #include <deque>
-#include <memory>
 #include <tuple>
 
 #include <fe/arena.h>
@@ -71,15 +70,15 @@ struct Mods {
 
 /// Bookkeeping of an annex introduced by an AxmDecl.
 struct AnnexInfo {
-    AnnexInfo(Sym sym_plugin, Sym sym_tag, tag_t id_tag)
-        : sym{sym_plugin, sym_tag}
-        , id{id_tag} {}
+    AnnexInfo(Sym plugin, Sym tag, tag_t id)
+        : sym{plugin, tag}
+        , id(id) {}
 
     /// The mangled `plugin` part of the flags.
     /// Derived from sym.plugin which is guaranteed mangleable by the time an AnnexInfo exists.
     plugin_t plugin_id() const { return *Annex::mangle(sym.plugin); }
     /// The base flags (`plugin` + `tag`, no `sub`).
-    flags_t base() const { return Annex::flags(plugin_id(), id.tag); }
+    flags_t base() const { return Annex::flags(plugin_id(), id); }
     /// Fully-qualified `plugin.tag[.sub]` name for @p own (this decl's own Dbg::sym), registered for
     /// by-name lookups (e.g. `compile.named`); @p own == sym.tag (no enclosing `mod`) omits the `.sub` part.
     Sym qualified(Driver& driver, Sym own) const {
@@ -90,10 +89,7 @@ struct AnnexInfo {
     struct {
         Sym plugin, tag;
     } sym;
-
-    struct {
-        tag_t tag;
-    } id;
+    tag_t id;
 
     fe::Vector<fe::Vector<Sym>> subs; ///< List of subs which is a list of aliases.
     /// The constructor or field names its variant or sigma declares, by index; an unnamed field is the empty Sym.
@@ -108,10 +104,9 @@ struct AnnexInfo {
 /// Owns the arena all AST nodes live in as well as the AnnexInfo%s of all plugins.
 class AST {
 public:
-    AST(const AST&) = delete;
-    AST(World&);
-    AST(AST&&);
-    ~AST();
+    AST(World& world)
+        : world_(&world) {}
+    AST(AST&&) = default;
 
     /// @name Getters
     ///@{
@@ -122,9 +117,7 @@ public:
 
     /// @name Sym
     ///@{
-    Sym sym(const char* s) { return driver().sym(s); }
     Sym sym(std::string_view s) { return driver().sym(s); }
-    Sym sym(const std::string& s) { return driver().sym(s); }
     Sym sym_return() { return sym("return"); } ///< `"return"`.
     Sym sym_error() { return sym("_error_"); } ///< `"_error_"`.
     ///@}
@@ -150,16 +143,19 @@ public:
     ///@{
     /// The slot of @p src and whether it is fresh; a fresh slot is `nullptr` until the caller fills it in.
     /// A `nullptr` slot that is *not* fresh is a file still being parsed further up the stack.
-    std::pair<Ptr<File>&, bool> file(const fe::Src* src);
+    std::pair<Ptr<File>&, bool> file(const fe::Src* src) {
+        auto [i, fresh] = files_.try_emplace(src);
+        return {i->second, fresh};
+    }
     ///@}
 
     /// @name Manage Annex
     ///@{
     /// Registers @p dbg as an annex, deriving `plugin`/`tag`/`sub` from @p dbg's source file and @p s's current
-    /// `mod`-nesting (Scopes::mod_depth/Scopes::enclosing_mod); @p sub_id receives @p dbg's `sub` index within its
+    /// `mod`-nesting (Scopes::mod_depth/Scopes::enclosing_mod); @p sub receives @p dbg's `sub` index within its
     /// tag. `nullptr` if @p dbg is anonymous or nests more than one `mod` deep.
     /// @p type, if given, is the declared body whose constructor or field names become AnnexInfo::names.
-    AnnexInfo* name2annex(Scopes& s, Dbg dbg, sub_t* sub_id, const Expr* type = nullptr);
+    AnnexInfo* name2annex(Scopes& s, Dbg dbg, sub_t& sub, const Expr* type = nullptr);
     const auto& plugin2annexes(Sym plugin) { return plugin2sym2annex_[plugin]; }
 
     /// An `anx` alias in one plugin for an annex of another, e.g. `anx M = core.M;` in `mem`.
@@ -178,29 +174,16 @@ public:
     void bootstrap_py(Sym plugin, std::ostream& h);
     ///@}
 
-    friend void swap(AST& a1, AST& a2) noexcept {
-        using std::swap;
-        // clang-format off
-        swap(a1.world_,  a2.world_ );
-        swap(a1.arena_,  a2.arena_ );
-        swap(a1.files_,  a2.files_ );
-        swap(a1.scopes_, a2.scopes_);
-        swap(a1.plugin2sym2annex_, a2.plugin2sym2annex_);
-        swap(a1.plugin2foreign_aliases_, a2.plugin2foreign_aliases_);
-        // clang-format on
-    }
-
 private:
-    // Out of line: a container of Ptr<File> would instantiate Arena::Deleter for the still incomplete File.
-    struct Files;
+    /// Pointer-stable, as AST nodes cache the `AnnexInfo*`s of name2annex(), and in the order of AnnexInfo::id.
+    using Sym2Annex = ankerl::unordered_dense::segmented_map<Sym, AnnexInfo, Sym::Hash, Sym::Eq>;
 
-    World* world_ = nullptr;
+    World* world_;
     fe::Arena arena_;
-    std::unique_ptr<Files> files_;
+    // Node map: Parser::import holds the slot across the nested parses that may insert further entries.
+    std::unordered_map<const fe::Src*, Ptr<File>> files_;
     std::deque<Scope> scopes_;
-    // Inner map must be pointer-stable: name2annex() hands out `AnnexInfo*`s that are cached in AST nodes,
-    // so the elements must not be relocated when further annexes are inserted into the same plugin.
-    std::unordered_map<fe::Sym, std::unordered_map<fe::Sym, AnnexInfo>> plugin2sym2annex_;
+    std::unordered_map<fe::Sym, Sym2Annex> plugin2sym2annex_;
     std::unordered_map<fe::Sym, fe::Vector<ForeignAlias>> plugin2foreign_aliases_;
 };
 
@@ -262,16 +245,16 @@ public:
     /// Non-`nullptr` if this Decl is a module whose members a Path may walk into.
     virtual const Scope* scope() const { return nullptr; }
     /// The `(AnnexInfo, sub)` slot this decl registered itself under as an annex; `{nullptr, 0}` if it isn't one.
-    virtual std::pair<AnnexInfo*, sub_t> annex_sub() const { return {nullptr, 0}; }
+    std::pair<AnnexInfo*, sub_t> annex_sub() const { return {annex_, sub_}; }
     /// A ValDecl's own Vis; `Pub` for anything else (Ptrn, Import, ...), which the `priv`/`pub` system ignores.
     virtual Vis vis() const { return Vis::Pub; }
-    /// Whether this decl crosses the Mim/native boundary (`extern`); body presence picks which side supplies it.
-    virtual bool is_extern() const { return false; }
     /// Whether this decl is registered as a compiler-exposed annex (`anx`).
     virtual bool is_anx() const { return false; }
 
 protected:
-    mutable const Def* def_ = nullptr;
+    mutable const Def* def_   = nullptr;
+    mutable AnnexInfo* annex_ = nullptr;
+    mutable sub_t sub_        = 0;
 };
 
 /// `dbg` bound to a Def whose type the binding construct dictates; hence, it carries no annotation.
@@ -300,7 +283,8 @@ protected:
 
 public:
     Vis vis() const override { return mods_.resolved_vis(); }
-    bool is_extern() const override { return mods_.is_extern; }
+    /// Whether this decl crosses the Mim/native boundary (`extern`); body presence picks which side supplies it.
+    bool is_extern() const { return mods_.is_extern; }
     bool is_anx() const override { return mods_.is_anx; }
     const Mods& mods() const { return mods_; }
 
@@ -356,7 +340,6 @@ public:
 
     Dbg dbg() const override { return dbg_; }
     const Expr* type() const { return type_.get(); }
-    std::pair<AnnexInfo*, sub_t> annex_sub() const override { return {annex_, sub_}; }
     /// Mirrors the enclosing LetDecl::vis/is_anx, since a `let`'s Ptrn - not the LetDecl - is what a Path resolves to.
     Vis vis() const override { return vis_; }
     bool is_anx() const override { return anx_; }
@@ -370,8 +353,6 @@ private:
     Dbg dbg_;
     Ptr<Expr> type_;
     mutable const Def* emitted_type_ = nullptr;
-    mutable AnnexInfo* annex_        = nullptr;
-    mutable sub_t sub_               = 0;
     mutable Vis vis_                 = Vis::Priv;
     mutable bool anx_                = false;
 
@@ -444,7 +425,6 @@ public:
     void bind(Scopes&, bool rebind, bool quiet) const override;
     const Def* emit_value(Emitter&, const Def*) const override;
     const Def* emit_type(Emitter&) const override;
-    const Def* emit_decl(Emitter&, const Def* type) const;
     const Def* emit_body(Emitter&, const Def* decl) const;
     void stream(fe::Tab&, std::ostream&) const override;
 
@@ -701,7 +681,6 @@ private:
     Tok op_;
     Ptr<Expr> rhs_;
     Ptr<Expr> callee_;
-    mutable Pi* pi_ = nullptr;
 };
 
 /// `match scrutinee with | arm_0 | ... | arm_n-1`
@@ -744,8 +723,6 @@ public:
 
     const Expr* scrutinee() const { return scrutinee_.get(); }
     auto arms() const { return vla<0>(); }
-    const Arm* arm(size_t i) const { return arms()[i].get(); }
-    size_t num_arms() const { return arms().size(); }
 
     void bind(Scopes&) const override;
     void stream(fe::Tab&, std::ostream&) const override;
@@ -1106,14 +1083,10 @@ public:
         Dbg dbg() const override { return names().front(); }
         auto aliases() const { return names().subspan(1); }
         bool is_anx() const override { return true; }
-        std::pair<AnnexInfo*, sub_t> annex_sub() const override { return {annex_, sub_}; }
 
         void stream(fe::Tab&, std::ostream&) const override;
 
     private:
-        mutable AnnexInfo* annex_ = nullptr;
-        mutable sub_t sub_        = 0;
-
         friend class AxmDecl;
     };
 
@@ -1181,11 +1154,6 @@ public:
     void stream(fe::Tab&, std::ostream&) const override;
     /// Streams this declaration without modifiers and without the trailing `;`.
     virtual void stream_(fe::Tab&, std::ostream&) const;
-    std::pair<AnnexInfo*, sub_t> annex_sub() const override { return {annex_, sub_}; }
-
-protected:
-    mutable AnnexInfo* annex_ = nullptr;
-    mutable sub_t sub_        = 0;
 
 private:
     Dbg dbg_;
@@ -1207,7 +1175,6 @@ public:
     /// Emits a `nom` without a mutable body as soon as a sibling refers to it; `nullptr` on a cycle.
     const Def* emit_ahead(Emitter&) const;
     void emit_sugar(Emitter&, Lam* lam) const override;
-    void stream_(fe::Tab&, std::ostream&) const override;
 
 private:
     void emit_nom(Emitter&, const Def* body) const;
@@ -1301,14 +1268,11 @@ public:
     void bind(Scopes&) const override;
     void emit(Emitter&) const override;
     void stream(fe::Tab&, std::ostream&) const override;
-    std::pair<AnnexInfo*, sub_t> annex_sub() const override { return {annex_, sub_}; }
 
 private:
     Dbg dbg_;
     Ptr<Path> path_;
-    mutable AnnexInfo* annex_ = nullptr;
-    mutable sub_t sub_        = 0;
-    mutable Sym foreign_; ///< Qualified name of a ForeignAlias, which is registered in its own plugin.
+    mutable Sym qualified_; ///< A ForeignAlias is registered in its own plugin.
 };
 
 /// `mod dbg decls end`; also the base of the anonymous File.

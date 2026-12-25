@@ -53,34 +53,18 @@ public:
     /// @name State
     ///@{
     struct State {
-        State() = default;
-        State(Sym name)
-            : pod{.name = name} {}
-
-        /// [Plain Old Data](https://en.cppreference.com/w/cpp/named_req/PODType)
-        struct POD {
-            u32 curr_gid     = 0;
-            u32 curr_sub     = 0;
-            CurrLoc curr_loc = {};
-            Sym name;
-            mutable bool frozen  = false;
-            mutable bool lenient = false;
-        } pod;
-
+        Sym name;
+        u32 curr_gid         = 0;
+        u32 curr_sub         = 0;
+        CurrLoc curr_loc     = {};
+        mutable bool frozen  = false;
+        mutable bool lenient = false;
 #ifdef MIM_ENABLE_CHECKS
-        ankerl::unordered_dense::set<uint32_t> breakpoints;
-        ankerl::unordered_dense::set<uint32_t> watchpoints;
+        ankerl::unordered_dense::set<uint32_t> breakpoints = {};
+        ankerl::unordered_dense::set<uint32_t> watchpoints = {};
 #endif
-        friend void swap(State& s1, State& s2) noexcept {
-            using std::swap;
-            assert((!s1.pod.curr_loc.loc || !s2.pod.curr_loc.loc) && "Why is get_loc() still set?");
-            swap(s1.pod, s2.pod);
-#ifdef MIM_ENABLE_CHECKS
-            swap(s1.breakpoints, s2.breakpoints);
-            swap(s1.watchpoints, s2.watchpoints);
-#endif
-        }
     };
+    ///@}
 
     /// @name Construction & Destruction
     ///@{
@@ -88,17 +72,13 @@ public:
 
     explicit World(Driver*, Sym name);
     World(Driver*, const State&);
-    World(World&& other) noexcept
-        : World(&other.driver(), other.state()) {
-        swap(*this, other);
-    }
     ~World();
 
     /// Inherits the State into the new World.
     /// World::curr_gid will be offset to not collide with the original World.
     std::unique_ptr<World> inherit() {
         auto s = state();
-        s.pod.curr_gid += move_.sea.size();
+        s.curr_gid += move_.sea.size();
         return std::make_unique<World>(&driver(), s);
     }
     ///@}
@@ -109,16 +89,15 @@ public:
     Driver& driver() { return *driver_; }
     const Driver& driver() const { return *driver_; }
     fe::Error& error();
-    const fe::Error& error() const;
     Zonker& zonker() { return zonker_; }
 
-    Sym name() const { return state_.pod.name; }
-    void set(Sym name) { state_.pod.name = name; }
-    void set(std::string_view name) { state_.pod.name = sym(name); }
+    Sym name() const { return state_.name; }
+    void set(Sym name) { state_.name = name; }
+    void set(std::string_view name) { state_.name = sym(name); }
 
     /// Manage global identifier - a unique number for each Def.
-    u32 curr_gid() const { return state_.pod.curr_gid; }
-    u32 next_gid() { return ++state_.pod.curr_gid; }
+    u32 curr_gid() const { return state_.curr_gid; }
+    u32 next_gid() { return ++state_.curr_gid; }
 
     /// Manage run - used to track fixed-point iterations to compute Def::free_vars
     u32 curr_run() const { return data_.curr_run; }
@@ -131,16 +110,14 @@ public:
     using ScopedLoc = fe::Restore<CurrLoc>;
     /// @name Loc
     ///@{
-    Loc get_loc() const { return state_.pod.curr_loc.loc; }
-    DbgKey dbg_key() const { return state_.pod.curr_loc.key; } ///< World::get_loc, already interned.
+    Loc get_loc() const { return state_.curr_loc.loc; }
+    DbgKey dbg_key() const { return state_.curr_loc.key; } ///< World::get_loc, already interned.
     [[nodiscard]] ScopedLoc push(Loc);
     ///@}
 
     /// @name Sym
     ///@{
     Sym sym(std::string_view);
-    Sym sym(const char*);
-    Sym sym(const std::string&);
     /// Appends a @p suffix or an increasing number if the suffix already exists.
     Sym append_suffix(Sym name, std::string suffix);
     ///@}
@@ -150,7 +127,7 @@ public:
     /// Dumping freezes: a dump that allocated gids would perturb the very program you are debugging.
     /// So whatever a frozen query cannot answer from what is already there comes back as `nullptr`.
     ///@{
-    bool is_frozen() const { return state_.pod.frozen; }
+    bool is_frozen() const { return state_.frozen; }
 
     /// Freezes the World until the end of the scope and restores the previous frozen state afterwards:
     /// ```
@@ -159,15 +136,15 @@ public:
     ///     // do stuff
     /// }
     /// ```
-    [[nodiscard]] auto freeze() const { return fe::Restore(state_.pod.frozen, true); }
+    [[nodiscard]] auto freeze() const { return fe::Restore(state_.frozen, true); }
     ///@}
 
     /// @name Lenient
     /// A lenient World builds ill-typed App%s and Tuple%s instead of reporting them.
     /// An Analysis rewrites under partial substitutions, which may disagree with dependent types until its fixed point.
     ///@{
-    bool is_lenient() const { return state_.pod.lenient; }
-    [[nodiscard]] auto lenient() const { return fe::Restore(state_.pod.lenient, true); }
+    bool is_lenient() const { return state_.lenient; }
+    [[nodiscard]] auto lenient() const { return fe::Restore(state_.lenient, true); }
     ///@}
 
     /// @name Debugging Features
@@ -204,17 +181,6 @@ public:
         void internalize(Def*);
         ///@}
 
-        /// @name Iterators
-        ///@{
-        auto begin() const { return sym2mut_.cbegin(); }
-        auto end() const { return sym2mut_.cend(); }
-        ///@}
-
-        friend void swap(Externals& ex1, Externals& ex2) noexcept {
-            using std::swap;
-            swap(ex1.sym2mut_, ex2.sym2mut_);
-        }
-
     private:
         std::map<Sym, Def*> sym2mut_;
     };
@@ -233,13 +199,11 @@ public:
         ///@{
         Driver& driver() { return *driver_; }
         /// An annex's flags map to its full name and its Def.
-        auto& flags2entry() { return flags2entry_; }
         const auto& flags2entry() const { return flags2entry_; }
         auto entries() const { return flags2entry_ | std::views::values; }
         auto defs() const {
             return entries() | std::views::transform([](const Entry& e) { return e.def; });
         }
-        auto& sym2flags() { return sym2flags_; }
         const auto& sym2flags() const { return sym2flags_; }
         /// The flags of the annex @p def, if it is one.
         const flags_t* flags(const Def* d) const { return d->is_annex() ? fe::lookup(def2flags_, d) : nullptr; }
@@ -248,36 +212,14 @@ public:
         const flags_t* opaque(const Def* d) const {
             return d->isa<Axm>() || (d->isa_mut() && !d->isa_mut<Lam>()) ? flags(d) : nullptr;
         }
-        size_t size() const { return flags2entry_.size(); }
         ///@}
 
         /// @name attach
         ///@{
         const Def* attach(flags_t, Sym, const Def*);
-        const Def* attach(plugin_t p, tag_t t, sub_t s, Sym sym, const Def* def) {
-            return attach(Annex::flags(p, t, s), sym, def);
-        }
-
         /// Registers a further Sym for an *already* attach()ed annex, sharing its flags_t; @see mim::ast::AliasDecl.
         void attach_alias(flags_t, Sym);
-        void attach_alias(plugin_t p, tag_t t, sub_t s, Sym sym) { attach_alias(Annex::flags(p, t, s), sym); }
         ///@}
-
-        /// @name Iterators
-        ///@{
-        auto begin() const { return flags2entry_.cbegin(); }
-        auto end() const { return flags2entry_.cend(); }
-        ///@}
-
-        friend void swap(Annexes& a1, Annexes& a2) noexcept {
-            using std::swap;
-            // clang-format off
-            swap(a1.driver_,      a2.driver_);
-            swap(a1.flags2entry_, a2.flags2entry_);
-            swap(a1.sym2flags_,   a2.sym2flags_);
-            swap(a1.def2flags_,   a2.def2flags_);
-            // clang-format on
-        }
 
     private:
         Driver* driver_;
@@ -370,17 +312,19 @@ public:
 
     /// @name Axm
     ///@{
-    const Axm* axm(NormalizeFn n, u8 curry, u8 trip, const Def* type, plugin_t p, tag_t t, sub_t s) {
-        return unify<Axm>(n, curry, trip, type, p, t, s);
+    const Axm* axm(NormalizeFn n, u8 curry, u8 trip, const Def* type, flags_t flags) {
+        return unify<Axm>(n, curry, trip, type, flags);
     }
-    const Axm* axm(const Def* type, plugin_t p, tag_t t, sub_t s) { return axm(nullptr, 0, 0, type, p, t, s); }
+    const Axm* axm(const Def* type, plugin_t p, tag_t t, sub_t s) {
+        return axm(nullptr, 0, 0, type, Annex::flags(p, t, s));
+    }
 
     /// Builds a fresh Axm with descending Axm::sub.
     /// This is useful during testing to come up with some entity of a specific type.
     /// It uses the plugin Axm::Global_Plugin and starts with `0` for Axm::sub and counts up from there.
     /// The Axm::tag is set to `0` and the Axm::normalizer to `nullptr`.
     const Axm* axm(NormalizeFn n, u8 curry, u8 trip, const Def* type) {
-        return axm(n, curry, trip, type, Annex::Global_Plugin, 0, state_.pod.curr_sub++);
+        return axm(n, curry, trip, type, Annex::flags(Annex::Global_Plugin, 0, state_.curr_sub++));
     }
     const Axm* axm(const Def* type) { return axm(nullptr, 0, 0, type); } ///< See above.
     ///@}
@@ -603,8 +547,6 @@ public:
     /// Constructs a Lit of type Idx of size @p size.
     const Lit* lit_idx(nat_t size, nat_t val) { return lit(type_idx(size), val); }
 
-    const Lit* lit_idx(std::integral auto val) { return lit_idx(Idx::bitwidth2size(sizeof(val) * 8), val); }
-
     /// Constructs a Lit @p of type Idx of size 2^width.
     const Lit* lit_int(u64 width, nat_t val) { return lit_idx(Idx::bitwidth2size(width), val); }
     const Lit* lit_i1 (bool val) { return lit_int( 1, u64(val)); }
@@ -652,10 +594,10 @@ public:
     const Nat* type_nat() { return data_.type_nat; }
     const Idx* type_idx() { return data_.type_idx; }
     const Def* type_idx(const Def* size) { return app(type_idx(), size); }
-    const Def* type_idx(nat_t size) { return type_idx(lit_nat(size)); }
+    const Def* type_idx(nat_t size) { return raw_app(nullptr, 0, 0, type(), type_idx(), lit_nat(size)); }
 
     /// Constructs a type Idx of size 2^width.
-    const Def* type_int(u64 width) { return type_idx(lit_nat(Idx::bitwidth2size(width))); }
+    const Def* type_int(u64 width) { return type_idx(Idx::bitwidth2size(width)); }
     // clang-format off
     const Def* type_bool() { return data_.type_bool; }
     const Def* type_i1()   { return data_.type_bool; }
@@ -681,34 +623,14 @@ public:
     const Def* implicit_holes(const Def* callee); ///< Only places the Hole%s.
     template<bool Normalize = true>
     const Def* implicit_app(const Def* callee, const Def* arg);
-    template<bool Normalize = true>
-    const Def* implicit_app(const Def* callee, Defs args) {
-        return implicit_app<Normalize>(callee, tuple(args));
-    }
-    template<bool Normalize = true>
-    const Def* implicit_app(const Def* callee, nat_t arg) {
-        return implicit_app<Normalize>(callee, lit_nat(arg));
-    }
-    template<bool Normalize = true>
-    const Def* implicit_app(const Def* callee, Enum auto arg)
-        requires std::is_same_v<std::underlying_type_t<decltype(arg)>, u64> {
-        return implicit_app<Normalize>(callee, lit_nat(std::to_underlying(arg)));
-    }
     ///@}
 
     /// @name call
     /// Complete curried call of @p callee obeying implicits.
     ///@{
     template<bool Normalize = true, class... Args>
-    const Def* call(const Def* callee, auto&& arg, Args&&... args) {
-        return call<Normalize>(implicit_app<Normalize>(callee, std::forward<decltype(arg)>(arg)),
-                               std::forward<Args>(args)...);
-    }
-
-    /// Base case.
-    template<bool Normalize = true>
-    const Def* call(const Def* callee, auto&& arg) {
-        return implicit_app<Normalize>(callee, std::forward<decltype(arg)>(arg));
+    const Def* call(const Def* callee, Args&&... args) {
+        return (..., (callee = implicit_app<Normalize>(callee, as_arg(args))));
     }
 
     /// Annex overload with enum instance as first argument.
@@ -742,8 +664,6 @@ public:
     ///@{
     [[nodiscard]] auto& vars() { return move_.vars; }
     [[nodiscard]] auto& muts() { return move_.muts; }
-    [[nodiscard]] const auto& vars() const { return move_.vars; }
-    [[nodiscard]] const auto& muts() const { return move_.muts; }
 
     /// The type of component @p i of the @p n-ary @p type, given its leading components @p parts.
     const Def* component(const Def* type, Defs parts, size_t n, size_t i);
@@ -805,7 +725,9 @@ private:
     const Def* as_arg(const Def* arg) { return arg; }
     const Def* as_arg(Defs args) { return tuple(args); }
     const Def* as_arg(nat_t arg) { return lit_nat(arg); }
-    const Def* as_arg(Enum auto arg) { return lit_nat(std::to_underlying(arg)); }
+    const Def* as_arg(Enum auto arg) requires std::is_same_v<std::underlying_type_t<decltype(arg)>, u64> {
+        return lit_nat(std::to_underlying(arg));
+    }
     ///@}
 
     const Def* annex_miss(flags_t);
@@ -823,7 +745,7 @@ private:
     ///@{
     /// Common tail of World::unify \& World::insert, right after World::allocate.
     void stamp(auto* def) {
-        if (get_loc()) def->set(dbg_key()); // pre-interned: no Driver lookup inside this window
+        if (get_loc()) def->dbg_ = dbg_key(); // pre-interned: no Driver lookup inside this window
 #ifdef MIM_ENABLE_CHECKS
         if (flags().trace_gids) std::println("{}: {} - {}", def->node_name(), def->gid(), def->flags());
 #endif
@@ -856,12 +778,13 @@ private:
             return nullptr;
         }
 
-        if (auto [i, ins] = move_.sea.emplace(def); !ins) {
+        // Only an exact `const Def*` is looked up before it is inserted.
+        if (auto [i, ins] = move_.sea.emplace(static_cast<const Def*>(def)); !ins) {
             deallocate<T>(state, def);
             return static_cast<const T*>(*i);
         }
         // Most constructions are hash-cons hits, so only a fresh node pays for its local Vars and Muts.
-        if constexpr (!std::is_same_v<T, Var>) def->collect_locals();
+        if constexpr (!std::is_same_v<T, Var>) def->collect_locals(*this);
 
 #ifdef MIM_ENABLE_CHECKS
         if (!flags().reeval_breakpoints && breakpoints().contains(def->gid())) fe::breakpoint();
@@ -879,7 +802,7 @@ private:
 
     template<class T>
     void deallocate(fe::Arena::State state, const T* ptr) {
-        --state_.pod.curr_gid;
+        --state_.curr_gid;
         ptr->~T();
         move_.arena.defs.deallocate(state);
     }
@@ -892,16 +815,14 @@ private:
         if constexpr (T::Num_Ops == std::dynamic_extent)
             num_ops = std::get<sizeof...(Args) - 1>(std::forward_as_tuple(std::forward<Args>(args)...));
 
-        auto def = allocate<T>(num_ops, std::forward<Args>(args)...);
-        if (def->mut_) def->hash_ = fe::hash_combine(0, def->gid());
+        auto def   = allocate<T>(num_ops, std::forward<Args>(args)...);
+        def->hash_ = fe::hash_combine(0, def->gid());
         stamp(def);
 
 #ifdef MIM_ENABLE_CHECKS
         if (breakpoints().contains(def->gid())) fe::breakpoint();
 #endif
         fe::assert_emplace(move_.sea, def);
-        if constexpr (!std::is_same_v<T, Var>)
-            if (!def->mut_) def->collect_locals();
         return def;
     }
 
@@ -951,10 +872,7 @@ private:
     public:
         using VLA_Types = std::tuple<const Def*>;
 
-        // clang-format off
-        template<size_t N = std::dynamic_extent> auto ops() const noexcept { return vla<0, N>(); }
-        template<size_t N = std::dynamic_extent> auto ops()       noexcept { return vla<0, N>(); }
-        // clang-format on
+        auto ops() noexcept { return vla<0>(); }
     };
 
     /// Backs Def::reduce.
@@ -1050,16 +968,15 @@ private:
 
     friend void swap(World& w1, World& w2) noexcept {
         using std::swap;
-        // clang-format off
-        swap(w1.driver_,   w2.driver_  );
-        swap(w1.zonker_,   w2.zonker_  );
-        swap(w1.state_,    w2.state_   );
-        swap(w1.importer_, w2.importer_);
-        swap(w1.data_,     w2.data_    );
-        swap(w1.move_,     w2.move_    );
-        // clang-format on
+        swap(w1.driver_, w2.driver_);
+        swap(w1.state_, w2.state_);
+        swap(w1.data_, w2.data_);
+        swap(w1.move_, w2.move_);
+        w1.zonker_.swap_maps(w2.zonker_);
+        w1.importer_.swap_maps(w2.importer_);
 
         swap(w1.data_.type_level->world_, w2.data_.type_level->world_);
+        assert((!w1.get_loc() || !w2.get_loc()) && "Why is get_loc() still set?");
         assert(&w1.type_level()->world() == &w1);
         assert(&w2.type_level()->world() == &w2);
     }

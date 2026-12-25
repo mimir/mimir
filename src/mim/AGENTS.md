@@ -72,6 +72,7 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   Its η-wrapper of a direct-style function has the filter `tt`, since no backend calls such a function.
 - Annexes are imported lazily from `Driver::library()`; an Axm or a non-Lam mutable annex is opaque to phases, and annex Lams become ordinary program Lams.
   A phase never alters an opaque annex; an opaque `Axm` whose type mentions what a phase rewrites gets `RWPhase::retype`.
+- `PhaseMan` calls `Phase::release()` after `run()` to free the `RWPhase`'s other `World`, which halves `vgg16`'s peak memory; a phase run by hand keeps it, as `split_apply.cpp` and `nvptx.cpp` read `new_world()` afterwards.
 - Never test "is new" with `&def->world() == &X`.
 - An immutable annex is not opaque: `btensor.Sched = [vdim unroll: Nat]` is hash-consed with every `«2; Nat»`, which no phase rewrote while it was.
 

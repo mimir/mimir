@@ -123,23 +123,17 @@ public:
         , root_(root)
         , nest_(nest) {}
 
-    void prologue() {
+    void run(const auto& defs) {
         style_.open(os_, tab_, "digraph");
         std::println(os_, "{}ordering=out;", tab_);
         std::println(os_, "{}newrank=true;", tab_);
-    }
-
-    void epilogue() {
+        for (auto def : defs)
+            recurse(def, cfg_.max);
         if (nest_) cluster(nest_->root());
         style_.close(os_, tab_);
     }
 
-    void run(const Def* root, int max) {
-        prologue();
-        recurse(root, max);
-        epilogue();
-    }
-
+private:
     void recurse(const Def* def, int max) {
         if (max == 0 || !done_.emplace(def).second) return;
 
@@ -179,7 +173,6 @@ public:
         }
     }
 
-private:
     void detached(std::string_view from, const Def* to, std::string_view style = {}) {
         std::println(os_, "{}{} -> _{}[color=\"{}\",{}constraint=false];", tab_, from, to->gid(),
                      cfg_.show_hidden ? "gray" : "#00000000", style);
@@ -198,9 +191,8 @@ private:
         if (!populated_.contains(node)) return;
         auto i   = members_.find(node);
         auto num = i == members_.end() ? 0 : i->second.size();
-        auto box = node->mut() && (num > 1 || std::ranges::any_of(node->children().nodes(), [&](auto n) {
-                                       return populated_.contains(n);
-                                   }));
+        auto box = node->mut()
+                && (num > 1 || std::ranges::any_of(node->children(), [&](auto n) { return populated_.contains(n); }));
         if (box) {
             std::println(os_, "{}subgraph cluster_{} {{", tab_, node->mut()->gid());
             ++tab_;
@@ -324,7 +316,7 @@ void dot_to(const T& t, const char* file, DotConfig cfg) {
 void Def::dot(std::ostream& ostream, DotConfig cfg) const {
     auto mut  = cfg.no_nest ? nullptr : isa_mut();
     auto nest = mut ? std::make_unique<Nest>(mut, Nest::Place::Early) : nullptr;
-    Dot(ostream, cfg, this, nest.get()).run(this, cfg.max);
+    Dot(ostream, cfg, this, nest.get()).run(std::views::single(this));
 }
 
 void Def::dot(const char* file, DotConfig cfg) const { dot_to(*this, file, cfg); }
@@ -334,11 +326,7 @@ void World::dot(const char* file, DotConfig cfg) const { dot_to(*this, file, cfg
 void World::dot(std::ostream& os, DotConfig cfg) const {
     // Computing the Nest up front means a broken World fails before any output, not halfway through it.
     auto nest = cfg.no_nest ? nullptr : std::make_unique<Nest>(const_cast<World&>(*this), Nest::Place::Early);
-    Dot dot(os, cfg, nullptr, nest.get());
-    dot.prologue();
-    for (auto external : externals().muts())
-        dot.recurse(external, cfg.max);
-    dot.epilogue();
+    Dot(os, cfg, nullptr, nest.get()).run(externals().muts());
 }
 
 /*
@@ -405,7 +393,7 @@ void Nest::Node::dot(fe::Tab& tab, std::ostream& os, DotConfig cfg) const {
         for (auto child : *scc)
             child->dot(tab, os, cfg);
     }
-    for (auto dep : sibl_deps().nodes()) {
+    for (auto dep : sibl_deps()) {
         auto cyclic = !is_root() && scc().contains(dep);
         std::println(os, "{}_{} -> _{} [style=dashed,constraint=false,color=\"{}\"];", tab, gid(), dep->gid(),
                      style.line(cyclic ? dot::Red : dot::Blue));

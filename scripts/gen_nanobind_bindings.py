@@ -776,6 +776,8 @@ def extract_from_header(tu, header_path: str) -> tuple[dict[str, ClassInfo], lis
         if not loc.file or not _samefile(str(loc.file), header_path):
             return
         if cursor.kind == CursorKind.NAMESPACE:
+            if cursor.spelling == "detail":
+                return
             for child in cursor.get_children():
                 walk(child)
         elif cursor.kind == CursorKind.ENUM_DECL:

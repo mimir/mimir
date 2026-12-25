@@ -4,8 +4,8 @@
 
 namespace mim {
 
-Axm::Axm(NormalizeFn normalizer, u8 curry, u8 trip, const Def* type, plugin_t plugin, tag_t tag, sub_t sub)
-    : Def(Node, type, Defs{}, Annex::flags(plugin, tag, sub)) {
+Axm::Axm(NormalizeFn normalizer, u8 curry, u8 trip, const Def* type, flags_t flags)
+    : Def(Node, type, Defs{}, flags) {
     normalizer_ = normalizer;
     curry_      = curry;
     trip_       = trip;
@@ -38,12 +38,6 @@ std::pair<u8, u8> Axm::infer_curry_and_trip(const Def* type) {
     }
 
     return {curry, trip};
-}
-
-std::tuple<const Axm*, u8, u8> Axm::get(const Def* def) {
-    if (auto axm = def->isa<Axm>()) return {axm, axm->curry(), axm->trip()};
-    if (auto app = def->isa<App>()) return {app->axm(), app->curry(), app->trip()};
-    return {nullptr, 0, 0};
 }
 
 std::tuple<const Axm*, u8, u8> Axm::next(const Def* callee) {

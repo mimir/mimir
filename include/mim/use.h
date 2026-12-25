@@ -15,10 +15,9 @@ public:
         , index_(index) {}
 
     size_t index() const { return index_; }
-    const Def* def() const { return def_; }
     operator const Def*() const { return def_; }
     const Def* operator->() const { return def_; }
-    bool operator==(Use other) const { return this->def_ == other.def_ && this->index_ == other.index_; }
+    bool operator==(const Use&) const = default;
 
 private:
     const Def* def_;
@@ -33,11 +32,7 @@ struct UseHash {
     }
 };
 
-struct UseEq {
-    bool operator()(Use u1, Use u2) const { return u1 == u2; }
-};
-
-using Uses = ankerl::unordered_dense::set<Use, UseHash, UseEq>;
+using Uses = ankerl::unordered_dense::set<Use, UseHash>;
 
 /// The users of each Def reachable from a set of roots: a snapshot that a rewrite invalidates.
 /// Being computed from roots, it never sees dead code.

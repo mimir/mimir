@@ -190,12 +190,6 @@ Ptr<Path> Parser::parse_path(fe::Cite ctxt) {
     return ptr<Path>(track, dbgs);
 }
 
-Ptr<Expr> Parser::parse_type_ascr(fe::Cite ctxt) {
-    if (accept(Tag::T_colon)) return parse_expr(ctxt);
-    syntax_err("`:`", ctxt);
-    return ptr<ErrorExpr>(missing());
-}
-
 /*
  * exprs
  */
@@ -632,13 +626,10 @@ Mods Parser::parse_modifiers() {
         // clang-format off
         switch (ahead().tag()) {
             case Tag::K_priv:
-            case Tag::K_pub: {
-                auto v = ahead().tag() == Tag::K_priv ? Vis::Priv : Vis::Pub;
+            case Tag::K_pub:
                 if (mods.vis) error().e(curr_, "visibility already specified");
-                mods.vis = v;
-                lex();
+                mods.vis = lex().isa(Tag::K_priv) ? Vis::Priv : Vis::Pub;
                 continue;
-            }
             case Tag::K_extern:
                 if (mods.is_extern) error().e(curr_, "`extern` already specified");
                 mods.is_extern = true;
@@ -700,21 +691,6 @@ Ptrs<ValDecl> Parser::parse_decls(fe::Cite ctxt, Mods group) {
     }
 }
 
-std::tuple<Ptr<Expr>, Dbg, Tok, Tok> Parser::parse_axm_tail() {
-    auto type = parse_type_ascr("type ascription of an axm");
-    Dbg normalizer;
-    Tok curry, trip;
-    if (ahead(0).isa(Tag::T_comma) && ahead(1).isa(Tag::M_id)) {
-        lex();
-        normalizer = lex().dbg();
-    }
-    if (accept(Tag::T_comma)) {
-        curry = expect(Tag::L_u, "curry counter for axm");
-        if (accept(Tag::T_comma)) trip = expect(Tag::L_u, "trip count for axm");
-    }
-    return {type, normalizer, curry, trip};
-}
-
 Ptr<ValDecl> Parser::parse_axm_decl(Tracker track, Mods mods) {
     eat(Tag::K_axm);
 
@@ -735,8 +711,20 @@ Ptr<ValDecl> Parser::parse_axm_decl(Tracker track, Mods mods) {
     }
     if (is_family) names = parse_axm_names();
 
-    auto [type, normalizer, curry, trip] = parse_axm_tail();
-    auto members                         = mod ? &ast().scope() : nullptr;
+    fe::Cite ctxt = "type ascription of an axm";
+    auto type     = expect(Tag::T_colon, ctxt) ? parse_expr(ctxt) : Ptr<Expr>(ptr<ErrorExpr>(missing()));
+    Dbg normalizer;
+    Tok curry, trip;
+    if (ahead(0).isa(Tag::T_comma) && ahead(1).isa(Tag::M_id)) {
+        lex();
+        normalizer = lex().dbg();
+    }
+    if (accept(Tag::T_comma)) {
+        curry = expect(Tag::L_u, "curry counter for axm");
+        if (accept(Tag::T_comma)) trip = expect(Tag::L_u, "trip count for axm");
+    }
+
+    auto members = mod ? &ast().scope() : nullptr;
     return ptr<AxmDecl>(track, vis, mod, members, is_family, type, normalizer, curry, trip, names);
 }
 
@@ -812,13 +800,10 @@ Ptr<RecDecl> Parser::parse_rec_decl(Tracker track, Mods mods) {
     // the type constructor.
     auto doms = parse_doms(Prec::Pi, entity, {.required = true});
     expect(Tag::T_assign, entity);
-    auto body  = parse_expr(ctxt);
-    auto rec   = is_nom ? Ptr<RecDecl>(ptr<NomDecl>(track, Mods{}, dbg, body)) : ptr<RecDecl>(track, Mods{}, dbg, body);
-    auto sugar = rec.get();
-    auto decls = Ptrs<ValDecl>();
-    decls.emplace_back(std::move(rec));
-    auto inst = ptr<DeclExpr>(track, ptr<PathExpr>(ptr<Path>(dbg.loc(), Dbgs{dbg})), false, decls);
-    return ptr<LamDecl>(track, mods, Tag::K_lam, dbg, nullptr, inst, sugar, doms);
+    auto body = parse_expr(ctxt);
+    auto rec  = is_nom ? Ptr<RecDecl>(ptr<NomDecl>(track, Mods{}, dbg, body)) : ptr<RecDecl>(track, Mods{}, dbg, body);
+    auto inst = ptr<DeclExpr>(track, path_expr(dbg), false, Ptrs<ValDecl>{rec});
+    return ptr<LamDecl>(track, mods, Tag::K_lam, dbg, nullptr, inst, rec.get(), doms);
 }
 
 Ptr<ValDecl> Parser::parse_mutual_decl(Tracker track, Mods mods) {
