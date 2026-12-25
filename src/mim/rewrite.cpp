@@ -45,19 +45,7 @@ void Rewriter::bind_new(const Var* var) {
     if (var) scopes_.back().new_vars = var->world().vars().insert(scopes_.back().new_vars, var);
 }
 
-const Def* Rewriter::map(const Def* old_def, Defs new_defs) {
-    auto new_tuple = world().tuple(new_defs);
-    return map(old_def, new_tuple);
-}
-const Def* Rewriter::map(Defs old_defs, const Def* new_def) {
-    auto old_tuple = world().tuple(old_defs);
-    return map(old_tuple, new_def);
-}
-const Def* Rewriter::map(Defs old_defs, Defs new_defs) {
-    auto old_tuple = world().tuple(old_defs);
-    auto new_tuple = world().tuple(new_defs);
-    return map(old_tuple, new_tuple);
-}
+const Def* Rewriter::map(const Def* old_def, Defs new_defs) { return map(old_def, world().tuple(new_defs)); }
 
 const Def* Rewriter::rewrite(const Def* old_def) {
     if (auto new_def = lookup(old_def)) return new_def;
@@ -67,26 +55,20 @@ const Def* Rewriter::rewrite(const Def* old_def) {
 }
 
 // clang-format off
-#define CODE_MUT(N) case Node::N: new_def = rewrite_mut_##N(old_mut->as<N>()); break;
-#define CODE_IMM(N) case Node::N: new_def = rewrite_imm_##N(old_def->as<N>()); break;
+#define CODE_MUT(N)    case Node::N: return rewrite_mut_##N(old_mut->as<N>());
+#define CODE_IMM(N, _) case Node::N: return map(old_def, rewrite_imm_##N(old_def->as<N>()));
 // clang-format on
 
 const Def* Rewriter::rewrite_imm(const Def* old_def) {
-    const Def* new_def;
-    switch (old_def->node()) {
-        MIM_IMM_NODE(CODE_IMM)
-        default: std::unreachable();
-    }
-    return map(old_def, new_def);
+    switch (old_def->node()) { MIM_NODE(CODE_IMM) }
+    std::unreachable();
 }
 
 const Def* Rewriter::rewrite_mut(Def* old_mut) {
-    const Def* new_def;
     switch (old_mut->node()) {
         MIM_MUT_NODE(CODE_MUT)
         default: std::unreachable();
     }
-    return new_def;
 }
 
 #undef CODE_MUT
@@ -113,12 +95,12 @@ const Def* Rewriter::rewrite_imm_LMax   (const LMax*    d) { return world().lmax
 const Def* Rewriter::rewrite_imm_Single (const Single*  d) { return world().single (rewrite(d->op()));                    }
 const Def* Rewriter::rewrite_imm_Wrap   (const Wrap*    d) { return world().wrap   (rewrite(d->op()));                    }
 const Def* Rewriter::rewrite_imm_Nom    (const Nom*     d) { return world().nom    (d->key(),             rewrite(d->op())); }
-const Def* Rewriter::rewrite_imm_Name   (const Name*    d) { return world().name   (rewrite(d->nom()), rewrite(d->op())); }
 const Def* Rewriter::rewrite_imm_Struc  (const Struc*   d) { return world().struc  (rewrite(d->op()));                    }
 const Def* Rewriter::rewrite_imm_Var    (const Var*     d) { return world().var    (rewrite(d->binder())->as_mut());      }
 const Def* Rewriter::rewrite_imm_Top    (const Top*     d) { return world().top    (rewrite(d->type()));                  }
 const Def* Rewriter::rewrite_imm_Bot    (const Bot*     d) { return world().bot    (rewrite(d->type()));                  }
 const Def* Rewriter::rewrite_imm_Variant(const Variant* d) { return world().variant(rewrite(d->ops()));                   }
+const Def* Rewriter::rewrite_imm_Hole   (const Hole*     ) { std::unreachable(); /* a Hole is always mutable */           }
 
 const Def* Rewriter::rewrite_imm_Arr (const Arr*  d) { return rewrite_imm_Seq(d); }
 const Def* Rewriter::rewrite_imm_Pack(const Pack* d) { return rewrite_imm_Seq(d); }
@@ -153,6 +135,12 @@ const Def* Rewriter::rewrite_imm_Lam(const Lam* d) {
     auto new_filter = rewrite(d->filter());
     auto new_body   = rewrite(d->body());
     return world().lam(new_type, new_filter, new_body);
+}
+
+const Def* Rewriter::rewrite_imm_Name(const Name* d) {
+    auto new_nom = rewrite(d->nom());
+    auto new_op  = rewrite(d->op());
+    return world().name(new_nom, new_op);
 }
 
 const Def* Rewriter::rewrite_imm_Pi(const Pi* d) {
@@ -216,7 +204,7 @@ const Def* Rewriter::rewrite_mut_Variant(Variant* d) {
 const Def* Rewriter::rewrite_imm_Axm(const Axm* a) {
     if (&a->world() != &world()) {
         auto type = rewrite(a->type());
-        return world().axm(a->normalizer(), a->curry(), a->trip(), type, a->plugin(), a->tag(), a->sub());
+        return world().axm(a->normalizer(), a->curry(), a->trip(), type, a->flags());
     }
     return a;
 }
@@ -266,25 +254,14 @@ const Def* Rewriter::rewrite_mut_Seq(Seq* seq) {
     return rewrite_stub(seq, world().mut_seq(seq->is_intro(), rewrite(seq->type())));
 }
 
-const Def* Rewriter::rewrite_stub(Def* old_mut, Def* new_mut) {
-    map(old_mut, new_mut);
-    if (!old_mut->is_set()) return new_mut;
-
-    auto _ = enter(old_mut);
-    for (size_t i = 0, e = old_mut->num_ops(); i != e; ++i)
-        new_mut->set(i, rewrite(old_mut->op(i)));
-
-    return seal(old_mut, new_mut);
-}
-
 const Def* Rewriter::rewrite_stub(Def* old_mut, Def* new_mut, fe::View<size_t> new2old) {
-    assert(new_mut->num_ops() == new2old.size());
+    assert(new2old.empty() || new_mut->num_ops() == new2old.size());
     map(old_mut, new_mut);
     if (!old_mut->is_set()) return new_mut;
 
     auto _ = enter(old_mut);
-    for (size_t i = 0, e = new2old.size(); i != e; ++i)
-        new_mut->set(i, rewrite(old_mut->op(new2old[i])));
+    for (size_t i = 0, e = new_mut->num_ops(); i != e; ++i)
+        new_mut->set(i, rewrite(old_mut->op(new2old.empty() ? i : new2old[i])));
 
     return seal(old_mut, new_mut);
 }
@@ -302,7 +279,7 @@ const Def* Rewriter::seal(Def* old_mut, Def* new_mut) {
 
 const Def* VarRewriter::rewrite(const Def* old_def) {
     // Only Vars, mutables and non-ground immutables are ever mapped, so a ground immutable needs no lookup.
-    if (!old_def->isa_mut() && old_def->local_vars().empty() && old_def->local_muts().empty()) return old_def;
+    if (old_def->is_ground()) return old_def;
     if (auto new_def = lookup(old_def)) return new_def;
 
     if (auto old_mut = old_def->isa_mut())

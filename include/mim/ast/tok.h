@@ -66,11 +66,9 @@ constexpr Assoc prec_assoc(Prec p) {
     std::unreachable();
 }
 
-constexpr bool is_rassoc(Prec p) { return prec_assoc(p) == Assoc::R; }
-
 /// Should a Pratt parser reduce when the current binding power is @p curr
 /// and the infix operator has precedence @p op?
-constexpr bool should_reduce(Prec curr, Prec op) { return is_rassoc(op) ? curr > op : curr >= op; }
+constexpr bool should_reduce(Prec curr, Prec op) { return prec_assoc(op) == Assoc::R ? curr > op : curr >= op; }
 
 // clang-format off
 #define MIM_KEY(m)                    \
@@ -346,9 +344,7 @@ public:
     f64        lit_f() const { assert(isa(Tag::L_f)); return std::bit_cast<f64>(u64(u_)); }
     Sym        sym()   const { assert(has_sym()); return sym_; }
     // clang-format on
-    std::string str() const;
 
-    friend std::ostream& operator<<(std::ostream&, Tok);
     friend std::ostream& operator<<(std::ostream& os, Tok::Tag tag) { return os << tag2str(tag); }
 
 private:

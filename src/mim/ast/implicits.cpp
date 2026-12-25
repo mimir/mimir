@@ -1,7 +1,5 @@
 #include "implicits.h"
 
-using namespace std::literals;
-
 namespace mim::ast {
 
 /// The declaration that @p expr names, maybe by an alias.
@@ -16,8 +14,7 @@ Implicits::Implicits(const AxmDecl* axm, bool bootstrap)
     : bootstrap_(bootstrap) {
     auto type = axm->type();
     while (type) {
-        if (auto pi = type->isa<PiExpr>();
-            pi && pi->dom() && !pi->dom()->ret_type() && pi->tag() != Tok::Tag::K_Cn && pi->tag() != Tok::Tag::K_Fn) {
+        if (auto pi = type->isa<PiExpr>(); pi && pi->tag() != Tok::Tag::K_Cn && pi->tag() != Tok::Tag::K_Fn) {
             groups_.emplace_back(pi->dom()->ptrn(), nullptr);
             type = pi->codom();
         } else if (auto arrow = InfixExpr::isa_op(Tok::Tag::T_arrow_r, type)) {
@@ -119,7 +116,7 @@ void Implicits::visit(const Expr* expr, const Path& path) {
     } else if (auto seq = expr->isa<SeqExpr>(); seq && !seq->is_pack()) {
         visit(seq->shape(), path + Step{Step::Arity});
         auto elem = InfixExpr::isa_op(Tok::Tag::T_extract, seq->body());
-        if (!seq->index() || !seq->index()->dbg())
+        if (!seq->index()->dbg())
             visit(seq->body(), path + Step{Step::Elem});
         else if (elem && isa_decl(elem->lhs()) && isa_decl(elem->rhs()) == seq->index())
             found(isa_decl(elem->lhs()), path + Step{Step::Elems});
@@ -259,10 +256,7 @@ std::string Implicits::Path::str() const {
 
 std::string Implicits::Solution::str() const {
     if (path) return path->str();
-    auto res = "infer::tuple({"s;
-    for (auto sep = ""; const auto& elem : elems)
-        res += std::exchange(sep, ", ") + elem.str();
-    return res + "})";
+    return std::format("infer::tuple({{{}}})", fe::Join(elems | std::views::transform(&Solution::str)));
 }
 
 size_t Implicits::Solution::num_args() const {
@@ -284,10 +278,8 @@ void Implicits::stream(std::ostream& os, std::string_view id) const {
 
     std::println(os, "template<> struct Implicits<{}> {{", id);
     std::println(os, "    static constexpr size_t Num_Args = {}, Num_Implicits = {};", max_args, num_implicits);
-    std::print(os, "    static constexpr std::array<bool, {}> Groups = {{", num_groups());
-    for (size_t i = 0; i != num_groups(); ++i)
-        std::print(os, "{}{}", i == 0 ? "" : ", ", is_implicit(i));
-    std::println(os, "}};");
+    std::println(os, "    static constexpr std::array<bool, {}> Groups = {{{}}};", num_groups(),
+                 fe::Join(groups_ | std::views::transform(&Group::is_implicit)));
     std::println(os, "    static bool solve(const Def* const* a, const Def** i) {{");
     std::print(os, "        return ");
     for (size_t i = 0; const auto& solution : solutions_)

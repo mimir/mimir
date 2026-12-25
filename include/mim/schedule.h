@@ -11,12 +11,8 @@ public:
     ///@{
     Scheduler() = default;
     explicit Scheduler(const Nest&);
-    Scheduler(const Scheduler&) = delete;
-    Scheduler(Scheduler&& other) noexcept
-        : Scheduler() {
-        swap(*this, other);
-    }
-    Scheduler& operator=(Scheduler other) noexcept { return swap(*this, other), *this; }
+    Scheduler(Scheduler&&) noexcept            = default;
+    Scheduler& operator=(Scheduler&&) noexcept = default;
     ///@}
 
     /// @name Getters
@@ -36,15 +32,6 @@ public:
     const Nest::Node* late(Def* curr, const Def*);
     const Nest::Node* smart(Def* curr, const Def*);
     ///@}
-
-    friend void swap(Scheduler& s1, Scheduler& s2) noexcept {
-        using std::swap;
-        swap(s1.nest_, s2.nest_);
-        swap(s1.early_, s2.early_);
-        swap(s1.late_, s2.late_);
-        swap(s1.smart_, s2.smart_);
-        swap(s1.uses_, s2.uses_);
-    }
 
 private:
     const Nest* nest_ = nullptr;

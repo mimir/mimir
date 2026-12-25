@@ -26,21 +26,12 @@ std::ostream& DefKey::stream(std::ostream& os, const Def* d) { return os << d->s
  * constructors
  */
 
-Def::Def(World* world, Node node, const Def* type, Defs ops, flags_t flags)
+Def::Def(Node node, const Def* type, Defs ops, flags_t flags)
     : flags_(flags)
-    , world_(world)
+    , world_(nullptr)
     , node_(node)
-    , mut_(false)
-    , external_(false)
-    , annex_(false)
-    , has_hole_(false)
     , num_ops_(ops.size())
     , type_(type) {
-    if (node == Node::Level) {
-        hash_ = fe::hash_combine(0, node_t(Node::Level));
-        return;
-    }
-
     // A gid is a u32, so two of them - or a Node and one - share a single hash step.
     auto h = fe::hash_combine(0, u64(node) << 32 | (type ? type->gid() : 0));
     h      = fe::hash_combine(h, flags);
@@ -62,19 +53,12 @@ Def::Def(World* world, Node node, const Def* type, Defs ops, flags_t flags)
     hash_     = h;
 }
 
-void Def::collect_locals() {
-    auto vars    = Vars();
-    auto muts    = Muts();
+void Def::collect_locals(World& w) {
     auto collect = [&](const Def* d, bool with_vars = true, bool with_muts = true) {
-        auto dvars = with_vars ? d->local_vars() : Vars();
-        auto dmuts = with_muts ? d->local_muts() : Muts();
-        if ((vars && dvars) || (muts && dmuts)) {
-            vars = world().vars().merge(vars, dvars);
-            muts = world().muts().merge(muts, dmuts);
-        } else {
-            if (dvars) vars = dvars;
-            if (dmuts) muts = dmuts;
-        }
+        auto vars = with_vars ? d->local_vars() : Vars();
+        auto muts = with_muts ? d->local_muts() : Muts();
+        if (vars) vars_ = vars_ ? w.vars().merge(vars_, vars) : vars;
+        if (muts) muts_ = muts_ ? w.muts().merge(muts_, muts) : muts;
     };
 
     if (type()) collect(type());
@@ -83,20 +67,12 @@ void Def::collect_locals() {
             collect(op, bool(flags() & Proxy::Vars_Bit), bool(flags() & Proxy::Muts_Bit));
         else
             collect(op);
-
-    vars_ = vars;
-    muts_ = muts;
 }
-
-Def::Def(Node n, const Def* type, Defs ops, flags_t flags)
-    : Def(nullptr, n, type, ops, flags) {}
 
 Def::Def(Node node, const Def* type, size_t num_ops, flags_t flags)
     : flags_(flags)
     , node_(node)
     , mut_(true)
-    , external_(false)
-    , annex_(false)
     , has_hole_(node == Node::Hole)
     , num_ops_(num_ops)
     , type_(type) {
@@ -108,10 +84,6 @@ Def::Def(Node node, Def* binder)
     : flags_(0)
     , binder_(binder) // the binder is stored here instead of as an op, so a Var stays out of the operand graph
     , node_(node)
-    , mut_(false)
-    , external_(false)
-    , annex_(false)
-    , has_hole_(false)
     , num_ops_(0)
     , type_(nullptr) {
     vars_ = Vars(as<Var>());
@@ -388,17 +360,11 @@ bool Def::nests(Def* mut, MutSet& checked) {
     return false;
 }
 
-bool Def::nests(Def* mut) {
-    if (!this->has_var()) return false;
-    auto checked = MutSet();
-    return this->nests(mut, checked);
-}
-
 bool Def::nests(const Def* def) {
-    if (auto mut = def->isa_mut()) return this->nests(mut);
     if (!this->has_var()) return false;
 
     auto checked = MutSet();
+    if (auto mut = def->isa_mut()) return this->nests(mut, checked);
     for (auto fv : def->free_vars())
         if (this->nests(fv->binder(), checked)) return true;
 
@@ -450,9 +416,7 @@ Loc Def::err_loc() const {
     return {};
 }
 
-Sym Def::sym(const char* s) const { return world().sym(s); }
 Sym Def::sym(std::string_view s) const { return world().sym(s); }
-Sym Def::sym(std::string s) const { return world().sym(std::move(s)); }
 
 Dbg Def::dbg() const { return world().driver().dbg(dbg_); }
 void Def::set_dbg(Dbg d) const { dbg_ = world().driver().dbg(d); }
@@ -475,8 +439,7 @@ void Def::set_dbg_key_(DbgKey key, bool ow) const {
     set_dbg_(world().driver().dbg(key), false); // rare: we carry a partial Dbg, so merge field-wise
 }
 
-const Def* Def::unfold_type() const {
-    if (auto t = type()) return t;
+const Def* Def::unfold_sort() const {
     auto& w = world();
     if (auto t = isa<Type>()) return w.type(w.lsucc(t->level()));
     assert(isa<Level>());
@@ -549,20 +512,16 @@ Def::Cmp Def::cmp(const Def* a, const Def* b) {
     return cmp(a->type(), b->type());
 }
 
-template<Def::Cmp c>
-bool Def::cmp_(const Def* a, const Def* b) {
+bool Def::less(const Def* a, const Def* b) { return greater(b, a); }
+
+bool Def::greater(const Def* a, const Def* b) {
     auto res = cmp(a, b);
     if (res == Cmp::U) {
         a->world().log().w("commute check resorts to an unstable gid-based compare");
-        return c == Cmp::L ? a->gid() < b->gid() : a->gid() > b->gid();
+        return a->gid() > b->gid();
     }
-    return res == c;
+    return res == Cmp::G;
 }
-
-// clang-format off
-bool Def::less   (const Def* a, const Def* b) { return cmp_<Cmp::L>(a, b); }
-bool Def::greater(const Def* a, const Def* b) { return cmp_<Cmp::G>(a, b); }
-// clang-format on
 
 bool Def::commute(const Def* a, const Def* b) {
     auto la = Lit::isa(a), lb = Lit::isa(b);
@@ -598,14 +557,12 @@ const Def* Def::immutabilize() {
         case MutNode::Arr:
         case MutNode::Pack: {
             auto seq = as<Seq>();
-            auto arr = node() == Node::Arr;
-            if (is_immutabilizable())
-                return arr ? w.arr(seq->shape(), seq->body()) : w.pack(seq->shape(), seq->body());
+            if (is_immutabilizable()) return w.seq(is_intro(), seq->shape(), seq->body());
             // below the threshold an unrollable Seq becomes an explicit Sigma/Tuple
             if (auto n = seq->shape().is_fused() ? std::nullopt : Lit::isa(seq->arity());
                 n && *n < w.flags().scalarize_threshold) {
                 auto elems = DefVec(size_t(*n), [&](size_t i) { return seq->reduce_body(w.lit_idx(*n, i)); });
-                return arr ? w.sigma(elems) : w.tuple(elems);
+                return w.prod(is_intro(), elems);
             }
             return nullptr;
         }

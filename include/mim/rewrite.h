@@ -26,6 +26,8 @@ public:
     virtual ~Rewriter();
 
     void reset();
+    /// Leaves Rewriter::world alone, as it is a back pointer.
+    void swap_maps(Rewriter& other) noexcept { std::swap(scopes_, other.scopes_); }
     ///@}
 
     /// @name Getters
@@ -75,12 +77,7 @@ public:
     ///@{
     /// Records the mapping in the innermost push() scope it depends on.
     const Def* map(const Def* old_def, const Def* new_def);
-
-    // clang-format off
-    const Def* map(const Def* old_def ,       Defs new_defs);
-    const Def* map(Defs       old_defs, const Def* new_def );
-    const Def* map(Defs       old_defs,       Defs new_defs);
-    // clang-format on
+    const Def* map(const Def* old_def, Defs new_defs);
 
     /// Lookup `old_def` by searching in reverse through the stack of maps.
     /// @returns `nullptr` if nothing was found.
@@ -97,16 +94,15 @@ public:
     virtual const Def* rewrite(const Def*);
     virtual const Def* rewrite_imm(const Def*);
     virtual const Def* rewrite_mut(Def*);
-    virtual const Def* rewrite_stub(Def*, Def*);
-    /// Like above, but @p new_mut may have a *different* number of ops than @p old_mut:
-    /// `new_mut->op(i)` is rewritten from `old_mut->op(new2old[i])`.
+    /// Sets the ops of @p new_mut by rewriting those of @p old_mut.
+    /// If @p new2old is not empty, `new_mut->op(i)` stems from `old_mut->op(new2old[i])`.
     /// This is what a Phase needs that reshapes an aggregate; @see Sieve.
-    const Def* rewrite_stub(Def* old_mut, Def* new_mut, fe::View<size_t> new2old);
+    virtual const Def* rewrite_stub(Def* old_mut, Def* new_mut, fe::View<size_t> new2old = {});
     virtual DefVec rewrite(Defs);
 
-#define CODE_IMM(N) virtual const Def* rewrite_imm_##N(const N*);
-#define CODE_MUT(N) virtual const Def* rewrite_mut_##N(N*);
-    MIM_IMM_NODE(CODE_IMM)
+#define CODE_IMM(N, _) virtual const Def* rewrite_imm_##N(const N*);
+#define CODE_MUT(N)    virtual const Def* rewrite_mut_##N(N*);
+    MIM_NODE(CODE_IMM)
     MIM_MUT_NODE(CODE_MUT)
 #undef CODE_IMM
 #undef CODE_MUT
@@ -150,12 +146,6 @@ protected:
 private:
     World* world_;
     Def* curr_mut_ = nullptr;
-
-    friend void swap(Rewriter& rw1, Rewriter& rw2) noexcept {
-        using std::swap;
-        swap(rw1.scopes_, rw2.scopes_);
-        // Do NOT swap world_: it is a back pointer!
-    }
 };
 
 /// Extends Rewriter for variable substitution.
@@ -184,11 +174,6 @@ public:
     const Def* rewrite(const Def*) final;
     const Def* rewrite_mut(Def*) final;
     ///@}
-
-    friend void swap(VarRewriter& vrw1, VarRewriter& vrw2) noexcept {
-        using std::swap;
-        swap(static_cast<Rewriter&>(vrw1), static_cast<Rewriter&>(vrw2));
-    }
 };
 
 class Zonker : public Rewriter {
@@ -207,11 +192,6 @@ public:
     const Def* rewrite_mut(Def* mut) final { return map(mut, mut); }
     const Def* rewire_mut(Def*);
     ///@}
-
-    friend void swap(Zonker& z1, Zonker& z2) noexcept {
-        using std::swap;
-        swap(static_cast<Rewriter&>(z1), static_cast<Rewriter&>(z2));
-    }
 };
 
 /// Imports from Driver::library: an annex therein is looked up via World::annex, so it is imported only once.
@@ -222,11 +202,6 @@ public:
 
     const Def* import(const Def* root) { return Rewriter::rewrite(root); }
     const Def* rewrite(const Def*) final;
-
-    friend void swap(Importer& i1, Importer& i2) noexcept {
-        using std::swap;
-        swap(static_cast<Rewriter&>(i1), static_cast<Rewriter&>(i2));
-    }
 };
 
 } // namespace mim

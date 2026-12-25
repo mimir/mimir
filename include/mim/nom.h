@@ -8,14 +8,12 @@ namespace mim {
 /// Two Nom%s are only equal if their Nom::key%s are, so two Nom%s over the same Nom::op may still be distinct types.
 /// It is up to the frontend to hand out a fresh Nom::key per declaration; Def::sym is mere debug info.
 /// A recursive Nom refers to itself through a mutable Nom::op.
-class Nom : public Def, public Setters<Nom> {
+class Nom : public Def {
 private:
     Nom(const Def* type, const Def* op, flags_t key)
         : Def(Node, type, {op}, key) {}
 
 public:
-    using Setters<Nom>::set;
-
     /// @name ops
     ///@{
     const Def* op() const { return Def::op(0); } ///< The wrapped type.
@@ -31,14 +29,12 @@ private:
 };
 
 /// Nominal newtype term introduction.
-class Name : public Def, public Setters<Name> {
+class Name : public Def {
 private:
     Name(const Def* type, const Def* value)
         : Def(Node, type, {value}, 0) {}
 
 public:
-    using Setters<Name>::set;
-
     /// @name ops
     ///@{
     const Def* op() const { return Def::op(0); }
@@ -53,14 +49,12 @@ private:
 };
 
 /// Nominal newtype term elimination.
-class Struc : public Def, public Setters<Struc> {
+class Struc : public Def {
 private:
     Struc(const Def* type, const Def* value)
         : Def(Node, type, {value}, 0) {}
 
 public:
-    using Setters<Struc>::set;
-
     /// @name ops
     ///@{
     const Def* op() const { return Def::op(0); }

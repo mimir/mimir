@@ -10,25 +10,6 @@ using namespace std::literals;
 
 namespace mim::ast {
 
-// Node map: Parser::import holds the slot across the nested parses that may insert further entries.
-struct AST::Files : std::unordered_map<const fe::Src*, Ptr<File>> {};
-
-AST::AST(World& world)
-    : world_(&world)
-    , files_(std::make_unique<Files>()) {}
-
-AST::AST(AST&& other)
-    : AST(other.world()) {
-    swap(*this, other);
-}
-
-AST::~AST() = default;
-
-std::pair<Ptr<File>&, bool> AST::file(const fe::Src* src) {
-    auto [i, fresh] = files_->try_emplace(src);
-    return {i->second, fresh};
-}
-
 namespace {
 
 constexpr auto Cpp_Keywords = std::to_array<std::string_view>({
@@ -86,8 +67,9 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
     std::println(h, "{}namespace mim {{", tab);
     std::println(h, "{}namespace plug::{} {{\n", tab, plugin);
 
-    plugin_t plugin_id = *Annex::mangle(plugin);
-    fe::Vector<std::ostringstream> normalizers, outer_namespace;
+    plugin_t plugin_id   = *Annex::mangle(plugin);
+    auto normalizers     = fe::Vector<std::string>();
+    auto outer_namespace = std::ostringstream();
 
     std::println(h, "{}static constexpr plugin_t Plugin_Id = {:#x}_u128;\n", tab, plugin_id);
 
@@ -102,14 +84,11 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
     }
     if (!foreign.empty()) std::println(h, "");
 
-    const auto& unordered = plugin2annexes(plugin);
-    std::deque<std::pair<Sym, AnnexInfo>> infos(unordered.begin(), unordered.end());
-    std::ranges::sort(infos, [&](const auto& p1, const auto& p2) { return p1.second.id.tag < p2.second.id.tag; });
+    const auto& infos = plugin2annexes(plugin);
 
     // clang-format off
-    for (const auto& [key, annex] : infos) {
+    for (const auto& [_, annex] : infos) {
         const auto& sym = annex.sym;
-        if (sym.plugin != plugin) continue; // this is from an import
         auto tag = escape(sym.tag, Cpp_Keywords);
 
         std::println(h, "{}/// @name `{}.{}`\n///@{{", tab, plugin, sym.tag);
@@ -117,8 +96,7 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
         ++tab;
         flags_t ax_id = annex.base();
 
-        auto& os = outer_namespace.emplace_back();
-        std::print(os, "template<> constexpr flags_t Annex::Base<plug::{}::{}> = plug::{}::Plugin_Id | 0x{:x};\n", plugin, tag, plugin, u32(ax_id));
+        std::println(outer_namespace, "template<> constexpr flags_t Annex::Base<plug::{}::{}> = plug::{}::Plugin_Id | 0x{:x};", plugin, tag, plugin, u32(ax_id));
 
         if (auto& subs = annex.subs; !subs.empty()) {
             for (const auto& aliases : subs) {
@@ -128,26 +106,23 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
 
                 if (auto norm = annex.normalizer) {
                     auto sub = escape(aliases.front(), Cpp_Keywords);
-                    auto& os = normalizers.emplace_back();
-                    std::print(os, "normalizers[Annex::flags({}::{})] = &{}<{}::{}>;", tag, sub, norm, tag, sub);
+                    normalizers.emplace_back(std::format("normalizers[Annex::flags({}::{})] = &{}<{}::{}>;", tag, sub, norm, tag, sub));
                 }
             }
         } else {
             if (auto norm = annex.normalizer)
-                std::print(normalizers.emplace_back(), "normalizers[Annex::base<{}>()] = &{};", tag, norm);
+                normalizers.emplace_back(std::format("normalizers[Annex::base<{}>()] = &{};", tag, norm));
         }
         --tab;
         std::println(h, "{}}};\n", tab);
 
         if (auto& subs = annex.subs; !subs.empty()) {
             std::println(h, "{}/// The subtags of `{}.{}`, by index.", tab, plugin, sym.tag);
-            std::print(h, "{}inline constexpr std::array<std::string_view, {}> {}_subs = {{", tab, subs.size(), sym.tag);
-            for (size_t i = 0, e = subs.size(); i != e; ++i)
-                std::print(h, "{}\"{}\"", i == 0 ? "" : ", ", subs[i].front());
-            std::println(h, "}};\n");
+            auto names = subs | std::views::transform([](const auto& aliases) { return std::format("\"{}\"", aliases.front()); });
+            std::println(h, "{}inline constexpr std::array<std::string_view, {}> {}_subs = {{{}}};\n", tab, subs.size(), sym.tag, fe::Join(names));
         }
 
-        std::println(outer_namespace.emplace_back(), "template<> constexpr size_t Annex::Num<plug::{}::{}> = {};", plugin, tag, annex.subs.size());
+        std::println(outer_namespace, "template<> constexpr size_t Annex::Num<plug::{}::{}> = {};", plugin, tag, annex.subs.size());
 
         if (auto norm = annex.normalizer) {
             if (auto& subs = annex.subs; !subs.empty()) {
@@ -177,7 +152,7 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
         std::println(h, "{}void register_normalizers(Normalizers& normalizers) {{\\", tab);
         ++tab;
         for (const auto& normalizer : normalizers)
-            std::println(h, "{}{} \\", tab, normalizer.str());
+            std::println(h, "{}{} \\", tab, normalizer);
         --tab;
         std::println(h, "{}}}", tab);
         --tab;
@@ -186,21 +161,17 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
     std::println(h, "{}}} // namespace plug::{}\n", tab, plugin);
 
     std::println(h, "{}#ifndef DOXYGEN // don't include in Doxygen documentation\n", tab);
-    for (const auto& line : outer_namespace)
-        std::print(h, "{}{}", tab, line.str());
-    std::println(h, "{}", tab);
+    std::println(h, "{}{}", outer_namespace.view(), tab);
 
     // emit helpers for non-function axm
-    for (const auto& [tag, ax] : infos) {
-        auto sym = ax.sym;
-        if ((ax.pi && *ax.pi) || sym.plugin != plugin) continue; // from function or other plugin?
-        std::println(h, "{}template<> struct Axm::IsANode<plug::{}::{}> {{ using type = Axm; }};", tab, sym.plugin,
-                     escape(sym.tag, Cpp_Keywords));
-    }
+    for (const auto& [_, ax] : infos)
+        if (!ax.pi || !*ax.pi)
+            std::println(h, "{}template<> struct Axm::IsANode<plug::{}::{}> {{ using type = Axm; }};", tab, plugin,
+                         escape(ax.sym.tag, Cpp_Keywords));
     std::println(h, "");
 
-    for (const auto& [tag, ax] : infos)
-        if (ax.axm && ax.sym.plugin == plugin)
+    for (const auto& [_, ax] : infos)
+        if (ax.axm)
             Implicits(ax.axm, /*bootstrap=*/true)
                 .stream(h, std::format("plug::{}::{}", plugin, escape(ax.sym.tag, Cpp_Keywords)));
 
@@ -208,13 +179,10 @@ void AST::bootstrap(Sym plugin, std::ostream& h) {
     std::println(h, "{}}} // namespace mim\n", tab);
 
     std::println(h, "{}#ifndef DOXYGEN // don't include in Doxygen documentation\n", tab);
-    for (const auto& [key, annex] : infos) {
-        if (!annex.subs.empty()) {
-            auto sym = annex.sym;
+    for (const auto& [_, annex] : infos)
+        if (!annex.subs.empty())
             std::println(h, "{}template<> struct fe::is_bit_enum<mim::plug::{}::{}> : std::true_type {{}};", tab,
-                         sym.plugin, escape(sym.tag, Cpp_Keywords));
-        }
-    }
+                         plugin, escape(annex.sym.tag, Cpp_Keywords));
 
     std::println(h, "{}\n#endif", tab);
 }
@@ -229,20 +197,12 @@ void AST::bootstrap_py(Sym plugin, std::ostream& h) {
     std::println(h, "{}ID = 0x{:x}", tab, plugin_id);
     fe::Vector<const AnnexInfo*> annexes_with_subs;
 
-    const auto& unordered = plugin2annexes(plugin);
-    std::deque<std::pair<Sym, AnnexInfo>> infos(unordered.begin(), unordered.end());
-    std::ranges::sort(infos, [&](const auto& p1, const auto& p2) { return p1.second.id.tag < p2.second.id.tag; });
-    for (const auto& [key, annex] : infos) {
-        const auto& sym = annex.sym;
-        if (sym.plugin != plugin) continue;
-
-        flags_t ax_id = annex.base();
-
-        if (auto& subs = annex.subs; subs.empty())
-            std::println(h, "{}{} = 0x{:x}", tab, escape(sym.tag, Py_Keywords), ax_id);
+    const auto& infos = plugin2annexes(plugin);
+    for (const auto& [_, annex] : infos)
+        if (annex.subs.empty())
+            std::println(h, "{}{} = 0x{:x}", tab, escape(annex.sym.tag, Py_Keywords), annex.base());
         else
             annexes_with_subs.emplace_back(&annex);
-    }
     for (const auto& [alias, annex, sub] : plugin2foreign_aliases(plugin))
         std::println(h, "{}{} = 0x{:x}", tab, escape(alias, Py_Keywords), annex->base() + sub);
     std::print(h, "\n");
@@ -264,8 +224,8 @@ void AST::bootstrap_py(Sym plugin, std::ostream& h) {
         std::println(h, "\n{}.{} = _{}_{}\n", plugin, tag, plugin, tag);
     }
 
-    for (const auto& [key, annex] : infos) {
-        if (annex.sym.plugin != plugin || annex.names.empty()) continue;
+    for (const auto& [_, annex] : infos) {
+        if (annex.names.empty()) continue;
         auto type = std::format("{}_{}", annex.sym.tag, kind(annex));
         std::println(h, "class _{}_{}(IntEnum):", plugin, type);
         ++tab;
@@ -328,9 +288,7 @@ AST load_plugins(World& world, fe::View<std::string> plugins) {
 
     if (!plugins.empty()) {
         auto imports = parser.import_plugins(plugins, tag);
-        auto decls   = Ptrs<ValDecl>();
-        for (auto import : imports)
-            decls.emplace_back(import);
+        auto decls   = Ptrs<ValDecl>(imports.begin(), imports.end());
 
         // No Loc: this File spans no source, and hulling the imports would mix Loc%s of different files.
         auto file = ast.ptr<File>(Loc(), ast.scope(), ast.copy(decls));

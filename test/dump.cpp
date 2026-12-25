@@ -366,7 +366,7 @@ TEST_CASE("dump: folded nominal indices") {
         for (auto decl : file->decls())
             if (decl->dbg().sym() == "Indexed") ctor = decl->def();
         REQUIRE(ctor);
-        REQUIRE(w.annexes().attach(plug::core::Plugin_Id, 255, 0, w.sym("core.Indexed"), ctor));
+        REQUIRE(w.annexes().attach(Annex::flags(plug::core::Plugin_Id, 255), w.sym("core.Indexed"), ctor));
         // The generic Nom now lives in Driver::library, so the dump must not mix it into the instance World.
         if (lib) driver.move_to_library(w);
 

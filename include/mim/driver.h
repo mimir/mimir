@@ -28,27 +28,9 @@ class Driver;
 /// The reserved words the ast::Lexer looks up, keyed by the Sym it has just interned.
 using Keys = fe::SymTab<ast::Tok::Tag, ast::Num_Keys + ast::Num_Subst>;
 
-/// Renders Def%s with their plain Def::sym instead of Def::unique_name while alive.
+/// Renders a diagnostic with plain Def::sym%s and - if two Def%s share one - once more with Def::unique_name.
 /// A gid is noise in a diagnostic about the user's source - but it is also the only thing that tells two
-/// same-named Def%s apart, so PlainNames::clashed reports when a message has to be rendered again with gids.
-/// The state lives in Driver::names, so two Driver%s formatting at once never share it.
-class PlainNames {
-public:
-    /// Activates plain naming on @p driver until this guard dies; a null @p driver leaves it off.
-    explicit PlainNames(const Driver* driver);
-    ~PlainNames();
-
-    bool clashed() const;
-
-    /// Registers that @p gid renders as @p sym and reports whether the plain @p sym may be used.
-    /// Sets the clash flag - but still answers `true` - if another gid already claimed @p sym.
-    static bool claim(const Driver&, Sym sym, uint32_t gid);
-
-private:
-    const Driver* driver_;
-};
-
-/// Renders a diagnostic through PlainNames and - if that turned out ambiguous - once more with Def::unique_name.
+/// same-named Def%s apart.
 class Diag : public fe::CodeDiag {
 public:
     explicit Diag(const Driver& driver)
@@ -96,18 +78,8 @@ public:
     void move_to_library(World& world);
     ///@}
 
-    /// @name Diagnostic Naming
-    /// Scratch state for PlainNames: which plain Def::sym each gid claimed while one message is formatted.
-    /// It lives here - not in a global - so that concurrent Driver%s never share it.
-    ///@{
-    struct Names {
-        size_t depth = 0;
-        bool clashed = false;
-        fe::SymMap<u32> sym2gid;
-    };
-
-    Names& names() const { return names_; }
-    ///@}
+    /// Registers that @p gid renders as the plain @p sym; `false` unless a Diag is being rendered.
+    bool claim_name(Sym sym, u32 gid) const;
 
     /// An ordered list of directories.
     class Paths {
@@ -157,16 +129,7 @@ public:
             bool path; ///< The directive spelled a path (`import "a/b.mim"`) rather than a name.
         };
 
-        /// @name Get imports
-        ///@{
         const auto& entries() const { return entries_; }
-        ///@}
-
-        /// @name Iterators
-        ///@{
-        auto begin() const { return entries_.cbegin(); }
-        auto end() const { return entries_.cend(); }
-        ///@}
 
         /// Remembers the directive that pulled in @p src; a repeated import of the same file adds nothing.
         void add(const fe::Src* src, Sym, ast::Tok::Tag, bool path);
@@ -213,9 +176,7 @@ public:
     /// All these lookups yield `nullptr` if the key has not been found.
     ///@{
     auto phase(flags_t flags) { return fe::lookup(phases_, flags); }
-    const auto& phases() const { return phases_; }
     auto normalizer(flags_t flags) const { return fe::lookup(normalizers_, flags); }
-    auto normalizer(plugin_t d, tag_t t, sub_t s) const { return normalizer(Annex::flags(d, t, s)); }
     /// The Target of the one loaded native backend, if exactly one is loaded.
     const Target* isa_target() const { return targets_.size() == 1 ? targets_.front().get() : nullptr; }
     /// The Target of the one loaded native backend; errors at @p loc if there is none or more than one.
@@ -240,6 +201,12 @@ public:
     ///@}
 
 private:
+    /// Which gid claimed a plain Def::sym in the Diag being rendered.
+    struct Names {
+        bool clashed = false;
+        fe::SymMap<u32> sym2gid;
+    };
+
     /// Loaded::handle is null for a statically linked Plugin.
     struct Loaded {
         Plugin::Handle handle;
@@ -252,7 +219,7 @@ private:
     Version version_;
     Flags flags_;
     fe::Log log_;
-    mutable Names names_;
+    mutable Names* names_ = nullptr;
     fe::Profiler profiler_;
     World world_;
     std::unique_ptr<World> library_;
@@ -265,6 +232,8 @@ private:
     fe::Vector<std::pair<std::string, fe::View<PluginEnv>>> known_envs_;
     Imports imports_;
     Keys keys_;
+
+    friend class Diag;
 };
 
 #define GET_FUN_PTR(plugin, f) get_fun_ptr<decltype(f)>(plugin, #f)

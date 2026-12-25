@@ -2,6 +2,8 @@
 
 #include <queue>
 
+#include <fe/worklist.h>
+
 #include "mim/world.h"
 
 namespace mim {
@@ -32,8 +34,7 @@ Nest::Users Nest::populate(bool transitive) {
     if (root()->mut())
         entries.emplace_back(root_);
     else
-        for (auto child : root_->children_.mut_nodes())
-            entries.emplace_back(child);
+        entries.assign(root_->children_.begin(), root_->children_.end());
 
     for (auto entry : entries)
         queue.push(entry);
@@ -104,11 +105,11 @@ Nest::Users Nest::sink(fe::View<Node*> entries) {
     }
 
     for (auto node : post)
-        node->children_.mut2node_.clear();
+        node->children_.clear();
     for (auto node : post | std::views::reverse) {
         if (node == root_) continue;
         node->level_ = node->inest_->level_ + 1;
-        node->inest_->children_.mut2node_.emplace(node->mut(), node);
+        node->inest_->children_.emplace(node);
         assert(lca(node->inest_, early[node]) == early[node] && "a Node never sinks out of its binders");
     }
 
@@ -157,9 +158,7 @@ Nest::Node* Nest::make_node(Def* mut, Node* inest) {
     auto node = std::unique_ptr<Node>(new Node(*this, mut, inest)); // can't use make_unique - c'tor is private
     auto res  = node.get();
     mut2node_.emplace(mut, std::move(node));
-    if (mut) {
-        if (auto var = mut->has_var()) vars_ = world().vars().insert(vars_, var);
-    }
+    if (auto var = mut ? mut->has_var() : nullptr) vars_ = world().vars().insert(vars_, var);
     return res;
 }
 
@@ -179,12 +178,12 @@ void Nest::calc_sibl_deps(Node* curr, fe::Vector<Node*>& path) {
                 if (auto local_node = node(local_mut)) {
                     if (local_node->is_root()) local_node->recursive_ = true;
                     if (local_node == curr) {
-                        local_node->link(local_node);
+                        curr->sibl_deps_.emplace(curr);
                     } else if (auto inest = local_node->inest_) {
                         // Only the child of inest that leads to curr depends on local_node.
                         if (auto l = inest->level() + 1; l < path.size() && path[l - 1] == inest) {
-                            assert(inest->children().contains(path[l]->mut()));
-                            path[l]->link(local_node);
+                            assert(inest->children_.contains(path[l]));
+                            path[l]->sibl_deps_.emplace(local_node);
                         }
                     }
                 }
@@ -192,17 +191,17 @@ void Nest::calc_sibl_deps(Node* curr, fe::Vector<Node*>& path) {
         }
     }
 
-    for (auto child : curr->children_.mut_nodes())
+    for (auto child : curr->children_)
         calc_sibl_deps(child, path);
     path.pop_back();
 }
 
 void Nest::calc_SCCs(Node* curr) {
     Node::Stack stack;
-    for (uint32_t i = 0; auto child : curr->children_.mut_nodes())
+    for (uint32_t i = 0; auto child : curr->children_)
         if (child->idx_ == Node::Unvisited) i = child->tarjan(i, stack);
 
-    for (auto child : curr->children_.mut_nodes()) {
+    for (auto child : curr->children_) {
         if (place_ == Place::Early) child->loop_depth_ = curr->loop_depth() + child->is_recursive();
         calc_SCCs(child);
     }
@@ -213,7 +212,7 @@ uint32_t Nest::Node::tarjan(uint32_t i, Stack& stack) {
     this->on_stack_         = true;
     stack.emplace(this);
 
-    for (auto dep : this->sibl_deps_.nodes_) {
+    for (auto dep : this->sibl_deps_) {
         if (dep->idx_ == Unvisited) i = dep->tarjan(i, stack);
         if (dep->on_stack_) this->low_ = std::min(this->low_, dep->low_);
     }
@@ -257,16 +256,13 @@ void Nest::calc_loops(const Users& users) {
         };
 
         auto loop = GIDSet<Node*>();
-        auto todo = fe::Vector<Node*>();
+        auto todo = fe::DFSWorklist<GIDSet<Node*>&>(loop);
         for (auto head : heads)
-            if (loop.emplace(const_cast<Node*>(head)).second) todo.emplace_back(const_cast<Node*>(head));
-        while (!todo.empty()) {
-            auto n = todo.back();
-            todo.pop_back();
-            if (auto i = users.find(n); i != users.end())
+            todo.push(const_cast<Node*>(head));
+        while (!todo.empty())
+            if (auto i = users.find(todo.pop()); i != users.end())
                 for (auto user : i->second)
-                    if (user != root_ && inside(user) && loop.emplace(user).second) todo.emplace_back(user);
-        }
+                    if (user != root_ && inside(user)) todo.push(user);
 
         for (auto n : loop) {
             ++n->loop_depth_;

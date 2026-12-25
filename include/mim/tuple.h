@@ -6,12 +6,12 @@
 #include <functional>
 #include <span>
 
-#include "mim/def.h"
+#include "mim/lam.h"
 
 namespace mim {
 
 /// Base class for Sigma and Tuple.
-class Prod : public Def, public Setters<Prod> {
+class Prod : public Def {
 protected:
     using Def::Def;
 
@@ -46,7 +46,7 @@ public:
 
 /// A [dependent tuple type](https://en.wikipedia.org/wiki/Dependent_type#%CE%A3_type).
 /// @see Tuple, Arr, Pack, Prod
-class Sigma : public Prod, public Setters<Sigma> {
+class Sigma : public Prod {
 private:
     Sigma(const Def* type, Defs ops)
         : Prod(Node, type, ops, 0) {} ///< Constructor for an *immutable* Sigma.
@@ -54,15 +54,6 @@ private:
         : Prod(Node, type, size, 0) {} ///< Constructor for a *mutable* Sigma.
 
 public:
-    /// @name Setters
-    /// @see @ref set_ops "Setting Ops"
-    ///@{
-    using Setters<Sigma>::set;
-    Sigma* set(size_t i, const Def* def) { return Def::set(i, def)->as<Sigma>(); }
-    Sigma* set(Defs ops) { return Def::set(ops)->as<Sigma>(); }
-    Sigma* unset() { return Def::unset()->as<Sigma>(); }
-    ///@}
-
     /// @name Rebuild
     ///@{
     /// @note Technically, it would make sense to have an offset of 1 as the first element can't be reduced.
@@ -91,9 +82,8 @@ private:
 
 /// Data constructor for a Sigma.
 /// @see Sigma, Arr, Pack, Prod
-class Tuple : public Prod, public Setters<Tuple> {
+class Tuple : public Prod {
 public:
-    using Setters<Tuple>::set;
     static const Def* infer(World&, Defs);
 
     /// @name Concatenation
@@ -155,10 +145,7 @@ public:
     void cat(size_t num, std::predicate<size_t> auto pred) {
         new2old_.reserve(new2old_.size() + num);
         for (size_t i = 0; i != num; ++i)
-            if (pred(i)) {
-                new2old_.emplace_back(num_ + i);
-                ++num_cat_new_;
-            }
+            if (pred(i)) new2old_.emplace_back(num_ + i);
         num_ += num;
         num_cat_ += num;
     }
@@ -172,7 +159,7 @@ public:
     size_t num_old() const { return num_ - num_cat_; } ///< Number of old components.
     size_t num_new() const { return new2old_.size(); } ///< Number of survivors.
     /// Is the new aggregate the old one - nothing dropped and nothing concat'ed?
-    bool all() const { return num_new() == num_old() && num_cat_new_ == 0; }
+    bool all() const { return num_new() == num_old() && (new2old_.empty() || new2old_.back() < num_old()); }
     /// The old index of the @p i th survivor; this is what Rewriter::rewrite_stub expects.
     fe::View<size_t> new2old() const {
         assert(num_cat_ == 0 && "rewrite_stub cannot rewrite a concat'ed component from an old op");
@@ -192,8 +179,7 @@ public:
 
 private:
     size_t num_; ///< Candidates - old ones followed by concat'ed ones.
-    size_t num_cat_     = 0;
-    size_t num_cat_new_ = 0; ///< Survivors among the concat'ed candidates.
+    size_t num_cat_ = 0;
     fe::Vector<size_t> new2old_;
 };
 
@@ -274,7 +260,7 @@ private:
 };
 
 /// Base class for Arr and Pack.
-class Seq : public Def, public Setters<Seq> {
+class Seq : public Def {
 protected:
     using Def::Def;
 
@@ -296,11 +282,13 @@ public:
     /// @name Setters
     /// @see @ref set_ops "Setting Ops"
     ///@{
-    using Setters<Seq>::set;
+    using Setters::set;
 
-    /// Common setter for Pack%s and Arr%ays.
+    /// @note A Pack carries its own Seq::shape: its type fuses *every* axis down to a non-array element,
+    /// which is more than the Pack itself supplies whenever its body is an aggregate - `‹2; v›` for `v: «3; T»`.
+    Seq* set_shape(const Def* shape) { return Def::set(0, shape)->as<Seq>(); }
+    Seq* set_body(const Def* body) { return Def::set(1, body)->as<Seq>(); }
     Seq* set(const Def* shape, const Def* body) { return Def::set({shape, body})->as<Seq>(); }
-    Seq* unset() { return Def::unset()->as<Seq>(); }
     ///@}
 
     /// @name Rebuild
@@ -312,7 +300,7 @@ public:
 /// A (possibly paramterized) Arr%ay.
 /// Arr%ays are usually homogenous but they can be *inhomogenous* as well: `«i: N; T#i»`
 /// @see Sigma, Tuple, Pack
-class Arr : public Seq, public Setters<Arr> {
+class Arr : public Seq {
 private:
     Arr(const Def* type, const Def* arity, const Def* body)
         : Seq(Node, type, {arity, body}, 0) {} ///< Constructor for an *immutable* Arr.
@@ -320,16 +308,6 @@ private:
         : Seq(Node, type, 2, 0) {} ///< Constructor for a *mutable* Arr.
 
 public:
-    /// @name Setters
-    /// @see @ref set_ops "Setting Ops"
-    ///@{
-    using Setters<Arr>::set;
-    Arr* set_shape(const Def* shape) { return Def::set(0, shape)->as<Arr>(); }
-    Arr* set_body(const Def* body) { return Def::set(1, body)->as<Arr>(); }
-    Arr* set(const Def* shape, const Def* body) { return set_shape(shape)->set_body(body); }
-    Arr* unset() { return Def::unset()->as<Arr>(); }
-    ///@}
-
     static constexpr auto Node      = mim::Node::Arr;
     static constexpr size_t Num_Ops = 2;
 
@@ -339,7 +317,7 @@ private:
 
 /// A (possibly paramterized) Tuple.
 /// @see Sigma, Tuple, Arr
-class Pack : public Seq, public Setters<Pack> {
+class Pack : public Seq {
 private:
     Pack(const Def* type, const Def* shape, const Def* body)
         : Seq(Node, type, {shape, body}, 0) {} ///< Constructor for an *immutable* Pack.
@@ -347,18 +325,6 @@ private:
         : Seq(Node, type, 2, 0) {} ///< Constructor for a *mutable* Pack.
 
 public:
-    /// @name Setters
-    /// @see @ref set_ops "Setting Ops"
-    ///@{
-    using Setters<Pack>::set;
-    /// @note A Pack carries its own Seq::shape: its type fuses *every* axis down to a non-array element,
-    /// which is more than the Pack itself supplies whenever its body is an aggregate - `‹2; v›` for `v: «3; T»`.
-    Pack* set_shape(const Def* shape) { return Def::set(0, shape)->as<Pack>(); }
-    Pack* set_body(const Def* body) { return Def::set(1, body)->as<Pack>(); }
-    Pack* set(const Def* shape, const Def* body) { return set_shape(shape)->set_body(body); }
-    Pack* unset() { return Def::unset()->as<Pack>(); }
-    ///@}
-
     /// Arity `this#index ← val` unrolls into; `std::nullopt` if the Pack rule in World::insert doesn't fire.
     /// A fused Pack is off limits: its Def::arity is only the front axis, while Pack::body is still the scalar.
     std::optional<nat_t> unrolls(const Def* index, u64 threshold) const;
@@ -371,14 +337,12 @@ private:
 };
 
 /// Extracts from a Sigma or Arr%ay-typed Extract::tuple the element at position Extract::index.
-class Extract : public Def, public Setters<Extract> {
+class Extract : public Def {
 private:
     Extract(const Def* type, const Def* tuple, const Def* index)
         : Def(Node, type, {tuple, index}, 0) {}
 
 public:
-    using Setters<Extract>::set;
-
     /// @name ops
     ///@{
     const Def* tuple() const { return op(0); }
@@ -396,14 +360,12 @@ private:
 /// @attention This is a *functional* Insert.
 ///     The Insert::tuple itself remains untouched.
 ///     The Insert itself is a *new* Tuple / Pack which contains the inserted Insert::value.
-class Insert : public Def, public Setters<Insert> {
+class Insert : public Def {
 private:
     Insert(const Def* tuple, const Def* index, const Def* value)
         : Def(Node, tuple->type(), {tuple, index, value}, 0) {}
 
 public:
-    using Setters<Insert>::set;
-
     /// @name ops
     ///@{
     const Def* tuple() const { return op(0); }
@@ -456,11 +418,9 @@ class Branch : public Select {
 public:
     Branch(const Def*);
 
-    explicit operator bool() const noexcept { return app_; }
-
     const App* app() const { return app_; }
-    const Def* callee() const;
-    const Def* arg() const;
+    const Def* callee() const { return app()->callee(); }
+    const Def* arg() const { return app()->arg(); }
     MIM_PROJ(arg, const)
 
 private:
@@ -482,11 +442,9 @@ class Dispatch : public Switch {
 public:
     Dispatch(const Def*);
 
-    explicit operator bool() const noexcept { return app_; }
-
     const App* app() const { return app_; }
-    const Def* callee() const;
-    const Def* arg() const;
+    const Def* callee() const { return app()->callee(); }
+    const Def* arg() const { return app()->arg(); }
     MIM_PROJ(arg, const)
 
 private:
@@ -495,7 +453,6 @@ private:
 
 /// @name Helpers to work with Tuples/Sigmas/Arrays/Packs
 ///@{
-bool is_unit(const Def*);
 std::string tuple2str(const Def*);
 
 const Def* tuple_of_types(const Def* t);

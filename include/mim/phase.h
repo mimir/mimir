@@ -35,23 +35,18 @@ public:
 
     virtual std::unique_ptr<Phase> recreate(); ///< Creates a new instance; needed by a fixed-point PhaseMan.
     virtual void apply(const App*) {}          ///< Invoked if your Phase has additional args.
-    virtual void apply(Phase&) {}              ///< Dito, but invoked by Phase::recreate.
+    virtual void release() {}                  ///< Frees what only start() needs; PhaseMan invokes it after run().
 
-    /// @name Redirection
-    /// A Phase may resolve to a *different* Phase (or to nothing) after Phase::apply.
-    /// This is used by the `compile.named` stage that resolves a string to another plugin's annex.
-    ///@{
-    virtual bool redirects() const { return false; } ///< If `true`, Phase::create uses take_resolved().
-    virtual std::unique_ptr<Phase> take_resolved() {
-        return {};
-    } ///< The Phase to use instead; `nullptr` means *elide*.
-    ///@}
-
-    static std::unique_ptr<Phase> create(const Flags2Phases& phases, const Def* def);
+    /// Creates the Phase of the stage @p def; `nullptr` means *elide*.
+    static std::unique_ptr<Phase> create(const Def* def);
 
     template<class A, class P>
     static void hook(Flags2Phases& phases) {
-        fe::assert_emplace(phases, Annex::base<A>(), [](World& w) { return std::make_unique<P>(w, Annex::base<A>()); });
+        fe::assert_emplace(phases, Annex::base<A>(), [](World& w, const App* app) {
+            std::unique_ptr<Phase> phase = std::make_unique<P>(w, Annex::base<A>());
+            if (app) phase->apply(app);
+            return phase;
+        });
     }
     ///@}
 
@@ -100,12 +95,10 @@ public:
 private:
     World& world_;
     flags_t annex_ = 0;
-    bool todo_     = false;
 
 protected:
     std::string name_;
-
-    friend class Analysis;
+    bool todo_ = false;
 };
 
 /// Traverses the current World using Rewriter infrastructure while staying in the same world.
@@ -133,11 +126,9 @@ class Analysis : public Phase, public Rewriter {
 public:
     /// @name Construction & Destruction
     ///@{
-    Analysis(World& world, std::string name)
-        : Phase(world, std::move(name))
-        , Rewriter(world) {}
-    Analysis(World& world, flags_t annex)
-        : Phase(world, annex)
+    /// @p id is a Phase::name or a Phase::annex.
+    Analysis(World& world, auto id)
+        : Phase(world, std::move(id))
         , Rewriter(world) {}
 
     /// Clears the rewriter map and resets Phase::todo() for the next fixed-point iteration.
@@ -189,10 +180,7 @@ public:
     }
 
     /// @returns whether @p def is pinned to ⊤ (`def ↦ def`).
-    bool is_top(const Def* def) const {
-        auto i = lattice_.find(def);
-        return i != lattice_.end() && i->second == def;
-    }
+    bool is_top(const Def* def) const { return fe::lookup(lattice_, def) == def; }
     ///@}
 
 protected:
@@ -208,7 +196,7 @@ protected:
     /// since a non-monotone lattice's consumers may well distinguish ⊥ from ⊤.
     /// Every change also touch()es curr_mut() - the seed set of the next sparse round.
     /// @returns `true` iff this changed the entry - i.e. iff it invalidate()d.
-    bool lattice_force(const Def* concr, const Def* abstr);
+    bool lattice_force(const Def* concr, const Def* abstr) { return write(concr, abstr, true); }
 
     /// **Non-monotone** removal of @p concr from lattice(), so no later sparse round replays it.
     /// Like lattice_force, a removal invalidate()s and touch()es curr_mut().
@@ -232,11 +220,13 @@ protected:
     /// Freshly inserting ⊤ (`concr ↦ concr`) stays silent, as it is indistinguishable from *absent* for consumers.
     /// Every change also touch()es curr_mut() - the seed set of the next sparse round.
     /// @returns `true` iff this changed observable information - i.e. iff it invalidate()d.
-    bool lattice(const Def* concr, const Def* abstr);
+    bool lattice(const Def* concr, const Def* abstr) { return write(concr, abstr, false); }
 
     /// Monotonically forces @p def to ⊤ (keep as is).
     /// @returns `true` iff this changed observable information - i.e. iff it invalidate()d.
     bool pin(const Def* def) { return lattice(def, def); }
+    /// pin()s all tvars of @p lam and returns them.
+    DefVec pin_tvars(Lam* lam);
 
     /// Additionally schedules @p mut for the next sparse round.
     /// Use this when a lattice change must re-visit *other* mutables than curr_mut() -
@@ -291,7 +281,7 @@ protected:
 
     /// @name Known Calls
     ///@{
-    /// known_edge() of @p app if its abstract callee is a rewritable Lam, `nullptr` otherwise.
+    /// known_edge() of @p app if its abstract callee is a rewritable Lam; rewrites @p app as usual otherwise.
     const Def* rewrite_known(const App* app);
     /// The known call @p site of @p lam with @p abstr_targs (one per tvar): join_args() them and return the call.
     /// A dependent signature pins all vars to ⊤ instead.
@@ -324,12 +314,13 @@ protected:
     ///@}
 
 private:
+    bool write(const Def* concr, const Def* abstr, bool force);
     void find_unknowns(DefSet& visited, const Def* def);
 
     /// The next def on @p def's chain, or @p def itself if it ends it (⊥ or ⊤).
     const Def* follow(const Def* def) const {
-        auto i = lattice_.find(def);
-        return i == lattice_.end() ? def : i->second;
+        auto next = fe::lookup(lattice_, def);
+        return next ? next : def;
     }
 
     bool is_cyclic(const Def* def) const;
@@ -339,11 +330,10 @@ private:
 
     Def2Def lattice_;
     LamSet unknowns_;
-    std::deque<Def*> worklist_;
+    fe::VectorQueue<Def*> worklist_;
     MutSet dirty_;               ///< Muts whose drain changed the lattice this round; seeds the next sparse round.
     size_t version_     = 0;     ///< @see version()
     bool nonlocal_      = false; ///< The lattice changed outside of any mut; the next round must be a full one.
-    bool curr_sparse_   = false; ///< Is the current round sparse?
     bool dense_         = false; ///< @see make_dense()
     size_t num_drained_ = 0;     ///< muts drained this round; flushed into the fe::Profiler
 };
@@ -365,17 +355,15 @@ class RWPhase : public Phase, public Rewriter {
 public:
     /// @name Construction
     ///@{
-    RWPhase(World& world, std::string name, Analysis* analysis = nullptr)
-        : RWPhase(world, std::move(name), analysis, world.inherit()) {}
-    RWPhase(World& world, flags_t annex, Analysis* analysis = nullptr)
-        : RWPhase(world, annex, analysis, world.inherit()) {}
+    /// @p id is a Phase::name or a Phase::annex.
+    RWPhase(World& world, auto id, Analysis* analysis = nullptr)
+        : RWPhase(world, std::move(id), analysis, world.inherit()) {}
+
+    void release() final { new_world_.reset(); } ///< After start(), this is the World as it was before.
     ///@}
 
     /// @name Analysis
     ///@{
-    Analysis* analysis() { return analysis_; }
-    const Analysis* analysis() const { return analysis_; }
-
     /// Returns the abstract value computed by the associated Analysis for the given old-world Def, or `nullptr` if no
     /// value is available.
     const Def* lattice(const Def* old_def) const { return analysis_ ? analysis_->lattice(old_def) : nullptr; }
@@ -390,7 +378,7 @@ public:
 
     /// Runs the optional pre-analysis on old_world(), typically to a fixed point, before rewriting begins.
     ///
-    /// If analysis() is set, this is the natural place to iterate until Phase::todo() becomes `false`.
+    /// If there is an Analysis, this is the natural place to iterate until Phase::todo() becomes `false`.
     /// If no Analysis is needed, simply return `false`.
     virtual bool analyze();
     ///@}
@@ -407,13 +395,11 @@ public:
     /// Does one of the @p defs?
     static bool mentions(std::ranges::range auto&& defs, auto pred) {
         auto queue = fe::BFSWorklist<DefSet>();
-        for (auto def : defs)
-            queue.push(def);
+        queue.push(defs);
         while (!queue.empty()) {
             auto d = queue.pop();
             if (pred(d)) return true;
-            for (auto dep : d->deps())
-                queue.push(dep);
+            queue.push(d->deps());
         }
         return false;
     }
@@ -440,8 +426,7 @@ protected:
     ///@{
     const Def* rewrite_imm_App(const App*) override;
     const Def* rewrite_imm_Tuple(const Tuple*) override;
-    const Def* rewrite_stub(Def*, Def*) override;
-    using Rewriter::rewrite_stub;
+    const Def* rewrite_stub(Def*, Def*, fe::View<size_t> new2old = {}) override;
     /// The rewritten filter and body of @p old_lam for its stub @p new_lam, before the body is coerce()d.
     /// A stub of another signature is set with `new_lam->set(rewrite_filter_body(old_lam, new_lam))`.
     virtual std::array<const Def*, 2> rewrite_filter_body(Lam* old_lam, Lam* /*new_lam*/) {
@@ -470,13 +455,8 @@ protected:
     virtual void finalize() {}
 
 private:
-    RWPhase(World& world, std::string name, Analysis* analysis, std::unique_ptr<World>&& new_world)
-        : Phase(world, std::move(name))
-        , Rewriter(*new_world)
-        , analysis_(analysis)
-        , new_world_(std::move(new_world)) {}
-    RWPhase(World& world, flags_t annex, Analysis* analysis, std::unique_ptr<World>&& new_world)
-        : Phase(world, annex)
+    RWPhase(World& world, auto id, Analysis* analysis, std::unique_ptr<World>&& new_world)
+        : Phase(world, std::move(id))
         , Rewriter(*new_world)
         , analysis_(analysis)
         , new_world_(std::move(new_world)) {}
@@ -547,16 +527,15 @@ public:
     PhaseMan(World& world, flags_t annex)
         : Phase(world, annex) {}
 
+    std::unique_ptr<Phase> recreate() final;
     void apply(bool, Phases&&);
     void apply(const App*) final;
-    void apply(Phase&) final;
     ///@}
 
     /// @name Getters
     ///@{
     bool fixed_point() const { return fixed_point_; }
     auto& phases() { return phases_; }
-    const auto& phases() const { return phases_; }
     ///@}
 
 private:
@@ -573,18 +552,14 @@ private:
 template<class M = Def>
 class ClosedMutPhase : public Phase {
 public:
-    ClosedMutPhase(World& world, std::string name, bool elide_empty)
-        : Phase(world, std::move(name))
+    /// @p id is a Phase::name or a Phase::annex.
+    ClosedMutPhase(World& world, auto id, bool elide_empty)
+        : Phase(world, std::move(id))
         , elide_empty_(elide_empty) {}
-    ClosedMutPhase(World& world, flags_t annex, bool elide_empty)
-        : Phase(world, annex)
-        , elide_empty_(elide_empty) {}
-
-    bool elide_empty() const { return elide_empty_; }
 
 protected:
     void start() override {
-        world().template for_each<M>(elide_empty(), [this](M* mut) { root_ = mut, visit(mut); });
+        world().template for_each<M>(elide_empty_, [this](M* mut) { root_ = mut, visit(mut); });
     }
     virtual void visit(M*) = 0;
     M* root() const { return root_; }
@@ -599,22 +574,12 @@ private:
 template<Nest::Place P, class M = Def>
 class NestPhase : public ClosedMutPhase<M> {
 public:
-    NestPhase(World& world, std::string name, bool elide_empty)
-        : ClosedMutPhase<M>(world, std::move(name), elide_empty) {}
-    NestPhase(World& world, flags_t annex, bool elide_empty)
-        : ClosedMutPhase<M>(world, annex, elide_empty) {}
+    using ClosedMutPhase<M>::ClosedMutPhase;
 
-    const Nest& nest() const { return *nest_; }
     virtual void visit(const Nest&) = 0;
 
 private:
-    void visit(M* mut) final {
-        Nest nest(mut, P);
-        nest_ = &nest;
-        visit(nest);
-    }
-
-    const Nest* nest_;
+    void visit(M* mut) final { visit(Nest(mut, P)); }
 };
 
 } // namespace mim

@@ -14,10 +14,7 @@ namespace mim {
 /// dropped components are re-inserted as their sole inhabitants, and Cn%s are η-wrapped.
 class SingleErasure : public RWPhase {
 public:
-    SingleErasure(World& world, std::string name)
-        : RWPhase(world, std::move(name)) {}
-    SingleErasure(World& world, flags_t annex)
-        : RWPhase(world, annex) {}
+    using RWPhase::RWPhase;
 
 private:
     /// @name Erasure

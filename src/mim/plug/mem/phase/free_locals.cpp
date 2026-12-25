@@ -47,7 +47,7 @@ const DefSet& FreeLocals::mentions(const Nest::Node* node) {
         if (auto i = escape_.chains().find(lam); i != escape_.chains().end())
             for (auto [alloc, _] : i->second.last)
                 res.emplace(alloc);
-    for (auto child : node->children().nodes()) {
+    for (auto child : node->children()) {
         const auto& sub = mentions(child);
         res.insert(sub.begin(), sub.end());
     }
@@ -59,18 +59,18 @@ const DefSet& FreeLocals::reach(const Nest::Node* node) {
 
     auto res  = DefSet();
     auto todo = fe::BFSWorklist<GIDSet<const Nest::Node*>>();
-    todo.push(node->sibl_deps().nodes());
+    todo.push(node->sibl_deps());
     while (!todo.empty()) {
         auto s          = todo.pop();
         const auto& sub = mentions_.at(s);
         res.insert(sub.begin(), sub.end());
-        todo.push(s->sibl_deps().nodes());
+        todo.push(s->sibl_deps());
     }
     return reach_[node] = std::move(res);
 }
 
 void FreeLocals::place(const Nest::Node* home, const Nest::Node* node, const Def* alloc) {
-    for (auto child : node->children().nodes())
+    for (auto child : node->children())
         place(home, child, alloc);
 
     auto lam = node->mut()->isa_mut<Lam>();

@@ -1,3 +1,5 @@
+#include <cmath>
+
 #include "mim/plug/math/math.h"
 
 namespace mim::plug::math {
@@ -195,7 +197,7 @@ std::optional<u64> fold_binary_lit(u64 a, u64 b) {
         else if constexpr (id == arith::sub) return fe::bitcast_resize<u64>(static_cast<T>(x - y));
         else if constexpr (id == arith::mul) return fe::bitcast_resize<u64>(static_cast<T>(x * y));
         else if constexpr (id == arith::div) return fe::bitcast_resize<u64>(static_cast<T>(x / y));
-        else if constexpr (id == arith::rem) return fe::bitcast_resize<u64>(static_cast<T>(rem(x, y)));
+        else if constexpr (id == arith::rem) return fe::bitcast_resize<u64>(static_cast<T>(std::fmod(x, y)));
         else static_assert(false, "missing sub tag");
         // clang-format on
     } else if constexpr (std::is_same_v<Id, math::extrema>) {

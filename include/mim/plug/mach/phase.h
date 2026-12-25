@@ -17,7 +17,7 @@ namespace mim::plug::mach {
 /// Registers the Phase @p P for the annex @p A, constructed with the Target of the one loaded backend.
 template<class A, class P>
 void hook(Flags2Phases& phases) {
-    fe::assert_emplace(phases, Annex::base<A>(), [](World& world) {
+    fe::assert_emplace(phases, Annex::base<A>(), [](World& world, const App*) {
         return std::make_unique<P>(world, Annex::base<A>(), Target::of(world.driver()));
     });
 }

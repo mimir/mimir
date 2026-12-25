@@ -40,9 +40,7 @@ Lam* Lam::forwardee() const {
 
 Lam* Lam::set_filter(Filter filter) { return Def::set(0, world().filter(filter))->as<Lam>(); }
 Lam* Lam::set(Filter filter, const Def* body) { return Def::set({world().filter(filter), body})->as<Lam>(); }
-Lam* Lam::app(Filter f, const Def* callee, const Def* arg) {
-    return Def::set({world().filter(f), world().app(callee, arg)})->as<Lam>();
-}
+Lam* Lam::app(Filter f, const Def* callee, const Def* arg) { return set(f, world().app(callee, arg)); }
 Lam* Lam::app(Filter filter, const Def* callee, Defs args) { return app(filter, callee, world().tuple(args)); }
 
 Lam* Lam::branch(Filter filter, const Def* cond, const Def* t, const Def* f, const Def* arg) {

@@ -22,31 +22,18 @@ Phase::Phase(World& world, flags_t annex)
 
 fe::View<std::string> Phase::args() { return driver().args(Annex::demangle(Annex::flags2plugin(annex_))); }
 
-std::unique_ptr<Phase> Phase::create(const Flags2Phases& phases, const Def* def) {
+std::unique_ptr<Phase> Phase::create(const Def* def) {
     auto& world = def->world();
-    auto p_def  = App::uncurry_callee(def);
-    world.log().d("apply phase {}", p_def);
+    auto callee = App::uncurry_callee(def);
+    world.log().d("apply phase {}", callee);
 
-    if (auto axm = p_def->isa<Axm>())
-        if (auto i = phases.find(axm->flags()); i != phases.end()) {
-            auto phase = i->second(world);
-            if (phase) {
-                phase->apply(def->isa<App>());
-                if (phase->redirects()) return phase->take_resolved();
-            }
-            return phase;
-        } else
-            fe::throwf("no phase registered for stage `{}`; is its plugin loaded?", axm->sym());
-    else
-        fe::throwf("unsupported callee for a phase: `{}`", p_def);
+    auto axm = callee->isa<Axm>();
+    if (!axm) fe::throwf("unsupported callee for a phase: `{}`", callee);
+    if (auto ctor = world.driver().phase(axm->flags())) return (*ctor)(world, def->isa<App>());
+    fe::throwf("no phase registered for stage `{}`; is its plugin loaded?", axm->sym());
 }
 
-std::unique_ptr<Phase> Phase::recreate() {
-    auto ctor = driver().phase(annex());
-    auto ptr  = (*ctor)(world());
-    ptr->apply(*this);
-    return ptr;
-}
+std::unique_ptr<Phase> Phase::recreate() { return (*driver().phase(annex()))(world(), nullptr); }
 
 void Phase::run() {
     auto profiling = driver().flags().profile != Flags::Profile::None;
@@ -66,23 +53,22 @@ void Phase::profile_count(std::string_view key, uint64_t n) {
  */
 
 void Analysis::reset() {
-    scopes_.clear();
-    worklist_.clear();
-    push();
-    todo_ = false;
+    Rewriter::reset();
+    worklist_ = {};
+    todo_     = false;
 }
 
 void Analysis::start() {
     auto _ = world().lenient();
 
-    curr_sparse_ = !dense_ && !nonlocal_ && !dirty_.empty();
-    nonlocal_    = false;
-    auto seeds   = fe::Vector<Def*>(dirty_.begin(), dirty_.end());
+    auto sparse = !dense_ && !nonlocal_ && !dirty_.empty();
+    auto seeds  = fe::Vector<Def*>(dirty_.begin(), dirty_.end());
+    nonlocal_   = false;
     dirty_.clear();
 
     prepare();
 
-    if (curr_sparse_) {
+    if (sparse) {
         log().v("sparse round: re-drain {} dirty muts", seeds.size());
         std::ranges::sort(seeds, GIDLt<Def*>()); // MutSet iteration order is nondeterministic
 
@@ -105,12 +91,12 @@ void Analysis::start() {
         finalize();
     }
 
-    profile_count(curr_sparse_ ? "rounds.sparse" : "rounds.full");
+    profile_count(sparse ? "rounds.sparse" : "rounds.full");
     profile_count("muts.drained", std::exchange(num_drained_, size_t(0)));
 
     // A quiet sparse round only certifies the muts it visited:
     // force one full round; the fixed point counts only if that one stays quiet, too.
-    if (curr_sparse_ && !todo()) invalidate();
+    if (sparse && !todo()) invalidate();
 }
 
 void Analysis::rewrite_external(Def* mut) { rewrite(mut); }
@@ -120,37 +106,28 @@ const Def* Analysis::lookup(const Def* def) {
     return world().annexes().opaque(def) ? def : nullptr;
 }
 
-/// find_unknowns() skips ground Def%s, so a sentinel must come from Analysis::proxy().
-static bool is_tracked(const Def* abstr) {
-    auto proxy = abstr->isa<Proxy>();
-    return !proxy || proxy->tracks_vars();
-}
-
-bool Analysis::lattice_force(const Def* concr, const Def* abstr) {
-    assert(is_tracked(abstr) && "create sentinels with Analysis::proxy()");
+bool Analysis::write(const Def* concr, const Def* abstr, bool force) {
+    // find_unknowns() skips ground Def%s, so a sentinel must come from Analysis::proxy().
+    [[maybe_unused]] auto proxy = abstr->isa<Proxy>();
+    assert((!proxy || proxy->tracks_vars()) && "create sentinels with Analysis::proxy()");
     if (is_singleton(concr)) return false;
     map(concr, abstr);
 
     if (auto [i, ins] = lattice_.emplace(concr, abstr); !ins) {
+        assert((force || i->second != concr || abstr == concr) && "monotonicity violation: must not descend from ⊤");
         if (i->second == abstr) return false;
         i->second = abstr;
-    }
-    return touch(), true;
-}
-
-bool Analysis::lattice(const Def* concr, const Def* abstr) {
-    assert(is_tracked(abstr) && "create sentinels with Analysis::proxy()");
-    if (is_singleton(concr)) return false;
-    map(concr, abstr);
-
-    if (auto [i, ins] = lattice_.emplace(concr, abstr); !ins) {
-        assert((i->second != concr || abstr == concr) && "monotonicity violation: must not descend from ⊤");
-        if (i->second == abstr) return false;
-        i->second = abstr;
-    } else if (concr == abstr) {
+    } else if (!force && concr == abstr) {
         return false;
     }
     return touch(), true;
+}
+
+DefVec Analysis::pin_tvars(Lam* lam) {
+    auto vars = lam->tvars();
+    for (auto var : vars)
+        pin(var);
+    return vars;
 }
 
 bool Analysis::is_cyclic(const Def* def) const {
@@ -163,15 +140,14 @@ const Def* Analysis::rewrite_known(const App* app) {
     auto abstr_arg    = rewrite(app->arg());
     auto abstr_callee = rewrite(app->callee());
     if (auto lam = Lam::isa_rewritable(abstr_callee)) return known_edge(app, lam, abstr_arg->projs(lam->num_tvars()));
-    return nullptr;
+    return Rewriter::rewrite_imm_App(app);
 }
 
 const Def* Analysis::known_edge(const App* site, Lam* lam, DefVec abstr_targs) {
     assert(abstr_targs.size() == lam->num_tvars() && "one abstract arg per tvar");
     if (lam->is_dependent()) {
         log().d("dependent signature; keeping all vars: {}", lam);
-        for (auto var : lam->tvars())
-            pin(var);
+        pin_tvars(lam);
     } else {
         auto abstr_vars = join_args(site, lam, abstr_targs);
         assert(abstr_vars.size() == lam->num_tvars() && abstr_targs.size() == lam->num_tvars());
@@ -180,12 +156,7 @@ const Def* Analysis::known_edge(const App* site, Lam* lam, DefVec abstr_targs) {
     return abstract_app(lam, world().tuple(abstr_targs));
 }
 
-DefVec Analysis::join_args(const App*, Lam* lam, DefVec&) {
-    auto vars = lam->tvars();
-    for (auto var : vars)
-        pin(var);
-    return vars;
-}
+DefVec Analysis::join_args(const App*, Lam* lam, DefVec&) { return pin_tvars(lam); }
 
 const Def* Analysis::abstract_app(const Def* callee, const Def* arg) {
     // Only an Axm keeps the checked, normalizing World::app: its normalizer is what folds a propagated
@@ -235,19 +206,18 @@ std::pair<Lam*, DefVec> Analysis::known_call(const App* app) {
 void Analysis::unknown(Lam* lam) {
     unknowns_.emplace(lam);
     pin(lam->var()); // known_edge's whole-var tuple would otherwise resurface an earlier round's value via repr()
-    for (auto var : lam->tvars())
-        pin(var);
+    pin_tvars(lam);
 }
 
 const Def* Analysis::rewrite(const Def* def) {
+    if (def->is_ground()) return def; // would rebuild to itself
     if (def->isa_mut()) return Rewriter::rewrite(def);
     return repr(Rewriter::rewrite(def));
 }
 
 const Def* Analysis::rewrite_mut(Def* mut) {
-    if (lookup(mut)) return mut; // already scheduled this round
     map(mut, mut);
-    worklist_.emplace_back(mut);
+    worklist_.push(mut);
     [[maybe_unused]] auto res = Rewriter::rewrite_mut(mut);
     assert(res == mut && "an Analysis observes a mutable but never rebuilds it");
     return mut;
@@ -255,8 +225,7 @@ const Def* Analysis::rewrite_mut(Def* mut) {
 
 void Analysis::drain() {
     while (!worklist_.empty()) {
-        auto mut = worklist_.front();
-        worklist_.pop_front();
+        auto mut = fe::pop(worklist_);
         ++num_drained_;
 
         auto _ = enter(mut);
@@ -348,10 +317,10 @@ const Def* RWPhase::rewrite_imm_Tuple(const Tuple* tuple) {
     return new_world().tuple(type, ops);
 }
 
-const Def* RWPhase::rewrite_stub(Def* old_mut, Def* new_mut) {
+const Def* RWPhase::rewrite_stub(Def* old_mut, Def* new_mut, fe::View<size_t> new2old) {
     auto old_lam = old_mut->isa<Lam>();
     auto new_lam = new_mut->isa<Lam>();
-    if (!old_lam || !new_lam || !old_lam->is_set()) return Rewriter::rewrite_stub(old_mut, new_mut);
+    if (!old_lam || !new_lam || !old_lam->is_set()) return Rewriter::rewrite_stub(old_mut, new_mut, new2old);
 
     map(old_mut, new_mut);
     auto _  = enter(old_mut);
@@ -423,6 +392,15 @@ const Def* RWPhase::eta_coerce(const Def* type, const Def* val) {
  * PhaseMan
  */
 
+std::unique_ptr<Phase> PhaseMan::recreate() {
+    auto man        = std::make_unique<PhaseMan>(world(), annex());
+    auto new_phases = Phases();
+    for (auto& old_phase : phases())
+        new_phases.emplace_back(old_phase->recreate());
+    man->apply(fixed_point(), std::move(new_phases));
+    return man;
+}
+
 void PhaseMan::apply(bool fp, Phases&& phases) {
     fixed_point_ = fp;
     phases_      = std::move(phases);
@@ -434,17 +412,9 @@ void PhaseMan::apply(const App* app) {
 
     auto phases = Phases();
     for (auto arg : args->projs())
-        if (auto phase = create(driver().phases(), arg)) phases.emplace_back(std::move(phase));
+        if (auto phase = create(arg)) phases.emplace_back(std::move(phase));
 
     apply(Lit::as<bool>(fp), std::move(phases));
-}
-
-void PhaseMan::apply(Phase& phase) {
-    auto& man = static_cast<PhaseMan&>(phase);
-    Phases new_phases;
-    for (auto& old_phase : man.phases())
-        new_phases.emplace_back(old_phase->recreate());
-    apply(man.fixed_point(), std::move(new_phases));
 }
 
 void PhaseMan::start() {
@@ -473,6 +443,7 @@ void PhaseMan::start() {
             if (ran.test(i)) phase = phase->recreate(); // re-runs need a fresh instance
 
             phase->run();
+            phase->release();
             ran.set(i);
             stale.clear(i);
 

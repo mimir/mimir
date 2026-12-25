@@ -99,18 +99,10 @@ Branch::Branch(const Def* def)
     if (extract()) app_ = def->as<App>();
 }
 
-const Def* Branch::callee() const { return app()->callee(); }
-const Def* Branch::arg() const { return app()->arg(); }
-
 Dispatch::Dispatch(const Def* def)
     : Switch(App::callee_of(def)) {
     if (extract()) app_ = def->as<App>();
 }
-
-const Def* Dispatch::callee() const { return app()->callee(); }
-const Def* Dispatch::arg() const { return app()->arg(); }
-
-bool is_unit(const Def* def) { return def->type() == def->world().sigma(); }
 
 std::string tuple2str(const Def* def) {
     auto& w  = def->world();
