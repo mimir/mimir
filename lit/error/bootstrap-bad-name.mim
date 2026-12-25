@@ -1,7 +1,7 @@
 // RUN: rm -f %t.h
-// RUN: not %mim %s --bootstrap --output-h %t.h 2>&1 | %FileCheck %s
-// RUN: not test -e %t.h
-// RUN: not %mim %s --bootstrap --output-py - 2>&1 | %FileCheck %s
+// RUN: (! %mim %s --bootstrap --output-h %t.h 2>&1) | %FileCheck %s
+// RUN: (! test -e %t.h)
+// RUN: (! %mim %s --bootstrap --output-py - 2>&1) | %FileCheck %s
 
 let x = 0;
 
