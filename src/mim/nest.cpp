@@ -12,22 +12,19 @@ Nest::Nest(Def* r, Place place)
     : world_(r->world())
     , place_(place)
     , root_(make_node(r)) {
-    analyze(populate(false));
-}
-
-Nest::Nest(World& world, fe::View<Def*> muts, bool transitive, Place place)
-    : world_(world)
-    , place_(place)
-    , root_(make_node(nullptr)) {
-    for (auto mut : muts)
-        make_node(mut, root_);
-    analyze(populate(transitive));
+    analyze(populate());
 }
 
 Nest::Nest(World& world, Place place)
-    : Nest(world, world.externals().mutate(), true, place) {}
+    : world_(world)
+    , place_(place)
+    , root_(make_node(nullptr)) {
+    for (auto mut : world.externals().muts())
+        make_node(mut, root_);
+    analyze(populate());
+}
 
-Nest::Users Nest::populate(bool transitive) {
+Nest::Users Nest::populate() {
     std::queue<Node*> queue;
     auto entries = fe::Vector<Node*>();
 
@@ -45,7 +42,7 @@ Nest::Users Nest::populate(bool transitive) {
             for (auto local_mut : op->local_muts()) {
                 if (node(local_mut)) continue;
                 if (!contains(local_mut)) {
-                    if (transitive && local_mut->is_closed()) queue.push(make_node(local_mut, root_));
+                    if (!root()->mut() && local_mut->is_closed()) queue.push(make_node(local_mut, root_));
                     continue;
                 }
 

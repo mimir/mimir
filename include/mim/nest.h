@@ -107,9 +107,7 @@ public:
     /// @name Constructors
     ///@{
     Nest(Def* root, Place);
-    /// *Virtual root* with @p muts as children; @p transitive also adds the closed mutables they reach.
-    Nest(World&, fe::View<Def*> muts, bool transitive, Place);
-    Nest(World&, Place); ///< *Virtual root* with all World::externals as children.
+    Nest(World&, Place); ///< *Virtual root* with all closed mutables that the World::externals reach as children.
     Nest(const Nest&)     = delete;
     Nest(Nest&&)          = delete;
     Nest& operator=(Nest) = delete;
@@ -158,7 +156,7 @@ private:
     using Users = GIDMap<Node*, fe::Vector<Node*>>;
 
     void analyze(const Users&);
-    Users populate(bool transitive);
+    Users populate();
     Users sink(fe::View<Node*> entries);
     void post_order(Node*, GIDSet<Node*>& done, fe::Vector<Node*>& post, Users&);
     void pre_order(const Node*, fe::Vector<const Node*>&) const;
