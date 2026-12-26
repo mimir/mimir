@@ -215,15 +215,15 @@ extern con call_c_ret_stored_block (m: mem.M 0, argc: I32, return: Cn [mem.M 0, 
     let (m, slot) = mem.alloc (Cn [mem.M 0], 0) m;
     con loop (m: mem.M 0, i: I32) =
         con exit (m: mem.M 0) =
-            let (m, first) = mem.load (m, slot);
+            let (m, first) = mem.load m slot;
             first m;
         con body (m: mem.M 0) =
-            let (m, last) = mem.load (m, slot);
+            let (m, last) = mem.load m slot;
             con resume (m: mem.M 0) = record (m, i, last);
             con next (m: mem.M 0) = loop (m, i + 1I32);
-            record (mem.store (m, slot, resume), i, next);
+            record (mem.store m (slot, resume), i, next);
         (exit, body)#(i < argc + 1I32) m;
-    loop (mem.store (m, slot, chain_end), 1I32);
+    loop (mem.store m (slot, chain_end), 1I32);
 
 // A closure is the return continuation of a closure call, which stays a raw `Cn` in the closure's argument type.
 // OUT: call_closure_ret_closure 8 24

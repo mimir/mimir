@@ -16,8 +16,8 @@ extern con use_two (m: mem.M 0, a b: Nat, f: Two (a, b), x: mem.Ptr0 «a; I32»,
 
 extern con run (m: mem.M 0, n: Nat, arr: mem.Ptr0 «n; I32», i: Idx n, return: R) =
     con sum (m: mem.M 0, x y: mem.Ptr0 «n; I32», k: R) =
-        let (m, v) = mem.load (m, mem.lea (x, i));
-        let (m, w) = mem.load (m, mem.lea (y, i));
+        let (m, v) = mem.load m (mem.lea (x, i));
+        let (m, w) = mem.load m (mem.lea (y, i));
         k (m, v + w);
     use_two (m, n, n, sum, arr, arr, return);
 

@@ -13,11 +13,11 @@ plugin clos;
 
 extern con store_fill (m: mem.M 0, x: I32, out: mem.Ptr0 (Cn [mem.M 0, k: Nat, Cn [mem.M 0, «k; I32»]]), return: Cn [mem.M 0]) =
     con fill (m: mem.M 0, k: Nat, cont: Cn [mem.M 0, «k; I32»]) = cont (m, ‹k; x›);
-    return (mem.store (m, out, fill));
+    return (mem.store m (out, fill));
 
 // CHECK-DAG: con {{[^ ]+}} ([[N:_[0-9]+]]: Nat, {{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, [[K:k_[0-9]+]]: Nat, {{[^:]*}}: Cn [core.M 0, «[[K]]; Idx [[N]]»])
 // CHECK-DAG: extern con store_fill_idx ({{.*}}, out{{[_0-9]*}}: core.Ptr ([Cn [[[M:_[0-9]+]]: Nat, core.Ptr (I8, 0), core.M 0, [[J:_[0-9]+]]: Nat, Cn [core.M 0, «[[J]]; Idx [[M]]»]], core.Ptr (I8, 0)], 0),
 
 extern con store_fill_idx (m: mem.M 0, n: Nat, i: Idx n, out: mem.Ptr0 (Cn [mem.M 0, k: Nat, Cn [mem.M 0, «k; Idx n»]]), return: Cn [mem.M 0]) =
     con fill (m: mem.M 0, k: Nat, cont: Cn [mem.M 0, «k; Idx n»]) = cont (m, ‹k; i›);
-    return (mem.store (m, out, fill));
+    return (mem.store m (out, fill));

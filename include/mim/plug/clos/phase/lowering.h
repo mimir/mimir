@@ -129,14 +129,6 @@ private:
             collect_packings(op, done, packings);
     }
 
-    // same traversal as mem::mem_def
-    const Def* replace_mem(const Def* def, const Def* from, const Def* to) {
-        if (def == from) return to;
-        auto n = def->num_projs();
-        if (n <= 1 || def->isa<Arr>() || def->type()->isa<Arr>()) return def;
-        return new_world().tuple(DefVec{n, [&](size_t i) { return replace_mem(def->proj(n, i), from, to); }});
-    }
-
     /// Is @p type a lowered closure type `[Cn [..., Ptr0 I8, ...], Ptr0 I8]`?
     bool isa_lowered_closure_type(const Def* type) {
         auto sigma = type->isa<Sigma>();
