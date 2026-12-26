@@ -1,6 +1,7 @@
 add_mim_plugin(mach
     GROUP backends
     SOURCES
+        cfg.cpp
         close.cpp
         color.cpp
         constrain.cpp

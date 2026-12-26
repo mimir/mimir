@@ -31,9 +31,9 @@ constexpr uint32_t Max_Depth = 4;
 // How often Colorer::solve tries before it gives up.
 constexpr size_t Max_Rounds = 16;
 
-Rep frequency(const Liveness::Block& block) {
+Rep frequency(const CFG::Block& block) {
     Rep res = 1;
-    for (uint32_t d = std::min(block.node->loop_depth(), Max_Depth); d != 0; --d)
+    for (uint32_t d = std::min(block.loop_depth(), Max_Depth); d != 0; --d)
         res *= Loop_Weight;
     return res;
 }
@@ -160,14 +160,12 @@ private:
         if (auto i = fe::lookup(ids_, a))
             if (auto j = fe::lookup(ids_, b)) graph_.add_edge_costs(*i, *j, m);
     }
-    void jump(Lam* target, const Def* arg, Rep freq) {
-        auto n = target->num_vars();
-        for (size_t k = 0; k != n; ++k) {
-            auto x = target->var(n, k);
+    void jump(const CFG::Block& block, Rep freq) {
+        for (auto [x, a] : block.passes()) {
             if (!ids_.contains(target_.strip(x))) continue;
             auto c      = copy(x, freq);
             auto [m, _] = moves_.try_emplace(c, n_, n_, [c](size_t i, size_t j) { return i == j ? pbqp::Cost(0) : c; });
-            link(arg->proj(n, k), x, m->second);
+            link(a, x, m->second);
         }
     }
 
@@ -261,20 +259,20 @@ void Colorer::sizes() {
 void Colorer::copies() {
     if (!known_) prefer(arg_locs(target_, live_.fun()->var(), nullptr), 1);
 
-    for (const auto& block : live_.blocks()) {
+    for (const auto& block : live_.cfg().blocks()) {
         auto arg  = block.term()->arg();
         auto freq = frequency(block);
-        if (returns(live_, block)) {
+        if (block.end == CFG::Return) {
             // Emitter rejects a return beyond the C ABI's registers, which this version cannot tell.
             if (!own_results_) prefer(ret_locs(target_, arg, nullptr), freq);
-        } else if (auto to = jump_target(live_, block)) {
+        } else if (block.end == CFG::Jump) {
             // An edge runs at most as often as either end.
-            jump(to->lam, arg, std::min(freq, frequency(*to)));
-        } else if (auto f = callee(live_, block)) {
+            jump(block, std::min(freq, frequency(*block.target)));
+        } else if (auto f = block.callee) {
             auto conv = fe::lookup(convs_, f);
             prefer(arg_locs(target_, arg, conv), freq);
-            if (auto k = call_cont(live_, block)) {
-                for (auto v : k->live_in)
+            if (auto k = block.cont) {
+                for (auto v : live_[k].live_in)
                     charge(v, pbqp::Cost::inf(),
                            [&](size_t r) { return clobbered(target_, conv, cls_, r, target_.value_bits(v)); });
                 prefer(ret_locs(target_, k->lam->var(), conv), freq);
@@ -362,7 +360,7 @@ void Colorer::dot(fe::View<pbqp::OptionId> choices) const {
         const auto& block = live_.blocks()[b];
         // Invisible edges put a value below those defined before it, which are in this block or those it is nested in.
         auto& prev = last[b];
-        if (block.parent != Liveness::npos) prev = last[block.parent];
+        if (auto parent = block.cfg->parent) prev = last[parent->index];
         auto row = [&](Defs defs, std::string_view op) {
             for (auto v : defs)
                 if (auto id = fe::lookup(ids_, v)) {
@@ -373,7 +371,7 @@ void Colorer::dot(fe::View<pbqp::OptionId> choices) const {
         };
 
         auto label = dot::html(block.lam->unique_name());
-        if (auto freq = frequency(block); freq != 1) label += std::format(" · weight {}", freq);
+        if (auto freq = frequency(*block.cfg); freq != 1) label += std::format(" · weight {}", freq);
         std::println(os, "{}subgraph cluster_{} {{", tab, b);
         ++tab;
         std::println(os, "{}labeljust=l;{}", tab, style_.cluster(label, style_.dim()));
@@ -521,10 +519,10 @@ void Checker::run() {
                 if (a.second == b.second)
                     fail(block.lam, std::format("`{}` and `{}` interfere but share a register", a.first, b.first));
             });
-        if (auto k = call_cont(live_, block))
-            for (auto v : k->live_in)
+        if (auto k = block.cfg->cont)
+            for (auto v : live_[k].live_in)
                 if (auto r = reg(v);
-                    r && clobbered(target_, callee_conv(convs_, block), cls_, *r, target_.value_bits(v)))
+                    r && clobbered(target_, callee_conv(convs_, *block.cfg), cls_, *r, target_.value_bits(v)))
                     fail(block.lam, std::format("`{}` lives across a call in a clobbered register", v));
     }
 }
@@ -543,8 +541,8 @@ void Checker::flags() {
             if (!alive.empty() && target_.constraint(insn).clobbers_flags)
                 fail(insn, std::format("`{}` lives across a clobber of the flags", live_.sorted(alive).front()));
         });
-        if (auto k = call_cont(live_, block); k && clobbered(target_, callee_conv(convs_, block), cls_, 0))
-            for (auto v : k->live_in)
+        if (auto k = block.cfg->cont; k && clobbered(target_, callee_conv(convs_, *block.cfg), cls_, 0))
+            for (auto v : live_[k].live_in)
                 if (is_value(v)) fail(block.lam, std::format("`{}` lives across a call that clobbers the flags", v));
     }
 }
@@ -568,7 +566,7 @@ Conv convention(const Liveness& live, const LamMap<Conv>& convs, const DefMap<si
     occupy(arg_locs(target, live.fun()->var(), &res));
 
     for (const auto& block : live.blocks()) {
-        if (returns(live, block)) occupy(ret_locs(target, block.term()->arg(), &res));
+        if (block.cfg->end == CFG::Return) occupy(ret_locs(target, block.term()->arg(), &res));
         for (auto insn : block.insns) {
             auto c = target.constraint(insn);
             for (auto [_, r] : c.results)
@@ -576,8 +574,8 @@ Conv convention(const Liveness& live, const LamMap<Conv>& convs, const DefMap<si
             for (auto r : c.clobbers)
                 cl[Liveness::Gpr].set(r);
         }
-        if (called(block)) {
-            auto conv = callee_conv(convs, block);
+        if (block.cfg->end == CFG::Call) {
+            auto conv = callee_conv(convs, *block.cfg);
             for (auto cls : classes)
                 for (size_t r = 0, e = target.num_regs(cls); r != e; ++r)
                     if (clobbered(target, conv, cls, r)) cl[cls].set(r);

@@ -1,21 +1,20 @@
 #pragma once
 
+#include <fe/bitset.h>
+
 #include "mim/plug/mach/liveness.h"
 
 namespace mim::plug::mach {
 
 /// The block schedule of one function: the order of its blocks and where each jump really goes.
 struct Layout {
-    fe::Vector<const Liveness::Block*> order;
-    LamMap<Lam*> forward; ///< A block that is only a jump without moves, to its final target.
+    fe::Vector<const CFG::Block*> order;
+    /// Per block, the final target of a jump to it: itself, unless it is only a jump without moves.
+    fe::Vector<const CFG::Block*> forward;
     /// A block that only tests and branches; a jump to it that cannot fall through emits it in place.
-    LamSet dup;
+    fe::Bitset dup;
 
-    /// Where a jump to @p lam goes once the blocks in #forward are skipped.
-    Lam* target(Lam* lam) const {
-        if (auto to = fe::lookup(forward, lam)) return to;
-        return lam;
-    }
+    const CFG::Block* target(const CFG::Block* block) const { return forward[block->index]; }
 };
 
 /// Schedules the blocks of @p live.
@@ -25,6 +24,6 @@ struct Layout {
 /// without a successor is scheduled last.
 /// A loop whose header tests for its exit is rotated: its header follows the latch and falls through to the exit.
 /// A header that is only a test is a Layout::dup as well, so a jump that enters the loop takes a copy of the test.
-Layout layout(const Liveness& live, const LamSet& skip);
+Layout layout(const Liveness& live, const fe::Bitset& skip);
 
 } // namespace mim::plug::mach

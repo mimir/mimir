@@ -81,10 +81,8 @@ void Emitter::lay_out(const Liveness& live) {
             for (auto d : live.defs(insn))
                 if (keep(d)) find(d);
         }
-        if (auto to = jump_target(live, block))
-            for (size_t i = 0, n = to->lam->num_vars(); i != n; ++i)
-                if (auto x = to->lam->var(n, i), a = block.term()->arg(n, i); keep(x) && live.local(a) && keep(a))
-                    unite(x, a);
+        for (auto [x, a] : block.cfg->passes())
+            if (keep(x) && live.local(a) && keep(a)) unite(x, a);
     }
 
     std::ranges::stable_partition(order, [](const Def* v) { return !Axm::isa<slot>(v); });
@@ -140,23 +138,23 @@ Emitter::SlotMoves Emitter::sequence(SlotMoves moves) {
     return res;
 }
 
-fe::Bitset Emitter::free_regs(Target::Class cls, Lam* target) const {
+fe::Bitset Emitter::free_regs(Target::Class cls, const CFG::Block* target) const {
     auto free = clobberable_[cls];
     auto take = [&](const Def* v) {
         if (target_.cls(v) == cls)
             if (auto r = fe::lookup(regs_, v)) free.clear(*r);
     };
     if (target) {
-        for (auto v : live_->block(target)->live_in)
+        for (auto v : (*live_)[target].live_in)
             take(v);
         // A parameter may already be in its register, which no move then names.
-        for (size_t i = 0, n = target->num_vars(); i != n; ++i)
-            take(target->var(n, i));
+        for (auto x : target->lam->vars())
+            take(x);
     }
     return free;
 }
 
-std::optional<size_t> Emitter::free_gpr(Lam* target, const Moves& moves, const Stores& stores) const {
+std::optional<size_t> Emitter::free_gpr(const CFG::Block* target, const Moves& moves, const Stores& stores) const {
     auto free = free_regs(Target::Gpr, target);
     auto mark = [&](const Src& src) {
         if (!src.imm && src.reg.cls == Target::Gpr) free.clear(src.reg.num);
@@ -169,7 +167,7 @@ std::optional<size_t> Emitter::free_gpr(Lam* target, const Moves& moves, const S
     return {};
 }
 
-void Emitter::parallel(Moves moves, Lam* target) {
+void Emitter::parallel(Moves moves, const CFG::Block* target) {
     auto imms = Moves();
     // The immediates go last, so their destinations are free until then.
     auto busy = std::array<fe::Bitset, Target::Num_Classes>{};
@@ -223,46 +221,35 @@ void Emitter::parallel(Moves moves, Lam* target) {
 
 // A parameter that its block only spills on entry needs no register: each jump stores the argument into the slot.
 void Emitter::fold_spills(const Liveness& live) {
-    const auto& blocks = live.blocks();
-
-    // A block that a branch or a call reaches takes its parameters without a copy at the jump.
-    auto args   = fe::Vector<DefVec>(blocks.size());
-    auto jumped = fe::Bitset(blocks.size(), true);
-    for (const auto& block : blocks) {
-        auto to = jump_target(live, block);
-        for (auto s : block.targets)
-            if (to == &blocks[s])
-                args[s].emplace_back(block.term()->arg());
-            else
-                jumped.clear(s);
-    }
-
-    [[maybe_unused]] auto shared = [&](size_t b, size_t slot, size_t n) {
-        return std::ranges::any_of(blocks[b].live_in, [&](const Def* z) {
+    [[maybe_unused]] auto shared = [&](const Liveness::Block& b, size_t slot, size_t n) {
+        return std::ranges::any_of(b.live_in, [&](const Def* z) {
             auto s = fe::lookup(slots_, z);
             return s && *s < slot + n && slot < *s + mach::num_slots(z->type());
         });
     };
 
-    for (size_t b = 1; b != blocks.size(); ++b) {
-        if (!jumped.test(b) || args[b].empty()) continue;
-        auto lam = blocks[b].lam;
+    for (const auto& b : live.blocks() | std::views::drop(1)) {
+        // A block that a branch or a call reaches takes its parameters without a copy at the jump.
+        const auto& preds = b.cfg->preds;
+        if (std::ranges::any_of(preds, [&](const CFG::Block* p) { return p->target != b.cfg; })) continue;
+        auto lam = b.lam;
         auto n   = lam->num_vars();
         for (size_t i = 0; i != n; ++i) {
             auto x = lam->var(n, i);
             if (Target::is_mem(x) || !fe::lookup(regs_, x)) continue;
             auto reads = live.readers(x);
-            if (reads.size() != 1 || reads.front().block != b || reads.front().insn == Liveness::npos) continue;
+            if (reads.size() != 1 || reads.front().block != b.cfg->index || reads.front().insn == Liveness::npos)
+                continue;
             auto pos = reads.front().insn;
-            auto app = blocks[b].insns[pos];
+            auto app = b.insns[pos];
             if (!is_spill(app)) continue;
-            assert(std::ranges::all_of(blocks[b].insns | std::views::take(pos), is_spill)
+            assert(std::ranges::all_of(b.insns | std::views::take(pos), is_spill)
                    && "an entry spill must sit at the top of its block");
             auto slot = spill_slot(app->proj(2, 1));
             assert(!shared(b, slot, mach::num_slots(x->type())) && "lay_out keeps a live-in value out of the slot");
             // A vector literal is cheaper through a register from the pool than as one store per word.
-            if (std::ranges::any_of(args[b], [&](const Def* arg) {
-                    auto a = arg->proj(n, i);
+            if (std::ranges::any_of(preds, [&](const CFG::Block* p) {
+                    auto a = p->term()->arg(n, i);
                     return is_lit(a) && mach::num_lanes(a->type()) > 1;
                 }))
                 continue;
@@ -273,14 +260,11 @@ void Emitter::fold_spills(const Liveness& live) {
     }
 }
 
-std::tuple<Moves, Emitter::SlotMoves, Stores> Emitter::moves(Lam* target, const Def* arg) {
+std::tuple<Moves, Emitter::SlotMoves, Stores> Emitter::moves(const CFG::Block* b) {
     auto moves      = Moves();
     auto slot_moves = SlotMoves();
     auto stores     = Stores();
-    auto n          = target->num_vars();
-    for (size_t i = 0; i != n; ++i) {
-        auto x = target->var(n, i);
-        auto a = arg->proj(n, i);
+    for (auto [x, a] : b->passes()) {
         if (Target::is_mem(x)) continue;
         if (auto cls = target_.cls(x); cls == Target::Stack) {
             if (auto from = spill_slot(a), to = spill_slot(x); from != to)
@@ -295,22 +279,22 @@ std::tuple<Moves, Emitter::SlotMoves, Stores> Emitter::moves(Lam* target, const 
     return {std::move(moves), std::move(slot_moves), std::move(stores)};
 }
 
-void Emitter::copy(Lam* target, const Def* arg) {
-    auto [moves, slot_moves, stores] = this->moves(target, arg);
+void Emitter::copy(const CFG::Block* b) {
+    auto [moves, slot_moves, stores] = this->moves(b);
     // The slot copies read a value that a store may overwrite.
     if (auto copies = sequence(std::move(slot_moves)); !copies.empty())
-        copy_slots(copies, free_gpr(target, moves, stores));
+        copy_slots(copies, free_gpr(b->target, moves, stores));
     for (auto [slot, src, type] : stores)
         store_slot(src, type, {FrameLoc::Slot, slot});
-    parallel(std::move(moves), target);
+    parallel(std::move(moves), b->target);
 }
 
-void Emitter::jump(Lam* target) {
-    target = forward(target);
-    if (target != next_) jmp(label(target));
+void Emitter::jump(const CFG::Block* target) {
+    target = layout_.target(target);
+    if (target != next_) jmp(label(target->lam));
 }
 
-void Emitter::pass(const Locs& locs, Lam* ret) {
+void Emitter::pass(const Locs& locs, const CFG::Block* ret) {
     auto moves = Moves();
     for (auto [x, loc] : locs)
         if (loc.reg) moves.emplace_back(Reg{*loc.reg, target_.cls(Target::strip(x))}, source(x));
@@ -327,21 +311,60 @@ Moves Emitter::receive(const Locs& locs) const {
     return res;
 }
 
-void Emitter::call(Lam* callee, const Def* arg) {
-    auto n    = arg->num_projs();
-    auto conv = this->conv(callee);
-    auto k    = Lam::isa_mut_basicblock(arg->proj(n, n - 1));
+void Emitter::call(const CFG::Block* b) {
+    auto arg  = b->term()->arg();
+    auto conv = this->conv(b->callee);
+    auto k    = b->cont;
     pass(arg_locs(target_, arg, conv), k);
     if (!conv) to_abi(widest_vec(arg->type()));
-    call_insn(symbol(callee));
+    call_insn(symbol(b->callee));
 
     if (!k) {
         for (size_t i = 0; i != out_res_; ++i)
             copy_word({FrameLoc::In, i}, {FrameLoc::Out, i});
         return epilogue();
     }
-    parallel(receive(ret_locs(target_, k->var(), conv)), k);
+    parallel(receive(ret_locs(target_, k->lam->var(), conv)), k);
     jump(k);
+}
+
+void Emitter::branch(const CFG::Block* b) {
+    if (b->succs.size() != 2) b->lam->blame("{} backend: only two-way branches are supported yet", backend()).bail();
+    auto e = layout_.target(b->succs[0]), t = layout_.target(b->succs[1]);
+    // Branch away from the block that comes next, else into the deeper loop, whose iterations skip the jump.
+    auto flip   = t == next_ ? e != next_ : e != next_ && e->loop_depth() > t->loop_depth();
+    auto taken  = label((flip ? e : t)->lam);
+    auto callee = b->term()->callee();
+    if (auto cond = target_.isa_cond(callee)) {
+        auto cc = cond->axm()->sub();
+        branch_cc(flip ? target_.negate_cc(cc) : cc, taken);
+    } else {
+        branch_if(use_reg(callee->as<Extract>()->index()), taken, flip);
+    }
+    jump(flip ? t : e);
+}
+
+// The callee may be a bodyless function; this function's frame is dead from here on.
+void Emitter::tail(const CFG::Block* b) {
+    auto arg  = b->term()->arg();
+    auto conv = this->conv(b->callee);
+    auto tail = !untail_.test(b->index);
+    auto locs = arg_locs(target_, arg, conv);
+    if (tail)
+        for (auto [_, loc] : locs)
+            for (size_t j = 0; loc.stack && j != loc.words; ++j)
+                copy_word({FrameLoc::In, *loc.stack + j}, {FrameLoc::Out, *loc.stack + j});
+    pass(locs);
+    if (!conv) to_abi(widest_vec(arg->type()));
+    if (tail) {
+        leave();
+        jmp(symbol(b->callee));
+    } else {
+        call_insn(symbol(b->callee));
+        // Should it return anyway, it returns to this function's caller, as after a tail jump.
+        leave();
+        line("ret");
+    }
 }
 
 void Emitter::insn(const App* app) {
@@ -371,12 +394,9 @@ void Emitter::insn(const App* app) {
     step(app);
 }
 
-void Emitter::block(const Liveness::Block& b) {
-    auto lam    = b.lam;
-    auto callee = b.term()->callee();
-    auto arg    = b.term()->arg();
-    auto f      = called(b);
-    out_res_    = f ? res_slots(target_, f) : 0;
+void Emitter::block(const CFG::Block* cfg) {
+    const auto& b = (*live_)[cfg];
+    out_res_      = cfg->end == CFG::Call ? res_slots(target_, cfg->callee) : 0;
 
     auto is_flags = [&](const Def* v) { return target_.cls(v) == Target::Flags; };
     auto reads    = [&](const auto& values) { return std::ranges::any_of(values, is_flags); };
@@ -388,63 +408,18 @@ void Emitter::block(const Liveness::Block& b) {
     }
     flags_live_ = reads(b.live_out) || reads(b.term_uses);
 
-    if (returns(*live_, b)) {
-        // A `mach.put_res` has stored each result on the stack already.
-        pass(ret_locs(target_, arg, conv(fun_)));
-        epilogue();
-    } else if (f) {
-        call(f, arg);
-    } else if (auto ex = callee->isa<Extract>()) {
-        auto targets = ex->tuple();
-        if (targets->num_projs() != 2)
-            lam->blame("{} backend: only two-way branches are supported yet", backend()).bail();
-        auto [e, t] = targets->projs<2>([](const Def* d) { return Lam::isa_mut_basicblock(d); });
-        if (!e || !t) lam->blame("{} backend: `{}` branches to something other than blocks", backend(), lam).bail();
-        auto c = ex->index();
-        // Branch away from the block that comes next, else into the deeper loop, whose iterations skip the jump.
-        auto depth = [&](Lam* bb) {
-            auto b = live_->block(forward(bb));
-            return b ? b->node->loop_depth() : 0;
-        };
-        auto flip  = forward(t) == next_ ? forward(e) != next_ : forward(e) != next_ && depth(e) > depth(t);
-        auto taken = label(forward(flip ? e : t));
-        if (auto cond = target_.isa_cond(callee)) {
-            auto cc = cond->axm()->sub();
-            branch_cc(flip ? target_.negate_cc(cc) : cc, taken);
-        } else if (Lit::isa(c)) {
-            c->blame("{} backend: a branch on the literal `{}`", backend(), c).bail();
-        } else {
-            branch_if(use_reg(c), taken, flip);
-        }
-        jump(flip ? t : e);
-    } else if (auto to = jump_target(*live_, b)) {
-        copy(to->lam, arg);
-        if (auto final = forward(to->lam); final != next_ && layout_.dup.contains(final))
-            block(*live_->block(final));
-        else
-            jump(to->lam);
-    } else if (auto f = mach::callee(*live_, b)) {
-        // Another function or a bodyless one; this function's frame is dead from here on.
-        auto conv = this->conv(f);
-        auto tail = !untail_.contains(lam);
-        auto locs = arg_locs(target_, arg, conv);
-        if (tail)
-            for (auto [_, loc] : locs)
-                for (size_t j = 0; loc.stack && j != loc.words; ++j)
-                    copy_word({FrameLoc::In, *loc.stack + j}, {FrameLoc::Out, *loc.stack + j});
-        pass(locs);
-        if (!conv) to_abi(widest_vec(arg->type()));
-        if (tail) {
-            leave();
-            jmp(symbol(f));
-        } else {
-            call_insn(symbol(f));
-            // Should it return anyway, it returns to this function's caller, as after a tail jump.
-            leave();
-            line("ret");
-        }
-    } else {
-        lam->blame("{} backend: cannot emit the jump to `{}`", backend(), callee).bail();
+    switch (cfg->end) {
+        case CFG::Jump:
+            copy(cfg);
+            if (auto to = layout_.target(cfg->target); to != next_ && layout_.dup.test(to->index)) return block(to);
+            return jump(cfg->target);
+        case CFG::Branch: return branch(cfg);
+        case CFG::Call: return call(cfg);
+        case CFG::Tail: return tail(cfg);
+        case CFG::Return:
+            // A `mach.put_res` has stored each result on the stack already.
+            pass(ret_locs(target_, b.term()->arg(), conv(fun_)));
+            return epilogue();
     }
 }
 
@@ -481,30 +456,29 @@ void Emitter::run() {
             stack_args_.emplace_back(Reg{*r, target_.cls(x)}, x->type(), num_res_ + *loc.stack);
 
     auto num_in = num_res_ + num_stack(locs_ | std::views::values);
-    for (const auto& b : live.blocks()) {
-        auto f = callee(live, b);
+    for (const auto& b : live.cfg().blocks()) {
+        auto f = b.callee;
         if (!f) continue;
         auto locs = arg_locs(target_, b.term()->arg(), conv(f));
         auto num  = num_stack(locs | std::views::values) + res_slots(target_, f);
-        auto tail = !called(b);
+        auto tail = b.end == CFG::Tail;
         // A call that leaves this frame in place until the callee returns is as good.
-        if (tail && (num > num_in || (num != 0 && !tail_args()))) untail_.emplace(b.lam), tail = false;
+        if (tail && (num > num_in || (num != 0 && !tail_args()))) untail_.set(b.index), tail = false;
         calls_ |= !tail;
         out_ = std::max(out_, size_t(fe::pad(8 * num, std::max(size_t(16), slot_align()))));
     }
 
     temp_       = num_slots_;
     auto cycles = false;
-    auto skip   = LamSet();
+    auto skip   = fe::Bitset();
     for (const auto& b : live.blocks()) {
-        auto to = jump_target(live, b);
-        if (!to) continue;
-        auto [reg_moves, slot_moves, stores] = this->moves(to->lam, b.term()->arg());
+        if (b.cfg->end != CFG::Jump) continue;
+        auto [reg_moves, slot_moves, stores] = this->moves(b.cfg);
         if (b.lam != fun_ && std::ranges::all_of(b.insns, [this](auto app) { return folded_spills_.contains(app); })
             && reg_moves.empty() && slot_moves.empty() && stores.empty())
-            skip.emplace(b.lam);
+            skip.set(b.cfg->index);
         auto copies = sequence(std::move(slot_moves));
-        borrows_ |= !copies.empty() && !free_gpr(to->lam, reg_moves, stores);
+        borrows_ |= !copies.empty() && !free_gpr(b.cfg->target, reg_moves, stores);
         cycles |= std::ranges::contains(copies, temp_, &std::pair<size_t, size_t>::first);
     }
     num_slots_ += cycles;
@@ -522,13 +496,13 @@ void Emitter::run() {
     const auto& order = layout_.order;
     for (size_t i = 0; i != order.size(); ++i) {
         auto b = order[i];
-        next_  = i + 1 != order.size() ? order[i + 1]->lam : nullptr;
+        next_  = i + 1 != order.size() ? order[i + 1] : nullptr;
         if (i != 0) {
             // A loop's hot code would otherwise straddle fetch blocks wherever the function happens to land.
-            if (b->node->loop_depth() > order[i - 1]->node->loop_depth()) line(".p2align 4");
+            if (b->loop_depth() > order[i - 1]->loop_depth()) line(".p2align 4");
             label_here(label(b->lam));
         }
-        block(*b);
+        block(b);
     }
 
     auto sym = symbol(fun_);

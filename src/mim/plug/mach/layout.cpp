@@ -1,129 +1,117 @@
 #include "mim/plug/mach/layout.h"
 
-#include <fe/worklist.h>
+#include <optional>
+#include <ranges>
 
-#include <mim/tuple.h>
+#include <fe/worklist.h>
 
 namespace mim::plug::mach {
 
 namespace {
 
-/// The block that @p block should fall through to.
-Lam* fall_through(const Liveness::Block& block) {
-    auto term = block.term();
-    if (called(block)) return Lam::isa_mut_basicblock(term->arg(term->num_args(), term->num_args() - 1));
-    if (auto select = Select(term->callee())) return Lam::isa_mut_basicblock(select.ff());
-    return Lam::isa_mut_basicblock(term->callee());
+using Block = CFG::Block;
+
+/// The block that @p b should fall through to.
+const Block* fall_through(const Block* b) {
+    if (b->end == CFG::Branch) return b->succs.front();
+    return b->target ? b->target : b->cont;
 }
 
-/// The successor of @p block to fall through to, if any: at a select, an unplaced target whose own fall-through
-/// continues the chain and which lies in the deeper loop; the select's ff target breaks ties.
-Lam* fall_through(const Liveness::Block& block, const LamSet& placed, const Liveness& live, const Layout& res) {
-    auto select = Select(block.term()->callee());
-    if (!select) return fall_through(block);
-    Lam* lam   = nullptr;
-    auto ends  = false;
-    auto depth = uint32_t{};
-    for (auto t : {select.ff(), select.tt()}) {
-        auto bb = Lam::isa_mut_basicblock(t);
-        if (!bb || !live.block(bb) || placed.contains(res.target(bb))) continue;
-        auto s = fall_through(*live.block(bb));
-        // A target like `fail` has basicblock type but is a unit of its own, so only one in `live` continues a chain.
-        auto e = !s || !live.block(s);
-        if (lam && (ends < e || (ends == e && depth >= live.block(bb)->node->loop_depth()))) continue;
-        lam   = bb;
-        ends  = e;
-        depth = live.block(bb)->node->loop_depth();
+/// The successor of @p b to fall through to, if any: at a branch, an unplaced target whose own fall-through
+/// continues the chain and which lies in the deeper loop; the else target breaks ties.
+const Block* fall_through(const Block* b, const fe::Bitset& placed, const Layout& layout) {
+    if (b->end != CFG::Branch) return fall_through(b);
+    const Block* res = nullptr;
+    auto ends        = false;
+    for (auto s : b->succs) {
+        if (placed.test(layout.target(s)->index)) continue;
+        auto e = !fall_through(s);
+        if (res && (ends < e || (ends == e && res->loop_depth() >= s->loop_depth()))) continue;
+        res  = s;
+        ends = e;
     }
-    return lam;
+    return res;
 }
 
 } // namespace
 
-Layout layout(const Liveness& live, const LamSet& skip) {
-    auto res  = Layout();
-    auto jump = [&](Lam* lam) { return jump_target(live, *live.block(lam))->lam; };
-    for (auto lam : skip) {
-        auto seen = LamSet{lam};
-        auto to   = jump(lam);
-        while (skip.contains(to) && seen.emplace(to).second)
-            to = jump(to);
+Layout layout(const Liveness& live, const fe::Bitset& skip) {
+    const auto& blocks = live.cfg().blocks();
+    auto n             = blocks.size();
+    auto res           = Layout();
+    for (const auto& b : blocks) {
+        auto to = &b;
+        for (size_t i = 0; i != n && skip.test(to->index); ++i)
+            to = to->target;
         // A cycle of such blocks is an endless loop that keeps its jumps.
-        if (!skip.contains(to)) res.forward[lam] = to;
+        res.forward.emplace_back(skip.test(to->index) ? &b : to);
     }
 
-    auto latches = LamMap<fe::Vector<const Liveness::Block*>>();
-    for (const auto& b : live.blocks())
-        for (auto s : b.targets)
-            if (auto h = live.block(res.target(live.blocks()[s].lam)); b.node->in_loop(h->node))
-                latches[h->lam].emplace_back(&b);
+    auto latches = fe::Vector<fe::Vector<const Block*>>(n);
+    for (const auto& b : blocks)
+        for (auto s : b.succs)
+            if (auto h = res.target(s); b.in_loop(h)) latches[h->index].emplace_back(&b);
 
     // Rotating a loop with one latch that can fall through to its header costs nothing per iteration.
     struct Loop {
-        Lam* body;
-        Lam* exit;
-        Lam* latch;
+        const Block* body;
+        const Block* exit;
+        const Block* latch;
     };
-    auto loops = LamMap<Loop>();
-    for (const auto& b : live.blocks() | std::views::drop(1)) {
-        auto ls = fe::lookup(latches, b.lam);
-        if (!b.node->is_recursive() || !ls || ls->size() != 1) continue;
-        auto l = ls->front();
-        if (res.forward.contains(l->lam) || l->lam == b.lam) continue;
-        if (auto ft = fall_through(*l); !ft || res.target(ft) != b.lam) continue;
-        if (auto select = Select(b.term()->callee())) {
-            auto ff = Lam::isa_mut_basicblock(select.ff()), tt = Lam::isa_mut_basicblock(select.tt());
-            if (!ff || !tt) continue;
-            auto bf = live.block(res.target(ff)), bt = live.block(res.target(tt));
-            if (!bf || !bt) continue;
-            auto in_f = bf->node->in_loop(b.node), in_t = bt->node->in_loop(b.node);
-            if (in_f == in_t) continue;
-            auto [body, exit] = in_t ? std::pair(bt->lam, bf->lam) : std::pair(bf->lam, bt->lam);
-            if (body != b.lam) loops[b.lam] = {body, exit, l->lam};
-        }
+    auto loops = fe::Vector<std::optional<Loop>>(n);
+    for (const auto& h : blocks | std::views::drop(1)) {
+        const auto& ls = latches[h.index];
+        if (!h.is_loop_header() || h.end != CFG::Branch || ls.size() != 1) continue;
+        auto latch = ls.front();
+        if (res.target(latch) != latch || latch == &h) continue;
+        if (auto ft = fall_through(latch); !ft || res.target(ft) != &h) continue;
+        auto ff = res.target(h.succs[0]), tt = res.target(h.succs[1]);
+        auto in_f = ff->in_loop(&h), in_t = tt->in_loop(&h);
+        if (in_f == in_t) continue;
+        auto [body, exit] = in_t ? std::pair(tt, ff) : std::pair(ff, tt);
+        if (body != &h) loops[h.index] = {body, exit, latch};
     }
 
     // Duplicating a test saves the taken jump to it from each predecessor that does not fall through.
     const auto& target = live.target();
     for (const auto& b : live.blocks() | std::views::drop(1))
-        if (Select(b.term()->callee()) && std::ranges::all_of(b.insns, [&](const App* insn) {
+        if (b.cfg->end == CFG::Branch && std::ranges::all_of(b.insns, [&](const App* insn) {
                 return insn->num_projs() == 2 && target.is_flags(insn->proj(2, 1));
             }))
-            res.dup.emplace(b.lam);
+            res.dup.set(b.cfg->index);
 
-    auto placed   = LamSet();
-    auto deferred = LamSet(), redirected = LamSet();
-    auto rets  = fe::Vector<const Liveness::Block*>();
-    auto queue = fe::VectorQueue<Lam*>();
-    for (queue.push(live.fun()); !queue.empty(); queue.pop()) {
+    auto placed   = fe::Bitset();
+    auto deferred = fe::Bitset(), redirected = fe::Bitset();
+    auto add   = [](fe::Bitset& set, const Block* b) { return !set.test(b->index) && (set.set(b->index), true); };
+    auto rets  = fe::Vector<const Block*>();
+    auto queue = fe::VectorQueue<const Block*>();
+    for (queue.push(live.cfg().entry()); !queue.empty(); queue.pop()) {
+        auto b = queue.front();
         // A block that returns ends its chain; scheduled last, a chain that branches to it can fall through.
-        if (auto b = live.block(queue.front()); !placed.contains(queue.front()) && !fall_through(*b)) {
-            placed.emplace(queue.front());
+        if (auto returns = b->end == CFG::Return || (b->end == CFG::Call && !b->cont); returns && add(placed, b)) {
             rets.emplace_back(b);
             continue;
         }
-        for (auto lam = queue.front(); lam && !placed.contains(lam);) {
-            auto loop = fe::lookup(loops, lam);
-            if (loop && deferred.emplace(lam).second) {
-                queue.push(lam);
-                lam = loop->body;
+        while (b && !placed.test(b->index)) {
+            const auto& loop = loops[b->index];
+            if (loop && add(deferred, b)) {
+                queue.push(b);
+                b = loop->body;
                 continue;
             }
-            if (loop && !placed.contains(loop->latch) && redirected.emplace(lam).second) {
-                lam = loop->latch;
+            if (loop && !placed.test(loop->latch->index) && add(redirected, b)) {
+                b = loop->latch;
                 continue;
             }
-            placed.emplace(lam);
-            auto b = live.block(lam);
+            placed.set(b->index);
             res.order.emplace_back(b);
-            for (auto s : b->targets)
-                queue.push(res.target(live.blocks()[s].lam));
-            lam = loop ? loop->exit : fall_through(*b, placed, live, res);
-            if (lam) lam = live.block(lam) ? res.target(lam) : nullptr;
+            for (auto s : b->succs)
+                queue.push(res.target(s));
+            b = loop ? loop->exit : fall_through(b, placed, res);
+            if (b) b = res.target(b);
         }
     }
-    for (auto b : rets)
-        res.order.emplace_back(b);
+    res.order.insert(res.order.end(), rets.begin(), rets.end());
     return res;
 }
 

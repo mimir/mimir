@@ -4,42 +4,17 @@
 #include <ranges>
 
 #include <fe/bitset.h>
-#include <fe/worklist.h>
 
 #include <mim/tuple.h>
 #include <mim/world.h>
 
 namespace mim::plug::mach {
 
-/// Calls @p f for each block, possibly repeatedly, that the jump @p term passes control or a return continuation to.
-static void for_each_succ(const App* term, auto f) {
-    auto succ = [&](const Def* def) {
-        if (auto bb = Lam::isa_mut_basicblock(def); bb && bb->is_set()) f(bb);
-    };
-    succ(term->callee());
-    if (auto ex = term->callee()->isa<Extract>())
-        for (auto target : ex->tuple()->projs())
-            succ(target);
-    for (auto arg : term->args())
-        succ(arg);
-}
-
 Liveness::Liveness(const Target& target, Lam* fun, bool solve)
-    : target_(&target) {
-    if (!fun->is_closed()) fun->blame("{} backend: `{}` is no closed function", target_->name(), fun).bail();
-    auto reach = LamSet();
-    auto todo  = fe::DFSWorklist<LamSet&>(reach);
-    for (todo.push(fun); !todo.empty();) {
-        auto lam  = todo.pop();
-        auto term = lam->body()->isa<App>();
-        if (!term) lam->blame("{} backend: `{}` does not end in a jump", target_->name(), lam).bail();
-        for_each_succ(term, [&](Lam* bb) {
-            if (bb == fun || !bb->is_closed()) todo.push(bb);
-        });
-    }
-    nest_ = std::make_unique<Nest>(fun, Nest::Place::Late);
-    order((*nest_)[fun], reach, npos);
-    assert(blocks_.size() == reach.size());
+    : target_(&target)
+    , cfg_(std::make_unique<const CFG>(target, fun)) {
+    for (const auto& block : cfg().blocks())
+        blocks_.emplace_back(&block, block.lam);
     for (size_t i = 0; i != blocks_.size(); ++i)
         chain(i);
     for (size_t i = 0; i != blocks_.size(); ++i)
@@ -60,12 +35,10 @@ Liveness::Liveness(const Target& target, Lam* fun, bool solve)
     }
     if (!solve)
         for (const auto& block : blocks_) {
-            for (auto s : block.targets)
-                for (auto v : blocks_[s].live_in)
+            for (auto s : block.cfg->succs)
+                for (auto v : (*this)[s].live_in)
                     if (!block.live_out.contains(v))
-                        blocks_[s]
-                            .lam->blame("{} backend: `{}` is not closed over `{}`", target_->name(), blocks_[s].lam, v)
-                            .bail();
+                        s->lam->blame("{} backend: `{}` is not closed over `{}`", target_->name(), s->lam, v).bail();
             for (auto p : block.params)
                 if (auto ex = p->isa<Extract>(); ex && ex->tuple() != block.lam->var() && is_read(p))
                     block.lam
@@ -75,18 +48,6 @@ Liveness::Liveness(const Target& target, Lam* fun, bool solve)
 
     for (auto& block : blocks_)
         sweep(block);
-}
-
-void Liveness::order(const Nest::Node* node, const LamSet& reach, size_t parent) {
-    if (auto lam = node->mut()->isa<Lam>(); lam && reach.contains(lam)) {
-        lam2block_.emplace(lam, blocks_.size());
-        auto& block  = blocks_.emplace_back(lam);
-        block.node   = node;
-        block.parent = std::exchange(parent, blocks_.size() - 1);
-    }
-    for (const auto& scc : node->topo())
-        for (auto n : *scc)
-            order(n, reach, parent);
 }
 
 void Liveness::chain(size_t b) {
@@ -106,10 +67,6 @@ void Liveness::chain(size_t b) {
     std::ranges::reverse(block.insns);
     for (size_t i = 0; i != block.insns.size(); ++i)
         insn2block_.emplace(block.insns[i], std::pair(b, i));
-
-    for_each_succ(block.term(), [&](Lam* bb) {
-        if (auto s = fe::lookup(lam2block_, bb); s && *s != 0) block.targets.emplace_back(*s);
-    });
 }
 
 bool Liveness::local(const Def* def) const {
@@ -119,7 +76,7 @@ bool Liveness::local(const Def* def) const {
         root = ex->tuple();
     }
     auto var = root->isa<Var>();
-    return var ? lam2block_.contains(var->binder()->isa<Lam>()) : insn2block_.contains(root);
+    return var ? cfg().block(var->binder()->isa<Lam>()) != nullptr : insn2block_.contains(root);
 }
 
 void Liveness::values(const Def* def, DefVec& res, DefSet& done) const {
@@ -163,8 +120,8 @@ void Liveness::values(size_t b) {
 
 bool Liveness::flow(Block& block) {
     block.live_out.clear();
-    for (auto s : block.targets)
-        block.live_out.insert(blocks_[s].live_in.begin(), blocks_[s].live_in.end());
+    for (auto s : block.cfg->succs)
+        block.live_out.insert((*this)[s].live_in.begin(), (*this)[s].live_in.end());
     auto live = block.backwards([](const Def*) { return true; }, [](size_t, const DefSet&) {});
     for (auto x : block.params)
         live.erase(x);
@@ -262,10 +219,10 @@ fe::Vector<ArgLoc> result_locs(const Liveness& live, const DefMap<size_t>& regs)
     auto dom           = live.fun()->ret_dom();
     auto res           = res_locs(target, dom);
     auto n             = res.size();
-    auto rets          = fe::Vector<const Liveness::Block*>();
-    for (const auto& block : live.blocks())
-        if (returns(live, block)) rets.emplace_back(&block);
-    std::ranges::stable_sort(rets, std::greater{}, [](const Liveness::Block* b) { return b->node->loop_depth(); });
+    auto rets          = fe::Vector<const CFG::Block*>();
+    for (const auto& block : live.cfg().blocks())
+        if (block.end == CFG::Return) rets.emplace_back(&block);
+    std::ranges::stable_sort(rets, std::greater{}, &CFG::Block::loop_depth);
 
     auto taken = std::array<fe::Bitset, Target::Num_Classes>{};
     auto free  = [&](Target::Class cls, size_t r) {
