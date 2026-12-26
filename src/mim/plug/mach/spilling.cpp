@@ -39,6 +39,15 @@ bool is_remat(const Def* value) {
     return false;
 }
 
+/// The @p values that @p pred keeps, in order.
+template<class R, class F>
+DefVec keep(R&& values, F pred) {
+    auto res = DefVec();
+    for (auto v : values)
+        if (pred(v)) res.emplace_back(v);
+    return res;
+}
+
 class Spiller {
 public:
     Spiller(const Liveness& live, const LamMap<Conv>& convs, Liveness::Class cls, size_t k)
@@ -85,7 +94,7 @@ private:
     size_t size(size_t b) const { return block(b).insns.size(); }
     bool member(const Def* v) const { return is_value(v, cls_, target_); }
     DefVec members(Defs values) const {
-        return DefVec(std::from_range, values | std::views::filter([&](const Def* v) { return member(v); }));
+        return keep(values, [&](const Def* v) { return member(v); });
     }
     /// How many values of this class and of @p bits bits may stay in a register across the call at the end of @p b.
     size_t survivors(size_t b, u64 bits = 0) const {
@@ -252,7 +261,7 @@ void Spiller::entry(size_t b) {
     if (const auto& in = block(b).live_in; !in.empty()) {
         // Only a block nested in the one block that jumps to it has live-in values.
         const auto& w = w_exit_[block(b).parent];
-        fill(DefVec(std::from_range, in | std::views::filter([&](const Def* v) { return w.contains(v); })), k_);
+        fill(keep(in, [&](const Def* v) { return w.contains(v); }), k_);
     } else if (!node(b)->is_recursive()) {
         // All forward jumps to a join come before it, so they have counted what they pass in registers.
         auto all = DefVec(), some = DefVec();

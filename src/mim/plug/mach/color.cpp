@@ -69,6 +69,14 @@ Lam* prune(const Liveness& live) {
     return dead.empty() ? live.fun() : Prune(live, dead).rewrite_blocks();
 }
 
+/// The registers of @p cls that register allocation may assign, as the options of a value.
+fe::Vector<size_t> allocatable(const Target& target, Liveness::Class cls) {
+    auto res = fe::Vector<size_t>();
+    for (auto r : target.allocatable(cls))
+        res.emplace_back(r);
+    return res;
+}
+
 class Colorer {
 public:
     /// Adds the register of each value of class @p cls to @p regs.
@@ -87,7 +95,7 @@ public:
         , cls_(cls)
         , dot_(dot)
         , style_(target_.driver().flags().dot_dark)
-        , allocatable_(std::from_range, target_.allocatable(cls))
+        , allocatable_(allocatable(target_, cls))
         , n_(allocatable_.size())
         , interfere_(n_, n_, [](size_t i, size_t j) { return i == j ? pbqp::Cost::inf() : 0; })
         , tie_(n_, n_, [](size_t i, size_t j) { return i == j ? 0 : pbqp::Cost::inf(); })
