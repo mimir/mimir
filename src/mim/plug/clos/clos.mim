@@ -191,7 +191,7 @@ axm alloc_jmpbuf: mem.M 0 → [mem.M 0, JmpBufPtr];
 /// ### RetCont
 ///
 /// The first-class representation of a captured return continuation that expects a payload of type `T`: the `jmp_buf` of its binder's frame and the slot for the payload.
-/// A return continuation that only takes a `mem.M` is represented by the JmpBufPtr alone.
+/// A return continuation without a payload (`Cn [mem.M 0]` or `Cn [mem.M 0, []]`) is represented by the JmpBufPtr alone.
 anx lam RetCont (T: *): * = [JmpBufPtr, mem.Ptr0 T];
 ///
 /// ### setjmp

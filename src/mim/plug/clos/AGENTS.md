@@ -80,7 +80,7 @@ optimize → … → cps.conv → affine.lower_for
 
 ### `absclos_to_sjlj`: captured return continuations
 
-- A captured return continuation `k: Cn [M, T]` becomes `RetCont T = [JmpBufPtr, Ptr0 T]` (just `JmpBufPtr` if `T = []`).
+- A captured return continuation `k: Cn [M, T]` becomes `RetCont T = [JmpBufPtr, Ptr0 T]` (just `JmpBufPtr` if `T = []`, i.e. for `Cn M` and `Cn [M, []]`; `sjlj_payload_none`, `sjlj_payload_unit`).
 - Its binder allocates a payload slot and a `jmp_buf`, exposes the slot (see [Workaround: `clos.expose`](#workaround-closexpose)), calls `setjmp`, and on a non-zero tag loads and frees the payload and returns through `k`.
 - Inside a procedure the slot is replaced by a wrapper of the original type that stores the payload and `longjmp`s, so other uses keep working.
 - The slot holds the payload as one value: several payload parameters (`Cn [M, A, B]`) are stored as the tuple `[A, B]` and split again after the load, while a single tuple-typed parameter (`Cn [M, [A, B]]`) stays whole (`sjlj_payload_two`, `sjlj_payload_tuple` in `sjlj.mim`).
@@ -137,6 +137,7 @@ optimize → … → cps.conv → affine.lower_for
   It is only safe because the slot escapes (into the environment and `clos.expose`); a phase that turns the slot into a non-escaping one (`mem.heap2stack`, `mem.seo`, or the TODO to make it a slot) may fold the load just like LLVM's DSE.
 - Lifting does not commute with substitution: `Two (a, b)` lifts `a` and `b`, but its instance `Two (n, n)` only `n`, and an instance with a literal lifts nothing for it.
   If a closure, or a pointer to one, meets an expected type that lifts other vars, `Lowering::coerce_leaf` reports "closure types lift different free variables" (`restrict_lifted_vars.mim`, `restrict_lifted_vars_mem.mim`, `bug/nested_types.mim`, `bug/existential.mim`).
+  The same happens to a pair: `Two (q#0, q#1)` lifts `q` once, but a parameter of type `Two (a, b)` two vars.
   A workaround is to bind the var in the closure type itself, e.g. `Cn [mem.M 0, n: Nat, mem.Ptr0 «n; I32», …]`.
 - `Known` lams are duplicated instead of lifted.
 - Externals used first class and closures taking type arguments are unsupported.
@@ -186,7 +187,7 @@ Undecided, to be settled with the main developer: which dependent types an envir
   `absclos_to_sjlj` allocates the payload slot of a `return: Cn [mem.M 0, Idx n]` as `Idx n`.
 - `core.trait.size` (`normalize_trait` in `src/mim/plug/core/normalizers.cpp`) sizes `Nat` as 8 but an `Idx` only with a literal size (`Idx::isa_lit`), so the size of `Idx n`, and of every Sigma containing it, stays unevaluated.
   This is not specific to clos: `mem.malloc (Idx n, 0) m (core.trait.size (Idx n))` fails the same way without closures.
-- Everything else already treats a dynamic `Idx` as 64 bits: `Idx::size2bitwidth` of a non-literal size is 64, `ll` emits `i64`, `core.legalize_dyn_idx` (x86 pipeline only) turns it into `I64`, and `ll` emits the procedure's environment telescope as a struct.
+- Everything else already treats a dynamic `Idx` as 64 bits: `Idx::size2bitwidth` of a non-literal size is 64, `ll` emits `i64`, `core.legalize_dyn_idx` (only in the native `x86` and `arm` pipelines) turns it into `I64`, and `ll` emits the procedure's environment telescope as a struct.
   Only the byte count is missing.
 - Latent hazard: the creation stores with the creator's type while the procedure loads its own environment telescope, and both have the same layout only while `n` stays dynamic.
   If a phase after `lowering` inlined or specialized the creator with a literal `n`, store and load would disagree (`Idx 9` is `i4`); a non-dependent environment uses identical types on both sides for this reason (see `lowering` above).
@@ -204,7 +205,7 @@ Undecided, to be settled with the main developer: which dependent types an envir
 
 - lit: `lit/clos/`; every test runs the default pipeline (`// RUN: %mim -p opt %s …`) and loads the plugin with `plugin clos;`.
   One file per topic: `env`, `call`, `branch` (blocks that stay basic blocks), `branch_values` (closures among branch targets), `sjlj`, `dep`, `memory`, `rec`,
-  and `shape` (only compiled, not run); `dep_shape` and `dep_codomain` are compiled only, because they capture an `Idx n` with a runtime `n` (see *Open: dynamic `Idx`*); `restrict_*.mim` expect a diagnostic for input that breaks an assumption or hits a limitation above, not a crash or a silent miscompile.
+  and `shape` (only compiled, not run); `dep_shape` and `dep_codomain` are compiled only, because they capture an `Idx n` with a runtime `n` (see *Open: dynamic `Idx`*), and so is `dep_returned_closure`; `restrict_*.mim` expect a diagnostic for input that breaks an assumption or hits a limitation above, not a crash or a silent miscompile.
   `examples/` holds whole programs (`adder`, `compose`, `counter`, `early_exit`, `map`) with their own `main`, checked by their exit code.
   Run them with `scripts/lit.sh clos/` or one file with `cd lit && ../scripts/probe.sh clos/<file>.mim`.
   Do not name a test file after a plugin: a `mem.mim` next to the test shadows `plugin mem;` when `mim` runs in that directory.
@@ -215,7 +216,7 @@ Undecided, to be settled with the main developer: which dependent types an envir
   IR checks are `CHECK-DAG` lines, one per expected procedure; the RUN line forbids leftovers with `--implicit-check-not` (`clos.anno`, `clos.Env`, `clos.unsafe_cast`, and `clos.setjmp` where no case escapes).
 - `bug/` holds one reproducer per open bug, marked `// XFAIL: !roundtrip` (roundtrip modes ignore RUN lines), so a fix shows up as an unexpected pass.
   A `// TODO(clos):` line below the description says what goes wrong, and says so when the culprit is another phase; move the test back into a topic file together with the fix.
-  The type checker rejects the dumped `mem.store` of `dep_codomain` and `bug/dep_nested` and the input `bug/dep_returned_closure` itself, so they fail in `roundtrip=mim` and are `UNSUPPORTED: roundtrip`, the two in `bug/` also `XFAIL: *`.
+  The type checker rejects the dumped `mem.store` of `dep_codomain` and `bug/dep_nested`, so both fail in `roundtrip=mim` and are `UNSUPPORTED: roundtrip`, `bug/dep_nested` also `XFAIL: *`.
   Only deterministic failures are marked `XFAIL`.
 - The optimizer runs before clos, so build each input such that the closure under test survives it (e.g. pass it to an `extern` helper or through memory; a trivial `extern` is still inlined).
   Check positively that a closure was built, e.g. a procedure whose first parameters are `core.Ptr (I8, 0)` and `core.M 0`; `CHECK-NOT: clos.anno` alone also passes when clos had nothing to convert.

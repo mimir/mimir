@@ -1,5 +1,4 @@
 // RUN: %mim -p opt %s -o - | %FileCheck %s
-// UNSUPPORTED: roundtrip
 
 // A closure is returned whose type depends on the creator's argument, once directly and once packed with it.
 // `mem.store m (out, p)` in `store_packed` relies on the frontend reading the pointee off the type of `out`:
