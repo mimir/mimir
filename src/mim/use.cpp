@@ -32,8 +32,7 @@ static DefMap<Uses> collect(auto&& roots, auto pred) {
 
 // A mutable of the Nest is a root already; one outside it is unreachable.
 UseMap::UseMap(const Nest& nest)
-    : def2uses_(collect(nest.muts() | std::views::filter([](Def* mut) { return mut != nullptr; }),
-                        [&](const Def* def) { return !def->isa_mut() && nest.contains(def); })) {}
+    : def2uses_(collect(nest.muts(), [&](const Def* def) { return !def->isa_mut() && nest.contains(def); })) {}
 
 UseMap::UseMap(const World& world)
     : def2uses_(collect(world.externals().muts(), [](const Def*) { return true; })) {}

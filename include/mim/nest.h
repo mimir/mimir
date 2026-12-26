@@ -157,24 +157,18 @@ private:
 
     void analyze(const Users&);
     Users populate();
-    Users sink(fe::View<Node*> entries);
-    void post_order(Node*, GIDSet<Node*>& done, fe::Vector<Node*>& post, Users&);
+    void sink(const Users&);
     void pre_order(const Node*, fe::Vector<const Node*>&) const;
     Node* make_node(Def*, Node* inest = nullptr);
     void calc_sibl_deps(Node*, fe::Vector<Node*>& path);
     void calc_SCCs(Node*);
     void calc_loops(const Users&);
 
-    struct NullSafeDefGIDLt {
-        constexpr bool operator()(const Def* a, const Def* b) const noexcept {
-            return (a ? a->gid() : 0) < (b ? b->gid() : 0);
-        }
-    };
-
     World& world_;
     Place place_;
-    std::map<Def*, std::unique_ptr<Node>, NullSafeDefGIDLt> mut2node_;
+    std::map<Def*, std::unique_ptr<Node>, GIDLt<Def*>> mut2node_;
     Vars vars_;
+    std::unique_ptr<Node> virtual_root_;
     Node* root_;
 };
 

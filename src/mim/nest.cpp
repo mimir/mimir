@@ -18,110 +18,67 @@ Nest::Nest(Def* r, Place place)
 Nest::Nest(World& world, Place place)
     : world_(world)
     , place_(place)
-    , root_(make_node(nullptr)) {
+    , virtual_root_(new Node(*this, nullptr, nullptr))
+    , root_(virtual_root_.get()) {
     for (auto mut : world.externals().muts())
         make_node(mut, root_);
     analyze(populate());
 }
 
 Nest::Users Nest::populate() {
-    std::queue<Node*> queue;
-    auto entries = fe::Vector<Node*>();
+    const bool late = place_ == Place::Late;
+    auto users      = Users();
+    auto queue      = std::queue<Node*>();
 
-    if (root()->mut())
-        entries.emplace_back(root_);
-    else
-        entries.assign(root_->children_.begin(), root_->children_.end());
-
-    for (auto entry : entries)
-        queue.push(entry);
+    if (root()->mut()) queue.push(root_);
+    for (auto external : root_->children_) {
+        queue.push(external);
+        if (late) users[external].emplace_back(root_);
+    }
 
     while (!queue.empty()) {
-        auto curr_node = fe::pop(queue);
-        for (auto op : curr_node->mut()->deps()) {
+        auto curr = fe::pop(queue);
+        for (auto op : curr->mut()->deps()) {
             for (auto local_mut : op->local_muts()) {
-                if (node(local_mut)) continue;
-                if (!contains(local_mut)) {
-                    if (!root()->mut() && local_mut->is_closed()) queue.push(make_node(local_mut, root_));
-                    continue;
+                auto used = node(local_mut);
+                if (!used) {
+                    if (!contains(local_mut) && (root()->mut() || !local_mut->is_closed())) continue;
+                    used = make_node(local_mut, late ? curr : innermost(local_mut));
+                    queue.push(used);
                 }
-
-                queue.push(make_node(local_mut, innermost(local_mut)));
+                if (late && used != root_) users[used].emplace_back(curr);
             }
         }
     }
 
-    return place_ == Place::Late ? sink(entries) : Users();
-}
-
-/// Moves every Node below the least common ancestor of its users, which are visited in reverse post-order.
-/// A user that comes later closes a cycle; it can only lift a Node, so this iterates until nothing moves.
-Nest::Users Nest::sink(fe::View<Node*> entries) {
-    auto users = Users();
-    auto done  = GIDSet<Node*>();
-    auto post  = fe::Vector<Node*>();
-    for (auto entry : entries) {
-        if (entry != root_) users[entry].emplace_back(root_);
-        post_order(entry, done, post, users);
-    }
-    if (!root_->mut()) post.emplace_back(root_);
-
-    auto num = GIDMap<Node*, size_t>();
-    for (size_t i = 0, e = post.size(); i != e; ++i)
-        num[post[i]] = i;
-
-#ifndef NDEBUG
-    auto early = GIDMap<Node*, Node*>();
-#endif
-    for (auto node : post) {
-#ifndef NDEBUG
-        early[node] = node->inest_;
-#endif
-        if (node != root_) node->inest_ = nullptr;
-    }
-
-    auto lca = [&](Node* n, Node* m) {
-        while (n != m) {
-            while (num[n] < num[m])
-                n = n->inest_;
-            while (num[m] < num[n])
-                m = m->inest_;
-        }
-        return n;
-    };
-
-    for (bool todo = true; todo;) {
-        todo = false;
-        for (auto node : post | std::views::reverse) {
-            if (node == root_) continue;
-            Node* inest = nullptr;
-            for (auto user : users[node])
-                if (user == root_ || user->inest_) inest = inest ? lca(inest, user) : user;
-            if (node->inest_ != inest) node->inest_ = inest, todo = true;
-        }
-    }
-
-    for (auto node : post)
-        node->children_.clear();
-    for (auto node : post | std::views::reverse) {
-        if (node == root_) continue;
-        node->level_ = node->inest_->level_ + 1;
-        node->inest_->children_.emplace(node);
-        assert(lca(node->inest_, early[node]) == early[node] && "a Node never sinks out of its binders");
-    }
-
+    if (late) sink(users);
     return users;
 }
 
-void Nest::post_order(Node* node, GIDSet<Node*>& done, fe::Vector<Node*>& post, Users& users) {
-    if (!done.emplace(node).second) return;
-    for (auto op : node->mut()->deps())
-        for (auto local_mut : op->local_muts())
-            if (auto succ = this->node(local_mut); succ && succ != root_) {
-                users[succ].emplace_back(node);
-                post_order(succ, done, post, users);
+/// Turns the tree of first users into the dominator tree: lifts every Node to the least common ancestor of its users.
+/// Lifting a Node may affect the ones before it, so this iterates until nothing moves.
+void Nest::sink(const Users& users) {
+    for (bool todo = true; todo;) {
+        todo = false;
+        for (const auto& [node, node_users] : users) { // in order of insertion: a Node comes after its nester
+            const Node* inest = node->inest_;
+            for (auto user : node_users)
+                inest = lca(inest, user);
+
+            if (inest != node->inest_) {
+                node->inest_->children_.erase(node);
+                node->inest_ = const_cast<Node*>(inest);
+                node->inest_->children_.emplace(node);
+                todo = true;
             }
-    post.emplace_back(node);
+            node->level_ = inest->level_ + 1;
+        }
+    }
+
+#ifndef NDEBUG
+    for (auto node : users | std::views::keys)
+        assert(lca(node, inest(node->mut())) == inest(node->mut()) && "a Node never leaves its binders");
+#endif
 }
 
 fe::Vector<const Nest::Node*> Nest::pre_order() const {
@@ -155,7 +112,7 @@ Nest::Node* Nest::make_node(Def* mut, Node* inest) {
     auto node = std::unique_ptr<Node>(new Node(*this, mut, inest)); // can't use make_unique - c'tor is private
     auto res  = node.get();
     mut2node_.emplace(mut, std::move(node));
-    if (auto var = mut ? mut->has_var() : nullptr) vars_ = world().vars().insert(vars_, var);
+    if (auto var = mut->has_var()) vars_ = world().vars().insert(vars_, var);
     return res;
 }
 
@@ -274,12 +231,13 @@ bool Nest::Node::in_loop(const Node* header) const {
     return false;
 }
 
+/// Only relies on Node::level increasing from a Node to its children, as Nest::sink calls this with outdated levels.
 const Nest::Node* Nest::lca(const Node* n, const Node* m) {
-    // clang-format off
-    while (n->level() > m->level()) n = n->inest();
-    while (m->level() > n->level()) m = m->inest();
-    while (n != m) n = n->inest(), m = m->inest();
-    // clang-format on
+    while (n != m)
+        if (n->level() > m->level())
+            n = n->inest();
+        else
+            m = m->inest();
     return n;
 }
 
