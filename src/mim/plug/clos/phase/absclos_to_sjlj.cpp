@@ -50,9 +50,11 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
 
     auto return_body = mem::mut_con(w);
     auto ret_m       = return_body->var()->set(m0->dbg_key());
-    if (skip_ret_pointer)
-        return_body->set(true, w.app(new_lam->ret_var(), ret_m));
-    else {
+    if (skip_ret_pointer) {
+        auto n    = new_lam->ret_pi()->num_doms();
+        auto args = DefVec{n, [&](auto i) { return i == 0 ? ret_m : w.tuple(); }};
+        return_body->set(true, w.app(new_lam->ret_var(), args));
+    } else {
         auto [ret_new_m, ret_value] = w.call<mem::load>(ret_m, ret_ptr)->projs<2>();
         auto free_m                 = w.call<mem::free>(ret_new_m, ret_ptr);
         auto n                      = new_lam->ret_pi()->num_doms();
@@ -152,11 +154,8 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
         auto old_type        = old_retcon->type()->as<Pi>();
         auto new_type        = rewrite(old_type)->as<Pi>();
         auto retcon_wrapper  = w.mut_lam(new_type);
-        if (old_type->num_doms() <= 1) { // only a mem.M, so no payload
-            assert(old_type->dom()->num_projs() == 1
-                   && "the return continuation should at least take a memory effect thing");
-
-            auto m = retcon_wrapper->var();
+        if (core::strip_mem_ty(new_type->dom()) == w.sigma()) { // no payload
+            auto m = core::mem_var(retcon_wrapper);
             retcon_wrapper->set(true, w.call<longjmp>(Defs{m, v, w.lit_i32(1)}));
         } else { // the return continuation carries a payload
             auto m1  = core::mem_var(retcon_wrapper);
