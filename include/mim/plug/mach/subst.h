@@ -27,11 +27,8 @@ public:
     /// The current version of @p v, a value or a return continuation, or `nullptr`.
     const Def* version(const Def* v) const { return fe::lookup(versions_, v); }
     /// Makes @p new_def the version of @p def or, if @p def consists of several values, of each of them.
+    /// With `nullptr`, the value @p def no longer has a version.
     void set_version(const Def* def, const Def* new_def);
-    void drop_version(const Def* v) {
-        reset();
-        versions_.erase(v);
-    }
     ///@}
 
     const Def* rewrite(const Def* def) final;

@@ -10,6 +10,7 @@
 #include <iosfwd>
 #include <limits>
 #include <ranges>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -252,22 +253,26 @@ public:
 
     [[nodiscard]] size_t num_nodes() const { return nodes_.size(); }
     [[nodiscard]] size_t num_edges() const { return edges_.size(); }
-    /// Number of distinct edge matrices ever linked or set; edges with equal matrices share one copy.
-    [[nodiscard]] size_t num_matrices() const { return matrices_.size(); }
     ///@}
 
 private:
     using MatrixId = size_t;
 
+    static std::string_view bytes(fe::View<Cost> costs) {
+        return {reinterpret_cast<const char*>(costs.data()), costs.size() * sizeof(Cost)};
+    }
+
     struct Hash {
         using is_transparent = void;
         using is_avalanching = void;
-        size_t operator()(fe::View<Cost>) const noexcept;
+        size_t operator()(fe::View<Cost> costs) const noexcept {
+            return ankerl::unordered_dense::hash<std::string_view>{}(bytes(costs));
+        }
     };
 
     struct Eq {
         using is_transparent = void;
-        bool operator()(fe::View<Cost> a, fe::View<Cost> b) const noexcept { return std::ranges::equal(a, b); }
+        bool operator()(fe::View<Cost> a, fe::View<Cost> b) const noexcept { return bytes(a) == bytes(b); }
     };
 
     struct Node {

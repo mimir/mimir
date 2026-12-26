@@ -55,7 +55,7 @@ void Closer::run(Lam* lam) {
     reset();
     owned_.clear();
     if (auto new_lam = fe::lookup(lams_, lam)) {
-        const auto& sig = sigs_.find(lam)->second;
+        const auto& sig = fe::assert_lookup(sigs_, lam);
         auto m          = sig.size();
         for (size_t i = 0; i != m; ++i)
             map(sig[i], new_lam->var(m, i));
@@ -74,7 +74,7 @@ void Closer::tree(Lam* old_lam) {
     auto b = live().block(old_lam);
     owned_.insert(b->insns.begin(), b->insns.end());
     auto nested = fe::Vector<Lam*>();
-    closed(old_lam)->set(world().lit_ff(), jump(old_lam->body()->as<App>(), nested));
+    closed(old_lam)->set(world().lit_ff(), jump(b->term(), nested));
     if (auto k = call_cont(live(), *b)) nested.emplace_back(k->lam);
     for (auto bb : nested)
         if (lams_.contains(bb))
@@ -108,7 +108,7 @@ const Def* Closer::jump(const App* term, fe::Vector<Lam*>& nested) {
 DefVec Closer::args(Lam* bb, const App* term) {
     auto res         = DefVec();
     const auto& used = live().block(bb)->live_in;
-    for (auto e : sigs_.find(bb)->second)
+    for (auto e : fe::assert_lookup(sigs_, bb))
         if (auto a = part(bb->var(), term->arg(), e))
             res.emplace_back(rewrite(a));
         else if (used.contains(e))
@@ -135,7 +135,7 @@ Lam* Close::visit(Lam* fun) {
     for (const auto& b : blocks) {
         if (auto k = call_cont(live, b); k && !nested.emplace(k->lam).second)
             k->lam->blame("{} backend: return continuation `{}` of several calls", t.name(), k->lam).bail();
-        if (auto dispatch = Dispatch(b.lam->body())) {
+        if (auto dispatch = Dispatch(b.term())) {
             // mem.sink_args and mem.add_mem leave nothing but the memory.
             if (dispatch.num_args() != 1 || !t.is_mem(dispatch.arg()))
                 b.lam->blame("{} backend: `{}` passes more than its memory to a branch", t.name(), b.lam).bail();
@@ -149,14 +149,14 @@ Lam* Close::visit(Lam* fun) {
         }
     }
 
-    auto lifted = LamMap<const DefSet*>();
+    auto lifted = LamSet();
     for (const auto& b : blocks | std::views::drop(1))
-        if (!nested.contains(b.lam)) lifted[b.lam] = &b.live_in;
+        if (!nested.contains(b.lam)) lifted.emplace(b.lam);
     // A value lives across a call only up to the return continuation, which forwards it to a closed block.
     auto forwards = fe::Vector<Lam*>();
     for (const auto& b : blocks)
         if (auto k = call_cont(live, b); k && !k->live_in.empty()) {
-            lifted[k->lam] = &k->live_in;
+            lifted.emplace(k->lam);
             forwards.emplace_back(k->lam);
         }
 
@@ -169,25 +169,22 @@ Lam* Close::visit(Lam* fun) {
     auto sigs = LamMap<DefVec>();
     auto lams = LamMap<Lam*>();
     for (const auto& b : blocks) {
-        auto vs = fe::lookup(lifted, b.lam);
-        if (!vs) continue;
-        auto lam    = b.lam;
+        auto lam = b.lam;
+        if (!lifted.contains(lam)) continue;
         auto params = lam->vars();
-        auto parts  = DefVec();
+        auto sig    = DefVec();
         for (auto x : params)
-            Prod::flatten(parts, x, [&](const Def* d) { return t.num_values(d) > 1; });
-        auto extra = live.sorted(*vs);
+            Prod::flatten(sig, x, [&](const Def* d) { return t.num_values(d) > 1; });
+        auto extra = live.sorted(b.live_in);
         for (auto v : extra)
             if (auto c = t.cls(v); c == Target::Flags || c == Target::Stack)
                 lam->blame("{} backend: `{}` of class {} would become a parameter of `{}`", t.name(), v, size_t(c), lam)
                     .bail();
 
-        auto sig = parts;
         sig.insert(sig.end(), extra.begin(), extra.end());
         std::ranges::stable_sort(sig, {}, rank);
-        auto same = extra.empty() && std::ranges::equal(sig, params);
         sigs[lam] = sig;
-        if (same) continue;
+        if (std::ranges::equal(sig, params)) continue;
 
         auto m       = sig.size();
         auto new_lam = w.mut_con(DefVec(m, [&](size_t i) { return sig[i]->type(); }))->set(lam->dbg());

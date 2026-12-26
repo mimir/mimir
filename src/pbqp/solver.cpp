@@ -69,8 +69,6 @@ public:
             touch(n);
     }
 
-    [[nodiscard]] const Statistics& statistics() const { return statistics_; }
-
     [[nodiscard]] Choices run() {
         for (NodeId n = next(); n != Graph::npos; n = next()) {
             bool merged = false;
@@ -87,13 +85,23 @@ public:
     }
 
 private:
+    /// RN takes the highest priority, then degree, then cost spread per incident edge: what a wrong decision may cost.
+    struct Candidate {
+        size_t priority = 0;
+        size_t degree   = 0;
+        double score    = 0.0;
+        NodeId node     = 0;
+
+        auto operator<=>(const Candidate&) const = default;
+    };
+
     struct Node {
         Costs costs;
         Edges edges;
-        size_t version = 0; ///< Outdates each Candidate of an earlier version.
-        bool alive     = true;
-        bool low       = false;
-        bool dirty     = false;
+        Candidate queued; ///< Its valid entry in `high_`, never below its candidate().
+        bool alive = true;
+        bool low   = false;
+        bool dirty = false;
     };
 
     struct Edge {
@@ -106,16 +114,6 @@ private:
     struct Step {
         NodeId node = 0;
         fe::View<OptionId> kept;
-    };
-
-    struct Candidate {
-        size_t priority = 0;
-        size_t degree   = 0;
-        double score    = 0.0;
-        NodeId node     = 0;
-        size_t version  = 0;
-
-        auto operator<=>(const Candidate&) const = default;
     };
 
     /// @name Working Copy
@@ -237,7 +235,6 @@ private:
         if (std::ranges::any_of(costs, [](Cost cost) { return cost != 0; })) return;
         erase(nodes_[src].edges, e);
         erase(nodes_[dst].edges, e);
-        ++statistics_.dropped_edges;
     }
 
     void normalize_edge(EdgeId e, Cost floor = 0) {
@@ -248,12 +245,10 @@ private:
 
     /// Deletes forbidden options, always keeping at least one.
     void prune(NodeId n) {
-        const Costs& costs    = nodes_[n].costs;
-        const auto forbidden  = size_t(std::ranges::count(costs, Cost::inf()));
-        const auto num_kept   = std::max<size_t>(1, costs.size() - forbidden);
-        const auto num_pruned = costs.size() - num_kept;
-        if (num_pruned == 0) return;
-        statistics_.forbidden_options += num_pruned;
+        const Costs& costs   = nodes_[n].costs;
+        const auto forbidden = size_t(std::ranges::count(costs, Cost::inf()));
+        const auto num_kept  = std::max<size_t>(1, costs.size() - forbidden);
+        if (num_kept == costs.size()) return;
 
         const fe::Span<OptionId> kept(arena_.allocate<OptionId>(num_kept), num_kept);
         kept.front() = costs.size() - 1;
@@ -280,7 +275,6 @@ private:
     void touch(NodeId n) {
         normalize_node(n);
         Node& node = nodes_[n];
-        ++node.version;
         if (!std::exchange(node.dirty, true)) dirty_.push(n);
         if (is_low(n) && !std::exchange(node.low, true)) low_.push(n);
     }
@@ -291,31 +285,33 @@ private:
         return degree(n) <= 2;
     }
 
-    /// Cost spread per incident edge: what a wrong RN decision is likely to cost.
-    [[nodiscard]] double rn_score(NodeId n) const {
-        return static_cast<double>(std::ranges::max(nodes_[n].costs).value()) / static_cast<double>(degree(n));
+    [[nodiscard]] Candidate candidate(NodeId n) const {
+        const auto spread = std::ranges::max(nodes_[n].costs).value();
+        return {.priority = rn_priority_.empty() ? 0 : rn_priority_[n],
+                .degree   = degree(n),
+                .score    = static_cast<double>(spread) / static_cast<double>(degree(n)),
+                .node     = n};
     }
 
-    /// Exact reductions first; RN takes the highest priority, then degree, then rn_score.
+    /// Exact reductions first; RN takes the highest Candidate.
     NodeId next() {
         while (!dirty_.empty()) {
             const NodeId n  = fe::pop(dirty_);
             nodes_[n].dirty = false;
             if (!nodes_[n].alive) continue;
             prune(n);
-            if (!nodes_[n].dirty && !is_low(n))
-                high_.push(Candidate{.priority = rn_priority_.empty() ? 0 : rn_priority_[n],
-                                     .degree   = degree(n),
-                                     .score    = rn_score(n),
-                                     .node     = n,
-                                     .version  = nodes_[n].version});
+            if (nodes_[n].dirty || is_low(n)) continue;
+            if (const auto c = candidate(n); nodes_[n].queued < c) high_.push(nodes_[n].queued = c);
         }
         while (!low_.empty())
             if (const NodeId n = fe::pop(low_); nodes_[n].alive) return n;
         while (!high_.empty()) {
-            const Candidate candidate = fe::pop(high_);
-            const Node& node          = nodes_[candidate.node];
-            if (node.alive && node.version == candidate.version) return candidate.node;
+            const Candidate top = fe::pop(high_);
+            Node& node          = nodes_[top.node];
+            if (!node.alive || node.queued != top) continue;
+            const Candidate now = candidate(top.node);
+            if (now == top) return node.queued = {}, top.node;
+            high_.push(node.queued = now);
         }
         return Graph::npos;
     }
@@ -328,19 +324,10 @@ private:
     void reduce(NodeId n) {
         make_src(n);
         switch (degree(n)) {
-            case 0: ++statistics_.r0; break;
-            case 1:
-                ++statistics_.r1;
-                fold_into_neighbour(n);
-                break;
-            case 2:
-                ++statistics_.r2;
-                contract(n);
-                break;
-            default:
-                ++statistics_.rn;
-                fold_locally_best_option(n);
-                break;
+            case 0: break;
+            case 1: fold_into_neighbour(n); break;
+            case 2: contract(n); break;
+            default: fold_locally_best_option(n); break;
         }
 
         nodes_[n].alive = false;
@@ -433,7 +420,6 @@ private:
                 normalize_node(n); // reduce(m) only touches it once all edges have added up
                 touch(w);
             }
-            ++statistics_.rm;
             reduce(m);
             return true; // the edges of `n` changed
         }
@@ -457,7 +443,6 @@ private:
     std::stack<NodeId, fe::Vector<NodeId>> low_, dirty_;
     std::priority_queue<Candidate, fe::Vector<Candidate>> high_;
     fe::View<size_t> rn_priority_;
-    Statistics statistics_;
 };
 
 } // namespace
@@ -494,9 +479,8 @@ fe::Bitset conflicts(const Graph& graph, fe::View<OptionId> choices) {
 Solution solve(const Graph& graph, fe::View<size_t> rn_priority) {
     Solver solver{graph, rn_priority};
     Solution solution;
-    solution.choices    = solver.run();
-    solution.cost       = evaluate(graph, solution.choices);
-    solution.statistics = solver.statistics();
+    solution.choices = solver.run();
+    solution.cost    = evaluate(graph, solution.choices);
     if (!solution.feasible()) solution.conflicts = conflicts(graph, solution.choices);
     return solution;
 }

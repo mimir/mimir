@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <initializer_list>
 #include <optional>
 #include <print>
@@ -14,7 +13,6 @@
 #include <utility>
 #include <variant>
 
-#include <fe/algo.h>
 #include <fe/bitset.h>
 
 #include <mim/driver.h>
@@ -29,10 +27,9 @@
 namespace mim::plug::mach {
 
 class Emitter;
-class Liveness;
 
 /// Emitter::emit, compiled once into `libmim_mach`; Emitter reaches it via `GET_FUN_PTR`.
-extern "C" MIM_EXPORT void mim_mach_emit(Emitter&, bool global);
+extern "C" MIM_EXPORT void mim_mach_emit(Emitter&);
 /// Emitter::print_insn, likewise.
 extern "C" MIM_EXPORT bool mim_mach_print_insn(Emitter&, const Def* res, const Def* f, const Def* x);
 
@@ -87,11 +84,10 @@ public:
         : target_(emit.target())
         , os_(os)
         , emit_(emit)
-        , fun_(fun)
-        , ret_(fun->ret_var()) {}
+        , fun_(fun) {}
     virtual ~Emitter() = default;
 
-    void emit(bool global) { fun_->world().driver().GET_FUN_PTR("mach", mim_mach_emit)(*this, global); }
+    void emit() { fun_->world().driver().GET_FUN_PTR("mach", mim_mach_emit)(*this); }
 
 protected:
     /// @name Hooks
@@ -106,9 +102,8 @@ protected:
         auto ops       = fe::Vector<Operand>(operands(op).size(), src.num);
         ops.front()    = dst.num;
         // An alias of one source may fix another input, such as AArch64's `mov` for `orr` with `xzr`.
-        for (auto i = std::ranges::lower_bound(t.aliases, op.name, {}, &Alias::opcode);
-             i != t.aliases.end() && i->opcode == op.name; ++i) {
-            auto ws    = operands(i->ops);
+        for (const auto& alias : std::ranges::equal_range(t.aliases, op.name, {}, &Alias::opcode)) {
+            auto ws    = operands(alias.ops);
             auto names = ws | std::views::drop(1) | std::views::values
                        | std::views::filter([](std::string_view n) { return !n.empty(); });
             if (std::ranges::adjacent_find(names, std::ranges::not_equal_to{}) != names.end()) continue;
@@ -130,10 +125,9 @@ protected:
     /// Copies the spill slots `from` to `to` of @p copies, `(to, from)` pairs, in order.
     /// @p free is a general-purpose register that the function may clobber and that nothing occupies there, if any.
     virtual void copy_slots(fe::View<std::pair<size_t, size_t>> copies, std::optional<size_t> free) = 0;
-    /// The registers that the backend borrows around @p insn, which it keeps in save_slot()s meanwhile.
-    virtual size_t saves(const App* /*insn*/) const { return 0; }
-    /// The registers that the backend borrows elsewhere, such as in copy_slots() if borrows().
-    virtual size_t saves() const { return 0; }
+    /// Does the backend borrow a register, such as in copy_slots() if borrows(), which it keeps in the save_slot()
+    /// meanwhile?
+    virtual bool saves() const { return false; }
     /// Stores @p src, a value of @p type, into @p loc.
     virtual void store_slot(Src src, const Def* type, FrameLoc loc) = 0;
     /// Loads @p loc, a value of @p type, into @p dst.
@@ -148,8 +142,8 @@ protected:
     /// Branches to @p label if the condition code @p cc holds.
     virtual void branch_cc(size_t cc, std::string_view label) = 0;
     /// Branches to @p label if the `Bool` in register @p r is set, or with @p unless, if it is clear.
-    virtual void branch_if(size_t r, std::string_view label, bool unless = false) = 0;
-    virtual void call_insn(std::string_view sym)                                  = 0;
+    virtual void branch_if(size_t r, std::string_view label, bool unless) = 0;
+    virtual void call_insn(std::string_view sym)                          = 0;
     /// The code between the function's label and its body; slots() and saved() are final by then.
     virtual void prologue(std::ostream& os) = 0;
     /// Tears down the frame that prologue() built.
@@ -212,7 +206,7 @@ protected:
         const auto& tables = target_.tables();
         auto res           = std::array<const Opcode*, N>{};
         auto row           = mach::lookup(tables.opcodes, id, form, f);
-        auto names         = row ? (*row)[f == Format{} ? reg_width_bits(w) : w] : std::string_view();
+        auto names         = row ? (*row)[w] : std::string_view();
         auto i             = size_t(0);
         for (auto name : names | std::views::split('+'))
             if (i != N) res[i++] = mach::lookup(tables.catalog, std::string_view(name));
@@ -228,9 +222,7 @@ protected:
     /// The @p N opcodes of @p id in the form @p form on operands of @p type, for its lanes if is_vinsn().
     template<size_t N>
     std::array<const Opcode*, N> opcodes(flags_t id, std::string_view form, const Def* type) const {
-        auto f = is_vinsn(target_.tables().opcodes, id) ? lane_format(type) : Format{};
-        auto w = has_vec_width(type) ? vec_width(type) : Idx::expect_bitwidth(type, "an integer");
-        return opcodes<N>(id, form, w, f);
+        return opcodes<N>(id, form, width(type), is_vinsn(target_.tables().opcodes, id) ? lane_format(type) : Format{});
     }
     const Opcode& opcode(flags_t id, std::string_view form, u64 w) const { return *opcodes<1>(id, form, w)[0]; }
     const Opcode& opcode(flags_t id, std::string_view form, const Def* type) const {
@@ -273,7 +265,7 @@ protected:
 
     /// @name Frame
     /// The frame holds 8-byte slots upwards from an address aligned to slot_align(): spill slots, num_slots() of them
-    /// per value, the areas of `slot` instructions, a slot that breaks a cycle of copies, and the save_slot()s.
+    /// per value, the areas of `slot` instructions, a slot that breaks a cycle of copies, and the save_slot().
     /// All of it is final before the body is emitted.
     ///@{
     /// The first slot of the spilled value @p def.
@@ -285,8 +277,8 @@ protected:
     /// The alignment in bytes of the first slot: 8, 16 for an area or a spilled vector of 16 bytes, or the size of a
     /// wider spilled vector, which then never splits a cache line.
     size_t slot_align() const { return slot_align_; }
-    /// The slot that keeps the @p i-th register that saves() or `saves(insn)` borrows.
-    size_t save_slot(size_t i) const { return saves_ + i; }
+    /// The slot that keeps the register of saves().
+    size_t save_slot() const { return save_slot_; }
     /// Does a jump copy between slots where no register is free?
     bool borrows() const { return borrows_; }
     /// The registers, types, and stack positions of the parameters that the caller passes on the stack.
@@ -320,11 +312,11 @@ protected:
     }
 
 private:
-    friend void mim_mach_emit(Emitter&, bool);
+    friend void mim_mach_emit(Emitter&);
     friend bool mim_mach_print_insn(Emitter&, const Def*, const Def*, const Def*);
     using SlotMoves = fe::Vector<std::pair<size_t, size_t>>;
 
-    void run(bool global);
+    void run();
     bool print_by_kinds(const Def* res, const Def* f, const Def* x);
     /// Lays out spill slots and areas by first fit, so that values that do not interfere share slots.
     void lay_out(const Liveness& live);
@@ -347,18 +339,20 @@ private:
     void copy(Lam* target, const Def* arg);
     Lam* forward(Lam* target) const { return layout_.target(target); }
     void jump(Lam* target);
-    /// Moves the first @p num_args arguments in @p arg to the registers @p conv or the argument registers.
-    /// `mach.put`s have stored the rest after the @p res slots of the results; a @p tail jump copies them into its
-    /// incoming slots.
+    /// Moves the values of @p locs that go to registers there; `mach.put`s have stored the others.
     /// The live-ins of the return continuation @p ret, if any, survive the call.
-    void pass(const Def* arg, size_t num_args, const ParamLocs* conv, size_t res, Lam* ret, bool tail = false);
-    /// The param_locs() of @p lam if it is a known() function.
-    const ParamLocs* params(Lam* lam);
-    /// The Conv::results of @p lam if it is a known() function.
-    const ParamLocs* results(Lam* lam);
+    void pass(const Locs& locs, Lam* ret = nullptr);
+    /// The moves of the values of @p locs that arrive in registers to their own.
+    Moves receive(const Locs& locs) const;
+    /// The Conv of @p lam if it is a known() function, which is emitted before its callers.
+    const Conv* conv(Lam* lam) const {
+        auto res = fe::lookup(emit_.convs(), lam);
+        assert(!res != emit_.known().contains(lam));
+        return res;
+    }
     void call(Lam* callee, const Def* arg);
     void epilogue() {
-        if (!emit_.known().contains(fun_)) to_abi(widest_vec(ret_->type()->as<Pi>()->dom()));
+        if (!emit_.known().contains(fun_)) to_abi(widest_vec(fun_->ret_dom()));
         leave();
         line("ret");
     }
@@ -367,7 +361,6 @@ private:
     std::ostream& os_;
     AsmEmit& emit_;
     Lam* fun_;
-    const Def* ret_;
     const Liveness* live_ = nullptr;
     std::ostringstream body_;
     DefMap<size_t> regs_;
@@ -377,17 +370,17 @@ private:
     DefSet folded_spills_;  ///< The `mach.spill` instructions that folded_ replaces.
     size_t num_slots_  = 0;
     size_t slot_align_ = 8;
-    size_t saves_      = 0;
-    std::optional<size_t> temp_;
-    bool calls_     = false;
-    size_t out_     = 0;
-    size_t num_res_ = 0;
-    size_t out_res_ = 0; ///< The stack slots of the results of the call that ends the current block.
-    bool borrows_   = false;
+    size_t save_slot_  = 0;
+    size_t temp_       = 0; ///< The slot that breaks a cycle of copies.
+    bool calls_        = false;
+    size_t out_        = 0;
+    size_t num_res_    = 0;
+    size_t out_res_    = 0; ///< The stack slots of the results of the call that ends the current block.
+    bool borrows_      = false;
     /// The registers of each class that the function uses, or that it may clobber anyway.
     std::array<fe::Bitset, Target::Num_Classes> clobberable_;
     fe::Vector<std::tuple<Reg, const Def*, size_t>> stack_args_;
-    fe::Vector<ArgLoc> locs_;
+    Locs locs_;     ///< The arg_locs() of the function.
     LamSet untail_; ///< The blocks that call the function they jump to, which needs more stack arguments than this one.
     u64 widest_vec_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;

@@ -2,7 +2,6 @@
 
 #include <mim/plug/mach/mach.h>
 #include <mim/plug/mach/target.h>
-#include <mim/plug/math/math.h>
 
 #include "mim/plug/arm/arm.h"
 
@@ -20,7 +19,7 @@ const Def* fuse_cc(const Def* type, const Def* arg) {
             auto [a, b] = c->args<2>();
             if (auto l = Lit::isa(b); l && *l == 0)
                 if (auto cond = Axm::isa<cc>(a))
-                    return type->world().call(cc_to<Sel>(cond.id()), Defs{cond->arg(), x, y});
+                    return type->world().call(Annex::Base<Sel> | cond.sub(), Defs{cond->arg(), x, y});
         }
     }
     return nullptr;
@@ -34,12 +33,9 @@ const Def* normalize_trunc(const Def* type, const Def*, const Def* x) { return m
 
 const Def* normalize_disp(const Def* type, const Def*, const Def* arg) {
     auto [t, off] = arg->projs<2>();
-    auto o        = Lit::isa(off);
-    auto bits     = mach::is_flanes(t) || mach::is_ilanes(t) ? std::optional<nat_t>(mach::vec_width(t)) : std::nullopt;
-    if (!bits)
-        if (auto size = Idx::isa_lit(t)) bits = Idx::size2bitwidth(*size);
-    if (!o || !bits) return nullptr;
-    return type->world().lit_bool(fits_disp(std::max<u64>(u64(*bits / 8), 1), std::bit_cast<s64>(u64(*o))));
+    auto o        = Lit::isa<u64>(off);
+    if (!o || !(mach::has_vec_width(t) || Idx::isa_lit(t))) return nullptr;
+    return type->world().lit_bool(fits_disp(mach::width(t) / 8, std::bit_cast<s64>(*o)));
 }
 
 template<fits32 id>

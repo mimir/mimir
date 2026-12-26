@@ -16,19 +16,6 @@
 
 namespace mim::plug::mach {
 
-/// Calls @p f for each block, possibly repeatedly, that the jump @p term passes control or a return continuation to.
-inline void for_each_succ(const App* term, auto f) {
-    auto succ = [&](const Def* def) {
-        if (auto bb = Lam::isa_mut_basicblock(def); bb && bb->is_set()) f(bb);
-    };
-    succ(term->callee());
-    if (auto ex = term->callee()->isa<Extract>())
-        for (auto target : ex->tuple()->projs())
-            succ(target);
-    for (auto arg : term->args())
-        succ(arg);
-}
-
 /// Liveness of the values of one scheduled function, as a side table.
 /// A *value* is a non-memory result of an instruction on a `mem.M 0` chain or a non-memory parameter.
 /// A parameter is defined at the entry of its block and a jump uses its arguments, so a parameter is never live-in.
@@ -45,11 +32,32 @@ public:
         fe::Vector<const App*> insns;  ///< The `mem.M 0` chain in execution order.
         fe::Vector<DefVec> defs, uses; ///< Per instruction.
         DefVec params, term_uses;
-        fe::Vector<size_t> targets; ///< The blocks its terminator jumps to.
-        const Nest::Node* node;     ///< Its Node in nest().
+        fe::Vector<size_t> targets; ///< The blocks its terminator jumps to, never the entry.
+        const Nest::Node* node;     ///< Its Node in the late Nest of the function.
         size_t parent;              ///< The block it is nested in, or `npos` for the entry.
         DefSet live_in, live_out;
         Pressure max_live = {}; ///< Maximum over all program points, per Class; Stack is unbounded.
+
+        /// The jump at its end.
+        const App* term() const { return lam->body()->as<App>(); }
+        /// Calls @p f `(i, after)` for each of its #insns from last to first, where `after` holds the values that are
+        /// live after it and satisfy @p keep; returns those that are live after its #params.
+        DefSet backwards(auto keep, auto f) const {
+            auto alive = DefSet();
+            auto gen   = [&](const auto& values) {
+                for (auto v : values)
+                    if (keep(v)) alive.emplace(v);
+            };
+            gen(live_out);
+            gen(term_uses);
+            for (size_t i = insns.size(); i-- != 0;) {
+                f(i, alive);
+                for (auto d : defs[i])
+                    alive.erase(d);
+                gen(uses[i]);
+            }
+            return alive;
+        }
     };
 
     static constexpr size_t npos = size_t(-1);
@@ -64,31 +72,36 @@ public:
     /// instead.
     Liveness(const Target& target, Lam* fun, bool solve = false);
 
-    /// The late Nest of the function as it is now.
-    const Nest& nest() const { return *nest_; }
-
     /// In pre-order of the Nest with siblings in topological order, so a block comes after the block it is nested in.
     const auto& blocks() const { return blocks_; }
+    Lam* fun() const { return blocks_.front().lam; }
     const Block* block(Lam* lam) const {
-        auto i = lam2block_.find(lam);
-        return i == lam2block_.end() ? nullptr : &blocks_[i->second];
+        auto i = fe::lookup(lam2block_, lam);
+        return i ? &blocks_[*i] : nullptr;
     }
 
     const Target& target() const { return *target_; }
     /// Is @p def a parameter of a block or a result of an instruction on a chain, or a projection thereof?
     bool local(const Def* def) const;
-    Defs params(const Block& block) const { return block.params; }
     Defs defs(const App* insn) const { return at(insn, &Block::defs); }
     Defs uses(const App* insn) const { return at(insn, &Block::uses); }
-    /// The values the jump at the end reads.
-    Defs term_uses(const Block& block) const { return block.term_uses; }
     /// Where the value @p value is read, in the order of blocks() and their chains.
     fe::View<Read> readers(const Def* value) const {
         if (auto reads = fe::lookup(readers_, value)) return *reads;
         return {};
     }
-    bool is_read(const Def* value) const { return readers_.contains(value); }
-    /// The position of @p value among the params() and defs() of all blocks(), which orders values by their definition.
+    /// Does a terminator or an instruction other than those in @p except read @p value?
+    bool is_read(const Def* value, const DefSet& except = {}) const {
+        return std::ranges::any_of(
+            readers(value), [&](Read r) { return r.insn == npos || !except.contains(blocks_[r.block].insns[r.insn]); });
+    }
+    /// Does any block have a value of class @p cls?
+    bool has(Class cls) const {
+        return std::ranges::any_of(blocks_, [cls](const Block& block) { return block.max_live[cls] != 0; });
+    }
+    /// The parameters and defs() of all blocks().
+    size_t num_values() const { return value2index_.size(); }
+    /// The position of @p value among the num_values(), which orders values by their definition.
     size_t index(const Def* value) const { return fe::assert_lookup(value2index_, value); }
     /// Sorts @p values by index().
     DefVec sorted(auto&& values) const {
@@ -99,11 +112,11 @@ public:
 
 private:
     void order(const Nest::Node*, const LamSet& reach, size_t parent);
-    void chain(size_t, Lam* fun);
+    void chain(size_t);
     void values(const Def*, DefVec&, DefSet&) const;
     void values(size_t);
     Defs at(const App* insn, fe::Vector<DefVec> Block::* vecs) const {
-        auto [b, i] = insn2block_.find(insn)->second;
+        auto [b, i] = fe::assert_lookup(insn2block_, insn);
         return (blocks_[b].*vecs)[i];
     }
     bool flow(Block&);
@@ -123,22 +136,11 @@ inline bool is_value(const Def* value, Liveness::Class cls, const Target& target
     return !target.is_mem(value) && !Target::is_stk(value) && !value->type()->isa<Pi>() && target.cls(value) == cls;
 }
 
-/// Calls @p f for each use of a value in @p live.
-void for_each_use(const Liveness& live, auto f) {
-    for (const auto& block : live.blocks()) {
-        for (const auto& uses : block.uses)
-            for (auto u : uses)
-                f(u);
-        for (auto u : block.term_uses)
-            f(u);
-    }
-}
-
 /// Rewrites the blocks of a scheduled function into fresh blocks, which replace them everywhere and are set only once.
 class BlockRewriter : public Rewriter {
 public:
     explicit BlockRewriter(const Liveness& live)
-        : Rewriter(live.blocks().front().lam->world())
+        : Rewriter(live.fun()->world())
         , live_(live) {}
 
     const Liveness& live() const { return live_; }
@@ -147,12 +149,17 @@ public:
     Lam* renew(Lam* lam) { return renamed(lam, world().mut_lam(lam->type())); }
     /// An unset continuation of the domain @p dom with the names of @p lam and its parameters.
     Lam* renew(Lam* lam, Defs dom) { return renamed(lam, world().mut_con(dom)); }
+    /// renew()s every block, the last one first: Liveness orders independent blocks by descending gid.
+    void renew_blocks() {
+        for (const auto& block : live().blocks() | std::views::reverse)
+            renew(block.lam);
+    }
     Lam* fresh(Lam* lam) const { return fe::assert_lookup(fresh_, lam); }
     /// The filter is ff, since a jump would inline the block otherwise, e.g., once both targets of a branch are equal.
     Lam* set(Lam* lam, const Def* body) { return fresh(lam)->set(world().lit_ff(), body); }
     /// The new version of the function.
-    Lam* fun() const { return fresh(live_.blocks().front().lam); }
-    /// renew()s every block and sets it to its rewritten body; returns fun().
+    Lam* fun() const { return fresh(live_.fun()); }
+    /// renew_blocks() and sets each to its rewritten body; returns fun().
     Lam* rewrite_blocks();
 
     const Def* rewrite(const Def*) override;
@@ -160,8 +167,8 @@ public:
 protected:
     /// The tuple of the rewritten Target::num_values() of @p def.
     const Def* rewrite_projs(const Def* def) {
-        return world().tuple(DefVec(target().num_values(def),
-                                    [&](size_t i) { return rewrite(def->proj(target().num_values(def), i)); }));
+        auto n = target().num_values(def);
+        return world().tuple(DefVec(n, [&](size_t i) { return rewrite(def->proj(n, i)); }));
     }
     [[noreturn]] void unavailable(const Def* insn) const {
         insn->blame("{} backend: instruction `{}` is not available here", target().name(), insn).bail();
@@ -190,21 +197,28 @@ private:
     const DefMap<size_t>& regs_;
 };
 
-/// The parameters of @p lam without its return continuation.
-inline size_t num_params(Lam* lam) { return lam->num_vars() - (lam->ret_pi() ? 1 : 0); }
+/// Where the values of an argument go.
+using Locs = fe::Vector<std::pair<const Def*, ArgLoc>>;
 
-/// Where the known() function of @p live receives its parameters, given the registers @p regs that Color assigned.
+/// The convention of the known() function of @p live, given the registers @p regs that Color assigned.
 /// A parameter in a callee-saved register arrives in a free caller-saved one, so the callee clobbers only those.
 /// Without a free one, it arrives on the stack, as does one that a `mach.arg` loads.
-ParamLocs param_locs(const Target& target, const Liveness& live, const DefMap<size_t>& regs);
-/// Where the known() function of @p live returns the results that res_locs() puts in registers, given @p regs.
-/// Each takes the caller-saved register of its value at the most deeply nested return, else its own or a free one.
-ParamLocs result_locs(const Target& target, const Liveness& live, const DefMap<size_t>& regs);
+/// With @p own_results (Funs::own_results()), a result that res_locs() puts in a register takes the caller-saved
+/// register of its value at the most deeply nested return, else its own or a free one.
+struct Conv {
+    Conv() = default;
+    Conv(const Liveness& live, const DefMap<size_t>& regs, bool own_results);
 
-/// The ArgLoc%s of the first @p num of the @p n arguments in @p arg under @p conv, or the ABI if it is `nullptr`.
-fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamLocs* conv);
+    fe::Vector<ArgLoc> params; ///< Without the return continuation.
+    fe::Vector<ArgLoc> results;
+    std::array<fe::Bitset, Target::Num_Classes> clobbers; ///< What a call clobbers, all caller-saved; left to Color.
+};
+
+/// The values of @p arg, the Var of a function or the argument of a call or tail jump, without the return continuation,
+/// each with its ArgLoc under @p conv, or the ABI if it is `nullptr`.
+Locs arg_locs(const Target& target, const Def* arg, const Conv* conv);
 /// The stack slots that the ArgLoc%s @p locs take.
-inline size_t num_stack(fe::View<ArgLoc> locs) {
+inline size_t num_stack(auto&& locs) {
     size_t n = 0;
     for (const auto& loc : locs)
         if (loc.stack) n = std::max(n, *loc.stack + loc.words);
@@ -217,37 +231,38 @@ fe::Vector<ArgLoc> res_locs(const Target& target, const Def* dom);
 inline size_t res_slots(const Target& target, const Lam* callee) {
     return callee->ret_pi() ? num_stack(res_locs(target, callee->ret_dom())) : 0;
 }
-/// Each of the Target::num_values of @p arg but the memory with its ArgLoc in @p conv, or its res_locs() if it is
-/// `nullptr`; @p arg is a return's argument or a return continuation's Var.
+/// The values of @p arg, a return's argument or a return continuation's Var, each with its ArgLoc in Conv::results of
+/// @p conv, or its res_locs() if it is `nullptr`.
 /// The Target::num_c_ret_regs come first, and mach::Abi rejects a function of the C ABI that returns more.
-fe::Vector<std::pair<const Def*, ArgLoc>> ret_locs(const Target& target, const Def* arg, const ParamLocs* conv);
+Locs ret_locs(const Target& target, const Def* arg, const Conv* conv);
 
-/// The convention of a known() function: its param_locs(), where it returns, and the registers a call of it clobbers,
-/// all caller-saved.
-struct Conv {
-    ParamLocs params;
-    ParamLocs results; ///< Its result_locs() if it has Funs::own_results(), else its res_locs().
-    std::array<fe::Bitset, Target::Num_Classes> clobbers;
-};
-
-/// The results of the known() function of @p live, whose Conv::results they become.
-inline ParamLocs
-conv_results(const Target& target, const Liveness& live, const DefMap<size_t>& regs, bool own_results) {
-    if (own_results) return result_locs(target, live, regs);
-    auto fun = live.blocks().front().lam;
-    return fun->ret_pi() ? res_locs(target, fun->ret_dom()) : ParamLocs();
+/// @name Block Ends
+///@{
+/// Does @p block return from its function?
+inline bool returns(const Liveness& live, const Liveness::Block& block) {
+    return block.term()->callee() == live.fun()->ret_var();
 }
-
-/// The function that @p block calls at its end, if any.
-inline Lam* called(const Liveness::Block& block) {
-    return Lam::isa_mut_returning(block.lam->body()->as<App>()->callee());
+/// The block of the same function that @p block jumps to with arguments, if any.
+/// A jump to the function itself is a tail jump, since its entry takes its parameters by the calling convention.
+inline const Liveness::Block* jump_target(const Liveness& live, const Liveness::Block& block) {
+    auto bb = Lam::isa_mut_basicblock(block.term()->callee());
+    return bb && bb != live.fun() ? live.block(bb) : nullptr;
 }
-
-/// The other function or bodyless continuation that @p block jumps to at its end, if any.
-inline Lam* tail_callee(const Liveness& live, const Liveness::Block& block) {
-    auto bb = Lam::isa_mut_basicblock(block.lam->body()->as<App>()->callee());
-    return bb && !live.block(bb) ? bb : nullptr;
+/// The function that @p block calls, if any.
+inline Lam* called(const Liveness::Block& block) { return Lam::isa_mut_returning(block.term()->callee()); }
+/// The function that @p block calls or jumps to, possibly a bodyless continuation, if any.
+inline Lam* callee(const Liveness& live, const Liveness::Block& block) {
+    auto lam = Lam::isa_mut_cn(block.term()->callee());
+    return lam && !jump_target(live, block) ? lam : nullptr;
 }
+/// The block that a call at the end of @p block returns to, if any.
+inline const Liveness::Block* call_cont(const Liveness& live, const Liveness::Block& block) {
+    if (!called(block)) return nullptr;
+    auto term = block.term();
+    if (auto k = Lam::isa_mut_basicblock(term->arg(term->num_args(), term->num_args() - 1))) return live.block(k);
+    return nullptr;
+}
+///@}
 
 /// The Conv of the callee that the call at the end of @p block returns from, if it has one.
 inline const Conv* callee_conv(const LamMap<Conv>& convs, const Liveness::Block& block) {
@@ -262,42 +277,32 @@ inline bool clobbered(const Target& target, const Conv* conv, Target::Class cls,
     return conv ? conv->clobbers[cls].test(r) : target.caller_saved(cls, r);
 }
 
-/// The block that a call at the end of @p block returns to, if any.
-inline const Liveness::Block* call_cont(const Liveness& live, const Liveness::Block& block) {
-    if (!called(block)) return nullptr;
-    auto term = block.lam->body()->as<App>();
-    if (auto k = Lam::isa_mut_basicblock(term->arg(term->num_args(), term->num_args() - 1))) return live.block(k);
-    return nullptr;
-}
-
 /// Calls @p f `(d, v)` for each value `v` that is live at the definition of `d` or defined along with it.
-/// Only values that satisfy @p keep take part.
-template<class Keep, class F>
-void interferences(const Liveness& live, const Liveness::Block& block, Keep keep, F f) {
-    auto alive = DefSet();
+/// Only values with a @p key take part, each as a pair with its key.
+void interferences(const Liveness::Block& block, auto key, auto f) {
+    auto alive = DefMap<size_t>();
     auto gen   = [&](const auto& values) {
         for (auto v : values)
-            if (keep(v)) alive.emplace(v);
+            if (auto k = key(v)) alive.emplace(v, *k);
     };
     auto def = [&](Defs defs) {
-        auto ds = DefVec(std::from_range, defs | std::views::filter([&](const Def* d) { return keep(d); }));
-        for (auto d : ds)
-            alive.erase(d);
+        auto ds = fe::Vector<std::pair<const Def*, size_t>>();
+        for (auto d : defs)
+            if (auto k = key(d)) ds.emplace_back(d, *k), alive.erase(d);
         for (size_t i = 0; i != ds.size(); ++i) {
-            for (auto v : alive)
+            for (const auto& v : alive)
                 f(ds[i], v);
             for (size_t j = i + 1; j != ds.size(); ++j)
                 f(ds[i], ds[j]);
         }
     };
-
     gen(block.live_out);
-    gen(live.term_uses(block));
-    for (auto insn : block.insns | std::views::reverse) {
-        def(live.defs(insn));
-        gen(live.uses(insn));
+    gen(block.term_uses);
+    for (size_t i = block.insns.size(); i-- != 0;) {
+        def(block.defs[i]);
+        gen(block.uses[i]);
     }
-    def(live.params(block));
+    def(block.params);
 }
 
 } // namespace mim::plug::mach

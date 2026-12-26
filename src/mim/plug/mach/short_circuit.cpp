@@ -11,15 +11,15 @@ namespace mim::plug::mach {
 /// The @p cond as a comparison if it is a bit of an integer.
 static const Def* test_bit(const Def* cond) {
     auto& w   = cond->world();
-    auto conv = Axm::isa<core::conv>(cond);
-    if (!conv || conv.id() != core::conv::u || cond->type() != w.type_bool()) return cond;
+    auto conv = Axm::isa(core::conv::u, cond);
+    if (!conv || cond->type() != w.type_bool()) return cond;
     auto x    = conv->arg();
     auto bits = isa_ilane(x->type());
     if (!bits) return cond;
     auto k = u64(0);
-    if (auto shr = Axm::isa<core::shr>(x); shr && shr.id() == core::shr::l) {
+    if (auto shr = Axm::isa(core::shr::l, x)) {
         if (auto l = Lit::isa<u64>(shr->arg(2, 1)); l && *l < *bits) k = *l, x = shr->arg(2, 0);
-    } else if (auto div = Axm::isa<core::divnz>(x); div && div.id() == core::divnz::udiv) {
+    } else if (auto div = Axm::isa(core::divnz::udiv, x)) {
         if (auto l = Lit::isa<u64>(div->arg(2, 1)); l && std::has_single_bit(*l))
             k = std::countr_zero(*l), x = div->arg(2, 0);
     }

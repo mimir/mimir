@@ -3,6 +3,7 @@
 plugin core;
 plugin mem;
 plugin mach;
+plugin x86;
 import compile;
 
 extern lam _compile (): compile.Phase = mach.legalize;

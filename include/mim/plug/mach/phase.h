@@ -1,13 +1,13 @@
 #pragma once
 
-#include <algorithm>
 #include <memory>
 #include <optional>
+
+#include <fe/worklist.h>
 
 #include <mim/driver.h>
 #include <mim/nest.h>
 #include <mim/phase.h>
-#include <mim/use.h>
 #include <mim/world.h>
 
 #include "mim/plug/mach/target.h"
@@ -26,36 +26,38 @@ void hook(Flags2Phases& phases) {
 class Funs {
 public:
     explicit Funs(World& world) {
-        auto nest = Nest(world, Nest::Place::Early);
-        auto uses = UseMap(world);
-        for (const auto& scc : nest.root()->rev_topo()) {
-            for (auto node : *scc) {
-                if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set()) {
-                    funs_.emplace_back(lam);
-                    if (lam->is_rewritable() && !node->is_recursive()
-                        && std::ranges::all_of(uses[lam], [](Use u) { return u->isa<App>() && u.index() == 0; }))
-                        known_.emplace(lam);
-                }
+        auto escapes  = LamSet(); // occur other than as a callee
+        auto forwards = LamSet(); // pass their return continuation on or are passed one
+        auto queue    = fe::BFSWorklist<DefSet>();
+        queue.push(world.externals().muts());
+        while (!queue.empty()) {
+            auto def = queue.pop();
+            auto app = def->isa<App>();
+            for (size_t i = 0, e = def->num_ops(); i != e; ++i) {
+                auto op = def->op(i);
+                if (!op || op->local_muts().empty()) continue; // names no Lam
+                queue.push(op);
+                if (auto lam = op->isa_mut<Lam>(); lam && !(app && i == 0)) escapes.emplace(lam);
             }
-        }
-        auto forwards = LamSet();
-        for (auto def : uses.defs()) {
-            auto callee = Lam::isa_mut_returning(def);
-            if (!callee) continue;
-            for (auto u : uses[callee]) {
-                auto app = u->isa<App>();
-                if (!app || u.index() != 0) continue;
+            if (auto callee = app ? Lam::isa_mut_returning(app->callee()) : nullptr) {
                 auto n = app->num_args();
                 auto k = app->arg(n, n - 1);
                 if (Lam::isa_mut_basicblock(k)) continue;
                 forwards.emplace(callee);
-                if (auto ex = k->isa<Extract>()) k = ex->tuple();
-                if (auto var = k->isa<Var>())
+                if (auto var = Var::isa_tproj(k).first)
                     if (auto caller = var->binder()->isa_mut<Lam>()) forwards.emplace(caller);
             }
         }
-        for (auto lam : known_)
-            if (lam->ret_pi() && !forwards.contains(lam)) own_results_.emplace(lam);
+
+        auto nest = Nest(world, Nest::Place::Early);
+        for (const auto& scc : nest.root()->rev_topo())
+            for (auto node : *scc)
+                if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set()) {
+                    funs_.emplace_back(lam);
+                    if (!lam->is_rewritable() || node->is_recursive() || escapes.contains(lam)) continue;
+                    known_.emplace(lam);
+                    if (lam->ret_pi() && !forwards.contains(lam)) own_results_.emplace(lam);
+                }
     }
 
     const auto& funs() const { return funs_; }

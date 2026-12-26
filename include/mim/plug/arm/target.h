@@ -32,10 +32,10 @@ public:
         auto bits = Lit::isa<u64>(lit);
         return !bits || !is_fimm8(*bits, mach::width(lit->type()));
     }
-    const Def* load_lit(const Def* lit) const final {
-        auto& w = lit->world();
-        return w.app(w.app(w.annex<fmov>(), lit->type()), lit);
-    }
+    const Def* load_lit(const Def* lit) const final { return lit->world().call<fmov>(lit); }
 };
+
+/// Registers the `arm.emit` Phase, which writes AArch64 syntax; see mach::AsmEmit for the output file.
+void reg_emit(Flags2Phases& phases);
 
 } // namespace mim::plug::arm

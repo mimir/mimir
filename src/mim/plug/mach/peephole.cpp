@@ -12,10 +12,9 @@ bool Peephole::analyze() {
 }
 
 void Peephole::fuse(const Liveness& live) {
-    const auto& blocks = live.blocks();
-    auto pairs         = fe::Vector<std::pair<const App*, const App*>>();
-    for (size_t b = 0, n = blocks.size(); b != n; ++b) {
-        const auto& block   = blocks[b];
+    auto pairs = fe::Vector<std::pair<const App*, const App*>>();
+    for (size_t b = 0; b != live.blocks().size(); ++b) {
+        const auto& block   = live.blocks()[b];
         const App* producer = nullptr;
         for (auto insn : block.insns) {
             auto sched   = Axm::isa<mach::sched>(insn) != nullptr;
@@ -24,32 +23,19 @@ void Peephole::fuse(const Liveness& live) {
             auto setter  = !flagged && flags && target_.cls(flags) == Target::Flags;
 
             if (setter && producer) {
-                auto reader = [&](size_t rb, size_t ri) -> const Def* {
-                    if (rb != b) return nullptr;
-                    if (ri == Liveness::npos) return target_.isa_cond(block.lam->body()->as<App>()->callee());
-                    auto insn = block.insns[ri];
+                auto readers = DefVec(live.readers(flags), [&](Liveness::Read r) -> const Def* {
+                    if (r.block != b) return nullptr;
+                    if (r.insn == Liveness::npos) return target_.isa_cond(block.term()->callee());
+                    auto insn = block.insns[r.insn];
                     return Axm::isa<mach::sched>(insn) ? Target::sched_insn(insn) : nullptr;
-                };
-                auto readers = DefVec();
-                for (auto [rb, ri] : live.readers(flags)) {
-                    auto r = reader(rb, ri);
-                    if (!r) {
-                        readers.clear();
-                        break;
-                    }
-                    readers.emplace_back(r);
-                }
-                if (!readers.empty()
+                });
+                if (!readers.empty() && !std::ranges::contains(readers, nullptr)
                     && target_.shares_flags(producer, origins(live, producer), insn, origins(live, insn), readers))
                     pairs.emplace_back(insn, producer);
             }
 
-            if (setter)
-                producer = nullptr;
-            else if (flagged)
-                producer = Target::sched_res(insn)->num_projs() == 1 ? insn : nullptr;
-            else if (target_.constraint(insn).clobbers_flags)
-                producer = nullptr;
+            if (setter || flagged || target_.constraint(insn).clobbers_flags)
+                producer = flagged && Target::sched_res(insn)->num_projs() == 1 ? insn : nullptr;
         }
     }
 
@@ -57,37 +43,25 @@ void Peephole::fuse(const Liveness& live) {
     auto setters = DefSet();
     for (auto [setter, _] : pairs)
         setters.emplace(setter);
-    auto read = [&](const Def* value) {
-        return std::ranges::any_of(live.readers(value), [&](Liveness::Read r) {
-            return r.insn == Liveness::npos || !setters.contains(blocks[r.block].insns[r.insn]);
-        });
-    };
     for (auto [setter, producer] : pairs)
-        if (read(Target::sched_res(producer))) setter2producer_[setter] = producer;
+        if (live.is_read(Target::sched_res(producer), setters)) setter2producer_[setter] = producer;
 }
 
 const Def* Peephole::origin(const Liveness& live, const Def* def) const {
-    def      = Target::strip(def);
-    auto var = def->isa<Var>();
-    auto i   = size_t(0);
-    if (auto ex = def->isa<Extract>())
-        if (auto idx = Lit::isa<size_t>(ex->index())) {
-            var = ex->tuple()->isa<Var>();
-            i   = *idx;
-        }
-    if (var)
+    def = Target::strip(def);
+    if (auto [var, i] = Var::isa_tproj(def); i)
         if (auto lam = var->binder()->isa<Lam>())
             if (auto block = live.block(lam); block && block->parent != Liveness::npos) {
-                auto term = live.blocks()[block->parent].lam->body()->as<App>();
-                if (term->callee() == lam) return origin(live, term->arg(lam->num_vars(), i));
+                auto term = live.blocks()[block->parent].term();
+                if (term->callee() == lam) return origin(live, term->arg(lam->num_vars(), *i));
             }
     return def;
 }
 
 DefVec Peephole::origins(const Liveness& live, const App* insn) const {
-    auto res = DefVec();
-    for (auto op : target_.operands(insn))
-        res.emplace_back(origin(live, op));
+    auto res = target_.operands(insn);
+    for (auto& op : res)
+        op = origin(live, op);
     return res;
 }
 

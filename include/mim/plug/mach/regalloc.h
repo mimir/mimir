@@ -28,8 +28,8 @@ private:
 /// Across a call of a function with a Conv in @p convs, only its clobber set is lost, else the caller-saved registers.
 /// `k` is `-X <backend>:k=<n>`, at most the number of allocatable registers of a class, or that number.
 /// Parameters beyond `k` at the entry become `mach.arg`s: any of a @p known function, else those on the ABI's stack.
-/// Returns the new version of @p fun.
-Lam* spill_fun(const Target&, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k, bool known = false);
+/// Returns the Liveness of the new version of @p fun.
+Liveness spill_fun(const Target&, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k, bool known = false);
 
 /// Copies fixed and live tied operands by a jump right before their instruction, keeping the graph chordal (Hack).
 /// Likewise, the live fixed results of an instruction go to a fresh continuation right after it.
@@ -42,25 +42,19 @@ Lam* constrain_fun(const Liveness& live);
 /// Removes chain instructions whose results are all dead, so its instruction implies the register of any unused result.
 /// A checker verifies the assignment on a fresh Liveness.
 /// A known() function passes itself as @p known, which gets a Conv in @p convs for its callers, colored after it.
-/// With @p own_results, its results go where their values are (result_locs()), not in the result registers.
-/// Returns the new version of @p fun.
-Lam* color_fun(const Target&,
-               Lam* fun,
-               Liveness live,
-               LamMap<Conv>& convs,
-               Lam* known,
-               bool own_results,
-               std::ostream* dot);
+/// With @p own_results, its results go where their values are (Conv::results), not in the result registers.
+/// Returns the new version of the function of @p live.
+Lam* color_fun(Liveness live, LamMap<Conv>& convs, Lam* known, bool own_results, std::ostream* dot);
 
 /// The `k` of spill_fun(): `-X <backend>:k=<n>`, if given.
-std::optional<size_t> arg_k(Driver&, const Target&);
+std::optional<size_t> arg_k(const Target&);
 
 /// spill_fun() alone, with the ABI at every call; a testing aid.
 class Spilling : public FunPhase {
 public:
     Spilling(World& world, flags_t annex, const Target& target)
         : FunPhase(world, annex, target)
-        , k_(arg_k(driver(), target)) {}
+        , k_(arg_k(target)) {}
 
 private:
     Lam* visit(Lam*) final;
@@ -83,7 +77,7 @@ class RegAlloc : public FunPhase {
 public:
     RegAlloc(World& world, flags_t annex, const Target& target)
         : FunPhase(world, annex, target)
-        , k_(arg_k(driver(), target)) {}
+        , k_(arg_k(target)) {}
 
 private:
     Lam* visit(Lam*) final;

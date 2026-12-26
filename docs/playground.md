@@ -40,7 +40,7 @@ source ~/emsdk/emsdk_env.sh
 ### A native `mim` first
 
 A cross build cannot run the `mim` it just built, but bootstrapping a plugin needs one, so `MIM_NATIVE_MIM` points at a native binary — the `wasm` preset uses an ordinary `build/bin/mim`.
-The native backends also take their rule tables from it, so its `x86_isel` and `arm_isel` plugins must be built; a full build does that.
+The native backends also take their rule tables from it, so its `mach_isel`, `x86_isel`, and `arm_isel` plugins must be built; a full build does that.
 Bring it up to date first:
 
 ```sh

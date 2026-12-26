@@ -1,8 +1,8 @@
 #pragma once
 
 #include <bit>
+#include <memory>
 #include <optional>
-#include <span>
 
 #include <pbqp/graph.h>
 
@@ -141,8 +141,8 @@ private:
     /// The node Def @p def stands for: a memory operation stands for its value.
     const Def* key(const Def* def) const;
     class Dot; ///< Writes the nodes with their alternatives for `isel-dot`; those of a chosen match form a cluster.
-    /// The chosen alternative of the node @p def.
-    const Alt* choice(const Def* def) const;
+    /// The chosen alternative of @p def, if it is a node.
+    const Alt* choice(const Def* def) const { return fe::lookup(choices_, def); }
     /// The replacement of the node @p def as its rule built it.
     const Def* select(const Def* def);
     /// The replacement of @p def in registers, if @p def is a node.
@@ -163,7 +163,8 @@ private:
     UseMap uses_;
     DefMap<size_t> operands_; ///< How often a Def is the argument of an axiom.
     DefMap<Alts> alts_;
-    DefMap<size_t> choices_;
+    DefVec metas_, refs_; ///< Scratch space of append().
+    DefMap<const Alt*> choices_;
     Def2Def roots_; ///< inner node → root of the match covering it
     Def2Def repls_;
 };

@@ -11,9 +11,9 @@ namespace mim::plug::mach {
 /// through the calls of the memory-free ones.
 class LibCall : public vec::BranchLanes {
 public:
-    LibCall(World& world, flags_t annex)
+    LibCall(World& world, flags_t annex, const Target& target)
         : BranchLanes(world, annex)
-        , target_(static_cast<const Target*>(world.driver().isa_target())) {}
+        , target_(target) {}
 
 private:
     const Def* rewrite_imm_App(const App*) final;
@@ -29,7 +29,7 @@ private:
     /// Lifts @p app into a call of the C function @p name that takes @p args and the continuation of @p app's type.
     const Def* call(Sym name, const App* app, Defs args);
 
-    const Target* target_;
+    const Target& target_;
     fe::SymMap<DefMap<Lam*>> decls_;
 };
 

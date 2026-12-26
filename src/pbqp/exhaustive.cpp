@@ -12,7 +12,7 @@ std::optional<Solution> solve_exhaustive(const Graph& graph, size_t max_combinat
     }
 
     Choices choices(graph.num_nodes(), 0);
-    auto best = Solution{.choices = choices, .cost = Cost::inf(), .conflicts = {}, .statistics = {}};
+    auto best = Solution{.choices = choices, .cost = Cost::inf(), .conflicts = {}};
     for (; combinations != 0; --combinations) {
         if (const auto cost = evaluate(graph, choices); cost < best.cost) {
             best.choices = choices;

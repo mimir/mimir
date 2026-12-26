@@ -245,12 +245,11 @@ add_mim_plugin(x86_isel
     SOURCES
         x86_isel.cpp
         gen.cpp
-        normalizers.cpp
 )
 ```
 
 Such a plugin is built and documented like any other, but it is not installed and not linked into a `MIM_STATIC_PLUGINS` binary; the documentation marks it with 🔨.
-The instruction-selection rules of the native backends are build-only plugins: they generate the tables that `x86` and `arm` compile in, and the compiler itself never loads them.
+The instruction-selection rules of the native backends, `x86_isel` and `arm_isel`, and `mach_isel`, on which both build, are build-only plugins: they generate the tables that `x86` and `arm` compile in, and the compiler itself never loads them.
 
 ## Extract an Existing In-Tree Plugin
 

@@ -31,14 +31,12 @@ constexpr uint32_t Max_Depth = 4;
 // How often Colorer::solve tries before it gives up.
 constexpr size_t Max_Rounds = 16;
 
-Rep frequency(uint32_t loop_depth) {
+Rep frequency(const Liveness::Block& block) {
     Rep res = 1;
-    for (uint32_t d = std::min(loop_depth, Max_Depth); d != 0; --d)
+    for (uint32_t d = std::min(block.node->loop_depth(), Max_Depth); d != 0; --d)
         res *= Loop_Weight;
     return res;
 }
-
-Rep frequency(const Liveness::Block& block) { return frequency(block.node->loop_depth()); }
 
 class Prune : public BlockRewriter {
 public:
@@ -56,81 +54,65 @@ private:
     const DefSet& dead_;
 };
 
-/// Removes dead instructions; returns the new version of @p fun, or @p fun itself if there were none.
-Lam* prune(const Target& target, Lam* fun, const Liveness& live) {
-    auto count = DefMap<size_t>();
-    for_each_use(live, [&](const Def* u) { ++count[u]; });
-
-    auto unused = [&](const Def* d) {
-        auto n = fe::lookup(count, d);
-        return !n || *n == 0;
-    };
+/// Removes dead instructions; returns the new version of the function of @p live, or the function itself if there were
+/// none.
+Lam* prune(const Liveness& live) {
     auto dead = DefSet();
-    for (bool todo = true; todo;) {
-        todo = false;
-        for (const auto& block : live.blocks() | std::views::reverse) {
-            for (auto insn : block.insns | std::views::reverse) {
-                if (dead.contains(insn) || !target.is_removable(insn)) continue;
-                auto ds = live.defs(insn);
-                if (ds.empty() || !std::ranges::all_of(ds, unused)) continue;
-                dead.emplace(insn);
-                todo = true;
-                for (auto u : live.uses(insn))
-                    --count[u];
-            }
+    // A value is read after its definition, also in later blocks, so one pass backwards finds all.
+    for (const auto& block : live.blocks() | std::views::reverse)
+        for (size_t i = block.insns.size(); i-- != 0;) {
+            const auto& ds = block.defs[i];
+            if (live.target().is_removable(block.insns[i]) && !ds.empty()
+                && std::ranges::none_of(ds, [&](const Def* d) { return live.is_read(d, dead); }))
+                dead.emplace(block.insns[i]);
         }
-    }
-    if (dead.empty()) return fun;
-
-    return Prune(live, dead).rewrite_blocks();
+    return dead.empty() ? live.fun() : Prune(live, dead).rewrite_blocks();
 }
 
+/// The registers of @p cls that register allocation may assign, as the options of a value.
 fe::Vector<size_t> allocatable(const Target& target, Liveness::Class cls) {
     auto res = fe::Vector<size_t>();
-    for (size_t r = 0, e = target.num_regs(cls); r != e; ++r)
-        if (!target.reserved(cls, r)) res.emplace_back(r);
+    for (auto r : target.allocatable(cls))
+        res.emplace_back(r);
     return res;
 }
 
 class Colorer {
 public:
-    Colorer(const Target& target,
-            Lam* fun,
-            const Liveness& live,
+    /// Adds the register of each value of class @p cls to @p regs.
+    Colorer(const Liveness& live,
             const LamMap<Conv>& convs,
             bool known,
             bool own_results,
             Liveness::Class cls,
-            std::ostream* dot)
-        : target_(target)
-        , fun_(fun)
+            std::ostream* dot,
+            DefMap<size_t>& regs)
+        : target_(live.target())
         , live_(live)
         , convs_(convs)
         , known_(known)
         , own_results_(own_results)
         , cls_(cls)
         , dot_(dot)
-        , style_(target.driver().flags().dot_dark)
-        , allocatable_(allocatable(target, cls))
+        , style_(target_.driver().flags().dot_dark)
+        , allocatable_(allocatable(target_, cls))
         , n_(allocatable_.size())
         , interfere_(n_, n_, [](size_t i, size_t j) { return i == j ? pbqp::Cost::inf() : 0; })
         , tie_(n_, n_, [](size_t i, size_t j) { return i == j ? 0 : pbqp::Cost::inf(); })
-        , base_(n_,
-                [&](size_t o) { return target.caller_saved(cls, allocatable_[o]) ? pbqp::Cost(0) : Callee_Saved; }) {}
+        , base_(n_, [&](size_t o) { return target_.caller_saved(cls, allocatable_[o]) ? pbqp::Cost(0) : Callee_Saved; })
+        , regs_(regs) {}
 
     void run() {
         nodes();
         for (const auto& block : live_.blocks())
             interferences(
-                live_, block, [&](const Def* v) { return ids_.contains(v); },
-                [&](const Def* a, const Def* b) { link(a, b, interfere_); });
+                block, [&](const Def* v) { return fe::lookup(ids_, v); },
+                [&](auto a, auto b) { graph_.add_edge_costs(a.second, b.second, interfere_); });
         constraints();
         sizes();
         copies();
         solve();
     }
-
-    const DefMap<size_t>& regs() const { return regs_; }
 
 private:
     void nodes();
@@ -151,15 +133,11 @@ private:
     }
     bool is_value(const Def* v) const { return mach::is_value(v, cls_, target_); }
     void add(const Def* v);
-    std::optional<fe::Span<pbqp::Cost>> costs(const Def* v) {
-        if (auto id = fe::lookup(ids_, target_.strip(v))) return graph_.node_costs(*id);
-        return {};
-    }
     /// Charges @p v the cost @p c in each register that satisfies @p pred.
     void charge(const Def* v, pbqp::Cost c, auto&& pred) {
-        if (auto cs = costs(v))
+        if (auto id = fe::lookup(ids_, target_.strip(v)))
             for (size_t o = 0; o != n_; ++o)
-                if (pred(allocatable_[o])) (*cs)[o] += c;
+                if (pred(allocatable_[o])) graph_.node_costs(*id)[o] += c;
     }
     void fix(const Def* v, size_t r) {
         charge(v, pbqp::Cost::inf(), [r](size_t reg) { return reg != r; });
@@ -171,9 +149,10 @@ private:
     Rep copy(const Def* v, Rep freq) const {
         return Unit * Rep(target_.copy_cost(cls_, target_.value_bits(target_.strip(v)))) * freq;
     }
-    /// Charges @p v a copy that runs @p freq times unless it is in @p r.
-    void prefer(const Def* v, size_t r, Rep freq) {
-        charge(v, copy(v, freq), [r](size_t reg) { return reg != r; });
+    /// Charges each value that goes to a register at @p locs a copy that runs @p freq times unless it is in that one.
+    void prefer(const Locs& locs, Rep freq) {
+        for (auto [v, loc] : locs)
+            if (loc.reg && is_value(v)) charge(v, copy(v, freq), [r = *loc.reg](size_t reg) { return reg != r; });
     }
     void link(const Def* a, const Def* b, pbqp::MatrixView m) {
         a = target_.strip(a), b = target_.strip(b);
@@ -193,7 +172,6 @@ private:
     }
 
     const Target& target_;
-    Lam* fun_;
     const Liveness& live_;
     const LamMap<Conv>& convs_;
     bool known_;
@@ -211,7 +189,7 @@ private:
     const pbqp::Matrix interfere_, tie_;
     ankerl::unordered_dense::map<Rep, pbqp::Matrix> moves_; ///< A copy of each cost.
     const pbqp::Costs base_;
-    DefMap<size_t> regs_;
+    DefMap<size_t>& regs_;
 };
 
 void Colorer::add(const Def* v) {
@@ -224,15 +202,16 @@ void Colorer::add(const Def* v) {
 void Colorer::nodes() {
     for (const auto& block : live_.blocks()) {
         ++num_points_;
-        for (auto x : live_.params(block))
+        for (auto x : block.params)
             if (is_value(x) && live_.is_read(x)) add(x);
         for (auto insn : block.insns) {
             ++num_points_;
-            auto implied = DefSet();
-            for (auto [j, _] : target_.constraint(insn).results)
-                implied.emplace(Target::result(insn, j));
+            auto fixed = [&](const Def* d) {
+                return std::ranges::any_of(target_.constraint(insn).results,
+                                           [&](auto r) { return Target::result(insn, r.first) == d; });
+            };
             for (auto d : live_.defs(insn))
-                if (is_value(d) && (live_.is_read(d) || implied.contains(d))) add(d);
+                if (is_value(d) && (live_.is_read(d) || fixed(d))) add(d);
         }
     }
 }
@@ -242,16 +221,15 @@ void Colorer::constraints() {
         for (auto insn : block.insns) {
             auto c = target_.constraint(insn);
             for (auto [j, r] : c.fixed)
-                if (target_.cls(c.ops[j]) == cls_) fix(c.ops[j], r);
-            // Fixed results and clobbers of an instruction are general-purpose registers.
-            if (cls_ == Liveness::Gpr) {
-                for (auto [j, r] : c.results)
-                    fix(Target::result(insn, j), r);
+                fix(c.ops[j], r);
+            for (auto [j, r] : c.results)
+                fix(Target::result(insn, j), r);
+            // Clobbers are general-purpose registers.
+            if (cls_ == Liveness::Gpr)
                 for (auto r : c.clobbers)
                     for (auto u : live_.uses(insn))
                         forbid(u, r);
-            }
-            if (c.tied && is_value(c.ops[*c.tied])) link(c.ops[*c.tied], Target::result(insn, 0), tie_);
+            if (c.tied) link(c.ops[*c.tied], Target::result(insn, 0), tie_);
         }
     }
 }
@@ -281,36 +259,25 @@ void Colorer::sizes() {
 }
 
 void Colorer::copies() {
-    auto args = [&](const Def* arg, size_t n, size_t num, const Conv* conv, Rep freq) {
-        auto locs = arg_locs(target_, arg, n, num, conv ? &conv->params : nullptr);
-        for (size_t i = 0; i != num; ++i)
-            if (auto x = arg->proj(n, i); is_value(x) && locs[i].reg) prefer(x, *locs[i].reg, freq);
-    };
-    if (!known_) args(fun_->var(), fun_->num_vars(), num_params(fun_), nullptr, 1);
+    if (!known_) prefer(arg_locs(target_, live_.fun()->var(), nullptr), 1);
 
     for (const auto& block : live_.blocks()) {
-        auto term   = block.lam->body()->as<App>();
-        auto callee = term->callee();
-        auto freq   = frequency(block);
-        if (callee == fun_->ret_var()) {
-            if (own_results_) continue;
+        auto arg  = block.term()->arg();
+        auto freq = frequency(block);
+        if (returns(live_, block)) {
             // Emitter rejects a return beyond the C ABI's registers, which this version cannot tell.
-            for (auto [a, loc] : ret_locs(target_, term->arg(), nullptr))
-                if (is_value(a) && loc.reg) prefer(a, *loc.reg, freq);
-        } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_.block(bb)) {
+            if (!own_results_) prefer(ret_locs(target_, arg, nullptr), freq);
+        } else if (auto to = jump_target(live_, block)) {
             // An edge runs at most as often as either end.
-            jump(bb, term->arg(), std::min(freq, frequency(*live_.block(bb))));
-        } else if (auto bb = Lam::isa_mut_basicblock(callee)) {
-            args(term->arg(), term->num_args(), term->num_args(), fe::lookup(convs_, bb), freq);
-        } else if (auto f = Lam::isa_mut_returning(callee)) {
+            jump(to->lam, arg, std::min(freq, frequency(*to)));
+        } else if (auto f = callee(live_, block)) {
             auto conv = fe::lookup(convs_, f);
-            args(term->arg(), term->num_args(), term->num_args() - 1, conv, freq);
+            prefer(arg_locs(target_, arg, conv), freq);
             if (auto k = call_cont(live_, block)) {
                 for (auto v : k->live_in)
                     charge(v, pbqp::Cost::inf(),
                            [&](size_t r) { return clobbered(target_, conv, cls_, r, target_.value_bits(v)); });
-                for (auto [x, loc] : ret_locs(target_, k->lam->var(), conv ? &conv->results : nullptr))
-                    if (is_value(x) && loc.reg) prefer(x, *loc.reg, freq);
+                prefer(ret_locs(target_, k->lam->var(), conv), freq);
             }
         }
     }
@@ -341,7 +308,8 @@ void Colorer::solve() {
         auto conflicts = DefVec();
         for (auto i : sol.conflicts)
             conflicts.emplace_back(values_[i]);
-        fun_->blame("{} backend: cannot assign registers in `{}`; conflicting values: {}", target_.name(), fun_,
+        live_.fun()
+            ->blame("{} backend: cannot assign registers in `{}`; conflicting values: {}", target_.name(), live_.fun(),
                     fe::Join(conflicts, ", "))
             .bail();
     }
@@ -379,11 +347,12 @@ void Colorer::dot(fe::View<pbqp::OptionId> choices) const {
     auto& os = *dot_;
     auto tab = fe::Tab::spaces();
     auto cls = Target::class_name(cls_);
-    style_.open(os, tab, "graph", std::format("{}: {}", fun_->unique_name(), cls));
+    auto fun = live_.fun()->unique_name();
+    style_.open(os, tab, "graph", std::format("{}: {}", fun, cls));
     // Otherwise, the layout of a dense graph takes minutes and crashes the playground's Graphviz.
     if (graph_.num_edges() > 500) std::println(os, "{}nslimit=1;nslimit1=1;mclimit=0.1;splines=line;", tab);
     std::println(os, "{}labelloc=t;", tab);
-    std::println(os, "{}label=<<b>{}</b>: {} registers>;", tab, dot::html(fun_->unique_name()), cls);
+    std::println(os, "{}label=<<b>{}</b>: {} registers>;", tab, dot::html(fun), cls);
     std::println(os, "{}node [shape=plain];", tab);
 
     // Graphviz moves a node into each cluster whose edges mention it, so all edges come last.
@@ -408,7 +377,7 @@ void Colorer::dot(fe::View<pbqp::OptionId> choices) const {
         std::println(os, "{}subgraph cluster_{} {{", tab, b);
         ++tab;
         std::println(os, "{}labeljust=l;{}", tab, style_.cluster(label, style_.dim()));
-        row(live_.params(block), "param");
+        row(block.params, "param");
         for (auto insn : block.insns)
             row(live_.defs(insn), Target::op_name(insn));
         --tab;
@@ -462,12 +431,11 @@ std::string Colorer::dot_edge(pbqp::EdgeId id, fe::View<pbqp::OptionId> choices)
                        style_.line(paid ? dot::Red : dot::Green), paid ? "copy" : "saves", differ.value());
 }
 
-/// Checks the invariants of an assignment over a Liveness of @p fun after Assign.
+/// Checks the invariants of an assignment over a Liveness of the function after Assign.
 class Checker {
 public:
-    Checker(const Target& target, Lam* fun, const Liveness& live, const LamMap<Conv>& convs, Liveness::Class cls)
-        : target_(target)
-        , fun_(fun)
+    Checker(const Liveness& live, const LamMap<Conv>& convs, Liveness::Class cls)
+        : target_(live.target())
         , live_(live)
         , convs_(convs)
         , cls_(cls) {}
@@ -483,11 +451,10 @@ private:
         return std::nullopt;
     }
     [[noreturn]] void fail(const Def* at, std::string msg) {
-        at->blame("{} backend: register assignment of `{}`: {}", target_.name(), fun_, msg).bail();
+        at->blame("{} backend: register assignment of `{}`: {}", target_.name(), live_.fun(), msg).bail();
     }
 
     const Target& target_;
-    Lam* fun_;
     const Liveness& live_;
     const LamMap<Conv>& convs_;
     Liveness::Class cls_;
@@ -522,8 +489,7 @@ void Checker::run() {
             walk(insn->callee(), insn);
             walk(insn->arg(), insn);
         }
-        auto term = block.lam->body();
-        walk(term, term);
+        walk(block.term(), block.term());
     }
 
     for (const auto& block : live_.blocks()) {
@@ -550,10 +516,10 @@ void Checker::run() {
 
     for (const auto& block : live_.blocks()) {
         interferences(
-            live_, block, [&](const Def* v) { return regs_.contains(v); },
-            [&](const Def* a, const Def* b) {
-                if (regs_[a] == regs_[b])
-                    fail(block.lam, std::format("`{}` and `{}` interfere but share a register", a, b));
+            block, [&](const Def* v) { return fe::lookup(regs_, v); },
+            [&](auto a, auto b) {
+                if (a.second == b.second)
+                    fail(block.lam, std::format("`{}` and `{}` interfere but share a register", a.first, b.first));
             });
         if (auto k = call_cont(live_, block))
             for (auto v : k->live_in)
@@ -564,57 +530,45 @@ void Checker::run() {
 }
 
 void Checker::flags() {
+    auto is_flags = [&](const Def* v) { return is_value(v); };
+    auto key      = [&](const Def* v) { return is_value(v) ? std::optional(0uz) : std::nullopt; };
     for (const auto& block : live_.blocks()) {
-        interferences(
-            live_, block, [&](const Def* v) { return is_value(v); },
-            [&](const Def* a, const Def* b) {
-                fail(block.lam, std::format("`{}` and `{}` interfere but share the flags", a, b));
-            });
-        auto alive = DefSet();
-        auto gen   = [&](const auto& values) {
-            for (auto v : values)
-                if (is_value(v)) alive.emplace(v);
-        };
-        gen(block.live_out);
-        gen(block.term_uses);
-        for (size_t i = block.insns.size(); i-- != 0;) {
+        interferences(block, key, [&](auto a, auto b) {
+            fail(block.lam, std::format("`{}` and `{}` interfere but share the flags", a.first, b.first));
+        });
+        block.backwards(is_flags, [&](size_t i, DefSet& alive) {
             for (auto d : block.defs[i])
                 alive.erase(d);
-            if (!alive.empty() && target_.constraint(block.insns[i]).clobbers_flags)
-                fail(block.insns[i],
-                     std::format("`{}` lives across a clobber of the flags", live_.sorted(alive).front()));
-            gen(block.uses[i]);
-        }
+            auto insn = block.insns[i];
+            if (!alive.empty() && target_.constraint(insn).clobbers_flags)
+                fail(insn, std::format("`{}` lives across a clobber of the flags", live_.sorted(alive).front()));
+        });
         if (auto k = call_cont(live_, block); k && clobbered(target_, callee_conv(convs_, block), cls_, 0))
             for (auto v : k->live_in)
                 if (is_value(v)) fail(block.lam, std::format("`{}` lives across a call that clobbers the flags", v));
     }
 }
 
-Conv convention(const Target& target,
-                Lam* fun,
-                const Liveness& live,
-                const LamMap<Conv>& convs,
-                const DefMap<size_t>& regs,
-                bool own_results) {
-    auto results = conv_results(target, live, regs, own_results);
-    auto res     = Conv{.params = param_locs(target, live, regs), .results = std::move(results), .clobbers = {}};
-    auto& cl     = res.clobbers;
-    auto classes = {Liveness::Gpr, Liveness::Vec};
+/// The Conv of the known() function of @p live with the registers that a call of it clobbers.
+Conv convention(const Liveness& live, const LamMap<Conv>& convs, const DefMap<size_t>& regs, bool own_results) {
+    const auto& target = live.target();
+    auto res           = Conv(live, regs, own_results);
+    auto& cl           = res.clobbers;
+    auto classes       = {Liveness::Gpr, Liveness::Vec};
+    auto occupy        = [&](const Locs& locs) {
+        for (auto [v, loc] : locs)
+            if (loc.reg) cl[target.cls(Target::strip(v))].set(*loc.reg);
+    };
     for (auto cls : classes)
         if (target.num_regs(cls) != 0) cl[cls].set(target.ret_reg(cls, 0));
     for (auto cls : {Liveness::Mask, Liveness::Flags})
-        for (size_t r = 0, e = target.num_regs(cls); r != e; ++r)
-            cl[cls].set(r);
+        cl[cls] = fe::Bitset(target.num_regs(cls), true);
     for (auto [v, r] : regs)
         if (auto cls = target.cls(v); target.caller_saved(cls, r)) cl[cls].set(r);
-    for (size_t i = 0, n = fun->num_vars(); i != res.params.size(); ++i)
-        if (auto r = res.params[i].reg) cl[target.cls(fun->var(n, i))].set(*r);
+    occupy(arg_locs(target, live.fun()->var(), &res));
 
     for (const auto& block : live.blocks()) {
-        if (auto term = block.lam->body()->as<App>(); term->callee() == fun->ret_var())
-            for (auto [a, loc] : ret_locs(target, term->arg(), &res.results))
-                if (loc.reg) cl[target.cls(Target::strip(a))].set(*loc.reg);
+        if (returns(live, block)) occupy(ret_locs(target, block.term()->arg(), &res));
         for (auto insn : block.insns) {
             auto c = target.constraint(insn);
             for (auto [_, r] : c.results)
@@ -634,39 +588,26 @@ Conv convention(const Target& target,
 
 } // namespace
 
-Lam* color_fun(const Target& t,
-               Lam* fun,
-               Liveness live,
-               LamMap<Conv>& convs,
-               Lam* known,
-               bool own_results,
-               std::ostream* dot) {
-    if (auto pruned = prune(t, fun, live); pruned != fun) fun = pruned, live = Liveness(t, fun);
+Lam* color_fun(Liveness live, LamMap<Conv>& convs, Lam* known, bool own_results, std::ostream* dot) {
+    const auto& t = live.target();
+    if (auto pruned = prune(live); pruned != live.fun()) live = Liveness(t, pruned);
     auto regs = DefMap<size_t>();
-    for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask}) {
-        if (t.num_regs(cls) == 0) continue;
-        auto colorer = Colorer(t, fun, live, convs, known != nullptr, own_results, cls, dot);
-        colorer.run();
-        regs.insert(colorer.regs().begin(), colorer.regs().end());
-    }
-    if (known) convs[known] = convention(t, fun, live, convs, regs, own_results);
-    fun = Assign(live, regs).rewrite_blocks();
-
-    live = Liveness(t, fun);
     for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask})
-        if (t.num_regs(cls) != 0) Checker(t, fun, live, convs, cls).run();
-    if (t.num_regs(Liveness::Flags) == 1) Checker(t, fun, live, convs, Liveness::Flags).flags();
-    return fun;
+        if (live.has(cls)) Colorer(live, convs, known, own_results, cls, dot, regs).run();
+    if (known) convs[known] = convention(live, convs, regs, own_results);
+
+    live = Liveness(t, Assign(live, regs).rewrite_blocks());
+    for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask})
+        if (cls == Liveness::Gpr || live.has(cls)) Checker(live, convs, cls).run();
+    if (live.has(Liveness::Flags)) Checker(live, convs, Liveness::Flags).flags();
+    return live.fun();
 }
 
 Lam* RegAlloc::visit(Lam* fun) {
-    const auto& t = target();
-    auto version  = spill_fun(t, fun, convs_, k_, known().contains(fun));
-    auto live     = Liveness(t, version);
-    if (auto constrained = constrain_fun(live); constrained != version)
-        version = constrained, live = Liveness(t, version);
-    return color_fun(t, version, std::move(live), convs_, known().contains(fun) ? fun : nullptr,
-                     own_results().contains(fun), dot());
+    auto is_known = known().contains(fun);
+    auto live     = spill_fun(target(), fun, convs_, k_, is_known);
+    if (auto constrained = constrain_fun(live); constrained != live.fun()) live = Liveness(target(), constrained);
+    return color_fun(std::move(live), convs_, is_known ? fun : nullptr, own_results().contains(fun), dot());
 }
 
 std::ostream* RegAlloc::dot() {

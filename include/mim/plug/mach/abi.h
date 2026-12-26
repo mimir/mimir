@@ -71,6 +71,9 @@ private:
     /// The pieces of the values @p vals that the return continuation @p ret takes; @p sret is the pointer of a large
     /// result.
     DefVec ret_args(const Pass& ret, Defs vals, const Def* sret);
+    /// The values that @p lam takes as @p passes describe; @p sret is the pointer of a large result.
+    /// A return continuation among them is that of the C function @p old.
+    DefVec values(fe::View<Pass> passes, Lam* lam, const Def* sret, Lam* old = nullptr);
     /// A continuation of the lowered type @p passes that rebuilds the values of the continuation @p k, rewritten from
     /// @p old_k, from their pieces; @p sret is the slot of a large result.
     Lam* unwrap(fe::View<Pass> passes, const Def* old_k, const Def* k, const Def* sret);

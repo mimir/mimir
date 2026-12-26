@@ -158,7 +158,7 @@ bool Driver::load(std::string_view spec, Loc loc) {
     } else {
         auto ext  = std::format(".{}", fe::dl::Ext);
         auto open = [&handle](const fs::path& p) {
-            auto str = p.string();
+            auto str = fs::absolute(p).string(); // a bare file name would search the system's library path
             return handle.reset(fe::dl::open(str.c_str())), bool(handle);
         };
 
