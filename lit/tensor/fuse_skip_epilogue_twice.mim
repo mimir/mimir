@@ -1,0 +1,29 @@
+// RUN: %mim -p opt %s -o - | %FileCheck %s
+
+// Both operands of the trailing map are the same product, so its argument is the pack `‹2; prod›`.
+// Composing the map into the product's `post` epilogue would leave the product materialized for the other operand.
+plugin core;
+plugin tensor;
+plugin compile;
+
+use tensor;
+
+let Ring = (Nat, 0, core.nat.add, core.nat.mul);
+
+let `* = product_2d Ring;
+
+extern con f (a: Tensor 2 (2, 3) Nat, b: Tensor 2 (3, 4) Nat, return: Cn (Tensor 2 (2, 4) Nat)) =
+    let prod = a * b;
+    return (binary core.nat.add (prod, prod));
+
+extern lam _compile (): compile.Phase =
+    compile.phases ff (
+        compile.cleanup,
+        lower_tensor,
+        fuse_tensor,
+        compile.cleanup,
+    );
+
+// CHECK: let [[PROD:[A-Za-z0-9_]+]] = tensor.map_reduce_post {{.*}}((a, b), ());
+// CHECK-NEXT: let [[SUM:[A-Za-z0-9_]+]] = tensor.map_reduce_post {{.*}}(‹2; [[PROD]]›, ());
+// CHECK-NEXT: return_1 [[SUM]];

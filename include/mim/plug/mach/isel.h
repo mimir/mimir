@@ -110,10 +110,6 @@ private:
     /// @name For Rules
     ///@{
     size_t uses(const Def* def) const { return uses_.num_uses(def); }
-    size_t operands(const Def* def) const {
-        auto n = fe::lookup(operands_, def);
-        return n ? *n : 0;
-    }
     /// Does overwriting @p def cost a copy, since something else uses it?
     /// The other uses of a parameter are mostly in other continuations, so it never does.
     bool overwritten(const Def* def) const;
@@ -161,7 +157,6 @@ private:
     const rules::Table& table_;
     size_t arch_ = 0; ///< The µarch of `table_.archs` whose costs isel minimizes, Target::arch_index.
     UseMap uses_;
-    DefMap<size_t> operands_; ///< How often a Def is the argument of an axiom.
     DefMap<Alts> alts_;
     DefVec metas_, refs_; ///< Scratch space of append().
     DefMap<const Alt*> choices_;

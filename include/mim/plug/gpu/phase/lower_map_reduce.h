@@ -5,6 +5,7 @@
 #include <fe/vector.h>
 
 #include <mim/phase.h>
+#include <mim/use.h>
 
 #include "mim/plug/gpu/gpu.h"
 
@@ -49,7 +50,7 @@ private:
     /// Launches @p call's producers and then its own kernel; @returns the device pointer to its result.
     const Def* emit(Call& call, Session&);
 
-    DefMap<u64> uses_;
+    UseMap uses_; ///< Of the old world.
     /// Calls whose result stays on the device; reached through the mem chain they only pass `mem` and `dst` on.
     DefSet absorbed_;
 };

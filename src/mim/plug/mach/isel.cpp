@@ -33,6 +33,14 @@ Lam* chain(const Def* m) {
     }
 }
 
+/// The application @p def of an axiom, unless it takes a single vector as its whole argument.
+const App* takes_operands(const Def* def) {
+    auto app = def->isa<App>();
+    if (!app || !app->axm() || Axm::isa<view>(app) || Axm::isa<vwiden>(app)) return nullptr;
+    auto zip = Axm::isa<vec::pzip>(app);
+    return zip && vec::num_vecs(zip) == 1 ? nullptr : app;
+}
+
 /// Does @p def depend on @p target without going through a mutable?
 bool depends(const Def* def, const Def* target, DefSet& done) {
     if (def == target) return true;
@@ -74,7 +82,7 @@ std::optional<flags_t> ISel::root_of(const Def* def) const {
     }
     // A vector that is only ever the operands of axioms is no value.
     if ((def->isa<Tuple>() || def->isa_imm<Pack>()) && is_lanes(def->type()) && !is_lit(def)
-        && (!operands(def) || uses(def) != operands(def)))
+        && (!uses(def) || !std::ranges::all_of(uses_[def], takes_operands)))
         return other(def->isa<Tuple>() ? rules::Other::Tuple : rules::Other::Pack);
     auto [axm, curry, _] = Axm::get(def);
     if (!axm || curry) return {};
@@ -416,11 +424,7 @@ bool ISel::analyze() {
                 lanes.emplace(lane);
     };
     for (auto def : defs)
-        if (auto zip = Axm::isa<vec::pzip>(def);
-            Axm::isa<view>(def) || Axm::isa<vwiden>(def) || (zip && vec::num_vecs(zip) == 1)) {
-            continue;
-        } else if (auto app = def->isa<App>(); app && app->axm()) {
-            ++operands_[app->arg()];
+        if (auto app = takes_operands(def)) {
             operand(app->arg());
         } else if (auto ex = def->isa<Extract>(); ex && !Lit::isa(ex->index())) {
             operand(ex->tuple());

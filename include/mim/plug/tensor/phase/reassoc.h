@@ -3,6 +3,7 @@
 #include <optional>
 
 #include <mim/phase.h>
+#include <mim/use.h>
 
 namespace mim::plug::tensor::phase {
 
@@ -71,8 +72,7 @@ private:
     /// The number of lane slots @p splits costs, as a `Nat` expression in the new world.
     const Def* cost_expr(fe::View<Leaf> mats, Defs dims, const Splits& splits);
 
-    /// Old-world consumer count per `product_2d` and 2-D transpose app, attributed through tuple wrappers.
-    DefMap<u64> consumers_;
+    UseMap uses_; ///< Of the old world.
 
     /// Longest chain whose bracketings are enumerated - and, failing a unique winner, dispatched over.
     /// The number of bracketings is `Catalan(n − 1)`, so this cannot grow much.

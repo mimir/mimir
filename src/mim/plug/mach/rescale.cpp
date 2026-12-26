@@ -97,11 +97,8 @@ bool Rescale::analyze() {
     for (auto def : uses_.defs())
         if (auto lam = Lam::isa_rewritable(def); lam && lam->has_var()) {
             auto calls = fe::Vector<const App*>();
-            for (auto use : uses_[lam]) {
-                auto app = use->isa<App>();
-                if (!app || use.index() != 0 || app->num_targs() != lam->num_tvars()) break;
-                calls.emplace_back(app);
-            }
+            for (auto use : uses_[lam])
+                if (auto app = use.isa_call(); app && app->num_targs() == lam->num_tvars()) calls.emplace_back(app);
             if (calls.size() == uses_[lam].size()) calls_[lam] = std::move(calls);
         }
 

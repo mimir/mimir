@@ -2,8 +2,6 @@
 
 #include <optional>
 
-#include <fe/worklist.h>
-
 #include <mim/driver.h>
 #include <mim/lam.h>
 #include <mim/nom.h>
@@ -146,38 +144,6 @@ inline const Def* isa_transpose_2d(const Def* def) {
         }
     }
     return nullptr;
-}
-
-/// Counts the consumers of every def of @p world matched by @p pred.
-/// Tuples and packs are transparent argument wrappers, so a wrapped def is charged to the enclosing
-/// non-tuple consumer - a shared argument tuple charges each of its users, and a def used twice in one
-/// argument list counts twice.
-/// A phase whose world does not track uses needs this up front.
-DefMap<u64> count_consumers(const World& world, std::predicate<const Def*> auto pred) {
-    auto counts = DefMap<u64>();
-    auto charge = [&](this auto&& charge, const Def* d) -> void {
-        if (pred(d))
-            ++counts[d];
-        else if (d->isa<Tuple>() || d->isa<Pack>())
-            for (auto op : d->ops())
-                if (op) charge(op);
-    };
-
-    auto wl = fe::BFSWorklist<DefSet>();
-    wl.push(world.externals().muts());
-
-    while (!wl.empty()) {
-        auto def         = wl.pop();
-        auto transparent = def->isa<Tuple>() || def->isa<Pack>();
-        for (auto op : def->ops())
-            if (op) {
-                if (!transparent) charge(op);
-                wl.push(op);
-            }
-        if (def->type()) wl.push(def->type());
-    }
-
-    return counts;
 }
 
 } // namespace mim::plug::tensor
