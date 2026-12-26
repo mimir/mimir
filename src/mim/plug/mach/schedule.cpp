@@ -1,5 +1,7 @@
 #include "mim/plug/mach/schedule.h"
 
+#include "mim/plug/mach/cfg.h"
+
 namespace mim::plug::mach {
 
 void Schedule::place(Lam* curr, const Def* def) {
@@ -125,8 +127,13 @@ void Schedule::plan(const Nest& nest) {
     placed_.clear(), visited_.clear(), last_use_.clear();
 
     for (auto mut : nest.muts())
-        if (auto lam = mut->isa<Lam>(); lam && lam->is_set() && mem_.emplace(lam, mem_index(lam)).second)
+        if (auto lam = mut->isa<Lam>(); lam && lam->is_set() && mem_.emplace(lam, mem_index(lam)).second) {
             place(lam, lam->body());
+            if (auto term = lam->body()->isa<App>()) {
+                if (auto callee = term->callee()->isa_mut<Lam>()) ++num_jumps_[callee];
+                for_each_cont(term, [&](Lam* k) { ++num_jumps_[k]; });
+            }
+        }
     hold(nest);
     scheduler_ = nullptr;
 }
@@ -241,14 +248,32 @@ std::array<const Def*, 2> Schedule::rewrite_filter_body(Lam* old_lam, Lam* new_l
     return {rewrite(old_lam->filter()), rewrite_term(old_lam->body())};
 }
 
+const Def* Schedule::rewrite_cont(const Def* def) {
+    auto new_def = rewrite(def);
+    auto lam     = Lam::isa_mut_basicblock(def);
+    if (!lam || !lam->is_closed() || (lam->is_rewritable() && num_jumps_[lam] == 1)) return new_def;
+    auto& w  = new_world();
+    auto eta = w.mut_lam(new_def->type()->as<Pi>())->set(lam->dbg());
+    return eta->set(false, w.app<false>(new_def, eta->var()));
+}
+
 const Def* Schedule::rewrite_term(const Def* term) {
-    auto app  = term->isa<App>();
-    auto cond = app ? target_.isa_cond(app->callee()) : nullptr;
-    if (!cond) return rewrite(term);
-    auto& w    = new_world();
-    auto ex    = app->callee()->as<Extract>();
-    auto index = w.app(rewrite(cond->callee()), rewrite(cond->arg()));
-    return w.app(w.extract(rewrite(ex->tuple()), index), rewrite(app->arg()));
+    auto& w  = new_world();
+    auto app = term->isa<App>();
+    if (auto dispatch = Dispatch(term)) {
+        auto cond    = target_.isa_cond(app->callee());
+        auto index   = cond ? w.app(rewrite(cond->callee()), rewrite(cond->arg())) : rewrite(dispatch.index());
+        auto targets = DefVec(dispatch.num_targets(), [&](size_t i) { return rewrite_cont(dispatch.target(i)); });
+        return w.app(w.extract(w.tuple(targets), index), rewrite(app->arg()));
+    }
+    if (app && Pi::isa_returning(app->callee()->type())) {
+        auto callee = rewrite(app->callee());
+        auto n      = app->num_args();
+        auto args
+            = DefVec(n, [&](size_t i) { return i + 1 == n ? rewrite_cont(app->arg(n, i)) : rewrite(app->arg(n, i)); });
+        return w.app(callee, args);
+    }
+    return rewrite(term);
 }
 
 void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {

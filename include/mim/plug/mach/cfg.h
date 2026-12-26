@@ -1,17 +1,33 @@
 #pragma once
 
+#include <memory>
 #include <utility>
 
 #include <mim/lam.h>
 #include <mim/nest.h>
+#include <mim/tuple.h>
 
 namespace mim::plug::mach {
 
 class Target;
 
+/// Calls @p f for each Lam that the jump @p term names as a branch target or as a return continuation.
+/// Such a Lam is a block of the function that jumps, even if it is closed; `mach.schedule` makes this its only use.
+void for_each_cont(const App* term, auto f) {
+    auto visit = [&](const Def* def) {
+        if (auto lam = Lam::isa_mut_basicblock(def)) f(lam);
+    };
+    if (auto dispatch = Dispatch(term))
+        for (size_t i = 0, n = dispatch.num_targets(); i != n; ++i)
+            visit(dispatch.target(i));
+    else if (auto n = term->num_args(); Pi::isa_returning(term->callee()->type()))
+        visit(term->arg(n, n - 1));
+}
+
 /// The control flow of one function and the only place in the native backends that derives any.
 /// A phase asks a Block what its jump does, where control goes and comes from, and which loops contain it.
-/// The blocks are the function itself and all open Lam%s that its jumps reach; a closed one is a function of its own.
+/// The blocks are the function itself, all open Lam%s that its jumps reach, and the closed ones among for_each_cont();
+/// any other closed Lam is a function of its own.
 class CFG {
 public:
     /// What the jump at the end of a Block does.
@@ -53,12 +69,13 @@ public:
         ///@}
 
     private:
-        const Nest::Node* node_; ///< In the late Nest of the function.
+        const Nest::Node* node_; ///< In the late Nest of the function or of the closed block around it.
     };
 
     CFG(const Target&, Lam* fun);
 
     /// In pre-order of the late Nest with siblings in topological order, so a block comes after its Block::parent.
+    /// A closed block comes last among the blocks nested in the one that jumps to it.
     const auto& blocks() const { return blocks_; }
     const Block* entry() const { return &blocks_.front(); }
     Lam* fun() const { return entry()->lam; }
@@ -69,11 +86,12 @@ public:
     }
 
 private:
+    void order(Lam* root, const LamSet& reach, const Block* parent);
     void order(const Nest::Node*, const LamSet& reach, const Block* parent);
     void link(const Target&, Block&);
 
-    Nest nest_;
-    fe::Vector<Block> blocks_; ///< Never grows once blocks point to each other.
+    fe::Vector<std::unique_ptr<const Nest>> nests_; ///< Of the function and of each closed block.
+    fe::Vector<Block> blocks_;                      ///< Never grows once blocks point to each other.
     LamMap<size_t> lam2block_;
 };
 

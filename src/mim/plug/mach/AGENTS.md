@@ -128,7 +128,10 @@
 - After `mach.close`, every join is closed over its values, and every other block has a single predecessor and is nested in it, so liveness is one sweep over each tree of nested blocks; don't build analyses that propagate values across jumps.
   `mach.close` is the one place that computes liveness to a fixed point; a later phase that adds blocks must keep them closed or give them a single predecessor.
   It also splits a join's tuple parameters into values and lets a return continuation forward its live-ins to a closed block, so a value's life, and with it the restriction to callee-saved registers, ends at the call.
-- The backend compiles function by function, where a function is a closed `Cn` with a body; a block that can still return refers to the return continuation and stays nested in its function, so only a block that never returns may be closed and thus a function of its own, like a `[[noreturn]]` function in C.
+- The backend compiles function by function, where a function is a closed `Cn` with a body; a block that can still return refers to the return continuation and stays nested in its function, so only a block that never returns may be closed.
+  A closed `Lam` that a branch names as target or a call as return continuation (`for_each_cont`) is a block of the function that jumps; any other is a function of its own, like a `[[noreturn]]` function in C.
+  The role decides, not the `Lam`, so `mach.schedule` makes it the only use: a target that is bodyless, external, the function itself, or used elsewhere gets a block per edge that jumps to it (`Schedule::rewrite_cont`, `lit/mach/emit_closed_cont.mim`).
+  A later phase must not add another use of such a block, and must not take "closed" for "function" or "mentions no block": ask `Funs`, and `Def::is_ground` before leaving a term alone.
   `Funs` takes one `Nest(world, Nest::Place::Early)`, whose root has exactly the closed mutables as children, and lists the functions in reverse `reverse_topo()` order, so callees come first; `AsmEmit` emits them in that order too, so a caller finds the `Conv` of a known callee (`AsmEmit::convs`).
   A function's sibling SCC in that Nest also decides `known()`, since recursion through another closed function also disqualifies a function; a `UseMap` finds the Lams that occur other than as a callee (`UseMap::is_known`).
   `FunPhase` is an `RWPhase`: `visit` returns a new version of the function, built in the old World, and the rewrite replaces every reference to the function by it, so calls and recursion need no bookkeeping; `FunWalk` (`Live`, `AsmEmit`) only reads.
@@ -136,14 +139,12 @@
   `Subst` is the `BlockRewriter` of spilling and constrain, which rebuild a block instruction by instruction: a reload, split, or φ gives a value a new version from there on, so its substitution depends on the program point, which the one memo of an `RWPhase` cannot express.
   It rewrites a whole Var or instruction to the tuple of its projections, each at its own version, and every `mem.M` to the current chain end.
   Order values by definition (`Liveness::index`), never by gid, which each rebuild reshuffles: a join's parameters and the spiller's ties do.
-  `CFG` stops at any other closed block and orders the blocks by `Nest(fun, Nest::Place::Late)`, the function as it is now, so a phase that replaces or adds blocks inside a function needs no bookkeeping.
+  `CFG` orders the blocks by `Nest(fun, Nest::Place::Late)`, the function as it is now, and by one more such `Nest` for each closed block, which the one of `fun` does not contain, so a phase that replaces or adds blocks inside a function needs no bookkeeping.
   A `Nest` puts independent blocks in descending order of their gids, so `BlockRewriter::renew_blocks` renews the last block first and a rebuild keeps their order.
   Otherwise, each rebuild reverses it, and skipping one changes the block layout, as `spill_fun` does for a class without values.
   A jump to another function, to a bodyless `Cn`, or back to the function itself passes its arguments like a call, drops the frame (`Emitter::leave`), and jumps to the symbol.
-- Gap: only a direct jump may target a closed or bodyless `Cn` or the function itself.
-  As the target of a branch, it is rejected ("branches to something other than blocks"), so `if (argc > 1) exit(3); return argc;` with a literal argument does not compile, since its branch target is closed.
-  As the return continuation of a call (`getchar (m, exit)`), it is rejected as well ("returns from a call to something other than a block").
-  Both need a block of the function that forwards to it, but such a block is closed itself, while `CFG` and `Funs` take every closed `Lam` for a function.
+- Gap: a jump, branch, or call only takes a known target.
+  A continuation that is a value, such as a parameter other than the return continuation, is rejected (`lit/x86/emit_cont_no_block.mim`).
 - A function that is neither external nor recursive and is only ever called or jumped to (`known()`) has no ABI but a `Conv`: `mach.regalloc` colors it without argument-register preferences, and its callers, spilled and colored after it, pass its arguments in its `Conv::params` and keep values across a call of it in any register outside its clobber set.
   `Conv` moves a parameter colored callee-saved to a free caller-saved register, or to the stack once none is free, so the clobber set is caller-saved and the spiller's ABI cap at calls stays sound.
   Likewise, it returns each result that `res_locs` puts in a register in the caller-saved register of its value at the most deeply nested return, else in its own or a free one (`Conv::results`), and colors its returns without result-register preferences; results on the stack stay where `res_locs` puts them.

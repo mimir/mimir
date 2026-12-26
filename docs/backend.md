@@ -387,7 +387,9 @@ e.g. `let (m, x) = mach.sched x86.add m (a, b)`.
 
 The backend phases work per _function_: a closed `Cn` with a body, with or without a return continuation.
 
-- A block that can still return refers to its function's return continuation, so it stays nested in its function; only a block that never returns, e.g. one that ends in `exit`, may be closed and thus a function of its own, like a `[[noreturn]]` function in C.
+- A block that can still return refers to its function's return continuation, so it stays nested in its function; only a block that never returns, e.g. one that ends in `exit`, may be closed.
+- A closed block that a branch targets or a call returns to still belongs to the function that jumps to it; any other closed `Cn` is a function of its own, like a `[[noreturn]]` function in C.
+- If a branch targets or a call returns to a bodyless `Cn`, an external, or the function itself, `mach.schedule` inserts a block that jumps to it.
 - `mach::FunPhase` visits the functions bottom-up, each before the functions that call or jump to it, in reverse [`Nest::pre_order`](@ref mim::Nest::pre_order); `mach::AsmEmit` emits them in the same order.
   Each visit builds a new version of the function in the old World, and the rewrite into the new World puts it in place of the function everywhere.
 - A jump to another function, to a bodyless `Cn`, or back to the function itself passes its arguments like a call, drops the frame, and jumps to the symbol.

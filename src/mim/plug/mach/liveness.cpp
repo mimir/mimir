@@ -336,7 +336,7 @@ const Def* BlockRewriter::rewrite(const Def* def) {
             if (auto new_lam = fe::lookup(fresh_, lam)) return new_lam->var();
         return def;
     }
-    if (def->isa_mut() || def->is_closed()) return def;
+    if (def->isa_mut() || def->is_ground()) return def;
     return Rewriter::rewrite(def);
 }
 

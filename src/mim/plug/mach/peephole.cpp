@@ -2,12 +2,13 @@
 
 #include <mim/world.h>
 
+#include "mim/plug/mach/phase.h"
+
 namespace mim::plug::mach {
 
 bool Peephole::analyze() {
-    old_world().for_each<Lam>(true, [&](Lam* lam) {
-        if (Lam::isa_mut_cn(lam) && lam->is_closed() && lam->is_set()) fuse(Liveness(target_, lam));
-    });
+    for (auto fun : Funs(old_world()).funs())
+        fuse(Liveness(target_, fun));
     return false;
 }
 

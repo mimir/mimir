@@ -313,7 +313,7 @@ Spilling:
 - An irreducible loop takes the MaxLive of all its blocks, as its headers form one SCC of siblings in the late `Nest`.
 - Admitting live-through values at a loop header uses the loop's MaxLive before spilling, which can still force a reload at the end of the latch.
 - The spiller iterates nothing over the `CFG`: it walks the blocks in the order of `Liveness`, asks each `CFG::Block` for loop headers, depths, membership, and the block it is nested in, and summarizes next uses backward and registers passed forward per jump target.
-- A closed `Cn` without a return continuation is a function of its own and builds its own frame.
+- A closed `Cn` without a return continuation is a function of its own and builds its own frame, unless it is a branch target or the return continuation of a call.
 - At a call, the spiller keeps `k` minus the clobbered allocatable registers of a class: the caller-saved ones at an ABI call (`k − 9` general-purpose values, no float), only the clobber set of a known callee (`lit/x86/emit_ipra_float.mim` keeps a double in an XMM register across two calls).
   A known callee still returns in `rax`/`xmm0`.
 - Efficiency: one `Rewriter` per instruction, a linear scan per eviction, and loop bodies as vectors with linear membership tests.
