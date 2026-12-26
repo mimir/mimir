@@ -3,7 +3,6 @@
 #include <cstring>
 
 #include <algorithm>
-#include <array>
 
 #include <fe/sys.h>
 
@@ -34,7 +33,7 @@ u32 Target::extra_size(const App* insn, Defs defs, size_t r) const {
     u32 res  = r >= 8 && std::ranges::none_of(ops, is_wide) && std::ranges::none_of(defs, is_wide);
     if (r == 0 || !Axm::isa<mach::sched>(insn)) return res;
 
-    auto f = std::get<0>(Axm::get(sched_insn(insn)))->base();
+    auto f = insn_axm(insn)->base();
     if (f != Annex::Base<add> && f != Annex::Base<sub> && f != Annex::Base<and_> && f != Annex::Base<or_>
         && f != Annex::Base<xor_> && f != Annex::Base<cmp> && f != Annex::Base<test>)
         return res;
@@ -99,8 +98,7 @@ mach::Constraint Target::constraint(const App* insn) const {
     if (Axm::isa<mach::sched>(insn) || !is_mem_form(insn)) return res;
     auto f             = op(insn);
     res.clobbers_flags = !keeps_flags(f);
-    auto t             = tied(f);
-    res.tied           = mem_tied(insn, t && !untied(f) ? t : std::nullopt);
+    res.tied           = mem_tied(insn, untied(f) ? std::nullopt : facts(f).tied_op());
     return res;
 }
 

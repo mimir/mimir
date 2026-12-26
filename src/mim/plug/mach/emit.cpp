@@ -27,7 +27,7 @@ DefMap<size_t> collect(const Liveness& live) {
             collect(insn->callee(), done, regs);
             collect(insn->arg(), done, regs);
         }
-        collect(b.lam->body(), done, regs);
+        collect(b.term(), done, regs);
     }
     return regs;
 }
@@ -36,20 +36,6 @@ bool is_spill(const App* app) { return Target::isa_sched<mach::spill>(app); }
 
 } // namespace
 
-const ParamLocs* Emitter::params(Lam* lam) {
-    if (!emit_.known().contains(lam)) return nullptr;
-    auto res = fe::lookup(emit_.params(), lam);
-    assert(res && "a known function is emitted before its callers");
-    return res;
-}
-
-const ParamLocs* Emitter::results(Lam* lam) {
-    if (!emit_.known().contains(lam)) return nullptr;
-    auto res = fe::lookup(emit_.results(), lam);
-    assert(res && "a known function is emitted before its callers");
-    return res;
-}
-
 // A memory φ shares its argument's slot unless their groups interfere.
 // Groups take the lowest free slots in definition order, which is optimal on the chordal graph of single-slot values.
 // A group of 2, 4, or 8 slots starts at a multiple of its size, an area of several slots at a multiple of 2.
@@ -57,11 +43,12 @@ const ParamLocs* Emitter::results(Lam* lam) {
 // Areas go last, so that the values' slots stay within an 8-bit displacement.
 void Emitter::lay_out(const Liveness& live) {
     auto keep      = [&](const Def* v) { return target_.cls(v) == Target::Stack; };
-    auto interfere = DefMap<DefSet>();
+    auto key       = [&](const Def* v) { return keep(v) ? std::optional(live.index(v)) : std::nullopt; };
+    auto interfere = fe::Vector<fe::Bitset>(live.num_values());
     for (const auto& block : live.blocks())
-        interferences(live, block, keep, [&](const Def* a, const Def* b) {
-            interfere[a].emplace(b);
-            interfere[b].emplace(a);
+        interferences(block, key, [&](auto a, auto b) {
+            interfere[a.second].set(b.second);
+            interfere[b.second].set(a.second);
         });
 
     auto root    = Def2Def();
@@ -78,9 +65,8 @@ void Emitter::lay_out(const Liveness& live) {
         a = find(a), b = find(b);
         if (a == b) return;
         for (auto x : members[a])
-            if (auto is = fe::lookup(interfere, x))
-                for (auto y : members[b])
-                    if (is->contains(y)) return;
+            for (auto y : members[b])
+                if (interfere[live.index(x)].test(live.index(y))) return;
         root[b]  = a;
         auto& ms = members[a];
         ms.insert(ms.end(), members[b].begin(), members[b].end());
@@ -95,53 +81,44 @@ void Emitter::lay_out(const Liveness& live) {
             for (auto d : live.defs(insn))
                 if (keep(d)) find(d);
         }
-        auto term = block.lam->body()->as<App>();
-        for_each_succ(term, [&](Lam* s) {
-            auto n = s->num_vars();
-            if (term->num_args() != n) return;
-            for (size_t i = 0; i != n; ++i)
-                if (auto x = s->var(n, i), a = term->arg(n, i); keep(x) && live.local(a) && keep(a)) unite(x, a);
-        });
+        if (auto to = jump_target(live, block))
+            for (size_t i = 0, n = to->lam->num_vars(); i != n; ++i)
+                if (auto x = to->lam->var(n, i), a = block.term()->arg(n, i); keep(x) && live.local(a) && keep(a))
+                    unite(x, a);
     }
 
     std::ranges::stable_partition(order, [](const Def* v) { return !Axm::isa<slot>(v); });
-    auto all   = fe::Vector<std::pair<size_t, size_t>>();
-    auto areas = fe::Vector<std::pair<size_t, size_t>>();
-    auto busy  = fe::Bitset();
-    auto mark  = [&](std::pair<size_t, size_t> range) {
-        for (auto s = range.first; s != range.second; ++s)
-            busy.set(s);
+    auto mark = [](fe::Bitset& slots, size_t first, size_t size) {
+        for (size_t s = first; s != first + size; ++s)
+            slots.set(s);
     };
-    auto fit = [&](size_t size, size_t al) {
+    auto used  = fe::Bitset();
+    auto place = [&](const fe::Bitset& busy, size_t size, size_t al) {
         size_t first = 0;
         while (busy.next(first) < first + size)
             first += al;
         slot_align_ = std::max(slot_align_, 8 * al);
         num_slots_  = std::max(num_slots_, first + size);
-        all.emplace_back(first, first + size);
+        mark(used, first, size);
         return first;
     };
-    for (auto v : order) {
-        busy.clear();
+    auto placed = fe::Vector<std::pair<size_t, size_t>>(live.num_values()); // the first slot and the size
+    for (auto v : order)
         if (auto area = Axm::isa<slot>(v)) {
-            auto size = size_t((nat(area->callee()->as<App>()->arg()) + 7) / 8);
-            std::ranges::for_each(all, mark);
-            areas_[v] = fit(size, size > 1 ? 2 : 1);
-            areas.emplace_back(all.back());
+            auto size = size_t((nat(area->decurry()->arg()) + 7) / 8);
+            areas_[v] = place(used, size, size > 1 ? 2 : 1);
         } else if (auto ms = fe::lookup(members, v)) {
-            size_t size = 0;
-            std::ranges::for_each(areas, mark);
+            auto busy = fe::Bitset();
+            auto size = size_t(0);
             for (auto x : *ms) {
                 size = std::max(size, mach::num_slots(x->type()));
-                if (auto is = fe::lookup(interfere, x))
-                    for (auto y : *is)
-                        if (auto first = fe::lookup(slots_, y)) mark({*first, *first + mach::num_slots(y->type())});
+                for (auto y : interfere[live.index(x)])
+                    mark(busy, placed[y].first, placed[y].second);
             }
-            auto first = fit(size, std::has_single_bit(size) ? size : 1);
+            auto first = place(busy, size, std::has_single_bit(size) ? size : 1);
             for (auto x : *ms)
-                slots_[x] = first;
+                slots_[x] = first, placed[live.index(x)] = {first, mach::num_slots(x->type())};
         }
-    }
 }
 
 Emitter::SlotMoves Emitter::sequence(SlotMoves moves) {
@@ -155,9 +132,9 @@ Emitter::SlotMoves Emitter::sequence(SlotMoves moves) {
         } else {
             // Every slot that a move overwrites is still read, so the moves form cycles.
             auto to = moves.front().first;
-            res.emplace_back(*temp_, to);
+            res.emplace_back(temp_, to);
             for (auto& m : moves)
-                if (m.second == to) m.second = *temp_;
+                if (m.second == to) m.second = temp_;
         }
     }
     return res;
@@ -251,12 +228,11 @@ void Emitter::fold_spills(const Liveness& live) {
     // A block that a branch or a call reaches takes its parameters without a copy at the jump.
     auto args   = fe::Vector<DefVec>(blocks.size());
     auto jumped = fe::Bitset(blocks.size(), true);
-    for (size_t p = 0; p != blocks.size(); ++p) {
-        auto term = blocks[p].lam->body()->as<App>();
-        auto bb   = Lam::isa_mut_basicblock(term->callee());
-        for (auto s : blocks[p].targets)
-            if (bb == blocks[s].lam)
-                args[s].emplace_back(term->arg());
+    for (const auto& block : blocks) {
+        auto to = jump_target(live, block);
+        for (auto s : block.targets)
+            if (to == &blocks[s])
+                args[s].emplace_back(block.term()->arg());
             else
                 jumped.clear(s);
     }
@@ -334,27 +310,28 @@ void Emitter::jump(Lam* target) {
     if (target != next_) jmp(label(target));
 }
 
-void Emitter::pass(const Def* arg, size_t num_args, const ParamLocs* conv, size_t res, Lam* ret, bool tail) {
-    auto n     = target_.num_values(arg);
-    auto locs  = arg_locs(target_, arg, n, num_args, conv);
+void Emitter::pass(const Locs& locs, Lam* ret) {
     auto moves = Moves();
-    for (size_t i = 0; i != num_args; ++i) {
-        auto x   = arg->proj(n, i);
-        auto cls = target_.cls(Target::strip(x));
-        if (auto r = locs[i].reg) moves.emplace_back(Reg{*r, cls}, source(x));
-        // A `mach.put` has stored it in the outgoing area already.
-        if (auto s = locs[i].stack; s && tail)
-            for (size_t j = 0; j != locs[i].words; ++j)
-                copy_word({FrameLoc::In, res + *s + j}, {FrameLoc::Out, res + *s + j});
-    }
+    for (auto [x, loc] : locs)
+        if (loc.reg) moves.emplace_back(Reg{*loc.reg, target_.cls(Target::strip(x))}, source(x));
     parallel(std::move(moves), ret);
+}
+
+Moves Emitter::receive(const Locs& locs) const {
+    auto res = Moves();
+    for (auto [x, loc] : locs) {
+        auto cls = target_.cls(x);
+        if (auto r = fe::lookup(regs_, x); r && loc.reg)
+            res.emplace_back(Reg{*r, cls}, Src{.reg = {*loc.reg, cls}, .bits = target_.value_bits(x)});
+    }
+    return res;
 }
 
 void Emitter::call(Lam* callee, const Def* arg) {
     auto n    = arg->num_projs();
-    auto conv = params(callee);
+    auto conv = this->conv(callee);
     auto k    = Lam::isa_mut_basicblock(arg->proj(n, n - 1));
-    pass(arg, n - 1, conv, out_res_, k);
+    pass(arg_locs(target_, arg, conv), k);
     if (!conv) to_abi(widest_vec(arg->type()));
     call_insn(symbol(callee));
 
@@ -363,45 +340,32 @@ void Emitter::call(Lam* callee, const Def* arg) {
             copy_word({FrameLoc::In, i}, {FrameLoc::Out, i});
         return epilogue();
     }
-
-    auto back = Moves();
-    for (auto [x, loc] : ret_locs(target_, k->var(), results(callee))) {
-        auto cls = target_.cls(x);
-        if (auto r = fe::lookup(regs_, x); r && loc.reg)
-            back.emplace_back(Reg{*r, cls}, Src{.reg = {*loc.reg, cls}, .bits = target_.value_bits(x)});
-    }
-    parallel(std::move(back), k);
+    parallel(receive(ret_locs(target_, k->var(), conv)), k);
     jump(k);
 }
 
 void Emitter::insn(const App* app) {
     if (folded_spills_.contains(app)) return;
+    auto load  = [&](const Def* res, FrameLoc loc) { load_slot({def_reg(res), target_.cls(res)}, res->type(), loc); };
+    auto store = [&](const Def* x, FrameLoc loc) { store_slot(source(x), x->type(), loc); };
+    auto nat   = [](const Def* i) { return Lit::as<size_t>(i); };
+    auto in    = [&](const Def* i) { return FrameLoc{FrameLoc::In, num_res_ + *locs_[nat(i)].second.stack}; };
+
     if (Axm::isa<sched>(app)) {
-        auto f   = Target::sched_insn(app);
-        auto res = app->proj(2, 1);
-        if (Axm::isa<mach::spill, 1>(f))
-            return store_slot(source(app->arg()), app->arg()->type(), {FrameLoc::Slot, spill_slot(res)});
-        if (Axm::isa<mach::reload, 1>(f))
-            return load_slot(Reg{def_reg(res), target_.cls(res)}, res->type(),
-                             {FrameLoc::Slot, spill_slot(app->arg())});
-        if (Axm::isa<mach::arg, 1>(f))
-            return load_slot(Reg{def_reg(res), target_.cls(res)}, res->type(),
-                             {FrameLoc::In, num_res_ + *locs_[Lit::as<size_t>(app->arg())].stack});
+        auto f = Target::sched_insn(app), x = app->arg(), res = app->proj(2, 1);
+        if (Axm::isa<mach::spill, 1>(f)) return store(x, {FrameLoc::Slot, spill_slot(res)});
+        if (Axm::isa<mach::reload, 1>(f)) return load(res, {FrameLoc::Slot, spill_slot(x)});
+        if (Axm::isa<mach::arg, 1>(f)) return load(res, in(x));
     } else if (Axm::isa<slot>(app)) {
         return slot_addr(def_reg(app->proj(2, 1)), {FrameLoc::Slot, fe::assert_lookup(areas_, app)});
-    } else if (Axm::isa<get_res>(app)) {
-        auto res = app->proj(2, 1);
-        return load_slot(Reg{def_reg(res), target_.cls(res)}, res->type(),
-                         {FrameLoc::Out, Lit::as<size_t>(app->decurry()->arg())});
     } else if (Axm::isa<argp>(app)) {
-        return slot_addr(def_reg(app->proj(2, 1)),
-                         {FrameLoc::In, num_res_ + *locs_[Lit::as<size_t>(app->decurry()->arg())].stack});
+        return slot_addr(def_reg(app->proj(2, 1)), in(app->decurry()->arg()));
+    } else if (Axm::isa<get_res>(app)) {
+        return load(app->proj(2, 1), {FrameLoc::Out, nat(app->decurry()->arg())});
     } else if (Axm::isa<mach::put>(app)) {
-        auto x = app->arg(2, 1);
-        return store_slot(source(x), x->type(), {FrameLoc::Out, out_res_ + Lit::as<size_t>(app->decurry()->arg())});
+        return store(app->arg(2, 1), {FrameLoc::Out, out_res_ + nat(app->decurry()->arg())});
     } else if (Axm::isa<put_res>(app)) {
-        auto x = app->arg(2, 1);
-        return store_slot(source(x), x->type(), {FrameLoc::In, Lit::as<size_t>(app->decurry()->arg())});
+        return store(app->arg(2, 1), {FrameLoc::In, nat(app->decurry()->arg())});
     }
 
     step(app);
@@ -409,40 +373,24 @@ void Emitter::insn(const App* app) {
 
 void Emitter::block(const Liveness::Block& b) {
     auto lam    = b.lam;
-    auto term   = lam->body()->as<App>();
-    auto arg    = term->arg();
-    auto callee = term->callee();
-    auto f      = Lam::isa_mut_returning(callee);
+    auto callee = b.term()->callee();
+    auto arg    = b.term()->arg();
+    auto f      = called(b);
     out_res_    = f ? res_slots(target_, f) : 0;
 
     auto is_flags = [&](const Def* v) { return target_.cls(v) == Target::Flags; };
-    auto n        = b.insns.size();
-    auto live     = std::vector<bool>(n + 1);
-    auto alive    = DefSet();
-    for (auto v : b.live_out)
-        if (is_flags(v)) alive.emplace(v);
-    for (auto v : b.term_uses)
-        if (is_flags(v)) alive.emplace(v);
-    live[n] = !alive.empty();
-    for (size_t i = n; i-- != 0;) {
-        live[i] = !alive.empty();
-        for (auto d : b.defs[i])
-            alive.erase(d);
-        for (auto u : b.uses[i])
-            if (is_flags(u)) alive.emplace(u), live[i] = true;
+    auto reads    = [&](const auto& values) { return std::ranges::any_of(values, is_flags); };
+    auto live     = fe::Bitset();
+    b.backwards(is_flags, [&](size_t i, const DefSet& after) { live[i] = !after.empty() || reads(b.uses[i]); });
+    for (size_t i = 0; auto app : b.insns) {
+        flags_live_ = live.test(i++);
+        insn(app);
     }
-    for (size_t i = 0; i != n; ++i) {
-        flags_live_ = live[i];
-        insn(b.insns[i]);
-    }
-    flags_live_ = live[n];
+    flags_live_ = reads(b.live_out) || reads(b.term_uses);
 
-    if (callee == ret_) {
-        auto moves = Moves();
+    if (returns(*live_, b)) {
         // A `mach.put_res` has stored each result on the stack already.
-        for (auto [a, loc] : ret_locs(target_, arg, results(fun_)))
-            if (loc.reg) moves.emplace_back(Reg{*loc.reg, target_.cls(Target::strip(a))}, source(a));
-        parallel(std::move(moves));
+        pass(ret_locs(target_, arg, conv(fun_)));
         epilogue();
     } else if (f) {
         call(f, arg);
@@ -469,23 +417,28 @@ void Emitter::block(const Liveness::Block& b) {
             branch_if(use_reg(c), taken, flip);
         }
         jump(flip ? t : e);
-    } else if (auto bb = Lam::isa_mut_basicblock(callee); bb && live_->block(bb)) {
-        copy(bb, arg);
-        if (auto to = forward(bb); to != next_ && layout_.dup.contains(to))
-            block(*live_->block(to));
+    } else if (auto to = jump_target(*live_, b)) {
+        copy(to->lam, arg);
+        if (auto final = forward(to->lam); final != next_ && layout_.dup.contains(final))
+            block(*live_->block(final));
         else
-            jump(bb);
-    } else if (bb) {
+            jump(to->lam);
+    } else if (auto f = mach::callee(*live_, b)) {
         // Another function or a bodyless one; this function's frame is dead from here on.
-        auto conv = params(bb);
+        auto conv = this->conv(f);
         auto tail = !untail_.contains(lam);
-        pass(arg, target_.num_values(arg), conv, 0, nullptr, tail);
+        auto locs = arg_locs(target_, arg, conv);
+        if (tail)
+            for (auto [_, loc] : locs)
+                for (size_t j = 0; loc.stack && j != loc.words; ++j)
+                    copy_word({FrameLoc::In, *loc.stack + j}, {FrameLoc::Out, *loc.stack + j});
+        pass(locs);
         if (!conv) to_abi(widest_vec(arg->type()));
         if (tail) {
             leave();
-            jmp(symbol(bb));
+            jmp(symbol(f));
         } else {
-            call_insn(symbol(bb));
+            call_insn(symbol(f));
             // Should it return anyway, it returns to this function's caller, as after a tail jump.
             leave();
             line("ret");
@@ -495,10 +448,11 @@ void Emitter::block(const Liveness::Block& b) {
     }
 }
 
-void Emitter::run(bool global) {
-    auto live = Liveness(target_, fun_);
-    live_     = &live;
-    num_res_  = res_slots(target_, fun_);
+void Emitter::run() {
+    auto live  = Liveness(target_, fun_);
+    auto known = emit_.known().contains(fun_);
+    live_      = &live;
+    num_res_   = res_slots(target_, fun_);
     lay_out(live);
 
     regs_ = collect(live);
@@ -507,51 +461,34 @@ void Emitter::run(bool global) {
             for (auto [j, r] : target_.constraint(insn).results)
                 regs_.emplace(Target::result(insn, j), r);
     fold_spills(live);
-    for (auto [def, _] : regs_)
-        if (target_.cls(def) == Target::Vec) widest_vec_ = std::max(widest_vec_, vec_width(def->type()));
-    auto used = std::array<fe::Bitset, Target::Num_Classes>{};
-    for (auto [def, r] : regs_)
-        if (auto cls = target_.cls(def); r < target_.num_regs(cls)) used[cls].set(r);
-    for (size_t c = 0; c != Target::Num_Classes; ++c) {
-        auto cls = Target::Class(c);
-        for (auto r : used[c])
-            if (!target_.caller_saved(cls, r) && !target_.reserved(cls, r)) saved_[c].emplace_back(r);
-        // A caller of a known() function keeps values in the caller-saved registers that it does not use.
-        if (!emit_.known().contains(fun_))
-            for (size_t r = 0, e = target_.num_regs(cls); r != e; ++r)
-                if (target_.caller_saved(cls, r) && !target_.reserved(cls, r)) used[c].set(r);
+    for (auto [def, r] : regs_) {
+        clobberable_[target_.cls(def)].set(r);
+        widest_vec_ = std::max(widest_vec_, target_.value_bits(def));
     }
-    clobberable_ = std::move(used);
+    for (size_t c = 0; c != Target::Num_Classes; ++c)
+        for (auto r : target_.allocatable(Target::Class(c)))
+            if (!target_.caller_saved(Target::Class(c), r)) {
+                if (clobberable_[c].test(r)) saved_[c].emplace_back(r);
+            } else if (!known) {
+                // A caller of a known() function keeps values in the caller-saved registers that it does not use.
+                clobberable_[c].set(r);
+            }
 
-    auto n     = fun_->num_vars();
-    auto moves = Moves();
-    if (emit_.known().contains(fun_)) {
-        emit_.params()[fun_]  = param_locs(target_, live, regs_);
-        emit_.results()[fun_] = conv_results(target_, live, regs_, emit_.own_results().contains(fun_));
-    }
-    locs_ = arg_locs(target_, fun_->var(), n, num_params(fun_), params(fun_));
-    for (size_t i = 0; i != locs_.size(); ++i) {
-        auto x = fun_->var(n, i);
-        auto r = fe::lookup(regs_, x);
-        if (!r) continue;
-        auto cls = target_.cls(x);
-        if (auto a = locs_[i].reg)
-            moves.emplace_back(Reg{*r, cls}, Src{.reg = {*a, cls}, .bits = target_.value_bits(x)});
-        else if (auto s = locs_[i].stack)
-            stack_args_.emplace_back(Reg{*r, cls}, x->type(), num_res_ + *s);
-    }
+    if (known) emit_.convs()[fun_] = Conv(live, regs_, emit_.own_results().contains(fun_));
+    locs_ = arg_locs(target_, fun_->var(), conv(fun_));
+    for (auto [x, loc] : locs_)
+        if (auto r = fe::lookup(regs_, x); r && loc.stack)
+            stack_args_.emplace_back(Reg{*r, target_.cls(x)}, x->type(), num_res_ + *loc.stack);
 
-    auto num_in = num_res_ + num_stack(locs_);
+    auto num_in = num_res_ + num_stack(locs_ | std::views::values);
     for (const auto& b : live.blocks()) {
-        auto tail = tail_callee(live, b);
-        if (!called(b) && !tail) continue;
-        auto term = b.lam->body()->as<App>();
-        auto n    = target_.num_values(term->arg());
-        auto num  = num_stack(arg_locs(target_, term->arg(), n, tail ? n : n - 1, params(tail ? tail : called(b))));
-        // A tail callee never returns, so it has no results on the stack.
-        if (!tail) num += res_slots(target_, called(b));
+        auto f = callee(live, b);
+        if (!f) continue;
+        auto locs = arg_locs(target_, b.term()->arg(), conv(f));
+        auto num  = num_stack(locs | std::views::values) + res_slots(target_, f);
+        auto tail = !called(b);
         // A call that leaves this frame in place until the callee returns is as good.
-        if (tail && (num > num_in || (num != 0 && !tail_args()))) untail_.emplace(b.lam), tail = nullptr;
+        if (tail && (num > num_in || (num != 0 && !tail_args()))) untail_.emplace(b.lam), tail = false;
         calls_ |= !tail;
         out_ = std::max(out_, size_t(fe::pad(8 * num, std::max(size_t(16), slot_align()))));
     }
@@ -559,34 +496,25 @@ void Emitter::run(bool global) {
     temp_       = num_slots_;
     auto cycles = false;
     auto skip   = LamSet();
-    for (size_t i = 0; i != live.blocks().size(); ++i) {
-        const auto& b = live.blocks()[i];
-        auto term     = b.lam->body()->as<App>();
-        if (auto bb = Lam::isa_mut_basicblock(term->callee()); bb && live.block(bb)) {
-            auto [reg_moves, slot_moves, stores] = this->moves(bb, term->arg());
-            if (i != 0 && std::ranges::all_of(b.insns, [this](const App* app) { return folded_spills_.contains(app); })
-                && reg_moves.empty() && slot_moves.empty() && stores.empty())
-                skip.emplace(b.lam);
-            auto copies = sequence(std::move(slot_moves));
-            borrows_ |= !copies.empty() && !free_gpr(bb, reg_moves, stores);
-            cycles |= std::ranges::contains(copies, *temp_, &std::pair<size_t, size_t>::first);
-        }
+    for (const auto& b : live.blocks()) {
+        auto to = jump_target(live, b);
+        if (!to) continue;
+        auto [reg_moves, slot_moves, stores] = this->moves(to->lam, b.term()->arg());
+        if (b.lam != fun_ && std::ranges::all_of(b.insns, [this](auto app) { return folded_spills_.contains(app); })
+            && reg_moves.empty() && slot_moves.empty() && stores.empty())
+            skip.emplace(b.lam);
+        auto copies = sequence(std::move(slot_moves));
+        borrows_ |= !copies.empty() && !free_gpr(to->lam, reg_moves, stores);
+        cycles |= std::ranges::contains(copies, temp_, &std::pair<size_t, size_t>::first);
     }
-    if (cycles)
-        ++num_slots_;
-    else
-        temp_.reset();
-    auto num_saves = saves();
-    for (const auto& b : live.blocks())
-        for (auto insn : b.insns)
-            num_saves = std::max(num_saves, saves(insn));
-    saves_ = num_slots_;
-    num_slots_ += num_saves;
+    num_slots_ += cycles;
+    save_slot_ = num_slots_;
+    num_slots_ += saves();
 
     layout_ = layout(live, skip);
 
     flags_live_ = false;
-    parallel(std::move(moves));
+    parallel(receive(locs_));
     // The argument registers are free once their parameters are in place.
     for (auto [dst, type, i] : stack_args_)
         load_slot(dst, type, {FrameLoc::In, i});
@@ -604,7 +532,7 @@ void Emitter::run(bool global) {
     }
 
     auto sym = symbol(fun_);
-    if (global) std::println(os_, "\t.globl {}", sym);
+    if (fun_->is_external()) std::println(os_, "\t.globl {}", sym);
     if (Target::is_elf()) std::println(os_, "\t.type {}, {}", sym, function_type());
     std::println(os_, "\t.p2align 4");
     std::println(os_, "{}:", sym);
@@ -613,7 +541,7 @@ void Emitter::run(bool global) {
     if (Target::is_elf()) std::println(os_, "\t.size {}, .-{}", sym, sym);
 }
 
-void mim_mach_emit(Emitter& emitter, bool global) { emitter.run(global); }
+void mim_mach_emit(Emitter& emitter) { emitter.run(); }
 
 bool mim_mach_print_insn(Emitter& emitter, const Def* res, const Def* f, const Def* x) {
     return emitter.print_by_kinds(res, f, x);
@@ -621,10 +549,11 @@ bool mim_mach_print_insn(Emitter& emitter, const Def* res, const Def* f, const D
 
 bool Emitter::print_by_kinds(const Def* res, const Def* f, const Def* x) {
     auto axm = std::get<0>(Axm::get(f));
-    auto fs  = axm ? target_.facts(axm->base()) : nullptr;
-    if (!fs || fs->num_ops == 0) return false;
+    if (!axm) return false;
     auto id            = axm->base();
     const auto& tables = target_.tables();
+    const auto& facts  = target_.facts(id);
+    if (facts.num_ops == 0) return false;
 
     // Flags and the operands and results in fixed registers are implicit.
     auto values = [&](const Def* def, size_t n, Fixed::Kind kind) {
@@ -638,11 +567,11 @@ bool Emitter::print_by_kinds(const Def* res, const Def* f, const Def* x) {
         }
         return res;
     };
-    auto ins  = values(x, fs->num_ops, Fixed::Operand);
-    auto outs = values(res, fs->num_res, Fixed::Result);
+    auto ins  = values(x, facts.num_ops, Fixed::Operand);
+    auto outs = values(res, facts.num_res, Fixed::Result);
 
     auto rows  = std::ranges::equal_range(tables.opcodes, id, {}, &Opcodes::base);
-    auto by_op = sized_by_op(fs, res->type());
+    auto by_op = sized_by_op(facts, res->type());
     auto conv  = by_op ? std::string() : std::format("rr{}", width(res->type()));
     auto mem   = std::optional<std::string>();
     auto lit   = !ins.empty() && is_lit(ins.back());
@@ -651,12 +580,11 @@ bool Emitter::print_by_kinds(const Def* res, const Def* f, const Def* x) {
     if (form.empty()) return false;
     by_op |= form == conv;
 
-    auto type = by_op ? x->proj(fs->num_ops, 0)->type() : res->type();
+    auto type = by_op ? x->proj(facts.num_ops, 0)->type() : res->type();
     auto fmt  = is_vinsn(tables.opcodes, id) ? lane_format(type) : Format{};
-    auto w    = has_vec_width(type) ? vec_width(type) : Idx::expect_bitwidth(type, "an integer");
-    auto key  = fmt == Format{} ? reg_width_bits(w) : w;
+    auto w    = fmt == Format{} ? reg_width_bits(width(type)) : width(type);
     auto row  = mach::lookup(tables.opcodes, id, form, fmt);
-    auto name = row ? (*row)[key] : std::string_view();
+    auto name = row ? (*row)[w] : std::string_view();
     auto op   = name.contains('+') ? nullptr : mach::lookup(tables.catalog, name);
     if (!op) return false;
 
@@ -677,7 +605,7 @@ bool Emitter::print_by_kinds(const Def* res, const Def* f, const Def* x) {
         if (!is_lit(ins[i]))
             list.emplace_back(use_reg(ins[i]));
         else if (mach::lookup(tables.kinds, kinds[i].first).imm)
-            list.emplace_back(imm(ins[i], kinds[i].first, key));
+            list.emplace_back(imm(ins[i], kinds[i].first, w));
         else if (mem && i + 1 == ins.size())
             list.emplace_back(*mem);
         else

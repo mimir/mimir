@@ -87,13 +87,23 @@ public:
     }
 
 private:
+    /// RN takes the highest priority, then degree, then cost spread per incident edge: what a wrong decision may cost.
+    struct Candidate {
+        size_t priority = 0;
+        size_t degree   = 0;
+        double score    = 0.0;
+        NodeId node     = 0;
+
+        auto operator<=>(const Candidate&) const = default;
+    };
+
     struct Node {
         Costs costs;
         Edges edges;
-        size_t version = 0; ///< Outdates each Candidate of an earlier version.
-        bool alive     = true;
-        bool low       = false;
-        bool dirty     = false;
+        Candidate queued; ///< Its valid entry in `high_`, never below its candidate().
+        bool alive = true;
+        bool low   = false;
+        bool dirty = false;
     };
 
     struct Edge {
@@ -106,16 +116,6 @@ private:
     struct Step {
         NodeId node = 0;
         fe::View<OptionId> kept;
-    };
-
-    struct Candidate {
-        size_t priority = 0;
-        size_t degree   = 0;
-        double score    = 0.0;
-        NodeId node     = 0;
-        size_t version  = 0;
-
-        auto operator<=>(const Candidate&) const = default;
     };
 
     /// @name Working Copy
@@ -280,7 +280,6 @@ private:
     void touch(NodeId n) {
         normalize_node(n);
         Node& node = nodes_[n];
-        ++node.version;
         if (!std::exchange(node.dirty, true)) dirty_.push(n);
         if (is_low(n) && !std::exchange(node.low, true)) low_.push(n);
     }
@@ -291,31 +290,33 @@ private:
         return degree(n) <= 2;
     }
 
-    /// Cost spread per incident edge: what a wrong RN decision is likely to cost.
-    [[nodiscard]] double rn_score(NodeId n) const {
-        return static_cast<double>(std::ranges::max(nodes_[n].costs).value()) / static_cast<double>(degree(n));
+    [[nodiscard]] Candidate candidate(NodeId n) const {
+        const auto spread = std::ranges::max(nodes_[n].costs).value();
+        return {.priority = rn_priority_.empty() ? 0 : rn_priority_[n],
+                .degree   = degree(n),
+                .score    = static_cast<double>(spread) / static_cast<double>(degree(n)),
+                .node     = n};
     }
 
-    /// Exact reductions first; RN takes the highest priority, then degree, then rn_score.
+    /// Exact reductions first; RN takes the highest Candidate.
     NodeId next() {
         while (!dirty_.empty()) {
             const NodeId n  = fe::pop(dirty_);
             nodes_[n].dirty = false;
             if (!nodes_[n].alive) continue;
             prune(n);
-            if (!nodes_[n].dirty && !is_low(n))
-                high_.push(Candidate{.priority = rn_priority_.empty() ? 0 : rn_priority_[n],
-                                     .degree   = degree(n),
-                                     .score    = rn_score(n),
-                                     .node     = n,
-                                     .version  = nodes_[n].version});
+            if (nodes_[n].dirty || is_low(n)) continue;
+            if (const auto c = candidate(n); nodes_[n].queued < c) high_.push(nodes_[n].queued = c);
         }
         while (!low_.empty())
             if (const NodeId n = fe::pop(low_); nodes_[n].alive) return n;
         while (!high_.empty()) {
-            const Candidate candidate = fe::pop(high_);
-            const Node& node          = nodes_[candidate.node];
-            if (node.alive && node.version == candidate.version) return candidate.node;
+            const Candidate top = fe::pop(high_);
+            Node& node          = nodes_[top.node];
+            if (!node.alive || node.queued != top) continue;
+            const Candidate now = candidate(top.node);
+            if (now == top) return node.queued = {}, top.node;
+            high_.push(node.queued = now);
         }
         return Graph::npos;
     }

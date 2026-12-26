@@ -4,7 +4,6 @@
 
 #include <mim/plug/mach/isel.h>
 
-#include "mim/plug/arm/emit.h"
 #include "mim/plug/arm/isel_rules.h"
 #include "mim/plug/arm/target.h"
 
@@ -12,7 +11,7 @@ using namespace mim;
 
 static void reg_phases(Flags2Phases& phases) {
     plug::mach::hook_isel<plug::arm::isel>(phases, plug::arm::rules::table);
-    plug::mach::hook<plug::arm::emit, plug::arm::Emit>(phases);
+    plug::arm::reg_emit(phases);
 }
 
 // clang-format off

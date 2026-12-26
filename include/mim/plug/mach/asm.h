@@ -1,6 +1,5 @@
 #pragma once
 
-#include <algorithm>
 #include <bit>
 #include <map>
 #include <ostream>
@@ -14,6 +13,7 @@
 #include <mim/plugin.h>
 #include <mim/world.h>
 
+#include "mim/plug/mach/liveness.h"
 #include "mim/plug/mach/phase.h"
 #include "mim/plug/mach/target.h"
 
@@ -31,10 +31,8 @@ public:
         return lam->unique_name();
     }
 
-    /// The param_locs() of the known() functions emitted so far.
-    LamMap<ParamLocs>& params() { return params_; }
-    /// Where the known() functions emitted so far return, as in Conv::results.
-    LamMap<ParamLocs>& results() { return results_; }
+    /// The Conv of each of the known() functions emitted so far, without its Conv::clobbers.
+    LamMap<Conv>& convs() { return convs_; }
 
     /// The label of the constant of the 64-bit @p words, lowest first, in the `.rodata` pool, aligned to its size.
     std::string pool(fe::View<u64> words) {
@@ -43,7 +41,7 @@ public:
     }
 
 protected:
-    virtual void emit(std::ostream& os, Lam* fun, bool global) = 0;
+    virtual void emit(std::ostream& os, Lam* fun) = 0;
 
 private:
     void start() final {
@@ -76,13 +74,22 @@ private:
         }
     }
 
-    /// Emits the functions callees first, so a caller finds the params() of a known callee.
-    void visit(Lam* lam) final { emit(*os_, lam, lam->is_external()); }
+    /// Emits the functions callees first, so a caller finds the Conv of a known callee.
+    void visit(Lam* lam) final { emit(*os_, lam); }
 
     std::ostream* os_ = nullptr;
-    LamMap<ParamLocs> params_;
-    LamMap<ParamLocs> results_;
+    LamMap<Conv> convs_;
     std::map<fe::Vector<u64>, size_t> pool_;
+};
+
+/// The AsmEmit that writes each function by an @p E, the Emitter of a backend.
+template<class E>
+class EmitBy : public AsmEmit {
+public:
+    using AsmEmit::AsmEmit;
+
+private:
+    void emit(std::ostream& os, Lam* fun) final { E(os, *this, fun).emit(); }
 };
 
 } // namespace mim::plug::mach

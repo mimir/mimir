@@ -52,10 +52,6 @@ std::pair<std::string, size_t> libm(const Axm* axm) {
         }
     }
     if (auto arith = isa_op<math::arith>(axm); arith && *arith == math::arith::rem) return {"fmod", 2};
-    if (auto extrema = isa_op<math::extrema>(axm)) {
-        if (*extrema == math::extrema::fmin) return {"fmin", 2};
-        if (*extrema == math::extrema::fmax) return {"fmax", 2};
-    }
     return {};
 }
 
@@ -64,8 +60,6 @@ std::pair<std::string, size_t> libm(const Axm* axm) {
 std::pair<std::string, size_t> LibCall::libm(const App* op, const Def* type) {
     auto width = math::isa_f(type);
     if (width != 32 && width != 64) return {};
-    if (isa_op<math::extrema>(op->axm()))
-        if (target_ && target_->has_extrema()) return {};
     auto res = mach::libm(op->axm());
     if (!res.first.empty() && width == 32) res.first += "f";
     return res;
@@ -124,9 +118,9 @@ std::optional<Addrs> addrs(const Target& target, const Def* ps, size_t n, u64 m)
             auto to    = w.type_idx(Idx::bitwidth2size(d));
             auto index = w.tuple(is);
             if (src != to) {
-                auto D = to->as<App>()->arg();
+                auto D = Idx::as(to);
                 if (isa_ilane(src)) {
-                    auto conv = w.app(w.app(w.app(w.annex(core::conv::u), w.lit_nat_0()), src->as<App>()->arg()), D);
+                    auto conv = w.app(w.app(w.app(w.annex(core::conv::u), w.lit_nat_0()), Idx::as(src)), D);
                     index     = w.call<vec::pzip>(conv, w.pack(n, w.lit_tt()), index);
                 } else {
                     index = w.tuple(
@@ -152,9 +146,9 @@ const Def* LibCall::move(const vec::PMZip& z, bool load) {
     auto bits = isa_lane_bits(T);
     auto all  = z.all();
     auto op   = load ? Annex::base<mload>() : Annex::base<mstore>();
-    if (!bits || (!all && (z.is_known() || !target_->has_vop(op, *bits)))) return nullptr;
+    if (!bits || (!all && (z.is_known() || !target_.has_vop(op, *bits)))) return nullptr;
     auto V = w.arr(n, T);
-    if (auto cs = target_->chunks(V); cs ? cs->back() == 1 : !target_->is_vec(V)) return nullptr;
+    if (auto cs = target_.chunks(V); cs ? cs->back() == 1 : !target_.is_vec(V)) return nullptr;
 
     if (all) {
         auto p = w.call<core::bitcast>(w.call<mem::Ptr>(Defs{V, w.lit_nat_0()}), ps[0]);
@@ -169,22 +163,21 @@ const Def* LibCall::gather(const vec::PMZip& z, bool load) {
     auto n   = u64(*z.n);
     auto all = z.all();
     if (!all && z.is_known()) return nullptr;
-    if (target_->gathers() < (all ? Target::Gathers::All : Target::Gathers::Unknown)) return nullptr;
-    if (!load && (all || !target_->mask_preds())) return nullptr;
+    if (target_.gathers() < (all ? Target::Gathers::All : Target::Gathers::Unknown)) return nullptr;
+    if (!load && (all || !target_.mask_preds())) return nullptr;
 
     auto T    = mem::pointee(z.vecs[0]->proj(n, 0));
     auto bits = isa_lane_bits(T);
     if (bits != 32 && bits != 64) return nullptr;
     auto I = w.type_idx(Idx::bitwidth2size(*bits));
-    auto m = std::min(n, target_->vec_bits() / *bits);
-    if (n % m != 0 || !target_->is_vec(w.arr(m, I))) return nullptr;
-    auto as = addrs(*target_, z.vecs[0], n, m);
+    auto m = std::min(n, target_.vec_bits() / *bits);
+    if (n % m != 0 || !target_.is_vec(w.arr(m, I))) return nullptr;
+    auto as = addrs(target_, z.vecs[0], n, m);
     if (!as) return nullptr;
 
     auto shift = w.lit_nat(as->shift);
     if (load) {
-        auto [mem, v]
-            = w.call<mach::gather>(I->as<App>()->arg(), shift, Defs{z.mem, as->base, as->index, z.pred})->projs<2>();
+        auto [mem, v] = w.call<mach::gather>(Idx::as(I), shift, Defs{z.mem, as->base, as->index, z.pred})->projs<2>();
         return w.tuple({mem, w.call<view>(w.arr(n, T), v)});
     }
     return w.call<mach::scatter>(shift, Defs{z.mem, as->base, as->index, z.pred, w.call<view>(w.arr(n, I), z.vecs[1])});
@@ -203,7 +196,7 @@ const Def* LibCall::rewrite_imm_App(const App* app) {
         // The lanes of a zipped C function are calls, also if a Lam hides it.
         if (auto zip = Axm::isa<vec::pmzip>(app))
             if (auto z = vec::PMZip(zip); z.n) {
-                if (auto load = Axm::isa<mem::load, 2>(z.f); target_ && (load || Axm::isa<mem::store, 2>(z.f))) {
+                if (auto load = Axm::isa<mem::load, 2>(z.f); load || Axm::isa<mem::store, 2>(z.f)) {
                     if (auto res = move(z, bool(load))) return rewrite(res);
                     if (auto res = gather(z, bool(load))) return rewrite(res);
                 }

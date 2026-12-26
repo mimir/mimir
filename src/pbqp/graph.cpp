@@ -1,8 +1,6 @@
 #include "pbqp/graph.h"
 
-#include <algorithm>
 #include <ostream>
-#include <string_view>
 #include <utility>
 
 namespace pbqp {
@@ -48,11 +46,6 @@ EdgeId Graph::edge(NodeId m, NodeId n) const {
         if (candidate.src == n || candidate.dst == n) return e;
     }
     return npos;
-}
-
-size_t Graph::Hash::operator()(fe::View<Cost> costs) const noexcept {
-    const auto bytes = std::string_view(reinterpret_cast<const char*>(costs.data()), costs.size() * sizeof(Cost));
-    return ankerl::unordered_dense::hash<std::string_view>{}(bytes);
 }
 
 Graph::MatrixId Graph::intern(MatrixView matrix) {

@@ -19,25 +19,20 @@ namespace mim::plug::mach {
 /// A vector of floats wider than Target::vec_bits() becomes a tuple of the widest vectors that fit and the remaining
 /// lanes, and `vec.zip` over it a tuple of `vec.zip`s; a dynamic index into an array of more than two values becomes a
 /// tree of selects on the bits of the index.
-/// If the Target has predicates, a vector comparison of floats or integers yields a `mach.Pred` with the width of their
-/// lanes, or one per chunk, as does a `bit2` over such predicates and `vec.select` blends by one; a block parameter
-/// takes the predicate type of the first jump to it, and coercion converts between widths by `mach.pwiden` and
-/// `mach.pnarrow` or through the `Bool`s (`mach.pbits`, `mach.punbits`). `vec.bits`, `vec.unbits`, and an `or` or `and`
-/// of lanes of a predicate become integer arithmetic on its bits.
+/// A vector comparison of floats or integers yields a `mach.Pred` with the width of their lanes, or one per chunk, as
+/// does a `bit2` over such predicates and `vec.select` blends by one; a block parameter takes the predicate type of the
+/// first jump to it, and coercion converts between widths by `mach.pwiden` and `mach.pnarrow` or through the `Bool`s
+/// (`mach.pbits`, `mach.punbits`). `vec.bits`, `vec.unbits`, and an `or` or `and` of lanes of a predicate become
+/// integer arithmetic on its bits.
 class Legalize : public RWPhase {
 public:
-    /// Without a backend, nothing is a vector, as in `lit/mach/legalize_index.mim`.
-    Legalize(World& world, flags_t annex)
+    Legalize(World& world, flags_t annex, const Target& target)
         : RWPhase(world, annex)
-        , target_(static_cast<const Target*>(world.driver().isa_target())) {}
+        , target_(target) {}
 
 private:
-    /// Target::chunks, if there is one.
-    std::optional<fe::Vector<u64>> chunks(const Def* type) const {
-        return target_ ? target_->chunks(type) : std::nullopt;
-    }
-    /// The lane @p j of the rewritten vector @p vec of @p n lanes, which chunks() splits into @p cs unless it is a
-    /// parameter list.
+    /// The lane @p j of the rewritten vector @p vec of @p n lanes, which Target::chunks splits into @p cs unless it is
+    /// a parameter list.
     static const Def* lane(const Def* vec, u64 n, fe::View<u64> cs, u64 j);
     /// The vector of @p lanes, split into @p cs unless @p like has as many lanes.
     static const Def* group(World&, Defs lanes, fe::View<u64> cs, const Def* like);
@@ -67,8 +62,6 @@ private:
     /// The rewritten @p x of another size as @p type: a scalar zero-extended or truncated through its bits, or an array
     /// of integers packed little-endian; `nullptr` if neither applies.
     const Def* bitcast(const Def* type, const Def* x);
-    /// Does a division by @p b need a guard against the Target's trap?
-    bool guards_div(const Def* b) const { return target_ && target_->traps_div() && !Lit::isa(b); }
     /// `a / d` or `a % d` of @p id by a multiplication with a magic number where the normalizer leaves a division.
     const Def* div_const(core::divnz id, const Def* a, u64 d);
     /// `a / b` or `a % b` of @p id as the Target divides: by a literal through div_const(), at 32 bits for a narrower
@@ -84,17 +77,17 @@ private:
     /// `t#(is…)` of the rewritten @p t along the axes of the old @p types.
     const Def* extract(Defs types, const Def* t, Defs is);
 
-    /// The type of a predicate on the lanes of the vector type @p vec of floats or integers, if the Target has
-    /// predicates: a `mach.Pred` of their width (1 for Target::mask_preds), or a Sigma of one per chunk if chunks()
-    /// splits @p vec, with a single lane as `Bool`.
+    /// The type of a predicate on the lanes of the vector type @p vec of floats or integers: a `mach.Pred` of their
+    /// width (1 for Target::mask_preds), or a Sigma of one per chunk if Target::chunks splits @p vec, with a single
+    /// lane as `Bool`.
     const Def* pred_type(const Def* vec);
     /// The predicate @p pred of the old_world() as the pred_type() of the vector type @p vec.
     const Def* mask(const Def* vec, const Def* pred);
     /// Accesses the old_world() memory @p mem for a vector of the old_world() type @p vec under the predicate @p pred
-    /// register by register, and yields the last memory and, if @p load, the vector.
+    /// register by register, and yields the last memory and, for a load, the vector.
     /// `emit(T, mem, p, first, part)` accesses the chunk of type `T` from lane `first` on where `p` holds, whose lanes
     /// `part` takes from a vector of the old_world().
-    const Def* access(const Def* vec, const Def* mem, const Def* pred, bool load, auto emit);
+    const Def* access(const Def* vec, const Def* mem, const Def* pred, auto emit);
     /// The lane counts of the chunks of a predicate of @p type that pred_type() made.
     static std::optional<fe::Vector<u64>> pchunks(const Def* type);
     /// The chunk @p c, at lane @p first, of the rewritten vector @p v of @p n lanes that splits into @p cs unless it is
@@ -133,7 +126,7 @@ private:
     const Def* rewrite_mut_Lam(Lam*) final;
     const Def* coerce_leaf(const Def*, const Def*) final;
 
-    const Target* target_;
+    const Target& target_;
     std::optional<UseMap> uses_;
     /// The rewritten argument of the first jump to each Lam that is not rewritten yet.
     DefMap<const Def*> first_arg_;

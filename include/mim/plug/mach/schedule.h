@@ -82,11 +82,8 @@ private:
     }
     /// An instruction that sets the flags goes right before its first user in each continuation that uses it.
     bool sets_flags(const Def* def) const {
-        return is_insn(def) && (target_.cls(def) == Target::Flags || isa_flagged(def));
+        return is_insn(def) && (target_.cls(def) == Target::Flags || Target::isa_flagged(def));
     }
-    /// A `flagged f x` (Target::isa_flagged) is placed as `f x` itself or as the setter that Target::flags_setter
-    /// yields.
-    static const App* isa_flagged(const Def* def) { return Target::isa_flagged(def); }
     /// Wrap @p app, which yields @p res, into `flagged`?
     bool clobbers(const App* app, const Def* res) const {
         return target_.cls(res) != Target::Flags && target_.constraint(app).clobbers_flags;

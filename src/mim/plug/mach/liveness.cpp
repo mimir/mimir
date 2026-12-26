@@ -4,30 +4,44 @@
 #include <ranges>
 
 #include <fe/bitset.h>
+#include <fe/worklist.h>
 
 #include <mim/tuple.h>
 #include <mim/world.h>
 
 namespace mim::plug::mach {
 
+/// Calls @p f for each block, possibly repeatedly, that the jump @p term passes control or a return continuation to.
+static void for_each_succ(const App* term, auto f) {
+    auto succ = [&](const Def* def) {
+        if (auto bb = Lam::isa_mut_basicblock(def); bb && bb->is_set()) f(bb);
+    };
+    succ(term->callee());
+    if (auto ex = term->callee()->isa<Extract>())
+        for (auto target : ex->tuple()->projs())
+            succ(target);
+    for (auto arg : term->args())
+        succ(arg);
+}
+
 Liveness::Liveness(const Target& target, Lam* fun, bool solve)
     : target_(&target) {
     if (!fun->is_closed()) fun->blame("{} backend: `{}` is no closed function", target_->name(), fun).bail();
-    auto reach = LamSet{fun};
-    for (auto todo = fe::Vector<Lam*>{fun}; !todo.empty();) {
-        auto lam  = todo.back();
+    auto reach = LamSet();
+    auto todo  = fe::DFSWorklist<LamSet&>(reach);
+    for (todo.push(fun); !todo.empty();) {
+        auto lam  = todo.pop();
         auto term = lam->body()->isa<App>();
-        todo.pop_back();
         if (!term) lam->blame("{} backend: `{}` does not end in a jump", target_->name(), lam).bail();
         for_each_succ(term, [&](Lam* bb) {
-            if ((bb == fun || !bb->is_closed()) && reach.emplace(bb).second) todo.emplace_back(bb);
+            if (bb == fun || !bb->is_closed()) todo.push(bb);
         });
     }
     nest_ = std::make_unique<Nest>(fun, Nest::Place::Late);
-    order(nest()[fun], reach, npos);
+    order((*nest_)[fun], reach, npos);
     assert(blocks_.size() == reach.size());
     for (size_t i = 0; i != blocks_.size(); ++i)
-        chain(i, fun);
+        chain(i);
     for (size_t i = 0; i != blocks_.size(); ++i)
         values(i);
     for (const auto& block : blocks_) {
@@ -45,13 +59,19 @@ Liveness::Liveness(const Target& target, Lam* fun, bool solve)
             todo |= flow(blocks_[i]);
     }
     if (!solve)
-        for (const auto& block : blocks_)
+        for (const auto& block : blocks_) {
             for (auto s : block.targets)
                 for (auto v : blocks_[s].live_in)
                     if (!block.live_out.contains(v))
                         blocks_[s]
                             .lam->blame("{} backend: `{}` is not closed over `{}`", target_->name(), blocks_[s].lam, v)
                             .bail();
+            for (auto p : block.params)
+                if (auto ex = p->isa<Extract>(); ex && ex->tuple() != block.lam->var() && is_read(p))
+                    block.lam
+                        ->blame("{} backend: `{}` takes `{}` as part of an aggregate", target_->name(), block.lam, p)
+                        .bail();
+        }
 
     for (auto& block : blocks_)
         sweep(block);
@@ -69,31 +89,26 @@ void Liveness::order(const Nest::Node* node, const LamSet& reach, size_t parent)
             order(n, reach, parent);
 }
 
-void Liveness::chain(size_t b, Lam* fun) {
-    auto lam  = blocks_[b].lam;
-    auto term = lam->body()->as<App>();
-
-    const Def* end = nullptr;
-    for (auto arg : term->args())
-        if (target_->is_mem(arg)) end = arg;
+void Liveness::chain(size_t b) {
+    auto& block = blocks_[b];
+    auto lam    = block.lam;
+    auto end    = core::mem_def(block.term()->arg());
     if (!end) lam->blame("{} backend: `{}` has no `mem.M` chain", target_->name(), lam).bail();
 
-    auto insns = fe::Vector<const App*>();
-    for (auto m = end; !(m->isa<Extract>() && m->as<Extract>()->tuple() == lam->var()) && m != lam->var();) {
+    for (auto m = end, begin = core::mem_var(lam); m != begin;) {
         auto node = m->isa<Extract>() ? m->as<Extract>()->tuple() : m;
         auto app  = node->isa<App>();
         auto prev = app ? target_->prev_mem(app) : nullptr;
         if (!prev) m->blame("{} backend: unexpected memory `{}` in `{}`", target_->name(), m, lam).bail();
-        insns.emplace_back(app);
+        block.insns.emplace_back(app);
         m = prev;
     }
-    std::ranges::reverse(insns);
-    for (size_t i = 0; i != insns.size(); ++i)
-        insn2block_.emplace(insns[i], std::pair(b, i));
-    blocks_[b].insns = std::move(insns);
+    std::ranges::reverse(block.insns);
+    for (size_t i = 0; i != block.insns.size(); ++i)
+        insn2block_.emplace(block.insns[i], std::pair(b, i));
 
-    for_each_succ(term, [&](Lam* bb) {
-        if (bb == fun || !bb->is_closed()) blocks_[b].targets.emplace_back(lam2block_[bb]);
+    for_each_succ(block.term(), [&](Lam* bb) {
+        if (auto s = fe::lookup(lam2block_, bb)) block.targets.emplace_back(*s);
     });
 }
 
@@ -108,7 +123,7 @@ bool Liveness::local(const Def* def) const {
 }
 
 void Liveness::values(const Def* def, DefVec& res, DefSet& done) const {
-    if (def->isa_mut() || !done.emplace(def).second) return;
+    if (def->isa_mut() || def->is_closed() || !done.emplace(def).second) return;
 
     if (local(def)) {
         if (target_->is_mem(def) || Target::is_stk(def) || def->type()->isa<Pi>()) return;
@@ -125,9 +140,10 @@ void Liveness::values(const Def* def, DefVec& res, DefSet& done) const {
 
 void Liveness::values(size_t b) {
     auto& block = blocks_[b];
-    auto run    = [this](auto... defs) {
-        auto res  = DefVec();
-        auto done = DefSet();
+    auto done   = DefSet();
+    auto run    = [&](auto... defs) {
+        auto res = DefVec();
+        done.clear();
         (values(defs, res, done), ...);
         return res;
     };
@@ -146,16 +162,10 @@ void Liveness::values(size_t b) {
 }
 
 bool Liveness::flow(Block& block) {
-    auto live = DefSet();
+    block.live_out.clear();
     for (auto s : block.targets)
-        live.insert(blocks_[s].live_in.begin(), blocks_[s].live_in.end());
-    block.live_out = live;
-    live.insert(block.term_uses.begin(), block.term_uses.end());
-    for (size_t i = block.insns.size(); i-- != 0;) {
-        for (auto d : block.defs[i])
-            live.erase(d);
-        live.insert(block.uses[i].begin(), block.uses[i].end());
-    }
+        block.live_out.insert(blocks_[s].live_in.begin(), blocks_[s].live_in.end());
+    auto live = block.backwards([](const Def*) { return true; }, [](size_t, const DefSet&) {});
     for (auto x : block.params)
         live.erase(x);
     if (live.size() == block.live_in.size()) return false;
@@ -207,26 +217,113 @@ void push(ArgLoc& loc, const Def* type, size_t& stack) {
     stack += loc.words;
 }
 
+/// The first register of class @p cls that a callee may clobber and that is not @p taken, if any.
+std::optional<size_t> free_reg(const Target& target, Target::Class cls, const fe::Bitset& taken) {
+    for (auto r : target.allocatable(cls))
+        if (target.caller_saved(cls, r) && !taken.test(r)) return r;
+    return {};
+}
+
+fe::Vector<ArgLoc> param_locs(const Liveness& live, const DefMap<size_t>& regs) {
+    const auto& target = live.target();
+    auto fun           = live.fun();
+    auto n             = fun->num_vars();
+    auto res           = fe::Vector<ArgLoc>(n - (fun->ret_pi() ? 1 : 0));
+    auto stack         = fe::Bitset();
+    for (const auto& block : live.blocks())
+        for (auto insn : block.insns)
+            if (Target::isa_sched<mach::arg>(insn)) stack.set(Lit::as<size_t>(insn->arg()));
+
+    auto taken = std::array<fe::Bitset, Target::Num_Classes>{};
+    auto moved = fe::Vector<size_t>();
+    for (size_t i = 0; i != res.size(); ++i) {
+        auto x = fun->var(n, i);
+        if (auto r = fe::lookup(regs, x)) {
+            if (auto cls = target.cls(x); target.caller_saved(cls, *r))
+                res[i].reg = *r, taken[cls].set(*r);
+            else
+                moved.emplace_back(i);
+        }
+    }
+    for (auto i : moved) {
+        auto cls = target.cls(fun->var(n, i));
+        if (auto r = free_reg(target, cls, taken[cls]))
+            res[i].reg = *r, taken[cls].set(*r);
+        else
+            stack.set(i);
+    }
+    for (size_t i = 0, s = 0; i != res.size(); ++i)
+        if (stack.test(i)) push(res[i], fun->var(n, i)->type(), s);
+    return res;
+}
+
+fe::Vector<ArgLoc> result_locs(const Liveness& live, const DefMap<size_t>& regs) {
+    const auto& target = live.target();
+    auto dom           = live.fun()->ret_dom();
+    auto res           = res_locs(target, dom);
+    auto n             = res.size();
+    auto rets          = fe::Vector<const Liveness::Block*>();
+    for (const auto& block : live.blocks())
+        if (returns(live, block)) rets.emplace_back(&block);
+    std::ranges::stable_sort(rets, std::greater{}, [](const Liveness::Block* b) { return b->node->loop_depth(); });
+
+    auto taken = std::array<fe::Bitset, Target::Num_Classes>{};
+    auto free  = [&](Target::Class cls, size_t r) {
+        return !taken[cls].test(r) && target.caller_saved(cls, r) && !target.reserved(cls, r);
+    };
+    auto rest = fe::Vector<size_t>();
+    for (size_t i = 0; i != n; ++i) {
+        if (!res[i].reg) continue;
+        auto cls  = target.type_cls(dom->proj(n, i));
+        auto pick = std::optional<size_t>();
+        for (auto ret : rets)
+            if (auto r = fe::lookup(regs, Target::strip(ret->term()->arg()->proj(n, i))); r && free(cls, *r)) {
+                pick = *r;
+                break;
+            }
+        if (pick)
+            res[i].reg = *pick, taken[cls].set(*pick);
+        else
+            rest.emplace_back(i);
+    }
+    for (auto i : rest) {
+        auto cls = target.type_cls(dom->proj(n, i));
+        auto& r  = res[i].reg;
+        if (!free(cls, *r)) r = free_reg(target, cls, taken[cls]);
+        assert(r && "more caller-saved registers than result registers");
+        taken[cls].set(*r);
+    }
+    return res;
+}
+
 } // namespace
 
-fe::Vector<ArgLoc> arg_locs(const Target& target, const Def* arg, size_t n, size_t num, const ParamLocs* conv) {
-    auto res   = fe::Vector<ArgLoc>(num);
+Conv::Conv(const Liveness& live, const DefMap<size_t>& regs, bool own_results)
+    : params(param_locs(live, regs)) {
+    if (own_results)
+        results = result_locs(live, regs);
+    else if (live.fun()->ret_pi())
+        results = res_locs(live.target(), live.fun()->ret_dom());
+}
+
+Locs arg_locs(const Target& target, const Def* arg, const Conv* conv) {
+    auto res   = Locs();
     auto regs  = std::array<size_t, Target::Num_Classes>{};
     auto stack = size_t(0);
-    for (size_t i = 0; i != num; ++i) {
+    for (size_t i = 0, n = target.num_values(arg); i != n; ++i) {
         auto a = arg->proj(n, i);
-        auto x = Target::strip(a);
+        if (i + 1 == n && Pi::isa_basicblock(a->type())) break;
+        auto& loc = res.emplace_back(a, ArgLoc()).second;
+        auto x    = Target::strip(a);
         if (target.is_mem(x)) continue;
         if (conv)
-            res[i] = (*conv)[i];
+            loc = conv->params[i];
         else if (Axm::isa<Sret>(a->type())) // strip() drops the view that makes it one
-            res[i].reg = *target.sret_reg();
-        else if (Target::is_stk(x))
-            push(res[i], x->type(), stack);
-        else if (auto cls = target.cls(x); regs[cls] != target.num_arg_regs(cls))
-            res[i].reg = target.arg_reg(cls, regs[cls]++);
+            loc.reg = *target.sret_reg();
+        else if (auto cls = target.cls(x); !Target::is_stk(x) && regs[cls] != target.num_arg_regs(cls))
+            loc.reg = target.arg_reg(cls, regs[cls]++);
         else
-            push(res[i], x->type(), stack);
+            push(loc, x->type(), stack);
     }
     return res;
 }
@@ -247,92 +344,11 @@ fe::Vector<ArgLoc> res_locs(const Target& target, const Def* dom) {
     return res;
 }
 
-fe::Vector<std::pair<const Def*, ArgLoc>> ret_locs(const Target& target, const Def* arg, const ParamLocs* conv) {
-    auto n    = target.num_values(arg);
-    auto locs = conv ? *conv : res_locs(target, arg->type());
-    assert(locs.size() == n);
-    auto res = fe::Vector<std::pair<const Def*, ArgLoc>>();
-    for (size_t i = 0; i != n; ++i)
-        if (auto a = arg->proj(n, i); !target.is_mem(Target::strip(a))) res.emplace_back(a, locs[i]);
-    return res;
-}
-
-ParamLocs param_locs(const Target& target, const Liveness& live, const DefMap<size_t>& regs) {
-    auto fun   = live.blocks().front().lam;
-    auto n     = fun->num_vars();
-    auto res   = ParamLocs(num_params(fun));
-    auto stack = fe::Bitset();
-    for (const auto& block : live.blocks())
-        for (auto insn : block.insns)
-            if (Target::isa_sched<mach::arg>(insn)) stack.set(Lit::as<size_t>(insn->arg()));
-    auto taken = std::array<fe::Bitset, Target::Num_Classes>{};
-
-    auto moved = fe::Vector<size_t>();
-    for (size_t i = 0; i != res.size(); ++i) {
-        auto x = fun->var(n, i);
-        if (auto r = fe::lookup(regs, x); r && !target.is_mem(x)) {
-            if (auto cls = target.cls(x); target.caller_saved(cls, *r))
-                res[i].reg = *r, taken[cls].set(*r);
-            else
-                moved.emplace_back(i);
-        }
-    }
-    for (auto i : moved) {
-        auto cls = target.cls(fun->var(n, i));
-        auto& t  = taken[cls];
-        auto num = target.num_regs(cls);
-        auto r   = size_t(0);
-        while (r != num && (t.test(r) || !target.caller_saved(cls, r) || target.reserved(cls, r)))
-            ++r;
-        if (r == num)
-            stack.set(i);
-        else
-            res[i].reg = r, t.set(r);
-    }
-    for (size_t i = 0, s = 0; i != res.size(); ++i)
-        if (stack.test(i)) push(res[i], fun->var(n, i)->type(), s);
-    return res;
-}
-
-ParamLocs result_locs(const Target& target, const Liveness& live, const DefMap<size_t>& regs) {
-    auto fun  = live.blocks().front().lam;
-    auto dom  = fun->ret_dom();
-    auto res  = res_locs(target, dom);
-    auto n    = res.size();
-    auto rets = fe::Vector<const Liveness::Block*>();
-    for (const auto& block : live.blocks())
-        if (block.lam->body()->as<App>()->callee() == fun->ret_var()) rets.emplace_back(&block);
-    std::ranges::stable_sort(rets, std::greater{}, [](const Liveness::Block* b) { return b->node->loop_depth(); });
-
-    auto taken = std::array<fe::Bitset, Target::Num_Classes>{};
-    auto free  = [&](Target::Class cls, size_t r) {
-        return !taken[cls].test(r) && target.caller_saved(cls, r) && !target.reserved(cls, r);
-    };
-    auto rest = fe::Vector<size_t>();
-    for (size_t i = 0; i != n; ++i) {
-        if (!res[i].reg) continue;
-        auto cls  = target.type_cls(dom->proj(n, i));
-        auto pick = std::optional<size_t>();
-        for (auto ret : rets)
-            if (auto r = fe::lookup(regs, Target::strip(ret->lam->body()->as<App>()->arg()->proj(n, i)));
-                r && free(cls, *r)) {
-                pick = *r;
-                break;
-            }
-        if (pick)
-            res[i].reg = *pick, taken[cls].set(*pick);
-        else
-            rest.emplace_back(i);
-    }
-    for (auto i : rest) {
-        auto cls = target.type_cls(dom->proj(n, i));
-        auto r   = *res[i].reg;
-        if (!free(cls, r))
-            for (r = 0; !free(cls, r); ++r)
-                assert(r + 1 != target.num_regs(cls) && "more caller-saved registers than result registers");
-        res[i].reg = r, taken[cls].set(r);
-    }
-    return res;
+Locs ret_locs(const Target& target, const Def* arg, const Conv* conv) {
+    auto locs = conv ? conv->results : res_locs(target, arg->type());
+    auto n    = locs.size();
+    assert(n == target.num_values(arg));
+    return Locs(n, [&](size_t i) { return std::pair(arg->proj(n, i), locs[i]); });
 }
 
 Lam* BlockRewriter::renamed(Lam* lam, Lam* new_lam) {
@@ -347,8 +363,7 @@ Lam* BlockRewriter::renamed(Lam* lam, Lam* new_lam) {
 }
 
 Lam* BlockRewriter::rewrite_blocks() {
-    for (const auto& block : live().blocks())
-        renew(block.lam);
+    renew_blocks();
     for (const auto& block : live().blocks())
         set(block.lam, rewrite(block.lam->body()));
     return fun();

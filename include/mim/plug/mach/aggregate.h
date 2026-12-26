@@ -1,11 +1,10 @@
 #pragma once
 
-#include <algorithm>
+#include <utility>
 
 #include <fe/bitset.h>
 
 #include <mim/plug/core/core.h>
-#include <mim/plug/math/math.h>
 
 #include "mim/plug/mach/mach.h"
 #include "mim/plug/mach/target.h"
@@ -20,15 +19,14 @@ inline u64 trait(core::trait t, const Def* type) {
 
 /// The address @p off bytes after the `I64` address @p p.
 inline const Def* at(const Def* p, u64 off) {
-    auto& w = p->world();
-    return off == 0 ? p : w.call(core::wrap::add, core::Mode::none, Defs{p, w.lit_i64(off)});
+    return off == 0 ? p : core::op(core::wrap::add, p, p->world().lit_i64(off));
 }
 
 /// Appends the scalars of @p val and the vectors of @p target that are no tuple of their lanes to @p res.
 /// Each goes at its offset from @p off.
-inline void leaves(const Target* target, const Def* val, u64 off, fe::Vector<std::pair<u64, const Def*>>& res) {
+inline void leaves(const Target& target, const Def* val, u64 off, fe::Vector<std::pair<u64, const Def*>>& res) {
     auto type = val->type();
-    if ((target && target->is_vec(type) && !val->isa<Tuple>() && !val->isa<Pack>()) || !core::is_aggregate(type)) {
+    if ((target.is_vec(type) && !val->isa<Tuple>() && !val->isa<Pack>()) || !core::is_aggregate(type)) {
         res.emplace_back(off, val);
     } else {
         auto n = Lit::as(type->arity());
@@ -41,14 +39,14 @@ inline void leaves(const Target* target, const Def* val, u64 off, fe::Vector<std
 /// Stores @p val to @p p after @p m by its leaves().
 /// But each 16 bytes of it that hold only literals, at least two, go as one vector of @p target from the pool.
 /// So do as many such 16 bytes in a row as fill its widest vector.
-inline const Def* store_leaves(const Target* target, const Def* m, const Def* p, const Def* val) {
+inline const Def* store_leaves(const Target& target, const Def* m, const Def* p, const Def* val) {
     constexpr u64 Chunk = 16;
     auto& w             = val->world();
     auto ls             = fe::Vector<std::pair<u64, const Def*>>();
     leaves(target, val, 0, ls);
 
     auto vec    = [&](u64 k) { return w.arr(k * Chunk / 4, w.type_i32()); };
-    auto chunks = ls.size() > 1 && target && target->is_vec(vec(1)) ? trait(core::trait::size, val->type()) / Chunk : 0;
+    auto chunks = ls.size() > 1 && target.is_vec(vec(1)) ? trait(core::trait::size, val->type()) / Chunk : 0;
     auto bytes  = fe::Vector<u8>(chunks * Chunk, 0);
     auto lits   = fe::Vector<size_t>(chunks, 0);
     auto other  = fe::Bitset();
@@ -67,8 +65,8 @@ inline const Def* store_leaves(const Target* target, const Def* m, const Def* p,
             bytes[off + b] = u8(u64(*l) >> (8 * b));
     }
 
-    auto per = chunks ? std::max<u64>(target->vec_bits() / 8 / Chunk, 1) : 1;
-    if (per > 1 && !target->is_vec(vec(per))) per = 1;
+    auto per = chunks ? target.vec_bits() / 8 / Chunk : 1;
+    if (per > 1 && !target.is_vec(vec(per))) per = 1;
     auto wide = [&](u64 g) {
         if (per == 1 || (g + 1) * per > chunks) return false;
         auto n = size_t(0);
@@ -103,21 +101,21 @@ inline const Def* store_leaves(const Target* target, const Def* m, const Def* p,
     return m;
 }
 
-/// Loads a @p type from @p p after @p m by its scalars, and by the vectors of @p target if @p vectors.
-inline const Def* load_leaves(const Target* target, const Def*& m, const Def* p, const Def* type, bool vectors) {
+/// Loads a @p type from @p p after @p m by its scalars and, if @p target is given, its vectors.
+inline const Def* load_leaves(const Def*& m, const Def* p, const Def* type, const Target* target = nullptr) {
     auto& w = type->world();
     // A `Bool` is a byte, which isel loads as an `I8`.
     if (type == w.type_bool())
-        return w.call(core::conv::u, core::Mode::none, w.lit_nat(2), load_leaves(target, m, p, w.type_i8(), vectors));
-    if ((vectors && target && target->is_vec(type)) || !core::is_aggregate(type)) {
+        return w.call(core::conv::u, core::Mode::none, w.lit_nat(2), load_leaves(m, p, w.type_i8()));
+    if ((target && target->is_vec(type)) || !core::is_aggregate(type)) {
         auto res = w.call<load>(type, Defs{m, p});
         m        = res->proj(2, 0);
         return res->proj(2, 1);
     }
-    auto n   = Lit::as(type->arity());
-    auto l   = core::layout(type->projs());
-    auto ops = DefVec(
-        size_t(n), [&](size_t i) { return load_leaves(target, m, at(p, l->offsets[i]), type->proj(n, i), vectors); });
+    auto n = Lit::as(type->arity());
+    auto l = core::layout(type->projs());
+    auto ops
+        = DefVec(size_t(n), [&](size_t i) { return load_leaves(m, at(p, l->offsets[i]), type->proj(n, i), target); });
     return w.tuple(type, ops);
 }
 

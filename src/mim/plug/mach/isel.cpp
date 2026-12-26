@@ -1,10 +1,8 @@
 #include "mim/plug/mach/isel.h"
 
 #include <algorithm>
-#include <array>
 #include <optional>
 #include <print>
-#include <span>
 
 #include <pbqp/solver.h>
 
@@ -49,12 +47,6 @@ bool depends(const Def* def, const Def* target, DefSet& done) {
 constexpr pbqp::Cost Inf = pbqp::Cost::inf();
 
 pbqp::Cost cost(u32 c) { return c == rules::Inf ? Inf : pbqp::Cost(c); }
-
-/// Is @p def a Var or a projection of one?
-bool is_param_var(const Def* def) {
-    if (auto ex = def->isa<Extract>()) def = ex->tuple();
-    return def->isa<Var>();
-}
 
 } // namespace
 
@@ -118,7 +110,8 @@ void ISel::append(const rules::Rewrite& rule, const Def* root, Alts& alts) {
     // Ascending subsets of `swaps`, so the rival of a swap comes first.
     for (u32 swap = 0;; swap = ((swap | ~swaps) + 1) & swaps) {
         auto rival = swap & rule.copy_swaps ? fe::lookup(copies, swap & ~rule.copy_swaps) : nullptr;
-        if (auto c = append(rule, root, swap, rival ? std::optional(*rival) : std::nullopt, alts)) copies[swap] = *c;
+        auto c     = append(rule, root, swap, rival ? std::optional(*rival) : std::nullopt, alts);
+        if (c && rule.copy_swaps) copies[swap] = *c;
         if (swap == swaps) break;
     }
 }
@@ -126,19 +119,19 @@ void ISel::append(const rules::Rewrite& rule, const Def* root, Alts& alts) {
 std::optional<u32>
 ISel::append(const rules::Rewrite& r, const Def* root, u32 swap, std::optional<u32> rival, Alts& alts) {
     const auto& m = *r.match;
-    auto metas    = DefVec(table_.max_metas);
-    auto refs     = DefVec(table_.max_refs);
-    if (!m.fn(root, swap, metas.data(), refs.data())) return {};
+    metas_.assign(table_.max_metas, nullptr);
+    refs_.resize(table_.max_refs);
+    if (!m.fn(root, swap, metas_.data(), refs_.data())) return {};
 
     auto alt = Alt();
     alt.rule = &r;
     alt.covers.resize(m.num_covers);
     for (size_t j = 0; j != m.num_refs; ++j) {
         auto info                  = table_.refs[m.refs + j];
-        auto ex                    = refs[j]->isa<Extract>();
-        auto cover                 = ex ? ex->tuple() : refs[j];
+        auto ex                    = refs_[j]->isa<Extract>();
+        auto cover                 = ex ? ex->tuple() : refs_[j];
         alt.covers[info.cover].def = cover;
-        if (info.kind == rules::Ref::Mem && uses(refs[j]) != 1) return {};
+        if (info.kind == rules::Ref::Mem && uses(refs_[j]) != 1) return {};
     }
 
     // A pure inner node that something else uses is looked through: the match takes its operands but not the node.
@@ -154,7 +147,7 @@ ISel::append(const rules::Rewrite& r, const Def* root, u32 swap, std::optional<u
         auto u = table_.uses[m.uses + j];
         auto o = owner(u.owner);
         if (u.ref) {
-            auto def  = refs[u.index];
+            auto def  = refs_[u.index];
             auto c    = table_.refs[m.refs + u.index].cover;
             auto& cov = alt.covers[c];
             parent[c] = o;
@@ -166,9 +159,9 @@ ISel::append(const rules::Rewrite& r, const Def* root, u32 swap, std::optional<u
             }
             demands(o).emplace_back(Demand{def, Want::Reg, size_t(c) + 1});
         } else if (auto w = want_of(r, u.index); w == Want::Lit) {
-            if (!is_lit(metas[u.index])) return {};
+            if (!is_lit(metas_[u.index])) return {};
         } else if (w != Want::Param) {
-            auto def = metas[u.index];
+            auto def = metas_[u.index];
             auto rw  = resolve(def, w);
             if (rules::is_literal(rw) && !literal(def, rw)) return {};
             demands(o).emplace_back(Demand{def, rw});
@@ -176,18 +169,18 @@ ISel::append(const rules::Rewrite& r, const Def* root, u32 swap, std::optional<u
     }
     if (r.check) {
         auto holes
-            = DefVec(r.num_metas, [&](size_t i) { return want_of(r, i) == Want::Lit ? rewrite(metas[i]) : nullptr; });
+            = DefVec(r.num_metas, [&](size_t i) { return want_of(r, i) == Want::Lit ? rewrite(metas_[i]) : nullptr; });
         if (!r.check(new_world(), holes.data())) return {};
     }
     for (size_t i = 0; i != r.num_metas; ++i)
-        if (r.tied >> i & 1 && !target_.untied(r.tie) && overwritten(metas[i])) {
+        if (r.tied >> i & 1 && !target_.untied(r.tie) && overwritten(metas_[i])) {
             ++alt.copies;
-            alt.copy_cost += target_.copy_cost(target_.cls(metas[i]), target_.value_bits(metas[i]));
+            alt.copy_cost += target_.copy_cost(target_.cls(metas_[i]), target_.value_bits(metas_[i]));
         }
     // Such a swap only differs from its rival in which operand it overwrites.
     if ((swap & r.copy_swaps) && !(rival && alt.copies < *rival)) return {};
     if (!holds(alt)) return {};
-    alt.metas = DefVec(metas.begin(), metas.begin() + r.num_metas);
+    alt.metas = DefVec(metas_.begin(), metas_.begin() + r.num_metas);
     auto res  = alt.copies;
     alts.emplace_back(std::move(alt));
     return res;
@@ -354,7 +347,7 @@ private:
 
     void row(const Def* def, size_t i, pbqp::Cost cost) {
         const auto& alt = isel_.alts_.at(def)[i];
-        auto chosen     = i == isel_.choices_.at(def);
+        auto chosen     = &alt == isel_.choice(def);
         auto attr       = chosen ? std::format(" bgcolor=\"{}\"", style_.line(dot::Green)) : std::string();
         auto open       = chosen ? std::format("<font color=\"{}\"><b>", style_.title_fg()) : std::string();
         auto close      = chosen ? "</b></font>" : "";
@@ -439,7 +432,7 @@ bool ISel::analyze() {
         if (!uses_.num_uses(lane)) defs.emplace_back(lane);
     for (auto mut : old_world().externals().muts())
         if (!uses_.num_uses(mut)) defs.emplace_back(mut);
-    std::ranges::sort(defs, [](const Def* a, const Def* b) { return a->gid() < b->gid(); });
+    std::ranges::sort(defs, GIDLt<const Def*>());
 
     auto nodes = DefVec();
     for (auto def : defs) {
@@ -569,9 +562,10 @@ bool ISel::analyze() {
     const auto& picked = sol.feasible() ? sol.choices : fallback;
     for (auto def : nodes) {
         // Should a dead node be reached after all, its atomic rule builds it.
-        auto c        = alts_[def][picked[ids[def]]].dead ? fallback[ids[def]] : picked[ids[def]];
-        choices_[def] = c;
-        for (const auto& cover : alts_[def][c].covers)
+        auto alt = &alts_[def][picked[ids[def]]];
+        if (alt->dead) alt = &alts_[def][fallback[ids[def]]];
+        choices_[def] = alt;
+        for (const auto& cover : alt->covers)
             if (!cover.through) roots_[cover.def] = def;
     }
     if (auto d = arg_value(args(), "isel-dot")) {
@@ -581,7 +575,7 @@ bool ISel::analyze() {
     return false;
 }
 
-bool ISel::overwritten(const Def* def) const { return !is_lit(def) && !is_param_var(def) && uses(def) > 1; }
+bool ISel::overwritten(const Def* def) const { return !is_lit(def) && !Var::isa_tproj(def).first && uses(def) > 1; }
 
 const App* ISel::sole_value(const Def* def) const {
     if (auto app = key(def)->isa<App>(); app != def && uses(def) == 1 && uses(app) == 2)
@@ -595,17 +589,12 @@ const Def* ISel::key(const Def* def) const {
     return def;
 }
 
-const Alt* ISel::choice(const Def* def) const {
-    if (auto c = choices_.find(def); c != choices_.end()) return &alts_.at(def)[c->second];
-    return nullptr;
-}
-
 /*
  * Replacement
  */
 
 const Def* ISel::select(const Def* def) {
-    if (auto i = repls_.find(def); i != repls_.end()) return i->second;
+    if (auto repl = fe::lookup(repls_, def)) return repl;
     auto alt = choice(def);
     auto res = build(*alt);
     if (!res) def->blame("{} backend: rule `{}` cannot select `{}`", target_.name(), alt->rule->name, def).bail();
