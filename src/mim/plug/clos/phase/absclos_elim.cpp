@@ -29,7 +29,7 @@ Lam* AbsClosElim::rewrite_procedure(Lam* old_proc) {
     log().d("dom_type {}", dom_type);
     auto dom = w.mut_sigma(dom_type, 2);
     bind_new(dom->var()->isa<Var>());
-    // TODO: drop the name once the dumper handles unnamed recursive Sigmas
+    // TODO: drop the name; the dumper handles unnamed recursive Sigmas
     dom->set("procedure_dom");
     auto env_type = rewrite(old_proc->dom());
     log().d("env type {}", env_type);

@@ -116,7 +116,7 @@ const Def* AddMem::rewrite_mut_Lam(Lam* old_lam) {
 
     if (!old_lam->is_set()) return new_lam;
 
-    if (scheduler_ && scheduler_->nest()[old_lam]) return thread(old_lam, new_lam);
+    if (!old_lam->is_closed()) return thread(old_lam, new_lam);
 
     // What hangs off the memory of one function is out of scope in another.
     auto scopes = std::move(scopes_);

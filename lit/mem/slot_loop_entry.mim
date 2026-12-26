@@ -30,7 +30,7 @@ extern fun f(m: mem.M 0): mem.M 0 =
 // MIM-NOT: mem.mslot
 // MIM: con head (
 // MIM-NOT: mem.mslot
-// MIM: mem.mslot (Nat, 0) ((m, 8), slot);
+// MIM: mem.mslot (Nat, 0) ((m{{[_0-9]*}}, 8), slot);
 
 // CHECK-LABEL: define void @f() {
 // CHECK-NEXT: {{^[[:alnum:]_.]+}}:

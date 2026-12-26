@@ -10,10 +10,9 @@ namespace {
 
 // Conservative: the slot's actual lifetime ends at the nearest enclosing returning Lam, not the top-level one.
 bool in_loop(const Nest::Node* node) {
-    auto fun = node;
-    while (fun->level() > 1)
-        fun = fun->inest();
-    return node->loop_depth() > fun->loop_depth();
+    for (; node->level() > 1; node = node->inest())
+        if (node->is_recursive()) return true;
+    return false;
 }
 
 } // namespace

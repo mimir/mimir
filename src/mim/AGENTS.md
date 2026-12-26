@@ -20,7 +20,8 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - `Nest::Place::Late` sinks each mutable to the least common ancestor of its users already in `populate`; the late tree is the dominator tree of the reference graph, so `Nest::lca` is a plain tree walk and there is no separate dominance.
   Its `loop_depth` counts the natural loops (or sibling SCCs) that contain a Node, so a loop exit below its header is not inside the loop; the early `loop_depth` only counts recursive ancestors.
   `Scheduler` asserts a late Nest; `--output-late-nest` dumps one.
-- Every `Nest` and `NestPhase` names its placement, since Late does more work and answers other questions; `Nest::Place::Early` serves the scope users: the dumper (it prints a nom inside the binders of its free variables), closure conversion, `--output-nest`, `mem.free_locals` (its "a recursive node reaches itself" puts all code after a loop, which the header dominates, inside the loop), `mem.heap2stack` (on a whole world, a closed function sinks below its only caller, so its loop depths mix in the caller's), `mem.hoist_slots` (likewise, so that a level-1 Node is a function), and `LamSpec`, whose `is_recursive` does not depend on the placement.
+- Every `Nest` and `NestPhase` names its placement, since Late does more work and answers other questions; `Nest::Place::Early` serves the scope users: `--output-nest`, `mem.free_locals` (its "a recursive node reaches itself" puts all code after a loop, which the header dominates, inside the loop), `mem.heap2stack` (on a whole world, a closed function sinks below its only caller, so its loop depths mix in the caller's), `mem.hoist_slots` (so that a value sits at the root unless it depends on a nested binder), and `LamSpec`, whose `is_recursive` does not depend on the placement.
+  `World::is_recursive` cannot replace the latter, since it also follows the closed mutables outside of the Nest (`lit/clos/rec.mim`).
 - `GIDHash`/`SeaHash` are measured to be good and marked `is_avalanching`; never swap in a bare multiply mix (low bits become a permutation of the gid's).
 - `World::inhabitant` is about 0.13% of `vgg16`; caching singleton-ness in a `Def` bit measured as a net loss.
 - The one-argument `proj(i)`/`var(i)`/`arg(i)` are deleted on purpose (a collapsed Pack makes `proj(0)` silently wrong); the `t`-variants keep theirs, since peeling a 1-tuple is the calling convention.
@@ -80,9 +81,16 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 
 - It stays one file; a split into `dump/` was tried and cost about 290 lines for nothing.
   "Simplify" is measured in net lines.
+- It is a single demand-driven pass that returns strings: the first mention of a Def declares it, and a declaration joins its block once its text is complete, so all it needs precedes it.
+  Don't bring back a schedule: a second pass has to predict what the printer will mention, and most state then only keeps the two in agreement.
+- Everything in the scope of a binder is spelled before the binder itself, so only what is mentioned gets a name or an `as`; hence an inner binder may take the plain name and leave `x_1` to the outer one.
+- Spelling an operand has side effects (names, declarations), and C++ leaves the order of function arguments open: never spell two operands in one call or `std::format`, use `cat({…})`.
+- A `let` goes to the outermost block that sees all it mentions, which `Scope::used` records while its text is built; a mention of a declaration that is still pending keeps it inside of that one.
+  All other declarations go to the binder of their free Vars, where Tarjan's algorithm finds the `mutual` groups.
+- `Dumper::prepare` only bounds the recursion depth (`dump: long chain of lets`); the output must not depend on it for correctness.
 - A Nom is just `(key, op)`: don't add arguments or provenance to simplify the dumper.
-- Rejected after analysis, don't re-propose: one exclusive `DefMap<Place>`, a binder-shape pre-pass, a `printed_deps` assertion or dry-run printer.
-- `-o` and `--output-ast` are byte fixpoints over lit (`test-roundtrip`): plain names are picked in output order, traversal is structural (never pointer- or loc-ordered), and only `printed_deps` are walked.
+- Rejected after analysis, don't re-propose: one exclusive `DefMap<Place>`, a binder-shape pre-pass, or a dry-run printer.
+- `-o` and `--output-ast` are byte fixpoints over lit (`test-roundtrip`): plain names are picked in the order of mention, and traversal is structural (never pointer- or loc-ordered).
 - The dumper runs on a frozen World by design: frozen queries return `nullptr`, and it must degrade gracefully.
 - `extern` forward declarations are deliberately no World externals.
 - Verify any change with the 5-mode byte oracle (`-o -`, `--no-opt -o -`, `--mim-typed-let -o -`, `--no-opt -a -o -`, `--no-opt --output-dot -` over all lit/extra `.mim`; stdout, stderr, and exit code) plus `test-roundtrip`.

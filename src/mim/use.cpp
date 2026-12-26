@@ -32,11 +32,13 @@ static DefMap<Uses> collect(auto&& roots, auto pred) {
 
 // A mutable of the Nest is a root already; one outside it is unreachable.
 UseMap::UseMap(const Nest& nest)
-    : def2uses_(collect(nest.muts() | std::views::filter([](Def* mut) { return mut != nullptr; }),
-                        [&](const Def* def) { return !def->isa_mut() && nest.contains(def); })) {}
+    : def2uses_(collect(nest.muts(), [&](const Def* def) { return !def->isa_mut() && nest.contains(def); })) {}
 
 UseMap::UseMap(const World& world)
     : def2uses_(collect(world.externals().muts(), [](const Def*) { return true; })) {}
+
+UseMap::UseMap(Defs roots)
+    : def2uses_(collect(roots, [](const Def*) { return true; })) {}
 
 /// Does @p use only pass a component on?
 static bool passes(Use use) { return use->isa<Tuple>() || (use->isa<Pack>() && use.index() == 1); }

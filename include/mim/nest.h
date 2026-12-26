@@ -44,7 +44,7 @@ public:
         /// @name Relatives
         ///@{
         auto children() const { return children_ | std::views::transform(constify); }
-        /// The siblings that this Node or one below it uses.
+        /// The siblings - including this Node itself - that this Node or one below it uses.
         auto sibl_deps() const { return sibl_deps_ | std::views::transform(constify); }
         ///@}
 
@@ -55,9 +55,9 @@ public:
         /// @note The Nest::root() cannot be is_mutually_recursive() by definition.
         /// If you have a set of mutually recursive Def%s as "root", include them all by using a *virtual root*.
         ///@{
-        bool is_recursive() const { return recursive_; }
-        bool is_mutually_recursive() const { return is_recursive() && !is_root() && scc().size() > 1; }
-        bool is_directly_recursive() const { return is_recursive() && (is_root() || scc().size() == 1); }
+        bool is_recursive() const { return is_mutually_recursive() || sibl_deps_.contains(this); }
+        bool is_mutually_recursive() const { return !is_root() && scc().size() > 1; }
+        bool is_directly_recursive() const { return is_recursive() && !is_mutually_recursive(); }
         /// The SCC among its siblings this Node belongs to; the Nest::root() has none.
         const SCC& scc() const {
             assert(!is_root());
@@ -80,26 +80,20 @@ public:
         static const Node* constify(Node* node) { return node; }
         void dot(fe::Tab&, std::ostream&, DotConfig) const;
 
-        using Stack = std::stack<Node*>;
-        uint32_t tarjan(uint32_t, Stack&);
+        using Stack = std::stack<Node*, fe::Vector<Node*>>;
+        void tarjan(Stack&);
 
         const Nest& nest_;
         Def* mut_;
         Node* inest_;
         uint32_t level_;
-        uint32_t loop_depth_ : 31 = 0;
-        bool recursive_      : 1  = false;
-        std::set<Node*, GIDLt<Node*>> children_;
-        std::set<Node*, GIDLt<Node*>> sibl_deps_;
-        fe::Vector<std::unique_ptr<SCC>> rev_topo_;
+        uint32_t loop_depth_ = 0;
+        uint32_t low_        = 0; ///< Tarjan's low link as position in the Stack; `0` if unvisited.
+        std::set<Node*, GIDLt<const Node*>> children_;
+        std::set<Node*, GIDLt<const Node*>> sibl_deps_;
+        fe::Vector<std::unique_ptr<const SCC>> rev_topo_;
         const SCC* scc_   = nullptr;
         const Node* loop_ = nullptr; ///< Header of the innermost loop; one of an irreducible loop's sibling headers.
-
-        // Tarjan's bookkeeping.
-        static constexpr uint32_t Unvisited = uint32_t(-1);
-        uint32_t idx_                       = Unvisited;
-        uint32_t low_  : 31                 = 0;
-        bool on_stack_ : 1                  = false;
 
         friend class Nest;
     };
@@ -107,9 +101,7 @@ public:
     /// @name Constructors
     ///@{
     Nest(Def* root, Place);
-    /// *Virtual root* with @p muts as children; @p transitive also adds the closed mutables they reach.
-    Nest(World&, fe::View<Def*> muts, bool transitive, Place);
-    Nest(World&, Place); ///< *Virtual root* with all World::externals as children.
+    Nest(World&, Place); ///< *Virtual root* with all closed mutables that the World::externals reach as children.
     Nest(const Nest&)     = delete;
     Nest(Nest&&)          = delete;
     Nest& operator=(Nest) = delete;
@@ -136,7 +128,17 @@ public:
     fe::Vector<const Node*> pre_order() const;
     ///@}
 
-    static const Node* lca(const Node* n, const Node* m); ///< Least common ancestor of @p n and @p m.
+    /// Least common ancestor of @p n and @p m.
+    template<class N>
+    static N* lca(N* n, N* m) {
+        // Only relies on levels increasing from a Node to its children, as sink() calls this with outdated ones.
+        while (n != m)
+            if (n->level() > m->level())
+                n = n->inest_;
+            else
+                m = m->inest_;
+        return n;
+    }
 
     /// @name dot
     /// Graphviz output: solid lines lead to the children in Node::topo order, dashed arrows are Node::sibl_deps.
@@ -158,25 +160,19 @@ private:
     using Users = GIDMap<Node*, fe::Vector<Node*>>;
 
     void analyze(const Users&);
-    Users populate(bool transitive);
-    Users sink(fe::View<Node*> entries);
-    void post_order(Node*, GIDSet<Node*>& done, fe::Vector<Node*>& post, Users&);
+    Users populate();
+    void sink(const Users&);
     void pre_order(const Node*, fe::Vector<const Node*>&) const;
     Node* make_node(Def*, Node* inest = nullptr);
     void calc_sibl_deps(Node*, fe::Vector<Node*>& path);
     void calc_SCCs(Node*);
     void calc_loops(const Users&);
 
-    struct NullSafeDefGIDLt {
-        constexpr bool operator()(const Def* a, const Def* b) const noexcept {
-            return (a ? a->gid() : 0) < (b ? b->gid() : 0);
-        }
-    };
-
     World& world_;
     Place place_;
-    std::map<Def*, std::unique_ptr<Node>, NullSafeDefGIDLt> mut2node_;
+    std::map<Def*, std::unique_ptr<Node>, GIDLt<Def*>> mut2node_;
     Vars vars_;
+    std::unique_ptr<Node> virtual_root_;
     Node* root_;
 };
 
