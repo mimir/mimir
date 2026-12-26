@@ -1,0 +1,3 @@
+// RUN: cd %libdir/mim && %mim %s
+// The current directory comes first in the search path, so a plugin in it is loaded from there.
+plugin core;

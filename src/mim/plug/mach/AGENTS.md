@@ -133,7 +133,11 @@
   `Liveness` stops at any other closed block and orders the blocks by `Nest(fun, Nest::Place::Late)`, the function as it is now, so a phase that replaces or adds blocks inside a function needs no bookkeeping.
   A `Nest` puts independent blocks in descending order of their gids, so `BlockRewriter::renew_blocks` renews the last block first and a rebuild keeps their order.
   Otherwise, each rebuild reverses it, and skipping one changes the block layout, as `spill_fun` does for a class without values.
-  A jump to another function or to a bodyless `Cn` passes its arguments like a call, drops the frame (`Emitter::leave`), and jumps to the symbol.
+  A jump to another function, to a bodyless `Cn`, or back to the function itself passes its arguments like a call, drops the frame (`Emitter::leave`), and jumps to the symbol.
+- Gap: only a direct jump may target a closed or bodyless `Cn` or the function itself.
+  As the target of a branch, it is rejected ("branches to something other than blocks"), so `if (argc > 1) exit(3); return argc;` with a literal argument does not compile, since its branch target is closed.
+  As the return continuation of a call (`getchar (m, exit)`), it yields an undefined local label, which only the assembler reports.
+  Both need a block of the function that forwards to it, but such a block is closed itself, while `Liveness` and `Funs` take every closed `Lam` for a function.
 - A function that is neither external nor recursive and is only ever called or jumped to (`known()`) has no ABI but a `Conv`: `mach.regalloc` colors it without argument-register preferences, and its callers, spilled and colored after it, pass its arguments in its `Conv::params` and keep values across a call of it in any register outside its clobber set.
   `Conv` moves a parameter colored callee-saved to a free caller-saved register, or to the stack once none is free, so the clobber set is caller-saved and the spiller's ABI cap at calls stays sound.
   Likewise, it returns each result that `res_locs` puts in a register in the caller-saved register of its value at the most deeply nested return, else in its own or a free one (`Conv::results`), and colors its returns without result-register preferences; results on the stack stay where `res_locs` puts them.

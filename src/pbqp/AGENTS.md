@@ -27,7 +27,7 @@ Its tests are `test/pbqp.cpp` run as `build/bin/mim-pbqp-test` (`-tc=NAME` for o
   Its heap is lazy: a node whose rank falls keeps its old entry (`Node::queued`), which is ranked anew once it reaches the top, whereas a node whose rank rises gets a new one at once.
 - `solve` back-substitutes in reverse reduction order; infeasible solutions carry `conflicts`, the nodes whose choice hits a `Cost::inf` entry.
 - `solve_exhaustive` (`exhaustive.cpp`) is the reference for tiny instances; only the tests use it.
-- A change that should keep the results has to keep every choice and all `Statistics` over random graphs, not only the cost: register assignment depends on them, and the tests do not pin them.
+- A change that should keep the results has to keep every choice over random graphs, not only the cost: register assignment depends on them, and the tests do not pin them.
 - `Colorer` only numbers the allocatable registers, so an option is no register number (`Colorer::allocatable_`).
 - Reduction kernels are plain 32-bit add/min loops over normalized costs that the compiler vectorizes, using the solver's own non-negative `add_normalized`/`sub_normalized` and by-value `min` since GCC does not vectorize `std::min` over `Cost`.
   `target_clones` for wider vectors made them slower, as it prevents inlining and a row has about 16 entries.

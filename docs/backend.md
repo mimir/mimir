@@ -389,7 +389,7 @@ The backend phases work per _function_: a closed `Cn` with a body, with or witho
 - A block that can still return refers to its function's return continuation, so it stays nested in its function; only a block that never returns, e.g. one that ends in `exit`, may be closed and thus a function of its own, like a `[[noreturn]]` function in C.
 - `mach::FunPhase` visits the functions bottom-up, each before the functions that call or jump to it, in reverse [`Nest::pre_order`](@ref mim::Nest::pre_order); `mach::AsmEmit` emits them in the same order.
   Each visit builds a new version of the function in the old World, and the rewrite into the new World puts it in place of the function everywhere.
-- A jump to another function or to a bodyless `Cn` passes its arguments like a call, drops the frame, and jumps to the symbol.
+- A jump to another function, to a bodyless `Cn`, or back to the function itself passes its arguments like a call, drops the frame, and jumps to the symbol.
 - A function that is neither external nor recursive and is only ever called or jumped to is _known_: it has no ABI but a convention of its own (`mach::Conv`).
   Its parameters arrive where it computes on them, in caller-saved registers, and a call of it clobbers only the registers it actually writes (interprocedural register allocation).
   Its callers, handled after it, pass its arguments in those registers and keep values across a call of it in any register outside its clobber set.

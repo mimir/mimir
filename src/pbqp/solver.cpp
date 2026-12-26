@@ -69,8 +69,6 @@ public:
             touch(n);
     }
 
-    [[nodiscard]] const Statistics& statistics() const { return statistics_; }
-
     [[nodiscard]] Choices run() {
         for (NodeId n = next(); n != Graph::npos; n = next()) {
             bool merged = false;
@@ -237,7 +235,6 @@ private:
         if (std::ranges::any_of(costs, [](Cost cost) { return cost != 0; })) return;
         erase(nodes_[src].edges, e);
         erase(nodes_[dst].edges, e);
-        ++statistics_.dropped_edges;
     }
 
     void normalize_edge(EdgeId e, Cost floor = 0) {
@@ -248,12 +245,10 @@ private:
 
     /// Deletes forbidden options, always keeping at least one.
     void prune(NodeId n) {
-        const Costs& costs    = nodes_[n].costs;
-        const auto forbidden  = size_t(std::ranges::count(costs, Cost::inf()));
-        const auto num_kept   = std::max<size_t>(1, costs.size() - forbidden);
-        const auto num_pruned = costs.size() - num_kept;
-        if (num_pruned == 0) return;
-        statistics_.forbidden_options += num_pruned;
+        const Costs& costs   = nodes_[n].costs;
+        const auto forbidden = size_t(std::ranges::count(costs, Cost::inf()));
+        const auto num_kept  = std::max<size_t>(1, costs.size() - forbidden);
+        if (num_kept == costs.size()) return;
 
         const fe::Span<OptionId> kept(arena_.allocate<OptionId>(num_kept), num_kept);
         kept.front() = costs.size() - 1;
@@ -329,19 +324,10 @@ private:
     void reduce(NodeId n) {
         make_src(n);
         switch (degree(n)) {
-            case 0: ++statistics_.r0; break;
-            case 1:
-                ++statistics_.r1;
-                fold_into_neighbour(n);
-                break;
-            case 2:
-                ++statistics_.r2;
-                contract(n);
-                break;
-            default:
-                ++statistics_.rn;
-                fold_locally_best_option(n);
-                break;
+            case 0: break;
+            case 1: fold_into_neighbour(n); break;
+            case 2: contract(n); break;
+            default: fold_locally_best_option(n); break;
         }
 
         nodes_[n].alive = false;
@@ -434,7 +420,6 @@ private:
                 normalize_node(n); // reduce(m) only touches it once all edges have added up
                 touch(w);
             }
-            ++statistics_.rm;
             reduce(m);
             return true; // the edges of `n` changed
         }
@@ -458,7 +443,6 @@ private:
     std::stack<NodeId, fe::Vector<NodeId>> low_, dirty_;
     std::priority_queue<Candidate, fe::Vector<Candidate>> high_;
     fe::View<size_t> rn_priority_;
-    Statistics statistics_;
 };
 
 } // namespace
@@ -495,9 +479,8 @@ fe::Bitset conflicts(const Graph& graph, fe::View<OptionId> choices) {
 Solution solve(const Graph& graph, fe::View<size_t> rn_priority) {
     Solver solver{graph, rn_priority};
     Solution solution;
-    solution.choices    = solver.run();
-    solution.cost       = evaluate(graph, solution.choices);
-    solution.statistics = solver.statistics();
+    solution.choices = solver.run();
+    solution.cost    = evaluate(graph, solution.choices);
     if (!solution.feasible()) solution.conflicts = conflicts(graph, solution.choices);
     return solution;
 }

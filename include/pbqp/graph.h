@@ -253,8 +253,6 @@ public:
 
     [[nodiscard]] size_t num_nodes() const { return nodes_.size(); }
     [[nodiscard]] size_t num_edges() const { return edges_.size(); }
-    /// Number of distinct edge matrices ever linked or set; edges with equal matrices share one copy.
-    [[nodiscard]] size_t num_matrices() const { return matrices_.size(); }
     ///@}
 
 private:

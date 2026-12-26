@@ -430,23 +430,6 @@ TEST_CASE("peo priority always colors chordal graphs") {
     }
 }
 
-TEST_CASE("statistics count every node") {
-    std::mt19937_64 random{67};
-    IntervalInstance instance;
-    random_interval_instance(instance, random, 30);
-    const pbqp::Statistics stats = pbqp::solve(instance.graph, instance.peo_position).statistics;
-    CHECK(stats.r0 + stats.r1 + stats.r2 + stats.rn == instance.graph.num_nodes());
-
-    pbqp::Graph path;
-    for (int i = 0; i < 5; ++i)
-        path.add({1, 2});
-    for (pbqp::NodeId n = 1; n < 5; ++n)
-        path.link(n - 1, n, pbqp::Matrix(2, 2, {0, 3, 3, 0}));
-    const pbqp::Statistics path_stats = pbqp::solve(path).statistics;
-    CHECK(path_stats.rn == 0);
-    CHECK(path_stats.r0 + path_stats.r1 + path_stats.r2 == 5);
-}
-
 TEST_CASE("infeasible instances are reported") {
     pbqp::Graph graph;
     for (int i = 0; i < 3; ++i)
@@ -525,7 +508,6 @@ TEST_CASE("rm merges implied neighbour") {
 
     const std::array<size_t, 6> priority = {5, 0, 4, 1, 2, 3};
     const pbqp::Solution solution        = pbqp::solve(graph, priority);
-    CHECK(solution.statistics.rm >= 1);
     CHECK(solution.cost == pbqp::solve_exhaustive(graph)->cost);
 }
 
@@ -576,6 +558,7 @@ TEST_CASE("accessors and setters round trip") {
 
 TEST_CASE("equal matrices are shared") {
     pbqp::Graph graph;
+    const auto data = [&](pbqp::EdgeId e) { return &graph.edge_matrix(e)[0, 0]; };
     fe::Vector<pbqp::NodeId> nodes;
     for (int i = 0; i < 4; ++i)
         nodes.emplace_back(graph.add({0, 0}));
@@ -584,22 +567,26 @@ TEST_CASE("equal matrices are shared") {
     const pbqp::EdgeId ab = graph.link(nodes[0], nodes[1], interference);
     const pbqp::EdgeId bc = graph.link(nodes[1], nodes[2], interference);
     const pbqp::EdgeId cd = graph.link(nodes[2], nodes[3], interference);
-    CHECK(graph.num_matrices() == 1);
+    CHECK(data(ab) == data(bc));
+    CHECK(data(ab) == data(cd));
 
     const pbqp::Matrix discount(2, 2, {0, -1, 0, 0});
     graph.add_edge_costs(nodes[0], nodes[1], discount);
-    CHECK(graph.num_matrices() == 2);
+    CHECK(data(ab) != data(bc));
+    CHECK(data(bc) == data(cd));
     CHECK(graph.edge_matrix(ab)[0, 1] == -1);
     CHECK(graph.edge_matrix(bc)[0, 1] == 0);
 
     graph.add_edge_costs(nodes[1], nodes[2], discount);
     graph.add_edge_costs(nodes[3], nodes[2], discount.transposed());
-    CHECK(graph.num_matrices() == 2);
+    CHECK(data(ab) == data(bc));
+    CHECK(data(ab) == data(cd));
     CHECK(graph.edge_matrix(cd)[0, 1] == -1);
 
     for (size_t i = 0; i < 3; ++i)
         graph.add_edge_costs(nodes[i], nodes[i + 1], pbqp::Matrix(2, 2, {0, 1, 0, 0}));
-    CHECK(graph.num_matrices() == 2);
+    CHECK(data(ab) == data(bc));
+    CHECK(data(ab) == data(cd));
     CHECK(graph.edge_matrix(ab)[0, 1] == 0);
     CHECK(pbqp::solve(graph).cost == 0);
 }
@@ -634,13 +621,8 @@ TEST_CASE("shared matrices survive random mutations") {
             shadow[e].span() += graph.edge(e).src == m ? pbqp::MatrixView(costs) : costs.transposed();
     }
 
-    fe::Vector<pbqp::Matrix> distinct;
-    for (const auto e : graph.edges()) {
+    for (const auto e : graph.edges())
         CHECK(pbqp::Matrix(graph.edge_matrix(e)) == shadow[e]);
-        if (std::ranges::find(distinct, shadow[e]) == distinct.end()) distinct.emplace_back(shadow[e]);
-    }
-    CHECK(graph.num_matrices() >= distinct.size());
-    CHECK(graph.num_matrices() <= 2000);
 }
 
 TEST_CASE("wide option vectors stay exact") {

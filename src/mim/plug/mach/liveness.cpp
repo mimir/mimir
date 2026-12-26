@@ -108,7 +108,7 @@ void Liveness::chain(size_t b) {
         insn2block_.emplace(block.insns[i], std::pair(b, i));
 
     for_each_succ(block.term(), [&](Lam* bb) {
-        if (auto s = fe::lookup(lam2block_, bb)) block.targets.emplace_back(*s);
+        if (auto s = fe::lookup(lam2block_, bb); s && *s != 0) block.targets.emplace_back(*s);
     });
 }
 

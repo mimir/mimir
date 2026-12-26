@@ -32,7 +32,7 @@ public:
         fe::Vector<const App*> insns;  ///< The `mem.M 0` chain in execution order.
         fe::Vector<DefVec> defs, uses; ///< Per instruction.
         DefVec params, term_uses;
-        fe::Vector<size_t> targets; ///< The blocks its terminator jumps to.
+        fe::Vector<size_t> targets; ///< The blocks its terminator jumps to, never the entry.
         const Nest::Node* node;     ///< Its Node in the late Nest of the function.
         size_t parent;              ///< The block it is nested in, or `npos` for the entry.
         DefSet live_in, live_out;
@@ -243,16 +243,17 @@ inline bool returns(const Liveness& live, const Liveness::Block& block) {
     return block.term()->callee() == live.fun()->ret_var();
 }
 /// The block of the same function that @p block jumps to with arguments, if any.
+/// A jump to the function itself is a tail jump, since its entry takes its parameters by the calling convention.
 inline const Liveness::Block* jump_target(const Liveness& live, const Liveness::Block& block) {
     auto bb = Lam::isa_mut_basicblock(block.term()->callee());
-    return bb ? live.block(bb) : nullptr;
+    return bb && bb != live.fun() ? live.block(bb) : nullptr;
 }
 /// The function that @p block calls, if any.
 inline Lam* called(const Liveness::Block& block) { return Lam::isa_mut_returning(block.term()->callee()); }
 /// The function that @p block calls or jumps to, possibly a bodyless continuation, if any.
 inline Lam* callee(const Liveness& live, const Liveness::Block& block) {
     auto lam = Lam::isa_mut_cn(block.term()->callee());
-    return lam && (lam->ret_pi() || !live.block(lam)) ? lam : nullptr;
+    return lam && !jump_target(live, block) ? lam : nullptr;
 }
 /// The block that a call at the end of @p block returns to, if any.
 inline const Liveness::Block* call_cont(const Liveness& live, const Liveness::Block& block) {

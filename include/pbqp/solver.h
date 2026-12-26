@@ -11,17 +11,6 @@
 
 namespace pbqp {
 
-/// How often `solve` applied each reduction.
-struct Statistics {
-    size_t r0                = 0;
-    size_t r1                = 0;
-    size_t r2                = 0;
-    size_t rn                = 0;
-    size_t rm                = 0; // neighbours merged before an RN decision
-    size_t forbidden_options = 0;
-    size_t dropped_edges     = 0; // independent edges removed by normalization
-};
-
 /// A complete assignment of options to nodes.
 struct Solution {
     /// choices[n] is the option chosen for node `n`.
@@ -30,7 +19,6 @@ struct Solution {
     Cost cost = 0;
     /// Nodes whose choice hits a Cost::inf entry, see `conflicts`; empty iff feasible.
     fe::Bitset conflicts;
-    Statistics statistics;
 
     [[nodiscard]] bool feasible() const { return !cost.is_inf(); }
 };

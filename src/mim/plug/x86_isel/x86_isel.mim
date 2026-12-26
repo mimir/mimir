@@ -843,7 +843,8 @@ anx let fcomparisons = (
 ///
 /// #### Predicates
 ///
-/// `vfcmp` compares `n` lanes under the `cmpps` immediate `c` into a `mach.Pred`, `vfswap` the converse with swapped operands, so only `ne` and `ue` need VEX; a lane outside the mask is undefined.
+/// `vfcmp` compares `n` lanes under the `cmpps` immediate `c` into a `mach.Pred`, `vfswap` the converse with swapped operands; a lane outside the mask is undefined.
+/// Only `ne` and `ue` need an immediate above 7 and thus VEX (`vfcmp_vex`); without it, `vfcmp2` combines two comparisons.
 /// `vplogic` combines predicates of `n` lanes of `w` bits, `vpbits` reads their bits, and `vselect` blends by one; `mach.legalize` gives each predicate its width and introduces `mach.pcmp`, `pmap`, `pbits`, and `pselect`.
 /// Without VEX, `vselect_sse` blends bitwise, since SSE4.1's `blendvps` reads its predicate from `xmm0`, which no operand can be fixed to.
 ///
@@ -854,6 +855,10 @@ rule vfcmp  (n: Nat) (op: mach_isel.FPred, c: I8) {pe: «2; Nat»} (k: Nat, a b:
     mach.pcmp (mach.lbits pe) (op k @pe) (a, b) when vfits (n, pe) => x86.fcmpp (a, b, c);
 rule vfswap (n: Nat) (op: mach_isel.FPred, c: I8) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»):
     mach.pcmp (mach.lbits pe) (op k @pe) (a, b) when vfits (n, pe) => x86.fcmpp (b, a, c);
+rule vfcmp_vex (n: Nat) (op: mach_isel.FPred, c: I8) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»):
+    mach.pcmp (mach.lbits pe) (op k @pe) (a, b) when core.bit2.and 0 (vfits (n, pe), mach.has_vec 256) => x86.fcmpp (a, b, c);
+rule vfcmp2 (n: Nat) (op: mach_isel.FPred, insn: PInsn2, c d: I8) {pe: «2; Nat»} (k: Nat, a b: «n; math.F pe»):
+    mach.pcmp (mach.lbits pe) (op k @pe) (a, b) when vfits (n, pe) => insn (x86.fcmpp (a, b, c), x86.fcmpp (a, b, d));
 rule vplogic (w n: Nat) (op: BOp2, insn: PInsn2) (k: Nat, a b: mach.Pred w n): mach.pmap (op k @2) (a, b) => insn (a, b);
 rule vpbits  (w n: Nat) (p: mach.Pred w n): mach.pbits p => zx (x86.movmsk p);
 rule vselect (n: Nat) {pe: «2; Nat»} (x y: «n; math.F pe», p: mach.Pred (mach.lbits pe) n):
@@ -908,7 +913,8 @@ rule vpunbitsb (w n s: Nat) (x: Idx (mach.pbsize n)): mach.punbits w n x =>
 lam vfcmps (n: Nat) = (
     vfcmp n (math.cmp.e,   0I8), vfcmp n (math.cmp.l,   1I8), vfcmp n (math.cmp.le,  2I8), vfcmp n (math.cmp.u,  3I8),
     vfcmp n (math.cmp.une, 4I8), vfcmp n (math.cmp.uge, 5I8), vfcmp n (math.cmp.ug,  6I8), vfcmp n (math.cmp.o,  7I8),
-    vfcmp n (math.cmp.ue,  8I8), vfcmp n (math.cmp.ne, 12I8),
+    vfcmp_vex n (math.cmp.ue, 8I8), vfcmp_vex n (math.cmp.ne, 12I8),
+    vfcmp2 n (math.cmp.ue, x86.por, 3I8, 0I8), vfcmp2 n (math.cmp.ne, x86.pand, 7I8, 4I8),
     vfswap n (math.cmp.g,  1I8), vfswap n (math.cmp.ge,  2I8), vfswap n (math.cmp.ul,  6I8), vfswap n (math.cmp.ule, 5I8));
 lam vplogics (w n: Nat) = (
     vplogic (w, n) (core.bit2.and, x86.pand), vplogic (w, n) (core.bit2.or, x86.por), vplogic (w, n) (core.bit2.xor, x86.pxor),
