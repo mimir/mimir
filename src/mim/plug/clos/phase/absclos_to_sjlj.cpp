@@ -53,8 +53,8 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
     if (skip_ret_pointer)
         return_body->set(true, w.app(new_lam->ret_var(), ret_m));
     else {
-        auto [ret_new_m, ret_value] = w.call<mem::load>(Defs{ret_m, ret_ptr})->projs<2>();
-        auto free_m                 = w.call<mem::free>(Defs{ret_new_m, ret_ptr});
+        auto [ret_new_m, ret_value] = w.call<mem::load>(ret_m, ret_ptr)->projs<2>();
+        auto free_m                 = w.call<mem::free>(ret_new_m, ret_ptr);
         auto n                      = new_lam->ret_pi()->num_doms();
         auto args = DefVec{n, [&](size_t i) { return i == 0 ? free_m : ret_value->proj(n - 1, i - 1); }};
         return_body->set(true, w.app(new_lam->ret_var(), args));
