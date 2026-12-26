@@ -10,6 +10,7 @@
   A partial application such as `mem.load ⊥` is hash-consed and thus shared by every load on the same old token, so `AddMem::rewrite` must not memoize it, or the second load would get the first one's memory (`lit/mem/curried_token.mim`).
 - `EscapeAnalysis` takes a `vec.pmzip` of `mem.load` for an unknown operation, as `mem` does not depend on `vec`: an allocation that is only gathered from escapes, so `mem.heap2stack` and `mem.free_locals` leave it alone.
 - `mem.sink_args` runs in `optimize`'s β/η loop, before SEO: a dispatch passes nothing but memory, its targets become wrappers that `compile.beta_red` fills with a target that occurs once, so SEO sees the arguments of a split.
+  A return continuation that is chosen at run time and takes more than memory becomes a continuation that ends in such a dispatch (`lit/mem/sink_args_ret.mim`).
   It lives in `mem`, since libmim cannot tell a `mem.M`; after `mem.add_mem`, every dispatch passes exactly its `m`, which `mach.close` relies on.
 - `mem.add_mem` η-expands a Sigma-typed def only once the def's type is set: rebuilding a telescope rewrites its own Var for an op that refers to an earlier component, while the later ops are still unset.
 - `core::mem_def` only looks at a value and its direct projections: a memory is never nested deeper, and descending further would unfold a recursive type forever.

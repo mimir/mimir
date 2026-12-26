@@ -9,6 +9,7 @@
 #include <mim/use.h>
 #include <mim/world.h>
 
+#include "mim/plug/mach/cfg.h"
 #include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
@@ -21,28 +22,31 @@ void hook(Flags2Phases& phases) {
     });
 }
 
-/// The closed `Cn`s with a body of a scheduled World, each before the ones that call or jump to it.
+/// The closed `Cn`s with a body of a scheduled World, each before the ones that call or jump to it, but no block that
+/// for_each_cont() finds.
 class Funs {
 public:
     explicit Funs(World& world) {
         auto uses     = UseMap(world);
+        auto nest     = Nest(world, Nest::Place::Early);
+        auto blocks   = LamSet();
         auto forwards = LamSet(); // pass their return continuation on or are passed one
-        for (auto def : uses.defs())
-            if (auto callee = Lam::isa_mut_returning(def))
-                for (auto use : uses[callee])
-                    if (auto app = use.isa_call()) {
-                        auto n = app->num_args();
-                        auto k = app->arg(n, n - 1);
-                        if (Lam::isa_mut_basicblock(k)) continue;
-                        forwards.emplace(callee);
-                        if (auto var = Var::isa_tproj(k).first)
-                            if (auto caller = var->binder()->isa_mut<Lam>()) forwards.emplace(caller);
-                    }
-
-        auto nest = Nest(world, Nest::Place::Early);
+        for (auto mut : nest.muts()) {
+            auto lam  = mut->isa<Lam>();
+            auto term = lam && lam->is_set() ? lam->body()->isa<App>() : nullptr;
+            if (!term) continue;
+            for_each_cont(term, [&](Lam* k) { blocks.emplace(k); });
+            if (!Pi::isa_returning(term->callee_type())) continue;
+            auto n = term->num_args();
+            auto k = term->arg(n, n - 1);
+            if (Lam::isa_mut_basicblock(k)) continue;
+            if (auto callee = term->callee()->isa_mut<Lam>()) forwards.emplace(callee);
+            if (auto var = Var::isa_tproj(k).first)
+                if (auto caller = var->binder()->isa_mut<Lam>()) forwards.emplace(caller);
+        }
         for (const auto& scc : nest.root()->rev_topo())
             for (auto node : *scc)
-                if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set()) {
+                if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set() && !blocks.contains(lam)) {
                     funs_.emplace_back(lam);
                     if (!lam->is_rewritable() || node->is_recursive() || !uses.is_known(lam)) continue;
                     known_.emplace(lam);

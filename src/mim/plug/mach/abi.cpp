@@ -37,10 +37,10 @@ size_t sret_pos(Defs types) { return size_t(std::ranges::find_if_not(types, is_m
  * Flatten
  */
 
-bool Abi::is_c(const Def* def) {
+bool Abi::is_c(const Def* def) const {
     if (auto [var, _] = Var::isa_tproj(def); var) def = var->binder();
     auto lam = def->isa_mut<Lam>();
-    return lam && Target::is_c(lam);
+    return lam && (Target::is_c(lam) || unknown_.contains(lam));
 }
 
 bool Abi::splits(const Def* type) const {
@@ -115,20 +115,21 @@ bool Abi::fits(fe::View<Pass> ret) {
     });
 }
 
-const std::vector<Abi::Pass>* Abi::plan(Lam* lam) {
-    if (!Target::is_c(lam)) return nullptr;
-    if (auto passes = fe::lookup(plans_, lam)) return passes->get();
+const std::vector<Abi::Pass>* Abi::plan(const Def* callee) {
+    if (!Axm::isa<view>(callee) && (!is_c(callee) || Var::isa_tproj(callee).first)) return nullptr;
+    if (auto passes = fe::lookup(plans_, callee)) return passes->get();
     auto res = std::unique_ptr<std::vector<Pass>>();
-    if (auto pi = Pi::isa_cn(rewrite(lam->type()))) {
-        auto passes = plan(pi->tdoms(), false, lam);
+    if (auto pi = Pi::isa_cn(rewrite(callee->type()))) {
+        auto passes = plan(pi->tdoms(), false, callee);
         if (std::ranges::any_of(passes, [](const Pass& p) { return p.kind != Pass::Same; })) {
             if (std::ranges::none_of(pi->tdoms(), is_mem))
-                lam->blame("{} backend: C function `{}` takes an aggregate but no memory", target_.name(), lam).bail();
+                callee->blame("{} backend: C function `{}` takes an aggregate but no memory", target_.name(), callee)
+                    .bail();
             res = std::make_unique<std::vector<Pass>>(std::move(passes));
         }
     }
     // Planning rewrites types, which may plan other Lams and rehash plans_.
-    return plans_.emplace(lam, std::move(res)).first->second.get();
+    return plans_.emplace(callee, std::move(res)).first->second.get();
 }
 
 DefVec Abi::lower(fe::View<Pass> passes) {
@@ -322,11 +323,23 @@ const Def* Abi::rewrite_imm_App(const App* app) {
         return w.app(r->ret, w.tuple(ret_args(*r->pass, old, r->sret)));
     }
 
-    auto& w     = new_world();
-    auto lam    = app->callee()->isa_mut<Lam>();
-    auto passes = lam ? plan(lam) : nullptr;
+    auto& w = new_world();
+    if (auto addr = Axm::isa<code>(app)) {
+        if (auto lam = addr->arg()->isa_mut<Lam>()) {
+            [[maybe_unused]] auto fresh = unknown_.emplace(lam).second;
+            assert((!fresh || Target::is_c(lam) || !lookup(lam)) && "both called and used as a value");
+        }
+        return w.call<code>(rewrite(addr->arg()));
+    }
+
+    // As a return continuation, an address takes the results like a block, which passes them on by the C ABI.
+    if (Axm::isa<view>(app) && Pi::isa_cn(app->type())) return rewrite(Lam::eta_expand(false, app));
+
+    auto addr   = Axm::isa<view>(app->callee());
+    auto passes = plan(app->callee());
     if (!passes) {
         auto cn = Pi::isa_cn(app->callee_type());
+        if (cn && addr) return w.app(w.call<view>(rewrite(addr->type()), rewrite(addr->arg())), rewrite(app->arg()));
         if (!cn || is_c(app->callee())) return RWPhase::rewrite_imm_App(app);
         auto n    = cn->num_doms();
         auto args = rewrite(app->args(n));
@@ -335,7 +348,7 @@ const Def* Abi::rewrite_imm_App(const App* app) {
         return w.app(rewrite(app->callee()), w.tuple(flat));
     }
 
-    auto callee = rewrite(lam);
+    auto callee = addr ? w.call<view>(w.cn(lower(*passes)), rewrite(addr->arg())) : rewrite(app->callee());
     auto n      = passes->size();
     auto old    = rewrite(app->args(n));
     auto m      = mem_of(old);

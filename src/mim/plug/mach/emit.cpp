@@ -34,6 +34,17 @@ DefMap<size_t> collect(const Liveness& live) {
 
 bool is_spill(const App* app) { return Target::isa_sched<mach::spill>(app); }
 
+/// Does anything but the address operand of a load or store, such as a call, read the address @p p of a `slot`?
+bool escapes(const Liveness& live, const Def* p) {
+    return std::ranges::any_of(live.readers(p), [&](Liveness::Read read) {
+        if (read.insn == Liveness::npos) return true;
+        auto insn = live.blocks()[read.block].insns[read.insn];
+        return !live.target().is_mem_insn(insn) || std::ranges::any_of(insn->args(), [p](const Def* arg) {
+            return !Axm::isa<Addr>(arg->type()) && Target::strip(arg) == p;
+        });
+    });
+}
+
 } // namespace
 
 // A memory φ shares its argument's slot unless their groups interfere.
@@ -294,11 +305,21 @@ void Emitter::jump(const CFG::Block* target) {
     if (target != next_) jmp(label(target->lam));
 }
 
-void Emitter::pass(const Locs& locs, const CFG::Block* ret) {
+size_t Emitter::pass(const Locs& locs, const CFG::Block* ret, const Def* addr, bool tail) {
     auto moves = Moves();
     for (auto [x, loc] : locs)
         if (loc.reg) moves.emplace_back(Reg{*loc.reg, target_.cls(Target::strip(x))}, source(x));
+    auto res = size_t(0);
+    if (addr) {
+        auto src  = source(Target::unview(addr));
+        auto lost = src.imm || std::ranges::contains(moves, src.reg, &Moves::value_type::first)
+                 || (tail && !target_.caller_saved(Target::Gpr, src.reg.num));
+        res       = lost ? addr_reg() : src.reg.num;
+        // Even if it stays, no copy may go through its register.
+        moves.emplace_back(Reg{res}, src);
+    }
     parallel(std::move(moves), ret);
+    return res;
 }
 
 Moves Emitter::receive(const Locs& locs) const {
@@ -315,9 +336,9 @@ void Emitter::call(const CFG::Block* b) {
     auto arg  = b->term()->arg();
     auto conv = this->conv(b->callee);
     auto k    = b->cont;
-    pass(arg_locs(target_, arg, conv), k);
+    auto addr = pass(arg_locs(target_, arg, conv), k, b->addr);
     if (!conv) to_abi(widest_vec(arg->type()));
-    call_insn(symbol(b->callee));
+    b->addr ? call_addr(addr) : call_insn(symbol(b->callee));
 
     if (!k) {
         for (size_t i = 0; i != out_res_; ++i)
@@ -354,13 +375,13 @@ void Emitter::tail(const CFG::Block* b) {
         for (auto [_, loc] : locs)
             for (size_t j = 0; loc.stack && j != loc.words; ++j)
                 copy_word({FrameLoc::In, *loc.stack + j}, {FrameLoc::Out, *loc.stack + j});
-    pass(locs);
+    auto addr = pass(locs, nullptr, b->addr, tail);
     if (!conv) to_abi(widest_vec(arg->type()));
     if (tail) {
         leave();
-        jmp(symbol(b->callee));
+        b->addr ? jmp_addr(addr) : jmp(symbol(b->callee));
     } else {
-        call_insn(symbol(b->callee));
+        b->addr ? call_addr(addr) : call_insn(symbol(b->callee));
         // Should it return anyway, it returns to this function's caller, as after a tail jump.
         leave();
         line("ret");
@@ -379,6 +400,7 @@ void Emitter::insn(const App* app) {
         if (Axm::isa<mach::spill, 1>(f)) return store(x, {FrameLoc::Slot, spill_slot(res)});
         if (Axm::isa<mach::reload, 1>(f)) return load(res, {FrameLoc::Slot, spill_slot(x)});
         if (Axm::isa<mach::arg, 1>(f)) return load(res, in(x));
+        if (Axm::isa<mach::code, 1>(f)) return code_addr(def_reg(res), x->as_mut<Lam>());
     } else if (Axm::isa<slot>(app)) {
         return slot_addr(def_reg(app->proj(2, 1)), {FrameLoc::Slot, fe::assert_lookup(areas_, app)});
     } else if (Axm::isa<argp>(app)) {
@@ -396,7 +418,7 @@ void Emitter::insn(const App* app) {
 
 void Emitter::block(const CFG::Block* cfg) {
     const auto& b = (*live_)[cfg];
-    out_res_      = cfg->end == CFG::Call ? res_slots(target_, cfg->callee) : 0;
+    out_res_      = cfg->end == CFG::Call ? res_slots(target_, cfg->term()->callee()) : 0;
 
     auto is_flags = [&](const Def* v) { return target_.cls(v) == Target::Flags; };
     auto reads    = [&](const auto& values) { return std::ranges::any_of(values, is_flags); };
@@ -455,15 +477,16 @@ void Emitter::run() {
         if (auto r = fe::lookup(regs_, x); r && loc.stack)
             stack_args_.emplace_back(Reg{*r, target_.cls(x)}, x->type(), num_res_ + *loc.stack);
 
-    auto num_in = num_res_ + num_stack(locs_ | std::views::values);
+    auto num_in  = num_res_ + num_stack(locs_ | std::views::values);
+    auto escaped = std::ranges::any_of(areas_ | std::views::keys,
+                                       [&](const Def* area) { return escapes(live, area->proj(2, 1)); });
     for (const auto& b : live.cfg().blocks()) {
-        auto f = b.callee;
-        if (!f) continue;
-        auto locs = arg_locs(target_, b.term()->arg(), conv(f));
-        auto num  = num_stack(locs | std::views::values) + res_slots(target_, f);
         auto tail = b.end == CFG::Tail;
+        if (!tail && b.end != CFG::Call) continue;
+        auto locs = arg_locs(target_, b.term()->arg(), conv(b.callee));
+        auto num  = num_stack(locs | std::views::values) + res_slots(target_, b.term()->callee());
         // A call that leaves this frame in place until the callee returns is as good.
-        if (tail && (num > num_in || (num != 0 && !tail_args()))) untail_.set(b.index), tail = false;
+        if (tail && (escaped || num > num_in || (num != 0 && !tail_args()))) untail_.set(b.index), tail = false;
         calls_ |= !tail;
         out_ = std::max(out_, size_t(fe::pad(8 * num, std::max(size_t(16), slot_align()))));
     }

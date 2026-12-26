@@ -89,6 +89,21 @@ private:
         line("{} w{}, {}", unless ? "cbz" : "cbnz", r, label);
     }
     void call_insn(std::string_view sym) final { line("bl {}", sym); }
+    void jmp_addr(size_t r) final { line("br x{}", r); }
+    void call_addr(size_t r) final { line("blr x{}", r); }
+    size_t addr_reg() const final { return encoding(reg::x9); }
+    /// The linker only knows the address of a function from elsewhere through the global offset table.
+    void code_addr(size_t dst, Lam* lam) final {
+        auto s = symbol(lam);
+        if (Target::is_elf()) {
+            line("adrp x{}, {}{}", dst, lam->is_set() ? "" : ":got:", s);
+            if (lam->is_set()) return line("add x{}, x{}, :lo12:{}", dst, dst, s);
+            return line("ldr x{}, [x{}, :got_lo12:{}]", dst, dst, s);
+        }
+        line("adrp x{}, {}@{}", dst, s, lam->is_set() ? "PAGE" : "GOTPAGE");
+        if (lam->is_set()) return line("add x{}, x{}, {}@PAGEOFF", dst, dst, s);
+        line("ldr x{}, [x{}, {}@GOTPAGEOFF]", dst, dst, s);
+    }
     /// The offset of @p loc above `sp`; above the frame and the frame record are the `In` slots (AAPCS64, not
     /// Apple's).
     size_t off(FrameLoc loc) const {

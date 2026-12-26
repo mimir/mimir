@@ -144,6 +144,13 @@ protected:
     /// Branches to @p label if the `Bool` in register @p r is set, or with @p unless, if it is clear.
     virtual void branch_if(size_t r, std::string_view label, bool unless) = 0;
     virtual void call_insn(std::string_view sym)                          = 0;
+    virtual void jmp_addr(size_t r)  = 0; ///< Jumps to the address in the general-purpose register @p r.
+    virtual void call_addr(size_t r) = 0; ///< Calls the address in the general-purpose register @p r.
+    /// The caller-saved register that holds the address of a call or jump if its own does not survive the arguments.
+    /// The C ABI passes nothing in it.
+    virtual size_t addr_reg() const = 0;
+    /// Puts the address of the function @p lam into the general-purpose register @p dst.
+    virtual void code_addr(size_t dst, Lam* lam) = 0;
     /// The code between the function's label and its body; slots() and saved() are final by then.
     virtual void prologue(std::ostream& os) = 0;
     /// Tears down the frame that prologue() built.
@@ -340,11 +347,13 @@ private:
     void jump(const CFG::Block* target);
     /// Moves the values of @p locs that go to registers there; `mach.put`s have stored the others.
     /// The live-ins of the return continuation @p ret, if any, survive the call.
-    void pass(const Locs& locs, const CFG::Block* ret = nullptr);
+    /// Yields the register of the address @p addr, if any, which leave() must not restore if this is a @p tail jump.
+    size_t pass(const Locs& locs, const CFG::Block* ret = nullptr, const Def* addr = nullptr, bool tail = false);
     /// The moves of the values of @p locs that arrive in registers to their own.
     Moves receive(const Locs& locs) const;
     /// The Conv of @p lam if it is a known() function, which is emitted before its callers.
     const Conv* conv(Lam* lam) const {
+        if (!lam) return nullptr;
         auto res = fe::lookup(emit_.convs(), lam);
         assert(!res != emit_.known().contains(lam));
         return res;
@@ -381,8 +390,9 @@ private:
     /// The registers of each class that the function uses, or that it may clobber anyway.
     std::array<fe::Bitset, Target::Num_Classes> clobberable_;
     fe::Vector<std::tuple<Reg, const Def*, size_t>> stack_args_;
-    Locs locs_;         ///< The arg_locs() of the function.
-    fe::Bitset untail_; ///< The blocks that call the function they jump to, which needs more stack arguments.
+    Locs locs_; ///< The arg_locs() of the function.
+    /// The blocks that call the function they jump to, which needs more stack arguments or may access a `slot`.
+    fe::Bitset untail_;
     u64 widest_vec_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     Layout layout_;

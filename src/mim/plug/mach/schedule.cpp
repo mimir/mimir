@@ -4,6 +4,14 @@ namespace mim::plug::mach {
 
 void Schedule::place(Lam* curr, const Def* def) {
     if (def->isa_mut()) return;
+    if (auto addr = Axm::isa<code>(def)) {
+        auto lam = addr->arg()->isa_mut<Lam>();
+        if (!lam || !lam->is_closed())
+            addr->arg()
+                ->blame("{} backend: `{}` is used as a value but is no closed function", target_.name(), addr->arg())
+                .n("the plugin `clos` converts such a function into a closure")
+                .bail();
+    }
     if (auto fl = Target::isa_flagged(def))
         if (auto plain = fuse(curr, fl)) {
             fused_[plain] = fl;
@@ -241,14 +249,32 @@ std::array<const Def*, 2> Schedule::rewrite_filter_body(Lam* old_lam, Lam* new_l
     return {rewrite(old_lam->filter()), rewrite_term(old_lam->body())};
 }
 
+const Def* Schedule::rewrite_cont(const Def* def) {
+    auto new_def = rewrite(def);
+    auto lam     = def->isa_mut<Lam>();
+    if (lam ? lam->is_set() : !Target::is_view(def)) return new_def;
+    auto& w  = new_world();
+    auto eta = w.mut_lam(new_def->type()->as<Pi>())->set(def->dbg());
+    return eta->set(false, w.app<false>(new_def, eta->var()));
+}
+
 const Def* Schedule::rewrite_term(const Def* term) {
-    auto app  = term->isa<App>();
-    auto cond = app ? target_.isa_cond(app->callee()) : nullptr;
-    if (!cond) return rewrite(term);
-    auto& w    = new_world();
-    auto ex    = app->callee()->as<Extract>();
-    auto index = w.app(rewrite(cond->callee()), rewrite(cond->arg()));
-    return w.app(w.extract(rewrite(ex->tuple()), index), rewrite(app->arg()));
+    auto& w  = new_world();
+    auto app = term->isa<App>();
+    if (auto dispatch = Dispatch(term)) {
+        auto cond    = target_.isa_cond(app->callee());
+        auto index   = cond ? w.app(rewrite(cond->callee()), rewrite(cond->arg())) : rewrite(dispatch.index());
+        auto targets = DefVec(dispatch.num_targets(), [&](size_t i) { return rewrite_cont(dispatch.target(i)); });
+        return w.app(w.extract(w.tuple(targets), index), rewrite(app->arg()));
+    }
+    if (app && Pi::isa_returning(app->callee()->type())) {
+        auto callee = rewrite(app->callee());
+        auto n      = app->num_args();
+        auto args
+            = DefVec(n, [&](size_t i) { return i + 1 == n ? rewrite_cont(app->arg(n, i)) : rewrite(app->arg(n, i)); });
+        return w.app(callee, args);
+    }
+    return rewrite(term);
 }
 
 void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {

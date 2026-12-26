@@ -89,7 +89,7 @@ pub mod facts
     anx let tied        = ((x86.fsel.o, 1), (x86.rsub, 1), (x86.mask, 1), (x86.kfload, 3), (x86.kvload, 3), (x86.vgather, 4), (x86.kgather, 4));
     anx let commutes    = ();
     anx let noncommutes = (x86.fmin, x86.fmax);
-    anx let keeps_flags = (mach.spill, mach.reload, mach.arg, mach.put, mach.slot, mach.put_res, mach.get_res, mach.argp);
+    anx let keeps_flags = (mach.code, mach.spill, mach.reload, mach.arg, mach.put, mach.slot, mach.put_res, mach.get_res, mach.argp);
     anx let operands = (
         (x86.div, 0, x86.reg.rax), (x86.idiv, 0, x86.reg.rax), (x86.wmul, 0, x86.reg.rax), (x86.iwmul, 0, x86.reg.rax),
         (x86.shl, 1, x86.reg.rcx), (x86.shr, 1, x86.reg.rcx), (x86.sar, 1, x86.reg.rcx),

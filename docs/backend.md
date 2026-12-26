@@ -387,10 +387,16 @@ e.g. `let (m, x) = mach.sched x86.add m (a, b)`.
 
 The backend phases work per _function_: a closed `Cn` with a body, with or without a return continuation.
 
-- A block that can still return refers to its function's return continuation, so it stays nested in its function; only a block that never returns, e.g. one that ends in `exit`, may be closed and thus a function of its own, like a `[[noreturn]]` function in C.
+- A block that can still return refers to its function's return continuation, so it stays nested in its function; only a block that never returns, e.g. one that ends in `exit`, may be closed.
+- A closed block that a branch targets or a call returns to still belongs to the function that jumps to it; any other closed `Cn` is a function of its own, like a `[[noreturn]]` function in C.
+- If a branch targets or a call returns to a bodyless `Cn`, an external, the function itself, or an address, a block that jumps to it comes in between.
 - `mach::FunPhase` visits the functions bottom-up, each before the functions that call or jump to it, in reverse [`Nest::pre_order`](@ref mim::Nest::pre_order); `mach::AsmEmit` emits them in the same order.
   Each visit builds a new version of the function in the old World, and the rewrite into the new World puts it in place of the function everywhere.
 - A jump to another function, to a bodyless `Cn`, or back to the function itself passes its arguments like a call, drops the frame, and jumps to the symbol.
+  If the address of a `mach.slot` escapes, the callee may still access the frame, so the jump becomes a call.
+- A function that is a value is the address of its code, an `I64` like a pointer: `mach.code f` takes the address of `f`, and `mach.view (Cn T) p` as a callee goes to the address `p`.
+  As nothing knows who calls such a function, it has the C ABI, so function pointers work between C and Mim in both directions.
+  It must be closed; the plugin `clos` converts one that is not into a closure.
 - A function that is neither external nor recursive and is only ever called or jumped to is _known_: it has no ABI but a convention of its own (`mach::Conv`).
   Its parameters arrive where it computes on them, in caller-saved registers, and a call of it clobbers only the registers it actually writes (interprocedural register allocation).
   Its callers, handled after it, pass its arguments in those registers and keep values across a call of it in any register outside its clobber set.

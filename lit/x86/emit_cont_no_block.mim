@@ -3,10 +3,16 @@
 plugin core;
 plugin mem;
 
-extern con exit    [mem.M 0, I32];
-extern con getchar [mem.M 0, Cn [mem.M 0, I32]];
+use core.ops.u.w;
 
-/// `exit` is no block of `main` that the call could return to.
-extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) = getchar (m, exit);
+extern con putchar [mem.M 0, I32, Cn [mem.M 0, I32]];
 
-// CHECK: `main` returns from a call to something other than a block
+/// `loop` returns to a continuation other than that of `foo` and captures `x`, so it is neither a block nor a function.
+extern con foo (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) =
+    con loop (m: mem.M 0, y: I32, k: Cn [mem.M 0, I32]) =
+        con done (m: mem.M 0) = k (m, x + y);
+        con next (m: mem.M 0) = putchar (m, y, cn (m: mem.M 0, z: I32) = loop (m, z + 1I32, k));
+        (next, done)#(y > 99I32) m;
+    loop (m, x, cn (m: mem.M 0, a: I32) = loop (m, 3I32, cn (m: mem.M 0, b: I32) = return (m, a * b)));
+
+// CHECK: `loop` is no closed function

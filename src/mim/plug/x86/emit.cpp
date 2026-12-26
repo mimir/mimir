@@ -180,6 +180,16 @@ private:
         line("{} {}", unless ? "je" : "jne", label);
     }
     void call_insn(std::string_view sym) final { line("call {}", sym); }
+    void jmp_addr(size_t r) final { line("jmp *{}", name(r, 64)); }
+    void call_addr(size_t r) final { line("call *{}", name(r, 64)); }
+    size_t addr_reg() const final { return encoding(reg::r11); }
+    /// The linker only knows the address of a function from elsewhere through the global offset table.
+    void code_addr(size_t dst, Lam* lam) final {
+        if (lam->is_set())
+            line("leaq {}(%rip), {}", symbol(lam), name(dst, 64));
+        else
+            line("movq {}@GOTPCREL(%rip), {}", symbol(lam), name(dst, 64));
+    }
     void prologue(std::ostream& os) final;
     void leave() final;
     /// Code that only knows the ABI may run legacy SSE, which stalls or depends on dirty upper halves.

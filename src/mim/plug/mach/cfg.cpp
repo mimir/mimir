@@ -2,15 +2,13 @@
 
 #include <fe/worklist.h>
 
-#include <mim/tuple.h>
 #include <mim/world.h>
 
 #include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
 
-CFG::CFG(const Target& target, Lam* fun)
-    : nest_(fun, Nest::Place::Late) {
+CFG::CFG(const Target& target, Lam* fun) {
     if (!fun->is_closed()) fun->blame("{} backend: `{}` is no closed function", target.name(), fun).bail();
     auto reach = LamSet();
     auto todo  = fe::DFSWorklist<LamSet&>(reach);
@@ -19,23 +17,36 @@ CFG::CFG(const Target& target, Lam* fun)
         if (!lam->body()->isa<App>()) lam->blame("{} backend: `{}` does not end in a jump", target.name(), lam).bail();
         for (auto mut : lam->body()->local_muts())
             if (auto bb = Lam::isa_mut_basicblock(mut); bb && !bb->is_closed()) todo.push(bb);
+        for_each_cont(lam->body()->as<App>(), [&](Lam* k) {
+            if (k->is_rewritable()) todo.push(k);
+        });
     }
 
     blocks_.reserve(reach.size());
-    order(nest_[fun], reach, nullptr);
+    order(fun, reach, nullptr);
     assert(blocks_.size() == reach.size());
     for (auto& block : blocks_)
         link(target, block);
 }
 
+void CFG::order(Lam* root, const LamSet& reach, const Block* parent) {
+    const auto& nest = nests_.emplace_back(std::make_unique<const Nest>(root, Nest::Place::Late));
+    order(nest->root(), reach, parent);
+}
+
 void CFG::order(const Nest::Node* node, const LamSet& reach, const Block* parent) {
-    if (auto lam = node->mut()->isa<Lam>(); lam && reach.contains(lam)) {
+    auto lam = node->mut()->isa<Lam>();
+    if (lam && reach.contains(lam)) {
         lam2block_.emplace(lam, blocks_.size());
         parent = &blocks_.emplace_back(blocks_.size(), lam, parent, node);
     }
     for (const auto& scc : node->topo())
         for (auto n : *scc)
             order(n, reach, parent);
+    if (parent && parent->lam == lam)
+        for_each_cont(parent->term(), [&](Lam* k) {
+            if (reach.contains(k) && k->is_closed() && !block(k)) order(k, reach, parent);
+        });
 }
 
 void CFG::link(const Target& target, Block& b) {
@@ -60,19 +71,23 @@ void CFG::link(const Target& target, Block& b) {
     for (auto mut : term->local_muts())
         if (auto s = local(mut)) add(s);
     if (term->callee() == fun()->ret_var()) return;
-    if ((b.target = local(term->callee()))) {
+    auto callee = term->callee();
+    if (Target::is_view(callee)) b.addr = callee;
+    if ((b.target = local(callee))) {
         b.end = Jump;
-    } else if ((b.callee = Lam::isa_mut_cn(term->callee()))) {
-        b.end = b.callee->ret_pi() ? Call : Tail;
+    } else if ((b.callee = Lam::isa_mut_cn(callee)) || b.addr) {
+        if (b.callee && !b.callee->is_closed())
+            b.callee->blame("{} backend: `{}` is no closed function", target.name(), b.callee).bail();
+        b.end = Pi::isa_returning(callee->type()) ? Call : Tail;
         if (b.end == Tail) return;
         auto n = term->num_args();
         auto k = term->arg(n, n - 1);
         b.cont = local(k);
-        if (!b.cont && Lam::isa_mut_basicblock(k))
+        if (!b.cont && k != fun()->ret_var())
             b.lam->blame("{} backend: `{}` returns from a call to something other than a block", target.name(), b.lam)
                 .bail();
     } else {
-        b.lam->blame("{} backend: cannot emit the jump to `{}`", target.name(), term->callee()).bail();
+        b.lam->blame("{} backend: cannot emit the jump to `{}`", target.name(), callee).bail();
     }
 }
 

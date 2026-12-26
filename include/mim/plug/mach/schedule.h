@@ -39,6 +39,9 @@ private:
     /// Returns the index of the `mem.M` Var of @p lam, or `num_vars()` if it has none.
     /// Rejects a body that cannot hold a chain.
     size_t mem_index(Lam* lam);
+    /// The rewritten branch target or return continuation @p def.
+    /// A bodyless Lam or an address gets a block that jumps to it; `compile.eta_conv` did so for any other function.
+    const Def* rewrite_cont(const Def* def);
     /// Rewrites the body @p term of a continuation, which leaves the condition of a branch unscheduled.
     const Def* rewrite_term(const Def* term);
     /// Maps the instructions of @p old_lam onto the chain that starts at the `i`th Var of @p new_lam.
