@@ -1,0 +1,31 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p x86 -X x86:vec=128 -X x86:o=%t.s
+// RUN: clang %t.s -o %t.exe
+// RUN: %t.exe
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe
+
+plugin core;
+plugin mem;
+plugin vec;
+
+let V = «8; I64»;
+
+/// Eight divisions leave no register to a value that must avoid `rax` and `rdx` if the others are decided first.
+extern fun div (m: mem.M 0, p q r: mem.Ptr0 V): mem.M 0 =
+    let (m, a) = mem.load m p;
+    let (m, b) = mem.load m q;
+    return (mem.store m (r, vec.zip core.divnz.udiv (a, b)));
+
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let n      = core.conv.u 0 i64 argc;
+    let (m, p) = mem.alloc (V, 0) m;
+    let (m, q) = mem.alloc (V, 0) m;
+    let (m, r) = mem.alloc (V, 0) m;
+    let m      = mem.store m (p, (10I64, 21I64, 32I64, 43I64, 54I64, 65I64, 76I64, 87I64));
+    let m      = mem.store m (q, (n, 2I64, 3I64, 4I64, 5I64, 6I64, 7I64, 8I64));
+    ret m      = div $ (m, p, q, r);
+    let (m, d) = mem.load m r;
+    let ok     = vec.zip core.icmp.e (d, (10I64, 10I64, 10I64, 10I64, 10I64, 10I64, 10I64, 10I64));
+    return (m, core.conv.u 0 i32 (core.icmp.ne (vec.bits i8 ok, 255I8)));

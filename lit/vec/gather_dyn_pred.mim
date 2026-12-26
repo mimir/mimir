@@ -1,0 +1,38 @@
+// RUN: rm -f %t.ll
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: %FileCheck %s < %t.ll
+// RUN: clang %t.ll %S/gather_dyn_pred_aux.c -o %t -Wno-override-module
+// RUN: %t
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/gather_dyn_pred_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native %}
+
+plugin core;
+plugin math;
+plugin mem;
+plugin vec;
+
+// The driver passes invalid pointers in the inactive lanes.
+lam on {n: Nat} (p: «n; I32»): «n; Bool» = vec.zip core.icmp.ne (p, ‹n; 0I32›);
+
+// CHECK-DAG: call <4 x i32> @llvm.masked.gather
+extern con gather4 (m: mem.M 0, p: mem.Ptr0 «4; I32», ps: mem.Ptr0 «4; mem.Ptr0 I32», out: mem.Ptr0 «4; I32», return: Cn mem.M 0) =
+    let (m, p)  = mem.load m p;
+    let (m, qs) = mem.load m ps;
+    let (m, v)  = vec.pmzip mem.load (on p) m qs;
+    return (mem.store m (out, vec.select (on p, ‹4; 7I32›, v)));
+
+// CHECK-DAG: call <2 x double> @llvm.masked.gather
+extern con gather2 (m: mem.M 0, p: mem.Ptr0 «2; I32», ps: mem.Ptr0 «2; mem.Ptr0 math.F64», out: mem.Ptr0 «2; math.F64», return: Cn mem.M 0) =
+    let (m, p)  = mem.load m p;
+    let (m, qs) = mem.load m ps;
+    let (m, v)  = vec.pmzip mem.load (on p) m qs;
+    return (mem.store m (out, vec.select (on p, ‹2; 7.0:math.F64›, v)));
+
+// The last of several lanes with the same pointer wins.
+// CHECK-DAG: call void @llvm.masked.scatter
+extern con scatter4 (m: mem.M 0, p: mem.Ptr0 «4; I32», ps: mem.Ptr0 «4; mem.Ptr0 I32», xs: mem.Ptr0 «4; I32», return: Cn mem.M 0) =
+    let (m, p)  = mem.load m p;
+    let (m, qs) = mem.load m ps;
+    let (m, xs) = mem.load m xs;
+    return (vec.pmzip mem.store (on p) m (qs, xs));

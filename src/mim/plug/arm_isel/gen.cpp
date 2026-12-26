@@ -10,33 +10,12 @@
 namespace mim::plug::arm_isel {
 
 Gen::Gen(World& world, flags_t annex)
-    : mach::Gen(world,
-                annex,
-                "arm",
-                arm::Plugin_Id,
-                "arm_isel",
-                Plugin_Id,
-                {
-                    .reg_imm  = Annex::base<reg_imm>(),
-                    .reg_sh   = Annex::base<reg_sh>(),
-                    .log2     = Annex::base<log2>(),
-                    .reg_mask = Annex::base<reg_mask>(),
-                    .zx       = Annex::base<zx>(),
-                    .imm      = Annex::base<imm>(),
-                    .lit      = Annex::base<mach::lit>(),
-                    .commutes = Annex::base<commutes>(),
-                    .formats  = Annex::base<formats>(),
-                    .sizes    = Annex::base<sizes>(),
-                    .facts    = Annex::base<arm_isel::facts>(),
-                }) {}
+    : mach_isel::Gen(world, annex, arm::Plugin_Id) {}
 
 /// The cost of the instructions whose form depends on more than their operands and result.
 std::optional<u32> Gen::cost(const App* insn, size_t arch, const DefSet&) const {
-    auto base = insn->axm()->base();
-    // The opcodes of an instruction generic in the lane count depend on the format of the lanes of @p type.
-    auto on = [&](std::string_view form, const Def* type) {
-        return opcode_cost(opcodes_or_bail(insn, base, form, width(type), format(base, type)), arch);
-    };
+    auto base  = insn->axm()->base();
+    auto on    = [&](std::string_view form, const Def* type) { return form_cost(insn, base, form, type, arch); };
     auto res_t = value(insn->type());
 
     if (base == Annex::Base<arm::trunc>) return 0;
@@ -53,7 +32,7 @@ std::optional<u32> Gen::cost(const App* insn, size_t arch, const DefSet&) const 
     return {};
 }
 
-mach::Gen::Catalog Gen::catalog() const {
+mach_isel::Gen::Catalog Gen::catalog() const {
     return {catalog::archs, catalog::opcodes, catalog::costs, catalog::aliases, catalog::reg_names, catalog::kinds};
 }
 

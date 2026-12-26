@@ -14,10 +14,10 @@ bool Def::has_set_hole() const {
     return false;
 }
 
-const Def* Def::zonk() const {
+const Def* Def::zonk_() const {
     // A Hole needs special care: even when it is still unset, its *type* may have to be refreshed; see zonk_mut.
     if (isa_mut<Hole>()) return zonk_mut();
-    return needs_zonk() ? world().zonker().rewrite(this) : this;
+    return has_set_hole() ? world().zonker().rewrite(this) : this;
 }
 
 const Def* Def::zonk_mut() const {
@@ -110,18 +110,13 @@ const Def* Hole::tuplefy(nat_t n) {
  * Checker
  */
 
-#ifdef MIM_ENABLE_CHECKS
 template<Check::Mode mode>
 bool Check::fail() {
+#ifdef MIM_ENABLE_CHECKS
     if (mode == C && world().flags().break_on_alpha) fe::breakpoint();
+#endif
     return false;
 }
-
-const Def* Check::fail() {
-    if (world().flags().break_on_alpha) fe::breakpoint();
-    return {};
-}
-#endif
 
 // Unless both are of this kind, an immutable Prod or Seq may still be α-equivalent to a Def of another Node.
 static bool is_rigid(Node n1, Node n2) {
@@ -328,8 +323,6 @@ bool Check::alpha_impl_(const Def* d1, const Def* d2) {
 
         auto mut1 = d1->isa_mut();
         auto mut2 = d2->isa_mut();
-
-        if (mut1 && mut2 && mut1 == mut2) return true;
 
         // Only a Var needs a unique partner; else, a mutable may be α-equivalent to several copies of a recursive type.
         if ((mut1 && mut1->has_var()) || (mut2 && mut2->has_var())) {
@@ -581,19 +574,16 @@ const Def* Rule::check_guard(const Def* guard) {
 namespace {
 
 const Def* check_rule(const Rule* rule, size_t i, const Def* def) {
-    if (i == 0) return def;
-    if (i == 1) {
-        if (auto lhs = Check::coerce(rule->dom(), def)) return lhs;
-        def->blame("left-hand side of a rewrite rule is not assignable to its domain")
-            .n("expected `{}`, got `{}`", rule->dom(), type_of(def))
-            .bail();
+    switch (i) {
+        case 0: return def;
+        case 1:
+            return Check::coerce(rule->dom(), def, "left-hand side of a rewrite rule is not assignable to its domain");
+        case 2: return Rule::check_guard(def);
+        case 3:
+            return Check::coerce(rule->codom(), def,
+                                 "right-hand side of a rewrite rule is not assignable to its codomain");
     }
-    if (i == 2) return Rule::check_guard(def);
-    assert(i == 3);
-    if (auto rhs = Check::coerce(rule->codom(), def)) return rhs;
-    def->blame("right-hand side of a rewrite rule is not assignable to its codomain")
-        .n("expected `{}`, got `{}`", rule->codom(), type_of(def))
-        .bail();
+    std::unreachable();
 }
 
 } // namespace
@@ -618,42 +608,19 @@ const Def* Def::check(size_t i, const Def* def) {
 }
 
 const Def* Def::check() {
-    auto& w      = world();
-    bool pending = type() == w.type_pending();
+    auto& w    = world();
+    auto check = [&](const Def* inferred, std::string_view entity) {
+        if (type() != w.type_pending() && !Check::alpha(inferred, type()))
+            type()->blame("declared sort of {} does not match inferred sort `{}`", entity, inferred).bail();
+        return inferred;
+    };
 
     switch (mut_node()) {
-        case MutNode::Pi: {
-            auto pi = as<Pi>();
-            auto t  = Pi::infer(pi->dom(), pi->codom());
-            if (!pending && !Check::alpha(t, type()))
-                type()->blame("declared sort of function type does not match inferred sort `{}`", t).bail();
-            return t;
-        }
-        case MutNode::Arr: {
-            auto t = as<Arr>()->body()->unfold_type();
-            if (!pending && !Check::alpha(t, type()))
-                type()->blame("declared sort of array does not match inferred sort `{}`", t).bail();
-            return t;
-        }
-        case MutNode::Sigma: {
-            auto t = Sigma::infer(w, ops());
-            if (!pending && !Check::alpha(t, type()))
-                type()->blame("declared sort of sigma does not match inferred sort `{}`", t).bail();
-            return t;
-        }
-        case MutNode::Variant: {
-            auto t = Variant::infer(w, ops());
-            if (!Check::alpha(t, type()))
-                type()->blame("declared sort of variant does not match inferred sort `{}`", t).bail();
-            return t;
-        }
-        case MutNode::Rho: {
-            auto rho = as<Rho>();
-            auto t   = Rho::infer(rho->dom(), rho->codom());
-            if (!pending && !Check::alpha(t, type()))
-                type()->blame("declared sort of rule type does not match inferred sort `{}`", t).bail();
-            return t;
-        }
+        case MutNode::Pi: return check(Pi::infer(as<Pi>()->dom(), as<Pi>()->codom()), "function type");
+        case MutNode::Arr: return check(as<Arr>()->body()->unfold_type(), "array");
+        case MutNode::Sigma: return check(Sigma::infer(w, ops()), "sigma");
+        case MutNode::Variant: return check(Variant::infer(w, ops()), "variant");
+        case MutNode::Rho: return check(Rho::infer(as<Rho>()->dom(), as<Rho>()->codom()), "rule type");
         // A Lam's and a Rule's ops are checked one by one in Def::check(size_t, const Def*).
         case MutNode::Lam:
         case MutNode::Rule:

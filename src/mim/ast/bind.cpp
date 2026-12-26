@@ -32,7 +32,7 @@ public:
     const Decl* dummy() const { return dummy_.get(); }
 
     void push() { scopes_.emplace_back(); }
-    void push(Scope& scope) { scopes_.emplace_back(scope); }
+    void push(Scope& scope) { scopes_.emplace_back(Frame{.borrowed = &scope}); }
 
     void pop() {
         assert(scopes_.size() > barrier_);
@@ -104,22 +104,13 @@ public:
     void bind(Dbg dbg, const Decl* decl, Vis vis, bool rebind = false, bool quiet = false) {
         if (dbg.is_anon()) return;
 
-        auto& scope = top();
-        if (rebind) {
-            auto [i, ins] = scope.try_emplace(dbg.sym(), Bind{decl, vis});
-            if (!ins) {
-                // An annex is registered by name, so it must not shadow another one.
-                if (!quiet && decl->is_anx() && i->second.decl->is_anx())
-                    error()
-                        .e(dbg.loc(), "redeclaration of `{}`", dbg)
-                        .n(i->second.decl->dbg().loc(), "previous declaration here");
-                i->second = Bind{decl, vis};
-            }
-        } else if (auto [i, ins] = scope.try_emplace(dbg.sym(), Bind{decl, vis}); !ins) {
+        if (auto [i, ins] = top().try_emplace(dbg.sym(), Bind{decl, vis}); !ins) {
             auto prev = i->second.decl;
-            if (!quiet && !prev->isa<DummyDecl>()) // if prev stems from an error - don't complain
+            // An annex is registered by name, so it must not shadow another one; a DummyDecl stems from an error.
+            if (!quiet && (rebind ? decl->is_anx() && prev->is_anx() : !prev->isa<DummyDecl>()))
                 error().e(dbg.loc(), "redeclaration of `{}`", dbg).n(prev->dbg().loc(), "previous declaration here");
-        } else if (!quiet && !decl->scope()) {
+            if (rebind) i->second = Bind{decl, vis};
+        } else if (!rebind && !quiet && !decl->scope()) {
             if (auto mod = find_shadowed_module(dbg.sym()))
                 error()
                     .w(dbg.loc(), "`{}` shadows a module of the same name", dbg)
@@ -130,17 +121,11 @@ public:
 
 private:
     /// Owns the Scope of an anonymous binder; a File's or ModDecl's Scope outlives Scopes and is borrowed.
-    class Frame {
-    public:
-        Frame() = default;
-        Frame(Scope& scope)
-            : borrowed_(&scope) {}
+    struct Frame {
+        Scope own       = {};
+        Scope* borrowed = nullptr;
 
-        Scope& scope() { return borrowed_ ? *borrowed_ : own_; }
-
-    private:
-        Scope own_;
-        Scope* borrowed_ = nullptr;
+        Scope& scope() { return borrowed ? *borrowed : own; }
     };
 
     AST& ast_;
@@ -372,7 +357,7 @@ static void add_names(AnnexInfo& annex, const Expr* type) {
     }
 }
 
-AnnexInfo* AST::name2annex(Scopes& s, Dbg dbg, sub_t* sub_id, const Expr* type) {
+AnnexInfo* AST::name2annex(Scopes& s, Dbg dbg, sub_t& sub, const Expr* type) {
     if (!dbg) return nullptr;
 
     auto depth = s.mod_depth();
@@ -401,15 +386,10 @@ AnnexInfo* AST::name2annex(Scopes& s, Dbg dbg, sub_t* sub_id, const Expr* type) 
     auto annex      = &i->second;
 
     if (sub_s) {
-        if (sub_id) {
-            if (annex->subs.size() > std::numeric_limits<sub_t>::max())
-                error().e(dbg.loc(), "exceeded maximum number of subtags of annex `{}`", tag_s);
-            *sub_id       = annex->subs.size();
-            auto& aliases = annex->subs.emplace_back();
-            aliases.emplace_back(sub_s);
-        } else {
-            error().e(dbg.loc(), "annex `{}` must not have a subtag", dbg);
-        }
+        if (annex->subs.size() > std::numeric_limits<sub_t>::max())
+            error().e(dbg.loc(), "exceeded maximum number of subtags of annex `{}`", tag_s);
+        sub = annex->subs.size();
+        annex->subs.emplace_back(fe::Vector<Sym>{sub_s});
     }
 
     if (!fresh) annex->fresh = false;
@@ -439,12 +419,14 @@ void AxmDecl::bind(Scopes& s) const {
 
     for (auto name : names()) {
         auto dbg    = name->dbg();
-        auto& annex = name->annex_ = s.ast().name2annex(s, dbg, &name->sub_);
+        auto& annex = name->annex_ = s.ast().name2annex(s, dbg, name->sub_);
 
         if (annex && annex->fresh) {
             annex->normalizer = normalizer();
             annex->pi         = pi;
+            annex->axm        = this;
         } else if (annex) {
+            if (annex->axm != this) annex->axm = nullptr;
             if (annex->pi != pi)
                 s.error().e(dbg.loc(),
                             "all declarations of annex `{}` must be function types if one of them is (they share one "
@@ -498,12 +480,12 @@ void AliasDecl::bind(Scopes& s) const {
     auto& ast = s.ast();
     if (auto plugin = loc2plugin(ast, dbg().loc());
         plugin != ast.sym_error() && plugin != annex_->sym.plugin && s.mod_depth() == 0) {
-        foreign_ = ast.sym(plugin.str() + "." + dbg().sym().str());
+        qualified_ = ast.sym(plugin.str() + "." + dbg().sym().str());
         ast.add_foreign_alias(plugin, {dbg().sym(), annex_, sub_});
-        return;
+    } else {
+        qualified_ = annex_->qualified(ast.driver(), dbg().sym());
+        add_alias(annex_, sub_, target->dbg().sym(), dbg().sym());
     }
-
-    add_alias(annex_, sub_, target->dbg().sym(), dbg().sym());
 }
 
 void LetDecl::bind(Scopes& s) const {
@@ -518,7 +500,7 @@ void LetDecl::bind(Scopes& s) const {
         id->anx_ = is_anx();
     }
     ptrn()->bind(s, true, false);
-    if (id && is_anx()) id->annex_ = s.ast().name2annex(s, id->dbg(), &id->sub_, value());
+    if (id && is_anx()) id->annex_ = s.ast().name2annex(s, id->dbg(), id->sub_, value());
 }
 
 void RecDecl::bind(Scopes& s) const {
@@ -546,7 +528,7 @@ bool RecDecl::has_mut_body() const {
 
 void RecDecl::bind_decl(Scopes& s) const {
     s.bind(dbg(), this);
-    if (is_anx()) annex_ = s.ast().name2annex(s, dbg(), &sub_, body());
+    if (is_anx()) annex_ = s.ast().name2annex(s, dbg(), sub_, body());
 }
 
 void RecDecl::bind_body(Scopes& s) const {
@@ -596,7 +578,7 @@ void LamDecl::bind_decl(Scopes& s) const {
 
     s.pop();
     s.bind(dbg(), this);
-    if (is_anx()) annex_ = s.ast().name2annex(s, dbg(), &sub_, rec_sugar() ? rec_sugar()->body() : nullptr);
+    if (is_anx()) annex_ = s.ast().name2annex(s, dbg(), sub_, rec_sugar() ? rec_sugar()->body() : nullptr);
 }
 
 void LamDecl::bind_body(Scopes& s) const {

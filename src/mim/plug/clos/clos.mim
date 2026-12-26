@@ -159,13 +159,13 @@ axm hoist_up: compile.Phase;
 /// binder g of a captured return continuation k: Cn [mem.M 0, T]:
 ///     p        = alloc T                       // payload slot, omitted if T = []
 ///     b        = alloc_jmpbuf
-///     m        = expose (m, p)                 // LLVM workaround, see clos.expose; omitted if T = []
-///     (m, tag) = setjmp (m, b)
+///     m        = expose m p                    // LLVM workaround, see clos.expose; omitted if T = []
+///     (m, tag) = setjmp m b
 ///     tag == 0 → original body of g, the captured k replaced by (b, p): RetCont T
-///     tag != 0 → (m, v) = load (m, p); k (free (m, p), v)
+///     tag != 0 → (m, v) = load m p; k (free m p, v)
 ///
 /// environment slot   Cn [mem.M 0, T]   ⇝  RetCont T
-/// call in procedure  k' (m, v)         ⇝  longjmp (store (m, p, v), b, 1)
+/// call in procedure  k' (m, v)         ⇝  longjmp (store m (p, v), b, 1)
 /// ```
 ///
 /// Only the captured occurrences of `k` are replaced; ordinary returns of `g` stay ordinary returns.
@@ -198,7 +198,7 @@ anx lam RetCont (T: *): * = [JmpBufPtr, mem.Ptr0 T];
 ///
 /// Saves the current execution context in the `jmp_buf` (like C `setjmp`).
 /// Yields `0` on the initial call and the tag passed to `clos.longjmp` when jumped to.
-axm setjmp: [mem.M 0, JmpBufPtr] → [mem.M 0, I32];
+axm setjmp: mem.M 0 → JmpBufPtr → [mem.M 0, I32];
 ///
 /// ### expose
 ///
@@ -210,7 +210,7 @@ axm setjmp: [mem.M 0, JmpBufPtr] → [mem.M 0, I32];
 /// Replace it by a volatile load of the payload once `mem` has volatile memory operations.
 /// Remove it once every supported LLVM version is fixed.
 /// See "Workaround: `clos.expose`" in `src/mim/plug/clos/AGENTS.md`.
-axm expose: {T: *} → [mem.M 0, mem.Ptr0 T] → mem.M 0;
+axm expose: {T: *} → mem.M 0 → mem.Ptr0 T → mem.M 0;
 ///
 /// ### longjmp
 ///

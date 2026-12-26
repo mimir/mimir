@@ -279,7 +279,7 @@ const Def* LowerToMem::rewrite_imm_App(const App* app) {
     if (Axm::isa<tensor::set>(app)) return lower_set(app);
     if (Axm::isa<tensor::scalar>(app)) {
         auto T = rewrite(app->arg()->type());
-        return buffer::op_init(w.lit_nat_0(), w.tuple(), T, fresh_mem(), rewrite(app->arg()))->proj(2, 1);
+        return w.call<buffer::init>(Defs{w.lit_nat_0(), w.tuple(), T}, fresh_mem(), rewrite(app->arg()))->proj(2, 1);
     }
     if (Axm::isa<tensor::item>(app)) return buffer::op_read(bot_mem(), rewrite(app->arg()), w.tuple())->proj(2, 1);
     if (Axm::isa<tensor::splat>(app)) return lower_splat(app);
@@ -305,7 +305,7 @@ const Def* LowerToMem::rewrite_imm_App(const App* app) {
 
 const Def* LowerToMem::splat_buffer(const Def* type, const Def* value) {
     auto [r, s, T] = Axm::isa<buffer::Buf>(buf_of(type))->args<3>();
-    return buffer::op_lit(r, s, T, fresh_mem(), value)->proj(2, 1);
+    return new_world().call<buffer::lit>(Defs{r, s, T}, fresh_mem(), value)->proj(2, 1);
 }
 
 const Def* LowerToMem::lower_from_array(const App* app) {
@@ -313,7 +313,7 @@ const Def* LowerToMem::lower_from_array(const App* app) {
     if (auto value = splat_scalar(app->arg()); value && value->type() == T)
         return splat_buffer(app->type(), rewrite(value));
     auto [br, bs, bT] = Axm::isa<buffer::Buf>(buf_of(app->type()))->args<3>();
-    return buffer::op_init(br, bs, bT, fresh_mem(), rewrite(app->arg()))->proj(2, 1);
+    return new_world().call<buffer::init>(Defs{br, bs, bT}, fresh_mem(), rewrite(app->arg()))->proj(2, 1);
 }
 
 const Def* LowerToMem::lower_get(const App* app) {
@@ -324,13 +324,17 @@ const Def* LowerToMem::lower_get(const App* app) {
     return buffer::op_read(bot_mem(), rewrite(old), *idx)->proj(2, 1);
 }
 
+std::array<const Def*, 2> LowerToMem::alloc(const Def* r, const Def* s, const Def* T) {
+    return new_world().call<buffer::alloc>(Defs{r, s, T}, fresh_mem())->projs<2>();
+}
+
 const Def* LowerToMem::lower_set(const App* app) {
     auto [old, index, value] = app->args<3>();
     auto [r, s, T]           = TensorType::decode(app->type()->as<Nom>());
     auto shape               = rewrite(s);
     auto source              = rewrite(old);
     auto [br, bs, bT]        = Axm::isa<buffer::Buf>(source->type())->args<3>();
-    auto [m, dst]            = buffer::op_alloc(br, bs, bT, fresh_mem())->projs<2>();
+    auto [m, dst]            = alloc(br, bs, bT);
     auto copied              = btensor::copy_buffer(m, dst, source, shape, *Lit::isa<u64>(r));
     auto idx                 = *Shape(rewrite(index)).fold(shape);
     return buffer::op_write(copied, dst, idx, rewrite(value))->proj(2, 1);
@@ -354,7 +358,7 @@ const Def* LowerToMem::lower_generate(const App* app) {
     auto compute      = [&](Defs iters, const Def*, const Def* m) -> std::pair<const Def*, const Def*> {
         return {m, w.call(body, iters)};
     };
-    auto [am, dst] = buffer::op_alloc(br, bs, bT, fresh_mem())->projs<2>();
+    auto [am, dst] = alloc(br, bs, bT);
     return btensor::build_pointwise(result_ty, am, dst, w.tuple(), s_out, rn, "generate", compute)->proj(2, 1);
 }
 
@@ -381,8 +385,8 @@ const Def* LowerToMem::lower_broadcast(const App* app) {
     auto op        = w.annex<btensor::broadcast>();
     op             = w.app(op, {T, bri, bsi, bro, bso, r});
     op             = w.app(op, {s_in, s_out});
-    auto [am, dst] = buffer::op_alloc(bro, bso, boT, fresh_mem())->projs<2>();
-    auto [m, out]  = w.app(op, {am, dst, input})->projs<2>();
+    auto [am, dst] = alloc(bro, bso, boT);
+    auto [m, out]  = w.app(w.app(op, am), {dst, input})->projs<2>();
     return out;
 }
 
@@ -431,8 +435,8 @@ const Def* LowerToMem::lower_map_reduce(const App* app) {
     op             = w.app(op, {memcomb, mr.init, mempost});
     op             = w.app(op, mr.map_out);
     op             = w.app(op, mr.maps_all);
-    auto [am, dst] = buffer::op_alloc(mr.Ro, mr.So, mr.Tp, fresh_mem())->projs<2>();
-    auto [m, out]  = w.app(op, {am, dst, is, post_is})->projs<2>();
+    auto [am, dst] = alloc(mr.Ro, mr.So, mr.Tp);
+    auto [m, out]  = w.app(w.app(op, am), {dst, is, post_is})->projs<2>();
     return out;
 }
 
@@ -457,8 +461,8 @@ const Def* LowerToMem::lower_pad(const App* app) {
     auto s_out = w.tuple(so);
 
     // `{T, r}` is inferred: `s_in` pins `r`, and `input`'s `buffer.Buf (r, s_in, T)` pins `T`.
-    auto [am, dst] = buffer::op_alloc(r, s_out, T, fresh_mem())->projs<2>();
-    auto [m, out]  = w.call<btensor::pad>(s_in, Defs{mode, lo, hi}, s_out, Defs{am, dst, input, value})->projs<2>();
+    auto [am, dst] = alloc(r, s_out, T);
+    auto [m, out]  = w.call<btensor::pad>(s_in, Defs{mode, lo, hi}, s_out, am, Defs{dst, input, value})->projs<2>();
     return out;
 }
 
@@ -497,8 +501,8 @@ const Def* LowerToMem::lower_concat(const App* app) {
     op             = w.app(op, ax);
     op             = w.app(op, Sis);
     op             = w.app(op, s_out);
-    auto [am, dst] = buffer::op_alloc(r, s_out, T, fresh_mem())->projs<2>();
-    auto [m, out]  = w.app(op, {am, dst, arg})->projs<2>();
+    auto [am, dst] = alloc(r, s_out, T);
+    auto [m, out]  = w.app(w.app(op, am), {dst, arg})->projs<2>();
     return out;
 }
 
@@ -516,8 +520,8 @@ const Def* LowerToMem::lower_gather(const App* app) {
     auto index                  = rewrite(old_index);
 
     auto op                 = w.app(w.annex<btensor::gather>(), {T, r});
-    auto [am, dst]          = buffer::op_alloc(r, s_idx, T, fresh_mem())->projs<2>();
-    auto [out_mem, out_buf] = w.call(op, Defs{s_src, s_idx}, dim, Defs{am, dst, input, index})->projs<2>();
+    auto [am, dst]          = alloc(r, s_idx, T);
+    auto [out_mem, out_buf] = w.call(op, Defs{s_src, s_idx}, dim, am, Defs{dst, input, index})->projs<2>();
     return out_buf;
 }
 
@@ -536,9 +540,9 @@ const Def* LowerToMem::lower_scatter(const App* app) {
     auto updates                             = rewrite(old_updates);
 
     auto op        = w.app(w.annex<btensor::scatter>(), {T, r});
-    auto [am, dst] = buffer::op_alloc(r, s_src, T, fresh_mem())->projs<2>();
+    auto [am, dst] = alloc(r, s_src, T);
     auto [out_mem, out_buf]
-        = w.call(op, Defs{s_src, s_idx, s_updates}, dim, Defs{am, dst, input, index, updates})->projs<2>();
+        = w.call(op, Defs{s_src, s_idx, s_updates}, dim, am, Defs{dst, input, index, updates})->projs<2>();
     return out_buf;
 }
 

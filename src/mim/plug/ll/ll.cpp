@@ -9,6 +9,8 @@
 
 #include <mim/plug/core/core.h>
 #include <mim/plug/core/phase/guard_div.h>
+#include <mim/plug/vec/contiguous.h>
+#include <mim/plug/vec/phase/branch_lanes.h>
 
 #include "mim/plug/ll/phase/abi.h"
 
@@ -46,21 +48,61 @@ static bool is_elementwise(const Def* f) {
         || Axm::isa<math::conv, 1>(f) || Axm::isa<math::abs, 1>(f) || Axm::isa<math::round, 1>(f);
 }
 
+/// Is @p z a gather or scatter of values for which LLVM has a masked intrinsic?
+static bool is_gather_scatter(const vecp::PMZip& z) {
+    if (!Axm::isa<mem::load, 2>(z.f) && !Axm::isa<mem::store, 2>(z.f)) return false;
+    auto [pointee, _] = Axm::as<mem::Ptr>(z.vecs[0]->type()->as<Arr>()->elem())->args<2>();
+    return z.n && is_simd(z.f->world().arr(u64(*z.n), pointee));
+}
+
+/// Pipeline phase for `ll.branch_lanes`.
+class BranchLanes : public vecp::BranchLanes {
+public:
+    using vecp::BranchLanes::BranchLanes;
+
+    /// For an Emitter without LLVM vectors unless @p simd.
+    BranchLanes(World& world, bool simd)
+        : vecp::BranchLanes(world, "branch_lanes")
+        , simd_(simd)
+        , forced_(true) {}
+
+private:
+    void start() final {
+        // A native backend, which wins over this one, does so itself.
+        if (!forced_ && driver().isa_target()) return;
+        auto is_zip = [](const Def* def) { return bool(Axm::isa<vecp::pmzip>(def)); };
+        if (mentions(old_world().externals().muts(), is_zip)) vecp::BranchLanes::start();
+    }
+
+    const Def* rewrite_imm_App(const App* app) final {
+        if (auto zip = Axm::isa<vecp::pmzip>(app); zip && liftable())
+            if (auto z = vecp::PMZip(zip); z.n && !(simd_ && is_gather_scatter(z)) && !z.is_known()) return branch(z);
+        return vecp::BranchLanes::rewrite_imm_App(app);
+    }
+
+    bool simd_   = true;
+    bool forced_ = false;
+};
+
 /// Does a memory operation below @p def take a ⊥ memory but nothing else that is bound?
 /// Skips the mutables up to gid @p old.
 static bool lost_mem(const Def* def, u32 old, DefSet& seen) {
     if ((def->isa_mut() && def->gid() <= old) || !seen.emplace(def).second) return false;
-    if (auto app = def->isa<App>(); app && app->axm() && app->is_closed())
-        if (std::ranges::any_of(app->args(), [](const Def* arg) { return arg->isa<Bot>() && mem::isa_mem(arg); }))
-            return true;
+    if (auto app = def->isa<App>(); app && app->axm() && !app->type()->isa<Pi>() && app->is_closed())
+        for (; app; app = app->callee()->isa<App>())
+            if (std::ranges::any_of(app->args(), [](const Def* arg) { return arg->isa<Bot>() && mem::isa_mem(arg); }))
+                return true;
     return std::ranges::any_of(def->deps(), [&](const Def* d) { return lost_mem(d, old, seen); });
 }
 
-/// Computes each `vec.mzip` and `vec.select` lane by lane that LLVM has no vector instruction for.
+/// Computes each `vec.pzip`, `vec.pmzip`, and `vec.select` lane by lane that LLVM has no vector instruction for.
 /// Closes each function that captures nothing but memory, which LLVM does not pass anyway.
 class Legalize : public core::phase::GuardDiv {
 public:
-    using GuardDiv::GuardDiv;
+    /// For an Emitter without LLVM vectors unless @p simd.
+    Legalize(World& world, bool simd = true)
+        : GuardDiv(world)
+        , simd_(simd) {}
 
 private:
     /// The closed version of the old_world() function @p lam, or `nullptr` if it captures more than memory.
@@ -84,23 +126,52 @@ private:
         return GuardDiv::rewrite_mut_Lam(lam);
     }
 
+    /// The Emitter cannot emit a body that depends on the index.
+    const Def* rewrite_mut_Pack(Pack* pack) final {
+        auto n = Lit::isa(pack->arity());
+        if (!n || !pack->is_set()) return GuardDiv::rewrite_mut_Pack(pack);
+        auto lanes = DefVec(size_t(*n), [&](size_t i) { return pack->proj(*n, i); });
+        return map(pack, rewrite(old_world().tuple(lanes)));
+    }
+
     const Def* rewrite_imm_App(const App* app) final {
         auto& w   = old_world();
-        auto simd = [](const Def* def) { return is_simd(def->type()).has_value(); };
-        if (auto zip = Axm::isa<vecp::mzip>(app)) {
+        auto simd = [this](const Def* def) { return simd_ && is_simd(def->type()); };
+        if (auto zip = Axm::isa<vecp::pzip>(app)) {
             auto f    = vecp::fn(zip);
             auto vecs = zip->arg()->projs(vecp::num_vecs(zip));
             auto n    = Lit::isa(vecp::shape(zip)->proj(2, 1));
             if (n && !(is_elementwise(f) && simd(app) && std::ranges::all_of(vecs, simd)))
                 return rewrite(vecp::unroll(zip, u64(*n)));
+        } else if (auto zip = Axm::isa<vecp::pmzip>(app)) {
+            auto z = vecp::PMZip(zip);
+            if (Axm::isa<core::div, 2>(z.f) && std::ranges::all_of(z.vecs, simd)) {
+                if (z.all()) return GuardDiv::rewrite_imm_App(app);
+                auto one = w.pack(u64(*z.n), w.lit(z.vecs[1]->type()->as<Arr>()->body(), 1));
+                auto b   = w.call<vecp::select>(Defs{z.pred, one, z.vecs[1]});
+                return rewrite(w.call<vecp::pmzip>(z.f, w.pack(u64(*z.n), w.lit_tt()), z.mem, Defs{z.vecs[0], b}));
+            }
+            if (auto res = vecp::unroll(z)) return rewrite(res);
+            if (simd_ && is_gather_scatter(z)) {
+                // The Emitter needs the first pointer on its own.
+                if (Axm::isa<vecp::pzip>(z.vecs[0]))
+                    if (auto ps = vecp::contiguous(z.vecs[0], u64(*z.n)); !ps.empty()) {
+                        z.vecs[0] = w.tuple(ps);
+                        return rewrite(w.call<vecp::pmzip>(z.f, z.pred, z.mem, w.tuple(z.vecs)));
+                    }
+                return GuardDiv::rewrite_imm_App(app);
+            }
+            app->blame(MIM_LL_BE "cannot tell which lanes of `{}` run", app).bail();
         } else if (auto sel = Axm::isa<vecp::select>(app)) {
             auto [c, x, y] = sel->args<3>();
             if (auto n = Lit::isa(c->type()->arity()); n && !(simd(app) && simd(c)))
                 return rewrite(w.tuple(DefVec(
-                    size_t(*n), [&](size_t i) { return w.select(c->proj(*n, i), x->proj(*n, i), y->proj(*n, i)); })));
+                    size_t(*n), [&](size_t i) { return w.select(c->proj(*n, i), y->proj(*n, i), x->proj(*n, i)); })));
         }
         return GuardDiv::rewrite_imm_App(app);
     }
+
+    bool simd_;
 };
 
 /// Pipeline phase for `ll.emit`.
@@ -607,10 +678,10 @@ void Emitter::emit_call(BB& bb, std::string_view label, const Def* callee, const
     auto ret_lam = ret->expect_mut<Lam>("a return continuation");
     if (!is_fun(ret_lam)) {
         if (!name.empty()) {
-            // Several results of one type return as a vector, but the parameters of a block are a struct.
+            // Several results of one type return as a vector or an array, but the parameters of a block are a struct.
             if (auto t_var = convert(ret_lam->var()->type()); t_var != t_ret) {
-                auto [n, elem] = *vectorize(mem::strip_mem_ty(ret_lam->type()->dom()));
-                name           = relane(bb.tail(), name, u64(n), convert(elem), t_ret, name, t_var);
+                auto arr = mem::strip_mem_ty(ret_lam->type()->dom())->as<Arr>();
+                name = relane(bb.tail(), name, Lit::as<u64>(arr->arity()), convert(arr->elem()), t_ret, name, t_var);
             }
             emit_phi(ret_lam, ret_lam->var(), name, label);
         }
@@ -770,11 +841,10 @@ Emitter::emit_elementwise(BB& bb, std::string_view name, const Def* f, const Def
     // Calls the intrinsic `fn` for the type of the operands, with the further operand `v_extra` of type `t_extra`.
     auto call = [&](std::string_view fn, std::string_view flags = "", std::string_view t_extra = "",
                     std::string_view v_extra = "") {
-        auto suffix = math::isa_f(l_src) ? std::string(detail::llvm_suffix(l_src)) : "." + convert(l_src);
-        auto fun    = vec ? std::format("llvm.{}.v{}{}", fn, vec->first, suffix.substr(1))
-                          : std::format("llvm.{}{}", fn, suffix);
-        auto types  = fe::Vector<std::string>(n, t_src);
-        auto args   = fe::Vector<std::string>(n, [&](size_t i) { return std::format("{} {}", t_src, x[i]); });
+        auto suffix = elem_suffix(l_src);
+        auto fun   = vec ? std::format("llvm.{}.v{}{}", fn, vec->first, suffix) : std::format("llvm.{}.{}", fn, suffix);
+        auto types = fe::Vector<std::string>(n, t_src);
+        auto args  = fe::Vector<std::string>(n, [&](size_t i) { return std::format("{} {}", t_src, x[i]); });
         if (!t_extra.empty()) {
             types.emplace_back(t_extra);
             args.emplace_back(std::format("{} {}", t_extra, v_extra));
@@ -1043,6 +1113,18 @@ std::optional<std::string> Emitter::emit_builtin(BB& bb, std::string_view name, 
     return std::nullopt;
 }
 
+/// The suffix of an intrinsic for @p type.
+std::string Emitter::elem_suffix(const Def* type) {
+    return math::isa_f(type) ? std::string(detail::llvm_suffix(type)).substr(1) : convert(type);
+}
+
+std::string Emitter::emit_div(BB& bb, std::string_view name, core::div id, const Def* x, const Def* y) {
+    auto t = convert(x->type());
+    auto a = emit(x);
+    auto b = emit(y);
+    return bb.assign(name, "{} {} {}, {}", div_insn(id), t, a, b);
+}
+
 std::optional<std::string> Emitter::emit_core(BB& bb, std::string_view name, const Def* def) {
     if (auto s = core::isa_odd_idx_op(def))
         def->blame(MIM_LL_BE "`Idx {}` arithmetic is computed modulo its bit width; run `core.legalize_idx` first", *s)
@@ -1051,19 +1133,12 @@ std::optional<std::string> Emitter::emit_core(BB& bb, std::string_view name, con
         return emit_elementwise(bb, name, app->callee(), app->arg(), app->arg()->num_projs(), app->type());
 
     if (auto div = Axm::isa<core::div>(def)) {
-        auto [m, xy] = div->args<2>();
-        auto [x, y]  = xy->projs<2>();
-        auto t       = convert(x->type());
-        emit_unsafe(m);
-        auto a = emit(x);
-        auto b = emit(y);
-        return bb.assign(name, "{} {} {}, {}", div_insn(div.id()), t, a, b);
+        auto [x, y] = div->args<2>();
+        emit_unsafe(mem::op_mem(div));
+        return emit_div(bb, name, div.id(), x, y);
     } else if (auto div = Axm::isa<core::divnz>(def)) {
         auto [x, y] = div->args<2>();
-        auto t      = convert(x->type());
-        auto a      = emit(x);
-        auto b      = emit(y);
-        return bb.assign(name, "{} {} {}, {}", div_insn(core::trapping(div.id())), t, a, b);
+        return emit_div(bb, name, core::trapping(div.id()), x, y);
     } else if (auto mulrem = Axm::isa<core::mulrem>(def)) {
         auto d      = Lit::expect(mulrem->decurry()->arg(), "a literal `core.mulrem` modulus");
         auto [a, b] = mulrem->args<2>([this](auto def) { return emit(def); });
@@ -1180,16 +1255,14 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         return bb.assign(name, "bitcast {} {} to {}", convert(p->type()), emit(p), convert(def->type()));
     } else if (auto strlen = Axm::isa<mem::strlen>(def)) {
         declare("i64 @strlen(i8*)");
-        auto [m, p] = strlen->args<2>();
-        emit_unsafe(m);
-        return bb.assign(name, "call i64 @strlen(i8* {})", emit(p));
+        emit_unsafe(mem::op_mem(strlen));
+        return bb.assign(name, "call i64 @strlen(i8* {})", emit(strlen->arg()));
     } else if (auto malloc = Axm::isa<mem::malloc>(def)) {
-        auto address_space = malloc->decurry()->arg(2, 1);
+        auto address_space = mem::op_addr_space(malloc);
         declare("i8* @malloc(i64)");
 
-        auto [m, n] = malloc->args<2>();
-        emit_unsafe(m);
-        auto size           = emit(n);
+        emit_unsafe(mem::op_mem(malloc));
+        auto size           = emit(malloc->arg());
         auto ptr_t          = convert(Axm::expect<mem::Ptr>(def->proj(2, 1)->type(), "a `mem.Ptr`"));
         auto i8ptr          = bb.assign(std::format("{}i8", name), "call i8* @malloc(i64 {})", size);
         std::string i8ptr_t = "i8*";
@@ -1199,10 +1272,10 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         }
         return bb.assign(name, "bitcast {} {} to {}", i8ptr_t, i8ptr, ptr_t);
     } else if (auto free = Axm::isa<mem::free>(def)) {
-        auto address_space = free->decurry()->arg(2, 1);
+        auto address_space = mem::op_addr_space(free);
         declare("void @free(i8*)");
-        auto [m, p] = free->args<2>();
-        emit_unsafe(m);
+        auto p = free->arg();
+        emit_unsafe(mem::op_mem(free));
         auto ptr   = emit(p);
         auto ptr_t = convert(Axm::expect<mem::Ptr>(p->type(), "a `mem.Ptr`"));
 
@@ -1214,16 +1287,16 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         bb.tail("call void @free(i8* {})", i8ptr);
         return std::string();
     } else if (auto load = Axm::isa<mem::load>(def)) {
-        auto [m, ptr] = load->args<2>();
-        emit_unsafe(m);
+        auto ptr = load->arg();
+        emit_unsafe(mem::op_mem(load));
         auto v_ptr     = emit(ptr);
         auto t_ptr     = convert(ptr->type());
         auto pointee   = Axm::expect<mem::Ptr>(ptr->type(), "a `mem.Ptr`")->arg(2, 0);
         auto t_pointee = convert(pointee, false);
         return repack(bb, name, pointee, bb.assign(name, "load {}, {} {}", t_pointee, t_ptr, v_ptr), true);
     } else if (auto store = Axm::isa<mem::store>(def)) {
-        auto [m, ptr, val] = store->args<3>();
-        emit_unsafe(m);
+        auto [ptr, val] = store->args<2>();
+        emit_unsafe(mem::op_mem(store));
         auto v_ptr = emit(ptr);
         auto v_val = repack(bb, name, val->type(), emit(val), false);
         auto t_ptr = convert(ptr->type());
@@ -1240,10 +1313,9 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         bb.assign(size, "call i64 @mim_jmpbuf_size()");
         // Windows' `_setjmp` saves xmm registers with `movdqa`, which needs 16-byte alignment.
         return bb.assign(name, "alloca i8, i64 {}, align 16", size);
-    } else if (Axm::isa<clos::setjmp>(def)) {
-        auto [mem, jmpbuf] = def->as<App>()->arg()->projs<2>();
-        emit_unsafe(mem);
-        auto v_jb = emit(jmpbuf);
+    } else if (auto setjmp = Axm::isa<clos::setjmp>(def)) {
+        emit_unsafe(mem::op_mem(setjmp));
+        auto v_jb = emit(setjmp->arg());
         if (is_windows()) {
             // A null frame disables unwinding in Windows' `longjmp`; TODO should we enable unwinding?
             declare("i32 @_setjmp(i8*, i8*) returns_twice");
@@ -1253,8 +1325,8 @@ std::optional<std::string> Emitter::emit_mem(BB& bb, std::string_view name, cons
         return bb.assign(name, "call i32 @_setjmp(i8* {})", v_jb);
     } else if (auto expose = Axm::isa<clos::expose>(def)) {
         // TODO(clos): workaround for llvm/llvm-project#57110, see "Workaround: `clos.expose`" in clos/AGENTS.md.
-        auto [m, ptr] = expose->args<2>();
-        emit_unsafe(m);
+        auto ptr = expose->arg();
+        emit_unsafe(mem::op_mem(expose));
         auto v_ptr = emit(ptr);
         auto t_ptr = convert(ptr->type());
         std::print(bb.body().emplace_back(), "call void asm sideeffect \"\", \"r,~{{memory}}\"({} {})", t_ptr, v_ptr);
@@ -1295,6 +1367,50 @@ std::optional<std::string> Emitter::emit_math(BB& bb, std::string_view name, con
     return bb.assign(name, "tail call {} @{}({} {})", t, f, t, a);
 }
 
+std::string Emitter::emit_gather_scatter(BB& bb, std::string_view name, const vecp::PMZip& z) {
+    emit_unsafe(z.mem);
+    auto& w     = z.f->world();
+    auto n      = u64(*z.n);
+    auto ptr    = z.vecs[0]->type()->as<Arr>()->elem();
+    auto [T, a] = Axm::as<mem::Ptr>(ptr)->args<2>();
+    auto lanes  = vecp::contiguous(z.vecs[0], n);
+    auto dense  = !lanes.empty();
+    auto t_ptr  = convert(ptr);
+    auto t_ps   = dense ? t_ptr : std::format("<{} x {}>", n, t_ptr);
+    std::string ps;
+    if (dense) {
+        // Not `inbounds`, since an inactive first lane may lie outside of the array.
+        auto [base, index] = Axm::as<mem::lea>(lanes[0])->args<2>();
+        auto t_arr         = convert(mem::pointee(base), false);
+        auto v_base        = emit(base);
+        auto gep_i         = emit_gep_index(bb, std::format("{}.ps", name), index);
+        ps = bb.assign(std::format("{}.ps", name), "getelementptr {}, {} {}, i64 0, {}", t_arr, convert(base->type()),
+                       v_base, gep_i);
+    } else {
+        ps = relane(bb.body(), std::format("{}.ps", name), n, t_ptr, convert(z.vecs[0]->type()), emit(z.vecs[0]), t_ps);
+    }
+    auto t_pred = std::format("<{} x i1>", n);
+    auto pred   = emit(z.pred);
+    if (!vectorize(z.pred->type()))
+        pred = relane(bb.body(), std::format("{}.pred", name), n, "i1", convert(z.pred->type()), pred, t_pred);
+    auto t          = convert(w.arr(n, T));
+    auto align      = Lit::expect(w.call(core::trait::align, T), "a statically-aligned element");
+    auto elem       = elem_suffix(T);
+    auto space      = Lit::expect(a, "an address space");
+    auto suffix     = dense ? std::format("v{}{}.p{}", n, elem, space) : std::format("v{}{}.v{}p{}", n, elem, n, space);
+    auto [get, put] = dense ? std::pair("load", "store") : std::pair("gather", "scatter");
+    if (z.vecs.size() == 1) {
+        declare("{} @llvm.masked.{}.{}({}, i32, {}, {})", t, get, suffix, t_ps, t_pred, t);
+        return bb.assign(name, "call {} @llvm.masked.{}.{}({} {}, i32 {}, {} {}, {} undef)", t, get, suffix, t_ps, ps,
+                         align, t_pred, pred, t);
+    }
+    declare("void @llvm.masked.{}.{}({}, {}, i32, {})", put, suffix, t, t_ps, t_pred);
+    auto vals = emit(z.vecs[1]);
+    std::print(bb.body().emplace_back(), "call void @llvm.masked.{}.{}({} {}, {} {}, i32 {}, {} {})", put, suffix, t,
+               vals, t_ps, ps, align, t_pred, pred);
+    return {};
+}
+
 std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, const Def* def) {
     // `ll.vec` annotates a loop's exit condition; as a value it is the identity — the
     // metadata it requests is attached at the branches into the loop's header.
@@ -1302,11 +1418,18 @@ std::optional<std::string> Emitter::emit_vec(BB& bb, std::string_view name, cons
         return emit(v->arg());
     } else if (auto nv = Axm::isa<ll::novec>(def)) {
         return emit(nv->arg());
-    } else if (auto zip = Axm::isa<vecp::mzip>(def)) {
+    } else if (auto zip = Axm::isa<vecp::pzip>(def)) {
         // The lanes outside the mask are undefined, so they compute anyway.
         auto f = vecp::fn(zip);
         if (!is_elementwise(f)) f->blame(MIM_LL_BE "unhandled `vec.zip` operation").bail();
         return emit_elementwise(bb, name, f, zip->arg(), vecp::num_vecs(zip), def->type());
+    } else if (auto zip = Axm::isa<vecp::pmzip>(def)) {
+        auto z   = vecp::PMZip(zip);
+        auto div = Axm::isa<core::div, 2>(z.f);
+        if (is_gather_scatter(z)) return emit_gather_scatter(bb, name, z);
+        if (!div) z.f->blame(MIM_LL_BE "unhandled `vec.pmzip` operation").bail();
+        emit_unsafe(z.mem);
+        return emit_div(bb, name, div.id(), z.vecs[0], z.vecs[1]);
     } else if (auto sel = Axm::isa<vecp::select>(def)) {
         auto [c, x, y] = sel->args<3>();
         auto t         = convert(def->type());
@@ -1366,6 +1489,10 @@ extern "C" {
 MIM_EXPORT void mim_ll_convert(Emitter& e, const Def* type, bool simd, std::string& res) {
     res = e.convert_impl(type, simd);
 }
+MIM_EXPORT void mim_ll_legalize(World& world, bool simd) {
+    BranchLanes(world, simd).run();
+    Legalize(world, simd).run();
+}
 MIM_EXPORT void mim_ll_finalize(Emitter& e) { e.finalize_impl(); }
 MIM_EXPORT void mim_ll_emit_epilogue(Emitter& e, Lam* lam) { e.emit_epilogue_impl(lam); }
 MIM_EXPORT void mim_ll_emit_bb(Emitter& e, BB& bb, const Def* def, std::string& res) { res = e.emit_bb_impl(bb, def); }
@@ -1378,6 +1505,7 @@ using namespace mim;
 static void reg_phases(Flags2Phases& phases) {
     Phase::hook<plug::ll::abi, plug::ll::phase::Abi>(phases);
     Phase::hook<plug::ll::emit, plug::ll::Emit>(phases);
+    Phase::hook<plug::ll::branch_lanes, plug::ll::BranchLanes>(phases);
     Phase::hook<plug::ll::drop_hints, plug::ll::DropHints>(phases);
 }
 
@@ -1392,10 +1520,8 @@ static constexpr PluginArg known_args[] = {
 // MIM_PLUGIN_SYM stringifies its argument, so these names must stay unqualified.
 using namespace mim::plug::ll;
 static const PluginSym known_syms[] = {
-    MIM_PLUGIN_SYM(mim_ll_convert),
-    MIM_PLUGIN_SYM(mim_ll_finalize),
-    MIM_PLUGIN_SYM(mim_ll_emit_epilogue),
-    MIM_PLUGIN_SYM(mim_ll_emit_bb),
+    MIM_PLUGIN_SYM(mim_ll_convert),       MIM_PLUGIN_SYM(mim_ll_legalize), MIM_PLUGIN_SYM(mim_ll_finalize),
+    MIM_PLUGIN_SYM(mim_ll_emit_epilogue), MIM_PLUGIN_SYM(mim_ll_emit_bb),
 };
 
 MIM_PLUGIN_ENTRY(ll) {

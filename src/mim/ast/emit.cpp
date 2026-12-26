@@ -6,6 +6,7 @@
 #include "mim/ast/ast.h"
 
 #include "family.h"
+#include "implicits.h"
 
 using namespace std::literals;
 
@@ -23,17 +24,12 @@ public:
     Driver& driver() { return world().driver(); }
     fe::Error& error() { return driver().error(); }
 
-    /// @p name is *this* registration's own (unqualified) Dbg::sym; AnnexInfo::qualified turns it into the
-    /// full `plugin.tag[.sub]` name. We must take it from the declaration rather than from Def::sym, since
-    /// hash-consing can make several annexes share a single Def (e.g. `mod foo anx let bar = 23; anx let baz = 23;
-    /// end`).
-    void attach(AnnexInfo* annex, sub_t sub, Sym name, const Def* def) {
-        if (annex)
-            world().annexes().attach(annex->plugin_id(), annex->id.tag, sub, annex->qualified(driver(), name), def);
-    }
-
-    void attach_alias(AnnexInfo* annex, sub_t sub, Sym name) {
-        world().annexes().attach_alias(annex->plugin_id(), annex->id.tag, sub, annex->qualified(driver(), name));
+    /// Registers @p def as the annex that @p decl declares, if any.
+    /// We must take the name from the declaration rather than from Def::sym, since hash-consing can make several
+    /// annexes share a single Def (e.g. `mod foo anx let bar = 23; anx let baz = 23; end`).
+    void attach(const Decl* decl, const Def* def) {
+        if (auto [annex, sub] = decl->annex_sub(); annex)
+            world().annexes().attach(annex->base() + sub, annex->qualified(driver(), decl->dbg().sym()), def);
     }
 
     /// @name Names
@@ -54,7 +50,7 @@ public:
     }
 
     /// A declared @p variant prints under its name; an anonymous one spells out its cases, named as source does.
-    /// Streams lazily so that it still renders under the PlainNames guard Error::msg formats within.
+    /// Streams lazily, as only Diag::render knows how to name a Def.
     auto variant_str(const Def* variant) {
         auto names = fe::Vector<std::string>();
         for (auto i : std::views::iota(size_t(0), variant->num_ops())) {
@@ -75,26 +71,21 @@ public:
     }
 
     std::optional<size_t> find_name(const Def* def, Dbg dbg) {
-        if (auto i = def2sym2idx_.find(def); i != def2sym2idx_.end()) {
-            if (auto j = i->second.find(dbg.sym()); j != i->second.end()) {
-                if (j->second == Ambiguous) {
-                    if (def->isa<Variant>())
-                        error()
-                            .e(dbg.loc(), "constructor `{}` is ambiguous in variant `{}`", dbg, variant_str(def))
-                            .n("variants of the same shape name it at different positions")
-                            .n("select the case by index instead, as in `T#0`")
-                            .bail();
-                    error()
-                        .e(dbg.loc(), "field `{}` is ambiguous in `{}`", dbg, def)
-                        .n("sigmas of the same shape name it at different positions")
-                        .n("select the field by index instead, as in `t#0_2`")
-                        .bail();
-                }
-                return j->second;
-            }
-        }
-
-        return {};
+        auto sym2idx = fe::lookup(def2sym2idx_, def);
+        auto i       = sym2idx ? fe::lookup(*sym2idx, dbg.sym()) : nullptr;
+        if (!i) return {};
+        if (*i != Ambiguous) return *i;
+        if (def->isa<Variant>())
+            error()
+                .e(dbg.loc(), "constructor `{}` is ambiguous in variant `{}`", dbg, variant_str(def))
+                .n("variants of the same shape name it at different positions")
+                .n("select the case by index instead, as in `T#0`")
+                .bail();
+        error()
+            .e(dbg.loc(), "field `{}` is ambiguous in `{}`", dbg, def)
+            .n("sigmas of the same shape name it at different positions")
+            .n("select the field by index instead, as in `t#0_2`")
+            .bail();
     }
 
     void add_ctors(const Def* variant, const VariantExpr* expr) {
@@ -138,8 +129,8 @@ public:
     ///@{
     void push_mod(const ModDecl* mod) { mods_.emplace_back(mod); }
     void pop_mod() { mods_.pop_back(); }
-    fe::Vector<const ModDecl*> reset_mods() { return std::exchange(mods_, {}); }
-    void restore_mods(fe::Vector<const ModDecl*> mods) { mods_ = std::move(mods); }
+    /// An imported file is emitted from within its importer's mods, but it is not nested in them.
+    [[nodiscard]] auto enter_file(const File* file) { return fe::Restore(mods_, fe::Vector<const ModDecl*>{file}); }
 
     struct NomInfo {
         const Nom* decl;
@@ -157,6 +148,29 @@ public:
     }
 
     bool within(const ModDecl* mod) const { return std::ranges::find(mods_, mod) != mods_.end(); }
+    ///@}
+
+    /// @name Implicits
+    ///@{
+    void add_implicits(const Def* head, const AxmDecl* axm) { head2implicits_.emplace(head, axm); }
+    void add_implicits(const Def* head, const LamDecl* lam) {
+        if (std::ranges::any_of(lam->doms(), [](const auto& dom) { return dom->is_implicit(); }))
+            head2implicits_.emplace(head, lam);
+    }
+
+    /// How to find the implicit arguments of @p head without any Hole, or `nullptr`.
+    const Implicits* isa_implicits(const Def* head) {
+        if (driver().flags().no_fast_infer) return nullptr;
+        auto i = head2implicits_.find(head);
+        if (i == head2implicits_.end()) return nullptr;
+        auto& res = decl2implicits_[i->second];
+        if (res) return res.get();
+        if (auto lam = i->second->isa<LamDecl>())
+            res = std::make_unique<Implicits>(lam);
+        else
+            res = std::make_unique<Implicits>(i->second->as<AxmDecl>(), /*bootstrap=*/false);
+        return res.get();
+    }
     ///@}
 
 private:
@@ -193,6 +207,8 @@ private:
     fe::Vector<const ModDecl*> mods_;
     ankerl::unordered_dense::map<flags_t, NomInfo> key2nom_;
     DefSet adopted_;
+    DefMap<const Decl*> head2implicits_;
+    ankerl::unordered_dense::map<const Decl*, std::unique_ptr<Implicits>> decl2implicits_;
 };
 
 /*
@@ -208,14 +224,11 @@ void File::emit(Emitter& e) const {
     if (emitted_) return;
     emitted_ = true;
 
-    // An imported file is emitted from within its importer's mods, but it is not nested in them.
-    auto mods = e.reset_mods();
-    e.push_mod(this);
-    auto _ = e.world().push(loc());
+    auto mods = e.enter_file(this);
+    auto _    = e.world().push(loc());
     for (auto import : implicit_imports())
         import->emit(e);
     emit_decls(e);
-    e.restore_mods(std::move(mods));
 }
 
 void UseDecl::emit(Emitter& e) const {
@@ -324,12 +337,6 @@ const Def* TuplePtrn::emit_body(Emitter& e, const Def* decl) const {
     // A 1-Sigma collapses to its field's type, which must not inherit the name.
     if (imm && n > 1) e.add_names(imm, sym2idx);
     return imm ? imm : sigma;
-}
-
-const Def* TuplePtrn::emit_decl(Emitter& e, const Def* type) const {
-    auto _ = e.world().push(loc());
-    type   = type ? type : e.world().type_infer_level();
-    return e.world().mut_sigma(type, num_ptrns());
 }
 
 /*
@@ -489,12 +496,13 @@ const Def* DeclExpr::emit_(Emitter& e) const {
 
 const Def* InfixExpr::emit_decl_(Emitter& e, const Def* type) const {
     assert(op().isa(Tag::T_arrow_r));
-    return pi_ = e.world().mut_pi(type, false);
+    return e.world().mut_pi(type, false);
 }
 
-void InfixExpr::emit_body_(Emitter& e, const Def*) const {
-    pi_->set_dom(lhs()->emit(e));
-    pi_->set_codom(rhs()->emit(e)); // TODO try to immutabilize
+void InfixExpr::emit_body_(Emitter& e, const Def* decl) const {
+    auto pi = decl->as_mut<Pi>();
+    pi->set_dom(lhs()->emit(e));
+    pi->set_codom(rhs()->emit(e)); // TODO try to immutabilize
 }
 
 const Def* InfixExpr::emit_index(Emitter& e, const Def* tup) const {
@@ -571,13 +579,8 @@ static const Def* emit_ctor(Emitter& e, const Variant* variant, const Expr* inde
     auto& w = e.world();
     auto i  = std::optional<nat_t>();
 
-    if (auto path = index->isa<PathExpr>(); path && path->path()->dbgs().size() == 1) {
-        i = e.find_ctor(variant, path->dbg());
-        if (!i && !path->decl())
-            e.error()
-                .e(path->dbg().loc(), "variant `{}` has no constructor `{}`", e.variant_str(variant), path->dbg())
-                .bail();
-    }
+    if (auto path = index->isa<PathExpr>(); path && path->path()->dbgs().size() == 1)
+        i = path->decl() ? e.find_ctor(variant, path->dbg()) : e.ctor(variant, path->dbg());
     if (!i) i = Lit::isa(index->emit(e));
     if (!i) e.error().e(index->loc(), "a case of a variant must be selected by name or by literal index").bail();
     if (*i >= variant->num_ops())
@@ -591,6 +594,51 @@ static const Def* emit_ctor(Emitter& e, const Variant* variant, const Expr* inde
     if (payload == w.sigma()) return w.inj(type, *i, w.tuple());
     auto ctor = w.mut_lam(w.pi(payload, type));
     return ctor->set(true, w.inj(type, *i, ctor->var()));
+}
+
+/// Applies @p callee to the @p n arguments that @p emit_arg yields in order together with the Loc of their App.
+/// Reads each implicit argument off the types of the explicit ones if possible, and leaves it to a Hole otherwise.
+static const Def* emit_app(Emitter& e, const Def* callee, size_t n, auto emit_arg) {
+    auto& w  = e.world();
+    auto loc = fe::Vector<Loc>();
+    // All explicit arguments so far; `core.wrap.add mode` has some already.
+    auto args = DefVec();
+    callee    = callee->zonk();
+    for (auto app = callee->isa<App>(); app; app = app->callee()->isa<App>())
+        args.emplace_back(app->arg());
+    std::ranges::reverse(args);
+
+    const auto num = args.size();
+    auto implicits = e.isa_implicits(App::uncurry_callee(callee));
+    auto is_open   = [&](size_t group) { return implicits && group < implicits->num_groups(); };
+    for (size_t group = 0; group != num && implicits; ++group)
+        if (!is_open(group) || implicits->is_implicit(group)) implicits = nullptr;
+
+    auto emit = [&] {
+        auto [l, arg] = emit_arg(loc.size());
+        loc.emplace_back(l);
+        args.emplace_back(arg);
+    };
+
+    for (size_t i = 0, group = num; i != n; ++group) {
+        if (i == loc.size()) emit();
+        const Def* implicit = nullptr;
+        if (is_open(group) && implicits->is_implicit(group)) {
+            if (auto num_args = implicits->num_args(group); num_args != 0 && num_args <= num + n) {
+                // An argument with a Hole must be applied before the next one is emitted, which may need its solution.
+                while (args.size() < num_args && infer::type(args.back()->zonk()))
+                    emit();
+                if (args.size() >= num_args) implicit = implicits->solve(group, args);
+            }
+            auto _ = w.push(loc[i]);
+            callee = w.app(callee, implicit ? implicit : w.mut_hole(callee->zonk()->isa_type<Pi>()->dom()));
+        } else {
+            auto _ = w.push(loc[i]);
+            callee = w.implicit_app(callee, args[num + i]);
+            ++i;
+        }
+    }
+    return callee;
 }
 
 const Def* InfixExpr::emit_(Emitter& e) const {
@@ -659,7 +707,7 @@ const Def* InfixExpr::emit_(Emitter& e) const {
             r = w.implicit_holes(r);
             if (auto nom = r->isa<Nom>()) check_nom_scope(e, loc(), nom);
             return w.inj(r, l);
-        default: return w.implicit_app(c, {l, r}); // MIM_INFIX_SUGAR
+        default: return emit_app(e, c, 1, [&](size_t) { return std::pair(loc(), w.tuple({l, r})); }); // MIM_INFIX_SUGAR
     }
 }
 
@@ -777,9 +825,9 @@ const Def* LamExpr::emit_(Emitter& e) const {
 }
 
 const Def* AppExpr::emit_(Emitter& e) const {
-    auto c = callee()->emit(e);
-    auto a = arg()->emit(e);
-    return e.world().implicit_app(c, a);
+    auto [base, apps] = uncurry();
+    auto c            = base->emit(e);
+    return emit_app(e, c, apps.size(), [&](size_t i) { return std::pair(apps[i]->loc(), apps[i]->arg()->emit(e)); });
 }
 
 const Def* RetExpr::emit_(Emitter& e) const {
@@ -810,7 +858,9 @@ const Def* RetExpr::emit_(Emitter& e) const {
         .bail();
 }
 
-const Def* SigmaExpr::emit_decl_(Emitter& e, const Def* type) const { return ptrn()->emit_decl(e, type); }
+const Def* SigmaExpr::emit_decl_(Emitter& e, const Def* type) const {
+    return e.world().mut_sigma(type, ptrn()->num_ptrns());
+}
 void SigmaExpr::emit_body_(Emitter& e, const Def* decl) const { ptrn()->emit_body(e, decl); }
 const Def* SigmaExpr::emit_(Emitter& e) const { return ptrn()->emit_type(e); }
 
@@ -906,29 +956,22 @@ void AxmDecl::emit(Emitter& e) const {
     }
 
     for (auto name : names()) {
-        auto annex = name->annex_;
+        auto [annex, sub] = name->annex_sub();
         if (!annex) continue; // binding failed
-        auto plugin = annex->plugin_id();
-        auto tag    = annex->id.tag;
-        auto sub    = name->sub_;
-        auto norm   = e.driver().normalizer(plugin, tag, sub);
-        auto sym    = annex->qualified(e.driver(), name->dbg().sym());
-        auto axm    = e.world().axm(norm, n_curry, n_trip, type, plugin, tag, sub)->set(sym);
-        name->def_  = axm;
-        e.world().annexes().attach(plugin, tag, sub, sym, axm);
+        auto flags = annex->base() + sub;
+        auto axm   = e.world().axm(e.driver().normalizer(flags), n_curry, n_trip, type, flags);
+        name->def_ = axm->set(annex->qualified(e.driver(), name->dbg().sym()));
+        e.add_implicits(axm, this);
+        e.attach(name.get(), axm);
         for (auto alias : name->aliases())
-            e.attach_alias(annex, sub, alias.sym());
+            e.world().annexes().attach_alias(flags, annex->qualified(e.driver(), alias.sym()));
     }
 }
 
 void AliasDecl::emit(Emitter& e) const {
     if (!annex_) return; // skip emit if binding failed
-    auto target = path()->decl();
-    def_        = target->def();
-    if (foreign_)
-        e.world().annexes().attach_alias(annex_->plugin_id(), annex_->id.tag, sub_, foreign_);
-    else
-        e.attach_alias(annex_, sub_, dbg().sym());
+    def_ = path()->decl()->def();
+    e.world().annexes().attach_alias(annex_->base() + sub_, qualified_);
 }
 
 void ModDecl::emit_decls(Emitter& e) const {
@@ -967,7 +1010,7 @@ void LetDecl::emit(Emitter& e) const {
     def_   = ptrn()->emit_value(e, v);
     if (auto id = ptrn()->isa<IdPtrn>()) {
         if (is_extern()) emit_external(e, id->dbg().sym(), v);
-        e.attach(id->annex_, id->sub_, id->dbg().sym(), def_);
+        e.attach(id, def_);
     }
 }
 
@@ -1006,7 +1049,7 @@ void RecDecl::emit_body(Emitter& e) const {
     auto _ = e.world().push(loc());
     body()->emit_body(e, def_);
     // TODO immutabilize?
-    e.attach(annex_, sub_, dbg().sym(), def_);
+    e.attach(this, def_);
 }
 
 void RecDecl::emit_sugar(Emitter& e, Lam* lam) const {
@@ -1030,7 +1073,7 @@ void NomDecl::emit_body(Emitter& e) const {
         emitting_ = true;
         emit_nom(e, body()->emit(e));
     }
-    e.attach(annex_, sub_, dbg().sym(), def_);
+    e.attach(this, def_);
 }
 
 const Def* NomDecl::emit_ahead(Emitter& e) const {
@@ -1095,7 +1138,7 @@ void LamDecl::emit_decl(Emitter& e) const {
         }
 
         if (i == 0)
-            def_ = lam->set(dbg().sym());
+            e.add_implicits(def_ = lam->set(dbg().sym()), this);
         else
             dom(i - 1)->lam_->set_body(lam);
     }
@@ -1149,7 +1192,7 @@ void LamDecl::emit_body(Emitter& e) const {
     }
 
     if (is_extern()) externalize(e, loc(), dbg().sym(), doms().front()->lam_);
-    e.attach(annex_, sub_, dbg().sym(), def_);
+    e.attach(this, def_);
 }
 
 } // namespace mim::ast

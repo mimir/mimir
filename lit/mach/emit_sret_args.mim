@@ -1,0 +1,23 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_sret_args_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native %}
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll %S/emit_sret_args_aux.c -o %t.ll.exe
+// RUN: %t.ll.exe
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let Big = «3; I64»;
+
+/// The address takes no argument register on AAPCS64.
+extern fun args_big (m: mem.M 0, a b c d e f g h i: I64): [mem.M 0, Big] =
+    return (m, (a + 2I64 * b + 3I64 * c, d + 2I64 * e + 3I64 * f, g + 2I64 * h + 3I64 * i));
+
+extern fun c_args [mem.M 0, I64, I64, I64, I64, I64, I64, I64, I64, I64]: [mem.M 0, Big];
+extern fun call_args (m: mem.M 0, x: I64): [mem.M 0, I64] =
+    ret (m, g) = c_args $ (m, x, x + 1I64, x + 2I64, x + 3I64, x + 4I64, x + 5I64, x + 6I64, x + 7I64, x + 8I64);
+    let (g0, g1, g2) = g;
+    return (m, g0 + 10I64 * g1 + 100I64 * g2);

@@ -216,11 +216,7 @@ void Reassoc::start() {
     if (auto n = Lit::isa<u64>(old_world().call<tensor::vec_width>(old_world().lit_nat(Default_vec)))) vec_ = *n;
     log().d("charge the vector loop in units of {} lanes", vec_);
 
-    // flatten() may only pull a product apart where doing so cannot leave it materialized for another
-    // consumer as well.
-    consumers_ = count_consumers(old_world(),
-                                 [](const Def* d) { return Axm::isa<tensor::product_2d>(d) || isa_transpose_2d(d); });
-
+    uses_ = UseMap(old_world());
     RWPhase::start();
 }
 
@@ -243,8 +239,8 @@ void Reassoc::flatten(const Def* def,
                       Leaves& mats,
                       DefVec& dims,
                       Splits& orig) {
-    auto i = consumers_.find(def);
-    if (i != consumers_.end() && i->second == 1) {
+    // Pulling a product apart must not leave it materialized for another consumer as well.
+    if (uses_.sole_reader(def)) {
         // `(A · B)ᵀ = Bᵀ · Aᵀ`, so a transposed chain flattens reversed with each leaf transposed.
         if (auto in = isa_transpose_2d(def)) return flatten(in, ring, rows, !t, mats, dims, orig);
 

@@ -3,6 +3,7 @@
 #include <ranges>
 
 #include <fe/assert.h>
+#include <fe/worklist.h>
 
 #include "mim/driver.h"
 #include "mim/nest.h"
@@ -101,8 +102,7 @@ std::string fresh_name(Ctx* ctx, const std::string& base) {
     auto name = std::string();
     do
         name = std::format("{}{}{}", base, sep, ++i);
-    while (ctx->taken.contains(name));
-    ctx->taken.emplace(name);
+    while (!ctx->taken.emplace(name).second);
     return name;
 }
 
@@ -110,10 +110,9 @@ std::string pick_name(Ctx* ctx, const Def* def) {
     auto sym  = def->sym();
     auto base = sym && sym != '_' && ast::Lexer::is_id(sym.view()) ? sym.str() : "_"s;
     // A numbered variant of an identifier is an identifier and never a keyword.
-    auto name = base == "_" || def->world().driver().keys().find(sym) || ctx->taken.contains(base)
+    auto name = base == "_" || def->world().driver().keys().find(sym) || !ctx->taken.emplace(base).second
                   ? fresh_name(ctx, base)
                   : base;
-    ctx->taken.emplace(name);
     return ctx->names.emplace(def, name).first->second;
 }
 
@@ -167,19 +166,13 @@ std::string name(Ctx* ctx, const Def* def) {
             if (auto i = fe::lookup(ctx->ret_projs, ex->tuple()); i && Lit::isa(ex->index()) == *i) return "return"s;
         if (ctx->plain) return pick_name(ctx, def);
     }
-    if (auto sym = def->sym(); sym && sym != '_' && PlainNames::claim(def->world().driver(), sym, def->gid()))
-        return sym.str();
+    if (auto sym = def->sym(); sym && sym != '_' && def->world().driver().claim_name(sym, def->gid())) return sym.str();
     return def->unique_name();
 }
 
 std::string id(Ctx* ctx, const Def* def) {
     if (def->is_external() || (!def->is_set() && def->isa<Lam>())) return def->sym().str();
     return name(ctx, def);
-}
-
-std::string_view external(const Def* def) {
-    if (def->is_external()) return "extern "sv;
-    return ""sv;
 }
 
 using Dump = Def::Dump;
@@ -258,7 +251,6 @@ public:
     const Def* def() const { return def_; }
     const Def* operator->() const { return def_; }
     const Def* operator*() const { return def_; }
-    explicit operator bool() const { return def_ != nullptr; }
     ///@}
 
 private:
@@ -491,17 +483,13 @@ void curry(std::ostream& os,
 
 /// Is @p lam sugar for a `fun`?
 /// That sugar folds the domain into `[<params>, Cn <ret>]`, so a *flat* domain with a trailing Cn stays a `con`.
-bool isa_fun(const Lam* lam) {
+/// A `fun` binds only its parameters, so a Var used as a whole needs the `con` spelling.
+bool isa_fun(Ctx* ctx, const Lam* lam) {
+    if (auto var = lam->has_var(); ctx && var && ctx->whole_vars.contains(var)) return false;
     auto pi = lam->type();
     if (Lam::isa_returning(lam) && num_binders(pi->dom()) == 2)
         if (auto ret = pi->dom(2, 1)) return Pi::isa_basicblock(ret) != nullptr; // a frozen World yields no projection
     return false;
-}
-
-/// A `fun` binds only its parameters, so a Var used as a whole needs the `con` spelling.
-bool isa_fun(Ctx* ctx, const Lam* lam) {
-    auto var = lam->has_var();
-    return isa_fun(lam) && !(ctx && var && ctx->whole_vars.contains(var));
 }
 
 /// A Lam's parameter list, plus its filter where that is not the default for its position.
@@ -1024,15 +1012,21 @@ private:
     void dump_muts(fe::View<Def*> muts, const Def* tail = nullptr) {
         if (muts.empty() && !tail) return;
         auto todo = fe::Vector<Def*>();
-        for (auto mut : muts)
+        for (auto mut : muts) {
+            note_tail(mut, nullptr);
             post_order(mut, todo);
+        }
         for (auto [lam, match] : arm_of_)
             if (match && is_spellable(lam)) ctx_.arms.emplace(lam);
+        for (auto [def, outer] : tail_of_)
+            if (auto lam = def->as_mut<Lam>(); outer && lam->is_closed() && lam->is_set() && !lam->is_external()
+                                               && is_spellable(outer) && !ctx_.arms.contains(outer))
+                folded_.emplace(lam);
 
         // Nest::Node::topo_ breaks ties by gid, which a re-read dump need not reproduce.
         auto roots = fe::Vector<Def*>();
         for (auto mut : todo) {
-            if (!mut->is_closed() || ctx_.arms.contains(mut)) continue;
+            if (!mut->is_closed() || ctx_.arms.contains(mut) || folded_.contains(mut)) continue;
             if (is_imported(mut))
                 done_.emplace(mut);
             else
@@ -1062,8 +1056,10 @@ private:
 
         auto muts = fe::Vector<Def*>();
         auto seen = DefSet();
+        auto lam  = mut->isa_mut<Lam>();
         printed_deps(mut, [&](const Def* op) {
             note_use(op, nullptr);
+            note_tail(op, lam && op == lam->body() ? lam : nullptr);
             local_muts(op, seen, muts);
         });
         for (auto local_mut : muts)
@@ -1080,6 +1076,7 @@ private:
             // An arm twice in the same `match` cannot be spelled out at both places.
             auto arm = match && std::ranges::count(match->arms(), op) == 1;
             note_use(op, arm ? match : nullptr);
+            note_tail(op, nullptr);
             local_muts(op, seen, muts);
         });
     }
@@ -1088,6 +1085,23 @@ private:
     void note_use(const Def* op, const Match* match) {
         if (!op || !op->isa_mut<Lam>()) return;
         if (auto [i, ins] = arm_of_.emplace(op, match); !ins && !match) i->second = nullptr;
+    }
+
+    /// Records that @p op is the body of @p outer or, if `nullptr`, used otherwise.
+    void note_tail(const Def* op, Lam* outer) {
+        if (!op || !op->isa_mut<Lam>()) return;
+        if (auto [i, ins] = tail_of_.emplace(op, outer); !ins) i->second = nullptr;
+    }
+
+    /// The curry_chain() up to a closed Lam that is used elsewhere, too, and hence needs a declaration.
+    fe::Vector<Lam*> chain_of(Lam* lam) const {
+        auto chain = curry_chain(lam);
+        for (size_t i = 1; i != chain.size(); ++i)
+            if (chain[i]->is_closed() && !folded_.contains(chain[i])) {
+                chain.resize(i);
+                break;
+            }
+        return chain;
     }
 
     /// The Def%s the dump prints @p def with: a type nobody prints must not drag in a `let` that nothing refers to.
@@ -1177,19 +1191,19 @@ private:
 
         auto group = fe::Vector<Def*>();
         for (auto member : node->scc())
-            if (auto m = member->mut(); m == mut || !done_.contains(m)) group.emplace_back(m);
+            if (auto m = member->mut(); m == mut || !(done_.contains(m) || folded_.contains(m))) group.emplace_back(m);
         if (group.size() < 2 || !std::ranges::all_of(group, [this](Def* m) { return groupable(m); })) return {mut};
         return group;
     }
 
     bool groupable(Def* mut) const {
         if (!isa_decl(mut) || ctx_.arms.contains(mut) || !mut->is_set()) return false;
-        if (auto lam = mut->isa_mut<Lam>()) return curry_chain(lam).back()->is_set();
+        if (auto lam = mut->isa_mut<Lam>()) return chain_of(lam).back()->is_set();
         return true;
     }
 
     void schedule_body(Def* mut) {
-        auto chain = mut->isa_mut<Lam>() ? curry_chain(mut->as_mut<Lam>()) : fe::Vector<Lam*>();
+        auto chain = mut->isa_mut<Lam>() ? chain_of(mut->as_mut<Lam>()) : fe::Vector<Lam*>();
 
         if (chain.empty()) {
             for (auto op : mut->deps())
@@ -1347,18 +1361,14 @@ private:
             return std::ranges::any_of(nom->local_muts(), [&](Def* mut) { return scc.contains(nest[mut]); });
         };
         auto res  = DefSet();
-        auto todo = DefVec();
-        auto seen = DefSet();
+        auto todo = fe::DFSWorklist<DefSet>();
         for (auto node : scc)
-            for (auto dep : node->mut()->deps())
-                if (dep && seen.emplace(dep).second) todo.emplace_back(dep);
+            todo.push(node->mut()->deps());
         while (!todo.empty()) {
-            auto def = todo.back();
-            todo.pop_back();
+            auto def = todo.pop();
             if (def->isa_mut()) continue;
             if (def->isa<Nom>() && reaches_scc(def)) res.emplace(def);
-            for (auto dep : def->deps())
-                if (dep && seen.emplace(dep).second) todo.emplace_back(dep);
+            todo.push(def->deps());
         }
         return res;
     }
@@ -1405,7 +1415,7 @@ private:
     }
 
     void emit_lam(Lam* lam) {
-        auto chain = curry_chain(lam);
+        auto chain = chain_of(lam);
         auto last  = chain.back();
         auto fun   = isa_fun(&ctx_, last) && !shadows_ret(last);
         auto con   = Lam::isa_cn(last) && !fun;
@@ -1443,7 +1453,8 @@ private:
             return std::println(os_, ";");
         }
 
-        std::print(os_, "{}{}{} {}", ctx_.tab, external(lam), fun ? "fun" : con ? "con" : "lam", id(&ctx_, lam));
+        auto kw = fun ? "fun" : con ? "con" : "lam";
+        std::print(os_, "{}{}{} {}", ctx_.tab, lam->is_external() ? "extern " : "", kw, id(&ctx_, lam));
         {
             auto _ = fe::Restore(ctx_.in_header, true);
             doms(chain, fun, con);
@@ -1520,6 +1531,8 @@ private:
     /// A `match` a Lam is an arm of, or `nullptr` if it is used otherwise and hence needs a declaration.
     /// Re-reading spells out an arm per `match` anyway, so one shared by several is spelled out in each.
     DefMap<const Match*> arm_of_;
+    DefMap<Lam*> tail_of_; ///< The Lam a Lam is the body of, or `nullptr` if it is used otherwise.
+    DefSet folded_;        ///< The closed Lam%s that only print as part of their curry_chain().
 };
 
 } // namespace
@@ -1567,7 +1580,7 @@ void World::dump(std::ostream& os) {
     auto old_gid  = curr_gid();
     auto srcs     = Srcs();
     auto reserved = fe::Vector<std::string>{"return"};
-    for (const auto& import : driver().imports()) {
+    for (const auto& import : driver().imports().entries()) {
         srcs.emplace(import.src);
         auto kw     = import.tag == ast::Tok::Tag::K_plugin ? "plugin" : "import";
         auto module = import.src->path().stem().string();
@@ -1605,11 +1618,11 @@ void World::dump(std::ostream& os) {
 
     // Only a loaded plugin registers its annexes, so find them by what the externals reach.
     auto annexes = fe::Vector<DumpAnnex>();
-    auto todo    = DefVec(externals().muts().begin(), externals().muts().end());
-    auto seen    = DefSet(todo.begin(), todo.end());
+    auto seen    = DefSet();
+    auto todo    = fe::DFSWorklist<DefSet&>(seen);
+    todo.push(externals().muts());
     while (!todo.empty()) {
-        auto def = todo.back();
-        todo.pop_back();
+        auto def = todo.pop();
         if ((def->isa<Axm>() || is_anx_nom(def)) && def->sym().view().starts_with(self)) {
             auto sym  = def->sym(); // a short Sym is stored inline, so its view must not outlive it
             auto name = sym.view().substr(self.size());
@@ -1622,8 +1635,7 @@ void World::dump(std::ostream& os) {
             if (auto generic = fe::lookup(generics, nom->key()))
                 if (auto args = Instantiation(generic->second).args(nom))
                     insts.emplace(nom, std::pair{generic->first, std::move(*args)});
-        for (auto dep : def->deps())
-            if (dep && seen.emplace(dep).second) todo.emplace_back(dep);
+        todo.push(def->deps());
     }
     std::ranges::sort(annexes, {}, [](const auto& a) { return a.def->flags(); });
 

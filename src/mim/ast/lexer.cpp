@@ -2,7 +2,7 @@
 
 #include <charconv>
 
-#include <limits>
+#include <algorithm>
 
 #include "mim/def.h" // Idx::bitwidth2size is all the IR a lexer needs
 
@@ -16,23 +16,15 @@ namespace {
 /// As World::lit_idx_mod but at token level; `Idx 0` has no values, which World::lit reports.
 Tok idx_tok(Loc loc, u128 mod, u128 val) { return {loc, mod, mod == 0 ? val : val % mod}; }
 
+/// What follows the `\` of an escape sequence and the character it stands for.
+constexpr std::pair<char, char> Escapes[]
+    = {{'\'', '\''}, {'\\', '\\'}, {'"', '"'},  {'0', '\0'}, {'a', '\a'}, {'b', '\b'},
+       {'f', '\f'},  {'n', '\n'},  {'r', '\r'}, {'t', '\t'}, {'v', '\v'}};
+
 std::optional<char> unescape(char32_t c) {
-    // clang-format off
-    switch (c) {
-        case '\'': return '\'';
-        case '\\': return '\\';
-        case  '"': return '"';
-        case  '0': return '\0';
-        case  'a': return '\a';
-        case  'b': return '\b';
-        case  'f': return '\f';
-        case  'n': return '\n';
-        case  'r': return '\r';
-        case  't': return '\t';
-        case  'v': return '\v';
-        default:   return {};
-    }
-    // clang-format on
+    for (auto [esc, res] : Escapes)
+        if (c == char32_t(esc)) return res;
+    return {};
 }
 
 bool is_id_head(char32_t c) { return c == '_' || utf8::isalpha(c); }
@@ -227,7 +219,7 @@ Tok Lexer::lex() {
                 continue;
             }
             if (accept('/')) {
-                accept_while([](char32_t c) { return c != '\n'; });
+                accept_while_none_of(u8'\n');
                 continue;
             }
 
@@ -249,21 +241,12 @@ bool Lexer::lex_id() {
 std::string Lexer::escape(std::string_view str) {
     std::string res;
     for (auto c : str) {
-        // clang-format off
-        switch (c) {
-            case '\\': res += "\\\\"; break;
-            case '\"': res += "\\\""; break;
-            case '\0': res += "\\0";  break;
-            case '\a': res += "\\a";  break;
-            case '\b': res += "\\b";  break;
-            case '\f': res += "\\f";  break;
-            case '\n': res += "\\n";  break;
-            case '\r': res += "\\r";  break;
-            case '\t': res += "\\t";  break;
-            case '\v': res += "\\v";  break;
-            default:   res += c;
-        }
-        // clang-format on
+        auto i = std::ranges::find(Escapes, c, &std::pair<char, char>::second);
+        // A string literal needs no `\'`.
+        if (i != std::end(Escapes) && c != '\'')
+            res += {'\\', i->first};
+        else
+            res += c;
     }
     return res;
 }
@@ -442,15 +425,11 @@ std::string Lexer::unquote(std::string_view body, uint32_t begin) {
 }
 
 void Lexer::eat_comments() {
-    while (true) {
-        accept_while([](char32_t c) { return c != '*'; });
-        if (accept(utf8::EoF)) {
-            error().e(loc_, "unterminated multi-line comment");
-            return;
-        }
-        next();
-        if (accept('/')) break;
-    }
+    accept_until("*/");
+    if (accept(utf8::EoF))
+        error().e(loc_, "unterminated multi-line comment");
+    else
+        next(), next();
 }
 
 void Lexer::emit_md(bool start_of_file) {
@@ -466,7 +445,7 @@ void Lexer::emit_md(bool start_of_file) {
         accept(' ');
         md_skip();
 
-        accept_while([](char32_t c) { return c != '\n'; });
+        accept_while_none_of(u8'\n');
         accept('\n');
         md_flush();
     } while (start_md());

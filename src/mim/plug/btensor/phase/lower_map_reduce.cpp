@@ -46,18 +46,19 @@ const Def* LowerMapReduce::rewrite_imm_App(const App* app) {
 }
 
 const Def* LowerMapReduce::lower_buffer_lit(const App* app) {
-    // `buffer.lit (r, s, T) (mem, val)` fills every elem with `val`. Emit a fill loop (via the same
+    // `buffer.lit (r, s, T) mem val` fills every elem with `val`. Emit a fill loop (via the same
     // pointwise scaffold as pad/concat) so the store never materializes as one giant literal array. A
     // non-literal rank has no static loop nest, so leave it for `buffer.lower_ptr`'s monolithic fallback.
-    auto [r, s, T] = app->callee()->as<App>()->args<3>();
+    auto [r, s, T] = app->decurry()->decurry()->args<3>();
     auto s_out     = rewrite(s);
     auto rn        = Lit::isa<u64>(rewrite(r));
     if (!rn) return RWPhase::rewrite_imm_App(app);
 
-    auto [mem, val]      = rewrite(app->arg())->projs<2>();
+    auto mem             = rewrite(app->decurry()->arg());
+    auto val             = rewrite(app->arg());
     auto result_ty       = rewrite(app->type()); // [mem.M 0, buffer.Buf (r, s, T)]
     auto [obr, obs, obT] = Axm::isa<buffer::Buf>(result_ty->proj(2, 1))->args<3>();
-    auto [a_mem, buf]    = buffer::op_alloc(obr, obs, obT, mem)->projs<2>();
+    auto [a_mem, buf]    = new_world().call<buffer::alloc>(Defs{obr, obs, obT}, mem)->projs<2>();
     // `compute` ignores the loop counters and writes the (loop-invariant) scalar `ins` everywhere.
     return build_pointwise(
         result_ty, a_mem, buf, val, s_out, *rn, "constant_fill",
@@ -66,7 +67,7 @@ const Def* LowerMapReduce::lower_buffer_lit(const App* app) {
 
 const Def* LowerMapReduce::lower_map_reduce_post(const App* app) {
     auto& w    = new_world();
-    auto mr    = MapRedPost::of(rewrite(app->callee())->as<App>());
+    auto mr    = MapRedPost::of(rewrite(app->decurry()->callee())->as<App>());
     auto ranks = mr.ranks();
     if (!ranks) {
         log().w("rank counts (nis/nps/Ro/Rn) of {} are not known at lowering time", app);
@@ -81,7 +82,8 @@ const Def* LowerMapReduce::lower_map_reduce_post(const App* app) {
     impl      = w.app(impl, {mr.comb, mr.init, mr.post});
     impl      = w.app(impl, mr.map_out);
 
-    auto [mem, dst, inputs, post_inputs]                 = rewrite(app->arg())->projs<4>();
+    auto mem                                             = rewrite(app->decurry()->arg());
+    auto [dst, inputs, post_inputs]                      = rewrite(app->arg())->projs<3>();
     auto [read_inputs_ty, read_post_ty, write_output_ty] = impl->type()->as<Pi>()->dom()->projs<3>();
 
     // A `buffer.Buf` has its literal size-1 axes folded away, so the indices fold alike.
@@ -119,11 +121,12 @@ const Def* LowerMapReduce::lower_map_reduce_post(const App* app) {
 }
 
 const Def* LowerMapReduce::lower_broadcast(const App* app) {
-    auto& w                   = new_world();
-    auto callee               = app->callee()->as<App>(); // (broadcast {impl}) (s_in, s_out)
-    auto [s_in, s_out]        = rewrite(callee->arg())->projs<2>();
-    auto [op_mem, dst, input] = rewrite(app->arg())->projs<3>();
-    auto result_ty            = rewrite(app->type()); // [mem.M 0, buffer.Buf (ro, so, T)]
+    auto& w            = new_world();
+    auto callee        = app->decurry()->decurry(); // (broadcast {impl}) (s_in, s_out)
+    auto [s_in, s_out] = rewrite(callee->arg())->projs<2>();
+    auto op_mem        = rewrite(app->decurry()->arg());
+    auto [dst, input]  = rewrite(app->arg())->projs<2>();
+    auto result_ty     = rewrite(app->type()); // [mem.M 0, buffer.Buf (ro, so, T)]
 
     auto r_l = Lit::isa<size_t>(s_out->arity());
     if (!r_l) {
@@ -149,13 +152,14 @@ const Def* LowerMapReduce::lower_broadcast(const App* app) {
 
 const Def* LowerMapReduce::lower_pad(const App* app) {
     auto& w = new_world();
-    auto c  = rewrite(app->callee())->as<App>();
+    auto c  = rewrite(app->decurry()->callee())->as<App>();
 
     // callee: pad {T, r} [s_in] [mode, lo, hi] [s_out]. The shapes are the logical ones; buffer reads and
     // writes fold size-1 axes (the `Buf` handles are normalized), while the loops cover all logical dims.
     auto [Tr, s_in, params, s_out] = c->uncurry_args<4>();
     auto [mode, lo, hi]            = params->projs<3>();
-    auto [op_mem, dst, input, val] = rewrite(app->arg())->projs<4>();
+    auto op_mem                    = rewrite(app->decurry()->arg());
+    auto [dst, input, val]         = rewrite(app->arg())->projs<3>();
     auto result_ty                 = rewrite(app->type()); // [mem.M 0, buffer.Buf (r, s_out, T)]
 
     auto r_l    = Lit::isa<u64>(Tr->proj(2, 1));
@@ -183,13 +187,14 @@ const Def* LowerMapReduce::lower_pad(const App* app) {
 }
 
 const Def* LowerMapReduce::lower_concat(const App* app) {
-    auto c = rewrite(app->callee())->as<App>();
+    auto c = rewrite(app->decurry()->callee())->as<App>();
 
     // callee: concat {T, nis, r} [ax] {Sis} [s_out]. The shapes are the logical ones; buffer reads and
     // writes fold size-1 axes (the `Buf` handles are normalized), while the loops cover all logical dims.
     auto [TnisR, ax, Sis, s_out] = c->uncurry_args<4>();
     auto [T, nis, r]             = TnisR->projs<3>();
-    auto [op_mem, dst, op_is]    = rewrite(app->arg())->projs<3>();
+    auto op_mem                  = rewrite(app->decurry()->arg());
+    auto [dst, op_is]            = rewrite(app->arg())->projs<2>();
     auto result_ty               = rewrite(app->type()); // [mem.M 0, buffer.Buf (r, s_out, T)]
 
     auto nis_l = Lit::isa<u64>(nis);
@@ -226,13 +231,14 @@ const Def* LowerMapReduce::lower_concat(const App* app) {
 
 const Def* LowerMapReduce::lower_gather(const App* app) {
     auto& w = new_world();
-    auto c  = rewrite(app->callee())->as<App>();
+    auto c  = rewrite(app->decurry()->callee())->as<App>();
 
-    auto [Tr, shapes, dim]         = c->uncurry_args<3>();
-    auto [T, r]                    = Tr->projs<2>();
-    auto [s_src, s_idx]            = shapes->projs<2>();
-    auto [op_mem, dst, input, idx] = rewrite(app->arg())->projs<4>();
-    auto result_ty                 = rewrite(app->type());
+    auto [Tr, shapes, dim] = c->uncurry_args<3>();
+    auto [T, r]            = Tr->projs<2>();
+    auto [s_src, s_idx]    = shapes->projs<2>();
+    auto op_mem            = rewrite(app->decurry()->arg());
+    auto [dst, input, idx] = rewrite(app->arg())->projs<3>();
+    auto result_ty         = rewrite(app->type());
 
     auto r_l   = Lit::isa<u64>(r);
     auto dim_l = Lit::isa<u64>(dim);
@@ -254,13 +260,14 @@ const Def* LowerMapReduce::lower_gather(const App* app) {
 
 const Def* LowerMapReduce::lower_scatter(const App* app) {
     auto& w = new_world();
-    auto c  = rewrite(app->callee())->as<App>();
+    auto c  = rewrite(app->decurry()->callee())->as<App>();
 
-    auto [Tr, shapes, dim]                     = c->uncurry_args<3>();
-    auto [T, r]                                = Tr->projs<2>();
-    auto [s_src, s_idx, s_updates]             = shapes->projs<3>();
-    auto [op_mem, op_dst, input, idx, updates] = rewrite(app->arg())->projs<5>();
-    auto result_ty                             = rewrite(app->type());
+    auto [Tr, shapes, dim]             = c->uncurry_args<3>();
+    auto [T, r]                        = Tr->projs<2>();
+    auto [s_src, s_idx, s_updates]     = shapes->projs<3>();
+    auto op_mem                        = rewrite(app->decurry()->arg());
+    auto [op_dst, input, idx, updates] = rewrite(app->arg())->projs<4>();
+    auto result_ty                     = rewrite(app->type());
 
     auto r_l   = Lit::isa<u64>(r);
     auto dim_l = Lit::isa<u64>(dim);

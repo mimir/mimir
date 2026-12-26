@@ -1,0 +1,29 @@
+// RUN: %mim %s --no-opt -o - | %FileCheck %s
+// RUN: %mim %s --no-opt -o %t.mim
+// RUN: %mim %t.mim --no-opt -o - | diff %t.mim -
+
+plugin core;
+
+// The inner Lams of these are closed, so they would be declarations of their own.
+extern lam body () (a b: I8): I8 =
+    let x = core.wrap.mul 0 (a, b);
+    core.wrap.mul 0 (x, core.wrap.add 0 (x, a));
+extern lam deep (n: Nat) (b: Bool) (c: I8): I8 = core.wrap.mul 0 (c, core.wrap.add 0 (c, 1I8));
+
+// CHECK-NOT: lam _
+// CHECK: extern lam body () (a: I8, _: I8)
+// CHECK: extern lam deep (_: Nat) (_: Bool) (c: I8): I8 =
+// CHECK-NOT: lam _
+
+// A Lam that two others yield keeps its name.
+lam shared (a b: I8): I8 =
+    let x = core.wrap.mul 0 (a, b);
+    core.wrap.mul 0 (x, core.wrap.add 0 (x, a));
+extern lam one () = shared;
+extern lam two (n: Nat) = shared;
+
+// CHECK: lam shared (
+// CHECK: extern lam one (): «2; I8» → I8 =
+// CHECK-NEXT: shared;
+// CHECK: extern lam two (_: Nat): «2; I8» → I8 =
+// CHECK-NEXT: shared;

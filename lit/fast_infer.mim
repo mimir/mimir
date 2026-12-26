@@ -1,0 +1,28 @@
+// RUN: %mim --no-opt %s -o - | %FileCheck %s
+// RUN: %mim --no-opt --no-fast-infer %s -o - | %FileCheck %s
+
+// The frontend reads implicit arguments off the types of the explicit ones, and `--no-fast-infer` unifies instead; both agree.
+
+plugin core;
+plugin vec;
+
+axm Out: Nat → * → *;
+axm mk: [n: Nat] → [T: *] → Out n T;
+
+nom Box (n: Nat) (T: *) = [size: Idx n, val: T];
+
+lam unbox {n: Nat, T: *} (b: Box n T): Out n T = mk n T;
+lam all   {k: Nat} {ns: «k; Nat», Ts: «k; *»} (bs: «i: k; Box (ns#i) (Ts#i)»): Out k [«k; Nat», «i: k; Ts#i»] = mk k [«k; Nat», «i: k; Ts#i»];
+lam size  {k: Nat} {n: Nat} (is: «k; Idx n»): Out k (Idx n) = mk k (Idx n);
+
+extern lam nominal   (b: Box 3 Bool) = unbox b;
+extern lam lanes     (a: Box 3 Bool, b: Box 4 Nat) = all (a, b);
+// `«1; Idx n»` is `Idx n`
+extern lam single    (i: I8) = size i;
+// `«4; I8»` is `«1, 4; I8»` as well as `«4, 1; I8»`, but only the former fits `f`
+extern lam ambiguous (f: I8 → I8, v: «4; I8») = vec.zip f v;
+
+// CHECK-DAG: vec.pzip @ (1, 4)
+// CHECK-DAG: mk 2 [«2; Nat», [Bool, Nat]];
+// CHECK-DAG: mk 3 Bool;
+// CHECK-DAG: mk 1 I8;

@@ -1,14 +1,10 @@
-#include "mim/plug/arm/emit.h"
-
 #include <print>
 #include <ranges>
 
 #include <mim/plugin.h>
 
 #include <mim/plug/mach/emit.h>
-#include <mim/plug/math/math.h>
 
-#include "mim/plug/arm/insn_table.h"
 #include "mim/plug/arm/target.h"
 
 namespace mim::plug::arm {
@@ -93,25 +89,6 @@ private:
         line("{} w{}, {}", unless ? "cbz" : "cbnz", r, label);
     }
     void call_insn(std::string_view sym) final { line("bl {}", sym); }
-    /// Stores @p src, a value of @p type, at @p off bytes above `sp`.
-    void put(Src src, const Def* type, size_t off) {
-        if (src.imm && mach::num_lanes(type) > 1) {
-            auto words = mach::lit_words(src.imm);
-            for (size_t k = 0; k != words.size(); ++k) {
-                mov_int(Scratch2, words[k]);
-                line("str x{}, {}", Scratch2, at(off + 8 * k));
-            }
-            return;
-        }
-        if (src.imm) return line("str x{}, {}", operand(src.imm, Scratch2), at(off));
-        if (width(type) > 64) return qmem("str", src.reg.num, off);
-        line("str {}{}, {}", wide(src.reg.cls), src.reg.num, at(off));
-    }
-    /// Loads @p dst, a value of @p type, from @p off bytes above `sp`.
-    void get(Reg dst, const Def* type, size_t off) {
-        if (width(type) > 64) return qmem("ldr", dst.num, off);
-        line("ldr {}{}, {}", wide(dst.cls), dst.num, at(off));
-    }
     /// The offset of @p loc above `sp`; above the frame and the frame record are the `In` slots (AAPCS64, not
     /// Apple's).
     size_t off(FrameLoc loc) const {
@@ -122,15 +99,34 @@ private:
         }
         std::unreachable();
     }
-    void store_slot(Src src, const Def* type, FrameLoc loc) final { put(src, type, off(loc)); }
-    void load_slot(Reg dst, const Def* type, FrameLoc loc) final { get(dst, type, off(loc)); }
+    void store_slot(Src src, const Def* type, FrameLoc loc) final {
+        auto o = off(loc);
+        if (src.imm && mach::num_lanes(type) > 1) {
+            for (auto word : mach::lit_words(src.imm)) {
+                mov_int(Scratch2, word);
+                line("str x{}, {}", Scratch2, at(o));
+                o += 8;
+            }
+        } else if (src.imm) {
+            line("str x{}, {}", operand(src.imm, Scratch2), at(o));
+        } else if (width(type) > 64) {
+            qmem("str", src.reg.num, o);
+        } else {
+            line("str {}{}, {}", wide(src.reg.cls), src.reg.num, at(o));
+        }
+    }
+    void load_slot(Reg dst, const Def* type, FrameLoc loc) final {
+        if (width(type) > 64) return qmem("ldr", dst.num, off(loc));
+        line("ldr {}{}, {}", wide(dst.cls), dst.num, at(off(loc)));
+    }
     void copy_word(FrameLoc to, FrameLoc from) final {
         line("ldr x{}, {}", Scratch, at(off(from)));
         line("str x{}, {}", Scratch, at(off(to)));
     }
     void slot_addr(size_t dst, FrameLoc loc) final {
-        if (auto o = off(loc); o < 4096) return line("add x{}, sp, #{}", dst, o);
-        mov_int(dst, off(loc));
+        auto o = off(loc);
+        if (o < 4096) return line("add x{}, sp, #{}", dst, o);
+        mov_int(dst, o);
         line("add x{}, sp, x{}", dst, dst);
     }
     void prologue(std::ostream& os) final;
@@ -156,7 +152,7 @@ size_t Emitter::operand(const Def* def, size_t scratch) {
 void Emitter::mov_imm(Reg dst, const Def* lit) {
     if (dst.cls == Target::Vec && mach::num_lanes(lit->type()) > 1) return vconst(dst.num, lit);
     if (dst.cls == Target::Vec) return fmov_imm(dst.num, lit);
-    mov_int(dst.num, *Lit::isa<u64>(lit));
+    mov_int(dst.num, Lit::as<u64>(lit));
 }
 
 // A `movz` or, if more of its 16-bit chunks are all ones than zero, a `movn`, then a `movk` for each other chunk.
@@ -229,6 +225,12 @@ void Emitter::insn(const Def* res, const Def* f, const Def* x) {
         move(Reg{def_reg(res)}, Reg{use_reg(x)}, 0);
     } else if (id == Annex::Base<mov>) {
         mov_imm(Reg{def_reg(res)}, x);
+    } else if (id == Annex::Base<tst>) {
+        auto [a, b] = x->projs<2>();
+        auto w      = width(a->type());
+        auto ra     = operand(a, Scratch2);
+        if (auto l = Lit::isa<u64>(b); l && fits_mask(b)) return print(opcode(id, "ri", w), {Zr, ra, imm(*l)});
+        print(opcode(id, "rr", w), {Zr, ra, second(a, b)});
     } else if (id == Annex::Base<cmp>) {
         auto [a, b] = x->projs<2>();
         auto w      = width(a->type());
@@ -324,7 +326,7 @@ void Emitter::pfrombits(size_t dst, size_t x, const Def* type) {
 
 void Emitter::fmov_imm(size_t dst, const Def* lit) {
     auto w    = width(lit->type());
-    auto bits = *Lit::isa<u64>(lit);
+    auto bits = Lit::as<u64>(lit);
     if (w != 32 && w != 64) lit->blame("{} backend: `math.F` of {} bits is not supported", backend(), w).bail();
     if (bits == 0) return print(opcode(Annex::Base<fmov>, "rz", w), {dst, Zr});
     if (is_fimm8(bits, w)) {
@@ -446,6 +448,6 @@ void Emitter::leave() {
 
 } // namespace
 
-void Emit::emit(std::ostream& os, Lam* fun, bool global) { Emitter(os, *this, fun).emit(global); }
+void reg_emit(Flags2Phases& phases) { mach::hook<emit, mach::EmitBy<Emitter>>(phases); }
 
 } // namespace mim::plug::arm

@@ -15,8 +15,8 @@ plugin mem;
 
 /// `mem.strlen` is a call of C's `strlen` on both backends.
 extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char», exit: Cn [mem.M 0, I32]) =
-    let (m, s)  = mem.load (m, mem.lea (argv, core.idx 0 (core.idx2nat argc) 1));
-    let (m, n)  = mem.strlen (m, s);
+    let (m, s)  = mem.load m (mem.lea (argv, core.idx 0 (core.idx2nat argc) 1));
+    let (m, n)  = mem.strlen m s;
     exit (m, core.bitcast I32 n);
 
 // OPT: mem.strlen

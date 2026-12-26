@@ -1,8 +1,6 @@
 #include "pbqp/graph.h"
 
-#include <algorithm>
 #include <ostream>
-#include <string_view>
 #include <utility>
 
 namespace pbqp {
@@ -36,19 +34,8 @@ EdgeId Graph::add_edge_costs(NodeId m, NodeId n, MatrixView costs) {
     Matrix sum(edge_matrix(e));
     const MatrixSpan from_m = edges_[e].src == m ? sum.span() : sum.span().transposed();
     from_m += costs;
-    set_edge_costs(e, sum);
+    edges_[e].matrix = intern(sum);
     return e;
-}
-
-void Graph::set_node_costs(NodeId n, fe::View<Cost> costs) {
-    assert((costs.size() == num_options(n)) && "set_node_costs: option count must not change");
-    std::ranges::copy(costs, nodes_[n].costs.begin());
-}
-
-void Graph::set_edge_costs(EdgeId e, MatrixView costs) {
-    assert((costs.rows() == edge_matrix(e).rows() && costs.cols() == edge_matrix(e).cols())
-           && "set_edge_costs: cost matrix has the wrong shape");
-    edges_[e].matrix = intern(costs);
 }
 
 EdgeId Graph::edge(NodeId m, NodeId n) const {
@@ -64,12 +51,8 @@ EdgeId Graph::edge(NodeId m, NodeId n) const {
 Graph::MatrixId Graph::intern(MatrixView matrix) {
     if (!matrix.row_major()) return intern(Matrix(matrix));
     const fe::View<Cost> costs(matrix.data(), matrix.size());
-    const auto bytes  = std::string_view(reinterpret_cast<const char*>(costs.data()), costs.size() * sizeof(Cost));
-    const size_t hash = ankerl::unordered_dense::hash<std::string_view>{}(bytes);
-
-    const Probe probe{costs, hash};
-    auto i = matrices_.find(probe);
-    if (i == matrices_.end()) i = matrices_.emplace(probe).first;
+    auto i = matrices_.find(costs);
+    if (i == matrices_.end()) i = matrices_.emplace(costs.begin(), costs.end()).first;
     return static_cast<MatrixId>(i - matrices_.begin());
 }
 

@@ -7,7 +7,7 @@ namespace mim {
 /// The type of a rewrite Rule that rewrites a term of type Rho::dom into one of type Rho::codom.
 /// Its Var is that term.
 /// @see Rule
-class Rho : public Def, public Setters<Rho> {
+class Rho : public Def {
 protected:
     /// Constructor for an *immutable* Rho.
     Rho(const Def* type, const Def* dom, const Def* codom)
@@ -29,11 +29,10 @@ public:
     /// @name Setters
     /// @see @ref set_ops "Setting Ops"
     ///@{
-    using Setters<Rho>::set;
+    using Setters::set;
     Rho* set(const Def* dom, const Def* codom) { return Def::set({dom, codom})->as<Rho>(); }
     Rho* set_dom(const Def* dom) { return Def::set(0, dom)->as<Rho>(); }
     Rho* set_codom(const Def* codom) { return Def::set(1, codom)->as<Rho>(); }
-    Rho* unset() { return Def::unset()->as<Rho>(); }
     ///@}
 
     /// @name Type Checking
@@ -56,7 +55,7 @@ private:
 /// A rewrite rule `rl (meta): lhs when guard => rhs`; its Var binds the meta variables, which matching determines.
 /// A family of rules abstracts over further parameters by ordinary Lam%s around it.
 /// @see Rho, Fire
-class Rule : public Def, public Setters<Rule> {
+class Rule : public Def {
 private:
     Rule(const Rho* rho, const Def* meta, const Def* lhs, const Def* guard, const Def* rhs)
         : Def(Node, rho, {meta, lhs, guard, rhs}, 0) {}
@@ -88,7 +87,7 @@ public:
     /// Set Rule::meta first, as it is the type of the Var the others may use.
     /// @see @ref set_ops "Setting Ops"
     ///@{
-    using Setters<Rule>::set;
+    using Setters::set;
     Rule* set(const Def* meta, const Def* lhs, const Def* guard, const Def* rhs) {
         return Def::set({meta, lhs, guard, rhs})->as<Rule>();
     }
@@ -96,8 +95,6 @@ public:
     Rule* set_lhs(const Def* lhs) { return Def::set(1, lhs)->as<Rule>(); }
     Rule* set_guard(const Def* guard) { return Def::set(2, guard)->as<Rule>(); }
     Rule* set_rhs(const Def* rhs) { return Def::set(3, rhs)->as<Rule>(); }
-    Rule* set(Defs ops) { return Def::set(ops)->as<Rule>(); }
-    Rule* unset() { return Def::unset()->as<Rule>(); }
     ///@}
 
     /// @name Type Checking
@@ -121,14 +118,12 @@ private:
 /// Applies the Rule Fire::callee to Fire::arg.
 /// It stays as long as the Rule does not match.
 /// @see Rule
-class Fire : public Def, public Setters<Fire> {
+class Fire : public Def {
 private:
     Fire(const Def* type, const Def* callee, const Def* arg)
         : Def(Node, type, {callee, arg}, 0) {}
 
 public:
-    using Setters<Fire>::set;
-
     /// @name callee
     ///@{
     const Def* callee() const { return op(0); }

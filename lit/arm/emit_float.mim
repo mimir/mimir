@@ -36,8 +36,8 @@ extern con conv_narrow (m: mem.M 0, a: I8, b: I16, return: Cn [mem.M 0, I16]) =
 /// A load, a store, and a select of `f64` values.
 extern con mem_select (m: mem.M 0, p: mem.Ptr0 (math.F64), x: math.F64, c: Bool,
                        return: Cn [mem.M 0, math.F64]) =
-    let (m, y) = mem.load (m, p);
-    let m = mem.store (m, p, (x, y)#c);
+    let (m, y) = mem.load m p;
+    let m = mem.store m (p, (x, y)#c);
     return (m, (x, y)#c);
 
 /// A select on an integer or a float comparison fuses into one `fcsel`.

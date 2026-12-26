@@ -1,0 +1,42 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_sret_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native %}
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll %S/emit_sret_aux.c -o %t.ll.exe
+// RUN: %t.ll.exe
+
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+use core.ops.u.w;
+
+/// The caller passes the address of a large result: SysV as the first argument, which the callee returns in `rax`, and AAPCS64 in `x8`.
+let Big = «3; I64»;
+extern fun make_big (m: mem.M 0, x: I64): [mem.M 0, Big] =
+    return (m, (x, x + 1I64, x * x));
+
+extern fun c_big [mem.M 0, I64]: [mem.M 0, Big];
+
+extern fun call_big (m: mem.M 0, x: I64): [mem.M 0, I64] =
+    ret (m, g) = c_big $ (m, x);
+    let (g0, g1, g2) = g;
+    return (m, g0 + g1 + g2);
+
+/// The address outlives a call, which overwrites its register.
+extern fun twice_big (m: mem.M 0, x: I64): [mem.M 0, Big] =
+    ret (m, g) = c_big $ (m, x);
+    ret (m, h) = c_big $ (m, g#2₃);
+    return (m, (g#0₃, h#1₃, h#2₃));
+
+/// Forwards its return continuation.
+extern fun tail_big (m: mem.M 0, x: I64): [mem.M 0, Big] = c_big ((m, x + 1I64), return);
+
+/// A large argument and a large result.
+extern fun div_big (m: mem.M 0, a b: Big): [mem.M 0, Big] = return (m, vec.zip core.divnz.udiv (a, b));
+
+/// Too many floats for a homogeneous aggregate.
+extern fun floats (m: mem.M 0, x: math.F64): [mem.M 0, «5; math.F64»] =
+    let y = math.arith.add 0 (x, 1.0:math.F64);
+    return (m, (x, y, x, y, x));

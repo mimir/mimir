@@ -31,7 +31,7 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
     const Def* tmp_m   = nullptr;
     const Def* ret_ptr = nullptr;
     if (!skip_ret_pointer) {
-        auto tmp = mem::op_alloc(ret_dom, m0);
+        auto tmp = w.call<mem::alloc>(Defs{ret_dom, w.lit_nat_0()}, m0);
         tmp_m    = tmp->proj(2, 0);
         ret_ptr  = tmp->proj(2, 1);
         tmp_m->set(m0->dbg_key());
@@ -41,8 +41,8 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
     auto [tmp2_m, jmp_buf] = w.call<alloc_jmpbuf>(skip_ret_pointer ? m0 : tmp_m)->projs<2>();
     tmp2_m->set(m0->dbg_key());
     // TODO(clos): workaround for llvm/llvm-project#57110, see "Workaround: `clos.expose`" in clos/AGENTS.md.
-    if (!skip_ret_pointer) tmp2_m = w.call<expose>(Defs{tmp2_m, ret_ptr})->set(m0->dbg_key());
-    auto [new_m, tag] = w.call<setjmp>(Defs{tmp2_m, jmp_buf})->projs<2>();
+    if (!skip_ret_pointer) tmp2_m = w.call<expose>(tmp2_m, ret_ptr)->set(m0->dbg_key());
+    auto [new_m, tag] = w.call<setjmp>(tmp2_m, jmp_buf)->projs<2>();
 
     jmp_buf->set("jmpbuf");
     new_m->set(m0->dbg_key());
@@ -165,7 +165,7 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
             assert(v->num_projs() == 2
                    && "a captured return continuation with a payload is a jmp_buf and a payload slot");
             auto [jmpbuf, ptr] = v->projs<2>();
-            auto m2            = w.call<mem::store>(Defs{m1, ptr, ret});
+            auto m2            = w.call<mem::store>(m1, Defs{ptr, ret});
             retcon_wrapper->set(true, w.call<longjmp>(Defs{m2, jmpbuf, w.lit_i32(1)}));
         }
 

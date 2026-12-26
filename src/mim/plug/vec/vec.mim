@@ -35,11 +35,35 @@ end
 /// [Combines](https://en.wikipedia.org/wiki/Zipping_(computer_science)) multiple vectors element-wise using the provided function.
 /// Given `ni` vectors of length `n`, and a function `f` that takes one element from each vector, `vec.zip` produces a new vector of length `n` where each element is the result of applying `f`.
 ///
-/// `vec.mzip f mask vs` is the same in the lanes where `mask` holds; the other lanes are undefined, so a backend may compute them anyway, as `f` is pure.
-/// `vec.zip f vs` is `vec.mzip f ‹n; tt› vs`.
+/// `vec.pzip f pred vs` is the same in the lanes where `pred` holds; the other lanes are undefined, so a backend may compute them anyway, as `f` is pure.
+/// `vec.zip f vs` is `vec.pzip f ‹n; tt› vs`.
 ///
-axm mzip: {ni n: Nat} → {Is: «ni; *», R: *} → [f: «i: ni; Is#i» → R] → [mask: «n; Bool»] → [«i: ni; «n; Is#i»»] → «n; R», normalize_zip;
-anx lam zip {ni n: Nat} {Is: «ni; *», R: *} (f: «i: ni; Is#i» → R) (vs: «i: ni; «n; Is#i»»): «n; R» = mzip f ‹n; tt› vs;
+axm pzip: {ni n: Nat} → {Is: «ni; *», R: *} → [f: «i: ni; Is#i» → R] → [pred: «n; Bool»] → [«i: ni; «n; Is#i»»] → «n; R», normalize_zip;
+anx lam zip {ni n: Nat} {Is: «ni; *», R: *} (f: «i: ni; Is#i» → R) (vs: «i: ni; «n; Is#i»»): «n; R» = pzip f ‹n; tt› vs;
+///
+/// ### mzip
+///
+/// `vec.mzip` and `vec.pmzip` are `vec.zip` and `vec.pzip` for an `f` that works on memory, such as `core.div.sdiv`:
+///
+/// |            | pure             | with memory          |
+/// |------------|------------------|----------------------|
+/// | all lanes  | `zip f vs`       | `mzip f m vs`        |
+/// | predicated | `pzip f pred vs` | `pmzip f pred m vs`  |
+///
+/// The active lanes run one after another, starting with lane 0, and hand on the memory.
+/// @warning As `f` has an effect, an inactive lane must *not* run: its divisor may be 0 and its pointer invalid.
+///
+/// So `vec.pmzip mem.load pred m ps` gathers from the pointers `ps`, and `vec.pmzip mem.store pred m (ps, xs)` scatters `xs` to them, where the last of several lanes with the same pointer wins.
+/// The pointers `p + is#i` are a `vec.zip` of `mem.lea`, whose implicits must be given, since the type it yields depends on the index: `vec.zip (mem.lea @(n, ‹n; T›, 0)) (‹4; p›, is)`.
+/// If the pointers are consecutive, `mem.lea`s of one pointer with the indices `i`, `i + 1`, …, it is a masked load or store.
+/// For an `i` that is no literal, `i + 1` must not wrap: it is an `I64` or under `core.mode.nuw`, as must be any narrowing `core.conv.u` around it.
+/// A backend uses its instructions for these or computes each lane on its own, behind a branch if `pred` is no literal.
+///
+/// `vec.Lift n C` is what `n` lanes of an `f` yield that yields `C`: `[core.M a, R]` becomes `[core.M a, «n; R»]`, and `core.M a` stays as is.
+///
+axm Lift: Nat → * → *, normalize_Lift;
+axm pmzip: {ni n: Nat} → {Is: «ni; *», C: *, a: Nat} → [f: core.M a → «i: ni; Is#i» → C] → [pred: «n; Bool»] → core.M a → [«i: ni; «n; Is#i»»] → Lift n C, normalize_pmzip;
+anx lam mzip {ni n: Nat} {Is: «ni; *», C: *, a: Nat} (f: core.M a → «i: ni; Is#i» → C) (m: core.M a) (vs: «i: ni; «n; Is#i»»): Lift n C = pmzip f ‹n; tt› m vs;
 ///
 /// ### select
 ///

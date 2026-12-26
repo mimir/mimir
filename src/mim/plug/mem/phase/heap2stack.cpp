@@ -78,8 +78,7 @@ std::optional<nat_t> Heap2Stack::num_elems(const Def* type) const {
 }
 
 const Def* Heap2Stack::rewrite_imm_App(const App* app) {
-    if (auto alloc = EscapeAnalysis::freed_alloc(app); alloc && converted_.contains(alloc))
-        return rewrite(app->arg(2, 0));
+    if (auto alloc = EscapeAnalysis::freed_alloc(app); alloc && converted_.contains(alloc)) return rewrite(op_mem(app));
 
     auto allocs = fe::lookup(slots_, app);
     if (!allocs) return RWPhase::rewrite_imm_App(app);
@@ -96,7 +95,7 @@ const Def* Heap2Stack::rewrite_imm_App(const App* app) {
         auto alloc                 = (*allocs)[i];
         auto [pointee, addr_space] = alloc->decurry()->args<2>();
         ks[i]->set(false, res);
-        res = op_slot(rewrite(pointee), rewrite(addr_space), rewrite(alloc->arg()), ks[i]);
+        res = new_world().call<slot>(Defs{rewrite(pointee), rewrite(addr_space)}, Defs{rewrite(alloc->arg()), ks[i]});
     }
     return res;
 }

@@ -26,8 +26,8 @@ extern con call_setter [mem.M 0, Setter, Cn [mem.M 0]];
 // CHECK: mem.slot (I32, 0)
 extern con branch (m: mem.M 0, c: Bool, return: Cn [mem.M 0, I32]) =
     let (m, p) = mem.alloc (I32, 0) m;
-    let m      = mem.store (m, p, 42I32);
-    con yes (m: mem.M 0) = return (mem.load (m, p));
+    let m      = mem.store m (p, 42I32);
+    con yes (m: mem.M 0) = return (mem.load m p);
     con no (m: mem.M 0) = return (m, 0I32);
     (no, yes)#c m;
 
@@ -37,8 +37,8 @@ extern con branch (m: mem.M 0, c: Bool, return: Cn [mem.M 0, I32]) =
 // CHECK: mem.slot (I32, 0)
 extern con continuation (m: mem.M 0, return: Cn [mem.M 0, I32]) =
     let (m, p) = mem.alloc (I32, 0) m;
-    let m      = mem.store (m, p, 42I32);
-    call (m, cn (m: mem.M 0) = return (mem.load (m, p)));
+    let m      = mem.store m (p, 42I32);
+    call (m, cn (m: mem.M 0) = return (mem.load m p));
 
 // The memory chain continues in the continuation of a direct-style call.
 // CHECK-LABEL: extern fun direct
@@ -47,8 +47,8 @@ extern con continuation (m: mem.M 0, return: Cn [mem.M 0, I32]) =
 extern con direct (m: mem.M 0, return: Cn [mem.M 0, I32]) =
     let (m, p) = mem.alloc (I32, 0) m;
     ret x = read $ ();
-    let m      = mem.store (m, p, x);
-    return (mem.load (m, p));
+    let m      = mem.store m (p, x);
+    return (mem.load m p);
 
 // Returned, the pointer outlives its function.
 // CHECK-LABEL: extern fun escape
@@ -66,9 +66,9 @@ extern con escape (m: mem.M 0, return: Cn [mem.M 0, P]) =
 // CHECK-NOT: mem.free
 extern con freed (m: mem.M 0, return: Cn [mem.M 0, I32]) =
     let (m, p) = mem.alloc (I32, 0) m;
-    let m      = mem.store (m, p, 42I32);
-    let (m, x) = mem.load (m, p);
-    let m      = mem.free (m, p);
+    let m      = mem.store m (p, 42I32);
+    let (m, x) = mem.load m p;
+    let m      = mem.free m p;
     return (m, x);
 
 // Handed to a callee as a value, a closure may run after its creator returned.
@@ -77,9 +77,9 @@ extern con freed (m: mem.M 0, return: Cn [mem.M 0, I32]) =
 // CHECK-NOT: mem.slot
 extern con handed_closure (m: mem.M 0, return: Cn [mem.M 0, I32]) =
     let (m, p) = mem.alloc (I32, 0) m;
-    let m      = mem.store (m, p, 0I32);
-    con set (m: mem.M 0, y: I32, k: Cn [mem.M 0]) = k (mem.store (m, p, y));
-    call_setter (m, set, cn (m: mem.M 0) = return (mem.load (m, p)));
+    let m      = mem.store m (p, 0I32);
+    con set (m: mem.M 0, y: I32, k: Cn [mem.M 0]) = k (mem.store m (p, y));
+    call_setter (m, set, cn (m: mem.M 0) = return (mem.load m p));
 
 // Passed on by a known continuation, a closure still leaves its creator.
 // CHECK-LABEL: extern fun known_closure
@@ -87,8 +87,8 @@ extern con handed_closure (m: mem.M 0, return: Cn [mem.M 0, I32]) =
 // CHECK-NOT: mem.slot
 extern con known_closure (m: mem.M 0, return: Cn [mem.M 0, Tick]) =
     let (m, p) = mem.alloc (I32, 0) m;
-    let m      = mem.store (m, p, 0I32);
-    con tick (m: mem.M 0, k: Cn [mem.M 0, I32]) = k (mem.load (m, p));
+    let m      = mem.store m (p, 0I32);
+    con tick (m: mem.M 0, k: Cn [mem.M 0, I32]) = k (mem.load m p);
     con exit (m: mem.M 0, t: Tick) = return (m, t);
     exit (m, tick);
 
@@ -99,8 +99,8 @@ extern con known_closure (m: mem.M 0, return: Cn [mem.M 0, Tick]) =
 // SMALL: mem.slot (I32, 0)
 extern con local (m: mem.M 0, return: Cn [mem.M 0, I32]) =
     let (m, p) = mem.alloc (I32, 0) m;
-    let m      = mem.store (m, p, 42I32);
-    return (mem.load (m, p));
+    let m      = mem.store m (p, 42I32);
+    return (mem.load m p);
 
 // Each iteration would grow the stack.
 // CHECK-LABEL: extern con loop
@@ -110,7 +110,7 @@ extern con loop (m: mem.M 0, n: I32, return: Cn mem.M 0) =
     con head (m: mem.M 0, i: I32) =
         con body (m: mem.M 0) =
             let (m, p) = mem.alloc (I32, 0) m;
-            let m      = mem.store (m, p, i);
+            let m      = mem.store m (p, i);
             head (m, core.wrap.add 0 (i, 1I32));
         (return, body)#(core.icmp.ul (i, n)) m;
     head (m, 0I32);
@@ -121,8 +121,8 @@ extern con loop (m: mem.M 0, n: I32, return: Cn mem.M 0) =
 // CHECK-NOT: mem.slot
 extern con returned_closure (m: mem.M 0, return: Cn [mem.M 0, Tick]) =
     let (m, p) = mem.alloc (I32, 0) m;
-    let m      = mem.store (m, p, 0I32);
-    con tick (m: mem.M 0, k: Cn [mem.M 0, I32]) = k (mem.load (m, p));
+    let m      = mem.store m (p, 0I32);
+    con tick (m: mem.M 0, k: Cn [mem.M 0, I32]) = k (mem.load m p);
     return (m, tick);
 
 // Other address spaces may not have a stack.
@@ -131,8 +131,8 @@ extern con returned_closure (m: mem.M 0, return: Cn [mem.M 0, Tick]) =
 // CHECK-NOT: mem.slot
 extern con shared (m: mem.M 1, return: Cn [mem.M 1, I32]) =
     let (m, p) = mem.alloc (I32, 1) m;
-    let m      = mem.store (m, p, 42I32);
-    return (mem.load (m, p));
+    let m      = mem.store m (p, 42I32);
+    return (mem.load m p);
 
 // Both allocations become nested slots, the second within the first's continuation.
 // CHECK-LABEL: extern fun two
@@ -145,8 +145,8 @@ extern con shared (m: mem.M 1, return: Cn [mem.M 1, I32]) =
 extern con two (m: mem.M 0, return: Cn [mem.M 0, I32]) =
     let (m, p) = mem.alloc (I32, 0) m;
     let (m, q) = mem.alloc («4; I32», 0) m;
-    let m      = mem.store (m, p, 23I32);
-    let m      = mem.store (m, mem.lea (q, 0_4), 42I32);
-    let (m, x) = mem.load (m, p);
-    let (m, y) = mem.load (m, mem.lea (q, 0_4));
+    let m      = mem.store m (p, 23I32);
+    let m      = mem.store m (mem.lea (q, 0_4), 42I32);
+    let (m, x) = mem.load m p;
+    let (m, y) = mem.load m (mem.lea (q, 0_4));
     return (m, core.wrap.add 0 (x, y));

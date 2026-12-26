@@ -43,22 +43,22 @@ let Ord = [
 fun poly (ord: Ord) (m: mem.M 0, x: I64): [mem.M 0, I64] =
     // stack-alloc dictionary and init with: 0 → 23, 1 → x
     ret (m, ptr) = mem.slot (ord#Map Key I64, 0) $ m;
-    let  m       = mem.store (m, ptr, ord#init Key ((0I32, 23I64), (1I32, x)));
+    let  m       = mem.store m (ptr, ord#init Key ((0I32, 23I64), (1I32, x)));
     head m where
         con head(m: mem.M 0) =
             ret (m, cond) = dont_know $ m;
             (exit, body)#cond m where
                 con body(m: mem.M 0) =
-                    let (m, map) = mem.load (m, ptr);
+                    let (m, map) = mem.load m ptr;
                     let map        = ord#insert (map, (1I32, 42I64)); // 1 → 42
-                    let m          = mem.store (m, ptr, map);
+                    let m          = mem.store m (ptr, map);
                     let cond       = ord#contains (map, 1I32);
                     (false, true)#cond m
                     where
                         con true (m: mem.M 0) =
-                            let (m, map) = mem.load (m, ptr);
+                            let (m, map) = mem.load m ptr;
                             let map      = ord#insert (map, (1I32, x)); // 1 → x
-                            let m        = mem.store (m, ptr, map);
+                            let m        = mem.store m (ptr, map);
                             next m;
 
                         con false(m: mem.M 0) = next m;
@@ -66,7 +66,7 @@ fun poly (ord: Ord) (m: mem.M 0, x: I64): [mem.M 0, I64] =
                     end;
 
                 con exit(m: mem.M 0) =
-                    let (m, map) = mem.load (m, ptr);
+                    let (m, map) = mem.load m ptr;
                     match ord#get (map, 1I32) with
                         | Some val => return (m, val)
                         | None     => return (m, 0I64);

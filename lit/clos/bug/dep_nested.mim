@@ -18,7 +18,7 @@ extern con store_outer (m: mem.M 0, n: Nat, x: Idx n, out: mem.Ptr0 (Outer n), r
     con outer (m: mem.M 0, k: Nat, cont: Cn [mem.M 0, Inner (n, k)]) =
         con inner (m: mem.M 0, y: Idx k, c: Cn [mem.M 0, [Idx n, Idx k]]) = c (m, (x, y));
         cont (m, inner);
-    return (mem.store (m, out, outer));
+    return (mem.store m (out, outer));
 
 // every abstract closure must be eliminated by clos.absclos_elim
 // CHECK-NOT: clos.anno

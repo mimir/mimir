@@ -1,8 +1,8 @@
 #pragma once
 
 #include <bit>
+#include <memory>
 #include <optional>
-#include <span>
 
 #include <pbqp/graph.h>
 
@@ -62,7 +62,7 @@ extern "C" MIM_EXPORT Phase* mim_mach_isel(World&, flags_t annex, const rules::T
 /// Registers ISel with the rules @p table as the Phase of the backend's annex @p A.
 template<class A>
 void hook_isel(Flags2Phases& phases, const rules::Table& table) {
-    fe::assert_emplace(phases, Annex::base<A>(), [&table](World& world) {
+    fe::assert_emplace(phases, Annex::base<A>(), [&table](World& world, const App*) {
         return std::unique_ptr<Phase>(
             world.driver().GET_FUN_PTR("mach", mim_mach_isel)(world, Annex::base<A>(), table));
     });
@@ -110,10 +110,6 @@ private:
     /// @name For Rules
     ///@{
     size_t uses(const Def* def) const { return uses_.num_uses(def); }
-    size_t operands(const Def* def) const {
-        auto n = fe::lookup(operands_, def);
-        return n ? *n : 0;
-    }
     /// Does overwriting @p def cost a copy, since something else uses it?
     /// The other uses of a parameter are mostly in other continuations, so it never does.
     bool overwritten(const Def* def) const;
@@ -140,12 +136,15 @@ private:
     bool holds(const Alt& alt);
     /// The node Def @p def stands for: a memory operation stands for its value.
     const Def* key(const Def* def) const;
-    /// The chosen alternative of the node @p def.
-    const Alt* choice(const Def* def) const;
+    class Dot; ///< Writes the nodes with their alternatives for `isel-dot`; those of a chosen match form a cluster.
+    /// The chosen alternative of @p def, if it is a node.
+    const Alt* choice(const Def* def) const { return fe::lookup(choices_, def); }
     /// The replacement of the node @p def as its rule built it.
     const Def* select(const Def* def);
     /// The replacement of @p def in registers, if @p def is a node.
     const Def* selected(const Def* def);
+    /// The cheapest chain of conversion rules that turns a value of non-terminal @p from into @p want.
+    fe::Vector<const rules::Conversion*> conversions(Ty from, Want want) const;
     /// @p x of non-terminal @p from as @p want, by the cheapest chain of conversion rules.
     const Def* convert(const Def* x, Ty from, Want want);
 
@@ -158,9 +157,9 @@ private:
     const rules::Table& table_;
     size_t arch_ = 0; ///< The µarch of `table_.archs` whose costs isel minimizes, Target::arch_index.
     UseMap uses_;
-    DefMap<size_t> operands_; ///< How often a Def is the argument of an axiom.
     DefMap<Alts> alts_;
-    DefMap<size_t> choices_;
+    DefVec metas_, refs_; ///< Scratch space of append().
+    DefMap<const Alt*> choices_;
     Def2Def roots_; ///< inner node → root of the match covering it
     Def2Def repls_;
 };

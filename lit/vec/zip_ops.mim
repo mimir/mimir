@@ -4,6 +4,10 @@
 // RUN: clang -Wno-override-module %t.ll %if !system-win32 %{ -lm %} -o %t.exe
 // RUN: %t.exe ; test $? -eq 0
 // RUN: %t.exe a b c d e f ; test $? -eq 0
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native-libm %{ clang %t.s -lm -o %t.native %}
+// RUN: %if native-libm %{ %t.native %}
+// RUN: %if native-libm %{ %t.native a b c d e f %}
 
 plugin core;
 plugin mem;

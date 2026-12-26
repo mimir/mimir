@@ -21,8 +21,7 @@ private:
     bool is_once(Lam* lam) const { return fe::assert_lookup(once_, lam); }
     bool is_candidate(Lam* lam) const { return !cyclic_.contains(lam) && (is_once(lam) || trivial_.contains(lam)); }
 
-    DefSet analyzed_;
-    DefSet on_stack_;
+    DefMap<bool> on_stack_; ///< Every analyzed Def and whether BetaRed::visit is still below it.
     LamMap<bool> once_;
     LamSet trivial_;
     LamSet cyclic_;

@@ -1,11 +1,11 @@
 #pragma once
 
-#include <mim/plug/mach/gen.h>
+#include <mim/plug/mach_isel/gen.h>
 
 namespace mim::plug::arm_isel {
 
 /// Writes the closed rules among the annexes of this plugin as the C++ matchers and builders of mim::plug::arm::rules.
-class Gen : public mach::Gen {
+class Gen : public mach_isel::Gen {
 public:
     Gen(World& world, flags_t annex);
 

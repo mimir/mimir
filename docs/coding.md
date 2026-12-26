@@ -250,7 +250,7 @@ A `main(argc, argv)` workload is wrapped the same way, such as the `mail_*` inpu
 Most bugs in the x86 register allocator only show when it has to spill.
 `--param x86_k=<n>` makes lit compile every `-p x86 … -X x86:o=` RUN line with `-X x86:k=<n>`, so each test's expected exit codes check the spiller at that register count; on an x86 host it also applies to the `-p %native … -X %native:o=` RUN lines that the shared backend tests use.
 `--param arm_k=<n>` does the same for `arm` on an AArch64 host.
-`scripts/mach_ksweep.sh` runs the whole allowlist that way, with the host's backend:
+`scripts/mach_ksweep.sh` runs the whole allowlist that way, with the host's backend, and skips a test whose function takes more register arguments than `k`:
 
 ```sh
 scripts/mach_ksweep.sh                # k = 2, 3, 4, 6

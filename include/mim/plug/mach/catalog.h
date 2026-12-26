@@ -22,8 +22,6 @@ struct Cost {
     u16 latency;
     u16 uops;
     u16 rthroughput; ///< Reciprocal throughput in hundredths of a cycle.
-
-    constexpr bool known() const { return uops != 0 || latency != 0 || rthroughput != 0; }
 };
 
 enum class OpcodeFlags : u8 {
@@ -174,20 +172,14 @@ fill(std::string_view s, fe::View<std::pair<std::string_view, std::string_view>>
     return res;
 }
 
-/// The asm template of @p op with each operand replaced by its text in @p texts, in the order of operands(op).
-inline std::string fill(const Opcode& op, fe::View<std::string> texts) {
-    return fill(op.asm_string, operands(op), texts);
-}
-
 /// The text of @p op through its alias of the highest priority in @p aliases, which are sorted by opcode, whose fixed
 /// operands match: `fixed(i, w)` says whether the `i`-th operand is the register `=r` or the immediate `#n` @p w, and
 /// `text(i, kind)` prints the `i`-th operand as one of the kind @p kind; operands that an alias names alike print
 /// alike.
 inline std::string print(const Opcode& op, fe::View<Alias> aliases, auto fixed, auto text) {
-    auto i    = std::ranges::lower_bound(aliases, op.name, {}, &Alias::opcode);
     auto best = static_cast<const Alias*>(nullptr);
-    for (; i != aliases.end() && i->opcode == op.name; ++i) {
-        auto ws = operands(i->ops);
+    for (const auto& alias : std::ranges::equal_range(aliases, op.name, {}, &Alias::opcode)) {
+        auto ws = operands(alias.ops);
         auto ok = true;
         for (size_t k = 0; ok && k != ws.size(); ++k) {
             auto [kind, name] = ws[k];
@@ -198,7 +190,7 @@ inline std::string print(const Opcode& op, fe::View<Alias> aliases, auto fixed, 
                 ok = text(k, kind) == text(size_t(j - ws.begin()), kind);
             }
         }
-        if (ok && (!best || i->priority > best->priority)) best = &*i;
+        if (ok && (!best || alias.priority > best->priority)) best = &alias;
     }
     auto ops   = best ? operands(best->ops) : operands(op);
     auto texts = fe::Vector<std::string>();

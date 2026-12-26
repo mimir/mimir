@@ -1,7 +1,5 @@
 #pragma once
 
-#include <compare>
-
 #include <fstream>
 #include <functional>
 #include <initializer_list>
@@ -11,7 +9,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -31,7 +28,7 @@ class Target;
 using Normalizers = ankerl::unordered_dense::map<flags_t, NormalizeFn>;
 
 /// Maps an axiom of a Phase to a function that creates one.
-using Flags2Phases = ankerl::unordered_dense::map<flags_t, std::function<std::unique_ptr<Phase>(World&)>>;
+using Flags2Phases = ankerl::unordered_dense::map<flags_t, std::function<std::unique_ptr<Phase>(World&, const App*)>>;
 
 /// One `-X <plugin>:<arg>` a Plugin understands; see @ref clipluginargs.
 /// A Plugin declares these next to the code that picks them apart, so that `mim -p <plugin> -h` can list them.
@@ -91,10 +88,7 @@ inline std::optional<bool> arg_bool(fe::View<std::string> args,
 /// Whether any of @p keys occurs.
 template<class... Keys>
 bool arg_flag(fe::View<std::string> args, Keys... keys) {
-    for (std::string_view arg : args)
-        for (std::string_view key : {std::string_view(keys)...})
-            if (arg == key) return true;
-    return false;
+    return arg_bool(args, {std::string_view(keys)...}, {}).has_value();
 }
 
 ///@}
@@ -130,14 +124,6 @@ struct Version {
     int minor;
     const char* suffix;
     const char* hash;
-
-    /// Compares major/minor/suffix, ignores hash.
-    constexpr auto operator<=>(const Version& other) const noexcept {
-        auto cmp = std::tie(major, minor) <=> std::tie(other.major, other.minor);
-        if (cmp != 0) return cmp;
-
-        return std::strcmp(suffix, other.suffix) <=> 0;
-    }
 
     /// Compares major/minor/suffix, ignores hash.
     constexpr bool operator==(const Version& other) const noexcept {

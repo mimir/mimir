@@ -22,47 +22,30 @@
 using namespace mim;
 using namespace mim::plug;
 
-/// Phase hook for `compile.named`.
-/// Reads the fully-qualified annex name (e.g. `"clos.hoist_up"`) from the driving App at phase-build time,
-/// looks up the matching annex `Def` in the current `World`, and *redirects* Phase::create to that annex's own
-/// Phase. If the plugin part of the name is not loaded or the annex is missing, it elides (resolves to nothing),
-/// so the enclosing `compile.phases` simply skips it.
-class Named : public Phase {
-public:
-    Named(World& w, flags_t a)
-        : Phase(w, a) {}
+/// Creates the Phase of the annex that `compile.named` spells as a string, e.g. `"clos.hoist_up"`.
+/// It elides the stage, if the plugin part of the name is not loaded or the annex is missing.
+static std::unique_ptr<Phase> named(World& world, const App* app) {
+    if (!app) return {};
 
-    void start() final { std::unreachable(); } // a Named always redirects and never runs itself
+    auto& driver = world.driver();
+    auto str     = tuple2str(app->arg());
+    auto dot     = str.find('.');
+    if (dot == std::string::npos || !driver.is_loaded(std::string_view(str).substr(0, dot))) return {};
 
-    void apply(const App* app) final {
-        if (!app) return;
-        auto str = tuple2str(app->arg());
-        if (str.empty()) return;
-
-        auto dot = str.find('.');
-        if (dot == std::string::npos) return;
-        if (!driver().is_loaded(std::string_view(str).substr(0, dot))) return;
-
-        if (auto def = world().annex(driver().sym(str))) resolved_ = Phase::create(driver().phases(), def);
-    }
-
-    bool redirects() const override { return true; }
-    std::unique_ptr<Phase> take_resolved() override { return std::move(resolved_); }
-
-private:
-    std::unique_ptr<Phase> resolved_;
-};
+    auto def = world.annex(driver.sym(str));
+    return def ? Phase::create(def) : nullptr;
+}
 
 static void reg_phases(Flags2Phases& phases) {
     // clang-format off
-    fe::assert_emplace(phases, Annex::base<compile::null>(), [](World&) { return std::unique_ptr<Phase>{}; });
+    fe::assert_emplace(phases, Annex::base<compile::named>(), named);
+    fe::assert_emplace(phases, Annex::base<compile::null>(), [](World&, const App*) { return nullptr; });
     Phase::hook<compile::adce,               ADCE             >(phases);
     Phase::hook<compile::beta_red,           BetaRed          >(phases);
     Phase::hook<compile::cleanup,            Cleanup          >(phases);
     Phase::hook<compile::dispatch_normalize, DispatchNormalize>(phases);
     Phase::hook<compile::eta_conv,           EtaConv          >(phases);
     Phase::hook<compile::lam_spec,           LamSpec          >(phases);
-    Phase::hook<compile::named,              Named            >(phases);
     Phase::hook<compile::nom_erasure,        NomErasure       >(phases);
     Phase::hook<compile::phases,             PhaseMan         >(phases);
     Phase::hook<compile::ret_wrap,           RetWrap          >(phases);

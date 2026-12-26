@@ -1,4 +1,5 @@
-// RUN: %mim -p opt %s -p arm -X arm:o=- | %FileCheck %s %asmdefs
+// The FileCheck run is not in the k sweep (`output=` instead of `o=`): a spill would come between the instructions.
+// RUN: %mim -p opt %s -p arm -X arm:output=- | %FileCheck %s %asmdefs
 // RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
 // RUN: %if native %{ clang %t.s -o %t.native %}
 // RUN: %if native %{ %t.native ; test $? -eq 4 %}

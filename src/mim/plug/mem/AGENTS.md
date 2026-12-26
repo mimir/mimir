@@ -6,6 +6,9 @@
 - OSR may look through a `core.conv` only where it commutes with the source's arithmetic: always if the destination size divides the source size, and for a widening one only on a bare var whose every step has the matching no-wrap mode (`nuw` for `conv.u`, `nsw` for `conv.s`), as a wrap is then ⊥.
 - SEO's cost is size × call-graph depth, not quadratic; wide, shallow programs scale fine.
 - `mem.add_mem` places a memory operation with `Scheduler::late`, so sibling continuations share it.
+- For an operation with a curried token, `AddMem::thread` rewrites the argument before the callee: the effects inside `p` precede `mem.load m p`, so `m` must be spliced last; a token in the argument itself keeps the callee first.
+  A partial application such as `mem.load ⊥` is hash-consed and thus shared by every load on the same old token, so `AddMem::rewrite` must not memoize it, or the second load would get the first one's memory (`lit/mem/curried_token.mim`).
+- `EscapeAnalysis` takes a `vec.pmzip` of `mem.load` for an unknown operation, as `mem` does not depend on `vec`: an allocation that is only gathered from escapes, so `mem.heap2stack` and `mem.free_locals` leave it alone.
 - `mem.sink_args` runs in `optimize`'s β/η loop, before SEO: a dispatch passes nothing but memory, its targets become wrappers that `compile.beta_red` fills with a target that occurs once, so SEO sees the arguments of a split.
   It lives in `mem`, since libmim cannot tell a `mem.M`; after `mem.add_mem`, every dispatch passes exactly its `m`, which `mach.close` relies on.
 - `mem.add_mem` η-expands a Sigma-typed def only once the def's type is set: rebuilding a telescope rewrites its own Var for an op that refers to an earlier component, while the later ops are still unset.

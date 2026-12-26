@@ -47,12 +47,7 @@ Shape fused_index(const Def* t, Shape is, Shape js) {
 
 /// Coerces @p val to @p elem_type or bails out with the "not assignable" diagnostic.
 const Def* assign_or_bail(const Def* elem_type, const Def* val) {
-    auto res = Check::coerce(elem_type, val);
-    if (!res)
-        val->blame("value is not assignable to element type")
-            .n("expected `{}`, got `{}`", elem_type, type_of(val))
-            .bail();
-    return res;
+    return Check::coerce(elem_type, val, "value is not assignable to element type");
 }
 
 /// Checks the multi-dimensional @p index against @p d and yields the type it peels to.
@@ -164,17 +159,17 @@ World::World(Driver* driver, const State& state)
     , state_(state)
     , importer_(*this)
     , move_(driver) {
-    data_.type_level  = insert<Level>(*this);
+    data_.type_level  = unify<Level>(*this);
     data_.lit_level_0 = lit(type_level(), 0);
     data_.lit_level_1 = lit(type_level(), 1);
     data_.type_0      = unify<Type>(lit_level_0());
     data_.type_1      = unify<Type>(lit_level_1());
-    data_.type_bot    = insert<Bot>(type());
-    data_.type_top    = insert<Top>(type());
+    data_.type_bot    = unify<Bot>(type());
+    data_.type_top    = unify<Top>(type());
     data_.sigma       = unify<Sigma>(type(), Defs{});
     data_.tuple       = unify<Tuple>(sigma(), Defs{});
-    data_.type_nat    = insert<mim::Nat>(*this);
-    data_.type_idx    = insert<mim::Idx>(pi(type_nat(), type()));
+    data_.type_nat    = unify<mim::Nat>(*this);
+    data_.type_idx    = unify<mim::Idx>(pi(type_nat(), type()));
     // A frozen World cannot create them on demand, but e.g. Def::num_tprojs needs them to compute an arity.
     for (size_t i = 0; i != Num_Lit_Nats; ++i)
         data_.lit_nats[i] = lit(type_nat(), i);
@@ -186,7 +181,7 @@ World::World(Driver* driver, const State& state)
 }
 
 World::World(Driver* driver, Sym name)
-    : World(driver, State(name)) {}
+    : World(driver, State{name}) {}
 
 // ~Def() has nothing to do, so World does not run it.
 World::~World() = default;
@@ -200,13 +195,10 @@ static_assert(std::is_trivially_destructible_v<Dbg> && std::is_trivially_destruc
  */
 
 fe::Error& World::error() { return driver().error(); }
-const fe::Error& World::error() const { return driver().error(); }
 const fe::Log& World::log() const { return driver().log(); }
 Flags& World::flags() { return driver().flags(); }
 
-Sym World::sym(const char* s) { return driver().sym(s); }
 Sym World::sym(std::string_view s) { return driver().sym(s); }
-Sym World::sym(const std::string& s) { return driver().sym(s); }
 
 /*
  * factory methods
@@ -393,6 +385,19 @@ const Def* World::implicit_app(const Def* callee, const Def* arg) {
 }
 
 template<bool Normalize>
+const Def* World::call_solved(const Def* callee, fe::View<bool> groups, Defs explicits, Defs implicits) {
+    auto e = explicits.begin();
+    auto i = implicits.begin();
+    for (auto implicit : groups) {
+        if (e == explicits.end()) return callee;
+        callee = app<Normalize>(callee, implicit ? *i++ : *e++);
+    }
+    for (; e != explicits.end(); ++e)
+        callee = implicit_app<Normalize>(callee, *e);
+    return callee;
+}
+
+template<bool Normalize>
 const Def* World::app(const Def* callee, const Def* arg) {
     callee = callee->zonk();
     arg    = arg->zonk();
@@ -430,10 +435,8 @@ const Def* World::app(const Def* callee, const Def* arg) {
     // always β-reduce non-recursive, non-parametric lambdas
     if (auto imm = callee->isa_imm<Lam>()) return imm->body();
 
-    if (!std::get<0>(Axm::get(callee))) {
-        if (auto lam = App::uncurry_callee(callee)->isa_mut<Lam>(); lam && lam->is_set())
-            if (auto res = beta(lam, callee, arg)) return res;
-    }
+    if (auto lam = App::uncurry_callee(callee)->isa_mut<Lam>(); lam && lam->is_set())
+        if (auto res = beta(lam, callee, arg)) return res;
 
     auto type               = pi->reduce_codom(arg)->zonk();
     callee                  = callee->zonk();
@@ -545,13 +548,7 @@ const Def* World::fire(const Def* callee, const Def* arg) {
     if (!rho)
         callee->blame("callee is not a rewrite rule").n("callee `{}` has type `{}`", callee, type_of(callee)).bail();
 
-    auto new_arg = Check::coerce(rho->dom(), arg);
-    if (!new_arg)
-        arg->blame("argument is not assignable to the rule's domain")
-            .n("expected `{}`, got `{}`", rho->dom(), type_of(arg))
-            .bail();
-
-    arg    = new_arg->zonk();
+    arg    = Check::coerce(rho->dom(), arg, "argument is not assignable to the rule's domain")->zonk();
     callee = callee->zonk();
     if (auto rule = callee->isa<Rule>())
         if (auto res = rule->fire(arg)) return res;
@@ -825,17 +822,10 @@ const Def* World::extract1(const Def* d, const Def* index) {
         }
 
         if (auto sigma = type->isa<Sigma>()) {
-            if (auto var = sigma->has_var()) {
-                if (d == var) return unify_elim<Extract>(sigma->op(*lidx), d, index); // `var -> var` is the identity
-                // Frozen, only an already cached reduct can be replayed - rewriting would create nodes.
-                if (is_frozen()) {
-                    auto t = cached_reduct(var, d, *lidx);
-                    return t ? unify_elim<Extract>(t, d, index) : nullptr;
-                }
-                return unify_elim<Extract>(reduce(var, d, *lidx), d, index);
-            }
-
-            return unify_elim<Extract>(sigma->op(*lidx), d, index);
+            auto t = sigma->op(*lidx);
+            // Frozen, only an already cached reduct can be replayed - rewriting would create nodes.
+            if (auto var = sigma->has_var()) t = is_frozen() ? cached_reduct(var, d, *lidx) : reduce(var, d, *lidx);
+            return unify_elim<Extract>(t, d, index);
         }
     }
 
@@ -914,63 +904,48 @@ const Def* World::insert(const Def* d, const Def* index_, const Def* val) {
             return insert(d, head, insert(extract(d, head), *index.drop(*cut), val));
         }
 
-        auto new_val = assign_or_bail(nary_elem_type(d, index), val);
+        val = assign_or_bail(nary_elem_type(d, index), val);
+    } else {
+        auto size = Idx::isa(index->unfold_type());
+        auto lidx = Lit::isa(*index);
 
-        // `d#is ← (d#is)#js ← val` -> `d#(is, js) ← val`; cf. the scalar path below, which reaches this
-        // through World::extract's per-axis loop - the fused path has none, so it needs the rule itself.
-        if (auto inner = is_frozen() ? nullptr : new_val->isa<Insert>())
-            if (auto ex = inner->tuple()->isa<Extract>(); ex && ex->tuple() == d && ex->index() == *index)
-                if (auto is = fused_index(d, *index, inner->index())) return insert(d, *is, inner->value());
+        if (is_folded_axis(type, *index, size)) return assign_or_bail(type, val); // the write replaces all of `d`
+        // A Sigma needs a literal index to name the component; an Arr peels to an element type at any index.
+        if (auto arr = type->isa<Arr>()) {
+            if (auto elem = peel(arr, *index)) val = assign_or_bail(elem, val);
+        } else if (lidx) {
+            val = assign_or_bail(type->proj(Lit::as(size), *lidx), val);
+        }
+        // The only `Idx 1` left is a mutable 1-tuple; d could be mut - that's why the tuple ctor is needed.
+        if (Lit::isa(size) == 1) return tuple(d, {val});
 
-        // `d#is ← d#is` -> `d` and `(d#is ← y)#is ← val` -> `d#is ← val`; cf. the scalar path below
-        if (auto ex = new_val->isa<Extract>(); ex && ex->tuple() == d && ex->index() == *index) return d;
-        if (auto insert = d->isa<Insert>(); insert && insert->index() == *index) d = insert->tuple();
-        if (auto inhabitant = this->inhabitant(d->type())) return inhabitant;
-        return unify<Insert>(d, *index, new_val);
-    }
-
-    auto size = Idx::isa(index->unfold_type());
-    auto lidx = Lit::isa(*index);
-
-    if (is_folded_axis(type, *index, size)) return assign_or_bail(type, val); // the write replaces all of `d`
-    // A Sigma needs a literal index to name the component; an Arr peels to an element type at any index.
-    if (auto arr = type->isa<Arr>()) {
-        if (auto elem = peel(arr, *index)) val = assign_or_bail(elem, val);
-    } else if (lidx) {
-        val = assign_or_bail(type->proj(Lit::as(size), *lidx), val);
-    }
-    // The only `Idx 1` left is a mutable 1-tuple; d could be mut - that's why the tuple ctor is needed.
-    if (Lit::isa(size) == 1) return tuple(d, {val});
-
-    // insert((a, b, c, d), 2, x) -> (a, b, x, d)
-    if (auto t = d->isa<Tuple>(); t && lidx) {
-        auto new_ops           = DefVec(t->ops().begin(), t->ops().end());
-        new_ops[size_t(*lidx)] = val;
-        return tuple(type, new_ops);
-    }
-
-    // insert(‹4; x›, 2, y) -> (x, x, y, x)
-    if (auto pack = d->isa<Pack>())
-        if (auto a = pack->unrolls(*index, flags().scalarize_threshold)) {
-            auto new_ops           = DefVec(size_t(*a), pack->body());
+        // insert((a, b, c, d), 2, x) -> (a, b, x, d)
+        if (auto t = d->isa<Tuple>(); t && lidx) {
+            auto new_ops           = DefVec(t->ops().begin(), t->ops().end());
             new_ops[size_t(*lidx)] = val;
             return tuple(type, new_ops);
         }
 
-    // `d#i ← (d#i)#js ← val` -> `d#(i, js) ← val`: the dual of the Extract fusion in World::extract1, and what
+        // insert(‹4; x›, 2, y) -> (x, x, y, x)
+        if (auto pack = d->isa<Pack>())
+            if (auto a = pack->unrolls(*index, flags().scalarize_threshold)) {
+                auto new_ops           = DefVec(size_t(*a), pack->body());
+                new_ops[size_t(*lidx)] = val;
+                return tuple(type, new_ops);
+            }
+    }
+
+    // `d#is ← (d#is)#js ← val` -> `d#(is, js) ← val`: the dual of the Extract fusion in World::extract1, and what
     // keeps the read-modify-write chain a *single* write. The aggregate-rebuilding rules above win over it.
     if (auto inner = is_frozen() ? nullptr : val->isa<Insert>())
         if (auto ex = inner->tuple()->isa<Extract>(); ex && ex->tuple() == d && ex->index() == *index)
             if (auto is = fused_index(d, *index, inner->index())) return insert(d, *is, inner->value());
 
     // insert(d, index, d#index) -> d
-    if (auto ex = val->isa<Extract>())
-        if (ex->tuple() == d && ex->index() == *index) return d;
+    if (auto ex = val->isa<Extract>(); ex && ex->tuple() == d && ex->index() == *index) return d;
 
     // insert(insert(x, index, y), index, val) -> insert(x, index, val)
-    if (auto insert = d->isa<Insert>()) {
-        if (insert->index() == *index) d = insert->tuple();
-    }
+    if (auto insert = d->isa<Insert>(); insert && insert->index() == *index) d = insert->tuple();
 
     if (auto inhabitant = this->inhabitant(d->type())) return inhabitant;
     return unify<Insert>(d, *index, val);
@@ -1068,10 +1043,9 @@ const Def* World::inj(const Def* type, nat_t index, const Def* value) {
     if (index >= variant->num_ops())
         value->blame("variant type `{}` has {} cases but case {} was requested", type, variant->num_ops(), index)
             .bail();
-    if (auto v = Check::coerce(variant->op(size_t(index)), value)) return unify<Inj>(type, v, flags_t(index));
-    value->blame("value is not assignable to case {} of variant type `{}`", index, type)
-        .n("expected `{}`, got `{}`", variant->op(size_t(index)), type_of(value))
-        .bail();
+    value = Check::coerce(variant->op(size_t(index)), value, "value is not assignable to case {} of variant type `{}`",
+                          index, type);
+    return unify<Inj>(type, value, flags_t(index));
 }
 
 const Def* World::variant(Defs ops) {
@@ -1157,10 +1131,7 @@ const Def* World::name(const Def* n, const Def* value) {
     auto nom = n->zonk()->isa<Nom>();
     value    = value->zonk();
     if (!nom) value->blame("cannot inject into non-nominal type `{}`", n).bail();
-    if (auto v = Check::coerce(nom->op(), value)) return unify<Name>(nom, v);
-    value->blame("value is not assignable to nominal type `{}`", nom)
-        .n("expected `{}`, got `{}`", nom->op(), type_of(value))
-        .bail();
+    return unify<Name>(nom, Check::coerce(nom->op(), value, "value is not assignable to nominal type `{}`", nom));
 }
 
 const Def* World::struc(const Def* value) {
@@ -1197,10 +1168,6 @@ Defs World::reduce(const Var* var, const Def* arg) {
         auto& slot = reduct->ops()[i];
         assert(slot != Filling && "op requires its own reduction");
         if (slot) continue;
-        if (!ops[i]->has_free_var(var)) {
-            slot = ops[i];
-            continue;
-        }
         slot = Filling;
         if (!rw) rw.emplace(var, arg);
         slot = rw->rewrite(ops[i]);
@@ -1240,8 +1207,7 @@ const Def* World::reduce(const Var* var, const Def* arg, size_t i) {
 
 void World::for_each(bool elide_empty, std::function<void(Def*)> f) {
     auto queue = fe::BFSWorklist<MutSet>();
-    for (auto mut : externals().muts())
-        queue.push(mut);
+    queue.push(externals().muts());
 
     auto muts = fe::Vector<Def*>();
     while (!queue.empty()) {
@@ -1249,8 +1215,7 @@ void World::for_each(bool elide_empty, std::function<void(Def*)> f) {
         if (mut->is_closed() && (!elide_empty || mut->is_set())) muts.emplace_back(mut);
 
         for (auto op : mut->deps())
-            for (auto local_mut : op->local_muts())
-                queue.push(local_mut);
+            queue.push(op->local_muts());
     }
 
     for (auto mut : muts)
@@ -1290,13 +1255,15 @@ template const Def* World::app<true>(const Def*, const Def*);
 template const Def* World::app<false>(const Def*, const Def*);
 template const Def* World::implicit_app<true>(const Def*, const Def*);
 template const Def* World::implicit_app<false>(const Def*, const Def*);
+template const Def* World::call_solved<true>(const Def*, fe::View<bool>, Defs, Defs);
+template const Def* World::call_solved<false>(const Def*, fe::View<bool>, Defs, Defs);
 #endif
 
 // Interning here - once per push - instead of in unify() keeps ~170k redundant Driver::dbg lookups per compile
 // off the hot path: only a few thousand distinct Loc%s occur, yet every emitted Def wants one.
 // Restore rolls both fields back together, so popping a scope never re-interns either.
 World::ScopedLoc World::push(Loc loc) {
-    auto& curr = state_.pod.curr_loc;
+    auto& curr = state_.curr_loc;
     if (loc == curr.loc) return ScopedLoc(curr); // nested emitters push the same Loc; don't re-intern it
     return ScopedLoc(curr, {loc, loc ? driver().dbg(Dbg(loc)) : DbgKey()});
 }

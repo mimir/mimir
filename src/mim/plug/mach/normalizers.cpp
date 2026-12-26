@@ -7,10 +7,6 @@
 
 namespace mim::plug::mach {
 
-const Def* normalize_lit(const Def* type, const Def*, const Def* arg) {
-    return is_lit(arg) ? type->world().lit_tt() : nullptr;
-}
-
 const Def* normalize_has_vec(const Def* type, const Def*, const Def* arg) {
     auto& w = type->world();
     auto t  = static_cast<const Target*>(w.driver().isa_target());
@@ -22,7 +18,7 @@ const Def* normalize_sched(const Def*, const Def* c, const Def* x) {
     auto callee = c->as<App>();
     if (auto ex = callee->arg()->isa<Extract>(); ex && Lit::isa(ex->index()) == 0)
         if (auto prev = Axm::isa<sched>(ex->tuple());
-            prev && prev->arg() == x && prev->callee()->as<App>()->callee() == callee->callee())
+            prev && prev->arg() == x && prev->decurry()->callee() == callee->callee())
             return prev;
     return nullptr;
 }

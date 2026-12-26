@@ -20,9 +20,9 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     let y  = math.conv.s2f math.f64 argc;
     let v  = (x * -4.0:math.F32, x * 9.0:math.F32, x * -16.0:math.F32, x * 25.0:math.F32);
     let d  = (y * -36.0:math.F64, y * 49.0:math.F64);
-    let a  = vec.mzip (math.abs 0 @math.f32) ‹4; tt› v;
-    let s  = vec.mzip (math.rt.sq 0 @math.f32) ‹4; tt› a;
-    let e  = vec.mzip (math.rt.sq 0 @math.f64) ‹2; tt› (vec.mzip (math.abs 0 @math.f64) ‹2; tt› d);
+    let a  = vec.pzip (math.abs 0 @math.f32) ‹4; tt› v;
+    let s  = vec.pzip (math.rt.sq 0 @math.f32) ‹4; tt› a;
+    let e  = vec.pzip (math.rt.sq 0 @math.f64) ‹2; tt› (vec.pzip (math.abs 0 @math.f64) ‹2; tt› d);
     let sf = math.conv.f2s i32 (s#0_4 + s#1_4 * 2.0:math.F32 + s#2_4 * 3.0:math.F32 + s#3_4 * 4.0:math.F32);
     let sd = math.conv.f2s i32 (e#0_2 + e#1_2 * 2.0:math.F64);
     return (m, core.wrap.add 0 (sf, sd));

@@ -58,15 +58,10 @@ public:
     }
 
     Tok() {}
-    Tok(Loc loc, Tag tag)
-        : loc_(loc)
-        , tag_(tag) {}
-    Tok(Loc loc, Tag tag, std::string str)
+    Tok(Loc loc, Tag tag, std::string str = {})
         : loc_(loc)
         , tag_(tag)
-        , str_(std::move(str)) {
-        assert(tag == Tag::M_id || tag == Tag::L_str);
-    }
+        , str_(std::move(str)) {}
 
     Tag tag() const { return tag_; }
     bool isa(Tag tag) const { return tag_ == tag; }

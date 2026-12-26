@@ -469,12 +469,12 @@ const Def* SEO::Analysis::mul_of(const Proxy* mulxy, const Def* x) {
 const Def* SEO::Analysis::load_mul(const App* mul, const Def* x, const Def* c) {
     if (auto extract = x->isa<Extract>())
         if (auto load = Axm::isa<mem::load>(extract->tuple()); load && load->projs<2>()[1] == x)
-            if (auto [sloxy, path] = sloxy_path(rewrite(load->args<2>()[1])); sloxy) {
+            if (auto [sloxy, path] = sloxy_path(rewrite(load->arg())); sloxy) {
                 // c must stay the same while the slot lives.
                 auto abstr_c = rewrite(c);
                 if (has_proxy(abstr_c) || !abstr_c->in_scope(sloxy->op(0)->isa_mut())) return nullptr;
 
-                auto ptr_type = load->args<2>()[1]->type();
+                auto ptr_type = load->arg()->type();
                 auto mulxy    = world().proxy(ptr_type, Def::cat({sloxy, abstr_c}, path), Proxy_Mulxy, true);
                 if (dead_mulxies_.contains(mulxy)) return nullptr;
                 mulxy->set(mul->dbg_key());
@@ -573,10 +573,10 @@ const Def* SEO::Analysis::rewrite_imm_App(const App* app) {
             }
         }
     } else if (auto store = Axm::isa<mem::store>(app)) {
-        auto [mem, ptr, val] = store->args<3>();
-        auto abstr_mem       = rewrite(mem);
-        auto abstr_ptr       = rewrite(ptr);
-        auto abstr_val       = rewrite(val);
+        auto [ptr, val] = store->args<2>();
+        auto abstr_mem  = rewrite(op_mem(store));
+        auto abstr_ptr  = rewrite(ptr);
+        auto abstr_val  = rewrite(val);
 
         if (auto [sloxy, path] = sloxy_path(abstr_ptr); sloxy) {
             if (auto agg = path.empty() ? abstr_val : sloxy2val(sloxy)) {
@@ -601,10 +601,10 @@ const Def* SEO::Analysis::rewrite_imm_App(const App* app) {
         }
         log().d("unresolved store: {} ← {}", abstr_ptr, abstr_val);
     } else if (auto load = Axm::isa<mem::load>(app)) {
-        auto [mem, ptr] = load->args<2>();
-        auto [_, val]   = load->projs<2>();
-        auto abstr_mem  = rewrite(mem);
-        auto abstr_ptr  = rewrite(ptr);
+        auto ptr       = load->arg();
+        auto [_, val]  = load->projs<2>();
+        auto abstr_mem = rewrite(op_mem(load));
+        auto abstr_ptr = rewrite(ptr);
 
         if (auto [sloxy, path] = sloxy_path(abstr_ptr); sloxy) {
             if (auto agg = sloxy2val(sloxy)) {
@@ -799,18 +799,16 @@ const Def* SEO::rewrite_imm_App(const App* old_app) {
         auto [T, a]      = slot->decurry()->args<2>();
         auto new_mem     = rewrite(mem);
         auto new_ret_lam = rewrite(ret_lam)->as_mut<Lam>();
-        return map(old_app, mem::op_slot(rewrite(T), rewrite(a), new_mem, new_ret_lam));
+        return map(old_app, new_world().call<mem::slot>(Defs{rewrite(T), rewrite(a)}, Defs{new_mem, new_ret_lam}));
     } else if (auto store = Axm::isa<mem::store>(old_app)) {
-        auto [mem, ptr, val] = store->args<3>();
-        if (isa_promoted(ptr)) return rewrite(mem);
+        if (isa_promoted(store->arg(2, 0))) return rewrite(op_mem(store));
     } else if (auto load = Axm::isa<mem::load>(old_app)) {
         auto [res_mem, res_val] = load->projs<2>();
-        auto [mem, ptr]         = load->args<2>();
-        if (auto sloxy = isa_promoted(ptr)) {
+        if (auto sloxy = isa_promoted(load->arg())) {
             auto abstr_val = abstracted(res_val);
             assert(abstr_val && "a promoted slot implies every load from it resolved");
             log().d("load from {} resolved to {}", sloxy, abstr_val);
-            auto new_mem = rewrite(mem);
+            auto new_mem = rewrite(op_mem(load));
             return new_world().tuple({new_mem, rewrite(abstr_val)});
         }
     } else {

@@ -8,20 +8,12 @@ namespace mim {
 void optimize(World& world) {
     world.driver().move_to_library(world);
 
-    // clang-format off
-    auto compilation_functions = {
-        world.sym("_compile"),
-        world.sym("_default_compile"),
-    };
-    // clang-format on
-
     const Def* compilation = nullptr;
-    for (auto compilation_function : compilation_functions) {
-        if (auto compilation_ = world.externals()[compilation_function]) {
-            if (!compilation) compilation = compilation_;
-            compilation_->internalize();
+    for (auto name : {"_compile", "_default_compile"})
+        if (auto mut = world.externals()[world.sym(name)]) {
+            if (!compilation) compilation = mut;
+            mut->internalize();
         }
-    }
 
     // make all functions `[] -> compile.Phase` internal
     for (auto def : world.externals().mutate()) {
@@ -39,7 +31,7 @@ void optimize(World& world) {
         world.log().d("compile with {}: {}", compilation, compilation->type());
 
         world.log().d("build pipeline");
-        if (auto phase = Phase::create(world.driver().phases(), compilation->as<Lam>()->body())) phase->run();
+        if (auto phase = Phase::create(compilation->as<Lam>()->body())) phase->run();
     }
 }
 

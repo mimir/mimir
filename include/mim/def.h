@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <format>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <span>
@@ -42,23 +43,6 @@
     X(Nom,    Judge::Form ) X(Name,  Judge::Intro) X(Struc,   Judge::Elim)                                         \
     X(Nat,    Judge::Form )                                                                                        \
     X(Idx,    Judge::Intro)
-
-#define MIM_IMM_NODE(X)                                                                                            \
-    X(Lit)                                                                                                         \
-    X(Axm)                                                                                                         \
-    X(Var)                                                                                                         \
-    X(Proxy)                                                                                                       \
-    X(Type)   X(Level) X(LMax)    X(LSucc)                                                                         \
-    X(Pi)     X(Lam)   X(App)                                                                                      \
-    X(Sigma)  X(Tuple) X(Extract) X(Insert)                                                                        \
-    X(Arr)    X(Pack)                                                                                              \
-    X(Variant) X(Inj)  X(Match)                                                                                    \
-    X(Top)    X(Bot)                                                                                               \
-    X(Rho)    X(Rule)  X(Fire)                                                                                     \
-    X(Single) X(Wrap)                                                                                              \
-    X(Nat)                                                                                                         \
-    X(Idx)                                                                                                         \
-    X(Nom)    X(Name)  X(Struc)
 
 #define MIM_MUT_NODE(X)                                                                                            \
     X(Hole)                                                                                                        \
@@ -146,17 +130,6 @@ constexpr bool is_mut_node(Node node) noexcept {
     }
 }
 
-static_assert(
-    [] {
-        bool buildable[Num_Nodes] = {};
-#define CODE(node) buildable[node_t(Node::node)] = true;
-        MIM_IMM_NODE(CODE)
-        MIM_MUT_NODE(CODE)
-#undef CODE
-        return std::ranges::all_of(buildable, std::identity());
-    }(),
-    "every Node must be in MIM_IMM_NODE, MIM_MUT_NODE, or both");
-
 /// [Judgement](https://ncatlab.org/nlab/show/judgment).
 enum class Judge : u32 {
     // clang-format off
@@ -186,54 +159,47 @@ template<class F> concept Projector = std::invocable<F, const Def*>; /// Used by
 /// Use as mixin to wrap all kind of Def::proj and Def::projs variants.
 /// @note The Projector overloads must stay constrained: an unconstrained one is an *exact* match for an integer
 /// argument and would hijack `NAME##s(nat_t)` wherever `size_t` is not `nat_t` - as on macOS arm64.
-#define MIM_PROJ(NAME, CONST)                                                                            \
-    size_t num_##NAME##s() CONST noexcept { return ((const Def*)NAME())->num_projs(); }                  \
-    size_t num_t##NAME##s() CONST noexcept { return ((const Def*)NAME())->num_tprojs(); }                \
-    const Def* NAME(nat_t a, nat_t i) CONST noexcept { return ((const Def*)NAME())->proj(a, i); }        \
-    const Def* t##NAME(nat_t i) CONST noexcept { return ((const Def*)NAME())->tproj(i); }                \
-    template<size_t A = std::dynamic_extent>                                                             \
-    auto NAME##s(Projector auto f) CONST noexcept {                                                      \
-        return ((const Def*)NAME())->projs<A>(f);                                                        \
-    }                                                                                                    \
-    auto t##NAME##s(Projector auto f) CONST noexcept { return ((const Def*)NAME())->tprojs(f); }         \
-    template<size_t A = std::dynamic_extent>                                                             \
-    auto NAME##s() CONST noexcept {                                                                      \
-        return ((const Def*)NAME())->projs<A>();                                                         \
-    }                                                                                                    \
-    auto t##NAME##s() CONST noexcept { return ((const Def*)NAME())->tprojs(); }                          \
-    auto NAME##s(nat_t a, Projector auto f) CONST noexcept { return ((const Def*)NAME())->projs(a, f); } \
-    auto NAME##s(nat_t a) CONST noexcept { return ((const Def*)NAME())->projs(a); }
+#define MIM_PROJ(NAME, CONST)                                                                     \
+    size_t num_##NAME##s() CONST noexcept { return ((const Def*)NAME())->num_projs(); }           \
+    size_t num_t##NAME##s() CONST noexcept { return ((const Def*)NAME())->num_tprojs(); }         \
+    const Def* NAME(nat_t a, nat_t i) CONST noexcept { return ((const Def*)NAME())->proj(a, i); } \
+    const Def* t##NAME(nat_t i) CONST noexcept { return ((const Def*)NAME())->tproj(i); }         \
+    template<size_t A = std::dynamic_extent, Projector F = std::identity>                         \
+    auto NAME##s(F f = {}) CONST noexcept {                                                       \
+        return ((const Def*)NAME())->projs<A>(f);                                                 \
+    }                                                                                             \
+    template<Projector F = std::identity>                                                         \
+    auto t##NAME##s(F f = {}) CONST noexcept {                                                    \
+        return ((const Def*)NAME())->tprojs(f);                                                   \
+    }                                                                                             \
+    template<Projector F = std::identity>                                                         \
+    auto NAME##s(nat_t a, F f = {}) CONST noexcept {                                              \
+        return ((const Def*)NAME())->projs(a, f);                                                 \
+    }
 
-/// CRTP-based mixin to declare setters for Def::loc \& Def::name using a *covariant* return type.
-/// Forwards every argument list the Def::set%ters accept and hands back a @p P instead of a Def.
-/// @note Setters::Fwd keeps this variadic out of the overload set of the `set` members subclasses declare
-/// themselves (Pi::set, Sigma::set, ...) - none of those is a template on @p Ow, so they keep winning.
-template<class P, class D = Def>
-class // D is only needed to make the resolution `D::template set` lazy
-#ifdef _MSC_VER
-    __declspec(empty_bases)
-#endif
-    Setters {
-private:
-    P* super() { return static_cast<P*>(this); }
-    const P* super() const { return static_cast<const P*>(this); }
+namespace detail {
 
-    /// Is `D::set<Ow>(Args...)` a thing?
-    template<bool Ow, class... Args>
-    static constexpr bool Fwd = requires(D* d, Args&&... args) { d->template set<Ow>(std::forward<Args>(args)...); };
-
+/// @note fe::RuntimeCast is a base of this class, as MSVC does not collapse a second empty base of Def.
+class Setters : public fe::RuntimeCast {
 public:
     // clang-format off
-    template<bool Ow = false, class... Args> requires Fwd<Ow, Args...>
-    const P* set(Args&&... args) const { super()->D::template set<Ow>(std::forward<Args>(args)...); return super(); }
-    template<bool Ow = false, class... Args> requires Fwd<Ow, Args...>
-          P* set(Args&&... args)       { super()->D::template set<Ow>(std::forward<Args>(args)...); return super(); }
+    template<bool Ow = false, class S> S* set(this S& self, Loc l)                     { if (auto d = self.dbg(); Ow || !d.loc()) self.set_dbg(d.set(l)); return &self; }
+    template<bool Ow = false, class S> S* set(this S& self, Sym s)                     { if (auto d = self.dbg(); Ow || !d.sym()) self.set_dbg(d.set(s)); return &self; }
+    template<bool Ow = false, class S> S* set(this S& self, std::string_view s)        { return self.template set<Ow>(self.sym(s)); }
+    template<bool Ow = false, class S> S* set(this S& self, Loc l, Sym s)              { return self.template set<Ow>(l)->template set<Ow>(s); }
+    template<bool Ow = false, class S> S* set(this S& self, Loc l, std::string_view s) { return self.template set<Ow>(l, self.sym(s)); }
+    template<bool Ow = false, class S> S* set(this S& self, Dbg d)                     { return self.set_dbg_(d, Ow), &self; }
+    /// Adopts the Dbg behind @p key - just copies the interned index, so nothing is re-interned.
+    /// Prefer `a->set(b->dbg_key())` over `a->set(b->dbg())`.
+    template<bool Ow = false, class S> S* set(this S& self, DbgKey key)                { return self.set_dbg_key_(key, Ow), &self; }
     // clang-format on
 };
 
+} // namespace detail
+
 /// Options for Def::dot, World::dot, and Nest::dot.
 /// @note Def::dot and World::dot honor DotConfig::max.
-/// Nest::dot only honors DotConfig::dark.
+/// Nest::dot only honors DotConfig::dark and DotConfig::no_tooltip.
 struct DotConfig {
     int max           = std::numeric_limits<int>::max(); ///< Maximum recursion depth.
     bool follow_types = false;                           ///< Follow Def::type() dependencies.
@@ -280,7 +246,7 @@ struct DotConfig {
 /// ```
 /// @attention This means that any subclass of Def **must not** introduce additional members.
 /// @see @ref mut
-class Def : public fe::RuntimeCast {
+class Def : public detail::Setters {
 private:
     Def& operator=(const Def&) = delete;
     Def(const Def&)            = delete;
@@ -289,13 +255,12 @@ private:
 protected:
     /// @name C'tors and D'tors
     ///@{
-    Def(World*, Node, const Def* type, Defs ops, flags_t flags); ///< Constructor for an *immutable* Def.
-    Def(Node, const Def* type, Defs ops, flags_t flags);         ///< As above but World retrieved from @p type.
-    Def(Node, const Def* type, size_t num_ops, flags_t flags);   ///< Constructor for a *mutable* Def.
-    Def(Node, Def* binder);                                      ///< Constructor for a Var; stores its @p binder.
+    Def(Node, const Def* type, Defs ops, flags_t flags);       ///< Constructor for an *immutable* Def.
+    Def(Node, const Def* type, size_t num_ops, flags_t flags); ///< Constructor for a *mutable* Def.
+    Def(Node, Def* binder);                                    ///< Constructor for a Var; stores its @p binder.
     ///@}
 
-    void collect_locals(); ///< Fills in an immutable's local Vars and Muts once it is in the sea.
+    void collect_locals(World&); ///< Fills in an immutable's local Vars and Muts once it is in the sea.
 
 public:
     /// @name Getters
@@ -447,8 +412,8 @@ public:
 
     /// Splits this Def via Def::proj%ections into an Array (if `A == std::dynamic_extent`) or `std::array` (otherwise).
     /// Applies @p f to each element.
-    template<size_t A = std::dynamic_extent>
-    auto projs(Projector auto f) const {
+    template<size_t A = std::dynamic_extent, Projector F = std::identity>
+    auto projs(F f = {}) const {
         using R = std::decay_t<decltype(f(this))>;
         if constexpr (A == std::dynamic_extent) {
             return projs(num_projs(), f);
@@ -460,21 +425,15 @@ public:
         }
     }
 
-    auto tprojs(Projector auto f) const { return projs(num_tprojs(), f); }
+    template<Projector F = std::identity>
+    auto tprojs(F f = {}) const {
+        return projs(num_tprojs(), f);
+    }
 
-    auto projs(nat_t a, Projector auto f) const {
+    template<Projector F = std::identity>
+    auto projs(nat_t a, F f = {}) const {
         using R = std::decay_t<decltype(f(this))>;
         return fe::Vector<R>(size_t(a), [&](size_t i) { return f(proj(a, i)); });
-    }
-    template<size_t A = std::dynamic_extent>
-    auto projs() const {
-        return projs<A>([](const Def* def) { return def; });
-    }
-    auto tprojs() const {
-        return tprojs([](const Def* def) { return def; });
-    }
-    auto projs(nat_t a) const {
-        return projs(a, [](const Def* def) { return def; });
     }
     ///@}
 
@@ -535,11 +494,9 @@ public:
     /// @returns `nullptr`, if is_closed() and not a mutable.
     Def* outermost_binder() const;
 
-    /// Does @p this nest @p mut?
-    /// The relation is strict: `f->nests(f)` is `false`.
-    bool nests(Def* mut);
     /// Does @p this nest @p def?
-    /// Also strict: a @p def that only uses @p this%'s own Var sits at @p this%'s level and is *not* nested.
+    /// The relation is strict: `f->nests(f)` is `false`, and a @p def that only uses @p this%'s own Var sits at
+    /// @p this%'s level and is *not* nested.
     bool nests(const Def* def);
     /// Is every free Var of @p this bound by @p mut or by a mutable that nests @p mut?
     /// I.e., may @p mut use @p this?
@@ -599,16 +556,10 @@ public:
     /// Like Def::as but - instead of merely asserting in `Debug` builds - bails via Def::bail_expected when the
     /// cast fails; hides fe::RuntimeCast::expect, as a Def can blame itself with a Loc.
     /// @p fmt / @p args describe what was expected; a plain string works, as does a fe::cite_string plus arguments.
-    template<class T, class... Args>
-    T* expect(fe::cite_string<Args...> fmt, Args&&... args) {
-        if (auto res = isa<T>()) return res;
-        bail_expected(fe::format_cite(fmt, std::forward<Args>(args)...));
-    }
-
-    /// `const` version.
-    template<class T, class... Args>
-    const T* expect(fe::cite_string<Args...> fmt, Args&&... args) const {
-        return const_cast<Def*>(this)->template expect<T>(fmt, std::forward<Args>(args)...);
+    template<class T, class S, class... Args>
+    auto expect(this S& self, fe::cite_string<Args...> fmt, Args&&... args) {
+        if (auto res = self.Def::template isa<T>()) return res;
+        self.bail_expected(fe::format_cite(fmt, std::forward<Args>(args)...));
     }
 
     /// The mutable counterpart of Def::expect.
@@ -629,26 +580,10 @@ public:
     ///@}
 
     /// @name Dbg Setters
-    /// Every subclass `S` of Def has the same setters that return `S*`/`const S*` via the mixin Setters.
+    /// They return a pointer to the type you call them on and only fill in what is missing - unless you pass `true` as
+    /// first template argument to overwrite.
     ///@{
-    // clang-format off
-    template<bool Ow = false> const Def* set(Loc l) const { if (auto d = dbg(); Ow || !d.loc()) set_dbg(d.set(l)); return this; }
-    template<bool Ow = false>       Def* set(Loc l)       { if (auto d = dbg(); Ow || !d.loc()) set_dbg(d.set(l)); return this; }
-    template<bool Ow = false> const Def* set(Sym s) const { if (auto d = dbg(); Ow || !d.sym()) set_dbg(d.set(s)); return this; }
-    template<bool Ow = false>       Def* set(Sym s)       { if (auto d = dbg(); Ow || !d.sym()) set_dbg(d.set(s)); return this; }
-    template<bool Ow = false> const Def* set(       std::string s) const { set<Ow>(sym(std::move(s))); return this; }
-    template<bool Ow = false>       Def* set(       std::string s)       { set<Ow>(sym(std::move(s))); return this; }
-    template<bool Ow = false> const Def* set(Loc l, Sym s        ) const { set<Ow>(l); set<Ow>(s); return this; }
-    template<bool Ow = false>       Def* set(Loc l, Sym s        )       { set<Ow>(l); set<Ow>(s); return this; }
-    template<bool Ow = false> const Def* set(Loc l, std::string s) const { set<Ow>(l); set<Ow>(sym(std::move(s))); return this; }
-    template<bool Ow = false>       Def* set(Loc l, std::string s)       { set<Ow>(l); set<Ow>(sym(std::move(s))); return this; }
-    template<bool Ow = false> const Def* set(Dbg d) const { set_dbg_(d, Ow); return this; }
-    template<bool Ow = false>       Def* set(Dbg d)       { set_dbg_(d, Ow); return this; }
-    /// Adopts the Dbg behind @p key - just copies the interned index, so nothing is re-interned.
-    /// Prefer `a->set(b->dbg_key())` over `a->set(b->dbg())`.
-    template<bool Ow = false> const Def* set(DbgKey key) const { set_dbg_key_(key, Ow); return this; }
-    template<bool Ow = false>       Def* set(DbgKey key)       { set_dbg_key_(key, Ow); return this; }
-    // clang-format on
+    using Setters::set;
     ///@}
 
     /// @name debug_prefix/suffix
@@ -701,7 +636,7 @@ public:
     /// If Hole%s have been filled, reconstruct the program without them.
     /// Only goes up to but excluding other mutables.
     /// @see https://stackoverflow.com/questions/31889048/what-does-the-ghc-source-mean-by-zonk
-    const Def* zonk() const;
+    const Def* zonk() const { return has_hole_ ? zonk_() : this; }
 
     /// If *mutable*, zonk()%s all ops and tries to immutabilize it; otherwise just zonk.
     const Def* zonk_mut() const;
@@ -766,12 +701,10 @@ public:
     ///@}
 
 protected:
-    /// @name Wrappers for World::sym
+    /// @name Backing Setters
     /// These are here to have Def::set%ters inline without including `mim/world.h`.
     ///@{
-    Sym sym(const char*) const;
     Sym sym(std::string_view) const;
-    Sym sym(std::string) const;
     void set_dbg(Dbg) const;                  ///< Interns @p dbg via Driver::dbg and stores the key in Def::dbg_.
     void set_dbg_(Dbg, bool ow) const;        ///< Backs Def::set(Dbg).
     void set_dbg_key_(DbgKey, bool ow) const; ///< Backs Def::set(DbgKey).
@@ -789,9 +722,8 @@ private:
     bool nests(Def*, MutSet&);
     const Def* repr_root() const;
     bool has_set_hole() const;
-
-    template<Cmp>
-    [[nodiscard]] static bool cmp_(const Def* a, const Def* b);
+    const Def* zonk_() const;       ///< Def::zonk, if has_hole().
+    const Def* unfold_sort() const; ///< Def::unfold_type of a Type or Level.
 
 protected:
     flags_t flags_; // first, since a native u128 is 16-byte aligned
@@ -807,10 +739,10 @@ protected:
 
 private:
     Node node_; // node_t is u8; the flags below fill the remaining byte of this word
-    bool mut_           : 1;
-    bool external_      : 1;
-    mutable bool annex_ : 1;
-    bool has_hole_      : 1;
+    bool mut_           : 1 = false;
+    bool external_      : 1 = false;
+    mutable bool annex_ : 1 = false;
+    bool has_hole_      : 1 = false;
     bool                : 4; // free for future flags
     u32 mark_ = 0;
     u32 gid_;
@@ -828,6 +760,7 @@ private:
     mutable const Def* type_; ///< Must stay last: Def::ops_ptr places the operands behind it.
 
     friend struct DefKey;
+    friend class detail::Setters;
     friend class Hole;
     friend class World;
     friend void swap(World&, World&) noexcept;
@@ -857,14 +790,12 @@ inline Judge Def::judge() const noexcept {
 /// Instead, Def::type() and Var::type() will compute the type via Def::var_type().
 /// The reason is that the type could need a Def::zonk().
 /// But we don't want to have several Var%s that belong to the same binder.
-class Var : public Def, public Setters<Var> {
+class Var : public Def {
 private:
     Var(Def* mut)
         : Def(Node, mut) {}
 
 public:
-    using Setters<Var>::set;
-
     /// The binder of this Var.
     /// It is *not* an official Def::op but stored in Def::binder_, so it is out of the operand graph but still hashed.
     Def* binder() const { return binder_; }
@@ -882,22 +813,22 @@ private:
     friend class World;
 };
 
-class Level : public Def, public Setters<Level> {
+class Level : public Def {
 public:
-    using Setters<Level>::set;
     static constexpr auto Node      = mim::Node::Level;
     static constexpr size_t Num_Ops = 0;
 
 private:
     Level(World& world)
-        : Def(&world, Node, nullptr, Defs{}, 0) {}
+        : Def(Node, nullptr, Defs{}, 0) {
+        world_ = &world;
+    }
 
     friend class World;
 };
 
-class LMax : public Def, public Setters<LMax> {
+class LMax : public Def {
 public:
-    using Setters<LMax>::set;
     static constexpr auto Node      = mim::Node::LMax;
     static constexpr size_t Num_Ops = std::dynamic_extent;
 
@@ -907,14 +838,12 @@ private:
     friend class World;
 };
 
-class LSucc : public Def, public Setters<LSucc> {
+class LSucc : public Def {
 private:
     LSucc(const Def* op, level_t offset)
         : Def(Node, op->type()->as<Level>(), {op}, offset) {}
 
 public:
-    using Setters<LSucc>::set;
-
     /// @name ops
     ///@{
     const Def* op() const { return Def::op(0); }
@@ -928,14 +857,12 @@ private:
     friend class World;
 };
 
-class Type : public Def, public Setters<Type> {
+class Type : public Def {
 private:
     Type(const Def* level)
         : Def(Node, nullptr, {level}, 0) {}
 
 public:
-    using Setters<Type>::set;
-
     /// @name ops
     ///@{
     const Def* level() const { return op(0); }
@@ -948,14 +875,12 @@ private:
     friend class World;
 };
 
-class Lit : public Def, public Setters<Lit> {
+class Lit : public Def {
 private:
     Lit(const Def* type, flags_t val)
         : Def(Node, type, Defs{}, val) {}
 
 public:
-    using Setters<Lit>::set;
-
     /// @name Get actual Constant
     ///@{
     template<class T = flags_t>
@@ -1008,9 +933,8 @@ private:
     friend class World;
 };
 
-class Nat : public Def, public Setters<Nat> {
+class Nat : public Def {
 public:
-    using Setters<Nat>::set;
     static constexpr auto Node      = mim::Node::Nat;
     static constexpr size_t Num_Ops = 0;
 
@@ -1021,13 +945,12 @@ private:
 };
 
 /// A built-in constant of type `Nat -> *`.
-class Idx : public Def, public Setters<Idx> {
+class Idx : public Def {
 private:
     Idx(const Def* type)
         : Def(Node, type, Defs{}, 0) {}
 
 public:
-    using Setters<Idx>::set;
     using Def::as;
     using Def::isa;
 
@@ -1072,7 +995,7 @@ private:
 /// @note Def::ops() are hashed as normal, but they only contribute to Def::local_vars() / Def::local_muts() -
 /// and hence to Def::free_vars() - if tracks_vars() / tracks_muts() is set.
 /// Ops are typically meta information to memoize certain things that do not carry semantic information per se.
-class Proxy : public Def, public Setters<Proxy> {
+class Proxy : public Def {
 public:
     static constexpr flags_t Vars_Bit = flags_t(1) << 63;
     static constexpr flags_t Muts_Bit = flags_t(1) << 62;
@@ -1086,8 +1009,6 @@ private:
     }
 
 public:
-    using Setters<Proxy>::set;
-
     /// @name Getters
     ///@{
     u32 tag() const { return u32(flags_); }
@@ -1131,6 +1052,11 @@ inline const Def* Def::type() const noexcept {
     return type_;
 }
 
+inline const Def* Def::unfold_type() const {
+    auto t = type();
+    return t ? t : unfold_sort();
+}
+
 inline bool Def::equal(const Def* other) const {
     // Level is a singleton and mutables are never hash-consed, so for those identity *is* equality.
     if (mut_ || other->mut_ || node_ == Node::Level) return this == other;
@@ -1138,13 +1064,8 @@ inline bool Def::equal(const Def* other) const {
     // A Var carries no ops and flags == 0, so it is identified solely by its binder
     if (auto var = isa<Var>()) return other->isa<Var>() && var->binder() == other->as<Var>()->binder();
 
-    bool result = this->node() == other->node() && this->flags() == other->flags()
-               && this->num_ops() == other->num_ops() && this->type() == other->type();
-
-    for (size_t i = 0, e = num_ops(); result && i != e; ++i)
-        result &= this->op(i) == other->op(i);
-
-    return result;
+    return node() == other->node() && flags() == other->flags() && type() == other->type()
+        && std::ranges::equal(ops(), other->ops());
 }
 
 inline size_t Def::num_projs() const {
@@ -1153,7 +1074,7 @@ inline size_t Def::num_projs() const {
 }
 
 /// Def::unfold_type of @p def for a diagnostic - Level is the one Def that has no type at all.
-/// Streams lazily so that it still renders under the PlainNames guard Error::msg formats within.
+/// Streams lazily, as only Diag::render knows how to name a Def.
 inline auto type_of(const Def* def) {
     return fe::StreamFn{[def](std::ostream& os) -> std::ostream& {
         if (auto t = def->unfold_type()) return os << t;

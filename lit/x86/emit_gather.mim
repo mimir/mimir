@@ -1,0 +1,151 @@
+// REQUIRES: x86_64-linux
+// RUN: rm -f %t.ll
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll %S/emit_gather_aux.c -o %t.ll.exe
+// RUN: %t.ll.exe
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: %FileCheck %s --check-prefix=NONE < %t.s
+// RUN: %mim -p opt %s -p x86 -X x86:arch=alderlake -X x86:o=%t256.s
+// RUN: %FileCheck %s --check-prefix=AVX2 < %t256.s
+// RUN: %mim -p opt %s -p x86 -X x86:arch=znver4 -X x86:o=%t512.s
+// RUN: %FileCheck %s --check-prefix=AVX512 < %t512.s
+// RUN: %if avx2 %{ clang %t.s %S/emit_gather_aux.c -o %t %}
+// RUN: %if avx2 %{ %t %}
+// RUN: %if avx2 %{ clang %t256.s %S/emit_gather_aux.c -o %t256 %}
+// RUN: %if avx2 %{ %t256 %}
+// RUN: %if avx512 %{ clang %t512.s %S/emit_gather_aux.c -o %t512 %}
+// RUN: %if avx512 %{ %t512 %}
+
+plugin core;
+plugin math;
+plugin mem;
+plugin vec;
+
+// NONE-NOT: {{gather[dq]|scatter[dq]}}
+
+lam on {n: Nat} (p: «n; I32»): «n; Bool» = vec.zip core.icmp.ne (p, ‹n; 0I32›);
+
+lam at (n N: Nat) (T: *) (t: mem.Ptr0 «N; T», is: «n; Idx N»): «n; mem.Ptr0 T» = vec.zip (mem.lea @(N, ‹N; T›, 0)) (‹n; t›, is);
+
+lam gather (n N: Nat) (T: *) (dflt: T): Cn [mem.M 0, mem.Ptr0 «n; I32», mem.Ptr0 «N; T», mem.Ptr0 «n; Idx N», mem.Ptr0 «n; T», Cn mem.M 0] =
+    cn (m: mem.M 0, p: mem.Ptr0 «n; I32», t: mem.Ptr0 «N; T», is: mem.Ptr0 «n; Idx N», out: mem.Ptr0 «n; T», return: Cn mem.M 0) =
+        let (m, p)  = mem.load m p;
+        let (m, is) = mem.load m is;
+        let (m, v)  = vec.pmzip mem.load (on p) m (at (n, N) T (t, is));
+        return (mem.store m (out, vec.select (on p, ‹n; dflt›, v)));
+
+lam scatter (n N: Nat) (T: *): Cn [mem.M 0, mem.Ptr0 «n; I32», mem.Ptr0 «N; T», mem.Ptr0 «n; Idx N», mem.Ptr0 «n; T», Cn mem.M 0] =
+    cn (m: mem.M 0, p: mem.Ptr0 «n; I32», t: mem.Ptr0 «N; T», is: mem.Ptr0 «n; Idx N», xs: mem.Ptr0 «n; T», return: Cn mem.M 0) =
+        let (m, p)  = mem.load m p;
+        let (m, is) = mem.load m is;
+        let (m, xs) = mem.load m xs;
+        return (vec.pmzip mem.store (on p) m (at (n, N) T (t, is), xs));
+extern con a4 (m: mem.M 0, t: mem.Ptr0 «100000; I64», is: mem.Ptr0 «4; Idx 100000», out: mem.Ptr0 «4; I64», return: Cn mem.M 0) =
+    let (m, is) = mem.load m is;
+    let (m, v)  = vec.mzip mem.load m (at (4, 100000) I64 (t, is));
+    return (mem.store m (out, v));
+
+// A gather in all lanes only pays off on some µarchs.
+// AVX2-LABEL: {{^}}a8:
+// AVX2: vpcmpeqd %ymm1, %ymm1, %ymm1
+// AVX2: vpgatherdd %ymm1, (%rdi,%ymm{{[0-9]+}},4)
+// AVX512-LABEL: {{^}}a8:
+// AVX512-NOT: vpgather
+// AVX512: ret
+extern con a8 (m: mem.M 0, t: mem.Ptr0 «100000; math.F32», is: mem.Ptr0 «8; Idx 100000», out: mem.Ptr0 «8; math.F32», return: Cn mem.M 0) =
+    let (m, is) = mem.load m is;
+    let (m, v)  = vec.mzip mem.load m (at (8, 100000) math.F32 (t, is));
+    return (mem.store m (out, v));
+
+// AVX2-LABEL: {{^}}g_f32_k_8:
+// AVX2: vpgatherdd %{{[xy]}}mm1,
+// AVX512-LABEL: {{^}}g_f32_k_8:
+// AVX512: vpgatherdd {{.*}} {%k1}
+extern con g_f32_k_8 (m: mem.M 0, p: mem.Ptr0 «8; I32», t: mem.Ptr0 «1000; math.F32», is: mem.Ptr0 «8; Idx 1000», x: mem.Ptr0 «8; math.F32», return: Cn mem.M 0) =
+    gather (8, 1000) math.F32 (7.0:math.F32) (m, p, t, is, x, return);
+extern con g_f32_m_16 (m: mem.M 0, p: mem.Ptr0 «16; I32», t: mem.Ptr0 «100000; math.F32», is: mem.Ptr0 «16; Idx 100000», x: mem.Ptr0 «16; math.F32», return: Cn mem.M 0) =
+    gather (16, 100000) math.F32 (7.0:math.F32) (m, p, t, is, x, return);
+extern con g_f32_u64_8 (m: mem.M 0, p: mem.Ptr0 «8; I32», t: mem.Ptr0 «18446744073709551616; math.F32», is: mem.Ptr0 «8; Idx 18446744073709551616», x: mem.Ptr0 «8; math.F32», return: Cn mem.M 0) =
+    gather (8, 18446744073709551616) math.F32 (7.0:math.F32) (m, p, t, is, x, return);
+
+// AVX2-LABEL: {{^}}g_f64_m_4:
+// AVX2: vpgatherdq %{{[xy]}}mm1,
+// AVX512-LABEL: {{^}}g_f64_m_4:
+// AVX512: vpgatherdq {{.*}} {%k1}
+extern con g_f64_m_4 (m: mem.M 0, p: mem.Ptr0 «4; I32», t: mem.Ptr0 «100000; math.F64», is: mem.Ptr0 «4; Idx 100000», x: mem.Ptr0 «4; math.F64», return: Cn mem.M 0) =
+    gather (4, 100000) math.F64 (7.0:math.F64) (m, p, t, is, x, return);
+extern con g_f64_u32_4 (m: mem.M 0, p: mem.Ptr0 «4; I32», t: mem.Ptr0 «4294967296; math.F64», is: mem.Ptr0 «4; Idx 4294967296», x: mem.Ptr0 «4; math.F64», return: Cn mem.M 0) =
+    gather (4, 4294967296) math.F64 (7.0:math.F64) (m, p, t, is, x, return);
+extern con g_i32_u16_4 (m: mem.M 0, p: mem.Ptr0 «4; I32», t: mem.Ptr0 «65536; I32», is: mem.Ptr0 «4; Idx 65536», x: mem.Ptr0 «4; I32», return: Cn mem.M 0) =
+    gather (4, 65536) I32 (7I32) (m, p, t, is, x, return);
+
+// AVX2-LABEL: {{^}}g_i32_u32_4:
+// AVX2: vpgatherqd %{{[xy]}}mm1,
+// AVX512-LABEL: {{^}}g_i32_u32_4:
+// AVX512: vpgatherqd {{.*}} {%k1}
+extern con g_i32_u32_4 (m: mem.M 0, p: mem.Ptr0 «4; I32», t: mem.Ptr0 «4294967296; I32», is: mem.Ptr0 «4; Idx 4294967296», x: mem.Ptr0 «4; I32», return: Cn mem.M 0) =
+    gather (4, 4294967296) I32 (7I32) (m, p, t, is, x, return);
+extern con g_i64_k_16 (m: mem.M 0, p: mem.Ptr0 «16; I32», t: mem.Ptr0 «1000; I64», is: mem.Ptr0 «16; Idx 1000», x: mem.Ptr0 «16; I64», return: Cn mem.M 0) =
+    gather (16, 1000) I64 (7I64) (m, p, t, is, x, return);
+
+// AVX2-LABEL: {{^}}g_i64_u64_8:
+// AVX2: vpgatherqq %{{[xy]}}mm1,
+// AVX512-LABEL: {{^}}g_i64_u64_8:
+// AVX512: vpgatherqq {{.*}} {%k1}
+extern con g_i64_u64_8 (m: mem.M 0, p: mem.Ptr0 «8; I32», t: mem.Ptr0 «18446744073709551616; I64», is: mem.Ptr0 «8; Idx 18446744073709551616», x: mem.Ptr0 «8; I64», return: Cn mem.M 0) =
+    gather (8, 18446744073709551616) I64 (7I64) (m, p, t, is, x, return);
+extern con g_i64_u8_8 (m: mem.M 0, p: mem.Ptr0 «8; I32», t: mem.Ptr0 «256; I64», is: mem.Ptr0 «8; Idx 256», x: mem.Ptr0 «8; I64», return: Cn mem.M 0) =
+    gather (8, 256) I64 (7I64) (m, p, t, is, x, return);
+
+// AVX512-LABEL: {{^}}lanes:
+// AVX512: vpscatterqd
+extern con lanes (m: mem.M 0, p: mem.Ptr0 «4; I32», ps: mem.Ptr0 «4; mem.Ptr0 math.F32», a b c d: math.F32, return: Cn mem.M 0) =
+    let (m, p)  = mem.load m p;
+    let (m, ps) = mem.load m ps;
+    return (vec.pmzip mem.store (on p) m (ps, (a, b, c, d)));
+extern con s_f32_k_8 (m: mem.M 0, p: mem.Ptr0 «8; I32», t: mem.Ptr0 «1000; math.F32», is: mem.Ptr0 «8; Idx 1000», x: mem.Ptr0 «8; math.F32», return: Cn mem.M 0) =
+    scatter (8, 1000) math.F32 (m, p, t, is, x, return);
+
+// AVX512-LABEL: {{^}}s_f32_m_16:
+// AVX512: vpscatterdd {{.*}} {%k1}
+extern con s_f32_m_16 (m: mem.M 0, p: mem.Ptr0 «16; I32», t: mem.Ptr0 «100000; math.F32», is: mem.Ptr0 «16; Idx 100000», x: mem.Ptr0 «16; math.F32», return: Cn mem.M 0) =
+    scatter (16, 100000) math.F32 (m, p, t, is, x, return);
+
+// AVX512-LABEL: {{^}}s_f32_u64_8:
+// AVX512: vpscatterqd {{.*}} {%k1}
+extern con s_f32_u64_8 (m: mem.M 0, p: mem.Ptr0 «8; I32», t: mem.Ptr0 «18446744073709551616; math.F32», is: mem.Ptr0 «8; Idx 18446744073709551616», x: mem.Ptr0 «8; math.F32», return: Cn mem.M 0) =
+    scatter (8, 18446744073709551616) math.F32 (m, p, t, is, x, return);
+
+// AVX512-LABEL: {{^}}s_f64_m_4:
+// AVX512: vpscatterdq {{.*}} {%k1}
+extern con s_f64_m_4 (m: mem.M 0, p: mem.Ptr0 «4; I32», t: mem.Ptr0 «100000; math.F64», is: mem.Ptr0 «4; Idx 100000», x: mem.Ptr0 «4; math.F64», return: Cn mem.M 0) =
+    scatter (4, 100000) math.F64 (m, p, t, is, x, return);
+extern con s_f64_u32_4 (m: mem.M 0, p: mem.Ptr0 «4; I32», t: mem.Ptr0 «4294967296; math.F64», is: mem.Ptr0 «4; Idx 4294967296», x: mem.Ptr0 «4; math.F64», return: Cn mem.M 0) =
+    scatter (4, 4294967296) math.F64 (m, p, t, is, x, return);
+extern con s_i32_u16_4 (m: mem.M 0, p: mem.Ptr0 «4; I32», t: mem.Ptr0 «65536; I32», is: mem.Ptr0 «4; Idx 65536», x: mem.Ptr0 «4; I32», return: Cn mem.M 0) =
+    scatter (4, 65536) I32 (m, p, t, is, x, return);
+extern con s_i32_u32_4 (m: mem.M 0, p: mem.Ptr0 «4; I32», t: mem.Ptr0 «4294967296; I32», is: mem.Ptr0 «4; Idx 4294967296», x: mem.Ptr0 «4; I32», return: Cn mem.M 0) =
+    scatter (4, 4294967296) I32 (m, p, t, is, x, return);
+extern con s_i64_k_16 (m: mem.M 0, p: mem.Ptr0 «16; I32», t: mem.Ptr0 «1000; I64», is: mem.Ptr0 «16; Idx 1000», x: mem.Ptr0 «16; I64», return: Cn mem.M 0) =
+    scatter (16, 1000) I64 (m, p, t, is, x, return);
+
+// AVX512-LABEL: {{^}}s_i64_u64_8:
+// AVX512: vpscatterqq {{.*}} {%k1}
+extern con s_i64_u64_8 (m: mem.M 0, p: mem.Ptr0 «8; I32», t: mem.Ptr0 «18446744073709551616; I64», is: mem.Ptr0 «8; Idx 18446744073709551616», x: mem.Ptr0 «8; I64», return: Cn mem.M 0) =
+    scatter (8, 18446744073709551616) I64 (m, p, t, is, x, return);
+extern con s_i64_u8_8 (m: mem.M 0, p: mem.Ptr0 «8; I32», t: mem.Ptr0 «256; I64», is: mem.Ptr0 «8; Idx 256», x: mem.Ptr0 «8; I64», return: Cn mem.M 0) =
+    scatter (8, 256) I64 (m, p, t, is, x, return);
+
+// Each gather clears its mask, which the selects still need.
+// AVX2-LABEL: {{^}}same:
+// AVX2-COUNT-2: vpgatherdd %ymm1,
+// AVX512-LABEL: {{^}}same:
+// AVX512-COUNT-2: {%k1}
+extern con same (m: mem.M 0, t: mem.Ptr0 «100000; I32», is: mem.Ptr0 «8; Idx 100000», out: mem.Ptr0 «8; I32», return: Cn mem.M 0) =
+    let (m, is) = mem.load m is;
+    let js = vec.zip (core.conv.u 0 i32) is;
+    let p  = vec.zip core.icmp.ne (js, ‹8; 3I32›);
+    let (m, v) = vec.pmzip mem.load p m (at (8, 100000) I32 (t, is));
+    let (m, w) = vec.pmzip mem.load p m (at (8, 100000) I32 (t, is));
+    let u = vec.zip (core.wrap.add 0) (v, vec.select (p, js, w));
+    return (mem.store m (out, vec.select (p, js, u)));

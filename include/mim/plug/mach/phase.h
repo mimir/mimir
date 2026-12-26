@@ -1,6 +1,5 @@
 #pragma once
 
-#include <algorithm>
 #include <memory>
 #include <optional>
 
@@ -17,7 +16,7 @@ namespace mim::plug::mach {
 /// Registers the Phase @p P for the annex @p A, constructed with the Target of the one loaded backend.
 template<class A, class P>
 void hook(Flags2Phases& phases) {
-    fe::assert_emplace(phases, Annex::base<A>(), [](World& world) {
+    fe::assert_emplace(phases, Annex::base<A>(), [](World& world, const App*) {
         return std::make_unique<P>(world, Annex::base<A>(), Target::of(world.driver()));
     });
 }
@@ -26,36 +25,29 @@ void hook(Flags2Phases& phases) {
 class Funs {
 public:
     explicit Funs(World& world) {
+        auto uses     = UseMap(world);
+        auto forwards = LamSet(); // pass their return continuation on or are passed one
+        for (auto def : uses.defs())
+            if (auto callee = Lam::isa_mut_returning(def))
+                for (auto use : uses[callee])
+                    if (auto app = use.isa_call()) {
+                        auto n = app->num_args();
+                        auto k = app->arg(n, n - 1);
+                        if (Lam::isa_mut_basicblock(k)) continue;
+                        forwards.emplace(callee);
+                        if (auto var = Var::isa_tproj(k).first)
+                            if (auto caller = var->binder()->isa_mut<Lam>()) forwards.emplace(caller);
+                    }
+
         auto nest = Nest(world, Nest::Place::Early);
-        auto uses = UseMap(world);
-        for (const auto& scc : nest.root()->rev_topo()) {
-            for (auto node : *scc) {
+        for (const auto& scc : nest.root()->rev_topo())
+            for (auto node : *scc)
                 if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set()) {
                     funs_.emplace_back(lam);
-                    if (lam->is_rewritable() && !node->is_recursive()
-                        && std::ranges::all_of(uses[lam], [](Use u) { return u->isa<App>() && u.index() == 0; }))
-                        known_.emplace(lam);
+                    if (!lam->is_rewritable() || node->is_recursive() || !uses.is_known(lam)) continue;
+                    known_.emplace(lam);
+                    if (lam->ret_pi() && !forwards.contains(lam)) own_results_.emplace(lam);
                 }
-            }
-        }
-        auto forwards = LamSet();
-        for (auto def : uses.defs()) {
-            auto callee = Lam::isa_mut_returning(def);
-            if (!callee) continue;
-            for (auto u : uses[callee]) {
-                auto app = u->isa<App>();
-                if (!app || u.index() != 0) continue;
-                auto n = app->num_args();
-                auto k = app->arg(n, n - 1);
-                if (Lam::isa_mut_basicblock(k)) continue;
-                forwards.emplace(callee);
-                if (auto ex = k->isa<Extract>()) k = ex->tuple();
-                if (auto var = k->isa<Var>())
-                    if (auto caller = var->binder()->isa_mut<Lam>()) forwards.emplace(caller);
-            }
-        }
-        for (auto lam : known_)
-            if (lam->ret_pi() && !forwards.contains(lam)) own_results_.emplace(lam);
     }
 
     const auto& funs() const { return funs_; }

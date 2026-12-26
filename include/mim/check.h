@@ -13,13 +13,13 @@ class Seq;
 /// It is modelled as a *mutable* Def.
 /// If inference was successful, it's Hole::op will be set to the inferred Def.
 /// @note Hole%s are not type-checked as they are used during type-checking - causing a chicken-and-egg problem.
-class Hole : public Def, public Setters<Hole> {
+class Hole : public Def {
 private:
     Hole(const Def* type)
         : Def(Node, type, 1, 0) {}
 
 public:
-    using Setters<Hole>::set;
+    using Setters::set;
 
     /// @name op
     ///@{
@@ -94,21 +94,20 @@ public:
         return res;
     }
 
+    /// As above, but blames @p value with @p fmt / @p args and bails if it is not assignable to @p type.
+    template<class... Args>
+    static const Def* coerce(const Def* type, const Def* value, fe::cite_string<Args...> fmt, Args&&... args) {
+        if (auto res = coerce(type, value)) return res;
+        value->blame(fmt, std::forward<Args>(args)...).n("expected `{}`, got `{}`", type, type_of(value)).bail();
+    }
+
     /// Yields `defs.front()`, if all @p defs are Check::alpha-equivalent (`Mode::Test`) and `nullptr` otherwise.
     static const Def* is_uniform(Defs defs);
 
 private:
-#ifdef MIM_ENABLE_CHECKS
     template<Mode>
     bool fail();
-    const Def* fail();
-#else
-    template<Mode>
-    bool fail() {
-        return false;
-    }
-    const Def* fail() { return {}; }
-#endif
+    const Def* fail() { return fail<C>(), nullptr; }
 
     [[nodiscard]] const Def* coerce_(const Def* type, const Def* value);
     template<Mode>

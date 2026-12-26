@@ -24,8 +24,8 @@ extern con branch_values_loaded_and_block (m: mem.M 0, argc: I32, return: Cn [me
     con on_true  (m: mem.M 0) = return (m, x);
     con on_false (m: mem.M 0) = return (m, x * 2I32);
     let (m, slot) = mem.alloc (Cn [mem.M 0], 0) m;
-    let m         = mem.store (m, slot, on_true);
-    let (m, k)    = mem.load (m, slot);
+    let m         = mem.store m (slot, on_true);
+    let (m, k)    = mem.load m slot;
     (on_false, k)#(argc == 1I32) m;
 
 // A nested branch `((on_false, k)#c, other)#e m` whose inner tuple mixes a local block with a block loaded from memory, which is a closure value.
@@ -38,8 +38,8 @@ extern con branch_values_nested_mixed (m: mem.M 0, argc: I32, return: Cn [mem.M 
     con on_false (m: mem.M 0) = return (m, x * 2I32);
     con other    (m: mem.M 0) = return (m, x * 3I32);
     let (m, slot) = mem.alloc (Cn [mem.M 0], 0) m;
-    let m         = mem.store (m, slot, on_true);
-    let (m, k)    = mem.load (m, slot);
+    let m         = mem.store m (slot, on_true);
+    let (m, k)    = mem.load m slot;
     ((on_false, k)#(argc == 1I32), other)#(argc > 5I32) m;
 
 // First-class basic blocks go through memory and are then selected by a branch over the two block values.
@@ -54,8 +54,8 @@ extern con branch_values_block_values (m: mem.M 0, argc: I32, return: Cn [mem.M 
     con on_true  (m: mem.M 0) = return (m, x);
     con on_false (m: mem.M 0) = return (m, x * 2I32);
     let (m, slot) = mem.alloc (Cn [mem.M 0], 0) m;
-    let m         = mem.store (m, slot, on_true);
-    let (m, k)    = mem.load (m, slot);
+    let m         = mem.store m (slot, on_true);
+    let (m, k)    = mem.load m slot;
     choose_values (m, argc == 1I32, k, on_false, 0I32, cn (m: mem.M 0, r: I32) = return (m, r + 100I32));
 
 // A branch mixes a block parameter, which is a closure value, with a local block of the same function.
@@ -90,7 +90,7 @@ extern con branch_values_over_param (m: mem.M 0, argc: I32, return: Cn [mem.M 0,
 // CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0) as
 
 extern con jump_stored (m: mem.M 0, blocks: mem.Ptr0 «2; Cn [mem.M 0]», c: Bool, return: Cn [mem.M 0, I32]) =
-    let (m, bs) = mem.load (m, blocks);
+    let (m, bs) = mem.load m blocks;
     bs#c m;
 
 extern con branch_values_tuple_also_first_class (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
@@ -98,7 +98,7 @@ extern con branch_values_tuple_also_first_class (m: mem.M 0, argc: I32, return: 
     con small (m: mem.M 0) = return (m, x + 1I32);
     con large (m: mem.M 0) = return (m, x + 2I32);
     let (m, slot) = mem.alloc («2; Cn [mem.M 0]», 0) m;
-    let m         = mem.store (m, slot, (small, large));
+    let m         = mem.store m (slot, (small, large));
     con direct (m: mem.M 0) = (small, large)#(argc > 2I32) m;
     con stored (m: mem.M 0) = jump_stored (m, slot, argc > 2I32, return);
     (direct, stored)#(argc > 1I32) m;
@@ -127,8 +127,8 @@ extern con branch_values_captured_and_block (m: mem.M 0, argc: I32, return: Cn [
     let x = argc + 1I32;
     con on_true (m: mem.M 0) = return (m, x + 100I32);
     let (m, slot) = mem.alloc (Cn [mem.M 0], 0) m;
-    let m         = mem.store (m, slot, on_true);
-    let (m, k)    = mem.load (m, slot);
+    let m         = mem.store m (slot, on_true);
+    let (m, k)    = mem.load m slot;
     con f (m: mem.M 0, captured_and_block_y: I32, r: Cn [mem.M 0, I32]) =
         con local (m: mem.M 0) = r (m, captured_and_block_y * 2I32 + x);
         (local, k)#(captured_and_block_y > 2I32) m;

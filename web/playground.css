@@ -236,8 +236,8 @@ main {
 }
 
 /* A pane with an options bar scrolls in its body, not as a whole. */
-#pane-graph, #pane-nest, #pane-mim, #pane-x86, #pane-arm { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
-#pane-mim pre, #pane-x86 pre, #pane-arm pre { flex: 1; min-height: 0; overflow: auto; padding: .75rem; }
+#pane-graph, #pane-nest, #pane-mim, .native { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+#pane-mim pre, .sub pre { flex: 1; min-height: 0; overflow: auto; padding: .75rem; }
 
 .opts {
     display: flex;
@@ -250,6 +250,22 @@ main {
 }
 
 .opts label { white-space: nowrap; }
+
+/* `.graph-nav` anchors to the subpane. */
+.sub { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+
+.subtabs { display: flex; gap: .25rem; }
+
+.subtabs button {
+    border: 1px solid transparent;
+    background: none;
+    padding: 0 .5rem;
+    font-size: inherit;
+    opacity: .7;
+}
+
+.subtabs button:hover { opacity: 1; }
+.subtabs button[aria-selected="true"] { opacity: 1; border-color: var(--accent); font-weight: 600; }
 
 .graph {
     flex: 1;

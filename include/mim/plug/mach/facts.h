@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <functional>
+#include <optional>
 #include <string_view>
 
 #include <fe/span.h>
@@ -22,9 +23,10 @@ struct Facts {
     bool commutes    = false; ///< Does a two-address instruction compute the same with its operands swapped?
     bool keeps_flags = false; ///< Does it leave the flags alone?
     bool sized_by_op = false; ///< Does its opcode take the width and format of operand 0 rather than of its result?
-    bool unary       = false; ///< Does it take its argument, which may be a vector, as one operand?
     u8 num_ops       = 0;     ///< Its operands, `mach.Flags` included.
     u8 num_res       = 0;     ///< Its results, `mach.Flags` included.
+
+    std::optional<size_t> tied_op() const { return tied < 0 ? std::nullopt : std::optional<size_t>(tied); }
 };
 
 /// An operand or result of an instruction in a given register, or a register that it clobbers.
@@ -54,18 +56,22 @@ struct RegFile {
     std::array<RegList, 5> ret_regs = {};
     std::array<u8, 5> c_ret_regs    = {};
     std::array<s8, 5> scratch       = {-1, -1, -1, -1, -1};
+    s8 sret_reg                     = -1; ///< A `Gpr`.
 };
 
 /// What a backend does in one instruction; see the tables of the same names in `x86_isel.mim`.
 struct Caps {
-    std::array<u8, 4> sat = {}; ///< Per subtag of `core.sat`, bit `k` for lanes of `8 << k` bits.
-    u64 scales            = 0;  ///< Bit `c` for the scale `c`.
+    u64 scales            = 0; ///< Bit `c` for the scale `c`.
     bool traps_div        = true;
-    bool has_extrema      = false;
-    bool has_preds        = false;
-    bool has_ivecs        = false;
     bool big_by_reference = false;
-    bool sret_first_arg   = false;
+};
+
+/// The isel rules cover a `vec.pzip` of the operation @p op, or @p op itself for one of `mach`, given wide enough
+/// registers; `gen` derives it from them.
+struct VOp {
+    flags_t op;
+    u8 lanes;     ///< Bit `k` for lanes of `8 << k` bits.
+    u16 vec_bits; ///< The least Target::vec_bits.
 };
 
 /// A row of the table `untie`: @p base becomes @p twin as the subtag @p how of `mach.untie` says.
@@ -85,19 +91,23 @@ struct Share {
     u16 last;
 };
 
-/// The Facts of @p base in @p facts, which are sorted by base.
-inline const Facts* lookup(fe::View<Facts> facts, flags_t base) {
-    auto i = std::ranges::lower_bound(facts, base, {}, &Facts::base);
-    return i != facts.end() && i->base == base ? &*i : nullptr;
+/// The Facts of @p base in @p facts, which are sorted by base; none of them hold without an entry.
+inline const Facts& lookup(fe::View<Facts> facts, flags_t base) {
+    static constexpr Facts none = {};
+    auto i                      = std::ranges::lower_bound(facts, base, {}, &Facts::base);
+    return i != facts.end() && i->base == base ? *i : none;
 }
 
 /// The float format `(p, e)` of the lanes of a row of the table `vopcodes`; `{0, 0}` for a row of `opcodes`.
 using Format = std::array<u8, 2>;
 
-/// The column of a register width of @p w bits in a row of format @p f: 8, 16, 32, and 64 bits for `opcodes`, and one
-/// lane, 128, 256, and 512 bits for `vopcodes`.
+/// The width of the register that holds a value @p bits bits wide, rounded up to 8, 16, 32, or 64.
+constexpr u64 reg_width_bits(u64 bits) { return std::bit_ceil(std::max<u64>(bits, 8)); }
+
+/// The column of a value of @p w bits in a row of format @p f: registers of 8, 16, 32, and 64 bits for `opcodes`, and
+/// one lane, 128, 256, and 512 bits for `vopcodes`.
 constexpr size_t column(Format f, u64 w) {
-    if (f == Format{}) return std::countr_zero(w / 8);
+    if (f == Format{}) return std::countr_zero(reg_width_bits(w) / 8);
     return w <= 64 ? 0 : std::countr_zero(w / 64);
 }
 
@@ -117,7 +127,7 @@ struct Opcodes {
     Format format = {};
     u8 pools      = 0; ///< Bit column() if the backend's emit reads a literal last operand at that width from its pool.
 
-    /// The opcode for a register width of @p w bits.
+    /// The opcode for a value of @p w bits.
     constexpr std::string_view operator[](u64 w) const { return names[column(format, w)]; }
 };
 
@@ -145,9 +155,8 @@ inline bool is_vinsn(fe::View<Opcodes> opcodes, flags_t base) {
 
 /// The Opcodes of @p base in the form @p form for lanes of format @p f in @p opcodes, which are sorted by base.
 inline const Opcodes* lookup(fe::View<Opcodes> opcodes, flags_t base, std::string_view form, Format f = {}) {
-    for (auto i = std::ranges::lower_bound(opcodes, base, {}, &Opcodes::base); i != opcodes.end() && i->base == base;
-         ++i)
-        if (i->form == form && i->format == f) return &*i;
+    for (const auto& row : std::ranges::equal_range(opcodes, base, {}, &Opcodes::base))
+        if (row.form == form && row.format == f) return &row;
     return nullptr;
 }
 
@@ -166,7 +175,9 @@ struct Tables {
     RegFile reg_file;
     Caps caps;
     fe::View<u16> vec_bits; ///< Per µarch of archs.
-    fe::View<Untie> untie;  ///< Sorted by base.
+    fe::View<u16> gathers;  ///< Per µarch of archs.
+    fe::View<VOp> vops;
+    fe::View<Untie> untie; ///< Sorted by base.
     fe::View<Share> shares;
     fe::View<flags_t> share_readers;
 };

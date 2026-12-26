@@ -22,7 +22,7 @@ let cmul = math.arith.mul math.mode.fast;
 extern fun fma32 (m: mem.M 0, a b c: math.F32): [mem.M 0, math.F32] = return (m, cadd (cmul (a, b), c));
 extern fun fma64 (m: mem.M 0, a b c: math.F64): [mem.M 0, math.F64] = return (m, cadd (c, cmul (a, b)));
 extern fun fma_ld (m: mem.M 0, p: mem.Ptr0 math.F32, a c: math.F32): [mem.M 0, math.F32] =
-    let (m, b) = mem.load (m, p);
+    let (m, b) = mem.load m p;
     return (m, cadd (cmul (a, b), c));
 extern fun plain (m: mem.M 0, a b c: math.F32): [mem.M 0, math.F32] = return (m, a * b + c);
 
@@ -33,7 +33,7 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     ret (m, d) = fma64 $ (m, y, 5.0:math.F64, 6.0:math.F64);
     ret (m, p) = plain $ (m, x, 2.0:math.F32, 1.0:math.F32);
     ret (m, b) = mem.mslot (math.F32, 0) $ (m, 4);
-    let m      = mem.store (m, b, x);
+    let m      = mem.store m (b, x);
     ret (m, l) = fma_ld $ (m, b, 2.0:math.F32, 1.0:math.F32);
     let v      = (x, x * 2.0:math.F32, x * 3.0:math.F32, x * 4.0:math.F32);
     let r      = vec.zip (cadd @math.f32) (vec.zip (cmul @math.f32) (v, ‹4; x + 1.0:math.F32›), v);

@@ -6,7 +6,6 @@
 #include "mim/plug/mach/abi.h"
 #include "mim/plug/mach/close.h"
 #include "mim/plug/mach/emit.h"
-#include "mim/plug/mach/gen.h"
 #include "mim/plug/mach/isel.h"
 #include "mim/plug/mach/legalize.h"
 #include "mim/plug/mach/libcall.h"
@@ -20,8 +19,8 @@ using namespace mim;
 using namespace plug::mach;
 
 static void reg_phases(Flags2Phases& phases) {
-    Phase::hook<legalize, Legalize>(phases);
-    Phase::hook<libcall, LibCall>(phases);
+    hook<legalize, Legalize>(phases);
+    hook<libcall, LibCall>(phases);
     hook<abi, Abi>(phases);
     hook<rescale, Rescale>(phases);
     Phase::hook<short_circuit, ShortCircuit>(phases);
@@ -36,7 +35,6 @@ static void reg_phases(Flags2Phases& phases) {
 
 // MIM_PLUGIN_SYM stringifies its argument, so the name must stay unqualified.
 static const PluginSym known_syms[] = {
-    MIM_PLUGIN_SYM(mim_mach_gen),
     MIM_PLUGIN_SYM(mim_mach_emit),
     MIM_PLUGIN_SYM(mim_mach_isel),
     MIM_PLUGIN_SYM(mim_mach_print_insn),

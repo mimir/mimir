@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cmath>
 #include <cstdint>
 
 #include <fe/uint128.h>
@@ -29,7 +28,6 @@ namespace mim {
 MIM_8_16_32_64(CODE1)
 #undef CODE1
 
-using u1 = bool;
 using u128 = fe::u128;
 #if defined(__STDCPP_FLOAT16_T__)
 using f16                           = std::float16_t;
@@ -81,16 +79,6 @@ MIM_8_16_32_64(CODE4)
 
 constexpr nat_t operator""_n(unsigned long long int i) { return nat_t(i); }
 using fe::literals::operator""_u128;
-///@}
-
-/// @name rem
-///@{
-#if defined(__STDCPP_FLOAT16_T__)
-inline f16         rem(f16         a, f16         b) { return std::fmod(a, b); }
-#endif
-inline float       rem(float       a, float       b) { return std::fmod(a, b); }
-inline double      rem(double      a, double      b) { return std::fmod(a, b); }
-inline long double rem(long double a, long double b) { return std::fmod(a, b); }
 ///@}
 
 // clang-format on

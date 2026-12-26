@@ -29,6 +29,20 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   This keeps the door open for hash-consing mutables; a phase rewrites with `RWPhase`, and a per-function step builds a new version (see `plug/mach/AGENTS.md`).
   The frontend, `Hole`s (zonking), and the core library still mutate in place; don't add more.
 
+## `World::call`
+
+- `ast/implicits.cpp` writes a `mim::Implicits<Id>` per axiom family into `autogen.h`, whose `solve` composes the accessors of `infer.h`; it only sees the AST, as bootstrap builds no World.
+  An implicit without a path, or one behind an axiom with a normalizer or a `let`, leaves the whole axiom to the Holes, as does an accessor that yields `nullptr` at run time.
+  A path through an arity is the last choice, since `«1; T»` is `T` and a fused `Arr` has several axes.
+- It saved 3.5 % (`hlo`) and 7.0 % (`vgg16`) of the instructions; most of it is `core.conv` and `mem.lea`.
+- The frontend finds the same paths in the AST and takes them at once (`ast::Implicits`, `emit_app` in `emit.cpp`), so it needs no library: for each implicit group on its own, and also for a `lam`.
+  `--no-fast-infer` turns this off, which must only change names, shared Lams, and the wording of errors, or reject a program that needs it (`lit/clos/bug/dep_returned_closure.mim`): compare both by `scripts/oracle.sh`.
+  Most of the gain (12 % of `plugin tensor;`, 5 % of `hlo`) comes from `lam`s: applied to a Hole, one is reduced first and rebuilt once the Hole is solved, whereas axioms alone gained nothing.
+  Paths through a `nom` constructor (`Tensor r s T`) or through the lanes of `«i: n; T (Rs#i)»` exist only here, as C++ cannot name them.
+  Only outside of an array does a type that is no array mean `n = 1` for `«n; T»`: `«4; I8»` against `«i: ni; «n; Is#i»»` is ambiguous (`vec.zip f v`).
+  An argument with a Hole is applied before the next one is emitted, so such a call falls back.
+- `w.call(def, …)` and Python infer by unification.
+
 ## Rules (`rule.h`, `rule.cpp`)
 
 - An outer level of a curried chain with filter `tt` waits until the chain is fully applied (`World::defers`) if a lower level's filter depends on the arguments and `World::is_recursive` finds a cycle; the innermost filter, with all arguments substituted, then decides before any level is copied, as otherwise the copies' recursive calls unfold in turn (#620, `lit/bug/curried_lam_self_rec.mim`).
@@ -55,8 +69,10 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
 - Analysis rounds run under `World::lenient()`, so optimistic substitutions may build ill-typed dependent terms; the final `RWPhase` rewrite stays strict and is the soundness check.
   If a phase throws "not assignable" only under `-p opt`, suspect analysis-time partial substitution.
 - Every `RWPhase` coerces at checking positions (App argument, Tuple ops, Lam body); Variants stay opaque to coercion on purpose.
+  Its η-wrapper of a direct-style function has the filter `tt`, since no backend calls such a function.
 - Annexes are imported lazily from `Driver::library()`; an Axm or a non-Lam mutable annex is opaque to phases, and annex Lams become ordinary program Lams.
   A phase never alters an opaque annex; an opaque `Axm` whose type mentions what a phase rewrites gets `RWPhase::retype`.
+- `PhaseMan` calls `Phase::release()` after `run()` to free the `RWPhase`'s other `World`, which halves `vgg16`'s peak memory; a phase run by hand keeps it, as `split_apply.cpp` and `nvptx.cpp` read `new_world()` afterwards.
 - Never test "is new" with `&def->world() == &X`.
 - An immutable annex is not opaque: `btensor.Sched = [vdim unroll: Nat]` is hash-consed with every `«2; Nat»`, which no phase rewrote while it was.
 

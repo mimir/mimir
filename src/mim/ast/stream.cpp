@@ -8,57 +8,33 @@ namespace mim::ast {
 
 using Tag = Tok::Tag;
 
-struct S {
-    S(fe::Tab& tab, const Node* node)
-        : tab(tab)
-        , node(node) {}
+static auto S(fe::Tab& tab, const Node* node) {
+    return fe::StreamFn{[&tab, node](std::ostream& os) -> std::ostream& { return node->stream(tab, os), os; }};
+}
 
-    fe::Tab& tab;
-    const Node* node;
+static auto R(fe::Tab& tab, const auto& nodes, std::string_view sep = ", ") {
+    return fe::Join(nodes | std::views::transform([&tab](const auto& node) { return S(tab, node.get()); }), sep);
+}
 
-    friend std::ostream& operator<<(std::ostream& os, const S& s) { return s.node->stream(s.tab, os), os; }
-};
+/// `vis`/`extern`/`anx`, skipping `vis` if it's the modifier-nudged Mods::default_vis.
+static std::string str(const Mods& mods) {
+    std::string res;
+    if (auto vis = mods.resolved_vis(); vis != mods.default_vis()) res += vis == Vis::Priv ? "priv " : "pub ";
+    if (mods.is_extern) res += "extern ";
+    if (mods.is_anx) res += "anx ";
+    return res;
+}
 
-} // namespace mim::ast
+static void stream_decls(fe::Tab& tab, std::ostream& os, fe::View<Ptr<ValDecl>> decls) {
+    auto grouped = [](const ValDecl* prev, const ValDecl* curr) {
+        return (prev->isa<UseDecl>() && curr->isa<UseDecl>()) || (prev->isa<LetDecl>() && curr->isa<LetDecl>());
+    };
 
-#ifndef DOXYGEN
-template<>
-struct std::formatter<mim::ast::S> : fe::ostream_formatter {};
-#endif
-
-namespace mim::ast {
-
-template<class T>
-struct R {
-    R(fe::Tab& tab, fe::View<Ptr<T>> range, std::string_view sep = ", ")
-        : tab(tab)
-        , range(range)
-        , sep(sep) {}
-
-    fe::Tab& tab;
-    fe::View<Ptr<T>> range;
-    std::string_view sep;
-
-    friend std::ostream& operator<<(std::ostream& os, const R& r) {
-        for (std::string_view curr_sep{}; const auto& ptr : r.range) {
-            os << curr_sep;
-            ptr->stream(r.tab, os);
-            curr_sep = r.sep;
-        }
-        return os;
+    for (size_t i = 0; i != decls.size(); ++i) {
+        if (i != 0 && !grouped(decls[i - 1].get(), decls[i].get())) os << '\n';
+        std::println(os, "{}{}", tab, S(tab, decls[i].get()));
     }
-};
-
-} // namespace mim::ast
-
-#ifndef DOXYGEN
-template<class T>
-struct std::formatter<mim::ast::R<T>> : fe::ostream_formatter {};
-#endif
-
-namespace mim::ast {
-
-static void stream_decls(fe::Tab& tab, std::ostream& os, fe::View<Ptr<ValDecl>> decls);
+}
 
 void Node::dump() const {
     auto tab = fe::Tab::spaces();
@@ -82,12 +58,8 @@ void AliasPtrn::stream(fe::Tab& tab, std::ostream& os) const { std::print(os, "{
 void GrpPtrn::stream(fe::Tab& tab, std::ostream& os) const { std::print(os, "{}: {}", dbg(), S(tab, id()->type())); }
 
 void IdPtrn::stream(fe::Tab& tab, std::ostream& os) const {
-    // clang-format off
-    if ( dbg() &&  type()) { std::print(os, "{}: {}", dbg(), S(tab, type())); return; }
-    if ( dbg() && !type()) { std::print(os, "{}", dbg()); return; }
-    if (!dbg() &&  type()) { std::print(os, "{}", S(tab, type())); return; }
-    // clang-format on
-    os << "<invalid identifier pattern>";
+    if (dbg()) std::print(os, "{}{}", dbg(), type() ? ": " : "");
+    if (type()) type()->stream(tab, os);
 }
 
 void IdDecl::stream(fe::Tab&, std::ostream& os) const { os << dbg(); }
@@ -203,10 +175,7 @@ void VariantExpr::Ctor::stream(fe::Tab& tab, std::ostream& os) const {
 
 void VariantExpr::stream(fe::Tab& tab, std::ostream& os) const {
     if (num_ctors() == 0) return std::print(os, "|");
-    for (auto sep = ""; auto ctor : ctors()) {
-        std::print(os, "{}| {}", sep, S(tab, ctor.get()));
-        sep = " ";
-    }
+    std::print(os, "| {}", R(tab, ctors(), " | "));
 }
 
 void MatchExpr::stream(fe::Tab& tab, std::ostream& os) const {
@@ -254,42 +223,6 @@ void SingleExpr::stream(fe::Tab& tab, std::ostream& os) const {
  * Decl
  */
 
-static std::string_view vis2str(Vis vis) {
-    switch (vis) {
-        case Vis::Priv: return "priv";
-        case Vis::Pub: return "pub";
-    }
-    std::unreachable();
-}
-
-/// Prints `vis`/`extern`/`anx`, skipping `vis` if it's the modifier-nudged Mods::default_vis.
-static std::ostream& operator<<(std::ostream& os, const Mods& mods) {
-    if (auto vis = mods.resolved_vis(); vis != mods.default_vis()) std::print(os, "{} ", vis2str(vis));
-    if (mods.is_extern) std::print(os, "extern ");
-    if (mods.is_anx) std::print(os, "anx ");
-    return os;
-}
-
-} // namespace mim::ast
-
-#ifndef DOXYGEN
-template<>
-struct std::formatter<mim::ast::Mods> : fe::ostream_formatter {};
-#endif
-
-namespace mim::ast {
-
-static void stream_decls(fe::Tab& tab, std::ostream& os, fe::View<Ptr<ValDecl>> decls) {
-    auto grouped = [](const ValDecl* prev, const ValDecl* curr) {
-        return (prev->isa<UseDecl>() && curr->isa<UseDecl>()) || (prev->isa<LetDecl>() && curr->isa<LetDecl>());
-    };
-
-    for (size_t i = 0; i != decls.size(); ++i) {
-        if (i != 0 && !grouped(decls[i - 1].get(), decls[i].get())) os << '\n';
-        std::println(os, "{}{}", tab, S(tab, decls[i].get()));
-    }
-}
-
 void AxmDecl::Name::stream(fe::Tab&, std::ostream& os) const { os << fe::Join(names(), " = "); }
 
 /// `axm` is always anx, so only `priv` is ever printed.
@@ -309,12 +242,11 @@ void AxmDecl::stream(fe::Tab& tab, std::ostream& os) const {
 }
 
 void AliasDecl::stream(fe::Tab& tab, std::ostream& os) const {
-    if (vis() == Vis::Priv) std::print(os, "priv ");
-    std::print(os, "anx {} = {};", dbg(), S(tab, path()));
+    std::print(os, "{}{} = {};", str(mods()), dbg(), S(tab, path()));
 }
 
 void ModDecl::stream(fe::Tab& tab, std::ostream& os) const {
-    std::println(os, "{}mod {}", mods(), dbg());
+    std::println(os, "{}mod {}", str(mods()), dbg());
     ++tab;
     stream_decls(tab, os, decls());
     --tab;
@@ -323,9 +255,9 @@ void ModDecl::stream(fe::Tab& tab, std::ostream& os) const {
 
 void UseDecl::stream(fe::Tab& tab, std::ostream& os) const {
     if (is_file_path())
-        std::print(os, "{}{} \"{}\"", mods(), tag(), Lexer::escape(file_path().view()));
+        std::print(os, "{}{} \"{}\"", str(mods()), tag(), Lexer::escape(file_path().view()));
     else
-        std::print(os, "{}{} {}", mods(), tag(), S(tab, path()));
+        std::print(os, "{}{} {}", str(mods()), tag(), S(tab, path()));
     if (alias()) std::print(os, " as {}", alias());
     if (is_splice() && is_import()) std::print(os, " as {}", Tag::T_star);
     os << ';';
@@ -334,7 +266,7 @@ void UseDecl::stream(fe::Tab& tab, std::ostream& os) const {
 /// `rule I (dom)* (meta): r` is sugar for `anx lam I (dom)* = rl (meta): r`, so `anx` goes without saying.
 static void
 stream_rule(fe::Tab& tab, std::ostream& os, const Mods& mods, Dbg dbg, const auto& doms, const RuleExpr* rule) {
-    if (mods.resolved_vis() == Vis::Priv) std::print(os, "{} ", vis2str(Vis::Priv));
+    if (mods.resolved_vis() == Vis::Priv) os << "priv ";
     std::print(os, "{} {}", rule->is_norm() ? Tag::K_norm : Tag::K_rule, dbg);
     for (auto dom : doms)
         std::print(os, " {}", S(tab, dom.get()));
@@ -346,19 +278,20 @@ void LetDecl::stream(fe::Tab& tab, std::ostream& os) const {
     if (auto rule = value()->isa<RuleExpr>(); rule && is_anx())
         if (auto id = ptrn()->isa<IdPtrn>(); id && !id->type())
             return stream_rule(tab, os, mods(), id->dbg(), fe::View<Ptr<LamDecl::Dom>>(), rule);
-    std::print(os, "{}let {} = {};", mods(), S(tab, ptrn()), S(tab, value()));
+    std::print(os, "{}let {} = {};", str(mods()), S(tab, ptrn()), S(tab, value()));
 }
 
 void RecDecl::stream(fe::Tab& tab, std::ostream& os) const {
     if (auto lam = isa<LamDecl>(); lam && lam->tag() == Tag::K_lam && is_anx() && !lam->codom() && lam->body())
         if (auto rule = lam->body()->isa<RuleExpr>()) return stream_rule(tab, os, mods(), dbg(), lam->doms(), rule);
-    std::print(os, "{}", mods());
+    os << str(mods());
     stream_(tab, os);
     os << ';';
 }
 
-void RecDecl::stream_(fe::Tab& tab, std::ostream& os) const { std::print(os, "rec {} = {}", dbg(), S(tab, body())); }
-void NomDecl::stream_(fe::Tab& tab, std::ostream& os) const { std::print(os, "nom {} = {}", dbg(), S(tab, body())); }
+void RecDecl::stream_(fe::Tab& tab, std::ostream& os) const {
+    std::print(os, "{} {} = {}", isa<NomDecl>() ? "nom" : "rec", dbg(), S(tab, body()));
+}
 
 void MutualDecl::stream(fe::Tab& tab, std::ostream& os) const {
     os << "mutual\n";

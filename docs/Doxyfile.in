@@ -2620,7 +2620,6 @@ EXPAND_AS_DEFINED      = CODE \
                          MIM_16_32_64 \
                          MIM_PROJ \
                          MIM_NODE \
-                         MIM_IMM_NODE \
                          MIM_MUT_NODE \
                          MIM_KEY \
                          MIM_SUBST \

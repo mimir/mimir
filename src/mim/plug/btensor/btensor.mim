@@ -75,7 +75,7 @@ axm map_reduce: {nis: Nat}
               → [f: Fn [mem.M 0, To, «i: nis; Tis#i»] → [mem.M 0, To], init: To]
               → [map_out: «Rn; affine.Index» → «Ro; affine.Index»]
               → [maps: «i: nis; («Rn; affine.Index» → «Ris#i; affine.Index»)»]
-              → [mem.M 0, dst: buffer.Buf (Ro, So, To), is: «i: nis; buffer.Buf (Ris#i, Sis#i, Tis#i)»]
+              → mem.M 0 → [dst: buffer.Buf (Ro, So, To), is: «i: nis; buffer.Buf (Ris#i, Sis#i, Tis#i)»]
               → [mem.M 0, buffer.Buf (Ro, So, To)], normalize_map_reduce;
 ///
 /// ### map_reduce_post
@@ -102,7 +102,7 @@ axm map_reduce_post: {nis nps: Nat}
                    → [map_out: «Rn; affine.Index» → «Ro; affine.Index»]
                    → [maps: «i: nis; («Rn; affine.Index» → «Ris#i; affine.Index»)»,
                       post_maps: «j: nps; («Ro; affine.Index» → «Rps#j; affine.Index»)»]
-                   → [mem.M 0, dst: buffer.Buf (Ro, So, Tp),
+                   → mem.M 0 → [dst: buffer.Buf (Ro, So, Tp),
                       is: «i: nis; buffer.Buf (Ris#i, Sis#i, Tis#i)»,
                       post_is: «j: nps; buffer.Buf (Rps#j, Sps#j, Tps#j)»]
                    → [mem.M 0, buffer.Buf (Ro, So, Tp)];
@@ -153,7 +153,7 @@ anx lam proj_map {n r: Nat} (subs: «r; Nat») (o: «n; affine.Index»): «r; af
 ///
 axm broadcast: {T: *, ri: Nat, si: «ri; Nat», ro: Nat, so: «ro; Nat», r: Nat}
              → [s_in s_out: «r; Nat»]
-             → [mem.M 0, dst: buffer.Buf (ro, so, T), input: buffer.Buf (ri, si, T)]
+             → mem.M 0 → [dst: buffer.Buf (ro, so, T), input: buffer.Buf (ri, si, T)]
              → [mem.M 0, buffer.Buf (ro, so, T)];
 ///
 /// ### concat
@@ -168,7 +168,7 @@ axm concat: {T: *, nis r: Nat}
           → [ax: Idx r]
           → {Sis: «i: nis; «r; Nat»»}
           → [s_out: «r; Nat»]
-          → [mem.M 0, dst: buffer.Buf (r, s_out, T), is: «i: nis; buffer.Buf (r, Sis#i, T)»]
+          → mem.M 0 → [dst: buffer.Buf (r, s_out, T), is: «i: nis; buffer.Buf (r, Sis#i, T)»]
           → [mem.M 0, buffer.Buf (r, s_out, T)];
 ///
 /// ### pad
@@ -182,7 +182,7 @@ axm pad: {T: *, r: Nat}
        → [s_in: «r; Nat»]
        → [mode: Nat, lo hi: «r; Nat»]
        → [s_out: «r; Nat»]
-       → [mem.M 0, dst: buffer.Buf (r, s_out, T), input: buffer.Buf (r, s_in, T), value: T]
+       → mem.M 0 → [dst: buffer.Buf (r, s_out, T), input: buffer.Buf (r, s_in, T), value: T]
        → [mem.M 0, buffer.Buf (r, s_out, T)];
 ///
 /// ## Indexing
@@ -197,8 +197,8 @@ axm pad: {T: *, r: Nat}
 axm gather: {T: *, r: Nat}
           → [s_src s_idx: «r; Nat»]
           → [dim: Idx r]
-          → [mem.M 0,
-             dst: buffer.Buf (r, s_idx, T),
+          → mem.M 0
+          → [dst: buffer.Buf (r, s_idx, T),
              input: buffer.Buf (r, s_src, T),
              index: buffer.Buf (r, s_idx, Idx (s_src#dim))]
           → [mem.M 0, buffer.Buf (r, s_idx, T)];
@@ -211,8 +211,8 @@ axm gather: {T: *, r: Nat}
 axm scatter: {T: *, r: Nat}
            → [s_src s_idx s_updates: «r; Nat»]
            → [dim: Idx r]
-           → [mem.M 0,
-              dst: buffer.Buf (r, s_src, T),
+           → mem.M 0
+           → [dst: buffer.Buf (r, s_src, T),
               input: buffer.Buf (r, s_src, T),
               index: buffer.Buf (r, s_idx, Idx (s_src#dim)),
               updates: buffer.Buf (r, s_updates, T)]
@@ -376,20 +376,20 @@ anx lam mr_nest (ro rr: Nat, Sr: «ro + rr; Nat», To U: *) (s: Sched)
             let vi_of = lm (pref: «r; I32»): Idx Sv = core.conv.u core.mode.nuw Sv (pref#(core.idx 0 r vd));
             let (m, row) = buffer.alloc (1, Sv, To) m;
             con done_row (m: mem.M 0, u: U) =
-                let m = buffer.free (1, Sv, To) (m, row);
+                let m = buffer.free (1, Sv, To) m row;
                 done (m, u);
             con at_row (pref: «r; I32», m: mem.M 0, u: U, k: Cn [mem.M 0, U]) =
                 con fill (pref: «r; I32», m: mem.M 0, uf: U, kf: Cn [mem.M 0, U]) =
-                    let (m, _) = buffer.write (1, Sv, To) (m, row, vi_of pref, init);
+                    let (m, _) = buffer.write (1, Sv, To) m (row, vi_of pref, init);
                     kf (m, uf);
                 con at_point (pref: «r; I32», m: mem.M 0, up: U, kp: Cn [mem.M 0, U]) =
-                    let (m, acc) = buffer.read (1, Sv, To) (m, row, vi_of pref);
+                    let (m, acc) = buffer.read (1, Sv, To) m (row, vi_of pref);
                     con after_win (m: mem.M 0, acc: To) =
-                        let (m, _) = buffer.write (1, Sv, To) (m, row, vi_of pref, acc);
+                        let (m, _) = buffer.write (1, Sv, To) m (row, vi_of pref, acc);
                         kp (m, up);
                     win (pref, m, acc, after_win);
                 con wb_cell (pref: «r; I32», m: mem.M 0, uw: U, kw: Cn [mem.M 0, U]) =
-                    let (m, v) = buffer.read (1, Sv, To) (m, row, vi_of pref);
+                    let (m, v) = buffer.read (1, Sv, To) m (row, vi_of pref);
                     wb (m, uw, v, pref, kw);
                 con s2 (m: mem.M 0, u: U) =
                     (range_nest (r, Sr) U (vec_for @U, vd, vd + 1) wb_cell) (pref, m, u, k);
@@ -423,20 +423,20 @@ anx lam mr_nest (ro rr: Nat, Sr: «ro + rr; Nat», To U: *) (s: Sched)
                      pref#(core.idx 0 r sd_c)));
             let (m, panel) = buffer.alloc (1, Np, To) m;
             con done_panel (m: mem.M 0, u: U) =
-                let m = buffer.free (1, Np, To) (m, panel);
+                let m = buffer.free (1, Np, To) m panel;
                 done (m, u);
             con at_block (pref: «r; I32», m: mem.M 0, u: U, k: Cn [mem.M 0, U]) =
                 con fill (pref: «r; I32», m: mem.M 0, uf: U, kf: Cn [mem.M 0, U]) =
-                    let (m, _) = buffer.write (1, Np, To) (m, panel, vi_of pref, init);
+                    let (m, _) = buffer.write (1, Np, To) m (panel, vi_of pref, init);
                     kf (m, uf);
                 con at_point (pref: «r; I32», m: mem.M 0, up: U, kp: Cn [mem.M 0, U]) =
-                    let (m, acc) = buffer.read (1, Np, To) (m, panel, vi_of pref);
+                    let (m, acc) = buffer.read (1, Np, To) m (panel, vi_of pref);
                     con after_win (m: mem.M 0, acc: To) =
-                        let (m, _) = buffer.write (1, Np, To) (m, panel, vi_of pref, acc);
+                        let (m, _) = buffer.write (1, Np, To) m (panel, vi_of pref, acc);
                         kp (m, up);
                     win (pref, m, acc, after_win);
                 con wb_cell (pref: «r; I32», m: mem.M 0, uw: U, kw: Cn [mem.M 0, U]) =
-                    let (m, v) = buffer.read (1, Np, To) (m, panel, vi_of pref);
+                    let (m, v) = buffer.read (1, Np, To) m (panel, vi_of pref);
                     wb (m, uw, v, pref, kw);
                 con s2 (m: mem.M 0, u: U) =
                     (range_nest (r, Sr) U (novec_for @U, pd_c, sd_c)
@@ -485,21 +485,21 @@ anx lam mr_nest (ro rr: Nat, Sr: «ro + rr; Nat», To U: *) (s: Sched)
                 core.conv.u core.mode.nuw Sb (vec.fold.r @(I32, Nat) @rv_j (rv_lin pref) (rv_ds, 0I32));
             let (m, panel) = buffer.alloc (1, Sb, To) m;
             con done_panel (m: mem.M 0, u: U) =
-                let m = buffer.free (1, Sb, To) (m, panel);
+                let m = buffer.free (1, Sb, To) m panel;
                 done (m, u);
             con at_block (pref: «r; I32», m: mem.M 0, u: U, k: Cn [mem.M 0, U]) =
                 con fill (pref: «r; I32», m: mem.M 0, uf: U, kf: Cn [mem.M 0, U]) =
-                    let (m, _) = buffer.write (1, Sb, To) (m, panel, bi_of pref, init);
+                    let (m, _) = buffer.write (1, Sb, To) m (panel, bi_of pref, init);
                     kf (m, uf);
                 con at_point (pref: «r; I32», m: mem.M 0, up: U, kp: Cn [mem.M 0, U]) =
-                    let (m, acc) = buffer.read (1, Sb, To) (m, panel, bi_of pref);
+                    let (m, acc) = buffer.read (1, Sb, To) m (panel, bi_of pref);
                     con after_cell (m: mem.M 0, acc: To) =
-                        let (m, _) = buffer.write (1, Sb, To) (m, panel, bi_of pref, acc);
+                        let (m, _) = buffer.write (1, Sb, To) m (panel, bi_of pref, acc);
                         kp (m, up);
                     // `cell` directly — `unroll` names the jam width here, not a trailing window.
                     cell (m, acc, pref, after_cell);
                 con wb_cell (pref: «r; I32», m: mem.M 0, uw: U, kw: Cn [mem.M 0, U]) =
-                    let (m, v) = buffer.read (1, Sb, To) (m, panel, bi_of pref);
+                    let (m, v) = buffer.read (1, Sb, To) m (panel, bi_of pref);
                     wb (m, uw, v, pref, kw);
                 con s2 (m: mem.M 0, u: U) =
                     (range_unroll (r, Sr_rv) U (rv_bd, ro) wb_cell) (pref, m, u, k);

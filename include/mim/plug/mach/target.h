@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <optional>
+#include <ranges>
+#include <utility>
 
 #include <mim/driver.h>
 #include <mim/plugin.h>
@@ -75,11 +77,14 @@ inline bool is_lit(const Def* def) {
     return tuple && std::ranges::all_of(tuple->ops(), [](const Def* op) { return Lit::isa(op).has_value(); });
 }
 
-/// The bits of a lane of `math.F pe` or of `«n; T»` of floats or integers.
-inline u64 lane_bits(const Def* type) {
-    if (auto w = math::isa_f(lane(type))) return u64(*w);
-    return *isa_ilane(lane(type));
+/// The bits of @p type if it may be a lane of a vector of floats or integers.
+inline std::optional<u64> isa_lane_bits(const Def* type) {
+    if (auto w = math::isa_f(type)) return u64(*w);
+    return isa_ilane(type);
 }
+
+/// The bits of a lane of `math.F pe` or of `«n; T»` of floats or integers.
+inline u64 lane_bits(const Def* type) { return *isa_lane_bits(lane(type)); }
 
 /// The bits of the literal @p def of floats or integers (see is_lit()) in 64-bit words, lane 0 lowest.
 inline fe::Vector<u64> lit_words(const Def* def) {
@@ -135,22 +140,20 @@ inline bool has_vec_width(const Def* type) { return isa_pred(type) || is_flanes(
 
 /// Does the opcode of an instruction with the Facts @p fs and a result of type @p res take the width and format of an
 /// operand, as the result has none or `facts.sized_by_op` says so?
-inline bool sized_by_op(const Facts* fs, const Def* res) {
-    return (fs && fs->sized_by_op) || !(has_vec_width(res) || Idx::isa(res));
+inline bool sized_by_op(const Facts& fs, const Def* res) {
+    return fs.sized_by_op || !(has_vec_width(res) || Idx::isa(res));
 }
 
 /// The bits of the register that holds a value of @p type; a spill slot is as wide as its value.
 inline u64 width(const Def* type) {
     if (has_vec_width(type)) return vec_width(type);
     if (auto spill = Axm::isa<Spill>(type)) return width(spill->arg());
+    if (Axm::isa<Sret>(type)) return 64;
     return reg_width_bits(Idx::expect_bitwidth(type, "an integer"));
 }
 
 /// The 8-byte frame slots that a value of @p type, or of `T` for a `mach.Spill T`, takes when spilled.
-inline size_t num_slots(const Def* type) {
-    if (auto spill = Axm::isa<Spill>(type)) type = spill->arg();
-    return has_vec_width(type) ? size_t((vec_width(type) + 63) / 64) : 1;
-}
+inline size_t num_slots(const Def* type) { return size_t((width(type) + 63) / 64); }
 
 /// The format `(p, e)` of the lanes of @p type if it is `math.F pe` or `«n; math.F pe»` for a literal `pe`, `(0, w)`
 /// for a vector of integers or a predicate of `w` bits each, `w` being 8 or 16 for the latter, else `{0, 0}`.
@@ -162,7 +165,7 @@ inline Format lane_format(const Def* type) {
         return p->first == 1 ? Format{} : p->first == 64 ? Format{52, 11} : Format{23, 8};
     }
     if (auto f = Axm::isa<math::F>(lane(type)))
-        if (auto [p, e] = f->arg()->projs<2>([](const Def* d) { return Lit::isa(d); }); p && e) return {u8(*p), u8(*e)};
+        if (auto [p, e] = f->args<2>([](const Def* d) { return Lit::isa(d); }); p && e) return {u8(*p), u8(*e)};
     return {};
 }
 
@@ -198,9 +201,6 @@ struct ArgLoc {
     size_t words = 1; ///< The stack slots it takes, to whose number its first one is aligned.
 };
 
-/// The ArgLoc per parameter of a function with a convention of its own.
-using ParamLocs = fe::Vector<ArgLoc>;
-
 /// The machine facts of a native backend that the phases of `mach` need.
 /// A value's class is `Flags` for `mach.Flags`, `Mask` for `mach.Pred 1 n`, `Stack` for `mach.Spill T`, `Vec` for
 /// `math.F pe`, `«n; math.F pe»`, and another `mach.Pred w n`, and `Gpr` otherwise. A backend derives from it and adds
@@ -210,8 +210,16 @@ public:
     /// The register classes; `Stack` values live in a spill slot and are unbounded.
     enum Class : size_t { Gpr, Vec, Mask, Flags, Stack, Num_Classes };
     static_assert(std::tuple_size_v<decltype(RegFile::num_regs)> == Num_Classes);
-    using Tables = mach::Tables;
-
+    static constexpr std::string_view class_name(Class cls) {
+        switch (cls) {
+            case Gpr: return "general-purpose";
+            case Vec: return "vector";
+            case Mask: return "mask";
+            case Flags: return "flags";
+            case Stack: return "stack";
+            default: std::unreachable();
+        }
+    }
     /// @p plugin is the backend's plugin id.
     Target(Driver& driver, std::string_view name, plugin_t plugin, const Tables& tables)
         : mim::Target(name)
@@ -255,27 +263,20 @@ public:
         return opcode_cost(tables_.catalog, tables_.costs, tables_.archs.size(), tables_.copies[cls][copy_column(bits)],
                            arch_index());
     }
+    /// The name of the register @p r of class @p cls that holds a value of @p bits bits (value_bits()).
+    std::string_view reg_name(Class cls, u64 bits, size_t r) const {
+        auto copy = lookup(tables_.catalog, tables_.copies[cls][copy_column(bits)]);
+        assert(copy);
+        return mach::reg_name(tables_.reg_names, tables_.kinds, mach::operands(copy->outs).front().first, r);
+    }
     Driver& driver() const { return driver_; }
     const Tables& tables() const { return tables_; }
 
     /// @name Machine Facts
     /// What the backend's `.mim` states about the instruction whose axiom has the base @p base.
     ///@{
-    const Facts* facts(flags_t base) const { return lookup(tables_.facts, base); }
-    /// The operand whose register the result of a two-address instruction takes.
-    std::optional<size_t> tied(flags_t base) const {
-        if (auto f = facts(base); f && f->tied >= 0) return size_t(f->tied);
-        return {};
-    }
-    /// Does a two-address instruction compute the same with its operands swapped?
-    bool commutes(flags_t base) const {
-        auto f = facts(base);
-        return f && f->commutes;
-    }
-    bool keeps_flags(flags_t base) const {
-        auto f = facts(base);
-        return f && f->keeps_flags;
-    }
+    const Facts& facts(flags_t base) const { return lookup(tables_.facts, base); }
+    bool keeps_flags(flags_t base) const { return facts(base).keeps_flags; }
     /// Adds the operands and results in fixed registers and the clobbered registers to @p c.
     void fix(flags_t base, Constraint& c) const {
         for (const auto& f : tables_.fixed) {
@@ -320,12 +321,10 @@ public:
         if (auto r = regs().scratch[cls]; r >= 0) return r;
         return {};
     }
-    /// The number of registers of @p cls that register allocation may assign.
-    size_t num_allocatable(Class cls) const {
-        size_t n = 0;
-        for (size_t r = 0, e = num_regs(cls); r != e; ++r)
-            n += !reserved(cls, r);
-        return n;
+    /// The registers of @p cls that register allocation may assign.
+    auto allocatable(Class cls) const {
+        return std::views::iota(size_t(0), num_regs(cls))
+             | std::views::filter([this, cls](size_t r) { return !reserved(cls, r); });
     }
     ///@}
 
@@ -361,8 +360,12 @@ public:
     }
     /// Does the C ABI pass an aggregate that pieces() puts in memory by reference to a copy, not on the stack?
     bool big_by_reference() const { return tables_.caps.big_by_reference; }
-    /// Does the C ABI return such an aggregate through a pointer that the caller passes as the first argument?
-    bool sret_first_arg() const { return tables_.caps.sret_first_arg; }
+    /// The `Gpr` in which the caller passes the address of such an aggregate as a result, a `mach.Sret`.
+    /// If there is none, the address is the first argument, which the callee returns.
+    std::optional<size_t> sret_reg() const {
+        if (auto r = regs().sret_reg; r >= 0) return r;
+        return {};
+    }
     ///@}
 
     /// @name Instructions
@@ -378,6 +381,13 @@ public:
     }
     /// The widest vector that a register of class `Vec` holds on arch(), in bits; 0 if it only holds a single float.
     virtual u64 vec_bits() const { return tables_.vec_bits[arch_index()]; }
+    /// Which `vec.pmzip`s of `mem.load` and `mem.store` pay off as one instruction?
+    enum class Gathers : u16 {
+        None,
+        Unknown, ///< Those of which it is unknown which lanes run.
+        All,     ///< Also a gather in all lanes.
+    };
+    Gathers gathers() const { return vec_bits() > 128 ? Gathers(tables_.gathers[arch_index()]) : Gathers::None; }
     /// How many instructions after a use of a rematerialized instruction a further use shares its copy.
     static constexpr size_t remat_reuse() { return 3; }
     /// Is a register worth more than loading the literal @p lit at each use, as from a constant pool?
@@ -392,49 +402,58 @@ public:
     }
     /// Does emit read a literal last operand of @p insn, an instruction or its `sched`, from the constant pool?
     bool pools(const App* insn) const {
-        auto axm = std::get<0>(Axm::get(Axm::isa<mach::sched>(insn) ? sched_insn(insn) : insn->callee()));
-        auto fs  = axm ? facts(axm->base()) : nullptr;
-        if (!fs || fs->num_ops < 2) return false;
-        auto type = insn->arg()->proj(fs->num_ops, fs->num_ops - 1)->type();
+        auto axm = insn_axm(insn);
+        auto n   = axm ? facts(axm->base()).num_ops : 0;
+        if (n < 2) return false;
+        auto type = insn->arg()->proj(n, n - 1)->type();
         if (!has_vec_width(type)) return false;
         auto rows = std::ranges::equal_range(tables_.opcodes, axm->base(), {}, &Opcodes::base);
         auto fmt  = is_vinsn(tables_.opcodes, axm->base()) ? lane_format(type) : Format{};
-        auto w    = vec_width(type);
-        auto col  = column(fmt, fmt == Format{} ? reg_width_bits(w) : w);
+        auto col  = column(fmt, vec_width(type));
         return std::ranges::any_of(rows, [&](const Opcodes& r) { return r.format == fmt && (r.pools >> col & 1); });
     }
-    /// Does the Target compare vectors of floats into a `mach.Pred` and select `mach.pzip`, `mach.pmap`, and
-    /// `mach.pbits`?
-    bool has_preds() const { return tables_.caps.has_preds; }
     /// Do its predicates live in mask registers, as `mach.Pred 1 n`?
     virtual bool mask_preds() const { return false; }
-    /// Does a register of class `Vec` hold vectors of integers, see is_ilanes()?
-    bool has_ivecs() const { return tables_.caps.has_ivecs; }
-    /// Does the Target saturate the core.wrap @p id on vectors of @p bits-bit integers in one instruction?
-    /// `mach.legalize` expands the others.
-    bool has_sat(core::sat id, u64 bits) const {
-        return bits >= 8 && bits <= 64 && std::has_single_bit(bits)
-            && (tables_.caps.sat[encoding(id)] >> column(Format{}, bits) & 1);
+    /// Does isel cover the operation @p op on vectors of lanes of @p bits bits?
+    /// `mach.legalize` expands or unrolls the others.
+    bool has_vop(flags_t op, u64 bits) const {
+        return std::ranges::any_of(tables_.vops, [&](const VOp& r) {
+            return r.op == op && r.vec_bits <= vec_bits() && (r.lanes >> column(Format{}, bits) & 1);
+        });
     }
     /// Does its division trap on a zero divisor or the lowest value divided by `-1`, both of which core.div makes ⊥?
     bool traps_div() const { return tables_.caps.traps_div; }
-    /// Does the Target select every `math.extrema` in every mode natively, so `mach.libcall` leaves it?
-    bool has_extrema() const { return tables_.caps.has_extrema; }
     /// Does an address scale its index by @p c at no cost, see mach::Rescale?
     bool scales(u64 c) const { return c < 64 && (tables_.caps.scales >> c & 1); }
     /// Does the encoding that the Target picks for the two-address instruction with the axiom base @p base need no tie?
     virtual bool untied(flags_t /*base*/) const { return false; }
     /// Does a value of @p type live in one register of class `Vec`: `math.F pe`, `«n; math.F pe»` or a vector of
-    /// integers (has_ivecs()) of 128 bits up to vec_bits(), or a `mach.Pred w n` of as many bits for `w ≠ 1`?
+    /// integers (is_ilanes()) of 128 bits up to vec_bits(), or a `mach.Pred w n` of as many bits for `w ≠ 1`?
     /// A predicate of one lane is a scalar, like `math.F pe`.
     bool is_vec(const Def* type) const {
         auto fits = [this](u64 bits) { return bits >= 128 && bits <= vec_bits() && std::has_single_bit(bits); };
         if (auto p = isa_pred(type)) return p->first != 1 && (p->second == 1 || fits(u64(p->first * p->second)));
-        if (is_ilanes(type)) return has_ivecs() && fits(vec_width(type));
-        auto w = math::isa_f(lane(type));
-        if (!w) return false;
-        auto bits = u64(num_lanes(type) * *w);
-        return bits == *w || fits(bits);
+        return is_ilanes(type) ? fits(vec_width(type))
+                               : is_flanes(type) && (num_lanes(type) == 1 || fits(vec_width(type)));
+    }
+    /// The lane counts of the registers that the vector @p type splits into, if it is wider than vec_bits().
+    std::optional<fe::Vector<u64>> chunks(const Def* type) const {
+        auto arr = type->isa_imm<Arr>();
+        if (!arr) return {};
+        auto n    = Lit::isa<u64>(arr->arity());
+        auto bits = math::isa_f(arr->elem());
+        if (is_ilanes(type)) bits = *isa_ilane(arr->elem());
+        if (!n || !bits || is_vec(type)) return {};
+        auto res   = fe::Vector<u64>();
+        auto& w    = type->world();
+        auto lanes = std::max<u64>(vec_bits() / *bits, 1);
+        for (u64 m = std::bit_floor(lanes), rest = *n; rest != 0;)
+            if (m == 1 || (m <= rest && is_vec(w.arr(m, arr->elem()))))
+                res.emplace_back(m), rest -= m;
+            else
+                m /= 2;
+        if (res.empty() || res.front() == 1) return {};
+        return res;
     }
     /// The width of the value @p def if it lives in a register of class `Vec`, else 0.
     u64 value_bits(const Def* def) const { return cls(def) == Vec ? vec_width(def->type()) : 0; }
@@ -476,14 +495,15 @@ public:
         for (auto& op : res.ops)
             op = unview(op);
         auto is_sched = Axm::isa<sched>(insn);
-        auto axm      = std::get<0>(Axm::get(is_sched ? sched_insn(insn) : insn));
+        auto axm      = insn_axm(insn);
         if (!axm) return res;
         auto id            = axm->base();
-        res.clobbers_flags = !keeps_flags(id) && !(is_sched && is_flagged(insn));
-        if (auto t = tied(id); t && !untied(id)) res.tied = t;
-        if (!is_sched) return res;
+        const auto& fs     = facts(id);
+        res.clobbers_flags = !fs.keeps_flags && !(is_sched && is_flagged(insn));
+        if (!untied(id)) res.tied = fs.tied_op();
         fix(id, res);
         std::erase_if(res.fixed, [&](auto fixed) { return Lit::isa(res.ops[fixed.first]); });
+        if (!is_sched) return res;
         if (res.tied && Lit::isa(res.ops[*res.tied])) res.tied.reset();
         return res;
     }
@@ -492,21 +512,19 @@ public:
     /// A commutative instruction swaps its operands if the second one dies; otherwise, the table `untie` says.
     const App* untie(const App* insn, const DefSet& after, const Def* phi) const {
         if (!Axm::isa<sched>(insn) || (is_flagged(insn) && after.contains(sched_flags(insn)))) return nullptr;
-        auto id   = std::get<0>(Axm::get(sched_insn(insn)))->base();
-        auto rows = untie_rows(id);
+        auto id       = insn_axm(insn)->base();
+        auto rows     = untie_rows(id);
+        auto commutes = facts(id).commutes;
         if (!rows.empty() && is_step(rows.front()))
             return after.contains(unview(insn->arg())) ? twin(insn, rows.front()) : nullptr;
-        if (rows.empty() && !commutes(id)) return nullptr;
-        auto [x, y] = insn->arg()->projs<2>();
+        if (rows.empty() && !commutes) return nullptr;
+        auto [x, y] = insn->args<2>();
         auto a      = unview(x);
         auto b      = unview(y);
         auto live   = after.contains(a);
         // Overwrite `b` instead, which dies here.
         auto onto_b = !is_lit(b) && b != a && !after.contains(b) && (live || (b == phi && a != phi));
-        if (onto_b && commutes(id)) {
-            auto& w = insn->world();
-            return w.call<sched>(sched_arg(insn), insn->callee()->as<App>()->arg(), Defs{y, x})->as<App>();
-        }
+        if (onto_b && commutes) return rebuild(insn, insn->decurry()->arg(), Defs{y, x});
         for (const auto& row : rows)
             if ((is(row, mach::untie::swap) && onto_b) || (is(row, mach::untie::lit) && live && Lit::isa(b))
                 || (is(row, mach::untie::live) && live))
@@ -518,7 +536,7 @@ public:
     /// A twin of the table `untie` that keeps the flags and needs no dying or literal operand.
     const App* keep_flags(const App* insn) const {
         if (!Axm::isa<sched>(insn)) return nullptr;
-        for (const auto& row : untie_rows(std::get<0>(Axm::get(sched_insn(insn)))->base()))
+        for (const auto& row : untie_rows(insn_axm(insn)->base()))
             if (keeps_flags(row.twin) && (is(row, mach::untie::live) || is_step(row))) return twin(insn, row);
         return nullptr;
     }
@@ -537,18 +555,20 @@ public:
             || axm->flags() == Annex::Base<store> || axm->flags() == Annex::Base<vshl>
             || axm->flags() == Annex::Base<vshr> || axm->flags() == Annex::Base<vsar>;
     }
-    /// Does the instruction @p f take its argument as one operand, which may be a vector of lanes?
-    /// A type cannot tell, since `«2; F64»` is both one vector and the operands of a binary scalar instruction.
-    bool is_unary(const Def* f) const {
-        auto axm = std::get<0>(Axm::get(f));
-        auto fs  = axm ? facts(axm->base()) : nullptr;
-        return fs && fs->unary;
+    /// How dumps call what computes @p def: its axiom, that of the instruction it is a result of, or its kind of node.
+    static std::string op_name(const Def* def) {
+        for (auto ex = def->isa<Extract>(); ex && Lit::isa(ex->index()); ex = def->isa<Extract>())
+            def = ex->tuple();
+        if (def->isa<Var>()) return "param";
+        auto axm = insn_axm(def);
+        return axm ? axm->sym().str() : std::string(def->node_name());
     }
     /// The operands of @p insn: the argument of a `sched`'s instruction, otherwise the arguments including the memory.
     DefVec operands(const App* insn) const {
-        if (Axm::isa<sched>(insn) && is_unary(sched_insn(insn))) return {insn->arg()};
-        auto ops = Axm::isa<sched>(insn) ? insn->arg()->projs() : insn->args();
-        return DefVec(ops.begin(), ops.end());
+        // A type cannot tell, since `«2; F64»` is both one vector and the operands of a binary scalar instruction.
+        if (auto axm = insn_axm(insn); axm && Axm::isa<sched>(insn) && facts(axm->base()).num_ops == 1)
+            return {insn->arg()};
+        return insn->args();
     }
     /// The @p j-th projection of the non-memory result of @p insn.
     static const Def* result(const App* insn, size_t j) {
@@ -559,7 +579,7 @@ public:
     /// @p insn continuing @p m with @p ops instead of its operands.
     static const App* rebuild(const App* insn, const Def* m, Defs ops) {
         auto& w = insn->world();
-        if (Axm::isa<sched>(insn)) return w.app(w.app(insn->callee()->as<App>()->callee(), m), ops)->as<App>();
+        if (Axm::isa<sched>(insn)) return w.app(w.app(insn->decurry()->callee(), m), ops)->as<App>();
         auto args = DefVec(std::from_range, ops);
         args[0]   = m;
         return w.app(insn->callee(), args)->as<App>();
@@ -587,9 +607,7 @@ public:
         return w.call<mach::in>(w.lit_idx(num_regs(cls), r), v);
     }
     /// The register `r` of `in r v`.
-    static size_t in_reg(const Def* in) {
-        return *Lit::isa<size_t>(in->as<App>()->callee()->as<App>()->callee()->as<App>()->arg());
-    }
+    static size_t in_reg(const Def* in) { return Lit::as<size_t>(in->as<App>()->decurry()->decurry()->arg()); }
     /// Is @p def a `zext d v` or `view T v`, which reads `v`'s register?
     static bool is_view(const Def* def) { return Axm::isa<zext>(def) || Axm::isa<view>(def); }
     /// The `v` under the views of `v`, such as `view T (zext d v)`, otherwise @p def.
@@ -612,6 +630,11 @@ public:
         auto f = sched_arg(app);
         return Axm::isa<flagged, 1>(f) ? f->as<App>()->arg() : f;
     }
+    /// The axiom of the instruction or condition @p def or, if it is a `sched`, of its sched_insn(), if any.
+    static const Axm* insn_axm(const Def* def) {
+        if (auto app = Axm::isa<sched>(def)) def = sched_insn(app);
+        return std::get<0>(Axm::get(def));
+    }
     /// Is @p app a `sched f m x` or `sched (flagged f) m x` with `f` an application of @p Id?
     template<class Id>
     static bool isa_sched(const App* app) {
@@ -628,7 +651,7 @@ public:
         return is_flagged(app) ? res->proj(2, 1) : res;
     }
     /// The `f` of `sched f m x`, possibly a `flagged f`.
-    static const Def* sched_arg(const App* app) { return app->callee()->as<App>()->callee()->as<App>()->arg(); }
+    static const Def* sched_arg(const App* app) { return app->decurry()->decurry()->arg(); }
     /// Is @p app a `sched (flagged f) m x`?
     static bool is_flagged(const App* app) { return Axm::isa<flagged, 1>(sched_arg(app)); }
     /// The `flagged f x` that a rule writes to read the flags of `f x`, if @p def is one.
@@ -662,7 +685,7 @@ public:
     }
     /// The memory @p app continues, if @p app is an instruction on a `mem.M 0` chain.
     const Def* prev_mem(const App* app) const {
-        if (Axm::isa<sched>(app)) return app->callee()->as<App>()->arg();
+        if (Axm::isa<sched>(app)) return app->decurry()->arg();
         return is_mem_insn(app) ? app->arg(app->num_args(), 0) : nullptr;
     }
     /// The memory after the instruction @p insn.
@@ -699,17 +722,15 @@ public:
                       const App* setter,
                       fe::View<const Def*> setter_ops,
                       fe::View<const Def*> readers) const {
-        auto p = std::get<0>(Axm::get(sched_insn(producer)));
-        auto s = std::get<0>(Axm::get(sched_insn(setter)));
-        if (!p || !s) return false;
+        auto p    = insn_axm(producer);
+        auto s    = insn_axm(setter);
         auto x    = sched_res(producer);
-        auto size = Idx::isa_lit(x->type());
-        auto bits = size ? Idx::size2bitwidth(*size) : 0;
-        if (bits < 8 || bits > 64 || !std::has_single_bit(bits)) return false;
+        auto bits = isa_ilane(x->type());
+        if (!p || !s || !bits) return false;
         if (setter_ops.size() != 2 || setter_ops[0]->type() != x->type()) return false;
         auto a = setter_ops[0], b = setter_ops[1];
         for (const auto& row : tables_.shares) {
-            if (row.producer != p->base() || row.setter != s->base() || !(row.bits >> column(Format{}, bits) & 1))
+            if (row.producer != p->base() || row.setter != s->base() || !(row.bits >> column(Format{}, *bits) & 1))
                 continue;
             auto ops = row.how == encoding(mach::share::ops)
                          ? producer_ops.size() == 2 && a == producer_ops[0] && b == producer_ops[1]
@@ -733,12 +754,11 @@ public:
         auto axm = std::get<0>(Axm::get(f));
         auto pi  = f->type()->isa<Pi>();
         if (!app || !axm || !pi) return nullptr;
-        auto size = Idx::isa_lit(pi->codom());
-        auto bits = size ? Idx::size2bitwidth(*size) : 0;
-        if (bits < 8 || bits > 64 || !std::has_single_bit(bits)) return nullptr;
+        auto bits = isa_ilane(pi->codom());
+        if (!bits) return nullptr;
         for (const auto& row : tables_.shares)
             if (row.producer == axm->base() && row.how == encoding(mach::share::ops) && row.first == row.last
-                && (!whole || row.bits >> column(Format{}, bits) & 1)) {
+                && (!whole || row.bits >> column(Format{}, *bits) & 1)) {
                 auto& w = f->world();
                 return w.app(w.annex(row.setter), app->arg());
             }
@@ -773,7 +793,7 @@ private:
     const App* twin(const App* insn, const Untie& row) const {
         auto& w    = insn->world();
         auto f     = sched_insn(insn);
-        auto m     = insn->callee()->as<App>()->arg();
+        auto m     = insn->decurry()->arg();
         auto annex = w.app(w.annex(row.twin), f->as<App>()->arg());
         if (is_flagged(insn) && !keeps_flags(row.twin)) annex = w.call<flagged>(annex);
         if (!is_step(row)) return w.call<sched>(annex, m, insn->arg())->as<App>();

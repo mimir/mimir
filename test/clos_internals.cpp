@@ -324,7 +324,7 @@ using clos::is_memop_res;
 
 // lam outer (m: M) : [M, I32] = body m1
 // where (m1, ptr) = mem.alloc (I32, 0) m
-//       lam body (m2: M) : [M, I32] = mem.load (m2, ptr)
+//       lam body (m2: M) : [M, I32] = mem.load m2 ptr
 TEST_CASE("clos.internals_atom_memop_res") {
     Driver driver;
     auto& w = driver.world();
@@ -334,9 +334,9 @@ TEST_CASE("clos.internals_atom_memop_res") {
     auto res_t     = w.sigma({mem_t, w.type_i32()});
     auto outer     = w.mut_lam(mem_t, res_t);
     auto m         = outer->var();
-    auto [m1, ptr] = mem::op_alloc(w.type_i32(), m)->projs<2>();
+    auto [m1, ptr] = w.call<mem::alloc>(Defs{w.type_i32(), w.lit_nat_0()}, m)->projs<2>();
     auto body      = w.mut_lam(mem_t, res_t);
-    body->set(false, w.call<mem::load>(Defs{body->var(), ptr}));
+    body->set(false, w.call<mem::load>(body->var(), ptr));
     outer->set(false, w.app(body, m1));
 
     // without atoms ptr is captured by what it is computed from, which is the memory
@@ -352,7 +352,7 @@ TEST_CASE("clos.internals_atom_memop_res") {
 // an atom computed from the var of the analyzed mutable is bound, so it is replaced by what it is computed from
 // lam outer (m: M, x: I32) : [M, I32] = body m1
 // where (m1, ptr) = mem.alloc (I32, 0) m
-//       lam body (m2: M) : [M, I32] = let (m3, v) = mem.load (m2, ptr); (m3, v + x)
+//       lam body (m2: M) : [M, I32] = let (m3, v) = mem.load m2 ptr; (m3, v + x)
 TEST_CASE("clos.internals_atom_bound") {
     Driver driver;
     auto& w = driver.world();
@@ -362,9 +362,9 @@ TEST_CASE("clos.internals_atom_bound") {
     auto res_t     = w.sigma({mem_t, w.type_i32()});
     auto outer     = w.mut_lam({mem_t, w.type_i32()}, res_t);
     auto [m, x]    = outer->vars<2>();
-    auto [m1, ptr] = mem::op_alloc(w.type_i32(), m)->projs<2>();
+    auto [m1, ptr] = w.call<mem::alloc>(Defs{w.type_i32(), w.lit_nat_0()}, m)->projs<2>();
     auto body      = w.mut_lam(mem_t, res_t);
-    auto [m3, v]   = w.call<mem::load>(Defs{body->var(), ptr})->projs<2>();
+    auto [m3, v]   = w.call<mem::load>(body->var(), ptr)->projs<2>();
     auto res       = w.tuple({m3, w.call(core::wrap::add, core::Mode::none, Defs{v, x})});
     body->set(false, res);
     outer->set(false, w.app(body, m1));
@@ -408,7 +408,7 @@ TEST_CASE("clos.internals_atom_type") {
     auto outer     = w.mut_lam({mem_t, w.type_nat()}, mem_t);
     auto [m, n]    = outer->vars<2>();
     auto arr_t     = w.arr(n, w.type_i32());
-    auto [m1, ptr] = mem::op_alloc(arr_t, m)->projs<2>();
+    auto [m1, ptr] = w.call<mem::alloc>(Defs{arr_t, w.lit_nat_0()}, m)->projs<2>();
     auto body      = w.mut_lam(mem_t, w.sigma({mem_t, w.call<mem::Ptr0>(arr_t)}));
     body->set(false, w.tuple({body->var(), ptr}));
 
@@ -422,7 +422,7 @@ TEST_CASE("clos.internals_atom_type") {
 // an atom bound by an outer mutable is still free in a nested one
 // lam outer (m: M, x: I32) : [M, I32] = body m1
 // where (m1, ptr) = mem.alloc (I32, 0) m
-//       lam body (m2: M) : [M, I32] = let (m3, v) = mem.load (m2, ptr); (m3, inner x)
+//       lam body (m2: M) : [M, I32] = let (m3, v) = mem.load m2 ptr; (m3, inner x)
 //       lam inner (y: I32) : I32 = y + v
 static void check_nested_atom(bool inner_first) {
     Driver driver;
@@ -433,9 +433,9 @@ static void check_nested_atom(bool inner_first) {
     auto res_t     = w.sigma({mem_t, w.type_i32()});
     auto outer     = w.mut_lam({mem_t, w.type_i32()}, res_t);
     auto [m, x]    = outer->vars<2>();
-    auto [m1, ptr] = mem::op_alloc(w.type_i32(), m)->projs<2>();
+    auto [m1, ptr] = w.call<mem::alloc>(Defs{w.type_i32(), w.lit_nat_0()}, m)->projs<2>();
     auto body      = w.mut_lam(mem_t, res_t);
-    auto [m3, v]   = w.call<mem::load>(Defs{body->var(), ptr})->projs<2>();
+    auto [m3, v]   = w.call<mem::load>(body->var(), ptr)->projs<2>();
     auto inner     = w.mut_lam(w.type_i32(), w.type_i32());
     inner->set(false, w.call(core::wrap::add, core::Mode::none, Defs{inner->var(), v}));
     body->set(false, w.tuple({m3, w.app(inner, x)}));
@@ -542,7 +542,7 @@ TEST_CASE("clos.internals_atom_never_var") {
 // expanding a bound atom can uncover further bound atoms
 // lam outer (m: M) = ...
 // where (m1, pp) = mem.alloc (Ptr0 I32, 0) m
-//       lam body (m2: M) : [M, I32] = let (m3, p) = mem.load (m2, pp); mem.load (m3, p)
+//       lam body (m2: M) : [M, I32] = let (m3, p) = mem.load m2 pp; mem.load m3 p
 TEST_CASE("clos.internals_atom_chain") {
     Driver driver;
     auto& w = driver.world();
@@ -550,10 +550,10 @@ TEST_CASE("clos.internals_atom_chain") {
 
     auto mem_t    = w.call<mem::M>(0);
     auto outer    = w.mut_lam(mem_t, mem_t);
-    auto [m1, pp] = mem::op_alloc(w.call<mem::Ptr0>(w.type_i32()), outer->var())->projs<2>();
+    auto [m1, pp] = w.call<mem::alloc>(Defs{w.call<mem::Ptr0>(w.type_i32()), w.lit_nat_0()}, outer->var())->projs<2>();
     auto body     = w.mut_lam(mem_t, mem_t);
-    auto [m3, p]  = w.call<mem::load>(Defs{body->var(), pp})->projs<2>();
-    auto res      = w.call<mem::store>(Defs{m3, p, w.lit_i32(1)});
+    auto [m3, p]  = w.call<mem::load>(body->var(), pp)->projs<2>();
+    auto res      = w.call<mem::store>(m3, Defs{p, w.lit_i32(1)});
     body->set(false, res);
 
     clos::FVAnalysis ana{is_memop_res};
@@ -572,7 +572,7 @@ TEST_CASE("clos.internals_atom_chain") {
 // bound atoms in a cycle: inner uses an atom bound by body and calls body
 // lam outer (m: M) = ...
 // where (m1, ptr) = mem.alloc (I32, 0) m
-//       lam body (m2: M) : I32 = let (m3, v) = mem.load (m2, ptr); inner m3
+//       lam body (m2: M) : I32 = let (m3, v) = mem.load m2 ptr; inner m3
 //       lam inner (m4: M) : I32 = v + body m4
 static void check_atom_cycle(bool inner_first) {
     Driver driver;
@@ -581,10 +581,10 @@ static void check_atom_cycle(bool inner_first) {
 
     auto mem_t     = w.call<mem::M>(0);
     auto outer     = w.mut_lam(mem_t, mem_t);
-    auto [m1, ptr] = mem::op_alloc(w.type_i32(), outer->var())->projs<2>();
+    auto [m1, ptr] = w.call<mem::alloc>(Defs{w.type_i32(), w.lit_nat_0()}, outer->var())->projs<2>();
     auto body      = w.mut_lam(mem_t, w.type_i32());
     auto inner     = w.mut_lam(mem_t, w.type_i32());
-    auto [m3, v]   = w.call<mem::load>(Defs{body->var(), ptr})->projs<2>();
+    auto [m3, v]   = w.call<mem::load>(body->var(), ptr)->projs<2>();
     body->set(false, w.app(inner, m3));
     inner->set(false, w.call(core::wrap::add, core::Mode::none, Defs{v, w.app(body, inner->var())}));
 
@@ -611,7 +611,7 @@ TEST_CASE("clos.internals_atom_cycle_cached") { check_atom_cycle(true); }
 
 // a cached free var set of a nested mutable can contain extractions that only occur in the ops of an expanded atom
 // lam outer (m: M, q: Ptr0 I32) = ...
-// where lam check (m2: M) : I32 = (mem.load (m2, q))#1
+// where lam check (m2: M) : I32 = (mem.load m2 q)#1
 //       lam wrap (m3: M) : I32 = check m3
 TEST_CASE("clos.internals_atom_cached_expansion") {
     Driver driver;
@@ -622,7 +622,7 @@ TEST_CASE("clos.internals_atom_cached_expansion") {
     auto outer  = w.mut_lam({mem_t, w.call<mem::Ptr0>(w.type_i32())}, mem_t);
     auto [m, q] = outer->vars<2>();
     auto check  = w.mut_lam(mem_t, w.type_i32());
-    check->set(false, w.call<mem::load>(Defs{check->var(), q})->proj(2, 1));
+    check->set(false, w.call<mem::load>(check->var(), q)->proj(2, 1));
     auto wrap = w.mut_lam(mem_t, w.type_i32());
     wrap->set(false, w.app(check, wrap->var()));
 
@@ -691,7 +691,7 @@ TEST_CASE("clos.internals_sorted_atom") {
     auto mem_t     = w.call<mem::M>(0);
     auto outer     = w.mut_con({mem_t, w.type_nat(), w.type_i32()});
     auto [m, n, x] = outer->vars<3>();
-    auto [m1, ptr] = mem::op_alloc(w.arr(n, w.type_i32()), m)->projs<2>();
+    auto [m1, ptr] = w.call<mem::alloc>(Defs{w.arr(n, w.type_i32()), w.lit_nat_0()}, m)->projs<2>();
     auto body      = w.mut_lam(mem_t, w.sigma({mem_t, ptr->type(), w.type_i32()}));
     body->set(false, w.tuple({body->var(), ptr, x}));
 
@@ -722,4 +722,41 @@ TEST_CASE("clos.internals_sorted_cyclic") {
 
     clos::FVAnalysis ana;
     CHECK(std::ranges::equal(ana.sorted_free_vars(up), DefVec{p, b}));
+}
+
+// what `Implicits` read off the types is what the Holes would infer
+TEST_CASE("World: implicits of annexes") {
+    Driver driver;
+    auto& w = driver.world();
+    ast::load_plugins(w, {"core"s, "mem"s});
+
+    auto i32 = w.type_i32();
+    auto i8  = w.type_i8();
+    auto ptr = [&](const Def* type) { return w.call<mem::Ptr>(Defs{type, w.lit_nat_0()}); };
+    auto tup = w.sigma({i32, i8});
+    auto lam = w.mut_con(
+        {w.call<mem::M>(0), i32, i32, ptr(i32), ptr(w.arr(4, i8)), ptr(tup), w.type_idx(4), ptr(w.arr(1, i8))});
+    auto [m, x, y, p, q, r, i, s] = lam->vars<8>();
+
+    // World::call of a mere Def takes the Holes.
+    auto same = [&]<class Id>(Id id, auto... args) {
+        auto def = w.call(id, args...);
+        CHECK(def == w.call(w.annex(id), args...));
+        CHECK(!def->has_hole());
+    };
+
+    same(core::wrap::add, core::Mode::none, Defs{x, y});
+    same(core::conv::u, core::Mode::none, 64_n, x);
+    same(core::icmp::e, Defs{x, y});
+    same(core::div::udiv, m, Defs{x, y});
+    CHECK(w.call<mem::load>(m, p) == w.call(w.annex<mem::load>(), m, p));
+    CHECK(w.call<mem::store>(m, Defs{p, x}) == w.call(w.annex<mem::store>(), m, Defs{p, x}));
+    CHECK(w.call<mem::lea>(Defs{q, i}) == w.call(w.annex<mem::lea>(), Defs{q, i}));
+    CHECK(w.call<mem::lea>(Defs{r, w.lit_ff()}) == w.call(w.annex<mem::lea>(), Defs{r, w.lit_ff()}));
+    CHECK(w.call<mem::load>(m, s) == w.call(w.annex<mem::load>(), m, s));
+
+    SUBCASE("too few arguments leave the inference to the Holes") {
+        auto partial = w.call(core::wrap::add, core::Mode::none);
+        CHECK(w.call(partial, Defs{x, y}) == w.call(core::wrap::add, core::Mode::none, Defs{x, y}));
+    }
 }

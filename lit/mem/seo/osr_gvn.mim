@@ -16,16 +16,16 @@ extern fun lea (m: mem.M 0, hi: Nat): [mem.M 0, Nat] =
     ret (m, p)  = mem.slot ([Nat, Nat], 0) $ m;
     ret (m, pj) = mem.slot (Nat, 0) $ m;
     let pi = mem.lea (p, 1_2);
-    let m = mem.store (m, mem.lea (p, 0_2), hi);
-    let m = mem.store (m, pi, 1);
-    let m = mem.store (m, pj, 4);
+    let m = mem.store m (mem.lea (p, 0_2), hi);
+    let m = mem.store m (pi, 1);
+    let m = mem.store m (pj, 4);
     head m where
         con head (m: mem.M 0) =
             ret (m, cond) = dont_know $ m;
             (exit, body)#cond m where
                 con body (m: mem.M 0) =
-                    let (m, i) = mem.load (m, pi);
-                    let (m, j) = mem.load (m, pj);
+                    let (m, i) = mem.load m pi;
+                    let (m, j) = mem.load m pj;
                     (f, t)#(i * 4 == j) m where
                         con t (m: mem.M 0) =
                             n m;
@@ -34,13 +34,13 @@ extern fun lea (m: mem.M 0, hi: Nat): [mem.M 0, Nat] =
                             ret m = take_addr $ (m, pj);
                             n m;
                         con n (m: mem.M 0) =
-                            let m = mem.store (m, pi, i + 1);
-                            let m = mem.store (m, pj, j + 4);
+                            let m = mem.store m (pi, i + 1);
+                            let m = mem.store m (pj, j + 4);
                             head m;
                     end;
                 con exit (m: mem.M 0) =
-                    let (m, i) = mem.load (m, pi);
-                    let (m, j) = mem.load (m, pj);
+                    let (m, i) = mem.load m pi;
+                    let (m, j) = mem.load m pj;
                     return (m, i + j);
             end;
     end;
@@ -49,15 +49,15 @@ extern fun lea (m: mem.M 0, hi: Nat): [mem.M 0, Nat] =
 extern fun param (m: mem.M 0, k: Nat): [mem.M 0, Nat] =
     ret (m, pi) = mem.slot (Nat, 0) $ m;
     ret (m, pj) = mem.slot (Nat, 0) $ m;
-    let m = mem.store (m, pi, 1);
-    let m = mem.store (m, pj, k);
+    let m = mem.store m (pi, 1);
+    let m = mem.store m (pj, k);
     head m where
         con head (m: mem.M 0) =
             ret (m, cond) = dont_know $ m;
             (exit, body)#cond m where
                 con body (m: mem.M 0) =
-                    let (m, i) = mem.load (m, pi);
-                    let (m, j) = mem.load (m, pj);
+                    let (m, i) = mem.load m pi;
+                    let (m, j) = mem.load m pj;
                     (f, t)#(i * k == j) m where
                         con t (m: mem.M 0) =
                             n m;
@@ -66,13 +66,13 @@ extern fun param (m: mem.M 0, k: Nat): [mem.M 0, Nat] =
                             ret m = take_addr $ (m, pj);
                             n m;
                         con n (m: mem.M 0) =
-                            let m = mem.store (m, pi, i + 1);
-                            let m = mem.store (m, pj, j + k);
+                            let m = mem.store m (pi, i + 1);
+                            let m = mem.store m (pj, j + k);
                             head m;
                     end;
                 con exit (m: mem.M 0) =
-                    let (m, i) = mem.load (m, pi);
-                    let (m, j) = mem.load (m, pj);
+                    let (m, i) = mem.load m pi;
+                    let (m, j) = mem.load m pj;
                     return (m, i + j);
             end;
     end;
@@ -82,17 +82,17 @@ extern fun propagated (m: mem.M 0, hi: Nat): [mem.M 0, Nat] =
     ret (m, pk) = mem.slot (Nat, 0) $ m;
     ret (m, pi) = mem.slot (Nat, 0) $ m;
     ret (m, pj) = mem.slot (Nat, 0) $ m;
-    let m = mem.store (m, pk, 4);
-    let m = mem.store (m, pi, 1);
-    let m = mem.store (m, pj, 4);
+    let m = mem.store m (pk, 4);
+    let m = mem.store m (pi, 1);
+    let m = mem.store m (pj, 4);
     head m where
         con head (m: mem.M 0) =
             ret (m, cond) = dont_know $ m;
             (exit, body)#cond m where
                 con body (m: mem.M 0) =
-                    let (m, k) = mem.load (m, pk);
-                    let (m, i) = mem.load (m, pi);
-                    let (m, j) = mem.load (m, pj);
+                    let (m, k) = mem.load m pk;
+                    let (m, i) = mem.load m pi;
+                    let (m, j) = mem.load m pj;
                     (f, t)#(i * k == j) m where
                         con t (m: mem.M 0) =
                             n m;
@@ -101,13 +101,13 @@ extern fun propagated (m: mem.M 0, hi: Nat): [mem.M 0, Nat] =
                             ret m = take_addr $ (m, pj);
                             n m;
                         con n (m: mem.M 0) =
-                            let m = mem.store (m, pi, i + 1);
-                            let m = mem.store (m, pj, j + 4);
+                            let m = mem.store m (pi, i + 1);
+                            let m = mem.store m (pj, j + 4);
                             head m;
                     end;
                 con exit (m: mem.M 0) =
-                    let (m, i) = mem.load (m, pi);
-                    let (m, j) = mem.load (m, pj);
+                    let (m, i) = mem.load m pi;
+                    let (m, j) = mem.load m pj;
                     return (m, i + j);
             end;
     end;
@@ -116,15 +116,15 @@ extern fun propagated (m: mem.M 0, hi: Nat): [mem.M 0, Nat] =
 extern fun scalar (m: mem.M 0, hi: Nat): [mem.M 0, Nat] =
     ret (m, pi) = mem.slot (Nat, 0) $ m;
     ret (m, pj) = mem.slot (Nat, 0) $ m;
-    let m = mem.store (m, pi, 1);
-    let m = mem.store (m, pj, 4);
+    let m = mem.store m (pi, 1);
+    let m = mem.store m (pj, 4);
     head m where
         con head (m: mem.M 0) =
             ret (m, cond) = dont_know $ m;
             (exit, body)#cond m where
                 con body (m: mem.M 0) =
-                    let (m, i) = mem.load (m, pi);
-                    let (m, j) = mem.load (m, pj);
+                    let (m, i) = mem.load m pi;
+                    let (m, j) = mem.load m pj;
                     (f, t)#(i * 4 == j) m where
                         con t (m: mem.M 0) =
                             n m;
@@ -133,13 +133,13 @@ extern fun scalar (m: mem.M 0, hi: Nat): [mem.M 0, Nat] =
                             ret m = take_addr $ (m, pj);
                             n m;
                         con n (m: mem.M 0) =
-                            let m = mem.store (m, pi, i + 1);
-                            let m = mem.store (m, pj, j + 4);
+                            let m = mem.store m (pi, i + 1);
+                            let m = mem.store m (pj, j + 4);
                             head m;
                     end;
                 con exit (m: mem.M 0) =
-                    let (m, i) = mem.load (m, pi);
-                    let (m, j) = mem.load (m, pj);
+                    let (m, i) = mem.load m pi;
+                    let (m, j) = mem.load m pj;
                     return (m, i + j);
             end;
     end;
@@ -148,15 +148,15 @@ extern fun scalar (m: mem.M 0, hi: Nat): [mem.M 0, Nat] =
 extern fun unequal (m: mem.M 0, hi: Nat): [mem.M 0, Nat] =
     ret (m, pi) = mem.slot (Nat, 0) $ m;
     ret (m, pj) = mem.slot (Nat, 0) $ m;
-    let m = mem.store (m, pi, 1);
-    let m = mem.store (m, pj, 1);
+    let m = mem.store m (pi, 1);
+    let m = mem.store m (pj, 1);
     head m where
         con head (m: mem.M 0) =
             ret (m, cond) = dont_know $ m;
             (exit, body)#cond m where
                 con body (m: mem.M 0) =
-                    let (m, i) = mem.load (m, pi);
-                    let (m, j) = mem.load (m, pj);
+                    let (m, i) = mem.load m pi;
+                    let (m, j) = mem.load m pj;
                     (f, t)#(i * 4 == j) m where
                         con t (m: mem.M 0) =
                             n m;
@@ -165,13 +165,13 @@ extern fun unequal (m: mem.M 0, hi: Nat): [mem.M 0, Nat] =
                             ret m = take_addr $ (m, pj);
                             n m;
                         con n (m: mem.M 0) =
-                            let m = mem.store (m, pi, i + 1);
-                            let m = mem.store (m, pj, j + 4);
+                            let m = mem.store m (pi, i + 1);
+                            let m = mem.store m (pj, j + 4);
                             head m;
                     end;
                 con exit (m: mem.M 0) =
-                    let (m, i) = mem.load (m, pi);
-                    let (m, j) = mem.load (m, pj);
+                    let (m, i) = mem.load m pi;
+                    let (m, j) = mem.load m pj;
                     return (m, i + j);
             end;
     end;

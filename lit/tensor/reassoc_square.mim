@@ -1,0 +1,29 @@
+// RUN: %mim -p opt %s -o - | %FileCheck %s
+
+// Both operands of the outer product are `x`, but nothing else reads it, so `(b · c) · (b · c)` is still one chain.
+// `b · ((c · b) · c)` takes 20800 multiplications instead of 1020000.
+plugin core;
+plugin tensor;
+plugin compile;
+
+use tensor;
+
+let Ring = (Nat, 0, core.nat.add, core.nat.mul);
+
+let `* = product_2d Ring;
+
+extern con f (b: Tensor 2 (100, 2) Nat, c: Tensor 2 (2, 100) Nat, return: Cn (Tensor 2 (100, 100) Nat)) =
+    let x = b * c;
+    return (x * x);
+
+extern lam _compile (): compile.Phase =
+    compile.phases ff (
+        compile.cleanup,
+        reassoc,
+        compile.cleanup,
+    );
+
+// CHECK: let [[CB:[A-Za-z0-9_]+]] = tensor.product_2d {{.*}} (c, b);
+// CHECK-NEXT: let [[CBC:[A-Za-z0-9_]+]] = tensor.product_2d {{.*}} ([[CB]], c);
+// CHECK-NEXT: let [[RES:[A-Za-z0-9_]+]] = tensor.product_2d {{.*}} (b, [[CBC]]);
+// CHECK-NEXT: return_1 [[RES]];

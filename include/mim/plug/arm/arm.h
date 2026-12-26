@@ -15,12 +15,6 @@ namespace mim::plug::arm {
 
 using mach::encoding;
 
-/// The instance of the select family @p Sel (`csel` or `fcsel`) that selects on @p c.
-template<class Sel>
-constexpr flags_t cc_to(cc c) {
-    return Annex::Base<Sel> | Annex::flags2sub(std::to_underlying(c));
-}
-
 /// The form of the `vopcodes` row of the `arm.vfcmp` subtag @p sub.
 constexpr std::string_view vfcmp_form(size_t sub) { return std::array<std::string_view, 3>{"e", "g", "ge"}[sub]; }
 static_assert(Annex::flags2sub(Annex::flags(vfcmp::ge)) == 2);

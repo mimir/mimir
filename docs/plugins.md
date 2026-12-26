@@ -140,6 +140,7 @@ For `demo`, that's:
 \include "include/mim/plug/demo/autogen.h"
 
 For each annex tag it emits an `enum class <tag>` of its subtags and aliases (here `minmax` with `min` and `max`) and, for a tag with subtags, the array `<tag>_subs` of their names by index, a forward declaration of the tag's normalizer matching [`mim::NormalizeFn`](@ref mim::NormalizeFn)'s `(type, callee, arg) -> const Def*` signature, and — once per plugin — a `register_normalizers` declaration plus the `MIM_<plugin>_NORMALIZER_IMPL` macro that defines it, wiring every axiom's normalizer into the `Normalizers` map under its mangled `Annex::base<Tag>()` id.
+For an axiom with implicit arguments that the types of its explicit ones determine, it also specializes `mim::Implicits`, which spares `World::call` the unification.
 The `Annex::Base`/`Annex::Num` template specializations outside the plugin's namespace are implementation plumbing and are hidden from Doxygen via `#ifndef DOXYGEN`.
 
 This generated header is never checked in and never included directly.
@@ -244,12 +245,11 @@ add_mim_plugin(x86_isel
     SOURCES
         x86_isel.cpp
         gen.cpp
-        normalizers.cpp
 )
 ```
 
 Such a plugin is built and documented like any other, but it is not installed and not linked into a `MIM_STATIC_PLUGINS` binary; the documentation marks it with 🔨.
-The instruction-selection rules of the native backends are build-only plugins: they generate the tables that `x86` and `arm` compile in, and the compiler itself never loads them.
+The instruction-selection rules of the native backends, `x86_isel` and `arm_isel`, and `mach_isel`, on which both build, are build-only plugins: they generate the tables that `x86` and `arm` compile in, and the compiler itself never loads them.
 
 ## Extract an Existing In-Tree Plugin
 

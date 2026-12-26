@@ -24,7 +24,6 @@ struct GIDLt {
 ///@{
 template<class K, class V> using GIDMap     = ankerl::unordered_dense::map<K, V, GIDHash<K>>;
 template<class K>          using GIDSet     = ankerl::unordered_dense::set<K,    GIDHash<K>>;
-template<class K         > using GIDNodeSet = ankerl::unordered_dense::segmented_set<K,    GIDHash<K>>;
 template<class K, class V> using GIDNodeMap = ankerl::unordered_dense::segmented_map<K, V, GIDHash<K>>;
 template<class L, class R> using GIDBiMap   = fe::BiMap<L, R, GIDHash<L>, std::equal_to<L>, GIDHash<R>, std::equal_to<R>>;
 ///@}

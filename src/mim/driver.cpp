@@ -10,12 +10,13 @@
 #include <string_view>
 
 #include <fe/dl.h>
+#include <fe/restore.h>
 #include <fe/sys.h>
 
 #include "mim/config.h"
 #include "mim/plugin.h"
 
-// Any address inside libmim identifies the shared object it was loaded from; see path_to_libmim.
+// Any address inside libmim identifies the shared object it was loaded from.
 extern "C" MIM_EXPORT void mim_lib_anchor() {}
 
 namespace mim {
@@ -31,8 +32,6 @@ std::optional<fs::path> prefix_of(const fs::path& libmim_path) {
 
     return {};
 }
-
-std::optional<fs::path> path_to_libmim() { return fe::sys::path_to_lib((const void*)&mim_lib_anchor); }
 
 /// Function-local so that Driver::add_static_plugin works during static initialization.
 fe::StrMap<Plugin (*)()>& static_plugins() {
@@ -64,12 +63,11 @@ Driver::Driver(std::string name)
     MIM_KEY(CODE)
 #undef CODE
 
-#define CODE(str, t) \
-    if (ast::Tok::Tag::t != ast::Tok::Tag::Nil) keys_.emplace(sym(str), ast::Tok::Tag::t);
+#define CODE(str, t) keys_.emplace(sym(str), ast::Tok::Tag::t);
     MIM_SUBST(CODE)
 #undef CODE
 
-    if (auto path = path_to_libmim()) {
+    if (auto path = fe::sys::path_to_lib((const void*)&mim_lib_anchor)) {
         // A layout that keeps the plugins right next to libmim has no prefix to derive them from.
         add_plugin_path(path->parent_path() / "mim");
         if (auto prefix = prefix_of(*path)) add_prefix_path(*std::move(prefix));
@@ -108,12 +106,9 @@ fe::Vector<fs::path> Driver::import_paths() const {
 }
 
 fe::Vector<fs::path> Driver::rt_paths() const {
-    auto res = fe::Vector<fs::path>();
-    res.emplace_back("rt");
-    for (const auto& dir : plugin_dirs_)
-        push(res, dir / "rt");
-    for (const auto& prefix : prefixes_)
-        push(res, prefix / MIM_LIBDIR / "mim" / "rt");
+    auto res = plugin_paths();
+    for (auto& path : res)
+        path /= "rt";
     return res;
 }
 
@@ -163,7 +158,7 @@ bool Driver::load(std::string_view spec, Loc loc) {
     } else {
         auto ext  = std::format(".{}", fe::dl::Ext);
         auto open = [&handle](const fs::path& p) {
-            auto str = p.string();
+            auto str = fs::absolute(p).string(); // a bare file name would search the system's library path
             return handle.reset(fe::dl::open(str.c_str())), bool(handle);
         };
 
@@ -237,39 +232,19 @@ std::optional<nat_t> Driver::arg_nat(std::string_view plugin, std::string_view k
     return n;
 }
 
-PlainNames::PlainNames(const Driver* driver)
-    : driver_(driver) {
-    if (!driver_) return;
-
-    auto& names = driver_->names();
-    if (names.depth++ == 0) {
-        names.clashed = false;
-        names.sym2gid.clear();
-    }
-}
-
-PlainNames::~PlainNames() {
-    if (driver_) --driver_->names().depth;
-}
-
-bool PlainNames::clashed() const { return driver_ && driver_->names().clashed; }
-
-bool PlainNames::claim(const Driver& driver, Sym sym, u32 gid) {
-    auto& names = driver.names();
-    if (names.depth == 0) return false;
-    if (auto [i, ins] = names.sym2gid.emplace(sym, gid); !ins && i->second != gid) names.clashed = true;
+bool Driver::claim_name(Sym sym, u32 gid) const {
+    if (!names_) return false;
+    if (auto [i, ins] = names_->sym2gid.emplace(sym, gid); !ins && i->second != gid) names_->clashed = true;
     return true;
 }
 
 std::string Diag::render(const std::function<std::string()>& fmt) const {
-    bool clashed = false;
-    auto str     = std::string();
-    {
-        auto plain = PlainNames(&driver_);
-        str        = CodeDiag::render(fmt);
-        clashed    = plain.clashed();
-    }
-    return clashed ? CodeDiag::render(fmt) : str; // the retry must run outside the guard, or it renders plainly again
+    auto names = Driver::Names();
+    auto _     = fe::Restore(driver_.names_, &names);
+    auto str   = CodeDiag::render(fmt);
+    if (!names.clashed) return str;
+    driver_.names_ = nullptr;
+    return CodeDiag::render(fmt);
 }
 
 } // namespace mim

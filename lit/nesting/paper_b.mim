@@ -22,18 +22,19 @@ extern fun f (n: Nat): Nat =
     end
     hi 0;
 
-// Late placement: each block sinks into the block that dominates it.
-// CHECK-DAG: "f_{{[0-9]+}}" -> "hi_{{[0-9]+}}" [splines=false]
-// CHECK-DAG: "hi_{{[0-9]+}}" -> "bi_{{[0-9]+}}" [splines=false]
-// CHECK-DAG: "hi_{{[0-9]+}}" -> "xi_{{[0-9]+}}" [splines=false]
-// CHECK-DAG: "bi_{{[0-9]+}}" -> "hj_{{[0-9]+}}" [splines=false]
-// CHECK-DAG: "hj_{{[0-9]+}}" -> "bj_{{[0-9]+}}" [splines=false]
-// CHECK-DAG: "hj_{{[0-9]+}}" -> "xj_{{[0-9]+}}" [splines=false]
-//
 // Loop depths: xi leaves both loops, xj only the inner one.
-// CHECK-DAG: "hi_{{[0-9]+}}" [label=<<b>hi_{{[0-9]+}}</b><br/><i>rec</i><br/><font point-size="8">depth 1</font>>
-// CHECK-DAG: "bi_{{[0-9]+}}" [label=<<b>bi_{{[0-9]+}}</b><br/><font point-size="8">depth 1</font>>
-// CHECK-DAG: "xi_{{[0-9]+}}" [label=<<b>xi_{{[0-9]+}}</b><br/><font point-size="8">depth 0</font>>
-// CHECK-DAG: "hj_{{[0-9]+}}" [label=<<b>hj_{{[0-9]+}}</b><br/><i>rec</i><br/><font point-size="8">depth 2</font>>
-// CHECK-DAG: "bj_{{[0-9]+}}" [label=<<b>bj_{{[0-9]+}}</b><br/><font point-size="8">depth 2</font>>
-// CHECK-DAG: "xj_{{[0-9]+}}" [label=<<b>xj_{{[0-9]+}}</b><br/><font point-size="8">depth 1</font>>
+// CHECK-DAG: _[[F:[0-9]+]] [shape=plain,label=<{{.*}}f_[[F]]<
+// CHECK-DAG: _[[HI:[0-9]+]] [shape=plain,label=<{{.*}}hi_[[HI]]<{{.*}}>rec<{{.*}}loop depth: 1\n
+// CHECK-DAG: _[[BI:[0-9]+]] [shape=plain,label=<{{.*}}bi_[[BI]]<{{.*}}loop depth: 1\n
+// CHECK-DAG: _[[XI:[0-9]+]] [shape=plain,label=<{{.*}}xi_[[XI]]<{{.*}}loop depth: 0\n
+// CHECK-DAG: _[[HJ:[0-9]+]] [shape=plain,label=<{{.*}}hj_[[HJ]]<{{.*}}>rec<{{.*}}loop depth: 2\n
+// CHECK-DAG: _[[BJ:[0-9]+]] [shape=plain,label=<{{.*}}bj_[[BJ]]<{{.*}}loop depth: 2\n
+// CHECK-DAG: _[[XJ:[0-9]+]] [shape=plain,label=<{{.*}}xj_[[XJ]]<{{.*}}loop depth: 1\n
+//
+// Late placement: each block sinks into the block that dominates it.
+// CHECK-DAG: _[[F]] -> _[[HI]] [arrowhead=none
+// CHECK-DAG: _[[HI]] -> _[[BI]] [arrowhead=none
+// CHECK-DAG: _[[HI]] -> _[[XI]] [arrowhead=none
+// CHECK-DAG: _[[BI]] -> _[[HJ]] [arrowhead=none
+// CHECK-DAG: _[[HJ]] -> _[[BJ]] [arrowhead=none
+// CHECK-DAG: _[[HJ]] -> _[[XJ]] [arrowhead=none

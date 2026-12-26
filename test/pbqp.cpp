@@ -3,22 +3,15 @@
 
 #include <algorithm>
 #include <array>
-#include <fstream>
 #include <limits>
 #include <numeric>
 #include <random>
-#include <sstream>
-#include <stdexcept>
-#include <string>
-#include <string_view>
 #include <thread>
 #include <utility>
 
 #include <doctest/doctest.h>
 #include <fe/vector.h>
-#include <pbqp/dot.h>
 #include <pbqp/graph.h>
-#include <pbqp/json.h>
 #include <pbqp/solver.h>
 
 namespace {
@@ -95,45 +88,10 @@ TEST_CASE("matrix operations transpose and add") {
 
     pbqp::Matrix sum(2, 2, {10, 20, 30, 40});
     const pbqp::Matrix add(2, 2, {1, 2, 3, 4});
-    sum += add;
+    sum.span() += add;
     CHECK(sum == pbqp::Matrix(2, 2, {11, 22, 33, 44}));
-    sum += pbqp::MatrixView(add).transposed();
+    sum.span() += pbqp::MatrixView(add).transposed();
     CHECK(sum == pbqp::Matrix(2, 2, {12, 25, 35, 48}));
-}
-
-TEST_CASE("matrix erases several rows and columns at once") {
-    const std::array<pbqp::Cost, 9> cells       = {1, 2, 3, 4, 5, 6, 7, 8, 9};
-    constexpr std::array<size_t, 2> every_other = {0, 2};
-
-    std::array<pbqp::Cost, 9> rows_cells = cells;
-    pbqp::MatrixSpan rows(rows_cells.data(), 3, 3);
-    rows.erase_rows(every_other);
-    CHECK(rows.rows() == 1);
-    CHECK(rows.cols() == 3);
-    CHECK(std::ranges::equal(rows, std::array<pbqp::Cost, 3>{4, 5, 6}));
-
-    // Erasing rows of the transposed view erases several storage columns.
-    constexpr std::array<size_t, 2> first_rows = {0, 1};
-    std::array<pbqp::Cost, 9> flipped_cells    = cells;
-    pbqp::MatrixSpan flipped                   = pbqp::MatrixSpan(flipped_cells.data(), 3, 3).transposed();
-    flipped.erase_rows(first_rows);
-    CHECK(flipped.rows() == 1);
-    CHECK(flipped.cols() == 3);
-    CHECK(std::ranges::equal(flipped, std::array<pbqp::Cost, 3>{3, 6, 9}));
-
-    std::array<pbqp::Cost, 9> cols_cells = cells;
-    pbqp::MatrixSpan cols(cols_cells.data(), 3, 3);
-    cols.erase_cols(every_other);
-    CHECK(cols.rows() == 3);
-    CHECK(cols.cols() == 1);
-    CHECK(std::ranges::equal(cols, std::array<pbqp::Cost, 3>{2, 5, 8}));
-
-    // An empty set leaves the matrix untouched.
-    std::array<pbqp::Cost, 9> unchanged_cells = cells;
-    pbqp::MatrixSpan unchanged(unchanged_cells.data(), 3, 3);
-    unchanged.erase_rows({});
-    unchanged.erase_cols({});
-    CHECK(std::ranges::equal(unchanged, cells));
 }
 
 TEST_CASE("edge choice trades off node costs") {
@@ -257,32 +215,37 @@ TEST_CASE("rn charges its edges to the neighbours") {
     CHECK(pbqp::solve(graph).cost == 45);
 }
 
+/// Links roughly half of all pairs of `num_nodes` nodes.
+pbqp::Graph random_graph(std::mt19937_64& random, size_t num_nodes, size_t options) {
+    std::uniform_int_distribution<int> cost{0, 10};
+    const auto next_cost = [&] { return static_cast<pbqp::Cost>(cost(random)); };
+
+    pbqp::Graph graph;
+    pbqp::Costs values(options);
+    for (size_t i = 0; i < num_nodes; ++i) {
+        std::ranges::generate(values, next_cost);
+        graph.add(values);
+    }
+
+    pbqp::Matrix matrix(options, options);
+    for (size_t m = 0; m < num_nodes; ++m) {
+        for (size_t n = m + 1; n < num_nodes; ++n) {
+            if (cost(random) < 5) continue;
+            std::ranges::generate(matrix.span(), next_cost);
+            graph.link(m, n, matrix);
+        }
+    }
+    return graph;
+}
+
 TEST_CASE("heuristic result is always valid") {
     // On general graphs the heuristic may lose, but it must return a valid
     // assignment whose reported cost matches a fresh evaluation.
     std::mt19937_64 random{11};
-    std::uniform_int_distribution<int> cost{0, 10};
-    const auto next_cost = [&] { return static_cast<pbqp::Cost>(cost(random)); };
 
     for (int trial = 0; trial < 40; ++trial) {
-        const size_t num_nodes = 3 + static_cast<size_t>(trial % 5);
-        const size_t options   = 2 + static_cast<size_t>(trial % 2);
-
-        pbqp::Graph graph;
-        fe::Vector<pbqp::Cost, 4> values(options);
-        for (size_t i = 0; i < num_nodes; ++i) {
-            std::ranges::generate(values, next_cost);
-            graph.add(values);
-        }
-
-        pbqp::Matrix matrix(options, options);
-        for (size_t m = 0; m < num_nodes; ++m) {
-            for (size_t n = m + 1; n < num_nodes; ++n) {
-                if (cost(random) < 5) continue; // roughly half the pairs
-                std::ranges::generate(matrix.span(), next_cost);
-                graph.link(m, n, matrix);
-            }
-        }
+        const size_t num_nodes  = 3 + static_cast<size_t>(trial % 5);
+        const pbqp::Graph graph = random_graph(random, num_nodes, 2 + static_cast<size_t>(trial % 2));
 
         const pbqp::Solution heuristic = pbqp::solve(graph);
         const pbqp::Solution optimal   = *pbqp::solve_exhaustive(graph);
@@ -467,23 +430,6 @@ TEST_CASE("peo priority always colors chordal graphs") {
     }
 }
 
-TEST_CASE("statistics count every node") {
-    std::mt19937_64 random{67};
-    IntervalInstance instance;
-    random_interval_instance(instance, random, 30);
-    const pbqp::Statistics stats = pbqp::solve(instance.graph, instance.peo_position).statistics;
-    CHECK(stats.r0 + stats.r1 + stats.r2 + stats.rn + stats.single_option == instance.graph.num_nodes());
-
-    pbqp::Graph path;
-    for (int i = 0; i < 5; ++i)
-        path.add({1, 2});
-    for (pbqp::NodeId n = 1; n < 5; ++n)
-        path.link(n - 1, n, pbqp::Matrix(2, 2, {0, 3, 3, 0}));
-    const pbqp::Statistics path_stats = pbqp::solve(path).statistics;
-    CHECK(path_stats.rn == 0);
-    CHECK(path_stats.r0 + path_stats.r1 + path_stats.r2 == 5);
-}
-
 TEST_CASE("infeasible instances are reported") {
     pbqp::Graph graph;
     for (int i = 0; i < 3; ++i)
@@ -562,7 +508,6 @@ TEST_CASE("rm merges implied neighbour") {
 
     const std::array<size_t, 6> priority = {5, 0, 4, 1, 2, 3};
     const pbqp::Solution solution        = pbqp::solve(graph, priority);
-    CHECK(solution.statistics.rm >= 1);
     CHECK(solution.cost == pbqp::solve_exhaustive(graph)->cost);
 }
 
@@ -600,18 +545,20 @@ TEST_CASE("accessors and setters round trip") {
     const auto [src, dst] = graph.edge(e);
     CHECK(src == m);
     CHECK(dst == n);
-    CHECK(graph.incident_edges(n).size() == 1);
     CHECK(graph.edge_matrix(e)[1, 2] == 5);
     CHECK(graph.edge_matrix(e, n)[2, 1] == 5);
 
-    graph.set_node_costs(m, std::array<pbqp::Cost, 2>{7, 8});
-    graph.set_edge_costs(e, pbqp::Matrix(2, 3, {6, 5, 4, 3, 2, 1}));
+    graph.node_costs(m)[0] = 7;
+    graph.node_costs(m)[1] = 8;
+    graph.add_edge_costs(n, m, pbqp::Matrix(3, 2, {6, 3, 5, 2, 4, 1}));
     CHECK(graph.node_costs(m)[1] == 8);
-    CHECK(graph.edge_matrix(e)[1, 2] == 1);
+    CHECK(graph.edge_matrix(e)[1, 2] == 6);
+    CHECK(graph.edge_matrix(e)[0, 1] == 6);
 }
 
 TEST_CASE("equal matrices are shared") {
     pbqp::Graph graph;
+    const auto data = [&](pbqp::EdgeId e) { return &graph.edge_matrix(e)[0, 0]; };
     fe::Vector<pbqp::NodeId> nodes;
     for (int i = 0; i < 4; ++i)
         nodes.emplace_back(graph.add({0, 0}));
@@ -620,20 +567,26 @@ TEST_CASE("equal matrices are shared") {
     const pbqp::EdgeId ab = graph.link(nodes[0], nodes[1], interference);
     const pbqp::EdgeId bc = graph.link(nodes[1], nodes[2], interference);
     const pbqp::EdgeId cd = graph.link(nodes[2], nodes[3], interference);
-    CHECK(graph.num_matrices() == 1);
+    CHECK(data(ab) == data(bc));
+    CHECK(data(ab) == data(cd));
 
-    graph.add_edge_costs(nodes[0], nodes[1], pbqp::Matrix(2, 2, {0, -1, -1, 0}));
-    CHECK(graph.num_matrices() == 2);
+    const pbqp::Matrix discount(2, 2, {0, -1, 0, 0});
+    graph.add_edge_costs(nodes[0], nodes[1], discount);
+    CHECK(data(ab) != data(bc));
+    CHECK(data(bc) == data(cd));
     CHECK(graph.edge_matrix(ab)[0, 1] == -1);
     CHECK(graph.edge_matrix(bc)[0, 1] == 0);
 
-    graph.set_edge_costs(bc, graph.edge_matrix(ab));
-    graph.set_edge_costs(cd, graph.edge_matrix(ab).transposed());
-    CHECK(graph.num_matrices() == 2);
+    graph.add_edge_costs(nodes[1], nodes[2], discount);
+    graph.add_edge_costs(nodes[3], nodes[2], discount.transposed());
+    CHECK(data(ab) == data(bc));
+    CHECK(data(ab) == data(cd));
+    CHECK(graph.edge_matrix(cd)[0, 1] == -1);
 
-    for (const auto e : {ab, bc, cd})
-        graph.set_edge_costs(e, interference);
-    CHECK(graph.num_matrices() == 2);
+    for (size_t i = 0; i < 3; ++i)
+        graph.add_edge_costs(nodes[i], nodes[i + 1], pbqp::Matrix(2, 2, {0, 1, 0, 0}));
+    CHECK(data(ab) == data(bc));
+    CHECK(data(ab) == data(cd));
     CHECK(graph.edge_matrix(ab)[0, 1] == 0);
     CHECK(pbqp::solve(graph).cost == 0);
 }
@@ -661,62 +614,15 @@ TEST_CASE("shared matrices survive random mutations") {
         if (m == n) continue;
         const pbqp::Matrix& costs = palette[static_cast<size_t>(pick(random))];
         const pbqp::EdgeId e      = graph.edge(m, n);
-        switch (pick(random)) {
-            case 0:
-            case 1:
-                if (e != pbqp::Graph::npos) {
-                    graph.set_edge_costs(e, costs);
-                    shadow[e] = costs;
-                }
-                break;
-            default: {
-                const pbqp::EdgeId linked = graph.add_edge_costs(m, n, costs);
-                if (linked >= shadow.size()) shadow.resize(linked + 1);
-                if (e == pbqp::Graph::npos) {
-                    shadow[linked] = costs;
-                } else {
-                    shadow[e]
-                        += graph.edge(e).src == m ? pbqp::MatrixView(costs) : pbqp::MatrixView(costs).transposed();
-                }
-                break;
-            }
-        }
+        graph.add_edge_costs(m, n, costs);
+        if (e == pbqp::Graph::npos)
+            shadow.emplace_back(costs);
+        else
+            shadow[e].span() += graph.edge(e).src == m ? pbqp::MatrixView(costs) : costs.transposed();
     }
 
-    fe::Vector<pbqp::Matrix> distinct;
-    for (const auto e : graph.edges()) {
+    for (const auto e : graph.edges())
         CHECK(pbqp::Matrix(graph.edge_matrix(e)) == shadow[e]);
-        if (std::ranges::find(distinct, shadow[e]) == distinct.end()) distinct.emplace_back(shadow[e]);
-    }
-    CHECK(graph.num_matrices() >= distinct.size());
-    CHECK(graph.num_matrices() <= 2000);
-}
-
-TEST_CASE("parallel exhaustive matches sequential") {
-    std::mt19937_64 random{29};
-    std::uniform_int_distribution<int> cost{0, 10};
-    const auto next_cost = [&] { return static_cast<pbqp::Cost>(cost(random)); };
-
-    pbqp::Graph graph;
-    fe::Vector<pbqp::Cost, 4> values(3);
-    for (size_t i = 0; i < 6; ++i) {
-        std::ranges::generate(values, next_cost);
-        graph.add(values);
-    }
-
-    pbqp::Matrix matrix(3, 3);
-    for (size_t m = 0; m < 6; ++m) {
-        for (size_t n = m + 1; n < 6; ++n) {
-            if (cost(random) < 5) continue;
-            std::ranges::generate(matrix.span(), next_cost);
-            graph.link(m, n, matrix);
-        }
-    }
-
-    const pbqp::Solution sequential = *pbqp::solve_exhaustive(graph, 1'000'000, 1);
-    const pbqp::Solution parallel   = *pbqp::solve_exhaustive(graph, 1'000'000, 4);
-    CHECK(sequential.choices == parallel.choices);
-    CHECK(sequential.cost == parallel.cost);
 }
 
 TEST_CASE("wide option vectors stay exact") {
@@ -756,27 +662,10 @@ TEST_CASE("wide option vectors stay exact") {
 
 TEST_CASE("concurrent solves share a graph") {
     std::mt19937_64 random{31};
-    std::uniform_int_distribution<int> cost{0, 10};
-    const auto next_cost = [&] { return static_cast<pbqp::Cost>(cost(random)); };
-
-    pbqp::Graph graph;
-    fe::Vector<pbqp::Cost, 4> values(2);
-    for (size_t i = 0; i < 7; ++i) {
-        std::ranges::generate(values, next_cost);
-        graph.add(values);
-    }
-
-    pbqp::Matrix matrix(2, 2);
-    for (size_t m = 0; m < 7; ++m) {
-        for (size_t n = m + 1; n < 7; ++n) {
-            if (cost(random) < 5) continue;
-            std::ranges::generate(matrix.span(), next_cost);
-            graph.link(m, n, matrix);
-        }
-    }
+    const pbqp::Graph graph = random_graph(random, 7, 2);
 
     const pbqp::Solution heuristic = pbqp::solve(graph);
-    const pbqp::Solution optimal   = *pbqp::solve_exhaustive(graph, 1'000'000, 1);
+    const pbqp::Solution optimal   = *pbqp::solve_exhaustive(graph);
 
     constexpr size_t num_threads = 4;
     std::array<pbqp::Solution, num_threads> heuristics;
@@ -786,7 +675,7 @@ TEST_CASE("concurrent solves share a graph") {
     for (size_t i = 0; i < num_threads; ++i) {
         workers[i] = std::thread([&, i] {
             heuristics[i] = pbqp::solve(graph);
-            optima[i]     = *pbqp::solve_exhaustive(graph, 1'000'000, 2);
+            optima[i]     = *pbqp::solve_exhaustive(graph);
         });
     }
     for (auto& worker : workers)
@@ -795,153 +684,6 @@ TEST_CASE("concurrent solves share a graph") {
     for (size_t i = 0; i < num_threads; ++i) {
         CHECK(heuristics[i].cost == heuristic.cost);
         CHECK(optima[i].choices == optimal.choices);
-    }
-}
-
-TEST_CASE("dot shows costs and choices") {
-    pbqp::Graph graph;
-    const pbqp::NodeId a = graph.add({3, 4});
-    const pbqp::NodeId b = graph.add({7});
-    graph.link(a, b, pbqp::Matrix(2, 1, {pbqp::Cost::inf(), 5}));
-
-    std::ostringstream plain;
-    pbqp::write_dot(plain, graph);
-    const std::string text = plain.str();
-    CHECK(text.starts_with("graph pbqp {"));
-    CHECK(text.find("n0 -- n1") != std::string::npos);
-    CHECK(text.find("<td>&#8734;</td><td>5</td>") == std::string::npos);
-    CHECK(text.find("<tr><td>&#8734;</td></tr><tr><td>5</td></tr>") != std::string::npos);
-    CHECK(text.find("palegreen") == std::string::npos);
-
-    std::ostringstream chosen;
-    pbqp::write_dot(chosen, graph, pbqp::solve(graph).choices);
-    CHECK(chosen.str().find(R"(<td bgcolor="palegreen">5</td>)") != std::string::npos);
-    CHECK(chosen.str().find(R"(<td bgcolor="palegreen">4</td>)") != std::string::npos);
-}
-
-void read_json(std::string_view text, pbqp::Instance& instance) {
-    std::istringstream in{std::string(text)};
-    pbqp::read_json(in, instance);
-}
-
-std::string write_json(const pbqp::Graph& graph, fe::View<size_t> rn_priority = {}) {
-    std::ostringstream out;
-    pbqp::write_json(out, graph, rn_priority);
-    return out.str();
-}
-
-TEST_CASE("json round trips ids infinity and priorities") {
-    pbqp::Graph graph;
-    const pbqp::NodeId a = graph.add({-3, pbqp::Cost::inf()});
-    const pbqp::NodeId c = graph.add({7, 0, 2});
-    graph.link(c, a, pbqp::Matrix(3, 2, {1, pbqp::Cost::inf(), -5, 0, 4, 2}));
-    const std::array<size_t, 2> priority{5, 9};
-
-    const std::string text = write_json(graph, priority);
-    pbqp::Instance instance;
-    read_json(text, instance);
-    CHECK(text.find(R"("inf")") != std::string::npos);
-    CHECK(text.find(R"("rn_priority": [5, 9])") != std::string::npos);
-    CHECK(instance.graph.num_nodes() == 2);
-    CHECK(std::ranges::equal(instance.graph.node_costs(a), graph.node_costs(a)));
-    CHECK(std::ranges::equal(instance.graph.node_costs(c), graph.node_costs(c)));
-    const pbqp::EdgeId e = instance.graph.edge(a, c);
-    REQUIRE(e != pbqp::Graph::npos);
-    CHECK(instance.graph.edge(e).src == c);
-    CHECK(std::ranges::equal(instance.graph.edge_matrix(e), graph.edge_matrix(graph.edge(a, c))));
-    REQUIRE(instance.rn_priority.size() == 2);
-    CHECK(instance.rn_priority[c] > instance.rn_priority[a]);
-    CHECK(write_json(instance.graph, instance.rn_priority) == text);
-    pbqp::Instance plain;
-    read_json(write_json(graph), plain);
-    CHECK(plain.rn_priority.empty());
-}
-
-TEST_CASE("json skips unknown keys and optional fields") {
-    pbqp::Instance instance;
-    read_json(R"({
-        "edges": [{"costs": ["inf", 0, 0, "inf"], "dst": 0, "src": 1, "weight": 1.5}],
-        "meta": {"comment": "ignored", "nested": [true, null, -1.5e3]},
-        "nodes": [{"costs": [0, "inf"], "name": "a"}, {"costs": [3, 2]}]
-    })",
-              instance);
-    const pbqp::Graph& graph = instance.graph;
-    CHECK(graph.num_nodes() == 2);
-    const pbqp::EdgeId e = graph.edge(0, 1);
-    REQUIRE(e != pbqp::Graph::npos);
-    CHECK(graph.edge(e).src == 1);
-    CHECK(pbqp::Matrix(graph.edge_matrix(e)) == pbqp::Matrix(2, 2, {pbqp::Cost::inf(), 0, 0, pbqp::Cost::inf()}));
-    CHECK(instance.rn_priority.empty());
-    CHECK(pbqp::solve(graph).cost == 2);
-}
-
-TEST_CASE("json reports malformed input") {
-    const auto error = [](std::string_view text) -> std::string {
-        try {
-            pbqp::Instance instance;
-            read_json(text, instance);
-        } catch (const std::exception& e) { return e.what(); }
-        return {};
-    };
-    const auto rejects = [&](std::string_view text, std::string_view message) {
-        CAPTURE(text);
-        CAPTURE(message);
-        CHECK(error(text).find(message) != std::string::npos);
-    };
-
-    rejects(R"({"nodes": [{"costs": [1]}]} #)", "invalid input character");
-    rejects(R"({"nodes": [{"costs": [1, 2.5]}]})", "expected cost, got");
-    rejects(R"json({"nodes": [{"costs": ["1]})json", "unterminated string");
-    rejects(R"({"nodes": [{"costs": ["1"]}]})", "expected a cost, got");
-    rejects(R"({"nodes": [{"costs": [2147483647]}]})", "out of range");
-    rejects(R"({"nodes": [{"costs": []}]})", "no options");
-    rejects(R"({"nodes": [{"cost": [0]}]})", "node without");
-    rejects(R"({"nodes": [{"costs": [true, 2147483648]}]})", "2 error(s)");
-    rejects(R"({"nodes": [{"costs": [0]}], "edges": [{"src": 0, "dst": 1, "costs": [0]}]})", "unknown node 1");
-    rejects(R"({"nodes": [{"costs": [0]}, {"costs": [0]}], "edges": [{"src": 0, "target": 1, "costs": [0]}]})",
-            "edge without `dst`");
-    rejects(R"({"nodes": [{"costs": [0]}, {"costs": [0, 0]}], "edges": [{"src": 0, "dst": 1, "costs": [0]}]})",
-            "expected 1 × 2 costs, got 1");
-    rejects(R"({"nodes": [{"costs": [0]}, {"costs": [0, 0]}],
-                "edges": [{"src": 0, "dst": 1, "cols": 3, "costs": [0, 0]}]})",
-            "`cols` is 3");
-    rejects(R"({"nodes": [{"costs": [0]}, {"costs": [0]}], "rn_priority": [0, 1, 0]})", "expected 2 priorities, got 3");
-}
-
-TEST_CASE("libFirm instances are solved optimally") {
-    struct Case {
-        const char* file;
-        size_t nodes;
-        size_t edges;
-    };
-    for (const auto& [file, nodes, edges] : {
-             Case{"normalLibfirmGraph.json", 42, 31},
-             Case{"smallLibfirmGraph.json", 42, 31},
-             Case{"problematic.json", 45, 69},
-         }) {
-        CAPTURE(file);
-        std::ifstream in{std::string(PBQP_TEST_DATA) + "/" + file};
-        pbqp::Instance instance;
-        try {
-            pbqp::read_json(in, instance, file);
-        } catch (const std::exception& error) {
-            FAIL_CHECK(error.what());
-            continue;
-        }
-        const pbqp::Graph& graph = instance.graph;
-        CHECK(graph.num_nodes() == nodes);
-        CHECK(graph.num_edges() == edges);
-        CHECK(std::ranges::all_of(graph.nodes(), [&](pbqp::NodeId n) { return instance.rn_priority[n] != 0; }));
-
-        // Every cost in these instances is non-negative, so 0 is optimal.
-        const pbqp::Solution solution = pbqp::solve(graph, instance.rn_priority);
-        CHECK(solution.cost == 0);
-        CHECK(pbqp::evaluate(graph, solution.choices) == 0);
-
-        const std::string text = write_json(graph, instance.rn_priority);
-        pbqp::Instance back;
-        read_json(text, back);
-        CHECK(write_json(back.graph, back.rn_priority) == text);
     }
 }
 

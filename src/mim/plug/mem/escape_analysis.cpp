@@ -24,8 +24,7 @@ const Def* EscapeAnalysis::rewrite_imm(const Def* def) {
     // A value whose type cannot hold a handle (a loaded scalar, say) cannot alias one.
     if (!may_hold(def->type())) {
         // Unless it is computed from one, as a bitcast would.
-        if (auto app = res->isa<App>(); app && !Pi::isa_cn(app->callee()->type()) && !mem_def(app->arg()))
-            escape(app->arg());
+        if (auto app = res->isa<App>(); app && !Pi::isa_cn(app->callee()->type()) && !op_mem(app)) escape(app->arg());
         return res;
     }
 
@@ -92,7 +91,7 @@ void EscapeAnalysis::leave() {
 
         // A pointer stored into memory may be loaded again anywhere.
         if (auto store = Axm::isa<mem::store>(op)) {
-            escape(store->arg(3, 2));
+            escape(store->arg(2, 1));
         } else if (!Axm::isa<mem::load>(op) && !freed_alloc(op)) {
             escape(op->callee());
             escape(op->arg());
@@ -145,14 +144,14 @@ const Def* EscapeAnalysis::walk(Lam* lam, const Def* mem, fe::Vector<const App*>
         if (!var && (!lvar || !mem->has_free_var(lvar))) break;
         auto ex = mem->isa<Extract>();
         auto op = ex ? ex->tuple()->isa<App>() : mem->isa<App>();
-        if (!op || !(mem = mem_def(op->arg()))) return nullptr;
+        if (!op || !(mem = op_mem(op))) return nullptr;
         ops.emplace_back(op);
     }
     return mem;
 }
 
 const Def* EscapeAnalysis::exit_mem(const App* tail, LamSet& done) {
-    if (auto mem = mem_def(tail->arg())) return mem;
+    if (auto mem = op_mem(tail)) return mem;
 
     const Def* res = nullptr;
     for (auto arg : tail->targs())

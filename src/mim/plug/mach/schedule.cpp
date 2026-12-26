@@ -4,7 +4,7 @@ namespace mim::plug::mach {
 
 void Schedule::place(Lam* curr, const Def* def) {
     if (def->isa_mut()) return;
-    if (auto fl = isa_flagged(def))
+    if (auto fl = Target::isa_flagged(def))
         if (auto plain = fuse(curr, fl)) {
             fused_[plain] = fl;
             return place(curr, plain);
@@ -22,7 +22,7 @@ void Schedule::place(Lam* curr, const Def* def) {
     auto ops  = app && def == curr->body() ? terminator_ops(curr, app) : DefVec(def->ops().begin(), def->ops().end());
     auto last = [&](const Def* op) {
         auto ex = op->isa<Extract>();
-        return is_remat(op) || sets_flags(op) || (ex && isa_flagged(ex->tuple()));
+        return is_remat(op) || sets_flags(op) || (ex && Target::isa_flagged(ex->tuple()));
     };
     for (auto op : ops)
         if (!last(op)) place(curr, op);
@@ -33,7 +33,7 @@ void Schedule::place(Lam* curr, const Def* def) {
 }
 
 const App* Schedule::fuse(Lam* curr, const App* flagged) {
-    auto f = flagged->callee()->as<App>()->arg();
+    auto f = flagged->decurry()->arg();
     if (!target_.flags_setter(f, true)) return nullptr;
     for (auto use : scheduler_->uses(flagged->arg()))
         if (auto app = use->isa<App>(); app && app->callee() == f && app->arg() == flagged->arg())
@@ -91,7 +91,7 @@ DefVec Schedule::terminator_ops(Lam* curr, const App* app) {
 
 size_t Schedule::need(Lam* curr, const Def* def, DefMap<size_t>& memo) {
     if (def->isa_mut() || placed(curr, def)) return 0;
-    if (auto i = memo.find(def); i != memo.end()) return i->second;
+    if (auto n = fe::lookup(memo, def)) return *n;
     auto needs = fe::Vector<size_t>(def->num_ops(), [&](size_t i) { return need(curr, def->op(i), memo); });
     std::ranges::sort(needs, std::greater{});
     auto insn = is_insn(def);
@@ -103,12 +103,12 @@ size_t Schedule::need(Lam* curr, const Def* def, DefMap<size_t>& memo) {
 
 fe::Bitset Schedule::reads(Lam* curr, const Def* def, const DefMap<size_t>& vars, DefMap<fe::Bitset>& memo) {
     auto res = fe::Bitset();
-    if (auto i = vars.find(def); i != vars.end()) {
-        res[i->second] = true;
+    if (auto i = fe::lookup(vars, def)) {
+        res[*i] = true;
         return res;
     }
     if (def->isa_mut() || placed(curr, def)) return res;
-    if (auto i = memo.find(def); i != memo.end()) return i->second;
+    if (auto rs = fe::lookup(memo, def)) return *rs;
     for (auto op : def->ops())
         res |= reads(curr, op, vars, memo);
     return memo[def] = res;
@@ -262,7 +262,7 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
     if (auto cond = target_.isa_cond(old_lam->body()->as<App>()->callee())) {
         auto fl  = cond->arg();
         auto ex  = fl->isa<Extract>();
-        auto set = ex && isa_flagged(ex->tuple()) ? ex->tuple() : fl;
+        auto set = ex && Target::isa_flagged(ex->tuple()) ? ex->tuple() : fl;
         if (sets_flags(set) && std::ranges::contains(order, set) && order.back() != set) {
             auto reads
                 = [&](const Def* d) { return d != set && std::ranges::contains(target_.operands(d->as<App>()), fl); };
@@ -291,8 +291,8 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
             auto new_app = w.app(rewrite(app->callee()), args);
             m            = Target::next_mem(new_app);
             if (m != new_app) map(old_def, new_app);
-        } else if (auto fl = isa_flagged(app)) {
-            auto setter = target_.flags_setter(rewrite(fl->callee()->as<App>()->arg()), false);
+        } else if (auto fl = Target::isa_flagged(app)) {
+            auto setter = target_.flags_setter(rewrite(fl->decurry()->arg()), false);
             if (!setter) app->blame("{} backend: no instruction sets the flags of `{}`", target_.name(), app).bail();
             auto res = w.call<mach::sched>(setter, m, args(app));
             m        = res->proj(2, 0);

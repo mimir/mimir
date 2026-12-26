@@ -38,7 +38,7 @@ extern con deref ((m: mem.M 0, v: V), k: Cn [mem.M 0, I32]) =
     match v with
         | B b => k (m, (50I32, 60I32)#b)
         | P p =>
-            let (m, x) = mem.load (m, p);
+            let (m, x) = mem.load m p;
             k (m, core.conv.u 0 i32 x);
 
 // CHECK-DAG: extern {{fun|con}} opt_ptr ({{[_a-z0-9]+}}: I64
@@ -55,7 +55,7 @@ lam ab (i: Bool, b: Bool): AB = (AB#A b, AB#B b)#i;
 
 extern fun main(m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 mem.Char»): [mem.M 0, I32] =
     let (m, p) = mem.alloc (I64, 0) m;
-    let m      = mem.store (m, p, 100I64);
+    let m      = mem.store m (p, 100I64);
     let v      = (V#B (core.icmp.e (argc, 2I32)), V#P p)#(core.icmp.e (argc, 3I32));
     ret res    = deref $ (m, v);
     let (m, r) = res;

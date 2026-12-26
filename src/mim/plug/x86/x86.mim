@@ -390,6 +390,11 @@ axm kfload: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr 
 axm kfloadz: [n: Nat] → [pe: «2; Nat»] → {i: Bool} → [mem.M 0, mach.Addr i, mach.Pred 1 n] → [mem.M 0, «vec (n, pe); math.F (mach.fpe pe)»];
 axm kfstore: {n: Nat} → {pe: «2; Nat»} → {i: Bool} → [mem.M 0, mach.Addr i, mach.Pred 1 n, «n; math.F pe»] → mem.M (vok (n, pe) (mach.fok pe 0));
 ///
+/// `fmaskload` and `fmaskstore` do the same as `kfloadz` and `kfstore` with AVX, where the sign bit of each lane of `p` decides (`vmaskmovps`).
+///
+axm fmaskload: [n: Nat] → [pe: «2; Nat»] → {i: Bool} → [mem.M 0, mach.Addr i, mach.Pred (mach.lbits pe) n] → [mem.M 0, «vec (n, pe); math.F (mach.fpe pe)»];
+axm fmaskstore: [n: Nat] → [pe: «2; Nat»] → {i: Bool} → [mem.M 0, mach.Addr i, mach.Pred (mach.lbits pe) n, «n; math.F pe»] → mem.M (vok (n, pe) (mach.fok pe 0));
+///
 /// ### Fused Multiply-Add
 ///
 /// `fma (c, a, b)` is `c + a * b` (`vfmadd231ss`/`vfmadd231ps`), which overwrites `c`; x86-64-v3 has FMA.
@@ -429,9 +434,11 @@ axm fcmp.(f, e, l, le, g, ge, ne, o, u, ue, ul, ule, ug, uge, une, t): {pe: «2;
 ///
 /// ### fsel
 ///
-/// `fsel (c, x, y)` yields `y` if `c` holds, else `x`, like `(x, y)#c`.
+/// `fsel.l (f, x, y)` yields `y` if `l` holds on `f`, else `x`, like `(x, y)#cond`.
 ///
-axm fsel: {pe: «2; Nat»} → [Bool, math.F pe, math.F pe] → math.F (mach.fpe pe);
+/// `fsel.ne (test (cc.l f, cc.l f), x, y)` normalizes to `fsel.l (f, x, y)`.
+///
+axm fsel.(o, no, b, ae, e, ne, be, a, s, ns, p, np, l, ge, le, g): {pe: «2; Nat»} → [mach.Flags, math.F pe, math.F pe] → math.F (mach.fpe pe), normalize_fsel;
 ///
 /// ### Floating-Point Conversions
 ///
@@ -462,6 +469,12 @@ anx lam ivec (n s: Nat): Nat = ivok (n, s) n;
 axm vload: [n: Nat] → [s: Nat] → {i: Bool} → [mem.M 0, mach.Addr i] → [mem.M 0, «ivec (n, s); Idx s»];
 axm vstore: {n s: Nat} → {i: Bool} → [mem.M 0, mach.Addr i, «n; Idx s»] → mem.M (ivok (n, s) 0);
 ///
+/// `kvload`, `kvloadz`, and `kvstore` do the same as `kfload`, `kfloadz`, and `kfstore` for integers (`vmovdqu8` with `{%k1}`, …).
+///
+axm kvload: {n s: Nat} → {i: Bool} → [mem.M 0, mach.Addr i, mach.Pred 1 n, «n; Idx s»] → [mem.M 0, «ivec (n, s); Idx s»];
+axm kvloadz: [n: Nat] → [s: Nat] → {i: Bool} → [mem.M 0, mach.Addr i, mach.Pred 1 n] → [mem.M 0, «ivec (n, s); Idx s»];
+axm kvstore: {n s: Nat} → {i: Bool} → [mem.M 0, mach.Addr i, mach.Pred 1 n, «n; Idx s»] → mem.M (ivok (n, s) 0);
+///
 /// ### Arithmetic
 ///
 /// Lane-wise `padd`, `psub`, and `pmull`, which has no 8-bit form and a 64-bit one only with AVX-512; `padds`/`paddus` and `psubs`/`psubus` saturate signed and unsigned lanes of 8 or 16 bits.
@@ -490,13 +503,13 @@ axm (vshlx, vshrx, vsarx): {n s: Nat} → «2; «n; Idx s»» → «ivec (n, s);
 /// `vlane0 v` is lane 0 of `v` in a general-purpose register (`movd`/`movq`), and `vextract (v, i)` lane `i` of the low 128 bits (`pextrb`, …, `pextrq`).
 /// `vmovd n x` is the vector whose lane 0 is `x` and whose other lanes are zero (`movd`/`movq`), and `vinsert (v, x, i)` replaces lane `i` of the low 128 bits by `x` (`pinsrb`, …, `pinsrq`), which zeroes the bits above 128 under VEX.
 /// `pshufb (v, s)` takes byte `i` of each 128 bits from the byte of the same 128 bits of `v` that byte `i` of `s` names (`pshufb`).
-/// `iextract (v, k)` moves the `k`-th 128 bits of `v` to its low 128 bits (`vextracti128`/`vextracti32x4`), `iinsert (v, x, k)` replaces the `k`-th 128 bits of `v` by the low ones of `x` (`vinserti128`/`vinserti32x4`), and `ibcast v` puts lane 0 of `v` into each lane (`vpbroadcastb`, …).
+/// `iextract (v, k)` moves the `k`-th 128 bits of `v` to its low 128 bits (`vextracti128`/`vextracti32x4`), `ihalf (v, k)` the `k`-th half of `v` to its lower half (`vextracti128`/`vextracti64x4`), `iinsert (v, x, k)` replaces the `k`-th 128 bits of `v` by the low ones of `x` (`vinserti128`/`vinserti32x4`), and `ibcast v` puts lane 0 of `v` into each lane (`vpbroadcastb`, …).
 ///
 axm vlane0: {n s: Nat} → «n; Idx s» → Idx (ivok (n, s) s);
 axm vextract: {n s: Nat} → [«n; Idx s», I8] → Idx (ivok (n, s) s);
 axm vmovd: [n: Nat] → {s: Nat} → Idx s → «ivec (n, s); Idx s»;
 axm vinsert: {n s: Nat} → [«n; Idx s», Idx s, I8] → «ivec (n, s); Idx s»;
-axm iextract: {n s: Nat} → [«n; Idx s», I8] → «ivec (n, s); Idx s»;
+axm (iextract, ihalf): {n s: Nat} → [«n; Idx s», I8] → «ivec (n, s); Idx s»;
 axm iinsert: {n s: Nat} → [«n; Idx s», «n; Idx s», I8] → «ivec (n, s); Idx s»;
 axm ibcast: {n s: Nat} → «n; Idx s» → «ivec (n, s); Idx s»;
 axm pshufb: {n: Nat} → «2; «n; I8»» → «ivec (n, i8); I8»;
@@ -513,12 +526,28 @@ axm packss: {n: Nat} → «2; mach.Pred 16 n» → mach.Pred 8 (core.nat.add (n,
 axm (kicmp, kicmpu): {n s: Nat} → [«n; Idx s», «n; Idx s», I8] → mach.Pred 1 (ivec (n, s));
 axm iblendm: {n s: Nat} → [mach.Pred 1 n, «n; Idx s», «n; Idx s»] → «ivec (n, s); Idx s»;
 ///
+/// ### Conversions
+///
+/// `vmovzx (m, d) v` zero-extends the low `m` lanes of `v` to `Idx d` (`vpmovzxbd`, …), and `vmovsx` sign-extends them.
+///
+axm (vmovzx, vmovsx): [m d: Nat] → {n s: Nat} → «n; Idx s» → «ivec (m, d); Idx d»;
+///
+/// ### Gathers and Scatters
+///
+/// `vgather s k (m, b, i, p, c)` loads lane `j` from `b + (i#j << k)` where `p` holds and keeps that of `c` elsewhere, tied to `c` (`vpgatherdd (b, i, 1 << k)`, …, by the widths of the index and of the value); a literal `b` is the displacement of an address without a base.
+/// `kgather` takes a `k` mask and `kscatter k (m, b, i, p, x)` stores the lanes of `x` where `p` holds, starting with lane 0 (`vpscatterdd`), both with AVX-512.
+/// Each clears its mask, which hence has a fixed register, so that `mach.constrain` copies it, and AVX2 faults if two of `c`, `i`, and `p` share a register.
+///
+axm vgather:  [s: Nat] → [k: Nat] → {n d: Nat} → [mem.M 0, b: I64, i: «n; Idx d», p: mach.Pred (lbits s) n, c: «n; Idx s»] → [mem.M 0, «ivec (n, s); Idx s»];
+axm kgather:  [s: Nat] → [k: Nat] → {n d: Nat} → [mem.M 0, b: I64, i: «n; Idx d», p: mach.Pred 1 n, c: «n; Idx s»] → [mem.M 0, «ivec (n, s); Idx s»];
+axm kscatter: [k: Nat] → {n d s: Nat} → [mem.M 0, b: I64, i: «n; Idx d», p: mach.Pred 1 n, x: «n; Idx s»] → mem.M (ivok (n, s) 0);
+///
 /// ## Phases
 ///
 /// ### isel
 ///
 /// Instruction selection.
-/// `-X x86:isel-dot=<file>` writes the PBQP graph in Graphviz DOT format, with the chosen options highlighted.
+/// `-X x86:isel-dot=<file>` writes the PBQP graph in Graphviz DOT format, with the instructions and operands of each match and the chosen cover highlighted.
 ///
 axm isel: compile.Phase;
 ///

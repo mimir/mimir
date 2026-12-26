@@ -41,27 +41,27 @@ axm alloc: [r: Nat, s: «r; Nat», T: *] as rsT → mem.M 0 → [mem.M 0, Buf rs
 /// Read the element at `idx`.
 ///
 axm read: [r: Nat, s: «r; Nat», T: *] as rsT
-        → [mem.M 0, Buf rsT, idx: «i: r; Idx s#i»] → [mem.M 0, T], normalize_read;
+        → mem.M 0 → [Buf rsT, idx: «i: r; Idx s#i»] → [mem.M 0, T], normalize_read;
 ///
 /// ### write
 ///
 /// Write `val` at `idx` in place and return the same buffer.
 ///
 axm write: [r: Nat, s: «r; Nat», T: *] as rsT
-         → [mem.M 0, Buf rsT, idx: «i: r; Idx s#i», val: T] → [mem.M 0, Buf rsT], normalize_write;
+         → mem.M 0 → [Buf rsT, idx: «i: r; Idx s#i», val: T] → [mem.M 0, Buf rsT], normalize_write;
 ///
 /// ### init
 ///
 /// A buffer initialized with the contents of the SSA array value `val`.
 /// This is the boundary conversion from the value world into the buffer world.
 ///
-axm init: [r: Nat, s: «r; Nat», T: *] as rsT → [mem.M 0, val: «s; T»] → [mem.M 0, Buf rsT];
+axm init: [r: Nat, s: «r; Nat», T: *] as rsT → mem.M 0 → «s; T» → [mem.M 0, Buf rsT];
 ///
 /// ### lit
 ///
 /// A buffer initialized with a constant value in every element.
 ///
-axm lit: [r: Nat, s: «r; Nat», T: *] as rsT → [mem.M 0, T] → [mem.M 0, Buf rsT];
+axm lit: [r: Nat, s: «r; Nat», T: *] as rsT → mem.M 0 → T → [mem.M 0, Buf rsT];
 ///
 /// ### shape
 ///
@@ -74,13 +74,13 @@ axm shape: [r: Nat, s: «r; Nat», T: *] as rsT → [Buf rsT, i: Idx r] → Nat,
 /// Copy the whole contents of `src` into `dst` and return the updated memory.
 ///
 axm copy: [r: Nat, s: «r; Nat», T: *] as rsT
-        → [mem.M 0, dst src: Buf rsT] → mem.M 0;
+        → mem.M 0 → [dst src: Buf rsT] → mem.M 0;
 ///
 /// ### free
 ///
 /// Releases the buffer; the handle must not be used afterwards.
 ///
-axm free: [r: Nat, s: «r; Nat», T: *] as rsT → [mem.M 0, Buf rsT] → mem.M 0;
+axm free: [r: Nat, s: «r; Nat», T: *] as rsT → mem.M 0 → Buf rsT → mem.M 0;
 ///
 /// ## Phases
 ///

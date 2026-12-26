@@ -8,6 +8,7 @@ target_sources(libmim
         dot.cpp
         driver.cpp
         dump.cpp
+        infer.cpp
         lam.cpp
         manifest.cpp
         nest.cpp
@@ -22,6 +23,7 @@ target_sources(libmim
         ast/ast.cpp
         ast/bind.cpp
         ast/emit.cpp
+        ast/implicits.cpp
         ast/lexer.cpp
         ast/parser.cpp
         ast/stream.cpp

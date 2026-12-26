@@ -10,6 +10,7 @@
 #include <iosfwd>
 #include <limits>
 #include <ranges>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -41,7 +42,6 @@ public:
 
     [[nodiscard]] constexpr Rep value() const { return value_; }
     [[nodiscard]] constexpr bool is_inf() const { return value_ == std::numeric_limits<Rep>::max(); }
-    constexpr explicit operator Rep() const { return value_; }
 
     friend constexpr auto operator<=>(Cost, Cost) = default;
 
@@ -114,45 +114,6 @@ public:
         return *this;
     }
 
-    constexpr void copy_from(BasicMatrix<const Cost> src) const requires(!std::is_const_v<T>) {
-        assert(rows_ == src.rows() && cols_ == src.cols());
-        assert((size() <= 1 || data_ != src.data() || row_major() == src.row_major()) && "copy_from: src aliases this");
-        for (size_t r = 0; r < rows_; ++r)
-            for (size_t c = 0; c < cols_; ++c)
-                (*this)[r, c] = src[r, c];
-    }
-
-    /// Erases the rows in `rows`, which must be sorted and distinct.
-    /// The `&` ensures erasing an rvalue cannot compact the storage yet drop the shrunken dimensions.
-    constexpr void erase_rows(fe::View<size_t> rows) & requires(!std::is_const_v<T>) {
-        if (rows.empty()) return;
-        assert(std::ranges::is_sorted(rows) && "erase_rows: rows not sorted");
-        assert(std::ranges::adjacent_find(rows) == rows.end() && "erase_rows: duplicate row");
-        assert(rows.back() < rows_ && "erase_rows: row out of range");
-        if (row_major()) {
-            size_t dst = 0;
-            size_t src = 0;
-            for (const size_t row : rows) {
-                if (dst != src) std::copy_n(data_ + src * cols_, (row - src) * cols_, data_ + dst * cols_);
-                dst += row - src;
-                src = row + 1;
-            }
-            if (dst != src) std::copy_n(data_ + src * cols_, (rows_ - src) * cols_, data_ + dst * cols_);
-            dst += rows_ - src;
-            *this = BasicMatrix(data_, dst, cols_, true);
-        } else {
-            erase_storage_cols(rows);
-            *this = BasicMatrix(data_, rows_ - rows.size(), cols_, false);
-        }
-    }
-
-    /// Erases the columns in `cols`, which must be sorted and distinct.
-    constexpr void erase_cols(fe::View<size_t> cols) & requires(!std::is_const_v<T>) {
-        *this = transposed();
-        erase_rows(cols);
-        *this = transposed();
-    }
-
 private:
     constexpr BasicMatrix(T* data, size_t rows, size_t cols, bool row_major)
         : data_(data)
@@ -160,20 +121,6 @@ private:
         , cols_(cols)
         , row_stride_(row_major || rows <= 1 || cols <= 1 ? cols : 1)
         , col_stride_(row_major || rows <= 1 || cols <= 1 ? 1 : rows) {}
-
-    /// Erases the storage columns in `cols`, which are positions within each of the `cols_` rows of `rows_` entries.
-    constexpr void erase_storage_cols(fe::View<size_t> cols) {
-        T* out = data_;
-        for (size_t r = 0; r < cols_; ++r) {
-            const T* const base = data_ + r * rows_;
-            const T* in         = base;
-            for (const auto col : cols) {
-                out = std::copy(in, base + col, out);
-                in  = base + col + 1;
-            }
-            out = std::copy(in, base + rows_, out);
-        }
-    }
 
     T* data_           = nullptr;
     size_t rows_       = 0;
@@ -215,11 +162,6 @@ public:
 
     [[nodiscard]] MatrixSpan span() { return {costs_.data(), rows(), cols()}; }
 
-    Matrix& operator+=(MatrixView rhs) {
-        span() += rhs;
-        return *this;
-    }
-
     friend bool operator==(const Matrix& a, const Matrix& b) {
         return a.rows() == b.rows() && a.cols() == b.cols() && a.costs_ == b.costs_;
     }
@@ -258,8 +200,6 @@ public:
 
     static constexpr EdgeId npos = static_cast<EdgeId>(-1);
 
-    /// @name Construction
-    ///@{
     /// @name Add Nodes, Edges, and Costs
     ///@{
 
@@ -275,8 +215,11 @@ public:
     /// Sums saturate and Cost::inf absorbs.
     EdgeId add_edge_costs(NodeId m, NodeId n, MatrixView costs);
 
-    void set_node_costs(NodeId n, fe::View<Cost> costs); ///< Replace a cost vector; the option count must not change.
-    void set_edge_costs(EdgeId e, MatrixView costs);     ///< Replace a cost matrix, src options as rows.
+    /// The costs of `n` to modify, valid until the next add; a matrix may be shared, so there is no such view of it.
+    [[nodiscard]] fe::Span<Cost> node_costs(NodeId n) {
+        assert((n < num_nodes()) && "node: unknown node");
+        return nodes_[n].costs;
+    }
     ///@}
 
     /// @name Getters
@@ -299,7 +242,6 @@ public:
 
     [[nodiscard]] size_t num_options(NodeId n) const { return node_costs(n).size(); }
 
-    [[nodiscard]] fe::View<EdgeId> incident_edges(NodeId n) const { return checked_node(n).edges; }
     [[nodiscard]] Ends edge(EdgeId e) const {
         const Edge& edge = checked_edge(e);
         return {.src = edge.src, .dst = edge.dst};
@@ -311,44 +253,26 @@ public:
 
     [[nodiscard]] size_t num_nodes() const { return nodes_.size(); }
     [[nodiscard]] size_t num_edges() const { return edges_.size(); }
-    /// Number of distinct edge matrices ever linked or set; edges with equal matrices share one copy.
-    [[nodiscard]] size_t num_matrices() const { return matrices_.size(); }
     ///@}
 
 private:
     using MatrixId = size_t;
 
-    /// Costs that are not interned yet, together with their hash.
-    struct Probe {
-        fe::View<Cost> costs;
-        size_t hash;
-    };
+    static std::string_view bytes(fe::View<Cost> costs) {
+        return {reinterpret_cast<const char*>(costs.data()), costs.size() * sizeof(Cost)};
+    }
 
-    struct PooledMatrix {
-        explicit PooledMatrix(const Probe& probe)
-            : costs(probe.costs.begin(), probe.costs.end())
-            , hash(probe.hash) {}
-
-        Costs costs;
-        size_t hash;
-    };
-
-    struct PooledMatrixHash {
+    struct Hash {
         using is_transparent = void;
         using is_avalanching = void;
-        size_t operator()(const PooledMatrix& matrix) const noexcept { return matrix.hash; }
-        size_t operator()(const Probe& probe) const noexcept { return probe.hash; }
+        size_t operator()(fe::View<Cost> costs) const noexcept {
+            return ankerl::unordered_dense::hash<std::string_view>{}(bytes(costs));
+        }
     };
 
-    struct PooledMatrixEq {
+    struct Eq {
         using is_transparent = void;
-        bool operator()(const PooledMatrix& a, const PooledMatrix& b) const noexcept { return a.costs == b.costs; }
-        bool operator()(const Probe& probe, const PooledMatrix& matrix) const noexcept {
-            return std::ranges::equal(matrix.costs, probe.costs);
-        }
-        bool operator()(const PooledMatrix& matrix, const Probe& probe) const noexcept {
-            return (*this)(probe, matrix);
-        }
+        bool operator()(fe::View<Cost> a, fe::View<Cost> b) const noexcept { return bytes(a) == bytes(b); }
     };
 
     struct Node {
@@ -373,12 +297,12 @@ private:
     }
 
     [[nodiscard]] MatrixId intern(MatrixView matrix);
-    [[nodiscard]] const Costs& matrix(MatrixId id) const { return matrices_.values()[id].costs; }
+    [[nodiscard]] const Costs& matrix(MatrixId id) const { return matrices_.values()[id]; }
 
     fe::Vector<Node> nodes_;
     fe::Vector<Edge> edges_;
     // Never erased, so positions are ids.
-    ankerl::unordered_dense::set<PooledMatrix, PooledMatrixHash, PooledMatrixEq> matrices_;
+    ankerl::unordered_dense::set<Costs, Hash, Eq> matrices_;
 };
 
 } // namespace pbqp

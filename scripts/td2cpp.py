@@ -74,6 +74,8 @@ def x86_operand(kind: str, pos: int) -> str | None:
         return "8(%rdi,%xmm4,4)"
     if kind.startswith("vy") and kind.endswith("mem"):
         return "8(%rdi,%ymm4,4)"
+    if kind.startswith("vz") and kind.endswith("mem"):
+        return "8(%rdi,%zmm4,4)"
     if kind.startswith("srcidx"):
         return "(%rsi)"
     if kind.startswith("dstidx"):
@@ -424,10 +426,10 @@ def load(args) -> tuple[list[Opcode], dict]:
         if "Not64BitMode" in preds or any(p.startswith("Has") and p not in args.features for p in preds):
             continue
         outs, ins = dag_args(r["OutOperandList"]), dag_args(r["InOperandList"])
-        # Some APX opcodes are EVEX without a predicate; of the writemasked ones, isel takes the register and memory forms.
+        # Some APX opcodes are EVEX without a predicate; of the writemasked ones, isel takes the register and memory forms, gathers, and scatters.
         evex = (r.get("OpEnc") or {}).get("def") == "EncEVEX"
         masked = any(n == "mask" for _, n in ins)
-        if evex and (not X86_AVX512 & set(preds) or (masked and not re.search(r"Z(128|256)?(rri?|rm|mr)kz?$", name))):
+        if evex and (not X86_AVX512 & set(preds) or (masked and not re.search(r"Z(128|256)?(rri?|rm|mr)kz?$|(GATHER|SCATTER)[DQ].*Z(128|256)?(rm|mr)$", name))):
             continue
         res.append(
             Opcode(

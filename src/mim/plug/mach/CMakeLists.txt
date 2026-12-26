@@ -5,7 +5,6 @@ add_mim_plugin(mach
         color.cpp
         constrain.cpp
         emit.cpp
-        gen.cpp
         isel.cpp
         layout.cpp
         abi.cpp

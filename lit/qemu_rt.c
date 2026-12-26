@@ -12,7 +12,9 @@ static long syscall1(long n, long a) {
     return x0;
 }
 
-void start(long* sp) { syscall1(93, main((int)sp[0], (char**)(sp + 1))); }
+void exit(int status) { syscall1(93, status); }
+
+void start(long* sp) { exit(main((int)sp[0], (char**)(sp + 1))); }
 
 __asm__(".globl _start\n_start:\n\tmov x0, sp\n\tbl start\n");
 

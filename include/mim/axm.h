@@ -2,19 +2,16 @@
 
 #include <fe/term.h>
 
+#include "mim/lam.h"
 #include "mim/plugin.h"
 
 namespace mim {
 
-class Pi;
-
-class Axm : public Def, public Setters<Axm> {
+class Axm : public Def {
 private:
-    Axm(NormalizeFn, u8 curry, u8 trip, const Def* type, plugin_t, tag_t, sub_t);
+    Axm(NormalizeFn, u8 curry, u8 trip, const Def* type, flags_t);
 
 public:
-    using Setters<Axm>::set;
-
     /// The innermost Pi of the type of the instruction @p axm, whose domain are its operands.
     /// @returns `nullptr` if its type is not a Pi.
     const Pi* innermost_pi() const;
@@ -49,7 +46,11 @@ public:
 
     /// Yields currying counter of @p def.
     /// @returns `{nullptr, 0, 0}` if no Axm is present.
-    static std::tuple<const Axm*, u8, u8> get(const Def* def);
+    static std::tuple<const Axm*, u8, u8> get(const Def* def) {
+        if (auto axm = def->isa<Axm>()) return {axm, axm->curry(), axm->trip()};
+        if (auto app = def->isa<App>()) return {app->axm(), app->curry(), app->trip()};
+        return {nullptr, 0, 0};
+    }
 
     /// Like Axm::get, but advances the counter as one more App is about to be built on top of @p callee.
     /// @returns `{nullptr, 0, 0}` if no Axm is present.
@@ -98,10 +99,7 @@ public:
         /// @name Axm Name
         /// @see annex_name "Annex Name"
         ///@{
-        auto plugin() const { return axm()->plugin(); }           ///< @see Axm::plugin.
-        auto tag() const { return axm()->tag(); }                 ///< @see Axm::tag.
         auto sub() const { return axm()->sub(); }                 ///< @see Axm::sub.
-        auto base() const { return axm()->base(); }               ///< @see Axm::base.
         auto id() const { return Annex::id<Id>(axm()->flags()); } ///< Axm::flags as @p Id.
         ///@}
 

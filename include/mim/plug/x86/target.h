@@ -35,10 +35,7 @@ public:
     u32 extra_size(const App* insn, Defs defs, size_t r) const final;
     /// A literal that fits a sign-extended 32-bit immediate.
     bool fits_imm(const Def* lit) const final { return x86::fits_imm(lit); }
-    const Def* load_lit(const Def* lit) const final {
-        auto& w = lit->world();
-        return w.app(w.app(w.annex<fmov>(), lit->type()), lit);
-    }
+    const Def* load_lit(const Def* lit) const final { return lit->world().call<fmov>(lit); }
     /// The catalog µarch closest to the host's by `cpuid`; `x86-64-v3` for any other x86-64 host.
     std::optional<std::string_view> host_arch() const final;
 
@@ -47,5 +44,8 @@ private:
 
     mutable std::optional<u64> vec_bits_;
 };
+
+/// Registers the `x86.emit` Phase, which writes AT&T syntax; see mach::AsmEmit for the output file.
+void reg_emit(Flags2Phases& phases);
 
 } // namespace mim::plug::x86

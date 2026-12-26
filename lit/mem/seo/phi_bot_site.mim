@@ -14,19 +14,19 @@ extern fun test(m: mem.M 0, c: Bool): [mem.M 0, Nat] =
     ret (m, p) = mem.slot (Nat, 0) $ m;
     (init, early)#c m where
         con early(m: mem.M 0) =
-            let (m, x) = mem.load (m, p);
+            let (m, x) = mem.load m p;
             exit (m, x);
 
         con init(m: mem.M 0) =
-            let m = mem.store (m, p, 0);
+            let m = mem.store m (p, 0);
             head m;
 
         con head(m: mem.M 0) =
-            let (m, x) = mem.load (m, p);
+            let (m, x) = mem.load m p;
             ret (m, cond) = dont_know $ m;
             (done, body)#cond m where
                 con body(m: mem.M 0) =
-                    let m = mem.store (m, p, x + 1);
+                    let m = mem.store m (p, x + 1);
                     head m;
 
                 con done(m: mem.M 0) = exit (m, x);

@@ -11,7 +11,6 @@
 #include <mim/lam.h>
 
 #include <mim/plug/core/core.h>
-#include <mim/plug/core/phase/guard_div.h>
 #include <mim/plug/gpu/gpu.h>
 #include <mim/plug/mem/mem.h>
 
@@ -52,6 +51,11 @@ private:
     static constexpr std::string_view kernel_name_prefix = "@.kname.";
     static constexpr std::string_view session_name_      = "@.mimir_gpu_session";
 
+    /// Emits both memories that @p app acts on.
+    void emit_mems(const App* app) {
+        for (auto mem : app->decurry()->args<2>())
+            emit_unsafe(mem);
+    }
     void emit_cu_error_handling(ll::BB&, std::string_view);
     /// Creates a context of its own, or retains the device's primary one if @p primary.
     void emit_gpu_setup(ll::BB&, const std::string& name, bool primary = false);
@@ -364,9 +368,8 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
     } else if (auto stream_init = Axm::isa<gpu::stream_init>(def)) {
         declare("i32 @{}(ptr, i32)", Cu_Stream_Create);
 
-        emit_unsafe(stream_init->arg(3, 0));
-        emit_unsafe(stream_init->arg(3, 1));
-        auto stream_ptr = emit(stream_init->arg(3, 2));
+        emit_mems(stream_init);
+        auto stream_ptr = emit(stream_init->arg());
 
         auto res = bb.assign(name, "call i32 @{}(ptr {}, i32 0)", Cu_Stream_Create, stream_ptr);
         emit_cu_error_handling(bb, res);
@@ -374,9 +377,8 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
     } else if (auto stream_deinit = Axm::isa<gpu::stream_deinit>(def)) {
         declare("i32 @{}(ptr)", Cu_Stream_Destroy);
 
-        emit_unsafe(stream_deinit->arg(3, 0));
-        emit_unsafe(stream_deinit->arg(3, 1));
-        auto stream = emit(stream_deinit->arg(3, 2));
+        emit_mems(stream_deinit);
+        auto stream = emit(stream_deinit->arg());
 
         auto res = bb.assign(name, "call i32 @{}(ptr {})", Cu_Stream_Destroy, stream);
         emit_cu_error_handling(bb, res);
@@ -384,9 +386,8 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
     } else if (auto stream_sync = Axm::isa<gpu::stream_sync>(def)) {
         declare("i32 @{}(ptr)", Cu_Stream_Sync);
 
-        emit_unsafe(stream_sync->arg(3, 0));
-        emit_unsafe(stream_sync->arg(3, 1));
-        auto stream = emit(stream_sync->arg(3, 2));
+        emit_mems(stream_sync);
+        auto stream = emit(stream_sync->arg());
 
         auto res = bb.assign(name, "call i32 @{}(ptr {})", Cu_Stream_Sync, stream);
         emit_cu_error_handling(bb, res);
@@ -399,16 +400,13 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
             default: fe::throwf(MIM_NVPTX_BE "unhandled `gpu.alloc` id in `{}`", def);
         }
 
-        // `.block` and `.asyn` differ in arity, so the count has to follow the variant.
-        auto n = is_async ? 2_n : 1_n;
-
         if (is_async)
             declare("i32 @{}(ptr, i64, ptr)", Cu_Mem_Alloc_Async);
         else
             declare("i32 @{}(ptr, i64)", Cu_Mem_Alloc);
 
-        emit_unsafe(alloc->arg(n, 0));
-        auto alloc_t    = alloc->decurry()->arg();
+        emit_unsafe(mem::op_mem(alloc));
+        auto alloc_t    = (is_async ? alloc->decurry()->decurry() : alloc->decurry())->arg();
         World& w        = alloc_t->world();
         auto type_size  = w.call(core::trait::size, alloc_t);
         auto alloc_size = emit(type_size);
@@ -418,7 +416,7 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
         auto alloc_ptr = bb.assign(name + "ptr", "alloca {}", ptr_t);
         std::string alloc_res;
         if (is_async) {
-            auto stream = emit(alloc->arg(n, 1));
+            auto stream = emit(alloc->arg());
             alloc_res   = bb.assign(name + "res", "call i32 @{}(ptr {}, i64 {}, ptr {})", Cu_Mem_Alloc_Async, alloc_ptr,
                                     alloc_size, stream);
         } else
@@ -434,20 +432,19 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
             default: fe::throwf(MIM_NVPTX_BE "unhandled `gpu.free` id in `{}`", def);
         }
 
-        // `.block` and `.asyn` differ in arity, so the count has to follow the variant.
-        auto n = is_async ? 3_n : 2_n;
+        auto n = is_async ? 2_n : 1_n;
 
         if (is_async)
             declare("i32 @{}(i64, ptr)", Cu_Mem_Free_Async);
         else
             declare("i32 @{}(i64)", Cu_Mem_Free);
 
-        emit_unsafe(free->arg(n, 0));
-        auto ptr = emit(free->arg(n, 1));
+        emit_unsafe(mem::op_mem(free));
+        auto ptr = emit(free->arg(n, 0));
 
         std::string free_res;
         if (is_async) {
-            auto stream = emit(free->arg(n, 2));
+            auto stream = emit(free->arg(n, 1));
             free_res    = bb.assign(name + "res", "call i32 @{}(i64 {}, ptr {})", Cu_Mem_Free_Async, ptr, stream);
         } else
             free_res = bb.assign(name + "res", "call i32 @{}(i64 {})", Cu_Mem_Free, ptr);
@@ -462,27 +459,25 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
             default: fe::throwf(MIM_NVPTX_BE "unhandled `gpu.copy_to_device` id in `{}`", def);
         }
 
-        // `.block` and `.asyn` differ in arity, so the count has to follow the variant.
-        auto n = is_async ? 5_n : 4_n;
+        auto n = is_async ? 3_n : 2_n;
 
         if (is_async)
             declare("i32 @{}(i64, ptr, i64, ptr)", Cu_Memcpy_Htod_Async);
         else
             declare("i32 @{}(i64, ptr, i64)", Cu_Memcpy_Htod);
 
-        auto type      = copy_to_device->decurry()->arg();
+        auto type      = copy_to_device->decurry()->decurry()->arg();
         World& w       = type->world();
         auto type_size = w.call(core::trait::size, type);
 
-        emit_unsafe(copy_to_device->arg(n, 0));
-        emit_unsafe(copy_to_device->arg(n, 1));
-        auto host_ptr = emit(copy_to_device->arg(n, 2));
-        auto dev_ptr  = emit(copy_to_device->arg(n, 3));
+        emit_mems(copy_to_device);
+        auto host_ptr = emit(copy_to_device->arg(n, 0));
+        auto dev_ptr  = emit(copy_to_device->arg(n, 1));
         auto size     = emit(type_size);
 
         std::string copy_res;
         if (is_async) {
-            auto stream = emit(copy_to_device->arg(n, 4));
+            auto stream = emit(copy_to_device->arg(n, 2));
             copy_res    = bb.assign(name + "res", "call i32 @{}(i64 {}, ptr {}, i64 {}, ptr {})", Cu_Memcpy_Htod_Async,
                                     dev_ptr, host_ptr, size, stream);
         } else
@@ -499,26 +494,24 @@ std::optional<std::string> HostEmitter::isa_targetspecific_intrinsic(ll::BB& bb,
             default: fe::throwf(MIM_NVPTX_BE "unhandled `gpu.copy_to_host` id in `{}`", def);
         }
 
-        // `.block` and `.asyn` differ in arity, so the count has to follow the variant.
-        auto n = is_async ? 5_n : 4_n;
+        auto n = is_async ? 3_n : 2_n;
         if (is_async)
             declare("i32 @{}(ptr, i64, i64, ptr)", Cu_Memcpy_Dtoh_Async);
         else
             declare("i32 @{}(ptr, i64, i64)", Cu_Memcpy_Dtoh);
 
-        auto type      = copy_to_host->decurry()->arg();
+        auto type      = copy_to_host->decurry()->decurry()->arg();
         World& w       = type->world();
         auto type_size = w.call(core::trait::size, type);
 
-        emit_unsafe(copy_to_host->arg(n, 0));
-        emit_unsafe(copy_to_host->arg(n, 1));
-        auto dev_ptr  = emit(copy_to_host->arg(n, 2));
-        auto host_ptr = emit(copy_to_host->arg(n, 3));
+        emit_mems(copy_to_host);
+        auto dev_ptr  = emit(copy_to_host->arg(n, 0));
+        auto host_ptr = emit(copy_to_host->arg(n, 1));
         auto size     = emit(type_size);
 
         std::string copy_res;
         if (is_async) {
-            auto stream = emit(copy_to_host->arg(n, 4));
+            auto stream = emit(copy_to_host->arg(n, 2));
             copy_res    = bb.assign(name + "res", "call i32 @{}(ptr {}, i64 {}, i64 {}, ptr {})", Cu_Memcpy_Dtoh_Async,
                                     host_ptr, dev_ptr, size, stream);
         } else
@@ -724,7 +717,7 @@ std::optional<std::string> DeviceEmitter::isa_targetspecific_intrinsic(ll::BB& b
 }
 
 void emit_host(World& world, std::ostream& ostream, std::optional<std::string> device_fatbin_file, ll::Emitter::Rt rt) {
-    core::phase::GuardDiv(world).run();
+    ll::legalize(world);
     HostEmitter emitter(world, ostream, device_fatbin_file);
     emitter.rt_mode(rt);
     // Same one-liner the `ll` backend uses; each backend just names its own runtime module.
@@ -733,7 +726,7 @@ void emit_host(World& world, std::ostream& ostream, std::optional<std::string> d
 }
 
 DeviceEmitFlags emit_device(World& world, std::ostream& ostream) {
-    core::phase::GuardDiv(world).run();
+    ll::legalize(world, false);
     DeviceEmitter emitter(world, ostream);
     emitter.run();
 

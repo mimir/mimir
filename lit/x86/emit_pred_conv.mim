@@ -57,8 +57,8 @@ extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     let all    = vec.scan.for_all (lm (b: Bool): Bool = b) g;
     let dyn    = c#(core.conv.u core.mode.nuw 4 argc);
     ret (m, p) = mem.mslot («4; Bool», 0) $ (m, 4);
-    let m      = mem.store (m, p, h);
-    let (m, q) = mem.load (m, p);
+    let m      = mem.store m (p, h);
+    let (m, q) = mem.load m p;
     let lanes  = core.wrap.add 0 (core.conv.u 0 i32 q#0_4, core.conv.u 0 i32 q#3_4);
     let hb     = core.conv.u 0 i32 (vec.bits i8 h);
     let sb     = core.conv.u 0 i32 (vec.bits i8 s);

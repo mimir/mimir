@@ -2,7 +2,9 @@
 
 namespace mim {
 
+// A Dispatch is no forwarder: each copy of a chain of tests copies the rest of the chain.
 static bool is_trivial(Lam* lam) {
+    if (Dispatch(lam->body())) return false;
     if (auto var = lam->has_var()) {
         if (auto app = lam->body()->isa<App>()) {
             if (lam->ret_var() == app->callee() || !app->callee()->has_free_var(var))
@@ -21,34 +23,27 @@ bool BetaRed::analyze() {
         visit(def, false);
 
     // Inlining a trivial Lam at several call sites duplicates its callee's occurrence.
-    auto worklist = std::deque<Lam*>();
+    auto worklist = fe::VectorQueue<Lam*>();
     for (auto [lam, once] : once_)
-        if (!once && trivial_.contains(lam) && !cyclic_.contains(lam)) worklist.emplace_back(lam);
+        if (!once && trivial_.contains(lam) && !cyclic_.contains(lam)) worklist.push(lam);
 
-    while (!worklist.empty()) {
-        auto lam = worklist.front();
-        worklist.pop_front();
-        if (auto callee = lam->forwardee()) {
+    while (!worklist.empty())
+        if (auto callee = fe::pop(worklist)->forwardee())
             if (auto& once = once_[callee]; once) {
                 once = false;
-                if (trivial_.contains(callee) && !cyclic_.contains(callee)) worklist.emplace_back(callee);
+                if (trivial_.contains(callee) && !cyclic_.contains(callee)) worklist.push(callee);
             }
-        }
-    }
 
     return false; // no fixed-point nccessary
 }
 
 bool BetaRed::enter(const Def* def) {
-    if (auto [_, ins] = analyzed_.emplace(def); !ins) {
-        // Back edge: this shared occurrence lies within the Lam%s it calls, so inlining it makes no progress.
-        if (on_stack_.contains(def))
-            for (auto mut : def->local_muts())
-                if (auto lam = mut->isa<Lam>()) cyclic_.emplace(lam);
-        return false;
-    }
-    on_stack_.emplace(def);
-    return true;
+    auto [i, ins] = on_stack_.emplace(def, true);
+    // Back edge: this shared occurrence lies within the Lam%s it calls, so inlining it makes no progress.
+    if (!ins && i->second)
+        for (auto mut : def->local_muts())
+            if (auto lam = mut->isa<Lam>()) cyclic_.emplace(lam);
+    return ins;
 }
 
 void BetaRed::note(const Def* def, bool candidate) {
@@ -70,7 +65,7 @@ void BetaRed::visit(const Def* def, bool candidate) {
         auto [d, i] = stack.back();
         auto deps   = d->deps();
         if (i == deps.size()) {
-            on_stack_.erase(d);
+            on_stack_[d] = false;
             stack.pop_back();
             continue;
         }
