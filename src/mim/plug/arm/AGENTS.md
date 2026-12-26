@@ -109,6 +109,7 @@ Done:
 - `arm.emit` (`emit.cpp`) writes GAS AArch64 syntax to `<world>.s` (`-X arm:o=<file>`) on top of `mach::Emitter`, whose flag tracking makes a clobbered condition an error.
   A 128-bit value moves by `mov v.16b`, and spills to two frame slots aligned to 16 bytes as a `q` register: `str q`, or through `x17` beyond its offset range.
   It prints every instruction of an axiom from the catalog template of the opcode that `opcodes` names, through the alias of the highest priority whose fixed operands match (`mach::print`: `mul` is `madd` with `wzr`, `cset` `csinc` under the negated condition), as LLVM's printer does; `lsl #n` and `ubfx` of a width other than 8 or 16 bits stay `ubfm`, which LLVM prints by custom code.
+  A call or jump to an address is `blr` or `br`, with `x9` as `addr_reg`; `mach.code` is `adrp` and `add`, or `adrp` and a load from the GOT for a bodyless function, whose Mach-O spelling (`@PAGE`, `@GOTPAGE`) only assembles so far.
   Most instructions go through `mach::Emitter::print_insn`; a literal in a register operand goes into `x17`, a second one into `x16` (`lit_reg`).
   This was byte-identical in machine code over lit and extra at the default `k` and at `k = 4`; only its glue (moves, spills, the frame, branches, calls) stays hand-written.
   A float literal is an `fmov` immediate or goes through a general-purpose register; another float format than `f32`/`f64` is an error.

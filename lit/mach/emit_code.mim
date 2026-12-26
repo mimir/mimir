@@ -1,0 +1,53 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_code_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang %t.ll %S/emit_code_aux.c -o %t.ll.exe -Wno-override-module
+// RUN: %t.ll.exe ; test $? -eq 0
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let Fun  = Cn [mem.M 0, I32, Cn [mem.M 0, I32]];
+let Cmp = Cn [mem.M 0, mem.Ptr0 I32, mem.Ptr0 I32, Cn [mem.M 0, I32]];
+
+extern con c_neg   [mem.M 0, I32, Cn [mem.M 0, I32]];
+extern con c_apply [mem.M 0, Fun, I32, Cn [mem.M 0, I32]];
+extern con c_sort  [mem.M 0, mem.Ptr0 I32, I32, Cmp, Cn [mem.M 0]];
+
+/// Calls an address, and then jumps to it while its register is to be restored.
+extern con twice (m: mem.M 0, f: Fun, x: I32, return: Cn [mem.M 0, I32]) =
+    f (m, x, cn (m: mem.M 0, y: I32) = f (m, y + x, return));
+
+/// Yields the address of a function with a body, or of one without.
+extern con address (m: mem.M 0, i: I32, return: Cn [mem.M 0, Fun]) =
+    con inc (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) = return (m, x + 1I32);
+    con dbl (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) = return (m, x * 2I32);
+    return (m, ((c_neg, dbl)#(i == 1I32), inc)#(i == 0I32));
+
+/// Functions in memory, one of them chosen at run time.
+extern con table (m: mem.M 0, i x: I32, return: Cn [mem.M 0, I32]) =
+    con add3 (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) = return (m, x + 3I32);
+    con sqr  (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) = return (m, x * x);
+    let (m, p) = mem.alloc («4; Fun», 0) m;
+    let m      = mem.store m (p, (add3, sqr, c_neg, add3));
+    let (m, f) = mem.load m (mem.lea (p, core.bitcast (Idx 4) i));
+    f (m, x, cn (m: mem.M 0, y: I32) = return (m, y + i));
+
+/// Takes its own address.
+extern con fib (m: mem.M 0, n: I32, return: Cn [mem.M 0, I32]) =
+    con base (m: mem.M 0) = return (m, n);
+    con step (m: mem.M 0) =
+        c_apply (m, fib, n - 1I32, cn (m: mem.M 0, a: I32) =
+            c_apply (m, fib, n - 2I32, cn (m: mem.M 0, b: I32) = return (m, a + b)));
+    (step, base)#(core.icmp.ul (n, 2I32)) m;
+
+/// C calls back.
+extern con sort (m: mem.M 0, p: mem.Ptr0 I32, n: I32, return: Cn [mem.M 0]) =
+    con descending (m: mem.M 0, a b: mem.Ptr0 I32, return: Cn [mem.M 0, I32]) =
+        let (m, a) = mem.load m a;
+        let (m, b) = mem.load m b;
+        return (m, b - a);
+    c_sort (m, p, n, descending, return);

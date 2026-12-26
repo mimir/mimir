@@ -1,11 +1,17 @@
 #include "mim/plug/mach/schedule.h"
 
-#include "mim/plug/mach/cfg.h"
-
 namespace mim::plug::mach {
 
 void Schedule::place(Lam* curr, const Def* def) {
     if (def->isa_mut()) return;
+    if (auto addr = Axm::isa<code>(def)) {
+        auto lam = addr->arg()->isa_mut<Lam>();
+        if (!lam || !lam->is_closed())
+            addr->arg()
+                ->blame("{} backend: `{}` is used as a value but is no closed function", target_.name(), addr->arg())
+                .n("the plugin `clos` converts such a function into a closure")
+                .bail();
+    }
     if (auto fl = Target::isa_flagged(def))
         if (auto plain = fuse(curr, fl)) {
             fused_[plain] = fl;
@@ -127,13 +133,8 @@ void Schedule::plan(const Nest& nest) {
     placed_.clear(), visited_.clear(), last_use_.clear();
 
     for (auto mut : nest.muts())
-        if (auto lam = mut->isa<Lam>(); lam && lam->is_set() && mem_.emplace(lam, mem_index(lam)).second) {
+        if (auto lam = mut->isa<Lam>(); lam && lam->is_set() && mem_.emplace(lam, mem_index(lam)).second)
             place(lam, lam->body());
-            if (auto term = lam->body()->isa<App>()) {
-                if (auto callee = term->callee()->isa_mut<Lam>()) ++num_jumps_[callee];
-                for_each_cont(term, [&](Lam* k) { ++num_jumps_[k]; });
-            }
-        }
     hold(nest);
     scheduler_ = nullptr;
 }
@@ -250,10 +251,10 @@ std::array<const Def*, 2> Schedule::rewrite_filter_body(Lam* old_lam, Lam* new_l
 
 const Def* Schedule::rewrite_cont(const Def* def) {
     auto new_def = rewrite(def);
-    auto lam     = Lam::isa_mut_basicblock(def);
-    if (!lam || !lam->is_closed() || (lam->is_rewritable() && num_jumps_[lam] == 1)) return new_def;
+    auto lam     = def->isa_mut<Lam>();
+    if (lam ? lam->is_set() : !Target::is_view(def)) return new_def;
     auto& w  = new_world();
-    auto eta = w.mut_lam(new_def->type()->as<Pi>())->set(lam->dbg());
+    auto eta = w.mut_lam(new_def->type()->as<Pi>())->set(def->dbg());
     return eta->set(false, w.app<false>(new_def, eta->var()));
 }
 

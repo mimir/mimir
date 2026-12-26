@@ -1,0 +1,14 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 1 %}
+// RUN: %if native %{ %t.native a b ; test $? -eq 3 %}
+
+plugin core;
+plugin mem;
+
+/// The external stays in the program next to its specialization, and the `Cn` that it yields is no value.
+extern lam first (T: *): Cn [mem.M 0, «2; T», Cn [mem.M 0, T]] =
+    cn (m: mem.M 0, xs: «2; T», return: Cn [mem.M 0, T]) = return (m, xs#0_2);
+
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
+    first I32 (m, (argc, 42I32), return);

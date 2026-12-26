@@ -71,10 +71,14 @@ void CFG::link(const Target& target, Block& b) {
     for (auto mut : term->local_muts())
         if (auto s = local(mut)) add(s);
     if (term->callee() == fun()->ret_var()) return;
-    if ((b.target = local(term->callee()))) {
+    auto callee = term->callee();
+    if (Target::is_view(callee)) b.addr = callee;
+    if ((b.target = local(callee))) {
         b.end = Jump;
-    } else if ((b.callee = Lam::isa_mut_cn(term->callee()))) {
-        b.end = b.callee->ret_pi() ? Call : Tail;
+    } else if ((b.callee = Lam::isa_mut_cn(callee)) || b.addr) {
+        if (b.callee && !b.callee->is_closed())
+            b.callee->blame("{} backend: `{}` is no closed function", target.name(), b.callee).bail();
+        b.end = Pi::isa_returning(callee->type()) ? Call : Tail;
         if (b.end == Tail) return;
         auto n = term->num_args();
         auto k = term->arg(n, n - 1);
@@ -83,7 +87,7 @@ void CFG::link(const Target& target, Block& b) {
             b.lam->blame("{} backend: `{}` returns from a call to something other than a block", target.name(), b.lam)
                 .bail();
     } else {
-        b.lam->blame("{} backend: cannot emit the jump to `{}`", target.name(), term->callee()).bail();
+        b.lam->blame("{} backend: cannot emit the jump to `{}`", target.name(), callee).bail();
     }
 }
 

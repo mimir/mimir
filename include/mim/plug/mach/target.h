@@ -463,11 +463,13 @@ public:
         auto type = def->type(); // Level has no type
         return type && is_vec(type) ? 1 : def->num_projs();
     }
+    /// The axiom that @p app applies, but not the `view` of the address that a jump `view (Cn T) p x` goes to.
+    static const Axm* isa_axm_app(const App* app) { return Pi::isa_cn(app->callee_type()) ? nullptr : app->axm(); }
     /// Is @p app an instruction of this backend, other than `mach.sched`, that belongs on a `mem.M 0` chain?
     /// That is an application of an axiom of the backend or of `mach` that is no `Pi`, type, `mach.in`, address,
-    /// view, or is_cond().
+    /// view, jump, or is_cond().
     bool is_machine_insn(const App* app) const {
-        auto axm = app->axm();
+        auto axm = isa_axm_app(app);
         return axm && (axm->plugin() == plugin_ || axm->plugin() == Plugin_Id) && !app->type()->isa<Pi>()
             && !app->type()->isa<Type>() && !Axm::isa<mach::in>(app) && !Axm::isa<Addr>(app->type()) && !is_view(app)
             && !is_cond(app);
@@ -478,7 +480,7 @@ public:
     /// A full application of an axiom of the backend or of `mach`, other than `sched` and what is_lowered(), whose
     /// first argument is a `mem.M`.
     bool is_mem_insn(const App* app) const {
-        auto axm = app->axm();
+        auto axm = isa_axm_app(app);
         return axm && (axm->plugin() == plugin_ || axm->plugin() == Plugin_Id) && axm->base() != Annex::Base<sched>
             && !is_lowered(axm) && !app->type()->isa<Pi>() && is_mem(app->arg(app->num_args(), 0));
     }

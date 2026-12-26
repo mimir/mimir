@@ -34,8 +34,8 @@ public:
     enum End : u8 {
         Jump,   ///< Passes arguments to the parameters of Block::target.
         Branch, ///< Goes to one of the Block::succs, which are its targets in order: the else target comes first.
-        Call,   ///< Calls Block::callee, which returns to Block::cont or, without one, to the caller of this function.
-        Tail,   ///< Jumps to Block::callee: another function, a bodyless continuation, or this function itself.
+        Call,   ///< Calls a function, which returns to Block::cont or, without one, to the caller of this function.
+        Tail,   ///< Jumps to a function that never returns: another one, a bodyless one, or this function itself.
         Return, ///< Returns from the function.
     };
 
@@ -51,7 +51,8 @@ public:
         Lam* lam;
         const Block* parent; ///< The block it is nested in; none for the entry.
         End end             = Return;
-        Lam* callee         = nullptr;
+        Lam* callee         = nullptr; ///< The function that a Call or Tail names, or none if it goes to #addr.
+        const Def* addr     = nullptr; ///< The `view` of the address that a Call or Tail goes to instead.
         const Block* target = nullptr;
         const Block* cont   = nullptr;
         fe::Vector<const Block*> succs; ///< The blocks that its jump mentions, but never the entry.

@@ -11,7 +11,8 @@
 
 namespace mim::plug::mach {
 
-/// Turns every `Nat` value and every pointer into an `I64`, so that instruction selection only sees register types.
+/// Turns every `Nat` value, every pointer, and every function that is a value into an `I64`, so that instruction
+/// selection only sees register types.
 /// `Nat` literals stay `Nat` as type-level arguments and become `I64` only as values.
 /// `mem.lea` becomes a `core.wrap.add` of the byte offset by the layout of `core.trait`, `mem.load`/`mem.store` become
 /// `mach.load`/`mach.store` of each scalar and vector, `mem.mslot` becomes `mach.slot`, and the `Nat` operations become
@@ -51,6 +52,18 @@ private:
     /// Does the old program only read lanes of the vector of integers that @p load yields, by literal indices?
     /// Then it loads them one by one instead.
     bool lanes_only(const App* load);
+    /// The rewritten type of the function or continuation @p at of type @p pi, whose only parameter that stays a `Cn`
+    /// is its return continuation; a return continuation itself, @p is_ret, has none.
+    const Pi* fun_type(const Pi* pi, const Def* at, bool is_ret = false);
+    /// The rewritten codomain of @p pi; a `Cn` there is what a curried function takes next and no value.
+    const Def* codom(const Pi* pi) {
+        auto res = pi->codom()->isa<Pi>();
+        return res && !res->isa_mut() ? fun_type(res, res) : rewrite(pi->codom());
+    }
+    /// The address of the rewritten function @p f; a choice between functions chooses between their addresses.
+    const Def* address(const Def* f);
+    /// The call or jump @p app of a function that is a value.
+    const Def* indirect(const App* app, const Def* addr, const Def* arg);
     /// Are the rewritten @p args no type-level `Nat`s, such as a size bound by a Pi?
     bool is_value(const Def* args);
     /// The rewritten @p def with a `Nat` literal as `I64`.
@@ -120,6 +133,7 @@ private:
     const Def* rewrite_imm_Extract(const Extract*) final;
     const Def* rewrite_imm_Arr(const Arr*) final;
     const Def* rewrite_imm_Pi(const Pi*) final;
+    const Def* rewrite_mut_Pi(Pi*) final;
     const Def* rewrite_imm_Pack(const Pack*) final;
     const Def* rewrite_imm_Tuple(const Tuple*) final;
     const Def* rewrite_imm_Insert(const Insert*) final;
@@ -130,6 +144,7 @@ private:
     std::optional<UseMap> uses_;
     /// The rewritten argument of the first jump to each Lam that is not rewritten yet.
     DefMap<const Def*> first_arg_;
+    DefMap<const Def*> addrs_; ///< A function ↦ the wrapper whose address stands for that of the function.
 };
 
 } // namespace mim::plug::mach

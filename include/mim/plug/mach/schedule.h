@@ -40,7 +40,7 @@ private:
     /// Rejects a body that cannot hold a chain.
     size_t mem_index(Lam* lam);
     /// The rewritten branch target or return continuation @p def.
-    /// A closed one that is not just that, such as a bodyless Lam, gets a block that jumps to it.
+    /// A bodyless Lam or an address gets a block that jumps to it; `compile.eta_conv` did so for any other function.
     const Def* rewrite_cont(const Def* def);
     /// Rewrites the body @p term of a continuation, which leaves the condition of a branch unscheduled.
     const Def* rewrite_term(const Def* term);
@@ -98,7 +98,6 @@ private:
     Scheduler* scheduler_ = nullptr;
     DefSet placed_;
     LamMap<size_t> mem_;                         ///< mem_index() of each planned Lam.
-    LamMap<size_t> num_jumps_;                   ///< How often jumps name a Lam as callee or for_each_cont().
     fe::Vector<std::pair<Lam*, Lam*>> deferred_; ///< Closed Lams whose stubs await their bodies.
     LamMap<DefSet> visited_;
     LamMap<DefVec> insns_; ///< Per continuation in a topological order; a closed instruction once per use.

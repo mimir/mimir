@@ -180,6 +180,8 @@ const Def* Legalize::rewrite_imm_Lit(const Lit* lit) {
 const Def* Legalize::coerce_leaf(const Def* type, const Def* val) {
     auto& w = new_world();
     if (auto l = Lit::isa<u64>(val); l && type == w.type_i64() && val->type()->isa<Nat>()) return w.lit_i64(*l);
+    if (type == w.type_i64() && Pi::isa_cn(val->type())) return address(val);
+    if (auto pi = Pi::isa_cn(type); pi && val->type() == w.type_i64()) return w.call<view>(pi, val);
     auto from = pchunks(val->type());
     if (auto to = pchunks(type)) {
         if (from) return pred(type, bools(val), val);
@@ -460,9 +462,10 @@ const Def* Legalize::select(const App* sel) {
 
 const Def* Legalize::rewrite_mut_Lam(Lam* old_lam) {
     auto& w  = new_world();
-    auto pi  = rewrite(old_lam->type())->as<Pi>();
+    auto cn  = Pi::isa_cn(old_lam->type());
+    auto pi  = cn ? fun_type(cn, old_lam) : rewrite(old_lam->type())->as<Pi>();
     auto arg = fe::lookup(first_arg_, old_lam);
-    if (!arg || pi->dom()->isa<Pi>()) return RWPhase::rewrite_mut_Lam(old_lam);
+    if (!arg || pi->dom()->isa<Pi>()) return rewrite_stub(old_lam, w.mut_lam(pi));
     auto n       = pi->dom()->num_projs();
     auto changed = false;
     auto dom     = DefVec(n, [&](size_t i) {
@@ -473,7 +476,7 @@ const Def* Legalize::rewrite_mut_Lam(Lam* old_lam) {
         changed = true;
         return a;
     });
-    if (!changed) return RWPhase::rewrite_mut_Lam(old_lam);
+    if (!changed) return rewrite_stub(old_lam, w.mut_lam(pi));
     return rewrite_stub(old_lam, w.mut_lam(w.pi(w.sigma(dom), pi->codom(), pi->is_implicit())));
 }
 
@@ -674,6 +677,16 @@ const Def* Legalize::rewrite_imm_Extract(const Extract* ex) {
             return w.call(core::conv::u, core::Mode::none, w.lit_nat(2),
                           w.call(core::shr::l, Defs{bits(p, w.lit_nat(1_n << 64)), i}));
         }
+    // A choice between functions stays one between their Lams, unless an address is among them.
+    // `compile.dispatch_normalize` gives each inner choice of a tree that is a callee a block of its own.
+    if (auto sw = Switch(ex); sw && Pi::isa_cn(ex->type())) {
+        auto ops     = DefVec(sw.num_targets(), [&](size_t i) { return rewrite(sw.target(i)); });
+        auto is_addr = [&](const Def* op) { return op->type() == w.type_i64(); };
+        if (std::ranges::any_of(ops, is_addr))
+            for (auto& op : ops)
+                op = coerce(w.type_i64(), op);
+        return ops.size() > 2 ? select_tree(ops, ex->index()) : w.extract(w.tuple(ops), rewrite(ex->index()));
+    }
     // A select of `Nat`s is a value, so its literals become `I64`.
     if (auto tuple = ex->tuple()->isa<Tuple>(); tuple && ex->type()->isa<Nat>() && !Lit::isa(ex->index())) {
         auto ops = DefVec(tuple->ops(), [this](const Def* op) { return val(op); });
@@ -709,12 +722,55 @@ const Def* Legalize::rewrite_imm_Arr(const Arr* arr) {
     return w.sigma(DefVec(cs->size(), [&](size_t c) { return w.arr((*cs)[c], body); }));
 }
 
-const Def* Legalize::rewrite_imm_Pi(const Pi* pi) {
+const Def* Legalize::rewrite_imm_Pi(const Pi* pi) { return Pi::isa_cn(pi) ? new_world().type_i64() : fun_type(pi, pi); }
+
+const Def* Legalize::rewrite_mut_Pi(Pi* pi) {
+    auto new_pi = new_world().mut_pi(rewrite(pi->type()), pi->is_implicit());
+    map(pi, new_pi);
+    auto _ = enter(pi);
+    new_pi->set_dom(rewrite(pi->dom()));
+    new_pi->set_codom(codom(pi));
+    return seal(pi, new_pi);
+}
+
+const Pi* Legalize::fun_type(const Pi* pi, const Def* at, bool is_ret) {
+    auto& w    = new_world();
+    auto codom = this->codom(pi);
     // A domain of lanes is a list of parameters, each one value.
     if (auto arr = pi->dom()->isa_imm<Arr>(); arr && target_.chunks(arr))
-        return new_world().pi(new_world().arr(rewrite(arr->arity()), rewrite(arr->elem())), rewrite(pi->codom()),
-                              pi->is_implicit());
-    return RWPhase::rewrite_imm_Pi(pi);
+        return w.pi(w.arr(rewrite(arr->arity()), rewrite(arr->elem())), codom, pi->is_implicit());
+    auto dom = rewrite(pi->dom());
+    auto ret = is_ret || !Pi::isa_cn(pi) ? nullptr : pi->ret_pi();
+    if (!ret) return w.pi(dom, codom, pi->is_implicit());
+    if (dom->isa_mut())
+        at->blame("{} backend: a type in the domain of `{}` depends on an argument", target_.name(), at).bail();
+    auto n      = pi->num_doms();
+    auto doms   = DefVec(n, [&](size_t i) { return dom->proj(n, i); });
+    doms.back() = fun_type(ret, at, true);
+    return w.pi(w.sigma(doms), codom, pi->is_implicit());
+}
+
+const Def* Legalize::address(const Def* f) {
+    auto& w = new_world();
+    if (auto sw = Switch(f))
+        return w.extract(w.tuple(DefVec(sw.num_targets(), [&](size_t i) { return address(sw.target(i)); })),
+                         sw.index());
+    // `compile.eta_conv` wrapped each occurrence of `g`, but one wrapper has the address for all of them.
+    if (auto g = Lam::eta_reduce(f)) f = addrs_.emplace(g, f).first->second;
+    return w.call<code>(f);
+}
+
+const Def* Legalize::indirect(const App* app, const Def* addr, const Def* arg) {
+    auto& w   = new_world();
+    auto type = fun_type(app->callee_type(), app);
+    // A callee that never returns takes `⊥` as its return continuation, so a jump will do.
+    // It must not take any results, as those may need a hidden pointer that comes before the arguments.
+    if (auto n = app->num_args();
+        type->ret_pi() && app->arg(n, n - 1)->isa<Bot>() && Axm::isa<core::M>(type->ret_dom())) {
+        type = w.cn(DefVec(n - 1, [&](size_t i) { return type->dom(n, i); }));
+        arg  = w.tuple(DefVec(n - 1, [&](size_t i) { return arg->proj(n, i); }));
+    }
+    return w.app(w.call<view>(type, addr), coerce(type->dom(), arg));
 }
 
 const Def* Legalize::rewrite_imm_Pack(const Pack* pack) {
@@ -1183,6 +1239,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
     if (auto cast = Axm::isa<core::bitcast>(app)) {
         auto type = rewrite(cast->type());
         auto x    = val(cast->arg());
+        if (Pi::isa_cn(x->type())) x = coerce(w.type_i64(), x);
         if (x->type() == type) return x;
         if (auto res = bitcast(type, x)) return res;
         return w.call<core::bitcast>(type, x);
@@ -1199,6 +1256,11 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
             }
             return w.type_int(bits);
         }
+
+    if (Pi::isa_cn(app->callee_type()) && !app->callee()->isa<Lam>()) {
+        auto arg = rewrite(app->arg());
+        if (auto callee = rewrite(app->callee()); !callee->type()->isa<Pi>()) return indirect(app, callee, arg);
+    }
 
     return RWPhase::rewrite_imm_App(app);
 }

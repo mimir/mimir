@@ -268,8 +268,8 @@ void Colorer::copies() {
         } else if (block.end == CFG::Jump) {
             // An edge runs at most as often as either end.
             jump(block, std::min(freq, frequency(*block.target)));
-        } else if (auto f = block.callee) {
-            auto conv = fe::lookup(convs_, f);
+        } else if (block.end != CFG::Branch) {
+            auto conv = block.callee ? fe::lookup(convs_, block.callee) : nullptr;
             prefer(arg_locs(target_, arg, conv), freq);
             if (auto k = block.cont) {
                 for (auto v : live_[k].live_in)
