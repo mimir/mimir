@@ -1,0 +1,30 @@
+// RUN: %mim %s -o - | %FileCheck %s
+plugin core;
+
+// These `let`s close over `loop` itself, so they cannot precede it; still, each of them is declared only once.
+extern con cyclic (a: I32, g: [Cn I32, I32] → I32, return: Cn I32) =
+    con loop (_: I32) =
+        let x = g (loop, a);
+        let y = core.wrap.mul 0 (x, core.wrap.sub 0 (a, x));
+        let z = core.wrap.mul 0 (y, core.wrap.sub 0 (a, y));
+        return z;
+    loop a;
+
+// CHECK-LABEL: extern con cyclic (
+// CHECK:           con loop (_: I32) =
+// CHECK-NEXT:          let x = g (loop, a);
+// CHECK-NEXT:          let [[S:_[0-9]+]] = core.wrap.sub 0 @ i32 (a, x);
+// CHECK-NEXT:          let y = core.wrap.mul 0 @ i32 ([[S]], x);
+// CHECK-NEXT:          let [[T:_[0-9]+]] = core.wrap.sub 0 @ i32 (a, y);
+// CHECK-NEXT:          let z = core.wrap.mul 0 @ i32 ([[T]], y);
+// CHECK-NEXT:          return{{[_0-9]*}} z;
+// CHECK:           loop a;
+
+// `f` depends on `i`, whose binder has no place for a declaration, so `f` becomes an expression with its own block.
+extern lam local (s: Nat, k: [Idx s, Nat] → Nat): «s; Nat → Nat» =
+    ‹i: s; lam f (n: Nat): Nat = k (i, k (i, n)); f›;
+
+// CHECK-LABEL: extern lam local (
+// CHECK-NEXT:      ‹i: s; lam f (n: Nat): Nat =
+// CHECK-NEXT:          let [[X:_[0-9]+]] = k (i, n);
+// CHECK-NEXT:          k (i, [[X]]); f›;

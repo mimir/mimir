@@ -661,7 +661,7 @@ public:
     /// The output uses Mim syntax and - decls aside - reads back again.
     ///@{
     /// How much of a Def's context a dump reproduces.
-    /// Only Dump::Expr asks no analysis, so that is the one to reach for while a Nest would choke.
+    /// Only Dump::Expr asks no analysis.
     enum class Dump {
         Expr,  ///< Only this Def; whatever does not inline is referenced by its name.
         Scope, ///< Plus its operands as `let`s and the mutables that live in its scope.

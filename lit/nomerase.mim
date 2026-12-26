@@ -6,7 +6,7 @@ nom Foot  = I32;
 
 // The wrapper vanishes, so `inj`/`#` become the identity and the arithmetic stays as is.
 extern lam add (a b: Meter): Meter = (core.wrap.add 0 (#a, #b)) inj Meter;
-// CHECK-DAG: extern lam add ({{.*}}: I32, {{.*}}: I32){{.*}}: I32 =
+// CHECK-DAG: extern lam add ({{.*}}: «2; I32»): I32 =
 
 // Distinct `nom`s over the same type erase to the very same type.
 extern lam convert (f: Foot): Meter = #f inj Meter;

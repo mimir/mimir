@@ -17,7 +17,7 @@ extern con apply (m: mem.M 0, f: F, x: I32, return: Cn [mem.M 0, I32]) = f (m, x
 
 // A branch mixes a local block with a block loaded from memory, which is a closure value; both need the same type.
 // OUT: branch_values_loaded_and_block 2 8
-// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0) as
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0)
 
 extern con branch_values_loaded_and_block (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
     let x = argc + 1I32;
@@ -30,7 +30,7 @@ extern con branch_values_loaded_and_block (m: mem.M 0, argc: I32, return: Cn [me
 
 // A nested branch `((on_false, k)#c, other)#e m` whose inner tuple mixes a local block with a block loaded from memory, which is a closure value.
 // OUT: branch_values_nested_mixed 2 8
-// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0) as
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0)
 
 extern con branch_values_nested_mixed (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
     let x = argc + 1I32;
@@ -44,8 +44,8 @@ extern con branch_values_nested_mixed (m: mem.M 0, argc: I32, return: Cn [mem.M 
 
 // First-class basic blocks go through memory and are then selected by a branch over the two block values.
 // OUT: branch_values_block_values 2 8
-// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0) as
-// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0) as
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0)
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0)
 
 extern con choose_values (m: mem.M 0, c: Bool, a b: Cn [mem.M 0], x: I32, return: Cn [mem.M 0, I32]) = (b, a)#c m;
 
@@ -60,7 +60,7 @@ extern con branch_values_block_values (m: mem.M 0, argc: I32, return: Cn [mem.M 
 
 // A branch mixes a block parameter, which is a closure value, with a local block of the same function.
 // OUT: branch_values_param_and_block 2 8
-// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0) as
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0)
 
 extern con choose_param (m: mem.M 0, c: Bool, a: Cn [mem.M 0], x: I32, return: Cn [mem.M 0, I32]) =
     con local (m: mem.M 0) = return (m, x * 2I32);
@@ -73,8 +73,8 @@ extern con branch_values_param_and_block (m: mem.M 0, argc: I32, return: Cn [mem
 
 // A branch over an array parameter, `bs#c m`, whose callee is an extract of a variable instead of a tuple of targets.
 // OUT: branch_values_over_param 5 14
-// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0) as
-// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0) as
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0)
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0)
 
 extern con choose_array (m: mem.M 0, bs: «2; Cn [mem.M 0]», c: Bool, return: Cn [mem.M 0, I32]) = bs#c m;
 
@@ -86,8 +86,8 @@ extern con branch_values_over_param (m: mem.M 0, argc: I32, return: Cn [mem.M 0,
 
 // The tuple of a branch is also stored to memory as an array of blocks: the stored copy needs closures, the branch keeps basic blocks.
 // OUT: branch_values_tuple_also_first_class 5 14
-// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0) as
-// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0) as
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0)
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0)
 
 extern con jump_stored (m: mem.M 0, blocks: mem.Ptr0 «2; Cn [mem.M 0]», c: Bool, return: Cn [mem.M 0, I32]) =
     let (m, bs) = mem.load m blocks;
@@ -120,7 +120,7 @@ extern con branch_values_target_also_first_class (m: mem.M 0, argc: I32, return:
 // Inside a first-class closure, a branch mixes a local block with a captured closure value, which the procedure reads from its environment.
 // `f` also captures `x`, so that its environment is not a single closure, which the case env_captured_closure in env.mim covers.
 // OUT: branch_values_captured_and_block 6 104
-// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0) as
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0)
 // CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, captured_and_block_y{{[_0-9]*}}: I32,
 
 extern con branch_values_captured_and_block (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =

@@ -17,7 +17,7 @@ extern lam eta (x: Nat, p: [Nat, Nat]): Nat = mid ▷ (x, p);
 
 // CHECK-LABEL: extern lam differ
 // CHECK-NEXT:  (rl (a: Nat): ‹2; a› => a) ▷ {{.*}};
-// CHECK-LABEL: extern lam eta ({{.*}}: Nat, (b{{.*}}: Nat, {{.*}}) as p{{.*}}){{.*}}: Nat =
+// CHECK-LABEL: extern lam eta (_: Nat, (b{{.*}}: Nat, _: Nat)): Nat =
 // CHECK-NEXT:  b{{.*}};
 // CHECK-LABEL: extern lam fails (): Nat =
 // CHECK-NEXT:  (rl {{.*}} when core.ncmp.Gle {{.*}}) ▷ (1, 3);

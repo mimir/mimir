@@ -38,6 +38,9 @@ UseMap::UseMap(const Nest& nest)
 UseMap::UseMap(const World& world)
     : def2uses_(collect(world.externals().muts(), [](const Def*) { return true; })) {}
 
+UseMap::UseMap(Defs roots)
+    : def2uses_(collect(roots, [](const Def*) { return true; })) {}
+
 /// Does @p use only pass a component on?
 static bool passes(Use use) { return use->isa<Tuple>() || (use->isa<Pack>() && use.index() == 1); }
 

@@ -86,8 +86,8 @@ extern con call_thunk (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
 
 // A first-class closure of type `Cn []`, without memory and without arguments, captures the creator's memory and return continuation.
 // OUT: call_nullary 8 10
-// CHECK-DAG: extern con run_nullary ({{[^:]*}}: core.M 0, ({{[^:]*}}: Cn [core.Ptr (I8, 0), core.M 0, Cn core.M 0], {{[^:]*}}: core.Ptr (I8, 0)) as
-// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0) as
+// CHECK-DAG: extern con run_nullary ({{[^:]*}}: core.M 0, ({{[^:]*}}: Cn [core.Ptr (I8, 0), core.M 0, Cn core.M 0], {{[^:]*}}: core.Ptr (I8, 0))
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0)
 
 extern con run_nullary (m: mem.M 0, t: Cn [], x: I32, return: Cn [mem.M 0, I32]) = t ();
 
@@ -98,8 +98,8 @@ extern con call_nullary (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
 // A first-class basic block (`Cn [mem.M 0]`, no return continuation) is invoked by a function that does not return normally.
 // The block captures `return`, so it leaves the case through the captured return continuation.
 // OUT: call_noreturn 31 33
-// CHECK-DAG: extern con jump ({{[^:]*}}: core.M 0, ({{[^:]*}}: Cn [core.Ptr (I8, 0), core.M 0, Cn core.M 0], {{[^:]*}}: core.Ptr (I8, 0)) as
-// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0) as
+// CHECK-DAG: extern con jump ({{[^:]*}}: core.M 0, ({{[^:]*}}: Cn [core.Ptr (I8, 0), core.M 0, Cn core.M 0], {{[^:]*}}: core.Ptr (I8, 0))
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, {{[^:]*}}: Cn core.M 0)
 
 extern con jump (m: mem.M 0, b: Cn [mem.M 0], x: I32, return: Cn [mem.M 0, I32]) = b m;
 
@@ -184,7 +184,7 @@ extern con call_extern_first_class (m: mem.M 0, argc: I32, return: Cn [mem.M 0, 
 // A closure calls a C function: `scale` is an extern without a body, defined in call.c.
 // OUT: call_c_function 12 32
 // CHECK-DAG: con {{.*}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, scaled_x{{[_0-9]*}}:
-// CHECK-DAG: extern con scale[core.M 0, I32, I32, Cn [core.M 0, I32]]
+// CHECK-DAG: extern con scale [core.M 0, I32, I32, Cn [core.M 0, I32]]
 
 extern con scale [mem.M 0, I32, I32, Cn [mem.M 0, I32]];
 
@@ -194,7 +194,7 @@ extern con call_c_function (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) =
 
 // A closure takes another closure as argument and calls it with a captured value.
 // OUT: call_closure_param 4 10
-// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, ({{.*}}) as use_f_f{{[_0-9]*}},
+// CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, ({{[^:]*}}: Cn [core.Ptr (I8, 0), core.M 0, I32, Cn [core.M 0, I32]], {{[^:]*}}: core.Ptr (I8, 0)), {{[^:]*}}: Cn [core.M 0, I32])
 // CHECK-DAG: con {{[^ ]+}} ({{[^:]*}}: core.Ptr (I8, 0), {{[^:]*}}: core.M 0, inc_arg_x{{[_0-9]*}}:
 
 let G = Cn [mem.M 0, F, Cn [mem.M 0, I32]];
