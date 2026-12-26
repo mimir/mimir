@@ -1,6 +1,7 @@
 #pragma once
 
 #include <mim/phase.h>
+#include <mim/use.h>
 
 namespace mim::plug::tensor::phase {
 
@@ -17,11 +18,10 @@ private:
     const Def* fuse_read_through(const App* callee, const Def* arg);
     bool sole_consumer(const Def*) const;
 
-    /// Old-world consumer count per `map_reduce_post` app (attributed through tuple wrappers), for
-    /// the epilogue direction's single-consumer guard.
-    DefMap<u64> mr_consumers_;
+    /// Uses in the old world, for the epilogue direction's single-consumer guard.
+    UseMap uses_;
     /// New-world defs whose consumers were multiplied by bypassing a shared (or uncounted) read;
-    /// the old-world count cannot see this, so `sole_consumer` rejects them.
+    /// uses_ cannot see this, so `sole_consumer` rejects them.
     DefSet shared_;
     /// Rewritten/fused `map_reduce_post` app → the old-world app it replaces, to look up the
     /// consumer count of new-world fusion candidates.

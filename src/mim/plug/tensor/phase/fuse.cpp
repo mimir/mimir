@@ -377,10 +377,8 @@ is_unpack_read(World& w, const Def* map, const Def* r_in, const Def* s_in, const
 // consumers by a read-through of a shared read, which the old-world count cannot see.
 bool Fuse::sole_consumer(const Def* d) const {
     if (shared_.contains(d)) return false;
-    auto old_it = new2old_.find(d);
-    if (old_it == new2old_.end()) return false;
-    auto cnt = mr_consumers_.find(old_it->second);
-    return cnt != mr_consumers_.end() && cnt->second == 1;
+    auto old = fe::lookup(new2old_, d);
+    return old && uses_.num_reads(old) == 1;
 }
 
 // Fuses a trailing elementwise map into the reducing `tensor.map_reduce` producing one of its
@@ -595,8 +593,7 @@ bool is_mr(const Def* d) { return static_cast<bool>(Axm::isa<tensor::map_reduce_
 } // namespace
 
 void Fuse::start() {
-    // The epilogue direction needs to know whether a map_reduce is consumed by exactly one other node.
-    mr_consumers_ = count_consumers(old_world(), is_mr);
+    uses_ = UseMap(old_world());
     RWPhase::start();
 }
 

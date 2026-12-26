@@ -3,11 +3,10 @@
 #include <memory>
 #include <optional>
 
-#include <fe/worklist.h>
-
 #include <mim/driver.h>
 #include <mim/nest.h>
 #include <mim/phase.h>
+#include <mim/use.h>
 #include <mim/world.h>
 
 #include "mim/plug/mach/target.h"
@@ -26,35 +25,26 @@ void hook(Flags2Phases& phases) {
 class Funs {
 public:
     explicit Funs(World& world) {
-        auto escapes  = LamSet(); // occur other than as a callee
+        auto uses     = UseMap(world);
         auto forwards = LamSet(); // pass their return continuation on or are passed one
-        auto queue    = fe::BFSWorklist<DefSet>();
-        queue.push(world.externals().muts());
-        while (!queue.empty()) {
-            auto def = queue.pop();
-            auto app = def->isa<App>();
-            for (size_t i = 0, e = def->num_ops(); i != e; ++i) {
-                auto op = def->op(i);
-                if (!op || op->local_muts().empty()) continue; // names no Lam
-                queue.push(op);
-                if (auto lam = op->isa_mut<Lam>(); lam && !(app && i == 0)) escapes.emplace(lam);
-            }
-            if (auto callee = app ? Lam::isa_mut_returning(app->callee()) : nullptr) {
-                auto n = app->num_args();
-                auto k = app->arg(n, n - 1);
-                if (Lam::isa_mut_basicblock(k)) continue;
-                forwards.emplace(callee);
-                if (auto var = Var::isa_tproj(k).first)
-                    if (auto caller = var->binder()->isa_mut<Lam>()) forwards.emplace(caller);
-            }
-        }
+        for (auto def : uses.defs())
+            if (auto callee = Lam::isa_mut_returning(def))
+                for (auto use : uses[callee])
+                    if (auto app = use.isa_call()) {
+                        auto n = app->num_args();
+                        auto k = app->arg(n, n - 1);
+                        if (Lam::isa_mut_basicblock(k)) continue;
+                        forwards.emplace(callee);
+                        if (auto var = Var::isa_tproj(k).first)
+                            if (auto caller = var->binder()->isa_mut<Lam>()) forwards.emplace(caller);
+                    }
 
         auto nest = Nest(world, Nest::Place::Early);
         for (const auto& scc : nest.root()->rev_topo())
             for (auto node : *scc)
                 if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set()) {
                     funs_.emplace_back(lam);
-                    if (!lam->is_rewritable() || node->is_recursive() || escapes.contains(lam)) continue;
+                    if (!lam->is_rewritable() || node->is_recursive() || !uses.is_known(lam)) continue;
                     known_.emplace(lam);
                     if (lam->ret_pi() && !forwards.contains(lam)) own_results_.emplace(lam);
                 }

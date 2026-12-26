@@ -75,17 +75,6 @@ bool contains_gpu_init(const Def* def, DefSet& seen) {
     return false;
 }
 
-void count_uses(const Def* def, DefMap<u64>& uses, DefSet& seen) {
-    if (auto [_, ins] = seen.emplace(def); !ins) return;
-    for (auto d : def->deps()) {
-        ++uses[d];
-        count_uses(d, uses, seen);
-    }
-    // A group `(h, h)` normalizes to `‹2; h›` with a single edge to `h`
-    if (auto pack = def->isa<Pack>())
-        if (auto n = Lit::isa<u64>(pack->arity()); n && *n > 1) uses[pack->body()] += *n - 1;
-}
-
 /// Whether this phase lowers @p app; all of these take `[mem, dst, …]` and return `[mem, Buf]`.
 bool lowerable(const App* app) {
     return Axm::isa<btensor::map_reduce_post>(app) || Axm::isa<btensor::concat>(app) || Axm::isa<btensor::pad>(app);
@@ -664,10 +653,7 @@ void LowerMapReduce::start() {
         return;
     }
 
-    DefSet counted;
-    for (auto def : old_world().externals().muts())
-        count_uses(def, uses_, counted);
-
+    uses_ = UseMap(old_world());
     Super::start();
 }
 
@@ -677,7 +663,7 @@ const Def* LowerMapReduce::rewrite_imm_App(const App* app) {
 }
 
 const App* LowerMapReduce::chainable(const Def* def, const Chain& chain) {
-    if (!uses_.contains(def)) return nullptr;
+    if (!uses_.num_uses(def)) return nullptr;
     if (auto ex = def->isa<Extract>())
         if (auto app = ex->tuple()->isa<App>(); app && lowerable(app)) {
             // Lowered on its own or read outside the chain: keeps its host result.
@@ -693,7 +679,7 @@ void LowerMapReduce::plan_inputs(Call& call, bool post, const Def* group, Chain&
     auto& ins = post ? call.posts : call.ins;
     auto n    = ins.size();
     // A group tuple shared between two calls would chain the same producer into both.
-    auto shared = n > 1 && uses_[group] != 1;
+    auto shared = n > 1 && uses_.num_reads(group) != 1;
     for (size_t i = 0; i != n; ++i) {
         auto old      = group->proj(n, i);
         auto producer = shared ? nullptr : chainable(old, chain);
@@ -944,7 +930,7 @@ const Def* LowerMapReduce::lower_map_reduce_post(const App* app) {
         count(count, *call);
         auto stable = true;
         for (auto& c : chain.calls)
-            if (&c != call && c.reads != uses_[c.result]) chain.excluded.emplace(c.app), stable = false;
+            if (&c != call && c.reads != uses_.num_reads(c.result)) chain.excluded.emplace(c.app), stable = false;
         if (stable) break;
     }
 
