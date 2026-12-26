@@ -95,14 +95,30 @@ private:
     /// The linker only knows the address of a function from elsewhere through the global offset table.
     void code_addr(size_t dst, Lam* lam) final {
         auto s = symbol(lam);
+        if (lam->is_set()) return label_addr(dst, s);
         if (Target::is_elf()) {
-            line("adrp x{}, {}{}", dst, lam->is_set() ? "" : ":got:", s);
-            if (lam->is_set()) return line("add x{}, x{}, :lo12:{}", dst, dst, s);
+            line("adrp x{}, :got:{}", dst, s);
             return line("ldr x{}, [x{}, :got_lo12:{}]", dst, dst, s);
         }
-        line("adrp x{}, {}@{}", dst, s, lam->is_set() ? "PAGE" : "GOTPAGE");
-        if (lam->is_set()) return line("add x{}, x{}, {}@PAGEOFF", dst, dst, s);
+        line("adrp x{}, {}@GOTPAGE", dst, s);
         line("ldr x{}, [x{}, {}@GOTPAGEOFF]", dst, dst, s);
+    }
+    void label_addr(size_t dst, std::string_view label) final {
+        if (Target::is_elf()) {
+            line("adrp x{}, {}", dst, label);
+            return line("add x{}, x{}, :lo12:{}", dst, dst, label);
+        }
+        line("adrp x{}, {}@PAGE", dst, label);
+        line("add x{}, x{}, {}@PAGEOFF", dst, dst, label);
+    }
+    void restore_sp(size_t r, FrameLoc loc) final {
+        if (auto o = off(loc); o < 4096) {
+            line("sub sp, x{}, #{}", r, o);
+        } else {
+            mov_int(Scratch, o);
+            line("sub sp, x{}, x{}", r, Scratch);
+        }
+        if (calls()) line("add x29, sp, #{}", frame_size());
     }
     /// The offset of @p loc above `sp`; above the frame and the frame record are the `In` slots (AAPCS64, not
     /// Apple's).

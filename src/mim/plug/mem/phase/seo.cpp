@@ -773,6 +773,8 @@ const SEO::Sig& SEO::sig_of(Lam* old_lam) {
                           [&](size_t i, core::Mode mode) { return analysis_.is_iv(old_lam->tvar(i), mode); }))
                 sig.muls.emplace_back(mul);
     sig.sieve.cat(sig.muls.size(), [](size_t) { return true; });
+    if (Pi::isa_returning(old_lam->type()))
+        if (auto i = sig.sieve[old_lam->num_tvars() - 1]; i != Sieve::Gone) sig.ret = i;
 
     // A new signature is needed iff some var is dropped/propagated/merged or some phi/mul has to be threaded in -
     // except for an unknown lam, which is used as a value somewhere and hence must keep its signature as is.
@@ -865,7 +867,7 @@ const Def* SEO::var_of(Lam* old_lam) {
 
     for (size_t i = 0; i != n; ++i)
         if (auto j = sig.sieve[i]; j != Sieve::Gone)
-            elems[i] = new_lam->var(sig.sieve.num_new(), j);
+            elems[i] = new_lam->var(sig.sieve.num_new(), sig.pos(j));
         else if (auto abstr = lattice(old_lam->tvar(i)); sloxy_path(abstr).first)
             elems[i] = new_world().bot(rewrite(old_lam->tdom(i))); // a promoted slot carries no value
         else
@@ -896,7 +898,7 @@ Lam* SEO::build_lam(Lam* old_lam) {
     for (auto mul : sig.muls)
         new_doms.emplace_back(rewrite(mul.x->type()));
 
-    auto new_lam = new_world().mut_lam(new_doms, rewrite(old_lam->codom()))->set(old_lam->dbg_key());
+    auto new_lam = new_world().mut_lam(sig.order(new_doms), rewrite(old_lam->codom()))->set(old_lam->dbg_key());
     lam_old2new_.insert(old_lam, new_lam);
 
     // Map all *kept* vars/phis before rewriting any propagated value below: that rewrite may recursively
@@ -904,7 +906,7 @@ Lam* SEO::build_lam(Lam* old_lam) {
     for (size_t i = 0; i != n; ++i)
         if (auto j = sig.sieve[i]; j != Sieve::Gone) {
             auto old_var = old_lam->tvar(i);
-            auto v       = new_lam->var(sig.sieve.num_new(), j)->set(old_var->dbg_key());
+            auto v       = new_lam->var(sig.sieve.num_new(), sig.pos(j))->set(old_var->dbg_key());
             map(old_var, v);
             if (auto bundle = isa_bundle(lattice(old_var), old_lam)) map(bundle, v); // GVN bundle
         }
@@ -912,7 +914,7 @@ Lam* SEO::build_lam(Lam* old_lam) {
     for (size_t i = 0, e = sig.phis.size(); i != e; ++i)
         if (auto j = sig.sieve.cat(i); j != Sieve::Gone) {
             const auto& p = sig.phis[i];
-            auto v        = new_lam->var(sig.sieve.num_new(), j);
+            auto v        = new_lam->var(sig.sieve.num_new(), sig.pos(j));
             profile_count("phis.materialized");
             log().d("map phi {} → {}", p.phi, v);
             map(p.phi, v);
@@ -968,7 +970,7 @@ DefVec SEO::build_args(const App* old_app, Lam* old_lam, Defs old_targs) {
         }
     }
 
-    return new_args;
+    return sig.order(std::move(new_args));
 }
 
 const Def* SEO::reduced(const Def* x, const Def* c) {
@@ -984,7 +986,7 @@ const Def* SEO::reduced(const Def* x, const Def* c) {
 
 const Def* SEO::mul_var(Lam* old_lam, size_t k) {
     const auto& sig = sig_of(old_lam);
-    return build_lam(old_lam)->var(sig.sieve.num_new(), sig.sieve.cat(sig.phis.size() + k));
+    return build_lam(old_lam)->var(sig.sieve.num_new(), sig.pos(sig.sieve.cat(sig.phis.size() + k)));
 }
 
 std::optional<SEO::Step> SEO::delta(Lam* lam, const Def* x, const Steps& steps) {

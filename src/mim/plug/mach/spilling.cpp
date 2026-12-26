@@ -105,7 +105,9 @@ private:
     /// The CFG::Block::target of @p b, which has one.
     size_t target(size_t b) const { return cfg(b).target->index; }
     /// Do the parameters of @p b come from outside, so that none can become a memory φ?
-    bool fixed(size_t b) const { return b == 0 || std::ranges::contains(cfg(b).preds, &cfg(b), &CFG::Block::cont); }
+    bool fixed(size_t b) const {
+        return b == 0 || cfg(b).landing || std::ranges::contains(cfg(b).preds, &cfg(b), &CFG::Block::cont);
+    }
     /// The arguments of the jump at the end of @p b to its rebuilt target.
     DefVec args(size_t b);
 

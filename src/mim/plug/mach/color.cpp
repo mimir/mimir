@@ -262,6 +262,7 @@ void Colorer::copies() {
     for (const auto& block : live_.cfg().blocks()) {
         auto arg  = block.term()->arg();
         auto freq = frequency(block);
+        if (block.landing) prefer(arg_locs(target_, block.lam->var(), nullptr), 1);
         if (block.end == CFG::Return) {
             // Emitter rejects a return beyond the C ABI's registers, which this version cannot tell.
             if (!own_results_) prefer(ret_locs(target_, arg, nullptr), freq);

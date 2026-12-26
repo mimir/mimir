@@ -39,6 +39,11 @@ Liveness::Liveness(const Target& target, Lam* fun, bool solve)
                 for (auto v : (*this)[s].live_in)
                     if (!block.live_out.contains(v))
                         s->lam->blame("{} backend: `{}` is not closed over `{}`", target_->name(), s->lam, v).bail();
+            if (block.cfg->landing && !block.live_in.empty())
+                block.lam
+                    ->blame("{} backend: `{}` lands without `{}`", target_->name(), block.lam,
+                            sorted(block.live_in).front())
+                    .bail();
             for (auto p : block.params)
                 if (auto ex = p->isa<Extract>(); ex && ex->tuple() != block.lam->var() && is_read(p))
                     block.lam
@@ -120,8 +125,9 @@ void Liveness::values(size_t b) {
 
 bool Liveness::flow(Block& block) {
     block.live_out.clear();
-    for (auto s : block.cfg->succs)
-        block.live_out.insert((*this)[s].live_in.begin(), (*this)[s].live_in.end());
+    for (const auto& bs : {std::cref(block.cfg->succs), std::cref(block.cfg->lands)})
+        for (auto s : bs.get())
+            block.live_out.insert((*this)[s].live_in.begin(), (*this)[s].live_in.end());
     auto live = block.backwards([](const Def*) { return true; }, [](size_t, const DefSet&) {});
     for (auto x : block.params)
         live.erase(x);

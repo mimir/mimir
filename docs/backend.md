@@ -95,6 +95,7 @@ The backend phases run at the end of the default pipeline, after the usual optim
 | `mem.add_mem`           | rewrite   | Gives every continuation a `mem.M`, so every block can carry the schedule.                                                                                                                                                                            |
 | `core.legalize_dyn_idx` | rewrite   | Turns each `Idx n` with a dynamic `n` into `I64`.                                                                                                                                                                                                     |
 | `mach.legalize`         | rewrite   | Turns every `Nat` value and every pointer into `I64`, every `mem.lea` into a `core.wrap.add` of its byte offset, `mem.load`/`store` into `mach.load`/`store`, and every literal-sized `mem.mslot` into `mach.slot`, so isel only sees register types. |
+| `mach.lift`             | rewrite   | Closes each called function over the values of enclosing functions, which become parameters.                                                                                                                                                          |
 | `<backend>.isel`        | `RWPhase` | Covers `core`/`mach`/`math` operations with machine instructions by PBQP.                                                                                                                                                                             |
 | `mach.schedule`         | rewrite   | Places every instruction and threads it onto its block's `mem.M` chain.                                                                                                                                                                               |
 | `mach.close`            | rewrite   | Closes every join over the values it uses, so liveness is local to a tree of nested blocks.                                                                                                                                                           |
@@ -397,7 +398,13 @@ The backend phases work per _function_: a closed `Cn` with a body, with or witho
 - A function that is a value is the address of its code, an `I64` like a pointer: `mach.code f` takes the address of `f`, and `mach.view (Cn T) p` as a callee goes to the address `p`.
   As nothing knows who calls such a function, it has the C ABI, so function pointers work between C and Mim in both directions.
   It must be closed; the plugin `clos` converts one that is not into a closure.
-- A function that is neither external nor recursive and is only ever called or jumped to is _known_: it has no ABI but a convention of its own (`mach::Conv`).
+- A continuation that never returns is, as a value, the address of a record that starts with the address of its code.
+  A jump to it loads the code and passes the address of the record as the first argument, so C takes it as a `void (**k)(void*, T…)` and jumps to it by `(*k)(k, x…)`.
+  It need not be closed: `mach.cont` puts the record and the values that the continuation uses into the frame of its function, and the continuation restores the stack pointer from the address of the record.
+  So an exception or an early exit out of a recursion is a load and a jump, however many frames it leaves; only the function with the handler has to save all callee-saved registers.
+  Such a value must not outlive the frame, which nothing checks.
+- `mach.lift` passes what a function uses of an enclosing one as additional parameters, so every function is closed.
+- A function that is neither external nor recursive, is only ever called or jumped to, and contains no continuation that is a value is _known_: it has no ABI but a convention of its own (`mach::Conv`).
   Its parameters arrive where it computes on them, in caller-saved registers, and a call of it clobbers only the registers it actually writes (interprocedural register allocation).
   Its callers, handled after it, pass its arguments in those registers and keep values across a call of it in any register outside its clobber set.
   The emitter reads the parameter registers back from the callee's `mach.in`s, so nothing but the IR crosses from register allocation to emission.
@@ -542,7 +549,7 @@ The condition flags (`EFLAGS` on x86, `NZCV` on AArch64) are a value like any ot
 | Conditions      | `cmp`/`test` + `setcc`/`jcc`/`cmovcc`                         | `cmp`/`fcmp` + `cset`/`b.cc`/`csel`/`fcsel`                                          |
 
 Both support integers up to 64 bits and `f32`/`f64` floats.
-Vectors, aggregates, `math.is_finite`, more than six (x86) or eight (AArch64) call arguments, and indirect calls are not supported yet; see the _Known gaps_ in each backend's `AGENTS.md`.
+For what is not supported yet, see the _Known gaps_ in each backend's `AGENTS.md`.
 
 ## Testing and Debugging {#backend_testing}
 

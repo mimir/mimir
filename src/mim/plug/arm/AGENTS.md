@@ -110,6 +110,7 @@ Done:
   A 128-bit value moves by `mov v.16b`, and spills to two frame slots aligned to 16 bytes as a `q` register: `str q`, or through `x17` beyond its offset range.
   It prints every instruction of an axiom from the catalog template of the opcode that `opcodes` names, through the alias of the highest priority whose fixed operands match (`mach::print`: `mul` is `madd` with `wzr`, `cset` `csinc` under the negated condition), as LLVM's printer does; `lsl #n` and `ubfx` of a width other than 8 or 16 bits stay `ubfm`, which LLVM prints by custom code.
   A call or jump to an address is `blr` or `br`, with `x9` as `addr_reg`; `mach.code` is `adrp` and `add`, or `adrp` and a load from the GOT for a bodyless function, whose Mach-O spelling (`@PAGE`, `@GOTPAGE`) only assembles so far.
+  A landing block computes `sp` and `x29` from the address of its record (`Emitter::restore_sp`).
   Most instructions go through `mach::Emitter::print_insn`; a literal in a register operand goes into `x17`, a second one into `x16` (`lit_reg`).
   This was byte-identical in machine code over lit and extra at the default `k` and at `k = 4`; only its glue (moves, spills, the frame, branches, calls) stays hand-written.
   A float literal is an `fmov` immediate or goes through a general-purpose register; another float format than `f32`/`f64` is an error.
@@ -134,7 +135,7 @@ Known gaps and bugs, as of 2026-12-19:
 - Of `math`, only `arith` without `rem`, `abs`, `rt.sq`, `extrema`, `cmp`, and `conv` have rules; `arith.rem`, `round`, `exp`, `tri`, `pow`, and the rest are isel errors.
 - `i1` has no conversion to or from a float.
 - No lit test reaches `ldur`/`stur`, since Mim lays out fields aligned; `arm.disp` admits them and `lit/arm/disp.mim` checks the guard.
-- A frame larger than 4095 bytes materializes a `mach.slot` offset in `x17`, but saved registers, spill slots, and loads/stores still assume an encodable offset.
+- A frame larger than 4095 bytes materializes a `mach.slot` offset in `x17`, but the prologue and epilogue, saved registers, spill slots, loads/stores, and the `x29` of a landing block still assume an encodable offset.
 - Incoming stack arguments are read as 8-byte slots above the frame and the frame record (`Emitter::load_slot`), as AAPCS64 lays them out, and a call stores its outgoing ones in such slots at the bottom of the frame (`mach.put`, `store_slot`); `lit/mach/emit_call_stack_args.mim` covers both under QEMU, also at `k = 8`, only integer ones incoming; `lit/mach/emit_vec_stack_args.mim` covers `q` registers both ways, and a `ldr`/`str` of one reaches an offset it cannot encode through `qmem`.
   A tail jump copies its outgoing ones into its incoming slots through `x16` (`lit/mach/emit_tail_stack_args.mim`).
   Results beyond `x0`–`x7` and `d0`–`d7` take the stack slots before the arguments, stored by `str` into the incoming ones and loaded by `ldr` from the outgoing ones (`lit/mach/emit_stack_results.mim`, under QEMU).

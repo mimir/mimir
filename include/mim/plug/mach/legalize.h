@@ -60,8 +60,11 @@ private:
         auto res = pi->codom()->isa<Pi>();
         return res && !res->isa_mut() ? fun_type(res, res) : rewrite(pi->codom());
     }
-    /// The address of the rewritten function @p f; a choice between functions chooses between their addresses.
+    /// The `mach.code` of the rewritten function @p f, or its `mach.cont` if it does not return; a choice between
+    /// functions chooses between their addresses.
     const Def* address(const Def* f);
+    /// Bails unless the first parameter of the continuation @p at of type @p pi is its memory.
+    void check_mem(const Pi* pi, const Def* at) const;
     /// The call or jump @p app of a function that is a value.
     const Def* indirect(const App* app, const Def* addr, const Def* arg);
     /// Are the rewritten @p args no type-level `Nat`s, such as a size bound by a Pi?
@@ -144,7 +147,7 @@ private:
     std::optional<UseMap> uses_;
     /// The rewritten argument of the first jump to each Lam that is not rewritten yet.
     DefMap<const Def*> first_arg_;
-    DefMap<const Def*> addrs_; ///< A function ↦ the wrapper whose address stands for that of the function.
+    DefMap<const Def*> addrs_; ///< A function ↦ its address(), which is that of a wrapper.
 };
 
 } // namespace mim::plug::mach

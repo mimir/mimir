@@ -10,6 +10,7 @@
 #include <mim/plug/vec/vec.h>
 
 #include "mim/plug/mach/aggregate.h"
+#include "mim/plug/mach/cont.h"
 #include "mim/plug/mach/mach.h"
 
 namespace mim::plug::mach {
@@ -181,7 +182,6 @@ const Def* Legalize::coerce_leaf(const Def* type, const Def* val) {
     auto& w = new_world();
     if (auto l = Lit::isa<u64>(val); l && type == w.type_i64() && val->type()->isa<Nat>()) return w.lit_i64(*l);
     if (type == w.type_i64() && Pi::isa_cn(val->type())) return address(val);
-    if (auto pi = Pi::isa_cn(type); pi && val->type() == w.type_i64()) return w.call<view>(pi, val);
     auto from = pchunks(val->type());
     if (auto to = pchunks(type)) {
         if (from) return pred(type, bools(val), val);
@@ -756,21 +756,26 @@ const Def* Legalize::address(const Def* f) {
         return w.extract(w.tuple(DefVec(sw.num_targets(), [&](size_t i) { return address(sw.target(i)); })),
                          sw.index());
     // `compile.eta_conv` wrapped each occurrence of `g`, but one wrapper has the address for all of them.
-    if (auto g = Lam::eta_reduce(f)) f = addrs_.emplace(g, f).first->second;
-    return w.call<code>(f);
+    auto g = Lam::eta_reduce(f);
+    if (auto res = fe::lookup(addrs_, g ? g : f)) return res;
+
+    if (Pi::isa_returning(f->type())) return addrs_[g ? g : f] = w.call<code>(f);
+    check_mem(f->type()->as<Pi>(), f);
+    return addrs_[g ? g : f] = cont_to(f);
+}
+
+void Legalize::check_mem(const Pi* pi, const Def* at) const {
+    if (first_value(pi->doms()) != 1)
+        at->blame("{} backend: the continuation `{}` is a value but does not take a `mem.M` first", target_.name(), at)
+            .bail();
 }
 
 const Def* Legalize::indirect(const App* app, const Def* addr, const Def* arg) {
-    auto& w   = new_world();
     auto type = fun_type(app->callee_type(), app);
-    // A callee that never returns takes `⊥` as its return continuation, so a jump will do.
-    // It must not take any results, as those may need a hidden pointer that comes before the arguments.
-    if (auto n = app->num_args();
-        type->ret_pi() && app->arg(n, n - 1)->isa<Bot>() && Axm::isa<core::M>(type->ret_dom())) {
-        type = w.cn(DefVec(n - 1, [&](size_t i) { return type->dom(n, i); }));
-        arg  = w.tuple(DefVec(n - 1, [&](size_t i) { return arg->proj(n, i); }));
-    }
-    return w.app(w.call<view>(type, addr), coerce(type->dom(), arg));
+    arg       = coerce(type->dom(), arg);
+    if (Pi::isa_returning(type)) return new_world().app(new_world().call<view>(type, addr), arg);
+    check_mem(type, app);
+    return throw_to(addr, arg->projs(type->num_doms()));
 }
 
 const Def* Legalize::rewrite_imm_Pack(const Pack* pack) {
@@ -1256,6 +1261,21 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
             }
             return w.type_int(bits);
         }
+
+    // A continuation that is a value takes the results of a call by way of a block that jumps to it.
+    if (Pi::isa_returning(app->callee_type())) {
+        auto args = app->args(app->num_args());
+        if (auto& k = args.back(); !k->isa<Lam>() && rewrite(k)->type() == w.type_i64()) {
+            auto& w  = old_world();
+            auto pi  = k->type()->as<Pi>();
+            auto lam = w.mut_lam(pi)->set(k->dbg());
+            // Control never gets to `⊥`, so the results need no registers.
+            auto jump = k->isa<Bot>() ? core::with_mem(w.app<false>(k, w.bot(pi->dom()))->as<App>(), core::mem_var(lam))
+                                      : w.app<false>(k, lam->var());
+            k         = lam->set(false, jump);
+            return rewrite(w.app<false>(app->callee(), args));
+        }
+    }
 
     if (Pi::isa_cn(app->callee_type()) && !app->callee()->isa<Lam>()) {
         auto arg = rewrite(app->arg());

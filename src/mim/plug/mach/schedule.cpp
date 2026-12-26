@@ -12,6 +12,11 @@ void Schedule::place(Lam* curr, const Def* def) {
                 .n("the plugin `clos` converts such a function into a closure")
                 .bail();
     }
+    if (auto k = isa_landing(def)) {
+        auto lam = scheduler_->nest()[k]->inest()->mut()->as<Lam>();
+        if (placed_.emplace(def).second) insns_[lam].emplace_back(def);
+        return;
+    }
     if (auto fl = Target::isa_flagged(def))
         if (auto plain = fuse(curr, fl)) {
             fused_[plain] = fl;
@@ -252,7 +257,7 @@ std::array<const Def*, 2> Schedule::rewrite_filter_body(Lam* old_lam, Lam* new_l
 const Def* Schedule::rewrite_cont(const Def* def) {
     auto new_def = rewrite(def);
     auto lam     = def->isa_mut<Lam>();
-    if (lam ? lam->is_set() : !Target::is_view(def)) return new_def;
+    if (!lam || lam->is_set()) return new_def;
     auto& w  = new_world();
     auto eta = w.mut_lam(new_def->type()->as<Pi>())->set(def->dbg());
     return eta->set(false, w.app<false>(new_def, eta->var()));
@@ -283,6 +288,7 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
     auto m     = new_lam->var(n, i)->set(old_lam->var(n, i)->dbg_key());
     auto order = std::move(insns_[old_lam]);
     auto mems  = std::move(mems_[old_lam]);
+    auto lands = fe::Vector<std::pair<Lam*, Lam*>>();
 
     // The flags of the branch go after the instructions hoisted into lam, so the CPU fuses them with the branch.
     if (auto cond = target_.isa_cond(old_lam->body()->as<App>()->callee())) {
@@ -299,7 +305,13 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
 
     for (auto old_def : order) {
         auto app = old_def->as<App>();
-        if (Axm::isa<mach::sched>(app)) {
+        if (auto old_k = isa_landing(app)) {
+            auto k   = land(old_k);
+            auto res = w.call<mach::sched>(w.app(w.app(w.annex<cont>(), w.lit_nat_0()), k->type()), m, k);
+            m        = res->proj(2, 0);
+            map(old_def, res->proj(2, 1));
+            lands.emplace_back(old_k, k);
+        } else if (Axm::isa<mach::sched>(app)) {
             auto f       = rewrite(Target::sched_insn(app));
             auto flagged = Target::is_flagged(app);
             auto wrap    = flagged || clobbers(app, Target::sched_res(app));
@@ -334,11 +346,26 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
         }
     }
 
+    // Their bodies may mention each other's addresses and whatever the chain computes.
+    for (auto [old_k, k] : lands)
+        rewrite_stub(old_k, k);
     for (auto old_mem : mems)
         map(old_mem, m);
     // The whole Var may be passed on, so it must carry the end of the chain as well.
     if (n > 1)
         map(old_lam->var(), w.tuple(DefVec(n, [&](size_t j) { return j == i ? m : rewrite(old_lam->var(n, j)); })));
+}
+
+Lam* Schedule::land(Lam* old_k) {
+    auto& w   = new_world();
+    auto n    = old_k->num_vars();
+    auto env  = first_value(old_k->doms());
+    auto doms = rewrite(old_k->type())->as<Pi>()->doms(n);
+    doms[env] = w.annex<Env>();
+    auto k    = w.mut_con(doms)->set(old_k->dbg_key());
+    map(old_k, k);
+    map(old_k->var(n, env), w.call<view>(w.type_i64(), k->var(n, env)));
+    return k;
 }
 
 const Def* Schedule::args(const App* app) {

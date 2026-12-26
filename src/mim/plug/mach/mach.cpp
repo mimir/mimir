@@ -9,6 +9,7 @@
 #include "mim/plug/mach/isel.h"
 #include "mim/plug/mach/legalize.h"
 #include "mim/plug/mach/libcall.h"
+#include "mim/plug/mach/lift.h"
 #include "mim/plug/mach/peephole.h"
 #include "mim/plug/mach/regalloc.h"
 #include "mim/plug/mach/rescale.h"
@@ -23,6 +24,7 @@ static void reg_phases(Flags2Phases& phases) {
     hook<libcall, LibCall>(phases);
     hook<abi, Abi>(phases);
     hook<rescale, Rescale>(phases);
+    hook<lift, Lift>(phases);
     Phase::hook<short_circuit, ShortCircuit>(phases);
     hook<schedule, Schedule>(phases);
     hook<plug::mach::close, Close>(phases);

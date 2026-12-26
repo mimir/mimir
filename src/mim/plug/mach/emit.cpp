@@ -32,6 +32,9 @@ DefMap<size_t> collect(const Liveness& live) {
     return regs;
 }
 
+/// The `w` of the instruction `cont w k`.
+const Def* cont_word(const App* insn) { return Target::sched_insn(insn)->as<App>()->decurry()->arg(); }
+
 bool is_spill(const App* app) { return Target::isa_sched<mach::spill>(app); }
 
 /// Does anything but the address operand of a load or store, such as a call, read the address @p p of a `slot`?
@@ -84,11 +87,20 @@ void Emitter::lay_out(const Liveness& live) {
         members.erase(b);
     };
 
+    auto env  = std::pair(size_t(0), size_t(1)); // the size and alignment of the environments
+    auto word = [&](const Def* w, size_t n) {
+        env = {std::max(env.first, size_t(nat(w)) + n), std::max(env.second, std::has_single_bit(n) ? n : 1)};
+    };
     for (const auto& block : live.blocks()) {
         for (auto x : block.params)
             if (keep(x)) find(x);
         for (auto insn : block.insns) {
             if (Axm::isa<slot>(insn)) order.emplace_back(insn);
+            if (auto put = Axm::isa<put_env>(insn))
+                word(put->decurry()->arg(), mach::num_slots(put->arg(2, 1)->type()));
+            else if (Target::isa_sched<cont>(insn))
+                if (auto k = insn->arg()->as_mut<Lam>(); Target::is_landing(k))
+                    word(cont_word(insn), 1), lands_[k] = size_t(nat(cont_word(insn)));
             for (auto d : live.defs(insn))
                 if (keep(d)) find(d);
         }
@@ -128,6 +140,7 @@ void Emitter::lay_out(const Liveness& live) {
             for (auto x : *ms)
                 slots_[x] = first, placed[live.index(x)] = {first, mach::num_slots(x->type())};
         }
+    if (env.first != 0) env_ = place(used, env.first, env.second);
 }
 
 Emitter::SlotMoves Emitter::sequence(SlotMoves moves) {
@@ -242,7 +255,8 @@ void Emitter::fold_spills(const Liveness& live) {
     for (const auto& b : live.blocks() | std::views::drop(1)) {
         // A block that a branch or a call reaches takes its parameters without a copy at the jump.
         const auto& preds = b.cfg->preds;
-        if (std::ranges::any_of(preds, [&](const CFG::Block* p) { return p->target != b.cfg; })) continue;
+        if (b.cfg->landing || std::ranges::any_of(preds, [&](const CFG::Block* p) { return p->target != b.cfg; }))
+            continue;
         auto lam = b.lam;
         auto n   = lam->num_vars();
         for (size_t i = 0; i != n; ++i) {
@@ -388,12 +402,20 @@ void Emitter::tail(const CFG::Block* b) {
     }
 }
 
+void Emitter::land(const CFG::Block* b) {
+    auto locs = arg_locs(target_, b->lam->var(), nullptr);
+    auto env  = std::ranges::find_if(locs, [](const auto& x) { return Axm::isa<Env>(x.first->type()) != nullptr; });
+    restore_sp(*env->second.reg, {FrameLoc::Slot, env_ + fe::assert_lookup(lands_, b->lam)});
+    parallel(receive(locs), b);
+}
+
 void Emitter::insn(const App* app) {
     if (folded_spills_.contains(app)) return;
     auto load  = [&](const Def* res, FrameLoc loc) { load_slot({def_reg(res), target_.cls(res)}, res->type(), loc); };
     auto store = [&](const Def* x, FrameLoc loc) { store_slot(source(x), x->type(), loc); };
     auto nat   = [](const Def* i) { return Lit::as<size_t>(i); };
     auto in    = [&](const Def* i) { return FrameLoc{FrameLoc::In, num_res_ + *locs_[nat(i)].second.stack}; };
+    auto env   = [&](const Def* w) { return FrameLoc{FrameLoc::Slot, env_ + Lit::as<size_t>(w)}; };
 
     if (Axm::isa<sched>(app)) {
         auto f = Target::sched_insn(app), x = app->arg(), res = app->proj(2, 1);
@@ -401,6 +423,15 @@ void Emitter::insn(const App* app) {
         if (Axm::isa<mach::reload, 1>(f)) return load(res, {FrameLoc::Slot, spill_slot(x)});
         if (Axm::isa<mach::arg, 1>(f)) return load(res, in(x));
         if (Axm::isa<mach::code, 1>(f)) return code_addr(def_reg(res), x->as_mut<Lam>());
+        if (Axm::isa<mach::cont, 1>(f)) {
+            auto dst = Reg{def_reg(res), Target::Gpr};
+            auto k   = x->as_mut<Lam>();
+            if (!Target::is_landing(k)) return label_addr(dst.num, emit_.record(k));
+            auto loc = env(cont_word(app));
+            label_addr(dst.num, label(k));
+            store_slot({.reg = dst}, res->type(), loc);
+            return slot_addr(dst.num, loc);
+        }
     } else if (Axm::isa<slot>(app)) {
         return slot_addr(def_reg(app->proj(2, 1)), {FrameLoc::Slot, fe::assert_lookup(areas_, app)});
     } else if (Axm::isa<argp>(app)) {
@@ -411,6 +442,10 @@ void Emitter::insn(const App* app) {
         return store(app->arg(2, 1), {FrameLoc::Out, out_res_ + nat(app->decurry()->arg())});
     } else if (Axm::isa<put_res>(app)) {
         return store(app->arg(2, 1), {FrameLoc::In, nat(app->decurry()->arg())});
+    } else if (Axm::isa<put_env>(app)) {
+        return store(app->arg(2, 1), env(app->decurry()->arg()));
+    } else if (Axm::isa<get_env>(app)) {
+        return load(app->proj(2, 1), env(app->decurry()->arg()));
     }
 
     step(app);
@@ -462,9 +497,12 @@ void Emitter::run() {
         clobberable_[target_.cls(def)].set(r);
         widest_vec_ = std::max(widest_vec_, target_.value_bits(def));
     }
+    // Whoever jumps to a landing block has not restored what the calls in between saved.
+    auto lands = live.cfg().has_landing();
     for (size_t c = 0; c != Target::Num_Classes; ++c)
         for (auto r : target_.allocatable(Target::Class(c)))
             if (!target_.caller_saved(Target::Class(c), r)) {
+                if (lands) clobberable_[c].set(r);
                 if (clobberable_[c].test(r)) saved_[c].emplace_back(r);
             } else if (!known) {
                 // A caller of a known() function keeps values in the caller-saved registers that it does not use.
@@ -478,8 +516,9 @@ void Emitter::run() {
             stack_args_.emplace_back(Reg{*r, target_.cls(x)}, x->type(), num_res_ + *loc.stack);
 
     auto num_in  = num_res_ + num_stack(locs_ | std::views::values);
-    auto escaped = std::ranges::any_of(areas_ | std::views::keys,
-                                       [&](const Def* area) { return escapes(live, area->proj(2, 1)); });
+    auto escaped = lands || std::ranges::any_of(areas_ | std::views::keys, [&](const Def* area) {
+                       return escapes(live, area->proj(2, 1));
+                   });
     for (const auto& b : live.cfg().blocks()) {
         auto tail = b.end == CFG::Tail;
         if (!tail && b.end != CFG::Call) continue;
@@ -497,7 +536,8 @@ void Emitter::run() {
     for (const auto& b : live.blocks()) {
         if (b.cfg->end != CFG::Jump) continue;
         auto [reg_moves, slot_moves, stores] = this->moves(b.cfg);
-        if (b.lam != fun_ && std::ranges::all_of(b.insns, [this](auto app) { return folded_spills_.contains(app); })
+        if (b.lam != fun_ && !b.cfg->landing
+            && std::ranges::all_of(b.insns, [this](auto app) { return folded_spills_.contains(app); })
             && reg_moves.empty() && slot_moves.empty() && stores.empty())
             skip.set(b.cfg->index);
         auto copies = sequence(std::move(slot_moves));
@@ -525,6 +565,7 @@ void Emitter::run() {
             if (b->loop_depth() > order[i - 1]->loop_depth()) line(".p2align 4");
             label_here(label(b->lam));
         }
+        if (b->landing) land(b);
         block(b);
     }
 

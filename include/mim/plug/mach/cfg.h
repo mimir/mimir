@@ -26,8 +26,8 @@ void for_each_cont(const App* term, auto f) {
 
 /// The control flow of one function and the only place in the native backends that derives any.
 /// A phase asks a Block what its jump does, where control goes and comes from, and which loops contain it.
-/// The blocks are the function itself, all open Lam%s that its jumps reach, and the closed ones among for_each_cont();
-/// any other closed Lam is a function of its own.
+/// The blocks are the function itself, all open Lam%s that its jumps reach, and the closed ones among for_each_cont()
+/// or that Target::is_landing(); any other closed Lam is a function of its own.
 class CFG {
 public:
     /// What the jump at the end of a Block does.
@@ -55,8 +55,11 @@ public:
         const Def* addr     = nullptr; ///< The `view` of the address that a Call or Tail goes to instead.
         const Block* target = nullptr;
         const Block* cont   = nullptr;
+        /// Is it a continuation that is a value, so that any call may end in a jump to it? Then it has no #preds.
+        bool landing = false;
         fe::Vector<const Block*> succs; ///< The blocks that its jump mentions, but never the entry.
         fe::Vector<const Block*> preds; ///< The blocks it is one of the #succs of, in the order of blocks().
+        fe::Vector<const Block*> lands; ///< The #landing blocks whose `mach.cont` is on its chain.
 
         const App* term() const { return lam->body()->as<App>(); }
         /// The parameters of its #target, each with the argument that it receives.
@@ -80,6 +83,7 @@ public:
     const auto& blocks() const { return blocks_; }
     const Block* entry() const { return &blocks_.front(); }
     Lam* fun() const { return entry()->lam; }
+    bool has_landing() const { return has_landing_; }
     /// The block @p lam or `nullptr`.
     const Block* block(Lam* lam) const {
         auto i = fe::lookup(lam2block_, lam);
@@ -87,13 +91,14 @@ public:
     }
 
 private:
-    void order(Lam* root, const LamSet& reach, const Block* parent);
-    void order(const Nest::Node*, const LamSet& reach, const Block* parent);
+    void order(const Target&, Lam* root, const LamSet& reach, const Block* parent);
+    void order(const Target&, const Nest::Node*, const LamSet& reach, const Block* parent);
     void link(const Target&, Block&);
 
     fe::Vector<std::unique_ptr<const Nest>> nests_; ///< Of the function and of each closed block.
     fe::Vector<Block> blocks_;                      ///< Never grows once blocks point to each other.
     LamMap<size_t> lam2block_;
+    bool has_landing_ = false;
 };
 
 } // namespace mim::plug::mach

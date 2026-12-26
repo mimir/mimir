@@ -151,6 +151,10 @@ protected:
     virtual size_t addr_reg() const = 0;
     /// Puts the address of the function @p lam into the general-purpose register @p dst.
     virtual void code_addr(size_t dst, Lam* lam) = 0;
+    /// Puts the address of @p label in this file into the general-purpose register @p dst.
+    virtual void label_addr(size_t dst, std::string_view label) = 0;
+    /// Computes the stack pointer of this function's frame from the address of @p loc in the register @p r.
+    virtual void restore_sp(size_t r, FrameLoc loc) = 0;
     /// The code between the function's label and its body; slots() and saved() are final by then.
     virtual void prologue(std::ostream& os) = 0;
     /// Tears down the frame that prologue() built.
@@ -272,8 +276,8 @@ protected:
 
     /// @name Frame
     /// The frame holds 8-byte slots upwards from an address aligned to slot_align(): spill slots, num_slots() of them
-    /// per value, the areas of `slot` instructions, a slot that breaks a cycle of copies, and the save_slot().
-    /// All of it is final before the body is emitted.
+    /// per value, the areas of `slot` instructions, the environments of the landing blocks, a slot that breaks a cycle
+    /// of copies, and the save_slot(). All of it is final before the body is emitted.
     ///@{
     /// The first slot of the spilled value @p def.
     size_t spill_slot(const Def* def) const {
@@ -360,6 +364,8 @@ private:
     }
     void call(const CFG::Block* b);
     void branch(const CFG::Block* b);
+    /// The entry of the landing block @p b, which only knows the address of its record and its arguments.
+    void land(const CFG::Block* b);
     void tail(const CFG::Block* b);
     void epilogue() {
         if (!emit_.known().contains(fun_)) to_abi(widest_vec(fun_->ret_dom()));
@@ -376,9 +382,11 @@ private:
     DefMap<size_t> regs_;
     DefMap<size_t> slots_;
     DefMap<size_t> areas_;  ///< The first slot of each `slot` instruction.
+    LamMap<size_t> lands_;  ///< The word of the environments that holds the record of each landing block.
     DefMap<size_t> folded_; ///< The slot of each parameter whose entry spill a jump stores instead.
     DefSet folded_spills_;  ///< The `mach.spill` instructions that folded_ replaces.
     size_t num_slots_  = 0;
+    size_t env_        = 0; ///< The first slot of the environments.
     size_t slot_align_ = 8;
     size_t save_slot_  = 0;
     size_t temp_       = 0; ///< The slot that breaks a cycle of copies.
@@ -391,7 +399,7 @@ private:
     std::array<fe::Bitset, Target::Num_Classes> clobberable_;
     fe::Vector<std::tuple<Reg, const Def*, size_t>> stack_args_;
     Locs locs_; ///< The arg_locs() of the function.
-    /// The blocks that call the function they jump to, which needs more stack arguments or may access a `slot`.
+    /// The blocks that call the function they jump to, which needs more stack arguments or may access the frame.
     fe::Bitset untail_;
     u64 widest_vec_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;

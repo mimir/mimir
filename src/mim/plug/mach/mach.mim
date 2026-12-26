@@ -54,6 +54,13 @@ axm Stk: [size: Nat, align: Nat] → *;
 ///
 axm Sret: *;
 ///
+/// ### Env
+///
+/// The address of its record that a continuation within a function takes as a value, see `cont`; it is an `I64` otherwise, which `view` converts from and to.
+/// Its type marks such a continuation as a block of the function whose frame holds the record, even if it is closed.
+///
+axm Env: *;
+///
 /// ## Registers
 ///
 /// ### in
@@ -81,11 +88,23 @@ axm view: {S: *} → [T: *] → S → T, normalize_view;
 ///
 /// ### code
 ///
-/// `code f` is the address of the code of the `Cn` `f`, which must be closed, and `view (Cn T) p` jumps to the address `p`.
+/// `code f` is the address of the code of the `Cn` `f`, which returns and must be closed, and `view (Cn T) p` calls or jumps to the address `p`.
 /// `mach.legalize` introduces both, so a function that is a value is an `I64` like a pointer.
 /// It is an instruction that rematerializes like any other closed one.
 ///
 axm code: {T: *} → T → I64, normalize_code;
+///
+/// ### cont
+///
+/// `cont w k` is the address of a record that stands for the continuation `k`, a `Cn` that does not return.
+/// The first word of the record is the address of the code of `k`, whose first parameter after the memory is the address of the record.
+/// So a jump to a continuation `p` loads the code from `p` and passes `p` along.
+/// The record of a closed `k` is a constant, and `w` is irrelevant.
+/// Any other `k` is a block of the function that contains the `cont`, which takes an `Env`: the record is in the frame of that function, from word `w` of its environments on, so `k` finds the stack pointer.
+/// Such a `k` must not be used after its function returned, and a second `cont w k` in the same activation overwrites the first.
+/// `mach.legalize` introduces it, `mach.schedule` the `Env`, and `mach.close` the `w`.
+///
+axm cont: [w: Nat] → {T: *} → T → I64;
 ///
 /// ### pbits
 ///
@@ -231,6 +250,14 @@ axm put_res: {T: *} → Nat → [mem.M 0, T] → mem.M 0;
 /// `mach.spilling` puts it in place of such a parameter at the entry of the return continuation; it reads memory, as the next call overwrites the slot.
 ///
 axm get_res: {T: *} → Nat → mem.M 0 → [mem.M 0, T];
+///
+/// ### put_env, get_env
+///
+/// `put_env w (m, x)` stores `x` to word `w` of the environments in the frame of the function, and `get_env w m` loads it.
+/// `mach.close` puts them into the block of a `cont` and at the entry of its continuation for the values that this one uses, since no register survives the jump to it.
+///
+axm put_env: {T: *} → [w: Nat] → [mem.M 0, T] → mem.M 0;
+axm get_env: {T: *} → [w: Nat] → mem.M 0 → [mem.M 0, T];
 ///
 /// ## Floating-Point Formats
 ///
@@ -384,6 +411,14 @@ axm short_circuit: compile.Phase;
 /// It undoes `mem.seo`'s strength reduction where `c` scales an index for free and every use of `j` is an address or a sum, so the loop carries one register less.
 ///
 axm rescale: compile.Phase;
+///
+/// ### lift
+///
+/// Turns each function that uses values of an enclosing one into a closed function that takes them as parameters (see mim::plug::mach::Lift).
+/// It passes a continuation of the enclosing function by its address.
+/// It does the same with a loop that passes the address of a `cont` within it on to its next iteration, since each iteration needs a frame for its record.
+///
+axm lift: compile.Phase;
 ///
 /// ### schedule
 ///

@@ -3,6 +3,7 @@
 - SEO keeps `lam2callers_` across rounds and taints every recorded caller when a Lam's abstract vars change, so a sparse round re-joins a var from all sites; suppressing the `first_` restart instead leaves stale joins.
 - SEO's OSR replaces a product `x * c`, with `x` affine in a Lam's induction variables, by a new parameter; a product with a loaded value gets a mulxy, a virtual slot whose first appearance restarts the analysis, as earlier rounds lacked its φs.
   `dead_mulxies_` survives restarts, so a mulxy that ends up unused is never re-added and restarts cannot oscillate.
+- A parameter that SEO adds goes before the return continuation (`Sig::pos`), as a function whose last parameter is none does not count as returning (`Pi::isa_returning`), which `ll` and the native backends reject (`lit/mem/seo/osr_ret.mim`).
 - OSR may look through a `core.conv` only where it commutes with the source's arithmetic: always if the destination size divides the source size, and for a widening one only on a bare var whose every step has the matching no-wrap mode (`nuw` for `conv.u`, `nsw` for `conv.s`), as a wrap is then ⊥.
 - SEO's cost is size × call-graph depth, not quadratic; wide, shallow programs scale fine.
 - `mem.add_mem` places a memory operation with `Scheduler::late`, so sibling continuations share it.

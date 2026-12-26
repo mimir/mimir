@@ -148,8 +148,14 @@ inline bool sized_by_op(const Facts& fs, const Def* res) {
 inline u64 width(const Def* type) {
     if (has_vec_width(type)) return vec_width(type);
     if (auto spill = Axm::isa<Spill>(type)) return width(spill->arg());
-    if (Axm::isa<Sret>(type)) return 64;
+    if (Axm::isa<Sret>(type) || Axm::isa<Env>(type)) return 64;
     return reg_width_bits(Idx::expect_bitwidth(type, "an integer"));
+}
+
+/// The position of the first of the parameters @p types that is not the memory.
+/// The pointer of a large result goes there, and so does the address of its record that a continuation takes.
+inline size_t first_value(Defs types) {
+    return size_t(std::ranges::find_if_not(types, [](const Def* t) { return Axm::isa<core::M>(t); }) - types.begin());
 }
 
 /// The 8-byte frame slots that a value of @p type, or of `T` for a `mach.Spill T`, takes when spilled.
@@ -680,6 +686,10 @@ public:
     }
     /// Does @p lam follow the C ABI, as an external or a bodyless declaration?
     static bool is_c(const Lam* lam) { return lam->is_external() || !lam->is_set(); }
+    /// Is @p lam a continuation within a function that is a value, which `mach.schedule` marked by a `mach.Env`?
+    static bool is_landing(const Lam* lam) {
+        return std::ranges::any_of(lam->type()->doms(), [](const Def* t) { return Axm::isa<Env>(t) != nullptr; });
+    }
     /// Is @p def a `mach.Stk`, which takes stack slots but no register?
     static bool is_stk(const Def* def) {
         auto type = def->type();

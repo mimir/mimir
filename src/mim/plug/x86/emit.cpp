@@ -185,11 +185,11 @@ private:
     size_t addr_reg() const final { return encoding(reg::r11); }
     /// The linker only knows the address of a function from elsewhere through the global offset table.
     void code_addr(size_t dst, Lam* lam) final {
-        if (lam->is_set())
-            line("leaq {}(%rip), {}", symbol(lam), name(dst, 64));
-        else
-            line("movq {}@GOTPCREL(%rip), {}", symbol(lam), name(dst, 64));
+        if (lam->is_set()) return label_addr(dst, symbol(lam));
+        line("movq {}@GOTPCREL(%rip), {}", symbol(lam), name(dst, 64));
     }
+    void label_addr(size_t dst, std::string_view label) final { line("leaq {}(%rip), {}", label, name(dst, 64)); }
+    void restore_sp(size_t r, FrameLoc loc) final { line("leaq {}, %rsp", at(-slot_off(loc.i), name(r, 64))); }
     void prologue(std::ostream& os) final;
     void leave() final;
     /// Code that only knows the ABI may run legacy SSE, which stalls or depends on dirty upper halves.

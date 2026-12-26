@@ -40,12 +40,14 @@ private:
     /// Rejects a body that cannot hold a chain.
     size_t mem_index(Lam* lam);
     /// The rewritten branch target or return continuation @p def.
-    /// A bodyless Lam or an address gets a block that jumps to it; `compile.eta_conv` did so for any other function.
+    /// A bodyless Lam gets a block that jumps to it; `compile.eta_conv` did so for any other function.
     const Def* rewrite_cont(const Def* def);
     /// Rewrites the body @p term of a continuation, which leaves the condition of a branch unscheduled.
     const Def* rewrite_term(const Def* term);
     /// Maps the instructions of @p old_lam onto the chain that starts at the `i`th Var of @p new_lam.
     void chain(Lam* old_lam, Lam* new_lam, size_t i);
+    /// The new version of the landing block @p old_k without a body, which takes a `mach.Env`.
+    Lam* land(Lam* old_k);
     /// The rewritten argument of @p app, which takes the register of its held literal instead of a pool operand.
     const Def* args(const App* app);
 
@@ -90,6 +92,11 @@ private:
     /// Wrap @p app, which yields @p res, into `flagged`?
     bool clobbers(const App* app, const Def* res) const {
         return target_.cls(res) != Target::Flags && target_.constraint(app).clobbers_flags;
+    }
+    /// The `k` of a `mach.cont` @p def that is a block of the function around it, as it is not closed.
+    static Lam* isa_landing(const Def* def) {
+        auto k = Axm::isa<cont>(def);
+        return k && !k->arg()->is_closed() ? k->arg()->as_mut<Lam>() : nullptr;
     }
     /// The `f x` of @p flagged that the program computes in @p curr, where its flags are those of @p flagged.
     const App* fuse(Lam* curr, const App* flagged);

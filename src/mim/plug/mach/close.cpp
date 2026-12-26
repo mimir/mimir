@@ -1,5 +1,6 @@
 #include "mim/plug/mach/close.h"
 
+#include <bit>
 #include <ranges>
 
 #include <mim/rewrite.h>
@@ -19,13 +20,27 @@ const Def* part(const Def* var, const Def* arg, const Def* e) {
     return nullptr;
 }
 
+/// What the frame holds for a landing block.
+struct Record {
+    size_t word;                                      ///< The word of its `mach.cont`.
+    const Def* self;                                  ///< The address that its `mach.cont` yields.
+    fe::Vector<std::pair<const Def*, size_t>> values; ///< The other values that it uses, each with its first word.
+};
+
+/// Every Record of a function and when to fill it.
+struct Records {
+    LamMap<Record> of;                                       ///< A landing block ↦ its Record.
+    DefMap<fe::Vector<std::pair<const Def*, size_t>>> after; ///< An instruction ↦ the values to store after it.
+};
+
 /// Rewrites each block into its closed version if it has one, else its fresh version.
 class Closer : public BlockRewriter {
 public:
-    Closer(const Liveness& live, const LamMap<DefVec>& sigs, const LamMap<Lam*>& lams)
+    Closer(const Liveness& live, const LamMap<DefVec>& sigs, const LamMap<Lam*>& lams, const Records& records)
         : BlockRewriter(live)
         , sigs_(sigs)
-        , lams_(lams) {}
+        , lams_(lams)
+        , records_(records) {}
 
     void run(const CFG::Block*);
 
@@ -33,6 +48,11 @@ private:
     const Def* rewrite(const Def*) final;
 
     void tree(const CFG::Block*);
+    /// Loads the values that the landing block @p k uses at its entry.
+    void land(Lam* k);
+    /// Rewrites the instruction @p insn, after which @p values go into the Record%s.
+    void save(const App* insn, const fe::Vector<std::pair<const Def*, size_t>>& values);
+    const Def* rewrite_insn(const App* insn);
     /// Maps a parameter that the closed version splits to the tuple of its parts.
     const Def* join(const Def* x);
     /// Turns the return continuation @p k into a jump to its closed version.
@@ -49,6 +69,7 @@ private:
 
     const LamMap<DefVec>& sigs_;
     const LamMap<Lam*>& lams_;
+    const Records& records_;
     DefSet owned_;
 };
 
@@ -63,7 +84,43 @@ void Closer::run(const CFG::Block* b) {
             map(sig[i], new_lam->var(m, i));
         join(lam->var());
     }
+    if (b->landing) land(lam);
     tree(b);
+}
+
+void Closer::land(Lam* k) {
+    auto& w            = world();
+    const auto& record = fe::assert_lookup(records_.of, k);
+    auto new_k         = fresh(k);
+    auto m             = core::mem_var(new_k);
+    for (auto [v, word] : record.values) {
+        auto get = w.app(w.app(w.app(w.annex<get_env>(), v->type()), w.lit_nat(word)), m);
+        m        = get->proj(2, 0);
+        map(v, get->proj(2, 1));
+    }
+    map(record.self, w.call<view>(w.type_i64(), new_k->var(new_k->num_vars(), first_value(new_k->doms()))));
+    map(core::mem_var(k), m);
+}
+
+void Closer::save(const App* insn, const fe::Vector<std::pair<const Def*, size_t>>& values) {
+    auto& w       = world();
+    auto new_insn = map(insn, rewrite_insn(insn));
+    auto m        = new_insn->proj(2, 0);
+    map(insn->proj(2, 1), new_insn->proj(2, 1));
+    for (auto [v, word] : values)
+        m = w.app(w.app(w.app(w.annex<put_env>(), v->type()), w.lit_nat(word)), {m, rewrite(v)});
+    map(insn->proj(2, 0), m);
+}
+
+const Def* Closer::rewrite_insn(const App* insn) {
+    if (Target::isa_sched<cont>(insn))
+        if (auto k = insn->arg()->as_mut<Lam>(); Target::is_landing(k)) {
+            auto& w  = world();
+            auto num = w.lit_nat(fe::assert_lookup(records_.of, k).word);
+            return w.call<sched>(w.app(w.app(w.annex<cont>(), num), k->type()), rewrite(target().prev_mem(insn)),
+                                 fresh(k));
+        }
+    return BlockRewriter::rewrite(insn);
 }
 
 const Def* Closer::join(const Def* x) {
@@ -93,7 +150,15 @@ void Closer::forward(Lam* k) {
 
 const Def* Closer::rewrite(const Def* def) {
     if (auto new_def = lookup(def)) return new_def;
-    if (auto app = def->isa<App>(); app && target().prev_mem(app) && !owned_.contains(app)) unavailable(def);
+    if (auto ex = def->isa<Extract>())
+        if (auto values = fe::lookup(records_.after, ex->tuple())) {
+            if (!lookup(ex->tuple())) save(ex->tuple()->as<App>(), *values);
+            if (auto new_def = lookup(def)) return new_def;
+        }
+    if (auto app = def->isa<App>(); app && target().prev_mem(app)) {
+        if (!owned_.contains(app)) unavailable(def);
+        return map(app, rewrite_insn(app));
+    }
     return BlockRewriter::rewrite(def);
 }
 
@@ -140,7 +205,7 @@ Lam* Close::visit(Lam* fun) {
 
     auto lifted = LamSet();
     for (const auto& b : blocks | std::views::drop(1))
-        if (!nested.contains(b.lam)) lifted.emplace(b.lam);
+        if (!nested.contains(b.lam) && !b.landing) lifted.emplace(b.lam);
     // A value lives across a call only up to the return continuation, which forwards it to a closed block.
     auto forwards = fe::Vector<const CFG::Block*>();
     for (const auto& b : blocks)
@@ -182,7 +247,40 @@ Lam* Close::visit(Lam* fun) {
         lams[lam] = new_lam;
     }
 
-    auto closer = Closer(live, sigs, lams);
+    auto records = Records();
+    for (size_t word = 0; const auto& b : live.blocks()) {
+        auto later = DefMap<const App*>(); // the values that follow the `cont` at hand, each with its instruction
+        if (!b.cfg->lands.empty())
+            for (auto insn : b.insns)
+                for (auto v : live.defs(insn))
+                    later.emplace(v, insn);
+        for (auto insn : b.insns) {
+            for (auto v : live.defs(insn))
+                later.erase(v);
+            if (!Target::isa_sched<cont>(insn)) continue;
+            auto k = insn->arg()->as_mut<Lam>();
+            if (!Target::is_landing(k)) continue;
+            if (std::ranges::any_of(arg_locs(t, k->var(), nullptr),
+                                    [](const auto& x) { return x.second.stack.has_value(); }))
+                k->blame("{} backend: continuation `{}` is a value but takes more arguments than registers", t.name(),
+                         k)
+                    .bail();
+            auto& r = records.of.emplace(k, Record{word++, insn->proj(2, 1), {}}).first->second;
+            for (auto v : live.sorted(live[live.cfg().block(k)].live_in)) {
+                if (v == r.self) continue;
+                if (auto c = t.cls(v); c == Target::Flags || c == Target::Stack)
+                    k->blame("{} backend: `{}` cannot keep `{}` of class {}", t.name(), k, v, size_t(c)).bail();
+                auto n = num_slots(v->type());
+                if (std::has_single_bit(n)) word = fe::pad(word, n);
+                r.values.emplace_back(v, word);
+                auto def = fe::lookup(later, v);
+                records.after[def ? def : insn].emplace_back(v, word);
+                word += n;
+            }
+        }
+    }
+
+    auto closer = Closer(live, sigs, lams, records);
     for (const auto& b : blocks)
         if (!lams.contains(b.lam)) closer.renew(b.lam);
     for (auto k : forwards)

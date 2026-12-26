@@ -23,19 +23,34 @@ void hook(Flags2Phases& phases) {
 }
 
 /// The closed `Cn`s with a body of a scheduled World, each before the ones that call or jump to it, but no block that
-/// for_each_cont() finds.
+/// for_each_cont() finds or that Target::is_landing().
 class Funs {
 public:
     explicit Funs(World& world) {
         auto uses     = UseMap(world);
         auto nest     = Nest(world, Nest::Place::Early);
         auto blocks   = LamSet();
-        auto forwards = LamSet(); // pass their return continuation on or are passed one
+        auto forwards = LamSet();       // pass their return continuation on or are passed one
+        auto parents  = LamMap<Lam*>(); // of each closed block, one that mentions it
+        auto landers  = LamSet();
+        auto top      = [&](Lam* lam) {
+            auto node = nest[lam];
+            while (!node->inest()->is_root())
+                node = node->inest();
+            return node->mut()->as<Lam>();
+        };
         for (auto mut : nest.muts()) {
             auto lam  = mut->isa<Lam>();
             auto term = lam && lam->is_set() ? lam->body()->isa<App>() : nullptr;
             if (!term) continue;
-            for_each_cont(term, [&](Lam* k) { blocks.emplace(k); });
+            auto block = [&](Lam* k) {
+                blocks.emplace(k);
+                if (!k->is_closed()) return;
+                if (auto t = top(lam); t != k) parents.emplace(k, t);
+            };
+            for_each_cont(term, block);
+            for (auto m : term->local_muts())
+                if (auto k = Lam::isa_mut_basicblock(m); k && Target::is_landing(k)) block(k), landers.emplace(lam);
             if (!Pi::isa_returning(term->callee_type())) continue;
             auto n = term->num_args();
             auto k = term->arg(n, n - 1);
@@ -44,18 +59,28 @@ public:
             if (auto var = Var::isa_tproj(k).first)
                 if (auto caller = var->binder()->isa_mut<Lam>()) forwards.emplace(caller);
         }
+        // Whoever calls a function with a landing block may get back from anywhere, with any register clobbered.
+        auto lands = LamSet();
+        for (auto lam : landers) {
+            auto fun = top(lam);
+            while (blocks.contains(fun))
+                fun = fe::assert_lookup(parents, fun);
+            lands.emplace(fun);
+        }
         for (const auto& scc : nest.root()->rev_topo())
             for (auto node : *scc)
                 if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set() && !blocks.contains(lam)) {
                     funs_.emplace_back(lam);
-                    if (!lam->is_rewritable() || node->is_recursive() || !uses.is_known(lam)) continue;
+                    if (!lam->is_rewritable() || node->is_recursive() || !uses.is_known(lam) || lands.contains(lam))
+                        continue;
                     known_.emplace(lam);
                     if (lam->ret_pi() && !forwards.contains(lam)) own_results_.emplace(lam);
                 }
     }
 
     const auto& funs() const { return funs_; }
-    /// The functions with a convention of their own: neither external nor recursive, and only ever called or jumped to.
+    /// The functions with a convention of their own: neither external nor recursive, only ever called or jumped to, and
+    /// without a CFG::Block::landing.
     const LamSet& known() const { return known_; }
     /// The known() functions that return in registers of their own: no call passes a return continuation on to them,
     /// and they pass on none of their own, whose caller would expect its results elsewhere.

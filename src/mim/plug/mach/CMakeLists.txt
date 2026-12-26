@@ -11,6 +11,7 @@ add_mim_plugin(mach
         abi.cpp
         legalize.cpp
         libcall.cpp
+        lift.cpp
         live.cpp
         liveness.cpp
         mach.cpp
