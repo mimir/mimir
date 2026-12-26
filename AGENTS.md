@@ -96,6 +96,7 @@ Humans find the scripts below in `docs/coding.md` (*Testing*); keep both in sync
   Don't count uses by hand: `(x, x)` is the Pack `‹2; x›` with a single use of `x`, so ask `UseMap::num_reads` or `sole_reader`.
 - No CFG in the IR: scope and dominance-like facts come from binding structure (`Def::nests`), never from stale derived state.
 - Do not compute a CFG or any CFG-derived information (block graphs, dominator trees, per-block liveness) unless explicitly confirmed first.
+  The one exception is `mach::CFG` (`include/mim/plug/mach/cfg.h`), which the native backends need for low-level jumps: ask it there, and don't derive control flow anywhere else.
 
 ## Comments
 

@@ -21,9 +21,8 @@ Splits splits(const Liveness& live, const Liveness::Block& block) {
     const auto& target = live.target();
     auto res           = Splits(block.insns.size());
     auto phis          = Def2Def();
-    if (auto to = jump_target(live, block))
-        for (size_t j = 0, n = to->lam->num_vars(); j != n; ++j)
-            phis.emplace(block.term()->arg(n, j), to->lam->var(n, j));
+    for (auto [x, a] : block.cfg->passes())
+        phis.emplace(a, x);
 
     auto all = [](const Def*) { return true; };
     block.backwards(all, [&](size_t i, const DefSet& after) {

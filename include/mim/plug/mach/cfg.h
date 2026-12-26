@@ -1,0 +1,80 @@
+#pragma once
+
+#include <utility>
+
+#include <mim/lam.h>
+#include <mim/nest.h>
+
+namespace mim::plug::mach {
+
+class Target;
+
+/// The control flow of one function and the only place in the native backends that derives any.
+/// A phase asks a Block what its jump does, where control goes and comes from, and which loops contain it.
+/// The blocks are the function itself and all open Lam%s that its jumps reach; a closed one is a function of its own.
+class CFG {
+public:
+    /// What the jump at the end of a Block does.
+    enum End : u8 {
+        Jump,   ///< Passes arguments to the parameters of Block::target.
+        Branch, ///< Goes to one of the Block::succs, which are its targets in order: the else target comes first.
+        Call,   ///< Calls Block::callee, which returns to Block::cont or, without one, to the caller of this function.
+        Tail,   ///< Jumps to Block::callee: another function, a bodyless continuation, or this function itself.
+        Return, ///< Returns from the function.
+    };
+
+    class Block {
+    public:
+        Block(size_t index, Lam* lam, const Block* parent, const Nest::Node* node)
+            : index(index)
+            , lam(lam)
+            , parent(parent)
+            , node_(node) {}
+
+        size_t index; ///< Its position in blocks().
+        Lam* lam;
+        const Block* parent; ///< The block it is nested in; none for the entry.
+        End end             = Return;
+        Lam* callee         = nullptr;
+        const Block* target = nullptr;
+        const Block* cont   = nullptr;
+        fe::Vector<const Block*> succs; ///< The blocks that its jump mentions, but never the entry.
+        fe::Vector<const Block*> preds; ///< The blocks it is one of the #succs of, in the order of blocks().
+
+        const App* term() const { return lam->body()->as<App>(); }
+        /// The parameters of its #target, each with the argument that it receives.
+        fe::Vector<std::pair<const Def*, const Def*>> passes() const;
+
+        /// @name Loops
+        ///@{
+        uint32_t loop_depth() const { return node_->loop_depth(); }
+        bool is_loop_header() const { return node_->is_recursive(); }
+        bool in_loop(const Block* header) const { return node_->in_loop(header->node_); }
+        ///@}
+
+    private:
+        const Nest::Node* node_; ///< In the late Nest of the function.
+    };
+
+    CFG(const Target&, Lam* fun);
+
+    /// In pre-order of the late Nest with siblings in topological order, so a block comes after its Block::parent.
+    const auto& blocks() const { return blocks_; }
+    const Block* entry() const { return &blocks_.front(); }
+    Lam* fun() const { return entry()->lam; }
+    /// The block @p lam or `nullptr`.
+    const Block* block(Lam* lam) const {
+        auto i = fe::lookup(lam2block_, lam);
+        return i ? &blocks_[*i] : nullptr;
+    }
+
+private:
+    void order(const Nest::Node*, const LamSet& reach, const Block* parent);
+    void link(const Target&, Block&);
+
+    Nest nest_;
+    fe::Vector<Block> blocks_; ///< Never grows once blocks point to each other.
+    LamMap<size_t> lam2block_;
+};
+
+} // namespace mim::plug::mach

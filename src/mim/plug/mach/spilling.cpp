@@ -66,10 +66,7 @@ public:
         , exit_(n_) {
         for (size_t b = 0; b != n_; ++b) {
             reloads_.emplace_back(size(b) + 1);
-            if (auto k = call_cont(live_, block(b))) ret_cont_.set(size_t(k - live_.blocks().data()));
-            if (auto to = jump_target(live_, block(b)))
-                for (size_t i = 0, n = to->lam->num_vars(); i != n; ++i)
-                    passes_[b].emplace_back(to->lam->var(n, i), block(b).term()->arg(n, i));
+            passes_[b] = cfg(b).passes();
         }
         for (size_t b = 0; b != n_; ++b)
             for (auto [x, a] : passes_[b])
@@ -90,7 +87,7 @@ public:
 
 private:
     const Liveness::Block& block(size_t b) const { return live_.blocks()[b]; }
-    const Nest::Node* node(size_t b) const { return block(b).node; }
+    const CFG::Block& cfg(size_t b) const { return *block(b).cfg; }
     size_t size(size_t b) const { return block(b).insns.size(); }
     bool member(const Def* v) const { return is_value(v, cls_, target_); }
     DefVec members(Defs values) const {
@@ -98,17 +95,17 @@ private:
     }
     /// How many values of this class and of @p bits bits may stay in a register across the call at the end of @p b.
     size_t survivors(size_t b, u64 bits = 0) const {
-        auto conv = callee_conv(convs_, block(b));
+        auto conv = callee_conv(convs_, cfg(b));
         auto lost = std::ranges::count_if(target_.allocatable(cls_),
                                           [&](size_t r) { return clobbered(target_, conv, cls_, r, bits); });
         return sub(k_, size_t(lost));
     }
     /// Evicts the values of @p w that are wider than the callee saves beyond what survive the call at the end of @p b.
     void limit_wide(size_t b, DefSet& w, size_t pos) const;
-    /// The jump_target() of @p b, which has one.
-    size_t target(size_t b) const { return block(b).targets.front(); }
+    /// The CFG::Block::target of @p b, which has one.
+    size_t target(size_t b) const { return cfg(b).target->index; }
     /// Do the parameters of @p b come from outside, so that none can become a memory φ?
-    bool fixed(size_t b) const { return b == 0 || ret_cont_.test(b); }
+    bool fixed(size_t b) const { return b == 0 || std::ranges::contains(cfg(b).preds, &cfg(b), &CFG::Block::cont); }
     /// The arguments of the jump at the end of @p b to its rebuilt target.
     DefVec args(size_t b);
 
@@ -153,7 +150,6 @@ private:
     /// The parameters that are not fixed(), each with the blocks that jump to its block and their arguments.
     DefMap<fe::Vector<std::pair<size_t, const Def*>>> phis_;
     DefMap<size_t> in_regs_; ///< How many jumps that walk() has passed pass a parameter its argument in a register.
-    fe::Bitset ret_cont_;
     fe::Vector<DefMap<size_t>> nu_out_;
 
     fe::Vector<DefSet> w_entry_, w_exit_;
@@ -175,16 +171,16 @@ void Spiller::next_uses() {
     for (bool todo = true; todo;) {
         todo = false;
         for (size_t b = n_; b-- != 0;) {
-            auto update = [&](const Def* v, size_t s, const Def* x) {
-                auto dist = add(next_use(s, x, 0), node(s)->loop_depth() < node(b)->loop_depth() ? Loop_Exit : 0);
+            auto update = [&](const Def* v, const CFG::Block* s, const Def* x) {
+                auto dist = add(next_use(s->index, x, 0), s->loop_depth() < cfg(b).loop_depth() ? Loop_Exit : 0);
                 auto& d   = nu_out_[b].try_emplace(v, Inf).first->second;
-                if (dist < d) d = dist, todo |= node(b)->is_recursive();
+                if (dist < d) d = dist, todo |= cfg(b).is_loop_header();
             };
-            for (auto s : block(b).targets)
-                for (auto v : block(s).live_in)
+            for (auto s : cfg(b).succs)
+                for (auto v : live_[s].live_in)
                     if (member(v)) update(v, s, v);
             for (auto [x, a] : passes_[b])
-                if (auto v = Target::unview(a); member(v) && !is_lit(v)) update(v, target(b), x);
+                if (auto v = Target::unview(a); member(v) && !is_lit(v)) update(v, cfg(b).target, x);
         }
     }
 }
@@ -260,9 +256,9 @@ void Spiller::entry(size_t b) {
 
     if (const auto& in = block(b).live_in; !in.empty()) {
         // Only a block nested in the one block that jumps to it has live-in values.
-        const auto& w = w_exit_[block(b).parent];
+        const auto& w = w_exit_[cfg(b).parent->index];
         fill(keep(in, [&](const Def* v) { return w.contains(v); }), k_);
-    } else if (!node(b)->is_recursive()) {
+    } else if (!cfg(b).is_loop_header()) {
         // All forward jumps to a join come before it, so they have counted what they pass in registers.
         auto all = DefVec(), some = DefVec();
         for (auto x : params)
@@ -276,15 +272,15 @@ void Spiller::entry(size_t b) {
             (held(x) ? lits : next(x) < Loop_Exit ? in_loop : through).emplace_back(x);
         auto pressure = size_t(0), spare = k_, cap = k_;
         for (size_t x = 0; x != n_; ++x) {
-            if (!node(x)->in_loop(node(b))) continue;
+            if (!cfg(x).in_loop(&cfg(b))) continue;
             pressure = std::max(pressure, block(x).max_live[cls_]);
-            if (!called(block(x))) continue;
+            if (cfg(x).end != CFG::Call) continue;
             // A call in the loop that clobbers the register of a held literal would only have it recomputed every
             // iteration.
             auto keep = survivors(x);
             spare     = std::min(spare, keep);
             // A value that the loop does not use is evicted at a call in it and then reloaded on every iteration.
-            if (node(x)->loop_depth() == node(b)->loop_depth()) {
+            if (cfg(x).loop_depth() == cfg(b).loop_depth()) {
                 auto busy = std::ranges::count_if(block(x).live_out, [&](const Def* v) {
                     return member(v) && next_use(x, v, size(x) + 1) < Loop_Exit;
                 });
@@ -355,7 +351,7 @@ void Spiller::walk(size_t b) {
     }
 
     if (passes_[b].empty()) use(members(block(b).term_uses), n, 0, block(b).term());
-    if (called(block(b))) {
+    if (cfg(b).end == CFG::Call) {
         limit_wide(b, w, n + 1);
         limit(b, w, survivors(b), n + 1);
     }
@@ -418,7 +414,7 @@ void Spiller::pair() {
             auto stores = spill_.contains(x) && w_entry_[s].contains(x);
             if (!std::ranges::all_of(jumps, [&](auto jump) {
                     auto [b, a] = jump;
-                    return has_slot(a) || (stores && node(b)->loop_depth() < node(s)->loop_depth());
+                    return has_slot(a) || (stores && cfg(b).loop_depth() < cfg(s).loop_depth());
                 }))
                 paired.erase(x), todo = true;
         }
@@ -498,7 +494,7 @@ void Spiller::build(size_t b) {
     }
     // Only a block nested in the one block that jumps to it has live-in values, which come from the end of that block.
     for (auto v : block(b).live_in)
-        subst_.set_version(v, fe::lookup(exit_[block(b).parent], v));
+        subst_.set_version(v, fe::lookup(exit_[cfg(b).parent->index], v));
 
     auto reloads = [&](size_t pos) {
         for (auto v : reloads_[b][pos]) {
@@ -596,11 +592,11 @@ bool is_put(const Def* def) {
 Lam* store_args(const Liveness& live, const LamMap<Conv>& convs) {
     const auto& t = live.target();
     auto all      = fe::Vector<fe::Vector<std::pair<size_t, size_t>>>(); // per block, argument and stack slot
-    for (const auto& block : live.blocks()) {
+    for (const auto& block : live.cfg().blocks()) {
         auto& puts = all.emplace_back();
         auto arg   = block.term()->arg();
-        auto f     = callee(live, block);
-        if (!f && !returns(live, block)) continue;
+        auto f     = block.callee;
+        if (!f && block.end != CFG::Return) continue;
         for (size_t i = 0; auto [x, loc] : f ? arg_locs(t, arg, fe::lookup(convs, f)) : ret_locs(t, arg, nullptr)) {
             if (loc.stack && !is_put(x)) puts.emplace_back(i, *loc.stack);
             ++i;
@@ -620,7 +616,7 @@ Lam* store_args(const Liveness& live, const LamMap<Conv>& convs) {
 
         auto term = block.term();
         auto n    = term->num_args();
-        auto axm  = returns(live, block) ? w.annex<put_res>() : w.annex<mach::put>();
+        auto axm  = block.cfg->end == CFG::Return ? w.annex<put_res>() : w.annex<mach::put>();
         // Where a value is available: 0 at the entry, j + 1 after the j-th instruction.
         auto at = DefMap<size_t>();
         for (auto v : block.live_in)
@@ -657,8 +653,8 @@ Lam* store_args(const Liveness& live, const LamMap<Conv>& convs) {
 /// Replaces the parameters of each return continuation that arrive on the stack by `mach.get_res`s at its entry.
 Lam* load_results(const Liveness& live) {
     auto loads = fe::Vector<Load>();
-    for (const auto& block : live.blocks())
-        if (auto k = call_cont(live, block))
+    for (const auto& block : live.cfg().blocks())
+        if (auto k = block.cont)
             for (auto [x, loc] : ret_locs(live.target(), k->lam->var(), nullptr))
                 if (loc.stack) loads.emplace_back(k->lam, x, *loc.stack);
     return load_params(live, loads, [](const Def* type, const Def* m, size_t s) {

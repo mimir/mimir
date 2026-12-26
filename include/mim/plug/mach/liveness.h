@@ -9,14 +9,14 @@
 
 #include <mim/def.h>
 #include <mim/lam.h>
-#include <mim/nest.h>
 #include <mim/rewrite.h>
 
+#include "mim/plug/mach/cfg.h"
 #include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
 
-/// Liveness of the values of one scheduled function, as a side table.
+/// Liveness of the values of one scheduled function, as a side table over its CFG.
 /// A *value* is a non-memory result of an instruction on a `mem.M 0` chain or a non-memory parameter.
 /// A parameter is defined at the entry of its block and a jump uses its arguments, so a parameter is never live-in.
 /// A branch on a condition code uses its flags; the `Bool` is a value only if something else uses it.
@@ -28,18 +28,16 @@ public:
     using Pressure = std::array<size_t, Num_Classes>;
 
     struct Block {
+        const CFG::Block* cfg;
         Lam* lam;
         fe::Vector<const App*> insns;  ///< The `mem.M 0` chain in execution order.
         fe::Vector<DefVec> defs, uses; ///< Per instruction.
         DefVec params, term_uses;
-        fe::Vector<size_t> targets; ///< The blocks its terminator jumps to, never the entry.
-        const Nest::Node* node;     ///< Its Node in the late Nest of the function.
-        size_t parent;              ///< The block it is nested in, or `npos` for the entry.
         DefSet live_in, live_out;
         Pressure max_live = {}; ///< Maximum over all program points, per Class; Stack is unbounded.
 
         /// The jump at its end.
-        const App* term() const { return lam->body()->as<App>(); }
+        const App* term() const { return cfg->term(); }
         /// Calls @p f `(i, after)` for each of its #insns from last to first, where `after` holds the values that are
         /// live after it and satisfy @p keep; returns those that are live after its #params.
         DefSet backwards(auto keep, auto f) const {
@@ -72,13 +70,11 @@ public:
     /// instead.
     Liveness(const Target& target, Lam* fun, bool solve = false);
 
-    /// In pre-order of the Nest with siblings in topological order, so a block comes after the block it is nested in.
+    const CFG& cfg() const { return *cfg_; }
+    /// In the order of CFG::blocks().
     const auto& blocks() const { return blocks_; }
-    Lam* fun() const { return blocks_.front().lam; }
-    const Block* block(Lam* lam) const {
-        auto i = fe::lookup(lam2block_, lam);
-        return i ? &blocks_[*i] : nullptr;
-    }
+    const Block& operator[](const CFG::Block* block) const { return blocks_[block->index]; }
+    Lam* fun() const { return cfg().fun(); }
 
     const Target& target() const { return *target_; }
     /// Is @p def a parameter of a block or a result of an instruction on a chain, or a projection thereof?
@@ -111,7 +107,6 @@ public:
     }
 
 private:
-    void order(const Nest::Node*, const LamSet& reach, size_t parent);
     void chain(size_t);
     void values(const Def*, DefVec&, DefSet&) const;
     void values(size_t);
@@ -123,9 +118,8 @@ private:
     void sweep(Block&);
 
     const Target* target_;
-    std::unique_ptr<Nest> nest_;
+    std::unique_ptr<const CFG> cfg_;
     fe::Vector<Block> blocks_;
-    LamMap<size_t> lam2block_;
     DefMap<std::pair<size_t, size_t>> insn2block_; ///< Block and position.
     DefMap<fe::Vector<Read>> readers_;
     DefMap<size_t> value2index_;
@@ -236,38 +230,9 @@ inline size_t res_slots(const Target& target, const Lam* callee) {
 /// The Target::num_c_ret_regs come first, and mach::Abi rejects a function of the C ABI that returns more.
 Locs ret_locs(const Target& target, const Def* arg, const Conv* conv);
 
-/// @name Block Ends
-///@{
-/// Does @p block return from its function?
-inline bool returns(const Liveness& live, const Liveness::Block& block) {
-    return block.term()->callee() == live.fun()->ret_var();
-}
-/// The block of the same function that @p block jumps to with arguments, if any.
-/// A jump to the function itself is a tail jump, since its entry takes its parameters by the calling convention.
-inline const Liveness::Block* jump_target(const Liveness& live, const Liveness::Block& block) {
-    auto bb = Lam::isa_mut_basicblock(block.term()->callee());
-    return bb && bb != live.fun() ? live.block(bb) : nullptr;
-}
-/// The function that @p block calls, if any.
-inline Lam* called(const Liveness::Block& block) { return Lam::isa_mut_returning(block.term()->callee()); }
-/// The function that @p block calls or jumps to, possibly a bodyless continuation, if any.
-inline Lam* callee(const Liveness& live, const Liveness::Block& block) {
-    auto lam = Lam::isa_mut_cn(block.term()->callee());
-    return lam && !jump_target(live, block) ? lam : nullptr;
-}
-/// The block that a call at the end of @p block returns to, if any.
-inline const Liveness::Block* call_cont(const Liveness& live, const Liveness::Block& block) {
-    if (!called(block)) return nullptr;
-    auto term = block.term();
-    if (auto k = Lam::isa_mut_basicblock(term->arg(term->num_args(), term->num_args() - 1))) return live.block(k);
-    return nullptr;
-}
-///@}
-
 /// The Conv of the callee that the call at the end of @p block returns from, if it has one.
-inline const Conv* callee_conv(const LamMap<Conv>& convs, const Liveness::Block& block) {
-    auto f = called(block);
-    return f ? fe::lookup(convs, f) : nullptr;
+inline const Conv* callee_conv(const LamMap<Conv>& convs, const CFG::Block& block) {
+    return block.end == CFG::Call ? fe::lookup(convs, block.callee) : nullptr;
 }
 
 /// Does a call of a function with the convention @p conv, or of an ABI function if there is none, clobber @p r for a

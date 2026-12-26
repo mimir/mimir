@@ -1,0 +1,12 @@
+// RUN: (! %mim -p opt %s -p x86 -X x86:o=- 2>&1) | %FileCheck %s
+
+plugin core;
+plugin mem;
+
+extern con exit    [mem.M 0, I32];
+extern con getchar [mem.M 0, Cn [mem.M 0, I32]];
+
+/// `exit` is no block of `main` that the call could return to.
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) = getchar (m, exit);
+
+// CHECK: `main` returns from a call to something other than a block

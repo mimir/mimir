@@ -323,25 +323,24 @@ private:
     /// Orders the parallel copies @p moves between slots, breaking a cycle through temp_.
     SlotMoves sequence(SlotMoves moves);
     void insn(const App*);
-    void block(const Liveness::Block&);
+    void block(const CFG::Block*);
 
     /// Sequentializes the register moves @p moves, after which the live-ins and parameters of @p target, if any,
     /// must be intact.
-    void parallel(Moves moves, Lam* target = nullptr);
+    void parallel(Moves moves, const CFG::Block* target = nullptr);
     /// The clobberable_ registers of class @p cls that hold no live-in or parameter of @p target, if any.
-    fe::Bitset free_regs(Target::Class cls, Lam* target) const;
+    fe::Bitset free_regs(Target::Class cls, const CFG::Block* target) const;
     /// A free_regs() general-purpose register that holds no source of @p moves or @p stores either.
-    std::optional<size_t> free_gpr(Lam* target, const Moves& moves, const Stores& stores) const;
-    /// The register moves, slot moves, and stores that a jump with @p arg to @p target needs.
-    std::tuple<Moves, SlotMoves, Stores> moves(Lam* target, const Def* arg);
+    std::optional<size_t> free_gpr(const CFG::Block* target, const Moves& moves, const Stores& stores) const;
+    /// The register moves, slot moves, and stores that the jump at the end of @p b needs.
+    std::tuple<Moves, SlotMoves, Stores> moves(const CFG::Block* b);
     /// Folds each parameter that its block only spills on entry into a store at the jumps to it.
     void fold_spills(const Liveness& live);
-    void copy(Lam* target, const Def* arg);
-    Lam* forward(Lam* target) const { return layout_.target(target); }
-    void jump(Lam* target);
+    void copy(const CFG::Block* b);
+    void jump(const CFG::Block* target);
     /// Moves the values of @p locs that go to registers there; `mach.put`s have stored the others.
     /// The live-ins of the return continuation @p ret, if any, survive the call.
-    void pass(const Locs& locs, Lam* ret = nullptr);
+    void pass(const Locs& locs, const CFG::Block* ret = nullptr);
     /// The moves of the values of @p locs that arrive in registers to their own.
     Moves receive(const Locs& locs) const;
     /// The Conv of @p lam if it is a known() function, which is emitted before its callers.
@@ -350,7 +349,9 @@ private:
         assert(!res != emit_.known().contains(lam));
         return res;
     }
-    void call(Lam* callee, const Def* arg);
+    void call(const CFG::Block* b);
+    void branch(const CFG::Block* b);
+    void tail(const CFG::Block* b);
     void epilogue() {
         if (!emit_.known().contains(fun_)) to_abi(widest_vec(fun_->ret_dom()));
         leave();
@@ -380,13 +381,13 @@ private:
     /// The registers of each class that the function uses, or that it may clobber anyway.
     std::array<fe::Bitset, Target::Num_Classes> clobberable_;
     fe::Vector<std::tuple<Reg, const Def*, size_t>> stack_args_;
-    Locs locs_;     ///< The arg_locs() of the function.
-    LamSet untail_; ///< The blocks that call the function they jump to, which needs more stack arguments than this one.
+    Locs locs_;         ///< The arg_locs() of the function.
+    fe::Bitset untail_; ///< The blocks that call the function they jump to, which needs more stack arguments.
     u64 widest_vec_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     Layout layout_;
-    Lam* next_       = nullptr;
-    bool flags_live_ = false;
+    const CFG::Block* next_ = nullptr;
+    bool flags_live_        = false;
 };
 
 } // namespace mim::plug::mach

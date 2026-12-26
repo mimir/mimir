@@ -51,10 +51,9 @@ const Def* Peephole::origin(const Liveness& live, const Def* def) const {
     def = Target::strip(def);
     if (auto [var, i] = Var::isa_tproj(def); i)
         if (auto lam = var->binder()->isa<Lam>())
-            if (auto block = live.block(lam); block && block->parent != Liveness::npos) {
-                auto term = live.blocks()[block->parent].term();
-                if (term->callee() == lam) return origin(live, term->arg(lam->num_vars(), *i));
-            }
+            if (auto block = live.cfg().block(lam); block && block->preds.size() == 1)
+                if (auto pred = block->preds.front(); pred->target == block)
+                    return origin(live, pred->term()->arg(lam->num_vars(), *i));
     return def;
 }
 
