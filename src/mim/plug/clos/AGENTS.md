@@ -50,8 +50,8 @@ optimize → … → cps.conv → affine.lower_for
 | 6 | A captured return continuation is used at most once and only while its binder's frame is live | not checked | `longjmp` into a dead frame |
 | 7 | No polymorphic closures: environments live in `*` | `hoist_up` blames a captured type | `restrict_*.mim` expect the diagnostic; `bug/dep_poly.mim` is `XFAIL` |
 | 8 | Externals are not used as first-class values | not checked | `absclos_elim` changes extern ABIs; `call.mim` (`call_eta_wrapper`, `call_extern_first_class`) and `shape.mim` check extern signatures |
-| 9 | Free variables are created in dependency order | MimIR GID order | environment telescope out of order |
-| 10 | `clos.anno` only comes from `hoist_up` | phase order | `absclos_to_sjlj`/`absclos_elim` blame |
+| 9 | `clos.anno` only comes from `hoist_up` | phase order | `absclos_to_sjlj`/`absclos_elim` blame |
+| 10 | No function returns a block, i.e. a `Cn` that never returns, such as `Cn [mem.M 0]` | not checked | the function counts as never returning; `ll` rejects the call |
 
 `clos.mim` documents these with the phases that rely on each; keep both in sync.
 
@@ -73,16 +73,17 @@ optimize → … → cps.conv → affine.lower_for
 - A `mem.M` is never captured: a captured var that contains a memory or belongs to a returning lam is unpeeled into its components, memory components are dropped, and inside the procedure they map to the procedure's own memory.
   A memory nested deeper, or a closure without its own memory, is blamed.
 - A captured return continuation gets its own environment slot and is wrapped in `clos.anno.captured_ret`.
-- The environment is a telescope sorted by GID (TODO: syntax-driven order).
+- The environment is a telescope in the order of `FVAnalysis::sorted_free_vars`: a post-order walk of the lam, so each free var comes after those its type mentions.
 - An environment whose type is not in `*` (a captured type) is blamed (assumption 7).
 - `HoistUp::lookup` shadows: a scope that binds a var hides all outer mappings of defs depending on it.
   Without this, a copied `Known` lam reads the procedure's environment instead of its own parameters.
 
 ### `absclos_to_sjlj`: captured return continuations
 
-- A captured return continuation `k: Cn [M, T]` becomes `RetCont T = [JmpBufPtr, Ptr0 T]` (just `JmpBufPtr` if `T = []`).
+- A captured return continuation `k: Cn [M, T]` becomes `RetCont T = [JmpBufPtr, Ptr0 T]` (just `JmpBufPtr` if `T = []`, i.e. for `Cn M` and `Cn [M, []]`; `sjlj_payload_none`, `sjlj_payload_unit`).
 - Its binder allocates a payload slot and a `jmp_buf`, exposes the slot (see [Workaround: `clos.expose`](#workaround-closexpose)), calls `setjmp`, and on a non-zero tag loads and frees the payload and returns through `k`.
 - Inside a procedure the slot is replaced by a wrapper of the original type that stores the payload and `longjmp`s, so other uses keep working.
+- The slot holds the payload as one value: several payload parameters (`Cn [M, A, B]`) are stored as the tuple `[A, B]` and split again after the load, while a single tuple-typed parameter (`Cn [M, [A, B]]`) stays whole (`sjlj_payload_two`, `sjlj_payload_tuple` in `sjlj.mim`).
 - This is an escape continuation (one-shot, downward only); escaping uses are not checked (assumption 6).
 
 ### `absclos_elim`: typed closures
@@ -92,6 +93,9 @@ optimize → … → cps.conv → affine.lower_for
 - Creation: `(unsafe_cast f'', unsafe_cast env)`; application `c a` ⇝ `c#0 (c, a)`.
 - A branch only jumps to blocks: every closure among its targets, also in nested branches, is replaced by a fresh block `λx. c#0 (c, x)`.
   A callee `bs#i` over a variable has no tuple to wrap and is applied as a closure.
+- The return continuation of a returning callee (extern, lam or closure) stays a raw `Cn`, so a closure passed there is wrapped in such a block, too (`closure2block`).
+  Only the types decide: a lam in `Ret` position and a binder's own return continuation are raw already.
+  The callee then returns into a block that calls the closure, which costs one stack frame per such return.
 - `A'` converts every `Cn` to a closure type except the trailing return continuation, which stays a raw `Cn`.
   Every place that converts a lam's domain must use `conv_dom` so this rule is applied identically (procedure, lam type, `Pi` rewrites).
 - `closure_pack` and `closure_apply` check that procedure, closure type and argument agree (`Check::alpha<Check::T>`, `Check::coerce`) instead of trusting the casts.
@@ -103,6 +107,10 @@ optimize → … → cps.conv → affine.lower_for
 - Closure = `(code, env: Ptr0 I8)`.
 - Code signature: `[lifted free vars…, env: Ptr0 I8, arguments…]`, plus a dummy `Cn [mem.M 0]` return continuation if the closure never returns.
   The free vars of the argument type are lambda-lifted because the casts hide the environment that types could refer to; closure type, procedure and call site must lift the same vars in the same order.
+  Closure type and call site take `sorted_free_vars` of the closure type's domain, the procedure of its own argument type (`clos#1#i` instead of context vars); the walk pairs them by position, as `absclos_elim` checks both types to be α-equivalent after substituting the environment.
+- `lifted_dom` maps the lifted free vars to its own Vars and binds their roots in its scope; while it runs, `Lowering::lookup` shadows exactly like `HoistUp::lookup`.
+  Otherwise a def such as `Idx n` that the enclosing lam had rewritten already would be found in an outer scope and keep the concrete `n` (`dep_shape.mim`, `dep_codomain.mim`).
+  Shadowing costs a `has_free_vars_in` per scope on every miss, so outside `lifted_dom` lowering uses `RWPhase::lookup`.
 - `lifted_dom` builds each lifted telescope once and returns an α-equivalent one it already built (`lifted_doms_`).
   `absclos_elim` creates a fresh closure type per occurrence and a procedure gets its own signature, but `Check` binds a mutable with a Var to a single partner per comparison, so a `mem.store` whose type argument, pointer and value each had their own copy failed.
   `mem.scalarize` later gives an extern's signature its own copy again, which is harmless while at most two copies meet.
@@ -124,15 +132,13 @@ optimize → … → cps.conv → affine.lower_for
 - Every iteration of a loop through closures is a nested `call`, so the stack grows linearly.
 - Environments are leaked on purpose: `mem.heap2stack` and `mem.free_locals` catch some, and a `gc_malloc`-like axiom is meant to hand the rest to the runtime.
 - A payload slot is freed only on the `longjmp` path of its binder; a normal return through the original return continuation leaks it.
-- Lifted free vars (`Lowering::sorted_fvs`) do not correspond between procedure and closure type for more than one lifted var.
-  The procedure lifts extracts of its own environment (`clos#1#i`), the closure type and the call site the vars of the context, so no sort key on either set, GID or `Def::cmp`, pairs them up.
-  Fix: compute the list once from the closure type and order the procedure's by a first-occurrence walk of its domain.
-- `Lowering::rewrite_clos_call` lifts the free vars of the *argument's* type, while procedure and closure type lift those of the closure's *domain*.
-  They differ for a dependent domain: with `Cn [mem.M 0, n: Nat, Idx n, …]` the domain is closed, but a call `f (m, n, i, k)` that forwards its own `n` has the argument type `[mem.M 0, Nat, Idx n, …]`, which is not, so the call passes one lifted arg too many.
-  `dep_telescope_arg` (`dep.mim`) only passes literals and does not see it; `bug/dep_forward_telescope.mim` does.
-  Fix: take the free vars from `Pi::isa_cn(clos_t->op(0))->dom(2, 1)` of the callee's closure type.
+- Pairing lifted free vars by position assumes that substituting the environment does not normalize the procedure's argument type into a different shape, e.g. `clos#1#0 + clos#1#1` with the environment `(n, 0)`; then the two sides lift different numbers of vars.
 - The load of a payload after `clos.setjmp` is sequenced on the memory of `setjmp`, not on the `store` before `longjmp`: MimIR's memory model has no edge for the second return of `setjmp` either, just like LLVM's.
   It is only safe because the slot escapes (into the environment and `clos.expose`); a phase that turns the slot into a non-escaping one (`mem.heap2stack`, `mem.seo`, or the TODO to make it a slot) may fold the load just like LLVM's DSE.
+- Lifting does not commute with substitution: `Two (a, b)` lifts `a` and `b`, but its instance `Two (n, n)` only `n`, and an instance with a literal lifts nothing for it.
+  If a closure, or a pointer to one, meets an expected type that lifts other vars, `Lowering::coerce_leaf` reports "closure types lift different free variables" (`restrict_lifted_vars.mim`, `restrict_lifted_vars_mem.mim`, `bug/nested_types.mim`, `bug/existential.mim`).
+  The same happens to a pair: `Two (q#0, q#1)` lifts `q` once, but a parameter of type `Two (a, b)` two vars.
+  A workaround is to bind the var in the closure type itself, e.g. `Cn [mem.M 0, n: Nat, mem.Ptr0 «n; I32», …]`.
 - `Known` lams are duplicated instead of lifted.
 - Externals used first class and closures taking type arguments are unsupported.
 - Raw continuations whose *type* still gets converted to a closure type (implicit axiom arguments, pointees) are not audited yet.
@@ -181,7 +187,7 @@ Undecided, to be settled with the main developer: which dependent types an envir
   `absclos_to_sjlj` allocates the payload slot of a `return: Cn [mem.M 0, Idx n]` as `Idx n`.
 - `core.trait.size` (`normalize_trait` in `src/mim/plug/core/normalizers.cpp`) sizes `Nat` as 8 but an `Idx` only with a literal size (`Idx::isa_lit`), so the size of `Idx n`, and of every Sigma containing it, stays unevaluated.
   This is not specific to clos: `mem.malloc (Idx n, 0) m (core.trait.size (Idx n))` fails the same way without closures.
-- Everything else already treats a dynamic `Idx` as 64 bits: `Idx::size2bitwidth` of a non-literal size is 64, `ll` emits `i64`, `core.legalize_dyn_idx` (x86 pipeline only) turns it into `I64`, and `ll` emits the procedure's environment telescope as a struct.
+- Everything else already treats a dynamic `Idx` as 64 bits: `Idx::size2bitwidth` of a non-literal size is 64, `ll` emits `i64`, `core.legalize_dyn_idx` (only in the native `x86` and `arm` pipelines) turns it into `I64`, and `ll` emits the procedure's environment telescope as a struct.
   Only the byte count is missing.
 - Latent hazard: the creation stores with the creator's type while the procedure loads its own environment telescope, and both have the same layout only while `n` stays dynamic.
   If a phase after `lowering` inlined or specialized the creator with a literal `n`, store and load would disagree (`Idx 9` is `i4`); a non-dependent environment uses identical types on both sides for this reason (see `lowering` above).
@@ -191,15 +197,16 @@ Undecided, to be settled with the main developer: which dependent types an envir
   2. clos: a fixed layout: replace each dynamic `Idx` in an environment or payload type by `I64`, convert with `core.conv.u` at the store and back after the load.
      Robust against later specialization and no core change; it touches the creation, the procedure's load (including the precedence of lifted vars), and the sjlj slot and its wrapper.
   3. pipeline: run `core.legalize_dyn_idx` before `ll`.
-     `env_telescope` then passes (a `malloc` of 24 bytes, expected exit codes), but `legalize_dyn_idx` itself fails on `implicit` and `dependent_payload` ("cannot coerce `[eta_return, _]` to `I64`" in `RWPhase::reshape`, also under `-p x86`), and it changes the `ll` output of every dynamic `Idx`.
+     `dep_env_telescope` then passes (a `malloc` of 24 bytes, expected exit codes), but `legalize_dyn_idx` itself fails on `dep_implicit` and `sjlj_dependent_payload` ("cannot coerce `[eta_return, _]` to `I64`" in `RWPhase::reshape`, also under `-p x86`), and it changes the `ll` output of every dynamic `Idx`.
+     A prototype that runs it before `clos.hoist_up` and lets `LegalizeIdx::coerce_leaf` convert between two literal sizes fixes `bug/existential.mim` and `bug/nested_types.mim`, but `dep_codomain.mim` then recurses endlessly in `ll`.
   4. a legalization phase before clos, like the monomorphization clos already requires, that removes dynamic `Idx` (or whatever dependent types environments must not have) from captured values; it would add an assumption to the table above.
 
 ## Tests
 
 - lit: `lit/clos/`; every test runs the default pipeline (`// RUN: %mim -p opt %s …`) and loads the plugin with `plugin clos;`.
   One file per topic: `env`, `call`, `branch` (blocks that stay basic blocks), `branch_values` (closures among branch targets), `sjlj`, `dep`, `memory`, `rec`,
-  and `shape` (only compiled, not run); `restrict_*.mim` expect a diagnostic for input that breaks an assumption above, not a crash or a silent miscompile.
-  `examples/example1.mim` to `example5.mim` are whole programs with their own `main`, checked by their exit code.
+  and `shape` (only compiled, not run); `dep_shape` and `dep_codomain` are compiled only, because they capture an `Idx n` with a runtime `n` (see *Open: dynamic `Idx`*), and so is `dep_returned_closure`; `restrict_*.mim` expect a diagnostic for input that breaks an assumption or hits a limitation above, not a crash or a silent miscompile.
+  `examples/` holds whole programs (`adder`, `compose`, `counter`, `early_exit`, `map`) with their own `main`, checked by their exit code.
   Run them with `scripts/lit.sh clos/` or one file with `cd lit && ../scripts/probe.sh clos/<file>.mim`.
   Do not name a test file after a plugin: a `mem.mim` next to the test shadows `plugin mem;` when `mim` runs in that directory.
 - Each case of a runtime test is an `extern` named `<file>_<case>` with the signature of `main` without `argv`, plus helpers prefixed the same way.
@@ -209,7 +216,7 @@ Undecided, to be settled with the main developer: which dependent types an envir
   IR checks are `CHECK-DAG` lines, one per expected procedure; the RUN line forbids leftovers with `--implicit-check-not` (`clos.anno`, `clos.Env`, `clos.unsafe_cast`, and `clos.setjmp` where no case escapes).
 - `bug/` holds one reproducer per open bug, marked `// XFAIL: !roundtrip` (roundtrip modes ignore RUN lines), so a fix shows up as an unexpected pass.
   A `// TODO(clos):` line below the description says what goes wrong, and says so when the culprit is another phase; move the test back into a topic file together with the fix.
-  The type checker rejects the dumped `mem.store` of `dep_codomain` and `dep_nested` and the input `dep_returned_closure` itself, so they fail in `roundtrip=mim` too and are `UNSUPPORTED: roundtrip` plus `XFAIL: *`.
+  The type checker rejects the dumped `mem.store` of `dep_codomain` and `bug/dep_nested`, so both fail in `roundtrip=mim` and are `UNSUPPORTED: roundtrip`, `bug/dep_nested` also `XFAIL: *`.
   Only deterministic failures are marked `XFAIL`.
 - The optimizer runs before clos, so build each input such that the closure under test survives it (e.g. pass it to an `extern` helper or through memory; a trivial `extern` is still inlined).
   Check positively that a closure was built, e.g. a procedure whose first parameters are `core.Ptr (I8, 0)` and `core.M 0`; `CHECK-NOT: clos.anno` alone also passes when clos had nothing to convert.

@@ -38,6 +38,16 @@ private:
         return false;
     }
 
+    /// HoistUp::lookup's shadowing, needed only while lifted_dom rebinds free vars.
+    const Def* lookup(const Def* old_def) final {
+        if (!lifting_) return RWPhase::lookup(old_def);
+        for (const auto& scope : scopes_ | std::views::reverse) {
+            if (auto new_def = fe::lookup(scope.old2new, old_def)) return new_def;
+            if (old_def->has_free_vars_in(scope.old_vars)) return nullptr;
+        }
+        return RWPhase::lookup(old_def);
+    }
+
     const Def* rewrite_procedure(Lam*);
     const Def* rewrite_mut_Lam(Lam* old_lam) final {
         if (procedures_.contains(old_lam)) return rewrite_procedure(old_lam);
@@ -71,7 +81,7 @@ private:
         if (!isa_closure_type(sigma)) return RWPhase::rewrite_mut_Sigma(sigma);
         auto& w    = new_world();
         auto arg_t = Pi::isa_cn(sigma->op(0))->dom(2, 1);
-        return map(sigma, w.sigma({w.cn(lifted_dom(sorted_fvs(arg_t), arg_t)), void_ptr()}));
+        return map(sigma, w.sigma({w.cn(lifted_dom(fvana_.sorted_free_vars(arg_t), arg_t)), void_ptr()}));
     }
 
     const Def* rewrite_imm_Tuple(const Tuple* tuple) final {
@@ -119,6 +129,29 @@ private:
             collect_packings(op, done, packings);
     }
 
+    /// Is @p type a lowered closure type `[Cn [..., Ptr0 I8, ...], Ptr0 I8]`?
+    bool isa_lowered_closure_type(const Def* type) {
+        auto sigma = type->isa<Sigma>();
+        return sigma && sigma->num_ops() == 2 && Pi::isa_cn(sigma->op(0)) && sigma->op(1) == void_ptr();
+    }
+
+    /// Blames a closure, or a pointer to one, whose type lifts other free vars than the expected @p type.
+    const Def* coerce_leaf(const Def* type, const Def* val) final {
+        auto dst = type, src = val->type();
+        if (auto dst_ptr = Axm::isa<mem::Ptr>(dst))
+            if (auto src_ptr = Axm::isa<mem::Ptr>(src)) dst = dst_ptr->arg(2, 0), src = src_ptr->arg(2, 0);
+        if (!isa_lowered_closure_type(dst) || !isa_lowered_closure_type(src)) return nullptr;
+
+        if (dst == type) {
+            // code types that merely group their lifted vars differently are still convertible
+            try {
+                auto [code, env] = val->projs<2>();
+                return new_world().tuple(type, {coerce(type->op(0), code), env});
+            } catch (const std::exception&) {}
+        }
+        val->blame("closure types lift different free variables: expected `{}`, got `{}`", dst, src).bail();
+    }
+
     std::pair<const Def*, const Def*> isa_clos_call(const App* app) {
         if (app->num_args() != 2) return {};
         auto [c, a] = app->args<2>();
@@ -127,14 +160,6 @@ private:
     }
 
     const Def* void_ptr() { return new_world().call<mem::Ptr0>(new_world().type_i8()); }
-
-    DefVec sorted_fvs(const Def* type) {
-        auto fvset = fvana_.free_vars(type);
-        auto fvs   = DefVec{fvset.begin(), fvset.end()};
-        // TODO: syntax-driven order; procedure and closure type only agree on GID order for at most one lifted var.
-        std::ranges::sort(fvs, GIDLt<const Def*>());
-        return fvs;
-    }
 
     /// Does a closure with argument type @p arg_t never return, i.e. lack a return continuation?
     static bool is_noreturn(const Def* arg_t) {
@@ -153,9 +178,13 @@ private:
         auto n   = k + 1 + r + (is_noreturn(arg_t) ? 1 : 0);
         auto dom = w.mut_sigma(w.type_pending(), n);
 
+        auto _ = fe::Restore(lifting_, true);
         push();
         bind_old(arg_t->has_var());
         bind_new(dom->var()->isa<Var>());
+        for (auto fv : fvs)
+            for (auto v : fv->free_vars())
+                bind_old(v);
         for (size_t i = 0; i < k; ++i) {
             dom->set(i, rewrite(fvs[i]->type()));
             map(fvs[i], dom->var(n, i));
@@ -179,6 +208,7 @@ private:
     DefSet procedures_;
     GIDSet<Sigma*> lifted_doms_;
     const Def* curr_mem_ = nullptr;
+    bool lifting_        = false;
     Def2Def self_clos_;
     FVAnalysis fvana_;
 };

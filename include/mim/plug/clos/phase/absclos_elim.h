@@ -128,7 +128,7 @@ private:
             return create_closure(a);
         }
 
-        auto new_arg    = rewrite(app->arg());
+        auto new_arg    = rewrite_arg(app);
         auto new_callee = rewrite_callee(app->callee());
 
         if (isa_closure_type(new_callee->type())) return closure_apply(new_callee, new_arg);
@@ -148,15 +148,26 @@ private:
         return w.extract(w.tuple(targets), rewrite(extract->index()));
     }
 
-    const Def* rewrite_target(const Def* target) {
-        auto new_target = rewrite_callee(target);
-        auto clos_t     = isa_closure_type(new_target->type());
-        if (!clos_t) return new_target;
+    const Def* rewrite_target(const Def* target) { return closure2block(rewrite_callee(target), target); }
+
+    // The return continuation of a returning callee stays a raw Cn, so a closure passed there is wrapped in a block.
+    const Def* rewrite_arg(const App* app) {
+        if (!Pi::isa_returning(app->callee_type())) return rewrite(app->arg());
+
+        auto n      = app->num_args();
+        auto args   = DefVec{n, [&](size_t i) { return rewrite(app->arg(n, i)); }};
+        args.back() = closure2block(args.back(), app->arg(n, n - 1));
+        return new_world().tuple(args);
+    }
+
+    const Def* closure2block(const Def* clos, const Def* old_def) {
+        auto clos_t = isa_closure_type(clos->type());
+        if (!clos_t) return clos;
 
         auto block = new_world().mut_con(Pi::isa_cn(clos_t->op(0))->dom(2, 1));
-        block->set(target->dbg_key());
+        block->set(old_def->dbg_key());
         block->debug_prefix("eta_");
-        return block->set(false, closure_apply(new_target, block->var()));
+        return block->set(false, closure_apply(clos, block->var()));
     }
 
     // Every Cn becomes a closure type, except the type of a lam and the return continuation in its domain.

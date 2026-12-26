@@ -49,8 +49,8 @@
 /// | 6  | Captured return continuations do not outlive their frame   | not checked          |            | ✓                 |                |
 /// | 7  | No polymorphic closures (everything lives in `*`)          | `hoist_up` checks    | ✓          | ✓                 | ✓              |
 /// | 8  | Externals are not used as first-class values               | not checked          | ✓          |                   | ✓              |
-/// | 9  | Free variables are created in dependency order             | MimIR (GID order)    | ✓          |                   |                |
-/// | 10 | The `clos` annotations come only from `clos.hoist_up`      | phase order          |            | ✓                 | ✓              |
+/// | 9  | The `clos` annotations come only from `clos.hoist_up`      | phase order          |            | ✓                 | ✓              |
+/// | 10 | No function returns a block                                | not checked          | ✓          |                   | ✓              |
 ///
 /// 1. **The program is in CPS.**
 ///    Every function is a continuation (`Cn`), and a returning function takes its return continuation as its last parameter.
@@ -88,12 +88,19 @@
 /// 8. **Externals are not used as first-class values.**
 ///    - `hoist_up` never hoists an external, so an external used as a value is not closed.
 ///    - `absclos_elim` rewrites external signatures like any other: a `Cn` parameter other than the return continuation becomes a closure type, which changes the external's ABI.
-/// 9. **Free variables are created in dependency order.**
-///    - `hoist_up` builds the environment as a telescope sorted by GID, so the type of a free variable may only mention free variables with a smaller GID.
-/// 10. **The `clos` annotations come only from `clos.hoist_up`, and the three phases run consecutively.**
+/// 9. **The `clos` annotations come only from `clos.hoist_up`, and the three phases run consecutively.**
 ///    - `absclos_to_sjlj` expects every `clos.anno.absclos` to wrap a procedure applied to its environment and every `clos.anno.captured_ret` to be a top-level slot of such an environment.
 ///      `hoist_up` guarantees the latter by splitting a captured variable of a returning lam into its components.
 ///    - `absclos_elim` rejects every annotation other than `clos.anno.absclos`, so `absclos_to_sjlj` must have run before it.
+/// 10. **No function returns a block.**
+///     A return continuation must not receive a `Cn` that never returns as its last argument, as in `return: Cn [mem.M 0, Cn [mem.M 0]]`.
+///     This is also the type of a function without a result, so mim::Pi::isa_returning takes `return` for an ordinary parameter and the function for one that never returns.
+///     - `hoist_up` does not classify the last argument of a call to such a function as a return continuation.
+///     - `absclos_elim` turns the `return` of such a function into a closure.
+///
+///     @warning This is not checked, because a callback without a result has the same type and is fine.
+///
+///     Return a function without a result instead: `return: Cn [mem.M 0, Cn [mem.M 0, Cn [mem.M 0]]]`.
 ///
 /// ## Dependencies
 ///
@@ -122,6 +129,7 @@ import mem;
 /// Further details:
 ///
 /// - The environment is a dependent telescope whenever the type of one free variable mentions another.
+///   Its free variables are ordered by a post-order walk of the lam, so each comes after the free variables its type mentions.
 /// - A free variable that is the whole variable of a returning lam is split into its components, so that a captured return continuation always has its own slot.
 /// - A captured return continuation is marked with `clos.anno.captured_ret`.
 /// - A procedure is created once and reused at every site.
@@ -183,7 +191,7 @@ axm alloc_jmpbuf: mem.M 0 → [mem.M 0, JmpBufPtr];
 /// ### RetCont
 ///
 /// The first-class representation of a captured return continuation that expects a payload of type `T`: the `jmp_buf` of its binder's frame and the slot for the payload.
-/// A return continuation that only takes a `mem.M` is represented by the JmpBufPtr alone.
+/// A return continuation without a payload (`Cn [mem.M 0]` or `Cn [mem.M 0, []]`) is represented by the JmpBufPtr alone.
 anx lam RetCont (T: *): * = [JmpBufPtr, mem.Ptr0 T];
 ///
 /// ### setjmp
@@ -261,6 +269,7 @@ axm absclos_elim: compile.Phase;
 /// - `clos.Env` becomes a void pointer (`mem.Ptr0 I8`), and every environment is allocated and stored at the creation of its closure.
 ///   An empty environment is not allocated; its pointer is `⊥`.
 /// - The free variables of a closure's argument type are lifted into extra leading parameters of the code, since the void pointer hides the environment that the types could refer to.
+///   Closure type and call site lift those of the closure type's domain, the procedure those of its own argument type; both are ordered by the same post-order walk, which pairs them by position.
 /// - The code of a closure that never returns gets a dummy return continuation `Cn [mem.M 0]`, and a call passes `⊥` for it.
 /// - `clos.JmpBuf`, `clos.alloc_jmpbuf`, `clos.setjmp`, `clos.expose` and `clos.longjmp` stay; `ll` lowers them itself.
 ///

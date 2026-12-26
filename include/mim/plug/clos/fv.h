@@ -177,6 +177,29 @@ private:
 
         return muts;
     }
+
+private:
+    static void topo_visit(const Def* def, const DefSet& fvs, DefSet& done, DefVec& res) {
+        if (def->is_closed() || !done.insert(def).second) return;
+        if (fvs.contains(def)) {
+            topo_visit(def->type(), fvs, done, res);
+            res.emplace_back(def);
+            return;
+        }
+        for (auto d : def->deps())
+            topo_visit(d, fvs, done, res);
+    }
+
+public:
+    /// fvs in post-order of a walk over @p root, so each comes after the members its type mentions.
+    DefVec sorted_free_vars(const Def* root) {
+        auto fvs = free_vars(root);
+        DefSet done;
+        DefVec res;
+        topo_visit(root, fvs, done, res);
+        assert(res.size() == fvs.size() && "every free var must be reachable from root");
+        return res;
+    }
 };
 
 } // namespace mim::plug::clos

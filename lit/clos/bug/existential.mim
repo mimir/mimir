@@ -5,7 +5,7 @@
 // XFAIL: !roundtrip
 
 // A dependent pair `[n: Nat, Cn [mem.M 0, Idx n, …]]` packs a closure whose type depends on the first component and is passed to an extern.
-// TODO(clos): `clos.lowering` cannot reshape the argument `(8, get)` of the call of `use_pkg` in `main` to `use_pkg`'s lowered domain: `RWPhase::reshape` fails with "cannot coerce `[…five values…]` to `core.Ptr (I8, 0)`".
+// TODO(clos): lifting does not commute with substitution, like bug/nested_types.mim: `clos.lowering` lifts `n` out of the closure type in `use_pkg`'s domain, but nothing out of `get`'s type `Cn [mem.M 0, Idx 8, …]`, so `Lowering::coerce_leaf` rejects `get`.
 
 plugin core;
 plugin mem;
