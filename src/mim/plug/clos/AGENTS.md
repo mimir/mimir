@@ -209,7 +209,8 @@ Undecided, to be settled with the main developer: which dependent types an envir
   `examples/` holds whole programs (`adder`, `compose`, `counter`, `early_exit`, `map`) with their own `main`, checked by their exit code.
   Run them with `scripts/lit.sh clos/` or one file with `cd lit && ../scripts/probe.sh clos/<file>.mim`.
   Do not name a test file after a plugin: a `mem.mim` next to the test shadows `plugin mem;` when `mim` runs in that directory.
-- Each case of a runtime test is an `extern` named `<file>_<case>` with the signature of `main` without `argv`, plus helpers prefixed the same way.
+- Each case of a runtime test is an `extern` named `<file>_<case>` with the signature of `main` without `argv`.
+  Its helpers need no prefix, only a descriptive name that is unique in the file, because every test file is its own program and several cases may share a helper.
   The C driver `<file>.c` calls every case with the `argc` values of its `// OUT:` line through `RUN` from `driver.h` and prints `<case> <result>…`,
   which FileCheck matches with `--match-full-lines`. Only C calls the cases, so the optimizer cannot inline one case into another,
   and cases that need data MimIR must not see (a runtime `n`, arrays) get it from a C wrapper of the same name.
