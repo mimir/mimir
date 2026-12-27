@@ -93,11 +93,6 @@ private:
     bool clobbers(const App* app, const Def* res) const {
         return target_.cls(res) != Target::Flags && target_.constraint(app).clobbers_flags;
     }
-    /// The `k` of a `mach.cont` @p def that is a block of the function around it, as it is not closed.
-    static Lam* isa_landing(const Def* def) {
-        auto k = Axm::isa<cont>(def);
-        return k && !k->arg()->is_closed() ? k->arg()->as_mut<Lam>() : nullptr;
-    }
     /// The `f x` of @p flagged that the program computes in @p curr, where its flags are those of @p flagged.
     const App* fuse(Lam* curr, const App* flagged);
 

@@ -54,6 +54,8 @@ void SEO::Analysis::reset() {
     wraps_.clear();
     lam2muls_.clear();
     used_mulxies_.clear();
+    for (auto& captured : captured_)
+        captured.clear();
 }
 
 /*
@@ -297,8 +299,7 @@ static bool holds_cn(const Def* type) {
 }
 
 void SEO::Analysis::pin_captured(const Def* abstr, bool loads) {
-    auto pinned = [this](const Var* var) { return is_top(var2slot_[var]); };
-    if (!holds_cn(abstr->type()) || std::ranges::all_of(var2slot_ | std::views::keys, pinned)) return;
+    if (!promotes() || !holds_cn(abstr->type()) || !captured_[loads].emplace(abstr).second) return;
 
     auto bound  = Vars();
     auto before = DefVec(); // what ran before the Lams, unless it turns out to be in one of them
@@ -308,7 +309,7 @@ void SEO::Analysis::pin_captured(const Def* abstr, bool loads) {
             auto def = todo.pop();
             if (def->is_closed()) continue;
             if (auto sloxy = Proxy::isa<Proxy_Sloxy>(def)) {
-                if (auto var = slot_var(sloxy->op(1)); !bound.contains(var) && !pinned(var)) {
+                if (auto var = slot_var(sloxy->op(1)); !bound.contains(var) && !is_top(var2slot_[var])) {
                     log().d("slot var {} is captured by the escaping {}", var, abstr);
                     pin_slot(var2slot_[var]);
                 }
@@ -712,9 +713,9 @@ void SEO::Analysis::leave() {
         auto abstr = rewrite(src->body());
         if (auto app = abstr->isa<App>()) {
             auto known = Lam::isa_rewritable(app->callee());
-            auto n     = app->num_targs();
+            auto n     = promotes() ? app->num_targs() : 0;
             for (size_t i = 0; i != n; ++i) {
-                if (known && !needs_targ(known, i)) continue;
+                if (!holds_cn(app->arg()->type()->proj(n, i)) || (known && !needs_targ(known, i))) continue;
                 auto is_ret = i == n - 1 && Pi::isa_returning(app->callee_type());
                 if (!is_ret || (known && retains_.contains(known))) pin_captured(app->targ(i), true);
                 // The unknown edge below hands the return continuation what the slots hold before the call.
@@ -938,7 +939,7 @@ const Def* SEO::var_of(Lam* old_lam) {
 
     for (size_t i = 0; i != n; ++i)
         if (auto j = sig.sieve[i]; j != Sieve::Gone)
-            elems[i] = new_lam->var(sig.sieve.num_new(), sig.pos(j));
+            elems[i] = sig.var(new_lam, j);
         else if (auto abstr = lattice(old_lam->tvar(i)); sloxy_path(abstr).first)
             elems[i] = new_world().bot(rewrite(old_lam->tdom(i))); // a promoted slot carries no value
         else
@@ -977,7 +978,7 @@ Lam* SEO::build_lam(Lam* old_lam) {
     for (size_t i = 0; i != n; ++i)
         if (auto j = sig.sieve[i]; j != Sieve::Gone) {
             auto old_var = old_lam->tvar(i);
-            auto v       = new_lam->var(sig.sieve.num_new(), sig.pos(j))->set(old_var->dbg_key());
+            auto v       = sig.var(new_lam, j)->set(old_var->dbg_key());
             map(old_var, v);
             if (auto bundle = isa_bundle(lattice(old_var), old_lam)) map(bundle, v); // GVN bundle
         }
@@ -985,7 +986,7 @@ Lam* SEO::build_lam(Lam* old_lam) {
     for (size_t i = 0, e = sig.phis.size(); i != e; ++i)
         if (auto j = sig.sieve.cat(i); j != Sieve::Gone) {
             const auto& p = sig.phis[i];
-            auto v        = new_lam->var(sig.sieve.num_new(), sig.pos(j));
+            auto v        = sig.var(new_lam, j);
             profile_count("phis.materialized");
             log().d("map phi {} → {}", p.phi, v);
             map(p.phi, v);
@@ -1057,7 +1058,7 @@ const Def* SEO::reduced(const Def* x, const Def* c) {
 
 const Def* SEO::mul_var(Lam* old_lam, size_t k) {
     const auto& sig = sig_of(old_lam);
-    return build_lam(old_lam)->var(sig.sieve.num_new(), sig.pos(sig.sieve.cat(sig.phis.size() + k)));
+    return sig.var(build_lam(old_lam), sig.sieve.cat(sig.phis.size() + k));
 }
 
 std::optional<SEO::Step> SEO::delta(Lam* lam, const Def* x, const Steps& steps) {

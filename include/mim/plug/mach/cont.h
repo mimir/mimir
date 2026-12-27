@@ -26,6 +26,13 @@ inline const Def* isa_throw(const App* app) {
     return nullptr;
 }
 
+/// The `k` of `cont k` if it is open.
+inline Lam* isa_open_cont(const Def* def) {
+    auto app = Axm::isa<cont>(def);
+    auto k   = app ? app->arg()->isa_mut<Lam>() : nullptr;
+    return k && !k->is_closed() ? k : nullptr;
+}
+
 /// The address of a continuation that passes its arguments on to @p k, which never returns.
 inline const Def* cont_to(const Def* k) {
     auto& w   = k->world();
@@ -35,6 +42,16 @@ inline const Def* cont_to(const Def* k) {
     auto wrap = w.mut_con(doms)->set(k->dbg_key());
     auto args = DefVec(n - 1, [&](size_t i) { return wrap->var(n, i == 0 ? 0 : i + 1); });
     return w.call<cont>(0, wrap->set(false, w.app(k, args)));
+}
+
+/// The return continuation `k` if @p wrap is that of cont_to(`k`).
+inline const Def* isa_cont_to(Lam* wrap) {
+    auto term = wrap->is_set() ? wrap->body()->isa<App>() : nullptr;
+    auto n    = wrap->num_vars();
+    if (!term || !Var::isa_tproj(term->callee()).first || term->num_args() != n - 1) return nullptr;
+    for (size_t i = 0; i != n - 1; ++i)
+        if (term->arg(n - 1, i) != wrap->var(n, i == 0 ? 0 : i + 1)) return nullptr;
+    return term->callee();
 }
 
 } // namespace mim::plug::mach

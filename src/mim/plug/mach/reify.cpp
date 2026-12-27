@@ -16,8 +16,8 @@ const Def* Reify::rewrite_imm_App(const App* app) {
         auto args = DefVec(n, [&](size_t i) { return pass(app->arg(n, i)); });
         return new_world().app(rewrite(lam), args);
     }
-    if (auto k = Escape::isa_cont(app))
-        if (auto ret = Escape::isa_ret(k))
+    if (auto k = isa_open_cont(app))
+        if (auto ret = isa_cont_to(k))
             if (auto addr = fe::lookup(exits_, ret)) return addr;
     return Lifter::rewrite_imm_App(app);
 }

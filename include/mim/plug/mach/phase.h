@@ -29,28 +29,20 @@ public:
     explicit Funs(World& world) {
         auto uses     = UseMap(world);
         auto nest     = Nest(world, Nest::Place::Early);
-        auto blocks   = LamSet();
         auto forwards = LamSet();       // pass their return continuation on or are passed one
-        auto parents  = LamMap<Lam*>(); // of each closed block, one that mentions it
+        auto parents  = LamMap<Lam*>(); // of each closed block, the closed Lam around one that mentions it
         auto landers  = LamSet();
-        auto top      = [&](Lam* lam) {
-            auto node = nest[lam];
-            while (!node->inest()->is_root())
-                node = node->inest();
-            return node->mut()->as<Lam>();
-        };
         for (auto mut : nest.muts()) {
             auto lam  = mut->isa<Lam>();
             auto term = lam && lam->is_set() ? lam->body()->isa<App>() : nullptr;
             if (!term) continue;
+            auto top   = lam->outermost_binder()->as<Lam>();
             auto block = [&](Lam* k) {
-                blocks.emplace(k);
-                if (!k->is_closed()) return;
-                if (auto t = top(lam); t != k) parents.emplace(k, t);
+                if (k->is_closed() && k != top) parents.emplace(k, top);
             };
             for_each_cont(term, block);
             for (auto m : term->local_muts())
-                if (auto k = Lam::isa_mut_basicblock(m); k && Target::is_landing(k)) block(k), landers.emplace(lam);
+                if (auto k = Lam::isa_mut_basicblock(m); k && Target::is_landing(k)) block(k), landers.emplace(top);
             if (!Pi::isa_returning(term->callee_type())) continue;
             auto n = term->num_args();
             auto k = term->arg(n, n - 1);
@@ -61,19 +53,18 @@ public:
         }
         // Whoever calls a function with a landing block may get back from anywhere, with any register clobbered.
         auto lands = LamSet();
-        for (auto lam : landers) {
-            auto fun = top(lam);
-            while (blocks.contains(fun))
-                fun = fe::assert_lookup(parents, fun);
+        for (auto fun : landers) {
+            while (auto parent = fe::lookup(parents, fun))
+                fun = parent;
             lands.emplace(fun);
         }
         for (const auto& scc : nest.root()->rev_topo())
             for (auto node : *scc)
-                if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set() && !blocks.contains(lam)) {
+                if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set() && !parents.contains(lam)) {
                     funs_.emplace_back(lam);
-                    if (lam->is_rewritable() && !lam->ret_pi() && uses.is_known(lam)) pops_.emplace(lam);
-                    if (!lam->is_rewritable() || node->is_recursive() || !uses.is_known(lam) || lands.contains(lam))
-                        continue;
+                    if (!lam->is_rewritable() || !uses.is_known(lam)) continue;
+                    if (!lam->ret_pi()) pops_.emplace(lam);
+                    if (node->is_recursive() || lands.contains(lam)) continue;
                     known_.emplace(lam);
                     if (lam->ret_pi() && !forwards.contains(lam)) own_results_.emplace(lam);
                 }

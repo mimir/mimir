@@ -125,8 +125,8 @@ void Liveness::values(size_t b) {
 
 bool Liveness::flow(Block& block) {
     block.live_out.clear();
-    for (const auto& bs : {std::cref(block.cfg->succs), std::cref(block.cfg->lands)})
-        for (auto s : bs.get())
+    for (auto bs : {&block.cfg->succs, &block.cfg->lands})
+        for (auto s : *bs)
             block.live_out.insert((*this)[s].live_in.begin(), (*this)[s].live_in.end());
     auto live = block.backwards([](const Def*) { return true; }, [](size_t, const DefSet&) {});
     for (auto x : block.params)

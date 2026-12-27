@@ -123,6 +123,9 @@ inline std::optional<std::pair<u64, u64>> isa_pred(const Def* type) {
     return {};
 }
 
+/// The type of `mach.pbits` of a `mach.Pred w n`.
+inline const Def* pbits_type(World& w, u64 n) { return n > 32 ? w.type_i64() : w.type_i32(); }
+
 /// Is @p type `mach.Pred 1 n`, which lives in a mask register with a bit per lane?
 inline bool is_mask_pred(const Def* type) {
     auto p = isa_pred(type);
@@ -694,6 +697,11 @@ public:
     /// Is @p lam a continuation within a function that is a value, which `mach.schedule` marked by a `mach.Env`?
     static bool is_landing(const Lam* lam) {
         return std::ranges::any_of(lam->type()->doms(), [](const Def* t) { return Axm::isa<Env>(t) != nullptr; });
+    }
+    /// The is_landing() block whose record @p insn fills, if it is such a `mach.cont`.
+    static Lam* isa_landing(const App* insn) {
+        auto k = isa_sched<cont>(insn) ? insn->arg()->as_mut<Lam>() : nullptr;
+        return k && is_landing(k) ? k : nullptr;
     }
     /// Is @p def a `mach.Stk`, which takes stack slots but no register?
     static bool is_stk(const Def* def) {

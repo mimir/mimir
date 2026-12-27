@@ -2,6 +2,8 @@
 
 #include <fe/worklist.h>
 
+#include <mim/use.h>
+
 #include "mim/plug/mach/cont.h"
 
 namespace mim::plug::mach {
@@ -10,22 +12,9 @@ namespace mim::plug::mach {
  * Lift
  */
 
-void Lift::find(Lam* root) {
-    auto late = std::shared_ptr<const Nest>();
-    for (auto mut : Nest(root, Nest::Place::Early).muts())
-        if (auto lam = Lam::isa_mut_returning(mut); lam && lam->is_set() && !lam->is_closed() && uses_.is_known(lam)) {
-            if (!late) late = std::make_shared<const Nest>(root, Nest::Place::Late);
-            free_.emplace(lam, DefVec());
-            late_.emplace(lam, late);
-        }
-}
-
 bool Lift::owns(Lam* lam, Lam* k) const {
-    const auto& late = *fe::assert_lookup(late_, lam);
-    auto node        = late[k];
-    while (node && node->mut() != lam)
-        node = node->inest();
-    return node && !mentions(k, [&](const Def* def) {
+    auto node = (*late_)[lam];
+    return Nest::lca((*late_)[k], node) == node && !mentions(k, [&](const Def* def) {
                auto l = def->isa_mut<Lam>();
                return l && free_.contains(l);
            });
@@ -67,9 +56,12 @@ DefVec Lift::collect(Lam* lam) const {
 }
 
 void Lift::start() {
-    uses_ = UseMap(old_world());
-    old_world().for_each<Lam>(true, [this](Lam* lam) { find(lam); });
+    auto uses = UseMap(old_world());
+    for (auto def : uses.defs())
+        if (auto lam = Lam::isa_mut_returning(def); lam && lam->is_set() && !lam->is_closed() && uses.is_known(lam))
+            free_.emplace(lam, DefVec());
     if (free_.empty()) return;
+    late_.emplace(old_world(), Nest::Place::Late);
 
     for (bool todo = true; std::exchange(todo, false);)
         for (auto& [lam, free] : free_) {
@@ -118,12 +110,10 @@ const Def* Lifter::rewrite_mut_Lam(Lam* old_lam) {
 }
 
 const Pi* Lifter::lifted_type(Lam* lam) {
-    auto& w   = new_world();
     auto doms = rewrite(lam->type()->doms(lam->num_vars()));
-    auto more = DefVec(Defs(fe::assert_lookup(free_, lam)),
-                       [&](const Def* def) { return Pi::isa_cn(def->type()) ? w.type_i64() : rewrite(def->type()); });
+    auto more = DefVec(Defs(fe::assert_lookup(free_, lam)), [&](const Def* def) { return pass_type(def); });
     doms.insert(doms.begin() + pos(lam), more.begin(), more.end());
-    return w.cn(doms);
+    return new_world().cn(doms);
 }
 
 Lam* Lifter::lifted(Lam* lam) {
@@ -152,13 +142,8 @@ void Lifter::take(Lam* old_lam, Lam* new_lam) {
     auto at          = pos(old_lam);
     auto k           = free.size();
     map(old_lam->var(), new_world().tuple(DefVec(n, [&](size_t i) { return new_lam->var(m, i < at ? i : i + k); })));
-    for (size_t i = 0; i != k; ++i) {
-        auto var = new_lam->var(m, at + i)->set(free[i]->sym());
-        if (Pi::isa_cn(free[i]->type()))
-            exits_[free[i]] = var;
-        else
-            map(free[i], var);
-    }
+    for (size_t i = 0; i != k; ++i)
+        receive(free[i], new_lam->var(m, at + i)->set(free[i]->sym()));
 }
 
 void Lifter::finalize() {

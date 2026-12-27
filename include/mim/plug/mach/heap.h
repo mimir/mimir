@@ -30,10 +30,15 @@ private:
     /// From here on, @p m is the memory of @p old_lam.
     void thread(Lam* old_lam, const Def* m);
 
+    /// What a Lam allocates.
+    struct Made {
+        fe::Vector<Lam*> conts;       ///< The continuations whose Escape::maker() it is.
+        fe::Vector<const App*> slots; ///< The `slot`s on its memory chain whose address such a continuation uses.
+    };
+
     std::optional<const Escape> escape_;
-    LamMap<fe::Vector<Lam*>> conts_;       ///< Escape::maker() ↦ the continuations whose records it makes.
-    LamMap<fe::Vector<const App*>> slots_; ///< Likewise for the `slot`s that a continuation uses.
-    DefMap<const Def*> areas_;             ///< Each such `slot` ↦ its address.
+    LamMap<Made> made_;
+    DefMap<const Def*> areas_; ///< Each of the Made::slots ↦ its address.
     Lam* malloc_ = nullptr;
 };
 

@@ -27,16 +27,10 @@ struct Record {
     fe::Vector<std::pair<const Def*, size_t>> values; ///< The other values that it uses, each with its first word.
 };
 
-/// Every Record of a function and when to fill it.
-struct Records {
-    LamMap<Record> of;                                       ///< A landing block ↦ its Record.
-    DefMap<fe::Vector<std::pair<const Def*, size_t>>> after; ///< An instruction ↦ the values to store after it.
-};
-
 /// Rewrites each block into its closed version if it has one, else its fresh version.
 class Closer : public BlockRewriter {
 public:
-    Closer(const Liveness& live, const LamMap<DefVec>& sigs, const LamMap<Lam*>& lams, const Records& records)
+    Closer(const Liveness& live, const LamMap<DefVec>& sigs, const LamMap<Lam*>& lams, const LamMap<Record>& records)
         : BlockRewriter(live)
         , sigs_(sigs)
         , lams_(lams)
@@ -50,8 +44,8 @@ private:
     void tree(const CFG::Block*);
     /// Loads the values that the landing block @p k uses at its entry.
     void land(Lam* k);
-    /// Rewrites the instruction @p insn, after which @p values go into the Record%s.
-    void save(const App* insn, const fe::Vector<std::pair<const Def*, size_t>>& values);
+    /// Fills the Record%s of the CFG::Block::lands of @p b right before its jump, as nobody can throw before that.
+    void save(const CFG::Block* b);
     const Def* rewrite_insn(const App* insn);
     /// Maps a parameter that the closed version splits to the tuple of its parts.
     const Def* join(const Def* x);
@@ -69,7 +63,7 @@ private:
 
     const LamMap<DefVec>& sigs_;
     const LamMap<Lam*>& lams_;
-    const Records& records_;
+    const LamMap<Record>& records_;
     DefSet owned_;
 };
 
@@ -90,7 +84,7 @@ void Closer::run(const CFG::Block* b) {
 
 void Closer::land(Lam* k) {
     auto& w            = world();
-    const auto& record = fe::assert_lookup(records_.of, k);
+    const auto& record = fe::assert_lookup(records_, k);
     auto new_k         = fresh(k);
     auto m             = core::mem_var(new_k);
     for (auto [v, word] : record.values) {
@@ -102,24 +96,25 @@ void Closer::land(Lam* k) {
     map(core::mem_var(k), m);
 }
 
-void Closer::save(const App* insn, const fe::Vector<std::pair<const Def*, size_t>>& values) {
-    auto& w       = world();
-    auto new_insn = map(insn, rewrite_insn(insn));
-    auto m        = new_insn->proj(2, 0);
-    map(insn->proj(2, 1), new_insn->proj(2, 1));
-    for (auto [v, word] : values)
-        m = w.app(w.app(w.app(w.annex<put_env>(), v->type()), w.lit_nat(word)), {m, rewrite(v)});
-    map(insn->proj(2, 0), m);
+void Closer::save(const CFG::Block* b) {
+    auto term = b->term();
+    auto n    = term->num_args();
+    auto end  = core::mem_def(term->arg());
+    auto m    = rewrite(end);
+    for (auto k : b->lands)
+        for (auto [v, word] : fe::assert_lookup(records_, k->lam).values)
+            m = world().call<put_env>(world().lit_nat(word), Defs{m, rewrite(v)});
+    map(end, m);
+    // The argument may be the whole last instruction.
+    map(term->arg(), DefVec(n, [&](size_t i) { return rewrite(term->arg(n, i)); }));
 }
 
 const Def* Closer::rewrite_insn(const App* insn) {
-    if (Target::isa_sched<cont>(insn))
-        if (auto k = insn->arg()->as_mut<Lam>(); Target::is_landing(k)) {
-            auto& w  = world();
-            auto num = w.lit_nat(fe::assert_lookup(records_.of, k).word);
-            return w.call<sched>(w.app(w.app(w.annex<cont>(), num), k->type()), rewrite(target().prev_mem(insn)),
-                                 fresh(k));
-        }
+    if (auto k = Target::isa_landing(insn)) {
+        auto& w  = world();
+        auto num = w.lit_nat(fe::assert_lookup(records_, k).word);
+        return w.call<sched>(w.app(w.app(w.annex<cont>(), num), k->type()), rewrite(target().prev_mem(insn)), fresh(k));
+    }
     return BlockRewriter::rewrite(insn);
 }
 
@@ -132,6 +127,7 @@ const Def* Closer::join(const Def* x) {
 void Closer::tree(const CFG::Block* b) {
     const auto& insns = live()[b].insns;
     owned_.insert(insns.begin(), insns.end());
+    if (!b->lands.empty()) save(b);
     closed(b->lam)->set(world().lit_ff(), jump(b));
     if (b->end == CFG::Jump) return;
     for (auto bb : b->succs)
@@ -150,11 +146,6 @@ void Closer::forward(Lam* k) {
 
 const Def* Closer::rewrite(const Def* def) {
     if (auto new_def = lookup(def)) return new_def;
-    if (auto ex = def->isa<Extract>())
-        if (auto values = fe::lookup(records_.after, ex->tuple())) {
-            if (!lookup(ex->tuple())) save(ex->tuple()->as<App>(), *values);
-            if (auto new_def = lookup(def)) return new_def;
-        }
     if (auto app = def->isa<App>(); app && target().prev_mem(app)) {
         if (!owned_.contains(app)) unavailable(def);
         return map(app, rewrite_insn(app));
@@ -247,25 +238,17 @@ Lam* Close::visit(Lam* fun) {
         lams[lam] = new_lam;
     }
 
-    auto records = Records();
+    auto records = LamMap<Record>();
     for (size_t word = 0; const auto& b : live.blocks()) {
-        auto later = DefMap<const App*>(); // the values that follow the `cont` at hand, each with its instruction
-        if (!b.cfg->lands.empty())
-            for (auto insn : b.insns)
-                for (auto v : live.defs(insn))
-                    later.emplace(v, insn);
         for (auto insn : b.insns) {
-            for (auto v : live.defs(insn))
-                later.erase(v);
-            if (!Target::isa_sched<cont>(insn)) continue;
-            auto k = insn->arg()->as_mut<Lam>();
-            if (!Target::is_landing(k)) continue;
-            if (std::ranges::any_of(arg_locs(t, k->var(), nullptr),
-                                    [](const auto& x) { return x.second.stack.has_value(); }))
+            auto k = Target::isa_landing(insn);
+            if (!k) continue;
+            auto locs = arg_locs(t, k->var(), nullptr);
+            if (num_stack(locs | std::views::values) != 0)
                 k->blame("{} backend: continuation `{}` is a value but takes more arguments than registers", t.name(),
                          k)
                     .bail();
-            auto& r = records.of.emplace(k, Record{word++, insn->proj(2, 1), {}}).first->second;
+            auto& r = records.emplace(k, Record{word++, insn->proj(2, 1), {}}).first->second;
             for (auto v : live.sorted(live[live.cfg().block(k)].live_in)) {
                 if (v == r.self) continue;
                 if (auto c = t.cls(v); c == Target::Flags || c == Target::Stack)
@@ -273,8 +256,6 @@ Lam* Close::visit(Lam* fun) {
                 auto n = num_slots(v->type());
                 if (std::has_single_bit(n)) word = fe::pad(word, n);
                 r.values.emplace_back(v, word);
-                auto def = fe::lookup(later, v);
-                records.after[def ? def : insn].emplace_back(v, word);
                 word += n;
             }
         }

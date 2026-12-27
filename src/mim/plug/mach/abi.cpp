@@ -329,7 +329,7 @@ const Def* Abi::rewrite_imm_App(const App* app) {
         }
         return w.call<code>(rewrite(addr->arg()));
     }
-    if (auto k = Axm::isa<cont>(app)) return w.call<cont>(rewrite(k->decurry()->decurry()->arg()), rewrite(k->arg()));
+    if (auto k = Axm::isa<cont>(app)) return w.call<cont>(0, rewrite(k->arg()));
 
     auto addr   = Axm::isa<view>(app->callee());
     auto passes = plan(app->callee());

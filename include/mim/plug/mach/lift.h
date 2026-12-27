@@ -1,10 +1,9 @@
 #pragma once
 
-#include <memory>
+#include <optional>
 
 #include <mim/nest.h>
 #include <mim/phase.h>
-#include <mim/use.h>
 
 #include "mim/plug/mach/target.h"
 
@@ -42,6 +41,11 @@ protected:
     const Def* call(Lam* lam, DefVec args);
     /// What a Lam gets for the free value or continuation @p def in the function at hand.
     const Def* pass(const Def* def) { return Pi::isa_cn(def->type()) ? address(def) : rewrite(def); }
+    const Def* pass_type(const Def* def) {
+        return Pi::isa_cn(def->type()) ? new_world().type_i64() : rewrite(def->type());
+    }
+    /// Makes @p val, which the Lam at hand got by pass(), its version of @p def.
+    void receive(const Def* def, const Def* val) { Pi::isa_cn(def->type()) ? exits_[def] = val : map(def, val); }
     /// The address of the continuation @p k in the function at hand.
     const Def* address(const Def* k);
 
@@ -64,16 +68,13 @@ public:
 private:
     void start() final;
 
-    /// Finds the functions to lift below the closed @p root.
-    void find(Lam* root);
     /// What @p lam uses but does not define: values, and continuations of an enclosing function.
     DefVec collect(Lam* lam) const;
     /// Does only @p lam jump to its exit @p k, which never gets back to a lifted function?
     /// Then @p k becomes part of @p lam, which otherwise has to leave its frame to get to @p k.
     bool owns(Lam* lam, Lam* k) const;
 
-    UseMap uses_;
-    LamMap<std::shared_ptr<const Nest>> late_; ///< Each Lam to lift ↦ the Nest of the function around it.
+    std::optional<const Nest> late_;
 };
 
 } // namespace mim::plug::mach

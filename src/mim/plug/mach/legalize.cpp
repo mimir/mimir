@@ -313,7 +313,7 @@ const Def* Legalize::pred(const Def* type, Defs bs, const Def* like) {
             parts.emplace_back(srcs[0]);
         } else if (auto p = isa_pred(t)) {
             auto res  = repred(p->first, p->second, first, srcs, start);
-            auto size = w.lit_nat(p->second > 32 ? 1_n << 64 : 1_n << 32);
+            auto size = Idx::isa(pbits_type(w, p->second));
             parts.emplace_back(
                 res ? res : w.call<punbits>(w.lit_nat(p->first), w.lit_nat(p->second), bits(w.tuple(lanes), size)));
         } else {
@@ -757,11 +757,12 @@ const Def* Legalize::address(const Def* f) {
                          sw.index());
     // `compile.eta_conv` wrapped each occurrence of `g`, but one wrapper has the address for all of them.
     auto g = Lam::eta_reduce(f);
-    if (auto res = fe::lookup(addrs_, g ? g : f)) return res;
+    if (!g) g = f;
+    if (auto res = fe::lookup(addrs_, g)) return res;
 
-    if (Pi::isa_returning(f->type())) return addrs_[g ? g : f] = w.call<code>(f);
+    if (Pi::isa_returning(f->type())) return addrs_[g] = w.call<code>(f);
     check_mem(f->type()->as<Pi>(), f);
-    return addrs_[g ? g : f] = cont_to(f);
+    return addrs_[g] = cont_to(f);
 }
 
 void Legalize::check_mem(const Pi* pi, const Def* at) const {

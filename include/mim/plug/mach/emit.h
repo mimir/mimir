@@ -149,8 +149,9 @@ protected:
     /// The caller-saved register that holds the address of a call or jump if its own does not survive the arguments.
     /// The C ABI passes nothing in it.
     virtual size_t addr_reg() const = 0;
-    /// Puts the address of the function @p lam into the general-purpose register @p dst.
-    virtual void code_addr(size_t dst, Lam* lam) = 0;
+    /// Puts the address of the function @p symbol from elsewhere into the general-purpose register @p dst.
+    /// The linker only knows it through the global offset table.
+    virtual void extern_addr(size_t dst, std::string_view symbol) = 0;
     /// Puts the address of @p label in this file into the general-purpose register @p dst.
     virtual void label_addr(size_t dst, std::string_view label) = 0;
     /// Computes the stack pointer of this function's frame from the address of @p loc in the register @p r.

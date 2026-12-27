@@ -1,5 +1,7 @@
 #include "mim/plug/mach/schedule.h"
 
+#include "mim/plug/mach/cont.h"
+
 namespace mim::plug::mach {
 
 void Schedule::place(Lam* curr, const Def* def) {
@@ -12,7 +14,7 @@ void Schedule::place(Lam* curr, const Def* def) {
                 .n("the plugin `clos` converts such a function into a closure")
                 .bail();
     }
-    if (auto k = isa_landing(def)) {
+    if (auto k = isa_open_cont(def)) {
         auto lam = scheduler_->nest()[k]->inest()->mut()->as<Lam>();
         if (placed_.emplace(def).second) insns_[lam].emplace_back(def);
         return;
@@ -257,10 +259,7 @@ std::array<const Def*, 2> Schedule::rewrite_filter_body(Lam* old_lam, Lam* new_l
 const Def* Schedule::rewrite_cont(const Def* def) {
     auto new_def = rewrite(def);
     auto lam     = def->isa_mut<Lam>();
-    if (!lam || lam->is_set()) return new_def;
-    auto& w  = new_world();
-    auto eta = w.mut_lam(new_def->type()->as<Pi>())->set(def->dbg());
-    return eta->set(false, w.app<false>(new_def, eta->var()));
+    return lam && !lam->is_set() ? Lam::eta_expand(false, new_def) : new_def;
 }
 
 const Def* Schedule::rewrite_term(const Def* term) {
@@ -305,7 +304,7 @@ void Schedule::chain(Lam* old_lam, Lam* new_lam, size_t i) {
 
     for (auto old_def : order) {
         auto app = old_def->as<App>();
-        if (auto old_k = isa_landing(app)) {
+        if (auto old_k = isa_open_cont(app)) {
             auto k   = land(old_k);
             auto res = w.call<mach::sched>(w.app(w.app(w.annex<cont>(), w.lit_nat_0()), k->type()), m, k);
             m        = res->proj(2, 0);

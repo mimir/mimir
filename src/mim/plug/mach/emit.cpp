@@ -98,9 +98,8 @@ void Emitter::lay_out(const Liveness& live) {
             if (Axm::isa<slot>(insn)) order.emplace_back(insn);
             if (auto put = Axm::isa<put_env>(insn))
                 word(put->decurry()->arg(), mach::num_slots(put->arg(2, 1)->type()));
-            else if (Target::isa_sched<cont>(insn))
-                if (auto k = insn->arg()->as_mut<Lam>(); Target::is_landing(k))
-                    word(cont_word(insn), 1), lands_[k] = size_t(nat(cont_word(insn)));
+            else if (auto k = Target::isa_landing(insn))
+                word(cont_word(insn), 1), lands_[k] = size_t(nat(cont_word(insn)));
             for (auto d : live.defs(insn))
                 if (keep(d)) find(d);
         }
@@ -350,10 +349,17 @@ void Emitter::call(const CFG::Block* b) {
     auto arg  = b->term()->arg();
     auto conv = this->conv(b->callee);
     auto k    = b->cont;
-    auto addr = pass(arg_locs(target_, arg, conv), k, b->addr);
+    auto locs = arg_locs(target_, arg, conv);
+    auto addr = pass(locs, k, b->addr);
     if (!conv) to_abi(widest_vec(arg->type()));
     b->addr ? call_addr(addr) : call_insn(symbol(b->callee));
 
+    if (b->end == CFG::Tail) {
+        // Should it return anyway, it returns to this function's caller, as after a tail jump.
+        if (auto n = pops(b->callee, num_stack(locs | std::views::values))) take_back(n);
+        leave();
+        return ret(own_);
+    }
     if (!k) {
         for (size_t i = 0; i != out_res_; ++i)
             copy_word({FrameLoc::In, i}, {FrameLoc::Out, i});
@@ -383,28 +389,16 @@ void Emitter::branch(const CFG::Block* b) {
 void Emitter::tail(const CFG::Block* b) {
     auto arg  = b->term()->arg();
     auto conv = this->conv(b->callee);
-    auto tail = !untail_.test(b->index);
     auto locs = arg_locs(target_, arg, conv);
-    auto pops = this->pops(b->callee, num_stack(locs | std::views::values));
-    auto pop  = s64(own_) - s64(pops);
-    if (tail) {
-        if (pop != 0) move_ret(pop);
-        for (auto [_, loc] : locs)
-            for (size_t j = 0; loc.stack && j != loc.words; ++j)
-                copy_word({FrameLoc::In, size_t(pop / 8) + *loc.stack + j}, {FrameLoc::Out, *loc.stack + j});
-    }
-    auto addr = pass(locs, nullptr, b->addr, tail);
+    auto pop  = s64(own_) - s64(pops(b->callee, num_stack(locs | std::views::values)));
+    if (pop != 0) move_ret(pop);
+    for (auto [_, loc] : locs)
+        for (size_t j = 0; loc.stack && j != loc.words; ++j)
+            copy_word({FrameLoc::In, size_t(pop / 8) + *loc.stack + j}, {FrameLoc::Out, *loc.stack + j});
+    auto addr = pass(locs, nullptr, b->addr, true);
     if (!conv) to_abi(widest_vec(arg->type()));
-    if (tail) {
-        leave(pop);
-        b->addr ? jmp_addr(addr) : jmp(symbol(b->callee));
-    } else {
-        b->addr ? call_addr(addr) : call_insn(symbol(b->callee));
-        // Should it return anyway, it returns to this function's caller, as after a tail jump.
-        if (pops != 0) take_back(pops);
-        leave();
-        ret(own_);
-    }
+    leave(pop);
+    b->addr ? jmp_addr(addr) : jmp(symbol(b->callee));
 }
 
 void Emitter::land(const CFG::Block* b) {
@@ -427,7 +421,10 @@ void Emitter::insn(const App* app) {
         if (Axm::isa<mach::spill, 1>(f)) return store(x, {FrameLoc::Slot, spill_slot(res)});
         if (Axm::isa<mach::reload, 1>(f)) return load(res, {FrameLoc::Slot, spill_slot(x)});
         if (Axm::isa<mach::arg, 1>(f)) return load(res, in(x));
-        if (Axm::isa<mach::code, 1>(f)) return code_addr(def_reg(res), x->as_mut<Lam>());
+        if (Axm::isa<mach::code, 1>(f)) {
+            auto lam = x->as_mut<Lam>();
+            return lam->is_set() ? label_addr(def_reg(res), symbol(lam)) : extern_addr(def_reg(res), symbol(lam));
+        }
         if (Axm::isa<mach::cont, 1>(f)) {
             auto dst = Reg{def_reg(res), Target::Gpr};
             auto k   = x->as_mut<Lam>();
@@ -477,7 +474,7 @@ void Emitter::block(const CFG::Block* cfg) {
             return jump(cfg->target);
         case CFG::Branch: return branch(cfg);
         case CFG::Call: return call(cfg);
-        case CFG::Tail: return tail(cfg);
+        case CFG::Tail: return untail_.test(cfg->index) ? call(cfg) : tail(cfg);
         case CFG::Return:
             // A `mach.put_res` has stored each result on the stack already.
             pass(ret_locs(target_, b.term()->arg(), conv(fun_)));

@@ -17,6 +17,7 @@ size_t ret_index(const Def* pi, size_t n) { return Pi::isa_returning(pi) ? n - 1
 
 /// The function whose return continuation @p def is, if any.
 Lam* isa_ret(const Def* def) {
+    if (!Pi::isa_cn(def->type())) return nullptr;
     auto [var, i] = Var::isa_tproj(def);
     auto lam      = var && i ? var->binder()->isa_mut<Lam>() : nullptr;
     return lam && Pi::isa_returning(lam->type()) && *i == lam->num_tvars() - 1 ? lam : nullptr;
@@ -177,10 +178,11 @@ const Def* EscapeAnalysis::exit_mem(const App* tail, LamSet& done) {
 void EscapeAnalysis::join(DefVec& carried, const Def* def) const {
     if (auto lam = def->isa_mut<Lam>()) {
         if (!lam->is_closed()) carried.emplace_back(lam);
-    } else if (isa_ret(def)) {
-        carried.emplace_back(def);
     } else if (auto [var, i] = Var::isa_tproj(def); var && i) {
-        if (auto val = lattice(def); val && val != def) join(carried, val);
+        if (isa_ret(def))
+            carried.emplace_back(def);
+        else if (auto val = lattice(def); val && val != def)
+            join(carried, val);
     } else if (var) {
         if (auto lam = var->binder()->isa_mut<Lam>())
             for (auto tvar : lam->tvars())

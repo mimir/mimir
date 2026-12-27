@@ -128,6 +128,10 @@ private:
         /// The Lam%s in the value @p abstr may run at any time and any number of times.
         /// So nothing is known about a slot whose address they use, except for a mere load if @p loads is false.
         void pin_captured(const Def* abstr, bool loads);
+        /// Is any slot not pinned yet?
+        bool promotes() const {
+            return std::ranges::any_of(var2slot_ | std::views::values, [this](auto slot) { return !is_top(slot); });
+        }
         /// Writes `concr ↦ abstr` resolved against @p sloxy, which pin_slot erases again.
         void resolve(const Def* sloxy, const Def* concr, const Def* abstr);
         void propagate_phis(Lam*, DefVec& vars, DefVec& abstr_args);
@@ -158,6 +162,7 @@ private:
         DefMap<core::Mode> wraps_; ///< The modes that some step `i op t` of a var lacks; only such vars have an entry.
         LamMap<Muls> lam2muls_;
         DefSet used_mulxies_;
+        std::array<DefSet, 2> captured_; ///< What pin_captured() has seen, by its `loads`.
 
         // global (kept between iterations)
         DefSet slots_;                 // actually slot ptrs
@@ -193,7 +198,7 @@ private:
 
     /// The new signature of an old Lam: the old Lam's tvars sieved, with Sig::phis and Sig::muls appended as
     /// candidates. So Sieve::num_new is the new Lam's arity, Sieve::operator[] the rank of an old tvar among the
-    /// survivors, and Sieve::cat the rank of a phi or - behind them - a mul; Sig::pos turns a rank into the new index.
+    /// survivors, and Sieve::cat the rank of a phi or - behind them - a mul; Sig::var yields the parameter of a rank.
     struct Sig {
         fe::Vector<Phi> phis;      ///< Its live phis.
         Muls muls;                 ///< Its strength-reduced products; always kept.
@@ -201,9 +206,10 @@ private:
         std::optional<size_t> ret; ///< The rank of the return continuation, which stays last.
         bool todo = false;         ///< Does the old Lam need a new signature at all?
 
-        size_t pos(size_t rank) const {
-            if (!ret || rank < *ret) return rank;
-            return rank == *ret ? sieve.num_new() - 1 : rank - 1;
+        /// The parameter of @p new_lam for the survivor @p rank.
+        const Def* var(Lam* new_lam, size_t rank) const {
+            auto last = sieve.num_new() - 1;
+            return new_lam->var(last + 1, !ret || rank < *ret ? rank : rank == *ret ? last : rank - 1);
         }
         /// Puts @p defs, one per survivor, in the order of the new signature.
         DefVec order(DefVec defs) const {

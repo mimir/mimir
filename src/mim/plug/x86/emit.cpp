@@ -184,10 +184,8 @@ private:
     void jmp_addr(size_t r) final { line("jmp *{}", name(r, 64)); }
     void call_addr(size_t r) final { line("call *{}", name(r, 64)); }
     size_t addr_reg() const final { return encoding(reg::r11); }
-    /// The linker only knows the address of a function from elsewhere through the global offset table.
-    void code_addr(size_t dst, Lam* lam) final {
-        if (lam->is_set()) return label_addr(dst, symbol(lam));
-        line("movq {}@GOTPCREL(%rip), {}", symbol(lam), name(dst, 64));
+    void extern_addr(size_t dst, std::string_view symbol) final {
+        line("movq {}@GOTPCREL(%rip), {}", symbol, name(dst, 64));
     }
     void label_addr(size_t dst, std::string_view label) final { line("leaq {}(%rip), {}", label, name(dst, 64)); }
     void restore_sp(size_t r, FrameLoc loc) final { line("leaq {}, %rsp", at(-slot_off(loc.i), name(r, 64))); }

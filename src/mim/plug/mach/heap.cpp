@@ -4,18 +4,28 @@
 
 namespace mim::plug::mach {
 
+/// The Lam that has the `slot` @p app on its memory chain.
+static Lam* maker(const App* app) {
+    for (const Def* m = app->arg();;) {
+        if (auto var = Var::isa_tproj(m).first) return var->binder()->as_mut<Lam>();
+        auto ex = m->isa<Extract>();
+        m       = core::op_mem((ex ? ex->tuple() : m)->as<App>());
+    }
+}
+
 void Heap::start() {
     escape_.emplace(old_world());
     if (!escape_->heap().empty()) {
-        free_ = escape_->free();
+        free_      = escape_->free();
+        auto slots = DefSet();
         for (const auto& [k, free] : free_) {
+            if (!is_heap(k)) continue;
+            made_[escape_->maker(k)].conts.emplace_back(k);
             for (auto def : free)
-                if (!is_reg(def) && !Pi::isa_cn(def->type()))
-                    k->blame("{} backend: `{}` cannot keep `{}` in a record", target_.name(), k, def).bail();
-            if (is_heap(k)) conts_[escape_->maker(k)].emplace_back(k);
+                if (auto ex = def->isa<Extract>())
+                    if (auto app = Axm::isa<slot>(ex->tuple()); app && slots.emplace(app).second)
+                        made_[maker(app)].slots.emplace_back(app);
         }
-        for (auto def : escape_->slots())
-            slots_[Escape::maker(def->as<App>())].emplace_back(def->as<App>());
         RWPhase::start();
     }
     escape_.reset();
@@ -28,14 +38,13 @@ const Pi* Heap::lifted_type(Lam* lam) {
 /// The type that memory holds a @p type as.
 static const Def* stored_type(const Def* type) {
     auto p = isa_pred(type);
-    return p ? type->world().type_idx(p->second <= 32 ? 1_u64 << 32 : 0_u64) : type;
+    return p ? pbits_type(type->world(), p->second) : type;
 }
 
 DefVec Heap::fields(Lam* k) {
-    auto& w  = new_world();
-    auto res = DefVec{w.type_i64()};
+    auto res = DefVec{new_world().type_i64()};
     for (auto def : fe::assert_lookup(free_, k))
-        res.emplace_back(Pi::isa_cn(def->type()) ? w.type_i64() : stored_type(rewrite(def->type())));
+        res.emplace_back(stored_type(pass_type(def)));
     return res;
 }
 
@@ -58,15 +67,10 @@ void Heap::take(Lam* k, Lam* new_k) {
     map(k->var(), new_k->var());
     map(cont_of(k), self);
     for (size_t i = 0; i != free.size(); ++i) {
-        auto def = free[i];
         auto val = load_leaves(m, at(self, layout->offsets[i + 1]), types[i + 1], &target_);
-        if (Pi::isa_cn(def->type())) {
-            exits_[def] = val;
-        } else {
-            if (auto p = isa_pred(rewrite(def->type())))
-                val = w.app(w.app(w.app(w.annex<punbits>(), w.lit_nat(p->first)), w.lit_nat(p->second)), val);
-            map(def, val);
-        }
+        if (auto p = isa_pred(pass_type(free[i])))
+            val = w.call<punbits>(w.lit_nat(p->first), w.lit_nat(p->second), val);
+        receive(free[i], val);
     }
     thread(k, m);
 }
@@ -77,11 +81,9 @@ const Def* Heap::rewrite_imm_App(const App* app) {
 }
 
 std::array<const Def*, 2> Heap::rewrite_filter_body(Lam* old_lam, Lam* new_lam) {
-    auto conts = fe::Vector<Lam*>();
-    auto areas = fe::Vector<const App*>();
-    if (auto ks = fe::lookup(conts_, old_lam)) conts = *ks;
-    if (auto as = fe::lookup(slots_, old_lam)) areas = *as;
-    if (conts.empty() && areas.empty()) return Lifter::rewrite_filter_body(old_lam, new_lam);
+    auto i = made_.find(old_lam);
+    if (i == made_.end()) return Lifter::rewrite_filter_body(old_lam, new_lam);
+    const auto& [conts, slots] = i->second;
 
     // All records and areas are one allocation.
     auto& w    = new_world();
@@ -97,24 +99,18 @@ std::array<const Def*, 2> Heap::rewrite_filter_body(Lam* old_lam, Lam* new_lam) 
     thread(old_lam, next->var(2, 0));
 
     for (auto k : conts) {
-        if (fe::assert_lookup(free_, k).empty()) {
-            map(cont_of(k), w.call<cont>(0, lifted(k)));
-            continue;
-        }
         auto layout = core::layout(fields(k));
         map(cont_of(k), at(p, alloc(layout->size, layout->align)));
     }
-    for (auto area : areas)
-        areas_[area] = at(p, alloc(Lit::as<u64>(area->decurry()->arg()), 16));
+    for (auto slot : slots)
+        areas_[slot] = at(p, alloc(Lit::as<u64>(slot->decurry()->arg()), 16));
 
     auto term  = old_lam->body()->as<App>();
     auto old_m = core::mem_def(term->arg());
     auto end   = rewrite(old_m);
     for (auto k : conts) {
-        const auto& free = fe::assert_lookup(free_, k);
-        if (free.empty()) continue;
         auto vals = DefVec{w.call<code>(lifted(k))};
-        for (auto def : free) {
+        for (auto def : fe::assert_lookup(free_, k)) {
             auto val = pass(def);
             vals.emplace_back(isa_pred(val->type()) ? w.call<pbits>(val) : val);
         }
@@ -126,10 +122,6 @@ std::array<const Def*, 2> Heap::rewrite_filter_body(Lam* old_lam, Lam* new_lam) 
         map(old_m, end);
 
     auto body = rewrite(term);
-    if (size == 0) {
-        // Every continuation turned out to be closed.
-        return {w.lit_ff(), w.app<true>(next->set(true, body), {m, w.lit_i64(0)})};
-    }
     if (!malloc_) malloc_ = w.mut_con({m->type(), w.type_i64(), w.cn({m->type(), w.type_i64()})})->set("malloc");
     return {w.lit_ff(), w.app(malloc_, {m, w.lit_i64(size), next->set(false, body)})};
 }

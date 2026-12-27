@@ -45,7 +45,8 @@
   So `k` has no live-in values; it computes the stack pointer from the address of the record (`Emitter::restore_sp`), and its function saves all callee-saved registers, is not `known()`, and tail-calls nobody, since whoever it calls may throw out of any number of frames without unwinding them.
   This takes no `setjmp`, whose `jmp_buf` and `volatile` payload are `ll`'s way to get there; a throw is a load and a jump (`lit/mach/emit_cont.mim`, `emit_cont_fp.mim`).
   - `mach.schedule` puts the `cont` into the innermost Lam that `k` depends on, in no particular order, as only the jump at the end can throw.
-    A value that comes after the `cont` is stored right after its definition, such as the address of another landing block that throws back to `k` (`pingpong` in `emit_cont.mim`).
+    So `mach.close` stores the values that `k` uses right before that jump, also those that come after the `cont`, such as the address of another landing block that throws back to `k` (`pingpong` in `emit_cont.mim`).
+    The argument of the jump may be the whole `sched (cont k) m` instead of its projections (`lit/mach/emit_cont_whole_arg.mim`).
   - There is one record per `cont` and frame, so running a `cont` again overwrites it.
   - A landing block takes no more arguments than there are argument registers (`lit/mach/emit_cont_args.mim`), as it does not know where the thrower's frame is.
 - `Lift` (`mach.lift`, after the last `optimize`) closes each called function that uses values of an enclosing one: they become parameters, and a continuation of the enclosing function becomes one by its address, so jumping to it leaves the frame (`lit/mach/emit_lift.mim`, `emit_lift_args.mim`).
@@ -63,6 +64,10 @@
   - `Heap` (`mach.heap`, after `mach.lift`) allocates one area per Lam that makes records (`Escape::maker`), fills them right before its jump, and closes each continuation, which loads what it uses from its record.
     A `mach.slot` whose address such a continuation uses moves there as well, so all shots share it (`lit/mach/emit_heap_captures.mim`).
   - Nothing frees a record, as a continuation may run any number of times.
+  - Gap: `Escape::collect` keeps the largest expressions that do not depend on the continuation, so `n + 0`, `n + 1`, … take a field each where `n` alone would do, and the records of nested continuations grow quadratically: 100 nested `yield`s of `n + i` take about 42,000 x86 instructions.
+    Keeping the operands of such a pure expression where that makes the record smaller, and computing it again in the continuation, took about 2,300.
+    Open is whether the fixed point of `Escape` still terminates, as it compares the sizes of the records and choosing the smaller one per round is not monotone.
+    Such records also make 200 nested `yield`s overflow the stack (see the gap on recursion in `../../AGENTS.md`).
   - Gap: a throw to a continuation on the heap restores no stack pointer, so C frames in between and the frames of functions that are not reified stay on the stack; a loop that leaves C this way each time grows the stack.
     A throw to a landing block does not have this problem; for a continuation on the heap, such a block could reset the stack and then jump to it.
   - Gap: a throw that passes arguments on the stack is a call unless its function received as many, as only a function that all its callers know pops its arguments (see below).

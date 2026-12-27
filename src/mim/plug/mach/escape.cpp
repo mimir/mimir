@@ -11,8 +11,10 @@ namespace mim::plug::mach {
 namespace {
 
 /// Calls @p f on each open Def that @p def reaches without entering a mutable, as long as it yields `true`.
-void for_each_imm(const Def* def, auto f) {
-    auto todo = fe::DFSWorklist<DefSet>{def};
+/// It skips and extends @p done.
+void for_each_imm(const Def* def, DefSet& done, auto f) {
+    auto todo = fe::DFSWorklist<DefSet&>(done);
+    todo.push(def);
     while (!todo.empty())
         if (auto d = todo.pop(); !d->is_closed() && f(d) && !d->isa_mut()) todo.push(d->ops());
 }
@@ -23,40 +25,11 @@ void for_each_imm(const Def* def, auto f) {
  * Helpers
  */
 
-Lam* Escape::isa_cont(const Def* def) {
-    auto app = Axm::isa<cont>(def);
-    auto k   = app ? app->arg()->isa_mut<Lam>() : nullptr;
-    return k && !k->is_closed() ? k : nullptr;
-}
-
-const Def* Escape::isa_ret(Lam* k) {
-    auto term = k->is_set() ? k->body()->isa<App>() : nullptr;
-    auto n    = k->num_vars();
-    if (!term || !Var::isa_tproj(term->callee()).first || term->num_args() != n - 1) return nullptr;
-    for (size_t i = 0; i != n - 1; ++i)
-        if (term->arg(n - 1, i) != k->var(n, i == 0 ? 0 : i + 1)) return nullptr;
-    return term->callee();
-}
-
 Lam* Escape::maker(Lam* k) const {
     auto n = node(k)->inest();
     while (!n->mut()->isa<Lam>())
         n = n->inest();
     return n->mut()->as<Lam>();
-}
-
-Lam* Escape::maker(const App* app) {
-    for (const Def* m = app->arg();;) {
-        if (auto var = Var::isa_tproj(m).first) return var->binder()->as_mut<Lam>();
-        auto ex = m->isa<Extract>();
-        m       = core::op_mem((ex ? ex->tuple() : m)->as<App>());
-    }
-}
-
-bool Escape::is_below(const Nest::Node* node, Lam* lam) {
-    for (; node; node = node->inest())
-        if (node->mut() == lam) return true;
-    return false;
 }
 
 Lam* Escape::owner(Lam* lam) const {
@@ -76,7 +49,6 @@ Lam* Escape::function(Lam* lam) const {
 }
 
 Vars Escape::scope(Lam* lam) const {
-    if (auto vars = fe::lookup(scopes_, lam)) return *vars;
     auto res  = Vars();
     auto todo = fe::Vector<const Nest::Node*>{node(lam)};
     while (!todo.empty()) {
@@ -86,72 +58,77 @@ Vars Escape::scope(Lam* lam) const {
         for (auto child : n->children())
             todo.emplace_back(child);
     }
-    return scopes_[lam] = res;
+    return res;
 }
 
 /*
  * Analysis
  */
 
-Escape::Escape(World& world)
-    : uses_(world) {
+Escape::Escape(World& world) {
+    // An annex is only imported once something uses it.
+    if (!fe::lookup(world.annexes().flags2entry(), Annex::base<cont>())) return;
+
+    uses_ = UseMap(world);
     for (auto def : uses_.defs())
-        if (auto k = isa_cont(def)) conts_.emplace(k);
+        if (auto k = isa_open_cont(def)) conts_.emplace(k);
     if (conts_.empty()) return;
 
     world.for_each<Lam>(true, [this](Lam* root) {
         const auto& nest = *nests_.emplace_back(std::make_unique<const Nest>(root, Nest::Place::Late));
         for (auto mut : nest.muts())
-            if (auto lam = mut->isa<Lam>()) nodes_.emplace(lam, nest[lam]), lams_.emplace_back(lam);
+            if (auto lam = mut->isa<Lam>()) {
+                nodes_.emplace(lam, nest[lam]);
+                if (lam->is_set() && lam->body()->isa<App>()) refs_.emplace(lam, Refs(lam));
+            }
     });
-    std::erase_if(lams_, [](Lam* lam) { return !lam->is_set() || !lam->body()->isa<App>(); });
-    for (auto lam : lams_)
-        refs(lam);
 
     do {
         todo_ = false;
-        for (auto lam : lams_)
+        for (auto lam : refs_ | std::views::keys)
             if (Lam::isa_returning(lam) && !leaves_.contains(lam) && !only_returns(lam, lam)) add(leaves_, lam);
     } while (todo_);
 
     do {
         todo_ = false;
-        for (auto lam : lams_)
-            visit(lam);
+        for (const auto& [lam, refs] : refs_)
+            visit(lam, refs);
         for (auto k : conts_)
             if (!heap_.contains(k) && needs_heap(k)) free_.emplace(k, DefVec()), add(heap_, k);
-        for (auto lam : lams_)
-            share(lam);
-        for (auto& [lam, free] : free_) {
-            auto size = free.size();
-            free      = collect(lam);
+        for (const auto& [lam, refs] : refs_)
+            share(lam, refs);
+        // What an inner one uses flows into the ones around it.
+        auto lams = fe::Vector<Lam*>(std::from_range, free_ | std::views::keys);
+        std::ranges::stable_sort(lams, std::greater{}, [this](Lam* lam) { return node(lam)->level(); });
+        for (auto lam : lams) {
+            auto& free = free_[lam];
+            auto size  = free.size();
+            free       = collect(lam);
             todo_ |= free.size() != size;
             if (!heap_.contains(lam)) continue;
             for (auto def : free) {
                 if (marked_[Escapes].contains(lam)) mark(def, Escapes);
                 mark(def, Loops);
-                if (auto ex = def->isa<Extract>(); ex && Axm::isa<slot>(ex->tuple())) add(slots_, ex->tuple());
             }
         }
     } while (todo_);
 }
 
-void Escape::refs(Lam* lam) {
-    auto& res = refs_[lam];
-    for_each_imm(lam->body(), [&](const Def* def) {
-        if (auto k = isa_cont(def)) return res.conts.emplace(k), false;
-        if (auto l = def->isa_mut<Lam>()) res.lams.emplace(l);
-        if (auto st = Axm::isa<store>(def)) res.stored.emplace_back(st->arg(3, 2));
+Escape::Refs::Refs(Lam* lam) {
+    auto done = DefSet();
+    for_each_imm(lam->body(), done, [this](const Def* def) {
+        if (auto k = isa_open_cont(def)) return conts.emplace(k), false;
+        if (auto l = def->isa_mut<Lam>()) lams.emplace(l);
+        if (auto st = Axm::isa<store>(def)) stored.emplace_back(st->arg(3, 2));
         return true;
     });
 }
 
 void Escape::mark(const Def* def, Why why) {
-    for_each_imm(def, [&](const Def* d) {
+    for_each_imm(def, seen_[why], [&](const Def* d) {
         if (auto lam = d->isa_mut<Lam>()) return add(marked_[why], lam), false;
-        if (auto k = isa_cont(d)) {
-            auto ret = isa_ret(k);
-            if (ret)
+        if (auto k = isa_open_cont(d)) {
+            if (auto ret = isa_cont_to(k))
                 mark(ret, why);
             else
                 add(marked_[why], k);
@@ -170,8 +147,8 @@ void Escape::mark(const Def* def, Why why) {
     });
 }
 
-void Escape::visit(Lam* lam) {
-    for (auto def : fe::assert_lookup(refs_, lam).stored)
+void Escape::visit(Lam* lam, const Refs& refs) {
+    for (auto def : refs.stored)
         mark(def, Escapes);
 
     auto term = lam->body()->as<App>();
@@ -234,7 +211,7 @@ bool Escape::only_returns(Lam* lam, Lam* fun) const {
 }
 
 bool Escape::needs_heap(Lam* k) const {
-    if (isa_ret(k)) return false;
+    if (isa_cont_to(k)) return false;
     auto lam = maker(k);
     auto fun = function(lam);
     if (!fun) return true;
@@ -247,9 +224,9 @@ bool Escape::needs_heap(Lam* k) const {
     return escapes && (can_reify(fun) || !only_returns(k, fun));
 }
 
-void Escape::share(Lam* lam) {
+void Escape::share(Lam* lam, const Refs& refs) {
     if (heap_.empty()) return;
-    for (auto l : fe::assert_lookup(refs_, lam).lams)
+    for (auto l : refs.lams)
         if (l->is_set() && !l->is_closed() && !free_.contains(l) && owner(l) != owner(lam))
             free_.emplace(l, DefVec()), todo_ = true;
 }
@@ -259,10 +236,11 @@ DefVec Escape::collect(Lam* lam) const {
     auto res   = DefVec();
     // The record of an open continuation among the uses of @p def that is made below lam.
     auto sinks = [&](const Def* def) {
-        auto res = false;
-        for_each_imm(def, [&](const Def* d) {
-            auto k = isa_cont(d);
-            res |= k && k != lam && is_below(node(maker(k)), lam);
+        auto res  = false;
+        auto done = DefSet();
+        for_each_imm(def, done, [&](const Def* d) {
+            auto k = isa_open_cont(d);
+            res |= k && k != lam && is_below(maker(k), lam);
             return !k;
         });
         return res;
@@ -277,11 +255,11 @@ DefVec Escape::collect(Lam* lam) const {
                 todo.push(*free);
             else
                 todo.push(l->body());
-        } else if (auto k = isa_cont(def)) {
+        } else if (auto k = isa_open_cont(def)) {
             if (k == lam) continue; // the address that lam gets anyway
-            if (auto ret = isa_ret(k))
+            if (auto ret = isa_cont_to(k))
                 todo.push(ret);
-            else if (is_below(node(maker(k)), lam))
+            else if (is_below(maker(k), lam))
                 todo.push(k);
             else
                 res.emplace_back(def);

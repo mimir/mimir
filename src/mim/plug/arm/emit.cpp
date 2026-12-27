@@ -93,16 +93,13 @@ private:
     void jmp_addr(size_t r) final { line("br x{}", r); }
     void call_addr(size_t r) final { line("blr x{}", r); }
     size_t addr_reg() const final { return encoding(reg::x9); }
-    /// The linker only knows the address of a function from elsewhere through the global offset table.
-    void code_addr(size_t dst, Lam* lam) final {
-        auto s = symbol(lam);
-        if (lam->is_set()) return label_addr(dst, s);
+    void extern_addr(size_t dst, std::string_view symbol) final {
         if (Target::is_elf()) {
-            line("adrp x{}, :got:{}", dst, s);
-            return line("ldr x{}, [x{}, :got_lo12:{}]", dst, dst, s);
+            line("adrp x{}, :got:{}", dst, symbol);
+            return line("ldr x{}, [x{}, :got_lo12:{}]", dst, dst, symbol);
         }
-        line("adrp x{}, {}@GOTPAGE", dst, s);
-        line("ldr x{}, [x{}, {}@GOTPAGEOFF]", dst, dst, s);
+        line("adrp x{}, {}@GOTPAGE", dst, symbol);
+        line("ldr x{}, [x{}, {}@GOTPAGEOFF]", dst, dst, symbol);
     }
     void label_addr(size_t dst, std::string_view label) final {
         if (Target::is_elf()) {
