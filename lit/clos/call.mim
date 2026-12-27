@@ -205,7 +205,7 @@ extern con call_c_ret_closure (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32])
 
 // A loop stacks blocks in one slot, and each block resumes the block loaded before it as the return continuation of the C function `record`.
 // OUT: call_c_ret_stored_block 11 123321
-// CHECK-DAG: extern con record[core.M 0, I32, Cn core.M 0]
+// CHECK-DAG: extern con record [core.M 0, I32, Cn core.M 0]
 
 extern con record [mem.M 0, I32, Cn [mem.M 0]];
 extern con recorded [mem.M 0, Cn [mem.M 0, I32]];
