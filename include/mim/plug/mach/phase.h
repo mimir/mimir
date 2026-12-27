@@ -71,6 +71,7 @@ public:
             for (auto node : *scc)
                 if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set() && !blocks.contains(lam)) {
                     funs_.emplace_back(lam);
+                    if (lam->is_rewritable() && !lam->ret_pi() && uses.is_known(lam)) pops_.emplace(lam);
                     if (!lam->is_rewritable() || node->is_recursive() || !uses.is_known(lam) || lands.contains(lam))
                         continue;
                     known_.emplace(lam);
@@ -85,11 +86,15 @@ public:
     /// The known() functions that return in registers of their own: no call passes a return continuation on to them,
     /// and they pass on none of their own, whose caller would expect its results elsewhere.
     const LamSet& own_results() const { return own_results_; }
+    /// The functions that never return and whose address nobody takes, which pop their own arguments off the stack.
+    /// So they can jump to each other with any number of arguments without growing the stack.
+    const LamSet& pops() const { return pops_; }
 
 private:
     fe::Vector<Lam*> funs_;
     LamSet known_;
     LamSet own_results_;
+    LamSet pops_;
 };
 
 /// What FunWalk and FunPhase share: the Target and the Funs of the World, once start() computed them.
@@ -105,6 +110,7 @@ public:
     fe::View<std::string> target_args() { return this->driver().args(target_.name()); }
     const LamSet& known() const { return funs_->known(); }
     const LamSet& own_results() const { return funs_->own_results(); }
+    const LamSet& pops() const { return funs_->pops(); }
 
 protected:
     const Funs& funs(World& world) { return funs_.emplace(world); }

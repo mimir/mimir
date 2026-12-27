@@ -95,7 +95,9 @@ The backend phases run at the end of the default pipeline, after the usual optim
 | `mem.add_mem`           | rewrite   | Gives every continuation a `mem.M`, so every block can carry the schedule.                                                                                                                                                                            |
 | `core.legalize_dyn_idx` | rewrite   | Turns each `Idx n` with a dynamic `n` into `I64`.                                                                                                                                                                                                     |
 | `mach.legalize`         | rewrite   | Turns every `Nat` value and every pointer into `I64`, every `mem.lea` into a `core.wrap.add` of its byte offset, `mem.load`/`store` into `mach.load`/`store`, and every literal-sized `mem.mslot` into `mach.slot`, so isel only sees register types. |
+| `mach.reify`            | rewrite   | Turns a function whose return continuation outlives it into one that never returns and takes the continuation by its address.                                                                                                                         |
 | `mach.lift`             | rewrite   | Closes each called function over the values of enclosing functions, which become parameters.                                                                                                                                                          |
+| `mach.heap`             | rewrite   | Puts the record of a continuation that may outlive its frame on the heap and closes the continuation.                                                                                                                                                 |
 | `<backend>.isel`        | `RWPhase` | Covers `core`/`mach`/`math` operations with machine instructions by PBQP.                                                                                                                                                                             |
 | `mach.schedule`         | rewrite   | Places every instruction and threads it onto its block's `mem.M` chain.                                                                                                                                                                               |
 | `mach.close`            | rewrite   | Closes every join over the values it uses, so liveness is local to a tree of nested blocks.                                                                                                                                                           |
@@ -395,6 +397,7 @@ The backend phases work per _function_: a closed `Cn` with a body, with or witho
   Each visit builds a new version of the function in the old World, and the rewrite into the new World puts it in place of the function everywhere.
 - A jump to another function, to a bodyless `Cn`, or back to the function itself passes its arguments like a call, drops the frame, and jumps to the symbol.
   If the address of a `mach.slot` escapes, the callee may still access the frame, so the jump becomes a call.
+  A function that never returns and that is only ever jumped to pops its own arguments off the stack, so a loop through such functions does not grow it.
 - A function that is a value is the address of its code, an `I64` like a pointer: `mach.code f` takes the address of `f`, and `mach.view (Cn T) p` as a callee goes to the address `p`.
   As nothing knows who calls such a function, it has the C ABI, so function pointers work between C and Mim in both directions.
   It must be closed; the plugin `clos` converts one that is not into a closure.
@@ -402,7 +405,9 @@ The backend phases work per _function_: a closed `Cn` with a body, with or witho
   A jump to it loads the code and passes the address of the record as the first argument, so C takes it as a `void (**k)(void*, T…)` and jumps to it by `(*k)(k, x…)`.
   It need not be closed: `mach.cont` puts the record and the values that the continuation uses into the frame of its function, and the continuation restores the stack pointer from the address of the record.
   So an exception or an early exit out of a recursion is a load and a jump, however many frames it leaves; only the function with the handler has to save all callee-saved registers.
-  Such a value must not outlive the frame, which nothing checks.
+- If such a value may outlive the frame, e.g. as it is stored, its record lies on the heap instead, and the continuation becomes a closed function that loads what it uses from there; only these continuations are closure-converted.
+  A function whose own return continuation outlives it takes that one as an address, too, and never returns (`mach.reify`), so generators, coroutines, and backtracking take neither `setjmp` nor a second stack.
+  Such a continuation may run any number of times, so nothing frees its record.
 - `mach.lift` passes what a function uses of an enclosing one as additional parameters, so every function is closed.
 - A function that is neither external nor recursive, is only ever called or jumped to, and contains no continuation that is a value is _known_: it has no ABI but a convention of its own (`mach::Conv`).
   Its parameters arrive where it computes on them, in caller-saved registers, and a call of it clobbers only the registers it actually writes (interprocedural register allocation).

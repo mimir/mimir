@@ -1,0 +1,31 @@
+// RUN: %mim -p opt %s -o - | %FileCheck %s
+
+// `f` is a value that reads and writes the slot, so the slot stays in memory.
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let K = Cn [mem.M 0, I32];
+
+extern con c_step [mem.M 0, I32, K];
+/// Calls `f` twice.
+extern con c_twice [mem.M 0, Cn [mem.M 0, I32, K], K];
+
+extern con sum (m: mem.M 0, n: I32, return: K) =
+    mem.slot (I32, 0) (m, cn (m: mem.M 0, p: mem.Ptr0 I32) =
+        let m = mem.store m (p, n);
+        con f (m: mem.M 0, x: I32, return: K) =
+            let (m, y) = mem.load m p;
+            let m      = mem.store m (p, y + x);
+            return (m, y);
+        c_twice (m, f, cn (m: mem.M 0, r: I32) =
+            let (m, y) = mem.load m p;
+            return (m, y * 100I32 + r)));
+
+// CHECK-LABEL: extern con sum
+// CHECK: mem.store {{.*}} (p, n);
+// CHECK: con f (
+// CHECK: mem.load {{.*}} p;
+// CHECK: mem.store {{.*}} (p, {{.*}});

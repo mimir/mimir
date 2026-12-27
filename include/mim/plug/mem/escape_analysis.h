@@ -18,6 +18,7 @@ namespace mim::plug::mem {
 /// an escaping Lam jumps to it. An axiom in control position is assumed to only pass control on to the continuations it
 /// receives.
 /// Any other callee passes control only to its return continuation, so every other Lam handed to it is used as a value.
+/// So is the return continuation if the callee itself uses it as a value, as it may then run again later.
 ///
 /// A buffer-typed parameter of a Lam takes on the value its known call sites pass, as in SCCP.
 /// An external Lam has unknown call sites, so whatever is passed to it escapes.
@@ -95,6 +96,7 @@ private:
     DefSet shared_;
     DefSet freed_;
     LamSet escaping_;
+    LamSet retains_; ///< The functions that use their return continuation as a value.
 };
 
 } // namespace mim::plug::mem

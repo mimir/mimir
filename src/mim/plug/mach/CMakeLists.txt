@@ -6,6 +6,8 @@ add_mim_plugin(mach
         color.cpp
         constrain.cpp
         emit.cpp
+        escape.cpp
+        heap.cpp
         isel.cpp
         layout.cpp
         abi.cpp
@@ -19,6 +21,7 @@ add_mim_plugin(mach
         peephole.cpp
         schedule.cpp
         short_circuit.cpp
+        reify.cpp
         rescale.cpp
         spilling.cpp
         subst.cpp

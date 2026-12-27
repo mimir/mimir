@@ -1,0 +1,75 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/slot_captured_run_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let Go = Cn [mem.M 0];
+let K  = Cn [mem.M 0, I32];
+
+extern con c_step [mem.M 0, I32, K];
+
+/// `f` writes the slot in every activation and has two callers besides itself.
+extern con nested (m: mem.M 0, n: I32, return: K) =
+    mem.slot (I32, 0) (m, cn (m: mem.M 0, p: mem.Ptr0 I32) =
+        let m = mem.store m (p, 1I32);
+        con f (m: mem.M 0, i: I32, k: Go) =
+            con stop (m: mem.M 0) = k m;
+            con more (m: mem.M 0) =
+                f (m, i - 1I32, cn (m: mem.M 0) =
+                    let (m, x) = mem.load m p;
+                    let m      = mem.store m (p, x * 3I32 + i);
+                    f (m, core.shr.l (i - 1I32, 1I32), k));
+            (more, stop)#(i == 0I32) m;
+        f (m, n, cn (m: mem.M 0) =
+            let (m, a) = mem.load m p;
+            f (m, 2I32, cn (m: mem.M 0) =
+                let (m, b) = mem.load m p;
+                return (m, a * 1000I32 + b))));
+
+/// The stored continuation reads what is written after the store.
+extern con later (m: mem.M 0, q: mem.Ptr0 K, n: I32, return: K) =
+    mem.slot (I32, 0) (m, cn (m: mem.M 0, p: mem.Ptr0 I32) =
+        let m = mem.store m (p, n);
+        con k (m: mem.M 0, x: I32) =
+            let (m, y) = mem.load m p;
+            return (m, y * 10I32 + x);
+        let m = mem.store m (q, k);
+        c_step (m, n, cn (m: mem.M 0, x: I32) =
+            let m      = mem.store m (p, x + 1I32);
+            let (m, l) = mem.load m q;
+            l (m, x)));
+
+/// `f` is a value that reads and writes the slot.
+con twice (m: mem.M 0, f: Cn [mem.M 0, Go], return: Go) = f (m, cn (m: mem.M 0) = f (m, return));
+
+extern con quad (m: mem.M 0, n: I32, return: K) =
+    mem.slot (I32, 0) (m, cn (m: mem.M 0, p: mem.Ptr0 I32) =
+        let m = mem.store m (p, n);
+        con f (m: mem.M 0, return: Go) =
+            let (m, x) = mem.load m p;
+            let m      = mem.store m (p, x * 2I32 + 1I32);
+            return m;
+        twice (m, f, cn (m: mem.M 0) =
+            let (m, y) = mem.load m p;
+            twice (m, f, cn (m: mem.M 0) =
+                let (m, x) = mem.load m p;
+                return (m, x * 100I32 + y))));
+
+/// `done` is called with different values in the slot and is also a return continuation, which takes no phi.
+extern con choose (m: mem.M 0, n: I32, return: K) =
+    mem.slot (I32, 0) (m, cn (m: mem.M 0, p: mem.Ptr0 I32) =
+        let m = mem.store m (p, 7I32);
+        con pick (m: mem.M 0, i: I32, a b: Go) = c_step (m, i, cn (m: mem.M 0, j: I32) = (a, b)#(j == 1I32) m);
+        con done (m: mem.M 0) =
+            let (m, x) = mem.load m p;
+            return (m, x);
+        con a (m: mem.M 0) = let m = mem.store m (p, n); done m;
+        con b (m: mem.M 0) =
+            let (m, x) = mem.load m p;
+            let m      = mem.store m (p, x + n);
+            pick (m, n, a, done);
+        pick (m, n - 1I32, a, b));

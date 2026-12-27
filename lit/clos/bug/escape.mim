@@ -1,8 +1,6 @@
 // RUN: %mim -p opt %s -o - | %FileCheck %s
-// XFAIL: !roundtrip
 
 // Three ways an anonymous closure escapes: returned, stored to memory, and passed to a function that stores it.
-// TODO(clos): `mem.add_mem` (in the pipeline block of clos) rejects a function stored through a pointer with "tuple element is not assignable to its type".
 
 plugin core;
 plugin mem;

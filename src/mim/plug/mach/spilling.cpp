@@ -352,7 +352,14 @@ void Spiller::walk(size_t b) {
         if (!Target::isa_sched<mach::arg>(insn)) w.insert(ds.begin(), ds.end());
     }
 
-    if (passes_[b].empty()) use(members(block(b).term_uses), n, 0, block(b).term());
+    if (passes_[b].empty()) {
+        auto us   = members(block(b).term_uses);
+        auto term = block(b).term();
+        // The address of the callee takes a register, too.
+        if (us.size() > k_)
+            term->blame("{} backend: `{}` takes more than {} register arguments", target_.name(), term, k_).bail();
+        use(us, n, 0, term);
+    }
     if (cfg(b).end == CFG::Call) {
         limit_wide(b, w, n + 1);
         limit(b, w, survivors(b), n + 1);

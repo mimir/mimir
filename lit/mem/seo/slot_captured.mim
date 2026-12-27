@@ -1,0 +1,32 @@
+// RUN: %mim -p opt %s -o - | %FileCheck %s
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/slot_captured_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+// RUN: %if native %{ %mim -p opt %s -p ll -X ll:o=%t.ll %}
+// RUN: %if native %{ clang -Wno-override-module %t.ll %S/slot_captured_aux.c -o %t.ll.exe %}
+// RUN: %if native %{ %t.ll.exe ; test $? -eq 0 %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let K = Cn [mem.M 0, I32];
+
+extern con c_step [mem.M 0, I32, K];
+
+/// `f` writes the slot, so its value after a call of `f` is not the one before.
+extern con sum (m: mem.M 0, n: I32, return: K) =
+    mem.slot (I32, 0) (m, cn (m: mem.M 0, p: mem.Ptr0 I32) =
+        let m = mem.store m (p, n);
+        con f (m: mem.M 0, x: I32, k: K) =
+            c_step (m, x, cn (m: mem.M 0, x: I32) =
+                let (m, y) = mem.load m p;
+                let m      = mem.store m (p, y + x);
+                k (m, y));
+        f (m, 10I32, cn (m: mem.M 0, a: I32) =
+            f (m, 20I32, cn (m: mem.M 0, r: I32) =
+                let (m, y) = mem.load m p;
+                return (m, y * 100I32 + a + r))));
+
+// CHECK: core.wrap.add 0 @ i32 (x, n)

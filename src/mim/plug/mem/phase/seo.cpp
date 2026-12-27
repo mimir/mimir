@@ -289,6 +289,56 @@ void SEO::Analysis::pin_reachable_slots(const Def* abstr_callee, const Def* abst
         }
 }
 
+/// Does a value of @p type hold a continuation or function?
+static bool holds_cn(const Def* type) {
+    if (auto sigma = type->isa<Sigma>()) return sigma->isa_mut() || std::ranges::any_of(sigma->ops(), holds_cn);
+    if (auto arr = type->isa<Arr>()) return holds_cn(arr->body());
+    return Pi::isa_cn(type);
+}
+
+void SEO::Analysis::pin_captured(const Def* abstr, bool loads) {
+    auto pinned = [this](const Var* var) { return is_top(var2slot_[var]); };
+    if (!holds_cn(abstr->type()) || std::ranges::all_of(var2slot_ | std::views::keys, pinned)) return;
+
+    auto bound  = Vars();
+    auto before = DefVec(); // what ran before the Lams, unless it turns out to be in one of them
+    auto todo   = fe::DFSWorklist<DefSet>{abstr};
+    while (!todo.empty()) {
+        while (!todo.empty()) {
+            auto def = todo.pop();
+            if (def->is_closed()) continue;
+            if (auto sloxy = Proxy::isa<Proxy_Sloxy>(def)) {
+                if (auto var = slot_var(sloxy->op(1)); !bound.contains(var) && !pinned(var)) {
+                    log().d("slot var {} is captured by the escaping {}", var, abstr);
+                    pin_slot(var2slot_[var]);
+                }
+            } else if (auto val = lattice(def); val && val != def) {
+                todo.push(val);
+            } else if (auto mut = def->isa_mut()) {
+                if (auto var = mut->has_var()) bound = world().vars().insert(bound, var);
+                todo.push(mut->ops());
+            } else if (auto [var, i] = Var::isa_tproj(def); var) {
+                auto lam = var->binder()->isa_mut<Lam>();
+                if (loads && lam && lam->ret_pi() && (!i || *i == lam->num_tvars() - 1) && !bound.contains(var))
+                    if (retains_.emplace(lam).second)
+                        for (auto caller : lam2callers_[lam])
+                            taint(caller), touch();
+            } else if (auto app = def->isa<App>(); app && op_mem(app) && !app->has_free_vars_in(bound)) {
+                before.emplace_back(app);
+            } else if (auto load = Axm::isa<mem::load>(def); load && !loads && sloxy_path(rewrite(load->arg())).first) {
+                todo.push(op_mem(load));
+            } else {
+                todo.push(def->ops());
+            }
+        }
+        std::erase_if(before, [&](const Def* def) {
+            auto inside = def->has_free_vars_in(bound);
+            if (inside) todo.push(def->ops());
+            return inside;
+        });
+    }
+}
+
 void SEO::Analysis::pin_slot(const App* slot) {
     auto [_, ret_lam, __, ptr] = split_slot(slot);
     pin(slot);
@@ -541,8 +591,10 @@ DefVec SEO::Analysis::join_args(const App* site, Lam* known, DefVec& abstr_targs
                 if (step->t) wraps_[all_vars[i]] |= ~step->mode & core::Mode::nsuw;
             }
 
-    for (size_t i = n, e = all_vars.size(); i != e; ++i)
+    for (size_t i = n, e = all_vars.size(); i != e; ++i) {
         lattice(all_vars[i], all_abstr_vars[i]);
+        if (all_abstr_vars[i] != abstr_targs[i]) pin_captured(abstr_targs[i], true);
+    }
 
     abstr_targs.resize(n);
     all_abstr_vars.resize(n);
@@ -600,6 +652,7 @@ const Def* SEO::Analysis::rewrite_imm_App(const App* app) {
             }
         }
         log().d("unresolved store: {} ← {}", abstr_ptr, abstr_val);
+        pin_captured(abstr_val, true);
     } else if (auto load = Axm::isa<mem::load>(app)) {
         auto ptr       = load->arg();
         auto [_, val]  = load->projs<2>();
@@ -658,6 +711,15 @@ void SEO::Analysis::leave() {
 
         auto abstr = rewrite(src->body());
         if (auto app = abstr->isa<App>()) {
+            auto known = Lam::isa_rewritable(app->callee());
+            auto n     = app->num_targs();
+            for (size_t i = 0; i != n; ++i) {
+                if (known && !needs_targ(known, i)) continue;
+                auto is_ret = i == n - 1 && Pi::isa_returning(app->callee_type());
+                if (!is_ret || (known && retains_.contains(known))) pin_captured(app->targ(i), true);
+                // The unknown edge below hands the return continuation what the slots hold before the call.
+                if (is_ret) pin_captured(app->callee(), false);
+            }
             if (!app->callee()->isa<Lam>()) propagate_unknowns(app->callee());
             propagate_unknowns(app->arg());
         }
@@ -684,6 +746,15 @@ static bool keep(Lam* lam, const Def* old_var, const Def* abstr) {
 
 void SEO::Analysis::finalize() {
     find_unknowns();
+
+    // An unknown Lam keeps its signature and thus takes no phi.
+    for (auto lam : unknowns())
+        for (auto ptr : slots())
+            if (auto sloxy = lattice(ptr); Proxy::isa<Proxy_Sloxy>(sloxy) && lam2live_[lam].contains(slot_var(ptr)))
+                if (auto phi = mk_phi(world(), lam, sloxy); lattice(phi) && keep(lam, phi, lattice(phi))) {
+                    log().d("unknown {} needs {}; pinning slot {} to ⊤", lam, phi, ptr);
+                    pin_slot(var2slot_[slot_var(ptr)]);
+                }
 
     // A mulxy no mul reads anymore - e.g. as its abstract c has changed - would only thread dead phis.
     // A pinned slot threads no phis, so its mulxies are inert.

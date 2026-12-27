@@ -308,6 +308,7 @@ Spilling:
 - A function's parameters beyond the argument registers arrive on the stack (right above the return address, one 8-byte slot each in parameter order across both classes); `Emitter::load_slot` loads them at the entry, or a `mach.arg` where they are used.
   A call's arguments beyond the argument registers go to the bottom of the frame: `spill_fun` stores each by a `mach.put` right after its definition in the calling block, or at its entry (`store_args`), and a literal's right before the call, which passes `⊥` in its place, so it needs a register only at its `put`.
   A tail jump copies them into its incoming slots by `pushq`/`popq`, which need no register, and so keeps a frame below `rsp` instead of the red zone (`locals`); with more than it received, it calls and returns instead (`lit/mach/emit_tail_stack_args.mim`).
+  To a function that pops its own arguments, it jumps with any number of them: `Emitter::move_ret` moves the return address by `pushq`/`popq` first, and such a function returns by `ret $n` (`lit/mach/emit_pops.mim`); a realigned frame calls.
 - More register arguments or operands than `k` at a function entry, a return continuation, a call, or an instruction is an error, not a fallback: at `k < 6`, a function or call with six arguments fails, and at `k = 2` a `div` (three registers) fails; three allowlist programs hit the latter, and `lit/tensor/fc_exec.mim`, `free_temps.mim`, and `reduce_exec.mim` fail at `k = 2` for their parameters or a `div`.
   Arguments on the stack are the exception: at a call, they need no register (`mach.put`), and at the entry, `spill_fun` replaces the last parameters beyond `k` that arrive on the stack (any of a known function's) by `mach.arg`, a load of the incoming argument that the spiller never keeps in a register but rematerializes at each use.
 - A dead parameter takes neither a register nor a slot, and a jump passes it a literal `0`, so its argument does not stay live for it; a value that a loop only carries around is such a parameter.
@@ -773,7 +774,7 @@ The explosion is in forms (widths, register/memory/immediate operands, VEX/EVEX)
 ## Verification
 
 - Integer-only lit tests that run under `-p ll` should also run under `-p %native` with the same expected output.
-  The allowlist is a set of `%if native %{ … %}` RUN lines in those tests (feature set in `lit/lit.cfg.py`): every test that `-p opt … -p %native` compiles and runs correctly, 132 in `lit/` besides `lit/x86/`.
+  The allowlist is a set of `%if native %{ … %}` RUN lines in those tests (feature set in `lit/lit.cfg.py`): every test that `-p opt … -p %native` compiles and runs correctly, 141 in `lit/` besides `lit/x86/`.
   On an AArch64 host the same lines run the `arm` backend, which is verified less far; see `../arm/AGENTS.md`.
   The others need aggregate memory operations, a `mem.malloc` of a size that is no value, escapes, or hit the spilling and coloring gaps above.
 - `scripts/backend_ab.sh` compares the cycles per call of the `lit/tensor` kernels with `-p ll` and a bare `llc -O2`, LLVM's codegen without its middle end.

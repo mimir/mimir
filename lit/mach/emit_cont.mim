@@ -102,7 +102,7 @@ extern con stored (m: mem.M 0, i a: I32, return: K) =
 /// The handler reads and writes a slot, whose address escapes to nobody.
 extern con slots (m: mem.M 0, n: I32, return: K) =
     con go (m: mem.M 0, p: mem.Ptr0 I32) =
-        let m = mem.store m (p, 3I32);
+        let m = mem.store m (p, 5I32);
         con handler (m: mem.M 0, x: I32) =
             let (m, y) = mem.load m p;
             return (m, y * 10I32 + x);

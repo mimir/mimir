@@ -412,13 +412,27 @@ axm short_circuit: compile.Phase;
 ///
 axm rescale: compile.Phase;
 ///
+/// ### reify
+///
+/// Turns each function whose return continuation may be needed after the function is left for good into one that takes it by its address and never returns (see mim::plug::mach::Reify).
+/// Its callers pass the address of a `cont` instead, and those that C cannot call follow suit if that uses their own return continuation.
+///
+axm reify: compile.Phase;
+///
 /// ### lift
 ///
 /// Turns each function that uses values of an enclosing one into a closed function that takes them as parameters (see mim::plug::mach::Lift).
 /// It passes a continuation of the enclosing function by its address.
-/// It does the same with a loop that passes the address of a `cont` within it on to its next iteration, since each iteration needs a frame for its record.
 ///
 axm lift: compile.Phase;
+///
+/// ### heap
+///
+/// Puts the record of a `cont` that may be needed when the frame is gone, or when the same `cont` ran again, on the heap (see mim::plug::mach::Heap).
+/// The continuation becomes a closed one that loads what it uses from the record.
+/// Any other `cont` keeps its record in the frame.
+///
+axm heap: compile.Phase;
 ///
 /// ### schedule
 ///

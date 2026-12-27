@@ -185,7 +185,11 @@ const Def* LibCall::gather(const vec::PMZip& z, bool load) {
 
 const Def* LibCall::rewrite_imm_App(const App* app) {
     if (liftable()) {
-        auto& w   = new_world();
+        auto& w = new_world();
+        // A Lam that is stored must not lift a call that happened before the store.
+        if (app->axm())
+            if (auto mem = core::op_mem(app)) rewrite(mem);
+
         auto args = [&] { return rewrite(Defs{core::op_mem(app), app->arg()}); };
         if (Axm::isa<mem::strlen>(app)) return call(w.sym("strlen"), app, args());
         if (auto malloc = Axm::isa<mem::malloc>(app); malloc || Axm::isa<mem::free>(app)) {

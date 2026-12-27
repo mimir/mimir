@@ -1,0 +1,70 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_generator_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let Go  = Cn [mem.M 0];
+let Get = Cn [mem.M 0, I32];
+/// Where a generator goes on, and who gets its next value.
+let Gen = [Go, Get];
+let Tree = mem.Ptr0 «16; «3; I32»»;
+
+/// Its return continuation waits in memory for the next `next`.
+con yield (m: mem.M 0, g: mem.Ptr0 Gen, x: I32, return: Go) =
+    let m      = mem.store m (mem.lea (g, 0_2), return);
+    let (m, k) = mem.load m (mem.lea (g, 1_2));
+    k (m, x);
+
+con next (m: mem.M 0, g: mem.Ptr0 Gen, return: Get) =
+    let m      = mem.store m (mem.lea (g, 1_2), return);
+    let (m, k) = mem.load m (mem.lea (g, 0_2));
+    k m;
+
+/// Sums what a generator of `0`, `1`, …, `n - 1` yields.
+extern con range (m: mem.M 0, n: I32, return: Get) =
+    let (m, g) = mem.alloc (Gen, 0) m;
+    con start (m: mem.M 0) =
+        con loop (m: mem.M 0, i: I32) =
+            yield (m, g, i, cn (m: mem.M 0) = loop (m, i + 1I32));
+        loop (m, 0I32);
+    let m = mem.store m (mem.lea (g, 0_2), start);
+    con head (m: mem.M 0, i s: I32) =
+        con body (m: mem.M 0) = next (m, g, cn (m: mem.M 0, x: I32) = head (m, i + 1I32, s + x));
+        con exit (m: mem.M 0) = return (m, s);
+        (exit, body)#(core.icmp.ul (i, n)) m;
+    head (m, 0I32, 0I32);
+
+/// Yields the values below node `i` in order; node 0 is empty.
+con walk (m: mem.M 0, g: mem.Ptr0 Gen, t: Tree, i: I32, return: Go) =
+    con node (m: mem.M 0) =
+        let p        = mem.lea (t, core.conv.u 0 16 i);
+        let (m, l) = mem.load m (mem.lea (p, 0_3));
+        walk (m, g, t, l, cn (m: mem.M 0) =
+            let (m, x) = mem.load m (mem.lea (p, 1_3));
+            yield (m, g, x, cn (m: mem.M 0) =
+                let (m, r) = mem.load m (mem.lea (p, 2_3));
+                walk (m, g, t, r, return)));
+    (node, return)#(i == 0I32) m;
+
+con fringe (m: mem.M 0, t: Tree, i: I32, return: Cn [mem.M 0, mem.Ptr0 Gen]) =
+    let (m, g) = mem.alloc (Gen, 0) m;
+    con done (m: mem.M 0) = yield (m, g, 0I32, done);
+    let m = mem.store m (mem.lea (g, 0_2), cn (m: mem.M 0) = walk (m, g, t, i, done));
+    return (m, g);
+
+/// Do both trees have the same values in order?
+extern con same (m: mem.M 0, t: Tree, i: I32, u: Tree, j: I32, return: Get) =
+    fringe (m, t, i, cn (m: mem.M 0, g: mem.Ptr0 Gen) = fringe (m, u, j, cn (m: mem.M 0, h: mem.Ptr0 Gen) =
+        con loop (m: mem.M 0, n: I32) =
+            next (m, g, cn (m: mem.M 0, x: I32) = next (m, h, cn (m: mem.M 0, y: I32) =
+                con differ (m: mem.M 0) = return (m, 0I32);
+                con equal  (m: mem.M 0) =
+                    con stop (m: mem.M 0) = return (m, n);
+                    con more (m: mem.M 0) = loop (m, n + 1I32);
+                    (more, stop)#(x == 0I32) m;
+                (differ, equal)#(x == y) m));
+        loop (m, 1I32)));

@@ -10,63 +10,70 @@
 
 namespace mim::plug::mach {
 
-/// Closes each called function that uses values of an enclosing one: it takes them as parameters (lambda lifting).
-/// A continuation of the enclosing function, which only that one's frame can run, becomes a parameter by its address.
-/// A loop is lifted, too, if a `mach.cont` within it reaches the next iteration, as there is one record per frame.
-/// `compile.static_arg_opt` and `mem.seo` make a function use such values, so this runs after the last of them.
-class Lift : public RWPhase {
+/// Closes Lams over the values that they use of the Lams around them.
+/// A continuation among these, which only the frame of its function can run, is passed on by its address.
+class Lifter : public RWPhase {
 public:
-    Lift(World& world, flags_t annex, const Target& target)
+    Lifter(World& world, flags_t annex, const Target& target)
         : RWPhase(world, annex)
         , target_(target) {}
 
+protected:
+    using RWPhase::rewrite;
+    void finalize() override;
+    const Def* rewrite(const Def*) override;
+    const Def* rewrite_imm_App(const App*) override;
+    const Def* rewrite_mut_Lam(Lam*) override;
+
+    /// Leaves the body of the closed @p new_lam to finalize(), as it must not depend on whoever refers to @p old_lam.
+    const Def* defer(Lam* old_lam, Lam* new_lam) {
+        deferred_.emplace_back(old_lam, new_lam);
+        return map(old_lam, new_lam);
+    }
+    /// Maps what the lifted @p old_lam takes to the parameters of its new version @p new_lam.
+    virtual void take(Lam* old_lam, Lam* new_lam);
+    /// The new version of the lifted @p lam, whose body finalize() rewrites.
+    Lam* lifted(Lam* lam);
+    /// Its type, which takes the free values of @p lam in addition.
+    virtual const Pi* lifted_type(Lam* lam);
+    /// Where the additional parameters of @p lam go: before its return continuation.
+    static size_t pos(Lam* lam) { return lam->num_vars() - (Pi::isa_returning(lam->type()) ? 1 : 0); }
+    /// Calls the lifted version of @p lam with the rewritten @p args and what it takes in addition.
+    const Def* call(Lam* lam, DefVec args);
+    /// What a Lam gets for the free value or continuation @p def in the function at hand.
+    const Def* pass(const Def* def) { return Pi::isa_cn(def->type()) ? address(def) : rewrite(def); }
+    /// The address of the continuation @p k in the function at hand.
+    const Def* address(const Def* k);
+
+    const Target& target_;
+    LamMap<DefVec> free_;      ///< Each Lam to lift ↦ what it uses but does not define.
+    DefMap<const Def*> exits_; ///< A continuation of an enclosing function ↦ the parameter with its address.
+
+private:
+    LamMap<Lam*> lifted_;
+    fe::Vector<std::pair<Lam*, Lam*>> deferred_; ///< Closed Lams whose stubs await their bodies.
+    DefMap<const Def*> addrs_;                   ///< The address() of each other continuation in the function at hand.
+};
+
+/// Closes each called function that uses values of an enclosing one: it takes them as parameters (lambda lifting).
+/// `compile.static_arg_opt` and `mem.seo` make a function use such values, so this runs after the last of them.
+class Lift : public Lifter {
+public:
+    using Lifter::Lifter;
+
 private:
     void start() final;
-    void finalize() final;
-    using RWPhase::rewrite;
-    const Def* rewrite(const Def*) final;
-    const Def* rewrite_imm_App(const App*) final;
-    const Def* rewrite_mut_Lam(Lam*) final;
 
-    /// @name Analysis
-    ///@{
-    /// Finds the Lams to lift below the closed @p root.
+    /// Finds the functions to lift below the closed @p root.
     void find(Lam* root);
-    /// The open continuations whose `mach.cont` the value @p def may be.
-    LamSet conts(const Def* def) const;
     /// What @p lam uses but does not define: values, and continuations of an enclosing function.
     DefVec collect(Lam* lam) const;
     /// Does only @p lam jump to its exit @p k, which never gets back to a lifted function?
     /// Then @p k becomes part of @p lam, which otherwise has to leave its frame to get to @p k.
     bool owns(Lam* lam, Lam* k) const;
-    /// Is @p def a value that a register holds?
-    bool is_value(const Def* def) const {
-        auto type = def->type();
-        return type && (Idx::isa_lit(type) || has_vec_width(type));
-    }
-    ///@}
 
-    /// @name Rewrite
-    ///@{
-    /// The lifted version of @p lam, whose body finalize() rewrites.
-    Lam* lifted(Lam* lam);
-    /// Where the additional parameters of @p lam go: before its return continuation.
-    static size_t pos(Lam* lam) { return lam->num_vars() - (Pi::isa_returning(lam->type()) ? 1 : 0); }
-    /// Calls the lifted version of @p lam with the rewritten @p args and what it takes in addition.
-    const Def* call(Lam* lam, DefVec args);
-    /// The address of the continuation @p k in the function at hand.
-    const Def* address(const Def* k);
-    ///@}
-
-    const Target& target_;
     UseMap uses_;
-    LamMap<DefVec> free_;                      ///< Each Lam to lift ↦ its collect().
     LamMap<std::shared_ptr<const Nest>> late_; ///< Each Lam to lift ↦ the Nest of the function around it.
-    DefMap<LamSet> flows_;                     ///< A parameter ↦ the conts() of the arguments that it takes.
-    LamMap<Lam*> lifted_;
-    fe::Vector<std::pair<Lam*, Lam*>> deferred_; ///< Closed Lams whose stubs await their bodies.
-    DefMap<const Def*> exits_; ///< A continuation of an enclosing function ↦ the parameter with its address.
-    DefMap<const Def*> addrs_; ///< The address() of each other continuation in the function at hand.
 };
 
 } // namespace mim::plug::mach

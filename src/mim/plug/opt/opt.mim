@@ -123,7 +123,9 @@ extern lam _default_compile (): compile.Phase =
                 compile.named "mach.rescale",
                 compile.adce,
                 compile.dispatch_normalize,
+                compile.named "mach.reify",
                 compile.named "mach.lift",
+                compile.named "mach.heap",
                 compile.named "mach.short_circuit",
             );
 

@@ -385,20 +385,25 @@ void Emitter::tail(const CFG::Block* b) {
     auto conv = this->conv(b->callee);
     auto tail = !untail_.test(b->index);
     auto locs = arg_locs(target_, arg, conv);
-    if (tail)
+    auto pops = this->pops(b->callee, num_stack(locs | std::views::values));
+    auto pop  = s64(own_) - s64(pops);
+    if (tail) {
+        if (pop != 0) move_ret(pop);
         for (auto [_, loc] : locs)
             for (size_t j = 0; loc.stack && j != loc.words; ++j)
-                copy_word({FrameLoc::In, *loc.stack + j}, {FrameLoc::Out, *loc.stack + j});
+                copy_word({FrameLoc::In, size_t(pop / 8) + *loc.stack + j}, {FrameLoc::Out, *loc.stack + j});
+    }
     auto addr = pass(locs, nullptr, b->addr, tail);
     if (!conv) to_abi(widest_vec(arg->type()));
     if (tail) {
-        leave();
+        leave(pop);
         b->addr ? jmp_addr(addr) : jmp(symbol(b->callee));
     } else {
         b->addr ? call_addr(addr) : call_insn(symbol(b->callee));
         // Should it return anyway, it returns to this function's caller, as after a tail jump.
+        if (pops != 0) take_back(pops);
         leave();
-        line("ret");
+        ret(own_);
     }
 }
 
@@ -516,6 +521,7 @@ void Emitter::run() {
             stack_args_.emplace_back(Reg{*r, target_.cls(x)}, x->type(), num_res_ + *loc.stack);
 
     auto num_in  = num_res_ + num_stack(locs_ | std::views::values);
+    own_         = pops(fun_, num_in);
     auto escaped = lands || std::ranges::any_of(areas_ | std::views::keys, [&](const Def* area) {
                        return escapes(live, area->proj(2, 1));
                    });
@@ -524,8 +530,12 @@ void Emitter::run() {
         if (!tail && b.end != CFG::Call) continue;
         auto locs = arg_locs(target_, b.term()->arg(), conv(b.callee));
         auto num  = num_stack(locs | std::views::values) + res_slots(target_, b.term()->callee());
+        auto pops = this->pops(b.callee, num);
+        auto pop  = s64(own_) - s64(pops);
+        auto fits = pops != 0 || num <= (own_ != 0 ? 0 : num_in);
         // A call that leaves this frame in place until the callee returns is as good.
-        if (tail && (escaped || num > num_in || (num != 0 && !tail_args()))) untail_.set(b.index), tail = false;
+        if (tail && (escaped || !fits || ((num != 0 || pop != 0) && !tail_args()))) untail_.set(b.index), tail = false;
+        if (tail) gap_ = std::max(gap_, size_t(std::max(s64(0), -pop)));
         calls_ |= !tail;
         out_ = std::max(out_, size_t(fe::pad(8 * num, std::max(size_t(16), slot_align()))));
     }

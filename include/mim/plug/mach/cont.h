@@ -15,6 +15,17 @@ inline const Def* throw_to(const Def* addr, DefVec args) {
     return w.app(w.call<view>(w.cn(doms), code), args);
 }
 
+/// The address of the record of the continuation that @p app jumps to if it is a throw_to().
+inline const Def* isa_throw(const App* app) {
+    if (auto v = Axm::isa<view>(app->callee()); v && !Pi::isa_returning(v->type()) && app->num_args() > 1)
+        if (auto code = v->arg()->isa<Extract>())
+            if (auto ld = Axm::isa<load>(code->tuple())) {
+                auto [_, addr] = ld->args<2>();
+                if (app->arg(app->num_args(), 1) == addr) return addr;
+            }
+    return nullptr;
+}
+
 /// The address of a continuation that passes its arguments on to @p k, which never returns.
 inline const Def* cont_to(const Def* k) {
     auto& w   = k->world();

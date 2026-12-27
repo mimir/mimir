@@ -125,6 +125,9 @@ private:
         /// A direct-style call may access every slot reachable from the non-mem parts of its abstract callee and arg.
         void pin_reachable_slots(const Def* abstr_callee, const Def* abstr_arg);
         void pin_slot(const App* slot);
+        /// The Lam%s in the value @p abstr may run at any time and any number of times.
+        /// So nothing is known about a slot whose address they use, except for a mere load if @p loads is false.
+        void pin_captured(const Def* abstr, bool loads);
         /// Writes `concr ↦ abstr` resolved against @p sloxy, which pin_slot erases again.
         void resolve(const Def* sloxy, const Def* concr, const Def* abstr);
         void propagate_phis(Lam*, DefVec& vars, DefVec& abstr_args);
@@ -162,6 +165,7 @@ private:
         VarMap<Vars> slot2stored_;     // free Var%s of the values stored behind a slot
         VarMap<DefSet> slot2resolved_; // promoted leas and loaded values whose lattice entry depends on the slot
         LamMap<Vars> lam2live_;        // slot Var%s a Lam may access; only grows
+        LamSet retains_;               // functions whose return continuation may run again after they returned
         LamMap<MutSet> lam2callers_;   // all muts that apply a Lam; tainted when the Lam's abstract vars change
 
         // kept across restarts

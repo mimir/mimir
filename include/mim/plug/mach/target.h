@@ -137,6 +137,11 @@ inline u64 vec_width(const Def* type) {
 
 /// Does @p type have a vec_width(): `math.F pe`, `«n; math.F pe»`, a vector of integers, or a `mach.Pred w n`?
 inline bool has_vec_width(const Def* type) { return isa_pred(type) || is_flanes(type) || is_ilanes(type); }
+/// Is @p def a value that a register holds, once `mach.legalize` is done?
+inline bool is_reg(const Def* def) {
+    auto type = def->type();
+    return type && (Idx::isa_lit(type) || has_vec_width(type));
+}
 
 /// Does the opcode of an instruction with the Facts @p fs and a result of type @p res take the width and format of an
 /// operand, as the result has none or `facts.sized_by_op` says so?

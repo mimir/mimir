@@ -25,9 +25,9 @@ bool AddMem::analyze() {
     while (!queue.empty()) {
         auto def = queue.pop();
 
-        // These continuations receive the current memory.
-        if (auto app = def->isa<App>();
-            app && app->axm() && !Axm::isa<mem::fresh>(app) && !Axm::isa<mem::slot>(app) && !Axm::isa<mem::mslot>(app))
+        // These continuations receive the current memory, except for a stored one, which is a mere value.
+        if (auto app = def->isa<App>(); app && app->axm() && !Axm::isa<mem::fresh>(app) && !Axm::isa<mem::slot>(app)
+                                        && !Axm::isa<mem::mslot>(app) && !Axm::isa<mem::store>(app))
             for (auto arg : app->arg()->projs())
                 if (auto lam = arg->isa_mut<Lam>()) pins.push(lam);
 
