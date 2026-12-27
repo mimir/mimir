@@ -361,7 +361,7 @@ void Colorer::dot(fe::View<pbqp::OptionId> choices) const {
         const auto& block = live_.blocks()[b];
         // Invisible edges put a value below those defined before it, which are in this block or those it is nested in.
         auto& prev = last[b];
-        if (auto parent = block.cfg->parent) prev = last[parent->index];
+        if (const auto& preds = block.cfg->preds; preds.size() == 1) prev = last[preds.front()->index];
         auto row = [&](Defs defs, std::string_view op) {
             for (auto v : defs)
                 if (auto id = fe::lookup(ids_, v)) {

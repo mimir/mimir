@@ -1,78 +1,45 @@
 #include "mim/plug/mach/cfg.h"
 
-#include <fe/worklist.h>
-
 #include <mim/world.h>
-
-#include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
 
-namespace {
-
-/// The Target::isa_landing() blocks of the chain of @p lam; its jump also mentions those of the blocks around it.
-fe::Vector<Lam*> landings(const Target& target, Lam* lam) {
-    auto res = fe::Vector<Lam*>();
-    for (auto m = core::mem_def(lam->body()->as<App>()->arg()); m && m != core::mem_var(lam);) {
-        auto ex  = m->isa<Extract>();
-        auto app = (ex ? ex->tuple() : m)->isa<App>();
-        if (!app) break;
-        if (auto k = Target::isa_landing(app)) res.emplace_back(k);
-        m = target.prev_mem(app);
-    }
-    return res;
-}
-
-} // namespace
+CFG::Block::Block(size_t index, Lam* lam, const Nest::Node* node)
+    : index(index)
+    , lam(lam)
+    , landing(Target::is_landing(lam))
+    , node_(node) {}
 
 CFG::CFG(const Target& target, Lam* fun) {
     if (!fun->is_closed()) fun->blame("{} backend: `{}` is no closed function", target.name(), fun).bail();
-    auto reach = LamSet();
-    auto todo  = fe::DFSWorklist<LamSet&>(reach);
-    for (todo.push(fun); !todo.empty();) {
-        auto lam = todo.pop();
-        has_landing_ |= Target::is_landing(lam);
-        if (!lam->body()->isa<App>()) lam->blame("{} backend: `{}` does not end in a jump", target.name(), lam).bail();
-        for (auto mut : lam->body()->local_muts())
-            if (auto bb = Lam::isa_mut_basicblock(mut); bb && (!bb->is_closed() || Target::is_landing(bb)))
-                todo.push(bb);
-        for_each_cont(lam->body()->as<App>(), [&](Lam* k) {
-            if (k->is_rewritable()) todo.push(k);
-        });
-    }
-
-    blocks_.reserve(reach.size());
-    order(target, fun, reach, nullptr);
-    assert(blocks_.size() == reach.size());
+    add(target, fun, nullptr);
     for (auto& block : blocks_)
         link(target, block);
 }
 
-void CFG::order(const Target& target, Lam* root, const LamSet& reach, const Block* parent) {
+void CFG::add(const Target& target, Lam* root, Block* outer) {
     const auto& nest = nests_.emplace_back(std::make_unique<const Nest>(root, Nest::Place::Late));
-    order(target, nest->root(), reach, parent);
+    add(target, nest->root(), outer);
 }
 
-void CFG::order(const Target& target, const Nest::Node* node, const LamSet& reach, const Block* parent) {
-    auto lam    = node->mut()->isa<Lam>();
-    Block* self = nullptr;
-    if (lam && reach.contains(lam)) {
+void CFG::add(const Target& target, const Nest::Node* node, Block* outer) {
+    auto lam = node->mut()->isa<Lam>();
+    if (lam) {
+        if (!lam->body()->isa<App>()) lam->blame("{} backend: `{}` does not end in a jump", target.name(), lam).bail();
         lam2block_.emplace(lam, blocks_.size());
-        self          = &blocks_.emplace_back(blocks_.size(), lam, parent, node);
-        self->landing = has_landing_ && Target::is_landing(lam);
+        auto& b = blocks_.emplace_back(blocks_.size(), lam, node);
+        if (b.landing) outer->lands.emplace_back(&b);
+        outer = &b;
     }
+
+    // The blocks nested in this one may mention a landing block, too, so the closed ones come first.
+    if (lam)
+        for_each_cont(outer->term(), [&](Lam* k) {
+            if (k->is_closed() && k->is_rewritable() && !block(k)) add(target, k, outer);
+        });
     for (const auto& scc : node->topo())
         for (auto n : *scc)
-            order(target, n, reach, self ? self : parent);
-    if (!self) return;
-
-    auto closed = [&](Lam* k) {
-        if (reach.contains(k) && k->is_closed() && !block(k)) order(target, k, reach, self);
-    };
-    for_each_cont(self->term(), closed);
-    if (has_landing_)
-        for (auto k : landings(target, lam))
-            closed(k), self->lands.emplace_back(block(k));
+            add(target, n, outer);
 }
 
 void CFG::link(const Target& target, Block& b) {
@@ -94,13 +61,12 @@ void CFG::link(const Target& target, Block& b) {
         return;
     }
 
-    for (auto mut : term->local_muts())
-        if (auto s = local(mut); s && !s->landing) add(s);
     if (term->callee() == fun()->ret_var()) return;
     auto callee = term->callee();
     if (Target::is_view(callee)) b.addr = callee;
     if ((b.target = local(callee))) {
         b.end = Jump;
+        add(b.target);
     } else if ((b.callee = Lam::isa_mut_cn(callee)) || b.addr) {
         if (b.callee && !b.callee->is_closed())
             b.callee->blame("{} backend: `{}` is no closed function", target.name(), b.callee).bail();
@@ -108,8 +74,9 @@ void CFG::link(const Target& target, Block& b) {
         if (b.end == Tail) return;
         auto n = term->num_args();
         auto k = term->arg(n, n - 1);
-        b.cont = local(k);
-        if (!b.cont && k != fun()->ret_var())
+        if ((b.cont = local(k)))
+            add(b.cont);
+        else if (k != fun()->ret_var())
             b.lam->blame("{} backend: `{}` returns from a call to something other than a block", target.name(), b.lam)
                 .bail();
     } else {

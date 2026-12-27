@@ -258,7 +258,7 @@ void Spiller::entry(size_t b) {
 
     if (const auto& in = block(b).live_in; !in.empty()) {
         // Only a block nested in the one block that jumps to it has live-in values.
-        const auto& w = w_exit_[cfg(b).parent->index];
+        const auto& w = w_exit_[cfg(b).preds.front()->index];
         fill(keep(in, [&](const Def* v) { return w.contains(v); }), k_);
     } else if (!cfg(b).is_loop_header()) {
         // All forward jumps to a join come before it, so they have counted what they pass in registers.
@@ -503,7 +503,7 @@ void Spiller::build(size_t b) {
     }
     // Only a block nested in the one block that jumps to it has live-in values, which come from the end of that block.
     for (auto v : block(b).live_in)
-        subst_.set_version(v, fe::lookup(exit_[cfg(b).parent->index], v));
+        subst_.set_version(v, fe::lookup(exit_[cfg(b).preds.front()->index], v));
 
     auto reloads = [&](size_t pos) {
         for (auto v : reloads_[b][pos]) {

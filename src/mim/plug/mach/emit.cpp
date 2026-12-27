@@ -500,7 +500,7 @@ void Emitter::run() {
         widest_vec_ = std::max(widest_vec_, target_.value_bits(def));
     }
     // Whoever jumps to a landing block has not restored what the calls in between saved.
-    auto lands = live.cfg().has_landing();
+    auto lands = std::ranges::any_of(live.cfg().blocks(), &CFG::Block::landing);
     for (size_t c = 0; c != Target::Num_Classes; ++c)
         for (auto r : target_.allocatable(Target::Class(c)))
             if (!target_.caller_saved(Target::Class(c), r)) {

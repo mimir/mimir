@@ -23,7 +23,7 @@ void hook(Flags2Phases& phases) {
 }
 
 /// The closed `Cn`s with a body of a scheduled World, each before the ones that call or jump to it, but no block that
-/// for_each_cont() finds or that Target::is_landing().
+/// for_each_cont() finds.
 class Funs {
 public:
     explicit Funs(World& world) {
@@ -36,13 +36,11 @@ public:
             auto lam  = mut->isa<Lam>();
             auto term = lam && lam->is_set() ? lam->body()->isa<App>() : nullptr;
             if (!term) continue;
-            auto top   = lam->outermost_binder()->as<Lam>();
-            auto block = [&](Lam* k) {
+            auto top = lam->outermost_binder()->as<Lam>();
+            for_each_cont(term, [&](Lam* k) {
                 if (k->is_closed() && k != top) parents.emplace(k, top);
-            };
-            for_each_cont(term, block);
-            for (auto m : term->local_muts())
-                if (auto k = Lam::isa_mut_basicblock(m); k && Target::is_landing(k)) block(k), landers.emplace(top);
+                if (Target::is_landing(k)) landers.emplace(top);
+            });
             if (!Pi::isa_returning(term->callee_type())) continue;
             auto n = term->num_args();
             auto k = term->arg(n, n - 1);

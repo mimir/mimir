@@ -166,8 +166,8 @@
 - After `legalize`, no `core.Ptr` is left: pointers are `I64` and memory goes through `load`/`store`, which isel must replace (`Target::is_lowered`).
 - `CFG` (`cfg.h`) is the only place that derives control flow: it takes a jump apart (`Block::end`, `target`, `callee`, `cont`, `passes()`), links `succs` and `preds`, and answers loop questions from the late `Nest`.
   `Liveness` owns the one of its function (`Liveness::cfg`), and every later step asks a `CFG::Block`; don't match a jump's callee or count predecessors anywhere else.
-  The `succs` are the blocks among `Def::local_muts` of the jump, except that those of a branch come in the order of its targets; the `preds` are `Def::users` restricted to the blocks, but in block order.
-  A landing block is in no `succs` and has no `preds`: `Block::lands` lists those whose `cont` is on the chain of a block, which only liveness, layout, and `Funs` follow.
+  The `succs` are the targets of a branch in order, or else the `target` or `cont`; the `preds` are the converse in block order.
+  A landing block is in no `succs` and has no `preds`: `Block::lands` lists those directly in a block, which has their `cont` on its chain; only liveness, layout, and `mach.close` follow them.
   Not in it are `Funs` (calls between functions) and `Schedule`, which runs on the `Nest` before a block has a chain.
   Possible direction: get rid of it for a CPS view as in SML/NJ, so keep it small and nothing but a view of the IR.
 - After `mach.close`, every join is closed over its values, and every other block has a single predecessor and is nested in it, so liveness is one sweep over each tree of nested blocks; don't build analyses that propagate values across jumps.

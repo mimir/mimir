@@ -12,10 +12,7 @@ namespace {
 using Block = CFG::Block;
 
 /// The block that @p b should fall through to.
-const Block* fall_through(const Block* b) {
-    if (b->end == CFG::Branch) return b->succs.front();
-    return b->target ? b->target : b->cont;
-}
+const Block* fall_through(const Block* b) { return b->succs.empty() ? nullptr : b->succs.front(); }
 
 /// The successor of @p b to fall through to, if any: at a branch, an unplaced target whose own fall-through
 /// continues the chain and which lies in the deeper loop; the else target breaks ties.
