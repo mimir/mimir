@@ -12,6 +12,7 @@ extern con c_step [mem.M 0, I32, Cn [mem.M 0, I32]];
 // CHECK-LABEL: extern con once
 // CHECK-NOT: c_step
 // CHECK: con k (
+// CHECK-NOT: c_step
 // CHECK: mem.store
 // CHECK: c_step
 // CHECK-NOT: c_step
