@@ -64,6 +64,8 @@
   - `Heap` (`mach.heap`, after `mach.lift`) allocates one area per Lam that makes records (`Escape::maker`), fills them right before its jump, and closes each continuation, which loads what it uses from its record.
     A `mach.slot` whose address such a continuation uses moves there as well, so all shots share it (`lit/mach/emit_heap_captures.mim`).
   - Nothing frees a record, as a continuation may run any number of times.
+    Possible direction: a continuation that provably runs at most once could free its record, or leave it to the next suspend of the same coroutine, as LLVM's `llvm.coro.*` use one frame per coroutine.
+    Substructural types could supply the proof: an affine continuation runs at most once, whereas backtracking (`lit/mach/emit_multi_shot.mim`) needs an unrestricted one.
   - Gap: `Escape::collect` keeps the largest expressions that do not depend on the continuation, so `n + 0`, `n + 1`, … take a field each where `n` alone would do, and the records of nested continuations grow quadratically: 100 nested `yield`s of `n + i` take about 42,000 x86 instructions.
     Keeping the operands of such a pure expression where that makes the record smaller, and computing it again in the continuation, took about 2,300.
     Open is whether the fixed point of `Escape` still terminates, as it compares the sizes of the records and choosing the smaller one per round is not monotone.

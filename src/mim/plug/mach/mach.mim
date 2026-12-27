@@ -453,7 +453,7 @@ axm close: compile.Phase;
 ///
 /// Spills and reloads until at most `k` values of each register class are live at every point (Braun & Hack, CC 2009).
 /// It assumes the ABI at every call; `regalloc` spills with the conventions of known callees instead.
-/// `k` is the number of allocatable registers of the class by default, and `-X <backend>:k=<n>` overrides it for the general-purpose one.
+/// `k` is the number of allocatable registers of the class, or `<n>` with `-X <backend>:k=<n>` if that is less.
 ///
 axm spilling: compile.Phase;
 ///
