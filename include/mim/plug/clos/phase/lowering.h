@@ -56,7 +56,6 @@ private:
         map(old_lam, new_lam);
         if (!old_lam->is_set()) return new_lam;
 
-        // a closure creation depends on the new lam's memory, so binding its var keeps it from leaking into other lams
         push();
         bind_old(old_lam->has_var());
         bind_new(new_lam->var()->isa<Var>());
@@ -69,23 +68,18 @@ private:
 
     const Def* rewrite_packing(const Def*, const Def*);
 
-    std::pair<const Def*, const Def*> isa_packing(const Tuple* tuple) {
-        if (tuple->num_ops() != 2) return {};
-        auto code = Axm::isa<clos::unsafe_cast>(tuple->op(0));
-        auto env  = Axm::isa<clos::unsafe_cast>(tuple->op(1));
-        if (code && env && env->type() == old_world().annex<clos::Env>()) return {code->arg(), env->arg()};
-        return {};
-    }
-
     const Def* rewrite_mut_Sigma(Sigma* sigma) final {
         if (!isa_closure_type(sigma)) return RWPhase::rewrite_mut_Sigma(sigma);
-        auto& w    = new_world();
-        auto arg_t = Pi::isa_cn(sigma->op(0))->dom(2, 1);
+        auto& w   = new_world();
+        auto proc = Pi::isa_cn(sigma->op(0));
+        assert(proc && "the first element of a closure type should be the procedures continuation type");
+        assert(proc->num_doms() == 2 && "a procedures continuation type should have two domains");
+        auto arg_t = proc->dom(2, 1);
         return map(sigma, w.sigma({w.cn(lifted_dom(fvana_.sorted_free_vars(arg_t), arg_t)), void_ptr()}));
     }
 
     const Def* rewrite_imm_Tuple(const Tuple* tuple) final {
-        if (auto [proc, env] = isa_packing(tuple); proc) return rewrite_packing(proc, env);
+        if (auto [proc, env] = isa_closure_packing(tuple); proc) return rewrite_packing(proc, env);
         return RWPhase::rewrite_imm_Tuple(tuple);
     }
 
@@ -94,7 +88,7 @@ private:
     // closures used by an app are created on the app's memory, which the app then receives after the creations
     const Def* rewrite_imm_App(const App* app) final {
         auto old_m = mem::op_mem(app);
-        if (!old_m) return rewrite_app(app);
+        if (!old_m) return rewrite_closcall_or_app(app);
 
         auto m0 = rewrite(old_m);
         auto _  = fe::Restore(curr_mem_, m0);
@@ -106,22 +100,22 @@ private:
         for (auto p : packings)
             rewrite(p);
 
-        auto new_def = rewrite_app(app);
+        auto new_def = rewrite_closcall_or_app(app);
         if (curr_mem_ == m0) return new_def;
         auto new_app = new_def->isa<App>();
         if (!new_app) app->blame("cannot pass the memory after creating its closures to `{}`", new_def).bail();
         return mem::with_mem(new_app, curr_mem_);
     }
 
-    const Def* rewrite_app(const App* app) {
-        if (auto [c, a] = isa_clos_call(app); c) return rewrite_clos_call(c, a);
+    const Def* rewrite_closcall_or_app(const App* app) {
+        if (auto [c, a] = isa_closure_call(app); c) return rewrite_clos_call(c, a);
         return RWPhase::rewrite_imm_App(app);
     }
 
     // the packings an app uses, without those in nested mutables, which have their own memory
     void collect_packings(const Def* def, DefSet& done, DefVec& packings) {
         if (def->isa_mut() || !done.insert(def).second) return;
-        if (auto tuple = def->isa<Tuple>(); tuple && isa_packing(tuple).first) {
+        if (auto tuple = def->isa<Tuple>(); tuple && isa_closure_packing(tuple).first) {
             packings.emplace_back(tuple);
             return;
         }
@@ -142,21 +136,19 @@ private:
             if (auto src_ptr = Axm::isa<mem::Ptr>(src)) dst = dst_ptr->arg(2, 0), src = src_ptr->arg(2, 0);
         if (!isa_lowered_closure_type(dst) || !isa_lowered_closure_type(src)) return nullptr;
 
+        std::string reason;
         if (dst == type) {
             // code types that merely group their lifted vars differently are still convertible
             try {
                 auto [code, env] = val->projs<2>();
                 return new_world().tuple(type, {coerce(type->op(0), code), env});
-            } catch (const std::exception&) {}
+            } catch (const fe::Error::Bail&) { throw; } catch (const std::exception& e) {
+                reason = e.what();
+            }
         }
-        val->blame("closure types lift different free variables: expected `{}`, got `{}`", dst, src).bail();
-    }
-
-    std::pair<const Def*, const Def*> isa_clos_call(const App* app) {
-        if (app->num_args() != 2) return {};
-        auto [c, a] = app->args<2>();
-        if (isa_closure_type(c->type())) return {c, a};
-        return {};
+        auto& err = val->blame("closure types lift different free variables: expected `{}`, got `{}`", dst, src);
+        if (!reason.empty()) err.n("{}", reason);
+        err.bail();
     }
 
     const Def* void_ptr() { return new_world().call<mem::Ptr0>(new_world().type_i8()); }

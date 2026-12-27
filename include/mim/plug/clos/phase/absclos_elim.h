@@ -94,6 +94,22 @@ inline const Def* closure_apply(const Def* clos, const Def* arg) {
     return w.app(proc, {clos, a});
 }
 
+inline const std::pair<const Def*, const Def*> isa_closure_packing(const Tuple* tuple) {
+    if (tuple->num_ops() != 2) return {};
+    auto [c, e] = tuple->projs<2>();
+    auto code   = Axm::isa<clos::unsafe_cast>(c);
+    auto env    = Axm::isa<clos::unsafe_cast>(e);
+    if (code && env && env->type() == tuple->world().annex<clos::Env>()) return {code->arg(), env->arg()};
+    return {};
+}
+
+inline std::pair<const Def*, const Def*> isa_closure_call(const App* app) {
+    if (app->num_args() != 2) return {};
+    auto [c, a] = app->args<2>();
+    if (isa_closure_type(c->type())) return {c, a};
+    return {};
+}
+
 class AbsClosElim : public RWPhase {
 public:
     AbsClosElim(World& world, flags_t annex)
