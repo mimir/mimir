@@ -7,7 +7,7 @@ typedef struct {
 
 /* A continuation is the address of a record that starts with the address of its code.
    It takes the address of the record first, and each component of an aggregate as an argument of its own. */
-typedef void (*Finish)(void*, int, int, int, int, int, int, int, int, int, int);
+typedef void (*Finish)(void*, int, int, int, int, int, int, int, i64, i64, i64);
 typedef void (*Passed)(void*, i64, i64, i64);
 typedef void (*K)(void*, int);
 typedef void (*Mixed)(void*, double, int, float, i64, i64);
@@ -30,14 +30,14 @@ int through(int);
                              : "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "d8", "d9")
 #endif
 
-static void finish(void* self, int a, int b, int c, int d, int e, int f, int g, int h, int i, int j);
+static void finish(void* self, int a, int b, int c, int d, int e, int f, int g, i64 h, i64 i, i64 j);
 static void passed(void* self, i64 a, i64 b, i64 c);
 static void counted(void* self, i64 a, i64 b, i64 c);
 static Finish finish_k = finish;
 static Passed passed_k = passed, counted_k = counted;
 
-static void finish(void* self, int a, int b, int c, int d, int e, int f, int g, int h, int i, int j) {
-    int sum = a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i - 10 * j;
+static void finish(void* self, int a, int b, int c, int d, int e, int f, int g, i64 h, i64 i, i64 j) {
+    i64 sum = a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i - 10 * j;
     exit(self == &finish_k && sum == 8 + 18 + 133 + 90 - 70 ? 0 : 1);
 }
 static void passed(void* self, i64 a, i64 b, i64 c) { exit(self == &passed_k && a * 100 + b * 10 + c == 123 ? 0 : 1); }

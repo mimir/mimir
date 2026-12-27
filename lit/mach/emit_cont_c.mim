@@ -22,9 +22,9 @@ extern con c_mixed [mem.M 0, Cn [mem.M 0, [math.F64, I32], math.F32, «2; I64»]
 /// Calls the function with the continuation.
 extern con c_with  [mem.M 0, Cn [mem.M 0, K, Cn [mem.M 0, I32]], K, Cn [mem.M 0, I32]];
 
-/// Jumps to a continuation of C with some arguments on the stack.
-extern con spread (m: mem.M 0, x: I32, k: Cn [mem.M 0, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32], return: Cn [mem.M 0, I32]) =
-    con jump (m: mem.M 0, y: I32) = k (m, x, y, 1I32, 2I32, 3I32, 4I32, 5I32, 6I32, y + 1I32, x - 1I32);
+/// Jumps to a continuation of C with some arguments on the stack, which take 8 bytes each, as Apple packs smaller ones.
+extern con spread (m: mem.M 0, x: I32, k: Cn [mem.M 0, I32, I32, I32, I32, I32, I32, I32, I64, I64, I64], return: Cn [mem.M 0, I32]) =
+    con jump (m: mem.M 0, y: I32) = k (m, x, y, 1I32, 2I32, 3I32, 4I32, 5I32, 6I64, core.conv.u 0 i64 (y + 1I32), core.conv.u 0 i64 (x - 1I32));
     con done (m: mem.M 0, y: I32) = return (m, y);
     c_step (m, x, cn (m: mem.M 0, y: I32) = (jump, done)#(x == 0I32) (m, y));
 

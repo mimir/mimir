@@ -1,10 +1,10 @@
-// RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s
+// RUN: %mim -p opt %s -p x86 -X x86:o=- | %FileCheck %s %asmdefs
 
 plugin core;
 plugin mem;
 
 /// A literal is an address like any other.
-// CHECK-LABEL: {{^}}call:
+// CHECK: {{^}}[[SYM]]call:
 // CHECK: movl $4096, %
 // CHECK: call *%r[[#]]
 extern con call (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) =
