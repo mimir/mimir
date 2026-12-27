@@ -1,0 +1,31 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s --implicit-check-not='error:'
+// RUN: rm -f %t.ast && (! %mim --output-ast %t.ast %s 2>&1) && (! test -e %t.ast)
+// RUN: rm -f %t.h   && (! %mim --output-h   %t.h   %s 2>&1) && (! test -e %t.h)
+// RUN: rm -f %t.py  && (! %mim --output-py  %t.py  %s 2>&1) && (! test -e %t.py)
+// RUN: rm -f %t.md  && (! %mim --output-md  %t.md  %s 2>&1) && (! test -e %t.md)
+
+plugin refly;
+
+bogus_top
+let b = unknown_id;
+let err_expr = ;
+let (, err_p) = (1, 2);
+let (x, y, z) = [Nat, missing];
+rec bad_rec = 1;
+lam bad_lam = 1;
+fun bad_dep (T: *, x T): T = return x;
+let untyped_float = 1.5;
+let _ = refly.struc.e (untyped_float, 0);
+let e: Bool = 5;
+
+// CHECK: error: ignoring stray `bogus_top` while parsing file
+// CHECK: error: expected primary expression, got `;`
+// CHECK: error: expected pattern, got `,`
+// CHECK: error: expected pattern, got `=` while parsing domain pattern of a function declaration
+// CHECK: error: expected `,` or `:` between the binders of a tuple pattern
+// CHECK: error: identifier `unknown_id` not found
+// CHECK: error: identifier `missing` not found
+// CHECK: error: unsupported expression in a recursive declaration
+// CHECK: error: redeclaration of `T`
+// CHECK: error: floating-point literal requires a type annotation
+// CHECK: error: value bound to `e` is not assignable to its annotated type

@@ -1,0 +1,131 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s --implicit-check-not='error:'
+
+plugin core;
+
+let bad_let: Bool = 5;
+// CHECK: error: value bound to `bad_let` is not assignable to its annotated type
+
+lam takes_nat (x: Nat): Nat = x;
+let bad_call = takes_nat tt;
+// CHECK: error: argument is not assignable to callee's domain
+
+extern lam bad_codom (x: I32): Nat = x;
+// CHECK: error: function body is not assignable to its declared codomain
+
+let bad_callee = 1 2;
+// CHECK: error: callee is not of function type
+
+let hole_ok = (lm (x: ?) = x) bad_callee;
+let pe_skip = takes_nat bad_callee;
+let norm_skip = core.wrap.add 0 (bad_callee, 1I32);
+let (pa, pb) = bad_callee;
+let bad_prefix = #bad_callee;
+extern let bad_ext = bad_callee;
+
+let bad_tup: [Nat, Bool] = 5;
+// CHECK: error: value bound to `bad_tup` is not assignable to its annotated type
+let bad_tup_proj: Bool = bad_tup#0_2;
+// CHECK: error: value bound to `bad_tup_proj` is not assignable to its annotated type
+
+lam dep (n: Nat): [Bool, Idx n] = (tt, core.idx 0 n 42);
+let dep_x = dep ff;
+let dep_a: Nat = dep_x#0_2;
+let dep_b: Nat = dep_x#1_2;
+let dep_c: Idx 3 = dep_x#1_2;
+// CHECK: error: argument is not assignable to callee's domain
+// CHECK: error: value bound to `dep_a` is not assignable to its annotated type
+// CHECK: expected `Nat`, got `Bool`
+// CHECK: error: value bound to `dep_b` is not assignable to its annotated type
+// CHECK: expected `Nat`, got `Idx <error>`
+
+let bad_annot: bad_let = 42;
+// CHECK: error: `<error>` is not a type
+
+let BadTy: * = 5;
+// CHECK: error: value bound to `BadTy` is not assignable to its annotated type
+let ok_ty_poison: BadTy = 42;
+lam ok_ty_lam (x: BadTy): Nat = x;
+lam ok_ty_sig (x: BadTy): [Nat, Bool] = x;
+lam bad_ty_sort (x: BadTy): [Nat, *] = x;
+// CHECK: error: function body is not assignable to its declared codomain
+let BadTyUntyped = 1 2;
+// CHECK: error: callee is not of function type
+lam ok_untyped_sig (x: BadTyUntyped): [Nat, Bool] = x;
+
+let bad_anon_pack = ‹2; Level›;
+// CHECK: error: `Level` has no type and cannot be a pack body
+let bad_named_pack = ‹i: 2; Level›;
+// CHECK: error: `Level` has no type and cannot be a pack body
+let bad_anon_arr = «2; Level»;
+// CHECK: error: `Level` has no type and cannot be an array body
+let bad_named_arr = «i: 2; Level»;
+// CHECK: error: `Level` has no type and cannot be an array body
+let bad_anon_lvl_pack = ‹2; 0:Level›;
+// CHECK: error: `Level` has no type and cannot be an array body
+let bad_named_lvl_pack = ‹i: 2; 0:Level›;
+// CHECK: error: `Level` has no type and cannot be an array body
+let pair = (42, Level);
+let field: Bool = pair#0_2;
+// CHECK: error: `Level` has no type and cannot be a tuple element
+// CHECK: error: value bound to `field`
+// CHECK: expected `Bool`, got `Nat`
+
+extern lam bad_lvl_paren (n: Nat, i: «n; Idx 2») @ff: Nat = Level#(i);
+extern lam bad_lvl_name (n: Nat, i: «n; Idx 2») @ff: Nat = Level#i;
+// CHECK: error: `Level` has no type and hence no elements to extract
+// CHECK: error: `Level` has no type and hence no elements to extract
+
+rule broken (k: Nat): k when 1 => tt;
+let rule_res: Nat = broken ▷ 0;
+// CHECK: error: guard of a rewrite rule
+// CHECK: error: value bound to `rule_res`
+// CHECK: expected `Nat`, got `Bool`
+
+axm bad_axm: (1 2);
+axm sing_axm: Idx 1;
+axm bad_curry: Nat → Nat, 5;
+axm bad_trip: Nat → Nat, 1, 5;
+let after_axm: Bool = 5;
+// CHECK: error: callee is not of function type
+// CHECK: error: axiom of singleton type `Idx 1` carries no information
+// CHECK: error: curry counter cannot be greater than 1
+// CHECK: error: trip counter cannot be greater than curry counter 1
+// CHECK: error: value bound to `after_axm` is not assignable to its annotated type
+
+rule bad_meta (x: 5): 1 => 2;
+// CHECK: error: `5` is not a type
+
+let n_lit: Nat = tt;
+let bad_idx_lit = 1:(Idx n_lit);
+// CHECK: error: value bound to `n_lit` is not assignable to its annotated type
+
+let bad_sig = [Nat, 1 2];
+lam bad_dom_expr (x: 1 2) = 1;
+// CHECK: error: callee is not of function type
+// CHECK: error: callee is not of function type
+
+let bad_sig1 = [x: 5];
+let bad_sig1_anon = [5];
+// CHECK: error: `5` is not a type
+// CHECK: error: `5` is not a type
+
+lam bad_dom_multi (x: 5, y: Nat): Nat = 1;
+// CHECK: error: `5` is not a type
+lam bad_dom_curry (x: 5) (y: 5): Nat = 1;
+// CHECK: error: `5` is not a type
+// CHECK: error: `5` is not a type
+lam bad_dom_pi (x: Nat -> 5, y: Nat): Nat = 1;
+// CHECK: error: `5` is not a type
+lam bad_dom_idx (x: Idx tt, y: Nat): Nat = 1;
+// CHECK: error: argument is not assignable to callee's domain
+lam bad_dom_dep (T: *) (x: [T, 5]): Nat = 1;
+// CHECK: error: `5` is not a type
+let (tup_ok, tup_bad: 5) = (1, 2);
+// CHECK: error: `5` is not a type
+
+lam ambig (A) (B): □ = [A, B];
+let ambig_ok = ambig (*) Nat;
+let ambig_bad: Nat = ambig_ok;
+// CHECK: error: ambiguous universe levels
+// CHECK: error: value bound to `ambig_bad` is not assignable to its annotated type
+// CHECK: expected `Nat`, got `□`

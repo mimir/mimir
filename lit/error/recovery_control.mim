@@ -1,0 +1,62 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s --implicit-check-not='error:'
+
+lam bad_match (u: Nat): Bool = match u with | x => (let m: Bool = 7; x);
+// CHECK: error: scrutinee of a match expression must be of variant type
+// CHECK: error: value bound to `m` is not assignable to its annotated type
+
+let V = | A: Nat | B: Bool;
+lam bad_arm (v: V): Nat = match v with | A (x: Bool) => (let inside: Bool = 1; 42) | B y => 0;
+// CHECK: error: pattern of type `Bool`
+// CHECK: error: value bound to `inside`
+
+let missing: Bool = match V#A 3 with | A x => 0;
+// CHECK: error: match expression has no arm for `B`
+// CHECK: error: value bound to `missing`
+
+let unresolved: Bool = match V#A 1 with
+    | C x => (let inner: Bool = 0; 1)
+    | B y => (let other: Nat = y; 2);
+// CHECK: error: variant {{.*}} has no constructor `C`
+// CHECK: error: value bound to `inner`
+// CHECK: error: value bound to `other`
+// CHECK: error: value bound to `unresolved`
+
+let V1 = | P: Nat | Q: Nat;
+let V2 = | Q: Nat | P: Nat;
+let ambig_ctor = V1#P;
+// CHECK: error: constructor `P` is ambiguous in variant
+lam ambig_match (x: V1): Nat = match x with | P p => p | Q q => q;
+// CHECK: error: constructor `P` is ambiguous in variant
+// CHECK: error: constructor `Q` is ambiguous in variant
+
+let bad_seq = ‹tt; let s: Bool = 9; 0›;
+// CHECK: error: value bound to `s` is not assignable to its annotated type
+// CHECK: error: expected a shape but got a value of type `Bool`
+
+let bad_named_seq = ‹i: tt; let ns: Bool = 9; 0›;
+// CHECK: error: expected a shape but got a value of type `Bool`
+// CHECK: error: value bound to `ns` is not assignable to its annotated type
+
+let extent: Bool = 42;
+let poisoned_seq = ‹extent; 1›;
+let poisoned_named_seq = ‹i: extent; 1›;
+// CHECK: error: value bound to `extent` is not assignable to its annotated type
+// CHECK: error: expected a shape but got a value of type `Bool`
+// CHECK: error: expected a shape but got a value of type `Bool`
+
+let match_poison_arm: Bool = match V#A 1 with | A y => (1 2) | B z => 2;
+// CHECK: error: callee is not of function type
+// CHECK: error: value bound to `match_poison_arm` is not assignable to its annotated type
+
+let bad_callee = 1 2;
+con bad_ret () = ret x = bad_callee $ (); let r: Bool = 11; bad_ret ();
+// CHECK: error: callee is not of function type
+// CHECK: error: value bound to `r` is not assignable to its annotated type
+
+fun id_dep(T: *, x: T): T = return x;
+fun call_dep_bad(): Nat = ret y = id_dep $ (1 2); return y;
+fun call_dep_lvl(): Nat = ret y = id_dep $ Level; return y;
+// CHECK: error: callee is not of function type
+// CHECK: error: argument is not assignable to callee's domain
+// CHECK: error: `Level` has no type and cannot be a tuple element
+// CHECK: error: argument is not assignable to callee's domain

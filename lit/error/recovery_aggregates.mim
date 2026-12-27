@@ -1,0 +1,80 @@
+// RUN: (! %mim %s 2>&1) | %FileCheck %s --implicit-check-not='error:'
+
+let (a, b, c) = (42, tt);
+let first: Bool = a;
+let second: Nat = b;
+let unknown: Nat = c;
+// CHECK: error: pattern has 3 components
+// CHECK: error: value bound to `first`
+// CHECK: error: value bound to `second`
+
+let (w1, w2) = ‹18446744073709551618; 7›;
+// CHECK: error: pattern has 2 components, but a value of type `«18446744073709551618; Nat»` has 18446744073709551618
+
+let unknown_pair = (1 2, 3 4);
+let bad_pair: Nat = unknown_pair;
+let bad_proj = unknown_pair#0_3;
+lam dyn_proj (i: Idx 2) = unknown_pair#i;
+// CHECK: error: callee is not of function type
+// CHECK: error: callee is not of function type
+// CHECK: error: value bound to `bad_pair`
+// CHECK: expected `Nat`, got `[<error>, <error>]`
+// CHECK: error: index does not fit within arity `2`
+
+let bot_tup = ⊥:(Nat, Bool);
+let bot_ex = bot_tup#0_2;
+let bot_ins = bot_tup#0_2 ← 7;
+let bot_ins_use = bot_ins#0_2;
+// CHECK: error: cannot extract from a value of type `(Nat, Bool)`
+// CHECK: error: cannot insert into a value of type `(Nat, Bool)`
+
+extern lam ins_lvl (t: [Nat, *], i: Idx 2) @ff = t#i ← 7;
+extern lam ins_dep (t: [T: *, T], i: Idx 2) @ff = t#i ← 7;
+extern lam ins_ok (t: [Nat, Bool], i: Idx 2, v: (Nat, Bool)#i) @ff = t#i ← v;
+extern lam ins_arrs (t: [«2; Nat», «3; Nat»], i: Idx 2) @ff = t#i ← t#i;
+extern lam ins_bad (t: [Nat, Bool], i: Idx 2) @ff = t#i ← (7, tt);
+// CHECK: error: cannot insert dynamically into `[Nat, *]`: its components live on different type levels
+// CHECK: error: cannot insert dynamically into {{.*}}: its components live on different type levels
+// CHECK: error: value is not assignable to element type
+// CHECK: expected `(Nat, Bool)#i`, got `[Nat, Bool]`
+
+let arr23 = ‹2, 3; 42›;
+let pidx: [Idx 2, Idx 3] = 42;
+let arr_upd = arr23#pidx ← tt;
+// CHECK: error: value bound to `pidx` is not assignable to its annotated type
+// CHECK: error: value is not assignable to element type
+// CHECK: expected `Nat`, got `Bool`
+
+let oob_upd = (1, 2)#0_3 ← 42;
+// CHECK: error: index does not fit within arity `2`
+
+let nested_oob = ((1, 2), 3)#0_3#0_2 ← tt;
+// CHECK: error: index does not fit within arity `2`
+
+let T: * = 42;
+lam read (arr: «2; T»): Nat = let ok = arr#0_2; arr#0_4;
+// CHECK: error: value bound to `T` is not assignable to its annotated type
+// CHECK: error: index does not fit within arity `2`
+
+let n: Nat = tt;
+let unwrapped: Bool = #‹n›;
+let partial = ‹i: (3, n);
+    let first_idx: Nat = i#0_2;
+    let second_idx: Nat = i#1_2;
+    let ok_in_seq: Nat = i;
+    0
+›;
+let wrong_axis = partial#0_4;
+let repeated = ‹n; 42›;
+let wrong_element: Bool = repeated#0_2;
+let bot_idx = ⊥:(Idx n, Bool);
+let bot_idx_res: Nat = bot_idx#0_2 ← 7;
+lam read_n (i: Idx n): Bool = ‹3; 42›#i;
+lam write_n (i: Idx n) = ‹3; 42›#i ← tt;
+// CHECK: error: value bound to `n` is not assignable to its annotated type
+// CHECK: error: value bound to `unwrapped`
+
+let (t1, t2) = *;
+let (l1, l2) = Level;
+// CHECK: error: pattern has 2 components, but a value of type `□` has 1
+// CHECK: error: `Level` has no type and hence no elements to extract

@@ -1,5 +1,0 @@
-// RUN: (! %mim %s 2>&1) | %FileCheck %s
-
-let x = ⊥:(Nat, Bool);
-let y = x#0_2;
-// CHECK: error: cannot extract from a value of type `(Nat, Bool)`

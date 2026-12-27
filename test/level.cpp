@@ -118,3 +118,16 @@ TEST_CASE("Level: underdetermined constraints are deferred") {
         CHECK(Hole::isa_unset(b));
     }
 }
+
+TEST_CASE("Level: dynamic type level") {
+    Driver driver;
+    World& w = driver.world();
+    CHECK(w.type(nullptr) == nullptr);
+    CHECK(w.type(w.lit_level(2)) == w.type<2>());
+    CHECK(w.type_infer_level()->level()->isa<Hole>());
+    {
+        auto _ = w.freeze();
+        CHECK(w.type<45678>() == nullptr);
+    }
+    CHECK_THROWS_AS(w.type(w.lit_nat(1)), Error::Bail);
+}

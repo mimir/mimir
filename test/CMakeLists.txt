@@ -44,13 +44,12 @@ set(MIM_TEST_TARGETS "" CACHE INTERNAL "MIM_TEST_TARGETS" FORCE)
 add_mim_test(mim-test
     SOURCES
         cast.cpp
-        decl_recovery.cpp
         dump.cpp
         level.cpp
         lexer.cpp
         manifest.cpp
         nom.cpp
-        poison.cpp
+        recovery.cpp
         tensor.cpp
         test.cpp
         variant.cpp

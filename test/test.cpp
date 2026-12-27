@@ -767,3 +767,35 @@ TEST_CASE("Analysis: sparse and dense reach the same fixed point") {
         CHECK_MESSAGE(i->second == abstr, "diverging lattice entry");
     }
 }
+
+TEST_CASE("World: index hole inference") {
+    Driver driver;
+    World& w = driver.world();
+
+    auto nat     = w.type_nat();
+    auto b       = w.type_bool();
+    auto one     = w.lit_nat(1);
+    auto two     = w.lit_nat(2);
+    auto idx2    = w.type_idx(2);
+    auto arr_val = w.pack(two, w.lit_nat_0());
+
+    auto ok_sig = w.sigma({nat, b});
+    auto t_ok   = w.mut_pi(w.type())->set_dom(ok_sig)->var();
+    auto h      = w.mut_hole(nat);
+    auto idx_h  = w.lit(w.type_idx(h), 0);
+    CHECK(w.insert(t_ok, idx_h, one)->isa<Insert>());
+    CHECK(h->zonk() == two);
+
+    auto s1   = w.mut_sigma(w.type(), 1)->set(0, nat);
+    auto d1   = w.mut_pi(w.type())->set_dom(s1)->var();
+    auto h1   = w.mut_hole(nat);
+    auto i_h1 = w.mut_pi(w.type())->set_dom(w.type_idx(h1))->var();
+    CHECK(w.insert(d1, i_h1, one) == one);
+    CHECK(h1->zonk() == one);
+
+    auto hi = w.mut_hole(w.type());
+    auto iv = w.mut_pi(w.type())->set_dom(hi)->var();
+    hi->set(idx2);
+    CHECK(w.extract(arr_val, iv) == w.lit_nat_0());
+    CHECK(w.insert(arr_val, iv, one)->isa<Insert>());
+}
