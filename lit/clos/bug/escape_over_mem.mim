@@ -1,8 +1,6 @@
 // RUN: %mim -p opt %s -o - | %FileCheck %s
-// XFAIL: !roundtrip
 
 // A closure round-trips through memory: stored by one extern, loaded and called by another, with no static link between them.
-// TODO(clos): `mem.add_mem` (in the pipeline block of clos) rejects a function stored through a pointer with "tuple element is not assignable to its type".
 
 plugin core;
 plugin mem;

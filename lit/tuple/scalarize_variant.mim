@@ -2,6 +2,9 @@
 // The second arm is shared with `f`'s continuation, so the dump has to declare it to re-read.
 // RUN: %mim -p opt %s -o %t.mim
 // RUN: %mim %t.mim
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/scalarize_variant_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
 plugin core;
 plugin mem;
 

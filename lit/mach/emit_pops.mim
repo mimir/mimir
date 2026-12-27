@@ -1,0 +1,68 @@
+// Not in the k sweep (`output=` instead of `o=`): `begin` takes six register arguments from C.
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:output=%t.s %}
+// RUN: %if native %{ %FileCheck %s --check-prefix=%native %asmdefs < %t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_pops_aux.c -O2 -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+/// Stores the continuation and returns, straight to whoever called the function that jumps here.
+extern con await [mem.M 0, Cn [mem.M 0, I64], I64];
+/// Returns, too.
+extern con finish [mem.M 0, a b c d e f g h i j: I64];
+
+/// A loop whose iterations C runs one by one: `odd` and `even` take a different number of arguments on the stack.
+mutual
+    con even (m: mem.M 0, n a b c d e f g h i j k l: I64) =
+        con stop (m: mem.M 0) = finish (m, a, b, c, d, e, f, g, h, i, j + k * l);
+        con more (m: mem.M 0) =
+            await (m, cn (m: mem.M 0, x: I64) = odd (m, n - 1I64, b + x, c, d, e, f, g, h, i + j, core.bit2.xor 0 (k, l), a), n);
+        (more, stop)#(n == 0I64) m;
+    con odd (m: mem.M 0, n a b c d e f g h i j: I64) =
+        con stop (m: mem.M 0) = finish (m, j, i, h, g, f, e, d, c, b, a);
+        con more (m: mem.M 0) =
+            con direct (m: mem.M 0) = even (m, n - 1I64, j, a, b, c, d, e, f, g, h, i, n, a);
+            con wait   (m: mem.M 0) =
+                await (m, cn (m: mem.M 0, x: I64) = even (m, n - 1I64, j, a, b, c, d, e, f + x, g, h, i, n, x), n);
+            (wait, direct)#(core.bit2.and 0 (n, 3I64) == 1I64) m;
+        (more, stop)#(n == 0I64) m;
+end
+
+extern con begin (m: mem.M 0, n a b c d e: I64) = even (m, n, a, b, c, d, e, 1I64, 2I64, 3I64, 4I64, 5I64, 6I64, 7I64);
+
+/// A function that returns may also jump to one that does not.
+extern con maybe (m: mem.M 0, n a b: I64, return: Cn [mem.M 0, I64]) =
+    con no  (m: mem.M 0) = odd (m, 0I64, n, a, b, n, a, b, n, a, b, 8I64);
+    con yes (m: mem.M 0) = return (m, a * b);
+    (yes, no)#(n == 0I64) m;
+
+con rotate (m: mem.M 0, p q: mem.Ptr0 I64, n a b c d e f g h i: I64) =
+    con stop (m: mem.M 0) =
+        let (m, x) = mem.load m p;
+        finish (m, x, a, b, c, d, e, f, g, h, i);
+    con more (m: mem.M 0) = rotate (m, q, p, n - 1I64, b, c, d, e, f, g, h, i, a);
+    (more, stop)#(n == 0I64) m;
+
+/// `rotate` uses the slots, so the frame stays, and this is a call.
+extern con frame (m: mem.M 0, n a: I64) =
+    mem.slot (I64, 0) (m, cn (m: mem.M 0, p: mem.Ptr0 I64) =
+        mem.slot (I64, 0) (m, cn (m: mem.M 0, q: mem.Ptr0 I64) =
+            let m = mem.store m (p, a);
+            let m = mem.store m (q, a + 1I64);
+            rotate (m, p, q, n, 0I64, 1I64, 2I64, 3I64, 4I64, 5I64, 6I64, 7I64, n)));
+
+// x86-LABEL: rotate_{{[0-9]+}}:
+// x86: jmp rotate_
+// x86: call finish
+// x86: ret $48
+// x86-LABEL: frame:
+// x86: call rotate_
+// x86-NEXT: subq $48, %rsp
+// arm-LABEL: rotate_{{[0-9]+}}:
+// arm: b rotate_
+// arm-LABEL: frame:
+// arm: bl rotate_
+// arm-NEXT: sub sp, sp, #

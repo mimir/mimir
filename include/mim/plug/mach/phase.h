@@ -9,6 +9,7 @@
 #include <mim/use.h>
 #include <mim/world.h>
 
+#include "mim/plug/mach/cfg.h"
 #include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
@@ -21,46 +22,68 @@ void hook(Flags2Phases& phases) {
     });
 }
 
-/// The closed `Cn`s with a body of a scheduled World, each before the ones that call or jump to it.
+/// The closed `Cn`s with a body of a scheduled World, each before the ones that call or jump to it, but no block that
+/// for_each_cont() finds.
 class Funs {
 public:
     explicit Funs(World& world) {
         auto uses     = UseMap(world);
-        auto forwards = LamSet(); // pass their return continuation on or are passed one
-        for (auto def : uses.defs())
-            if (auto callee = Lam::isa_mut_returning(def))
-                for (auto use : uses[callee])
-                    if (auto app = use.isa_call()) {
-                        auto n = app->num_args();
-                        auto k = app->arg(n, n - 1);
-                        if (Lam::isa_mut_basicblock(k)) continue;
-                        forwards.emplace(callee);
-                        if (auto var = Var::isa_tproj(k).first)
-                            if (auto caller = var->binder()->isa_mut<Lam>()) forwards.emplace(caller);
-                    }
-
-        auto nest = Nest(world, Nest::Place::Early);
+        auto nest     = Nest(world, Nest::Place::Early);
+        auto forwards = LamSet();       // pass their return continuation on or are passed one
+        auto parents  = LamMap<Lam*>(); // of each closed block, the closed Lam around one that mentions it
+        auto landers  = LamSet();
+        for (auto mut : nest.muts()) {
+            auto lam  = mut->isa<Lam>();
+            auto term = lam && lam->is_set() ? lam->body()->isa<App>() : nullptr;
+            if (!term) continue;
+            auto top = lam->outermost_binder()->as<Lam>();
+            for_each_cont(term, [&](Lam* k) {
+                if (k->is_closed() && k != top) parents.emplace(k, top);
+                if (Target::is_landing(k)) landers.emplace(top);
+            });
+            if (!Pi::isa_returning(term->callee_type())) continue;
+            auto n = term->num_args();
+            auto k = term->arg(n, n - 1);
+            if (Lam::isa_mut_basicblock(k)) continue;
+            if (auto callee = term->callee()->isa_mut<Lam>()) forwards.emplace(callee);
+            if (auto var = Var::isa_tproj(k).first)
+                if (auto caller = var->binder()->isa_mut<Lam>()) forwards.emplace(caller);
+        }
+        // Whoever calls a function with a landing block may get back from anywhere, with any register clobbered.
+        auto lands = LamSet();
+        for (auto fun : landers) {
+            while (auto parent = fe::lookup(parents, fun))
+                fun = parent;
+            lands.emplace(fun);
+        }
         for (const auto& scc : nest.root()->rev_topo())
             for (auto node : *scc)
-                if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set()) {
+                if (auto lam = Lam::isa_mut_cn(node->mut()); lam && lam->is_set() && !parents.contains(lam)) {
                     funs_.emplace_back(lam);
-                    if (!lam->is_rewritable() || node->is_recursive() || !uses.is_known(lam)) continue;
+                    if (!lam->is_rewritable() || !uses.is_known(lam)) continue;
+                    if (!lam->ret_pi()) pops_.emplace(lam);
+                    if (node->is_recursive() || lands.contains(lam)) continue;
                     known_.emplace(lam);
                     if (lam->ret_pi() && !forwards.contains(lam)) own_results_.emplace(lam);
                 }
     }
 
     const auto& funs() const { return funs_; }
-    /// The functions with a convention of their own: neither external nor recursive, and only ever called or jumped to.
+    /// The functions with a convention of their own: neither external nor recursive, only ever called or jumped to, and
+    /// without a CFG::Block::landing.
     const LamSet& known() const { return known_; }
     /// The known() functions that return in registers of their own: no call passes a return continuation on to them,
     /// and they pass on none of their own, whose caller would expect its results elsewhere.
     const LamSet& own_results() const { return own_results_; }
+    /// The functions that never return and whose address nobody takes, which pop their own arguments off the stack.
+    /// So they can jump to each other with any number of arguments without growing the stack.
+    const LamSet& pops() const { return pops_; }
 
 private:
     fe::Vector<Lam*> funs_;
     LamSet known_;
     LamSet own_results_;
+    LamSet pops_;
 };
 
 /// What FunWalk and FunPhase share: the Target and the Funs of the World, once start() computed them.
@@ -76,6 +99,7 @@ public:
     fe::View<std::string> target_args() { return this->driver().args(target_.name()); }
     const LamSet& known() const { return funs_->known(); }
     const LamSet& own_results() const { return funs_->own_results(); }
+    const LamSet& pops() const { return funs_->pops(); }
 
 protected:
     const Funs& funs(World& world) { return funs_.emplace(world); }

@@ -1,0 +1,29 @@
+// RUN: %mim %s -o - | %FileCheck %s
+
+// A stored continuation is a mere value, so the memory goes on from the load before the loop.
+
+plugin core;
+plugin compile;
+plugin mem;
+
+use core.ops.u.w;
+
+let Go = Cn [mem.M 0];
+
+extern con f (m: mem.M 0, p: mem.Ptr0 Go, n: I32, return: Go) =
+    let (m, x) = mem.load m p;
+    con loop (m: mem.M 0, i: I32) =
+        con next (m: mem.M 0) = loop (m, i + 1I32);
+        con some (m: mem.M 0) =
+            let m = mem.store m (p, next);
+            return m;
+        con done (m: mem.M 0) =
+            let m = mem.store m (p, x);
+            x m;
+        (some, done)#(i == n) m;
+    loop (m, 0I32);
+
+extern lam _compile (): compile.Phase = compile.phases ff (compile.cleanup, mem.add_mem);
+
+// CHECK: let [[LD:_[0-9]+]] = mem.load {{.*}} p;
+// CHECK: loop ([[LD]]#ff, 0I32);

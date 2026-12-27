@@ -262,14 +262,15 @@ void Colorer::copies() {
     for (const auto& block : live_.cfg().blocks()) {
         auto arg  = block.term()->arg();
         auto freq = frequency(block);
+        if (block.landing) prefer(arg_locs(target_, block.lam->var(), nullptr), 1);
         if (block.end == CFG::Return) {
             // Emitter rejects a return beyond the C ABI's registers, which this version cannot tell.
             if (!own_results_) prefer(ret_locs(target_, arg, nullptr), freq);
         } else if (block.end == CFG::Jump) {
             // An edge runs at most as often as either end.
             jump(block, std::min(freq, frequency(*block.target)));
-        } else if (auto f = block.callee) {
-            auto conv = fe::lookup(convs_, f);
+        } else if (block.end != CFG::Branch) {
+            auto conv = block.callee ? fe::lookup(convs_, block.callee) : nullptr;
             prefer(arg_locs(target_, arg, conv), freq);
             if (auto k = block.cont) {
                 for (auto v : live_[k].live_in)
@@ -360,7 +361,7 @@ void Colorer::dot(fe::View<pbqp::OptionId> choices) const {
         const auto& block = live_.blocks()[b];
         // Invisible edges put a value below those defined before it, which are in this block or those it is nested in.
         auto& prev = last[b];
-        if (auto parent = block.cfg->parent) prev = last[parent->index];
+        if (const auto& preds = block.cfg->preds; preds.size() == 1) prev = last[preds.front()->index];
         auto row = [&](Defs defs, std::string_view op) {
             for (auto v : defs)
                 if (auto id = fe::lookup(ids_, v)) {

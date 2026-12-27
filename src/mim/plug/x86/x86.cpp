@@ -18,7 +18,7 @@ static void reg_phases(Flags2Phases& phases) {
 static constexpr PluginArg known_args[] = {
     {"o=<file>, output=<file>", "Writes the assembly to `<file>` instead of the default `<world>.s`/`a.s`; `<file>` may be `-` for stdout."},
     {"live=<file>", "Writes the output of `mach.live` to `<file>` instead of stdout."},
-    {"k=<n>", "Lets `mach.spilling` keep at most `<n>` general-purpose values in registers instead of 14."},
+    {"k=<n>", "Lets `mach.spilling` keep at most `<n>` values of each register class in registers instead of as many as the class has allocatable ones, e.g. 15 general-purpose ones."},
     {"vec=<bits>", "Lets `mach.legalize` keep vectors of at most `<bits>` (128, 256, or 512) instead of the widest that `arch` has: 512 on `sapphirerapids`, `znver4`, and `znver5`, else 256."},
     {"arch=<uarch>", "Lets isel minimize the costs of `<uarch>` and legalize split vectors at its width: `x86-64-v3` (default), `skylake`, `alderlake`, `sapphirerapids`, `znver4`, `znver5`, or `native` for the closest to the host."},
     {"isel-dot=<file>", "Writes the instruction-selection PBQP graph of `x86.isel` in Graphviz DOT format to `<file>`, with the instructions and operands of each match and the chosen cover highlighted; `<file>` may be `-` for stdout."},

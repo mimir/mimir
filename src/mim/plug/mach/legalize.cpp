@@ -10,6 +10,7 @@
 #include <mim/plug/vec/vec.h>
 
 #include "mim/plug/mach/aggregate.h"
+#include "mim/plug/mach/cont.h"
 #include "mim/plug/mach/mach.h"
 
 namespace mim::plug::mach {
@@ -180,6 +181,7 @@ const Def* Legalize::rewrite_imm_Lit(const Lit* lit) {
 const Def* Legalize::coerce_leaf(const Def* type, const Def* val) {
     auto& w = new_world();
     if (auto l = Lit::isa<u64>(val); l && type == w.type_i64() && val->type()->isa<Nat>()) return w.lit_i64(*l);
+    if (type == w.type_i64() && Pi::isa_cn(val->type())) return address(val);
     auto from = pchunks(val->type());
     if (auto to = pchunks(type)) {
         if (from) return pred(type, bools(val), val);
@@ -311,7 +313,7 @@ const Def* Legalize::pred(const Def* type, Defs bs, const Def* like) {
             parts.emplace_back(srcs[0]);
         } else if (auto p = isa_pred(t)) {
             auto res  = repred(p->first, p->second, first, srcs, start);
-            auto size = w.lit_nat(p->second > 32 ? 1_n << 64 : 1_n << 32);
+            auto size = Idx::isa(pbits_type(w, p->second));
             parts.emplace_back(
                 res ? res : w.call<punbits>(w.lit_nat(p->first), w.lit_nat(p->second), bits(w.tuple(lanes), size)));
         } else {
@@ -460,9 +462,10 @@ const Def* Legalize::select(const App* sel) {
 
 const Def* Legalize::rewrite_mut_Lam(Lam* old_lam) {
     auto& w  = new_world();
-    auto pi  = rewrite(old_lam->type())->as<Pi>();
+    auto cn  = Pi::isa_cn(old_lam->type());
+    auto pi  = cn ? fun_type(cn, old_lam) : rewrite(old_lam->type())->as<Pi>();
     auto arg = fe::lookup(first_arg_, old_lam);
-    if (!arg || pi->dom()->isa<Pi>()) return RWPhase::rewrite_mut_Lam(old_lam);
+    if (!arg || pi->dom()->isa<Pi>()) return rewrite_stub(old_lam, w.mut_lam(pi));
     auto n       = pi->dom()->num_projs();
     auto changed = false;
     auto dom     = DefVec(n, [&](size_t i) {
@@ -473,7 +476,7 @@ const Def* Legalize::rewrite_mut_Lam(Lam* old_lam) {
         changed = true;
         return a;
     });
-    if (!changed) return RWPhase::rewrite_mut_Lam(old_lam);
+    if (!changed) return rewrite_stub(old_lam, w.mut_lam(pi));
     return rewrite_stub(old_lam, w.mut_lam(w.pi(w.sigma(dom), pi->codom(), pi->is_implicit())));
 }
 
@@ -674,6 +677,16 @@ const Def* Legalize::rewrite_imm_Extract(const Extract* ex) {
             return w.call(core::conv::u, core::Mode::none, w.lit_nat(2),
                           w.call(core::shr::l, Defs{bits(p, w.lit_nat(1_n << 64)), i}));
         }
+    // A choice between functions stays one between their Lams, unless an address is among them.
+    // `compile.dispatch_normalize` gives each inner choice of a tree that is a callee a block of its own.
+    if (auto sw = Switch(ex); sw && Pi::isa_cn(ex->type())) {
+        auto ops     = DefVec(sw.num_targets(), [&](size_t i) { return rewrite(sw.target(i)); });
+        auto is_addr = [&](const Def* op) { return op->type() == w.type_i64(); };
+        if (std::ranges::any_of(ops, is_addr))
+            for (auto& op : ops)
+                op = coerce(w.type_i64(), op);
+        return ops.size() > 2 ? select_tree(ops, ex->index()) : w.extract(w.tuple(ops), rewrite(ex->index()));
+    }
     // A select of `Nat`s is a value, so its literals become `I64`.
     if (auto tuple = ex->tuple()->isa<Tuple>(); tuple && ex->type()->isa<Nat>() && !Lit::isa(ex->index())) {
         auto ops = DefVec(tuple->ops(), [this](const Def* op) { return val(op); });
@@ -709,12 +722,61 @@ const Def* Legalize::rewrite_imm_Arr(const Arr* arr) {
     return w.sigma(DefVec(cs->size(), [&](size_t c) { return w.arr((*cs)[c], body); }));
 }
 
-const Def* Legalize::rewrite_imm_Pi(const Pi* pi) {
+const Def* Legalize::rewrite_imm_Pi(const Pi* pi) { return Pi::isa_cn(pi) ? new_world().type_i64() : fun_type(pi, pi); }
+
+const Def* Legalize::rewrite_mut_Pi(Pi* pi) {
+    auto new_pi = new_world().mut_pi(rewrite(pi->type()), pi->is_implicit());
+    map(pi, new_pi);
+    auto _ = enter(pi);
+    new_pi->set_dom(rewrite(pi->dom()));
+    new_pi->set_codom(codom(pi));
+    return seal(pi, new_pi);
+}
+
+const Pi* Legalize::fun_type(const Pi* pi, const Def* at, bool is_ret) {
+    auto& w    = new_world();
+    auto codom = this->codom(pi);
     // A domain of lanes is a list of parameters, each one value.
     if (auto arr = pi->dom()->isa_imm<Arr>(); arr && target_.chunks(arr))
-        return new_world().pi(new_world().arr(rewrite(arr->arity()), rewrite(arr->elem())), rewrite(pi->codom()),
-                              pi->is_implicit());
-    return RWPhase::rewrite_imm_Pi(pi);
+        return w.pi(w.arr(rewrite(arr->arity()), rewrite(arr->elem())), codom, pi->is_implicit());
+    auto dom = rewrite(pi->dom());
+    auto ret = is_ret || !Pi::isa_cn(pi) ? nullptr : pi->ret_pi();
+    if (!ret) return w.pi(dom, codom, pi->is_implicit());
+    if (dom->isa_mut())
+        at->blame("{} backend: a type in the domain of `{}` depends on an argument", target_.name(), at).bail();
+    auto n      = pi->num_doms();
+    auto doms   = DefVec(n, [&](size_t i) { return dom->proj(n, i); });
+    doms.back() = fun_type(ret, at, true);
+    return w.pi(w.sigma(doms), codom, pi->is_implicit());
+}
+
+const Def* Legalize::address(const Def* f) {
+    auto& w = new_world();
+    if (auto sw = Switch(f))
+        return w.extract(w.tuple(DefVec(sw.num_targets(), [&](size_t i) { return address(sw.target(i)); })),
+                         sw.index());
+    // `compile.eta_conv` wrapped each occurrence of `g`, but one wrapper has the address for all of them.
+    auto g = Lam::eta_reduce(f);
+    if (!g) g = f;
+    if (auto res = fe::lookup(addrs_, g)) return res;
+
+    if (Pi::isa_returning(f->type())) return addrs_[g] = w.call<code>(f);
+    check_mem(f->type()->as<Pi>(), f);
+    return addrs_[g] = cont_to(f);
+}
+
+void Legalize::check_mem(const Pi* pi, const Def* at) const {
+    if (first_value(pi->doms()) != 1)
+        at->blame("{} backend: the continuation `{}` is a value but does not take a `mem.M` first", target_.name(), at)
+            .bail();
+}
+
+const Def* Legalize::indirect(const App* app, const Def* addr, const Def* arg) {
+    auto type = fun_type(app->callee_type(), app);
+    arg       = coerce(type->dom(), arg);
+    if (Pi::isa_returning(type)) return new_world().app(new_world().call<view>(type, addr), arg);
+    check_mem(type, app);
+    return throw_to(addr, arg->projs(type->num_doms()));
 }
 
 const Def* Legalize::rewrite_imm_Pack(const Pack* pack) {
@@ -1183,6 +1245,7 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
     if (auto cast = Axm::isa<core::bitcast>(app)) {
         auto type = rewrite(cast->type());
         auto x    = val(cast->arg());
+        if (Pi::isa_cn(x->type())) x = coerce(w.type_i64(), x);
         if (x->type() == type) return x;
         if (auto res = bitcast(type, x)) return res;
         return w.call<core::bitcast>(type, x);
@@ -1199,6 +1262,26 @@ const Def* Legalize::rewrite_imm_App(const App* app) {
             }
             return w.type_int(bits);
         }
+
+    // A continuation that is a value takes the results of a call by way of a block that jumps to it.
+    if (Pi::isa_returning(app->callee_type())) {
+        auto args = app->args(app->num_args());
+        if (auto& k = args.back(); !k->isa<Lam>() && rewrite(k)->type() == w.type_i64()) {
+            auto& w  = old_world();
+            auto pi  = k->type()->as<Pi>();
+            auto lam = w.mut_lam(pi)->set(k->dbg());
+            // Control never gets to `⊥`, so the results need no registers.
+            auto jump = k->isa<Bot>() ? core::with_mem(w.app<false>(k, w.bot(pi->dom()))->as<App>(), core::mem_var(lam))
+                                      : w.app<false>(k, lam->var());
+            k         = lam->set(false, jump);
+            return rewrite(w.app<false>(app->callee(), args));
+        }
+    }
+
+    if (Pi::isa_cn(app->callee_type()) && !app->callee()->isa<Lam>()) {
+        auto arg = rewrite(app->arg());
+        if (auto callee = rewrite(app->callee()); !callee->type()->isa<Pi>()) return indirect(app, callee, arg);
+    }
 
     return RWPhase::rewrite_imm_App(app);
 }

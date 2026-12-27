@@ -95,7 +95,8 @@ pbqp::Cost ISel::conv(Ty from, Want want) const { return cost(table_.chains[arch
 /// The non-terminal of @p def, which is no node: a literal, a floating-point register, or a general-purpose one.
 Ty ISel::leaf_ty(const Def* def) const {
     if (is_lit(def)) return Ty::Lit;
-    return target_.cls(def) == Target::Vec ? Ty::FReg : Ty::Reg;
+    auto cls = target_.cls(def);
+    return cls == Target::Vec || cls == Target::Mask ? Ty::FReg : Ty::Reg;
 }
 
 /// The hole of type @p want that @p def fills: a RegImm or RegSh is an immediate if @p def is a literal that fits.

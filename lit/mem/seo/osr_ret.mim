@@ -1,0 +1,25 @@
+// RUN: %mim -p opt %s -o - | %FileCheck %s
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang %t.ll %S/osr_ret_aux.c -o %t.ll.exe -Wno-override-module
+// RUN: %t.ll.exe ; test $? -eq 0
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/osr_ret_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+extern con c_step [mem.M 0, I32, Cn [mem.M 0, I32]];
+
+/// `n * 12` becomes a parameter of its own, which goes before the return continuation: `visit` still returns.
+// CHECK: con visit ({{[^,]*}}, {{[^,]*}}: I32, {{[^,]*}}: I32, {{[^,]*}}: Cn [core.M 0, I32])
+con visit (m: mem.M 0, n: I32, return: Cn [mem.M 0, I32]) =
+    con stop (m: mem.M 0) = return (m, 1I32);
+    con next (m: mem.M 0) =
+        c_step (m, n * 12I32, cn (m: mem.M 0, x: I32) =
+            visit (m, n + 1I32, cn (m: mem.M 0, y: I32) = return (m, x + y)));
+    (next, stop)#(n == 20I32) m;
+
+extern con foo (m: mem.M 0, n: I32, return: Cn [mem.M 0, I32]) = visit (m, n, return);

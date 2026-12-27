@@ -53,6 +53,9 @@ const Def* Conv::convert(Lam* old_lam) {
 }
 
 const Def* Conv::rewrite_imm_App(const App* old_app) {
+    // A Lam among the values of an axiom must not lift a call that its curried operands need, such as a memory.
+    if (liftable() && old_app->axm() && !Axm::isa<cps2ds_dep>(old_app->callee())) rewrite(old_app->callee());
+
     auto new_arg    = rewrite(old_app->arg());
     auto new_callee = rewrite(old_app->callee());
 

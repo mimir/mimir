@@ -1,0 +1,42 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_heap_cont_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let K = Cn [mem.M 0, I32];
+/// What `resume` jumps to, and who gets the result.
+let P = mem.Ptr0 [K, K];
+
+extern con c_step [mem.M 0, I32, K];
+
+/// Stores a continuation that uses `a` and `b` and returns; `resume` goes on with it after that.
+extern con begin (m: mem.M 0, p: P, a b: I32, return: K) =
+    con later (m: mem.M 0, x: I32) =
+        c_step (m, x * a, cn (m: mem.M 0, y: I32) =
+            let (m, k) = mem.load m (mem.lea (p, 1_2));
+            k (m, y + b));
+    c_step (m, a, cn (m: mem.M 0, c: I32) =
+        let m = mem.store m (mem.lea (p, 0_2), later);
+        return (m, c));
+
+extern con resume (m: mem.M 0, p: P, x: I32, return: K) =
+    let m      = mem.store m (mem.lea (p, 1_2), return);
+    let (m, k) = mem.load m (mem.lea (p, 0_2));
+    k (m, x);
+
+/// Each continuation has a record of its own, also if `return` is all that they do in the end.
+extern con array (m: mem.M 0, p: mem.Ptr0 «8; K», n j: I32, return: K) =
+    con head (m: mem.M 0, i: I32) =
+        con body (m: mem.M 0) =
+            con k (m: mem.M 0, x: I32) = return (m, x * 100I32 + i);
+            let m = mem.store m (mem.lea (p, core.conv.u 0 8 i), k);
+            head (m, i + 1I32);
+        con exit (m: mem.M 0) =
+            let (m, k) = mem.load m (mem.lea (p, core.conv.u 0 8 j));
+            k (m, n);
+        (exit, body)#(core.icmp.ul (i, n)) m;
+    head (m, 0I32);

@@ -1,6 +1,9 @@
 // RUN: %mim -p opt %s -p ll -X ll:o=%t.ll -o - | %FileCheck %s --implicit-check-not=clos.anno --implicit-check-not=clos.Env --implicit-check-not=clos.unsafe_cast --implicit-check-not=clos.setjmp
 // RUN: clang %t.ll %S/memory.c -o %t -Wno-override-module
 // RUN: %t | %FileCheck %s --check-prefix=OUT --match-full-lines
+// RUN: %if native-libm %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native-libm %{ clang %t.s %S/memory.c -o %t.native %}
+// RUN: %if native-libm %{ %t.native | %FileCheck %s --check-prefix=OUT --match-full-lines %}
 
 // Closures in memory: stored and loaded as values, in arrays and tuples, and closures whose effects go through memory.
 // Every case is an extern that memory.c calls with the `argc` values listed in its OUT line.

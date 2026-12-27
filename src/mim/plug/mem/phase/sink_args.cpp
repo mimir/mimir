@@ -12,18 +12,31 @@ std::array<const Def*, 2> SinkArgs::rewrite_filter_body(Lam* old_lam, Lam* new_l
         auto sieve = Sieve(n, [&](size_t i) { return isa_mem(dispatch.arg(n, i)); });
         if (!sieve.all()) {
             auto filter = rewrite(old_lam->filter());
-            auto body   = sink(dispatch, sieve);
+            auto body   = sink(dispatch, sieve, DefVec(n, [&](size_t i) { return rewrite(dispatch.arg(n, i)); }));
             return {filter, body};
+        }
+    } else if (auto app = old_lam->body()->isa<App>(); app && Pi::isa_returning(app->callee_type())) {
+        auto n = app->num_args();
+        if (auto sw = Switch(app->arg(n, n - 1))) {
+            auto ret   = sw.extract()->type()->as<Pi>();
+            auto sieve = Sieve(ret->doms(), [](const Def* dom) { return Axm::isa<core::M>(dom); });
+            if (!sieve.all()) {
+                auto filter = rewrite(old_lam->filter());
+                auto callee = rewrite(app->callee());
+                auto args   = DefVec(n - 1, [&](size_t i) { return rewrite(app->arg(n, i)); });
+                auto k      = new_world().mut_con(rewrite(ret->dom()))->set(sw.extract()->dbg());
+                args.emplace_back(k->set(false, sink(sw, sieve, k->vars(sieve.num_old()))));
+                return {filter, new_world().app(callee, args)};
+            }
         }
     }
     return RWPhase::rewrite_filter_body(old_lam, new_lam);
 }
 
-const Def* SinkArgs::sink(const Dispatch& dispatch, const Sieve& sieve) {
+const Def* SinkArgs::sink(const Switch& sw, const Sieve& sieve, Defs args) {
     auto& w   = new_world();
     auto n    = sieve.num_old();
     auto m    = sieve.num_new();
-    auto args = DefVec(n, [&](size_t i) { return rewrite(dispatch.arg(n, i)); });
     auto mems = sieve.gather(args);
     auto dom  = DefVec(m, [&](size_t j) { return mems[j]->type(); });
     auto ops  = [&](Lam* lam) {
@@ -33,8 +46,8 @@ const Def* SinkArgs::sink(const Dispatch& dispatch, const Sieve& sieve) {
         });
     };
 
-    auto targets = DefVec(dispatch.num_targets(), [&](size_t t) -> const Def* {
-        auto target = dispatch.target(t);
+    auto targets = DefVec(sw.num_targets(), [&](size_t t) -> const Def* {
+        auto target = sw.target(t);
         if (auto lam = target->isa_mut<Lam>(); lam && lam->is_set()) {
             if (auto stub = lookup(lam)) return stub; // the same target again
             auto stub = w.mut_con(dom)->set(lam->dbg());
@@ -51,7 +64,7 @@ const Def* SinkArgs::sink(const Dispatch& dispatch, const Sieve& sieve) {
 
     profile_count("sink-args");
     invalidate();
-    return w.app(w.extract(w.tuple(targets), rewrite(dispatch.index())), mems);
+    return w.app(w.extract(w.tuple(targets), rewrite(sw.index())), mems);
 }
 
 } // namespace mim::plug::mem::phase

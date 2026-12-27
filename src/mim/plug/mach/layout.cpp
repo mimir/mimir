@@ -12,10 +12,7 @@ namespace {
 using Block = CFG::Block;
 
 /// The block that @p b should fall through to.
-const Block* fall_through(const Block* b) {
-    if (b->end == CFG::Branch) return b->succs.front();
-    return b->target ? b->target : b->cont;
-}
+const Block* fall_through(const Block* b) { return b->succs.empty() ? nullptr : b->succs.front(); }
 
 /// The successor of @p b to fall through to, if any: at a branch, an unplaced target whose own fall-through
 /// continues the chain and which lies in the deeper loop; the else target breaks ties.
@@ -84,13 +81,16 @@ Layout layout(const Liveness& live, const fe::Bitset& skip) {
     auto deferred = fe::Bitset(), redirected = fe::Bitset();
     auto add   = [](fe::Bitset& set, const Block* b) { return !set.test(b->index) && (set.set(b->index), true); };
     auto rets  = fe::Vector<const Block*>();
+    auto lands = fe::Vector<const Block*>(); // rarely run, so they go last
     auto queue = fe::VectorQueue<const Block*>();
     for (queue.push(live.cfg().entry()); !queue.empty(); queue.pop()) {
         auto b = queue.front();
+        lands.insert(lands.end(), b->lands.begin(), b->lands.end());
         // A block that returns ends its chain; scheduled last, a chain that branches to it can fall through.
-        if (auto returns = b->end == CFG::Return || (b->end == CFG::Call && !b->cont); returns && add(placed, b)) {
+        auto returns = b->end == CFG::Return || (b->end == CFG::Call && !b->cont);
+        if (returns && b != live.cfg().entry() && add(placed, b)) {
             rets.emplace_back(b);
-            continue;
+            b = nullptr;
         }
         while (b && !placed.test(b->index)) {
             const auto& loop = loops[b->index];
@@ -110,6 +110,9 @@ Layout layout(const Liveness& live, const fe::Bitset& skip) {
             b = loop ? loop->exit : fall_through(b, placed, res);
             if (b) b = res.target(b);
         }
+        if (queue.size() == 1)
+            for (auto k : std::exchange(lands, {}))
+                queue.push(k);
     }
     res.order.insert(res.order.end(), rets.begin(), rets.end());
     return res;

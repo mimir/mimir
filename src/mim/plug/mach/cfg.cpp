@@ -1,41 +1,45 @@
 #include "mim/plug/mach/cfg.h"
 
-#include <fe/worklist.h>
-
-#include <mim/tuple.h>
 #include <mim/world.h>
-
-#include "mim/plug/mach/target.h"
 
 namespace mim::plug::mach {
 
-CFG::CFG(const Target& target, Lam* fun)
-    : nest_(fun, Nest::Place::Late) {
-    if (!fun->is_closed()) fun->blame("{} backend: `{}` is no closed function", target.name(), fun).bail();
-    auto reach = LamSet();
-    auto todo  = fe::DFSWorklist<LamSet&>(reach);
-    for (todo.push(fun); !todo.empty();) {
-        auto lam = todo.pop();
-        if (!lam->body()->isa<App>()) lam->blame("{} backend: `{}` does not end in a jump", target.name(), lam).bail();
-        for (auto mut : lam->body()->local_muts())
-            if (auto bb = Lam::isa_mut_basicblock(mut); bb && !bb->is_closed()) todo.push(bb);
-    }
+CFG::Block::Block(size_t index, Lam* lam, const Nest::Node* node)
+    : index(index)
+    , lam(lam)
+    , landing(Target::is_landing(lam))
+    , node_(node) {}
 
-    blocks_.reserve(reach.size());
-    order(nest_[fun], reach, nullptr);
-    assert(blocks_.size() == reach.size());
+CFG::CFG(const Target& target, Lam* fun) {
+    if (!fun->is_closed()) fun->blame("{} backend: `{}` is no closed function", target.name(), fun).bail();
+    add(target, fun, nullptr);
     for (auto& block : blocks_)
         link(target, block);
 }
 
-void CFG::order(const Nest::Node* node, const LamSet& reach, const Block* parent) {
-    if (auto lam = node->mut()->isa<Lam>(); lam && reach.contains(lam)) {
+void CFG::add(const Target& target, Lam* root, Block* outer) {
+    const auto& nest = nests_.emplace_back(std::make_unique<const Nest>(root, Nest::Place::Late));
+    add(target, nest->root(), outer);
+}
+
+void CFG::add(const Target& target, const Nest::Node* node, Block* outer) {
+    auto lam = node->mut()->isa<Lam>();
+    if (lam) {
+        if (!lam->body()->isa<App>()) lam->blame("{} backend: `{}` does not end in a jump", target.name(), lam).bail();
         lam2block_.emplace(lam, blocks_.size());
-        parent = &blocks_.emplace_back(blocks_.size(), lam, parent, node);
+        auto& b = blocks_.emplace_back(blocks_.size(), lam, node);
+        if (b.landing) outer->lands.emplace_back(&b);
+        outer = &b;
     }
+
+    // The blocks nested in this one may mention a landing block, too, so the closed ones come first.
+    if (lam)
+        for_each_cont(outer->term(), [&](Lam* k) {
+            if (k->is_closed() && k->is_rewritable() && !block(k)) add(target, k, outer);
+        });
     for (const auto& scc : node->topo())
         for (auto n : *scc)
-            order(n, reach, parent);
+            add(target, n, outer);
 }
 
 void CFG::link(const Target& target, Block& b) {
@@ -57,22 +61,26 @@ void CFG::link(const Target& target, Block& b) {
         return;
     }
 
-    for (auto mut : term->local_muts())
-        if (auto s = local(mut)) add(s);
     if (term->callee() == fun()->ret_var()) return;
-    if ((b.target = local(term->callee()))) {
+    auto callee = term->callee();
+    if (Target::is_view(callee)) b.addr = callee;
+    if ((b.target = local(callee))) {
         b.end = Jump;
-    } else if ((b.callee = Lam::isa_mut_cn(term->callee()))) {
-        b.end = b.callee->ret_pi() ? Call : Tail;
+        add(b.target);
+    } else if ((b.callee = Lam::isa_mut_cn(callee)) || b.addr) {
+        if (b.callee && !b.callee->is_closed())
+            b.callee->blame("{} backend: `{}` is no closed function", target.name(), b.callee).bail();
+        b.end = Pi::isa_returning(callee->type()) ? Call : Tail;
         if (b.end == Tail) return;
         auto n = term->num_args();
         auto k = term->arg(n, n - 1);
-        b.cont = local(k);
-        if (!b.cont && Lam::isa_mut_basicblock(k))
+        if ((b.cont = local(k)))
+            add(b.cont);
+        else if (k != fun()->ret_var())
             b.lam->blame("{} backend: `{}` returns from a call to something other than a block", target.name(), b.lam)
                 .bail();
     } else {
-        b.lam->blame("{} backend: cannot emit the jump to `{}`", target.name(), term->callee()).bail();
+        b.lam->blame("{} backend: cannot emit the jump to `{}`", target.name(), callee).bail();
     }
 }
 

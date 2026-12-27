@@ -1,0 +1,31 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_tail_slot_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 8 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 7 %}
+// RUN: %if native %{ %t.native 1 2 ; test $? -eq 10 %}
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang %t.ll %S/emit_tail_slot_aux.c -o %t.ll.exe -Wno-override-module
+// RUN: %t.ll.exe ; test $? -eq 8
+// RUN: %t.ll.exe 1 ; test $? -eq 7
+// RUN: %t.ll.exe 1 2 ; test $? -eq 10
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+extern con exit   [mem.M 0, I32];
+extern con step   [mem.M 0, mem.Ptr0 I32, Cn [mem.M 0]];
+extern con noise  [mem.M 0, Cn [mem.M 0]];
+extern con finish [mem.M 0, mem.Ptr0 I32];
+
+/// A jump to a function must not release the frame while the function may access a slot in it.
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
+    ret (m, p) = mem.slot (I32, 0) $ m;
+    let m = mem.store m (p, argc * 3I32);
+    con pass (m: mem.M 0) = finish (m, p);
+    con read (m: mem.M 0) =
+        noise (m, cn (m: mem.M 0) =
+            let (m, x) = mem.load m p;
+            exit (m, x + 4I32));
+    step (m, p, (pass, read)#(argc == 1I32));

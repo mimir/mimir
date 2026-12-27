@@ -15,6 +15,14 @@ void dedup(DefVec& defs) {
 
 size_t ret_index(const Def* pi, size_t n) { return Pi::isa_returning(pi) ? n - 1 : n; }
 
+/// The function whose return continuation @p def is, if any.
+Lam* isa_ret(const Def* def) {
+    if (!Pi::isa_cn(def->type())) return nullptr;
+    auto [var, i] = Var::isa_tproj(def);
+    auto lam      = var && i ? var->binder()->isa_mut<Lam>() : nullptr;
+    return lam && Pi::isa_returning(lam->type()) && *i == lam->num_tvars() - 1 ? lam : nullptr;
+}
+
 } // namespace
 
 const Def* EscapeAnalysis::rewrite_imm(const Def* def) {
@@ -82,6 +90,7 @@ void EscapeAnalysis::leave() {
                 escape(k);
                 continue;
             }
+            if (isa_ret(d)) continue;
             chain.last[d] = i;
             if (escaping)
                 pin(d);
@@ -118,7 +127,7 @@ void EscapeAnalysis::leave() {
 
     if (escaping)
         for (auto target : chain.targets)
-            if (auto k = target->isa_mut<Lam>()) escape(k);
+            escape(target);
 }
 
 bool EscapeAnalysis::may_hold(const Def* type) const {
@@ -170,7 +179,10 @@ void EscapeAnalysis::join(DefVec& carried, const Def* def) const {
     if (auto lam = def->isa_mut<Lam>()) {
         if (!lam->is_closed()) carried.emplace_back(lam);
     } else if (auto [var, i] = Var::isa_tproj(def); var && i) {
-        if (auto val = lattice(def); val && val != def) join(carried, val);
+        if (isa_ret(def))
+            carried.emplace_back(def);
+        else if (auto val = lattice(def); val && val != def)
+            join(carried, val);
     } else if (var) {
         if (auto lam = var->binder()->isa_mut<Lam>())
             for (auto tvar : lam->tvars())
@@ -186,8 +198,10 @@ void EscapeAnalysis::escape(const Def* def) {
     for (auto d : carried)
         if (auto lam = d->isa_mut<Lam>())
             escape(lam);
-        else
+        else if (auto fun = isa_ret(d); !fun)
             pin(d);
+        else if (retains_.emplace(fun).second)
+            touch();
 }
 
 fe::Vector<Lam*> EscapeAnalysis::jumps(const Def* callee) {
@@ -215,9 +229,9 @@ void EscapeAnalysis::jump(Lam* k, const App* tail, DefVec& targets) {
     for (size_t i = 0; i != n; ++i) {
         auto arg = rewrite(tail->targ(i));
         auto var = k->tvar(i);
-        if (i == ret)
-            control(arg, targets);
-        else if (Pi::isa_cn(arg->type()))
+        if (i == ret) control(arg, targets);
+        if (i == ret && !retains_.contains(k)) continue;
+        if (Pi::isa_cn(arg->type()))
             escape(arg);
         else if (may_hold(var->type()))
             propagate(k, var, arg);
@@ -252,7 +266,7 @@ void EscapeAnalysis::control(const Def* def, DefVec& targets) {
         pass(app->arg(), targets);
     } else {
         targets.emplace_back(def);
-        if (!def->isa_mut()) escape(def);
+        if (!def->isa_mut() && !isa_ret(def)) escape(def);
     }
 }
 

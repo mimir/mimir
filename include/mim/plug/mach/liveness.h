@@ -222,8 +222,9 @@ inline size_t num_stack(auto&& locs) {
 /// then the stack slots below the arguments; none for the memory.
 fe::Vector<ArgLoc> res_locs(const Target& target, const Def* dom);
 /// The stack slots that the results of a call of @p callee take, below its stack arguments.
-inline size_t res_slots(const Target& target, const Lam* callee) {
-    return callee->ret_pi() ? num_stack(res_locs(target, callee->ret_dom())) : 0;
+inline size_t res_slots(const Target& target, const Def* callee) {
+    auto pi = Pi::isa_returning(callee->type());
+    return pi ? num_stack(res_locs(target, pi->ret_dom())) : 0;
 }
 /// The values of @p arg, a return's argument or a return continuation's Var, each with its ArgLoc in Conv::results of
 /// @p conv, or its res_locs() if it is `nullptr`.
@@ -232,7 +233,7 @@ Locs ret_locs(const Target& target, const Def* arg, const Conv* conv);
 
 /// The Conv of the callee that the call at the end of @p block returns from, if it has one.
 inline const Conv* callee_conv(const LamMap<Conv>& convs, const CFG::Block& block) {
-    return block.end == CFG::Call ? fe::lookup(convs, block.callee) : nullptr;
+    return block.end == CFG::Call && block.callee ? fe::lookup(convs, block.callee) : nullptr;
 }
 
 /// Does a call of a function with the convention @p conv, or of an ABI function if there is none, clobber @p r for a

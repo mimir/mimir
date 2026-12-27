@@ -1,0 +1,81 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_heap_captures_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+use core.ops.u.w;
+
+let Go = Cn [mem.M 0];
+let K  = Cn [mem.M 0, I32];
+let F  = Cn [mem.M 0, math.F64];
+let V  = «4; math.F32»;
+
+extern con c_step [mem.M 0, I32, K];
+extern con c_half [mem.M 0, math.F64, F];
+
+/// Stores its return continuation, so that `resume` returns from `pause` again.
+con pause (m: mem.M 0, p: mem.Ptr0 K, return: K) =
+    let m = mem.store m (p, return);
+    return (m, 0I32);
+
+con resume (m: mem.M 0, p: mem.Ptr0 K, x: I32) =
+    let (m, k) = mem.load m p;
+    k (m, x);
+
+/// Captures values of all sizes, floats, a vector, and a `Bool`.
+extern con kinds (m: mem.M 0, a: I8, b: I16, c: I64, x: math.F32, y: math.F64, v: mem.Ptr0 V, return: F) =
+    let (m, p) = mem.alloc (K, 0) m;
+    let (m, w) = mem.load m v;
+    let u      = vec.zip (math.arith.mul 0) (w, w);
+    let odd    = core.icmp.uge (a, 3I8);
+    pause (m, p, cn (m: mem.M 0, i: I32) =
+        con first (m: mem.M 0) =
+            let m = mem.store m (v, ‹4; 0.0:math.F32›);
+            c_step (m, 6I32, cn (m: mem.M 0, x: I32) = resume (m, p, x));
+        con second (m: mem.M 0) =
+            c_half (m, y, cn (m: mem.M 0, h: math.F64) =
+                let m = mem.store m (v, vec.zip (math.arith.add 0) (u, w));
+                let s = core.conv.s 0 i64 a + core.conv.s 0 i64 b + c + core.conv.u 0 i64 i + (0I64, 1000I64)#odd;
+                return (m, math.arith.add 0 (math.arith.add 0 (math.conv.s2f math.f64 s, h), math.conv.f2f math.f64 x)));
+        (second, first)#(i == 0I32) m);
+
+/// Both captures share a slot and an allocation with the code before them.
+extern con slots (m: mem.M 0, n: I32, return: K) =
+    mem.slot (K, 0) (m, cn (m: mem.M 0, p: mem.Ptr0 K) =
+        mem.slot (I32, 0) (m, cn (m: mem.M 0, s: mem.Ptr0 I32) =
+            let (m, t) = mem.alloc (I32, 0) m;
+            let m      = mem.store m (s, 1I32);
+            let m      = mem.store m (t, 0I32);
+            pause (m, p, cn (m: mem.M 0, i: I32) =
+                let (m, x) = mem.load m s;
+                let m      = mem.store m (s, x * 2I32);
+                let (m, y) = mem.load m t;
+                let m      = mem.store m (t, y + x);
+                con more (m: mem.M 0) = c_step (m, i, cn (m: mem.M 0, i: I32) = resume (m, p, i));
+                con done (m: mem.M 0) =
+                    let (m, x) = mem.load m s;
+                    let (m, y) = mem.load m t;
+                    return (m, x * 100I32 + y);
+                (done, more)#(core.icmp.ul (i, n)) m)));
+
+/// `a` counts how often `second` runs, while `b` starts over each time.
+extern con shots (m: mem.M 0, n: I32, return: K) =
+    let (m, p) = mem.alloc (K, 0) m;
+    let (m, a) = mem.alloc (I32, 0) m;
+    let m      = mem.store m (a, 0I32);
+    c_step (m, n, cn (m: mem.M 0, b: I32) =
+        pause (m, p, cn (m: mem.M 0, i: I32) =
+            let (m, x) = mem.load m a;
+            let m      = mem.store m (a, x + 1I32);
+            con loop (m: mem.M 0, j b: I32) =
+                con next (m: mem.M 0) = loop (m, j + 1I32, b * 2I32);
+                con stop (m: mem.M 0) =
+                    con more (m: mem.M 0) = resume (m, p, i + 1I32);
+                    con done (m: mem.M 0) = return (m, b * 100I32 + x);
+                    (done, more)#(core.icmp.ul (i, n)) m;
+                (stop, next)#(core.icmp.ul (j, i)) m;
+            loop (m, 0I32, b)));

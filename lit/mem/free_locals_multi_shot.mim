@@ -1,0 +1,53 @@
+// RUN: %mim -p opt %s -o - | %FileCheck %s
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/free_locals_multi_shot_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let K = Cn [mem.M 0, I32];
+
+extern con c_step [mem.M 0, I32, K];
+
+con pause (m: mem.M 0, p: mem.Ptr0 K, return: K) =
+    let m = mem.store m (p, return);
+    return (m, 0I32);
+
+con resume (m: mem.M 0, p: mem.Ptr0 K, x: I32) =
+    let (m, k) = mem.load m p;
+    k (m, x);
+
+/// Stores its return continuation, which `resume` jumps to again: `a` is still in use after `pause` returned.
+con local (m: mem.M 0, p: mem.Ptr0 K, n: I32, return: K) =
+    let (m, a) = mem.alloc («2000; I32», 0) m;
+    let m      = mem.store m (mem.lea (a, core.conv.u 0 2000 n), n);
+    pause (m, p, cn (m: mem.M 0, i: I32) =
+        let (m, x) = mem.load m (mem.lea (a, core.conv.u 0 2000 n));
+        let m      = mem.store m (mem.lea (a, core.conv.u 0 2000 n), x + 1I32);
+        return (m, x + i));
+
+extern con twice (m: mem.M 0, n: I32, return: K) =
+    let (m, p) = mem.alloc (K, 0) m;
+    let (m, s) = mem.alloc (I32, 0) m;
+    let m      = mem.store m (s, 0I32);
+    local (m, p, n, cn (m: mem.M 0, x: I32) =
+        let (m, y) = mem.load m s;
+        let m      = mem.store m (s, y * 10I32 + x);
+        con more (m: mem.M 0) = c_step (m, x, cn (m: mem.M 0, x: I32) = resume (m, p, x));
+        con done (m: mem.M 0) =
+            let (m, y) = mem.load m s;
+            return (m, y);
+        (done, more)#(core.icmp.ul (x, n * 4I32)) m);
+
+/// `pause` has several callers.
+extern con other (m: mem.M 0, n: I32, return: K) =
+    let (m, p) = mem.alloc (K, 0) m;
+    pause (m, p, cn (m: mem.M 0, i: I32) =
+        con more (m: mem.M 0) = resume (m, p, i + 1I32);
+        con done (m: mem.M 0) = local (m, p, i, cn (m: mem.M 0, x: I32) = c_step (m, x, return));
+        (done, more)#(core.icmp.ul (i, n)) m);
+
+// CHECK-NOT: mem.free

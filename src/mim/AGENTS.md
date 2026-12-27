@@ -75,6 +75,9 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   A phase never alters an opaque annex; an opaque `Axm` whose type mentions what a phase rewrites gets `RWPhase::retype`.
 - `PhaseMan` calls `Phase::release()` after `run()` to free the `RWPhase`'s other `World`, which halves `vgg16`'s peak memory; a phase run by hand keeps it, as `split_apply.cpp` and `nvptx.cpp` read `new_world()` afterwards.
 - Never test "is new" with `&def->world() == &X`.
+- Gap: `Rewriter::rewrite` recurses along operands and into Lam bodies, so a long memory chain overflows the stack: with 8 MiB, a Release build's `-p opt` dies in `mem::EscapeAnalysis` on one Lam with 2500 pairs of `mem.load` and `mem.store`, but not on one with 2000.
+  The chains of Lams that nest by their first mention add up: 200 nested `yield`s, whose records `mach.heap` fills, overflow it in `mach.short_circuit` although each Lam is short.
+  `ulimit -s unlimited` helps.
 - An immutable annex is not opaque: `btensor.Sched = [vdim unroll: Nat]` is hash-consed with every `«2; Nat»`, which no phase rewrote while it was.
 
 ## Dumper (`dump.cpp`)

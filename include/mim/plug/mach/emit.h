@@ -144,10 +144,28 @@ protected:
     /// Branches to @p label if the `Bool` in register @p r is set, or with @p unless, if it is clear.
     virtual void branch_if(size_t r, std::string_view label, bool unless) = 0;
     virtual void call_insn(std::string_view sym)                          = 0;
+    virtual void jmp_addr(size_t r)  = 0; ///< Jumps to the address in the general-purpose register @p r.
+    virtual void call_addr(size_t r) = 0; ///< Calls the address in the general-purpose register @p r.
+    /// The caller-saved register that holds the address of a call or jump if its own does not survive the arguments.
+    /// The C ABI passes nothing in it.
+    virtual size_t addr_reg() const = 0;
+    /// Puts the address of the function @p symbol from elsewhere into the general-purpose register @p dst.
+    /// The linker only knows it through the global offset table.
+    virtual void extern_addr(size_t dst, std::string_view symbol) = 0;
+    /// Puts the address of @p label in this file into the general-purpose register @p dst.
+    virtual void label_addr(size_t dst, std::string_view label) = 0;
+    /// Computes the stack pointer of this function's frame from the address of @p loc in the register @p r.
+    virtual void restore_sp(size_t r, FrameLoc loc) = 0;
     /// The code between the function's label and its body; slots() and saved() are final by then.
     virtual void prologue(std::ostream& os) = 0;
-    /// Tears down the frame that prologue() built.
-    virtual void leave() = 0;
+    /// Tears down the frame of prologue() and pops @p pop bytes of the `In` slots, or leaves `-pop` bytes of the gap().
+    virtual void leave(s64 pop = 0) = 0;
+    /// Moves the return address, if it is on the stack, by @p pop bytes to where leave() expects it.
+    virtual void move_ret(s64 /*pop*/) {}
+    /// Returns after leave() and pops @p pop bytes of the `In` slots.
+    virtual void ret(size_t pop) = 0;
+    /// Takes back the @p n bytes of the frame that a callee popped.
+    virtual void take_back(size_t n) = 0;
     /// Runs right before control passes to code that only knows the ABI: a call, return, or tail jump.
     /// @p passed is the widest value of class `Vec` that it passes in a register.
     virtual void to_abi(u64 /*passed*/) {}
@@ -265,8 +283,8 @@ protected:
 
     /// @name Frame
     /// The frame holds 8-byte slots upwards from an address aligned to slot_align(): spill slots, num_slots() of them
-    /// per value, the areas of `slot` instructions, a slot that breaks a cycle of copies, and the save_slot().
-    /// All of it is final before the body is emitted.
+    /// per value, the areas of `slot` instructions, the environments of the landing blocks, a slot that breaks a cycle
+    /// of copies, and the save_slot(). All of it is final before the body is emitted.
     ///@{
     /// The first slot of the spilled value @p def.
     size_t spill_slot(const Def* def) const {
@@ -287,6 +305,8 @@ protected:
     bool calls() const { return calls_; }
     /// The bytes at the bottom of the frame for the arguments that calls pass on the stack and their results there.
     size_t out() const { return out_; }
+    /// The bytes between the frame and the return address for the arguments of a tail jump to one of the Funs::pops.
+    size_t gap() const { return gap_; }
     /// The incoming stack slots for the results beyond the result registers, which come before the arguments.
     size_t num_res() const { return num_res_; }
     /// The callee-saved registers of class @p cls that hold values.
@@ -340,22 +360,30 @@ private:
     void jump(const CFG::Block* target);
     /// Moves the values of @p locs that go to registers there; `mach.put`s have stored the others.
     /// The live-ins of the return continuation @p ret, if any, survive the call.
-    void pass(const Locs& locs, const CFG::Block* ret = nullptr);
+    /// Yields the register of the address @p addr, if any, which leave() must not restore if this is a @p tail jump.
+    size_t pass(const Locs& locs, const CFG::Block* ret = nullptr, const Def* addr = nullptr, bool tail = false);
     /// The moves of the values of @p locs that arrive in registers to their own.
     Moves receive(const Locs& locs) const;
     /// The Conv of @p lam if it is a known() function, which is emitted before its callers.
     const Conv* conv(Lam* lam) const {
+        if (!lam) return nullptr;
         auto res = fe::lookup(emit_.convs(), lam);
         assert(!res != emit_.known().contains(lam));
         return res;
     }
     void call(const CFG::Block* b);
     void branch(const CFG::Block* b);
+    /// The entry of the landing block @p b, which only knows the address of its record and its arguments.
+    void land(const CFG::Block* b);
     void tail(const CFG::Block* b);
+    /// The bytes that @p callee pops if it gets @p num stack slots.
+    size_t pops(Lam* callee, size_t num) const {
+        return callee && emit_.pops().contains(callee) ? size_t(fe::pad(8 * num, 16)) : 0;
+    }
     void epilogue() {
         if (!emit_.known().contains(fun_)) to_abi(widest_vec(fun_->ret_dom()));
         leave();
-        line("ret");
+        ret(own_);
     }
 
     const Target& target_;
@@ -367,22 +395,27 @@ private:
     DefMap<size_t> regs_;
     DefMap<size_t> slots_;
     DefMap<size_t> areas_;  ///< The first slot of each `slot` instruction.
+    LamMap<size_t> lands_;  ///< The word of the environments that holds the record of each landing block.
     DefMap<size_t> folded_; ///< The slot of each parameter whose entry spill a jump stores instead.
     DefSet folded_spills_;  ///< The `mach.spill` instructions that folded_ replaces.
     size_t num_slots_  = 0;
+    size_t env_        = 0; ///< The first slot of the environments.
     size_t slot_align_ = 8;
     size_t save_slot_  = 0;
     size_t temp_       = 0; ///< The slot that breaks a cycle of copies.
     bool calls_        = false;
     size_t out_        = 0;
+    size_t gap_        = 0;
+    size_t own_        = 0; ///< The bytes of the `In` slots that this function pops.
     size_t num_res_    = 0;
     size_t out_res_    = 0; ///< The stack slots of the results of the call that ends the current block.
     bool borrows_      = false;
     /// The registers of each class that the function uses, or that it may clobber anyway.
     std::array<fe::Bitset, Target::Num_Classes> clobberable_;
     fe::Vector<std::tuple<Reg, const Def*, size_t>> stack_args_;
-    Locs locs_;         ///< The arg_locs() of the function.
-    fe::Bitset untail_; ///< The blocks that call the function they jump to, which needs more stack arguments.
+    Locs locs_; ///< The arg_locs() of the function.
+    /// The blocks that call the function they jump to, which needs more stack arguments or may access the frame.
+    fe::Bitset untail_;
     u64 widest_vec_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     Layout layout_;

@@ -1,0 +1,26 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_cont_whole_arg_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let K = Cn [mem.M 0, I32];
+
+extern con c_save [mem.M 0, K, K];
+
+/// Passes its return continuation to C and thus takes it by its address; it takes nothing else.
+con pause (m: mem.M 0, return: K) =
+    c_save (m, return, cn (m: mem.M 0, x: I32) =
+        con again (m: mem.M 0) = pause (m, cn (m: mem.M 0, y: I32) = return (m, y + 1I32));
+        con stop (m: mem.M 0)  = return (m, x + 41I32);
+        (again, stop)#(x == 1I32) m);
+
+/// The argument of `pause` is the whole result of a `mach.cont`, whose record nevertheless holds `a` and `b`.
+extern con f (m: mem.M 0, a b: I32, return: K) =
+    pause (m, cn (m: mem.M 0, x: I32) = return (m, x + a * b));
+
+extern con g (m: mem.M 0, a b: I32, return: K) =
+    pause (m, cn (m: mem.M 0, x: I32) = return (m, x + a * 2I32 + b));

@@ -1,5 +1,6 @@
 #include <print>
 #include <ranges>
+#include <utility>
 
 #include <mim/plugin.h>
 
@@ -89,13 +90,41 @@ private:
         line("{} w{}, {}", unless ? "cbz" : "cbnz", r, label);
     }
     void call_insn(std::string_view sym) final { line("bl {}", sym); }
+    void jmp_addr(size_t r) final { line("br x{}", r); }
+    void call_addr(size_t r) final { line("blr x{}", r); }
+    size_t addr_reg() const final { return encoding(reg::x9); }
+    void extern_addr(size_t dst, std::string_view symbol) final {
+        if (Target::is_elf()) {
+            line("adrp x{}, :got:{}", dst, symbol);
+            return line("ldr x{}, [x{}, :got_lo12:{}]", dst, dst, symbol);
+        }
+        line("adrp x{}, {}@GOTPAGE", dst, symbol);
+        line("ldr x{}, [x{}, {}@GOTPAGEOFF]", dst, dst, symbol);
+    }
+    void label_addr(size_t dst, std::string_view label) final {
+        if (Target::is_elf()) {
+            line("adrp x{}, {}", dst, label);
+            return line("add x{}, x{}, :lo12:{}", dst, dst, label);
+        }
+        line("adrp x{}, {}@PAGE", dst, label);
+        line("add x{}, x{}, {}@PAGEOFF", dst, dst, label);
+    }
+    void restore_sp(size_t r, FrameLoc loc) final {
+        if (auto o = off(loc); o < 4096) {
+            line("sub sp, x{}, #{}", r, o);
+        } else {
+            mov_int(Scratch, o);
+            line("sub sp, x{}, x{}", r, Scratch);
+        }
+        if (calls()) line("add x29, sp, #{}", frame_size());
+    }
     /// The offset of @p loc above `sp`; above the frame and the frame record are the `In` slots (AAPCS64, not
     /// Apple's).
     size_t off(FrameLoc loc) const {
         switch (loc.area) {
             case FrameLoc::Slot: return slot_off(loc.i);
             case FrameLoc::Out: return 8 * loc.i;
-            case FrameLoc::In: return frame_size() + (calls() ? 16 : 0) + 8 * loc.i;
+            case FrameLoc::In: return frame_size() + (calls() ? 16 : 0) + gap() + 8 * loc.i;
         }
         std::unreachable();
     }
@@ -130,7 +159,12 @@ private:
         line("add x{}, sp, x{}", dst, dst);
     }
     void prologue(std::ostream& os) final;
-    void leave() final;
+    void leave(s64) final;
+    void ret(size_t pop) final {
+        if (pop != 0) line("add sp, sp, #{}", pop);
+        line("ret");
+    }
+    void take_back(size_t n) final { line("sub sp, sp, #{}", n); }
     std::string_view function_type() const final { return "%function"; }
 };
 
@@ -431,7 +465,8 @@ void Emitter::move_saved(std::ostream& os, std::string_view pair, std::string_vi
 
 // A leaf keeps its return address in `x30` and needs no frame record.
 void Emitter::prologue(std::ostream& os) {
-    auto frame = frame_size();
+    auto frame = frame_size() + (calls() ? 0 : gap());
+    if (calls() && gap() != 0) std::println(os, "\tsub sp, sp, #{}", gap());
     if (calls()) {
         std::println(os, "\tstp x29, x30, [sp, #-16]!");
         std::println(os, "\tmov x29, sp");
@@ -440,10 +475,12 @@ void Emitter::prologue(std::ostream& os) {
     move_saved(os, "stp", "str");
 }
 
-void Emitter::leave() {
+void Emitter::leave(s64 pop) {
     move_saved(body(), "ldp", "ldr");
-    if (auto frame = frame_size()) line("add sp, sp, #{}", frame);
+    pop += s64(gap());
+    if (auto n = s64(frame_size()) + (calls() ? 0 : std::exchange(pop, 0)); n != 0) line("add sp, sp, #{}", n);
     if (calls()) line("ldp x29, x30, [sp], #16");
+    if (pop != 0) line("add sp, sp, #{}", pop);
 }
 
 } // namespace

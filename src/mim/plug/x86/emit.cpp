@@ -1,6 +1,7 @@
 #include <bit>
 #include <print>
 #include <ranges>
+#include <utility>
 
 #include <mim/plugin.h>
 
@@ -138,7 +139,7 @@ private:
         if (loc.area == FrameLoc::Slot) return f("%rsp", slot_off(loc.i));
         if (loc.area == FrameLoc::Out) return f("%rsp", s64(8 * loc.i));
         // The pushed registers and the return address come first.
-        auto off = s64(8 * (saved(Target::Gpr).size() + 1 + loc.i));
+        auto off = s64(gap() + 8 * (saved(Target::Gpr).size() + 1 + loc.i));
         if (!realigns()) return f("%rsp", s64(locals()) + off);
         if (!free) save(r);
         line("movq {}, {}", slot(num_slots()), name(r, 64));
@@ -180,8 +181,24 @@ private:
         line("{} {}", unless ? "je" : "jne", label);
     }
     void call_insn(std::string_view sym) final { line("call {}", sym); }
+    void jmp_addr(size_t r) final { line("jmp *{}", name(r, 64)); }
+    void call_addr(size_t r) final { line("call *{}", name(r, 64)); }
+    size_t addr_reg() const final { return encoding(reg::r11); }
+    void extern_addr(size_t dst, std::string_view symbol) final {
+        line("movq {}@GOTPCREL(%rip), {}", symbol, name(dst, 64));
+    }
+    void label_addr(size_t dst, std::string_view label) final { line("leaq {}(%rip), {}", label, name(dst, 64)); }
+    void restore_sp(size_t r, FrameLoc loc) final { line("leaq {}, %rsp", at(-slot_off(loc.i), name(r, 64))); }
     void prologue(std::ostream& os) final;
-    void leave() final;
+    void leave(s64) final;
+    /// The new place is a slot that nothing reads anymore or in the gap().
+    void move_ret(s64 pop) final {
+        auto off = s64(locals() + 8 * saved(Target::Gpr).size() + gap());
+        line("pushq {}", at(off, "%rsp"));
+        line("popq {}", at(off + pop, "%rsp"));
+    }
+    void ret(size_t pop) final { pop != 0 ? line("ret ${}", pop) : line("ret"); }
+    void take_back(size_t n) final { line("subq ${}, %rsp", n); }
     /// Code that only knows the ABI may run legacy SSE, which stalls or depends on dirty upper halves.
     /// A wider value that it receives in a register lives in those upper halves.
     void to_abi(u64 passed) final {
@@ -527,16 +544,21 @@ size_t Emitter::locals() const {
 
 size_t Emitter::red_zone() const { return calls() || realigns() || num_slots() == 0 || locals() != 0 ? 0 : padded(); }
 
-void Emitter::leave() {
+void Emitter::leave(s64 pop) {
+    auto saves = !saved(Target::Gpr).empty();
+    pop += s64(gap());
     if (realigns())
         line("movq {}, %rsp", slot(num_slots()));
-    else if (auto n = locals())
+    else if (auto n = s64(locals()) + (saves ? 0 : std::exchange(pop, 0)); n != 0)
         line("addq ${}, %rsp", n);
     for (auto r : saved(Target::Gpr) | std::views::reverse)
         line("popq {}", name(r, 64));
+    if (pop != 0) line("addq ${}, %rsp", pop);
 }
 
 void Emitter::prologue(std::ostream& os) {
+    auto saves = !saved(Target::Gpr).empty();
+    if (saves && gap() != 0) std::println(os, "\tsubq ${}, %rsp", gap());
     for (auto r : saved(Target::Gpr))
         std::println(os, "\tpushq {}", name(r, 64));
     if (realigns()) {
@@ -547,7 +569,7 @@ void Emitter::prologue(std::ostream& os) {
         std::println(os, "\tsubq ${}, %rsp", locals());
         std::println(os, "\tmovq %rax, {}", slot(num_slots()));
         std::println(os, "\tmovq -8(%rax), %rax");
-    } else if (auto n = locals()) {
+    } else if (auto n = locals() + (saves ? 0 : gap())) {
         std::println(os, "\tsubq ${}, %rsp", n);
     }
 }

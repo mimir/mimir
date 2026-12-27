@@ -123,6 +123,9 @@ inline std::optional<std::pair<u64, u64>> isa_pred(const Def* type) {
     return {};
 }
 
+/// The type of `mach.pbits` of a `mach.Pred w n`.
+inline const Def* pbits_type(World& w, u64 n) { return n > 32 ? w.type_i64() : w.type_i32(); }
+
 /// Is @p type `mach.Pred 1 n`, which lives in a mask register with a bit per lane?
 inline bool is_mask_pred(const Def* type) {
     auto p = isa_pred(type);
@@ -137,6 +140,11 @@ inline u64 vec_width(const Def* type) {
 
 /// Does @p type have a vec_width(): `math.F pe`, `«n; math.F pe»`, a vector of integers, or a `mach.Pred w n`?
 inline bool has_vec_width(const Def* type) { return isa_pred(type) || is_flanes(type) || is_ilanes(type); }
+/// Is @p def a value that a register holds, once `mach.legalize` is done?
+inline bool is_reg(const Def* def) {
+    auto type = def->type();
+    return type && (Idx::isa_lit(type) || has_vec_width(type));
+}
 
 /// Does the opcode of an instruction with the Facts @p fs and a result of type @p res take the width and format of an
 /// operand, as the result has none or `facts.sized_by_op` says so?
@@ -148,8 +156,14 @@ inline bool sized_by_op(const Facts& fs, const Def* res) {
 inline u64 width(const Def* type) {
     if (has_vec_width(type)) return vec_width(type);
     if (auto spill = Axm::isa<Spill>(type)) return width(spill->arg());
-    if (Axm::isa<Sret>(type)) return 64;
+    if (Axm::isa<Sret>(type) || Axm::isa<Env>(type)) return 64;
     return reg_width_bits(Idx::expect_bitwidth(type, "an integer"));
+}
+
+/// The position of the first of the parameters @p types that is not the memory.
+/// The pointer of a large result goes there, and so does the address of its record that a continuation takes.
+inline size_t first_value(Defs types) {
+    return size_t(std::ranges::find_if_not(types, [](const Def* t) { return Axm::isa<core::M>(t); }) - types.begin());
 }
 
 /// The 8-byte frame slots that a value of @p type, or of `T` for a `mach.Spill T`, takes when spilled.
@@ -463,11 +477,13 @@ public:
         auto type = def->type(); // Level has no type
         return type && is_vec(type) ? 1 : def->num_projs();
     }
+    /// The axiom that @p app applies, but not the `view` of the address that a jump `view (Cn T) p x` goes to.
+    static const Axm* isa_axm_app(const App* app) { return Pi::isa_cn(app->callee_type()) ? nullptr : app->axm(); }
     /// Is @p app an instruction of this backend, other than `mach.sched`, that belongs on a `mem.M 0` chain?
     /// That is an application of an axiom of the backend or of `mach` that is no `Pi`, type, `mach.in`, address,
-    /// view, or is_cond().
+    /// view, jump, or is_cond().
     bool is_machine_insn(const App* app) const {
-        auto axm = app->axm();
+        auto axm = isa_axm_app(app);
         return axm && (axm->plugin() == plugin_ || axm->plugin() == Plugin_Id) && !app->type()->isa<Pi>()
             && !app->type()->isa<Type>() && !Axm::isa<mach::in>(app) && !Axm::isa<Addr>(app->type()) && !is_view(app)
             && !is_cond(app);
@@ -478,7 +494,7 @@ public:
     /// A full application of an axiom of the backend or of `mach`, other than `sched` and what is_lowered(), whose
     /// first argument is a `mem.M`.
     bool is_mem_insn(const App* app) const {
-        auto axm = app->axm();
+        auto axm = isa_axm_app(app);
         return axm && (axm->plugin() == plugin_ || axm->plugin() == Plugin_Id) && axm->base() != Annex::Base<sched>
             && !is_lowered(axm) && !app->type()->isa<Pi>() && is_mem(app->arg(app->num_args(), 0));
     }
@@ -678,6 +694,15 @@ public:
     }
     /// Does @p lam follow the C ABI, as an external or a bodyless declaration?
     static bool is_c(const Lam* lam) { return lam->is_external() || !lam->is_set(); }
+    /// Is @p lam a continuation within a function that is a value, which `mach.schedule` marked by a `mach.Env`?
+    static bool is_landing(const Lam* lam) {
+        return std::ranges::any_of(lam->type()->doms(), [](const Def* t) { return Axm::isa<Env>(t) != nullptr; });
+    }
+    /// The is_landing() block whose record @p insn fills, if it is such a `mach.cont`.
+    static Lam* isa_landing(const App* insn) {
+        auto k = isa_sched<cont>(insn) ? insn->arg()->as_mut<Lam>() : nullptr;
+        return k && is_landing(k) ? k : nullptr;
+    }
     /// Is @p def a `mach.Stk`, which takes stack slots but no register?
     static bool is_stk(const Def* def) {
         auto type = def->type();

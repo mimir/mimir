@@ -1,0 +1,55 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_lift_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let K = Cn [mem.M 0, I32];
+
+extern con c_step [mem.M 0, I32, K];
+
+/// The recursion only needs `n`, as `compile.static_arg_opt` drops `x`.
+extern con pow_ (m: mem.M 0, x n: I32, return: K) =
+    con base (m: mem.M 0) = return (m, 1I32);
+    con step (m: mem.M 0) = pow_ (m, x, n - 1I32, cn (m: mem.M 0, y: I32) = return (m, x * y));
+    (step, base)#(n == 0I32) m;
+
+/// `loop` returns to a continuation other than that of `count` and captures `x`.
+extern con count (m: mem.M 0, x: I32, return: K) =
+    con loop (m: mem.M 0, y: I32, k: K) =
+        con done (m: mem.M 0) = k (m, x + y);
+        con next (m: mem.M 0) = c_step (m, y, cn (m: mem.M 0, z: I32) = loop (m, z + 1I32, k));
+        (next, done)#(y > 99I32) m;
+    loop (m, x, cn (m: mem.M 0, a: I32) = loop (m, 3I32, cn (m: mem.M 0, b: I32) = return (m, a * b)));
+
+/// `dive` leaves for the loop around it, which must not grow the stack, or returns if `j` gets to 77.
+extern con again (m: mem.M 0, n a: I32, return: K) =
+    con head (m: mem.M 0, i s: I32) =
+        con dive (m: mem.M 0, j: I32, k: K) =
+            con bottom (m: mem.M 0) = head (m, i + 1I32, s + 6I32);
+            con back   (m: mem.M 0) = k (m, s);
+            con deeper (m: mem.M 0) =
+                c_step (m, j, cn (m: mem.M 0, a: I32) =
+                    dive (m, a, cn (m: mem.M 0, x: I32) = c_step (m, x + a, k)));
+            ((deeper, bottom)#(j == 6I32), back)#(j == 77I32) m;
+        con body (m: mem.M 0) = dive (m, a, return);
+        con exit (m: mem.M 0) = return (m, s);
+        (exit, body)#(core.icmp.ul (i, n)) m;
+    head (m, 0I32, 0I32);
+
+/// Mutual recursion with values of `even`.
+extern con even (m: mem.M 0, n a b: I32, return: K) =
+    mutual
+        con ev (m: mem.M 0, n: I32, k: K) =
+            con z (m: mem.M 0) = k (m, a);
+            con s (m: mem.M 0) = od (m, n - 1I32, cn (m: mem.M 0, x: I32) = k (m, x + 1I32));
+            (s, z)#(n == 0I32) m;
+        con od (m: mem.M 0, n: I32, k: K) =
+            con z (m: mem.M 0) = k (m, b);
+            con s (m: mem.M 0) = c_step (m, n, cn (m: mem.M 0, c: I32) = ev (m, c - 2I32, cn (m: mem.M 0, x: I32) = k (m, x + a)));
+            (s, z)#(n == 0I32) m;
+    end
+    c_step (m, n, cn (m: mem.M 0, c: I32) = ev (m, c - 1I32, return));

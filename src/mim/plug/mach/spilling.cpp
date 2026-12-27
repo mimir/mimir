@@ -105,7 +105,9 @@ private:
     /// The CFG::Block::target of @p b, which has one.
     size_t target(size_t b) const { return cfg(b).target->index; }
     /// Do the parameters of @p b come from outside, so that none can become a memory φ?
-    bool fixed(size_t b) const { return b == 0 || std::ranges::contains(cfg(b).preds, &cfg(b), &CFG::Block::cont); }
+    bool fixed(size_t b) const {
+        return b == 0 || cfg(b).landing || std::ranges::contains(cfg(b).preds, &cfg(b), &CFG::Block::cont);
+    }
     /// The arguments of the jump at the end of @p b to its rebuilt target.
     DefVec args(size_t b);
 
@@ -256,7 +258,7 @@ void Spiller::entry(size_t b) {
 
     if (const auto& in = block(b).live_in; !in.empty()) {
         // Only a block nested in the one block that jumps to it has live-in values.
-        const auto& w = w_exit_[cfg(b).parent->index];
+        const auto& w = w_exit_[cfg(b).preds.front()->index];
         fill(keep(in, [&](const Def* v) { return w.contains(v); }), k_);
     } else if (!cfg(b).is_loop_header()) {
         // All forward jumps to a join come before it, so they have counted what they pass in registers.
@@ -350,7 +352,14 @@ void Spiller::walk(size_t b) {
         if (!Target::isa_sched<mach::arg>(insn)) w.insert(ds.begin(), ds.end());
     }
 
-    if (passes_[b].empty()) use(members(block(b).term_uses), n, 0, block(b).term());
+    if (passes_[b].empty()) {
+        auto us   = members(block(b).term_uses);
+        auto term = block(b).term();
+        // The address of the callee takes a register, too.
+        if (us.size() > k_)
+            term->blame("{} backend: `{}` takes more than {} register arguments", target_.name(), term, k_).bail();
+        use(us, n, 0, term);
+    }
     if (cfg(b).end == CFG::Call) {
         limit_wide(b, w, n + 1);
         limit(b, w, survivors(b), n + 1);
@@ -494,7 +503,7 @@ void Spiller::build(size_t b) {
     }
     // Only a block nested in the one block that jumps to it has live-in values, which come from the end of that block.
     for (auto v : block(b).live_in)
-        subst_.set_version(v, fe::lookup(exit_[cfg(b).parent->index], v));
+        subst_.set_version(v, fe::lookup(exit_[cfg(b).preds.front()->index], v));
 
     auto reloads = [&](size_t pos) {
         for (auto v : reloads_[b][pos]) {
@@ -595,9 +604,10 @@ Lam* store_args(const Liveness& live, const LamMap<Conv>& convs) {
     for (const auto& block : live.cfg().blocks()) {
         auto& puts = all.emplace_back();
         auto arg   = block.term()->arg();
-        auto f     = block.callee;
-        if (!f && block.end != CFG::Return) continue;
-        for (size_t i = 0; auto [x, loc] : f ? arg_locs(t, arg, fe::lookup(convs, f)) : ret_locs(t, arg, nullptr)) {
+        if (block.end == CFG::Jump || block.end == CFG::Branch) continue;
+        auto conv = block.callee ? fe::lookup(convs, block.callee) : nullptr;
+        for (size_t i = 0;
+             auto [x, loc] : block.end == CFG::Return ? ret_locs(t, arg, nullptr) : arg_locs(t, arg, conv)) {
             if (loc.stack && !is_put(x)) puts.emplace_back(i, *loc.stack);
             ++i;
         }
