@@ -1,0 +1,16 @@
+// RUN: (! %mim -p opt %s -p x86 -X x86:o=- 2>&1) | %FileCheck %s
+// RUN: (! %mim -p opt %s -p arm -X arm:o=- 2>&1) | %FileCheck %s
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+extern con apply [mem.M 0, Cn [mem.M 0, I32, Cn [mem.M 0, I32]], I32, Cn [mem.M 0, I32]];
+
+/// Without `plugin clos`, nothing passes `x` on to `add`.
+extern con foo (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) =
+    con add (m: mem.M 0, y: I32, return: Cn [mem.M 0, I32]) = return (m, x + y);
+    apply (m, add, x, return);
+
+// CHECK: `add` is used as a value but is no closed function

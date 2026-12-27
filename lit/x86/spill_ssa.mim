@@ -16,9 +16,9 @@ extern con f (m: mem.M 0, c: Bool, a b: I32, return: Cn [mem.M 0, I32]) =
 
 extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.close, mach.spilling, mach.live);
 
-// CHECK-DAG: con join (m{{[_0-9]*}}: core.M 0, y: I32, a{{[_0-9]+}}: I32)
-// CHECK-DAG: join (m{{[_0-9]*}}, b, a);
-// CHECK-DAG: [[S:_[0-9]+]] = mach.sched @ (I32, mach.Spill I32) (mach.spill @ I32) m a;
+// CHECK-DAG: con join (m{{[_0-9]*}}: core.M 0, y: I32, a{{[_0-9]*}}: I32)
+// CHECK-DAG: join (m{{[_0-9]*}}, b{{[_0-9]*}}, a{{[_0-9]*}});
+// CHECK-DAG: [[S:_[0-9]+]] = mach.sched @ (I32, mach.Spill I32) (mach.spill @ I32) m{{[_0-9]*}} a{{[_0-9]*}};
 // CHECK-DAG: [[R:_[0-9]+]] = mach.sched @ (mach.Spill I32, I32) (mach.reload @ I32) {{_[0-9]+}}#ff [[S]]#tt;
 // CHECK-DAG: join ([[R]]#ff, {{_[0-9]+}}#tt#ff, [[R]]#tt);
 // LIVE:      fun f

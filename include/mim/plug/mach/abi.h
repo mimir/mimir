@@ -10,8 +10,8 @@
 namespace mim::plug::mach {
 
 /// Lowers the structs and arrays that a C function takes or returns by value to the pieces of Target::pieces().
-/// A C function is an external or bodyless `Cn`; it takes a memory token, which threads the stack slot through which
-/// an aggregate is taken apart and reassembled.
+/// A C function is an external, bodyless, or unknown `Cn`.
+/// It takes a memory token, which threads the stack slot through which an aggregate is taken apart and reassembled.
 /// An external rebuilds its aggregate parameters from their pieces and returns through a wrapper of its return
 /// continuation; a call of a C function does the converse.
 /// A large aggregate goes by reference to a copy or on the stack as a `mach.Stk`, or, as a result, through a pointer
@@ -39,7 +39,7 @@ private:
     const Def* rewrite_imm_App(const App*) final;
 
     /// Is @p def of the old World a C function or the return continuation of one?
-    static bool is_c(const Def* def);
+    bool is_c(const Def* def) const;
     /// Does a parameter of the rewritten @p type need several registers?
     bool splits(const Def* type) const;
     /// Appends the types of the registers that pass a value of the rewritten @p type to @p res.
@@ -47,8 +47,8 @@ private:
     /// The values in the registers that pass the rewritten @p args.
     DefVec flatten_vals(Defs args) const;
 
-    /// How the C function @p lam passes its parameters, or none if it takes no aggregate.
-    const std::vector<Pass>* plan(Lam* lam);
+    /// How the C function @p callee, a Lam or an address, passes its parameters, or none if it takes no aggregate.
+    const std::vector<Pass>* plan(const Def* callee);
     /// How the C ABI passes the values @p types; @p ret if they are results.
     std::vector<Pass> plan(Defs types, bool ret, const Def* at);
     /// Do the registers of the C ABI hold the results that @p ret describes?
@@ -88,7 +88,8 @@ private:
 
     const Target& target_;
     DefMap<RetTo> rets_;
-    LamMap<std::unique_ptr<std::vector<Pass>>> plans_; ///< Behind a pointer, as plan() hands it out across rehashes.
+    LamSet unknown_; ///< The Lams whose address the program takes, so `compile.eta_conv` left no call that names them.
+    DefMap<std::unique_ptr<std::vector<Pass>>> plans_; ///< Behind a pointer, as plan() hands it out across rehashes.
 };
 
 } // namespace mim::plug::mach

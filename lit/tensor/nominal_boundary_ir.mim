@@ -16,6 +16,6 @@ extern lam _compile (): compile.Phase = compile.phases ff (tensor.lower_to_mem, 
 // CHECK-SAME: [[M:[a-zA-Z_0-9]+]]: Nat,
 // CHECK-SAME: buffer.Buf (2, ([[M]], 3), I32)
 // CHECK-SAME: Cn buffer.Buf (2, ([[M]], 3), I32)
-// CHECK-LABEL: extern fun grouped ((n: Nat,
-// CHECK-SAME: buffer.Buf (1, n, I32))
-// CHECK-SAME: buffer.Buf (1, {{.*}}#ff, I32)
+// CHECK-LABEL: extern fun grouped (n: Nat,
+// CHECK-SAME: buffer.Buf (1, n, I32)):
+// CHECK-SAME: buffer.Buf (1, n, I32) =

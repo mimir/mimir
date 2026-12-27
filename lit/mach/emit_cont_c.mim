@@ -1,0 +1,58 @@
+// Not in the k sweep (`output=` instead of `o=`): C passes ten arguments to `finish` and takes three results in registers.
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:output=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_cont_c_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 0 %}
+// RUN: %if native %{ %t.native 1 2 ; test $? -eq 0 %}
+
+plugin core;
+plugin mem;
+plugin math;
+
+use core.ops.u.w;
+
+let Big = «3; I64»;
+let K   = Cn [mem.M 0, I32];
+
+extern con c_step  [mem.M 0, I32, Cn [mem.M 0, I32]];
+extern con c_big   [mem.M 0, I64, Cn [mem.M 0, Big]];
+/// Jumps to its continuation out of a frame that saved all callee-saved registers and overwrote them.
+extern con c_throw [mem.M 0, I32, K, Cn [mem.M 0, I32]];
+extern con c_mixed [mem.M 0, Cn [mem.M 0, [math.F64, I32], math.F32, «2; I64»], Cn [mem.M 0, I32]];
+/// Calls the function with the continuation.
+extern con c_with  [mem.M 0, Cn [mem.M 0, K, Cn [mem.M 0, I32]], K, Cn [mem.M 0, I32]];
+
+/// Jumps to a continuation of C with some arguments on the stack, which take 8 bytes each, as Apple packs smaller ones.
+extern con spread (m: mem.M 0, x: I32, k: Cn [mem.M 0, I32, I32, I32, I32, I32, I32, I32, I64, I64, I64], return: Cn [mem.M 0, I32]) =
+    con jump (m: mem.M 0, y: I32) = k (m, x, y, 1I32, 2I32, 3I32, 4I32, 5I32, 6I64, core.conv.u 0 i64 (y + 1I32), core.conv.u 0 i64 (x - 1I32));
+    con done (m: mem.M 0, y: I32) = return (m, y);
+    c_step (m, x, cn (m: mem.M 0, y: I32) = (jump, done)#(x == 0I32) (m, y));
+
+/// Results behind a hidden pointer go on to a continuation of C by value.
+extern con pass_big (m: mem.M 0, x: I64, k: Cn [mem.M 0, Big], return: Cn [mem.M 0, I32]) = c_big (m, x, k);
+
+/// The same from a function without the C ABI.
+con count (m: mem.M 0, n: I64, k: Cn [mem.M 0, Big]) =
+    con done (m: mem.M 0) = k (m, (n, n + 1I64, n + 2I64));
+    con next (m: mem.M 0) = c_big (m, n, cn (m: mem.M 0, (a _ _: I64)) = count (m, a - 1I64, k));
+    (next, done)#(n < 3I64) m;
+
+extern con count_big (m: mem.M 0, x: I64, k: Cn [mem.M 0, Big], return: Cn [mem.M 0, I32]) = count (m, x, k);
+
+/// C jumps to a block of `catch`.
+extern con catch (m: mem.M 0, a b: I32, x: math.F64, return: Cn [mem.M 0, math.F64]) =
+    con landed (m: mem.M 0, y: I32) = return (m, math.arith.add 0 (x, math.conv.u2f math.f64 (y * a + b)));
+    c_throw (m, a, landed, cn (m: mem.M 0, y: I32) = return (m, math.arith.sub 0 (x, math.conv.u2f math.f64 (y * b + a))));
+
+/// Components of aggregates arrive one by one.
+extern con catch_mixed (m: mem.M 0, a: I32, return: Cn [mem.M 0, math.F64]) =
+    con landed (m: mem.M 0, (x: math.F64, i: I32), y: math.F32, (j k: I64)) =
+        let s = math.conv.u2f math.f64 (i * a + core.conv.u 0 i32 (j - k));
+        return (m, math.arith.add 0 (math.arith.mul 0 (x, s), math.conv.f2f math.f64 y));
+    c_mixed (m, landed, cn (m: mem.M 0, y: I32) = return (m, math.conv.u2f math.f64 (y + a)));
+
+/// The continuation goes through C to another function of ours, which jumps to it.
+extern con through (m: mem.M 0, a: I32, return: Cn [mem.M 0, I32]) =
+    con landed (m: mem.M 0, y: I32) = return (m, y * 2I32 + a);
+    con jump (m: mem.M 0, k: K, return: Cn [mem.M 0, I32]) = c_throw (m, 5I32, k, return);
+    c_with (m, jump, landed, return);

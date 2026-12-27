@@ -43,6 +43,12 @@ const Def* normalize_zext(const Def* type, const Def*, const Def* x) {
 const Def* normalize_view(const Def* type, const Def*, const Def* x) {
     if (x->type() == type) return x;
     if (auto v = Axm::isa<view>(x)) return type->world().call<view>(type, v->arg());
+    if (auto c = Axm::isa<code>(x); c && c->arg()->type() == type) return c->arg();
+    return nullptr;
+}
+
+const Def* normalize_code(const Def* type, const Def*, const Def* f) {
+    if (auto v = Axm::isa<view>(f); v && v->arg()->type() == type) return v->arg();
     return nullptr;
 }
 

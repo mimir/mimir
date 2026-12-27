@@ -54,6 +54,13 @@ axm Stk: [size: Nat, align: Nat] → *;
 ///
 axm Sret: *;
 ///
+/// ### Env
+///
+/// The address of its record that a continuation within a function takes as a value, see `cont`; it is an `I64` otherwise, which `view` converts from and to.
+/// Its type marks such a continuation as a block of the function whose frame holds the record, even if it is closed.
+///
+axm Env: *;
+///
 /// ## Registers
 ///
 /// ### in
@@ -78,6 +85,26 @@ axm zext: {s: Nat} → [d: Nat] → Idx s → Idx d, normalize_zext;
 /// Like `zext`, it is no instruction.
 ///
 axm view: {S: *} → [T: *] → S → T, normalize_view;
+///
+/// ### code
+///
+/// `code f` is the address of the code of the `Cn` `f`, which returns and must be closed, and `view (Cn T) p` calls or jumps to the address `p`.
+/// `mach.legalize` introduces both, so a function that is a value is an `I64` like a pointer.
+/// It is an instruction that rematerializes like any other closed one.
+///
+axm code: {T: *} → T → I64, normalize_code;
+///
+/// ### cont
+///
+/// `cont w k` is the address of a record that stands for the continuation `k`, a `Cn` that does not return.
+/// The first word of the record is the address of the code of `k`, whose first parameter after the memory is the address of the record.
+/// So a jump to a continuation `p` loads the code from `p` and passes `p` along.
+/// The record of a closed `k` is a constant, and `w` is irrelevant.
+/// Any other `k` is a block of the function that contains the `cont`, which takes an `Env`: the record is in the frame of that function, from word `w` of its environments on, so `k` finds the stack pointer.
+/// Such a `k` must not be used after its function returned, and a second `cont w k` in the same activation overwrites the first.
+/// `mach.legalize` introduces it, `mach.schedule` the `Env`, and `mach.close` the `w`.
+///
+axm cont: [w: Nat] → {T: *} → T → I64;
 ///
 /// ### pbits
 ///
@@ -223,6 +250,14 @@ axm put_res: {T: *} → Nat → [mem.M 0, T] → mem.M 0;
 /// `mach.spilling` puts it in place of such a parameter at the entry of the return continuation; it reads memory, as the next call overwrites the slot.
 ///
 axm get_res: {T: *} → Nat → mem.M 0 → [mem.M 0, T];
+///
+/// ### put_env, get_env
+///
+/// `put_env w (m, x)` stores `x` to word `w` of the environments in the frame of the function, and `get_env w m` loads it.
+/// `mach.close` puts them into the block of a `cont` and at the entry of its continuation for the values that this one uses, since no register survives the jump to it.
+///
+axm put_env: {T: *} → [w: Nat] → [mem.M 0, T] → mem.M 0;
+axm get_env: {T: *} → [w: Nat] → mem.M 0 → [mem.M 0, T];
 ///
 /// ## Floating-Point Formats
 ///
@@ -377,6 +412,28 @@ axm short_circuit: compile.Phase;
 ///
 axm rescale: compile.Phase;
 ///
+/// ### reify
+///
+/// Turns each function whose return continuation may be needed after the function is left for good into one that takes it by its address and never returns (see mim::plug::mach::Reify).
+/// Its callers pass the address of a `cont` instead, and those that C cannot call follow suit if that uses their own return continuation.
+///
+axm reify: compile.Phase;
+///
+/// ### lift
+///
+/// Turns each function that uses values of an enclosing one into a closed function that takes them as parameters (see mim::plug::mach::Lift).
+/// It passes a continuation of the enclosing function by its address.
+///
+axm lift: compile.Phase;
+///
+/// ### heap
+///
+/// Puts the record of a `cont` that may be needed when the frame is gone, or when the same `cont` ran again, on the heap (see mim::plug::mach::Heap).
+/// The continuation becomes a closed one that loads what it uses from the record.
+/// Any other `cont` keeps its record in the frame.
+///
+axm heap: compile.Phase;
+///
 /// ### schedule
 ///
 /// Makes each continuation's `mem.M 0` chain total over the instructions of the backend, in a topological order (see mim::plug::mach::Schedule).
@@ -396,7 +453,7 @@ axm close: compile.Phase;
 ///
 /// Spills and reloads until at most `k` values of each register class are live at every point (Braun & Hack, CC 2009).
 /// It assumes the ABI at every call; `regalloc` spills with the conventions of known callees instead.
-/// `k` is the number of allocatable registers of the class by default, and `-X <backend>:k=<n>` overrides it for the general-purpose one.
+/// `k` is the number of allocatable registers of the class, or `<n>` with `-X <backend>:k=<n>` if that is less.
 ///
 axm spilling: compile.Phase;
 ///

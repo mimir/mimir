@@ -221,7 +221,7 @@ TEST_CASE("dump: variants") {
     auto v   = w.variant({w.sigma(), nat});
 
     // Constructor names live in the frontend, so each case prints under its index.
-    CHECK(std::format("{}", v) == "(| _0 | _1: Nat)");
+    CHECK(std::format("{}", v) == "| _0 | _1: Nat");
     CHECK_RT(v);
     CHECK_RT(w.variant({}));
     CHECK_RT(w.variant({nat, nat}));
@@ -380,4 +380,20 @@ TEST_CASE("dump: folded nominal indices") {
             CHECK_MESSAGE(text.find(std::format("core.Indexed {}", args)) != std::string::npos, lib, text);
         CHECK_MESSAGE(text.find("nom Indexed") == std::string::npos, lib, text);
     }
+}
+
+TEST_CASE("dump: long chain of lets") {
+    auto driver = Driver();
+    auto& w     = driver.world();
+    auto nat    = w.type_nat();
+    auto lam    = w.mut_lam(w.sigma({w.pi(nat, nat), nat}), nat)->set("f");
+    auto [f, x] = lam->vars<2>();
+    auto num    = 20000;
+    for (auto i = 0; i != num; ++i)
+        x = w.app(f, x);
+    lam->set(true, x);
+
+    auto os = std::ostringstream();
+    lam->stream(os, Def::Dump::Scope);
+    CHECK(std::ranges::count(os.str(), '\n') == num + 1);
 }

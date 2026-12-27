@@ -10,7 +10,7 @@ extern lam f (n: Nat, a b: Idx n, c: I8): [Idx n, Bool, I32] =
     let x = core.wrap.add 0 (a, b);
     (core.wrap.mul 0 (x, core.idx 0 n 3), core.icmp.ul (x, b), core.conv.u 0 i32 (core.conv.u 0 n c));
 
-// CHECK: extern lam f (_: Nat, a: I64, b: I64, c: I8) as {{_[0-9]+}}: [I64, Bool, I32] =
+// CHECK: extern lam f (_: Nat, a: I64, b: I64, c: I8): [I64, Bool, I32] =
 // CHECK-NOT: Idx
 // CHECK-NOT: core.divnz.urem
 // CHECK-DAG: core.wrap.add 0 @ i64 (a, b);

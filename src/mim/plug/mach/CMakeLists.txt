@@ -1,15 +1,19 @@
 add_mim_plugin(mach
     GROUP backends
     SOURCES
+        cfg.cpp
         close.cpp
         color.cpp
         constrain.cpp
         emit.cpp
+        escape.cpp
+        heap.cpp
         isel.cpp
         layout.cpp
         abi.cpp
         legalize.cpp
         libcall.cpp
+        lift.cpp
         live.cpp
         liveness.cpp
         mach.cpp
@@ -17,6 +21,7 @@ add_mim_plugin(mach
         peephole.cpp
         schedule.cpp
         short_circuit.cpp
+        reify.cpp
         rescale.cpp
         spilling.cpp
         subst.cpp

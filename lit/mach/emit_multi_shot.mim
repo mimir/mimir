@@ -1,0 +1,52 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_multi_shot_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let Go = Cn [mem.M 0];
+let K  = Cn [mem.M 0, I32];
+/// The continuation that tries the next choice.
+let Fail = mem.Ptr0 Go;
+
+extern con c_step [mem.M 0, I32, K];
+
+/// Returns `lo`, and again with the next number up to `hi` each time that someone fails after that.
+con amb (m: mem.M 0, fail: Fail, lo hi: I32, return: K) =
+    let (m, old) = mem.load m fail;
+    con try (m: mem.M 0, i: I32) =
+        con none (m: mem.M 0) =
+            let m = mem.store m (fail, old);
+            old m;
+        con some (m: mem.M 0) =
+            con next (m: mem.M 0) = try (m, i + 1I32);
+            let m = mem.store m (fail, next);
+            return (m, i);
+        (some, none)#(core.icmp.ug (i, hi)) m;
+    try (m, lo);
+
+con back (m: mem.M 0, fail: Fail) =
+    let (m, k) = mem.load m fail;
+    k m;
+
+/// `a * 10000 + b * 100 + c` for the first `a² + b² = c²` with `a ≤ b ≤ c ≤ n` after `skip` others, or 0.
+extern con triple (m: mem.M 0, n skip: I32, return: K) =
+    let (m, fail)  = mem.alloc (Go, 0) m;
+    let (m, count) = mem.alloc (I32, 0) m;
+    con none (m: mem.M 0) = return (m, 0I32);
+    let m = mem.store m (fail, none);
+    let m = mem.store m (count, 0I32);
+    amb (m, fail, 1I32, n, cn (m: mem.M 0, a: I32) =
+        amb (m, fail, a, n, cn (m: mem.M 0, b: I32) =
+            amb (m, fail, b, n, cn (m: mem.M 0, c: I32) =
+                con found (m: mem.M 0) =
+                    let (m, i) = mem.load m count;
+                    let m      = mem.store m (count, i + 1I32);
+                    con done (m: mem.M 0) = c_step (m, a * 10000I32 + b * 100I32 + c, return);
+                    con more (m: mem.M 0) = back (m, fail);
+                    (more, done)#(i == skip) m;
+                con wrong (m: mem.M 0) = back (m, fail);
+                (wrong, found)#(a * a + b * b == c * c) m)));

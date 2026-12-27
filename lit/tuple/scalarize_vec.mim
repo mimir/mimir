@@ -55,5 +55,5 @@ extern fun c_peel (m: mem.M 0, p: [I32, I8], x: «2; math.F64»): [mem.M 0, «2;
 // CHECK-DAG: con head{{[_0-9]*}} ({{[a-z0-9_]+}}: I32, ({{[a-z0-9_]+}}: I32, {{[a-z0-9_]+}}: I32, {{[a-z0-9_]+}}: I32, {{[a-z0-9_]+}}: I32) as v{{[_0-9]*}})
 
 // An extern with a memory token is a C function: its aggregates stay whole, and only a `fun`'s parameter list is peeled.
-// CHECK-DAG: extern con c_abi ({{[a-z0-9_]+}}: core.M 0, ({{[a-z0-9_]+}}: I32, {{[a-z0-9_]+}}: I32) as {{[a-z0-9_]+}}, {{[a-z0-9_]+}}: «2; math.F (52, 11)», {{[a-z0-9_]+}}: Cn [core.M 0, I32])
+// CHECK-DAG: extern con c_abi ({{[a-z0-9_]+}}: core.M 0, ({{[a-z0-9_]+}}: I32, {{[a-z0-9_]+}}: I32), {{[a-z0-9_]+}}: «2; math.F (52, 11)», {{[a-z0-9_]+}}: Cn [core.M 0, I32])
 // CHECK-DAG: extern con c_peel ({{[a-z0-9_]+}}: core.M 0, {{[a-z0-9_]+}}: [I32, I8], {{[a-z0-9_]+}}: «2; math.F (52, 11)», {{[a-z0-9_]+}}: Cn [core.M 0, «2; math.F (52, 11)»])

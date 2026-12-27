@@ -1,0 +1,73 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_cont_fp_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+use core.ops.u.w;
+
+let K = Cn [mem.M 0, I32];
+let F = math.F64;
+let V = «4; math.F32»;
+
+/// Both return `x + 1`.
+extern con c_step [mem.M 0, I32, K];
+extern con c_stepf [mem.M 0, F, Cn [mem.M 0, F]];
+
+/// Counts down to 0 and jumps to `k` out of all these calls, or returns if `n` is 100.
+extern con raise (m: mem.M 0, n: I32, k: K, return: K) =
+    con now (m: mem.M 0) = k (m, 7I32);
+    con one (m: mem.M 0) = return (m, 1I32);
+    con sub (m: mem.M 0) =
+        c_step (m, n, cn (m: mem.M 0, a: I32) =
+            raise (m, n - 1I32, k, cn (m: mem.M 0, b: I32) = return (m, a + b)));
+    ((sub, now)#(n == 0I32), one)#(n == 100I32) m;
+
+/// The handler and the code after the call use values that live across it and go on to a common block.
+extern con join (m: mem.M 0, a b: I32, x: F, return: Cn [mem.M 0, F]) =
+    c_stepf (m, x, cn (m: mem.M 0, y: F) =
+        con common (m: mem.M 0, z: I32) =
+            c_step (m, z, cn (m: mem.M 0, z: I32) =
+                return (m, math.arith.add 0 (math.arith.mul 0 (x, y), math.conv.u2f math.f64 z)));
+        con handler (m: mem.M 0, x: I32) = common (m, x + b);
+        raise (m, a, handler, cn (m: mem.M 0, z: I32) = common (m, z * b)));
+
+/// Vectors live into the handler.
+extern con vecs (m: mem.M 0, p: mem.Ptr0 V, n: I32, return: K) =
+    let (m, v) = mem.load m p;
+    let w      = vec.zip (math.arith.add 0) (v, v);
+    con handler (m: mem.M 0, x: I32) =
+        let m = mem.store m (p, vec.zip (math.arith.mul 0) (w, v));
+        return (m, x);
+    raise (m, n, handler, cn (m: mem.M 0, y: I32) =
+        let m = mem.store m (p, w);
+        return (m, y));
+
+/// A loop, the handler in it, and the code after it use the same literal.
+extern con lits (m: mem.M 0, n: I32, x: F, return: Cn [mem.M 0, F]) =
+    con head (m: mem.M 0, i: I32, s: F) =
+        con body (m: mem.M 0) =
+            con handler (m: mem.M 0, y: I32) =
+                c_stepf (m, math.arith.mul 0 (s, 1.25:F), cn (m: mem.M 0, z: F) =
+                    head (m, i + 1I32, math.arith.add 0 (z, math.arith.mul 0 (math.conv.u2f math.f64 y, 1.25:F))));
+            raise (m, i, handler, cn (m: mem.M 0, y: I32) = head (m, i + 1I32, math.arith.add 0 (s, 1.25:F)));
+        con exit (m: mem.M 0) = return (m, math.arith.mul 0 (s, 1.25:F));
+        (exit, body)#(core.icmp.ul (i, n)) m;
+    head (m, 0I32, x);
+
+/// The components of an aggregate pass one by one.
+extern con deep (m: mem.M 0, n: I32, k: Cn [mem.M 0, [I32, F], I32], return: Cn [mem.M 0, F]) =
+    con now (m: mem.M 0) = k (m, (n, 2.5:F), 9I32);
+    con one (m: mem.M 0) = return (m, 1.0:F);
+    con sub (m: mem.M 0) =
+        c_step (m, n, cn (m: mem.M 0, b: I32) =
+            deep (m, b - 2I32, k, cn (m: mem.M 0, y: F) = return (m, math.arith.add 0 (y, 1.0:F))));
+    ((sub, now)#(n == 0I32), one)#(n == 100I32) m;
+
+extern con aggr (m: mem.M 0, n: I32, x: F, return: Cn [mem.M 0, F]) =
+    con handler (m: mem.M 0, (i: I32, y: F), j: I32) =
+        return (m, math.arith.add 0 (math.arith.mul 0 (x, y), math.conv.u2f math.f64 (i + j)));
+    deep (m, n, handler, return);

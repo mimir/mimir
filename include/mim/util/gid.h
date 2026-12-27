@@ -16,6 +16,7 @@ struct GIDHash {
 
 template<class T>
 struct GIDLt {
+    using is_transparent = void;
     constexpr bool operator()(T a, T b) const noexcept { return a->gid() < b->gid(); }
 };
 

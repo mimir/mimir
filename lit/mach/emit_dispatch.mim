@@ -1,0 +1,41 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_dispatch_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang %t.ll %S/emit_dispatch_aux.c -o %t.ll.exe -Wno-override-module
+// RUN: %t.ll.exe ; test $? -eq 0
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let Fun = Cn [mem.M 0, I32, Cn [mem.M 0, I32]];
+
+/// More than two targets become a tree of branches.
+extern con blocks (m: mem.M 0, i: Idx 5, x: I32, f: Fun, return: Cn [mem.M 0, I32]) =
+    con a (m: mem.M 0) = return (m, x + 1I32);
+    con b (m: mem.M 0) = return (m, x * 3I32);
+    con c (m: mem.M 0) = f (m, x, return);
+    con d (m: mem.M 0) = f (m, x, cn (m: mem.M 0, y: I32) = return (m, x - y));
+    con e (m: mem.M 0) = return (m, 99I32);
+    (a, b, c, d, e)#i m;
+
+/// Functions and addresses among the targets, which take arguments and return.
+extern con calls (m: mem.M 0, i: Idx 3, f g: Fun, return: Cn [mem.M 0, I32]) =
+    con h (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) = return (m, x * x);
+    (f, h, g)#i (m, 7I32, cn (m: mem.M 0, y: I32) = return (m, y + 7I32));
+
+/// More than two addresses become a tree of selects.
+extern con load (m: mem.M 0, p: mem.Ptr0 «4; Fun», i: Idx 4, x: I32, return: Cn [mem.M 0, I32]) =
+    let (m, fs) = mem.load m p;
+    fs#i (m, x, return);
+
+extern con store (m: mem.M 0, p: mem.Ptr0 Fun, i: Idx 3, f: Fun, return: Cn [mem.M 0]) =
+    con inc (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) = return (m, x + 1I32);
+    con dec (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) = return (m, x - 1I32);
+    return (mem.store m (p, (f, inc, dec)#i));
+
+extern con reverse (m: mem.M 0, p: mem.Ptr0 «4; Fun», return: Cn [mem.M 0]) =
+    let (m, (a, b, c, d)) = mem.load m p;
+    return (mem.store m (p, (d, c, b, a)));

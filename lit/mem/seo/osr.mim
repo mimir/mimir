@@ -233,7 +233,7 @@ extern lam _compile(): compile.Phase = mem.seo;
 // CHECK:       core.wrap.add 0 @ i32 ([[JC]], 4I32);
 // CHECK-NOT:   core.wrap.mul 2
 
-// CHECK-LABEL: extern fun conv ((
+// CHECK-LABEL: extern fun conv (
 // CHECK:       con head{{[[:alnum:]_]*}} ({{[[:alnum:]_]+}}: I32) =
 // CHECK:       core.wrap.mul 0 @ i64 ({{_[0-9]+}}, 4I64);
 

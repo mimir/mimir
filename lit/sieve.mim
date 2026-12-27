@@ -9,6 +9,6 @@ extern lam ext (): Bool = keep (lm (q: [[Bool, I32], «23»]) = q#0₂#0₂);
 extern lam prj (): Bool = pair (lm (q: [[Bool, I32], «23»]) = q#0₂);
 extern lam ins (): Bool = swap (lm (q: [[Bool, I32], «23»]) = q#0₂ ← (tt, 0I32));
 // CHECK-DAG: axm swap: ([Bool, I32] → [Bool, I32]) → Bool;
-// CHECK-DAG: lam {{[[:alnum:]_]+}} (_: Bool, _: I32) as [[Q:[[:alnum:]_]+]]: [Bool, I32] =
+// CHECK-DAG: lam {{[[:alnum:]_]+}} ([[Q:[[:alnum:]_]+]]: [Bool, I32]): [Bool, I32] =
 // CHECK-DAG: [[Q]];
 // CHECK-DAG: (tt, 0I32);

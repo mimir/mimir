@@ -13,5 +13,5 @@ extern lam f (x y: Nat): Nat =
     let _ = refly.struc.e (demo.minmax.min (x, y), demo.minmax.min (y, x));
     demo.minmax.max (y, x);
 
-// CHECK: extern lam f ({{.*}}) as [[VAR:_[0-9]+]]: Nat =
+// CHECK: extern lam f ([[VAR:_[0-9]+]]: «2; Nat»): Nat =
 // CHECK-NEXT: demo.minmax.max [[VAR]];

@@ -80,6 +80,7 @@ axm cleanup: Phase;
 /// ### dispatch_normalize
 ///
 /// η-expands non-Lam dispatch targets so every target of a jump table is a Lam (mim::DispatchNormalize).
+/// It also η-expands a return continuation that is chosen at run time.
 ///
 axm dispatch_normalize: Phase;
 ///

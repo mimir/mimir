@@ -1,0 +1,135 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_cont_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 37 %}
+// RUN: %if native %{ %t.native 1 2 ; test $? -eq 7 %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let K = Cn [mem.M 0, I32];
+
+extern con exit [mem.M 0, I32];
+/// Returns `x + 1`.
+extern con c_step [mem.M 0, I32, K];
+
+/// Counts down to 0 and jumps to `k` out of all these calls, or returns if `n` is 100.
+extern con raise (m: mem.M 0, n: I32, k: K, return: K) =
+    con now (m: mem.M 0) = k (m, 7I32);
+    con one (m: mem.M 0) = return (m, 1I32);
+    con sub (m: mem.M 0) =
+        c_step (m, n, cn (m: mem.M 0, a: I32) =
+            raise (m, n - 1I32, k, cn (m: mem.M 0, b: I32) = return (m, a + b)));
+    ((sub, now)#(n == 0I32), one)#(n == 100I32) m;
+
+/// The handler and the code after the call use values that live across it.
+extern con ints (m: mem.M 0, a b c: I32, return: K) =
+    con handler (m: mem.M 0, x: I32) = return (m, x * a + b * c);
+    raise (m, c, handler, cn (m: mem.M 0, y: I32) = return (m, y + a + b));
+
+/// The handler calls again with itself as handler.
+extern con retry (m: mem.M 0, n: I32, return: K) =
+    let (m, p) = mem.alloc (I32, 0) m;
+    let m      = mem.store m (p, n);
+    con handler (m: mem.M 0, x: I32) =
+        let (m, i) = mem.load m p;
+        let m      = mem.store m (p, i - 1I32);
+        con again (m: mem.M 0) = raise (m, i, handler, return);
+        con done  (m: mem.M 0) = return (m, x * 100I32 + n);
+        (again, done)#(i == 0I32) m;
+    raise (m, n, handler, return);
+
+/// Each handler calls again with the other one or, if `n` is above 4, `ping` with itself, and either is the first.
+extern con pingpong (m: mem.M 0, n: I32, return: K) =
+    let (m, p) = mem.alloc (I32, 0) m;
+    let m      = mem.store m (p, n);
+    let odd    = core.bit2.and 0 (n, 1I32) == 1I32;
+    let big    = core.icmp.ug (n, 4I32);
+    mutual
+        con ping (m: mem.M 0, x: I32) =
+            let (m, i) = mem.load m p;
+            let m      = mem.store m (p, i - 1I32);
+            con again (m: mem.M 0) = raise (m, i, (pong, ping)#big, return);
+            con done  (m: mem.M 0) = return (m, x + 10I32);
+            (again, done)#(i == 0I32) m;
+        con pong (m: mem.M 0, x: I32) =
+            let (m, i) = mem.load m p;
+            let m      = mem.store m (p, i - 1I32);
+            con again (m: mem.M 0) = raise (m, i, ping, return);
+            con done  (m: mem.M 0) = return (m, x + 20I32);
+            (again, done)#(i == 0I32) m;
+    end
+    raise (m, n, (pong, ping)#odd, return);
+
+/// Lands in a loop.
+extern con loop (m: mem.M 0, n: I32, return: K) =
+    con head (m: mem.M 0, i s: I32) =
+        con body (m: mem.M 0) =
+            con handler (m: mem.M 0, x: I32) = head (m, i + 1I32, s + x * i);
+            raise (m, core.bit2.and 0 (i, 3I32), handler, cn (m: mem.M 0, x: I32) = head (m, i + 1I32, s + x));
+        con exit (m: mem.M 0) = return (m, s);
+        (exit, body)#(core.icmp.ul (i, n)) m;
+    head (m, 0I32, 0I32);
+
+/// The inner handler goes on to the outer one.
+extern con nested (m: mem.M 0, a b: I32, return: K) =
+    con outer (m: mem.M 0, x: I32) = return (m, x * 3I32 + a);
+    con middle (m: mem.M 0, k: K, return: K) =
+        con inner (m: mem.M 0, x: I32) = raise (m, a, k, cn (m: mem.M 0, y: I32) = return (m, x + y));
+        raise (m, b, inner, return);
+    c_step (m, a, cn (m: mem.M 0, c: I32) = middle (m, outer, cn (m: mem.M 0, y: I32) = return (m, y + c)));
+
+/// Chooses a handler at run time.
+extern con choose (m: mem.M 0, a: I32, return: K) =
+    con h0 (m: mem.M 0, x: I32) = return (m, x + a);
+    con h1 (m: mem.M 0, x: I32) = return (m, x * a);
+    con h2 (m: mem.M 0, x: I32) = return (m, x - a);
+    c_step (m, a, cn (m: mem.M 0, b: I32) =
+        raise (m, 2I32, ((h1, h0)#((core.bit2.and 0 (b, 1I32)) == 0I32), h2)#(b == 9I32), return));
+
+/// Loads the handler from memory.
+extern con stored (m: mem.M 0, i a: I32, return: K) =
+    let (m, p) = mem.alloc («2; K», 0) m;
+    con h0 (m: mem.M 0, x: I32) = return (m, x + a);
+    con h1 (m: mem.M 0, x: I32) = return (m, x * a);
+    let m = mem.store m (p, (h0, h1));
+    c_step (m, a, cn (m: mem.M 0, b: I32) =
+        let (m, k) = mem.load m (mem.lea (p, core.bitcast (Idx 2) (core.conv.u 0 2 i)));
+        raise (m, 2I32, k, return));
+
+/// The handler reads and writes a slot, whose address escapes to nobody.
+extern con slots (m: mem.M 0, n: I32, return: K) =
+    con go (m: mem.M 0, p: mem.Ptr0 I32) =
+        let m = mem.store m (p, 5I32);
+        con handler (m: mem.M 0, x: I32) =
+            let (m, y) = mem.load m p;
+            return (m, y * 10I32 + x);
+        c_step (m, n, cn (m: mem.M 0, a: I32) =
+            let m = mem.store m (p, a);
+            raise (m, n, handler, cn (m: mem.M 0, y: I32) =
+                let (m, z) = mem.load m p;
+                return (m, y + z)));
+    mem.slot (I32, 0) (m, go);
+
+/// The handler is the return continuation of the function around it.
+extern con pass_return (m: mem.M 0, n: I32, return: K) =
+    raise (m, n, return, cn (m: mem.M 0, y: I32) = return (m, y + 50I32));
+
+/// Lands in the handler of a handler.
+extern con twice (m: mem.M 0, a b: I32, return: K) =
+    con h1 (m: mem.M 0, x: I32) =
+        con h2 (m: mem.M 0, y: I32) = return (m, x * 100I32 + y * a + b);
+        c_step (m, x, cn (m: mem.M 0, z: I32) = raise (m, a, h2, cn (m: mem.M 0, _: I32) = return (m, z)));
+    raise (m, b, h1, return);
+
+/// The handler never returns, which leaves `code` as its only free variable.
+extern con final (m: mem.M 0, n code: I32, return: K) =
+    con handler (m: mem.M 0, x: I32) = exit (m, x + code);
+    raise (m, n, handler, return);
+
+/// It has none at all.
+extern con final0 (m: mem.M 0, n: I32, return: K) =
+    con handler (m: mem.M 0, x: I32) = exit (m, x);
+    raise (m, n, handler, return);

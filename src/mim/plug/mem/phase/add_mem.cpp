@@ -12,6 +12,15 @@ namespace {
 
 bool is_mem(const Def* def) { return def->type() && isa_mem(def); } // Level has no type
 
+/// Does the axiom of @p app declare its @p i-th of @p n arguments as a function?
+/// Otherwise, a Lam there is a mere value, such as one that `mem.store` stores.
+bool takes_fn(const App* app, size_t n, size_t i) {
+    auto pi = app->axm()->type()->isa<Pi>();
+    for (auto callee = app->callee()->isa<App>(); pi && callee; callee = callee->callee()->isa<App>())
+        pi = pi->codom()->isa<Pi>();
+    return pi && pi->dom()->num_projs() == n && pi->dom(n, i)->isa<Pi>();
+}
+
 bool has_mem(const Pi* pi) { return has_mem_ty(pi->dom()) || std::ranges::any_of(pi->doms(), has_mem_ty); }
 
 } // namespace
@@ -28,8 +37,8 @@ bool AddMem::analyze() {
         // These continuations receive the current memory.
         if (auto app = def->isa<App>();
             app && app->axm() && !Axm::isa<mem::fresh>(app) && !Axm::isa<mem::slot>(app) && !Axm::isa<mem::mslot>(app))
-            for (auto arg : app->arg()->projs())
-                if (auto lam = arg->isa_mut<Lam>()) pins.push(lam);
+            for (size_t i = 0, n = app->arg()->num_projs(); i != n; ++i)
+                if (auto lam = app->arg(n, i)->isa_mut<Lam>(); lam && takes_fn(app, n, i)) pins.push(lam);
 
         for (auto d : def->deps())
             queue.push(d);
@@ -116,7 +125,7 @@ const Def* AddMem::rewrite_mut_Lam(Lam* old_lam) {
 
     if (!old_lam->is_set()) return new_lam;
 
-    if (scheduler_ && scheduler_->nest()[old_lam]) return thread(old_lam, new_lam);
+    if (!old_lam->is_closed()) return thread(old_lam, new_lam);
 
     // What hangs off the memory of one function is out of scope in another.
     auto scopes = std::move(scopes_);

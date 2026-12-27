@@ -43,6 +43,8 @@ public:
     explicit UseMap(const Nest& nest);
     /// The uses of everything reachable from the externals of @p world, mutables included.
     explicit UseMap(const World& world);
+    /// As above but starts at @p roots.
+    explicit UseMap(Defs roots);
 
     fe::View<Use> uses(const Def* def) const {
         if (auto uses = fe::lookup(def2uses_, def)) return *uses;

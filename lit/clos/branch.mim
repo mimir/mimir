@@ -1,6 +1,9 @@
 // RUN: %mim -p opt %s -p ll -X ll:o=%t.ll -o - | %FileCheck %s --implicit-check-not=clos.anno --implicit-check-not=clos.Env --implicit-check-not=clos.unsafe_cast --implicit-check-not=clos.setjmp --implicit-check-not=affine.For
 // RUN: clang %t.ll %S/branch.c -o %t -Wno-override-module
 // RUN: %t | %FileCheck %s --check-prefix=OUT --match-full-lines
+// RUN: %if native-libm %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native-libm %{ clang %t.s %S/branch.c -o %t.native %}
+// RUN: %if native-libm %{ %t.native | %FileCheck %s --check-prefix=OUT --match-full-lines %}
 
 // Branches whose targets are basic blocks of the same function, also inside closures: the targets stay basic blocks.
 // No case may need a `setjmp`, which would mean a target became a closure that captures `return`.

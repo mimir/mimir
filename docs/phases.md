@@ -574,7 +574,7 @@ A [`Scheduler`](@ref mim::Scheduler) needs the late Nest, since its least common
 A Nest has one of two scopes:
 
 - `Nest(mut, place)` is one mutable with everything nested in it; a closed mutable it reaches is not part of it.
-- `Nest(world, muts, transitive, place)` puts several mutables below a _virtual root_; with `transitive`, it also adds every closed mutable they reach, and `Nest(world, place)` does so for all externals.
+- `Nest(world, place)` puts all externals and every closed mutable they reach below a _virtual root_.
 
 ## Example: SCCP {#phases_sccp}
 

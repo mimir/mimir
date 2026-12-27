@@ -8,30 +8,22 @@
 namespace mim::plug::mem::phase {
 
 bool HoistSlots::analyze() {
-    auto nest = Nest(old_world(), Nest::Place::Early);
-    for (auto node : nest.pre_order()) {
-        if (node->level() < 2) continue;
-        auto lam = node->mut()->isa<Lam>();
-        if (!lam || !lam->is_set()) continue;
-        auto mslot = Axm::isa<mem::mslot>(lam->body());
-        if (!mslot) continue;
+    old_world().for_each<Lam>(true, [this](Lam* fun) {
+        auto nest = Nest(fun, Nest::Place::Early);
+        for (auto node : nest.pre_order()) {
+            auto lam = node->mut()->isa<Lam>();
+            if (node->is_root() || !lam || !lam->is_set()) continue;
+            auto mslot = Axm::isa<mem::mslot>(lam->body());
+            if (!mslot) continue;
 
-        auto fun = node;
-        while (fun->level() > 1)
-            fun = fun->inest();
-        auto f = fun->mut()->isa<Lam>();
-        if (!f) continue;
-
-        auto [pointee, addr_space] = mslot->decurry()->args<2>();
-        auto [msize, _]            = mslot->args<2>();
-        auto size                  = msize->proj(2, 1);
-        if (!mem_var(f, addr_space)) continue;
-        if (std::ranges::any_of(std::array{pointee, addr_space, size},
-                                [&](const Def* def) { return nest.inest(def)->level() > 1; }))
-            continue;
-
-        fun2slots_[f].emplace_back(mslot);
-    }
+            auto [pointee, addr_space] = mslot->decurry()->args<2>();
+            auto [msize, _]            = mslot->args<2>();
+            auto size                  = msize->proj(2, 1);
+            auto is_local              = [&](const Def* def) { return nest.inest(def) != nest.root(); };
+            if (mem_var(fun, addr_space) && std::ranges::none_of(std::array{pointee, addr_space, size}, is_local))
+                fun2slots_[fun].emplace_back(mslot);
+        }
+    });
 
     log().d("hoist_slots: {} functions", fun2slots_.size());
     return false;

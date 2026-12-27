@@ -394,7 +394,7 @@ void Nest::Node::dot(fe::Tab& tab, std::ostream& os, DotConfig cfg) const {
             child->dot(tab, os, cfg);
     }
     for (auto dep : sibl_deps()) {
-        auto cyclic = !is_root() && scc().contains(dep);
+        auto cyclic = is_root() || scc().contains(dep);
         std::println(os, "{}_{} -> _{} [style=dashed,constraint=false,color=\"{}\"];", tab, gid(), dep->gid(),
                      style.line(cyclic ? dot::Red : dot::Blue));
     }

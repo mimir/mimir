@@ -1,0 +1,59 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_threads_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let Go = Cn [mem.M 0];
+let K  = Cn [mem.M 0, I32];
+/// A ring of ready threads: head, tail, sum, and the threads.
+let Q  = [I32, I32, I32, «8; Go»];
+
+con enqueue (m: mem.M 0, q: mem.Ptr0 Q, k: Go, return: Go) =
+    let (m, t) = mem.load m (mem.lea (q, 1_4));
+    let m      = mem.store m (mem.lea (q, 1_4), t + 1I32);
+    let m      = mem.store m (mem.lea (mem.lea (q, 3_4), core.conv.u 0 8 t), k);
+    return m;
+
+/// Runs the next thread and never comes back.
+con dispatch (m: mem.M 0, q: mem.Ptr0 Q) =
+    let (m, h) = mem.load m (mem.lea (q, 0_4));
+    let m      = mem.store m (mem.lea (q, 0_4), h + 1I32);
+    let (m, k) = mem.load m (mem.lea (mem.lea (q, 3_4), core.conv.u 0 8 h));
+    k m;
+
+con pause (m: mem.M 0, q: mem.Ptr0 Q, return: Go) =
+    enqueue (m, q, return, cn (m: mem.M 0) = dispatch (m, q));
+
+/// Adds `id` to the sum `n` times and lets the others run in between.
+con thread (m: mem.M 0, q: mem.Ptr0 Q, id n: I32, return: Go) =
+    con head (m: mem.M 0, i: I32) =
+        con body (m: mem.M 0) =
+            let (m, s) = mem.load m (mem.lea (q, 2_4));
+            let m      = mem.store m (mem.lea (q, 2_4), s * 3I32 + id);
+            pause (m, q, cn (m: mem.M 0) = head (m, i + 1I32));
+        (return, body)#(core.icmp.ul (i, n)) m;
+    head (m, 0I32);
+
+/// Runs three threads and waits for all of them.
+extern con run (m: mem.M 0, n: I32, return: K) =
+    let (m, q) = mem.alloc (Q, 0) m;
+    let (m, left) = mem.alloc (I32, 0) m;
+    let m = mem.store m (mem.lea (q, 0_4), 0I32);
+    let m = mem.store m (mem.lea (q, 1_4), 0I32);
+    let m = mem.store m (mem.lea (q, 2_4), 0I32);
+    let m = mem.store m (left, 3I32);
+    con done (m: mem.M 0) =
+        let (m, l) = mem.load m left;
+        let m      = mem.store m (left, l - 1I32);
+        con last (m: mem.M 0) =
+            let (m, s) = mem.load m (mem.lea (q, 2_4));
+            return (m, s);
+        con next (m: mem.M 0) = dispatch (m, q);
+        (next, last)#(l == 1I32) m;
+    enqueue (m, q, cn (m: mem.M 0) = thread (m, q, 1I32, n, done), cn (m: mem.M 0) =
+        enqueue (m, q, cn (m: mem.M 0) = thread (m, q, 2I32, n + 1I32, done), cn (m: mem.M 0) =
+            thread (m, q, 3I32, n, done)));

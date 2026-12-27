@@ -84,10 +84,12 @@ extern lam vec (n: Nat): * =
     Vec;
 
 // CHECK:      anx nom Kelvin = I32;
+// CHECK-EMPTY:
 // CHECK-NEXT: mutual
 // CHECK-NEXT:     anx nom Root = [Nat, Roots];
 // CHECK-NEXT:     anx nom Roots = Root;
 // CHECK-NEXT: end
+// CHECK-EMPTY:
 // CHECK-NEXT: mutual
 // CHECK-NEXT:     anx nom Red = | {{.*}}: Black;
 // CHECK-NEXT:     anx nom Black = | {{.*}}: Red;

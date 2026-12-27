@@ -34,6 +34,12 @@ public:
     /// The Conv of each of the known() functions emitted so far, without its Conv::clobbers.
     LamMap<Conv>& convs() { return convs_; }
 
+    /// The label of the constant record of the closed continuation @p k, see `mach.cont`.
+    std::string record(Lam* k) {
+        if (std::ranges::find(records_, k) == records_.end()) records_.emplace_back(k);
+        return std::format("{}cont_{}", Target::local_prefix(), k->unique_name());
+    }
+
     /// The label of the constant of the 64-bit @p words, lowest first, in the `.rodata` pool, aligned to its size.
     std::string pool(fe::View<u64> words) {
         auto i = pool_.emplace(fe::Vector<u64>(words.begin(), words.end()), pool_.size()).first->second;
@@ -61,6 +67,13 @@ private:
     }
 
     void finish(std::ostream& os) {
+        if (!records_.empty()) {
+            // The dynamic linker relocates the addresses.
+            std::println(os, "\t{}", Target::is_elf() ? ".section .data.rel.ro,\"aw\"" : ".section __DATA,__const");
+            std::println(os, "\t.p2align 3");
+            for (auto k : records_)
+                std::println(os, "{}:\n\t.quad {}", record(k), symbol(k));
+        }
         if (pool_.empty()) return;
         auto constants = fe::Vector<const fe::Vector<u64>*>(pool_.size());
         for (const auto& [words, i] : pool_)
@@ -79,6 +92,7 @@ private:
 
     std::ostream* os_ = nullptr;
     LamMap<Conv> convs_;
+    fe::Vector<Lam*> records_;
     std::map<fe::Vector<u64>, size_t> pool_;
 };
 

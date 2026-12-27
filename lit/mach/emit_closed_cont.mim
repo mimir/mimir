@@ -1,0 +1,48 @@
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_closed_cont_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 1 %}
+// RUN: %if native %{ %t.native 1 ; test $? -eq 2 %}
+// RUN: %if native %{ %t.native 1 2 ; test $? -eq 4 %}
+// RUN: %if native %{ %t.native 1 2 3 ; test $? -eq 5 %}
+// RUN: %if native %{ %t.native 1 2 3 4 ; test $? -eq 90 %}
+// RUN: %if native %{ %t.native 1 2 3 4 5 ; test $? -eq 40 %}
+// RUN: %if native %{ %t.native 1 2 3 4 5 6 ; test $? -eq 2 %}
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang %t.ll %S/emit_closed_cont_aux.c -o %t.ll.exe -Wno-override-module
+// RUN: %t.ll.exe 1 2 3 4 ; test $? -eq 90
+// RUN: %t.ll.exe 1 2 3 4 5 ; test $? -eq 40
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+extern con exit [mem.M 0, I32];
+extern con quit [mem.M 0];
+extern con step [mem.M 0, I32, Cn [mem.M 0, I32]];
+
+/// The external `count` is the return continuation of its own call.
+extern con count (m: mem.M 0, x: I32) =
+    con done (m: mem.M 0) = exit (m, 40I32);
+    con next (m: mem.M 0) = step (m, x, count);
+    (next, done)#(x > 100I32) m;
+
+/// A branch target or return continuation without free variables is a block of `main` like any other, together with the blocks nested in it.
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
+    con one    (m: mem.M 0) = return (m, argc);
+    con two    (m: mem.M 0) = exit (m, 2I32);
+    con cont   (m: mem.M 0) = step (m, argc, exit);
+    con nested (m: mem.M 0) =
+        step (m, 11I32, cn (m: mem.M 0, n: I32) =
+            con loop (m: mem.M 0, i acc: I32) =
+                con body (m: mem.M 0) = step (m, i, cn (m: mem.M 0, j: I32) = loop (m, i - 1I32, acc + j));
+                con done (m: mem.M 0) = exit (m, acc);
+                (body, done)#(i == 0I32) m;
+            loop (m, n, 0I32));
+    con self (m: mem.M 0) = count (m, 90I32);
+    con gt5 (m: mem.M 0) = (two, self)#(argc == 6I32) m;
+    con gt4 (m: mem.M 0) = (gt5, nested)#(argc == 5I32) m;
+    con gt3 (m: mem.M 0) = (gt4, quit)#(argc == 4I32) m;
+    con gt2 (m: mem.M 0) = (gt3, cont)#(argc == 3I32) m;
+    con gt1 (m: mem.M 0) = (gt2, two)#(argc == 2I32) m;
+    (gt1, one)#(argc == 1I32) m;
