@@ -24,7 +24,7 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
     auto m0 = mem::mem_var(new_lam);
     assert(m0);
     assert(new_lam->ret_var() && "new_lam must have a return continuation");
-    auto ret_dom = core::strip_mem_ty(Pi::isa_cn(new_lam->ret_var()->type())->dom());
+    auto ret_dom = payload_type(Pi::isa_cn(new_lam->ret_var()->type())->dom());
 
     bool skip_ret_pointer = ret_dom == new_world().sigma();
 
@@ -87,7 +87,7 @@ const Def* AbsClosSjLj::rewrite_hoist_capretcon(size_t i, const Def* old_op, con
     assert(cn && "return continuations in hoistup env param should have type Cn");
 
     auto old_rettype = cn->dom();
-    auto new_rettype = core::strip_mem_ty(rewrite(old_rettype));
+    auto new_rettype = payload_type(rewrite(old_rettype));
 
     if (new_rettype == w.sigma()) return w.annex<JmpBufPtr>();
 
@@ -154,7 +154,7 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
         auto old_type        = old_retcon->type()->as<Pi>();
         auto new_type        = rewrite(old_type)->as<Pi>();
         auto retcon_wrapper  = w.mut_lam(new_type);
-        if (core::strip_mem_ty(new_type->dom()) == w.sigma()) { // no payload
+        if (payload_type(new_type->dom()) == w.sigma()) { // no payload
             auto m = core::mem_var(retcon_wrapper);
             retcon_wrapper->set(true, w.call<longjmp>(Defs{m, v, w.lit_i32(1)}));
         } else { // the return continuation carries a payload

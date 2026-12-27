@@ -59,8 +59,13 @@ private:
         for (auto root : old_world().externals().muts())
             analyze_visit(root, done);
         if (!found_captured_ret_) return;
-        log().d("found allocsites {}", allocsites_);
         RWPhase::start();
+    }
+
+    /// drop the first mem::M from dom
+    const Def* payload_type(const Def* dom) {
+        auto n = dom->num_projs();
+        return new_world().sigma(DefVec{n - 1, [&](auto i) { return dom->proj(n, i + 1); }});
     }
 
     const Def* rewrite_body2setjmp(Lam*);
