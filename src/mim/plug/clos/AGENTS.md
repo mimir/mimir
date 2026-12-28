@@ -51,7 +51,7 @@ optimize → … → cps.conv → affine.lower_for
 - `optimize` runs before clos and inlines a lam that is used once, so a closure passed to a known helper often never reaches `hoist_up`.
 - `compile.ret_wrap` must run after the last `compile.eta_conv` before clos, which η-reduces its wrappers back.
 - `mem.add_mem` must run before `hoist_up`, as every lam needs a memory as its first parameter.
-- The three conversion phases run back to back, since later ones rely on the exact annotation shapes of earlier ones.
+- The three conversion phases run back to back, since `clos.anno` only comes from `hoist_up`, and later phases rely on its exact shape: every `absclos` wraps a procedure applied to its environment (or a self-recursive repack), and every `captured_ret` is a top-level slot of such an environment.
 - Optimizations on the closure representation belong between `absclos_elim` and `lowering`, where environments are still values.
 
 ## Assumptions
@@ -61,18 +61,16 @@ The numbers are those of `clos.mim`, and code and tests cite them.
 | # | Assumption | Established by | If violated |
 |---|---|---|---|
 | 1 | The program is in CPS; a returning function takes its return continuation last | `cps.conv` | `absclos_elim` blames a lam that is no `Cn` (`restrict_not_cps.mim`) |
-| 2 | All lams are mutable | `hoist_up` blames | `absclos_elim` has no check of its own |
-| 3 | No lam is both a return continuation and first class | `compile.eta_conv` | `hoist_up` blames ("either Fst OR Ret") |
-| 4 | Return continuations are only called; other uses go through a wrapper | `compile.ret_wrap` | a raw `Cn` in a closure position is ill-typed |
-| 5 | Every lam has a `mem.M` as its first parameter | `mem.add_mem` | `hoist_up` blames a captured memory without one; later phases assert or blame |
-| 6 | A captured return continuation is used at most once and only while its binder's frame is live | not checked | see [Captured return continuations](#captured-return-continuations) |
-| 7 | No polymorphic closures: environments live in `*` | `hoist_up` blames a captured type | `restrict_captured_type.mim`, `restrict_type_argument.mim`, `restrict_poly_type_only.mim`; `bug/dep_poly.mim` wants more |
-| 8 | Externals are not used as first-class values | `compile.eta_conv` wraps them, except for a C function whose only use is as a value | `HoistUp::finalize` crashes on such a C function |
-| 9 | `clos.anno` only comes from `hoist_up` | phase order | `absclos_elim` blames a leftover `captured_ret` unless a native backend is loaded |
-| 10 | No function returns a block, i.e. a `Cn` that never returns, such as `Cn [mem.M 0]` | not checked, as a callback without a result has the same type | the function counts as one that never returns, so its `return` becomes a closure |
+| 2 | No lam is both a return continuation and first class | `compile.eta_conv` | `hoist_up` blames ("either Fst OR Ret") |
+| 3 | Return continuations are only called; other uses go through a wrapper | `compile.ret_wrap` | a raw `Cn` in a closure position is ill-typed |
+| 4 | Every lam has a `mem.M` as its first parameter | `mem.add_mem` | `hoist_up` blames a captured memory without one; later phases assert or blame |
+| 5 | A captured return continuation is used at most once and only while its binder's frame is live | not checked | see [Captured return continuations](#captured-return-continuations) |
+| 6 | No polymorphic closures: environments live in `*` | `hoist_up` blames a captured type | `restrict_captured_type.mim`, `restrict_type_argument.mim`, `restrict_poly_type_only.mim`; `bug/dep_poly.mim` wants more |
+| 7 | Externals are not used as first-class values | `compile.eta_conv` wraps them, except for a C function whose only use is as a value | `HoistUp::finalize` crashes on such a C function |
+| 8 | No function returns a block, i.e. a `Cn` that never returns, such as `Cn [mem.M 0]` | not checked, as a callback without a result has the same type | the function counts as one that never returns, so its `return` becomes a closure |
 
-- On 3 and 4: `ret_wrap` makes one wrapper per return continuation, so a function that both passes its `return` to a call and uses it as a value violates 3 and is rejected.
-- On 8: the signature of an external is converted like any other, so a `Cn` parameter other than the return continuation becomes a closure in its ABI; `shape.mim` and `call.mim` check such signatures.
+- On 2 and 3: `ret_wrap` makes one wrapper per return continuation, so a function that both passes its `return` to a call and uses it as a value violates 2 and is rejected.
+- On 7: the signature of an external is converted like any other, so a `Cn` parameter other than the return continuation becomes a closure in its ABI; `shape.mim` and `call.mim` check such signatures.
 
 ## What each phase does
 
@@ -142,7 +140,7 @@ procedure      loads the environment at its entry
 
 ## Captured return continuations
 
-Assumption 6 is not checked, and what happens depends on the backend.
+Assumption 5 is not checked, and what happens depends on the backend.
 
 - `ll`: an escape continuation, one-shot and downward only.
   A later use is a `longjmp` into a dead frame, which may even seem to work.
@@ -170,7 +168,7 @@ Assumption 6 is not checked, and what happens depends on the backend.
 
 | Message or symptom | Look at |
 |---|---|
-| "should have made sure that every lam is either Fst OR Ret" | assumption 3: `return` both passed on and used as a value |
+| "should have made sure that every lam is either Fst OR Ret" | assumption 2: `return` both passed on and used as a value |
 | "only the `clos.anno.absclos` annotation should have survived" | `captured_ret` reached `absclos_elim` without a native backend, i.e. sjlj was skipped |
 | "does not accept the passed environment" | value and type of the environment disagree: `rewrite_env_type`, `conv_dom` |
 | "does not match the argument type … of closure type" | the domain was converted in two different ways |

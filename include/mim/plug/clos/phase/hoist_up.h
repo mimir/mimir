@@ -111,11 +111,6 @@ private:
         return RWPhase::lookup(old_def);
     }
 
-    const Def* rewrite_imm_Lam(const Lam* lam) final {
-        lam->blame("this should not be reachable").bail();
-        return RWPhase::rewrite_imm_Lam(lam);
-    }
-
 private:
     struct Stub {
         const Lam* lam;

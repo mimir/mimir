@@ -1,9 +1,9 @@
 // RUN: (! %mim -p opt %s -o - 2>&1) | %FileCheck %s
 // XFAIL: !roundtrip
 
-// A closure that captures its creator's return continuation is returned through that very continuation, so it outlives the frame it would jump to (assumption 6).
+// A closure that captures its creator's return continuation is returned through that very continuation, so it outlives the frame it would jump to (assumption 5).
 // This escape is visible at compile time, so clos should reject it with a diagnostic.
-// TODO(clos): assumption 6 is not checked; `mim` accepts this and `esc` would `longjmp` into the dead frame of `leak`.
+// TODO(clos): assumption 5 is not checked; `mim` accepts this and `esc` would `longjmp` into the dead frame of `leak`.
 
 plugin core;
 plugin mem;

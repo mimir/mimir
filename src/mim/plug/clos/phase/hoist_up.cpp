@@ -65,7 +65,7 @@ const Def* HoistUp::hoist(const Lam* lam) {
     auto environment = DefVec{fvs.size(), [&](auto i) { return rewrite(fvs[i]); }};
 
     if (auto env_t = w.tuple(environment)->type(); env_t->type() != w.type())
-        lam->blame("`{}` captures a type, which closures must not (assumption 7 in clos.mim)", lam).bail();
+        lam->blame("`{}` captures a type, which closures must not (assumption 6 in clos.mim)", lam).bail();
 
     log().d("hoist {}, free vars {} vs {}", lam, fvs, lam->free_vars());
 

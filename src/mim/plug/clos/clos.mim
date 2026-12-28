@@ -45,72 +45,63 @@
 /// | #  | Assumption                                                 | Established by       | `hoist_up` | `absclos_to_sjlj` | `absclos_elim` |
 /// |----|------------------------------------------------------------|----------------------|:----------:|:-----------------:|:--------------:|
 /// | 1  | The program is in CPS                                      | `cps.conv`           | ✓          | ✓                 | ✓              |
-/// | 2  | All lams are mutable                                       | `hoist_up` checks    | ✓          |                   | ✓              |
-/// | 3  | No lam is both a return continuation and first class       | `compile.eta_conv`   | ✓          |                   |                |
-/// | 4  | Return continuations are only called                       | `compile.ret_wrap`   | ✓          |                   | ✓              |
-/// | 5  | Every continuation threads memory                          | `mem.add_mem`        | ✓          | ✓                 |                |
-/// | 6  | Captured return continuations do not outlive their frame   | not checked          |            | ✓                 |                |
-/// | 7  | No polymorphic closures (everything lives in `*`)          | `hoist_up` checks    | ✓          | ✓                 | ✓              |
-/// | 8  | Externals are not used as first-class values               | `compile.eta_conv`   | ✓          |                   |                |
-/// | 9  | The `clos` annotations come only from `clos.hoist_up`      | phase order          |            | ✓                 | ✓              |
-/// | 10 | No function returns a block                                | not checked          | ✓          |                   | ✓              |
+/// | 2  | No lam is both a return continuation and first class       | `compile.eta_conv`   | ✓          |                   |                |
+/// | 3  | Return continuations are only called                       | `compile.ret_wrap`   | ✓          |                   | ✓              |
+/// | 4  | Every continuation threads memory                          | `mem.add_mem`        | ✓          | ✓                 |                |
+/// | 5  | Captured return continuations do not outlive their frame   | not checked          |            | ✓                 |                |
+/// | 6  | No polymorphic closures (everything lives in `*`)          | `hoist_up` checks    | ✓          | ✓                 | ✓              |
+/// | 7  | Externals are not used as first-class values               | `compile.eta_conv`   | ✓          |                   |                |
+/// | 8  | No function returns a block                                | not checked          | ✓          |                   | ✓              |
 ///
 /// 1. **The program is in CPS.**
 ///    Every function is a continuation (`Cn`), and a returning function takes its return continuation as its last parameter.
 ///    - `hoist_up` classifies a lam as a return continuation by its position: the last argument of a call to a returning callee.
 ///    - `absclos_to_sjlj` places the `setjmp` in the binder of a captured return continuation, i.e. the lam whose last parameter it is.
 ///    - `absclos_elim` rejects every reachable lam that is not a `Cn` and keeps the last parameter of a returning `Cn` as a raw `Cn`.
-/// 2. **All lams are mutable.**
-///    - `hoist_up` rejects immutable lams.
-///    - `absclos_elim` only converts mutable lams properly and relies on that check.
-/// 3. **No lam is both a return continuation and a first-class value.**
+/// 2. **No lam is both a return continuation and a first-class value.**
 ///    `compile.eta_conv` η-expands every lam used in more than one non-callee position, or both as a callee and as a value, so each such use gets its own wrapper.
 ///    - `hoist_up` closes first-class lams and leaves return continuations second class, so it cannot handle a lam that is both and rejects it.
-/// 4. **Return continuations are only called.**
+/// 3. **Return continuations are only called.**
 ///    Every other use (passed on, stored, captured) goes through a wrapper lam introduced by `compile.ret_wrap`.
 ///    - `hoist_up` only classifies lams, so a return continuation used as a value without a wrapper would never be closed.
 ///    - `absclos_elim` turns every `Cn` outside a return position into a closure type, so a raw return continuation in such a position is ill-typed.
 ///
 ///    `compile.ret_wrap` creates a single wrapper per return continuation.
-///    If the same return continuation is both passed as a return continuation and used as a value, that wrapper violates assumption 3 and `hoist_up` rejects it.
-/// 5. **Every continuation threads memory.**
+///    If the same return continuation is both passed as a return continuation and used as a value, that wrapper violates assumption 2 and `hoist_up` rejects it.
+/// 4. **Every continuation threads memory.**
 ///    The payload of a captured return continuation is its domain without the `mem.M`.
 ///    - `hoist_up` never captures a `mem.M`: inside a procedure, a captured memory becomes the procedure's own memory, so it rejects a closure without one.
 ///    - `absclos_to_sjlj` needs the memory of the binder of a captured return continuation to allocate the `jmp_buf` and the payload slot and to call `setjmp`.
 ///    - `absclos_to_sjlj` needs the memory passed to the return continuation inside a procedure to `store` the payload and `longjmp`.
-/// 6. **A captured return continuation is only invoked while its binder's frame is live, and at most once.**
+/// 5. **A captured return continuation is only invoked while its binder's frame is live, and at most once.**
 ///    - `absclos_to_sjlj` implements a captured return continuation as an escape continuation (like C's `longjmp` or Scheme's `call/ec`).
 ///    - The native backends need this only if the binder is an external or a closure itself.
 ///      Otherwise, they know all callers of the binder and put what a return continuation needs on the heap if it may outlive its frame.
 ///
 ///    @warning This is not checked.
 ///    A closure that captures a return continuation and is called after the binder has returned (because it was returned, stored, or the frame was left by a tail call) jumps into a dead frame.
-/// 7. **No polymorphic closures.**
+/// 6. **No polymorphic closures.**
 ///    Closure types and environments must live in `*`, so a closure must neither take a type argument nor capture a type.
 ///    The conversion is meant to run late in the pipeline, after polymorphism has been eliminated.
 ///    - `hoist_up` wraps closures in `clos.anno`, which is declared over `{T: *}`, and rejects a closure that captures a type.
 ///    - `absclos_to_sjlj` allocates the payload slot with `mem.alloc`, which takes a type in `*`.
 ///    - `absclos_elim` hides environments behind `clos.Env : *` with `clos.unsafe_cast`, which is declared over `*`.
-/// 8. **Externals are not used as first-class values.**
+/// 7. **Externals are not used as first-class values.**
 ///    `compile.eta_conv` wraps an external that is used as a value, also one that the program wrapped itself.
 ///    - `hoist_up` never hoists an external, so an external used as a value would not be closed.
 ///
 ///    @warning A C function (an `extern` without a body) gets no wrapper if a single use as a value is all there is, which crashes `hoist_up`.
 ///
 ///    The signature of an external is converted like any other: a `Cn` parameter other than the return continuation becomes a closure type, which changes the external's ABI.
-/// 9. **The `clos` annotations come only from `clos.hoist_up`, and the three phases run consecutively.**
-///    - `absclos_to_sjlj` expects every `clos.anno.absclos` to wrap a procedure applied to its environment and every `clos.anno.captured_ret` to be a top-level slot of such an environment.
-///      `hoist_up` guarantees the latter by splitting a captured variable of a returning lam into its components.
-///    - `absclos_elim` rejects `clos.anno.captured_ret` unless `x86` or `arm` is loaded, so `absclos_to_sjlj` must have run before it for `ll`.
-/// 10. **No function returns a block.**
-///     A return continuation must not receive a `Cn` that never returns as its last argument, as in `return: Cn [mem.M 0, Cn [mem.M 0]]`.
-///     This is also the type of a function without a result, so mim::Pi::isa_returning takes `return` for an ordinary parameter and the function for one that never returns.
-///     - `hoist_up` does not classify the last argument of a call to such a function as a return continuation.
-///     - `absclos_elim` turns the `return` of such a function into a closure.
+/// 8. **No function returns a block.**
+///    A return continuation must not receive a `Cn` that never returns as its last argument, as in `return: Cn [mem.M 0, Cn [mem.M 0]]`.
+///    This is also the type of a function without a result, so mim::Pi::isa_returning takes `return` for an ordinary parameter and the function for one that never returns.
+///    - `hoist_up` does not classify the last argument of a call to such a function as a return continuation.
+///    - `absclos_elim` turns the `return` of such a function into a closure.
 ///
-///     @warning This is not checked, because a callback without a result has the same type and is fine.
+///    @warning This is not checked, because a callback without a result has the same type and is fine.
 ///
-///     Return a function without a result instead: `return: Cn [mem.M 0, Cn [mem.M 0, Cn [mem.M 0]]]`.
+///    Return a function without a result instead: `return: Cn [mem.M 0, Cn [mem.M 0, Cn [mem.M 0]]]`.
 ///
 /// ## Dependencies
 ///

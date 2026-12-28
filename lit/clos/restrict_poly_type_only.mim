@@ -1,6 +1,6 @@
 // RUN: (! %mim -p opt %s -o - 2>&1) | %FileCheck %s
 
-// A first-class closure captures no value, but its type mentions the type parameter `T` (assumption 7); clos has to reject it with a diagnostic.
+// A first-class closure captures no value, but its type mentions the type parameter `T` (assumption 6); clos has to reject it with a diagnostic.
 
 plugin core;
 plugin mem;
