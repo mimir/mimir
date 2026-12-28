@@ -38,7 +38,7 @@
 <div class="card"><a href="mimir.html#mimir_scopeless"><b>🪾 SSA without dominance</b><span>Free-variable nesting replaces the CFG and the dominator tree, even for higher-order code (PLDI'26).</span></a></div>
 <div class="card"><a href="plugins.html"><b>🧩 Plugins</b><span>New types, operations, normalizers, and phases come from one <code>.mim</code> file and a C++ library.</span></a></div>
 <div class="card"><a href="backend.html"><b>🔩 Backends in the IR</b><span>The x86 and ARM backends are plugins: every stage down to assembly is a phase on the same graph.</span></a></div>
-<div class="card"><a href="#index_pubs"><b>⚡ Fast</b><span>Through LLVM, 0.73× the CPU run time of an upstream MLIR pipeline on 33 KernelBench models, at less than half its compile time (CGO'27).</span></a></div>
+<div class="card"><a href="https://doi.org/10.5281/zenodo.24303581"><b>⚡ Fast</b><span>Through LLVM, 0.73× the CPU run time of an upstream MLIR pipeline on 33 KernelBench models, at less than half its compile time (CGO'27 artifact).</span></a></div>
 </div>
 \endhtmlonly
 
@@ -61,7 +61,9 @@
 
 @note The table compares native IR-level support and representation, not what can be emulated via custom IR extensions, closure conversion, lowering, or external analyses.
 
-## ✨ What Happened to `sq`?
+All of this takes little code: the core IR, including type checking, normalization, and partial evaluation, is about 6,000 lines of C++.
+
+## ✨ The Example Explained
 
 In the example at the top of this page, `sq` squares an `x` of **any** type `T`, given a multiplication on `T`.
 Yet neither the graph nor the assembly mentions `sq`:

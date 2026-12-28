@@ -321,6 +321,33 @@ The same variable node `n` feeds both the array **type** `«n; Nat»` and the ar
 Types are not an earlier, separate phase that has been erased before the IR begins; they are ordinary nodes, hash-consed, normalized, and partially evaluated alongside everything else.
 This is the foundation the [`tensor`](@ref tensor) plugin builds on: array shapes live in the types and are checked — and optimized — by the very same normalization you have already seen.
 
+## Type Checker Guarantees {#mimir_guarantees}
+
+MimIR checks types while it builds the graph: an ill-typed application, tuple, or function body is an error right where it is constructed.
+This also holds for the program that a phase rebuilds; only the intermediate rounds of an [`Analysis`](@ref mim::Analysis) may be ill-typed, and their result is checked again by the final rewrite (see @ref phases_invariants).
+
+**Types are compared up to normalization and α-equivalence, not up to provable equality.**
+So `«n + 0; Nat»` and `«n; Nat»` are the same type, whereas `«n * (m + 1); Nat»` and `«n * m + n; Nat»` are not, although both arities always agree.
+
+**MimIR is a compiler IR and not a proof assistant.**
+Functions may be recursive, and `⊥:T` inhabits every type `T`.
+Hence, a term of some type is no proof of the proposition that this type may stand for.
+
+**Partial evaluation is bounded.**
+A [filter](@ref mim::Lam::filter) that keeps unfolding a recursive function does not hang the compiler but runs out of fuel, which is an error; `--pe-fuel` sets the maximum nesting depth.
+This limits the depth and not the total amount of work.
+
+**The following is trusted**, so a mistake there can go unnoticed:
+
+- the C++ core of MimIR itself;
+- the type of each [axiom](@ref mimir_plugins) and what a backend makes of it;
+- [normalizers](@ref mimir_plugins): MimIR uses the result as is and checks neither its meaning nor its type;
+- phases: the result must be well-typed but not equivalent to the original program;
+- [rules](@ref rules): nothing checks that the right-hand side means the same as the left-hand side.
+
+**Some operations are unchecked by design.**
+For example, `core.bitcast` reinterprets a pointer as one to any other type, so well-typed programs may still violate memory safety.
+
 <div class="section_buttons">
 
 | Previous           |                      Next |

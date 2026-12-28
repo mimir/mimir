@@ -83,7 +83,7 @@ The [`demo`](https://mimir.github.io/demo.html) plugin is the minimal template; 
 
 Read [Contributing & Debugging](https://mimir.github.io/coding.html) and the [Developer Guide](https://mimir.github.io/dev.html) first.
 Formatting is `clang-format`, include style is checked by `scripts/check_includes.py`, and `pre-commit` runs both.
-Coding agents start at [`AGENTS.md`](AGENTS.md).
+The design rationale - invariants, measurements, and rejected alternatives - lives in [`AGENTS.md`](AGENTS.md) and its siblings in the subdirectories; they are written for coding agents but just as useful for humans.
 
 ## 📖 Publications
 

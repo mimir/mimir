@@ -87,11 +87,11 @@ endfunction()
 ## `SOURCES` lists the source files that are compiled into the loadable plugin.
 ## `PRIVATE` lists additional private link dependencies.
 ##
-## `GROUP` files the plugin under one of `basics`, `domains`, `lowering`, `backends`, `examples`, or `extra` (the default) in the documentation's plugin menu and overview.
+## `GROUP` files the plugin under one of `basics`, `domains`, `lowering`, `backends`, `bootstrap` (the default with `BOOTSTRAP`), `examples`, or `extra` (the default otherwise) in the documentation's plugin menu and overview.
 ## The overview summarizes each plugin with the first line of prose below the title of its `.mim` documentation.
 ##
 ## `BOOTSTRAP` marks a plugin that only the build loads, such as the instruction-selection rules of a native backend.
-## It is built and documented, but not installed and not linked into a `MIM_STATIC_PLUGINS` binary; the documentation marks it as build-only.
+## It is built and documented, but not installed and not linked into a `MIM_STATIC_PLUGINS` binary; the documentation lists it under *Bootstrapping*.
 ##
 ## Unless `BOOTSTRAP`, the plugin module, its `.mim` file, and the generated `autogen.h` are installed.
 ## The export name `mim-targets` must be exported accordingly; see CMake's
@@ -120,9 +120,13 @@ function(add_mim_plugin)
     )
 
     if(NOT PARSED_GROUP)
-        set(PARSED_GROUP extra)
+        if(PARSED_BOOTSTRAP)
+            set(PARSED_GROUP bootstrap)
+        else()
+            set(PARSED_GROUP extra)
+        endif()
     endif()
-    set(MIM_PLUGIN_GROUPS basics domains lowering backends examples extra)
+    set(MIM_PLUGIN_GROUPS basics domains lowering backends bootstrap examples extra)
     if(NOT PARSED_GROUP IN_LIST MIM_PLUGIN_GROUPS)
         message(FATAL_ERROR "Mim plugin '${PLUGIN}' has unknown GROUP '${PARSED_GROUP}'; use one of: ${MIM_PLUGIN_GROUPS}")
     endif()

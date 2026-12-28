@@ -6,6 +6,19 @@ MimIR has two native backends besides the LLVM-emitting [`ll`](@ref ll): [`x86`]
 Both translate a MimIR program directly into GNU assembler text, which `clang` or `as` assembles.
 This page explains how they work; the living design notes and status of each backend are `src/mim/plug/x86/AGENTS.md` and `src/mim/plug/arm/AGENTS.md`.
 
+## Motivation {#backend_motivation}
+
+[`ll`](@ref ll) reaches every target that LLVM supports; the native backends exist for three other reasons:
+
+- **One IR all the way down.**
+  The native backends show that a single IR can take a program from a high-level DSL down to assembly.
+- **Higher-order code.**
+  LLVM is built around C-like functions, calls, and stack frames, so a language that works differently has to encode its continuations and calling conventions in these terms.
+  In MimIR, a return point is a continuation like any other, and the backend decides how to pass its arguments.
+  This part is young: the design aims at closures and continuations, but we have not measured yet how much they gain.
+- **Vector code.**
+  Masks, gathers, and scatters are typed operations down to instruction selection, so if a vectorized program ends up as poor assembly, we can fix the rule or phase at fault.
+
 ## Design in a Nutshell {#backend_design}
 
 - **Everything stays in MimIR.**

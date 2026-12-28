@@ -116,6 +116,7 @@ set(PLUGIN_GROUP_TITLES
     domains=Domains
     "lowering=Pipeline and Lowering"
     backends=Backends
+    bootstrap=Bootstrapping
     examples=Examples
     extra=Other
 )
@@ -133,14 +134,8 @@ foreach(entry IN LISTS PLUGIN_GROUP_TITLES)
         if(NOT MIM_PLUGIN_GROUP_${PLUGIN} STREQUAL group)
             continue()
         endif()
-        set(bootstrap 0)
-        set(mark "")
-        if(PLUGIN IN_LIST MIM_BOOTSTRAP_PLUGIN_LIST)
-            set(bootstrap 1)
-            set(mark " 🔨")
-        endif()
-        string(APPEND tabs "<tab type=\"user\" url=\"@ref ${PLUGIN}\" title=\"${PLUGIN}${mark}\"/>")
-        list(APPEND PLUGIN_OVERVIEW_ARGS "${PLUGIN}:${group}:${bootstrap}:${MIM_PLUGIN_MIM_${PLUGIN}}")
+        string(APPEND tabs "<tab type=\"user\" url=\"@ref ${PLUGIN}\" title=\"${PLUGIN}\"/>")
+        list(APPEND PLUGIN_OVERVIEW_ARGS "${PLUGIN}:${group}:${MIM_PLUGIN_MIM_${PLUGIN}}")
         list(APPEND PLUGIN_MIMS "${MIM_PLUGIN_MIM_${PLUGIN}}")
     endforeach()
     if(tabs)

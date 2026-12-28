@@ -168,7 +168,7 @@ The result for `demo.mim` is written to `docs/plug/demo.md` in the build tree:
 
 `docs/Doxyfile.in`'s `INPUT` includes that build-tree `docs/plug` directory, so Doxygen picks up every plugin's generated `.md` file directly as a documentation page, anchored at whatever `{#...}` id the plugin's leading doc comment declares (`{#demo}` here — the same anchor used by `@ref demo` elsewhere in the docs).
 \anchor plugin_groups
-`add_mim_plugin`'s `GROUP` files the plugin under *Basics*, *Domains*, *Pipeline and Lowering*, *Backends*, *Examples*, or (by default) *Other* in the sidebar and in the [Plugin Overview](@ref plugin_overview).
+`add_mim_plugin`'s `GROUP` files the plugin under *Basics*, *Domains*, *Pipeline and Lowering*, *Backends*, *Bootstrapping* (the default for [bootstrapping plugins](@ref bootstrap_plugins)), *Examples*, or (the default otherwise) *Other* in the sidebar and in the [Plugin Overview](@ref plugin_overview).
 The overview summarizes each plugin with the first line of prose below the title of its `.mim` documentation, so keep that line a one-sentence summary.
 Writing good `///` doc comments in a plugin's `.mim` file is therefore both the axiom documentation and the plugin's Doxygen page — there is no separate place to describe a plugin's annexes.
 
@@ -235,7 +235,7 @@ If you clone a plugin repository into `extra/`, MimIR picks it up automatically 
 - If it also contains `lit/*.mim` tests, they are picked up automatically by the main `lit` target as well.
 - If it also contains `test/*.cpp` unit tests, they are built as `mim-<plugin>-test` and picked up automatically by `ctest` and the `test-all` target as well.
 
-## Build-Only Plugins {#bootstrap_plugins}
+## Bootstrapping Plugins {#bootstrap_plugins}
 
 A plugin that only the build loads passes `BOOTSTRAP` to [`add_mim_plugin`](@ref add_mim_plugin_cmake):
 
@@ -248,7 +248,7 @@ add_mim_plugin(x86_isel
 )
 ```
 
-Such a plugin is built and documented like any other, but it is not installed and not linked into a `MIM_STATIC_PLUGINS` binary; the documentation marks it with 🔨.
+Such a plugin is built and documented like any other, but it is not installed and not linked into a `MIM_STATIC_PLUGINS` binary; the documentation lists it under *Bootstrapping*.
 The instruction-selection rules of the native backends, `x86_isel` and `arm_isel`, and `mach_isel`, on which both build, are build-only plugins: they generate the tables that `x86` and `arm` compile in, and the compiler itself never loads them.
 
 ## Extract an Existing In-Tree Plugin
