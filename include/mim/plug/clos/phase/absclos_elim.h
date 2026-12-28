@@ -1,6 +1,7 @@
 #pragma once
 
 #include <mim/def.h>
+#include <mim/driver.h>
 #include <mim/lam.h>
 #include <mim/phase.h>
 
@@ -94,13 +95,60 @@ inline const Def* closure_apply(const Def* clos, const Def* arg) {
     return w.app(proc, {clos, a});
 }
 
+inline const std::pair<const Def*, const Def*> isa_closure_packing(const Tuple* tuple) {
+    if (tuple->num_ops() != 2) return {};
+    auto [c, e] = tuple->projs<2>();
+    auto code   = Axm::isa<clos::unsafe_cast>(c);
+    auto env    = Axm::isa<clos::unsafe_cast>(e);
+    if (code && env && env->type() == tuple->world().annex<clos::Env>()) return {code->arg(), env->arg()};
+    return {};
+}
+
+inline std::pair<const Def*, const Def*> isa_closure_call(const App* app) {
+    if (app->num_args() != 2) return {};
+    auto [c, a] = app->args<2>();
+    if (isa_closure_type(c->type())) return {c, a};
+    return {};
+}
+
 class AbsClosElim : public RWPhase {
 public:
     AbsClosElim(World& world, flags_t annex)
         : RWPhase(world, annex) {}
 
 private:
+    const Def* rewrite_env_type(Lam*);
     Lam* rewrite_procedure(Lam*);
+
+    void analyze_visit(const Def* def, DefSet& done) {
+        if (auto i = done.insert(def); !i.second) return;
+
+        // a procedure's type cannot carry anno::captured_ret, so its environment slots are recorded here
+        if (auto ano = Axm::isa(anno::absclos, def))
+            if (auto clos = ano->arg()->isa<App>()) { // a self-recursive repack is no App
+                auto old_proc = clos->callee()->as_mut<Lam>();
+                auto old_env  = clos->arg();
+
+                if (old_env->num_projs() <= 1) {
+                    // for single element environment 0 means the entire environment, not the first projection
+                    if (Axm::isa(anno::captured_ret, old_env)) retslots_[old_proc].set(0);
+                } else {
+                    auto n = old_env->num_projs();
+                    for (size_t i = 0; i < n; i++)
+                        if (Axm::isa(anno::captured_ret, old_env->proj(n, i))) retslots_[old_proc].set(i);
+                }
+            }
+
+        for (auto d : def->deps())
+            analyze_visit(d, done);
+    }
+
+    bool analyze(void) override {
+        DefSet done{};
+        for (auto root : old_world().externals().muts())
+            analyze_visit(root, done);
+        return false;
+    }
 
     const Def* create_closure(Axm::IsA<anno, App> a) {
         auto clos_t = rewrite(a->type());
@@ -121,14 +169,16 @@ private:
         return closure_pack(new_proc, environment, clos_t);
     }
 
-    const Def* rewrite_imm_App(const App* app) {
+    const Def* rewrite_imm_App(const App* app) override {
         if (auto a = Axm::isa<anno>(app)) {
+            bool is_native = driver().is_loaded("x86") || driver().is_loaded("arm");
+            if (is_native && Axm::isa(anno::captured_ret, app)) return rewrite(app->arg());
             if (!Axm::isa(anno::absclos, app))
                 app->blame("only the `clos.anno.absclos` annotation should have survived").bail();
             return create_closure(a);
         }
 
-        auto new_arg    = rewrite(app->arg());
+        auto new_arg    = rewrite_arg(app);
         auto new_callee = rewrite_callee(app->callee());
 
         if (isa_closure_type(new_callee->type())) return closure_apply(new_callee, new_arg);
@@ -148,15 +198,26 @@ private:
         return w.extract(w.tuple(targets), rewrite(extract->index()));
     }
 
-    const Def* rewrite_target(const Def* target) {
-        auto new_target = rewrite_callee(target);
-        auto clos_t     = isa_closure_type(new_target->type());
-        if (!clos_t) return new_target;
+    const Def* rewrite_target(const Def* target) { return closure2block(rewrite_callee(target), target); }
+
+    // The return continuation of a returning callee stays a raw Cn, so a closure passed there is wrapped in a block.
+    const Def* rewrite_arg(const App* app) {
+        if (!Pi::isa_returning(app->callee_type())) return rewrite(app->arg());
+
+        auto n      = app->num_args();
+        auto args   = DefVec{n, [&](size_t i) { return rewrite(app->arg(n, i)); }};
+        args.back() = closure2block(args.back(), app->arg(n, n - 1));
+        return new_world().tuple(args);
+    }
+
+    const Def* closure2block(const Def* clos, const Def* old_def) {
+        auto clos_t = isa_closure_type(clos->type());
+        if (!clos_t) return clos;
 
         auto block = new_world().mut_con(Pi::isa_cn(clos_t->op(0))->dom(2, 1));
-        block->set(target->dbg_key());
+        block->set(old_def->dbg_key());
         block->debug_prefix("eta_");
-        return block->set(false, closure_apply(new_target, block->var()));
+        return block->set(false, closure_apply(clos, block->var()));
     }
 
     // Every Cn becomes a closure type, except the type of a lam and the return continuation in its domain.
@@ -210,14 +271,10 @@ private:
         return rewrite_stub(d, new_world().mut_lam(new_pi));
     }
 
-    const Def* rewrite_imm_Lam(const Lam* lam) final {
-        lam->blame("immutable Lam's should not exist").bail();
-        return nullptr;
-    }
-
 private:
     DefMap<Lam*> procedures_;
     Def2Def selfclos_;
+    LamMap<fe::Bitset> retslots_;
 };
 
 } // namespace mim::plug::clos

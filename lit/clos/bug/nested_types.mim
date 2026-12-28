@@ -5,7 +5,7 @@
 // XFAIL: !roundtrip
 
 // `inner`'s type mentions `k`, the argument of the enclosing closure `outer`, and its result mentions `n`, a parameter of the outermost function.
-// TODO(clos): `clos.lowering` lifts both `n` and `k` out of `Inner (n, k)` in the type of `f`, but only `n` out of `Inner (n, 8)` in the continuation passed to it, so the call of `f` fails with "argument is not assignable to callee's domain".
+// TODO(clos): `clos.lowering` lifts both `n` and `k` out of `Inner (n, k)` in the type of `f`, but only `n` out of `Inner (n, 8)` in the continuation passed to it, so `Lowering::coerce_leaf` rejects the call of `f`.
 
 plugin core;
 plugin mem;

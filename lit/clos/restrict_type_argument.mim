@@ -1,6 +1,6 @@
 // RUN: (! %mim -p opt %s -o - 2>&1) | %FileCheck %s
 
-// A first-class closure that takes a type argument breaks assumption 7; clos has to reject it with a diagnostic.
+// A first-class closure that takes a type argument breaks assumption 6; clos has to reject it with a diagnostic.
 
 plugin core;
 plugin mem;

@@ -2,7 +2,7 @@
 // XFAIL: !roundtrip
 
 // Free type variables: closures whose types and environments mention a captured `T: *`.
-// TODO(clos): clos rejects closures that capture a type ("captures a type, which closures must not", assumption 7 in clos.mim),
+// TODO(clos): clos rejects closures that capture a type ("captures a type, which closures must not", assumption 6 in clos.mim),
 // while this test expects them to be converted.
 
 plugin core;

@@ -1,6 +1,7 @@
 #include "driver.h"
 
 // The externs of dep.mim; `n: Nat` and `Idx n` are `long`, arrays and slots of closures are pointers.
+int dep_forward_telescope_run(long n, long i, int x);
 int dep_lifted_var_run(long n, int* arr, long i);
 int dep_two_lifted_vars_run(long n, long k, long i, long j);
 int dep_same_type_two_envs_run(long n, int a);
@@ -19,6 +20,8 @@ int dep_argv_run(int argc, char** argv);
 int dep_ret_cont_dependent_run(long n, int x);
 void scale(long n, int* arr, int factor);
 void scale_twice(long n, int* arr, int factor);
+
+int dep_forward_telescope(int argc) { return dep_forward_telescope_run(argc + 5, argc + 2, argc); }
 
 int dep_lifted_var(int argc) {
     int arr[4] = {argc + 10, argc + 20, argc + 30, argc + 40};
@@ -87,6 +90,7 @@ int main(void) {
     RUN(dep_dependent_result, 1, 3);
     RUN(dep_arg_dependent_result, 1, 3);
     RUN(dep_telescope_arg, 1, 3);
+    RUN(dep_forward_telescope, 1, 3);
     RUN(dep_implicit, 1, 3);
     RUN(dep_lifted_var, 1, 3);
     RUN(dep_two_lifted_vars, 1, 3);

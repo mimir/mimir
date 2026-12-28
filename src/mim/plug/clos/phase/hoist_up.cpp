@@ -34,13 +34,8 @@ static DefVec annotate_environment(const DefVec& fvs, DefVec environment) {
 }
 
 const Def* HoistUp::hoist(const Lam* lam) {
-    auto& w = new_world();
-
-    auto fvset = fvana_.free_vars(lam);
-    auto fvs   = DefVec{fvset.begin(), fvset.end()};
-    // TODO: syntax-driven order; the environment telescope relies on GID order for dependent types.
-    std::ranges::sort(fvs, GIDLt<const Def*>());
-
+    auto& w       = new_world();
+    auto fvs      = fvana_.sorted_free_vars(lam);
     auto unpeeled = fe::Vector<const Var*>{};
     auto mems     = DefVec{};
     { // unpeel vars with a return continuation or a memory, and drop captured memories.
@@ -70,7 +65,7 @@ const Def* HoistUp::hoist(const Lam* lam) {
     auto environment = DefVec{fvs.size(), [&](auto i) { return rewrite(fvs[i]); }};
 
     if (auto env_t = w.tuple(environment)->type(); env_t->type() != w.type())
-        lam->blame("`{}` captures a type, which closures must not (assumption 7 in clos.mim)", lam).bail();
+        lam->blame("`{}` captures a type, which closures must not (assumption 6 in clos.mim)", lam).bail();
 
     log().d("hoist {}, free vars {} vs {}", lam, fvs, lam->free_vars());
 

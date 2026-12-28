@@ -8,7 +8,7 @@ const Def* Lowering::rewrite_procedure(Lam* old_proc) {
     auto& w                  = new_world();
     auto [old_clos, old_arg] = old_proc->vars<2>();
 
-    auto fvs = sorted_fvs(old_arg->type());
+    auto fvs = fvana_.sorted_free_vars(old_arg->type());
     auto r   = old_arg->num_projs();
     auto k   = fvs.size();
     auto n   = k + r + 1 + (is_noreturn(old_arg->type()) ? 1 : 0); // lifted free vars, closure pointer, arguments
@@ -99,7 +99,7 @@ const Def* Lowering::rewrite_packing(const Def* old_proc, const Def* old_env) {
 
 const Def* Lowering::rewrite_clos_call(const Def* old_c, const Def* old_a) {
     auto& w          = new_world();
-    auto fvs         = sorted_fvs(old_a->type());
+    auto fvs         = fvana_.sorted_free_vars(Pi::isa_cn(old_c->type()->op(0))->dom(2, 1));
     auto r           = old_a->num_projs();
     auto [code, env] = rewrite(old_c)->projs<2>();
 
@@ -110,5 +110,5 @@ const Def* Lowering::rewrite_clos_call(const Def* old_c, const Def* old_a) {
     for (size_t j = 0; j < r; ++j)
         args.emplace_back(rewrite(old_a->proj(r, j)));
     if (is_noreturn(old_a->type())) args.emplace_back(w.bot(noreturn_ret()));
-    return w.app(code, args);
+    return w.app(code, coerce(Pi::isa_cn(code->type())->dom(), w.tuple(args)));
 }

@@ -269,8 +269,8 @@ Known gaps and bugs, as of 2026-12-27.
 - Code size: `.text` is about `llc -O2`'s (`hlo` 9435 against 9204 bytes, `hlo_exec` 1346 against 1456, `attn` 5231 against 6211), of which the alignment of loop tops pads 5–15 % and `mach.rescale` saves induction variables that differ by a constant; the remaining spill code, 1.6× (`hlo`) to 1.8× (`hlo_exec`) as many stack accesses as `llc`, holds values of outer loops across libm calls beyond the six callee-saved registers, where cycles are even.
 - `mail_short` takes 1.14× the cycles of `llc` (Zen 5), with 44 against 33 taken branches and 6.9 against 1.9 op-cache misses per call: `llc` tests `-` and `_` branch-free with `setcc`/`test`, where `mach.short_circuit` branches on each, and the layout is frequency-blind (see `../mach/AGENTS.md`).
   Before loop tops were aligned, it moved between 1.07× and 1.3× with the function's offset alone; it still moves by ±5 %.
-- Closures run natively, but an escaping continuation that `clos` converts does not, since only `ll` lowers `clos.setjmp` and `clos.longjmp`; without `clos`, it is a `mach.cont` (see `../mach/AGENTS.md`).
-  Neither does a `Cn` whose domain has a type that depends on an argument (`Legalize::fun_type`).
+- Closures run natively, also those that capture a return continuation: the default pipeline skips `clos.absclos_to_sjlj`, so it is a `mach.cont` as without `clos` (see `../mach/AGENTS.md` and `../clos/AGENTS.md`).
+  A `Cn` whose domain has a type that depends on an argument does not (`Legalize::fun_type`).
 
 Open bugs and risks (wrong code or a crash is possible, or only a later check catches it):
 

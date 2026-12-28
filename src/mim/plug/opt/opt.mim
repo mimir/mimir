@@ -80,7 +80,10 @@ extern lam _default_compile (): compile.Phase =
                 compile.ret_wrap,   // after the last eta_conv, which would undo it
                 mem.add_mem,        // clos needs a mem.M in every continuation
                 compile.named "clos.hoist_up",
-                compile.named "clos.absclos_to_sjlj",
+                // the two native backends can handle captured continuations without setjmp/longjmp
+                core.select ((core.bit2.or 0 (compile.is_loaded "x86", compile.is_loaded "arm")),
+                    compile.null,
+                    compile.named "clos.absclos_to_sjlj"),
                 compile.named "clos.absclos_elim",
                 // TODO: this is where FCC optimizations will go, before clos.lowering turns environments into pointers
                 compile.named "clos.lowering",

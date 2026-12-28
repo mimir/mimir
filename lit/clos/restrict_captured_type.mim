@@ -1,6 +1,6 @@
 // RUN: (! %mim -p opt %s -o - 2>&1) | %FileCheck %s
 
-// A closure that captures a type breaks assumption 7 (no polymorphic closures); clos has to reject it with a diagnostic instead of crashing or miscompiling.
+// A closure that captures a type breaks assumption 6 (no polymorphic closures); clos has to reject it with a diagnostic instead of crashing or miscompiling.
 
 plugin core;
 plugin mem;

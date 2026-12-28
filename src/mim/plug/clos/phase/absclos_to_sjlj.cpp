@@ -1,7 +1,5 @@
 #include "mim/plug/clos/phase/absclos_to_sjlj.h"
 
-#include <mim/tuple.h>
-
 #include <mim/plug/core/core.h>
 #include <mim/plug/mem/mem.h>
 
@@ -26,7 +24,7 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
     auto m0 = mem::mem_var(new_lam);
     assert(m0);
     assert(new_lam->ret_var() && "new_lam must have a return continuation");
-    auto ret_dom = core::strip_mem_ty(Pi::isa_cn(new_lam->ret_var()->type())->dom());
+    auto ret_dom = payload_type(Pi::isa_cn(new_lam->ret_var()->type())->dom());
 
     bool skip_ret_pointer = ret_dom == new_world().sigma();
 
@@ -52,13 +50,16 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
 
     auto return_body = mem::mut_con(w);
     auto ret_m       = return_body->var()->set(m0->dbg_key());
-    if (skip_ret_pointer)
-        return_body->set(true, w.app(new_lam->ret_var(), ret_m));
-    else {
+    if (skip_ret_pointer) {
+        auto n    = new_lam->ret_pi()->num_doms();
+        auto args = DefVec{n, [&](auto i) { return i == 0 ? ret_m : w.tuple(); }};
+        return_body->set(true, w.app(new_lam->ret_var(), args));
+    } else {
         auto [ret_new_m, ret_value] = w.call<mem::load>(ret_m, ret_ptr)->projs<2>();
-        auto ret_actual_value
-            = Prod::cat(true, 1, ret_value->num_projs(), w.call<mem::free>(ret_new_m, ret_ptr), ret_value);
-        return_body->set(true, w.app(new_lam->ret_var(), ret_actual_value));
+        auto free_m                 = w.call<mem::free>(ret_new_m, ret_ptr);
+        auto n                      = new_lam->ret_pi()->num_doms();
+        auto args = DefVec{n, [&](size_t i) { return i == 0 ? free_m : ret_value->proj(n - 1, i - 1); }};
+        return_body->set(true, w.app(new_lam->ret_var(), args));
     }
 
     auto body = mem::mut_con(w);
@@ -86,7 +87,7 @@ const Def* AbsClosSjLj::rewrite_hoist_capretcon(size_t i, const Def* old_op, con
     assert(cn && "return continuations in hoistup env param should have type Cn");
 
     auto old_rettype = cn->dom();
-    auto new_rettype = core::strip_mem_ty(rewrite(old_rettype));
+    auto new_rettype = payload_type(rewrite(old_rettype));
 
     if (new_rettype == w.sigma()) return w.annex<JmpBufPtr>();
 
@@ -104,11 +105,11 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
     auto old_dom      = old_proc->dom();
     auto n            = old_proc->num_doms();
 
-    log().d("rewrite hoist {} with idx {}", old_proc, slots);
-
     const Def* new_dom = nullptr;
     if (n == 1)
         new_dom = rewrite_hoist_capretcon(0, old_dom, slots);
+    else if (auto arr = old_dom->isa<Arr>())
+        new_dom = w.sigma(DefVec{n, [&](auto i) { return rewrite_hoist_capretcon(i, arr->body(), slots); }});
     else if (auto tel = old_dom->isa_mut<Sigma>()) {
         auto new_sig = w.mut_sigma(rewrite(tel->type()), n);
         push();
@@ -122,8 +123,7 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
     } else {
         auto old_sig = old_dom->isa<Sigma>();
         assert(old_sig && "the domain of a procedure should be a sigma");
-        auto new_sig = w.sigma(DefVec{n, [&](auto i) { return rewrite_hoist_capretcon(i, old_sig->op(i), slots); }});
-        new_dom      = new_sig;
+        new_dom = w.sigma(DefVec{n, [&](auto i) { return rewrite_hoist_capretcon(i, old_sig->op(i), slots); }});
     }
 
     auto old_pi = old_proc->type()->as<Pi>();
@@ -153,11 +153,8 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
         auto old_type        = old_retcon->type()->as<Pi>();
         auto new_type        = rewrite(old_type)->as<Pi>();
         auto retcon_wrapper  = w.mut_lam(new_type);
-        if (old_type->num_doms() <= 1) { // only a mem.M, so no payload
-            assert(old_type->dom()->num_projs() == 1
-                   && "the return continuation should at least take a memory effect thing");
-
-            auto m = retcon_wrapper->var();
+        if (payload_type(new_type->dom()) == w.sigma()) { // no payload
+            auto m = core::mem_var(retcon_wrapper);
             retcon_wrapper->set(true, w.call<longjmp>(Defs{m, v, w.lit_i32(1)}));
         } else { // the return continuation carries a payload
             auto m1  = core::mem_var(retcon_wrapper);
