@@ -457,6 +457,7 @@ AVX-512 means 512-bit vectors and `k` masks together: `-X x86:vec=256` on an AVX
   `Target::untied` drops the tie of an instruction whose tied legacy SSE opcodes all have an untied VEX twin in `insn_table.h` (merge-masked forms and sequences excepted; also under `rm`), so `Target::constraint` and isel's copy charge (`Rewrite::tie`) see them three-address; `-X x86:vec=128` emits legacy SSE as before.
   A move or swap copies the width of its value (`mach::Src::bits`), which a VEX `vmovaps %xmm` zero-extends.
   `vzeroupper` precedes every ABI call, the return of an ABI function, and a tail jump to one in a function that holds a value wider than 128 bits (`Emitter::to_abi`), since C may run legacy SSE.
+  Gap: an ABI function without such a value does not notice that a known callee holds one, and returns without `vzeroupper` (`to_known_too` in `lit/x86/emit_sibling_avx.mim`).
 - Done: `catalog.h` keeps the EVEX opcodes of AVX-512F, DQ, BW, and VL without a writemask and the register and memory forms with one (`Z128rrk`, `Zrrkz`, `Z256rmk`, `Zmrk`, …).
 
 ### Registers

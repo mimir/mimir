@@ -259,8 +259,9 @@ Undecided, to be settled with the main developer: which dependent types an envir
 - **Pairing by position** also assumes that substituting the environment does not normalize the argument type into another shape, e.g. `clos#1#0 + clos#1#1` with the environment `(n, 0)`.
 - **Leaks:** nothing frees an environment unless `mem.heap2stack` or `mem.free_locals` catches it; a `gc_malloc`-like axiom is meant to hand the rest to a runtime.
   A payload slot is freed only on the `longjmp` path.
-- **Stack:** each iteration of a loop through closures is a nested call, as is each return through a wrapped closure.
-  On a native backend, a loop through a `Cn` that never returns runs in constant stack (`native_cont_loop`), but one through a closure does not, as `mach` has no sibling calls.
+- **Stack:** each return through a wrapped closure is a nested call, and with `ll` so is each iteration of a loop through closures, unless clang turns it into a jump, which it does from `-O1` on.
+  On a native backend, a call that passes its own `return` on is a jump, so such a loop runs in constant stack (`native_closure_loop`), as does one through a `Cn` that never returns (`native_cont_loop`).
+  It still nests if the callee may access the frame, e.g. an environment that `mem.heap2stack` put there.
 - **Lambda lifting:** `Known` lams are copied instead of lifted, and `eta_conv` gives each first-class use its own wrapper, so the reuse of one procedure per lam rarely applies (`bug/one_procedure.mim`).
 - `isa_closure_type` only looks at the second component.
 - Raw continuations whose *type* still becomes a closure type (implicit axiom arguments, pointees) are not audited.

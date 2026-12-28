@@ -87,7 +87,7 @@ Layout layout(const Liveness& live, const fe::Bitset& skip) {
         auto b = queue.front();
         lands.insert(lands.end(), b->lands.begin(), b->lands.end());
         // A block that returns ends its chain; scheduled last, a chain that branches to it can fall through.
-        auto returns = b->end == CFG::Return || (b->end == CFG::Call && !b->cont);
+        auto returns = b->end == CFG::Return || b->forwards();
         if (returns && b != live.cfg().entry() && add(placed, b)) {
             rets.emplace_back(b);
             b = nullptr;

@@ -169,6 +169,8 @@ protected:
     /// Runs right before control passes to code that only knows the ABI: a call, return, or tail jump.
     /// @p passed is the widest value of class `Vec` that it passes in a register.
     virtual void to_abi(u64 /*passed*/) {}
+    /// Do the values of this function leave registers in a state that to_abi() must clean up?
+    virtual bool dirty() const { return false; }
     /// The argument of `.type`, e.g. `@function`.
     virtual std::string_view function_type() const { return "@function"; }
     /// Prints @p op with @p ops, its outputs first, through the alias that LLVM's printer prefers.
@@ -375,6 +377,7 @@ private:
     void branch(const CFG::Block* b);
     /// The entry of the landing block @p b, which only knows the address of its record and its arguments.
     void land(const CFG::Block* b);
+    /// Drops the frame and jumps; a callee that returns goes back to the caller of this function.
     void tail(const CFG::Block* b);
     /// The bytes that @p callee pops if it gets @p num stack slots.
     size_t pops(Lam* callee, size_t num) const {
@@ -414,8 +417,9 @@ private:
     std::array<fe::Bitset, Target::Num_Classes> clobberable_;
     fe::Vector<std::tuple<Reg, const Def*, size_t>> stack_args_;
     Locs locs_; ///< The arg_locs() of the function.
-    /// The blocks that call the function they jump to, which needs more stack arguments or may access the frame.
-    fe::Bitset untail_;
+    /// The blocks with a CFG::Tail, or a call that CFG::Block::forwards(), which drop the frame and jump.
+    /// The others call, as their callee needs more stack arguments or may access the frame.
+    fe::Bitset tails_;
     u64 widest_vec_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     Layout layout_;

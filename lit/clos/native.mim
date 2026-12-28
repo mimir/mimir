@@ -182,3 +182,14 @@ extern con native_cont_escapes (m: mem.M 0, argc: I32, return: K) =
 extern con native_cont_either (m: mem.M 0, k: K, x: I32, return: K) = (return, k)#(x == 1I32) (m, x);
 
 extern con native_cont_both (m: mem.M 0, argc: I32, return: K) = native_cont_either (m, return, argc, return);
+
+// Each iteration calls the closure that the previous one made and passes its own `return` on, so the call is a jump and the loop runs in constant stack.
+// OUT: native_closure_loop 8 1784293671
+
+extern con native_closure_loop (m: mem.M 0, argc: I32, return: K) =
+    con loop (m: mem.M 0, i acc: I32, k: K) =
+        con body (m: mem.M 0, x: I32, k: K) = loop (m, i - 1I32, x, k);
+        con next (m: mem.M 0) = apply (m, body, acc + i, k);
+        con stop (m: mem.M 0) = k (m, acc);
+        (next, stop)#(i == 0I32) m;
+    loop (m, argc, 7I32, return);

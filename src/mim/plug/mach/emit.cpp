@@ -394,7 +394,8 @@ void Emitter::tail(const CFG::Block* b) {
     if (pop != 0) move_ret(pop);
     for (auto [_, loc] : locs)
         for (size_t j = 0; loc.stack && j != loc.words; ++j)
-            copy_word({FrameLoc::In, size_t(pop / 8) + *loc.stack + j}, {FrameLoc::Out, *loc.stack + j});
+            copy_word({FrameLoc::In, out_res_ + size_t(pop / 8) + *loc.stack + j},
+                      {FrameLoc::Out, out_res_ + *loc.stack + j});
     auto addr = pass(locs, nullptr, b->addr, true);
     if (!conv) to_abi(widest_vec(arg->type()));
     leave(pop);
@@ -473,8 +474,8 @@ void Emitter::block(const CFG::Block* cfg) {
             if (auto to = layout_.target(cfg->target); to != next_ && layout_.dup.test(to->index)) return block(to);
             return jump(cfg->target);
         case CFG::Branch: return branch(cfg);
-        case CFG::Call: return call(cfg);
-        case CFG::Tail: return untail_.test(cfg->index) ? call(cfg) : tail(cfg);
+        case CFG::Call:
+        case CFG::Tail: return tails_.test(cfg->index) ? tail(cfg) : call(cfg);
         case CFG::Return:
             // A `mach.put_res` has stored each result on the stack already.
             pass(ret_locs(target_, b.term()->arg(), conv(fun_)));
@@ -523,16 +524,19 @@ void Emitter::run() {
                        return escapes(live, area->proj(2, 1));
                    });
     for (const auto& b : live.cfg().blocks()) {
-        auto tail = b.end == CFG::Tail;
-        if (!tail && b.end != CFG::Call) continue;
+        if (b.end != CFG::Tail && b.end != CFG::Call) continue;
         auto locs = arg_locs(target_, b.term()->arg(), conv(b.callee));
         auto num  = num_stack(locs | std::views::values) + res_slots(target_, b.term()->callee());
         auto pops = this->pops(b.callee, num);
         auto pop  = s64(own_) - s64(pops);
         auto fits = pops != 0 || num <= (own_ != 0 ? 0 : num_in);
-        // A call that leaves this frame in place until the callee returns is as good.
-        if (tail && (escaped || !fits || ((num != 0 || pop != 0) && !tail_args()))) untail_.set(b.index), tail = false;
-        if (tail) gap_ = std::max(gap_, size_t(std::max(s64(0), -pop)));
+        // A known() callee returns without a to_abi().
+        auto tail = b.end == CFG::Tail || (b.forwards() && (known || !conv(b.callee) || !dirty()));
+        tail &= !escaped && fits && ((num == 0 && pop == 0) || tail_args());
+        if (tail) {
+            tails_.set(b.index);
+            gap_ = std::max(gap_, size_t(std::max(s64(0), -pop)));
+        }
         calls_ |= !tail;
         out_ = std::max(out_, size_t(fe::pad(8 * num, std::max(size_t(16), slot_align()))));
     }

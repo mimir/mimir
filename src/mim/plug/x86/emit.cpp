@@ -202,8 +202,9 @@ private:
     /// Code that only knows the ABI may run legacy SSE, which stalls or depends on dirty upper halves.
     /// A wider value that it receives in a register lives in those upper halves.
     void to_abi(u64 passed) final {
-        if (widest_vec() > 128 && passed <= 128) line("vzeroupper");
+        if (dirty() && passed <= 128) line("vzeroupper");
     }
+    bool dirty() const final { return widest_vec() > 128; }
     /// The move of a whole register or slot of @p w bits; a legacy SSE one would keep the upper bits of a wider
     /// register.
     std::string vmov(u64 w, bool aligned = false) const {

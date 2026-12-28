@@ -12,5 +12,6 @@ int main(void) {
     RUN(native_cont_captured, 0, 1, 4);
     RUN(native_cont_escapes, 1, 3);
     RUN(native_cont_both, 1, 3);
+    RUN(native_closure_loop, 1, 1000000);
     return 0;
 }
