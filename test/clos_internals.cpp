@@ -170,6 +170,46 @@ TEST_CASE("clos.internals_threshold2") {
     CHECK(fvs.contains(foo->var()));
 }
 
+// a dynamic index is used, too
+// lam foo (xs: «4; I32», i: Idx 4, ps: «4; [I32, Nat]», _: Nat) = ...
+TEST_CASE("clos.internals_dynamic_index") {
+    Driver driver;
+    auto& w = driver.world();
+    ast::load_plugin(w, "core");
+
+    auto i32 = w.type_i32();
+    auto foo = w.mut_con({w.arr(4, i32), w.type_idx(4), w.arr(4, w.sigma({i32, w.type_nat()})), w.type_nat()});
+    auto [xs, i, ps, _] = foo->vars<4>();
+    auto x              = w.extract(xs, i);
+    auto pi             = w.extract(ps, i);
+    auto [p, q]         = pi->projs<2>();
+
+    clos::FVAnalysis ana;
+    CHECK(ana.free_vars(x) == DefSet{xs, i});
+    CHECK(ana.free_vars(w.tuple({x, xs->proj(4, 0)})) == DefSet{xs, i});
+    CHECK(ana.free_vars(p) == DefSet{p});
+    CHECK(ana.free_vars(w.tuple({q, p})) == DefSet{pi});
+    CHECK(ana.free_vars(w.tuple({p, w.call<core::bitcast>(i32, ps)}))
+          == DefSet{p, ps}); // not covered by ps, as i is missing
+}
+
+// what an enclosing lam uses itself does not complete its var
+// lam foo (a, b: I32) : I32 = a + bar b
+// where lam bar (x: I32) : I32 = foo (x, b)
+TEST_CASE("clos.internals_own_use") {
+    Driver driver;
+    auto& w = driver.world();
+    ast::load_plugin(w, "core");
+
+    auto foo    = w.mut_lam(w.arr(2, w.type_i32()), w.type_i32());
+    auto [a, b] = foo->vars<2>();
+    auto bar    = w.mut_lam(w.type_i32(), w.type_i32());
+    bar->set(false, w.app(foo, {bar->var(), b}));
+    foo->set(false, w.call(core::wrap::add, core::Mode::none, Defs{a, w.app(bar, b)}));
+
+    CHECK(clos::FVAnalysis{}.free_vars(bar) == DefSet{b});
+}
+
 TEST_CASE("clos.internals_extract_from_lam") {
     Driver driver;
     auto& w = driver.world();
@@ -523,9 +563,6 @@ TEST_CASE("clos.internals_atom_never_var") {
         auto ex = def->isa<Extract>();
         return ex && mem::has_mem_ty(ex->tuple()->type());
     };
-    CHECK(!clos::EXAnalysis::is_atom(broad, outer->var()));
-    CHECK(!clos::EXAnalysis::is_atom(broad, m));
-    CHECK(!clos::EXAnalysis::is_atom(broad, k));
 
     for (auto pred : {clos::IsAtom{}, clos::IsAtom{broad}, clos::IsAtom{is_memop_res}}) {
         clos::FVAnalysis ana{pred};

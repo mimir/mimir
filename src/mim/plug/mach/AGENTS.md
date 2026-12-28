@@ -54,7 +54,7 @@
   It takes the largest expressions that only depend on enclosing functions, which hence run before the call.
   A block that only the lifted function jumps to (`Lift::owns`, by the late `Nest`) moves into it, unless it gets back to a lifted function: then it would run in the frame that it is to leave, and a loop through it would grow the stack.
   Without anything to lift, it leaves the World alone, so all else stays byte-identical.
-  `Lift`, `Reify`, and `Heap` share the base `Lifter`, which closes a Lam over what it uses.
+  `Lift`, `Reify`, and `Heap` share the base `Lifter`, which closes a Lam over what it uses; `Lift::collect` and `Escape::collect` find that by libmim's `mim::captures`, as `clos` does.
 - `Escape` (`escape.h`) finds the open continuations that need a record on the heap (`Escape::heap`): generators, coroutines, backtracking, and a C event loop keep a continuation after its function is left (`lit/mach/emit_generator.mim`, `emit_heap_cont.mim`, `emit_multi_shot.mim`, `emit_threads.mim`).
   A value escapes if it is stored, returned, thrown, or passed to C or an unknown function, or if an escaping continuation uses it; one that is only passed down stays in the frame, so an exception handler costs no allocation.
   A record also goes to the heap if its `cont` runs again in a loop while the old one is still needed.

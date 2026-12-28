@@ -1,12 +1,10 @@
 #pragma once
 
-#include <fe/bitset.h>
-
 #include <mim/def.h>
 #include <mim/lam.h>
 #include <mim/phase.h>
 
-#include "mim/plug/clos/autogen.h"
+#include "mim/plug/clos/clos.h"
 
 namespace mim::plug::clos {
 
@@ -34,21 +32,7 @@ private:
                     allocsites_.emplace(var->binder());
         }
 
-        // a procedure's type cannot carry anno::captured_ret, so its environment slots are recorded here
-        else if (auto ano = Axm::isa(anno::absclos, def))
-            if (auto clos = ano->arg()->isa<App>()) { // a self-recursive repack is no App
-                auto old_proc = clos->callee()->as_mut<Lam>();
-                auto old_env  = clos->arg();
-
-                if (old_env->num_projs() <= 1) {
-                    // for single element environment 0 means the entire environment, not the first projection
-                    if (Axm::isa(anno::captured_ret, old_env)) retslots_[old_proc].set(0);
-                } else {
-                    auto n = old_env->num_projs();
-                    for (size_t i = 0; i < n; i++)
-                        if (Axm::isa(anno::captured_ret, old_env->proj(n, i))) retslots_[old_proc].set(i);
-                }
-            }
+        collect_ret_slots(def, retslots_);
 
         for (auto d : def->deps())
             analyze_visit(d, done);
@@ -70,7 +54,7 @@ private:
 
     const Def* rewrite_body2setjmp(Lam*);
     const Def* rewrite_hoist(Lam*);
-    const Def* rewrite_hoist_capretcon(size_t i, const Def*, const fe::Bitset&);
+    const Def* rewrite_capretcon(const Def*);
 
     const Def* rewrite_mut_Lam(Lam* mut) {
         if (allocsites_.contains(mut)) return rewrite_body2setjmp(mut);
@@ -107,7 +91,7 @@ private:
     bool found_captured_ret_ = false;
     DefSet allocsites_;
     Def2Def retcons_;
-    LamMap<fe::Bitset> retslots_;
+    RetSlots retslots_;
 };
 
 } // namespace mim::plug::clos

@@ -15,7 +15,7 @@ A change to a phase usually touches: the code, the phase's section in `clos.mim`
 
 - Correctness comes before optimal output: rather reject a program with `blame(…).bail()` than miscompile it.
 - Never copy from the old `clos` plugin in the git history (`clos_conv`, `lower_typed_clos`, `clos2sjlj`, `branch_clos`); it was wrong in several places.
-- `fv.h` and `ex.h` are generic helpers for all of MimIR: keep clos-specific policy out and pass it in through `IsAtom`.
+- `fv.h` builds on libmim's `mim::captures` (`capture.h`), which `mach` uses, too: keep clos-specific policy out of both and pass it in through `IsAtom`.
 - Discuss a design change before implementing it, and prefer small, focused patches.
 
 ## Map
@@ -28,7 +28,8 @@ A change to a phase usually touches: the code, the phase's section in `clos.mim`
 | `phase/absclos_to_sjlj.{h,cpp}` | `AbsClosSjLj`: `rewrite_body2setjmp` for the binder, `rewrite_hoist` for the procedure |
 | `phase/absclos_elim.{h,cpp}` | `AbsClosElim`, and the shape helpers `closure_type`, `closure_pack`, `closure_apply`, `isa_closure_type`, `isa_closure_packing`, `isa_closure_call` |
 | `phase/lowering.{h,cpp}` | `Lowering`: `lifted_dom`, `rewrite_procedure`, `rewrite_packing`, `rewrite_clos_call`, `coerce_leaf` |
-| `fv.h`, `ex.h` | `FVAnalysis` (what to capture and lift, `sorted_free_vars`) on top of `EXAnalysis` (which projections of a var are used) |
+| `fv.h` | `FVAnalysis`: what to capture and lift, `sorted_free_vars` |
+| `clos.h` | what the phases share: `collect_ret_slots`, `rewrite_slots` |
 | `src/mim/plug/ll/ll.cpp` | lowers `JmpBuf`, `alloc_jmpbuf`, `setjmp`, `expose`, `longjmp` |
 | `lit/clos/`, `test/clos_internals.cpp` | tests, see [Tests](#tests) |
 
@@ -151,25 +152,23 @@ Assumption 5 is not checked, and what happens depends on the backend.
 
 ## Pitfalls
 
-- Three places must agree on when `absclos_to_sjlj` is skipped: `opt.mim`, `AbsClosElim::rewrite_imm_App`, and `AbsClosElim::rewrite_env_type`.
+- Only `opt.mim` decides whether `absclos_to_sjlj` is skipped: it leaves no `captured_ret` behind, so `absclos_elim` keeps whatever is left as a raw `Cn`.
 - An environment type has four shapes: a single value is the environment itself, several are a Sigma, a mutable Sigma if dependent, or an `Arr` if all types are equal (two captured returns of one type!).
-  Whatever takes such a type apart must handle all four, as `rewrite_env_type` and `AbsClosSjLj::rewrite_hoist` do.
+  Whatever rebuilds such a type goes through `rewrite_slots`, which handles all four.
 - So `num_projs()` of an environment is not the number of captures: a single captured closure has 2.
-- `HoistUp::lookup` and, inside `lifted_dom`, `Lowering::lookup` shadow: a scope that binds a var hides all outer mappings of defs that depend on it.
+- `HoistUp::lookup` and, inside `lifted_dom`, `Lowering::lookup` shadow (`RWPhase::lookup_shadowed`): a scope that binds a var hides all outer mappings of defs that depend on it.
   Without this, a copied `Known` lam reads the procedure's environment instead of its own parameters, and an `Idx n` that an outer scope has rewritten keeps the wrong `n`.
   It costs a `has_free_vars_in` per scope on every miss, so `Lowering` only does it while `lifting_`.
 - A def of the old world, also a type such as `sig->type()`, must go through `rewrite` before it becomes part of a new def; otherwise, it crashes much later.
 - `World::var` returns the inhabitant if a type has only one (`[]`, `Idx 1`): use `isa<Var>()`, not `as<Var>()`, on the var of a new mutable.
 - `core::strip_mem_ty` also drops every `[]`; use `AbsClosSjLj::payload_type` for the payload of a return continuation.
 - MimIR η-reduces a tuple of all projections of a value to that value and collapses 1-tuples, so do not expect a tuple you built to still be one.
-- `EXAnalysis::Projs` has an explicit `all`: an empty bitset must mean "nothing extracted", as `operator[]` creates one for a missing key.
 
 ## Reading a failure
 
 | Message or symptom | Look at |
 |---|---|
 | "should have made sure that every lam is either Fst OR Ret" | assumption 2: `return` both passed on and used as a value |
-| "only the `clos.anno.absclos` annotation should have survived" | `captured_ret` reached `absclos_elim` without a native backend, i.e. sjlj was skipped |
 | "does not accept the passed environment" | value and type of the environment disagree: `rewrite_env_type`, `conv_dom` |
 | "does not match the argument type … of closure type" | the domain was converted in two different ways |
 | "closure types lift different free variables" | see lifting in [Open problems](#open-problems) |
@@ -268,7 +267,7 @@ Undecided, to be settled with the main developer: which dependent types an envir
 
 ## Tests
 
-Run `scripts/lit.sh clos/`, or one file with `cd lit && ../scripts/probe.sh clos/<file>.mim`; the unit tests of `fv.h` and `ex.h` are `mim-clos-internals-test`.
+Run `scripts/lit.sh clos/`, or one file with `cd lit && ../scripts/probe.sh clos/<file>.mim`; the unit tests of `fv.h` are `mim-clos-internals-test`.
 
 | File in `lit/clos/` | Covers |
 |---|---|

@@ -277,6 +277,14 @@ const Def* RWPhase::lookup(const Def* old_def) {
     return nullptr;
 }
 
+const Def* RWPhase::lookup_shadowed(const Def* old_def) {
+    for (const auto& scope : scopes_ | std::views::reverse) {
+        if (auto new_def = fe::lookup(scope.old2new, old_def)) return new_def;
+        if (old_def->has_free_vars_in(scope.old_vars)) return nullptr;
+    }
+    return RWPhase::lookup(old_def);
+}
+
 void RWPhase::rewrite_external(Def* old_mut) {
     // A phase may have externalized the new mutable itself already, or replaced it by an immutable.
     if (auto new_mut = rewrite(old_mut)->isa_mut(); new_mut && !new_mut->is_external()) new_mut->externalize();

@@ -21,7 +21,7 @@ static DefVec annotate_environment(const DefVec& fvs, DefVec environment) {
         auto f  = fvs[i];
         auto nf = environment[i];
         if (is_memop_res(f)) continue; // a memop result is never a return continuation
-        auto v = f->isa<Extract>() ? EXAnalysis::isa_root_var(f->isa<Extract>()) : f->as<Var>();
+        auto v = isa_root_var(f);
         assert(v && "The used free var analysis should only collect vars, extracts of vars and memop results");
         auto n = v->num_projs();
 

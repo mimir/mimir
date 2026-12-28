@@ -387,6 +387,8 @@ public:
     ///@{
     virtual void rewrite_external(Def*);
     const Def* lookup(const Def*) override;
+    /// Like RWPhase::lookup, but a scope hides the mappings further out for everything that depends on its old Var%s.
+    const Def* lookup_shadowed(const Def*);
     /// Does this phase rewrite the type of the World::Annexes::opaque() Axm @p axm?
     /// Then @p axm is rebuilt under the same flags with its rewritten type, not resolved to the new_world() annex.
     virtual bool retype([[maybe_unused]] const Axm* axm) { return false; }

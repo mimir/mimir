@@ -15,7 +15,7 @@ namespace mim::plug::clos {
 
 /// Results of memory operations are captured as a whole, as recomputing them would repeat their effect.
 inline bool is_memop_res(const Def* def) {
-    if (auto ex = def->isa<Extract>(); ex && !EXAnalysis::isa_root_var(ex)) return mem::has_mem_ty(ex->tuple()->type());
+    if (auto ex = def->isa<Extract>(); ex && !isa_root_var(ex)) return mem::has_mem_ty(ex->tuple()->type());
     return false;
 }
 
@@ -103,13 +103,7 @@ private:
 
     // A scope that binds a var hides the mappings further out for everything that depends on it.
     // Otherwise a copy of a Known lam inside a procedure finds the procedure's environment for its own var.
-    const Def* lookup(const Def* old_def) final {
-        for (const auto& scope : scopes_ | std::views::reverse) {
-            if (auto new_def = fe::lookup(scope.old2new, old_def)) return new_def;
-            if (old_def->has_free_vars_in(scope.old_vars)) return nullptr;
-        }
-        return RWPhase::lookup(old_def);
-    }
+    const Def* lookup(const Def* old_def) final { return lookup_shadowed(old_def); }
 
 private:
     struct Stub {

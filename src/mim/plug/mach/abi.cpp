@@ -315,10 +315,8 @@ const Def* Abi::rewrite_mut_Lam(Lam* old) {
 
 const Def* Abi::rewrite_imm_App(const App* app) {
     if (auto r = fe::lookup(rets_, app->callee())) {
-        auto& w  = new_world();
-        auto n   = r->pass->ret.size();
-        auto old = rewrite(app->args(n));
-        return w.app(r->ret, w.tuple(ret_args(*r->pass, old, r->sret)));
+        auto [ret, pass, sret] = *r; // rewriting the arguments may grow rets_
+        return new_world().app(ret, new_world().tuple(ret_args(*pass, rewrite(app->args(pass->ret.size())), sret)));
     }
 
     auto& w = new_world();
