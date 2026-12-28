@@ -79,8 +79,12 @@ std::vector<Abi::Pass> Abi::plan(Defs types, bool ret, const Def* at) {
             if (std::ranges::any_of(p.ret, [](const Pass& r) { return r.kind != Pass::Same; })) p.kind = Pass::Ret;
         } else if (core::is_aggregate(t)) {
             if (auto pieces = target_.pieces(t)) {
+                // Each piece holds at least one scalar, so equal types in order also have equal offsets.
+                auto scalars = DefVec();
+                Prod::flatten(scalars, t, core::is_aggregate);
                 p.kind   = Pass::Split;
                 p.pieces = std::move(*pieces);
+                p.scalar = std::ranges::equal(scalars, p.pieces, {}, {}, &Target::Piece::type);
             } else if (ret) {
                 p.kind = Pass::Sret;
             } else {
@@ -189,15 +193,20 @@ const Def* Abi::put_stack(const Def* m, Defs args, fe::View<std::pair<size_t, co
 }
 
 DefVec Abi::split(const Def*& m, const Pass& pass, const Def* val) {
-    auto s   = slot(m, trait(core::trait::size, pass.type));
-    m        = store_leaves(target_, m, s, val);
     auto res = DefVec();
+    if (pass.scalar) {
+        Prod::flatten(res, val, [](const Def* v) { return core::is_aggregate(v->type()); });
+        return res;
+    }
+    auto s = slot(m, trait(core::trait::size, pass.type));
+    m      = store_leaves(target_, m, s, val);
     for (const auto& piece : pass.pieces)
         res.emplace_back(load_leaves(m, at(s, piece.offset), piece.type));
     return res;
 }
 
 const Def* Abi::join(const Def*& m, const Pass& pass, Defs pieces) {
+    if (auto i = size_t(0); pass.scalar) return Prod::unflatten(pass.type, pieces, i, core::is_aggregate);
     auto s = slot(m, trait(core::trait::size, pass.type));
     for (size_t i = 0; i != pieces.size(); ++i)
         m = store_leaves(target_, m, at(s, pass.pieces[i].offset), pieces[i]);

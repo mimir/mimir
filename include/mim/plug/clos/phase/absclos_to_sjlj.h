@@ -1,5 +1,7 @@
 #pragma once
 
+#include <fe/bitset.h>
+
 #include <mim/def.h>
 #include <mim/lam.h>
 #include <mim/phase.h>
@@ -14,6 +16,19 @@ public:
         : RWPhase(world, annex) {}
 
 private:
+    /// Records the environment slots marked anno::captured_ret if @p def creates an abstract closure.
+    void collect_ret_slots(const Def* def) {
+        auto ano  = Axm::isa(anno::absclos, def);
+        auto clos = ano ? ano->arg()->isa<App>() : nullptr; // a self-recursive repack is no App
+        if (!clos) return;
+
+        // a single capture is the environment itself
+        auto env = clos->arg();
+        auto n   = std::max(env->num_projs(), 1uz);
+        for (size_t i = 0; i < n; i++)
+            if (Axm::isa(anno::captured_ret, env->proj(n, i))) retslots_[clos->callee()->as_mut<Lam>()].set(i);
+    }
+
     void analyze_visit(const Def* def, DefSet& done) {
         if (auto i = done.insert(def); !i.second) return;
 
@@ -32,7 +47,7 @@ private:
                     allocsites_.emplace(var->binder());
         }
 
-        collect_ret_slots(def, retslots_);
+        collect_ret_slots(def);
 
         for (auto d : def->deps())
             analyze_visit(d, done);
@@ -91,7 +106,7 @@ private:
     bool found_captured_ret_ = false;
     DefSet allocsites_;
     Def2Def retcons_;
-    RetSlots retslots_;
+    LamMap<fe::Bitset> retslots_; ///< The slots per procedure, as its type cannot say so.
 };
 
 } // namespace mim::plug::clos

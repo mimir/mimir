@@ -26,7 +26,8 @@ static DefVec annotate_environment(const DefVec& fvs, DefVec environment) {
         auto n = v->num_projs();
 
         // a captured return continuation has its own slot, as hoist unpeels its var
-        if (Pi::isa_returning(v->binder()->type()) && f == v->proj(n, n - 1))
+        if (auto pi = Pi::isa_returning(v->binder()->type());
+            pi && f == v->proj(n, n - 1) && needs_closure(pi->ret_pi()))
             environment[i] = annotate(nf, anno::captured_ret);
     }
 

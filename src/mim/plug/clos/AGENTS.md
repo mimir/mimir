@@ -29,7 +29,7 @@ A change to a phase usually touches: the code, the phase's section in `clos.mim`
 | `phase/absclos_elim.{h,cpp}` | `AbsClosElim`, and the shape helpers `closure_type`, `closure_pack`, `closure_apply`, `isa_closure_type`, `isa_closure_packing`, `isa_closure_call` |
 | `phase/lowering.{h,cpp}` | `Lowering`: `lifted_dom`, `rewrite_procedure`, `rewrite_packing`, `rewrite_clos_call`, `coerce_leaf` |
 | `fv.h` | `FVAnalysis`: what to capture and lift, `sorted_free_vars` |
-| `clos.h` | what the phases share: `collect_ret_slots`, `rewrite_slots` |
+| `clos.h` | what the phases share: `needs_closure`, `rewrite_slots` |
 | `src/mim/plug/ll/ll.cpp` | lowers `JmpBuf`, `alloc_jmpbuf`, `setjmp`, `expose`, `longjmp` |
 | `lit/clos/`, `test/clos_internals.cpp` | tests, see [Tests](#tests) |
 
@@ -45,8 +45,9 @@ optimize → … → cps.conv → affine.lower_for
 ```
 
 - The block runs inside `compile.cond "clos"`, i.e. only if the plugin is loaded; without it, the backends see first-class `Cn`s directly.
-- `clos.absclos_to_sjlj` is replaced by `compile.null` if `x86` or `arm` is loaded.
-  With `ll` it must run, since `ll` cannot jump to a `Cn` that lives in memory; with a native backend it must not, since only `ll` implements `clos.setjmp` and `clos.longjmp`.
+- A native backend (`Driver::isa_target`) implements a `Cn` that never returns as a first-class value itself, so clos only converts functions that return; `needs_closure` (`clos.h`) alone decides this.
+  `hoist_up` leaves such a lam where it is, like a `Known` one, and marks no `captured_ret`, so `absclos_to_sjlj` finds nothing to do; `absclos_elim` leaves its type alone.
+  `ll` cannot jump to a `Cn` that lives in memory, so there every first-class `Cn` becomes a closure.
   If both kinds are loaded, `opt` emits only for the native one.
 - `clos.lowering` is needed by all backends: none of them knows `clos.Env` or `clos.unsafe_cast`.
 - `optimize` runs before clos and inlines a lam that is used once, so a closure passed to a known helper often never reaches `hoist_up`.
@@ -62,7 +63,7 @@ The numbers are those of `clos.mim`, and code and tests cite them.
 | # | Assumption | Established by | If violated |
 |---|---|---|---|
 | 1 | The program is in CPS; a returning function takes its return continuation last | `cps.conv` | `absclos_elim` blames a lam that is no `Cn` (`restrict_not_cps.mim`) |
-| 2 | No lam is both a return continuation and first class | `compile.eta_conv` | `hoist_up` blames ("either Fst OR Ret") |
+| 2 | No lam is both a return continuation and first class | `compile.eta_conv` | `hoist_up` blames ("either Fst OR Ret"); a native backend does not need it |
 | 3 | Return continuations are only called; other uses go through a wrapper | `compile.ret_wrap` | a raw `Cn` in a closure position is ill-typed |
 | 4 | Every lam has a `mem.M` as its first parameter | `mem.add_mem` | `hoist_up` blames a captured memory without one; later phases assert or blame |
 | 5 | A captured return continuation is used at most once and only while its binder's frame is live | not checked | see [Captured return continuations](#captured-return-continuations) |
@@ -70,8 +71,9 @@ The numbers are those of `clos.mim`, and code and tests cite them.
 | 7 | Externals are not used as first-class values | `compile.eta_conv` wraps them, except for a C function whose only use is as a value | `HoistUp::finalize` crashes on such a C function |
 | 8 | No function returns a block, i.e. a `Cn` that never returns, such as `Cn [mem.M 0]` | not checked, as a callback without a result has the same type | the function counts as one that never returns, so its `return` becomes a closure |
 
-- On 2 and 3: `ret_wrap` makes one wrapper per return continuation, so a function that both passes its `return` to a call and uses it as a value violates 2 and is rejected.
+- On 2 and 3: `ret_wrap` makes one wrapper per return continuation, so a function that both passes its `return` to a call and uses it as a value violates 2 and is rejected for `ll`.
 - On 7: the signature of an external is converted like any other, so a `Cn` parameter other than the return continuation becomes a closure in its ABI; `shape.mim` and `call.mim` check such signatures.
+  With a native backend, one that never returns is a pointer to its record instead (`lit/mach/emit_cont_c.mim`).
 
 ## What each phase does
 
@@ -110,7 +112,6 @@ procedure      Cn (rec δ. [[Cn δ, E], A'])                       // E: the con
 creation       (unsafe_cast f'', unsafe_cast env)
 application    c a  ⇝  c#0 (c, a)
 block          c as a branch target or return continuation  ⇝  λ x. c#0 (c, x)
-captured ret   clos.anno.captured_ret k  ⇝  k                    // native backends only
 ```
 
 - `conv_dom` is the one place that keeps the trailing return continuation raw; a lam, a `Pi`, and a procedure must all use it, or one side ends up with a closure where the other has a raw `Cn`.
@@ -119,14 +120,12 @@ captured ret   clos.anno.captured_ret k  ⇝  k                    // native bac
   `rewrite_callee` rebuilds the tuple of a branch, since hash-consing may share it with a first-class use whose closures must stay.
 - A self-recursive repack reuses the incoming closure (`selfclos_`); mutually recursive closures are rebuilt.
 - `closure_pack` and `closure_apply` compare procedure, closure type, and argument (`Check::alpha<Check::T>`, `Check::coerce`), because `unsafe_cast` hides every mistake from the type checker.
-- For the native backends, the type of a procedure cannot carry `captured_ret`, so `analyze` records the slots per procedure (`retslots_`), and `rewrite_env_type` converts them with `conv_dom_pos (…, true)`.
-  Value and type must agree, or `closure_pack` reports "does not accept the passed environment".
 
 ### `lowering`: code and environment pointer
 
 ```text
 closure        [Cn [l₀, …, lₖ₋₁, Ptr0 I8, A'], Ptr0 I8]          // lᵢ: the lifted free vars of A'
-never returns  one more parameter Cn [mem.M 0]; callers pass ⊥
+never returns  one more parameter Cn [mem.M 0]; callers pass ⊥   // only for ll
 creation       alloc and store the environment, bitcast to Ptr0 I8; ⊥ if it is empty
 procedure      loads the environment at its entry
 ```
@@ -152,7 +151,7 @@ Assumption 5 is not checked, and what happens depends on the backend.
 
 ## Pitfalls
 
-- Only `opt.mim` decides whether `absclos_to_sjlj` is skipped: it leaves no `captured_ret` behind, so `absclos_elim` keeps whatever is left as a raw `Cn`.
+- The type of a procedure cannot carry `captured_ret`, so `AbsClosSjLj` records the slots per procedure (`retslots_`).
 - An environment type has four shapes: a single value is the environment itself, several are a Sigma, a mutable Sigma if dependent, or an `Arr` if all types are equal (two captured returns of one type!).
   Whatever rebuilds such a type goes through `rewrite_slots`, which handles all four.
 - So `num_projs()` of an environment is not the number of captures: a single captured closure has 2.
@@ -169,7 +168,8 @@ Assumption 5 is not checked, and what happens depends on the backend.
 | Message or symptom | Look at |
 |---|---|
 | "should have made sure that every lam is either Fst OR Ret" | assumption 2: `return` both passed on and used as a value |
-| "does not accept the passed environment" | value and type of the environment disagree: `rewrite_env_type`, `conv_dom` |
+| "only the `clos.anno.absclos` annotation should have survived" | `captured_ret` reached `absclos_elim`, i.e. sjlj was skipped |
+| "does not accept the passed environment" | value and type of the environment disagree: `rewrite_procedure`, `conv_dom` |
 | "does not match the argument type … of closure type" | the domain was converted in two different ways |
 | "closure types lift different free variables" | see lifting in [Open problems](#open-problems) |
 | `ll`: "unhandled def of type `Nat`"; native: "cannot coerce … to `I64`" | [dynamic `Idx`](#open-dynamic-idx-in-environments-and-payload-slots) |
@@ -260,6 +260,7 @@ Undecided, to be settled with the main developer: which dependent types an envir
 - **Leaks:** nothing frees an environment unless `mem.heap2stack` or `mem.free_locals` catches it; a `gc_malloc`-like axiom is meant to hand the rest to a runtime.
   A payload slot is freed only on the `longjmp` path.
 - **Stack:** each iteration of a loop through closures is a nested call, as is each return through a wrapped closure.
+  On a native backend, a loop through a `Cn` that never returns runs in constant stack (`native_cont_loop`), but one through a closure does not, as `mach` has no sibling calls.
 - **Lambda lifting:** `Known` lams are copied instead of lifted, and `eta_conv` gives each first-class use its own wrapper, so the reuse of one procedure per lam rarely applies (`bug/one_procedure.mim`).
 - `isa_closure_type` only looks at the second component.
 - Raw continuations whose *type* still becomes a closure type (implicit axiom arguments, pointees) are not audited.
@@ -274,7 +275,7 @@ Run `scripts/lit.sh clos/`, or one file with `cd lit && ../scripts/probe.sh clos
 | `env`, `call`, `memory`, `rec` | captures, calling conventions and externals, closures in memory, recursion and loops |
 | `branch`, `branch_values` | blocks that stay blocks, closures among branch targets |
 | `sjlj` | captured return continuations with `ll`, also at `-O2` |
-| `native` | the same on `x86` and `arm`; also checks that no `setjmp` is left |
+| `native` | the same on `x86` and `arm`, which also handle every other `Cn` that never returns; checks that no `setjmp` is left |
 | `dep`, `dep_shape`, `dep_codomain`, `dep_returned_closure` | dependent types; the last three are only compiled |
 | `shape` | signatures, only compiled |
 | `restrict_*` | input that breaks an assumption or limitation must give a diagnostic |

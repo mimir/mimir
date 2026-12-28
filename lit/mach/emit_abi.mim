@@ -36,6 +36,11 @@ extern fun swap_ld (m: mem.M 0, p: [I64, math.F64]): [mem.M 0, [I64, math.F64]] 
     let (l, d) = p;
     return (m, (math.conv.f2s i64 d, math.conv.s2f math.f64 l));
 
+/// A nested struct, which AArch64 passes in three registers and SysV on the stack.
+extern fun rotate_ddd (m: mem.M 0, p: [«2; math.F64», math.F64]): [mem.M 0, [«2; math.F64», math.F64]] =
+    let ((x, y), z) = p;
+    return (m, ((y, z), x));
+
 extern fun c_pair [mem.M 0, I32, I32]: [mem.M 0, [I32, I32]];
 extern fun c_dot [mem.M 0, «2; math.F64», «2; math.F64»]: [mem.M 0, math.F64];
 

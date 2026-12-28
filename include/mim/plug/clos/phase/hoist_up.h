@@ -8,7 +8,7 @@
 
 #include <mim/plug/mem/mem.h>
 
-#include "mim/plug/clos/autogen.h"
+#include "mim/plug/clos/clos.h"
 #include "mim/plug/clos/fv.h"
 
 namespace mim::plug::clos {
@@ -78,7 +78,7 @@ private:
     }
 
     bool is_hoistable(const Lam* lam) {
-        if (lam->is_external()) return false;
+        if (lam->is_external() || !needs_closure(lam->type())) return false;
         if (!pos_.contains(lam)) lam->blame("this lam was not analyzed: `{}`", lam).bail();
 
         auto p = pos_[lam];

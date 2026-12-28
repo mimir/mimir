@@ -7,13 +7,6 @@ using namespace mim;
 using namespace mim::plug;
 using namespace mim::plug::clos;
 
-const Def* AbsClosElim::rewrite_env_type(Lam* old_proc) {
-    auto it = retslots_.find(old_proc);
-    if (it == retslots_.end()) return rewrite(old_proc->dom());
-    return rewrite_slots(*this, old_proc->dom(), old_proc->num_doms(),
-                         [&](size_t i, const Def* t) { return conv_dom_pos(t, it->second.test(i)); });
-}
-
 Lam* AbsClosElim::rewrite_procedure(Lam* old_proc) {
     auto& w      = new_world();
     auto old_lam = old_proc->body()->as<Lam>();
@@ -29,7 +22,7 @@ Lam* AbsClosElim::rewrite_procedure(Lam* old_proc) {
     bind_new(dom->var()->isa<Var>());
     // TODO: drop the name; the dumper handles unnamed recursive Sigmas
     dom->set("procedure_dom");
-    auto env_type = rewrite_env_type(old_proc);
+    auto env_type = rewrite(old_proc->dom());
     dom->set(0, w.sigma({w.cn(dom), env_type}));
     dom->var(2, 0)->set("clos");
     if (auto v = old_proc->has_var()) map(v, dom->var(2, 0)->proj(2, 1));

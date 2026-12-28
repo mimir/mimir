@@ -17,11 +17,17 @@ typedef struct {
     double d;
 } LD;
 
+typedef struct {
+    DD xy;
+    double z;
+} DDD;
+
 int sum_ii(II);
 long sum_icl(ICL);
 double dot_dd(DD, DD);
 F4 scale_f4(F4, float);
 LD swap_ld(LD);
+DDD rotate_ddd(DDD);
 long call_c(int);
 
 II c_pair(int a, int b) { return (II){a, b}; }
@@ -38,5 +44,7 @@ int main(void) {
     LD s = swap_ld((LD){5, 7.0});
     fails |= !(s.l == 7 && s.d == 5.0) << 4;
     fails |= (call_c(5) != 36) << 5;
+    DDD r = rotate_ddd((DDD){{1, 2}, 3});
+    fails |= !(r.xy.x == 2 && r.xy.y == 3 && r.z == 1) << 6;
     return fails;
 }

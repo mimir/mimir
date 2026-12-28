@@ -1,7 +1,6 @@
 #pragma once
 
-#include <fe/bitset.h>
-
+#include <mim/driver.h>
 #include <mim/rewrite.h>
 #include <mim/world.h>
 
@@ -9,21 +8,9 @@
 
 namespace mim::plug::clos {
 
-/// Which environment slots of each procedure hold a captured return continuation, as its type cannot say so.
-using RetSlots = LamMap<fe::Bitset>;
-
-/// Records the slots marked anno::captured_ret if @p def creates an abstract closure.
-inline void collect_ret_slots(const Def* def, RetSlots& slots) {
-    auto ano  = Axm::isa(anno::absclos, def);
-    auto clos = ano ? ano->arg()->isa<App>() : nullptr; // a self-recursive repack is no App
-    if (!clos) return;
-
-    // a single capture is the environment itself
-    auto env = clos->arg();
-    auto n   = std::max(env->num_projs(), 1uz);
-    for (size_t i = 0; i < n; i++)
-        if (Axm::isa(anno::captured_ret, env->proj(n, i))) slots[clos->callee()->as_mut<Lam>()].set(i);
-}
+/// Does a first-class value of the `Cn` type @p pi become a closure?
+/// A native backend represents one that never returns itself (`mach.cont`), and so every return continuation.
+inline bool needs_closure(const Pi* pi) { return Pi::isa_returning(pi) || !pi->world().driver().isa_target(); }
 
 /// Rebuilds the type @p old_t of @p n values, where @p f `(i, t)` yields the new type of the i-th one.
 const Def* rewrite_slots(Rewriter& rw, const Def* old_t, size_t n, auto f) {

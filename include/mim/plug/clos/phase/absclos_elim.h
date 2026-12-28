@@ -117,23 +117,7 @@ public:
         : RWPhase(world, annex) {}
 
 private:
-    const Def* rewrite_env_type(Lam*);
     Lam* rewrite_procedure(Lam*);
-
-    void analyze_visit(const Def* def, DefSet& done) {
-        if (auto i = done.insert(def); !i.second) return;
-
-        collect_ret_slots(def, retslots_);
-        for (auto d : def->deps())
-            analyze_visit(d, done);
-    }
-
-    bool analyze(void) override {
-        DefSet done{};
-        for (auto root : old_world().externals().muts())
-            analyze_visit(root, done);
-        return false;
-    }
 
     const Def* create_closure(Axm::IsA<anno, App> a) {
         auto clos_t = rewrite(a->type());
@@ -156,8 +140,8 @@ private:
 
     const Def* rewrite_imm_App(const App* app) override {
         if (auto a = Axm::isa<anno>(app)) {
-            // absclos_to_sjlj leaves none behind, so this is for a backend that jumps to it directly
-            if (Axm::isa(anno::captured_ret, app)) return rewrite(app->arg());
+            if (!Axm::isa(anno::absclos, app))
+                app->blame("only the `clos.anno.absclos` annotation should have survived").bail();
             return create_closure(a);
         }
 
@@ -215,12 +199,12 @@ private:
     }
 
     const Def* rewrite_mut_Pi(Pi* pi) final {
-        if (Pi::isa_cn(pi)) return closure_type(conv_dom(pi));
+        if (Pi::isa_cn(pi) && needs_closure(pi)) return closure_type(conv_dom(pi));
         return RWPhase::rewrite_mut_Pi(pi);
     }
 
     const Def* rewrite_imm_Pi(const Pi* pi) final {
-        if (Pi::isa_cn(pi)) return closure_type(conv_dom(pi));
+        if (Pi::isa_cn(pi) && needs_closure(pi)) return closure_type(conv_dom(pi));
         return RWPhase::rewrite_imm_Pi(pi);
     }
 
@@ -236,7 +220,6 @@ private:
 private:
     DefMap<Lam*> procedures_;
     Def2Def selfclos_;
-    RetSlots retslots_;
 };
 
 } // namespace mim::plug::clos

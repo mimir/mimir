@@ -1,0 +1,16 @@
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.x86.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=X86 < %t.x86.s
+// RUN: %mim -p opt %s -p arm -X arm:o=%t.arm.s
+// RUN: %FileCheck %s %asmdefs --check-prefix=ARM < %t.arm.s
+
+plugin core;
+plugin mem;
+
+/// Each register holds exactly one scalar of the struct, so no value goes through memory.
+// X86: {{^}}[[SYM]]swap:
+// X86-NOT: (%
+// X86: ret
+// ARM: {{^}}[[SYM]]swap:
+// ARM-NOT: {{(ldr|str|ldp|stp)}}
+// ARM: ret
+extern con swap (m: mem.M 0, (a b: I64), return: Cn [mem.M 0, [I64, I64]]) = return (m, (b, a));
