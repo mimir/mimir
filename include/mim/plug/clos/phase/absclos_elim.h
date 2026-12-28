@@ -1,6 +1,7 @@
 #pragma once
 
 #include <mim/def.h>
+#include <mim/driver.h>
 #include <mim/lam.h>
 #include <mim/phase.h>
 
@@ -116,7 +117,38 @@ public:
         : RWPhase(world, annex) {}
 
 private:
+    const Def* rewrite_env_type(Lam*);
     Lam* rewrite_procedure(Lam*);
+
+    void analyze_visit(const Def* def, DefSet& done) {
+        if (auto i = done.insert(def); !i.second) return;
+
+        // a procedure's type cannot carry anno::captured_ret, so its environment slots are recorded here
+        if (auto ano = Axm::isa(anno::absclos, def))
+            if (auto clos = ano->arg()->isa<App>()) { // a self-recursive repack is no App
+                auto old_proc = clos->callee()->as_mut<Lam>();
+                auto old_env  = clos->arg();
+
+                if (old_env->num_projs() <= 1) {
+                    // for single element environment 0 means the entire environment, not the first projection
+                    if (Axm::isa(anno::captured_ret, old_env)) retslots_[old_proc].set(0);
+                } else {
+                    auto n = old_env->num_projs();
+                    for (size_t i = 0; i < n; i++)
+                        if (Axm::isa(anno::captured_ret, old_env->proj(n, i))) retslots_[old_proc].set(i);
+                }
+            }
+
+        for (auto d : def->deps())
+            analyze_visit(d, done);
+    }
+
+    bool analyze(void) override {
+        DefSet done{};
+        for (auto root : old_world().externals().muts())
+            analyze_visit(root, done);
+        return false;
+    }
 
     const Def* create_closure(Axm::IsA<anno, App> a) {
         auto clos_t = rewrite(a->type());
@@ -137,8 +169,10 @@ private:
         return closure_pack(new_proc, environment, clos_t);
     }
 
-    const Def* rewrite_imm_App(const App* app) {
+    const Def* rewrite_imm_App(const App* app) override {
         if (auto a = Axm::isa<anno>(app)) {
+            bool is_native = driver().is_loaded("x86") || driver().is_loaded("arm");
+            if (is_native && Axm::isa(anno::captured_ret, app)) return rewrite(app->arg());
             if (!Axm::isa(anno::absclos, app))
                 app->blame("only the `clos.anno.absclos` annotation should have survived").bail();
             return create_closure(a);
@@ -237,14 +271,10 @@ private:
         return rewrite_stub(d, new_world().mut_lam(new_pi));
     }
 
-    const Def* rewrite_imm_Lam(const Lam* lam) final {
-        lam->blame("immutable Lam's should not exist").bail();
-        return nullptr;
-    }
-
 private:
     DefMap<Lam*> procedures_;
     Def2Def selfclos_;
+    LamMap<fe::Bitset> retslots_;
 };
 
 } // namespace mim::plug::clos

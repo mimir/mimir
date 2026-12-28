@@ -1,0 +1,117 @@
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.x86.s
+// RUN: %FileCheck %s --check-prefix=ASM --implicit-check-not=setjmp --implicit-check-not=longjmp < %t.x86.s
+// RUN: %mim -p opt %s -p arm -X arm:o=%t.arm.s
+// RUN: %FileCheck %s --check-prefix=ASM --implicit-check-not=setjmp --implicit-check-not=longjmp < %t.arm.s
+// RUN: %if native-libm %{ %mim -p opt %s -p %native -X %native:o=%t.s %}
+// RUN: %if native-libm %{ clang %t.s %S/native.c -o %t.native %}
+// RUN: %if native-libm %{ %t.native | %FileCheck %s --check-prefix=OUT --match-full-lines %}
+
+// Captured return continuations on the native backends, which jump to them directly and hence skip `clos.absclos_to_sjlj`.
+// Every case is an extern that native.c calls with the `argc` values listed in its OUT line.
+
+plugin core;
+plugin mem;
+plugin clos;
+
+use core.ops.u.w;
+
+let K = Cn [mem.M 0, I32];
+let F = Cn [mem.M 0, I32, K];
+
+extern con call_then (m: mem.M 0, f: F, x: I32, return: K) =
+    f (m, x, cn (m: mem.M 0, r: I32) = return (m, r + 100I32));
+
+// The return continuation is the only captured value, so it is the whole environment.
+// OUT: native_only_capture 5 5
+// ASM: native_only_capture:
+
+extern con native_only_capture (m: mem.M 0, argc: I32, return: K) =
+    con out (m: mem.M 0, x: I32, k: K) = return (m, x);
+    call_then (m, out, 5I32, cn (m: mem.M 0, r: I32) = return (m, r + argc));
+
+// The environment holds a return continuation next to a scalar and a closure: only the closure may get a closure type.
+// OUT: native_mixed_env 19 43
+
+extern con native_mixed_env_run (m: mem.M 0, n: I32, g: F, return: K) =
+    con out (m: mem.M 0, x: I32, k: K) = g (m, x + n, cn (m: mem.M 0, r: I32) = return (m, r + n));
+    call_then (m, out, 5I32, return);
+
+extern con native_mixed_env (m: mem.M 0, argc: I32, return: K) =
+    con scale (m: mem.M 0, x: I32, k: K) = k (m, x * (argc + 2I32));
+    native_mixed_env_run (m, argc, scale, return);
+
+// The inner closure captures the return continuations of two functions: `near` leaves `go`, and `far` leaves the case.
+// OUT: native_two_returns 1006 7
+
+extern con native_two_returns (m: mem.M 0, argc: I32, return: K) =
+    con go (m: mem.M 0, x: I32, k: K) =
+        con out (m: mem.M 0, y: I32, k2: K) =
+            con near (m: mem.M 0) = k (m, y + 1I32);
+            con far  (m: mem.M 0) = return (m, y);
+            (near, far)#(y > 5I32) m;
+        call_then (m, out, x, k);
+    go (m, argc + 4I32, cn (m: mem.M 0, r: I32) = return (m, r + 1000I32));
+
+// The captured return continuation takes only memory; the store before the jump stays visible.
+// OUT: native_no_payload 8 10
+
+let U = Cn [mem.M 0];
+
+extern con native_no_payload_call (m: mem.M 0, f: Cn [mem.M 0, I32, U], x: I32, return: U) = f (m, x, return);
+
+extern con native_no_payload_run (m: mem.M 0, cell: mem.Ptr0 I32, return: U) =
+    con out (m: mem.M 0, x: I32, k: U) = return (mem.store m (cell, x));
+    native_no_payload_call (m, out, 7I32, cn (m: mem.M 0) = return (mem.store m (cell, 99I32)));
+
+extern con native_no_payload (m: mem.M 0, argc: I32, return: K) =
+    let (m, cell) = mem.alloc (I32, 0) m;
+    let m         = mem.store m (cell, 0I32);
+    native_no_payload_run (m, cell, cn (m: mem.M 0) =
+        let (m, v) = mem.load m cell;
+        return (m, v + argc));
+
+// The captured return continuation takes a closure, so its own domain is converted although it stays a raw `Cn` itself.
+// OUT: native_closure_payload 13 19
+
+let C = Cn [mem.M 0, F];
+
+extern con native_closure_payload_call (m: mem.M 0, g: Cn [mem.M 0, I32, C], x: I32, return: C) =
+    con wrong (m: mem.M 0, z: I32, k: K) = k (m, z + 100I32);
+    g (m, x, cn (m: mem.M 0, f: F) = return (m, wrong));
+
+extern con native_closure_payload_run (m: mem.M 0, x: I32, return: C) =
+    con out (m: mem.M 0, y: I32, k: C) =
+        con add (m: mem.M 0, z: I32, k2: K) = k2 (m, z + y * x);
+        return (m, add);
+    native_closure_payload_call (m, out, 3I32, return);
+
+extern con native_closure_payload (m: mem.M 0, argc: I32, return: K) =
+    native_closure_payload_run (m, argc, cn (m: mem.M 0, f: F) = f (m, 10I32, return));
+
+// An early return leaves `n` recursive calls at once; each level wraps `f`, which adds 1 and nests another call.
+// OUT: native_recursion 7 13 2007
+
+extern con native_recursion_down (m: mem.M 0, n: I32, f: F, return: K) =
+    con wrap (m: mem.M 0, x: I32, k: K) = f (m, x + 1I32, k);
+    con bottom (m: mem.M 0) = f (m, 7I32, return);
+    con step (m: mem.M 0) =
+        native_recursion_down (m, n - 1I32, wrap, cn (m: mem.M 0, r: I32) = return (m, r + 100000I32));
+    (step, bottom)#(n == 0I32) m;
+
+extern con native_recursion (m: mem.M 0, n: I32, return: K) =
+    con out (m: mem.M 0, x: I32, k: K) = return (m, x + n);
+    native_recursion_down (m, n, out, cn (m: mem.M 0, r: I32) = return (m, r + 100000I32));
+
+// Every recursive call captures its own `return`; the innermost one jumps to that of level `t`, which returns through the `10 - t` calls above it.
+// OUT: native_levels 9008 5012 17
+
+extern con native_levels_down (m: mem.M 0, n t: I32, f: F, return: K) =
+    con mine (m: mem.M 0, x: I32, k: K) = return (m, x + n);
+    con bottom (m: mem.M 0) = f (m, 7I32, return);
+    con step (m: mem.M 0) =
+        native_levels_down (m, n - 1I32, t, (f, mine)#(n == t), cn (m: mem.M 0, r: I32) = return (m, r + 1000I32));
+    (step, bottom)#(n == 0I32) m;
+
+extern con native_levels (m: mem.M 0, t: I32, return: K) =
+    con id (m: mem.M 0, x: I32, k: K) = k (m, x);
+    native_levels_down (m, 10I32, t, id, return);

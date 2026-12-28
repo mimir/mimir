@@ -105,8 +105,6 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
     auto old_dom      = old_proc->dom();
     auto n            = old_proc->num_doms();
 
-    log().d("rewrite hoist {} with idx {}", old_proc, slots);
-
     const Def* new_dom = nullptr;
     if (n == 1)
         new_dom = rewrite_hoist_capretcon(0, old_dom, slots);

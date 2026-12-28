@@ -7,32 +7,84 @@ using namespace mim;
 using namespace mim::plug;
 using namespace mim::plug::clos;
 
-Lam* AbsClosElim::rewrite_procedure(Lam* old_proc) {
-    log().d("rewrite procedure {}", old_proc);
+const Def* AbsClosElim::rewrite_env_type(Lam* old_proc) {
+    auto old_env_type = old_proc->dom();
+    // fallback if not using the native backends
+    if (!driver().is_loaded("x86") && !driver().is_loaded("arm")) return rewrite(old_env_type);
 
+    auto it = retslots_.find(old_proc);
+    // shortcut if no captured return continuation was found
+    if (it == retslots_.end() || it->second.none()) return rewrite(old_env_type);
+    const auto& retslot = it->second;
+
+    // rebuild the environment type of the old_proc procedure, but keep raw Cn where retslot of old_proc is set
+
+    if (auto sig = old_env_type->isa_mut<Sigma>()) {
+        auto n       = sig->num_projs();
+        auto new_sig = new_world().mut_sigma(sig->type(), n);
+        push();
+        bind_old(sig->var()->as<Var>());
+        bind_new(new_sig->var()->as<Var>());
+        map(sig->var()->as<Var>(), new_sig->var());
+        for (size_t i = 0; i < n; i++) {
+            auto v = sig->proj(n, i);
+            const Def* n;
+            if (retslot.test(i))
+                if (auto pi = v->isa_mut<Pi>())
+                    n = RWPhase::rewrite_mut_Pi(pi);
+                else
+                    n = RWPhase::rewrite_imm_Pi(v->as<Pi>());
+            else
+                n = rewrite(v);
+            new_sig->set(i, n);
+        }
+        pop();
+        return new_sig;
+    } else if (auto sig = old_env_type->isa<Sigma>()) {
+        auto n = sig->num_projs();
+        return new_world().sigma(DefVec{n, [&](size_t i) {
+                                            auto v = sig->proj(n, i);
+                                            if (!retslot.test(i)) return rewrite(v);
+                                            if (auto pi = v->isa_mut<Pi>())
+                                                return RWPhase::rewrite_mut_Pi(pi);
+                                            else
+                                                return RWPhase::rewrite_imm_Pi(v->as<Pi>());
+                                        }});
+    } else if (auto arr = old_env_type->isa<Arr>()) {
+        return new_world().sigma(DefVec{arr->num_projs(), [&](size_t i) {
+                                            if (!retslot.test(i)) return rewrite(arr->body());
+                                            if (auto pi = arr->body()->isa_mut<Pi>())
+                                                return RWPhase::rewrite_mut_Pi(pi);
+                                            else
+                                                return RWPhase::rewrite_imm_Pi(arr->body()->as<Pi>());
+                                        }});
+    } else {
+        auto pi = Pi::isa_cn(old_env_type);
+        assert(pi && "should be a single slot capture of type Cn");
+        assert(retslot.test(0));
+        if (auto mpi = pi->isa_mut<Pi>())
+            return RWPhase::rewrite_mut_Pi(mpi);
+        else
+            return RWPhase::rewrite_imm_Pi(pi);
+    }
+}
+
+Lam* AbsClosElim::rewrite_procedure(Lam* old_proc) {
     auto& w      = new_world();
     auto old_lam = old_proc->body()->as<Lam>();
 
-    log().d("proc {}:{}", old_proc, old_proc->type());
-    log().d("lam {}:{}", old_lam, old_lam->type());
-
-    if (auto it = procedures_.find(old_proc); it != procedures_.end()) {
-        log().d("reuse procedure {}", old_proc, it->second);
-        return it->second;
-    }
+    if (auto it = procedures_.find(old_proc); it != procedures_.end()) return it->second;
 
     push();
     bind_old(old_proc->has_var());
     bind_old(old_lam->has_var());
 
     auto dom_type = rewrite(old_proc->type()->type()); // FIXME: find a nicer way to get the sort
-    log().d("dom_type {}", dom_type);
-    auto dom = w.mut_sigma(dom_type, 2);
+    auto dom      = w.mut_sigma(dom_type, 2);
     bind_new(dom->var()->isa<Var>());
     // TODO: drop the name; the dumper handles unnamed recursive Sigmas
     dom->set("procedure_dom");
-    auto env_type = rewrite(old_proc->dom());
-    log().d("env type {}", env_type);
+    auto env_type = rewrite_env_type(old_proc);
     dom->set(0, w.sigma({w.cn(dom), env_type}));
     dom->var(2, 0)->set("clos");
     if (auto v = old_proc->has_var()) map(v, dom->var(2, 0)->proj(2, 1));
@@ -52,8 +104,6 @@ Lam* AbsClosElim::rewrite_procedure(Lam* old_proc) {
     // TODO: use map(), as proc is closed and its mapping would fall through to the root scope
     procedures_[old_proc] = proc;
     selfclos_[old_lam]    = proc->var(2, 0);
-
-    log().d("new proc {}:{}", proc, proc->type());
 
     {
         auto [c, a] = proc->vars<2>();
