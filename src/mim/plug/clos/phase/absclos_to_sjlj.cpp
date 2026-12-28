@@ -108,6 +108,8 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
     const Def* new_dom = nullptr;
     if (n == 1)
         new_dom = rewrite_hoist_capretcon(0, old_dom, slots);
+    else if (auto arr = old_dom->isa<Arr>())
+        new_dom = w.sigma(DefVec{n, [&](auto i) { return rewrite_hoist_capretcon(i, arr->body(), slots); }});
     else if (auto tel = old_dom->isa_mut<Sigma>()) {
         auto new_sig = w.mut_sigma(rewrite(tel->type()), n);
         push();
@@ -121,8 +123,7 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
     } else {
         auto old_sig = old_dom->isa<Sigma>();
         assert(old_sig && "the domain of a procedure should be a sigma");
-        auto new_sig = w.sigma(DefVec{n, [&](auto i) { return rewrite_hoist_capretcon(i, old_sig->op(i), slots); }});
-        new_dom      = new_sig;
+        new_dom = w.sigma(DefVec{n, [&](auto i) { return rewrite_hoist_capretcon(i, old_sig->op(i), slots); }});
     }
 
     auto old_pi = old_proc->type()->as<Pi>();

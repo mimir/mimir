@@ -21,51 +21,28 @@ const Def* AbsClosElim::rewrite_env_type(Lam* old_proc) {
 
     if (auto sig = old_env_type->isa_mut<Sigma>()) {
         auto n       = sig->num_projs();
-        auto new_sig = new_world().mut_sigma(sig->type(), n);
+        auto new_sig = new_world().mut_sigma(rewrite(sig->type()), n);
         push();
         bind_old(sig->var()->as<Var>());
         bind_new(new_sig->var()->as<Var>());
         map(sig->var()->as<Var>(), new_sig->var());
         for (size_t i = 0; i < n; i++) {
             auto v = sig->proj(n, i);
-            const Def* n;
-            if (retslot.test(i))
-                if (auto pi = v->isa_mut<Pi>())
-                    n = RWPhase::rewrite_mut_Pi(pi);
-                else
-                    n = RWPhase::rewrite_imm_Pi(v->as<Pi>());
-            else
-                n = rewrite(v);
-            new_sig->set(i, n);
+            new_sig->set(i, conv_dom_pos(v, retslot.test(i)));
         }
         pop();
         return new_sig;
     } else if (auto sig = old_env_type->isa<Sigma>()) {
         auto n = sig->num_projs();
-        return new_world().sigma(DefVec{n, [&](size_t i) {
-                                            auto v = sig->proj(n, i);
-                                            if (!retslot.test(i)) return rewrite(v);
-                                            if (auto pi = v->isa_mut<Pi>())
-                                                return RWPhase::rewrite_mut_Pi(pi);
-                                            else
-                                                return RWPhase::rewrite_imm_Pi(v->as<Pi>());
-                                        }});
+        return new_world().sigma(DefVec{n, [&](size_t i) { return conv_dom_pos(sig->proj(n, i), retslot.test(i)); }});
     } else if (auto arr = old_env_type->isa<Arr>()) {
-        return new_world().sigma(DefVec{arr->num_projs(), [&](size_t i) {
-                                            if (!retslot.test(i)) return rewrite(arr->body());
-                                            if (auto pi = arr->body()->isa_mut<Pi>())
-                                                return RWPhase::rewrite_mut_Pi(pi);
-                                            else
-                                                return RWPhase::rewrite_imm_Pi(arr->body()->as<Pi>());
-                                        }});
+        return new_world().sigma(
+            DefVec{arr->num_projs(), [&](size_t i) { return conv_dom_pos(arr->body(), retslot.test(i)); }});
     } else {
         auto pi = Pi::isa_cn(old_env_type);
         assert(pi && "should be a single slot capture of type Cn");
         assert(retslot.test(0));
-        if (auto mpi = pi->isa_mut<Pi>())
-            return RWPhase::rewrite_mut_Pi(mpi);
-        else
-            return RWPhase::rewrite_imm_Pi(pi);
+        return conv_dom_pos(pi, true);
     }
 }
 
