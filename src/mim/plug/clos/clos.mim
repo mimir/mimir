@@ -6,15 +6,16 @@
 ///
 /// This plugin performs *typed closure conversion* for MimIR's dependently typed IR.
 /// Every function that is used as a first-class value becomes a closed, top-level *procedure* plus an *environment* of the values it captured; the two are packed into a *closure*.
-/// Return continuations stay second class: they are never closed, and a return continuation that a closure captures is turned into a `setjmp`/`longjmp` pair instead.
+/// Return continuations stay second class: they are never closed.
+/// A return continuation that a closure captures becomes a `setjmp`/`longjmp` pair for `ll`, while the native backends `x86` and `arm` jump to it directly.
 ///
 /// The conversion is split into three phases that run back to back:
 ///
 /// 1. @ref clos_hoist_up "clos.hoist_up" hoists every first-class function to the top level as an *abstract closure*, following the abstract closure conversion of [Bowman and Ahmed, PLDI'18](https://doi.org/10.1145/3192366.3192372).
-/// 2. @ref clos_absclos_to_sjlj "clos.absclos_to_sjlj" replaces every captured return continuation by a `jmp_buf` and a payload slot.
+/// 2. @ref clos_absclos_to_sjlj "clos.absclos_to_sjlj" replaces every captured return continuation by a `jmp_buf` and a payload slot; the native backends skip it.
 /// 3. @ref clos_absclos_elim "clos.absclos_elim" eliminates the abstract closures in favor of a typed closure representation in the style of FCC ([Geller et al., OOPSLA'25](https://doi.org/10.1145/3720437)).
 ///
-/// A fourth phase, @ref clos_lowering "clos.lowering", runs last and prepares the result for the `ll` backend.
+/// A fourth phase, @ref clos_lowering "clos.lowering", runs last and prepares the result for the backends.
 ///
 /// The C++ implementation lives in mim::plug::clos.
 ///
@@ -26,12 +27,14 @@
 /// \snippet opt/opt.mim clos_pipeline
 ///
 /// - `cps.conv` converts direct-style functions to CPS.
-/// - `compile.eta_conv` makes every lam either a pure callee or a pure first-class value.
+/// - `compile.eta_conv` makes every lam either a pure callee or a value that is used only once.
 /// - `compile.ret_wrap` wraps every use of a return continuation that is not a call in a fresh lam.
 ///   It must run **after** the last `compile.eta_conv`, which would η-reduce these wrappers back to the bare return continuation.
 /// - `mem.add_mem` threads a `mem.M` through every continuation.
 /// - The three `clos` phases must run in this order and without other phases in between, as later ones rely on the exact shape of the annotations earlier ones produce.
 ///   `clos.absclos_to_sjlj` does nothing if no return continuation is captured.
+/// - `clos.absclos_to_sjlj` is skipped if `x86` or `arm` is loaded, as only `ll` implements `clos.setjmp` and `clos.longjmp`.
+///   `clos.absclos_elim` then handles the captured return continuations itself, so both places must check for the same plugins.
 /// - `clos.lowering` runs last.
 ///   Optimizations on the closure representation are meant to run between `clos.absclos_elim` and `clos.lowering`.
 ///
@@ -42,13 +45,13 @@
 /// | #  | Assumption                                                 | Established by       | `hoist_up` | `absclos_to_sjlj` | `absclos_elim` |
 /// |----|------------------------------------------------------------|----------------------|:----------:|:-----------------:|:--------------:|
 /// | 1  | The program is in CPS                                      | `cps.conv`           | ✓          | ✓                 | ✓              |
-/// | 2  | All lams are mutable                                       | (not checked before) | ✓          |                   | ✓              |
+/// | 2  | All lams are mutable                                       | `hoist_up` checks    | ✓          |                   | ✓              |
 /// | 3  | No lam is both a return continuation and first class       | `compile.eta_conv`   | ✓          |                   |                |
 /// | 4  | Return continuations are only called                       | `compile.ret_wrap`   | ✓          |                   | ✓              |
 /// | 5  | Every continuation threads memory                          | `mem.add_mem`        | ✓          | ✓                 |                |
 /// | 6  | Captured return continuations do not outlive their frame   | not checked          |            | ✓                 |                |
 /// | 7  | No polymorphic closures (everything lives in `*`)          | `hoist_up` checks    | ✓          | ✓                 | ✓              |
-/// | 8  | Externals are not used as first-class values               | not checked          | ✓          |                   | ✓              |
+/// | 8  | Externals are not used as first-class values               | `compile.eta_conv`   | ✓          |                   |                |
 /// | 9  | The `clos` annotations come only from `clos.hoist_up`      | phase order          |            | ✓                 | ✓              |
 /// | 10 | No function returns a block                                | not checked          | ✓          |                   | ✓              |
 ///
@@ -58,9 +61,10 @@
 ///    - `absclos_to_sjlj` places the `setjmp` in the binder of a captured return continuation, i.e. the lam whose last parameter it is.
 ///    - `absclos_elim` rejects every reachable lam that is not a `Cn` and keeps the last parameter of a returning `Cn` as a raw `Cn`.
 /// 2. **All lams are mutable.**
-///    - `hoist_up` and `absclos_elim` reject immutable lams.
+///    - `hoist_up` rejects immutable lams.
+///    - `absclos_elim` only converts mutable lams properly and relies on that check.
 /// 3. **No lam is both a return continuation and a first-class value.**
-///    `compile.eta_conv` η-expands every lam used in more than one non-callee position, so each such use gets its own wrapper.
+///    `compile.eta_conv` η-expands every lam used in more than one non-callee position, or both as a callee and as a value, so each such use gets its own wrapper.
 ///    - `hoist_up` closes first-class lams and leaves return continuations second class, so it cannot handle a lam that is both and rejects it.
 /// 4. **Return continuations are only called.**
 ///    Every other use (passed on, stored, captured) goes through a wrapper lam introduced by `compile.ret_wrap`.
@@ -76,6 +80,8 @@
 ///    - `absclos_to_sjlj` needs the memory passed to the return continuation inside a procedure to `store` the payload and `longjmp`.
 /// 6. **A captured return continuation is only invoked while its binder's frame is live, and at most once.**
 ///    - `absclos_to_sjlj` implements a captured return continuation as an escape continuation (like C's `longjmp` or Scheme's `call/ec`).
+///    - The native backends need this only if the binder is an external or a closure itself.
+///      Otherwise, they know all callers of the binder and put what a return continuation needs on the heap if it may outlive its frame.
 ///
 ///    @warning This is not checked.
 ///    A closure that captures a return continuation and is called after the binder has returned (because it was returned, stored, or the frame was left by a tail call) jumps into a dead frame.
@@ -86,12 +92,16 @@
 ///    - `absclos_to_sjlj` allocates the payload slot with `mem.alloc`, which takes a type in `*`.
 ///    - `absclos_elim` hides environments behind `clos.Env : *` with `clos.unsafe_cast`, which is declared over `*`.
 /// 8. **Externals are not used as first-class values.**
-///    - `hoist_up` never hoists an external, so an external used as a value is not closed.
-///    - `absclos_elim` rewrites external signatures like any other: a `Cn` parameter other than the return continuation becomes a closure type, which changes the external's ABI.
+///    `compile.eta_conv` wraps an external that is used as a value, also one that the program wrapped itself.
+///    - `hoist_up` never hoists an external, so an external used as a value would not be closed.
+///
+///    @warning A C function (an `extern` without a body) gets no wrapper if a single use as a value is all there is, which crashes `hoist_up`.
+///
+///    The signature of an external is converted like any other: a `Cn` parameter other than the return continuation becomes a closure type, which changes the external's ABI.
 /// 9. **The `clos` annotations come only from `clos.hoist_up`, and the three phases run consecutively.**
 ///    - `absclos_to_sjlj` expects every `clos.anno.absclos` to wrap a procedure applied to its environment and every `clos.anno.captured_ret` to be a top-level slot of such an environment.
 ///      `hoist_up` guarantees the latter by splitting a captured variable of a returning lam into its components.
-///    - `absclos_elim` rejects every annotation other than `clos.anno.absclos`, so `absclos_to_sjlj` must have run before it.
+///    - `absclos_elim` rejects `clos.anno.captured_ret` unless `x86` or `arm` is loaded, so `absclos_to_sjlj` must have run before it for `ll`.
 /// 10. **No function returns a block.**
 ///     A return continuation must not receive a `Cn` that never returns as its last argument, as in `return: Cn [mem.M 0, Cn [mem.M 0]]`.
 ///     This is also the type of a function without a result, so mim::Pi::isa_returning takes `return` for an ordinary parameter and the function for one that never returns.
@@ -130,7 +140,9 @@ import mem;
 ///
 /// - The environment is a dependent telescope whenever the type of one free variable mentions another.
 ///   Its free variables are ordered by a post-order walk of the lam, so each comes after the free variables its type mentions.
-/// - A free variable that is the whole variable of a returning lam is split into its components, so that a captured return continuation always has its own slot.
+/// - A free variable that is the whole variable of a returning lam, or that contains a `mem.M`, is split into its components, so that a captured return continuation always has its own slot.
+/// - A `mem.M` is not captured; inside the procedure, its own memory takes its place.
+/// - The result of a memory operation is captured as a value, since computing it again inside the procedure would repeat the effect.
 /// - A captured return continuation is marked with `clos.anno.captured_ret`.
 /// - A procedure is created once and reused at every site.
 ///   A site inside the procedure that passes its own environment is reduced by MimIR to the inner lam itself.
@@ -143,7 +155,7 @@ import mem;
 /// - `absclos`: an abstract closure, i.e. a procedure applied to its environment.
 ///   Removed by `clos.absclos_elim`.
 /// - `captured_ret`: a return continuation captured in an environment.
-///   Removed by `clos.absclos_to_sjlj`.
+///   Removed by `clos.absclos_to_sjlj`, or by `clos.absclos_elim` for the native backends.
 priv axm anno.(absclos, captured_ret): {T: *} → T → T, normalize_anno;
 ///
 /// ### hoist_up
@@ -153,10 +165,11 @@ axm hoist_up: compile.Phase;
 /// ## Phase II: Captured Return Continuations {#clos_absclos_to_sjlj}
 ///
 /// `clos.absclos_to_sjlj` (mim::plug::clos::AbsClosSjLj) turns every return continuation that is captured in an environment into an escape continuation.
-/// A return continuation is bound to the stack frame of its binder, so it cannot be stored as a value; instead, the binder saves its context with `setjmp`, and the closure jumps back with `longjmp`.
+/// In LLVM, a return continuation is bound to the stack frame of its binder and is no value that could be stored; instead, the binder saves its context with `setjmp`, and the closure jumps back with `longjmp`.
+/// The native backends represent such a `Cn` by an address that they can jump to, so the default pipeline skips this phase for them.
 ///
 /// ```text
-/// binder g of a captured return continuation k: Cn [mem.M 0, T]:
+/// binder g of a captured return continuation k: Cn [mem.M 0, T]:   // T: all parameters after the memory, as one tuple
 ///     p        = alloc T                       // payload slot, omitted if T = []
 ///     b        = alloc_jmpbuf
 ///     m        = expose m p                    // LLVM workaround, see clos.expose; omitted if T = []
@@ -231,15 +244,21 @@ axm absclos_to_sjlj: compile.Phase;
 /// creation       anno.absclos (f' env)     ⇝  (unsafe_cast f'', unsafe_cast env)
 /// application    c a                       ⇝  c#0 (c, a)
 /// branch         (…, c, …)#i a             ⇝  (…, λx. c#0 (c, x), …)#i a
+/// return         f (…, c)                  ⇝  f (…, λx. c#0 (c, x))                 // f returns, c is its return continuation
+/// captured ret   anno.captured_ret k       ⇝  k                                     // native backends only
 /// ```
 ///
 /// `A'` is `A` with every `Cn` converted to a closure type, except for the return continuation in the last position, which stays a raw `Cn`.
-/// A branch only jumps to blocks: every target that is a closure is replaced by a fresh block that applies it.
+/// A branch only jumps to blocks, and a returning function returns to one: a closure in such a position is replaced by a fresh block that applies it.
 /// The code of a closure takes the closure itself as its first argument, and an application always passes the closure it was projected from.
 /// A recursive call inside a procedure reuses the closure the procedure was called with instead of building a new one.
 ///
 /// The type of a closure is derived from the type of the abstract closure, i.e. after the environment has been substituted into it.
 /// It may therefore mention free variables of the context the closure is used in; only the procedure itself is closed.
+///
+/// For the native backends, a captured return continuation is still annotated here.
+/// It stays a raw `Cn`, and so does its slot in `E`.
+/// The type of a procedure cannot carry the annotation, so the phase collects these slots from the creation sites first.
 ///
 /// ### Env
 ///
@@ -258,7 +277,7 @@ axm absclos_elim: compile.Phase;
 ///
 /// ## Phase IV: Lowering {#clos_lowering}
 ///
-/// `clos.lowering` (mim::plug::clos::Lowering) prepares the converted program for the `ll` backend.
+/// `clos.lowering` (mim::plug::clos::Lowering) prepares the converted program for the backends.
 ///
 /// ```text
 /// closure type   rec α. [Cn [α, A'], clos.Env]       ⇝  [Cn [l₀, …, lₖ₋₁, mem.Ptr0 I8, A'], mem.Ptr0 I8]   // lᵢ: free vars of A'
@@ -266,12 +285,13 @@ axm absclos_elim: compile.Phase;
 /// procedure      f''                                 ⇝  f'''        // loads its environment through p at entry
 /// ```
 ///
-/// - `clos.Env` becomes a void pointer (`mem.Ptr0 I8`), and every environment is allocated and stored at the creation of its closure.
+/// - `clos.Env` becomes a void pointer (`mem.Ptr0 I8`), and every environment is allocated and stored right before the application that uses its closure.
 ///   An empty environment is not allocated; its pointer is `⊥`.
 /// - The free variables of a closure's argument type are lifted into extra leading parameters of the code, since the void pointer hides the environment that the types could refer to.
 ///   Closure type and call site lift those of the closure type's domain, the procedure those of its own argument type; both are ordered by the same post-order walk, which pairs them by position.
+///   If a closure, or a pointer to one, meets a type that lifts other variables, the phase rejects it, e.g. `Two (n, n)` where `Two (a, b)` is expected.
 /// - The code of a closure that never returns gets a dummy return continuation `Cn [mem.M 0]`, and a call passes `⊥` for it.
-/// - `clos.JmpBuf`, `clos.alloc_jmpbuf`, `clos.setjmp`, `clos.expose` and `clos.longjmp` stay; `ll` lowers them itself.
+/// - `clos.JmpBuf`, `clos.alloc_jmpbuf`, `clos.setjmp`, `clos.expose` and `clos.longjmp` stay; `ll`, the only backend they reach, lowers them itself.
 ///
 /// Environments stay values until this phase, so that optimizations on the closure representation can run between `clos.absclos_elim` and `clos.lowering`.
 ///
