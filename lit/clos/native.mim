@@ -41,7 +41,10 @@ extern con native_mixed_env (m: mem.M 0, argc: I32, return: K) =
     native_mixed_env_run (m, argc, scale, return);
 
 // The inner closure captures the return continuations of two functions: `near` leaves `go`, and `far` leaves the case.
+// Both have the same type, so the environment type is the array `«2; K»` rather than a sigma.
 // OUT: native_two_returns 1006 7
+
+extern con apply (m: mem.M 0, f: F, x: I32, return: K) = f (m, x, return);
 
 extern con native_two_returns (m: mem.M 0, argc: I32, return: K) =
     con go (m: mem.M 0, x: I32, k: K) =
@@ -50,7 +53,7 @@ extern con native_two_returns (m: mem.M 0, argc: I32, return: K) =
             con far  (m: mem.M 0) = return (m, y);
             (near, far)#(y > 5I32) m;
         call_then (m, out, x, k);
-    go (m, argc + 4I32, cn (m: mem.M 0, r: I32) = return (m, r + 1000I32));
+    apply (m, go, argc + 4I32, cn (m: mem.M 0, r: I32) = return (m, r + 1000I32));
 
 // The captured return continuation takes only memory; the store before the jump stays visible.
 // OUT: native_no_payload 8 10

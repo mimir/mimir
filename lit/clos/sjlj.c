@@ -8,6 +8,7 @@ int main(void) {
     RUN(sjlj_passed_as_return, 1, 3);
     RUN(sjlj_inside_procedure, 1, 3);
     RUN(sjlj_two_levels, 1, 3);
+    RUN(sjlj_two_returns, 1, 3);
     RUN(sjlj_from_loop, 1, 3);
     RUN(sjlj_stored_return, 1, 3);
     RUN(sjlj_payload_none, 1, 3);
