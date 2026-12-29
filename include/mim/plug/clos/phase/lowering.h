@@ -16,26 +16,14 @@ public:
         : RWPhase(world, annex) {}
 
 private:
-    void analyze_visit(const Def* def, DefSet& done) {
-        if (!done.insert(def).second) return;
-
+    void prepare() final {
         // detect procedures.
         // every unsafe_cast that is not to clos::Env is a procedure
-        if (auto cast = Axm::isa<clos::unsafe_cast>(def))
-            if (auto lam = cast->arg()->isa_mut<Lam>(); lam && cast->type() != old_world().annex<clos::Env>())
-                procedures_.emplace(lam);
-
-        for (auto d : def->deps())
-            analyze_visit(d, done);
-    }
-
-    bool analyze() final {
-        DefSet done;
-
-        for (auto mut : old_world().externals().muts())
-            analyze_visit(mut, done);
-
-        return false;
+        visit_old([this](const Def* def) {
+            if (auto cast = Axm::isa<clos::unsafe_cast>(def))
+                if (auto lam = cast->arg()->isa_mut<Lam>(); lam && cast->type() != old_world().annex<clos::Env>())
+                    procedures_.emplace(lam);
+        });
     }
 
     /// Shadowing is needed only while lifted_dom rebinds free vars.

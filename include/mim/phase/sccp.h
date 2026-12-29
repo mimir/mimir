@@ -16,7 +16,7 @@ namespace mim {
 ///  ⊥
 /// ```
 /// The vars of an unknown Lam are ⊤; EtaConv beforehand confines that to a wrapper.
-class SCCP : public RWPhase {
+class SCCP : public DropParams {
 private:
     class Analysis : public mim::Analysis {
     public:
@@ -32,14 +32,14 @@ private:
 
 public:
     SCCP(World& world, flags_t annex)
-        : RWPhase(world, annex, &analysis_)
+        : DropParams(world, annex, &analysis_)
         , analysis_(world) {}
 
 private:
-    const Def* rewrite_imm_App(const App* old_app) final;
+    Sieve keep(Lam*) final;
+    const Def* dropped(Lam*, size_t) final;
 
     Analysis analysis_;
-    Lam2Lam lam2lam_;
 };
 
 } // namespace mim

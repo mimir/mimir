@@ -31,7 +31,7 @@ edge [color="#555555"];
 
     run [label="run()", fillcolor="#e5e7eb", URL="\ref mim::Phase::run"];
     start [label="start()", fillcolor="#e5e7eb", URL="\ref mim::RWPhase::start"];
-    analyze [label="analyze()", URL="\ref mim::RWPhase::analyze"];
+    prepare [label="prepare()", URL="\ref mim::RWPhase::prepare"];
     ext [label="rewrite_external()", URL="\ref mim::RWPhase::rewrite_external"];
     finalize [label="finalize()", URL="\ref mim::RWPhase::finalize"];
     rewrite [label="rewrite()", URL="\ref mim::Rewriter::rewrite"];
@@ -49,7 +49,8 @@ edge [color="#555555"];
     analysis [label="Analysis::run()\n(see below)", fillcolor="#e5e7eb"];
 
     run -> start;
-    start -> analyze -> analysis;
+    start -> analysis;
+    start -> prepare;
     start -> ext -> rewrite;
     start -> finalize;
     rewrite -> lookup -> retype;
@@ -88,7 +89,7 @@ edge [color="#555555"];
     lattice [label="lattice() / pin()\ntaint()", fillcolor="white", URL="\ref mim::Analysis::lattice"];
     unknowns [label="find_unknowns()", fillcolor="white", URL="\ref mim::Analysis::find_unknowns"];
     hooks [label="known_call()\nneeds_targ()\nunknown()\nreach()"];
-    rwphase [label="RWPhase::analyze()", fillcolor="#e5e7eb", URL="\ref mim::RWPhase::analyze"];
+    rwphase [label="RWPhase::start()", fillcolor="#e5e7eb", URL="\ref mim::RWPhase::start"];
 
     rwphase -> reset;
     rwphase -> run -> start;
@@ -110,7 +111,7 @@ edge [color="#555555"];
 | [`Phase`](@ref mim::Phase)       | do anything: [`start()`](@ref mim::Phase::start)<br>take [`Phase`](@ref mim::Phase) arguments: [`apply()`](@ref mim::Phase::apply)                                                                                                                                                                                                                                                                                                                                                               | request another round: [`invalidate()`](@ref mim::Phase::invalidate)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | [`Rewriter`](@ref mim::Rewriter) | rewrite a node: `rewrite_imm_*()` / `rewrite_mut_*()`<br>intercept every Def: [`rewrite()`](@ref mim::Rewriter::rewrite)                                                                                                                                                                                                                                                                                                                                                                         | substitute: [`map()`](@ref mim::Rewriter::map)<br>scope substitutions to Vars: [`scoped()`](@ref mim::Rewriter::scoped), [`bind_old()`](@ref mim::Rewriter::bind_old) / [`bind_new()`](@ref mim::Rewriter::bind_new) ([Scopes](@ref rewriter_scopes))<br>rewrite one Def differently by position: a [nested Rewriter](@ref rewriter_nested)<br>track the current mutable: [`enter()`](@ref mim::Rewriter::enter) / [`curr_mut()`](@ref mim::Rewriter::curr_mut)<br>finish a hand-filled stub: [`seal()`](@ref mim::Rewriter::seal)<br>drop or reorder a mutable's ops: [`rewrite_stub(old, new, new2old)`](@ref rewriter_reshaping)                                               |
 | [`Analysis`](@ref mim::Analysis) | join at a known call: [`join_args()`](@ref mim::Analysis::join_args)<br>per-round setup: [`prepare()`](@ref mim::Analysis::prepare)<br>post-pass in full rounds: [`finalize()`](@ref mim::Analysis::finalize)<br>after a mutable's body: [`leave()`](@ref mim::Analysis::leave)<br>walk for unknown Lams: [`known_call()`](@ref mim::Analysis::known_call), [`needs_targ()`](@ref mim::Analysis::needs_targ), [`unknown()`](@ref mim::Analysis::unknown), [`reach()`](@ref mim::Analysis::reach) | record facts: [`lattice()`](@ref mim::Analysis::lattice), [`pin()`](@ref mim::Analysis::pin), [`lattice_force()`](@ref mim::Analysis::lattice_force), [`lattice_erase()`](@ref mim::Analysis::lattice_erase)<br>revisit other mutables: [`taint()`](@ref mim::Analysis::taint), [`touch()`](@ref mim::Analysis::touch)<br>known calls: [`rewrite_known()`](@ref mim::Analysis::rewrite_known), [`known_edge()`](@ref mim::Analysis::known_edge), [`abstract_app()`](@ref mim::Analysis::abstract_app)<br>unknown Lams: [`find_unknowns()`](@ref mim::Analysis::find_unknowns), [`unknowns()`](@ref mim::Analysis::unknowns)<br>a sentinel: [`proxy()`](@ref mim::Analysis::proxy) |
-| [`RWPhase`](@ref mim::RWPhase)   | post-process a Lam's filter or body: [`rewrite_filter_body()`](@ref mim::RWPhase::rewrite_filter_body)<br>convert a reshaped leaf: [`coerce_leaf()`](@ref mim::RWPhase::coerce_leaf)<br>rebuild an opaque Axm: [`retype()`](@ref mim::RWPhase::retype)<br>exempt the externals: [`rewrite_external()`](@ref mim::RWPhase::rewrite_external)<br>drain deferred work: [`finalize()`](@ref mim::RWPhase::finalize)                                                                                  | read the analysis: [`lattice()`](@ref mim::RWPhase::lattice), [`abstracted()`](@ref mim::RWPhase::abstracted)<br>fill a reshaped Lam: `new_lam->set(rewrite_filter_body(old_lam, new_lam))`<br>bridge representations: [`coerce()`](@ref mim::RWPhase::coerce)                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| [`RWPhase`](@ref mim::RWPhase)   | gather facts once: [`prepare()`](@ref mim::RWPhase::prepare)<br>post-process a Lam's filter or body: [`rewrite_filter_body()`](@ref mim::RWPhase::rewrite_filter_body)<br>convert a reshaped leaf: [`coerce_leaf()`](@ref mim::RWPhase::coerce_leaf)<br>rebuild an opaque Axm: [`retype()`](@ref mim::RWPhase::retype)<br>exempt the externals: [`rewrite_external()`](@ref mim::RWPhase::rewrite_external)<br>drain deferred work: [`finalize()`](@ref mim::RWPhase::finalize)                  | read the analysis: [`lattice()`](@ref mim::RWPhase::lattice), [`abstracted()`](@ref mim::RWPhase::abstracted)<br>fill a reshaped Lam: `new_lam->set(rewrite_filter_body(old_lam, new_lam))`<br>bridge representations: [`coerce()`](@ref mim::RWPhase::coerce)                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | [`DS2CPS`](@ref mim::DS2CPS)     | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | lift a direct-style call: [`lift()`](@ref mim::DS2CPS::lift), if [`liftable()`](@ref mim::DS2CPS::liftable)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | [`Repl`](@ref mim::Repl)         | replace a pattern: [`replace()`](@ref mim::Repl::replace)                                                                                                                                                                                                                                                                                                                                                                                                                                        | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
@@ -133,6 +134,8 @@ What takes their place are the invariants below; a phase that breaks one usually
 | A scope opened by [`scoped()`](@ref mim::Rewriter::scoped) is the one it pops.      | A mapping that mentions a scope's Vars lives in that scope; popping another one leaks or loses mappings.                                                                           | assertion in [`Rewriter::Pop`](@ref mim::Rewriter::Pop)                                                       |
 | A mapping that mentions a scope's Vars is visible in nested scopes, too.            | Lookup searches from the innermost scope outward, so a value built in a Lam is reused in the Lams it nests. A rewrite that must not be shared with nested Lams needs its own memo. | [`Rewriter::map()`](@ref mim::Rewriter::map); e.g. `tensor.lower_to_mem`'s per-Lam memo of buffer allocations |
 | Every call [`DS2CPS`](@ref mim::DS2CPS) lifts is wired into the Lam that lifted it. | A pending call outside of any Lam would silently vanish.                                                                                                                           | assertions in `DS2CPS::Scope` and `~DS2CPS()`                                                                 |
+| A phase [`invalidate`s](@ref mim::Phase::invalidate) if it changes the program.     | A fixed-point [`PhaseMan`](@ref mim::PhaseMan) stops, or skips the phase, although another round would help.                                                                       | the phase itself; [`SigPhase`](@ref mim::SigPhase) for each new signature                                     |
+| A Lam with a new signature has one version in the new world.                        | Two of them share the memoized Defs of one body, which mention the Var of only one.                                                                                                | [`SigPhase`](@ref mim::SigPhase)                                                                              |
 | A phase's output depends on the World's content only.                               | [`PhaseMan`](@ref mim::PhaseMan) skips quiet phases, and the output oracles compare gids byte by byte.                                                                             | iteration in gid order (e.g. `GIDLt` for dirty mutables); `scripts/oracle.sh`                                 |
 
 ## Phase {#phases_phase}
@@ -347,19 +350,24 @@ Use:
 
 ### Execution Model
 
-1. optionally perform a fixed-point analysis with [`analyze()`](@ref mim::RWPhase::analyze),
-2. rewrite the external mutables of the old world;
-3. run [`finalize()`](@ref mim::RWPhase::finalize);
-4. swap the **old** and the **new** world.
+1. run the associated [`Analysis`](@ref mim::Analysis) - if any - to a fixed point;
+2. run [`prepare()`](@ref mim::RWPhase::prepare);
+3. rewrite the external mutables of the old world;
+4. run [`finalize()`](@ref mim::RWPhase::finalize);
+5. swap the **old** and the **new** world.
 
 After the final swap, the rewritten world becomes the current one.
 
 ### Optional Pre-Analysis {#phases_pre_analysis}
 
 An [`RWPhase`](@ref mim::RWPhase) may be given an associated [`Analysis`](@ref mim::Analysis).
-If so, [`analyze()`](@ref mim::RWPhase::analyze) runs that analysis to a fixed point before rewriting begins; otherwise, it simply returns `false`.
+If so, that analysis runs to a fixed point before rewriting begins.
 The rewrite then queries the facts through [`RWPhase::lattice()`](@ref mim::RWPhase::lattice), which returns the abstract value the analysis computed for an **old-world** [`Def`](@ref mim::Def), or `nullptr` if there is none.
 Facts kept in auxiliary side tables of the analysis are read directly.
+
+Whatever takes a single look at the old world belongs into [`prepare()`](@ref mim::RWPhase::prepare), which runs once in between:
+facts that need no fixed point at all, as in [`BetaRed`](@ref mim::BetaRed), or a digest of the finished analysis, as in [`Heap2Stack`](@ref mim::plug::mem::phase::Heap2Stack).
+[`visit_old()`](@ref mim::RWPhase::visit_old) visits everything that is reachable, and [`mentions()`](@ref mim::RWPhase::mentions) searches it.
 
 Splitting a nontrivial optimization this way keeps both parts simple:
 
@@ -415,7 +423,19 @@ Because an [`RWPhase`](@ref mim::RWPhase) reconstructs only what is reachable fr
 A phase that drops or reorders the components of a mutable [`Sigma`](@ref mim::Sigma) changes its number of ops, so it needs the index-mapping overload of [`rewrite_stub`](@ref mim::Rewriter::rewrite_stub) together with [`Sieve`](@ref mim::Sieve) - see [Reshaping Aggregates](@ref rewriter_reshaping) in the Rewriting Guide.
 [`SingleErasure`](@ref mim::SingleErasure) is the canonical user.
 
-[`Sieve`](@ref mim::Sieve) is useful on its own, though: dropping the parameters of a [`Lam`](@ref mim::Lam) changes its _type_ rather than its ops, so the SCCP transformation below only uses [`gather`](@ref mim::Sieve::gather) and [`operator[]`](@ref mim::Sieve::operator[]).
+[`Sieve`](@ref mim::Sieve) is useful on its own, though: dropping the parameters of a [`Lam`](@ref mim::Lam) changes its _type_ rather than its ops, which is up to a [`SigPhase`](@ref phases_sig_phase).
+
+### Changing Signatures {#phases_sig_phase}
+
+A phase that gives a [`Lam`](@ref mim::Lam) a new signature has to adapt all of its calls.
+[`SigPhase`](@ref mim::SigPhase) takes care that each such `Lam` has exactly one _version_ in the new world, no matter how the rewrite gets there:
+through a call, any other mention, its [`Var`](@ref mim::Var), or a callee such as `(f, g)#c` that only folds to it in the new world.
+Rebuilding the `Lam` a second time would yield two `Lam`s that share the memoized [`Def`](@ref mim::Def)s of one body, which mention the [`Var`](@ref mim::Var) of only one of them.
+
+[`DropParams`](@ref mim::DropParams) is a [`SigPhase`](@ref mim::SigPhase) that only drops parameters.
+A subclass states which ones it [keeps](@ref mim::DropParams::keep) and what [replaces](@ref mim::DropParams::dropped) the others:
+SCCP inserts the propagated value and ADCE ⊥.
+[`mem::SEO`](@ref mim::plug::mem::phase::SEO) also appends parameters and derives from [`SigPhase`](@ref mim::SigPhase) directly.
 
 ### Coercion {#phases_coercion}
 
@@ -468,6 +488,7 @@ It can run them:
 - repeatedly to a fixed point.
 
 A fixed-point [`PhaseMan`](@ref mim::PhaseMan) reruns the pipeline as long as at least one phase [`invalidate`s](@ref mim::Phase::invalidate).
+So a phase that changes the program has to say so; only a lowering that never runs in a fixed point can do without.
 Because a phase's run is a deterministic function of the [`World`](@ref mim::World)'s content, [`PhaseMan`](@ref mim::PhaseMan) **skips** a phase when its last run was quiet and no later phase has changed the world.
 Consequently, tail iterations rerun only phases that may still make progress; the pipeline terminates without a final round that reruns every phase.
 
@@ -502,12 +523,13 @@ Mim's default compilation pipeline is defined in the [opt plugin](@ref opt).
 A pipeline may nest three fixed points, from the outside in:
 
 1. a fixed-point `compile.phases tt` - a [`PhaseMan`](@ref mim::PhaseMan) - reruns its phases until none of them [`invalidate`s](@ref mim::Phase::invalidate),
-2. an [`RWPhase`](@ref mim::RWPhase) reruns [`analyze()`](@ref mim::RWPhase::analyze) until its [`Analysis`](@ref mim::Analysis) is quiet, and only then rewrites,
+2. an [`RWPhase`](@ref mim::RWPhase) reruns its [`Analysis`](@ref mim::Analysis) until it is quiet, and only then rewrites,
 3. that [`Analysis`](@ref mim::Analysis) alternates [full and sparse rounds](@ref phases_analysis).
 
 Each level has its own [`todo()`](@ref mim::Phase::todo), since the [`Analysis`](@ref mim::Analysis) is a [`Phase`](@ref mim::Phase) object of its own.
 So the [`invalidate()`](@ref mim::Phase::invalidate) of a lattice change or of a forced certification round only drives the analysis loop of its [`RWPhase`](@ref mim::RWPhase); it never reaches the [`PhaseMan`](@ref mim::PhaseMan).
 The [`PhaseMan`](@ref mim::PhaseMan) only sees whether the [`RWPhase`](@ref mim::RWPhase) itself [`invalidate`s](@ref mim::Phase::invalidate), i.e. whether its rewrite changed the program - as SCCP's transformation does.
+A [`PhaseMan`](@ref mim::PhaseMan) in turn [`invalidate`s](@ref mim::Phase::invalidate) iff one of its phases did, so a `compile.phases ff` within a `compile.phases tt` reports the changes of its phases.
 `--max-fp-iters` bounds the iterations of the first two levels independently.
 
 Sparsity does not carry over from one run of a phase to the next.
@@ -584,7 +606,7 @@ The provided [Sparse Conditional Constant Propagation (SCCP)](https://en.wikiped
 Its architecture is:
 
 - an inner [`Analysis`](@ref mim::Analysis) computes propagation facts on the old world,
-- an outer [`RWPhase`](@ref mim::RWPhase) uses those facts to rebuild a simplified new world.
+- an outer [`RWPhase`](@ref mim::RWPhase) - a [`DropParams`](@ref mim::DropParams) - uses those facts to rebuild a simplified new world.
 
 @note The implementation propagates not only constants but also arbitrary expressions.
 
@@ -637,14 +659,15 @@ This works for any condition that normalizes to a literal - including one comput
 Once the lattice is stable, the outer SCCP phase starts rewriting.
 During rewriting, it can query abstract values for old-world definitions through [`RWPhase::lattice()`](@ref mim::RWPhase::lattice).
 
-When it sees an application of a lambda whose parameters have propagated values, it rebuilds a specialized lambda:
+[`DropParams`](@ref phases_sig_phase) rebuilds each lambda whose parameters have propagated values:
 
 - parameters with known propagated expressions are removed,
 - remaining parameters are kept,
 - the lambda body is rewritten with the propagated values substituted,
-- the call site is rebuilt with only the remaining arguments.
+- the call sites are rebuilt with only the remaining arguments.
 
-Which parameters survive is stated once as a [`Sieve`](@ref mim::Sieve) over the old [`Var`s](@ref mim::Var), and all three rebuilds read it back:
+SCCP itself only answers two questions: which parameters it [keeps](@ref mim::DropParams::keep), and what [replaces](@ref mim::DropParams::dropped) the others.
+The former is a [`Sieve`](@ref mim::Sieve) over the old [`Var`s](@ref mim::Var), and all rebuilds read it back:
 [`gather`](@ref mim::Sieve::gather) picks the surviving domains and arguments, while [`operator[]`](@ref mim::Sieve::operator[]) maps each old parameter either to its new [`Var`](@ref mim::Var) or - on [`Gone`](@ref mim::Sieve::Gone) - to its propagated value.
 
 The [`invalidate()`](@ref mim::Phase::invalidate) in the transformation is unrelated to the analysis' fixed point.

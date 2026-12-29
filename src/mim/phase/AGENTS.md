@@ -7,7 +7,12 @@
 - BetaRed inlines a trivial forwarder at every call site but no Lam that only dispatches: in a chain of tests, such as the lanes of a masked store, each copy of a test copies the rest of the chain, one level per round of `compile.phases tt`.
   64 lanes had 2080 tests and took 38 G instructions to compile, now 65 tests and 7.4 G; `mach::layout` duplicates a lone test where that saves a jump.
 - StaticArgOpt seeds with the rightmost Pi-typed domain, freezes the sites forwarding it, and pools every other domain static across them; per-site routing is mandatory (sites outside the class call the wrapper).
-- A phase scanning the World is written like `beta_red.cpp`: an `analyze(const Def*)` member guarded by a `DefSet`, recursing into `deps()`; use `Nest` only when you need scope, dominance, or SCCs.
+- A phase gathers one-shot facts in `RWPhase::prepare()`: `visit_old` visits every reachable Def, `mentions` searches with an early exit.
+  Write a walk of your own only to track positions or back edges, as `BetaRed` and `EtaConv` do; use `Nest` only when you need scope, dominance, or SCCs.
+- A phase that changes the program must `invalidate()`, or a surrounding `compile.phases tt` stops too early; a nested `compile.phases ff` passes the reports of its phases on.
+  Most lowerings run once and don't report: check that before putting one into a fixed point.
+- `SigPhase` is for a new Lam signature whose calls are all known: ADCE and SCCP via `DropParams`, `mem.seo` directly.
+  `StaticArgOpt`, `mem.scalarize`, and the ABI phases don't fit: they keep a wrapper, or reshape per type and coerce.
 - `compile.dispatch_normalize` and `mem.sink_args` are no duplicates: `sink_args` wraps only dispatches that pass more than memory, so its wrappers are no η-redexes and it can run in the β/η loop; `dispatch_normalize` η-expands non-Lam targets (nested switches), whose wrappers are η-redexes, so it must run after the last EtaConv.
   A return continuation chosen at run time splits between them alike: `sink_args` turns one that takes more than memory into a continuation with a dispatch, `dispatch_normalize` the others.
 - A phase that post-processes a Lam's filter or body overrides `RWPhase::rewrite_filter_body`, not `rewrite_mut_Lam`; `DS2CPS` (lifting direct-style calls of CPS functions into continuations) is shared by `cps.conv`, `mach.libcall`, and `tensor.lower_to_mem`.

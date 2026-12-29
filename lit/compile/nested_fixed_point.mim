@@ -1,0 +1,25 @@
+// RUN: %mim %s -o - | %FileCheck %s
+plugin core;
+plugin compile;
+
+// The inner pipeline runs once but reports its changes to the outer fixed point:
+// `compile.beta_red` can only merge `g` and `k` in a second round, after `compile.sccp` folded the branch in `k`.
+extern fun f (x y: I32): I32 =
+    con g (a: I32) = return (core.wrap.sub 0 (a, y));
+    con h (a: I32) = return (core.wrap.mul 0 (a, y));
+    con k (c: Bool, a: I32) = (g, h)#c a;
+    con l () = k (ff, x);
+    con m () = k (ff, y);
+    (l, m)#(core.icmp.e (x, y)) ();
+
+extern lam _compile (): compile.Phase =
+    compile.phases tt (
+        compile.phases ff (
+            compile.beta_red,
+            compile.sccp,
+        ),
+    );
+
+// CHECK-LABEL: extern fun f
+// CHECK:       con {{[gk]}} ({{[[:alnum:]_]+}}: I32) =
+// CHECK-NOT:   con {{[gk]}}

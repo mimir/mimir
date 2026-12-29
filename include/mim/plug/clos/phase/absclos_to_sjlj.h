@@ -26,21 +26,12 @@ private:
             }
     }
 
-    void analyze_visit(const Def* def, DefSet& done) {
-        if (!done.insert(def).second) return;
-
-        if (auto ano = Axm::isa(anno::captured_ret, def))
-            if (auto lam = isa_ret_var(ano->arg())) allocsites_.emplace(lam);
-        collect_ret_slots(def);
-
-        for (auto d : def->deps())
-            analyze_visit(d, done);
-    }
-
     void start() final {
-        DefSet done{};
-        for (auto root : old_world().externals().muts())
-            analyze_visit(root, done);
+        visit_old([this](const Def* def) {
+            if (auto ano = Axm::isa(anno::captured_ret, def))
+                if (auto lam = isa_ret_var(ano->arg())) allocsites_.emplace(lam);
+            collect_ret_slots(def);
+        });
         if (retslots_.empty()) return;
         RWPhase::start();
     }

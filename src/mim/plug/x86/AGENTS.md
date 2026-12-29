@@ -217,7 +217,7 @@ Done (on `feature/x86`):
   Which operand sizes an x86 instruction takes is stated by the `refly.check` in its codomain; `x86_isel.gen` instantiates a family only at sizes it accepts.
   `match` tries every rule with the Def's root; an operand of a node is a projection of its argument; an inner node must be `sole` (its value and its parent's operand tuple have no other user; under a select, the tuple or the index of the Extract).
   A match is an `Alt` with typed `Demand`s on the operands and the inner nodes it covers (`Cover`).
-  `ISel::analyze()` builds the PBQP generically from that: every operation with a match is a node, inner alternatives are the classes of covers with equal demands (resolved bottom-up), edges price `conv` between rule type and hole type, and all-zero edges are left out.
+  `ISel::prepare()` builds the PBQP generically from that: every operation with a match is a node, inner alternatives are the classes of covers with equal demands (resolved bottom-up), edges price `conv` between rule type and hole type, and all-zero edges are left out.
   A `Zx` is a register whose bits above its size are zero, so the no-instruction view `mach.zext d v` reads it at a wider size: a load and `mov` yield one, as `emit` zero-extends them, as does `trunc1`, whose `andl $1` clears the rest of the register, and the views of `select8`/`select1` and `udiv8`, whose `i32` result of zero-extended operands stays below 256; `x86.zero` (`movzbl r, r`) makes one, and it is a register for free.
   A hole under the marker `zx` wants a `Zx` (`mul8`, `udiv8`, `select8`/`select1`, `zext`), so a load with several users serves each widening without a `movzx`; a `Zx` hole rides on edges like any conversion, unlike a fold, which needs a sole load (`lit/x86/emit_zx.mim`).
   Since conversion chains ignore sizes, a direct `Lit → Reg` `mov` stays next to `movz`: without it, `abs` then `lea` tie with it and win.
@@ -600,7 +600,7 @@ Conditions come from a small fixed vocabulary instead of arbitrary predicates pe
 
 ### Replacement
 
-- Selection runs in `ISel::analyze()`; the rewrite then applies the chosen alternatives.
+- Selection runs in `ISel::prepare()`; the rewrite then applies the chosen alternatives.
 - A root alternative builds its replacement with each hole substituted by the rewritten operand, converted where the edge said so.
 - A node with an inner alternative is not rewritten on its own; its match's root builds it.
 

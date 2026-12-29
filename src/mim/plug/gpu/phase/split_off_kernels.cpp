@@ -3,7 +3,10 @@
 namespace mim::plug::gpu::phase {
 
 void SplitOffKernels::start() {
-    analyze();
+    visit_old([this](const Def* def) {
+        if (auto launch = Axm::isa<gpu::launch>(def))
+            if (auto lam = launch->decurry()->decurry()->arg()->isa_mut<Lam>()) kernels_.emplace(lam);
+    });
     if (kernels_.empty()) return;
 
     auto device = RWPhase(old_world(), "split_off_kernels_device");
@@ -13,25 +16,6 @@ void SplitOffKernels::start() {
 
     RWPhase::start();
     swap(new_world(), device.new_world());
-}
-
-bool SplitOffKernels::analyze() {
-    for (auto def : old_world().externals().muts())
-        analyze(def);
-
-    return false; // no fixed-point necessary
-}
-
-void SplitOffKernels::analyze(const Def* def) {
-    if (auto [_, ins] = analyzed_.emplace(def); !ins) return;
-
-    if (auto launch = Axm::isa<gpu::launch>(def)) {
-        auto kernel = launch->decurry()->decurry()->arg();
-        if (auto lam = kernel->isa_mut<Lam>()) kernels_.emplace(lam);
-    }
-
-    for (auto d : def->deps())
-        analyze(d);
 }
 
 const Def* SplitOffKernels::rewrite_mut_Lam(Lam* old_lam) {

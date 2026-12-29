@@ -6,10 +6,9 @@
 
 namespace mim::plug::mach {
 
-bool Peephole::analyze() {
+void Peephole::prepare() {
     for (auto fun : Funs(old_world()).funs())
         fuse(Liveness(target_, fun));
-    return false;
 }
 
 void Peephole::fuse(const Liveness& live) {

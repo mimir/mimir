@@ -26,7 +26,7 @@ private:
         const Def* d;
     };
 
-    bool analyze() final;
+    void prepare() final;
     const Def* rewrite_imm_Extract(const Extract*) final;
 
     /// Is @p y `x * c + d`, given that each parameter in scaled_ is?

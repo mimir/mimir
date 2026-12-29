@@ -13,12 +13,8 @@ public:
 
 private:
     void start() final;
-    bool analyze() final;
-    void analyze(const Def*);
-
     const Def* rewrite_mut_Lam(Lam*) final;
 
-    DefSet analyzed_;
     LamSet kernels_;
 };
 

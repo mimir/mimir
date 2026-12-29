@@ -23,7 +23,7 @@ using rules::Ty;
 using rules::Want;
 
 /// What a match needs of the operand @p def: a hole of type @p want or, if @p inner is set, that inner pattern node.
-/// While matching, @p inner is one plus the index of its Cover; `analyze()` turns it into the id of the inner
+/// While matching, @p inner is one plus the index of its Cover; `prepare()` turns it into the id of the inner
 /// alternative.
 struct Demand {
     const Def* def;
@@ -121,7 +121,7 @@ private:
     const Def* build(const Alt& alt);
     ///@}
 
-    bool analyze() final;
+    void prepare() final;
     /// Appends the matches rooted at @p def to @p alts.
     void match(const Def* def, Alts& alts);
     /// Appends the matches of @p rule rooted at @p root to @p alts.

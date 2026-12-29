@@ -13,7 +13,7 @@ public:
     using RWPhase::RWPhase;
 
 private:
-    bool analyze() final;
+    void prepare() final;
     std::array<const Def*, 2> rewrite_filter_body(Lam*, Lam*) final;
     const Def* rewrite_imm_App(const App*) final;
 

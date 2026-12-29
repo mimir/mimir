@@ -2,27 +2,17 @@
 
 namespace mim {
 
-bool StaticArgOpt::analyze() {
-    for (auto def : old_world().externals().muts())
-        analyze(def);
-    return false; // no fixed-point necessary
-}
+void StaticArgOpt::prepare() {
+    visit_old([this](const Def* def) {
+        auto app = def->isa<App>();
+        auto lam = app ? app->callee()->isa_mut<Lam>() : nullptr;
+        if (!lam || !lam->has_var()) return;
 
-void StaticArgOpt::analyze(const Def* def) {
-    if (auto [_, ins] = analyzed_.emplace(def); !ins) return;
-
-    if (auto app = def->isa<App>())
-        if (auto lam = app->callee()->isa_mut<Lam>(); lam && lam->has_var()) visit(app, lam);
-
-    for (auto d : def->deps())
-        analyze(d);
-}
-
-void StaticArgOpt::visit(const App* app, Lam* lam) {
-    auto mask = fe::Bitset();
-    for (size_t i = 0, n = lam->num_tdoms(); i != n; ++i)
-        if (app->targ(i) == lam->tvar(i)) mask.set(i);
-    if (mask.any()) lam2sites_[lam].emplace_back(std::move(mask)); // only lam's own body can mention lam's vars
+        auto mask = fe::Bitset();
+        for (size_t i = 0, n = lam->num_tdoms(); i != n; ++i)
+            if (app->targ(i) == lam->tvar(i)) mask.set(i);
+        if (mask.any()) lam2sites_[lam].emplace_back(std::move(mask)); // only lam's own body can mention lam's vars
+    });
 }
 
 Sieve StaticArgOpt::sieve(Lam* lam) {

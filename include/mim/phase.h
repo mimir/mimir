@@ -10,6 +10,7 @@
 #include "mim/def.h"
 #include "mim/nest.h"
 #include "mim/rewrite.h"
+#include "mim/tuple.h"
 #include "mim/world.h"
 
 namespace mim {
@@ -135,7 +136,7 @@ public:
     /// lattice() is **preserved** across iterations so that abstract values accumulated in earlier
     /// rounds remain available - this is what makes fixed-point convergence possible.
     /// The dirty set survives as well; start() consumes it to decide whether the round can be sparse.
-    /// @see RWPhase::analyze
+    /// @see RWPhase
     virtual void reset();
     ///@}
 
@@ -340,8 +341,8 @@ private:
 
 /// Rebuilds old_world() into new_world() and then swaps them.
 ///
-/// It is a Phase *and* a Rewriter that runs an optional analyze() to a fixed point.
-/// Then, it rewrites all old World::externals().
+/// It is a Phase *and* a Rewriter that runs its Analysis - if any - to a fixed point.
+/// Then, it rewrites all old World::externals() between prepare() and finalize().
 /// An World::Annexes::opaque() annex is not rewritten but resolved to the annex of the same flags in new_world().
 ///
 /// If an associated Analysis is provided, the rewrite can query its abstract results through lattice().
@@ -375,12 +376,6 @@ public:
     }
 
     bool is_top(const Def* old_def) const { return analysis_->is_top(old_def); }
-
-    /// Runs the optional pre-analysis on old_world(), typically to a fixed point, before rewriting begins.
-    ///
-    /// If there is an Analysis, this is the natural place to iterate until Phase::todo() becomes `false`.
-    /// If no Analysis is needed, simply return `false`.
-    virtual bool analyze();
     ///@}
 
     /// @name Rewrite
@@ -404,6 +399,11 @@ public:
             queue.push(d->deps());
         }
         return false;
+    }
+
+    /// Visits every Def that the externals of old_world() reach through Def::deps once, breadth-first.
+    void visit_old(std::invocable<const Def*> auto f) {
+        mentions(old_world().externals().muts(), [&](const Def* def) { return f(def), false; });
     }
     ///@}
 
@@ -452,11 +452,16 @@ protected:
     }
     ///@}
 
+    /// Run once **after** the Analysis reached its fixed point but still **before** the rewrite.
+    /// This is where you gather from old_world() what your hooks need.
+    virtual void prepare() {}
     /// Run **after** all roots have been walked but still **before** the two worlds are swapped.
     /// This is where you drain a worklist of rewrites your hooks deferred (see e.g. clos::HoistUp).
     virtual void finalize() {}
 
 private:
+    void analyze(); ///< Runs the Analysis to a fixed point.
+
     RWPhase(World& world, auto id, Analysis* analysis, std::unique_ptr<World>&& new_world)
         : Phase(world, std::move(id))
         , Rewriter(*new_world)
@@ -521,6 +526,63 @@ private:
 class Cleanup : public RWPhase {
 public:
     using RWPhase::RWPhase;
+};
+
+/// An RWPhase that gives some Lam%s a new signature and adapts their calls.
+///
+/// Such a Lam has exactly one *version* in new_world().
+/// If it were also rebuilt as is, both would share the memoized Def%s of its body, which mention the Var of only one.
+/// So its calls, any other mention, its Var, and a callee that only folds to it in new_world() all lead to its version.
+/// A Lam among Analysis::unknowns() must keep its signature, since not all of its calls are known.
+class SigPhase : public RWPhase {
+public:
+    using RWPhase::RWPhase;
+
+protected:
+    /// Does @p old_lam get a new signature?
+    virtual bool has_version(Lam* old_lam) = 0;
+    /// Fills a stub() for @p old_lam; invoked once by version().
+    virtual Lam* build_lam(Lam* old_lam) = 0;
+    /// The new args for the call @p old_app of @p old_lam with @p old_targs, one per tvar.
+    virtual DefVec build_args(const App* old_app, Lam* old_lam, Defs old_targs) = 0;
+    /// The new spelling of @p old_lam%'s Var, even if build_lam() did not map() it yet.
+    virtual const Def* var_of(Lam* old_lam) = 0;
+
+    /// The version of @p old_lam, which it builds on first use.
+    Lam* version(Lam* old_lam);
+    /// Creates the still empty version of @p old_lam with the domain @p new_doms.
+    Lam* stub(Lam* old_lam, Defs new_doms);
+    /// Calls the version of @p old_lam in place of @p old_app.
+    const Def* call(const App* old_app, Lam* old_lam, Defs old_targs);
+
+    const Def* rewrite_imm_App(const App*) override;
+    const Def* rewrite_imm_Var(const Var*) final;
+    const Def* rewrite_mut_Lam(Lam*) final;
+
+private:
+    LamBiMap old2new_;
+};
+
+/// A SigPhase that drops params.
+class DropParams : public SigPhase {
+public:
+    using SigPhase::SigPhase;
+
+protected:
+    /// The tvars that @p old_lam keeps; a Sieve that keeps *all* of them means: leave @p old_lam alone.
+    virtual Sieve keep(Lam* old_lam) = 0;
+    /// The *new* value of the @p i%-th tvar of @p old_lam, which keep() drops.
+    virtual const Def* dropped(Lam* old_lam, size_t i) = 0;
+
+private:
+    bool has_version(Lam* old_lam) final { return !sieve(old_lam).all(); }
+    Lam* build_lam(Lam*) final;
+    DefVec build_args(const App*, Lam*, Defs) final;
+    const Def* var_of(Lam*) final;
+
+    const Sieve& sieve(Lam*); ///< Memoizes keep().
+
+    GIDNodeMap<Lam*, Sieve> lam2sieve_; // a Sieve& outlives nested rewrites
 };
 
 /// Organizes several Phase%s into a pipeline.

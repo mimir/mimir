@@ -116,14 +116,6 @@ private:
 };
 
 namespace {
-bool reaches_if(const Def* def, DefSet& seen, std::predicate<const Def*> auto pred) {
-    if (auto [_, ins] = seen.emplace(def); !ins) return false;
-    if (pred(def)) return true;
-    for (auto d : def->deps())
-        if (reaches_if(d, seen, pred)) return true;
-    return false;
-}
-
 bool is_gpu_auto_init(const Def* def) { return Axm::isa<gpu::auto_init>(def) != nullptr; }
 } // namespace
 
@@ -143,15 +135,12 @@ void HostEmitter::start() {
     for (auto mut : world().externals().muts()) {
         auto lam = mut->isa_mut<Lam>();
         if (!lam || !lam->ret_pi()) continue;
-        DefSet seen;
-        if (reaches_if(lam, seen, is_gpu_auto_init)) gpu_touching.emplace(lam);
+        if (RWPhase::mentions(lam, is_gpu_auto_init)) gpu_touching.emplace(lam);
     }
     // Only the ones not themselves called by another GPU-touching external: a caller has already entered the session.
     for (auto lam : gpu_touching) {
         auto called_by_other = std::ranges::any_of(gpu_touching, [&](auto other) {
-            if (other == lam) return false;
-            DefSet seen;
-            return reaches_if(other, seen, [lam](const Def* d) { return d == lam; });
+            return other != lam && RWPhase::mentions(other, [lam](const Def* d) { return d == lam; });
         });
         if (!called_by_other) gpu_externals_.emplace(lam);
     }

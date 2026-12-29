@@ -18,7 +18,7 @@ static bool is_trivial(Lam* lam) {
     return true;
 }
 
-bool BetaRed::analyze() {
+void BetaRed::prepare() {
     for (auto def : old_world().externals().muts())
         visit(def, false);
 
@@ -33,8 +33,6 @@ bool BetaRed::analyze() {
                 once = false;
                 if (trivial_.contains(callee) && !cyclic_.contains(callee)) worklist.push(callee);
             }
-
-    return false; // no fixed-point nccessary
 }
 
 bool BetaRed::enter(const Def* def) {

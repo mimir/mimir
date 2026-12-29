@@ -10,7 +10,7 @@ public:
     using RWPhase::RWPhase;
 
 private:
-    bool analyze() final;
+    void prepare() final;
     void visit(const Def*, bool candidate);
     void note(const Def*, bool candidate); // lattice: true -> false
     /// Is @p def new? If not, marks the Lam%s of a back edge as cyclic.

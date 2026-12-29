@@ -68,13 +68,12 @@ private:
         analyze_visit(callee, Known);
     }
 
-    bool analyze() final {
+    void prepare() final {
         for (auto r : old_world().externals().muts())
             analyze(r);
 
         for (auto [lam, pos] : pos_)
             log().d("lam {} has pos {}", lam, +pos);
-        return false;
     }
 
     bool is_hoistable(const Lam* lam) {

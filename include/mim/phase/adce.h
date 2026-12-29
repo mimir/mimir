@@ -21,10 +21,8 @@ namespace mim {
 ///  |
 ///  ⊥
 /// ```
-class ADCE : public RWPhase {
+class ADCE : public DropParams {
 private:
-    using Super = RWPhase;
-
     class Analysis : public mim::Analysis {
     public:
         Analysis(World& world)
@@ -43,20 +41,14 @@ private:
 
 public:
     ADCE(World& world, flags_t annex)
-        : RWPhase(world, annex, &analysis_)
+        : DropParams(world, annex, &analysis_)
         , analysis_(world) {}
 
 private:
-    const Def* rewrite_imm_App(const App*) final;
-    const Def* rewrite_mut_Lam(Lam*) final;
-
-    /// Keeps @p lam's live tvars.
-    Sieve sieve(Lam* lam);
-    Lam* build_lam(Lam* old_lam);
+    Sieve keep(Lam*) final;
+    const Def* dropped(Lam*, size_t) final;
 
     Analysis analysis_;
-    LamMap<Sieve> lam2sieve_;
-    LamBiMap lam_old2new_;
 };
 
 } // namespace mim

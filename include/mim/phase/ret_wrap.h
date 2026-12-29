@@ -26,7 +26,7 @@ private:
         return Bot;
     }
 
-    bool analyze() final;
+    void prepare() final;
     void analyze(const Def*);
     void visit(const Def*, Lattice = Eta);
 
