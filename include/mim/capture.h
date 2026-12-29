@@ -14,39 +14,37 @@ namespace mim {
 /// What the type of a taken Def uses is used, too.
 /// If @p known already tells what a Lam other than @p root uses, that stands for it.
 DefVec captures(const Def* root, std::predicate<const Def*> auto take, auto expand, const LamMap<DefVec>& known = {}) {
-    auto res = DefVec();
-    if (root->is_closed()) return res;
-
-    auto taken = DefSet();
-    // A free mutable has a scope of its own, as it may bind a Var that is free in the scope that reaches it.
-    auto scopes = fe::BFSWorklist<DefSet>{root};
-    while (!scopes.empty()) {
-        auto scope = scopes.pop();
-        auto free  = scope->free_vars();
-        auto todo  = fe::BFSWorklist<DefSet>();
-        if (scope->isa_mut())
-            expand(scope, todo);
+    auto step = [&](const Def* def, auto& todo) {
+        auto lam = def != root ? def->isa_mut<Lam>() : nullptr;
+        if (auto uses = lam ? fe::lookup(known, lam) : nullptr)
+            todo.push(*uses);
         else
-            todo.push(scope);
+            expand(def, todo);
+    };
 
-        while (!todo.empty()) {
-            auto def = todo.pop();
-            if (def->is_closed()) continue;
-            auto lam = def != root ? def->isa_mut<Lam>() : nullptr;
-            if (auto uses = lam ? fe::lookup(known, lam) : nullptr) {
-                todo.push(*uses);
-                continue;
-            }
+    auto res = DefVec();
+    // What is free in several mutables uses the same in each, so they share one worklist.
+    auto free = fe::BFSWorklist<DefSet>{root};
+    while (!free.empty()) {
+        auto def = free.pop();
+        if (def->is_closed()) continue;
 
-            auto is_free = def->has_free_vars_only_in(free);
-            if (is_free && take(def)) {
-                if (taken.emplace(def).second) res.emplace_back(def);
-                todo.push(def->type());
-            } else if (is_free && def->isa_mut()) {
-                scopes.push(def);
-            } else {
-                expand(def, todo);
+        if (take(def)) {
+            res.emplace_back(def);
+            free.push(def->type());
+        } else if (def->isa_mut()) {
+            auto vars  = def->free_vars();
+            auto bound = fe::BFSWorklist<DefSet>();
+            step(def, bound);
+            while (!bound.empty()) {
+                auto d = bound.pop();
+                if (d->has_free_vars_only_in(vars))
+                    free.push(d);
+                else
+                    step(d, bound);
             }
+        } else {
+            expand(def, free);
         }
     }
     return res;

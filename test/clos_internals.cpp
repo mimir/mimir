@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <mim/capture.h>
 #include <mim/driver.h>
 
 #include <mim/ast/ast.h>
@@ -653,6 +654,37 @@ TEST_CASE("clos.internals_atom_nested_expansion") {
     fvs = ana.free_vars(wrap);
     CHECK(fvs.size() == 1);
     CHECK(fvs.contains(q));
+}
+
+TEST_CASE("clos.internals_shared_by_nested") {
+    Driver driver;
+    auto& w = driver.world();
+    ast::load_plugin(w, "core");
+
+    auto i32    = w.type_i32();
+    auto add    = [&](const Def* a, const Def* b) { return w.call(core::wrap::add, core::Mode::none, Defs{a, b}); };
+    auto foo    = w.mut_lam(w.arr(2, i32), i32);
+    auto [a, b] = foo->vars<2>();
+    auto shared = add(a, b);
+
+    const Def* body = shared;
+    for (size_t i = 0; i != 8; ++i) {
+        auto lam = w.mut_lam(i32, i32);
+        lam->set(false, add(lam->var(), body));
+        body = w.app(lam, shared);
+    }
+
+    size_t num_expands = 0;
+    auto res           = captures(
+        body, [](const Def* def) { return def->isa<Var>(); },
+        [&](const Def* def, auto& todo) {
+            num_expands += def == shared;
+            todo.push(def->deps());
+        });
+
+    CHECK(num_expands == 1);
+    REQUIRE(res.size() == 1);
+    CHECK(res.front() == foo->var());
 }
 
 // each free var comes after those its type mentions, although the body uses them the other way around
