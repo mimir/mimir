@@ -103,6 +103,7 @@ std::vector<Abi::Pass> Abi::plan(Defs types, bool ret, const Def* at) {
             }
         }
     }
+    if (!ret) to_stack(res);
     if (!ret || fits(res)) return res;
 
     auto fields = DefVec();
@@ -115,6 +116,32 @@ std::vector<Abi::Pass> Abi::plan(Defs types, bool ret, const Def* at) {
         p.offset = l->offsets[i++];
     }
     return res;
+}
+
+void Abi::to_stack(std::vector<Pass>& passes) {
+    auto left = std::array<size_t, Target::Num_Classes>{};
+    for (size_t c = 0; c != left.size(); ++c)
+        left[c] = target_.num_arg_regs(Target::Class(c));
+    if (has_sret(passes) && !target_.sret_reg()) --left[Target::Gpr];
+
+    for (auto& p : passes) {
+        if (p.kind == Pass::Stack || p.kind == Pass::Ret) continue;
+        auto rest = left;
+        auto fits = std::ranges::all_of(lower({&p, 1}), [&](const Def* t) {
+            if (is_mem(t)) return true;
+            auto& n = rest[target_.type_cls(t)];
+            if (n == 0) return false;
+            --n;
+            return true;
+        });
+        if (fits) {
+            left = rest;
+        } else if (p.kind == Pass::Split) {
+            p.kind = Pass::Stack;
+            if (target_.stack_takes_regs())
+                p.num_taken = std::exchange(left[target_.type_cls(p.pieces.front().type)], 0);
+        }
+    }
 }
 
 bool Abi::fits(fe::View<Pass> ret) {
@@ -160,7 +187,11 @@ DefVec Abi::lower(fe::View<Pass> passes) {
                 if (!target_.sret_reg()) res.emplace_back(w.type_i64());
                 break;
             case Pass::Field: break;
-            case Pass::Stack: res.emplace_back(stk(p.type)); break;
+            case Pass::Stack:
+                for (size_t i = 0; i != p.num_taken; ++i)
+                    res.emplace_back(p.pieces.front().type);
+                res.emplace_back(stk(p.type));
+                break;
             case Pass::Ret: res.emplace_back(w.cn(lower(p.ret))); break;
         }
     }
@@ -288,6 +319,7 @@ DefVec Abi::values(fe::View<Pass> passes, Lam* lam, const Def* sret, Lam* old) {
             }
             case Pass::Ref: res.emplace_back(load_leaves(m, var(), p.type)); break;
             case Pass::Stack: {
+                v += p.num_taken;
                 auto a = w.call<argp>(w.lit_nat(v++), m);
                 m      = a->proj(2, 0);
                 res.emplace_back(load_leaves(m, a->proj(2, 1), p.type));
@@ -411,6 +443,8 @@ const Def* Abi::rewrite_imm_App(const App* app) {
             case Pass::Stack: {
                 auto s = slot(m, trait(core::trait::size, p.type));
                 m      = store_leaves(target_, m, s, old[i]);
+                for (size_t j = 0; j != p.num_taken; ++j)
+                    args.emplace_back(w.lit(p.pieces.front().type, 0));
                 if (p.kind == Pass::Stack) slots.emplace_back(args.size(), s);
                 args.emplace_back(p.kind == Pass::Stack ? w.bot(stk(p.type)) : s);
                 break;

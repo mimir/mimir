@@ -379,6 +379,8 @@ public:
     }
     /// Does the C ABI pass an aggregate that pieces() puts in memory by reference to a copy, not on the stack?
     bool big_by_reference() const { return tables_.caps.big_by_reference; }
+    /// Does an aggregate that goes on the stack, since the registers left do not hold all its pieces(), take them?
+    bool stack_takes_regs() const { return tables_.caps.stack_takes_regs; }
     /// The `Gpr` in which the caller passes the address of such an aggregate as a result, a `mach.Sret`.
     /// If there is none, the address is the first argument, which the callee returns.
     std::optional<size_t> sret_reg() const {

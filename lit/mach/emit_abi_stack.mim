@@ -1,0 +1,62 @@
+// Not in the k sweep (`output=` instead of `o=`): its calls pass more arguments than a small `k` has registers.
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:output=%t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_abi_stack_aux.c -o %t.native %}
+// RUN: %if native %{ %t.native %}
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll %S/emit_abi_stack_aux.c -o %t.ll.exe
+// RUN: %t.ll.exe
+
+plugin core;
+plugin mem;
+plugin math;
+
+use core.ops.u.w;
+
+let F   = math.F64;
+let Big = «3; I64»;
+
+/// C passes a struct on the stack as a whole if the registers that are left do not hold it.
+/// On SysV, `z` then takes the last register, on AAPCS64 none.
+extern fun int5 (m: mem.M 0, a b c d e: I64, p: [I64, I64], z: I64): [mem.M 0, I64] =
+    let (x, y) = p;
+    return (m, a + b + c + d + e + 10I64 * x + 100I64 * y + 1000I64 * z);
+
+extern fun int7 (m: mem.M 0, a b c d e f g: I64, p: [I64, I64], z: I64): [mem.M 0, I64] =
+    let (x, y) = p;
+    return (m, a + b + c + d + e + f + g + 10I64 * x + 100I64 * y + 1000I64 * z);
+
+/// The hidden pointer takes the first register on SysV.
+extern fun big4 (m: mem.M 0, a b c d: I64, p: [I64, I64], z: I64): [mem.M 0, Big] =
+    let (x, y) = p;
+    return (m, (a + b + c + d, x + 10I64 * y, z));
+
+/// The integers have registers of their own.
+extern fun float7 (m: mem.M 0, a b c d e f g: F, p: [F, F], y: F, i: I64): [mem.M 0, I64] =
+    let (v, w) = p;
+    let int    = math.conv.f2s i64;
+    return (m, int a + int b + int c + int d + int e + int f + int g
+        + 10I64 * int v + 100I64 * int w + 1000I64 * int y + 10000I64 * i);
+
+extern fun c_int5 [mem.M 0, I64, I64, I64, I64, I64, [I64, I64], I64]: [mem.M 0, I64];
+extern fun c_int7 [mem.M 0, I64, I64, I64, I64, I64, I64, I64, [I64, I64], I64]: [mem.M 0, I64];
+extern fun c_big4 [mem.M 0, I64, I64, I64, I64, [I64, I64], I64]: [mem.M 0, Big];
+extern fun c_float7 [mem.M 0, F, F, F, F, F, F, F, [F, F], F, I64]: [mem.M 0, I64];
+
+/// The same in the other direction: calls of C functions.
+extern fun call_int5 (m: mem.M 0, x: I64): [mem.M 0, I64] =
+    ret r = c_int5 $ (m, x, x, x, x, x, (x + 1I64, x + 2I64), x + 3I64);
+    return r;
+
+extern fun call_int7 (m: mem.M 0, x: I64): [mem.M 0, I64] =
+    ret r = c_int7 $ (m, x, x, x, x, x, x, x, (x + 1I64, x + 2I64), x + 3I64);
+    return r;
+
+extern fun call_big4 (m: mem.M 0, x: I64): [mem.M 0, I64] =
+    ret (m, r) = c_big4 $ (m, x, x, x, x, (x + 1I64, x + 2I64), x + 3I64);
+    let (a, b, c) = r;
+    return (m, a + 10I64 * b + 1000I64 * c);
+
+extern fun call_float7 (m: mem.M 0, x: F, i: I64): [mem.M 0, I64] =
+    let add = math.arith.add 0;
+    ret r   = c_float7 $ (m, x, x, x, x, x, x, x, (add (x, 1.0:F), add (x, 2.0:F)), add (x, 3.0:F), i);
+    return r;

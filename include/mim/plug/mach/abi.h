@@ -33,6 +33,7 @@ public:
         u64 offset = 0;                   ///< Field: where the struct whose first field is the Sret holds the value.
         fe::Vector<Target::Piece> pieces; ///< Split: the registers.
         fe::Vector<core::Leaf> scalars;   ///< Split: what they hold.
+        size_t num_taken = 0;             ///< Stack: the registers for a piece that it takes nonetheless.
         std::vector<Pass> ret;            ///< Ret: how the continuation takes its values.
     };
 
@@ -53,6 +54,8 @@ private:
     const std::vector<Pass>* plan(const Def* callee);
     /// How the C ABI passes the values @p types; @p ret if they are results.
     std::vector<Pass> plan(Defs types, bool ret, const Def* at);
+    /// Turns each Split among the parameters @p passes whose pieces do not all get a register into a Stack.
+    void to_stack(std::vector<Pass>& passes);
     /// Do the registers of the C ABI hold the results that @p ret describes?
     bool fits(fe::View<Pass> ret);
     /// The parameter types of what @p passes describe.
