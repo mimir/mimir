@@ -351,7 +351,7 @@ void Emitter::call(const CFG::Block* b) {
     auto k    = b->cont;
     auto locs = arg_locs(target_, arg, conv);
     auto addr = pass(locs, k, b->addr);
-    if (!conv) to_abi(widest_vec(arg->type()));
+    to_callee(conv, arg);
     b->addr ? call_addr(addr) : call_insn(symbol(b->callee));
 
     if (b->end == CFG::Tail) {
@@ -394,9 +394,10 @@ void Emitter::tail(const CFG::Block* b) {
     if (pop != 0) move_ret(pop);
     for (auto [_, loc] : locs)
         for (size_t j = 0; loc.stack && j != loc.words; ++j)
-            copy_word({FrameLoc::In, size_t(pop / 8) + *loc.stack + j}, {FrameLoc::Out, *loc.stack + j});
+            copy_word({FrameLoc::In, out_res_ + size_t(pop / 8) + *loc.stack + j},
+                      {FrameLoc::Out, out_res_ + *loc.stack + j});
     auto addr = pass(locs, nullptr, b->addr, true);
-    if (!conv) to_abi(widest_vec(arg->type()));
+    to_callee(conv, arg);
     leave(pop);
     b->addr ? jmp_addr(addr) : jmp(symbol(b->callee));
 }
@@ -473,8 +474,8 @@ void Emitter::block(const CFG::Block* cfg) {
             if (auto to = layout_.target(cfg->target); to != next_ && layout_.dup.test(to->index)) return block(to);
             return jump(cfg->target);
         case CFG::Branch: return branch(cfg);
-        case CFG::Call: return call(cfg);
-        case CFG::Tail: return untail_.test(cfg->index) ? call(cfg) : tail(cfg);
+        case CFG::Call:
+        case CFG::Tail: return tails_.test(cfg->index) ? tail(cfg) : call(cfg);
         case CFG::Return:
             // A `mach.put_res` has stored each result on the stack already.
             pass(ret_locs(target_, b.term()->arg(), conv(fun_)));
@@ -511,7 +512,20 @@ void Emitter::run() {
                 clobberable_[c].set(r);
             }
 
-    if (known) emit_.convs()[fun_] = Conv(live, regs_, emit_.own_results().contains(fun_));
+    auto runs_abi = false;
+    for (const auto& b : live.cfg().blocks()) {
+        // A Tail does not count, as a caller may keep a wide value across the paths that do return.
+        if (b.end != CFG::Call || b.callee == fun_) continue;
+        auto conv = this->conv(b.callee);
+        runs_abi |= !conv || conv->runs_abi;
+        if (conv) widest_vec_ = std::max(widest_vec_, conv->widest_vec);
+    }
+    if (known) {
+        auto conv           = Conv(live, regs_, emit_.own_results().contains(fun_));
+        conv.widest_vec     = widest_vec_;
+        conv.runs_abi       = runs_abi && !dirty();
+        emit_.convs()[fun_] = std::move(conv);
+    }
     locs_ = arg_locs(target_, fun_->var(), conv(fun_));
     for (auto [x, loc] : locs_)
         if (auto r = fe::lookup(regs_, x); r && loc.stack)
@@ -523,16 +537,20 @@ void Emitter::run() {
                        return escapes(live, area->proj(2, 1));
                    });
     for (const auto& b : live.cfg().blocks()) {
-        auto tail = b.end == CFG::Tail;
-        if (!tail && b.end != CFG::Call) continue;
-        auto locs = arg_locs(target_, b.term()->arg(), conv(b.callee));
+        if (b.end != CFG::Tail && b.end != CFG::Call) continue;
+        auto conv = this->conv(b.callee);
+        auto locs = arg_locs(target_, b.term()->arg(), conv);
         auto num  = num_stack(locs | std::views::values) + res_slots(target_, b.term()->callee());
         auto pops = this->pops(b.callee, num);
         auto pop  = s64(own_) - s64(pops);
         auto fits = pops != 0 || num <= (own_ != 0 ? 0 : num_in);
-        // A call that leaves this frame in place until the callee returns is as good.
-        if (tail && (escaped || !fits || ((num != 0 || pop != 0) && !tail_args()))) untail_.set(b.index), tail = false;
-        if (tail) gap_ = std::max(gap_, size_t(std::max(s64(0), -pop)));
+        // A known() callee returns without a to_abi().
+        auto tail = b.end == CFG::Tail || (b.forwards() && (known || !conv || !dirty()));
+        tail &= !escaped && fits && ((num == 0 && pop == 0) || tail_args());
+        if (tail) {
+            tails_.set(b.index);
+            gap_ = std::max(gap_, size_t(std::max(s64(0), -pop)));
+        }
         calls_ |= !tail;
         out_ = std::max(out_, size_t(fe::pad(8 * num, std::max(size_t(16), slot_align()))));
     }

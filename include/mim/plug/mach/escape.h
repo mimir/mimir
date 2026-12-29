@@ -73,8 +73,6 @@ private:
     bool needs_heap(Lam* k) const;
     /// Finds the blocks that @p lam mentions but does not own.
     void share(Lam* lam, const Refs& refs);
-    /// The Var%s of @p lam and of whatever is nested in it.
-    Vars scope(Lam* lam) const;
     DefVec collect(Lam* lam) const;
 
     UseMap uses_;

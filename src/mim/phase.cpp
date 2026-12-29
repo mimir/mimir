@@ -270,11 +270,23 @@ bool RWPhase::analyze() {
 
 const Def* RWPhase::lookup(const Def* old_def) {
     if (auto new_def = Rewriter::lookup(old_def)) return new_def;
+    return lookup_opaque(old_def);
+}
+
+const Def* RWPhase::lookup_opaque(const Def* old_def) {
     if (auto flags = old_world().annexes().opaque(old_def)) {
         if (auto axm = old_def->isa<Axm>(); axm && retype(axm)) return nullptr;
         return map(old_def, new_world().annex(*flags));
     }
     return nullptr;
+}
+
+const Def* RWPhase::lookup_shadowed(const Def* old_def) {
+    for (const auto& scope : scopes_ | std::views::reverse) {
+        if (auto new_def = fe::lookup(scope.old2new, old_def)) return new_def;
+        if (old_def->has_free_vars_in(scope.old_vars)) return nullptr;
+    }
+    return lookup_opaque(old_def);
 }
 
 void RWPhase::rewrite_external(Def* old_mut) {

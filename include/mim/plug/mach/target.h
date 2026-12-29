@@ -353,27 +353,34 @@ public:
     };
     /// The pieces in which the C ABI passes a value of the aggregate @p type in registers, or none if in memory.
     virtual std::optional<fe::Vector<Piece>> pieces(const Def* type) const = 0;
-    /// The 8-byte chunks of @p type with the scalars @p parts if it has at most 16 bytes: an `I64` in a `Gpr` or, for
-    /// @p floats, an `F64` in a `Vec` if the chunk holds only floats and none if it holds no scalar.
+    /// The 8-byte chunks of @p type with the scalars @p parts if it has at most 16 bytes: an integer in a `Gpr` or, for
+    /// @p floats, a float in a `Vec` if the chunk holds only floats and none if it holds no scalar.
+    /// A Piece has the size of the only scalar in its chunk, as the ABI leaves the other bits undefined, or 8 bytes.
     static std::optional<fe::Vector<Piece>> eightbytes(const Def* type, fe::View<core::Leaf> parts, bool floats) {
         auto size = Lit::isa<u64>(core::op(core::trait::size, type));
         if (!size || *size > 16) return {};
         auto& w  = type->world();
         auto res = fe::Vector<Piece>();
         for (u64 off = 0; off < *size; off += 8) {
-            bool any = !floats, integer = !floats;
+            auto n       = size_t(0);
+            auto integer = !floats;
+            auto only    = static_cast<const Def*>(nullptr);
             for (auto [o, t] : parts)
-                if (off <= o && o < off + 8) any = true, integer |= Idx::isa(t) != nullptr;
-            if (!any) continue;
-            if (integer)
-                res.emplace_back(Gpr, off, w.type_i64());
-            else
-                res.emplace_back(Vec, off, w.annex<math::F64>());
+                if (off <= o && o < off + 8) ++n, only = t, integer |= Idx::isa(t) != nullptr;
+            if (floats && n == 0) continue;
+            if (integer) {
+                auto bytes = n == 1 ? Lit::as<u64>(core::op(core::trait::size, only)) : 8;
+                res.emplace_back(Gpr, off, w.type_int(8 * bytes));
+            } else {
+                res.emplace_back(Vec, off, n == 1 ? only : w.annex<math::F64>());
+            }
         }
         return res;
     }
     /// Does the C ABI pass an aggregate that pieces() puts in memory by reference to a copy, not on the stack?
     bool big_by_reference() const { return tables_.caps.big_by_reference; }
+    /// Does an aggregate that goes on the stack, since the registers left do not hold all its pieces(), take them?
+    bool stack_takes_regs() const { return tables_.caps.stack_takes_regs; }
     /// The `Gpr` in which the caller passes the address of such an aggregate as a result, a `mach.Sret`.
     /// If there is none, the address is the first argument, which the callee returns.
     std::optional<size_t> sret_reg() const {

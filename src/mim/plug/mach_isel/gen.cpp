@@ -1449,6 +1449,7 @@ FactTables read_facts(Gen& gen) {
     };
     res.caps.traps_div        = boolean("traps_div");
     res.caps.big_by_reference = boolean("big_by_reference");
+    res.caps.stack_takes_regs = boolean("stack_takes_regs");
 
     for (auto entry : rows("untie", 3, "(insn, twin, how)")) {
         auto [i, j, how] = entry->projs<3>();
@@ -1796,6 +1797,7 @@ void write_facts(std::ostream& os, const Gen& gen, const FactTables& t) {
     std::println(os, "    .scales = {},", hex(t.caps.scales));
     std::println(os, "    .traps_div = {},", t.caps.traps_div);
     std::println(os, "    .big_by_reference = {},", t.caps.big_by_reference);
+    std::println(os, "    .stack_takes_regs = {},", t.caps.stack_takes_regs);
     std::println(os, "}};");
     std::println(os);
     for (auto [name, ns] : {std::pair("vec_bits", &t.vec_bits), std::pair("gathers", &t.gathers)})

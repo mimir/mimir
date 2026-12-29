@@ -269,7 +269,7 @@ Known gaps and bugs, as of 2026-12-27.
 - Code size: `.text` is about `llc -O2`'s (`hlo` 9435 against 9204 bytes, `hlo_exec` 1346 against 1456, `attn` 5231 against 6211), of which the alignment of loop tops pads 5–15 % and `mach.rescale` saves induction variables that differ by a constant; the remaining spill code, 1.6× (`hlo`) to 1.8× (`hlo_exec`) as many stack accesses as `llc`, holds values of outer loops across libm calls beyond the six callee-saved registers, where cycles are even.
 - `mail_short` takes 1.14× the cycles of `llc` (Zen 5), with 44 against 33 taken branches and 6.9 against 1.9 op-cache misses per call: `llc` tests `-` and `_` branch-free with `setcc`/`test`, where `mach.short_circuit` branches on each, and the layout is frequency-blind (see `../mach/AGENTS.md`).
   Before loop tops were aligned, it moved between 1.07× and 1.3× with the function's offset alone; it still moves by ±5 %.
-- Closures run natively, also those that capture a return continuation: the default pipeline skips `clos.absclos_to_sjlj`, so it is a `mach.cont` as without `clos` (see `../mach/AGENTS.md` and `../clos/AGENTS.md`).
+- Closures run natively, also those that capture a return continuation: `clos` leaves every `Cn` that never returns to `mach`, so it is a `mach.cont` as without `clos` (see `../mach/AGENTS.md` and `../clos/AGENTS.md`).
   A `Cn` whose domain has a type that depends on an argument does not (`Legalize::fun_type`).
 
 Open bugs and risks (wrong code or a crash is possible, or only a later check catches it):
@@ -457,6 +457,8 @@ AVX-512 means 512-bit vectors and `k` masks together: `-X x86:vec=256` on an AVX
   `Target::untied` drops the tie of an instruction whose tied legacy SSE opcodes all have an untied VEX twin in `insn_table.h` (merge-masked forms and sequences excepted; also under `rm`), so `Target::constraint` and isel's copy charge (`Rewrite::tie`) see them three-address; `-X x86:vec=128` emits legacy SSE as before.
   A move or swap copies the width of its value (`mach::Src::bits`), which a VEX `vmovaps %xmm` zero-extends.
   `vzeroupper` precedes every ABI call, the return of an ABI function, and a tail jump to one in a function that holds a value wider than 128 bits (`Emitter::to_abi`), since C may run legacy SSE.
+  A value that a known callee leaves behind counts, too (`Conv::widest_vec`, `lit/x86/emit_sibling_avx.mim`).
+  So does a call of a known function that holds no such value itself but calls C (`Conv::runs_abi`, `lit/x86/emit_avx_known.mim`).
 - Done: `catalog.h` keeps the EVEX opcodes of AVX-512F, DQ, BW, and VL without a writemask and the register and memory forms with one (`Z128rrk`, `Zrrkz`, `Z256rmk`, `Zmrk`, …).
 
 ### Registers

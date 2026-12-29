@@ -1,7 +1,6 @@
 #pragma once
 
 #include <mim/def.h>
-#include <mim/driver.h>
 #include <mim/lam.h>
 #include <mim/phase.h>
 
@@ -117,38 +116,7 @@ public:
         : RWPhase(world, annex) {}
 
 private:
-    const Def* rewrite_env_type(Lam*);
     Lam* rewrite_procedure(Lam*);
-
-    void analyze_visit(const Def* def, DefSet& done) {
-        if (auto i = done.insert(def); !i.second) return;
-
-        // a procedure's type cannot carry anno::captured_ret, so its environment slots are recorded here
-        if (auto ano = Axm::isa(anno::absclos, def))
-            if (auto clos = ano->arg()->isa<App>()) { // a self-recursive repack is no App
-                auto old_proc = clos->callee()->as_mut<Lam>();
-                auto old_env  = clos->arg();
-
-                if (old_env->num_projs() <= 1) {
-                    // for single element environment 0 means the entire environment, not the first projection
-                    if (Axm::isa(anno::captured_ret, old_env)) retslots_[old_proc].set(0);
-                } else {
-                    auto n = old_env->num_projs();
-                    for (size_t i = 0; i < n; i++)
-                        if (Axm::isa(anno::captured_ret, old_env->proj(n, i))) retslots_[old_proc].set(i);
-                }
-            }
-
-        for (auto d : def->deps())
-            analyze_visit(d, done);
-    }
-
-    bool analyze(void) override {
-        DefSet done{};
-        for (auto root : old_world().externals().muts())
-            analyze_visit(root, done);
-        return false;
-    }
 
     const Def* create_closure(Axm::IsA<anno, App> a) {
         auto clos_t = rewrite(a->type());
@@ -171,8 +139,6 @@ private:
 
     const Def* rewrite_imm_App(const App* app) override {
         if (auto a = Axm::isa<anno>(app)) {
-            bool is_native = driver().is_loaded("x86") || driver().is_loaded("arm");
-            if (is_native && Axm::isa(anno::captured_ret, app)) return rewrite(app->arg());
             if (!Axm::isa(anno::absclos, app))
                 app->blame("only the `clos.anno.absclos` annotation should have survived").bail();
             return create_closure(a);
@@ -220,45 +186,22 @@ private:
         return block->set(false, closure_apply(clos, block->var()));
     }
 
-    // Every Cn becomes a closure type, except the type of a lam and the return continuation in its domain.
-    const Def* conv_dom_pos(const Def* d, bool is_ret) {
-        if (auto pi = Pi::isa_cn(d); pi && is_ret) return new_world().cn(conv_dom(pi));
-        return rewrite(d);
-    }
+    // The return continuation in the domain of a Cn stays raw.
     const Def* conv_dom(const Pi* pi) {
         if (!Pi::isa_returning(pi)) return rewrite(pi->dom());
-
-        auto& w  = new_world();
-        auto dom = pi->dom();
-        auto n   = pi->num_doms();
-
-        if (n == 1) return conv_dom_pos(dom, true);
-
-        assert(dom->isa<Sigma>() && "the domain of a returning Cn should be a Sigma"); // TODO: a Pack domain
-
-        if (auto tel = dom->isa_mut<Sigma>()) {
-            // FIXME: type_pending is dangerous here
-            auto new_sig = w.mut_sigma(w.type_pending(), n);
-            push();
-            bind_old(tel->has_var());
-            bind_new(new_sig->var()->isa<Var>());
-            if (auto v = tel->has_var()) map(v, new_sig->var());
-            for (size_t i = 0; i < n; i++)
-                new_sig->set(i, conv_dom_pos(tel->op(i), i == n - 1));
-            pop();
-            return new_sig;
-        }
-
-        return w.sigma(DefVec{n, [&](auto i) { return conv_dom_pos(pi->dom(n, i), i == n - 1); }});
+        auto n = pi->num_doms();
+        return rewrite_slots(*this, pi->dom(), n, [&](size_t i, const Def* t) {
+            return i == n - 1 ? new_world().cn(rewrite(t->as<Pi>()->dom())) : rewrite(t);
+        });
     }
 
     const Def* rewrite_mut_Pi(Pi* pi) final {
-        if (Pi::isa_cn(pi)) return closure_type(conv_dom(pi));
+        if (Pi::isa_cn(pi) && needs_closure(pi)) return closure_type(conv_dom(pi));
         return RWPhase::rewrite_mut_Pi(pi);
     }
 
     const Def* rewrite_imm_Pi(const Pi* pi) final {
-        if (Pi::isa_cn(pi)) return closure_type(conv_dom(pi));
+        if (Pi::isa_cn(pi) && needs_closure(pi)) return closure_type(conv_dom(pi));
         return RWPhase::rewrite_imm_Pi(pi);
     }
 
@@ -274,7 +217,6 @@ private:
 private:
     DefMap<Lam*> procedures_;
     Def2Def selfclos_;
-    LamMap<fe::Bitset> retslots_;
 };
 
 } // namespace mim::plug::clos

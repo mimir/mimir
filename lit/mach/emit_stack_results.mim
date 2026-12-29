@@ -29,7 +29,7 @@ fun rot (m: mem.M 0, n: I32, a b c d e f g h i j k l: I64, p q r s t u v w x y: 
         end
     end;
 
-/// Passes its own return continuation to `rot`, whose results thus go on to the slots of its caller.
+/// Passes its own return continuation to `rot`, which thus stores its results straight into the slots of its caller.
 fun fwd (m: mem.M 0, n: I32, a b c d e f g h i j k l: I64, p q r s t u v w x y: F): [mem.M 0, I64, I64, I64, I64, I64, I64, I64, I64, I64, I64, I64, I64, F, F, F, F, F, F, F, F, F, F] =
     (go, base)#(n == 0I32) m
     where
@@ -38,6 +38,18 @@ fun fwd (m: mem.M 0, n: I32, a b c d e f g h i j k l: I64, p q r s t u v w x y: 
         where
             con next (m: mem.M 0, a b c d e f g h i j k l: I64, p q r s t u v w x y: F) =
                 return (m, a, b, c, d, e, f, g, h, i, j, k, 3I64 * l, p, q, r, s, t, u, v, w, x, fadd (y, 2.0:F));
+        end
+    end;
+
+/// Receives too few arguments on the stack to jump to `rot`, so it copies the results of a call to the slots of its caller.
+fun grow (m: mem.M 0, n: I32, a: I64, p: F): [mem.M 0, I64, I64, I64, I64, I64, I64, I64, I64, I64, I64, I64, I64, F, F, F, F, F, F, F, F, F, F] =
+    (go, base)#(n == 0I32) m
+    where
+        con base (m: mem.M 0) = rot ((m, 2I32, a, 1I64, 2I64, 3I64, 4I64, 5I64, 6I64, 7I64, 8I64, 9I64, 10I64, a, p, 1.0:F, 2.0:F, 3.0:F, 4.0:F, 5.0:F, 6.0:F, 7.0:F, 8.0:F, p), return);
+        con go (m: mem.M 0) = grow ((m, n - 1I32, a + 3I64, fadd (p, 2.0:F)), next)
+        where
+            con next (m: mem.M 0, a b c d e f g h i j k l: I64, p q r s t u v w x y: F) =
+                return (m, b, a, c, d, e, f, g, h, i, j, k, l + 1I64, p, q, r, s, t, u, v, w, y, x);
         end
     end;
 
@@ -58,30 +70,36 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     let n = weigh (a, b, c, d, e, f, g, h, i, j, k, l) + 13I64 * fweigh (p, q, r, s, t, u, v, w, o, y);
     ret (m, a, b, c, d, e, f, g, h, i, j, k) = eleven $ (m, x, n);
     ret (m, z0, z1, z2, z3, z4, z5, z6, z7, z8, z9, z10) = eleven $ (m, n, x + 12I64);
-    let all = weigh (a, core.conv.u 0 i64 b, c, d, e, f, g, h, i, j, k, n) + 17I64 * weigh (z0, core.conv.u 0 i64 z1, z2, z3, z4, z5, z6, z7, z8, z9, z10, 1I64);
-    return (m, (1I32, 0I32)#(all % 251I64 == 57I64));
+    ret (m, ga, gb, gc, gd, ge, gf, gg, gh, gi, gj, gk, gl, gp, gq, gr, gs, gt, gu, gv, gw, gx, gy) = grow $ (m, argc, x, z);
+    let g = weigh (ga, gb, gc, gd, ge, gf, gg, gh, gi, gj, gk, gl) + 19I64 * fweigh (gp, gq, gr, gs, gt, gu, gv, gw, gx, gy);
+    let all = g + weigh (a, core.conv.u 0 i64 b, c, d, e, f, g, h, i, j, k, n) + 17I64 * weigh (z0, core.conv.u 0 i64 z1, z2, z3, z4, z5, z6, z7, z8, z9, z10, 1I64);
+    return (m, (1I32, 0I32)#(all % 251I64 == 50I64));
 
+// x86-LABEL: rot_{{[0-9]+}}:
+// x86:       call rot_{{[0-9]+}}
+// x86:       movq (%rsp), %{{[a-z0-9]+}}
+// x86-LABEL: grow_{{[0-9]+}}:
+// x86:       call rot_{{[0-9]+}}
+// x86-NEXT:  pushq (%rsp)
+// x86-NEXT:  popq {{[0-9]+}}(%rsp)
 // x86-LABEL: eleven_{{[0-9]+}}:
 // x86:       movq %{{[a-z0-9]+}}, 16(%rsp)
 // x86:       movq %{{[a-z0-9]+}}, 24(%rsp)
 // x86:       ret
-// x86-LABEL: rot_{{[0-9]+}}:
-// x86:       call rot_{{[0-9]+}}
-// x86:       movq (%rsp), %{{[a-z0-9]+}}
 // x86-LABEL: fwd_{{[0-9]+}}:
-// x86:       call rot_{{[0-9]+}}
-// x86-NEXT:  pushq (%rsp)
-// x86-NEXT:  popq {{[0-9]+}}(%rsp)
+// x86:       jmp rot_{{[0-9]+}}
 
+// arm-LABEL: rot_{{[0-9]+}}:
+// arm:       bl rot_{{[0-9]+}}
+// arm:       ldr x{{[0-9]+}}, [sp, #0]
+// arm-LABEL: grow_{{[0-9]+}}:
+// arm:       bl rot_{{[0-9]+}}
+// arm-NEXT:  ldr x16, [sp, #0]
+// arm-NEXT:  str x16, [sp, #{{[0-9]+}}]
 // arm-LABEL: eleven_{{[0-9]+}}:
 // arm:       str x{{[0-9]+}}, [sp, #0]
 // arm:       str x{{[0-9]+}}, [sp, #8]
 // arm:       str x{{[0-9]+}}, [sp, #16]
 // arm-NEXT:  ret
-// arm-LABEL: rot_{{[0-9]+}}:
-// arm:       bl rot_{{[0-9]+}}
-// arm:       ldr x{{[0-9]+}}, [sp, #0]
 // arm-LABEL: fwd_{{[0-9]+}}:
-// arm:       bl rot_{{[0-9]+}}
-// arm-NEXT:  ldr x16, [sp, #0]
-// arm-NEXT:  str x16, [sp, #{{[0-9]+}}]
+// arm:       b rot_{{[0-9]+}}

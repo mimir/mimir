@@ -72,6 +72,7 @@ use mach_isel.mark as *;
 /// | `scales`         | `c`              | an address scales its index by `c` at no cost                         |
 /// | `traps_div`      | `Bool`           | a division traps on a zero divisor or the lowest value divided by `-1` |
 /// | `big_by_reference` | `Bool`         | the C ABI passes an aggregate that it puts in memory by reference to a copy, not on the stack |
+/// | `stack_takes_regs` | `Bool`         | an aggregate that the C ABI puts on the stack since the registers left do not hold it takes them nonetheless |
 /// | `sret_reg`       | `reg`            | the caller passes the address of such an aggregate as a result in this `Gpr`; if `()`, as the first argument, which the callee returns |
 /// | `untie`          | `(insn, twin, how)` | `mach.constrain` replaces `insn` by `twin` as `mach.untie.how` says; spilling takes a `twin` that `keeps_flags` where the flags stay live |
 /// | `shares_flags`   | `(insn, setter, mach.share.ops/res, readers)` | `mach.peephole` drops the setter after `insn` if it reads the operands or the result of `insn` and every reader of the flags is in `readers`, or `()` for any |
@@ -525,6 +526,7 @@ pub mod facts
     anx let scales = (2, 4, 8);
     anx let traps_div = tt;
     anx let big_by_reference = ff;
+    anx let stack_takes_regs = ff;
     anx let sret_reg = ();
     anx let untie = (
         (x86.sub,  x86.rsub,  mach.untie.swap),

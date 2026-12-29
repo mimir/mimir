@@ -78,20 +78,13 @@ const Def* AbsClosSjLj::rewrite_body2setjmp(Lam* old_lam) {
     return new_lam;
 }
 
-const Def* AbsClosSjLj::rewrite_hoist_capretcon(size_t i, const Def* old_op, const fe::Bitset& slots) {
+const Def* AbsClosSjLj::rewrite_capretcon(const Def* old_type) {
     auto& w = new_world();
-
-    if (!slots[i]) return rewrite(old_op);
-
-    auto cn = Pi::isa_cn(old_op);
+    auto cn = Pi::isa_cn(old_type);
     assert(cn && "return continuations in hoistup env param should have type Cn");
 
-    auto old_rettype = cn->dom();
-    auto new_rettype = payload_type(rewrite(old_rettype));
-
-    if (new_rettype == w.sigma()) return w.annex<JmpBufPtr>();
-
-    return w.call<RetCont>(new_rettype);
+    auto payload = payload_type(rewrite(cn->dom()));
+    return payload == w.sigma() ? w.annex<JmpBufPtr>() : w.call<RetCont>(payload);
 }
 
 const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
@@ -102,29 +95,9 @@ const Def* AbsClosSjLj::rewrite_hoist(Lam* old_proc) {
 
     auto& w           = new_world();
     const auto& slots = it->second;
-    auto old_dom      = old_proc->dom();
-    auto n            = old_proc->num_doms();
-
-    const Def* new_dom = nullptr;
-    if (n == 1)
-        new_dom = rewrite_hoist_capretcon(0, old_dom, slots);
-    else if (auto arr = old_dom->isa<Arr>())
-        new_dom = w.sigma(DefVec{n, [&](auto i) { return rewrite_hoist_capretcon(i, arr->body(), slots); }});
-    else if (auto tel = old_dom->isa_mut<Sigma>()) {
-        auto new_sig = w.mut_sigma(rewrite(tel->type()), n);
-        push();
-        bind_old(tel->has_var());
-        bind_new(new_sig->var()->isa<Var>());
-        if (auto v = tel->has_var()) map(v, new_sig->var());
-        for (size_t i = 0; i < n; i++)
-            new_sig->set(i, rewrite_hoist_capretcon(i, tel->op(i), slots));
-        pop();
-        new_dom = new_sig;
-    } else {
-        auto old_sig = old_dom->isa<Sigma>();
-        assert(old_sig && "the domain of a procedure should be a sigma");
-        new_dom = w.sigma(DefVec{n, [&](auto i) { return rewrite_hoist_capretcon(i, old_sig->op(i), slots); }});
-    }
+    auto new_dom      = rewrite_slots(*this, old_proc->dom(), old_proc->num_doms(), [&](size_t i, const Def* t) {
+        return slots.test(i) ? rewrite_capretcon(t) : rewrite(t);
+    });
 
     auto old_pi = old_proc->type()->as<Pi>();
     auto new_pi = w.mut_pi(rewrite(old_pi->type()));

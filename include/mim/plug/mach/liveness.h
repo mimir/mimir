@@ -206,6 +206,8 @@ struct Conv {
     fe::Vector<ArgLoc> params; ///< Without the return continuation.
     fe::Vector<ArgLoc> results;
     std::array<fe::Bitset, Target::Num_Classes> clobbers; ///< What a call clobbers, all caller-saved; left to Color.
+    u64 widest_vec = 0;     ///< The bits of the widest value that a call leaves in a `Vec` register; left to Emitter.
+    bool runs_abi  = false; ///< Does a call reach an ABI call with no Emitter::to_abi() in between? Left to Emitter.
 };
 
 /// The values of @p arg, the Var of a function or the argument of a call or tail jump, without the return continuation,

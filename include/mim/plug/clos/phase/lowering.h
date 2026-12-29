@@ -9,7 +9,7 @@
 
 namespace mim::plug::clos {
 
-/// Lowers what is left of clos for the ll backend; runs last.
+/// Lowers what is left of clos for the backends; runs last.
 class Lowering : public RWPhase {
 public:
     Lowering(World& world, flags_t annex)
@@ -38,14 +38,9 @@ private:
         return false;
     }
 
-    /// HoistUp::lookup's shadowing, needed only while lifted_dom rebinds free vars.
+    /// Shadowing is needed only while lifted_dom rebinds free vars.
     const Def* lookup(const Def* old_def) final {
-        if (!lifting_) return RWPhase::lookup(old_def);
-        for (const auto& scope : scopes_ | std::views::reverse) {
-            if (auto new_def = fe::lookup(scope.old2new, old_def)) return new_def;
-            if (old_def->has_free_vars_in(scope.old_vars)) return nullptr;
-        }
-        return RWPhase::lookup(old_def);
+        return lifting_ ? lookup_shadowed(old_def) : RWPhase::lookup(old_def);
     }
 
     const Def* rewrite_procedure(Lam*);

@@ -2,6 +2,7 @@
 
 #include <fe/worklist.h>
 
+#include <mim/capture.h>
 #include <mim/world.h>
 
 #include "mim/plug/mach/cont.h"
@@ -46,19 +47,6 @@ Lam* Escape::function(Lam* lam) const {
             if (free_.contains(l)) return nullptr;
         }
     return nullptr;
-}
-
-Vars Escape::scope(Lam* lam) const {
-    auto res  = Vars();
-    auto todo = fe::Vector<const Nest::Node*>{node(lam)};
-    while (!todo.empty()) {
-        auto n = todo.back();
-        todo.pop_back();
-        if (auto var = n->mut()->has_var()) res = lam->world().vars().insert(res, var);
-        for (auto child : n->children())
-            todo.emplace_back(child);
-    }
-    return res;
 }
 
 /*
@@ -232,46 +220,34 @@ void Escape::share(Lam* lam, const Refs& refs) {
 }
 
 DefVec Escape::collect(Lam* lam) const {
-    auto bound = scope(lam);
-    auto res   = DefVec();
-    // The record of an open continuation among the uses of @p def that is made below lam.
-    auto sinks = [&](const Def* def) {
+    // Is the record of the open continuation k made below lam?
+    auto is_inner = [&](Lam* k) { return is_below(maker(k), lam); };
+    auto sinks    = [&](const Def* def) {
         auto res  = false;
         auto done = DefSet();
         for_each_imm(def, done, [&](const Def* d) {
             auto k = isa_open_cont(d);
-            res |= k && k != lam && is_below(maker(k), lam);
+            res |= k && is_inner(k);
             return !k;
         });
         return res;
     };
-
-    auto todo = fe::BFSWorklist<DefSet>{lam->body()};
-    while (!todo.empty()) {
-        auto def = todo.pop();
-        if (def->is_closed()) continue;
-        if (auto l = def->isa_mut<Lam>()) {
-            if (auto free = fe::lookup(free_, l))
-                todo.push(*free);
-            else
-                todo.push(l->body());
-        } else if (auto k = isa_open_cont(def)) {
-            if (k == lam) continue; // the address that lam gets anyway
-            if (auto ret = isa_cont_to(k))
-                todo.push(ret);
-            else if (is_below(maker(k), lam))
-                todo.push(k);
-            else
-                res.emplace_back(def);
-        } else if (def->has_free_vars_in(bound) || sinks(def)) {
+    auto take = [&](const Def* def) {
+        if (def->isa_mut()) return false;
+        if (auto k = isa_open_cont(def)) return k != lam && !isa_cont_to(k) && !is_inner(k);
+        return (Pi::isa_cn(def->type()) || is_reg(def)) && !sinks(def);
+    };
+    auto expand = [&](const Def* def, auto& todo) {
+        if (auto l = def->isa_mut<Lam>())
+            todo.push(l->body());
+        else if (auto k = isa_open_cont(def); !k)
             todo.push(def->ops());
-        } else if (Pi::isa_cn(def->type()) || is_reg(def)) {
-            res.emplace_back(def);
-        } else {
-            todo.push(def->ops());
-        }
-    }
-    return res;
+        else if (auto ret = isa_cont_to(k))
+            todo.push(ret);
+        else if (k != lam) // else, the address that lam gets anyway
+            todo.push(k);
+    };
+    return captures(lam, take, expand, free_);
 }
 
 } // namespace mim::plug::mach

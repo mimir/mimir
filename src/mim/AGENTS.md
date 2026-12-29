@@ -22,6 +22,7 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   `Scheduler` asserts a late Nest; `--output-late-nest` dumps one.
 - Every `Nest` and `NestPhase` names its placement, since Late does more work and answers other questions; `Nest::Place::Early` serves the scope users: `--output-nest`, `mem.free_locals` (its "a recursive node reaches itself" puts all code after a loop, which the header dominates, inside the loop), `mem.heap2stack` (on a whole world, a closed function sinks below its only caller, so its loop depths mix in the caller's), `mem.hoist_slots` (so that a value sits at the root unless it depends on a nested binder), and `LamSpec`, whose `is_recursive` does not depend on the placement.
   `World::is_recursive` cannot replace the latter, since it also follows the closed mutables outside of the Nest (`lit/clos/rec.mim`).
+- `mim::captures` (`capture.h`) is the one walk for "what does this Def use but not define"; `clos::FVAnalysis`, `mach::Lift`, and `mach::Escape` only differ in which Defs they take.
 - `GIDHash`/`SeaHash` are measured to be good and marked `is_avalanching`; never swap in a bare multiply mix (low bits become a permutation of the gid's).
 - `World::inhabitant` is about 0.13% of `vgg16`; caching singleton-ness in a `Def` bit measured as a net loss.
 - The one-argument `proj(i)`/`var(i)`/`arg(i)` are deleted on purpose (a collapsed Pack makes `proj(0)` silently wrong); the `t`-variants keep theirs, since peeling a 1-tuple is the calling convention.

@@ -11,7 +11,8 @@ namespace mim::plug::mach {
 
 /// Lowers the structs and arrays that a C function takes or returns by value to the pieces of Target::pieces().
 /// A C function is an external, bodyless, or unknown `Cn`.
-/// It takes a memory token, which threads the stack slot through which an aggregate is taken apart and reassembled.
+/// It takes a memory token, which threads the stack slot through which an aggregate is taken apart and reassembled,
+/// unless each piece is exactly one scalar.
 /// An external rebuilds its aggregate parameters from their pieces and returns through a wrapper of its return
 /// continuation; a call of a C function does the converse.
 /// A large aggregate goes by reference to a copy or on the stack as a `mach.Stk`, or, as a result, through a pointer
@@ -31,6 +32,8 @@ public:
         const Def* type                                              = nullptr; ///< The new type of the old parameter.
         u64 offset = 0;                   ///< Field: where the struct whose first field is the Sret holds the value.
         fe::Vector<Target::Piece> pieces; ///< Split: the registers.
+        fe::Vector<core::Leaf> scalars;   ///< Split: what they hold.
+        size_t num_taken = 0;             ///< Stack: the registers for a piece that it takes nonetheless.
         std::vector<Pass> ret;            ///< Ret: how the continuation takes its values.
     };
 
@@ -51,6 +54,8 @@ private:
     const std::vector<Pass>* plan(const Def* callee);
     /// How the C ABI passes the values @p types; @p ret if they are results.
     std::vector<Pass> plan(Defs types, bool ret, const Def* at);
+    /// Turns each Split among the parameters @p passes whose pieces do not all get a register into a Stack.
+    void to_stack(std::vector<Pass>& passes);
     /// Do the registers of the C ABI hold the results that @p ret describes?
     bool fits(fe::View<Pass> ret);
     /// The parameter types of what @p passes describe.
@@ -64,9 +69,9 @@ private:
     const Def* stk(const Def* type);
     /// `put`s the words of the aggregates that @p slots hold after @p m, for their `mach.Stk` arguments in @p args.
     const Def* put_stack(const Def* m, Defs args, fe::View<std::pair<size_t, const Def*>> slots);
-    /// The pieces of @p val, by way of a slot.
+    /// The pieces of @p val; only one that holds several scalars goes through a slot().
     DefVec split(const Def*& m, const Pass& pass, const Def* val);
-    /// The value of the pieces @p pieces, by way of a slot.
+    /// The value of the pieces @p pieces; only one that holds several scalars goes through a slot().
     const Def* join(const Def*& m, const Pass& pass, Defs pieces);
     /// The pieces of the values @p vals that the return continuation @p ret takes; @p sret is the pointer of a large
     /// result.

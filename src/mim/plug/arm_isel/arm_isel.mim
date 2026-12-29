@@ -295,6 +295,7 @@ pub mod facts
     anx let scales = (2, 4, 8, 16);
     anx let traps_div = ff;
     anx let big_by_reference = tt;
+    anx let stack_takes_regs = tt;
     anx let sret_reg = arm.reg.x8;
     anx let untie = ();
     anx let shares_flags = ();

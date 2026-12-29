@@ -1,0 +1,95 @@
+// Not in the k sweep (`output=` instead of `o=`): the checks pin the code of the default `k`.
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:output=%t.s %}
+// RUN: %if native %{ %FileCheck %s --check-prefix=%native %asmdefs < %t.s %}
+// RUN: %if native %{ clang %t.s %S/emit_sibling_aux.c -O2 -o %t.native %}
+// RUN: %if native %{ %t.native ; test $? -eq 0 %}
+
+// A call that passes the function's own `return` on drops the frame and jumps, unless the callee needs the frame.
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let K = Cn [mem.M 0, I64];
+let F = Cn [mem.M 0, I64, I64, K];
+let G = Cn [mem.M 0, a b c d e f g h i j: I64, K];
+
+/// Yields `ping` or `pong`.
+extern con pick [mem.M 0, I64, Cn [mem.M 0, F]];
+extern con sum10 [mem.M 0, a b c d e f g h i j: I64, K];
+extern con peek [mem.M 0, mem.Ptr0 I64, K];
+extern con either [mem.M 0, I64, K, K];
+
+extern con apply (m: mem.M 0, f: F, a b: I64, return: K) = f (m, b, a, return);
+
+/// A million iterations through C's function pointers, which only fit on the stack if none keeps a frame.
+extern con ping (m: mem.M 0, n acc: I64, return: K) =
+    con stop (m: mem.M 0) = return (m, acc);
+    con more (m: mem.M 0) = pick (m, n, cn (m: mem.M 0, f: F) = f (m, n - 1I64, acc + n, return));
+    (more, stop)#(n == 0I64) m;
+
+extern con pong (m: mem.M 0, n acc: I64, return: K) =
+    con stop (m: mem.M 0) = return (m, acc);
+    con more (m: mem.M 0) = pick (m, n, cn (m: mem.M 0, f: F) = f (m, n - 1I64, core.bit2.xor 0 (acc, n), return));
+    (more, stop)#(n == 0I64) m;
+
+/// Swaps the arguments in registers with those on the stack, also for an unknown callee.
+extern con swap10 (m: mem.M 0, a b c d e f g h i j: I64, return: K) = sum10 (m, j, i, h, g, f, e, d, c, b, a, return);
+extern con swap10_by (m: mem.M 0, a b c d e f g h i: I64, by: G, return: K) = by (m, i, h, g, f, e, d, c, b, a, 7I64, return);
+
+/// Receives fewer arguments on the stack than `sum10` takes.
+extern con grow (m: mem.M 0, a b: I64, return: K) = sum10 (m, a, b, a, b, a, b, a, b, a, b, return);
+
+/// The callee reads a slot in the frame.
+extern con slot (m: mem.M 0, a: I64, return: K) =
+    ret (m, p) = mem.slot (I64, 0) $ m;
+    let m = mem.store m (p, a);
+    peek (m, p, return);
+
+/// The callee may throw to `thrown`, whose record is in the frame.
+extern con throws (m: mem.M 0, a b: I64, return: K) =
+    con thrown (m: mem.M 0, x: I64) = return (m, x * b);
+    either (m, a, thrown, return);
+
+// x86-LABEL: apply:
+// x86-NOT:   call
+// x86:       jmp *%{{r[a-z0-9]+}}
+// x86-LABEL: grow:
+// x86:       call sum10
+// x86:       ret
+// x86-LABEL: ping:
+// x86:       call pick
+// x86:       jmp *%{{r[a-z0-9]+}}
+// x86-LABEL: slot:
+// x86:       call peek
+// x86:       ret
+// x86-LABEL: swap10:
+// x86-NOT:   call
+// x86:       jmp sum10
+// x86-LABEL: swap10_by:
+// x86-NOT:   call
+// x86:       jmp *%{{r[a-z0-9]+}}
+// x86-LABEL: throws:
+// x86:       call either
+
+// arm-LABEL: apply:
+// arm-NOT:   {{blr? }}
+// arm:       br x{{[0-9]+}}
+// arm-LABEL: grow:
+// arm:       bl [[SYM]]sum10
+// arm:       ret
+// arm-LABEL: ping:
+// arm:       bl [[SYM]]pick
+// arm:       br x{{[0-9]+}}
+// arm-LABEL: slot:
+// arm:       bl [[SYM]]peek
+// arm:       ret
+// arm-LABEL: swap10:
+// arm-NOT:   {{blr? }}
+// arm:       b [[SYM]]sum10
+// arm-LABEL: swap10_by:
+// arm-NOT:   {{blr? }}
+// arm:       br x{{[0-9]+}}
+// arm-LABEL: throws:
+// arm:       bl [[SYM]]either

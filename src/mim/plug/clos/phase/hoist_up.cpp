@@ -15,21 +15,10 @@ static const Def* annotate(const Def* def, anno a) {
 }
 
 static DefVec annotate_environment(const DefVec& fvs, DefVec environment) {
-    if (fvs.size() == 0) return environment;
-
-    for (size_t i = 0; i < fvs.size(); i++) {
-        auto f  = fvs[i];
-        auto nf = environment[i];
-        if (is_memop_res(f)) continue; // a memop result is never a return continuation
-        auto v = f->isa<Extract>() ? EXAnalysis::isa_root_var(f->isa<Extract>()) : f->as<Var>();
-        assert(v && "The used free var analysis should only collect vars, extracts of vars and memop results");
-        auto n = v->num_projs();
-
-        // a captured return continuation has its own slot, as hoist unpeels its var
-        if (Pi::isa_returning(v->binder()->type()) && f == v->proj(n, n - 1))
-            environment[i] = annotate(nf, anno::captured_ret);
-    }
-
+    // a captured return continuation has its own slot, as hoist unpeels its var
+    for (size_t i = 0; i != fvs.size(); ++i)
+        if (auto lam = isa_ret_var(fvs[i]); lam && needs_closure(lam->ret_pi()))
+            environment[i] = annotate(environment[i], anno::captured_ret);
     return environment;
 }
 

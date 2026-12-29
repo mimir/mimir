@@ -64,6 +64,7 @@ struct Caps {
     u64 scales            = 0; ///< Bit `c` for the scale `c`.
     bool traps_div        = true;
     bool big_by_reference = false;
+    bool stack_takes_regs = false;
 };
 
 /// The isel rules cover a `vec.pzip` of the operation @p op, or @p op itself for one of `mach`, given wide enough

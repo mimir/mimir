@@ -1,0 +1,56 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p x86 -X x86:arch=x86-64-v3 -X x86:o=- | %FileCheck %s %asmdefs
+
+plugin core;
+plugin mem;
+plugin math;
+plugin vec;
+
+let F   = math.F32;
+let V   = «8; F»;
+let P   = mem.Ptr0 V;
+let add = vec.zip (math.arith.add 0);
+
+extern con noise [mem.M 0, Cn [mem.M 0]];
+extern con abort (m: mem.M 0);
+
+/// Known and without a `ymm` itself, but it calls C.
+con clean (m: mem.M 0, x: F, return: Cn [mem.M 0, F]) =
+    noise (m, cn (m: mem.M 0) = noise (m, cn (m: mem.M 0) = return (m, x)));
+
+/// It cleans up before `clean`, which doesn't.
+extern con dirty (m: mem.M 0, p: P, x: F, return: Cn [mem.M 0, F]) =
+    let (m, v) = mem.load m p;
+    let m      = mem.store m (p, add (v, v));
+    clean (m, x, return);
+
+/// Keeps `clean` from being inlined.
+extern con other (m: mem.M 0, x: F, return: Cn [mem.M 0, F]) = clean (m, x, return);
+
+/// Known; it only reaches C if it doesn't return.
+con check (m: mem.M 0, x: I32, return: Cn [mem.M 0, I32]) =
+    (cn (m: mem.M 0) = return (m, core.wrap.add 0 (x, 1I32)), abort)#(core.icmp.e (x, 0I32)) m;
+
+/// A `vzeroupper` before `check` would destroy the `ymm` that lives across the call.
+extern con keep (m: mem.M 0, p: P, x: I32, return: Cn [mem.M 0, I32]) =
+    let (m, v) = mem.load m p;
+    check (m, x, cn (m: mem.M 0, y: I32) =
+        check (m, y, cn (m: mem.M 0, z: I32) =
+            let m = mem.store m (p, add (v, v));
+            return (m, z)));
+
+// CHECK-LABEL: dirty:
+// CHECK:       vaddps %ymm
+// CHECK:       vzeroupper
+// CHECK-NEXT:  call clean_
+// CHECK:       ret
+// CHECK-LABEL: keep:
+// CHECK:       vmovups (%rdi), %ymm
+// CHECK-NOT:   vzeroupper
+// CHECK:       call check_
+// CHECK-NOT:   vzeroupper
+// CHECK:       call check_
+// CHECK-NOT:   vzeroupper
+// CHECK:       vaddps %ymm
+// CHECK:       vzeroupper
+// CHECK:       ret

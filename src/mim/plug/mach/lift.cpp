@@ -1,7 +1,6 @@
 #include "mim/plug/mach/lift.h"
 
-#include <fe/worklist.h>
-
+#include <mim/capture.h>
 #include <mim/use.h>
 
 #include "mim/plug/mach/cont.h"
@@ -21,38 +20,21 @@ bool Lift::owns(Lam* lam, Lam* k) const {
 }
 
 DefVec Lift::collect(Lam* lam) const {
-    auto& vars = lam->world().vars();
-    auto bound = Nest(lam, Nest::Place::Early).vars();
-    auto res   = DefVec();
-    auto todo  = fe::BFSWorklist<DefSet>{lam->body()};
-    while (!todo.empty()) {
-        auto def = todo.pop();
-        if (def->is_closed()) continue;
-        auto is_free = !def->has_free_vars_in(bound);
-
-        if (auto l = def->isa_mut<Lam>()) {
-            if (auto free = fe::lookup(free_, l)) {
-                todo.push(*free);
-                continue;
-            }
-            // A function that is a value and not closed is an error, which `mach.schedule` reports.
-            if (is_free && !Pi::isa_returning(l->type())) {
-                if (!owns(lam, l)) {
-                    res.emplace_back(l);
-                    continue;
-                }
-                bound = vars.merge(bound, Nest(l, Nest::Place::Early).vars());
-            }
-            todo.push(l->body());
-        } else if (is_free && (is_reg(def) || Pi::isa_cn(def->type()))) {
-            res.emplace_back(def);
-        } else if (is_free && def->isa<Var>()) {
+    auto take = [&](const Def* def) {
+        // A function that is a value and not closed is an error, which `mach.schedule` reports.
+        if (auto l = def->isa_mut<Lam>()) return !Pi::isa_returning(l->type()) && !owns(lam, l);
+        if (is_reg(def) || Pi::isa_cn(def->type())) return true;
+        if (def->isa<Var>())
             lam->blame("{} backend: `{}` uses `{}`, which no register passes to it", target_.name(), lam, def).bail();
-        } else {
+        return false;
+    };
+    auto expand = [](const Def* def, auto& todo) {
+        if (auto l = def->isa_mut<Lam>())
+            todo.push(l->body());
+        else
             todo.push(def->ops());
-        }
-    }
-    return res;
+    };
+    return captures(lam, take, expand, free_);
 }
 
 void Lift::start() {

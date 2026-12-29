@@ -464,6 +464,7 @@ The backend phases work per _function_: a closed `Cn` with a body, with or witho
 - `mach::FunPhase` visits the functions bottom-up, each before the functions that call or jump to it, in reverse [`Nest::pre_order`](@ref mim::Nest::pre_order); `mach::AsmEmit` emits them in the same order.
   Each visit builds a new version of the function in the old World, and the rewrite into the new World puts it in place of the function everywhere.
 - A jump to another function, to a bodyless `Cn`, or back to the function itself passes its arguments like a call, drops the frame, and jumps to the symbol.
+  So does a call that passes the function's own return continuation on, so a loop through functions that return does not grow the stack, either.
   If the address of a `mach.slot` escapes, the callee may still access the frame, so the jump becomes a call.
   A function that never returns and that is only ever jumped to pops its own arguments off the stack, so a loop through such functions does not grow it.
 - A function that is a value is the address of its code, an `I64` like a pointer: `mach.code f` takes the address of `f`, and `mach.view (Cn T) p` as a callee goes to the address `p`.

@@ -387,6 +387,8 @@ public:
     ///@{
     virtual void rewrite_external(Def*);
     const Def* lookup(const Def*) override;
+    /// Like RWPhase::lookup, but a scope hides the mappings further out for everything that depends on its old Var%s.
+    const Def* lookup_shadowed(const Def*);
     /// Does this phase rewrite the type of the World::Annexes::opaque() Axm @p axm?
     /// Then @p axm is rebuilt under the same flags with its rewritten type, not resolved to the new_world() annex.
     virtual bool retype([[maybe_unused]] const Axm* axm) { return false; }
@@ -460,6 +462,10 @@ private:
         , Rewriter(*new_world)
         , analysis_(analysis)
         , new_world_(std::move(new_world)) {}
+
+    /// The new_world() counterpart of the World::Annexes::opaque() @p old_def, unless this phase retype()s it.
+    /// @returns `nullptr` if there is none.
+    const Def* lookup_opaque(const Def* old_def);
 
     /// η-wraps @p val into a Lam of @p type, coerce()ing its Var to @p val%'s domain and its result to the codomain.
     /// @returns `nullptr` unless both @p val%'s type and @p type are Pi%s.

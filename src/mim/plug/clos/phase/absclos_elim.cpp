@@ -7,45 +7,6 @@ using namespace mim;
 using namespace mim::plug;
 using namespace mim::plug::clos;
 
-const Def* AbsClosElim::rewrite_env_type(Lam* old_proc) {
-    auto old_env_type = old_proc->dom();
-    // fallback if not using the native backends
-    if (!driver().is_loaded("x86") && !driver().is_loaded("arm")) return rewrite(old_env_type);
-
-    auto it = retslots_.find(old_proc);
-    // shortcut if no captured return continuation was found
-    if (it == retslots_.end() || it->second.none()) return rewrite(old_env_type);
-    const auto& retslot = it->second;
-
-    // rebuild the environment type of the old_proc procedure, but keep raw Cn where retslot of old_proc is set
-
-    if (auto sig = old_env_type->isa_mut<Sigma>()) {
-        auto n       = sig->num_projs();
-        auto new_sig = new_world().mut_sigma(rewrite(sig->type()), n);
-        push();
-        bind_old(sig->var()->as<Var>());
-        bind_new(new_sig->var()->as<Var>());
-        map(sig->var()->as<Var>(), new_sig->var());
-        for (size_t i = 0; i < n; i++) {
-            auto v = sig->proj(n, i);
-            new_sig->set(i, conv_dom_pos(v, retslot.test(i)));
-        }
-        pop();
-        return new_sig;
-    } else if (auto sig = old_env_type->isa<Sigma>()) {
-        auto n = sig->num_projs();
-        return new_world().sigma(DefVec{n, [&](size_t i) { return conv_dom_pos(sig->proj(n, i), retslot.test(i)); }});
-    } else if (auto arr = old_env_type->isa<Arr>()) {
-        return new_world().sigma(
-            DefVec{arr->num_projs(), [&](size_t i) { return conv_dom_pos(arr->body(), retslot.test(i)); }});
-    } else {
-        auto pi = Pi::isa_cn(old_env_type);
-        assert(pi && "should be a single slot capture of type Cn");
-        assert(retslot.test(0));
-        return conv_dom_pos(pi, true);
-    }
-}
-
 Lam* AbsClosElim::rewrite_procedure(Lam* old_proc) {
     auto& w      = new_world();
     auto old_lam = old_proc->body()->as<Lam>();
@@ -61,7 +22,7 @@ Lam* AbsClosElim::rewrite_procedure(Lam* old_proc) {
     bind_new(dom->var()->isa<Var>());
     // TODO: drop the name; the dumper handles unnamed recursive Sigmas
     dom->set("procedure_dom");
-    auto env_type = rewrite_env_type(old_proc);
+    auto env_type = rewrite(old_proc->dom());
     dom->set(0, w.sigma({w.cn(dom), env_type}));
     dom->var(2, 0)->set("clos");
     if (auto v = old_proc->has_var()) map(v, dom->var(2, 0)->proj(2, 1));

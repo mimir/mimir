@@ -36,9 +36,9 @@ extern con across (m: mem.M 0, x: math.F64, return: Cn [mem.M 0, math.F64]) =
 // CHECK: ret
 // CHECK: .globl [[SYM]]mixed
 // CHECK: scvtf d{{[0-9]+}}, w0
-// CHECK: bl [[SYM]]minus
+// CHECK: b [[SYM]]minus
 // CHECK: .globl [[SYM]]swap
 // CHECK: fmov d31, d1
 // CHECK: fmov d1, d0
 // CHECK: fmov d0, d31
-// CHECK: bl [[SYM]]minus
+// CHECK: b [[SYM]]minus

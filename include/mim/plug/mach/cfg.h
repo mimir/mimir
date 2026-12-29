@@ -61,6 +61,8 @@ public:
         fe::Vector<const Block*> lands; ///< The #landing blocks directly in it, whose `mach.cont` is on its chain.
 
         const App* term() const { return lam->body()->as<App>(); }
+        /// Does its Call pass on the return continuation of this function?
+        bool forwards() const { return end == Call && !cont; }
         /// The parameters of its #target, each with the argument that it receives.
         fe::Vector<std::pair<const Def*, const Def*>> passes() const;
 
