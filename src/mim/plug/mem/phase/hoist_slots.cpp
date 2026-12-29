@@ -7,7 +7,7 @@
 
 namespace mim::plug::mem::phase {
 
-bool HoistSlots::analyze() {
+void HoistSlots::prepare() {
     old_world().for_each<Lam>(true, [this](Lam* fun) {
         auto nest = Nest(fun, Nest::Place::Early);
         for (auto node : nest.pre_order()) {
@@ -26,7 +26,6 @@ bool HoistSlots::analyze() {
     });
 
     log().d("hoist_slots: {} functions", fun2slots_.size());
-    return false;
 }
 
 std::array<const Def*, 2> HoistSlots::rewrite_filter_body(Lam* old_lam, Lam* new_lam) {

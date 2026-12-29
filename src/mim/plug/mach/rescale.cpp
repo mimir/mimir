@@ -92,7 +92,7 @@ bool Rescale::folds(const Def* def, const Def* d) {
     });
 }
 
-bool Rescale::analyze() {
+void Rescale::prepare() {
     uses_ = UseMap(old_world());
     for (auto def : uses_.defs())
         if (auto lam = Lam::isa_rewritable(def); lam && lam->has_var()) {
@@ -131,7 +131,6 @@ bool Rescale::analyze() {
                  != 0;
     }
     uses_ = {};
-    return false;
 }
 
 const Def* Rescale::rewrite_imm_Extract(const Extract* extract) {

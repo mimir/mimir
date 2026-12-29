@@ -15,7 +15,8 @@ public:
     Heap2Stack(World&, flags_t annex);
 
 private:
-    bool analyze() final;
+    void start() final;
+    void prepare() final;
     const Def* rewrite_imm_App(const App*) final;
 
     /// The number of scalars in @p type; `std::nullopt` if not statically known or more than `max_`.

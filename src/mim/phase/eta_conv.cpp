@@ -2,10 +2,9 @@
 
 namespace mim {
 
-bool EtaConv::analyze() {
+void EtaConv::prepare() {
     for (auto def : old_world().externals().muts())
         visit(def, Lattice::Known);
-    return false; // no fixed-point necessary
 }
 
 // Such an immutable is unfolded into a tree up to the next App or mutable, so each occurrence gets its own wrappers.

@@ -22,10 +22,11 @@ Heap2Stack::Heap2Stack(World& world, flags_t annex)
     , escape_(world)
     , max_(driver().arg_nat("mem", "heap2stack").value_or(1024)) {}
 
-bool Heap2Stack::analyze() {
-    if (max_ == 0) return false;
-    if (RWPhase::analyze()) return true;
+void Heap2Stack::start() {
+    if (max_ != 0) RWPhase::start();
+}
 
+void Heap2Stack::prepare() {
     auto nest = std::optional<const Nest>();
     for (const auto& [lam, chain] : escape_.chains()) {
         auto allocs = fe::Vector<const App*>();
@@ -45,7 +46,7 @@ bool Heap2Stack::analyze() {
     }
 
     log().d("heap2stack: slots on {} chains", slots_.size());
-    return false;
+    invalidate(!slots_.empty());
 }
 
 std::optional<nat_t> Heap2Stack::num_elems(const Def* type) const {

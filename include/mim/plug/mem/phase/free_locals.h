@@ -20,7 +20,7 @@ public:
         , escape_(world) {}
 
 private:
-    bool analyze() final;
+    void prepare() final;
     const Def* rewrite_imm_App(const App*) final;
 
     /// Collects the mentions of every node's subtree.

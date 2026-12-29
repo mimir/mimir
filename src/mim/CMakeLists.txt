@@ -41,6 +41,7 @@ target_sources(libmim
         phase/ret_wrap.cpp
         phase/sccp_analysis.cpp
         phase/sccp_transform.cpp
+        phase/sig_phase.cpp
 )
 
 # Every 0.x minor release breaks the ABI.

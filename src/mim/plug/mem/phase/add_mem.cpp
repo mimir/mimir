@@ -25,24 +25,15 @@ bool has_mem(const Pi* pi) { return has_mem_ty(pi->dom()) || std::ranges::any_of
 
 } // namespace
 
-bool AddMem::analyze() {
-    auto queue = fe::BFSWorklist<DefSet>();
-    auto pins  = fe::BFSWorklist<DefSet>();
-    for (auto mut : old_world().externals().muts())
-        queue.push(mut);
-
-    while (!queue.empty()) {
-        auto def = queue.pop();
-
+void AddMem::prepare() {
+    auto pins = fe::BFSWorklist<DefSet>();
+    visit_old([&](const Def* def) {
         // These continuations receive the current memory.
         if (auto app = def->isa<App>();
             app && app->axm() && !Axm::isa<mem::fresh>(app) && !Axm::isa<mem::slot>(app) && !Axm::isa<mem::mslot>(app))
             for (size_t i = 0, n = app->arg()->num_projs(); i != n; ++i)
                 if (auto lam = app->arg(n, i)->isa_mut<Lam>(); lam && takes_fn(app, n, i)) pins.push(lam);
-
-        for (auto d : def->deps())
-            queue.push(d);
-    }
+    });
 
     while (!pins.empty()) {
         auto def = pins.pop();
@@ -50,8 +41,6 @@ bool AddMem::analyze() {
         for (auto d : def->deps())
             pins.push(d);
     }
-
-    return false;
 }
 
 const Def* AddMem::rewrite(const Def* old_def) {

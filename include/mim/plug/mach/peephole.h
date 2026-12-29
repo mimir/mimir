@@ -17,7 +17,7 @@ public:
         , target_(target) {}
 
 private:
-    bool analyze() final;
+    void prepare() final;
     void fuse(const Liveness&);
     /// The value that @p def copies: without `in` and views, and a parameter of a block with one predecessor as what
     /// its jump passes.

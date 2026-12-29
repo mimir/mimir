@@ -241,13 +241,8 @@ void Analysis::drain() {
  */
 
 void RWPhase::start() {
-    auto max_iters = driver().flags().max_fp_iters;
-    bool todo      = true;
-    for (uint32_t i = 0; todo; ++i) {
-        if (i >= max_iters) fe::throwf("phase `{}` did not reach a fixed point after {} iterations", name(), max_iters);
-        log().v("iteration {}", i);
-        todo = analyze();
-    }
+    if (analysis_) analyze();
+    prepare();
 
     auto gid = new_world().curr_gid();
     for (auto mut : old_world().externals().muts())
@@ -258,14 +253,16 @@ void RWPhase::start() {
     swap(old_world(), new_world());
 }
 
-bool RWPhase::analyze() {
-    if (analysis_) {
+void RWPhase::analyze() {
+    auto max_iters = driver().flags().max_fp_iters;
+    bool todo      = true;
+    for (uint32_t i = 0; todo; ++i) {
+        if (i >= max_iters) fe::throwf("phase `{}` did not reach a fixed point after {} iterations", name(), max_iters);
+        log().v("iteration {}", i);
         analysis_->reset();
         analysis_->run();
-        return analysis_->todo();
+        todo = analysis_->todo();
     }
-
-    return false;
 }
 
 const Def* RWPhase::lookup(const Def* old_def) {
@@ -466,7 +463,6 @@ void PhaseMan::start() {
             }
         }
 
-        todo &= fixed_point();
         invalidate(todo);
         if (!fixed_point()) break;
     }

@@ -66,15 +66,6 @@ struct LowerMapReduce::Session {
 
 namespace {
 
-/// Whether an explicit, user-written `gpu.init` is reachable from `def`.
-bool contains_gpu_init(const Def* def, DefSet& seen) {
-    if (auto [_, ins] = seen.emplace(def); !ins) return false;
-    if (Axm::isa<gpu::init>(def)) return true;
-    for (auto d : def->deps())
-        if (contains_gpu_init(d, seen)) return true;
-    return false;
-}
-
 /// Whether this phase lowers @p app; all of these take `[mem, dst, …]` and return `[mem, Buf]`.
 bool lowerable(const App* app) {
     return Axm::isa<btensor::map_reduce_post>(app) || Axm::isa<btensor::concat>(app) || Axm::isa<btensor::pad>(app);
@@ -645,10 +636,8 @@ Kernel select_kernel(const Op& op) {
 } // namespace
 
 void LowerMapReduce::start() {
-    DefSet seen;
-    auto has_gpu_init
-        = std::ranges::any_of(old_world().externals().muts(), [&](auto def) { return contains_gpu_init(def, seen); });
-    if (has_gpu_init) {
+    auto is_gpu_init = [](const Def* def) { return bool(Axm::isa<gpu::init>(def)); };
+    if (mentions(old_world().externals().muts(), is_gpu_init)) {
         log().w("not lowering any map-reduce operations to GPU: the program already contains an explicit `gpu.init`");
         return;
     }

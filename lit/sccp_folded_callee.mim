@@ -1,0 +1,37 @@
+// RUN: %mim %s -o - | %FileCheck %s
+plugin core;
+plugin compile;
+
+// SCCP propagates `23I32` into `g` and `ff` into `k`, whose callee `(g, h)#c` only then folds to `g`.
+// Both calls must lead to the same narrowed `g`, whichever is rewritten first.
+extern fun known_first (x y: I32): I32 =
+    con g (a b: I32) = return (core.wrap.sub 0 (a, b));
+    con h (a b: I32) = return (core.wrap.mul 0 (a, b));
+    con k (c: Bool) = (g, h)#c (x, 23I32);
+    con l () = g (y, 23I32);
+    con m () = k ff;
+    (m, l)#(core.icmp.e (x, y)) ();
+
+extern fun folded_first (x y: I32): I32 =
+    con g (a b: I32) = return (core.wrap.sub 0 (a, b));
+    con h (a b: I32) = return (core.wrap.mul 0 (a, b));
+    con k (c: Bool) = (g, h)#c (x, 23I32);
+    con l () = g (y, 23I32);
+    con m () = k ff;
+    (l, m)#(core.icmp.e (x, y)) ();
+
+extern lam _compile (): compile.Phase = compile.phases ff (compile.sccp, compile.cleanup);
+
+// CHECK-LABEL: extern fun folded_first
+// CHECK-NOT:   core.wrap.mul
+// CHECK:       con [[G:g[_0-9]*]] ({{[[:alnum:]_]+}}: I32) =
+// CHECK-NOT:   con g
+// CHECK-DAG:   [[G]] {{x[_0-9]*}};
+// CHECK-DAG:   [[G]] {{y[_0-9]*}};
+
+// CHECK-LABEL: extern fun known_first
+// CHECK-NOT:   core.wrap.mul
+// CHECK:       con [[G:g[_0-9]*]] ({{[[:alnum:]_]+}}: I32) =
+// CHECK-NOT:   con g
+// CHECK-DAG:   [[G]] {{x[_0-9]*}};
+// CHECK-DAG:   [[G]] {{y[_0-9]*}};

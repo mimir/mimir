@@ -413,7 +413,7 @@ private:
     DefMap<fe::Vector<std::pair<size_t, const Def*>>> inners_; ///< inner alternative and root of the match
 };
 
-bool ISel::analyze() {
+void ISel::prepare() {
     arch_     = target_.arch_index();
     uses_     = UseMap(old_world());
     auto defs = DefVec(std::from_range, uses_.defs());
@@ -577,7 +577,6 @@ bool ISel::analyze() {
         auto out = Out(std::string(*d));
         Dot(*this, *out.os(), nodes, ids, graph).run();
     }
-    return false;
 }
 
 bool ISel::overwritten(const Def* def) const { return !is_lit(def) && !Var::isa_tproj(def).first && uses(def) > 1; }

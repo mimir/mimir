@@ -4,9 +4,7 @@
 
 namespace mim::plug::mem::phase {
 
-bool FreeLocals::analyze() {
-    if (RWPhase::analyze()) return true;
-
+void FreeLocals::prepare() {
     auto shared = fe::Vector<std::pair<Lam*, const Def*>>();
     for (const auto& [lam, chain] : escape_.chains()) {
         for (size_t i = 0, n = chain.ops.size(); i != n; ++i) {
@@ -30,7 +28,6 @@ bool FreeLocals::analyze() {
     }
 
     log().d("free_locals: frees before {} ops, on {} edges", frees_.size(), edges_.size());
-    return false;
 }
 
 const DefSet& FreeLocals::mentions(const Nest::Node* node) {

@@ -18,9 +18,7 @@ public:
     using RWPhase::RWPhase;
 
 private:
-    bool analyze() final;
-    void analyze(const Def*);
-    void visit(const App*, Lam*);
+    void prepare() final;
 
     const Def* rewrite_imm_App(const App*) final;
     const Def* rewrite_mut_Lam(Lam*) final;
@@ -29,7 +27,6 @@ private:
     /// A Sieve that keeps *all* of them means: leave @p lam alone.
     Sieve sieve(Lam* lam);
 
-    DefSet analyzed_;
     LamMap<fe::Vector<fe::Bitset>> lam2sites_;
     LamMap<Sieve> lam2sieve_;
     Lam2Lam old2loop_;

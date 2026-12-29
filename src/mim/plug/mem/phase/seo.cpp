@@ -804,16 +804,13 @@ const Def* SEO::isa_promoted(const Def* old_ptr) const {
     return nullptr;
 }
 
-bool SEO::analyze() {
-    if (Super::analyze()) return true;
-
+void SEO::prepare() {
     for (auto ptr : analysis_.slots())
         if (auto sloxy = isa_promoted(ptr)) {
             sloxies_.emplace_back(sloxy);
             if (auto mulxies = analysis_.mulxies(sloxy))
                 sloxies_.insert(sloxies_.end(), mulxies->begin(), mulxies->end());
         }
-    return false;
 }
 
 const SEO::Sig& SEO::sig_of(Lam* old_lam) {
@@ -864,9 +861,7 @@ const Def* SEO::rewrite_imm_App(const App* old_app) {
             // The slot was promoted away: jump straight to the (rebuilt) continuation, dropping the ptr var.
             profile_count("seo.slots.eliminated");
             assert(!analysis_.unknowns().contains(ret_lam)); // promoted -> ret_lam was never reached as a value
-            auto new_lam  = build_lam(ret_lam);
-            auto new_args = build_args(old_app, ret_lam, {mem, ptr});
-            return map(old_app, new_world().app(new_lam, new_args));
+            return map(old_app, call(old_app, ret_lam, {mem, ptr}));
         }
 
         // The slot survives: keep the allocation, forwarding the continuation.
@@ -885,54 +880,17 @@ const Def* SEO::rewrite_imm_App(const App* old_app) {
             auto new_mem = rewrite(op_mem(load));
             return new_world().tuple({new_mem, rewrite(abstr_val)});
         }
-    } else {
-        if (auto [op, a, b] = isa_op(old_app); a && op == Op::mul) {
-            if (auto prod = abstracted(old_app)) return map(old_app, rewrite(prod));
-            if (auto j = reduced(a, b)) return j;
-            if (auto j = reduced(b, a)) return j;
-        }
-
-        auto old_lam = old_app->callee()->isa_mut<Lam>();
-        if (!old_lam) {
-            // The callee may fold to a rebuilt lam in the new world only,
-            // e.g. a branch `(f, t)#cond` whose cond becomes constant after GVN merged vars.
-            if (auto new_lam = rewrite(old_app->callee())->isa_mut<Lam>())
-                if (auto ol = fe::lookup(lam_old2new_.right(), new_lam)) old_lam = ol;
-        }
-
-        if (old_lam) {
-            log().d("in {}: app of {}", curr_mut(), old_lam);
-
-            if (sig_of(old_lam).todo) {
-                log().d("needs seo: {}", old_lam);
-                auto new_lam  = build_lam(old_lam);
-                auto new_args = build_args(old_app, old_lam, old_app->targs());
-                return map(old_app, new_world().app(new_lam, new_args));
-            }
-        }
+    } else if (auto [op, a, b] = isa_op(old_app); a && op == Op::mul) {
+        if (auto prod = abstracted(old_app)) return map(old_app, rewrite(prod));
+        if (auto j = reduced(a, b)) return j;
+        if (auto j = reduced(b, a)) return j;
     }
 
     return Super::rewrite_imm_App(old_app);
 }
 
-const Def* SEO::rewrite_mut_Lam(Lam* old_lam) {
-    // A lam that gets a new signature must never be rebuilt generically:
-    // otherwise two new versions of old_lam exist and their (hash-consed, cached) body defs
-    // reference whichever version was rewritten first - leaving free vars in the other one.
-    if (sig_of(old_lam).todo) return build_lam(old_lam);
-    return Super::rewrite_mut_Lam(old_lam);
-}
-
-const Def* SEO::rewrite_imm_Var(const Var* var) {
-    // The generic Var rewrite fabricates var(new_binder) - the wrong arity for a signature build_lam()
-    // narrowed. Reachable before build_lam() maps the whole var, e.g. from rewriting a propagated value.
-    if (auto old_lam = var->binder()->isa_mut<Lam>())
-        if (sig_of(old_lam).todo) return var_of(old_lam);
-    return Super::rewrite_imm_Var(var);
-}
-
 const Def* SEO::var_of(Lam* old_lam) {
-    auto new_lam    = build_lam(old_lam);
+    auto new_lam    = version(old_lam);
     const auto& sig = sig_of(old_lam);
     size_t n        = old_lam->num_tvars();
     auto elems      = DefVec(n);
@@ -950,10 +908,6 @@ const Def* SEO::var_of(Lam* old_lam) {
 
 Lam* SEO::build_lam(Lam* old_lam) {
     assert(!old_lam->is_dependent() && "known_edge pins a dependent signature to \u22a4");
-    if (auto memo = fe::lookup(lam_old2new_.left(), old_lam)) return memo;
-
-    log().d("build new lam for {}", old_lam);
-    invalidate();
     const auto& sig = sig_of(old_lam);
     size_t n        = old_lam->num_tvars();
     auto new_doms   = DefVec();
@@ -970,8 +924,7 @@ Lam* SEO::build_lam(Lam* old_lam) {
     for (auto mul : sig.muls)
         new_doms.emplace_back(rewrite(mul.x->type()));
 
-    auto new_lam = new_world().mut_lam(sig.order(new_doms), rewrite(old_lam->codom()))->set(old_lam->dbg_key());
-    lam_old2new_.insert(old_lam, new_lam);
+    auto new_lam = stub(old_lam, sig.order(new_doms));
 
     // Map all *kept* vars/phis before rewriting any propagated value below: that rewrite may recursively
     // re-enter old_lam and must be able to resolve them - see var_of().
@@ -1058,7 +1011,7 @@ const Def* SEO::reduced(const Def* x, const Def* c) {
 
 const Def* SEO::mul_var(Lam* old_lam, size_t k) {
     const auto& sig = sig_of(old_lam);
-    return sig.var(build_lam(old_lam), sig.sieve.cat(sig.phis.size() + k));
+    return sig.var(version(old_lam), sig.sieve.cat(sig.phis.size() + k));
 }
 
 std::optional<SEO::Step> SEO::delta(Lam* lam, const Def* x, const Steps& steps) {

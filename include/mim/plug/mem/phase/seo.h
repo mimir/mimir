@@ -6,9 +6,9 @@
 #include <fe/worklist.h>
 
 #include <mim/def.h>
-#include <mim/phase.h>
 #include <mim/tuple.h>
 
+#include <mim/phase/sig_phase.h>
 #include <mim/util/gid.h>
 
 #include <mim/plug/core/core.h>
@@ -47,7 +47,7 @@ namespace mim::plug::mem::phase {
 ///  ⊥
 /// ```
 /// A var that has reached ⊤ for propagation but still awaits GVN bundling is marked with a dedicated Proxy sentinel.
-class SEO : public RWPhase {
+class SEO : public SigPhase {
 public:
     enum class Op { add, sub, mul };
 
@@ -70,7 +70,7 @@ public:
     using Muls  = fe::Vector<Mul>;
 
 private:
-    using Super = mim::RWPhase;
+    using Super = SigPhase;
 
     class Analysis : public mim::Analysis {
     public:
@@ -181,13 +181,11 @@ private:
 
 public:
     SEO(World& world, flags_t annex)
-        : RWPhase(world, annex, &analysis_)
+        : SigPhase(world, annex, &analysis_)
         , analysis_(world) {}
 
 private:
     const Def* rewrite_imm_App(const App*) final;
-    const Def* rewrite_imm_Var(const Var*) final;
-    const Def* rewrite_mut_Lam(Lam*) final;
 
     /// A live phi for a Lam: the @p sloxy it stands for, the @p phi proxy, and its abstract @p val.
     struct Phi {
@@ -218,21 +216,18 @@ private:
         }
     };
 
-    bool analyze() final;
+    void prepare() final;
 
     /// Does @p old_ptr point (via literal mem.lea%s) into a promoted slot? Then yields its sloxy.
     const Def* isa_promoted(const Def* old_ptr) const;
     /// The (memoized) new signature of @p old_lam.
     const Sig& sig_of(Lam* old_lam);
-    /// The new spelling of @p old_lam's var: kept projections become new vars, dropped ones their
-    /// propagated value (⊥ for a promoted slot). The single source of truth for both build_lam() and
-    /// rewrite_imm_Var(), and hence well-defined independent of build order.
-    const Def* var_of(Lam* old_lam);
-    /// Builds (and caches) the new Lam for @p old_lam with propagated vars removed and kept phis appended.
-    Lam* build_lam(Lam* old_lam);
-    /// Builds the argument list for the jump @p old_app to @p old_lam (with the given @p old_targs, one per tvar)
-    /// matching the signature built by build_lam().
-    DefVec build_args(const App* old_app, Lam* old_lam, Defs old_targs);
+    bool has_version(Lam* old_lam) final { return sig_of(old_lam).todo; }
+    /// Kept projections become new vars, dropped ones their propagated value (⊥ for a promoted slot).
+    const Def* var_of(Lam* old_lam) final;
+    /// Removes propagated vars and appends kept phis.
+    Lam* build_lam(Lam* old_lam) final;
+    DefVec build_args(const App* old_app, Lam* old_lam, Defs old_targs) final;
     /// The new param that replaces `x * c`, if any.
     const Def* reduced(const Def* x, const Def* c);
     /// `x' - x` across a call site of @p lam that steps its tvars by @p steps, if every tvar of @p x has a step.
@@ -243,7 +238,6 @@ private:
     const Def* subst(Lam* lam, const Def* x, Defs old_targs);
 
     Analysis analysis_;
-    LamBiMap lam_old2new_;
     GIDNodeMap<Lam*, Sig> lam2sig_; // a Sig& outlives nested rewrites
     DefVec sloxies_;                // the eliminated sloxies; every Lam's phi candidates
 };

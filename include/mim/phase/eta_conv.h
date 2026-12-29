@@ -48,7 +48,7 @@ private:
         x       = join(x, l);
     }
 
-    bool analyze() final;
+    void prepare() final;
     void analyze(const Def*);
     void analyze_app(const App*);
     void visit(const Def*, Lattice);

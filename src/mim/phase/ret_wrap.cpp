@@ -2,10 +2,9 @@
 
 namespace mim {
 
-bool RetWrap::analyze() {
+void RetWrap::prepare() {
     for (auto def : old_world().externals().muts())
         visit(def);
-    return false; // no fixed-point necessary
 }
 
 void RetWrap::analyze(const Def* def) {
