@@ -32,7 +32,7 @@ public:
         const Def* type                                              = nullptr; ///< The new type of the old parameter.
         u64 offset = 0;                   ///< Field: where the struct whose first field is the Sret holds the value.
         fe::Vector<Target::Piece> pieces; ///< Split: the registers.
-        bool scalar = false;              ///< Split: does each piece hold exactly one scalar?
+        fe::Vector<core::Leaf> scalars;   ///< Split: what they hold.
         std::vector<Pass> ret;            ///< Ret: how the continuation takes its values.
     };
 
@@ -66,9 +66,9 @@ private:
     const Def* stk(const Def* type);
     /// `put`s the words of the aggregates that @p slots hold after @p m, for their `mach.Stk` arguments in @p args.
     const Def* put_stack(const Def* m, Defs args, fe::View<std::pair<size_t, const Def*>> slots);
-    /// The pieces of @p val.
+    /// The pieces of @p val; only one that holds several scalars goes through a slot().
     DefVec split(const Def*& m, const Pass& pass, const Def* val);
-    /// The value of the pieces @p pieces.
+    /// The value of the pieces @p pieces; only one that holds several scalars goes through a slot().
     const Def* join(const Def*& m, const Pass& pass, Defs pieces);
     /// The pieces of the values @p vals that the return continuation @p ret takes; @p sret is the pointer of a large
     /// result.

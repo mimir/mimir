@@ -373,6 +373,13 @@ private:
         assert(!res != emit_.known().contains(lam));
         return res;
     }
+    /// Runs to_abi() if a callee with the convention @p conv, which takes @p arg, reaches ABI code without one.
+    void to_callee(const Conv* conv, const Def* arg) {
+        if (!conv)
+            to_abi(widest_vec(arg->type()));
+        else if (conv->runs_abi)
+            to_abi(0);
+    }
     void call(const CFG::Block* b);
     void branch(const CFG::Block* b);
     /// The entry of the landing block @p b, which only knows the address of its record and its arguments.

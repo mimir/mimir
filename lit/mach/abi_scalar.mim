@@ -5,6 +5,7 @@
 
 plugin core;
 plugin mem;
+plugin math;
 
 /// Each register holds exactly one scalar of the struct, so no value goes through memory.
 // X86: {{^}}[[SYM]]swap:
@@ -14,3 +15,43 @@ plugin mem;
 // ARM-NOT: {{(ldr|str|ldp|stp)}}
 // ARM: ret
 extern con swap (m: mem.M 0, (a b: I64), return: Cn [mem.M 0, [I64, I64]]) = return (m, (b, a));
+
+/// Only the register with two scalars goes through memory.
+// X86: {{^}}[[SYM]]swap_iil:
+// X86-NOT: {{ 8\(%}}
+// X86: movq %rdi, (%
+// X86-NOT: {{ 8\(%}}
+// X86: ret
+// ARM: {{^}}[[SYM]]swap_iil:
+// ARM-NOT: {{\[x[0-9]+, #8\]}}
+// ARM: str x0,
+// ARM-NOT: {{\[x[0-9]+, #8\]}}
+// ARM: ret
+extern con swap_iil (m: mem.M 0, (a b: I32, c: I64), return: Cn [mem.M 0, [I32, I32, I64]]) = return (m, (b, a, c));
+
+/// A `Bool` is a byte, whose register holds garbage above it.
+// X86: {{^}}[[SYM]]swap_lb:
+// X86-NOT: (%
+// X86: ret
+// ARM: {{^}}[[SYM]]swap_lb:
+// ARM-NOT: {{(ldr|str|ldp|stp)}}
+// ARM: ret
+extern con swap_lb (m: mem.M 0, (a: I64, b: Bool), return: Cn [mem.M 0, [Bool, I64]]) = return (m, (b, a));
+
+/// AAPCS64 passes a float next to an integer in a general-purpose register.
+// X86: {{^}}[[SYM]]swap_lf:
+// X86-NOT: (%
+// X86: ret
+// ARM: {{^}}[[SYM]]swap_lf:
+// ARM-NOT: {{(ldr|str|ldp|stp)}}
+// ARM: ret
+extern con swap_lf (m: mem.M 0, (a: I64, b: math.F32), return: Cn [mem.M 0, [math.F32, I64]]) = return (m, (b, a));
+
+/// A field may be narrower than its register.
+// X86: {{^}}[[SYM]]swap_li:
+// X86-NOT: (%
+// X86: ret
+// ARM: {{^}}[[SYM]]swap_li:
+// ARM-NOT: {{(ldr|str|ldp|stp)}}
+// ARM: ret
+extern con swap_li (m: mem.M 0, (a: I64, b: I32), return: Cn [mem.M 0, [I32, I64]]) = return (m, (b, a));

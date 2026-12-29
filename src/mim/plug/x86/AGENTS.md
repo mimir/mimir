@@ -458,7 +458,7 @@ AVX-512 means 512-bit vectors and `k` masks together: `-X x86:vec=256` on an AVX
   A move or swap copies the width of its value (`mach::Src::bits`), which a VEX `vmovaps %xmm` zero-extends.
   `vzeroupper` precedes every ABI call, the return of an ABI function, and a tail jump to one in a function that holds a value wider than 128 bits (`Emitter::to_abi`), since C may run legacy SSE.
   A value that a known callee leaves behind counts, too (`Conv::widest_vec`, `lit/x86/emit_sibling_avx.mim`).
-  Gap: nothing cleans up before a call of a known function that holds no such value itself but calls C.
+  So does a call of a known function that holds no such value itself but calls C (`Conv::runs_abi`, `lit/x86/emit_avx_known.mim`).
 - Done: `catalog.h` keeps the EVEX opcodes of AVX-512F, DQ, BW, and VL without a writemask and the register and memory forms with one (`Z128rrk`, `Zrrkz`, `Z256rmk`, `Zmrk`, …).
 
 ### Registers

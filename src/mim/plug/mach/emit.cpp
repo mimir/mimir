@@ -351,7 +351,7 @@ void Emitter::call(const CFG::Block* b) {
     auto k    = b->cont;
     auto locs = arg_locs(target_, arg, conv);
     auto addr = pass(locs, k, b->addr);
-    if (!conv) to_abi(widest_vec(arg->type()));
+    to_callee(conv, arg);
     b->addr ? call_addr(addr) : call_insn(symbol(b->callee));
 
     if (b->end == CFG::Tail) {
@@ -397,7 +397,7 @@ void Emitter::tail(const CFG::Block* b) {
             copy_word({FrameLoc::In, out_res_ + size_t(pop / 8) + *loc.stack + j},
                       {FrameLoc::Out, out_res_ + *loc.stack + j});
     auto addr = pass(locs, nullptr, b->addr, true);
-    if (!conv) to_abi(widest_vec(arg->type()));
+    to_callee(conv, arg);
     leave(pop);
     b->addr ? jmp_addr(addr) : jmp(symbol(b->callee));
 }
@@ -512,11 +512,18 @@ void Emitter::run() {
                 clobberable_[c].set(r);
             }
 
-    for (const auto& b : live.cfg().blocks())
-        if (auto conv = callee_conv(emit_.convs(), b)) widest_vec_ = std::max(widest_vec_, conv->widest_vec);
+    auto runs_abi = false;
+    for (const auto& b : live.cfg().blocks()) {
+        // A Tail does not count, as a caller may keep a wide value across the paths that do return.
+        if (b.end != CFG::Call || b.callee == fun_) continue;
+        auto conv = this->conv(b.callee);
+        runs_abi |= !conv || conv->runs_abi;
+        if (conv) widest_vec_ = std::max(widest_vec_, conv->widest_vec);
+    }
     if (known) {
         auto conv           = Conv(live, regs_, emit_.own_results().contains(fun_));
         conv.widest_vec     = widest_vec_;
+        conv.runs_abi       = runs_abi && !dirty();
         emit_.convs()[fun_] = std::move(conv);
     }
     locs_ = arg_locs(target_, fun_->var(), conv(fun_));

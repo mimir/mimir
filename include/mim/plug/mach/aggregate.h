@@ -39,11 +39,14 @@ inline void leaves(const Target& target, const Def* val, u64 off, fe::Vector<std
 /// Stores @p val to @p p after @p m by its leaves().
 /// But each 16 bytes of it that hold only literals, at least two, go as one vector of @p target from the pool.
 /// So do as many such 16 bytes in a row as fill its widest vector.
-inline const Def* store_leaves(const Target& target, const Def* m, const Def* p, const Def* val) {
+/// It leaves out each leaf whose offset is in @p skip.
+inline const Def*
+store_leaves(const Target& target, const Def* m, const Def* p, const Def* val, const fe::Bitset& skip = {}) {
     constexpr u64 Chunk = 16;
     auto& w             = val->world();
     auto ls             = fe::Vector<std::pair<u64, const Def*>>();
     leaves(target, val, 0, ls);
+    ls.erase(std::ranges::remove_if(ls, [&](const auto& l) { return skip.test(l.first); }).begin(), ls.end());
 
     auto vec    = [&](u64 k) { return w.arr(k * Chunk / 4, w.type_i32()); };
     auto chunks = ls.size() > 1 && target.is_vec(vec(1)) ? trait(core::trait::size, val->type()) / Chunk : 0;

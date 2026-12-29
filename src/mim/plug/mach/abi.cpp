@@ -28,6 +28,20 @@ bool has_sret(fe::View<Abi::Pass> passes) {
         passes, [](const Abi::Pass& p) { return p.kind == Abi::Pass::Ret && has(p.ret, Abi::Pass::Sret); });
 }
 
+/// Does @p piece hold exactly @p scalar?
+bool is_exactly(const Target::Piece& piece, const core::Leaf& scalar) {
+    return piece.offset == scalar.offset
+        && trait(core::trait::size, piece.type) == trait(core::trait::size, scalar.type);
+}
+
+/// The scalar @p val as a scalar @p type of the same size.
+const Def* as_scalar(const Def* type, const Def* val) {
+    auto& w = type->world();
+    // A `Bool` is a byte in memory.
+    if (auto s = Idx::isa(type); s && Idx::isa(val->type())) return w.call(core::conv::u, core::Mode::none, s, val);
+    return w.call<core::bitcast>(type, val);
+}
+
 } // namespace
 
 /*
@@ -79,13 +93,9 @@ std::vector<Abi::Pass> Abi::plan(Defs types, bool ret, const Def* at) {
             if (std::ranges::any_of(p.ret, [](const Pass& r) { return r.kind != Pass::Same; })) p.kind = Pass::Ret;
         } else if (core::is_aggregate(t)) {
             if (auto pieces = target_.pieces(t)) {
-                auto scalars = fe::Vector<core::Leaf>();
-                core::leaves(t, 0, scalars);
                 p.kind   = Pass::Split;
                 p.pieces = std::move(*pieces);
-                p.scalar = std::ranges::equal(scalars, p.pieces, [](const auto& scalar, const auto& piece) {
-                    return scalar.offset == piece.offset && scalar.type == piece.type;
-                });
+                core::leaves(t, 0, p.scalars);
             } else if (ret) {
                 p.kind = Pass::Sret;
             } else {
@@ -194,25 +204,42 @@ const Def* Abi::put_stack(const Def* m, Defs args, fe::View<std::pair<size_t, co
 }
 
 DefVec Abi::split(const Def*& m, const Pass& pass, const Def* val) {
-    auto res = DefVec();
-    if (pass.scalar) {
-        Prod::flatten(res, val, [](const Def* v) { return core::is_aggregate(v->type()); });
-        return res;
-    }
+    auto scalars = DefVec();
+    Prod::flatten(scalars, val, [](const Def* v) { return core::is_aggregate(v->type()); });
+
+    auto res  = DefVec(pass.pieces.size());
+    auto skip = fe::Bitset();
+    for (size_t i = 0; i != res.size(); ++i)
+        for (size_t j = 0; j != scalars.size(); ++j)
+            if (const auto& piece = pass.pieces[i]; is_exactly(piece, pass.scalars[j]))
+                res[i] = as_scalar(piece.type, scalars[j]), skip.set(piece.offset);
+    if (std::ranges::all_of(res, [](const Def* def) { return def != nullptr; })) return res;
+
     auto s = slot(m, trait(core::trait::size, pass.type));
-    m      = store_leaves(target_, m, s, val);
-    for (const auto& piece : pass.pieces)
-        res.emplace_back(load_leaves(m, at(s, piece.offset), piece.type));
+    m      = store_leaves(target_, m, s, val, skip);
+    for (size_t i = 0; i != res.size(); ++i)
+        if (!res[i]) res[i] = load_leaves(m, at(s, pass.pieces[i].offset), pass.pieces[i].type);
     return res;
 }
 
 const Def* Abi::join(const Def*& m, const Pass& pass, Defs pieces) {
-    if (auto i = size_t(0); pass.scalar) return Prod::unflatten(pass.type, pieces, i, core::is_aggregate);
-    auto s = slot(m, trait(core::trait::size, pass.type));
-    for (size_t i = 0; i != pieces.size(); ++i)
-        m = store_leaves(target_, m, at(s, pass.pieces[i].offset), pieces[i]);
+    auto scalars = DefVec(pass.scalars.size());
+    auto s       = static_cast<const Def*>(nullptr);
+    for (size_t i = 0; i != pieces.size(); ++i) {
+        const auto& piece = pass.pieces[i];
+        auto j            = std::ranges::find_if(pass.scalars, [&](const auto& x) { return is_exactly(piece, x); });
+        if (j != pass.scalars.end()) {
+            scalars[j - pass.scalars.begin()] = as_scalar(j->type, pieces[i]);
+        } else {
+            if (!s) s = slot(m, trait(core::trait::size, pass.type));
+            m = store_leaves(target_, m, at(s, piece.offset), pieces[i]);
+        }
+    }
     // Lane by lane, since `«2; F64»` is also a struct whose fields are used one by one.
-    return load_leaves(m, s, pass.type);
+    for (size_t j = 0; j != scalars.size(); ++j)
+        if (!scalars[j]) scalars[j] = load_leaves(m, at(s, pass.scalars[j].offset), pass.scalars[j].type);
+    auto i = size_t(0);
+    return Prod::unflatten(pass.type, scalars, i, core::is_aggregate);
 }
 
 /*
