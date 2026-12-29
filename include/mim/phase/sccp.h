@@ -1,6 +1,6 @@
 #pragma once
 
-#include "mim/phase/sig_phase.h"
+#include "mim/phase.h"
 
 namespace mim {
 

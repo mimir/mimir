@@ -6,9 +6,9 @@
 #include <fe/worklist.h>
 
 #include <mim/def.h>
+#include <mim/phase.h>
 #include <mim/tuple.h>
 
-#include <mim/phase/sig_phase.h>
 #include <mim/util/gid.h>
 
 #include <mim/plug/core/core.h>
