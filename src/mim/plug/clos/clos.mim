@@ -15,7 +15,7 @@
 /// The conversion is split into three phases that run back to back:
 ///
 /// 1. @ref clos_hoist_up "clos.hoist_up" hoists every first-class function to the top level as an *abstract closure*, following the abstract closure conversion of [Bowman and Ahmed, PLDI'18](https://doi.org/10.1145/3192366.3192372).
-/// 2. @ref clos_absclos_to_sjlj "clos.absclos_to_sjlj" replaces every captured return continuation by a `jmp_buf` and a payload slot; it has nothing to do for the native backends.
+/// 2. @ref clos_absclos_to_sjlj "clos.absclos_to_sjlj" replaces every captured return continuation by a `jmp_buf` and a payload slot.
 /// 3. @ref clos_absclos_elim "clos.absclos_elim" eliminates the abstract closures in favor of a typed closure representation in the style of FCC ([Geller et al., OOPSLA'25](https://doi.org/10.1145/3720437)).
 ///
 /// A fourth phase, @ref clos_lowering "clos.lowering", runs last and prepares the result for the backends.
@@ -115,7 +115,7 @@ import mem;
 ///
 /// ## Phase I: Hoisting {#clos_hoist_up}
 ///
-/// `clos.hoist_up` (mim::plug::clos::HoistUp) closes every lam that is used as a first-class value and hoists it to the top level.
+/// `clos.hoist_up` (mim::plug::clos::HoistUp) closes every lam that is used as a first-class value, with a native backend only one that returns, and hoists it to the top level.
 /// Lams that are only called, and return continuations, stay where they are.
 /// A branch `(a, b)#i x` counts as a call of each of its targets, so a block that is only reached through branches stays where it is, too.
 ///
@@ -138,7 +138,7 @@ import mem;
 /// - A free variable that is the whole variable of a returning lam, or that contains a `mem.M`, is split into its components, so that a captured return continuation always has its own slot.
 /// - A `mem.M` is not captured; inside the procedure, its own memory takes its place.
 /// - The result of a memory operation is captured as a value, since computing it again inside the procedure would repeat the effect.
-/// - A captured return continuation is marked with `clos.anno.captured_ret`.
+/// - For `ll`, a captured return continuation is marked with `clos.anno.captured_ret`.
 /// - A procedure is created once and reused at every site.
 ///   A site inside the procedure that passes its own environment is reduced by MimIR to the inner lam itself.
 ///
@@ -150,7 +150,7 @@ import mem;
 /// - `absclos`: an abstract closure, i.e. a procedure applied to its environment.
 ///   Removed by `clos.absclos_elim`.
 /// - `captured_ret`: a return continuation captured in an environment.
-///   Removed by `clos.absclos_to_sjlj`, and never created for a native backend.
+///   Removed by `clos.absclos_to_sjlj`.
 priv axm anno.(absclos, captured_ret): {T: *} → T → T, normalize_anno;
 ///
 /// ### hoist_up
@@ -161,7 +161,6 @@ axm hoist_up: compile.Phase;
 ///
 /// `clos.absclos_to_sjlj` (mim::plug::clos::AbsClosSjLj) turns every return continuation that is captured in an environment into an escape continuation.
 /// In LLVM, a return continuation is bound to the stack frame of its binder and is no value that could be stored; instead, the binder saves its context with `setjmp`, and the closure jumps back with `longjmp`.
-/// The native backends represent such a `Cn` by an address that they can jump to, so this phase leaves the program alone for them.
 ///
 /// ```text
 /// binder g of a captured return continuation k: Cn [mem.M 0, T]:   // T: all parameters after the memory, as one tuple

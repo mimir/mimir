@@ -54,7 +54,7 @@
   It takes the largest expressions that only depend on enclosing functions, which hence run before the call.
   A block that only the lifted function jumps to (`Lift::owns`, by the late `Nest`) moves into it, unless it gets back to a lifted function: then it would run in the frame that it is to leave, and a loop through it would grow the stack.
   Without anything to lift, it leaves the World alone, so all else stays byte-identical.
-  `Lift`, `Reify`, and `Heap` share the base `Lifter`, which closes a Lam over what it uses; `Lift::collect` and `Escape::collect` find that by libmim's `mim::captures`, as `clos` does.
+  `Lift`, `Reify`, and `Heap` share the base `Lifter`, which closes a Lam over what it uses; `Lift::collect` and `Escape::collect` find that by libmim's `mim::captures`.
 - `Escape` (`escape.h`) finds the open continuations that need a record on the heap (`Escape::heap`): generators, coroutines, backtracking, and a C event loop keep a continuation after its function is left (`lit/mach/emit_generator.mim`, `emit_heap_cont.mim`, `emit_multi_shot.mim`, `emit_threads.mim`).
   A value escapes if it is stored, returned, thrown, or passed to C or an unknown function, or if an escaping continuation uses it; one that is only passed down stays in the frame, so an exception handler costs no allocation.
   A record also goes to the heap if its `cont` runs again in a loop while the old one is still needed.
@@ -100,7 +100,7 @@
   The function uses it, or it is caller-saved and the function is not `known()`, whose callers expect those clobbered (`Emitter::clobberable_`, `lit/x86/emit_cf.mim`).
   A known function may clobber only the registers it uses, as its callers keep values in the others outside its clobber set (`Conv`).
   `Emitter::widest_vec` is the widest value of class `Vec` in a register of the function, and `Emitter::to_abi` runs before an ABI call, the return of an ABI function, and a tail jump to one (x86's `vzeroupper`, unless a wider value passes in a register).
-  A known callee never runs it, as its callers may keep wide values across the call, so an ABI function with such values (`Emitter::dirty`) calls it and returns itself (`lit/x86/emit_sibling_avx.mim`).
+  A known callee never runs it, as its callers may keep wide values across the call, so an ABI function cleans up after both of them (`Conv::widest_vec`, `Emitter::dirty`) and doesn't jump to such a callee (`lit/x86/emit_sibling_avx.mim`).
   Every move at a function's entry and after a call takes the width of its value too, not only those that `Emitter::source` builds.
 - `Target::untied` says that the encoding the Target picks for a two-address instruction needs no tie (x86's VEX); `Rewrite::tie` names the instruction behind `Rewrite::tied` (`Gen::tie`), so isel charges no copy for it then.
   `Gen::twin` names another encoding of an opcode that `insn_table.h` carries along for the emitter (x86's VEX form of an SSE opcode).
@@ -151,8 +151,7 @@
   A loop-carried vector that is only built from and read by lanes would otherwise be packed at the back edge and unpacked at the head (`vunpcklps`/`vinsertf128`/`vpshufd`, `zip1`/`mov s, v.s[i]`).
   The typed `optimize` before stays: `mem.add_mem` and `legalize` need the lowered code cleaned up (`lit/cps/cps2ds_dep_pack.mim`).
 - `mach.abi` (`Abi`) runs right after `legalize`, before `optimize`, and lowers the structs and arrays that a C function, an external, bodyless, or unknown `Cn` with a memory token, takes or returns by value to the pieces of `Target::pieces` (SysV eightbytes, AAPCS64 homogeneous float aggregates or 8-byte chunks).
-  If each piece is exactly one scalar (`Pass::scalar`), as in a closure `[code, env]`, the registers are the scalars (`lit/mach/abi_scalar.mim`).
-  Otherwise, an external rebuilds an aggregate from its pieces through a `slot` and returns through its continuation's split; a call does the converse, and a large result goes through a hidden pointer, SysV's first argument, which the callee returns, or AArch64's `x8`, a parameter of type `mach.Sret` for `arg_locs` (`Target::sret_reg`, `lit/mach/emit_sret.mim`), a large argument by reference on AArch64 (`Target::big_by_reference`).
+  An external rebuilds an aggregate from its pieces, through a `slot` unless each piece is exactly one scalar (`Pass::scalar`), as in a closure `[code, env]` (`lit/mach/abi_scalar.mim`), and returns through its continuation's split; a call does the converse, and a large result goes through a hidden pointer, SysV's first argument, which the callee returns, or AArch64's `x8`, a parameter of type `mach.Sret` for `arg_locs` (`Target::sret_reg`, `lit/mach/emit_sret.mim`), a large argument by reference on AArch64 (`Target::big_by_reference`).
   Several results go in one register each; if these do not suffice or one result is large, they are the fields of one struct behind the hidden pointer (`Pass::Field`, `lit/mach/emit_sret_fields.mim`), whereas `ll.abi` leaves them to LLVM, which returns `[3 x i64]` in `x0`–`x2` on AArch64.
   Otherwise, a large argument is a parameter of type `mach.Stk (size, align)`, which takes consecutive stack slots in argument order (`arg_locs`) but no register (`Target::is_stk`): the function reads it at the address `mach.argp i`, and a call passes `⊥` after `mach.put`s of its words, the last instructions before the call, since `arg_locs` numbers its slots already here.
   The register phases thus only see scalars; a return passes several values per class (`Target::num_ret_regs`, `ret_locs`).

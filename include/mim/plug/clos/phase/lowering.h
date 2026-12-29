@@ -9,7 +9,7 @@
 
 namespace mim::plug::clos {
 
-/// Lowers what is left of clos for the ll backend; runs last.
+/// Lowers what is left of clos for the backends; runs last.
 class Lowering : public RWPhase {
 public:
     Lowering(World& world, flags_t annex)

@@ -510,9 +510,10 @@ public:
     /// question without ever materializing the merged set.
     /// Prefer them over `free_vars().contains(...)` / `.empty()` / `has_intersection(...)`.
     ///@{
-    bool has_free_var(const Var*) const; ///< Same as `free_vars().contains(var)`.
-    bool has_free_vars() const;          ///< Same as `!free_vars().empty()`.
-    bool has_free_vars_in(Vars) const;   ///< Same as `vars.has_intersection(free_vars())`.
+    bool has_free_var(const Var*) const;    ///< Same as `free_vars().contains(var)`.
+    bool has_free_vars() const;             ///< Same as `!free_vars().empty()`.
+    bool has_free_vars_in(Vars) const;      ///< Same as `vars.has_intersection(free_vars())`.
+    bool has_free_vars_only_in(Vars) const; ///< Same as `free_vars().subset_of(vars)`.
     ///@}
 
     /// @name external

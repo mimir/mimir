@@ -512,7 +512,13 @@ void Emitter::run() {
                 clobberable_[c].set(r);
             }
 
-    if (known) emit_.convs()[fun_] = Conv(live, regs_, emit_.own_results().contains(fun_));
+    for (const auto& b : live.cfg().blocks())
+        if (auto conv = callee_conv(emit_.convs(), b)) widest_vec_ = std::max(widest_vec_, conv->widest_vec);
+    if (known) {
+        auto conv           = Conv(live, regs_, emit_.own_results().contains(fun_));
+        conv.widest_vec     = widest_vec_;
+        emit_.convs()[fun_] = std::move(conv);
+    }
     locs_ = arg_locs(target_, fun_->var(), conv(fun_));
     for (auto [x, loc] : locs_)
         if (auto r = fe::lookup(regs_, x); r && loc.stack)
@@ -525,13 +531,14 @@ void Emitter::run() {
                    });
     for (const auto& b : live.cfg().blocks()) {
         if (b.end != CFG::Tail && b.end != CFG::Call) continue;
-        auto locs = arg_locs(target_, b.term()->arg(), conv(b.callee));
+        auto conv = this->conv(b.callee);
+        auto locs = arg_locs(target_, b.term()->arg(), conv);
         auto num  = num_stack(locs | std::views::values) + res_slots(target_, b.term()->callee());
         auto pops = this->pops(b.callee, num);
         auto pop  = s64(own_) - s64(pops);
         auto fits = pops != 0 || num <= (own_ != 0 ? 0 : num_in);
         // A known() callee returns without a to_abi().
-        auto tail = b.end == CFG::Tail || (b.forwards() && (known || !conv(b.callee) || !dirty()));
+        auto tail = b.end == CFG::Tail || (b.forwards() && (known || !conv || !dirty()));
         tail &= !escaped && fits && ((num == 0 && pop == 0) || tail_args());
         if (tail) {
             tails_.set(b.index);

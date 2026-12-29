@@ -1,7 +1,6 @@
 #pragma once
 
 #include <mim/def.h>
-#include <mim/driver.h>
 #include <mim/lam.h>
 #include <mim/phase.h>
 
@@ -187,15 +186,13 @@ private:
         return block->set(false, closure_apply(clos, block->var()));
     }
 
-    // Every Cn becomes a closure type, except the type of a lam and the return continuation in its domain.
-    const Def* conv_dom_pos(const Def* d, bool is_ret) {
-        if (auto pi = Pi::isa_cn(d); pi && is_ret) return new_world().cn(conv_dom(pi));
-        return rewrite(d);
-    }
+    // The return continuation in the domain of a Cn stays raw.
     const Def* conv_dom(const Pi* pi) {
         if (!Pi::isa_returning(pi)) return rewrite(pi->dom());
         auto n = pi->num_doms();
-        return rewrite_slots(*this, pi->dom(), n, [&](size_t i, const Def* t) { return conv_dom_pos(t, i == n - 1); });
+        return rewrite_slots(*this, pi->dom(), n, [&](size_t i, const Def* t) {
+            return i == n - 1 ? new_world().cn(rewrite(t->as<Pi>()->dom())) : rewrite(t);
+        });
     }
 
     const Def* rewrite_mut_Pi(Pi* pi) final {

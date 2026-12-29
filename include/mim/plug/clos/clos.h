@@ -12,6 +12,13 @@ namespace mim::plug::clos {
 /// A native backend represents one that never returns itself (`mach.cont`), and so every return continuation.
 inline bool needs_closure(const Pi* pi) { return Pi::isa_returning(pi) || !pi->world().driver().isa_target(); }
 
+/// The Lam whose return continuation @p def is, if any.
+inline Lam* isa_ret_var(const Def* def) {
+    if (auto var = Var::isa_tproj(def).first)
+        if (auto lam = Lam::isa_mut_returning(var->binder()); lam && lam->ret_var() == def) return lam;
+    return nullptr;
+}
+
 /// Rebuilds the type @p old_t of @p n values, where @p f `(i, t)` yields the new type of the i-th one.
 const Def* rewrite_slots(Rewriter& rw, const Def* old_t, size_t n, auto f) {
     if (n == 1) return f(0, old_t);

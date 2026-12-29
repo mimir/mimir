@@ -193,6 +193,24 @@ TEST_CASE("clos.internals_dynamic_index") {
           == DefSet{p, ps}); // not covered by ps, as i is missing
 }
 
+// two tuples at dynamic indices do not complete the array of two that they come from
+// lam foo (ps: «2; [I32, Nat]», i j: Idx 2) = ...
+TEST_CASE("clos.internals_dynamic_indices") {
+    Driver driver;
+    auto& w = driver.world();
+    ast::load_plugin(w, "core");
+
+    auto pair       = w.sigma({w.type_i32(), w.type_nat()});
+    auto foo        = w.mut_con({w.arr(2, pair), w.type_idx(2), w.type_idx(2)});
+    auto [ps, i, j] = foo->vars<3>();
+    auto pi = w.extract(ps, i), pj = w.extract(ps, j);
+
+    auto root = w.tuple({pi->proj(2, 0), pi->proj(2, 1), pj->proj(2, 0), pj->proj(2, 1)});
+    clos::FVAnalysis ana;
+    CHECK(ana.free_vars(root) == DefSet{pi, pj});
+    CHECK(ana.sorted_free_vars(root).size() == 2);
+}
+
 // what an enclosing lam uses itself does not complete its var
 // lam foo (a, b: I32) : I32 = a + bar b
 // where lam bar (x: I32) : I32 = foo (x, b)
@@ -231,12 +249,12 @@ TEST_CASE("clos.internals_extract_from_lam") {
     CHECK(fvs.contains(foo->var()));
 }
 
-// regression test: cyclic mutables must not cache half computed free var sets
+// regression test: a free var that is only reachable around a cycle of mutables
 // lam outer (a, b : I32) : I32 = up a
 // where lam up (x : I32) : I32 = h (in x)
 //       lam in (y : I32) : I32 = up y   <- cycle up -> in -> up
 //       lam h  (z : I32) : I32 = z + b  <- b only reachable via a nested mutable of up
-static void check_cyclic_fvs(bool up_first) {
+TEST_CASE("clos.internals_cyclic") {
     Driver driver;
     auto& w = driver.world();
     ast::load_plugin(w, "core");
@@ -252,12 +270,6 @@ static void check_cyclic_fvs(bool up_first) {
     outer->set(false, w.app(up, a));
 
     clos::FVAnalysis ana;
-    if (up_first) {
-        auto fvs = ana.free_vars(up);
-        CHECK(fvs.size() == 1);
-        CHECK(fvs.contains(b));
-    }
-
     auto fvs = ana.free_vars(in);
     CHECK(fvs.size() == 1);
     CHECK(fvs.contains(b));
@@ -271,9 +283,6 @@ static void check_cyclic_fvs(bool up_first) {
     CHECK(fvs.size() == 0);
 }
 
-TEST_CASE("clos.internals_cyclic_fresh") { check_cyclic_fvs(false); }
-TEST_CASE("clos.internals_cyclic_cached") { check_cyclic_fvs(true); }
-
 // regression test: a common ancestor that reaches *both* members of a cycle directly.
 // The existing cyclic test enters the cycle through a single member, which always worked:
 // the entry point of a traversal is exact. Here `outer` asks for `e` and for `o`, and the
@@ -281,7 +290,7 @@ TEST_CASE("clos.internals_cyclic_cached") { check_cyclic_fvs(true); }
 // lam outer (a, b : I32) : I32 = e a + o a
 // where lam e (x : I32) : I32 = o x + b
 //       lam o (y : I32) : I32 = e y + b   <- cycle e -> o -> e, both reachable from outer
-static void check_mutual_siblings(bool members_first) {
+TEST_CASE("clos.internals_mutual_siblings") {
     Driver driver;
     auto& w = driver.world();
     ast::load_plugin(w, "core");
@@ -296,16 +305,9 @@ static void check_mutual_siblings(bool members_first) {
 
     clos::FVAnalysis ana;
 
-    // querying a member first makes it a traversal root, so it is cached as an exact result
-    if (members_first) {
-        auto fvs = ana.free_vars(e);
-        CHECK(fvs.size() == 1);
-        CHECK(fvs.contains(b));
-    }
-
     auto fvs = ana.free_vars(outer);
     CHECK(fvs.size() == 0);
-    CHECK(!fvs.contains(e->var())); // the bug: e's own var leaked out through o's cached entry
+    CHECK(!fvs.contains(e->var()));
     CHECK(!fvs.contains(o->var()));
 
     fvs = ana.free_vars(e);
@@ -316,9 +318,6 @@ static void check_mutual_siblings(bool members_first) {
     CHECK(fvs.size() == 1);
     CHECK(fvs.contains(b));
 }
-
-TEST_CASE("clos.internals_mutual_siblings_fresh") { check_mutual_siblings(false); }
-TEST_CASE("clos.internals_mutual_siblings_cached") { check_mutual_siblings(true); }
 
 // a three member cycle where only the last member mentions the free var, so every other member
 // can only learn about it by going around the cycle. `outer` asks for all three, so two of them
@@ -464,7 +463,7 @@ TEST_CASE("clos.internals_atom_type") {
 // where (m1, ptr) = mem.alloc (I32, 0) m
 //       lam body (m2: M) : [M, I32] = let (m3, v) = mem.load m2 ptr; (m3, inner x)
 //       lam inner (y: I32) : I32 = y + v
-static void check_nested_atom(bool inner_first) {
+TEST_CASE("clos.internals_atom_nested") {
     Driver driver;
     auto& w = driver.world();
     ast::load_plugins(w, {"core"s, "mem"s});
@@ -483,12 +482,6 @@ static void check_nested_atom(bool inner_first) {
 
     clos::FVAnalysis ana{is_memop_res};
 
-    if (inner_first) {
-        auto fvs = ana.free_vars(inner);
-        CHECK(fvs.size() == 1);
-        CHECK(fvs.contains(v));
-    }
-
     auto fvs = ana.free_vars(body);
     CHECK(fvs.size() == 2);
     CHECK(fvs.contains(ptr));
@@ -499,9 +492,6 @@ static void check_nested_atom(bool inner_first) {
     CHECK(fvs.size() == 1);
     CHECK(fvs.contains(v));
 }
-
-TEST_CASE("clos.internals_atom_nested_fresh") { check_nested_atom(false); }
-TEST_CASE("clos.internals_atom_nested_cached") { check_nested_atom(true); }
 
 // an atom hides everything it is computed from, nested mutables included, and a closed def is never an atom
 // lam outer (a: Nat, b: I32, c: Nat) : I32 = bar b
@@ -611,7 +601,7 @@ TEST_CASE("clos.internals_atom_chain") {
 // where (m1, ptr) = mem.alloc (I32, 0) m
 //       lam body (m2: M) : I32 = let (m3, v) = mem.load m2 ptr; inner m3
 //       lam inner (m4: M) : I32 = v + body m4
-static void check_atom_cycle(bool inner_first) {
+TEST_CASE("clos.internals_atom_cycle") {
     Driver driver;
     auto& w = driver.world();
     ast::load_plugins(w, {"core"s, "mem"s});
@@ -627,30 +617,21 @@ static void check_atom_cycle(bool inner_first) {
 
     clos::FVAnalysis ana{is_memop_res};
 
-    auto check_inner = [&] {
-        auto fvs = ana.free_vars(inner);
-        CHECK(fvs.size() == 2);
-        CHECK(fvs.contains(v));
-        CHECK(fvs.contains(ptr));
-    };
-
-    if (inner_first) check_inner();
-
     auto fvs = ana.free_vars(body);
     CHECK(fvs.size() == 1);
     CHECK(fvs.contains(ptr));
 
-    check_inner();
+    fvs = ana.free_vars(inner);
+    CHECK(fvs.size() == 2);
+    CHECK(fvs.contains(v));
+    CHECK(fvs.contains(ptr));
 }
 
-TEST_CASE("clos.internals_atom_cycle_fresh") { check_atom_cycle(false); }
-TEST_CASE("clos.internals_atom_cycle_cached") { check_atom_cycle(true); }
-
-// a cached free var set of a nested mutable can contain extractions that only occur in the ops of an expanded atom
+// the free vars of a nested mutable can be extractions that only occur in the ops of an expanded atom
 // lam outer (m: M, q: Ptr0 I32) = ...
 // where lam check (m2: M) : I32 = (mem.load m2 q)#1
 //       lam wrap (m3: M) : I32 = check m3
-TEST_CASE("clos.internals_atom_cached_expansion") {
+TEST_CASE("clos.internals_atom_nested_expansion") {
     Driver driver;
     auto& w = driver.world();
     ast::load_plugins(w, {"core"s, "mem"s});

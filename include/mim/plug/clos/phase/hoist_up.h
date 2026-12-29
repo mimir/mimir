@@ -101,8 +101,7 @@ private:
         return new_mut;
     }
 
-    // A scope that binds a var hides the mappings further out for everything that depends on it.
-    // Otherwise a copy of a Known lam inside a procedure finds the procedure's environment for its own var.
+    // Otherwise, a copy of a Known lam inside a procedure finds the procedure's environment for its own var.
     const Def* lookup(const Def* old_def) final { return lookup_shadowed(old_def); }
 
 private:

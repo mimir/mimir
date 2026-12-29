@@ -28,15 +28,13 @@ DefVec Lift::collect(Lam* lam) const {
             lam->blame("{} backend: `{}` uses `{}`, which no register passes to it", target_.name(), lam, def).bail();
         return false;
     };
-    return captures(lam, take, [&](const Def* def, auto& todo) {
-        auto l = def->isa_mut<Lam>();
-        if (auto free = l && l != lam ? fe::lookup(free_, l) : nullptr)
-            todo.push(*free);
-        else if (l)
+    auto expand = [](const Def* def, auto& todo) {
+        if (auto l = def->isa_mut<Lam>())
             todo.push(l->body());
         else
             todo.push(def->ops());
-    });
+    };
+    return captures(lam, take, expand, free_);
 }
 
 void Lift::start() {

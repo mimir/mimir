@@ -28,7 +28,7 @@ extern con to_c (m: mem.M 0, p: P, x: F, return: K) =
     let m      = mem.store m (p, add (v, v));
     sink (m, x, return);
 
-/// This function has to clean up after `known`, so this is a call.
+/// These have to clean up after `known`, so they call it.
 extern con to_known (m: mem.M 0, p: P, x: F, return: K) =
     let (m, v) = mem.load m p;
     let m      = mem.store m (p, add (v, v));
@@ -43,6 +43,11 @@ extern con to_known_too (m: mem.M 0, p: P, x: F, return: K) = known (m, p, x, re
 // CHECK:       jmp sink
 // CHECK-LABEL: to_known:
 // CHECK:       vaddps %ymm
+// CHECK:       call known_
+// CHECK:       vzeroupper
+// CHECK:       ret
+// CHECK-LABEL: to_known_too:
+// CHECK-NOT:   %ymm
 // CHECK:       call known_
 // CHECK:       vzeroupper
 // CHECK:       ret

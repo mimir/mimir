@@ -9,6 +9,7 @@ int main(void) {
     RUN(env_deep_extract, 1, 3);
     RUN(env_dyn_idx, 1, 3);
     RUN(env_captured_idx, 1, 3);
+    RUN(env_captured_pairs, 1, 2);
     RUN(env_by_value, 1, 3);
     RUN(env_pointer_sees_update, 1, 3);
     RUN(env_effect_once, 1, 3);

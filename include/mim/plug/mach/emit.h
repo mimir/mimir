@@ -169,7 +169,7 @@ protected:
     /// Runs right before control passes to code that only knows the ABI: a call, return, or tail jump.
     /// @p passed is the widest value of class `Vec` that it passes in a register.
     virtual void to_abi(u64 /*passed*/) {}
-    /// Do the values of this function leave registers in a state that to_abi() must clean up?
+    /// Do widest_vec() bits leave registers in a state that to_abi() must clean up?
     virtual bool dirty() const { return false; }
     /// The argument of `.type`, e.g. `@function`.
     virtual std::string_view function_type() const { return "@function"; }
@@ -320,7 +320,7 @@ protected:
 
     std::ostringstream& body() { return body_; }
 
-    /// The bits of the widest value in a register of class `Vec`.
+    /// The bits of the widest value in a register of class `Vec`, including what known() callees leave there.
     u64 widest_vec() const { return widest_vec_; }
     /// The bits of the widest value of class `Vec` among the values of @p type.
     u64 widest_vec(const Def* type) const {
@@ -416,10 +416,8 @@ private:
     /// The registers of each class that the function uses, or that it may clobber anyway.
     std::array<fe::Bitset, Target::Num_Classes> clobberable_;
     fe::Vector<std::tuple<Reg, const Def*, size_t>> stack_args_;
-    Locs locs_; ///< The arg_locs() of the function.
-    /// The blocks with a CFG::Tail, or a call that CFG::Block::forwards(), which drop the frame and jump.
-    /// The others call, as their callee needs more stack arguments or may access the frame.
-    fe::Bitset tails_;
+    Locs locs_;        ///< The arg_locs() of the function.
+    fe::Bitset tails_; ///< The blocks that drop the frame and jump to their callee.
     u64 widest_vec_ = 0;
     std::array<fe::Vector<size_t>, Target::Num_Classes> saved_;
     Layout layout_;

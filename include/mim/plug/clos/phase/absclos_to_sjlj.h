@@ -18,35 +18,19 @@ public:
 private:
     /// Records the environment slots marked anno::captured_ret if @p def creates an abstract closure.
     void collect_ret_slots(const Def* def) {
-        auto ano  = Axm::isa(anno::absclos, def);
-        auto clos = ano ? ano->arg()->isa<App>() : nullptr; // a self-recursive repack is no App
-        if (!clos) return;
-
-        // a single capture is the environment itself
-        auto env = clos->arg();
-        auto n   = std::max(env->num_projs(), 1uz);
-        for (size_t i = 0; i < n; i++)
-            if (Axm::isa(anno::captured_ret, env->proj(n, i))) retslots_[clos->callee()->as_mut<Lam>()].set(i);
+        if (auto ano = Axm::isa(anno::absclos, def))
+            if (auto clos = ano->arg()->isa<App>()) { // a self-recursive repack is no App
+                auto env = clos->arg();
+                for (size_t i = 0, n = env->num_projs(); i != n; ++i)
+                    if (Axm::isa(anno::captured_ret, env->proj(n, i))) retslots_[clos->callee()->as_mut<Lam>()].set(i);
+            }
     }
 
     void analyze_visit(const Def* def, DefSet& done) {
-        if (auto i = done.insert(def); !i.second) return;
+        if (!done.insert(def).second) return;
 
-        if (auto ano = Axm::isa(anno::captured_ret, def)) {
-            found_captured_ret_ = true;
-            auto v              = ano->arg();
-
-            const Var* var = nullptr;
-            if (auto ext = v->isa<Extract>())
-                var = ext->tuple()->isa<Var>();
-            else
-                var = v->isa<Var>();
-
-            if (var)
-                if (auto lam = Lam::isa_mut_returning(var->binder()); lam && lam->ret_var() == v)
-                    allocsites_.emplace(var->binder());
-        }
-
+        if (auto ano = Axm::isa(anno::captured_ret, def))
+            if (auto lam = isa_ret_var(ano->arg())) allocsites_.emplace(lam);
         collect_ret_slots(def);
 
         for (auto d : def->deps())
@@ -57,7 +41,7 @@ private:
         DefSet done{};
         for (auto root : old_world().externals().muts())
             analyze_visit(root, done);
-        if (!found_captured_ret_) return;
+        if (retslots_.empty()) return;
         RWPhase::start();
     }
 
@@ -103,7 +87,6 @@ private:
     }
 
 private:
-    bool found_captured_ret_ = false;
     DefSet allocsites_;
     Def2Def retcons_;
     LamMap<fe::Bitset> retslots_; ///< The slots per procedure, as its type cannot say so.

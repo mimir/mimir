@@ -15,7 +15,7 @@ A change to a phase usually touches: the code, the phase's section in `clos.mim`
 
 - Correctness comes before optimal output: rather reject a program with `blame(…).bail()` than miscompile it.
 - Never copy from the old `clos` plugin in the git history (`clos_conv`, `lower_typed_clos`, `clos2sjlj`, `branch_clos`); it was wrong in several places.
-- `fv.h` builds on libmim's `mim::captures` (`capture.h`), which `mach` uses, too: keep clos-specific policy out of both and pass it in through `IsAtom`.
+- Keep clos-specific policy out of `fv.h` and libmim's `mim::captures`, and pass it in through `IsAtom`.
 - Discuss a design change before implementing it, and prefer small, focused patches.
 
 ## Map
@@ -29,7 +29,7 @@ A change to a phase usually touches: the code, the phase's section in `clos.mim`
 | `phase/absclos_elim.{h,cpp}` | `AbsClosElim`, and the shape helpers `closure_type`, `closure_pack`, `closure_apply`, `isa_closure_type`, `isa_closure_packing`, `isa_closure_call` |
 | `phase/lowering.{h,cpp}` | `Lowering`: `lifted_dom`, `rewrite_procedure`, `rewrite_packing`, `rewrite_clos_call`, `coerce_leaf` |
 | `fv.h` | `FVAnalysis`: what to capture and lift, `sorted_free_vars` |
-| `clos.h` | what the phases share: `needs_closure`, `rewrite_slots` |
+| `clos.h` | what the phases share: `needs_closure`, `isa_ret_var`, `rewrite_slots` |
 | `src/mim/plug/ll/ll.cpp` | lowers `JmpBuf`, `alloc_jmpbuf`, `setjmp`, `expose`, `longjmp` |
 | `lit/clos/`, `test/clos_internals.cpp` | tests, see [Tests](#tests) |
 
@@ -40,7 +40,7 @@ Headers are in `include/mim/plug/clos/`, sources in `src/mim/plug/clos/`.
 ```text
 optimize → … → cps.conv → affine.lower_for
          → compile.eta_conv → compile.ret_wrap → mem.add_mem
-         → clos.hoist_up → [clos.absclos_to_sjlj] → clos.absclos_elim → (FCC optimizations) → clos.lowering
+         → clos.hoist_up → clos.absclos_to_sjlj → clos.absclos_elim → (FCC optimizations) → clos.lowering
          → compile.lam_spec → nom_erasure … → optimize → … → ll.emit, or mach.reify, mach.lift, mach.heap, … and x86/arm.emit
 ```
 
@@ -64,7 +64,7 @@ The numbers are those of `clos.mim`, and code and tests cite them.
 |---|---|---|---|
 | 1 | The program is in CPS; a returning function takes its return continuation last | `cps.conv` | `absclos_elim` blames a lam that is no `Cn` (`restrict_not_cps.mim`) |
 | 2 | No lam is both a return continuation and first class | `compile.eta_conv` | `hoist_up` blames ("either Fst OR Ret"); a native backend does not need it |
-| 3 | Return continuations are only called; other uses go through a wrapper | `compile.ret_wrap` | a raw `Cn` in a closure position is ill-typed |
+| 3 | Return continuations are only called; other uses go through a wrapper | `compile.ret_wrap` | with `ll`, a raw `Cn` in a closure position is ill-typed |
 | 4 | Every lam has a `mem.M` as its first parameter | `mem.add_mem` | `hoist_up` blames a captured memory without one; later phases assert or blame |
 | 5 | A captured return continuation is used at most once and only while its binder's frame is live | not checked | see [Captured return continuations](#captured-return-continuations) |
 | 6 | No polymorphic closures: environments live in `*` | `hoist_up` blames a captured type | `restrict_captured_type.mim`, `restrict_type_argument.mim`, `restrict_poly_type_only.mim`; `bug/dep_poly.mim` wants more |
@@ -83,7 +83,7 @@ Notation as in `clos.mim`: `f'` is the procedure after `hoist_up`, `f''` after `
 
 `f` with the free vars `y` becomes `clos.anno.absclos (f' (y₀, …, yₙ))`, where `f' = λ env. λ x. body` is closed and at the top level (abstract closure conversion of [Bowman and Ahmed, PLDI'18](https://doi.org/10.1145/3192366.3192372)).
 
-- `analyze` classifies each use of a lam as `Known` (callee), `Ret` (last argument of a returning callee), or `Fst` (everything else); only `Fst` lams that are no externals are hoisted.
+- `analyze` classifies each use of a lam as `Known` (callee), `Ret` (last argument of a returning callee), or `Fst` (everything else); only `Fst` lams that are no externals and for which `needs_closure` holds are hoisted.
   A `Known` lam is copied into each procedure that calls it.
 - A branch `(a, b)#i x` is transparent, also a nested one: its targets are callees, so a block that is only reached through branches stays a block.
 - There is one procedure per lam, reused at every creation site (`outerlams_`).
@@ -92,7 +92,7 @@ Notation as in `clos.mim`: `f'` is the procedure after `hoist_up`, `f''` after `
   - free vars and extractions of vars, also those in types; if all extractions of a var are used, they are promoted to the var;
   - the result of a memory operation, as a value, because recomputing it in the closure would repeat its effect;
   - an atom that depends on the lam's own var is not free, so it is expanded into what it is computed from.
-- A captured var that belongs to a returning lam or contains a memory is unpeeled into its components (`Stub::unpeeled`), so a captured return continuation always has a slot of its own, marked `clos.anno.captured_ret`.
+- A captured var that belongs to a returning lam or contains a memory is unpeeled into its components (`Stub::unpeeled`), so a captured return continuation always has a slot of its own, marked `clos.anno.captured_ret` for `ll`.
 - A `mem.M` is never captured: it maps to the procedure's own memory (`Stub::mems`); one that is nested deeper, or a procedure without a memory, is blamed.
 - The environment is ordered by `sorted_free_vars`, a post-order walk of the lam, so each value comes after those its type mentions; it is a telescope if one does.
 
@@ -151,7 +151,6 @@ Assumption 5 is not checked, and what happens depends on the backend.
 
 ## Pitfalls
 
-- The type of a procedure cannot carry `captured_ret`, so `AbsClosSjLj` records the slots per procedure (`retslots_`).
 - An environment type has four shapes: a single value is the environment itself, several are a Sigma, a mutable Sigma if dependent, or an `Arr` if all types are equal (two captured returns of one type!).
   Whatever rebuilds such a type goes through `rewrite_slots`, which handles all four.
 - So `num_projs()` of an environment is not the number of captures: a single captured closure has 2.

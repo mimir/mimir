@@ -29,8 +29,8 @@ public:
     DefSet free_vars(const Def* def) const {
         auto take = [this](const Def* d) {
             if (!isa_root_var(d)) return is_atom_ && is_atom_(d);
-            auto ex = d->isa<Extract>();
-            return !ex || (Lit::isa(ex->index()) && !is_element(ex));
+            auto tuple = isa_proj(d);
+            return d->isa<Var>() || (tuple && !is_big(tuple));
         };
         return merge(captures(def, take, [](const Def* d, auto& todo) { todo.push(d->deps()); }));
     }
@@ -45,9 +45,22 @@ public:
         return res;
     }
 
+    /// Does @p fvs contain a tuple that @p def projects from?
+    static bool is_covered(const Def* def, const DefSet& fvs) {
+        for (auto tuple = isa_proj(def); tuple; tuple = isa_proj(tuple))
+            if (fvs.contains(tuple)) return true;
+        return false;
+    }
+
 private:
-    /// Is @p ex an element of an array that is too big to be captured by its elements?
-    static bool is_element(const Extract* ex) { return ex->tuple()->num_tprojs() == 1; }
+    /// The tuple that @p def projects from by a literal index, if any; a dynamic index is something used itself.
+    static const Def* isa_proj(const Def* def) {
+        auto ex = def->isa<Extract>();
+        return ex && Lit::isa(ex->index()) ? ex->tuple() : nullptr;
+    }
+
+    /// Is @p tuple an array that is too big to be captured by its elements?
+    static bool is_big(const Def* tuple) { return tuple->num_tprojs() == 1; }
 
     static DefSet merge(const DefVec& defs) {
         auto fvs   = DefSet();
@@ -55,12 +68,11 @@ private:
         auto todo  = fe::BFSWorklist<DefSet&>(fvs);
         todo.push(defs);
         while (!todo.empty()) {
-            auto ex = todo.pop()->isa<Extract>();
-            if (!ex || !isa_root_var(ex)) continue;
-            auto tuple = ex->tuple();
-            if (++projs[tuple] != tuple->num_tprojs()) continue;
-            for (auto e = tuple->isa<Extract>(); e && Lit::isa(e->index()) && is_element(e); e = tuple->isa<Extract>())
-                tuple = e->tuple();
+            auto def   = todo.pop();
+            auto tuple = isa_root_var(def) ? isa_proj(def) : nullptr;
+            if (!tuple || ++projs[tuple] != tuple->num_tprojs()) continue;
+            for (auto t = isa_proj(tuple); t && is_big(t); t = isa_proj(tuple))
+                tuple = t;
             todo.push(tuple);
         }
 
@@ -70,16 +82,8 @@ private:
         return res;
     }
 
-    /// Does @p fvs contain a tuple that @p def projects from?
-    static bool is_covered(const Def* def, const DefSet& fvs) {
-        // a dynamic index may be computed from something that is not in fvs
-        for (auto ex = def->isa<Extract>(); ex && Lit::isa(ex->index()); ex = ex->tuple()->isa<Extract>())
-            if (fvs.contains(ex->tuple())) return true;
-        return false;
-    }
-
     static void topo_visit(const Def* def, const DefSet& fvs, DefSet& done, DefVec& res) {
-        if (def->is_closed() || !done.insert(def).second) return;
+        if (res.size() == fvs.size() || def->is_closed() || !done.insert(def).second) return;
         if (fvs.contains(def)) {
             topo_visit(def->type(), fvs, done, res);
             res.emplace_back(def);

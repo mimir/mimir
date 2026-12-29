@@ -221,7 +221,7 @@ void Escape::share(Lam* lam, const Refs& refs) {
 
 DefVec Escape::collect(Lam* lam) const {
     // Is the record of the open continuation k made below lam?
-    auto is_inner = [&](Lam* k) { return k != lam && is_below(maker(k), lam); };
+    auto is_inner = [&](Lam* k) { return is_below(maker(k), lam); };
     auto sinks    = [&](const Def* def) {
         auto res  = false;
         auto done = DefSet();
@@ -237,11 +237,8 @@ DefVec Escape::collect(Lam* lam) const {
         if (auto k = isa_open_cont(def)) return k != lam && !isa_cont_to(k) && !is_inner(k);
         return (Pi::isa_cn(def->type()) || is_reg(def)) && !sinks(def);
     };
-    return captures(lam, take, [&](const Def* def, auto& todo) {
-        auto l = def->isa_mut<Lam>();
-        if (auto free = l && l != lam ? fe::lookup(free_, l) : nullptr)
-            todo.push(*free);
-        else if (l)
+    auto expand = [&](const Def* def, auto& todo) {
+        if (auto l = def->isa_mut<Lam>())
             todo.push(l->body());
         else if (auto k = isa_open_cont(def); !k)
             todo.push(def->ops());
@@ -249,7 +246,8 @@ DefVec Escape::collect(Lam* lam) const {
             todo.push(ret);
         else if (k != lam) // else, the address that lam gets anyway
             todo.push(k);
-    });
+    };
+    return captures(lam, take, expand, free_);
 }
 
 } // namespace mim::plug::mach

@@ -463,6 +463,10 @@ private:
         , analysis_(analysis)
         , new_world_(std::move(new_world)) {}
 
+    /// The new_world() counterpart of the World::Annexes::opaque() @p old_def, unless this phase retype()s it.
+    /// @returns `nullptr` if there is none.
+    const Def* lookup_opaque(const Def* old_def);
+
     /// η-wraps @p val into a Lam of @p type, coerce()ing its Var to @p val%'s domain and its result to the codomain.
     /// @returns `nullptr` unless both @p val%'s type and @p type are Pi%s.
     const Def* eta_coerce(const Def* type, const Def* val);

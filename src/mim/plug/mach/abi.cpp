@@ -79,12 +79,13 @@ std::vector<Abi::Pass> Abi::plan(Defs types, bool ret, const Def* at) {
             if (std::ranges::any_of(p.ret, [](const Pass& r) { return r.kind != Pass::Same; })) p.kind = Pass::Ret;
         } else if (core::is_aggregate(t)) {
             if (auto pieces = target_.pieces(t)) {
-                // Each piece holds at least one scalar, so equal types in order also have equal offsets.
-                auto scalars = DefVec();
-                Prod::flatten(scalars, t, core::is_aggregate);
+                auto scalars = fe::Vector<core::Leaf>();
+                core::leaves(t, 0, scalars);
                 p.kind   = Pass::Split;
                 p.pieces = std::move(*pieces);
-                p.scalar = std::ranges::equal(scalars, p.pieces, {}, {}, &Target::Piece::type);
+                p.scalar = std::ranges::equal(scalars, p.pieces, [](const auto& scalar, const auto& piece) {
+                    return scalar.offset == piece.offset && scalar.type == piece.type;
+                });
             } else if (ret) {
                 p.kind = Pass::Sret;
             } else {

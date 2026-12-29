@@ -267,6 +267,10 @@ bool Def::has_free_vars_in(Vars vars) const {
     return vars && any_free_vars(this, [vars](Vars fvs) { return vars.has_intersection(fvs); });
 }
 
+bool Def::has_free_vars_only_in(Vars vars) const {
+    return !any_free_vars(this, [vars](Vars fvs) { return !fvs.subset_of(vars); });
+}
+
 Vars Def::free_vars() {
     if (mark_ == 0) {
         // fixed-point iteration to recompute free vars:
