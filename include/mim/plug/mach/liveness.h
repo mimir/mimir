@@ -243,6 +243,10 @@ inline size_t res_slots(const Target& target, const Def* callee) {
     auto pi = Pi::isa_returning(callee->type());
     return pi ? num_stack(res_locs(target, pi->ret_dom())) : 0;
 }
+/// The stack slots that a call of @p callee takes for its results and its arguments at @p locs.
+inline size_t call_slots(const Target& target, const Def* callee, const Locs& locs) {
+    return std::max(res_slots(target, callee), num_stack(locs | std::views::values));
+}
 /// The values of @p arg, a return's argument or a return continuation's Var, each with its ArgLoc in Conv::results of
 /// @p conv, or its res_locs() if it is `nullptr`.
 /// The Target::num_c_ret_regs come first, and mach::Abi rejects a function of the C ABI that returns more.

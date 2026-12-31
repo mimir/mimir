@@ -274,7 +274,7 @@ Locs arg_locs(const Target& target, const Def* arg, const Conv* conv) {
     auto regs  = std::array<size_t, Target::Num_Classes>{};
     auto n     = target.num_values(arg);
     auto ret   = n != 0 ? Pi::isa_basicblock(arg->proj(n, n - 1)->type()) : nullptr;
-    auto stack = ret ? num_stack(res_locs(target, ret->dom())) : 0;
+    auto stack = ret && !conv ? num_stack(res_locs(target, ret->dom())) : 0;
     for (size_t i = 0, e = ret ? n - 1 : n; i != e; ++i) {
         auto a    = arg->proj(n, i);
         auto& loc = res.emplace_back(a, ArgLoc()).second;

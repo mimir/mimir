@@ -357,7 +357,7 @@ void Emitter::call(const CFG::Block* b) {
 
     if (b->end == CFG::Tail) {
         // Should it return anyway, it returns to this function's caller, as after a tail jump.
-        if (auto n = pops(b->callee, num_stack(locs | std::views::values))) take_back(n);
+        if (auto n = pops(b->callee, call_slots(target_, b->term()->callee(), locs))) take_back(n);
         leave();
         return ret(own_);
     }
@@ -391,7 +391,7 @@ void Emitter::tail(const CFG::Block* b) {
     auto arg  = b->term()->arg();
     auto conv = this->conv(b->callee);
     auto locs = arg_locs(target_, arg, conv);
-    auto pop  = s64(own_) - s64(pops(b->callee, num_stack(locs | std::views::values)));
+    auto pop  = s64(own_) - s64(pops(b->callee, call_slots(target_, b->term()->callee(), locs)));
     if (pop != 0) move_ret(pop);
     for (auto [_, loc] : locs)
         for (size_t j = 0; loc.stack && j != loc.words; ++j)
@@ -530,7 +530,7 @@ void Emitter::run() {
         if (auto r = fe::lookup(regs_, x); r && loc.stack)
             stack_args_.emplace_back(Reg{*r, target_.cls(x)}, x->type(), *loc.stack);
 
-    auto num_in  = std::max(num_res_, num_stack(locs_ | std::views::values));
+    auto num_in  = call_slots(target_, fun_, locs_);
     own_         = pops(fun_, num_in);
     auto escaped = lands || std::ranges::any_of(areas_ | std::views::keys, [&](const Def* area) {
                        return escapes(live, area->proj(2, 1));
@@ -539,7 +539,7 @@ void Emitter::run() {
         if (b.end != CFG::Tail && b.end != CFG::Call) continue;
         auto conv = this->conv(b.callee);
         auto locs = arg_locs(target_, b.term()->arg(), conv);
-        auto num  = std::max(num_stack(locs | std::views::values), res_slots(target_, b.term()->callee()));
+        auto num  = call_slots(target_, b.term()->callee(), locs);
         auto pops = this->pops(b.callee, num);
         auto pop  = s64(own_) - s64(pops);
         auto fits = pops != 0 || num <= (own_ != 0 ? 0 : num_in);
