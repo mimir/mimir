@@ -554,6 +554,7 @@ private:
 
     /// RM: commits two neighbours to their partners, so that one of them can take over the other's edges.
     /// This is exact if they have no other choice (Buchwald et al. 2011).
+    /// Requires `queued` of the edge to be the rank() of `match`.
     bool merge(const Match& match) {
         const auto& [e, n, m, partners, num_partners, regret] = match;
         const bool exact                                      = regret.is_inf();
@@ -563,7 +564,7 @@ private:
             identity &= partners[x] == x;
             one_to_one &= std::ranges::count(partners, partners[x]) == 1;
         }
-        if (!exact && (!one_to_one || regret < loss(e))) return false;
+        if (!exact && (!one_to_one || regret < edges_[e].queued.loss)) return false;
         // If each end determines the other one, RN decides both at once anyway.
         if (!(exact && one_to_one) && !is_safe(e, exact ? Graph::npos : num_partners, identity)) return false;
 

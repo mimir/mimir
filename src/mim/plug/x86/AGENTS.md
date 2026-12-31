@@ -601,7 +601,7 @@ Conditions come from a small fixed vocabulary instead of arbitrary predicates pe
 - *Composability* (the paper's Def. 12) is not checked since the inner nodes moved to generated rules, whose inner axioms are only known per match; each root needs an atomic rule, since the inner node must be coverable on its own.
   The general successor cut of a multi-node pattern is not checked either; a cut at a typed hole is a rule boundary already.
 - `x86_isel.gen` checks these over the whole rule set with the `rules::Chains` that isel uses and fails the build naming the offending rule.
-- The solver deletes forbidden options and propagates the deletion, which is the paper's infinity propagation.
+- The solver forbids options by `Cost::inf` and propagates that to the neighbours, which is the paper's infinity propagation.
 - The paper's proof covers untyped holes only; typed holes are a factored presentation of such a rule set, but recursive operand rules make that expansion infinite.
   So selection keeps the fallback: the atomic rules everywhere are always a valid cover.
 
@@ -734,7 +734,7 @@ Call arguments and results, entry parameters, and returned values are no invaria
 
 Phases:
 
-- `mach.constrain` splits live ranges right before fixed-register operands and two-address operands that stay live, and right after fixed results that stay live, and those of all live values where an instruction or a call restricts their registers; it emits `in` for the precolored values only.
+- `mach.constrain` splits live ranges right before fixed-register operands and two-address operands that stay live, and right after fixed results that stay live, and at every restriction (see *Status*); it emits `in` for the precolored values only.
   A fixed *definition* does need a split after it: precolored for its whole live range, a quotient live across another `div` or a call would need two registers at once.
   Entry parameters and a return continuation's parameter are treated the same way without a graph change: they only prefer their ABI register, and `emit` copies them out of it.
   Call arguments and returned values need no split either: the jump is the parallel copy into the callee's parameter registers.

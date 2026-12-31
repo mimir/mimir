@@ -264,12 +264,16 @@ class Layout {
         if (i < 0) return; // a function without values has no register assignment
         this.#picker.selectedIndex = i;
         this.#picked();
-        if (isUp(this.#name) || this.#watched()) this.layout();
+        this.#refresh();
+    }
+
+    async #refresh() {
+        if (isUp(this.#name) || this.#watched()) await this.layout();
     }
 
     async show(latest) {
         this.#dot = this.#picker ? this.#pick(latest) : latest;
-        if (isUp(this.#name) || this.#watched()) await this.layout();
+        await this.#refresh();
     }
 
     // Keeps the function and register class that were picked, if they are still around.

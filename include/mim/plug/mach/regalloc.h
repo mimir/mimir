@@ -42,18 +42,13 @@ Lam* constrain_fun(const Liveness& live);
 /// Assigns a register to every value by one PBQP per function and register class (Buchwald, Zwinkau, Bersch, CC 2011).
 /// The result is in the graph: every use of a value `v` in register `r` becomes Target::in.
 /// Expects the output of spill_fun() and constrain_fun(), so the interference graph is chordal.
-/// Removes chain instructions whose results are all dead, so its instruction implies the register of any unused result.
+/// No results of a chain instruction may all be dead, so its instruction implies the register of any unused result.
 /// A checker verifies the assignment on a fresh Liveness.
 /// A known() function passes itself as @p known, which gets a Conv in @p convs for its callers, colored after it.
 /// With @p own_results, its results go where their values are (Conv::results), not in the result registers.
-/// Writes the function to color by dot_fun() to @p in_dot and the PBQPs to @p dot, if given.
+/// Writes the PBQPs to @p dot, if given.
 /// Returns the new version of the function of @p live.
-Lam* color_fun(Liveness live,
-               LamMap<Conv>& convs,
-               Lam* known,
-               bool own_results,
-               std::ostream* in_dot,
-               std::ostream* dot);
+Lam* color_fun(Liveness live, LamMap<Conv>& convs, Lam* known, bool own_results, std::ostream* dot);
 
 /// The `k` of spill_fun(): `-X <backend>:k=<n>`, if given.
 std::optional<size_t> arg_k(const Target&);
@@ -80,18 +75,19 @@ private:
     Lam* visit(Lam*) final;
 };
 
-/// spill_fun(), constrain_fun(), and color_fun() for one function after the other, bottom-up.
+/// spill_fun(), constrain_fun(), the removal of dead chain instructions, and color_fun() for one function after the
+/// other, bottom-up.
 /// So a caller's spiller already knows the clobber set of a known() callee.
 class RegAlloc : public FunPhase {
 public:
     RegAlloc(World& world, flags_t annex, const Target& target)
         : FunPhase(world, annex, target)
-        , k_(arg_k(target)) {}
+        , k_(arg_k(target))
+        , in_dot_(std::string(arg_value(target_args(), "color-in-dot").value_or("")))
+        , dot_(std::string(arg_value(target_args(), "color-dot").value_or(""))) {}
 
 private:
     Lam* visit(Lam*) final;
-    /// The stream of `-X <backend>:<key>=<file>`, if requested; @p out keeps it open for the next function.
-    std::ostream* dot(std::string_view key, Out& out);
 
     std::optional<size_t> k_;
     Out in_dot_, dot_;

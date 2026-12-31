@@ -579,16 +579,9 @@ Conv convention(const Liveness& live, const LamMap<Conv>& convs, const DefMap<si
 
 } // namespace
 
-Lam* color_fun(Liveness live,
-               LamMap<Conv>& convs,
-               Lam* known,
-               bool own_results,
-               std::ostream* in_dot,
-               std::ostream* dot) {
+Lam* color_fun(Liveness live, LamMap<Conv>& convs, Lam* known, bool own_results, std::ostream* dot) {
     const auto& t = live.target();
-    if (auto pruned = prune(live); pruned != live.fun()) live = Liveness(t, pruned);
-    if (in_dot) dot_fun(live, *in_dot);
-    auto regs = DefMap<size_t>();
+    auto regs     = DefMap<size_t>();
     for (auto cls : {Liveness::Gpr, Liveness::Vec, Liveness::Mask}) {
         if (!live.has(cls)) continue;
         auto colorer = Colorer(live, convs, known, own_results, cls);
@@ -609,16 +602,9 @@ Lam* RegAlloc::visit(Lam* fun) {
     auto is_known = known().contains(fun);
     auto live     = spill_fun(target(), fun, convs_, k_, is_known);
     if (auto constrained = constrain_fun(live); constrained != live.fun()) live = Liveness(target(), constrained);
-    return color_fun(std::move(live), convs_, is_known ? fun : nullptr, own_results().contains(fun),
-                     dot("color-in-dot", in_dot_), dot("color-dot", dot_));
-}
-
-std::ostream* RegAlloc::dot(std::string_view key, Out& out) {
-    if (auto d = arg_value(target_args(), key)) {
-        if (out.name().empty()) out.name() = std::string(*d);
-        return out.os();
-    }
-    return nullptr;
+    if (auto pruned = prune(live); pruned != live.fun()) live = Liveness(target(), pruned);
+    if (auto os = in_dot_.os()) dot_fun(live, *os);
+    return color_fun(std::move(live), convs_, is_known ? fun : nullptr, own_results().contains(fun), dot_.os());
 }
 
 } // namespace mim::plug::mach

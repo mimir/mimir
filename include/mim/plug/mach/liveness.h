@@ -87,7 +87,7 @@ public:
         auto res  = DefVec();
         auto done = DefSet();
         for (size_t j = 0; j != c.ops.size(); ++j)
-            if (!std::ranges::contains(copies, j, [](auto copy) { return copy.first; })) values(c.ops[j], res, done);
+            if (!std::ranges::contains(copies | std::views::keys, j)) values(c.ops[j], res, done);
         return res;
     }
     /// Where the value @p value is read, in the order of blocks() and their chains.

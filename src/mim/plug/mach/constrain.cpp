@@ -27,24 +27,24 @@ Splits splits(const Liveness& live, const Liveness::Block& block) {
         phis.emplace(a, x);
 
     // What lives on has to avoid at least as many registers as what dies here, so Colorer decides it first.
-    auto all = [&](const fe::Bitset& classes, const DefSet& after, Defs defs, Defs uses) {
-        auto res = live.sorted(after);
-        std::erase_if(res, [&](const Def* v) { return std::ranges::contains(defs, v); });
+    auto passed = [&](const fe::Bitset& classes, const DefSet& after, Defs defs, Defs uses) {
+        auto vals = live.sorted(after);
         for (auto v : uses)
-            if (!after.contains(v)) res.emplace_back(v);
-        std::erase_if(res, [&](const Def* v) { return !classes.test(target.cls(v)); });
-        return res;
+            if (!after.contains(v)) vals.emplace_back(v);
+        std::erase_if(vals,
+                      [&](const Def* v) { return !classes.test(target.cls(v)) || std::ranges::contains(defs, v); });
+        return vals;
     };
 
     if (auto k = block.cfg->cont) {
         auto classes = fe::Bitset();
         for (auto v : live[k].live_in)
-            if (auto cls = target.cls(v); cls != Target::Flags && cls != Target::Stack) classes.set(cls);
-        res.back().live = all(classes, live[k].live_in, {}, block.term_uses);
+            if (auto cls = target.cls(v); Target::is_colored(cls)) classes.set(cls);
+        res.back().live = passed(classes, live[k].live_in, {}, block.term_uses);
     }
 
-    auto every = [](const Def*) { return true; };
-    block.backwards(every, [&](size_t i, const DefSet& after) {
+    auto all = [](const Def*) { return true; };
+    block.backwards(all, [&](size_t i, const DefSet& after) {
         auto insn = block.insns[i];
         auto c    = target.constraint(insn);
         auto phi  = c.tied && c.results.empty() ? fe::lookup(phis, Target::result(insn, 0)) : nullptr;
@@ -58,7 +58,7 @@ Splits splits(const Liveness& live, const Liveness::Block& block) {
         for (auto [j, _] : c.fixed)
             classes.set(target.cls(c.ops[j]));
         if (!c.results.empty() || !c.clobbers.empty()) classes.set(Target::Gpr);
-        res[i].live = all(classes, after, block.defs[i], live.kept(c, res[i].pre));
+        if (classes.any()) res[i].live = passed(classes, after, block.defs[i], live.kept(c, res[i].pre));
     });
     return res;
 }
@@ -91,7 +91,7 @@ Lam* constrain_fun(const Liveness& live) {
         auto split = [&](Defs vals, Defs args) {
             auto ops = DefVec{subst.mem()};
             // A parameter of type `mach.Env` would make the segment a landing block.
-            auto env = [](const Def* v) { return Axm::isa<Env>(v->type()) != nullptr; };
+            auto env = [](const Def* v) { return Target::is_env(v->type()); };
             for (auto v : vals)
                 ops.emplace_back(env(v) ? w.call<view>(w.type_i64(), subst.rewrite(v)) : subst.rewrite(v));
             ops.insert(ops.end(), args.begin(), args.end());

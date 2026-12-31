@@ -405,7 +405,7 @@ void Emitter::tail(const CFG::Block* b) {
 
 void Emitter::land(const CFG::Block* b) {
     auto locs = arg_locs(target_, b->lam->var(), nullptr);
-    auto env  = std::ranges::find_if(locs, [](const auto& x) { return Axm::isa<Env>(x.first->type()) != nullptr; });
+    auto env  = std::ranges::find_if(locs, [](const auto& x) { return Target::is_env(x.first->type()); });
     restore_sp(*env->second.reg, {FrameLoc::Slot, env_ + fe::assert_lookup(lands_, b->lam)});
     parallel(receive(locs), b);
 }

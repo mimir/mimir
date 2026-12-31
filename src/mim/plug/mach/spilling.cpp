@@ -339,7 +339,8 @@ void Spiller::walk(size_t b) {
             clobbers = 0;
         // The registers that the copies() take besides those of the operands; one takes over that of a dying operand.
         auto extra = [&](auto live) {
-            auto cp    = copies(c, live);
+            auto cp = copies(c, live);
+            if (cp.empty()) return size_t(0);
             auto kept  = live_.kept(c, cp);
             auto freed = DefSet();
             for (auto [j, _] : cp)
@@ -347,8 +348,10 @@ void Spiller::walk(size_t b) {
             return cp.size() - freed.size();
         };
         // If the copies of live operands do not fit, these operands leave their registers at the instruction instead.
-        auto evict = us.size() + clobbers + extra(live) > k_;
-        use(us, i, clobbers + (evict ? extra([](const Def*) { return false; }) : extra(live)), insn);
+        auto more  = extra(live);
+        auto evict = us.size() + clobbers + more > k_;
+        if (evict) more = extra([](const Def*) { return false; });
+        use(us, i, clobbers + more, insn);
         if (evict)
             for (auto [j, _] : copies(c, live))
                 if (live(c.ops[j])) w.erase(c.ops[j]);
@@ -489,8 +492,8 @@ DefVec Spiller::args(size_t b, const Def2Def& slots) {
     };
     for (auto [x, a] : passes_[b]) {
         if (mphi_.contains(x)) {
-            auto s = fe::lookup(slots, x);
-            res.emplace_back(s ? s : slot(a));
+            auto spilled = fe::lookup(slots, x);
+            res.emplace_back(spilled ? spilled : slot(a));
             continue;
         }
         // A parameter neither in a register nor in memory is dead and may receive anything.

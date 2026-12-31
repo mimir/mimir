@@ -225,7 +225,7 @@ Lam* Close::visit(Lam* fun) {
         std::erase_if(sig, [&](const Def* d) { return !t.is_mem(d) && !live.is_read(d); });
         auto extra = live.sorted(b.live_in);
         for (auto v : extra)
-            if (auto c = t.cls(v); c == Target::Flags || c == Target::Stack)
+            if (auto c = t.cls(v); !Target::is_colored(c))
                 lam->blame("{} backend: `{}` of class {} would become a parameter of `{}`", t.name(), v, size_t(c), lam)
                     .bail();
 
@@ -254,7 +254,7 @@ Lam* Close::visit(Lam* fun) {
             auto& r = records.emplace(k, Record{word++, insn->proj(2, 1), {}}).first->second;
             for (auto v : live.sorted(live[live.cfg().block(k)].live_in)) {
                 if (v == r.self) continue;
-                if (auto c = t.cls(v); c == Target::Flags || c == Target::Stack)
+                if (auto c = t.cls(v); !Target::is_colored(c))
                     k->blame("{} backend: `{}` cannot keep `{}` of class {}", t.name(), k, v, size_t(c)).bail();
                 auto n = num_slots(v->type());
                 if (std::has_single_bit(n)) word = fe::pad(word, n);
