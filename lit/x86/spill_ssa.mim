@@ -1,5 +1,5 @@
-// RUN: %mim %s -X x86:k=3 -X x86:live=%t.live -o - | %FileCheck %s
-// RUN: %FileCheck %s --check-prefix=LIVE < %t.live
+// RUN: %mim %s -X x86:k=3 -o %t.mim | %FileCheck %s --check-prefix=LIVE
+// RUN: %FileCheck %s < %t.mim
 
 plugin compile;
 plugin mem;

@@ -511,6 +511,107 @@ TEST_CASE("rm merges implied neighbour") {
     CHECK(solution.cost == pbqp::solve_exhaustive(graph)->cost);
 }
 
+TEST_CASE("rm keeps a chain of copies together") {
+    // Copies link three triangles, and only the last node has a preference, which RN cannot see from the first one.
+    pbqp::Graph graph;
+    for (int i = 0; i < 9; ++i)
+        graph.add({0, 0, 0});
+    graph.node_costs(6)[0] = graph.node_costs(6)[1] = 5;
+    const auto inf                                  = pbqp::Cost::inf();
+    const pbqp::Matrix interference(3, 3, {inf, 0, 0, 0, inf, 0, 0, 0, inf});
+    const pbqp::Matrix affinity(3, 3, {0, 9, 9, 9, 0, 9, 9, 9, 0});
+    for (pbqp::NodeId n = 0; n < 9; n += 3) {
+        graph.link(n, n + 1, interference);
+        graph.link(n, n + 2, interference);
+        graph.link(n + 1, n + 2, interference);
+    }
+    for (pbqp::NodeId n = 0; n < 6; ++n)
+        graph.link(n, n + 3, affinity);
+
+    const std::array<size_t, 9> priority = {8, 7, 6, 5, 4, 3, 2, 1, 0};
+    CHECK(pbqp::solve(graph, priority).cost == 0);
+}
+
+TEST_CASE("rm does not decide a node early") {
+    // Merging node 4 into 3 cancels the costs of 5, so 3 has few edges until it takes over the others of 4.
+    // Deciding it at that point would take an option from 2 that only the priorities reserve for it.
+    const std::array<size_t, 10> num_options = {2, 2, 3, 4, 2, 2, 3, 3, 3, 3};
+    pbqp::Graph graph;
+    for (const auto num : num_options)
+        graph.add(pbqp::Costs(num, 0));
+    const auto link = [&](pbqp::NodeId m, pbqp::NodeId n, pbqp::Cost cost, auto pays) {
+        graph.link(m, n, pbqp::Matrix(num_options[m], num_options[n], [&](size_t x, size_t y) {
+                       return pays(x, y) ? cost : pbqp::Cost(0);
+                   }));
+    };
+    const auto same = [](size_t x, size_t y) { return x == y; };
+    link(0, 1, pbqp::Cost::inf(), [](size_t x, size_t y) { return x == 0 && y == 1; });
+    link(0, 2, pbqp::Cost::inf(), [](size_t x, size_t y) { return x == 0 && y == 1; });
+    link(1, 2, pbqp::Cost::inf(), [](size_t x, size_t y) { return x == 0 && y == 0; });
+    link(2, 3, pbqp::Cost::inf(), [](size_t x, size_t y) { return x == 2 && y == 0; });
+    link(3, 4, pbqp::Cost::inf(), [](size_t x, size_t y) { return x / 2 != y; });
+    link(3, 5, 3, [](size_t x, size_t y) { return x / 2 == y; });
+    link(4, 5, 3, [](size_t x, size_t y) { return x != y; });
+    for (const pbqp::NodeId n : {0, 1, 2, 4})
+        link(n, 6, 1, same);
+    link(4, 7, 1, same);
+    link(4, 8, 1, same);
+    link(5, 9, 1, same);
+    for (pbqp::NodeId m = 6; m < 10; ++m)
+        for (pbqp::NodeId n = m + 1; n < 10; ++n)
+            link(m, n, 1, same);
+
+    const std::array<size_t, 10> priority = {9, 8, 7, 6, 5, 4, 3, 2, 1, 0};
+    CHECK(pbqp::solve(graph, priority).feasible());
+}
+
+// Whatever its neighbours with a smaller id choose, each node has an option left.
+void random_ordered_instance(pbqp::Graph& graph, std::mt19937_64& random, size_t num_nodes) {
+    std::uniform_int_distribution<int> cost{1, 10};
+    std::uniform_int_distribution<int> percent{0, 99};
+    std::uniform_int_distribution<size_t> num_options{2, 6};
+
+    for (size_t i = 0; i < num_nodes; ++i) {
+        pbqp::Costs values(num_options(random), 0);
+        for (auto& value : values)
+            if (percent(random) < 25) value = cost(random);
+        graph.add(values);
+    }
+    for (pbqp::NodeId n = 1; n < num_nodes; ++n) {
+        const size_t cols = graph.num_options(n);
+        size_t spare      = cols - 1;
+        for (pbqp::NodeId m = 0; m < n; ++m) {
+            const auto shift      = num_options(random);
+            const auto forbidden  = percent(random) < 40 ? std::uniform_int_distribution<size_t>{0, spare}(random) : 0;
+            const pbqp::Cost copy = percent(random) < 40 ? cost(random) : 0;
+            if (forbidden == 0 && copy == 0) continue;
+            graph.link(
+                m, n, pbqp::Matrix(graph.num_options(m), cols, [&](size_t x, size_t y) {
+                    const size_t distance = (x + y + shift) % cols;
+                    return distance < forbidden ? pbqp::Cost::inf() : distance == cols - 1 ? pbqp::Cost(0) : copy;
+                }));
+            spare -= forbidden;
+        }
+    }
+}
+
+TEST_CASE("priorities that reserve an option for each node always lead to a solution") {
+    std::mt19937_64 random{71};
+    for (int trial = 0; trial < 2000; ++trial) {
+        const size_t num_nodes = 4 + static_cast<size_t>(trial % 20);
+        pbqp::Graph graph;
+        random_ordered_instance(graph, random, num_nodes);
+        fe::Vector<size_t, 8> priority(num_nodes);
+        for (size_t n = 0; n < num_nodes; ++n)
+            priority[n] = num_nodes - n;
+
+        const pbqp::Solution solution = pbqp::solve(graph, priority);
+        CHECK(solution.feasible());
+        CHECK(solution.cost == pbqp::evaluate(graph, solution.choices));
+        if (num_nodes < 7) CHECK(solution.cost >= pbqp::solve_exhaustive(graph)->cost);
+    }
+}
+
 TEST_CASE("evaluate prices an assignment") {
     pbqp::Graph graph;
     static_cast<void>(graph.add({1, 2}));

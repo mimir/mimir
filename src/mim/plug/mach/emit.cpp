@@ -587,9 +587,11 @@ void Emitter::run() {
         auto b = order[i];
         next_  = i + 1 != order.size() ? order[i + 1] : nullptr;
         if (i != 0) {
+            auto prev = order[i - 1];
             // A loop's hot code would otherwise straddle fetch blocks wherever the function happens to land.
-            if (b->loop_depth() > order[i - 1]->loop_depth()) line(".p2align 4");
-            label_here(label(b->lam));
+            if (b->loop_depth() > prev->loop_depth()) line(".p2align 4");
+            // Nothing else refers to a block that only continues the previous one.
+            if (prev->target != b || b->preds.size() != 1) label_here(label(b->lam));
         }
         if (b->landing) land(b);
         block(b);

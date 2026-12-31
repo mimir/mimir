@@ -17,7 +17,6 @@ static void reg_phases(Flags2Phases& phases) {
 // clang-format off
 static constexpr PluginArg known_args[] = {
     {"o=<file>, output=<file>", "Writes the assembly to `<file>` instead of the default `<world>.s`/`a.s`; `<file>` may be `-` for stdout."},
-    {"live=<file>", "Writes the output of `mach.live` to `<file>` instead of stdout."},
     {"k=<n>", "Lets `mach.spilling` keep at most `<n>` values of each register class in registers instead of as many as the class has allocatable ones, e.g. 26 general-purpose ones."},
     {"arch=<uarch>", "Lets isel minimize the costs of `<uarch>`: `generic` (default), `cortex-a72`, `neoverse-n1`, `neoverse-n2`, `neoverse-v2`, `apple-m1`, or `native` for the closest to the host."},
     {"isel-in-dot=<file>", "Writes the program that `arm.isel` gets in Graphviz DOT format to `<file>`, with the names that `isel-dot` uses; `<file>` may be `-` for stdout."},

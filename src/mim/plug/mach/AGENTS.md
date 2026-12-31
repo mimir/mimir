@@ -180,12 +180,13 @@
 - After `mach.close`, every join is closed over its values, and every other block has a single predecessor and is nested in it, so liveness is one sweep over each tree of nested blocks; don't build analyses that propagate values across jumps.
   `mach.close` is the one place that computes liveness to a fixed point; a later phase that adds blocks must keep them closed or give them a single predecessor.
   It also splits a join's tuple parameters into values and lets a return continuation forward its live-ins to a closed block, so a value's life, and with it the restriction to callee-saved registers, ends at the call.
+  A closed block has no parameter that nothing reads, so a call may yield more results than there are registers if its continuation ignores them (`lit/mach/emit_unread_results.mim`).
 - The backend compiles function by function, where a function is a closed `Cn` with a body; a block that can still return refers to the return continuation and stays nested in its function, so only a block that never returns may be closed.
   A closed `Lam` that a branch names as target or a call as return continuation (`for_each_cont`), or a landing block, is a block of the function that jumps or takes its address; any other is a function of its own, like a `[[noreturn]]` function in C.
   The role decides, not the `Lam`, so it must be the only use: `compile.eta_conv` wraps a target that is external, the function itself, or used elsewhere, and `mach.schedule` a bodyless one, by a block per edge that jumps to it (`Schedule::rewrite_cont`, `lit/mach/emit_closed_cont.mim`).
   A later phase must not add another use of such a block, and must not take "closed" for "function" or "mentions no block": ask `Funs`, and `Def::is_ground` before leaving a term alone.
   The target of a plain jump has no such role, so if a split or `prune` leaves nothing free in one, `BlockRewriter::nest` has its filter mention the block that jumps to it (`lit/x86/constrain_closed.mim`).
-  Likewise, only a landing block takes a `mach.Env`, so a full split passes one as an `I64`.
+  Likewise, only a landing block takes a `mach.Env`, so a split passes one as an `I64`.
   `Funs` takes one `Nest(world, Nest::Place::Early)`, whose root has exactly the closed mutables as children, and lists the functions in reverse `reverse_topo()` order, so callees come first; `AsmEmit` emits them in that order too, so a caller finds the `Conv` of a known callee (`AsmEmit::convs`).
   A function's sibling SCC in that Nest also decides `known()`, since recursion through another closed function also disqualifies a function; a `UseMap` finds the Lams that occur other than as a callee (`UseMap::is_known`).
   `FunPhase` is an `RWPhase`: `visit` returns a new version of the function, built in the old World, and the rewrite replaces every reference to the function by it, so calls and recursion need no bookkeeping; `FunWalk` (`Live`, `AsmEmit`) only reads.

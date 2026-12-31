@@ -56,7 +56,6 @@ Since both backends register the same target-independent machinery, loading `x86
 | `-X x86:vec=<bits>`                  | The widest vectors to use: 128, 256, or 512 bits; by default the widest that the µarch has, 512 on `sapphirerapids`, `znver4`, and `znver5` and 256 otherwise.                                                |
 | `-X x86:arch=<µarch>`                | The µarch whose `llvm-mca` costs isel minimizes: `x86-64-v3` (default), `skylake`, `alderlake`, `sapphirerapids`, `znver4`, `znver5`, or `native`, which picks the closest of these to the host by `cpuid`.   |
 | `-X arm:arch=<µarch>`                | Likewise on AArch64: `generic` (default), `cortex-a72`, `neoverse-n1`, `neoverse-n2`, `neoverse-v2`, `apple-m1`, or `native`, which picks Apple's cores or the closest by the part number in `/proc/cpuinfo`. |
-| `-X <backend>:live=<file>`           | Where `mach.live` prints its liveness tables.                                                                                                                                                                 |
 | `-X <backend>:color-dot=<file>`      | The register-assignment PBQP of each function as Graphviz DOT; see @ref backend_testing.                                                                                                                      |
 | `-X <backend>:isel-dot=<file>`       | The instruction-selection PBQP as Graphviz DOT; see @ref backend_testing.                                                                                                                                     |
 | `-X <backend>:isel-in-dot=<file>`    | The program that instruction selection gets as Graphviz DOT.                                                                                                                                                  |
@@ -97,7 +96,7 @@ The entry parameter `a` arrives in `rdi` but lives in `rax`, so the emitter copi
 | `src/mim/plug/x86_isel/`, `src/mim/plug/arm_isel/`                                                | The instruction-selection rules and the [machine facts](#backend_facts) in Mim, and the phase `<backend>_isel.gen`, which compiles the rules to C++ code and tables (`build/include/mim/plug/<backend>/isel_rules.h`) and writes the facts as tables (`insn_table.h`).                                                                                                                                                                                                                                                                                                                                                           |
 | `src/mim/plug/mach_isel/`, `include/mim/plug/mach_isel/`                                          | What the rules of both backends share: guards, operand markers, rule types, and rule families in Mim, and the generator `mach_isel::Gen` behind `<backend>_isel.gen`.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `include/mim/plug/x86_isel/catalog.h`, `include/mim/plug/arm_isel/catalog.h`, `scripts/td2cpp.py` | The [LLVM catalogs](#backend_catalog) of x86 and AArch64 opcodes with their costs per µarch, and the script that generates them.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `src/pbqp/`                                                                                       | The PBQP solver with the RN heuristic and a `rn_priority` hook.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `src/pbqp/`                                                                                       | The PBQP solver with the RM and RN heuristics and a `rn_priority` hook.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 A backend plugin is thin: it registers its `Target` via `Plugin::target` and supplies its instructions, its rules, and the textual form of its instructions; the rest is shared.
 Plugins never link each other, so what a backend derives from or instantiates is header-only, as with `ll::Emitter`: `mach::Emitter` reaches its control flow and `mach::hook_isel` the selector in `libmim_mach` via `GET_FUN_PTR`.
@@ -452,6 +451,7 @@ e.g. `let (m, x) = mach.sched x86.add m (a, b)`.
 - A _join_, a block that several jumps reach or a loop header, takes every value it uses but does not define as a parameter, and every jump to it passes them.
 - Every other block (a branch target, a return continuation, a split-off segment) has a single predecessor and stays nested in it, so its live-in values come from the end of that one block.
 - A return continuation with live-ins forwards its parameters and live-ins to a closed block, so a value's life, and with it the restriction to registers that survive the call, ends at the call.
+- A closed block takes no parameter that nothing reads, so a value that is ignored needs no register.
 - A join's tuple parameters are split into values, and its parameters are sorted by register class, the `mem.M` first.
 
 `mach.close` is the one place that computes liveness to a fixed point; afterwards, liveness is one backward sweep over each tree of nested blocks.
@@ -534,8 +534,8 @@ The second step (or `mach.constrain` alone) isolates fixed registers and two-add
 So a precolored live range ends at once and the interference graph stays chordal.
 There is no copy instruction: a live-range split is a jump, and a jump is a parallel copy.
 
-A value that merely lives across such an instruction keeps its register, which may leave a value without any: one defined where only `rax` and `rdx` are free cannot live across a `div`.
-In this case, `mach.regalloc` starts over with a full split: a jump right before each instruction that restricts the registers of a class, and before each call that values live across, passes all live values of that class, so each of them may change its register there.
+Chordality alone does not guarantee a register, however: a value defined where only `rax` and `rdx` are free could not live across a `div`.
+So the jump right before an instruction that restricts the registers of a class, and one before each call that values live across, passes all live values of that class, and each of them may change its register there.
 
 ### Coloring
 
@@ -543,11 +543,13 @@ The last step builds one PBQP per function and register class, following Buchwal
 
 - Each value is a node with one option per register; reserved registers (`rsp` and `k0`; `x16`–`x18`, `x29`, `x30`, and `d31`) cost ∞, callee-saved ones a little.
 - Interfering values get ∞ on the diagonal, a two-address result and its tied operand ∞ off it.
+- A parameter that continues the argument of its first predecessor in the same callee-saved register gets the cost of that register back, so a live range pays it once, however often it is split.
 - Fixed operands and results are precolored, clobbers and values live across a call cost ∞ on the affected registers.
 - Copies are preferences: a jump argument and its parameter, an entry parameter and its ABI argument register (a known function has none), a call argument and its callee's parameter register, a returned value and the result register.
 - A register that makes an instruction longer (`Target::extra_size`) costs one per byte, but at most 7 per value, less than a callee-saved register or a copy: on x86 `r8`–`r15` where nothing else needs a REX prefix, and any register but `rax` for an operation on a 32-bit immediate.
-- The RN heuristic eliminates nodes in definition order of a dominator-first block order, a perfect elimination order of the chordal graph, so it never fails for unconstrained values.
-  After a full split, it never fails at all: every restriction starts where a value is defined, and RN decides the most restricted of the values defined there first.
+- The solver first merges the two ends of a copy (RM), the most expensive ones first, unless that would leave some value without a register or prevent better copies; so most splits cost nothing.
+- The RN heuristic then eliminates nodes in definition order of a dominator-first block order, the reverse of a perfect elimination order of the chordal graph.
+  It never fails, as every restriction starts where a value is defined, and RN decides the most restricted of the values defined there first.
 
 The result lives in the graph: every use of a value `v` in register `r` becomes `mach.in r v`.
 All uses of one value share one hash-consed `mach.in`, since each value is a distinct Def.

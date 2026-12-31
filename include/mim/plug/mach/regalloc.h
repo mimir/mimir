@@ -9,7 +9,7 @@
 
 namespace mim::plug::mach {
 
-/// Prints the Liveness of every function to `-X <backend>:live=<file>` or stdout; a debugging and testing aid.
+/// Prints the Liveness of every function to stdout; a debugging and testing aid.
 class Live : public FunWalk {
 public:
     using FunWalk::FunWalk;
@@ -32,23 +32,23 @@ private:
 Liveness spill_fun(const Target&, Lam* fun, const LamMap<Conv>& convs, std::optional<size_t> k, bool known = false);
 
 /// Copies fixed and live tied operands by a jump right before their instruction, keeping the graph chordal (Hack).
+/// Whatever restricts the registers of a class, like a call that values live across, gets a jump that passes all live
+/// values of that class.
+/// So they can change their registers there, and color_fun() always finds an assignment.
 /// Likewise, the live fixed results of an instruction go to a fresh continuation right after it.
-/// With @p full, all live values of a class can change their registers right before whatever restricts these registers.
-/// So the jump there passes them, too, and each call that values live across gets such a jump.
 /// Returns the new version of the function of @p live, or the function itself if nothing changed.
-Lam* constrain_fun(const Liveness& live, bool full = false);
+Lam* constrain_fun(const Liveness& live);
 
 /// Assigns a register to every value by one PBQP per function and register class (Buchwald, Zwinkau, Bersch, CC 2011).
 /// The result is in the graph: every use of a value `v` in register `r` becomes Target::in.
-/// Expects the output of spill_fun() as @p spilled.
-/// Splits it by constrain_fun() and, if a value then finds no register, once more in full, which always succeeds.
+/// Expects the output of spill_fun() and constrain_fun(), so the interference graph is chordal.
 /// Removes chain instructions whose results are all dead, so its instruction implies the register of any unused result.
 /// A checker verifies the assignment on a fresh Liveness.
 /// A known() function passes itself as @p known, which gets a Conv in @p convs for its callers, colored after it.
 /// With @p own_results, its results go where their values are (Conv::results), not in the result registers.
 /// Writes the function to color by dot_fun() to @p in_dot and the PBQPs to @p dot, if given.
-/// Returns the new version of the function of @p spilled.
-Lam* color_fun(const Liveness& spilled,
+/// Returns the new version of the function of @p live.
+Lam* color_fun(Liveness live,
                LamMap<Conv>& convs,
                Lam* known,
                bool own_results,
@@ -80,7 +80,7 @@ private:
     Lam* visit(Lam*) final;
 };
 
-/// spill_fun() and color_fun() for one function after the other, bottom-up.
+/// spill_fun(), constrain_fun(), and color_fun() for one function after the other, bottom-up.
 /// So a caller's spiller already knows the clobber set of a known() callee.
 class RegAlloc : public FunPhase {
 public:

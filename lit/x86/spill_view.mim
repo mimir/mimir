@@ -1,4 +1,4 @@
-// RUN: %mim %s -X x86:k=4 -X x86:live=- -o %t.mim | %FileCheck %s --check-prefix=LIVE
+// RUN: %mim %s -X x86:k=4 -o %t.mim | %FileCheck %s --check-prefix=LIVE
 // RUN: %FileCheck %s < %t.mim
 
 plugin compile;

@@ -42,11 +42,11 @@ extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.
     return (m, (1I32, 0I32)#(all % 251I64 == 198I64));
 
 // x86-LABEL: quad_{{[0-9]+}}:
-// x86-NEXT:  leaq (%rax,%rcx), %rdx
+// x86-NEXT:  leaq (%rax,%[[B:r[a-z]+]]), %r{{[a-z]+}}
 // x86-NEXT:  movq %rax, %rsi
-// x86:       subq %rcx, %rsi
-// x86-NEXT:  imulq %rcx, %rax
-// x86-NEXT:  imulq $3, %rcx, %rcx
+// x86-NEXT:  subq %[[B]], %rsi
+// x86-NEXT:  imulq %[[B]], %rax
+// x86-NEXT:  imulq $3, %[[B]], %[[B]]
 // x86-NEXT:  ret
 
 // arm-LABEL: quad_{{[0-9]+}}:

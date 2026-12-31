@@ -36,12 +36,17 @@ struct Solution {
 
 /// Heuristic PBQP solver.
 ///
-/// Reduces degree 0, 1 (RI) and 2 (RII) nodes exactly and higher-degree nodes with the RN heuristic.
+/// Reduces degree 0, 1 (RI) and 2 (RII) nodes exactly.
+/// Among nodes of a higher degree, RM first merges neighbours that lose most unless they choose matching options, such
+/// as the same register for both ends of a copy; then RN decides a node by its locally best option.
 /// Normalization keeps intermediate costs relative, so they saturate only where option costs differ by Cost::inf.
-/// Short of that, the result is optimal whenever no RN step is needed, e.g. on trees.
+/// Short of that, the result is optimal whenever RI and RII suffice, e.g. on trees.
+///
 /// RN decides the node with the highest `rn_priority[n]` first; ties go to the highest degree, then the widest cost
-/// spread. SSA-based register allocation passes PEO positions, so coloring cannot fail (Buchwald et al. 2011). Requires
-/// `rn_priority` to be empty or to cover every node id.
+/// spread.
+/// The result is feasible if no choice of its neighbours of a higher priority leaves a node without an option.
+/// So coloring cannot fail if SSA-based register allocation passes distinct PEO positions (Buchwald et al. 2011).
+/// Requires `rn_priority` to be empty or to cover every node id.
 [[nodiscard]] Solution solve(const Graph& graph, fe::View<size_t> rn_priority = {});
 
 /// Brute-force optimum, useful to cross-check small instances.

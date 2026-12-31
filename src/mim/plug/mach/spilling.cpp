@@ -599,7 +599,7 @@ Lam* load_params(const Liveness& live, fe::View<Load> loads, const Def* (*load)(
 /// Replaces the last parameters of @p cls that may arrive on the stack by `mach.arg`s until at most @p k remain.
 Lam* load_args(const Liveness& live, Liveness::Class cls, size_t k, bool known) {
     auto fun    = live.fun();
-    auto member = [&](const Def* x) { return is_value(x, cls, live.target()); };
+    auto member = [&](const Def* x) { return is_value(x, cls, live.target()) && live.is_read(x); };
     auto rest   = size_t(std::ranges::count_if(live.blocks().front().params, member));
     if (rest <= k) return fun;
 
@@ -622,11 +622,13 @@ bool is_put(const Def* def) {
 
 /// Stores the arguments that a call passes on the stack by `mach.put`s, and the results that a return passes there by
 /// `mach.put_res`s, right after their definitions, so the call passes `⊥` for each.
+/// It passes `⊥` for each argument that a known() callee ignores as well.
 /// Only the call, tail jump, or return at the end of a block reads the outgoing area or writes the incoming one, so a
 /// put may go anywhere in that block.
 Lam* store_args(const Liveness& live, const LamMap<Conv>& convs) {
     const auto& t = live.target();
-    auto all      = fe::Vector<fe::Vector<std::pair<size_t, size_t>>>(); // per block, argument and stack slot
+    // Per block, each argument that takes no register and its stack slot, if any.
+    auto all = fe::Vector<fe::Vector<std::pair<size_t, std::optional<size_t>>>>();
     for (const auto& block : live.cfg().blocks()) {
         auto& puts = all.emplace_back();
         auto arg   = block.term()->arg();
@@ -635,7 +637,8 @@ Lam* store_args(const Liveness& live, const LamMap<Conv>& convs) {
         auto res  = res_slots(t, block.term()->callee());
         for (size_t i = 0;
              auto [x, loc] : block.end == CFG::Return ? ret_locs(t, arg, nullptr) : arg_locs(t, arg, conv)) {
-            if (loc.stack && !is_put(x)) puts.emplace_back(i, res + *loc.stack);
+            if (!loc.reg && !t.is_mem(x) && !is_put(x))
+                puts.emplace_back(i, loc.stack ? std::optional(res + *loc.stack) : std::nullopt);
             ++i;
         }
     }
@@ -667,10 +670,11 @@ Lam* store_args(const Liveness& live, const LamMap<Conv>& convs) {
         auto store = [&](size_t pos, const Def* mem) {
             auto m = rw.rewrite(mem);
             for (auto [i, s] : puts) {
+                if (!s) continue;
                 auto x = term->arg(n, i);
                 auto p = fe::lookup(at, x);
                 if ((p ? *p : Liveness::npos) == pos)
-                    m = w.app(w.app(w.app(axm, x->type()), w.lit_nat(s)), {m, rw.rewrite(x)});
+                    m = w.app(w.app(w.app(axm, x->type()), w.lit_nat(*s)), {m, rw.rewrite(x)});
             }
             rw.map(mem, m);
         };

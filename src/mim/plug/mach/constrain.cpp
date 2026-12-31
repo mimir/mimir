@@ -13,14 +13,13 @@ namespace {
 /// The last one is that of the terminator.
 struct Split {
     const App* untied = nullptr;
-    DefVec live; ///< The other values that the jump before it passes along with the copies.
+    DefVec live; ///< All other values that the jump before it passes, as they may have to change their registers.
     fe::Vector<std::pair<size_t, std::optional<size_t>>> pre;
     fe::Vector<std::pair<size_t, size_t>> post;
 };
 using Splits = fe::Vector<Split>;
 
-/// With @p full, the jump before whatever restricts the registers of a class passes all live values of that class.
-Splits splits(const Liveness& live, const Liveness::Block& block, bool full) {
+Splits splits(const Liveness& live, const Liveness::Block& block) {
     const auto& target = live.target();
     auto res           = Splits(block.insns.size() + 1);
     auto phis          = Def2Def();
@@ -37,7 +36,7 @@ Splits splits(const Liveness& live, const Liveness::Block& block, bool full) {
         return res;
     };
 
-    if (auto k = block.cfg->cont; k && full) {
+    if (auto k = block.cfg->cont) {
         auto classes = fe::Bitset();
         for (auto v : live[k].live_in)
             if (auto cls = target.cls(v); cls != Target::Flags && cls != Target::Stack) classes.set(cls);
@@ -55,7 +54,6 @@ Splits splits(const Liveness& live, const Liveness::Block& block, bool full) {
         for (auto [j, reg] : c.results)
             if (after.contains(Target::result(insn, j))) res[i].post.emplace_back(j, reg);
 
-        if (!full) return;
         auto classes = fe::Bitset();
         for (auto [j, _] : c.fixed)
             classes.set(target.cls(c.ops[j]));
@@ -67,11 +65,11 @@ Splits splits(const Liveness& live, const Liveness::Block& block, bool full) {
 
 } // namespace
 
-Lam* constrain_fun(const Liveness& live, bool full) {
+Lam* constrain_fun(const Liveness& live) {
     const auto& t = live.target();
     auto all      = fe::Vector<Splits>();
     for (const auto& block : live.blocks())
-        all.emplace_back(splits(live, block, full));
+        all.emplace_back(splits(live, block));
     if (std::ranges::all_of(all | std::views::join, [](const auto& s) {
             return !s.untied && s.live.empty() && s.pre.empty() && s.post.empty();
         }))
