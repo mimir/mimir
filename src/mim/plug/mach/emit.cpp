@@ -362,7 +362,7 @@ void Emitter::call(const CFG::Block* b) {
         return ret(own_);
     }
     if (!k) {
-        for (size_t i = 0; i != out_res_; ++i)
+        for (size_t i = 0, n = res_slots(target_, b->term()->callee()); i != n; ++i)
             copy_word({FrameLoc::In, i}, {FrameLoc::Out, i});
         return epilogue();
     }
@@ -395,8 +395,7 @@ void Emitter::tail(const CFG::Block* b) {
     if (pop != 0) move_ret(pop);
     for (auto [_, loc] : locs)
         for (size_t j = 0; loc.stack && j != loc.words; ++j)
-            copy_word({FrameLoc::In, out_res_ + size_t(pop / 8) + *loc.stack + j},
-                      {FrameLoc::Out, out_res_ + *loc.stack + j});
+            copy_word({FrameLoc::In, size_t(pop / 8) + *loc.stack + j}, {FrameLoc::Out, *loc.stack + j});
     auto addr = pass(locs, nullptr, b->addr, true);
     to_callee(conv, arg);
     leave(pop);
@@ -415,7 +414,7 @@ void Emitter::insn(const App* app) {
     auto load  = [&](const Def* res, FrameLoc loc) { load_slot({def_reg(res), target_.cls(res)}, res->type(), loc); };
     auto store = [&](const Def* x, FrameLoc loc) { store_slot(source(x), x->type(), loc); };
     auto nat   = [](const Def* i) { return Lit::as<size_t>(i); };
-    auto in    = [&](const Def* i) { return FrameLoc{FrameLoc::In, num_res_ + *locs_[nat(i)].second.stack}; };
+    auto in    = [&](const Def* i) { return FrameLoc{FrameLoc::In, *locs_[nat(i)].second.stack}; };
     auto env   = [&](const Def* w) { return FrameLoc{FrameLoc::Slot, env_ + Lit::as<size_t>(w)}; };
 
     if (Axm::isa<sched>(app)) {
@@ -457,7 +456,6 @@ void Emitter::insn(const App* app) {
 
 void Emitter::block(const CFG::Block* cfg) {
     const auto& b = (*live_)[cfg];
-    out_res_      = cfg->end == CFG::Call ? res_slots(target_, cfg->term()->callee()) : 0;
 
     auto is_flags = [&](const Def* v) { return target_.cls(v) == Target::Flags; };
     auto reads    = [&](const auto& values) { return std::ranges::any_of(values, is_flags); };
@@ -530,9 +528,9 @@ void Emitter::run() {
     locs_ = arg_locs(target_, fun_->var(), conv(fun_));
     for (auto [x, loc] : locs_)
         if (auto r = fe::lookup(regs_, x); r && loc.stack)
-            stack_args_.emplace_back(Reg{*r, target_.cls(x)}, x->type(), num_res_ + *loc.stack);
+            stack_args_.emplace_back(Reg{*r, target_.cls(x)}, x->type(), *loc.stack);
 
-    auto num_in  = num_res_ + num_stack(locs_ | std::views::values);
+    auto num_in  = std::max(num_res_, num_stack(locs_ | std::views::values));
     own_         = pops(fun_, num_in);
     auto escaped = lands || std::ranges::any_of(areas_ | std::views::keys, [&](const Def* area) {
                        return escapes(live, area->proj(2, 1));
@@ -541,7 +539,7 @@ void Emitter::run() {
         if (b.end != CFG::Tail && b.end != CFG::Call) continue;
         auto conv = this->conv(b.callee);
         auto locs = arg_locs(target_, b.term()->arg(), conv);
-        auto num  = num_stack(locs | std::views::values) + res_slots(target_, b.term()->callee());
+        auto num  = std::max(num_stack(locs | std::views::values), res_slots(target_, b.term()->callee()));
         auto pops = this->pops(b.callee, num);
         auto pop  = s64(own_) - s64(pops);
         auto fits = pops != 0 || num <= (own_ != 0 ? 0 : num_in);

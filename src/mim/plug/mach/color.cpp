@@ -127,7 +127,8 @@ private:
         return name;
     }
     bool is_value(const Def* v) const { return mach::is_value(v, cls_, target_); }
-    void add(const Def* v);
+    bool survives(const Liveness::Block& block, const Def* x) const;
+    void add(const Def* v, bool survives);
     /// Charges @p v the cost @p c in each register that satisfies @p pred.
     void charge(const Def* v, pbqp::Cost c, auto&& pred) {
         if (auto id = fe::lookup(ids_, target_.strip(v)))
@@ -182,16 +183,25 @@ private:
     DefVec values_;
     fe::Vector<size_t> points_; ///< Where each value is defined; a block's parameters share one.
     size_t num_points_ = 0;
+    fe::Vector<bool> dies_; ///< Does not survives() the first instruction of its block.
     const pbqp::Matrix interfere_, tie_;
     std::array<ankerl::unordered_dense::map<Rep, pbqp::Matrix>, 2> moves_; ///< A copy of each cost.
     const pbqp::Costs base_;
     pbqp::Solution sol_;
 };
 
-void Colorer::add(const Def* v) {
+/// Does the parameter @p x live on after the first instruction of @p block, or its terminator if it has none?
+bool Colorer::survives(const Liveness::Block& block, const Def* x) const {
+    auto first = block.insns.empty() ? Liveness::npos : 0;
+    return block.live_out.contains(x)
+        || std::ranges::any_of(live_.readers(x), [first](auto read) { return read.insn != first; });
+}
+
+void Colorer::add(const Def* v, bool survives) {
     ids_[v] = graph_.add(base_);
     values_.emplace_back(v);
     points_.emplace_back(num_points_);
+    dies_.emplace_back(!survives);
 }
 
 /// Values are added in an order that respects dominance, which is the reverse of a PEO.
@@ -199,7 +209,7 @@ void Colorer::nodes() {
     for (const auto& block : live_.blocks()) {
         ++num_points_;
         for (auto x : block.params)
-            if (is_value(x) && live_.is_read(x)) add(x);
+            if (is_value(x) && live_.is_read(x)) add(x, survives(block, x));
         for (auto insn : block.insns) {
             ++num_points_;
             auto fixed = [&](const Def* d) {
@@ -207,7 +217,7 @@ void Colorer::nodes() {
                                            [&](auto r) { return Target::result(insn, r.first) == d; });
             };
             for (auto d : live_.defs(insn))
-                if (is_value(d) && (live_.is_read(d) || fixed(d))) add(d);
+                if (is_value(d) && (live_.is_read(d) || fixed(d))) add(d, true);
         }
     }
 }
@@ -282,10 +292,11 @@ void Colorer::copies() {
 
 void Colorer::solve() {
     // RN decides an earlier definition first, as the PEO demands, and the most constrained of a point first.
+    // What survives a restriction has to avoid at least as many registers as what dies there.
     auto order = fe::Vector<size_t>(values_.size(), [](size_t i) { return i; });
     auto fixed = fe::Vector<std::ptrdiff_t>(
         values_.size(), [&](size_t i) { return std::ranges::count(graph_.node_costs(i), pbqp::Cost::inf()); });
-    std::ranges::sort(order, {}, [&](size_t i) { return std::tuple(points_[i], -fixed[i], i); });
+    std::ranges::sort(order, {}, [&](size_t i) { return std::tuple(points_[i], -fixed[i], dies_[i], i); });
     auto priority = fe::Vector<size_t>(values_.size());
     for (size_t r = 0; r != order.size(); ++r)
         priority[order[r]] = order.size() - 1 - r;

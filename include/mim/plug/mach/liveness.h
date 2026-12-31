@@ -228,7 +228,7 @@ struct Conv {
 /// The values of @p arg, the Var of a function or the argument of a call or tail jump, without the return continuation,
 /// each with its ArgLoc under @p conv, or the ABI if it is `nullptr`.
 Locs arg_locs(const Target& target, const Def* arg, const Conv* conv);
-/// The stack slots that the ArgLoc%s @p locs take.
+/// The stack slots up to the last one that the ArgLoc%s @p locs take, or 0 if they take none.
 inline size_t num_stack(auto&& locs) {
     size_t n = 0;
     for (const auto& loc : locs)

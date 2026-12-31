@@ -215,7 +215,7 @@ fe::Vector<ArgLoc> param_locs(const Liveness& live, const DefMap<size_t>& regs) 
         else
             stack.set(i);
     }
-    for (size_t i = 0, s = 0; i != res.size(); ++i)
+    for (size_t i = 0, s = res_slots(target, fun); i != res.size(); ++i)
         if (stack.test(i)) push(res[i], fun->var(n, i)->type(), s);
     return res;
 }
@@ -272,10 +272,11 @@ Conv::Conv(const Liveness& live, const DefMap<size_t>& regs, bool own_results)
 Locs arg_locs(const Target& target, const Def* arg, const Conv* conv) {
     auto res   = Locs();
     auto regs  = std::array<size_t, Target::Num_Classes>{};
-    auto stack = size_t(0);
-    for (size_t i = 0, n = target.num_values(arg); i != n; ++i) {
-        auto a = arg->proj(n, i);
-        if (i + 1 == n && Pi::isa_basicblock(a->type())) break;
+    auto n     = target.num_values(arg);
+    auto ret   = n != 0 ? Pi::isa_basicblock(arg->proj(n, n - 1)->type()) : nullptr;
+    auto stack = ret ? num_stack(res_locs(target, ret->dom())) : 0;
+    for (size_t i = 0, e = ret ? n - 1 : n; i != e; ++i) {
+        auto a    = arg->proj(n, i);
         auto& loc = res.emplace_back(a, ArgLoc()).second;
         auto x    = Target::strip(a);
         if (target.is_mem(x)) continue;

@@ -418,7 +418,6 @@ private:
     size_t gap_        = 0;
     size_t own_        = 0; ///< The bytes of the `In` slots that this function pops.
     size_t num_res_    = 0;
-    size_t out_res_    = 0; ///< The stack slots of the results of the call that ends the current block.
     bool borrows_      = false;
     /// The registers of each class that the function uses, or that it may clobber anyway.
     std::array<fe::Bitset, Target::Num_Classes> clobberable_;
