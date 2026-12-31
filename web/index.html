@@ -85,14 +85,19 @@
         <div class="opts">
             <div class="subtabs" role="tablist">
                 <button role="tab" data-pane="ARCH-asm"   aria-selected="true"  title="The assembly.">Assembly</button>
+                <button role="tab" data-pane="ARCH-isel-in"  aria-selected="false" title="The program that instruction selection gets, with the same names as in Instructions.">Before isel</button>
                 <button role="tab" data-pane="ARCH-isel"  aria-selected="false" title="Instruction selection: the matches of each operation, with the chosen cover highlighted.">Instructions</button>
+                <button role="tab" data-pane="ARCH-color-in" aria-selected="false" title="A function right before register assignment: its blocks with their instructions in execution order, with the same names as in Registers.">Before regalloc</button>
                 <button role="tab" data-pane="ARCH-color" aria-selected="false" title="Register assignment: each value has the color of its register; lines are interferences, ties, and copies.">Registers</button>
             </div>
             <label title="Lets isel minimize the costs of this µarch; on x86, vectors are also split at its width.">µarch <select id="ARCH-arch"></select></label>
+            <label id="ARCH-color-in-pick" title="Registers are assigned per function." hidden>graph <select></select></label>
             <label id="ARCH-color-pick" title="Registers are assigned per function and register class." hidden>graph <select></select></label>
         </div>
         <div class="sub" id="pane-ARCH-asm"><pre></pre></div>
+        <div class="sub" id="pane-ARCH-isel-in" hidden><div class="graph" id="ARCH-isel-in" tabindex="0"></div></div>
         <div class="sub" id="pane-ARCH-isel" hidden><div class="graph" id="ARCH-isel" tabindex="0"></div></div>
+        <div class="sub" id="pane-ARCH-color-in" hidden><div class="graph" id="ARCH-color-in" tabindex="0"></div></div>
         <div class="sub" id="pane-ARCH-color" hidden><div class="graph" id="ARCH-color" tabindex="0"></div></div>
     </div>
 </template>

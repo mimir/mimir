@@ -1,0 +1,37 @@
+// REQUIRES: x86_64-linux
+// RUN: %mim -p opt %s -p x86 -X x86:o=%t.s
+// RUN: clang %t.s -o %t.exe
+// RUN: %t.exe
+// RUN: %t.exe 1
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.exe
+// RUN: %t.ll.exe
+// RUN: %t.ll.exe 1
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+extern con exit [mem.M 0, I32];
+
+/// Never returns, and only the operands are live at the `div`, so nothing is free in the block that follows its split.
+extern con quit (m: mem.M 0, x y: I32) =
+    let (m, q) = core.div.udiv m (x, y);
+    exit (m, q - 14I32);
+
+/// Returns on the other path only.
+extern fun quit_if (m: mem.M 0, x y: I32): [mem.M 0, I32] =
+    con stop (m: mem.M 0) =
+        let (m, r) = core.div.urem m (x, y);
+        exit (m, r - 2I32);
+    con back (m: mem.M 0) = return (m, x + y);
+    (back, stop)#(y == 7I32) m;
+
+extern con main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8», return: Cn [mem.M 0, I32]) =
+    con one (m: mem.M 0) =
+        ret (m, x) = quit_if $ (m, 94I32, argc + 5I32);
+        ret (m, x) = quit_if $ (m, x, argc + 6I32);
+        return (m, 1I32);
+    con two (m: mem.M 0) = quit (m, 100I32, argc + 5I32);
+    (one, two)#(argc == 2I32) m;

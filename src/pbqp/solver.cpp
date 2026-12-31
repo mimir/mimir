@@ -3,14 +3,16 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 
 #include <algorithm>
+#include <array>
 #include <queue>
 #include <ranges>
 #include <stack>
+#include <tuple>
 #include <utility>
 
+#include <ankerl/unordered_dense.h>
 #include <fe/arena.h>
 #include <fe/container.h>
 #include <fe/vector.h>
@@ -46,22 +48,28 @@ void fold_row(Cost* __restrict dst, const Cost* __restrict row, Cost cost, size_
 
 /// Reduces a normalized working copy of a Graph to nothing and then decides the nodes in reverse.
 ///
-/// Everything lives until the solver is done: each edge has a matrix of its own, and once a node is removed, nothing
-/// writes to it or its edges anymore, so choose() finds them as they were.
+/// An option that costs inf is forbidden but stays where it is, so an option has the same id everywhere.
+/// Everything lives until the solver is done: once a node is removed, nothing writes to it or its edges anymore, so
+/// choose() finds them as they were.
 class Solver {
 public:
-    Solver(const Graph& graph, fe::View<size_t> rn_priority)
-        : rn_priority_(rn_priority) {
+    Solver(const Graph& graph, fe::View<size_t> rn_priority) {
         assert((rn_priority.empty() || rn_priority.size() >= graph.num_nodes())
                && "solve: rn_priority does not cover every node");
         for (const auto n : graph.nodes()) {
             const auto costs = graph.node_costs(n);
-            nodes_.emplace_back().costs.assign(costs.begin(), costs.end());
+            Node& node       = nodes_.emplace_back();
+            node.costs.assign(costs.begin(), costs.end());
+            node.num_allowed = costs.size();
+            if (!rn_priority.empty()) node.priority = rn_priority[n];
         }
+        ankerl::unordered_dense::map<std::pair<const Cost*, size_t>, Traits> traits; // the graph shares equal matrices
         for (const auto e : graph.edges()) {
             const auto [src, dst]   = graph.edge(e);
             const MatrixView matrix = graph.edge_matrix(e);
-            link(src, dst, {arena_.copy(matrix).data(), matrix.rows(), matrix.cols()});
+            const auto [i, fresh]   = traits.try_emplace(std::pair(matrix.data(), matrix.rows()));
+            if (fresh) i->second = analyze(matrix);
+            link(src, dst, matrix).traits = i->second;
         }
         for (const auto e : graph.edges())
             normalize_edge(e, Cost::min());
@@ -70,17 +78,11 @@ public:
     }
 
     [[nodiscard]] Choices run() {
-        for (NodeId n = next(); n != Graph::npos; n = next()) {
-            bool merged = false;
-            if (!is_low(n))
-                while (merge_neighbour(n))
-                    merged = true;
-            if (!merged) reduce(n);
-        }
+        while (step()) {}
 
         Choices choices(nodes_.size(), 0);
-        for (const auto& [n, kept] : std::views::reverse(steps_))
-            choices[n] = kept.empty() ? choose(n, choices) : kept[choices[n]];
+        for (const auto n : std::views::reverse(removed_))
+            choices[n] = choose(n, choices);
         return choices;
     }
 
@@ -95,51 +97,140 @@ private:
         auto operator<=>(const Candidate&) const = default;
     };
 
+    /// Merging `m` into `n`, neighbours across `edge`, commits both to `partners`.
+    struct Match {
+        EdgeId edge = 0;
+        NodeId n    = 0;
+        NodeId m    = 0;
+        fe::Vector<OptionId> partners; ///< The only option of `m` that costs nothing along with one of `n`, or npos.
+        size_t num_partners = 0;       ///< How many options of `n` have a partner.
+        Cost regret         = 0;       ///< How much more both have to pay at least if they pick no partners.
+    };
+
+    /// RM takes the highest regret, then the lowest loss, then the least effect on the end that RN decides first.
+    struct Rank {
+        Cost regret     = 0;
+        Cost loss       = 0;
+        size_t num_lost = 0; ///< How many options that end loses; the other one gives up its place.
+        EdgeId edge     = 0;
+
+        auto operator<=>(const Rank& other) const {
+            return std::tie(regret, other.loss, other.num_lost, edge)
+               <=> std::tie(other.regret, loss, num_lost, other.edge);
+        }
+        bool operator==(const Rank&) const = default;
+    };
+
     struct Node {
         Costs costs;
         Edges edges;
-        Candidate queued; ///< Its valid entry in `high_`, never below its candidate().
+        size_t priority    = 0;
+        size_t num_allowed = 0; ///< As of the last propagate().
+        Candidate queued;       ///< Its valid entry in `high_`, never below its candidate().
         bool alive = true;
         bool low   = false;
         bool dirty = false;
     };
 
+    /// Properties of a matrix that its ends cannot change by losing options.
+    struct Traits {
+        bool hard                     = false; ///< It forbids pairs of options, and all others cost nothing.
+        bool symmetric                = false;
+        std::array<size_t, 2> forbids = {}; ///< An option of the other end forbids at most that many of `src`/`dst`.
+    };
+
     struct Edge {
         NodeId src = 0;
         NodeId dst = 0;
-        MatrixSpan matrix; ///< Row-major with the options of `src` as rows.
-    };
-
-    /// What happened to `node`: it was removed, or it lost all options but `kept`, which renumbers them.
-    struct Step {
-        NodeId node = 0;
-        fe::View<OptionId> kept;
+        MatrixView matrix;   ///< Row-major with the options of `src` as rows; the Graph's unless `own`.
+        MatrixSpan own = {}; ///< The same as `matrix`, but to write to.
+        Traits traits  = {};
+        Rank queued    = {}; ///< Its valid entry in `pairs_`.
+        bool alive     = true;
     };
 
     /// @name Working Copy
     ///@{
     [[nodiscard]] size_t degree(NodeId n) const { return nodes_[n].edges.size(); }
     [[nodiscard]] size_t num_options(NodeId n) const { return nodes_[n].costs.size(); }
+    [[nodiscard]] bool allows(NodeId n, OptionId x) const { return !nodes_[n].costs[x].is_inf(); }
     [[nodiscard]] NodeId other_end(EdgeId e, NodeId n) const {
         return edges_[e].src == n ? edges_[e].dst : edges_[e].src;
     }
 
-    /// The options of `n`, an end of `e`, are the rows.
-    [[nodiscard]] MatrixSpan matrix(EdgeId e, NodeId n) const {
-        return edges_[e].src == n ? edges_[e].matrix : edges_[e].matrix.transposed();
+    /// Whether RN decides `m` before `n`.
+    [[nodiscard]] bool before(NodeId m, NodeId n) const { return nodes_[m].priority > nodes_[n].priority; }
+    [[nodiscard]] std::pair<NodeId, NodeId> ordered_ends(EdgeId e) const {
+        const NodeId src = edges_[e].src, dst = edges_[e].dst;
+        return before(dst, src) ? std::pair(dst, src) : std::pair(src, dst);
     }
 
-    [[nodiscard]] MatrixSpan allocate_matrix(size_t rows, size_t cols, Cost fill) {
+    /// An option of its neighbour across `e` forbids at most that many of `n`.
+    [[nodiscard]] size_t forbidden(EdgeId e, NodeId n) const { return edges_[e].traits.forbids[edges_[e].src != n]; }
+
+    /// Entry `(r, c)` is `f(r, c)`.
+    template<class F>
+    [[nodiscard]] MatrixSpan make_matrix(size_t rows, size_t cols, F f) {
         const MatrixSpan matrix(arena_.allocate<Cost>(rows * cols), rows, cols);
-        std::ranges::fill(matrix, fill);
+        for (size_t r = 0; r < rows; ++r)
+            for (size_t c = 0; c < cols; ++c)
+                matrix[r, c] = f(r, c);
         return matrix;
     }
 
-    void link(NodeId m, NodeId n, MatrixSpan matrix) {
+    [[nodiscard]] MatrixSpan copy(MatrixView matrix) {
+        return make_matrix(matrix.rows(), matrix.cols(), [matrix](size_t r, size_t c) { return matrix[r, c]; });
+    }
+
+    /// The options of `n`, an end of `e`, are the rows.
+    [[nodiscard]] MatrixView matrix(EdgeId e, NodeId n) const {
+        const Edge& edge = edges_[e];
+        return edge.src == n || edge.traits.symmetric ? edge.matrix : edge.matrix.transposed();
+    }
+
+    /// Like matrix(), but row-major.
+    [[nodiscard]] MatrixView rows(EdgeId e, NodeId n) {
+        const MatrixView costs = matrix(e, n);
+        return costs.row_major() ? costs : copy(costs);
+    }
+
+    /// Like matrix(), but to write to; the Traits are unknown until normalize_edge().
+    [[nodiscard]] MatrixSpan own(EdgeId e, NodeId n) {
+        Edge& edge = edges_[e];
+        if (edge.own.data() == nullptr) edge.matrix = edge.own = copy(edge.matrix);
+        edge.traits = {};
+        return edge.src == n ? edge.own : edge.own.transposed();
+    }
+
+    [[nodiscard]] static Traits analyze(MatrixView matrix) {
+        Traits result{.hard = true, .symmetric = matrix.rows() == matrix.cols()};
+        fe::Vector<size_t> rows(matrix.rows(), 0), cols(matrix.cols(), 0);
+        for (OptionId x = 0; x < matrix.rows(); ++x) {
+            for (OptionId y = 0; y < matrix.cols(); ++y) {
+                const Cost cost = matrix[x, y];
+                result.hard &= cost == 0 || cost.is_inf();
+                result.symmetric = result.symmetric && cost == matrix[y, x];
+                if (cost.is_inf()) ++rows[x], ++cols[y];
+            }
+        }
+        result.forbids = {std::ranges::max(cols), std::ranges::max(rows)};
+        result.hard &= result.forbids[0] != 0;
+        return result;
+    }
+
+    Edge& link(NodeId m, NodeId n, MatrixView matrix) {
         assert(matrix.row_major() && matrix.rows() == num_options(m) && matrix.cols() == num_options(n));
-        edges_.emplace_back(Edge{.src = m, .dst = n, .matrix = matrix});
-        nodes_[m].edges.emplace_back(edges_.size() - 1);
-        nodes_[n].edges.emplace_back(edges_.size() - 1);
+        nodes_[m].edges.emplace_back(edges_.size());
+        nodes_[n].edges.emplace_back(edges_.size());
+        return edges_.emplace_back(Edge{.src = m, .dst = n, .matrix = matrix});
+    }
+
+    void unlink(EdgeId e) {
+        edges_[e].alive = false;
+        for (const auto n : {edges_[e].src, edges_[e].dst}) {
+            erase(nodes_[n].edges, e);
+            touch(n);
+        }
     }
 
     [[nodiscard]] EdgeId find_edge(NodeId m, NodeId n) const {
@@ -153,59 +244,20 @@ private:
     void add_edge_costs(NodeId m, NodeId n, MatrixSpan costs) {
         EdgeId e = find_edge(m, n);
         if (e == Graph::npos) {
-            e = edges_.size();
-            link(m, n, costs);
+            e                     = edges_.size();
+            link(m, n, costs).own = costs;
         } else {
-            const MatrixSpan sum = matrix(e, m);
+            const MatrixSpan sum = own(e, m);
             for (size_t r = 0; r < sum.rows(); ++r)
                 for (size_t c = 0; c < sum.cols(); ++c)
                     sum[r, c] = add_normalized(sum[r, c], costs[r, c]);
         }
         normalize_edge(e);
     }
-
-    /// Makes `n` the `src` of its edges, so that its options are contiguous rows.
-    void make_src(NodeId n) {
-        for (const auto e : nodes_[n].edges) {
-            Edge& edge = edges_[e];
-            if (edge.src == n) continue;
-            const MatrixSpan flipped = allocate_matrix(edge.matrix.cols(), edge.matrix.rows(), 0);
-            for (size_t r = 0; r < flipped.rows(); ++r)
-                for (size_t c = 0; c < flipped.cols(); ++c)
-                    flipped[r, c] = edge.matrix[c, r];
-            edge = {.src = n, .dst = edge.src, .matrix = flipped};
-        }
-    }
-
-    /// Deletes all options of `n` but `kept` from it and its edges.
-    void keep_options(NodeId n, fe::View<OptionId> kept) {
-        for (const auto e : nodes_[n].edges) {
-            Edge& edge           = edges_[e];
-            const MatrixSpan old = edge.matrix;
-            Cost* out            = old.data();
-            if (edge.src == n) {
-                for (const auto r : kept) {
-                    std::memmove(out, old.row(r), old.cols() * sizeof(Cost));
-                    out += old.cols();
-                }
-                edge.matrix = {old.data(), kept.size(), old.cols()};
-            } else {
-                for (size_t r = 0; r < old.rows(); ++r)
-                    for (const auto c : kept)
-                        *out++ = old[r, c];
-                edge.matrix = {old.data(), old.rows(), kept.size()};
-            }
-        }
-        Costs& costs = nodes_[n].costs;
-        for (size_t i = 0; i < kept.size(); ++i)
-            costs[i] = costs[kept[i]];
-        costs.resize(kept.size());
-        steps_.emplace_back(Step{.node = n, .kept = kept});
-    }
     ///@}
 
     /// @name Normalization
-    /// Each node and each row and column of a matrix has a zero, unless all options of the node are forbidden.
+    /// Among the allowed options, each node and each row and column of a matrix has a zero.
     ///@{
     void normalize_node(NodeId n) {
         Costs& costs       = nodes_[n].costs;
@@ -216,55 +268,65 @@ private:
     }
 
     /// Moves the cheapest cost that `e` charges each option of `n` into `n`; no cost of `e` is below `floor`.
+    /// Whatever `e` charges a forbidden option becomes 0.
     void move_minima(EdgeId e, NodeId n, Cost floor = 0) {
-        const MatrixSpan costs = matrix(e, n);
-        for (size_t r = 0; r < costs.rows(); ++r) {
-            Cost minimum = Cost::inf();
-            for (size_t c = 0; c < costs.cols() && minimum != floor; ++c)
-                minimum = min(minimum, costs[r, c]);
+        const NodeId m = other_end(e, n);
+        bool moved     = false;
+        for (OptionId x = 0; x < num_options(n); ++x) {
+            const MatrixView costs = matrix(e, n);
+            Cost minimum           = Cost::inf();
+            if (allows(n, x))
+                for (OptionId y = 0; y < costs.cols() && minimum != floor; ++y)
+                    if (allows(m, y)) minimum = min(minimum, costs[x, y]);
             if (minimum == 0) continue;
-            nodes_[n].costs[r] += minimum;
-            for (size_t c = 0; c < costs.cols(); ++c)
-                costs[r, c] = sub_normalized(costs[r, c], minimum);
+            moved |= allows(n, x);
+            nodes_[n].costs[x] += minimum;
+            if (edges_[e].traits.hard) continue;
+            const MatrixSpan row = own(e, n);
+            for (OptionId y = 0; y < row.cols(); ++y)
+                row[x, y] = allows(m, y) ? sub_normalized(row[x, y], minimum) : 0;
         }
+        if (moved) touch(n);
     }
 
     /// An edge without costs leaves its ends independent.
-    void drop_if_zero(EdgeId e) {
-        const auto& [src, dst, costs] = edges_[e];
-        if (std::ranges::any_of(costs, [](Cost cost) { return cost != 0; })) return;
-        erase(nodes_[src].edges, e);
-        erase(nodes_[dst].edges, e);
+    bool drop_if_zero(EdgeId e) {
+        const NodeId src = edges_[e].src, dst = edges_[e].dst;
+        const MatrixView costs = edges_[e].matrix;
+        for (OptionId x = 0; x < costs.rows(); ++x)
+            if (allows(src, x))
+                for (OptionId y = 0; y < costs.cols(); ++y)
+                    if (costs[x, y] != 0 && allows(dst, y)) return false;
+        unlink(e);
+        return true;
+    }
+
+    /// Whether each option of either end leaves the other one a choice that costs nothing.
+    [[nodiscard]] bool is_loose(EdgeId e) const {
+        const auto loose = [&](NodeId n) { return nodes_[n].num_allowed > forbidden(e, n) + 1; };
+        return edges_[e].traits.hard && loose(edges_[e].src) && loose(edges_[e].dst);
     }
 
     void normalize_edge(EdgeId e, Cost floor = 0) {
-        move_minima(e, edges_[e].src, floor);
-        move_minima(e, edges_[e].dst);
-        drop_if_zero(e);
+        if (!is_loose(e)) {
+            move_minima(e, edges_[e].src, floor);
+            move_minima(e, edges_[e].dst);
+        }
+        if (drop_if_zero(e)) return;
+        if (edges_[e].own.data() != nullptr) edges_[e].traits = analyze(edges_[e].matrix);
+        if (!is_loose(e)) pairs_.push(edges_[e].queued = {.regret = Cost::inf(), .edge = e});
     }
 
-    /// Deletes forbidden options, always keeping at least one.
-    void prune(NodeId n) {
-        const Costs& costs   = nodes_[n].costs;
-        const auto forbidden = size_t(std::ranges::count(costs, Cost::inf()));
-        const auto num_kept  = std::max<size_t>(1, costs.size() - forbidden);
-        if (num_kept == costs.size()) return;
-
-        const fe::Span<OptionId> kept(arena_.allocate<OptionId>(num_kept), num_kept);
-        kept.front() = costs.size() - 1;
-        for (size_t i = 0, k = 0; i < costs.size(); ++i)
-            if (!costs[i].is_inf()) kept[k++] = i;
-        keep_options(n, kept);
-
-        // The remaining options of `n` keep their zeros, whereas an option of a neighbour may have lost its own.
-        const Edges incident = nodes_[n].edges;
-        for (const auto e : incident) {
-            move_minima(e, other_end(e, n));
-            drop_if_zero(e);
-        }
-        touch(n);
-        for (const auto e : incident)
-            touch(other_end(e, n));
+    /// Follows up on the options that `n` has lost since the last call.
+    void propagate(NodeId n) {
+        const auto num_allowed
+            = size_t(std::ranges::count_if(nodes_[n].costs, [](Cost cost) { return !cost.is_inf(); }));
+        if (std::exchange(nodes_[n].num_allowed, num_allowed) == num_allowed) return;
+        for (const auto e : Edges(nodes_[n].edges))
+            if (num_allowed != 0)
+                normalize_edge(e);
+            else
+                unlink(e); // the graph has no solution, but the other nodes may still get along
     }
     ///@}
 
@@ -279,41 +341,54 @@ private:
         if (is_low(n) && !std::exchange(node.low, true)) low_.push(n);
     }
 
-    /// A node with a single option has no edges, since normalization moves all of their costs to the neighbours.
-    [[nodiscard]] bool is_low(NodeId n) const {
-        assert(num_options(n) > 1 || degree(n) == 0);
-        return degree(n) <= 2;
-    }
+    [[nodiscard]] bool is_low(NodeId n) const { return degree(n) <= 2; }
 
     [[nodiscard]] Candidate candidate(NodeId n) const {
-        const auto spread = std::ranges::max(nodes_[n].costs).value();
-        return {.priority = rn_priority_.empty() ? 0 : rn_priority_[n],
+        Cost spread = 0;
+        for (const auto cost : nodes_[n].costs)
+            if (!cost.is_inf()) spread = std::max(spread, cost);
+        return {.priority = nodes_[n].priority,
                 .degree   = degree(n),
-                .score    = static_cast<double>(spread) / static_cast<double>(degree(n)),
+                .score    = static_cast<double>(spread.value()) / static_cast<double>(degree(n)),
                 .node     = n};
     }
 
-    /// Exact reductions first; RN takes the highest Candidate.
-    NodeId next() {
+    /// Applies an exact reduction if there is one, else RM, else RN; returns whether there was anything to do.
+    bool step() {
         while (!dirty_.empty()) {
             const NodeId n  = fe::pop(dirty_);
             nodes_[n].dirty = false;
             if (!nodes_[n].alive) continue;
-            prune(n);
+            propagate(n);
             if (nodes_[n].dirty || is_low(n)) continue;
             if (const auto c = candidate(n); nodes_[n].queued < c) high_.push(nodes_[n].queued = c);
         }
-        while (!low_.empty())
-            if (const NodeId n = fe::pop(low_); nodes_[n].alive) return n;
+        while (!low_.empty()) {
+            const NodeId n = fe::pop(low_);
+            nodes_[n].low  = false;
+            if (nodes_[n].alive && is_low(n)) return reduce(n), true; // a merge may have added edges since
+        }
+        while (!pairs_.empty()) {
+            const Rank top = fe::pop(pairs_);
+            Edge& edge     = edges_[top.edge];
+            if (!edge.alive || edge.queued != top) continue;
+            const Match match = this->match(top.edge);
+            edge.queued       = rank(match);
+            if (edge.queued >= top) {
+                if (merge(match)) return true;
+            } else if (edge.queued.regret != 0) {
+                pairs_.push(edge.queued);
+            }
+        }
         while (!high_.empty()) {
             const Candidate top = fe::pop(high_);
             Node& node          = nodes_[top.node];
             if (!node.alive || node.queued != top) continue;
             const Candidate now = candidate(top.node);
-            if (now == top) return node.queued = {}, top.node;
+            if (now == top) return node.queued = {}, reduce(top.node), true;
             high_.push(node.queued = now);
         }
-        return Graph::npos;
+        return false;
     }
     ///@}
 
@@ -322,7 +397,6 @@ private:
 
     /// Charges the costs of `n` and its edges to its neighbours and removes it.
     void reduce(NodeId n) {
-        make_src(n);
         switch (degree(n)) {
             case 0: break;
             case 1: fold_into_neighbour(n); break;
@@ -332,98 +406,195 @@ private:
 
         nodes_[n].alive = false;
         for (const auto e : nodes_[n].edges) {
-            erase(nodes_[edges_[e].dst].edges, e);
-            touch(edges_[e].dst);
+            const NodeId m  = other_end(e, n);
+            edges_[e].alive = false;
+            erase(nodes_[m].edges, e);
+            touch(m);
         }
-        steps_.emplace_back(Step{.node = n, .kept = {}});
+        removed_.emplace_back(n);
     }
 
     /// RI: c'_m(y) = c_m(y) + min_x ( c_n(x) + M(x, y) )
     void fold_into_neighbour(NodeId n) {
-        const auto& [_, m, costs] = edges_[nodes_[n].edges.front()];
-        const MatrixSpan best     = allocate_matrix(1, costs.cols(), Cost::inf());
+        const EdgeId e         = nodes_[n].edges.front();
+        const MatrixView costs = rows(e, n);
+        Costs best(costs.cols(), Cost::inf());
         for (size_t x = 0; x < costs.rows(); ++x)
             fold_row(best.data(), costs.row(x), nodes_[n].costs[x], costs.cols());
-        add_into(nodes_[m].costs.data(), best.data(), costs.cols());
+        add_into(nodes_[other_end(e, n)].costs.data(), best.data(), costs.cols());
     }
 
     /// RII: M'(i, j) = min_x ( c_n(x) + M_l(x, i) + M_r(x, j) )
     void contract(NodeId n) {
-        const Edge l            = edges_[nodes_[n].edges[0]];
-        const Edge r            = edges_[nodes_[n].edges[1]];
-        const MatrixSpan merged = allocate_matrix(l.matrix.cols(), r.matrix.cols(), Cost::inf());
+        const EdgeId l = nodes_[n].edges[0], r = nodes_[n].edges[1];
+        const MatrixView left = matrix(l, n), right = rows(r, n);
+        const MatrixSpan merged = make_matrix(left.cols(), right.cols(), [](size_t, size_t) { return Cost::inf(); });
         for (size_t x = 0; x < num_options(n); ++x)
-            for (size_t i = 0; i < merged.rows(); ++i)
-                fold_row(merged.row(i), r.matrix.row(x), add_normalized(nodes_[n].costs[x], l.matrix[x, i]),
-                         merged.cols());
-        add_edge_costs(l.dst, r.dst, merged);
+            if (allows(n, x))
+                for (size_t i = 0; i < merged.rows(); ++i)
+                    fold_row(merged.row(i), right.row(x), add_normalized(nodes_[n].costs[x], left[x, i]),
+                             merged.cols());
+        add_edge_costs(other_end(l, n), other_end(r, n), merged);
     }
 
     /// RN: commit to the locally best option and charge its matrix rows to the neighbours.
     void fold_locally_best_option(NodeId n) {
-        OptionId best   = 0;
-        Cost best_total = Cost::inf();
-        for (OptionId x = 0; x < num_options(n); ++x) {
-            Cost total = nodes_[n].costs[x];
-            for (const auto e : nodes_[n].edges) {
-                const auto& [_, m, costs] = edges_[e];
-                Cost cheapest             = Cost::inf();
-                for (OptionId y = 0; y < costs.cols(); ++y)
-                    cheapest = min(cheapest, add_normalized(nodes_[m].costs[y], costs[x, y]));
-                total += cheapest;
-            }
-            if (total < best_total) best_total = total, best = x;
-        }
+        Costs totals = nodes_[n].costs;
         for (const auto e : nodes_[n].edges) {
-            const auto& [_, m, costs] = edges_[e];
-            add_into(nodes_[m].costs.data(), costs.row(best), costs.cols());
+            const MatrixView costs = matrix(e, n);
+            const Costs& others    = nodes_[other_end(e, n)].costs;
+            for (OptionId x = 0; x < costs.rows(); ++x) {
+                if (totals[x].is_inf()) continue;
+                Cost cheapest = Cost::inf();
+                for (OptionId y = 0; y < costs.cols() && cheapest != 0; ++y)
+                    cheapest = min(cheapest, add_normalized(others[y], costs[x, y]));
+                totals[x] += cheapest;
+            }
+        }
+        const auto best = size_t(std::ranges::min_element(totals) - totals.begin());
+        for (const auto e : nodes_[n].edges) {
+            const MatrixView costs = matrix(e, n);
+            Costs& others          = nodes_[other_end(e, n)].costs;
+            for (OptionId y = 0; y < costs.cols(); ++y)
+                others[y] = add_normalized(others[y], costs[best, y]);
         }
     }
 
-    /// The option of its neighbour across `e` that each option of `n` forces, or empty if one leaves it a choice.
-    [[nodiscard]] fe::View<OptionId> implied_options(EdgeId e, NodeId n) {
+    [[nodiscard]] Match match(EdgeId e, NodeId n) const {
+        const NodeId m         = other_end(e, n);
         const MatrixView costs = matrix(e, n);
-        const Costs& m_costs   = nodes_[other_end(e, n)].costs;
-        const fe::Span<OptionId> implied(arena_.allocate<OptionId>(costs.rows()), costs.rows());
-        std::ranges::fill(implied, Graph::npos);
-        for (OptionId i = 0; i < costs.rows(); ++i) {
-            if (nodes_[n].costs[i].is_inf()) continue;
-            for (OptionId j = 0; j < costs.cols(); ++j) {
-                if (add_normalized(costs[i, j], m_costs[j]).is_inf()) continue;
-                if (implied[i] != Graph::npos) return {};
-                implied[i] = j;
+        const Costs& others    = nodes_[m].costs;
+        Match result{.edge = e, .n = n, .m = m, .partners = fe::Vector<OptionId>(costs.rows(), Graph::npos)};
+        Cost with = Cost::inf(), without = Cost::inf();
+        for (OptionId x = 0; x < costs.rows(); ++x) {
+            if (!allows(n, x)) continue;
+            size_t zeros     = 0;
+            OptionId partner = Graph::npos;
+            for (OptionId y = 0; y < costs.cols() && zeros < 2; ++y)
+                if (costs[x, y] == 0 && allows(m, y)) partner = ++zeros == 1 ? y : Graph::npos;
+            if (partner != Graph::npos) {
+                ++result.num_partners;
+                result.partners[x] = partner;
+                with               = min(with, add_normalized(nodes_[n].costs[x], others[partner]));
             }
+            Cost other = Cost::inf();
+            for (OptionId y = 0; y < costs.cols(); ++y)
+                if (y != partner) other = min(other, add_normalized(costs[x, y], others[y]));
+            without = min(without, add_normalized(nodes_[n].costs[x], other));
         }
-        return implied;
+        if (with < without) result.regret = sub_normalized(without, with);
+        return result;
     }
 
-    /// RM (Buchwald et al. 2011): moves the other edges of a neighbour whose option `n` determines onto `n`.
-    bool merge_neighbour(NodeId n) {
-        for (const auto e : nodes_[n].edges) {
-            const NodeId m = other_end(e, n);
-            if (degree(m) < 2) continue;
-            const auto implied = implied_options(e, n);
-            if (implied.empty()) continue;
+    /// The better way to merge the ends of `e`; the one with fewer edges goes if both are equally good.
+    [[nodiscard]] Match match(EdgeId e) const {
+        NodeId n = edges_[e].src, m = edges_[e].dst;
+        if (degree(n) < degree(m)) std::swap(n, m);
+        Match result = match(e, n);
+        if (result.num_partners == nodes_[n].num_allowed && result.num_partners == nodes_[m].num_allowed)
+            return result; // the other way round, the partners are the same
+        Match other = match(e, m);
+        return result.regret < other.regret ? other : result;
+    }
 
-            for (const auto f : Edges(nodes_[m].edges)) {
-                if (f == e) continue;
-                const NodeId w          = other_end(f, m);
-                const MatrixView costs  = matrix(f, m);
-                const MatrixSpan merged = allocate_matrix(num_options(n), num_options(w), 0);
-                for (OptionId i = 0; i < merged.rows(); ++i)
-                    if (implied[i] != Graph::npos)
-                        for (OptionId j = 0; j < merged.cols(); ++j)
-                            merged[i, j] = costs[implied[i], j];
-                erase(nodes_[m].edges, f);
-                erase(nodes_[w].edges, f);
-                add_edge_costs(n, w, merged);
-                normalize_node(n); // reduce(m) only touches it once all edges have added up
-                touch(w);
-            }
-            reduce(m);
-            return true; // the edges of `n` changed
+    /// The regret of all edges that cannot save anything anymore once the ends of `e` are merged: they lead to a common
+    /// neighbour that the other end interferes with.
+    [[nodiscard]] Cost loss(EdgeId e) const {
+        NodeId n = edges_[e].src, m = edges_[e].dst;
+        if (degree(m) < degree(n)) std::swap(m, n);
+        Cost result = 0;
+        for (const auto f : nodes_[n].edges) {
+            const EdgeId g = find_edge(m, other_end(f, n));
+            if (g == Graph::npos || edges_[f].traits.hard == edges_[g].traits.hard) continue;
+            const Cost regret = edges_[edges_[f].traits.hard ? g : f].queued.regret;
+            if (!regret.is_inf()) result += regret;
         }
-        return false;
+        return result;
+    }
+
+    [[nodiscard]] Rank rank(const Match& match) const {
+        const size_t num_allowed = nodes_[ordered_ends(match.edge).first].num_allowed;
+        return {.regret   = match.regret,
+                .loss     = match.regret == 0 ? 0 : loss(match.edge),
+                .num_lost = num_allowed - std::min(num_allowed, match.num_partners),
+                .edge     = match.edge};
+    }
+
+    /// Whether the options of `m` across `e` have the same costs as those of `n` across `f`.
+    [[nodiscard]] bool same(EdgeId e, NodeId m, EdgeId f, NodeId n) const {
+        const MatrixView a = matrix(e, m), b = matrix(f, n);
+        return a.data() == b.data() && a.row_major() == b.row_major();
+    }
+
+    /// How many options of `n` are gone at most once RN has decided all neighbours of a higher priority.
+    [[nodiscard]] size_t threat(NodeId n) const {
+        size_t result = 0;
+        for (const auto e : nodes_[n].edges)
+            if (before(other_end(e, n), n)) result += forbidden(e, n);
+        return result;
+    }
+
+    /// Whether RN still finds an option for each node if the ends of `e` become one node with `num_allowed` options.
+    /// An exact merge passes npos, as it takes no option from the ends that they could have chosen.
+    [[nodiscard]] bool is_safe(EdgeId e, size_t num_allowed, bool identity) const {
+        const auto [early, late] = ordered_ends(e);
+        size_t threats           = threat(early);
+        for (const auto f : nodes_[late].edges) {
+            const NodeId n = other_end(f, late);
+            if (n == early || !before(n, late)) continue;
+            const EdgeId g = find_edge(n, early);
+            if (identity && g != Graph::npos && edges_[f].traits.hard && same(f, late, g, early)) continue;
+            if (before(n, early))
+                threats += forbidden(f, late);
+            else if (nodes_[n].num_allowed <= threat(n) + forbidden(f, n))
+                return false;
+        }
+        return num_allowed > threats;
+    }
+
+    /// RM: commits two neighbours to their partners, so that one of them can take over the other's edges.
+    /// This is exact if they have no other choice (Buchwald et al. 2011).
+    /// Requires `queued` of the edge to be the rank() of `match`.
+    bool merge(const Match& match) {
+        const auto& [e, n, m, partners, num_partners, regret] = match;
+        const bool exact                                      = regret.is_inf();
+        bool identity = num_options(n) == num_options(m), one_to_one = true;
+        for (OptionId x = 0; x < partners.size(); ++x) {
+            if (partners[x] == Graph::npos) continue;
+            identity &= partners[x] == x;
+            one_to_one &= std::ranges::count(partners, partners[x]) == 1;
+        }
+        if (!exact && (!one_to_one || regret < edges_[e].queued.loss)) return false;
+        // If each end determines the other one, RN decides both at once anyway.
+        if (!(exact && one_to_one) && !is_safe(e, exact ? Graph::npos : num_partners, identity)) return false;
+
+        const MatrixSpan fixed = own(e, n);
+        for (OptionId x = 0; x < fixed.rows(); ++x)
+            for (OptionId y = 0; y < fixed.cols(); ++y)
+                if (y != partners[x]) fixed[x, y] = Cost::inf();
+
+        for (const auto f : Edges(nodes_[m].edges)) {
+            if (f == e) continue;
+            const NodeId w = other_end(f, m);
+            const EdgeId g = find_edge(n, w);
+            if (identity && g == Graph::npos) {
+                (edges_[f].src == m ? edges_[f].src : edges_[f].dst) = n;
+                erase(nodes_[m].edges, f);
+                nodes_[n].edges.emplace_back(f);
+                continue;
+            }
+            if (!identity || !edges_[f].traits.hard || !same(f, m, g, n)) {
+                const MatrixView costs = matrix(f, m);
+                add_edge_costs(n, w, make_matrix(num_options(n), num_options(w), [&](OptionId x, OptionId y) {
+                                   return partners[x] == Graph::npos ? Cost(0) : costs[partners[x], y];
+                               }));
+            }
+            unlink(f);
+        }
+        nodes_[n].priority    = std::max(nodes_[n].priority, nodes_[m].priority);
+        nodes_[n].num_allowed = Graph::npos; // propagate() has to visit the edges of `m`, too
+        reduce(m);
+        return true;
     }
 
     /// The best option of the removed `n`, whose neighbours have made their `choices`.
@@ -431,7 +602,7 @@ private:
         Costs totals = nodes_[n].costs;
         for (const auto e : nodes_[n].edges)
             for (OptionId x = 0; x < totals.size(); ++x)
-                totals[x] += edges_[e].matrix[x, choices[edges_[e].dst]];
+                totals[x] += matrix(e, n)[x, choices[other_end(e, n)]];
         return size_t(std::ranges::min_element(totals) - totals.begin());
     }
     ///@}
@@ -439,10 +610,10 @@ private:
     fe::Arena arena_;
     fe::Vector<Node> nodes_;
     fe::Vector<Edge> edges_;
-    fe::Vector<Step> steps_;
+    fe::Vector<NodeId> removed_;
     std::stack<NodeId, fe::Vector<NodeId>> low_, dirty_;
+    std::priority_queue<Rank, fe::Vector<Rank>> pairs_;
     std::priority_queue<Candidate, fe::Vector<Candidate>> high_;
-    fe::View<size_t> rn_priority_;
 };
 
 } // namespace

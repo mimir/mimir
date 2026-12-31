@@ -82,15 +82,18 @@ If a freshly built compiler seems to behave like the old one, reload while bypas
 The editor compiles on every keystroke, half a second after you stop typing; **Compile** turns into **Stop** while a compile is in flight and kills a program that does not terminate.
 _optimize_ runs the [opt](@ref opt) pipeline and the [ll](@ref ll) backend; without it the program is only parsed and emitted again.
 The **x86** and **ARM** tabs run the native backends and need _optimize_, too; a compile loads one native backend, so each tab is a separate run, made when the tab is first opened and refreshed with every run after that.
-Each has three subtabs, and a tab comes back on the one you left:
+Each has five subtabs, and a tab comes back on the one you left:
 
-| Subtab           | Output                                                                                                  |
-| ---------------- | ------------------------------------------------------------------------------------------------------- |
-| **Assembly**     | `-X <backend>:o=`                                                                                       |
-| **Instructions** | `-X <backend>:isel-dot=`, the matches of instruction selection.                                         |
-| **Registers**    | `-X <backend>:color-dot=`, the register assignment; the _graph_ box picks the function and register class. |
+| Subtab              | Output                                                                                                     |
+| ------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **Assembly**        | `-X <backend>:o=`                                                                                          |
+| **Before isel**     | `-X <backend>:isel-in-dot=`, the program that instruction selection gets.                                  |
+| **Instructions**    | `-X <backend>:isel-dot=`, the matches of instruction selection.                                            |
+| **Before regalloc** | `-X <backend>:color-in-dot=`, the blocks and instructions of a function right before register assignment.  |
+| **Registers**       | `-X <backend>:color-dot=`, the register assignment; the _graph_ box picks the function and register class. |
 
-See @ref backend_testing for how to read the two graphs; they navigate like the **Graph** tab and pop out, too.
+See @ref backend_testing for how to read the graphs; they navigate like the **Graph** tab and pop out, too.
+A _Before_ graph uses the names of the one after it, so pop one out to read them side by side; picking a function in **Before regalloc** or **Registers** picks it in the other as well.
 Each tab's _µarch_ box is `-X x86:arch=` or `-X arm:arch=`; `native` is left out, since the browser has no host to detect.
 The **Mim** tab's _typed lets_ box is `--mim-typed-let`; see @ref cli for what it does.
 _ASCII_ is `-a`, which is a global flag rather than a Mim-only one: it swaps the UTF-8 spellings out of every output, the graph's labels included.

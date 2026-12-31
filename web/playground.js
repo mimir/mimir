@@ -79,8 +79,11 @@ for (const arch of NATIVE) {
 const nativeSeen = new Set(); // a backend whose tab was opened; every run then refreshes it
 const nativeSource = {};      // the source a native pane was last compiled for
 
+// The graphs of a native backend, each written by `-X <arch>:<graph>-dot=`.
+const GRAPHS = { 'isel-in': 'Before isel', isel: 'Instructions', 'color-in': 'Before regalloc', color: 'Registers' };
+
 function nativeArgs(arch) {
-    const flags = [`o=/out.${arch}`, `isel-dot=/out.${arch}-isel`, `color-dot=/out.${arch}-color`, `arch=${$(`${arch}-arch`).value}`];
+    const flags = [`o=/out.${arch}`, ...Object.keys(GRAPHS).map(graph => `${graph}-dot=/out.${arch}-${graph}`), `arch=${$(`${arch}-arch`).value}`];
     return ['/in.mim', '-P', '/mim', ...(dark ? ['--dot-dark'] : []), ...flags.flatMap(flag => ['-X', `${arch}:${flag}`]), '-p', 'opt', '-p', arch];
 }
 
@@ -108,7 +111,7 @@ async function refreshNative(arch, src, log) {
             showCode(asm, null, `(the ${arch} backend failed - see Log)`);
         }
     }
-    await Promise.all(['isel', 'color'].map(graph => layouts[`${arch}-${graph}`].show(out?.[`${arch}-${graph}`])));
+    await Promise.all(Object.keys(GRAPHS).map(graph => layouts[`${arch}-${graph}`].show(out?.[`${arch}-${graph}`])));
     // Even a failure counts as handled, or clicking the tab would retry the same compile forever.
     nativeSource[arch] = src;
 }
@@ -209,18 +212,22 @@ function showLog(text) {
 // Layout runs on the page, so a graph big enough to freeze it is refused.
 const MAX_DOT = 512 * 1024;
 
-// `color-dot` writes a graph per function and register class, but Graphviz only lays out the first one of a file.
-const splitGraphs = dot => (dot ?? '').split(/^(?=graph ")/m).filter(Boolean)
-    .map(dot => ({ dot, name: /^graph "([^"]*)"/.exec(dot)[1] }));
+// `color-dot` writes a graph per function and register class and `color-in-dot` one per function, but Graphviz only lays out the first one of a file.
+const splitGraphs = dot => (dot ?? '').split(/^(?=(?:di)?graph ")/m).filter(Boolean)
+    .map(dot => ({ dot, name: /^(?:di)?graph "([^"]*)"/.exec(dot)[1] }));
+
+// The function of `f_42: vector`.
+const funOf = name => name.replace(/: .*/, '');
 
 // A recompile renumbers the gid of `f_42: vector`.
-const stable = name => name.replace(/_\d+(?=: )/, '');
+const stable = name => name.replace(/_\d+(?=: |$)/, '');
 
 // Laid out only while its pane is up or its pop-out is watching: layout blocks the editor.
 class Layout {
     #name;
     #title;
     #picker;           // chooses among several graphs, if given
+    #peer = null;      // follows the picked function
     #graphs = [];
     #view;
     #popout = null;
@@ -235,15 +242,38 @@ class Layout {
         this.#view = new GraphView($(name), () => this.#popOut());
         this.#picker = picker;
         picker?.addEventListener('change', () => {
-            this.#view.message('laying out…'); // drops the view, so the other graph is framed anew
-            this.#dot = this.#graphs[picker.selectedIndex].dot;
+            this.#picked();
             this.layout();
+            this.#peer?.#follow(funOf(picker.value));
         });
+    }
+
+    link(peer) {
+        this.#peer = peer;
+        peer.#peer = this;
+    }
+
+    #picked() {
+        this.#view.message('laying out…'); // drops the view, so the other graph is framed anew
+        this.#dot = this.#graphs[this.#picker.selectedIndex].dot;
+    }
+
+    #follow(fun) {
+        if (funOf(this.#picker.value) === fun) return;
+        const i = this.#graphs.findIndex(({ name }) => funOf(name) === fun);
+        if (i < 0) return; // a function without values has no register assignment
+        this.#picker.selectedIndex = i;
+        this.#picked();
+        this.#refresh();
+    }
+
+    async #refresh() {
+        if (isUp(this.#name) || this.#watched()) await this.layout();
     }
 
     async show(latest) {
         this.#dot = this.#picker ? this.#pick(latest) : latest;
-        if (isUp(this.#name) || this.#watched()) await this.layout();
+        await this.#refresh();
     }
 
     // Keeps the function and register class that were picked, if they are still around.
@@ -300,8 +330,11 @@ const layouts = {
     nest:  new Layout('nest',  'MimIR Nest'),
 };
 for (const arch of NATIVE) {
-    layouts[`${arch}-isel`]  = new Layout(`${arch}-isel`,  `MimIR ${arch} Instructions`);
-    layouts[`${arch}-color`] = new Layout(`${arch}-color`, `MimIR ${arch} Registers`, $(`${arch}-color-pick`).querySelector('select'));
+    for (const [graph, title] of Object.entries(GRAPHS)) {
+        const name = `${arch}-${graph}`;
+        layouts[name] = new Layout(name, `MimIR ${arch} ${title}`, $(`${name}-pick`)?.querySelector('select'));
+    }
+    layouts[`${arch}-color`].link(layouts[`${arch}-color-in`]);
 }
 
 window.addEventListener('message', e => {
@@ -336,7 +369,7 @@ const subPane = Object.fromEntries(NATIVE.map(arch => [arch, `${arch}-asm`])); /
 function selectSub(arch, sub) {
     subPane[arch] = sub;
     activate(subTabs(arch), sub);
-    $(`${arch}-color-pick`).hidden = sub !== `${arch}-color`;
+    for (const graph of ['color-in', 'color']) $(`${arch}-${graph}-pick`).hidden = sub !== `${arch}-${graph}`;
     refresh(sub);
 }
 

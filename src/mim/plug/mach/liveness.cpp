@@ -329,7 +329,16 @@ Lam* BlockRewriter::rewrite_blocks() {
     renew_blocks();
     for (const auto& block : live().blocks())
         set(block.lam, rewrite(block.lam->body()));
+    for (const auto& block : live().blocks())
+        if (auto target = block.cfg->target; target && target->preds.size() == 1)
+            nest(fresh(target->lam), fresh(block.lam));
     return fun();
+}
+
+void BlockRewriter::nest(Lam* lam, Lam* outer) {
+    if (!lam->is_closed()) return;
+    auto body = lam->body();
+    lam->unset()->set(lam->world().call(core::pe::is_closed, core::mem_var(outer)), body);
 }
 
 const Def* BlockRewriter::rewrite(const Def* def) {

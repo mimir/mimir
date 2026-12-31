@@ -15,14 +15,26 @@ Its tests are `test/pbqp.cpp` run as `build/bin/mim-pbqp-test` (`-tc=NAME` for o
 - `Cost` is a class around one `std::int32_t` whose `+`/`+=` saturate for any sign and absorb `Cost::inf`; totals are `Cost`s too, and `Cost::inf` marks forbidden entries and absorbs any total.
 - `solve` reduces a normalized `int32` working copy (non-negative, saturating at `Cost::inf`, all-zero edges dropped) and then decides the nodes in reverse; `Solver` in `solver.cpp` has three lifetime rules:
   - Everything lives in one `fe::Arena` until the solve ends; nothing is freed or rolled back.
-  - Each edge owns a row-major matrix that knows its shape, copied from the graph up front; borrowing the graph's until the first write saved nothing, as 97 % were written.
+  - An edge borrows the graph's matrix until `own` copies it for the first write; the `Traits` of a shared matrix are computed once.
+    Normalization never writes to an interference, since all it can do to an option is to forbid it.
   - Once `reduce` has removed a node, nothing writes to its costs or its edges' matrices anymore, so `choose` reads them in place.
-- `Solver::steps_` records each removal and each deletion of options; undoing them in reverse renumbers a node's choice (`Step::kept`), so a choice always has the numbering of the matrices around it and no matrix needs an index map.
-- Every node, row, and column has a zero (`normalize_edge`), so after `n` lost options, only the minima of its neighbours can change (`prune`).
+- An option that costs `Cost::inf` is forbidden but keeps its id, so choices need no renumbering and equal matrices stay equal.
+  A matrix that the solver owns charges a forbidden option nothing: a negative entry would wrap `Cost::inf` around in `add_normalized` and allow the option again.
+- Among the allowed options, every node, row, and column has a zero (`normalize_edge`), so after `n` lost options, only the minima of its neighbours can change (`propagate`).
   So a node with a single option has no edges: their costs move to the neighbours.
   A scan for a minimum stops at the first zero, which is entry 0 or 1 of nearly every interference row.
 - Any change to a node's costs or edges has to `touch` it, which also normalizes the node; the worklists are LIFO, so the order of the `touch`es is part of the result.
-- Worklists separate exact reductions from RN candidates: forbidden options are deleted, RI/RII are reduced exactly, and RM merges implied neighbours right before RN.
+- `step` prefers the exact reductions R0, RI, and RII, then RM, then RN.
+- RM merges two neighbours by committing both to _partners_: `y` is the partner of `x` if it is the only option that the edge charges nothing along with `x`.
+  Buchwald et al. (CC 2011) merge only where a neighbour has no other choice; here, this exact case is just the one with the highest rank, and between registers the others are conservative coalescing.
+  Without them, RN decides the first node of a chain of copies before it can see what the last one prefers.
+  - The _regret_ is how much more both have to pay at least if they pick no partners; it is `Cost::inf` in the exact case, and the highest one goes first.
+  - The _loss_ is the regret of all copies to a common neighbour that the other end interferes with, as the merge makes them impossible; the lowest one goes first, and a merge that loses more than its regret does not happen.
+  - The merged node takes the place of the end that RN would decide first, so only the options that this end loses matter, and the merge that costs it the fewest goes first.
+- If each node has an option left whatever its neighbours of a higher priority choose, the solution is feasible, as every reduction preserves this property.
+  A merge has to prove it: it moves the later end to the place of the earlier one, so `is_safe` counts whether the merged node and all neighbours in between keep an option (`threat`, `forbidden`).
+  Only an exact one-to-one merge needs no proof, since the choice of the earlier end determines the later one anyway.
+  Test it with arbitrary matrices (`random_ordered_instance` in `test/pbqp.cpp`), since registers hide most mistakes.
 - RN commits to the locally best option, taking the highest optional `rn_priority` first (PEO positions for SSA-based register allocation), then the highest degree, then the widest cost spread.
   Its heap is lazy: a node whose rank falls keeps its old entry (`Node::queued`), which is ranked anew once it reaches the top, whereas a node whose rank rises gets a new one at once.
 - `solve` back-substitutes in reverse reduction order; infeasible solutions carry `conflicts`, the nodes whose choice hits a `Cost::inf` entry.

@@ -1,8 +1,7 @@
-// RUN: %mim %s -X x86:k=5 -X x86:live=%t.live -o %t.mim
+// RUN: %mim %s -X x86:k=5 -o %t.mim | %FileCheck %s --check-prefix=LIVE
 // RUN: %FileCheck %s --check-prefix=ENTRY < %t.mim
 // RUN: %FileCheck %s --check-prefix=BODY < %t.mim
 // RUN: %FileCheck %s --check-prefix=EXIT < %t.mim
-// RUN: %FileCheck %s --check-prefix=LIVE < %t.live
 
 plugin compile;
 plugin mem;
@@ -33,5 +32,5 @@ extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.c
 // EXIT-NEXT:  (x86.add @ i32)
 // EXIT-NEXT:  (mach.reload @ I32)
 // EXIT-NEXT:  (x86.add @ i32)
-// LIVE:       fun f
-// LIVE-NOT:   max {{([6-9]|[1-9][0-9]+)}} flags
+// LIVE:       max 5 fpr
+// LIVE-NOT:   max {{([6-9]|[1-9][0-9]+)}} fpr

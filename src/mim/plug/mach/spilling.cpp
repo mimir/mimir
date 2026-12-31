@@ -59,11 +59,11 @@ public:
         , k_(k)
         , n_(live.blocks().size())
         , passes_(n_)
+        , views_(n_)
         , nu_out_(n_)
         , w_entry_(n_)
         , w_exit_(n_)
-        , pairs_(n_)
-        , exit_(n_) {
+        , pairs_(n_) {
         for (size_t b = 0; b != n_; ++b) {
             reloads_.emplace_back(size(b) + 1);
             passes_[b] = cfg(b).passes();
@@ -108,8 +108,8 @@ private:
     bool fixed(size_t b) const {
         return b == 0 || cfg(b).landing || std::ranges::contains(cfg(b).preds, &cfg(b), &CFG::Block::cont);
     }
-    /// The arguments of the jump at the end of @p b to its rebuilt target.
-    DefVec args(size_t b);
+    /// The arguments of the jump at the end of @p b to its rebuilt target; @p slots are those of the views_.
+    DefVec args(size_t b, const Def2Def& slots);
 
     /// Finds the parameters of joins that every jump passes the same closed instruction or the parameter itself, as a
     /// loop passes a held literal around; such a parameter recomputes it instead of becoming a memory φ.
@@ -147,24 +147,27 @@ private:
     size_t k_;
     size_t n_;
 
+    using Passes = fe::Vector<std::pair<const Def*, const Def*>>;
+
     /// Per block that jumps to another one, the parameters of that with their arguments.
-    fe::Vector<fe::Vector<std::pair<const Def*, const Def*>>> passes_;
+    fe::Vector<Passes> passes_;
+    fe::Vector<Passes> views_; ///< Those of a view to a memory φ, which the jump spills first.
     /// The parameters that are not fixed(), each with the blocks that jump to its block and their arguments.
     DefMap<fe::Vector<std::pair<size_t, const Def*>>> phis_;
     DefMap<size_t> in_regs_; ///< How many jumps that walk() has passed pass a parameter its argument in a register.
     fe::Vector<DefMap<size_t>> nu_out_;
 
     fe::Vector<DefSet> w_entry_, w_exit_;
-    fe::Vector<fe::Vector<DefVec>> reloads_; ///< Per block and position; the terminator is at `size(b)`.
-    DefSet spill_;                           ///< Spilled right after their definition.
-    DefMap<const App*> twins_;               ///< Instructions replaced by an equivalent that keeps the flags.
-    DefSet mphi_;                            ///< Parameters that become memory φs.
+    /// Per block and position: from `size(b)` on, one for each of the views_ and one for the terminator.
+    fe::Vector<fe::Vector<DefVec>> reloads_;
+    DefSet spill_;             ///< Spilled right after their definition.
+    DefMap<const App*> twins_; ///< Instructions replaced by an equivalent that keeps the flags.
+    DefSet mphi_;              ///< Parameters that become memory φs.
     DefMap<const App*> remat_; ///< See remat_params(); `nullptr` for a parameter that receives anything else.
     DefMap<const Def*> pools_; ///< Instructions that read a held() value outside a register ↦ that value.
     fe::Vector<DefVec> pairs_; ///< Per block, the parameters that also take their slot as a memory φ.
 
     DefMap<const Def*> stack_; ///< The spill slot of a value.
-    fe::Vector<Def2Def> exit_; ///< The version of each live value at the end of a rebuilt block.
 };
 
 /// A block comes before the blocks nested in it and the joins it jumps to forward.
@@ -334,15 +337,24 @@ void Spiller::walk(size_t b) {
         // An instruction reads the flags before it clobbers them (`adc`), so flags that die at it make room.
         if (clobbers != 0 && cls_ == Liveness::Flags && std::ranges::any_of(us, [&](const Def* v) { return !live(v); }))
             clobbers = 0;
-        auto cp = DefVec();
-        for (auto [j, _] : copies(c, live))
-            if (live(c.ops[j])) cp.emplace_back(c.ops[j]);
+        // The registers that the copies() take besides those of the operands; one takes over that of a dying operand.
+        auto extra = [&](auto live) {
+            auto cp = copies(c, live);
+            if (cp.empty()) return size_t(0);
+            auto kept  = live_.kept(c, cp);
+            auto freed = DefSet();
+            for (auto [j, _] : cp)
+                if (auto v = c.ops[j]; !live(v) && !std::ranges::contains(kept, v)) freed.emplace(v);
+            return cp.size() - freed.size();
+        };
         // If the copies of live operands do not fit, these operands leave their registers at the instruction instead.
-        auto evict = us.size() + clobbers + cp.size() > k_;
-        use(us, i, clobbers + (evict ? 0 : cp.size()), insn);
+        auto more  = extra(live);
+        auto evict = us.size() + clobbers + more > k_;
+        if (evict) more = extra([](const Def*) { return false; });
+        use(us, i, clobbers + more, insn);
         if (evict)
-            for (auto v : cp)
-                w.erase(v);
+            for (auto [j, _] : copies(c, live))
+                if (live(c.ops[j])) w.erase(c.ops[j]);
         auto ds = members(block(b).defs[i]);
         if (twin && flagged) std::erase(ds, Target::sched_flags(insn));
         if (ds.size() > k_)
@@ -394,17 +406,30 @@ void Spiller::remat_params() {
 
 // A block with a single predecessor starts with a subset of what is in a register at its end, so only a jump couples.
 void Spiller::couple() {
-    for (size_t b = 0; b != n_; ++b)
+    for (size_t b = 0; b != n_; ++b) {
+        auto& w  = w_exit_[b];
+        auto pos = size(b);
         for (auto [x, a] : passes_[b]) {
-            if (!member(x) || is_lit(a)) continue;
-            // A view has no slot of its own, so the jump spills it from the register of its value, like a literal.
-            auto v = Target::unview(a);
-            if (mphi_.contains(x) && v == a) {
+            if (!mphi_.contains(x) || is_lit(a)) continue;
+            if (!Target::is_view(a)) {
                 if (!mphi_.contains(a)) spill_.emplace(a);
-            } else if ((mphi_.contains(x) || w_entry_[target(b)].contains(x)) && !w_exit_[b].contains(v)) {
-                reload(b, size(b), v);
+                continue;
             }
+            // A view has no slot of its own, so the jump spills it from the register of its value, like a literal.
+            // It does so before its own reloads, which may take all registers.
+            if (auto v = Target::unview(a); !w.contains(v)) {
+                limit(b, w, k_ - 1, size(b));
+                w.emplace(v);
+                reload(b, pos, v);
+            }
+            views_[b].emplace_back(x, a);
+            reloads_[b].emplace_back();
+            ++pos;
         }
+        for (auto [x, a] : passes_[b])
+            if (auto v = Target::unview(a); !is_lit(a) && w_entry_[target(b)].contains(x) && !w.contains(v))
+                reload(b, pos, v);
+    }
 }
 
 // A spilled parameter of a join stores itself at the jump from a lower loop depth only, if every other argument has a
@@ -458,7 +483,7 @@ void Spiller::build() {
         build(b);
 }
 
-DefVec Spiller::args(size_t b) {
+DefVec Spiller::args(size_t b, const Def2Def& slots) {
     auto s    = target(b);
     auto res  = DefVec();
     auto slot = [&](const Def* a) {
@@ -467,7 +492,8 @@ DefVec Spiller::args(size_t b) {
     };
     for (auto [x, a] : passes_[b]) {
         if (mphi_.contains(x)) {
-            res.emplace_back(slot(a));
+            auto spilled = fe::lookup(slots, x);
+            res.emplace_back(spilled ? spilled : slot(a));
             continue;
         }
         // A parameter neither in a register nor in memory is dead and may receive anything.
@@ -488,7 +514,7 @@ void Spiller::build(size_t b) {
     auto new_lam = subst_.fresh(old);
     auto n       = old->num_vars();
     auto m       = new_lam->num_vars();
-    subst_.set_mem(core::mem_var(new_lam));
+    subst_.enter(block(b));
 
     for (size_t i = n; auto x : pairs_[b])
         stack_[x] = new_lam->var(m, i++);
@@ -501,9 +527,6 @@ void Spiller::build(size_t b) {
             subst_.set_version(x, y);
         if (spill_.contains(x) && !stack_.contains(x)) stack_[x] = spill(y);
     }
-    // Only a block nested in the one block that jumps to it has live-in values, which come from the end of that block.
-    for (auto v : block(b).live_in)
-        subst_.set_version(v, fe::lookup(exit_[cfg(b).preds.front()->index], v));
 
     auto reloads = [&](size_t pos) {
         for (auto v : reloads_[b][pos]) {
@@ -539,12 +562,18 @@ void Spiller::build(size_t b) {
             if (spill_.contains(d)) stack_[d] = spill(nd);
         }
     }
-    reloads(size(b));
+    auto pos   = size(b);
+    auto slots = Def2Def();
+    for (auto [x, a] : views_[b]) {
+        reloads(pos++);
+        slots.emplace(x, spill(subst_.rewrite(a)));
+    }
+    reloads(pos);
 
     auto t = block(b).term();
-    subst_.set(old, passes_[b].empty() ? subst_.rebuild(t) : subst_.world().app(subst_.rewrite(t->callee()), args(b)));
-    for (auto v : block(b).live_out)
-        if (auto nv = subst_.version(v)) exit_[b].emplace(v, nv);
+    subst_.set(old, passes_[b].empty() ? subst_.rebuild(t)
+                                       : subst_.world().app(subst_.rewrite(t->callee()), args(b, slots)));
+    subst_.leave(block(b));
 }
 
 /// A parameter of a block to load from a stack slot at its entry.
@@ -573,7 +602,7 @@ Lam* load_params(const Liveness& live, fe::View<Load> loads, const Def* (*load)(
 /// Replaces the last parameters of @p cls that may arrive on the stack by `mach.arg`s until at most @p k remain.
 Lam* load_args(const Liveness& live, Liveness::Class cls, size_t k, bool known) {
     auto fun    = live.fun();
-    auto member = [&](const Def* x) { return is_value(x, cls, live.target()); };
+    auto member = [&](const Def* x) { return is_value(x, cls, live.target()) && live.is_read(x); };
     auto rest   = size_t(std::ranges::count_if(live.blocks().front().params, member));
     if (rest <= k) return fun;
 
@@ -596,19 +625,23 @@ bool is_put(const Def* def) {
 
 /// Stores the arguments that a call passes on the stack by `mach.put`s, and the results that a return passes there by
 /// `mach.put_res`s, right after their definitions, so the call passes `⊥` for each.
+/// It passes `⊥` for each argument that a known() callee ignores as well.
 /// Only the call, tail jump, or return at the end of a block reads the outgoing area or writes the incoming one, so a
 /// put may go anywhere in that block.
 Lam* store_args(const Liveness& live, const LamMap<Conv>& convs) {
     const auto& t = live.target();
-    auto all      = fe::Vector<fe::Vector<std::pair<size_t, size_t>>>(); // per block, argument and stack slot
+    // Per block, each argument that takes no register and its stack slot, if any.
+    auto all = fe::Vector<fe::Vector<std::pair<size_t, std::optional<size_t>>>>();
     for (const auto& block : live.cfg().blocks()) {
         auto& puts = all.emplace_back();
         auto arg   = block.term()->arg();
         if (block.end == CFG::Jump || block.end == CFG::Branch) continue;
         auto conv = block.callee ? fe::lookup(convs, block.callee) : nullptr;
+        auto res  = res_slots(t, block.term()->callee());
         for (size_t i = 0;
              auto [x, loc] : block.end == CFG::Return ? ret_locs(t, arg, nullptr) : arg_locs(t, arg, conv)) {
-            if (loc.stack && !is_put(x)) puts.emplace_back(i, *loc.stack);
+            if (!loc.reg && !t.is_mem(x) && !is_put(x))
+                puts.emplace_back(i, loc.stack ? std::optional(res + *loc.stack) : std::nullopt);
             ++i;
         }
     }
@@ -640,10 +673,11 @@ Lam* store_args(const Liveness& live, const LamMap<Conv>& convs) {
         auto store = [&](size_t pos, const Def* mem) {
             auto m = rw.rewrite(mem);
             for (auto [i, s] : puts) {
+                if (!s) continue;
                 auto x = term->arg(n, i);
                 auto p = fe::lookup(at, x);
                 if ((p ? *p : Liveness::npos) == pos)
-                    m = w.app(w.app(w.app(axm, x->type()), w.lit_nat(s)), {m, rw.rewrite(x)});
+                    m = w.app(w.app(w.app(axm, x->type()), w.lit_nat(*s)), {m, rw.rewrite(x)});
             }
             rw.map(mem, m);
         };
@@ -696,6 +730,8 @@ Liveness spill_fun(const Target& t, Lam* fun, const LamMap<Conv>& convs, std::op
         if (n == 0 || !live.has(cls)) continue;
         step(load_args(live, cls, n, known));
         step(Spiller(live, convs, cls, n).run());
+        assert(std::ranges::all_of(live.blocks(), [&](const auto& block) { return block.max_live[cls] <= n; })
+               && "color_fun can only assign registers if at most `k` values are live");
     }
     return live;
 }

@@ -226,7 +226,7 @@ axm arg: {T: *} → Nat → T;
 ///
 /// ### put
 ///
-/// `put s (m, x)` stores `x` as the argument in the `s`-th stack slot of the next call, which passes `⊥` in its place.
+/// `put s (m, x)` stores `x` as an argument in the `s`-th stack slot of the next call, which passes `⊥` in its place; the callee's results take the first slots.
 /// `mach.spilling` puts it right after the definition of `x` in the block that ends in the call, so `x` needs no register from there on.
 ///
 axm put: {T: *} → Nat → [mem.M 0, T] → mem.M 0;
@@ -462,18 +462,19 @@ axm spilling: compile.Phase;
 /// Moves the operands that an instruction needs in a fixed register, and a two-address operand that stays live, into a fresh continuation right before it.
 /// The jump is the copy, so the copies' live ranges end at the instruction and the interference graph stays chordal.
 /// The fixed operands are wrapped in `in`.
+/// Right before an instruction that restricts the registers of a class, and before a call that values live across, the jump passes all live values of the class, so each may change its register there.
 /// Likewise, a fixed result that stays live is passed on to a fresh continuation right after its instruction.
 ///
 axm constrain: compile.Phase;
 ///
 /// ### regalloc
 ///
-/// Allocates registers function by function, callees first: it spills like `spilling`, splits like `constrain`, and colors.
+/// Allocates registers function by function, callees first: it spills like `spilling`, splits like `constrain`, and colors, which always succeeds after these two.
 /// Coloring assigns a register to every value by one PBQP per function and register class (Buchwald, Zwinkau, Bersch, CC 2011) and wraps each use of a value in `in`.
 /// Jumps, calls, and returns are parallel copies: their arguments only prefer the registers of the parameters they bind.
 /// It removes chain instructions whose results are all dead.
 /// A function that is only called or jumped to gets a convention of its own, so its callers spill and color against its actual clobbers.
-/// `-X <backend>:color-dot=<file>` writes the PBQP graph of each function and register class in Graphviz DOT format, with the registers of each value by their cost and the chosen one as its color.
+/// `-X <backend>:color-dot=<file>` writes the PBQP graph of each function and register class in Graphviz DOT format, with the registers of each value by their cost and the chosen one as its color; `-X <backend>:color-in-dot=<file>` writes the function before.
 ///
 axm regalloc: compile.Phase;
 ///
@@ -486,7 +487,7 @@ axm peephole: compile.Phase;
 ///
 /// ### live
 ///
-/// Prints the liveness of every scheduled function to stdout, or to `-X <backend>:live=<file>`: per block its parameters, the live-in and live-out values, and the maximum number of live values per register class.
+/// Prints the liveness of every scheduled function to stdout: per block its parameters, the live-in and live-out values, and the maximum number of live values per register class.
 /// It is not part of the default pipeline.
 ///
 axm live: compile.Phase;

@@ -234,6 +234,8 @@ public:
             default: std::unreachable();
         }
     }
+    /// Do values of class @p cls take a register that color_fun() assigns?
+    static constexpr bool is_colored(Class cls) { return cls != Flags && cls != Stack; }
     /// @p plugin is the backend's plugin id.
     Target(Driver& driver, std::string_view name, plugin_t plugin, const Tables& tables)
         : mim::Target(name)
@@ -701,10 +703,9 @@ public:
     }
     /// Does @p lam follow the C ABI, as an external or a bodyless declaration?
     static bool is_c(const Lam* lam) { return lam->is_external() || !lam->is_set(); }
+    static bool is_env(const Def* type) { return Axm::isa<Env>(type) != nullptr; }
     /// Is @p lam a continuation within a function that is a value, which `mach.schedule` marked by a `mach.Env`?
-    static bool is_landing(const Lam* lam) {
-        return std::ranges::any_of(lam->type()->doms(), [](const Def* t) { return Axm::isa<Env>(t) != nullptr; });
-    }
+    static bool is_landing(const Lam* lam) { return std::ranges::any_of(lam->type()->doms(), is_env); }
     /// The is_landing() block whose record @p insn fills, if it is such a `mach.cont`.
     static Lam* isa_landing(const App* insn) {
         auto k = isa_sched<cont>(insn) ? insn->arg()->as_mut<Lam>() : nullptr;

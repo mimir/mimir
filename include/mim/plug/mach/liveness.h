@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <ostream>
 #include <ranges>
 
 #include <fe/bitset.h>
@@ -81,6 +82,14 @@ public:
     bool local(const Def* def) const;
     Defs defs(const App* insn) const { return at(insn, &Block::defs); }
     Defs uses(const App* insn) const { return at(insn, &Block::uses); }
+    /// The values that those operands of @p c read that have none of the @p copies.
+    DefVec kept(const Constraint& c, const auto& copies) const {
+        auto res  = DefVec();
+        auto done = DefSet();
+        for (size_t j = 0; j != c.ops.size(); ++j)
+            if (!std::ranges::contains(copies | std::views::keys, j)) values(c.ops[j], res, done);
+        return res;
+    }
     /// Where the value @p value is read, in the order of blocks() and their chains.
     fe::View<Read> readers(const Def* value) const {
         if (auto reads = fe::lookup(readers_, value)) return *reads;
@@ -125,6 +134,9 @@ private:
     DefMap<size_t> value2index_;
 };
 
+/// Writes the blocks of the function of @p live with their instructions in execution order as a Graphviz graph.
+void dot_fun(const Liveness& live, std::ostream& os);
+
 /// Is @p value a value of class @p cls?
 inline bool is_value(const Def* value, Liveness::Class cls, const Target& target) {
     return !target.is_mem(value) && !Target::is_stk(value) && !value->type()->isa<Pi>() && target.cls(value) == cls;
@@ -155,6 +167,9 @@ public:
     Lam* fun() const { return fresh(live_.fun()); }
     /// renew_blocks() and sets each to its rewritten body; returns fun().
     Lam* rewrite_blocks();
+    /// Has the filter of @p lam, which only @p outer jumps to, mention @p outer if nothing else in @p lam is free, as a
+    /// closed Lam would be a function of its own.
+    static void nest(Lam* lam, Lam* outer);
 
     const Def* rewrite(const Def*) override;
 

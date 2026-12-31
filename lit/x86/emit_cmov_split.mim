@@ -21,5 +21,4 @@ extern con main (m: mem.M 0, argc: I32, return: Cn [mem.M 0, I32]) = sel (m, arg
 // CHECK: [[SYM]]sel:
 // CHECK: cmpl
 // CHECK-NEXT: mov
-// CHECK-NEXT: [[LBL]]sel_{{[0-9]+}}:
 // CHECK-NEXT: cmov

@@ -12,6 +12,20 @@ void Subst::set_version(const Def* def, const Def* new_def) {
     }
 }
 
+void Subst::enter(const Liveness::Block& block) {
+    set_mem(core::mem_var(fresh(block.lam)));
+    if (block.live_in.empty()) return;
+    const auto& exit = fe::assert_lookup(exits_, block.cfg->preds.front()->lam);
+    for (auto v : block.live_in)
+        set_version(v, fe::lookup(exit, v));
+}
+
+void Subst::leave(const Liveness::Block& block) {
+    auto& exit = exits_[block.lam];
+    for (auto v : block.live_out)
+        if (auto new_v = version(v)) exit.emplace(v, new_v);
+}
+
 const Def* Subst::rewrite(const Def* def) {
     if (target().is_mem(def)) return mem_;
     if (auto new_def = version(def)) return new_def;

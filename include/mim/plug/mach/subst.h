@@ -29,6 +29,11 @@ public:
     /// Makes @p new_def the version of @p def or, if @p def consists of several values, of each of them.
     /// With `nullptr`, the value @p def no longer has a version.
     void set_version(const Def* def, const Def* new_def);
+    /// Starts the new version of @p block with its memory and its live-in values, which come from the end of the one
+    /// block that jumps to it.
+    void enter(const Liveness::Block& block);
+    /// Ends the new version of @p block, from where the blocks nested in it take their live-in values.
+    void leave(const Liveness::Block& block);
     ///@}
 
     const Def* rewrite(const Def* def) final;
@@ -37,6 +42,7 @@ public:
 
 private:
     Def2Def versions_;
+    LamMap<Def2Def> exits_; ///< The version of each live value at the end of a block.
     const Def* mem_ = nullptr;
 };
 

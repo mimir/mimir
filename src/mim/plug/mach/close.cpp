@@ -47,7 +47,7 @@ private:
     /// Fills the Record%s of the CFG::Block::lands of @p b right before its jump, as nobody can throw before that.
     void save(const CFG::Block* b);
     const Def* rewrite_insn(const App* insn);
-    /// Maps a parameter that the closed version splits to the tuple of its parts.
+    /// Maps a parameter that the closed version splits to the tuple of its parts, and one that it lacks to `⊥`.
     const Def* join(const Def* x);
     /// Turns the return continuation @p k into a jump to its closed version.
     void forward(Lam* k);
@@ -121,6 +121,7 @@ const Def* Closer::rewrite_insn(const App* insn) {
 const Def* Closer::join(const Def* x) {
     if (auto y = lookup(x)) return y;
     auto n = target().num_values(x);
+    if (n == 1) return map(x, world().bot(rewrite(x->type())));
     return map(x, world().tuple(DefVec(n, [&](size_t i) { return join(x->proj(n, i)); })));
 }
 
@@ -220,9 +221,11 @@ Lam* Close::visit(Lam* fun) {
         auto sig    = DefVec();
         for (auto x : params)
             Prod::flatten(sig, x, [&](const Def* d) { return t.num_values(d) > 1; });
+        // A jump would have to pass them in registers.
+        std::erase_if(sig, [&](const Def* d) { return !t.is_mem(d) && !live.is_read(d); });
         auto extra = live.sorted(b.live_in);
         for (auto v : extra)
-            if (auto c = t.cls(v); c == Target::Flags || c == Target::Stack)
+            if (auto c = t.cls(v); !Target::is_colored(c))
                 lam->blame("{} backend: `{}` of class {} would become a parameter of `{}`", t.name(), v, size_t(c), lam)
                     .bail();
 
@@ -251,7 +254,7 @@ Lam* Close::visit(Lam* fun) {
             auto& r = records.emplace(k, Record{word++, insn->proj(2, 1), {}}).first->second;
             for (auto v : live.sorted(live[live.cfg().block(k)].live_in)) {
                 if (v == r.self) continue;
-                if (auto c = t.cls(v); c == Target::Flags || c == Target::Stack)
+                if (auto c = t.cls(v); !Target::is_colored(c))
                     k->blame("{} backend: `{}` cannot keep `{}` of class {}", t.name(), k, v, size_t(c)).bail();
                 auto n = num_slots(v->type());
                 if (std::has_single_bit(n)) word = fe::pad(word, n);

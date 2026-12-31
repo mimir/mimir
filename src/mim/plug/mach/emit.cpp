@@ -266,7 +266,8 @@ void Emitter::fold_spills(const Liveness& live) {
                 continue;
             auto pos = reads.front().insn;
             auto app = b.insns[pos];
-            if (!is_spill(app)) continue;
+            // A view may differ in size, and only the jump at the end of a block spills it.
+            if (!is_spill(app) || Target::is_view(app->arg())) continue;
             assert(std::ranges::all_of(b.insns | std::views::take(pos), is_spill)
                    && "an entry spill must sit at the top of its block");
             auto slot = spill_slot(app->proj(2, 1));
@@ -404,7 +405,7 @@ void Emitter::tail(const CFG::Block* b) {
 
 void Emitter::land(const CFG::Block* b) {
     auto locs = arg_locs(target_, b->lam->var(), nullptr);
-    auto env  = std::ranges::find_if(locs, [](const auto& x) { return Axm::isa<Env>(x.first->type()) != nullptr; });
+    auto env  = std::ranges::find_if(locs, [](const auto& x) { return Target::is_env(x.first->type()); });
     restore_sp(*env->second.reg, {FrameLoc::Slot, env_ + fe::assert_lookup(lands_, b->lam)});
     parallel(receive(locs), b);
 }
@@ -442,7 +443,7 @@ void Emitter::insn(const App* app) {
     } else if (Axm::isa<get_res>(app)) {
         return load(app->proj(2, 1), {FrameLoc::Out, nat(app->decurry()->arg())});
     } else if (Axm::isa<mach::put>(app)) {
-        return store(app->arg(2, 1), {FrameLoc::Out, out_res_ + nat(app->decurry()->arg())});
+        return store(app->arg(2, 1), {FrameLoc::Out, nat(app->decurry()->arg())});
     } else if (Axm::isa<put_res>(app)) {
         return store(app->arg(2, 1), {FrameLoc::In, nat(app->decurry()->arg())});
     } else if (Axm::isa<put_env>(app)) {
@@ -586,9 +587,11 @@ void Emitter::run() {
         auto b = order[i];
         next_  = i + 1 != order.size() ? order[i + 1] : nullptr;
         if (i != 0) {
+            auto prev = order[i - 1];
             // A loop's hot code would otherwise straddle fetch blocks wherever the function happens to land.
-            if (b->loop_depth() > order[i - 1]->loop_depth()) line(".p2align 4");
-            label_here(label(b->lam));
+            if (b->loop_depth() > prev->loop_depth()) line(".p2align 4");
+            // Nothing else refers to a block that only continues the previous one.
+            if (prev->target != b || b->preds.size() != 1) label_here(label(b->lam));
         }
         if (b->landing) land(b);
         block(b);
