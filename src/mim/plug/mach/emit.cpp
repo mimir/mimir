@@ -266,7 +266,8 @@ void Emitter::fold_spills(const Liveness& live) {
                 continue;
             auto pos = reads.front().insn;
             auto app = b.insns[pos];
-            if (!is_spill(app)) continue;
+            // A view may differ in size, and only the jump at the end of a block spills it.
+            if (!is_spill(app) || Target::is_view(app->arg())) continue;
             assert(std::ranges::all_of(b.insns | std::views::take(pos), is_spill)
                    && "an entry spill must sit at the top of its block");
             auto slot = spill_slot(app->proj(2, 1));
@@ -442,7 +443,7 @@ void Emitter::insn(const App* app) {
     } else if (Axm::isa<get_res>(app)) {
         return load(app->proj(2, 1), {FrameLoc::Out, nat(app->decurry()->arg())});
     } else if (Axm::isa<mach::put>(app)) {
-        return store(app->arg(2, 1), {FrameLoc::Out, out_res_ + nat(app->decurry()->arg())});
+        return store(app->arg(2, 1), {FrameLoc::Out, nat(app->decurry()->arg())});
     } else if (Axm::isa<put_res>(app)) {
         return store(app->arg(2, 1), {FrameLoc::In, nat(app->decurry()->arg())});
     } else if (Axm::isa<put_env>(app)) {

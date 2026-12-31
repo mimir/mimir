@@ -1,0 +1,57 @@
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.native
+// RUN: %t.ll.native
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:k=4 -X %native:o=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+let A = «8; I64»;
+
+extern fun llabs [mem.M 0, I64]: [mem.M 0, I64];
+
+/// `i` and `w` live in memory across the calls in the loop, in the slots where `s` and `t` have waited for `join`.
+/// So `join` may only store the view of `x` for `w` after it has loaded `s` and `t`, not where the jumps pass `x`.
+extern fun f (m: mem.M 0, p: mem.Ptr0 A, n: I64): [mem.M 0, I64] =
+    let at     = lm (i: Idx 8): mem.Ptr0 I64 = mem.lea (p, i);
+    let (m, s) = mem.load m (at 0_8);
+    let (m, t) = mem.load m (at 6_8);
+    ret (m, a) = llabs $ (m, n);
+    con head (m: mem.M 0, i: I64, w: I32) =
+        con body (m: mem.M 0) =
+            ret (m, y) = llabs $ (m, i);
+            con other (m: mem.M 0) =
+                let (m, z) = mem.load m (at 1_8);
+                head (m, i + 1I64, core.conv.u 0 i32 z);
+            con same (m: mem.M 0) = head (m, i + 1I64, w);
+            (same, other)#(y == n) m;
+        con exit (m: mem.M 0) = return (m, core.conv.u 0 i64 w);
+        (exit, body)#(i < 4I64) m;
+    con join (m: mem.M 0, x: I64) =
+        let m = mem.store m (at 2_8, s);
+        let m = mem.store m (at 7_8, t);
+        head (m, 0I64, core.conv.u 0 i32 x);
+    con then (m: mem.M 0) =
+        let (m, y) = mem.load m (at 3_8);
+        join (m, y);
+    con else (m: mem.M 0) =
+        let (m, y) = mem.load m (at 4_8);
+        let m      = mem.store m (at 5_8, y);
+        join (m, y + 1I64);
+    (else, then)#(a == 5I64) m;
+
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let n      = core.conv.u 0 i64 argc;
+    let (m, p) = mem.alloc (A, 0) m;
+    let m      = mem.store m (p, (1I64, 2I64, 0I64, 4I64, 5I64, 0I64, 7I64, 0I64));
+    ret (m, r) = f $ (m, p, n + 4I64);
+    let (m, u) = mem.load m p;
+    let m      = mem.store m (p, (8I64, 7I64, 0I64, 5I64, 4I64, 0I64, 2I64, 0I64));
+    ret (m, q) = f $ (m, p, n + 5I64);
+    let (m, v) = mem.load m p;
+    let ok     = core.bit2.and 0 (u#2_8 + 10I64 * u#7_8 + 100I64 * r == 471I64, v#2_8 + 10I64 * v#7_8 + 100I64 * q == 528I64);
+    return (m, (1I32, 0I32)#ok);

@@ -4,6 +4,7 @@ add_mim_plugin(mach
         cfg.cpp
         close.cpp
         color.cpp
+        dot_fun.cpp
         constrain.cpp
         emit.cpp
         escape.cpp

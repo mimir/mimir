@@ -20,5 +20,5 @@ extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.c
 // CHECK-DAG: (mach.reload @ I32) {{.*}} y;
 // CHECK-DAG: (mach.spill @ I32) m{{[_0-9]*}} 7I32;
 // CHECK-DAG: (mach.spill @ I32) m{{[_0-9]*}} 1I32;
-// LIVE:      fun f
-// LIVE-NOT:  max {{([5-9]|[1-9][0-9]+)}} flags
+// LIVE:      max 4 fpr
+// LIVE-NOT:  max {{([5-9]|[1-9][0-9]+)}} fpr

@@ -1,7 +1,9 @@
-// RUN: %mim -p opt %s -p x86 -X x86:isel-dot=%t.isel.dot -X x86:color-dot=%t.color.dot -X x86:o=%t.s
+// RUN: %mim -p opt %s -p x86 -X x86:isel-dot=%t.isel.dot -X x86:color-dot=%t.color.dot -X x86:o=%t.s -X x86:isel-in-dot=%t.isel-in.dot -X x86:color-in-dot=%t.color-in.dot
 // RUN: %mim -p opt %s -p x86 -X x86:color-dot=- --dot-dark -X x86:o=%t.s | %FileCheck %s --check-prefix=DARK
 // RUN: %FileCheck %s --check-prefix=ISEL < %t.isel.dot
 // RUN: %FileCheck %s --check-prefix=COLOR < %t.color.dot
+// RUN: cat %t.isel-in.dot %t.isel.dot | %FileCheck %s --check-prefix=ISEL-IN
+// RUN: cat %t.color-in.dot %t.color.dot | %FileCheck %s --check-prefix=COLOR-IN
 plugin core;
 plugin mem;
 
@@ -28,3 +30,14 @@ extern fun f(m: mem.M 0, p: mem.Ptr0 I64, x: I64): [mem.M 0, I64] =
 // COLOR-NOT: graph
 
 // DARK: bgcolor="transparent";
+
+// The program has the names of the graph after it.
+// ISEL-IN:   digraph {
+// ISEL-IN:   <b>Extract</b> <font {{[^>]*}}>[[P:p_[0-9]+]]</font>
+// ISEL-IN:   digraph "isel" {
+// ISEL-IN:   [[P]]:Addr
+
+// COLOR-IN:  digraph "[[F:f_[0-9]+]]" {
+// COLOR-IN:  <b>[[F]]</b> ([[P:p_[0-9]+]], [[X:x_[0-9]+]]){{.*}}>[[R:_[0-9]+#tt]]</td><td align="left">x86.rm ([[X]], mach.addr (0I64, [[P]]))<{{.*}}return ([[R]])
+// COLOR-IN:  graph "[[F]]: general-purpose" {
+// COLOR-IN:  <b>rax</b> [[R]] = x86.rm

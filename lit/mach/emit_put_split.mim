@@ -1,0 +1,40 @@
+// RUN: %mim -p opt %s -p ll -X ll:o=%t.ll
+// RUN: clang -Wno-override-module %t.ll -o %t.ll.native
+// RUN: %t.ll.native
+// RUN: %if native %{ %mim -p opt %s -p %native -X %native:output=%t.s %}
+// RUN: %if native %{ clang %t.s -o %t.native %}
+// RUN: %if native %{ %t.native %}
+
+plugin core;
+plugin mem;
+
+use core.ops.u.w;
+
+extern fun llabs [mem.M 0, I64]: [mem.M 0, I64];
+
+/// Recursive, so it takes its arguments and returns its results beyond the registers on the stack.
+fun rot (m: mem.M 0, n: I32, a b c d e f g h i j k l: I64): [mem.M 0, I64, I64, I64, I64, I64, I64, I64, I64, I64, I64, I64, I64] =
+    (step, done)#(n == 0I32) m
+    where
+        con done (m: mem.M 0) = return (m, a, b, c, d, e, f, g, h, i, j, k, l);
+        con step (m: mem.M 0) = rot ((m, n - 1I32, b, c, d, e, f, g, h, i, j, k, l, a + b), next)
+        where
+            con next (m: mem.M 0, a b c d e f g h i j k l: I64) = return (m, l, a, b, c, d, e, f, g, h, i, j, k + 1I64);
+        end
+    end;
+
+/// `i`, …, `l` go to the stack for the last call at once, so before the `div`, which splits the block on x86.
+/// There, they come after the slots of the results.
+extern fun f (m: mem.M 0, x y: I64, n: I32): [mem.M 0, I64] =
+    ret (m, i) = llabs $ (m, 100I64);
+    ret (m, j) = llabs $ (m, 200I64);
+    ret (m, k) = llabs $ (m, 300I64);
+    ret (m, l) = llabs $ (m, 400I64);
+    let (m, q) = core.div.udiv m (x, y);
+    ret (m, a, b, c, d, e, f, g, h, i, j, k, l) = rot $ (m, n, q, 2I64, 3I64, 4I64, 5I64, 6I64, 7I64, 8I64, i, j, k, l);
+    return (m, a + 2I64 * b + 3I64 * c + 4I64 * d + 5I64 * e + 6I64 * f + 7I64 * g + 8I64 * h + 9I64 * i + 10I64 * j + 11I64 * k + 12I64 * l);
+
+extern fun main (m: mem.M 0, argc: I32, argv: mem.Ptr0 «core.idx2nat argc; mem.Ptr0 I8»): [mem.M 0, I32] =
+    let n      = core.conv.u 0 i64 argc;
+    ret (m, r) = f $ (m, n + 999I64, n + 6I64, argc + 4I32);
+    return (m, (1I32, 0I32)#(r == 11437I64));

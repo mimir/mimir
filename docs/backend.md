@@ -59,6 +59,8 @@ Since both backends register the same target-independent machinery, loading `x86
 | `-X <backend>:live=<file>`           | Where `mach.live` prints its liveness tables.                                                                                                                                                                 |
 | `-X <backend>:color-dot=<file>`      | The register-assignment PBQP of each function as Graphviz DOT; see @ref backend_testing.                                                                                                                      |
 | `-X <backend>:isel-dot=<file>`       | The instruction-selection PBQP as Graphviz DOT; see @ref backend_testing.                                                                                                                                     |
+| `-X <backend>:isel-in-dot=<file>`    | The program that instruction selection gets as Graphviz DOT.                                                                                                                                                  |
+| `-X <backend>:color-in-dot=<file>`   | Each function right before register assignment as Graphviz DOT.                                                                                                                                               |
 
 The full lists are generated from the plugins: [`-X x86:<arg>`](@ref xarg_x86) and [`-X arm:<arg>`](@ref xarg_arm).
 
@@ -532,6 +534,9 @@ The second step (or `mach.constrain` alone) isolates fixed registers and two-add
 So a precolored live range ends at once and the interference graph stays chordal.
 There is no copy instruction: a live-range split is a jump, and a jump is a parallel copy.
 
+A value that merely lives across such an instruction keeps its register, which may leave a value without any: one defined where only `rax` and `rdx` are free cannot live across a `div`.
+In this case, `mach.regalloc` starts over with a full split: a jump right before each instruction that restricts the registers of a class, and before each call that values live across, passes all live values of that class, so each of them may change its register there.
+
 ### Coloring
 
 The last step builds one PBQP per function and register class, following Buchwald, Zwinkau, Bersch, _SSA-based Register Allocation with PBQP_ (CC 2011):
@@ -542,6 +547,7 @@ The last step builds one PBQP per function and register class, following Buchwal
 - Copies are preferences: a jump argument and its parameter, an entry parameter and its ABI argument register (a known function has none), a call argument and its callee's parameter register, a returned value and the result register.
 - A register that makes an instruction longer (`Target::extra_size`) costs one per byte, but at most 7 per value, less than a callee-saved register or a copy: on x86 `r8`–`r15` where nothing else needs a REX prefix, and any register but `rax` for an operation on a 32-bit immediate.
 - The RN heuristic eliminates nodes in definition order of a dominator-first block order, a perfect elimination order of the chordal graph, so it never fails for unconstrained values.
+  After a full split, it never fails at all: every restriction starts where a value is defined, and RN decides the most restricted of the values defined there first.
 
 The result lives in the graph: every use of a value `v` in register `r` becomes `mach.in r v`.
 All uses of one value share one hash-consed `mach.in`, since each value is a distinct Def.
@@ -643,7 +649,7 @@ For what is not supported yet, see the _Known gaps_ in each backend's `AGENTS.md
 - Each stage dumps and round-trips, so `-o -` shows the IR after the backend: `mach.sched` chains, `mach.spill`/`reload`, and `mach.in` registers.
   To stop after a stage, write a local `_compile` with just the phases you need.
 - `-X <backend>:isel-dot=` and `-X <backend>:color-dot=` draw the PBQPs with Graphviz; `mach.live` prints liveness.
-  - `--dot-dark` adapts both to a dark backdrop; the [playground](@ref playground) shows them as subtabs of **x86** and **ARM**.
+  - `--dot-dark` adapts them to a dark backdrop; the [playground](@ref playground) shows them as subtabs of **x86** and **ARM**.
   - `isel-dot` lists the matches of each operation: cost, instructions, rule, the non-terminal it yields, and the operands with what the rule wants of them.
     The chosen match is highlighted, and a frame groups the operations that one match covers.
     An edge leads from an operand to its user, labeled with the instructions that convert it; it is dotted if only other matches take it.
@@ -651,6 +657,9 @@ For what is not supported yet, see the _Known gaps_ in each backend's `AGENTS.md
     A value has the color of its register and lists all registers by their cost.
     A thin line is an interference and a thick one a tie; a copy is green if both ends share a register, red if it remains, and solid if they interfere, so nothing could save it.
     If the assignment fails, the edges it violates are labeled as conflicts.
+  - `isel-in-dot` and `color-in-dot` draw the program that each of them works on, under the same names.
+    `isel-in-dot` is the graph of `--output-dot` right before instruction selection.
+    `color-in-dot` draws one graph per function, after spilling: its blocks with their parameters and instructions in execution order.
 - `mim-pbqp-test` checks the solver against exhaustive search on small instances.
 
 ## References {#backend_refs}

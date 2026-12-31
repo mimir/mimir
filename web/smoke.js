@@ -20,11 +20,12 @@ async function main([dir, src, arch]) {
         locateFile: file => path.resolve(dir, file),
     });
 
-    const native = [`/out.${arch}`, `/out.${arch}-isel`, `/out.${arch}-color`];
+    const graphs = ['isel-in', 'isel', 'color-in', 'color'];
+    const native = [`/out.${arch}`, ...graphs.map(graph => `/out.${arch}-${graph}`)];
     // A process loads exactly one native backend, so x86 and arm are separate runs.
     const args = arch
         ? ['/in.mim', '-P', '/mim', '-X', `${arch}:o=${native[0]}`,
-           '-X', `${arch}:isel-dot=${native[1]}`, '-X', `${arch}:color-dot=${native[2]}`, '-p', 'opt', '-p', arch]
+           ...graphs.flatMap(graph => ['-X', `${arch}:${graph}-dot=/out.${arch}-${graph}`]), '-p', 'opt', '-p', arch]
         : ['/in.mim', '-P', '/mim', '-p', 'opt', '-p', 'll',
            '-X', 'll:o=/out.ll', '--output-dot', '/out.dot', '--output-nest', '/out.nest', '-o', '/out.mim'];
 

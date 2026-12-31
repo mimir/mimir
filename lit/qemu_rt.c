@@ -33,6 +33,8 @@ int atoi(const char* s) {
     return sign * n;
 }
 
+long long llabs(long long n) { return n < 0 ? -n : n; }
+
 // A bump allocator: the tests are short-lived.
 static char heap[1 << 26] __attribute__((aligned(16)));
 static size_t top;

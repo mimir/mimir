@@ -414,6 +414,15 @@ private:
 };
 
 void ISel::prepare() {
+    if (auto d = arg_value(args(), "isel-in-dot")) {
+        auto out = Out(std::string(*d));
+        auto cfg = DotConfig();
+        cfg.dark = target_.driver().flags().dot_dark;
+        // The tooltips are a third of the output, and the playground refuses large graphs.
+        cfg.no_tooltip = true;
+        old_world().dot(*out.os(), cfg);
+    }
+
     arch_     = target_.arch_index();
     uses_     = UseMap(old_world());
     auto defs = DefVec(std::from_range, uses_.defs());

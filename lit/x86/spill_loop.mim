@@ -33,5 +33,5 @@ extern lam _compile (): compile.Phase = compile.phases ff (mach.schedule, mach.c
 // EXIT-NEXT:  (x86.add @ i32)
 // EXIT-NEXT:  (mach.reload @ I32)
 // EXIT-NEXT:  (x86.add @ i32)
-// LIVE:       fun f
-// LIVE-NOT:   max {{([6-9]|[1-9][0-9]+)}} flags
+// LIVE:       max 5 fpr
+// LIVE-NOT:   max {{([6-9]|[1-9][0-9]+)}} fpr
