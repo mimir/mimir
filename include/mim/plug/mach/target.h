@@ -209,6 +209,7 @@ inline fe::Vector<std::pair<size_t, std::optional<size_t>>> copies(const Constra
 
 /// Where an argument goes: a register of its class, the first of the 8-byte stack slots it takes, or neither (memory or
 /// a dead parameter).
+/// The stack slots count from the first one of the call, where the results on the stack go.
 struct ArgLoc {
     std::optional<size_t> reg;
     std::optional<size_t> stack;

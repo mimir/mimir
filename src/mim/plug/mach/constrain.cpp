@@ -26,14 +26,12 @@ Splits splits(const Liveness& live, const Liveness::Block& block) {
     for (auto [x, a] : block.cfg->passes())
         phis.emplace(a, x);
 
-    // What lives on has to avoid at least as many registers as what dies here, so Colorer decides it first.
     auto passed = [&](const fe::Bitset& classes, const DefSet& after, Defs defs, Defs uses) {
-        auto vals = live.sorted(after);
-        for (auto v : uses)
-            if (!after.contains(v)) vals.emplace_back(v);
+        auto vals = after;
+        vals.insert(uses.begin(), uses.end());
         std::erase_if(vals,
                       [&](const Def* v) { return !classes.test(target.cls(v)) || std::ranges::contains(defs, v); });
-        return vals;
+        return live.sorted(vals);
     };
 
     if (auto k = block.cfg->cont) {

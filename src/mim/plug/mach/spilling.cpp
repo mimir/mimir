@@ -637,11 +637,9 @@ Lam* store_args(const Liveness& live, const LamMap<Conv>& convs) {
         auto arg   = block.term()->arg();
         if (block.end == CFG::Jump || block.end == CFG::Branch) continue;
         auto conv = block.callee ? fe::lookup(convs, block.callee) : nullptr;
-        auto res  = res_slots(t, block.term()->callee());
         for (size_t i = 0;
              auto [x, loc] : block.end == CFG::Return ? ret_locs(t, arg, nullptr) : arg_locs(t, arg, conv)) {
-            if (!loc.reg && !t.is_mem(x) && !is_put(x))
-                puts.emplace_back(i, loc.stack ? std::optional(res + *loc.stack) : std::nullopt);
+            if (!loc.reg && !t.is_mem(x) && !is_put(x)) puts.emplace_back(i, loc.stack);
             ++i;
         }
     }
