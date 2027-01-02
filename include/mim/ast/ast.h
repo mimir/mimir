@@ -141,6 +141,12 @@ public:
     /// @name Manage Files
     /// A file is parsed exactly once; AST::file hands out the File every Import of that file shares.
     ///@{
+    const auto& files() const { return files_; }
+    const File* file_of(const fe::Src* src) const {
+        assert(src);
+        auto file = fe::lookup(files_, src);
+        return file ? file->get() : nullptr;
+    }
     /// The slot of @p src and whether it is fresh; a fresh slot is `nullptr` until the caller fills it in.
     /// A `nullptr` slot that is *not* fresh is a file still being parsed further up the stack.
     std::pair<Ptr<File>&, bool> file(const fe::Src* src) {
@@ -340,6 +346,7 @@ public:
 
     Dbg dbg() const override { return dbg_; }
     const Expr* type() const { return type_.get(); }
+    const Def* emitted_type() const { return emitted_type_; }
     /// Mirrors the enclosing LetDecl::vis/is_anx, since a `let`'s Ptrn - not the LetDecl - is what a Path resolves to.
     Vis vis() const override { return vis_; }
     bool is_anx() const override { return anx_; }
@@ -1308,6 +1315,74 @@ private:
  * File
  */
 
+enum class ExtractKind { Unknown, Field, Constructor, Index };
+
+/// Optional binding and emission results; pass one per AST to the root File::bind(AST&, Info&) and File::emit(AST&,
+/// Info&). Tied to the lifetime of the AST and its World, and valid until mim::optimize() (or any RWPhase) mutates or
+/// swaps the World.
+class Info {
+public:
+    /// Field or constructor names mapped to their index, or `std::nullopt` when conflicting positions share a name.
+    using FieldAndCtorIndices = fe::SymMap<std::optional<size_t>>;
+
+    const Decl* path_decl(const Path*, size_t i) const;
+    ExtractKind extract_kind(const InfixExpr* ex) const {
+        assert(ex && ex->op().isa(Tok::Tag::T_extract));
+        auto kind = fe::lookup(extract_kinds_, ex);
+        return kind ? *kind : ExtractKind::Unknown;
+    }
+    /// May be an unsolved Hole or an un-zonked Def; call Def::zonk() to resolve it.
+    const Def* def(const Expr* expr) const {
+        assert(expr);
+        return fe::lookup(expr2def_, expr);
+    }
+    /// Implicit arguments inserted at AppExpr and InfixExpr sites (infix sugar, `#`, `inj`, `▷`), excluding coercion
+    /// holes. Entries may be unsolved Hole%s or un-zonked Def%s.
+    fe::View<const Def*> implicit_args(const Expr* expr) const {
+        assert(expr);
+        if (auto args = fe::lookup(expr2implicit_args_, expr)) return *args;
+        return {};
+    }
+    const FieldAndCtorIndices* field_and_ctor_indices(const Def* def) const {
+        assert(def);
+        return fe::lookup(field_and_ctor_indices_, def);
+    }
+    /// Declared constructor names for case @p i of @p variant, sorted lexicographically.
+    fe::Vector<std::string> ctor_names(const Variant* variant, size_t i) const;
+    /// TuplePtrn%s or VariantExpr%s declaring @p sym at its unique index in @p def, sorted by Loc.
+    /// Empty if @p def has no such name or @p sym maps to conflicting positions.
+    fe::Vector<const Node*> src_nodes(const Def* def, Sym sym) const;
+    /// The declaring NomDecl of @p nom.
+    const NomDecl* nom_decl(const Nom* nom) const {
+        assert(nom);
+        auto entry = fe::lookup(nominals_, nom->key());
+        return entry ? entry->ast : nullptr;
+    }
+    /// The declaration-site Nom that @p nom instantiates.
+    const Nom* nom_def(const Nom* nom) const {
+        assert(nom);
+        auto entry = fe::lookup(nominals_, nom->key());
+        return entry ? entry->decl : nullptr;
+    }
+
+private:
+    struct NomEntry {
+        const Nom* decl;
+        const NomDecl* ast;
+    };
+
+    ankerl::unordered_dense::map<const Path*, fe::Vector<const Decl*, 2>> path_decls_;
+    ankerl::unordered_dense::map<const InfixExpr*, ExtractKind> extract_kinds_;
+    ankerl::unordered_dense::map<const Expr*, const Def*> expr2def_;
+    ankerl::unordered_dense::map<const Expr*, fe::Vector<const Def*, 2>> expr2implicit_args_;
+    DefMap<FieldAndCtorIndices> field_and_ctor_indices_;
+    DefMap<ankerl::unordered_dense::set<const Node*>> def2ast_nodes_;
+    ankerl::unordered_dense::map<flags_t, NomEntry> nominals_;
+
+    friend class Path;
+    friend class Emitter;
+};
+
 /// The AST of one source file: an anonymous ModDecl that a UseDecl binds under a name of its own.
 /// Unlike a nested ModDecl, its Scope is a barrier: a file must not see whoever imports it.
 class File : public ModDecl {
@@ -1322,8 +1397,10 @@ public:
 
     void compile(AST&) const;
     void bind(AST&) const;
+    void bind(AST&, Info&) const;
     void bind(Scopes&) const override;
     void emit(AST&) const;
+    void emit(AST&, Info&) const;
     void emit(Emitter&) const override;
     void stream(fe::Tab&, std::ostream&) const override;
 

@@ -43,6 +43,7 @@ set(MIM_TEST_TARGETS "" CACHE INTERNAL "MIM_TEST_TARGETS" FORCE)
 
 add_mim_test(mim-test
     SOURCES
+        ast.cpp
         cast.cpp
         dump.cpp
         level.cpp
