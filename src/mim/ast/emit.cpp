@@ -16,8 +16,59 @@ using Tag = Tok::Tag;
 
 class Emitter {
 public:
-    Emitter(AST& ast)
-        : ast_(ast) {}
+    Emitter(AST& ast, Info& info, bool record)
+        : ast_(ast)
+        , info_(info)
+        , record_(record) {}
+
+    bool recording() const { return record_; }
+
+    void record_extract_kind(const InfixExpr* ex, ExtractKind kind) {
+        if (record_) info_.extract_kinds_[ex] = kind;
+    }
+
+    void add_implicit(const Expr* expr, const Def* arg) {
+        assert(expr);
+        info_.expr2implicit_args_[expr].emplace_back(arg);
+    }
+
+    void clear_implicits(const Expr* expr) {
+        assert(expr);
+        info_.expr2implicit_args_.erase(expr);
+    }
+
+    const Def* implicit_holes(const Expr* expr, const Def* callee) {
+        if (!record_) return world().implicit_holes(callee);
+        while (auto type = callee->unfold_type()) {
+            auto pi = Pi::isa_implicit(type->zonk());
+            if (!pi) break;
+            auto hole = world().mut_hole(pi->dom());
+            add_implicit(expr, hole);
+            callee = world().app(callee, hole);
+        }
+        return callee;
+    }
+
+    const Def* record_implicit_holes(const Expr* expr, const Def* callee) {
+        if (record_) clear_implicits(expr);
+        return implicit_holes(expr, callee);
+    }
+
+    const Def* implicit_app(const Expr* app, const Def* callee, const Def* arg) {
+        if (!app) return world().implicit_app(callee, arg);
+        return record(app, world().app(implicit_holes(app, callee), arg));
+    }
+
+    const Def* record(const Expr* expr, const Def* def) {
+        assert(expr);
+        if (record_) info_.expr2def_[expr] = def;
+        return def;
+    }
+
+    void add_source(const Def* def, const Node* node) {
+        assert(def && node);
+        info_.def2ast_nodes_[def].insert(node);
+    }
 
     AST& ast() const { return ast_; }
     World& world() { return ast().world(); }
@@ -35,15 +86,26 @@ public:
     /// @name Names
     /// Field and constructor names live on the Def, so same-shaped types share one table.
     ///@{
-    void add_names(const Def* def, const fe::SymMap<size_t>& sym2idx) {
-        auto& names = def2sym2idx_[def];
-        for (auto [sym, i] : sym2idx)
-            if (auto [j, ins] = names.emplace(sym, i); !ins && j->second != i) j->second = Ambiguous;
+    void add_names(const Def* def, const Info::FieldAndCtorIndices& sym2idx) {
+        assert(def);
+        if (sym2idx.empty()) return;
+        auto& names = info_.field_and_ctor_indices_[def];
+        for (const auto& [sym, i] : sym2idx) {
+            auto [it, inserted] = names.emplace(sym, i);
+            if (!inserted && it->second != i) it->second = std::nullopt;
+        }
+    }
+
+    void add_names(const Def* def, const Info::FieldAndCtorIndices& sym2idx, const Node* source) {
+        assert(def && source);
+        if (sym2idx.empty()) return;
+        if (record_) add_source(def, source);
+        add_names(def, sym2idx);
     }
 
     /// Copies the names of @p nom's declaration onto the corresponding parts of @p nom - an instance of it.
     void adopt_names(const Nom* nom) {
-        auto decl = nom_decl(nom).decl;
+        auto decl = nom_scope(nom).decl;
         if (decl == nom || !adopted_.emplace(nom).second) return;
         auto visited = DefSet();
         adopt_names(decl->op(), nom->op(), visited);
@@ -51,10 +113,10 @@ public:
 
     /// A declared @p variant prints under its name; an anonymous one spells out its cases, named as source does.
     /// Streams lazily, as only Diag::render knows how to name a Def.
-    auto variant_str(const Def* variant) {
+    auto variant_str(const Variant* variant) {
         auto names = fe::Vector<std::string>();
         for (auto i : std::views::iota(size_t(0), variant->num_ops())) {
-            auto syms = ctor_syms(variant, i);
+            auto syms = info_.ctor_names(variant, i);
             names.emplace_back(syms.empty() ? std::format("_{}", i) : syms.front());
         }
         return fe::StreamFn{[variant, names = std::move(names)](std::ostream& os) -> std::ostream& {
@@ -71,13 +133,13 @@ public:
     }
 
     std::optional<size_t> find_name(const Def* def, Dbg dbg) {
-        auto sym2idx = fe::lookup(def2sym2idx_, def);
+        auto sym2idx = info_.field_and_ctor_indices(def);
         auto i       = sym2idx ? fe::lookup(*sym2idx, dbg.sym()) : nullptr;
         if (!i) return {};
-        if (*i != Ambiguous) return *i;
-        if (def->isa<Variant>())
+        if (*i) return *i;
+        if (auto variant = def->isa<Variant>())
             error()
-                .e(dbg.loc(), "constructor `{}` is ambiguous in variant `{}`", dbg, variant_str(def))
+                .e(dbg.loc(), "constructor `{}` is ambiguous in variant `{}`", dbg, variant_str(variant))
                 .n("variants of the same shape name it at different positions")
                 .n("select the case by index instead, as in `T#0`")
                 .bail();
@@ -89,16 +151,16 @@ public:
     }
 
     void add_ctors(const Def* variant, const VariantExpr* expr) {
-        auto sym2idx = fe::SymMap<size_t>();
+        auto sym2idx = Info::FieldAndCtorIndices();
         for (size_t i = 0, n = expr->num_ctors(); i != n; ++i) {
             auto dbg = expr->ctor(i)->dbg();
             if (!sym2idx.emplace(dbg.sym(), i).second) error().e(dbg.loc(), "constructor `{}` declared twice", dbg);
         }
-        add_names(variant, sym2idx);
+        add_names(variant, sym2idx, expr);
     }
 
     /// Also `_i` - how the dumper spells case `i` - selects that case even if the variant names it otherwise.
-    std::optional<size_t> find_ctor(const Def* variant, Dbg dbg) {
+    std::optional<size_t> find_ctor(const Variant* variant, Dbg dbg) {
         if (auto i = find_name(variant, dbg)) return i;
         auto sym  = dbg.sym();
         auto name = sym.view();
@@ -109,14 +171,14 @@ public:
         return i;
     }
 
-    size_t ctor(const Def* variant, Dbg dbg) {
+    size_t ctor(const Variant* variant, Dbg dbg) {
         if (auto i = find_ctor(variant, dbg)) return *i;
         error().e(dbg.loc(), "variant `{}` has no constructor `{}`", variant_str(variant), dbg).bail();
     }
 
     /// Every name case @p i goes by, sorted for a deterministic diagnostic; its index if it has none.
-    std::string ctor_names(const Def* variant, size_t i) {
-        auto names = ctor_syms(variant, i);
+    std::string ctor_names(const Variant* variant, size_t i) {
+        auto names = info_.ctor_names(variant, i);
         if (names.empty()) return std::format("`{}`", i);
         for (auto& name : names)
             name = std::format("`{}`", name);
@@ -132,19 +194,20 @@ public:
     /// An imported file is emitted from within its importer's mods, but it is not nested in them.
     [[nodiscard]] auto enter_file(const File* file) { return fe::Restore(mods_, fe::Vector<const ModDecl*>{file}); }
 
-    struct NomInfo {
+    struct NomScope {
         const Nom* decl;
         const ModDecl* owner;
     };
 
     void add_nom(const Nom* nom, const NomDecl* decl) {
-        key2nom_[nom->key()] = {nom, decl->rep_vis() == Vis::Priv ? mods_.back() : nullptr};
+        if (record_) info_.nominals_[nom->key()] = {nom, decl};
+        key2nom_scope_[nom->key()] = {nom, decl->rep_vis() == Vis::Priv ? mods_.back() : nullptr};
     }
 
     /// The declared `nom` that @p nom instantiates and, if its representation is private, the `mod` owning it.
-    NomInfo nom_decl(const Nom* nom) const {
-        auto i = key2nom_.find(nom->key());
-        return i != key2nom_.end() ? i->second : NomInfo{nom, nullptr};
+    NomScope nom_scope(const Nom* nom) const {
+        auto i = key2nom_scope_.find(nom->key());
+        return i != key2nom_scope_.end() ? i->second : NomScope{nom, nullptr};
     }
 
     bool within(const ModDecl* mod) const { return std::ranges::find(mods_, mod) != mods_.end(); }
@@ -174,14 +237,17 @@ public:
     ///@}
 
 private:
-    static constexpr size_t Ambiguous = size_t(-1);
-
     /// Walks @p decl and @p inst in lockstep; a `Sigma` may have normalized to an `Arr` in @p inst.
     void adopt_names(const Def* decl, const Def* inst, DefSet& visited) {
         if (decl == inst || decl->isa<Nom>() || inst->isa<Nom>() || !visited.emplace(decl).second) return;
-        if (auto i = def2sym2idx_.find(decl); i != def2sym2idx_.end()) {
-            auto sym2idx = i->second; // add_names may rehash def2sym2idx_
+        if (auto i = info_.field_and_ctor_indices(decl)) {
+            auto sym2idx = *i; // add_names may rehash the table
             add_names(inst, sym2idx);
+            if (record_) {
+                auto sources = info_.def2ast_nodes_.at(decl);
+                for (auto node : sources)
+                    add_source(inst, node);
+            }
         }
         if (decl->node() == inst->node() && decl->num_ops() == inst->num_ops()) {
             for (size_t k = 0, n = decl->num_ops(); k != n; ++k)
@@ -193,19 +259,11 @@ private:
         }
     }
 
-    fe::Vector<std::string> ctor_syms(const Def* variant, size_t i) {
-        auto names = fe::Vector<std::string>();
-        if (auto j = def2sym2idx_.find(variant); j != def2sym2idx_.end())
-            for (const auto& [sym, k] : j->second)
-                if (k == i) names.emplace_back(sym.str());
-        std::ranges::sort(names);
-        return names;
-    }
-
     AST& ast_;
-    DefMap<fe::SymMap<size_t>> def2sym2idx_;
+    Info& info_;
+    bool record_;
     fe::Vector<const ModDecl*> mods_;
-    ankerl::unordered_dense::map<flags_t, NomInfo> key2nom_;
+    ankerl::unordered_dense::map<flags_t, NomScope> key2nom_scope_;
     DefSet adopted_;
     DefMap<const Decl*> head2implicits_;
     ankerl::unordered_dense::map<const Decl*, std::unique_ptr<Implicits>> decl2implicits_;
@@ -216,7 +274,15 @@ private:
  */
 
 void File::emit(AST& ast) const {
-    auto emitter = Emitter(ast);
+    // Emission needs field and constructor names even when the caller discards them.
+    Info local;
+    auto emitter = Emitter(ast, local, /*record=*/false);
+    emit(emitter);
+}
+
+void File::emit(AST& ast, Info& info) const {
+    assert(!emitted_);
+    auto emitter = Emitter(ast, info, /*record=*/true);
     emit(emitter);
 }
 
@@ -324,7 +390,7 @@ const Def* TuplePtrn::emit_body(Emitter& e, const Def* decl) const {
     else
         sigma = e.world().mut_sigma(e.world().type_pending(), n);
     auto var     = sigma->var();
-    auto sym2idx = fe::SymMap<size_t>();
+    auto sym2idx = Info::FieldAndCtorIndices();
 
     for (size_t i = 0; i != n; ++i) {
         sigma->set(i, ptrn(i)->emit_type(e));
@@ -332,10 +398,10 @@ const Def* TuplePtrn::emit_body(Emitter& e, const Def* decl) const {
         if (auto sym = field(i)) sym2idx[sym] = i;
     }
 
-    e.add_names(sigma, sym2idx);
+    e.add_names(sigma, sym2idx, this);
     auto imm = sigma->immutabilize();
     // A 1-Sigma collapses to its field's type, which must not inherit the name.
-    if (imm && n > 1) e.add_names(imm, sym2idx);
+    if (imm && n > 1) e.add_names(imm, sym2idx, this);
     return imm ? imm : sigma;
 }
 
@@ -345,12 +411,12 @@ const Def* TuplePtrn::emit_body(Emitter& e, const Def* decl) const {
 
 const Def* Expr::emit(Emitter& e) const {
     auto _ = e.world().push(loc());
-    return emit_(e);
+    return e.record(this, emit_(e));
 }
 
 const Def* Expr::emit_decl(Emitter& e, const Def* type) const {
     auto _ = e.world().push(loc());
-    return emit_decl_(e, type);
+    return e.record(this, emit_decl_(e, type));
 }
 
 void Expr::emit_body(Emitter& e, const Def* decl) const {
@@ -511,6 +577,7 @@ const Def* InfixExpr::emit_index(Emitter& e, const Def* tup) const {
     if (auto path = rhs()->isa<PathExpr>(); path && path->path()->dbgs().size() == 1) {
         auto dbg = path->dbg();
         if (auto i = e.find_name(tup->type(), dbg)) {
+            e.record_extract_kind(this, ExtractKind::Field);
             if (auto decl = path->decl())
                 e.error()
                     .w(dbg.loc(), "`{}` names both field {} of `{}` and a declaration in scope; using the field", dbg,
@@ -521,12 +588,13 @@ const Def* InfixExpr::emit_index(Emitter& e, const Def* tup) const {
         }
         if (!path->decl()) e.error().e(dbg.loc(), "cannot resolve field `{}` for extraction", dbg).bail();
     }
+    e.record_extract_kind(this, ExtractKind::Index);
     return rhs()->emit(e);
 }
 
 /// A private `nom`'s representation is confined to the `mod` that declared it; the type itself is not.
 static void check_nom_scope(Emitter& e, Loc loc, const Nom* nom) {
-    auto [decl, owner] = e.nom_decl(nom);
+    auto [decl, owner] = e.nom_scope(nom);
     if (!owner || e.within(owner)) return;
     auto where = owner->isa<File>() ? fe::format_cite("file `{}`", owner->loc().src->path().filename().string())
                                     : fe::format_cite("module `{}`", owner->dbg());
@@ -575,12 +643,14 @@ const Def* PrefixExpr::emit_(Emitter& e) const {
 
 /// `T#C` or `T#i` selects case `C` or `i` of the Variant `T`: a constructor function - or its value for a `[]` payload.
 /// If @p nom is given, `T` is its body and the constructor yields @p nom.
-static const Def* emit_ctor(Emitter& e, const Variant* variant, const Expr* index, const Nom* nom = nullptr) {
-    auto& w = e.world();
-    auto i  = std::optional<nat_t>();
+static const Def* emit_ctor(Emitter& e, const Variant* variant, const InfixExpr* ex, const Nom* nom = nullptr) {
+    auto index = ex->rhs();
+    auto& w    = e.world();
+    auto i     = std::optional<nat_t>();
 
     if (auto path = index->isa<PathExpr>(); path && path->path()->dbgs().size() == 1)
         i = path->decl() ? e.find_ctor(variant, path->dbg()) : e.ctor(variant, path->dbg());
+    e.record_extract_kind(ex, i ? ExtractKind::Constructor : ExtractKind::Index);
     if (!i) i = Lit::isa(index->emit(e));
     if (!i) e.error().e(index->loc(), "a case of a variant must be selected by name or by literal index").bail();
     if (*i >= variant->num_ops())
@@ -598,9 +668,10 @@ static const Def* emit_ctor(Emitter& e, const Variant* variant, const Expr* inde
 
 /// Applies @p callee to the @p n arguments that @p emit_arg yields in order together with the Loc of their App.
 /// Reads each implicit argument off the types of the explicit ones if possible, and leaves it to a Hole otherwise.
-static const Def* emit_app(Emitter& e, const Def* callee, size_t n, auto emit_arg) {
-    auto& w  = e.world();
-    auto loc = fe::Vector<Loc>();
+static const Def* emit_app(Emitter& e, const Def* callee, auto emit_arg, const auto& apps) {
+    auto& w      = e.world();
+    const auto n = apps.size();
+    auto loc     = fe::Vector<Loc>();
     // All explicit arguments so far; `core.wrap.add mode` has some already.
     auto args = DefVec();
     callee    = callee->zonk();
@@ -620,8 +691,13 @@ static const Def* emit_app(Emitter& e, const Def* callee, size_t n, auto emit_ar
         args.emplace_back(arg);
     };
 
+    if (e.recording())
+        for (auto app : apps)
+            e.clear_implicits(app);
+
     for (size_t i = 0, group = num; i != n; ++group) {
         if (i == loc.size()) emit();
+        auto app            = e.recording() ? apps[i] : nullptr;
         const Def* implicit = nullptr;
         if (is_open(group) && implicits->is_implicit(group)) {
             if (auto num_args = implicits->num_args(group); num_args != 0 && num_args <= num + n) {
@@ -631,10 +707,12 @@ static const Def* emit_app(Emitter& e, const Def* callee, size_t n, auto emit_ar
                 if (args.size() >= num_args) implicit = implicits->solve(group, args);
             }
             auto _ = w.push(loc[i]);
-            callee = w.app(callee, implicit ? implicit : w.mut_hole(callee->zonk()->isa_type<Pi>()->dom()));
+            if (!implicit) implicit = w.mut_hole(callee->zonk()->isa_type<Pi>()->dom());
+            if (app) e.add_implicit(app, implicit);
+            callee = w.app(callee, implicit);
         } else {
             auto _ = w.push(loc[i]);
-            callee = w.implicit_app(callee, args[num + i]);
+            callee = e.implicit_app(app, callee, args[num + i]);
             ++i;
         }
     }
@@ -646,12 +724,12 @@ const Def* InfixExpr::emit_(Emitter& e) const {
 
     switch (op().tag()) {
         case Tag::T_extract: {
-            auto tup = w.implicit_holes(lhs()->emit(e));
-            if (auto variant = tup->isa<Variant>()) return emit_ctor(e, variant, rhs());
+            auto tup = e.record_implicit_holes(this, lhs()->emit(e));
+            if (auto variant = tup->isa<Variant>()) return emit_ctor(e, variant, this);
             if (auto nom = tup->isa<Nom>()) {
                 if (auto variant = nom->op()->isa<Variant>()) {
                     open_nom(e, loc(), nom);
-                    return emit_ctor(e, variant, rhs(), nom);
+                    return emit_ctor(e, variant, this, nom);
                 }
             }
             if (auto value = unwrap_field(e, this, tup)) tup = value;
@@ -681,7 +759,7 @@ const Def* InfixExpr::emit_(Emitter& e) const {
                 auto idx = ex->emit_index(e, tup);
                 tups.emplace_back(tup);
                 idxs.emplace_back(idx);
-                tup = w.extract(tup, idx);
+                tup = e.record(ex, w.extract(tup, idx));
             }
 
             auto val = rhs()->emit(e);
@@ -701,13 +779,16 @@ const Def* InfixExpr::emit_(Emitter& e) const {
     switch (op().tag()) {
         case Tag::T_arrow_r: return w.pi(l, r);
         case Tag::T_leadsto: return w.rho(l, r);
-        case Tag::T_fire: return w.fire(w.implicit_holes(l), r);
+        case Tag::T_fire: return w.fire(e.record_implicit_holes(this, l), r);
         case Tag::T_at: return w.app(l, r);
         case Tag::K_inj:
-            r = w.implicit_holes(r);
+            r = e.record_implicit_holes(this, r);
             if (auto nom = r->isa<Nom>()) check_nom_scope(e, loc(), nom);
             return w.inj(r, l);
-        default: return emit_app(e, c, 1, [&](size_t) { return std::pair(loc(), w.tuple({l, r})); }); // MIM_INFIX_SUGAR
+        default:
+            return emit_app(
+                e, c, [&](size_t) { return std::pair(loc(), w.tuple({l, r})); },
+                std::array<const Expr*, 1>{this}); // MIM_INFIX_SUGAR
     }
 }
 
@@ -805,7 +886,7 @@ const Def* PiExpr::emit_decl_(Emitter& e, const Def* type) const {
     return dom()->decl_ = e.world().mut_pi(type, dom()->is_implicit());
 }
 
-void PiExpr::emit_body_(Emitter& e, const Def*) const { emit(e); }
+void PiExpr::emit_body_(Emitter& e, const Def*) const { emit_(e); }
 
 const Def* PiExpr::emit_(Emitter& e) const {
     dom()->emit_type(e);
@@ -827,7 +908,7 @@ const Def* LamExpr::emit_(Emitter& e) const {
 const Def* AppExpr::emit_(Emitter& e) const {
     auto [base, apps] = uncurry();
     auto c            = base->emit(e);
-    return emit_app(e, c, apps.size(), [&](size_t i) { return std::pair(apps[i]->loc(), apps[i]->arg()->emit(e)); });
+    return emit_app(e, c, [&](size_t i) { return std::pair(apps[i]->loc(), apps[i]->arg()->emit(e)); }, apps);
 }
 
 const Def* RetExpr::emit_(Emitter& e) const {

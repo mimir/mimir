@@ -274,6 +274,54 @@ std::pair<const Expr*, fe::Vector<const AppExpr*>> AppExpr::uncurry() const {
     return {callee, std::move(apps)};
 }
 
+const Decl* Info::path_decl(const Path* path, size_t i) const {
+    assert(path);
+    if (path->dbgs().size() == 1) return i == 0 ? path->decl() : nullptr;
+    auto decls = fe::lookup(path_decls_, path);
+    return decls && i < decls->size() ? (*decls)[i] : nullptr;
+}
+
+fe::Vector<std::string> Info::ctor_names(const Variant* variant, size_t i) const {
+    assert(variant);
+    auto ctor_indices = field_and_ctor_indices(variant);
+    if (!ctor_indices) return {};
+
+    auto names = *ctor_indices | std::views::filter([i](const auto& entry) { return entry.second == i; })
+               | std::views::keys | std::views::transform([](Sym sym) { return std::string(sym.str()); })
+               | std::ranges::to<fe::Vector<std::string>>();
+
+    std::ranges::sort(names);
+    return names;
+}
+
+fe::Vector<const Node*> Info::src_nodes(const Def* def, Sym sym) const {
+    assert(def);
+    auto nodes = fe::lookup(def2ast_nodes_, def);
+    if (!nodes) return {};
+
+    auto table = field_and_ctor_indices(def);
+    auto entry = table ? fe::lookup(*table, sym) : nullptr;
+    if (!entry || !*entry) return {};
+
+    auto matches = *nodes | std::views::filter([sym, index = **entry](const Node* node) {
+        if (auto tuple = node->isa<TuplePtrn>()) return index < tuple->num_ptrns() && tuple->field(index) == sym;
+        if (auto variant = node->isa<VariantExpr>())
+            return index < variant->num_ctors() && variant->ctor(index)->dbg().sym() == sym;
+        return false;
+    });
+
+    auto result = matches | std::ranges::to<fe::Vector<const Node*>>();
+    std::ranges::sort(result, [](const Node* a, const Node* b) {
+        auto la = a->loc(), lb = b->loc();
+        if (la.src != lb.src) {
+            if (!la.src || !lb.src) return !la.src && lb.src;
+            if (la.src->path() != lb.src->path()) return la.src->path() < lb.src->path();
+        }
+        return std::tie(la.begin, la.end) < std::tie(lb.begin, lb.end);
+    });
+    return result;
+}
+
 void File::compile(AST& ast) const {
     bind(ast);
     ast.error().ack();

@@ -20,12 +20,14 @@ public:
 
 class Scopes {
 public:
-    Scopes(AST& ast)
+    Scopes(AST& ast, Info* info)
         : ast_(ast)
+        , info_(info)
         , dummy_(ast.ptr<DummyDecl>()) {
         push(); // root scope
     }
 
+    Info* info() const { return info_; }
     AST& ast() const { return ast_; }
     Error& error() const { return ast().error(); }
     Scope& top() { return scopes_.back().scope(); }
@@ -129,6 +131,7 @@ private:
     };
 
     AST& ast_;
+    Info* info_;
     Ptr<DummyDecl> dummy_;
     fe::Vector<Frame> scopes_;
     fe::Vector<Sym> mod_stack_;
@@ -142,7 +145,13 @@ private:
  */
 
 void File::bind(AST& ast) const {
-    auto scopes = Scopes(ast);
+    auto scopes = Scopes(ast, nullptr);
+    bind(scopes);
+}
+
+void File::bind(AST& ast, Info& info) const {
+    assert(!bound_);
+    auto scopes = Scopes(ast, &info);
     bind(scopes);
 }
 
@@ -186,15 +195,22 @@ void TuplePtrn::bind(Scopes& s, bool rebind, bool quiet) const {
  */
 
 void Path::bind(Scopes& s, bool quiet) const {
-    decl_     = s.find(front(), quiet);
+    auto decls = s.info() && dbgs().size() > 1 ? &s.info()->path_decls_[this] : nullptr;
+    if (decls) decls->clear();
+
+    decl_ = s.find(front(), quiet);
+    if (!decl_ || decl_->isa<DummyDecl>()) {
+        decl_ = nullptr;
+        return;
+    }
+    if (decls) decls->emplace_back(decl_);
     auto prev = front();
 
     for (auto dbg : dbgs() | std::views::drop(1)) {
-        if (!decl_) return;
         auto scope  = decl_->scope();
         auto member = scope ? fe::lookup(*scope, dbg.sym()) : nullptr;
         if (!member) {
-            if (!quiet && !decl_->isa<DummyDecl>()) {
+            if (!quiet) {
                 if (scope) {
                     s.error().e(dbg.loc(), "`{}` has no member `{}`", prev.sym(), dbg.sym());
                 } else {
@@ -207,6 +223,10 @@ void Path::bind(Scopes& s, bool quiet) const {
             decl_ = nullptr;
             return;
         }
+        if (member->decl->isa<DummyDecl>()) {
+            decl_ = nullptr;
+            return;
+        }
         decl_ = member->decl;
         prev  = dbg;
 
@@ -216,6 +236,7 @@ void Path::bind(Scopes& s, bool quiet) const {
             decl_ = nullptr;
             return;
         }
+        if (decls) decls->emplace_back(decl_);
     }
 }
 
@@ -463,7 +484,7 @@ void AliasDecl::bind(Scopes& s) const {
     s.bind(dbg(), this);
 
     auto target = path()->decl();
-    if (!target || target->isa<DummyDecl>()) return;
+    if (!target) return;
 
     if (target->isa<AliasDecl>()) {
         s.error().e(loc(), "`{}` aliases `{}`, which is itself an alias; alias chains are not supported", dbg(),
@@ -617,7 +638,7 @@ const Scope* UseDecl::module(Scopes& s) const {
 
     path()->bind(s);
     auto decl = path()->decl();
-    if (!decl || decl->isa<DummyDecl>()) return nullptr;
+    if (!decl) return nullptr;
 
     auto scope = decl->scope();
     if (!scope) s.error().e(path()->loc(), "`{}` is not a module", path()->back().sym());
